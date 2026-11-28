@@ -69,7 +69,10 @@ With a tunnel, point its public hostname at **HTTP `caddy:80`**, then open
 `https://$APSOR_PUBLIC_HOST`. Put `APSOR_PUBLIC_HOST` in `.env` so restarts keep
 the host matcher. The first visit asks you to create the root account. The root
 can then create normal accounts from **Accounts**; each new account receives a
-one-time temporary password and must change it at first sign-in. PostgreSQL
+one-time temporary password and must change it at first sign-in. A new account
+also inherits the deployment's primary chat endpoint and model, so chat and
+background AI work immediately; if the deployment has no active chat endpoint,
+the account stays unassigned until root assigns one. PostgreSQL
 uses a named volume; local original bytes and the generated secret key live
 under the host's `./data` directory. Original file bytes go to the backend the
 wizard selected; see [Object storage](#object-storage-rustfs-r2-s3-or-local).
