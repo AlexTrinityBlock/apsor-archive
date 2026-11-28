@@ -9,7 +9,7 @@
 | API | Python 3.13、FastAPI、SQLAlchemy 2 async、Alembic、psycopg 3 |
 | 儲存 | PostgreSQL 17 搭配 pgvector（`vector`/`halfvec` 嵌入，不使用近似索引），並以 `pg_trgm` 進行路徑模糊搜尋；原始位元組位於 RustFS（預設）、Cloudflare R2、任何 S3 相容儲存桶或本機磁碟 |
 | 快取 | Valkey／相容於 Redis，附記憶體內備援 |
-| 檢索 | CJK 雙字組 + 拉丁詞元 n-gram、BM25、帶符號雜湊向量、RRF |
+| 檢索 | CJK 雙字組 + 拉丁詞元 n-gram、BM25、精確的 pgvector 餘弦召回（帶符號雜湊或託管的嵌入模型）、RRF |
 | AI | DeepSeek `deepseek-flash`、Anthropic Claude，或任何 OpenAI 相容的對話端點 |
 | 前端 | React 19、TypeScript、Vite、React Router、React Query、Orval |
 | 部署 | Docker Compose（Caddy + Cloudflare Tunnel），或使用 `uv` 的裸機部署 |
@@ -21,9 +21,12 @@
    儲存一份唯一的 n-gram 清單與詞頻。
 3. **BM25** 為候選項目評分（`k1=1.2`、`b=0.75`）。像 `automobile ford`
    這樣的聯集查詢會自然偏好同時包含兩個詞的分塊。
-4. **向量召回** 預設使用 384 維的帶符號特徵雜湊嵌入器，因此可離線運作。
-   設定 `APSOR_EMBEDDING_PROVIDER=openai` 與相符的基礎 URL／模型，即可
-   改用託管的嵌入模型。
+4. **向量召回** 會把查詢向量與已儲存的分塊向量比對；這些向量以 pgvector 存放在
+   PostgreSQL 中，召回是在資料庫內的精確掃描，不使用近似索引。預設的嵌入器是
+   離線、384 維的帶符號特徵雜湊模型，不需要金鑰。託管的 OpenAI 相容模型，例如
+   `text-embedding-3-small`（1536 維），能提供語意召回，因此搜尋 `car` 也會找到
+   `automobile`。如果你有 API 金鑰，在家使用時建議選擇託管模型；雜湊則是不需要
+   金鑰的選項。請見[我需要嵌入模型的金鑰嗎](#我需要嵌入模型的金鑰嗎)。
 5. **融合** 使用倒數排名融合。每種典藏來源種類會保留自己的前
    `result_number` 名，因此摘要不會被檔案分塊擠掉。
 6. **去重** 依分塊 ID，然後補齊檔案、記憶或摘要資料列。
@@ -98,8 +101,17 @@ token -> BLAKE2b -> bucket 0..383 + sign(+1/-1) -> accumulate -> normalize
 - **詞彙層面，而非語意。** `car` 與 `automobile` 是不同的詞元。BM25 能
   處理精確詞彙，但查詢措辭會有影響。
 - **確定性。** 相同的文字永遠產生相同的向量，這讓匯入與測試可重現。
-- **個人規模的精確掃描。** 嵌入以 pgvector `vector`（float32）儲存。召回會依
-  `id` 順序掃描擁有者最多 20,000 個向量，全程在單一 SQL 陳述式中完成，且不使用
+
+### 向量搜尋如何儲存與掃描
+
+以下適用於所有嵌入器，不論是雜湊或託管模型。
+
+- **儲存在 pgvector。** 每個分塊的嵌入是 `chunk.embedding` 中的 pgvector
+  `vector`（float32）。維度跟隨設定的模型：雜湊嵌入器為 384，
+  `text-embedding-3-small` 為 1536。更換模型後，舊維度的資料列會被向量搜尋略過
+  （文字搜尋仍找得到），直到 **重新嵌入檔案庫** 更新它們為止。
+- **個人規模的精確掃描。** 召回會依 `id` 順序掃描擁有者最多 20,000 個向量
+  （`APSOR_SEARCH_VECTOR_SCAN_LIMIT`），全程在單一 SQL 陳述式中完成，且不使用
   近似索引（HNSW 或 IVFFlat）。掃描先為觸發器維護的 fp16 副本
   （`chunk.embedding_half`，以 2 的冪次縮放）評分，並保留一份可證明涵蓋精確
   前幾名所有資料列的候選清單；只有這些資料列會以精確的 float32 餘弦（`<=>`）
