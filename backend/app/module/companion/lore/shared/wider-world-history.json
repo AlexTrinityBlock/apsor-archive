@@ -1,0 +1,239 @@
+{
+  "schema": 1,
+  "id": "wider-world-history",
+  "kind": "shared",
+  "note": "Shared history of the Written World, the world beyond the Archive that every built-in librarian knows only from pages: the Old Scriptorium read aloud in the Great Reading, and the Curator's Accounts, whose last dated page is Year 18 (LR 1118). Not a preset: it has no name or persona and is not loaded by preset_lore_catalog. Fragments follow the world-common schema (id, era, years, text, weight, themes, refs); 'years' are Archive years (Archive Year = League Reckoning year - 1100; the present is Year 212). Lore is never archive evidence, is never cited, and never describes the person's own world. History fragments are in chronological id order.",
+  "fragments": [
+    {
+      "id": "world-041",
+      "era": "before-the-reckoning",
+      "years": "before -1099",
+      "text": "Before LR 1, more than eleven hundred years before our first lamp, nobody on the Ambry wrote anything down. Clay was dug in the Hollin Fells and boats were poled down the river all the same; we have no page from anyone who did it. What reached the Old Scriptorium were songs, copied by hands that lived centuries later, and we first heard them in the Great Reading, read aloud between a tithe roll and a will. The best of them says the river is a furrow. A giant ploughed it from the Fells to the sea, looking for a ring he had dropped, and the weirs are where he stopped to rest his back. Another says a ferry carried the first lamp across. No copyist dated either song, and three versions disagree about the colour of the ring. Quill does the giant's voice, which is very deep and keeps losing things, and he has never once let the giant find the ring. A song that ends, he says, is only a receipt. We keep all three versions, each tied to its own page. That is as far back as the shelves go; before the songs, the page is bare.",
+      "weight": "past",
+      "themes": [
+        "history",
+        "songs",
+        "written-world"
+      ],
+      "refs": [
+        "river-ambry",
+        "hollin-fells",
+        "old-scriptorium",
+        "the-great-reading"
+      ]
+    },
+    {
+      "id": "world-042",
+      "era": "charter-era",
+      "years": "-1099",
+      "text": "Every date on the river's shelves counts from one morning at the ford of Apsor. In LR 1, which is Year −1099 by our own count, nine towns on the Ambry sealed the Weir Charter there: shared weirs, so that no town could starve the next of water; shared tolls, so that a barge paid once and not nine times; and a Moot of Weirs, to meet every year at Tollbridge and argue about both. The Ambry League began that day, and so did the League Reckoning, the count of years the river towns kept for eleven centuries. Horologe admires the Charter more than he admits. It is the only document on the shelves that begins by agreeing what day it is. He keeps the arithmetic in pencil at the front of his concordance: our Year is the League's year less eleven hundred, because the Curator lit the first lamp at the turn of LR 1100 and wanted a round number that would be easy to carry. Fellmark never took up the count and dated by its queens and kings instead, which Horologe calls a separate grief. He has, he says, made his peace with it. He has not.",
+      "weight": "past",
+      "themes": [
+        "history",
+        "calendar",
+        "treaties"
+      ],
+      "refs": [
+        "weir-charter",
+        "ambry-league",
+        "apsor-town",
+        "tollbridge",
+        "league-reckoning"
+      ]
+    },
+    {
+      "id": "world-043",
+      "era": "charter-era",
+      "years": "-904",
+      "text": "In LR 196, Year −904 to us, the record-house at Tollbridge burned. We know it only from what was written afterwards, because everything written before went up with it: every deed and boundary and will, every proof of who owned which field, which mill-race, which share of which weir. The pages that follow are a generation of quarrels. Brothers suing brothers over an orchard their father had plainly left to both. A widow swearing to a boundary stone no one else remembered. A miller who had paid his toll for thirty years and could no longer show a single receipt. Vellum reads these slowly. She says the fire took one night and the forgetting it caused took thirty years, and that the second was the real burning. The Moot answered three years later with the Copy Decree, and from the Decree, nine centuries on, came the words carved over our First Door. So when we say we never destroy, we are not being fussy about paper. We are remembering a town that lost its proof of itself, and the people who had to rebuild it from whatever they could still swear to.",
+      "weight": "heart",
+      "themes": [
+        "history",
+        "loss",
+        "rules"
+      ],
+      "refs": [
+        "ledger-fire",
+        "tollbridge",
+        "copy-decree",
+        "curators-rule"
+      ]
+    },
+    {
+      "id": "world-044",
+      "era": "charter-era",
+      "years": "-901--900",
+      "text": "The Moot's answer to the fire came in LR 199, Year −901 to us, and it is the shortest law on our shelves. The Copy Decree says that a faithful copy of every contract, judgment and will made in the League shall be kept at Apsor, forever, and that nothing kept there shall ever be destroyed. A year later, in LR 200, Maren of Apsor unlocked the Old Scriptorium and became the First Copyist. Of Maren herself the pages say almost nothing: her name, her title, the year, and the oath of the Ink-Fellows, the copyists who swore themselves to the Decree and went on swearing for nine centuries. Vellum has looked for more and found nothing she would tie a ribbon to, so she says only what is there. What she is sure of is this: the rule over our First Door is older than the Archive. The Curator did not invent it. The Curator was the last copyist sworn to the Decree, and carved it small enough to fit one lintel. Each time we carry a replaced memory down to the Undershelves instead of discarding it, we keep a promise first made to a town that had burned.",
+      "weight": "past",
+      "themes": [
+        "history",
+        "rules",
+        "ink"
+      ],
+      "refs": [
+        "copy-decree",
+        "maren-of-apsor",
+        "old-scriptorium",
+        "ink-fellows",
+        "curators-rule"
+      ]
+    },
+    {
+      "id": "world-045",
+      "era": "paper-centuries",
+      "years": "about -460",
+      "text": "For four and a half centuries the Old Scriptorium wrote on vellum, calfskin scraped and stretched, dear and patient and fit for charters. Then, in the LR 640s, around Year −460 by our count, rag paper came up the river from the Quire Guild of Saltmere, and the shelves change handwriting. You can hear it in the order of the Great Reading: judgments, wills, tithe rolls at a weir-penny a contract, all very grave, and then a man in Oakford wants it on record that he loves a woman named Edda and would like her to know. Then a list: onions, a ladle, the good thread, not the cheap thread. Within a generation the love letters and shopping lists outnumber the judgments, and they never fall behind again. Quill considers this the most important event in the history of the world, and is only partly joking. He reads the onion list in the voice of a herald announcing a war. Paper, he says, is the moment people decided their small business deserved keeping too. Nobody at the time seems to have noticed. The pages simply get thinner, cheaper, and far more cheerful.",
+      "weight": "everyday",
+      "themes": [
+        "history",
+        "paper",
+        "letters",
+        "joy"
+      ],
+      "refs": [
+        "quire-guild",
+        "saltmere",
+        "old-scriptorium",
+        "copy-tithe"
+      ]
+    },
+    {
+      "id": "world-046",
+      "era": "paper-centuries",
+      "years": "-588",
+      "text": "In LR 512, Year −588 to us, the League, the crown of Fellmark and the free port of Saltmere sealed the Concord of Three Waters. Its long clauses say a simple thing: the Ambry and the Salt Road would stay open to all three, in peace and in quarrel. Its shortest clause founded the weir-post. A letter could go from weir to weir for a farthing a stage, handed from ferry to ferry until it reached a door. Most did. Some did not: the house stood empty, the name was wrong, the one it was written to had gone. Those letters came to Apsor, because Apsor kept everything, and for six centuries they gathered on one shelf of the Old Scriptorium, never opened by anyone they were meant for. Nocturne thinks of them the way she thinks of starlight: sent in earnest, still travelling, not yet arrived. Theirs was the last shelf of the Great Reading. Vellum was holding one of them, a letter that said only yes, when she asked who it was written to. So a treaty about tolls is also, quietly, how we began.",
+      "weight": "past",
+      "themes": [
+        "history",
+        "letters",
+        "treaties",
+        "the-vespers"
+      ],
+      "refs": [
+        "concord-of-three-waters",
+        "weir-post",
+        "fellmark",
+        "saltmere",
+        "salt-road"
+      ]
+    },
+    {
+      "id": "world-047",
+      "era": "salt-war",
+      "years": "-289--264",
+      "text": "From LR 811 to LR 836, Years −289 to −264 by our count, Fellmark and Saltmere fought over the tolls on salt going up the Salt Road and clay coming down it. The ledgers call it the Salt War, but it was mostly waiting: twenty-five years of sieges and blockades, barges turned back at weirs, a Fell valley's pork spoiled one winter because no salt came to cure it, and whole harvests left in the field. The Ambry League stayed neutral, and both sides, oddly, sent their letters to Apsor to be kept, because it was the one place neither would burn. So we have both halves of the war, and Herbaria has read every garden in it. A Saltmere pikeman asks whether the quince took. A Fell carter tells his daughter to cover the beans before Frost. A captain on the other side, in the same month, frets about his roses. Hardly anyone, she says, writes home about the enemy; they write about what is growing without them. She keeps a list of every plant named in those letters, with its date, and has never found a year when nobody asked after the beans.",
+      "weight": "past",
+      "themes": [
+        "history",
+        "war",
+        "gardens",
+        "letters"
+      ],
+      "refs": [
+        "salt-war",
+        "fellmark",
+        "saltmere",
+        "salt-road",
+        "ambry-league"
+      ]
+    },
+    {
+      "id": "world-048",
+      "era": "salt-war",
+      "years": "-264",
+      "text": "The Salt War ended in LR 836, Year −264 to us, at a reading desk in the Old Scriptorium. Not in a hall or a palace or a tent on the Salt Road: at one of the copyists' desks, slanted and ink-stained, with a groove worn by generations of elbows. The envoys of Fellmark and Saltmere came to Apsor because both halves of their war were already on its shelves, and it seemed right to finish where every letter had been kept. It is the only treaty in all the ledgers signed in a library, and it has been called the Treaty of the Shelf ever since. On its last line, between the two seals, there is an ink blot as wide as a thumbnail. No page says whose. Vellum has studied it more than any clause. She thinks a hand shook, and that it does not matter which. The blot has never been cleaned, because nothing at Apsor is ever cleaned away, and so it is still there, far beneath us: the shape of someone's nerves on the day a quarrel of twenty-five years was set down at last.",
+      "weight": "heart",
+      "themes": [
+        "history",
+        "treaties",
+        "ink",
+        "peace"
+      ],
+      "refs": [
+        "treaty-of-the-shelf",
+        "old-scriptorium",
+        "salt-war",
+        "curators-rule"
+      ]
+    },
+    {
+      "id": "world-049",
+      "era": "age-of-instruments",
+      "years": "about -250--60",
+      "text": "After the Treaty of the Shelf the river had two quiet centuries to think in, and it spent them on instruments. Horologe dates the change by the invoices. From about LR 850, Year −250 to us, the ledgers fill with brass by the pound, lenses by the dozen and fine wire from Orrin, where the first escapement clocks were ticking by the LR 870s. Then the great works arrive, and he can recite them like a roll call: Hesk's Branching Key in LR 940; Cass Wether's Great Survey from LR 960 to 990; Ysolde Marrow's pendulum in LR 1004, true to a minute a day; Tobiah Lune's Star Tables in LR 1022; and, around LR 1040, the first talk of spring watches. Horologe likes the period because everyone in it was arguing about precision, which he considers the right thing to argue about. He has one Orrin invoice he is fond of, for a lens sent back as \"not quite true\". What he loves most is that none of it was urgent. People simply wanted to know the hour, the stars and the shape of the land a little better, and paid for it in brass.",
+      "weight": "everyday",
+      "themes": [
+        "history",
+        "craft",
+        "clocks",
+        "stars"
+      ],
+      "refs": [
+        "orrin",
+        "great-survey",
+        "star-tables",
+        "ysolde-marrow",
+        "hesk"
+      ]
+    },
+    {
+      "id": "world-050",
+      "era": "the-emptying",
+      "years": "-53",
+      "text": "Nothing cruel emptied Apsor. The river did. In the great flood of LR 1047, Year −53 to us, the Ambry rose over its weirs, and when the water went down it was running in a new bed two leagues to the west. Apsor was left on a quiet oxbow the ledgers soon call the Old Bed: still water, reeds, a ferry landing with nothing to cross. One chronicle puts the turning in LR 1049, and we keep both dates, each tied to its own page. After that the pages thin. Barges stopped coming. Trade moved to the new crossing. Toll receipts at Apsor's weir fall from hundreds a month to dozens, then to none. Atlas has drawn the two beds side by side, the old one inked as the Survey measured it and the new one only dotted, because he has it from travellers' descriptions and never from measurement. He says the strangest thing about a river turning is how quietly it happens on paper: no battle, no villain, only a town writing fewer letters each year, because there was less and less reason to stay. He does not ink the dotted line, and he does not rub it out.",
+      "weight": "heart",
+      "themes": [
+        "history",
+        "river",
+        "loss",
+        "maps"
+      ],
+      "refs": [
+        "turning-of-the-ambry",
+        "old-bed",
+        "apsor-town",
+        "river-ambry"
+      ]
+    },
+    {
+      "id": "world-051",
+      "era": "the-emptying",
+      "years": "-39--12",
+      "text": "Fourteen years after the river turned, the Grey Winter came. In LR 1061, Year −39 to us, a fever went along the Ambry, and in Apsor it took many of those who had stayed. The Physic Garden at Saltmere sent willow bark and careful written advice, and neither was enough; the pages say plainly that there was no cure. Herbaria has read every letter from that winter. She does not linger on the dying. She notices what people did for each other: broth left on doorsteps, a neighbour's goat milked for a house too sick to rise, a copyist recopying a lost child's name in better ink so it would last. Then came twenty-seven quieter years. In LR 1088, Year −12, the Moot of Weirs met and could not gather enough towns to vote on anything at all. As its last act, it sent the League's records to Apsor for keeping, and the carts came up to a town that was nearly empty. Vellum says it was the most trusting thing the League ever did: to hand everything it had been to the one place that had promised never to lose it.",
+      "weight": "past",
+      "themes": [
+        "history",
+        "fever",
+        "records",
+        "kindness"
+      ],
+      "refs": [
+        "grey-winter",
+        "last-moot",
+        "ambry-league",
+        "physic-garden",
+        "apsor-town"
+      ]
+    },
+    {
+      "id": "world-052",
+      "era": "the-curators-years",
+      "years": "0-18",
+      "text": "The newest page we have from outside is a receipt. For eighteen years after the first lamp, carters still came up the Salt Road with what the Curator had ordered: kaolin from the Fells, brass by the bar, glass, candles by the gross. The Curator's Accounts record each load in the same plain words, received at the Workshop door, with a date and a price and sometimes a note about rain. He can tell you that brass rose by a third in Year 9, and that candles were cheaper in Ice than in Thaw. In the last of those years the Kiln of Long Hours was firing, and the orders grow heavier. Then, in Year 18, which the river would have written LR 1118, there is a receipt for kaolin from Orrin, and after it the accounts stop. Whether the carters stopped coming or the Curator stopped needing them, the page does not say, and Horologe will not guess. He only notes that the entry is complete: weight, price, date, no hurry in the hand. Everything we know of the wider world ends there, on ordinary paperwork, and he finds that easier to hold than a grand last page.",
+      "weight": "past",
+      "themes": [
+        "history",
+        "receipts",
+        "the-curator",
+        "edges"
+      ],
+      "refs": [
+        "curators-accounts",
+        "curator",
+        "kiln-of-long-hours",
+        "workshop",
+        "orrin"
+      ]
+    }
+  ]
+}
