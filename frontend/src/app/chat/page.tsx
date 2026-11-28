@@ -97,6 +97,7 @@ import {
 } from "./draft-map";
 import { anchoredScrollTop } from "./scroll-follow";
 import { buildMemoryTitles } from "./memory-titles";
+import { splitLiveApprovals } from "./live-approvals";
 import { invalidateConversation, invalidateConversationList } from "./query";
 import {
   clearLastChatConversation,
@@ -1349,11 +1350,14 @@ export function ChatPage() {
     }
   };
 
-  // Pending approvals and the live turn trail the persisted transcript.
+  // Pending approvals and the live turn trail the persisted transcript. An
+  // approval requested by the live run (a pending save_memory, for example)
+  // belongs to that run's turn, so it follows the live user message and steps.
+  const liveApprovals = splitLiveApprovals(pendingApprovals, stream);
   const liveTail = (
     <>
       <ApprovalStack
-        approvals={pendingApprovals}
+        approvals={liveApprovals.before}
         disabled={isStreaming}
         archived={archived}
         onResolve={handleResolveApproval}
@@ -1368,6 +1372,12 @@ export function ChatPage() {
           onOpenResource={handleOpenResource}
         />
       ) : null}
+      <ApprovalStack
+        approvals={liveApprovals.after}
+        disabled={isStreaming}
+        archived={archived}
+        onResolve={handleResolveApproval}
+      />
     </>
   );
 
