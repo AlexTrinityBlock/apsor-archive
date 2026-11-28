@@ -1,17 +1,18 @@
-"""The pre-optimisation retrieval queries, kept verbatim as a test oracle.
+"""Reference retrieval queries, kept as a test oracle.
 
 ``ReferenceChunkRepository`` overrides the BM25 and vector lanes of the
-production repository with the original implementations: separate count,
-average, document-frequency, candidate, term, and length queries, and a Python
-cosine over every scanned JSONB vector. Search equivalence tests compare the
-optimised path against it on the same database.
+production repository with reference implementations: the original separate
+count, average, document-frequency, candidate, term, and length queries, and
+an exact float32 cosine (pgvector ``<=>`` on ``chunk.embedding``) over every
+scanned row with no halfvec copy and no shortlist. Search equivalence tests
+compare the optimised path against it on the same database.
 """
 
-import math
 from collections.abc import Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
+from app.module.knowledge.domain.vector_recall_domain import prepare_query
 from app.module.knowledge.model.chunk_model import ChunkModel
 from app.module.knowledge.model.ngram_model import ChunkNgramModel
 from app.module.knowledge.protocol.chunk_repository_protocol import (
@@ -208,43 +209,36 @@ class ReferenceChunkRepository(ChunkRepository):
         include_history: bool = False,
         source_kinds: Sequence[str] | None = None,
     ) -> list[VectorCandidate]:
-        if not embedding or limit <= 0:
+        """Exact float32 cosine over every scanned row: no copy, no shortlist."""
+        if limit <= 0:
             return []
-        statement = select(
-            ChunkModel.id,
-            ChunkModel.source_kind,
-            ChunkModel.embedding,
-        ).where(
-            ChunkModel.user_id == self.user_id,
-            ChunkModel.embedding.is_not(None),
-            *self._source_filters(source_kinds),
+        query = prepare_query(embedding)
+        if query is None:
+            return []
+        kind_filter = "" if source_kinds is None else "AND source_kind = ANY(:kinds)"
+        current_filter = "" if include_history else "AND is_current"
+        rows = await self.session.execute(
+            text(
+                "SELECT id, source_kind, score FROM ("
+                " SELECT id, source_kind, CASE WHEN vector_dims(embedding) = :dimension"
+                " THEN 1 - (embedding <=> CAST(:query AS vector)) END AS score"
+                " FROM (SELECT id, source_kind, embedding FROM chunk"
+                f" WHERE user_id = :user_id AND embedding IS NOT NULL {kind_filter}"
+                f" {current_filter} ORDER BY id LIMIT :scan_limit) AS scan"
+                ") AS scored WHERE score > :floor AND score <> 'NaN'::float8"
+                " ORDER BY score DESC, id LIMIT :limit"
+            ),
+            {
+                "dimension": query.dimension,
+                "query": query.vector,
+                "user_id": self.user_id,
+                "kinds": list(source_kinds or ()),
+                "scan_limit": scan_limit,
+                "floor": MIN_VECTOR_SIMILARITY,
+                "limit": limit,
+            },
         )
-        if not include_history:
-            statement = statement.where(ChunkModel.is_current.is_(True))
-        rows = await self.session.execute(statement.limit(scan_limit))
-        query = [float(value) for value in embedding]
-        query_norm = math.sqrt(sum(value * value for value in query))
-        if query_norm == 0:
-            return []
-
-        scored: list[VectorCandidate] = []
-        for chunk_id, source_kind, raw in rows.all():
-            if not isinstance(raw, list) or len(raw) != len(query):
-                continue
-            vector = [float(value) for value in raw]
-            vector_norm = math.sqrt(sum(value * value for value in vector))
-            if vector_norm == 0:
-                continue
-            dot = sum(left * right for left, right in zip(query, vector, strict=True))
-            score = dot / (query_norm * vector_norm)
-            if score <= MIN_VECTOR_SIMILARITY:
-                continue
-            scored.append(
-                VectorCandidate(
-                    chunk_id=int(chunk_id),
-                    source_kind=str(source_kind),
-                    score=score,
-                )
-            )
-        scored.sort(key=lambda candidate: candidate.score, reverse=True)
-        return scored[:limit]
+        return [
+            VectorCandidate(chunk_id=int(chunk_id), source_kind=str(kind), score=float(score))
+            for chunk_id, kind, score in rows.all()
+        ]

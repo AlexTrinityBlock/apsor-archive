@@ -12,8 +12,9 @@ boundaries and invariants that reviews check.
 - Docker Engine or Docker Desktop with Compose v2 (`docker compose`).
 - Git. GNU Make is optional; every target below has a direct command.
 
-The dev stack provides PostgreSQL 17 on `127.0.0.1:55432` (role `apsor`,
-database `apsor_archive`) and Valkey 8 on `127.0.0.1:56379`. The API listens on
+The dev stack provides PostgreSQL 17 with pgvector (built from
+`docker/postgres/Dockerfile`) on `127.0.0.1:55432` (role `apsor`, database
+`apsor_archive`) and Valkey 8 on `127.0.0.1:56379`. The API listens on
 `127.0.0.1:8000`; Vite on `127.0.0.1:5173`, proxying `/api`.
 
 ## Local setup

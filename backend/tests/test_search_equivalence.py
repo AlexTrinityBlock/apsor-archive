@@ -2,16 +2,14 @@
 
 The oracle is ``ReferenceChunkRepository``, the pre-optimisation BM25 and
 cosine queries kept verbatim, driven serially. The optimised path uses the
-float32 shortlist, the merged BM25 round trips, and concurrent lanes on extra
-``user_session`` scopes. Results must match bit for bit: same ids, order,
+pgvector halfvec shortlist, the merged BM25 round trips, and concurrent lanes
+on extra ``user_session`` scopes. Results must match bit for bit: same ids, order,
 scores, and content. Cross-account tests prove that concurrent lanes stay
 inside their own owner's RLS context.
 """
 
 import asyncio
 import json
-import random
-import struct
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -21,12 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.database.session import Database
 from app.infrastructure.embedding.hashing_embedder import HashingEmbedder
-from app.module.knowledge.domain.vector_recall_domain import (
-    approximate_scores,
-    exact_cosine,
-    query_vector,
-    shortlist,
-)
 from app.module.knowledge.protocol.chunk_lane_protocol import ChunkLanesProtocol
 from app.module.knowledge.protocol.chunk_repository_protocol import ChunkRepositoryProtocol
 from app.module.knowledge.repository.chunk_lane_repository import ChunkRepositoryLanes
@@ -77,7 +69,7 @@ def _seed_archive(user: UserClient, prefix: str) -> None:
     for index, content in enumerate(_texts(prefix)):
         create_text(user.client, f"/notes/{prefix.lower()}-{index}.md", content)
     # Two byte-identical files have identical vectors: a tie that must keep
-    # the original scan order.
+    # ``id`` order.
     duplicate = _texts(prefix)[1]
     create_text(user.client, f"/notes/{prefix.lower()}-copy-a.md", duplicate)
     create_text(user.client, f"/notes/{prefix.lower()}-copy-b.md", duplicate)
@@ -111,7 +103,7 @@ def _seed_history(owner_engine: Engine, user_id: int, prefix: str, dimension: in
                     "INSERT INTO chunk (user_id, source_kind, source_id, chunk_index, content, "
                     "char_count, token_count, embedding, embedding_model, is_current, "
                     "created_at, updated_at) VALUES (:user_id, 'history', :source_id, 1, "
-                    ":content, :chars, :tokens, CAST(:embedding AS jsonb), 'hash', true, "
+                    ":content, :chars, :tokens, CAST(:embedding AS vector), 'hash', true, "
                     "now(), now()) RETURNING id"
                 ),
                 {
@@ -138,56 +130,59 @@ def _seed_history(owner_engine: Engine, user_id: int, prefix: str, dimension: in
                 )
 
 
+def _scale_embedding(connection: Any, chunk_id: int, factor: float) -> None:
+    connection.execute(
+        text(
+            "UPDATE chunk SET embedding = (SELECT array_agg(value::float8 * :factor "
+            "ORDER BY ordinal)::vector FROM unnest(embedding::real[]) WITH ORDINALITY "
+            "AS element(value, ordinal)) WHERE id = :id"
+        ),
+        {"id": chunk_id, "factor": factor},
+    )
+
+
 def _add_awkward_vectors(owner_engine: Engine, user_id: int) -> None:
-    """Rows the float32 prefilter cannot score and must leave to the exact path."""
+    """Rows the halfvec prefilter must scale, skip, or leave to the exact pass."""
     with owner_engine.begin() as connection:
         ids = [
             int(row)
             for row in connection.execute(
                 text(
                     "SELECT id FROM chunk WHERE user_id = :user_id AND source_kind = 'file' "
-                    "AND is_current ORDER BY id LIMIT 4"
+                    "AND is_current ORDER BY id LIMIT 5"
                 ),
                 {"user_id": user_id},
             ).scalars()
         ]
-        # Numeric strings: no packed copy; the exact path parses them as before.
-        connection.execute(
-            text(
-                "UPDATE chunk SET embedding = (SELECT jsonb_agg(to_jsonb(value::text) "
-                "ORDER BY ordinal) FROM jsonb_array_elements(embedding) WITH ORDINALITY "
-                "AS element(value, ordinal)) WHERE id = :id"
-            ),
-            {"id": ids[0]},
-        )
-        # A vector so small that float32 rounds it to zero.
-        connection.execute(
-            text(
-                "UPDATE chunk SET embedding = (SELECT jsonb_agg(to_jsonb(value::text::float8 "
-                "* 1e-35) ORDER BY ordinal) FROM jsonb_array_elements(embedding) WITH "
-                "ORDINALITY AS element(value, ordinal)) WHERE id = :id"
-            ),
-            {"id": ids[1]},
-        )
+        # Below the safe norm range: no copy, scored exactly.
+        _scale_embedding(connection, ids[0], 1e-35)
         # Another dimension and an all-zero vector are skipped by both paths.
         connection.execute(
-            text("UPDATE chunk SET embedding = '[0.5, 0.5]'::jsonb WHERE id = :id"),
-            {"id": ids[2]},
+            text("UPDATE chunk SET embedding = '[0.5, 0.5]'::vector WHERE id = :id"),
+            {"id": ids[1]},
         )
         connection.execute(
             text(
-                "UPDATE chunk SET embedding = (SELECT jsonb_agg(0) FROM "
-                "jsonb_array_elements(embedding)) WHERE id = :id"
+                "UPDATE chunk SET embedding = (SELECT array_agg(0::float8)::vector FROM "
+                "unnest(embedding::real[])) WHERE id = :id"
             ),
-            {"id": ids[3]},
+            {"id": ids[2]},
         )
-        packed = connection.execute(
-            text(
-                "SELECT id, embedding_packed IS NULL FROM chunk WHERE id = ANY(:ids) ORDER BY id"
-            ),
+        # A large norm, scaled into range, so it still gets a copy.
+        _scale_embedding(connection, ids[3], 1e4)
+        # Above the safe norm range: no copy, scored exactly.
+        _scale_embedding(connection, ids[4], 1e6)
+        missing = connection.execute(
+            text("SELECT id, embedding_half IS NULL FROM chunk WHERE id = ANY(:ids) ORDER BY id"),
             {"ids": ids},
         ).all()
-    assert dict(packed) == {ids[0]: True, ids[1]: False, ids[2]: False, ids[3]: False}
+    assert dict(missing) == {
+        ids[0]: True,
+        ids[1]: False,
+        ids[2]: True,
+        ids[3]: False,
+        ids[4]: True,
+    }
 
 
 def _service(
@@ -297,9 +292,9 @@ def _two_seeded_accounts(
     _seed_history(owner_engine, alice.user_id, "Alice", dimension)
     _seed_history(owner_engine, bob.user_id, "Bob", dimension)
     _add_awkward_vectors(owner_engine, alice.user_id)
-    # Fresh statistics now, so a background auto-analyze cannot change a plan
-    # (and the scan order of tied vectors) between the oracle and the
-    # optimised run.
+    # Fresh statistics now, so a background auto-analyze cannot change a BM25
+    # plan between the oracle and the optimised run. (Vector recall scans in
+    # ``id`` order, so its tie order does not depend on the plan.)
     with owner_engine.begin() as connection:
         connection.execute(text("ANALYZE chunk, chunk_ngram, file, memory, memory_summary"))
     return alice, bob
@@ -478,71 +473,3 @@ def test_search_lanes_carry_the_owner_rls_context(
     assert not visible & bob_chunks
     assert spent
     assert released == 2
-
-
-def test_packed_vector_follows_the_embedding(
-    user_client_factory: Callable[..., UserClient],
-    owner_engine: Engine,
-) -> None:
-    alice = user_client_factory("alice")
-    create_text(alice.client, "/notes/packed.md", "The wrench slipped on the chassis.")
-    with owner_engine.begin() as connection:
-        chunk_id, width, dimension = connection.execute(
-            text(
-                "SELECT id, length(embedding_packed), jsonb_array_length(embedding) "
-                "FROM chunk WHERE user_id = :u"
-            ),
-            {"u": alice.user_id},
-        ).one()
-        assert width == 4 * dimension
-        connection.execute(
-            text("UPDATE chunk SET embedding = '[1, 2.5, -3]'::jsonb WHERE id = :id"),
-            {"id": chunk_id},
-        )
-        assert connection.execute(
-            text("SELECT embedding_packed FROM chunk WHERE id = :id"), {"id": chunk_id}
-        ).scalar_one() == bytes.fromhex("3f800000" "40200000" "c0400000")
-        connection.execute(
-            text("UPDATE chunk SET embedding = NULL WHERE id = :id"), {"id": chunk_id}
-        )
-        assert (
-            connection.execute(
-                text("SELECT embedding_packed FROM chunk WHERE id = :id"), {"id": chunk_id}
-            ).scalar_one()
-            is None
-        )
-
-
-def test_float32_shortlist_never_drops_an_exact_top_candidate() -> None:
-    """Pure check of the shortlist proof over random and near-tied vectors."""
-    generator = random.Random(20261128)
-    dimension = 48
-    for trial in range(40):
-        base = [generator.gauss(0.0, 1.0) for _ in range(dimension)]
-        rows: list[list[float]] = []
-        for _ in range(300):
-            if generator.random() < 0.3:
-                # Near-duplicates of one vector: scores closer than float32 noise.
-                rows.append([value + generator.gauss(0.0, 1e-9) for value in base])
-            else:
-                rows.append([generator.gauss(0.0, 1.0) for _ in range(dimension)])
-        query, norm = query_vector([generator.gauss(0.0, 1.0) for _ in range(dimension)])
-        limit = generator.choice((1, 5, 50, 128, 400))
-        floor = generator.choice((-1.0, 0.0, 0.12))
-        exact = [cast(float, exact_cosine(query, norm, raw)) for raw in rows]
-
-        expected = sorted(
-            (index for index in range(len(rows)) if exact[index] > floor),
-            key=lambda index: exact[index],
-            reverse=True,
-        )[:limit]
-
-        packed = [struct.pack(f">{dimension}f", *raw) for raw in rows]
-        scores, unsafe = approximate_scores(query, norm, packed)
-        keep = shortlist(scores, unsafe, limit=limit, floor=floor)
-        actual = sorted(
-            (index for index in range(len(rows)) if keep[index] and exact[index] > floor),
-            key=lambda index: exact[index],
-            reverse=True,
-        )[:limit]
-        assert actual == expected, trial
