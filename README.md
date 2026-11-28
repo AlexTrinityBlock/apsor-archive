@@ -5,7 +5,7 @@
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-171717" alt="MIT license"></a>
     <img src="https://img.shields.io/badge/self--hosted-yes-171717" alt="Self-hosted">
-    <img src="https://img.shields.io/badge/docker-compose%20%7C%20swarm-2496ED?logo=docker&amp;logoColor=white" alt="Docker Compose or Swarm">
+    <img src="https://img.shields.io/badge/docker-compose-2496ED?logo=docker&amp;logoColor=white" alt="Docker Compose">
     <img src="https://img.shields.io/badge/languages-EN%20%C2%B7%20%E7%B9%81%E4%B8%AD%20%C2%B7%20%E7%AE%80%E4%B8%AD-171717" alt="English, Traditional Chinese, Simplified Chinese">
   </p>
   <p><strong>English</strong> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.zh-CN.md">简体中文</a></p>
@@ -124,19 +124,7 @@ in **Settings**. That's it.
 and run `docker compose up -d --build`. No open ports are needed; see the
 [Cloudflare Tunnel guide](docs/cloudflare-tunnel.md).
 
-<details>
-<summary><b>Docker Swarm</b></summary>
-
-```bash
-./start.sh setup
-docker compose build
-docker swarm init                 # once
-set -a; . ./.env; set +a          # Swarm does not read .env by itself
-docker stack deploy -c docker-stack.yml apsor
-```
-
-Details: [docs/deployment.md](docs/deployment.md#docker-swarm).
-</details>
+Step-by-step guide, updating, and stopping: [docs/deployment.md](docs/deployment.md).
 
 ## Configuration at a glance
 
@@ -199,7 +187,7 @@ filled in automatically once credits are back.
 
 | | |
 | --- | --- |
-| [Deployment](docs/deployment.md) | Compose, Swarm, home network, storage, upgrades |
+| [Deployment](docs/deployment.md) | Step-by-step install, home network, Cloudflare Tunnel, storage, updates |
 | [Configuration](docs/configuration.md) | Providers, models per account, agent and ingestion settings |
 | [Features in depth](docs/features.md) | Library, memories, chat, saved questions, accounts |
 | [Architecture](docs/architecture.md) | Stack, how retrieval works, data model |

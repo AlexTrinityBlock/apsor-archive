@@ -26,7 +26,7 @@ Use this guide to choose the right subsystem, respect cross-cutting invariants, 
 ## Key files
 
 - `README.md` — short product overview and quick start; the deep reference lives in `docs/` (`deployment.md`, `configuration.md`, `features.md`, `architecture.md`, `development.md`, `security.md`, `cloudflare-tunnel.md`).
-- `docker-compose.local.yml` / `docker-stack.yml` — home-network override (no tunnel, port 8080) and the single-node Docker Swarm stack.
+- `docker-compose.local.yml` — home-network override (no tunnel, port 8080). Docker Compose is the only supported runtime; the docs are written for home users.
 - `Makefile` — canonical lint, test, build, API-contract, and Compose commands.
 - `backend/AGENTS.md` — backend service rules and verification.
 - `frontend/AGENTS.md` — frontend architecture, generated-client, and UI rules.
