@@ -270,22 +270,21 @@ def test_a_partial_log_takes_its_speakers_from_the_full_log() -> None:
 
 def test_speaker_rule_rides_the_status_block_only_when_replies_are_wrapped() -> None:
     base = AgentStatus(
-        max_tool_result_chars=1,
-        max_page_context_chars=1,
-        max_expression_chars=1,
-        output_limit_tokens=0,
+        tool_result_text_max_chars=1,
+        user_viewed_app_page_text_max_chars=1,
+        reply_output_max_tokens=0,
     )
-    assert render_agent_status(base).endswith("/>")
+    assert "<speaker_rule>" not in render_agent_status(base)
     with_rule = render_agent_status(
         AgentStatus(
-            max_tool_result_chars=1,
-            max_page_context_chars=1,
-            max_expression_chars=1,
-            output_limit_tokens=0,
+            tool_result_text_max_chars=1,
+            user_viewed_app_page_text_max_chars=1,
+            reply_output_max_tokens=0,
             speaker_rule=SPEAKER_RULE,
         )
     )
-    assert SPEAKER_RULE in with_rule and with_rule.endswith("</agent_status>")
+    assert f"<speaker_rule>{SPEAKER_RULE}</speaker_rule>" in with_rule
+    assert with_rule.endswith("</agent_status>")
 
 
 def test_stored_stacked_labels_render_clean_for_history_and_the_api() -> None:

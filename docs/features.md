@@ -378,10 +378,10 @@ the local overflow ladder, and the compaction threshold must stay below it. The
 budget estimate weights CJK characters at roughly 1.6 characters per token while
 ASCII text keeps the model catalog ratio, and the largest successful
 provider-reported `prompt_tokens` in the current context segment is used as a
-floor. `context_used` in the provider-only status block is therefore
+floor. `context_window_used_estimated_tokens` in the provider-only status block is therefore
 conservative, not a provider-exact token count. Each
 result is clipped independently at that per-result cap with a visible
-`[truncated]` marker; there is no turn-wide result budget or second summarization
+`<truncated />` element (the XML stays well-formed); there is no turn-wide result budget or second summarization
 call. A 100,000-character cap spans roughly twenty-five 4,000-character chunks.
 These are runtime settings, not code constants; see **Agent runtime settings**
 above. Eligible tool calls start together and execute through `asyncio.gather`

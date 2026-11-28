@@ -1030,8 +1030,8 @@ def test_plot_and_calculation_tools_are_in_catalog(client: TestClient) -> None:
     response = client.get("/api/v1/agent/tools")
     assert response.status_code == 200, response.text
     catalog = response.json()
-    assert catalog["prompt_version"] == "archive-agent-v23"
-    assert catalog["tools_version"] == "archive-tools-v22"
+    assert catalog["prompt_version"] == "archive-agent-v24"
+    assert catalog["tools_version"] == "archive-tools-v23"
 
     tools = {tool["name"]: tool for tool in catalog["tools"]}
     names = [tool["name"] for tool in catalog["tools"]]
@@ -1044,7 +1044,7 @@ def test_plot_and_calculation_tools_are_in_catalog(client: TestClient) -> None:
     assert calculate["parameters"]["required"] == ["expression"]
     expression_schema = calculate["parameters"]["properties"]["expression"]
     assert expression_schema["minLength"] == 1
-    assert expression_schema["maxLength"] == 300
+    assert expression_schema["maxLength"] == 2_000
     assert "Use this tool for every arithmetic step" in calculate["description"]
 
     render_plot = tools["render_plot"]

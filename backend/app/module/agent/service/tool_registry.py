@@ -54,7 +54,13 @@ from app.module.agent.domain.tool_catalog import (
     tool_catalog,
 )
 from app.module.agent.domain.web_source_domain import ephemeral_refs, web_ref
-from app.module.agent.domain.xml_domain import attributes, clip, xml_text
+from app.module.agent.domain.xml_domain import (
+    attributes,
+    clip,
+    clip_markup,
+    clipped_text,
+    xml_text,
+)
 from app.module.agent.exception.domain_error import (
     AgentCompanionUnavailableError,
     AgentError,
@@ -184,7 +190,7 @@ class AgentToolRegistry:
             return None, _error(
                 name,
                 "invalid_tool_arguments",
-                _format_validation(exc),
+                _format_validation(exc, name),
                 _elapsed_ms(started),
             )
         return parsed.model_dump(mode="json"), None
@@ -232,7 +238,7 @@ class AgentToolRegistry:
             return _error(
                 name,
                 "invalid_tool_arguments",
-                _format_validation(exc),
+                _format_validation(exc, name),
                 _elapsed_ms(started),
             )
         if spec.requires_confirmation and not approved:
@@ -292,7 +298,7 @@ class AgentToolRegistry:
             block, contributions = "", []
         archive_budget = max_chars - len(block)
         tool_truncated = len(content) > archive_budget
-        bounded = clip(content, archive_budget) + block
+        bounded = clip_markup(content, archive_budget, reason="tool_result_text_max_chars") + block
         if contributions:
             data = {**data, "lore": contribution_data(contributions)}
             if companion is not None:
@@ -417,13 +423,18 @@ async def _search_knowledge(
     result = await services.search_service.search(
         args.query,
         result_number=args.result_number,
-        include_history=args.include_history,
+        include_history=args.include_superseded,
     )
     content: list[str] = [
-        f"<summary>files={len(result.file_results)} "
-        f"memories={len(result.memory_results)} "
-        f"summaries={len(result.summary_results)} "
-        f"history={len(result.history_results)}</summary>"
+        _empty(
+            "result_counts",
+            {
+                "files": len(result.file_results),
+                "memories": len(result.memory_results),
+                "summaries": len(result.summary_results),
+                "history_messages": len(result.history_results),
+            },
+        )
     ]
     for file_result in result.file_results:
         content.append(
@@ -437,7 +448,7 @@ async def _search_knowledge(
                     "updated": file_result.update_time.isoformat(),
                 },
             )
-            + xml_text(clip(file_result.content, SOURCE_EXCERPT_LIMIT))
+            + clipped_text(file_result.content, SOURCE_EXCERPT_LIMIT)
             + _close("source")
         )
     for memory_result in result.memory_results:
@@ -451,7 +462,7 @@ async def _search_knowledge(
                     "updated": memory_result.update_time.isoformat(),
                 },
             )
-            + xml_text(clip(memory_result.content, SOURCE_EXCERPT_LIMIT))
+            + clipped_text(memory_result.content, SOURCE_EXCERPT_LIMIT)
             + _close("source")
         )
     speakers = await _history_speakers(
@@ -496,7 +507,7 @@ async def _search_knowledge(
                 coverage_end=coverage_end,
                 memory_count=summary_result.memory_count,
             )
-            + xml_text(clip(summary_result.content, SOURCE_EXCERPT_LIMIT))
+            + clipped_text(summary_result.content, SOURCE_EXCERPT_LIMIT)
             + _close("source")
         )
     data = {
@@ -573,7 +584,7 @@ async def _read_file(
                 "tokens": item.token_count,
             },
         )
-        + xml_text(clip(item.content, FILE_CHUNK_LIMIT))
+        + clipped_text(item.content, FILE_CHUNK_LIMIT)
         + _close("chunk")
         for item in result.chunks
     ]
@@ -623,7 +634,7 @@ async def _read_timeline(
         month=args.month,
         day=args.day,
         day_range=args.day_range,
-        include_history=args.include_history,
+        include_history=args.include_superseded,
     )
     events = result.events[:MAX_TIMELINE_EVENTS]
     rendered = []
@@ -642,7 +653,7 @@ async def _read_timeline(
             event_attributes["file_id"] = event.file_id
         if event.raw_file_path is not None:
             event_attributes["path"] = event.raw_file_path
-        body = xml_text(clip(event.content, 600))
+        body = clipped_text(event.content, 600)
         if event.kind == "summary":
             # A summary event is always marked as a compressed view; memory_count
             # comes from the timeline service via the summary row, and
@@ -681,7 +692,12 @@ async def _read_timeline(
                 "truncated": result.truncated,
             },
         )
-        + ("".join(rendered) if rendered else "<summary>No events in this range.</summary>")
+        + (
+            "".join(rendered)
+            if rendered
+            else "<no_events>No memories, summaries, or file updates fall in this "
+            "date range.</no_events>"
+        )
         + _close("timeline")
     )
     data = {
@@ -727,7 +743,7 @@ async def _read_path(
     directories = result.directories[:MAX_LISTED_ENTRIES]
     files = result.files[:MAX_LISTED_ENTRIES]
     content = (
-        _open("path", {"value": result.path, "fuzzy": result.fuzzy_search})
+        _open("path", {"value": result.path, "fuzzy_search": result.fuzzy_search})
         + "".join(
             _empty(
                 "directory",
@@ -746,7 +762,7 @@ async def _read_path(
                     "id": item.file_id,
                     "path": item.raw_file_path,
                     "name": item.file_name,
-                    "chunks": item.total_chunks,
+                    "total_chunks": item.total_chunks,
                     "size_bytes": item.size_bytes,
                 },
             )
@@ -833,7 +849,7 @@ def _history_element(
         attributes["relation"] = relation
     return (
         _open("history_message", attributes)
-        + xml_text(clip(message.content, limit))
+        + clipped_text(message.content, limit)
         + _close("history_message")
     )
 
@@ -899,15 +915,18 @@ async def _recall_my_memories(
     block: dict[str, object] = {"scope": args.scope, "companion": own.identity.name}
     if facts is not None:
         block.update(relationship_attributes(facts))
-    parts = [_open("my_memories", block)]
+    parts = [_open("recalled_memories", block)]
     guidance = (await own.guidance()).strip()
     if guidance:
         parts.append(_open("guidance", {}) + xml_text(guidance) + _close("guidance"))
     for memory in stories:
         parts.append(
-            _open("memory", {"kind": "story", "id": memory.id, "weight": memory.weight})
+            _open(
+                "librarian_memory",
+                {"kind": "story", "id": memory.id, "weight": memory.weight},
+            )
             + xml_text(memory.text)
-            + _close("memory")
+            + _close("librarian_memory")
         )
     said_data: list[dict[str, Any]] = []
     for message in said[:limit]:
@@ -915,17 +934,16 @@ async def _recall_my_memories(
         said_by = "you" if own_words else _speaker(message)
         parts.append(
             _open(
-                "memory",
+                "past_reply",
                 {
-                    "kind": "said",
                     "id": message.entry_id,
                     "said_by": said_by,
                     "conversation_id": message.conversation_id,
                     "time": message.created_at.isoformat(),
                 },
             )
-            + xml_text(clip(message.content, HISTORY_NEIGHBOR_EXCERPT_LIMIT))
-            + _close("memory")
+            + clipped_text(message.content, HISTORY_NEIGHBOR_EXCERPT_LIMIT)
+            + _close("past_reply")
         )
         said_data.append(
             {
@@ -937,7 +955,7 @@ async def _recall_my_memories(
                 "excerpt": _excerpt(message.content),
             }
         )
-    parts.append(_close("my_memories"))
+    parts.append(_close("recalled_memories"))
     data = {
         "scope": args.scope,
         "companion": {"ref": my_ref, "name": own.identity.name},
@@ -1056,7 +1074,7 @@ async def _save_memory(
                     "reason": item.deprecated_reason,
                 },
             )
-            + xml_text(clip(item.content, MEMORY_CONTENT_LIMIT))
+            + clipped_text(item.content, MEMORY_CONTENT_LIMIT)
             + _close("deprecated")
             for item in deprecated
         )
@@ -1078,7 +1096,7 @@ async def _save_memory(
     content = _memory_element("saved", result.memory)
     if result.deprecated:
         content += _empty(
-            "deprecated",
+            "deprecated_memories",
             {"ids": ",".join(str(item.memory_id) for item in result.deprecated)},
         )
     data = {
@@ -1446,7 +1464,9 @@ async def _web_fetch(
         )
         + xml_text(result.content)
         + "\n"
-        + _web_fetch_footer(result)
+        + _open("fetch_hint")
+        + xml_text(_web_fetch_footer(result))
+        + _close("fetch_hint")
         + _close("web_fetch")
     )
     data = {
@@ -1470,7 +1490,7 @@ async def _web_fetch(
 
 
 def _web_fetch_footer(result: WebFetchResponse) -> str:
-    """Render the plain-text continuation hint appended inside <web_fetch>.
+    """Return the plain-text continuation hint for the ``<fetch_hint>`` child.
 
     Pages are contiguous, so ``next_page`` is always exact when ``has_more`` is
     true. All values are integers from the service, so the footer cannot smuggle
@@ -1478,19 +1498,18 @@ def _web_fetch_footer(result: WebFetchResponse) -> str:
     """
     if result.page < 1 or result.page > result.total_pages:
         footer = (
-            f"[web_fetch: page {result.page} is past the end "
-            f"({result.total_pages} pages).]"
+            f"Page {result.page} is past the end; this URL has "
+            f"{result.total_pages} pages."
         )
     elif result.has_more:
         next_page = result.next_page or result.page + 1
         footer = (
-            f"[web_fetch: page {result.page}/{result.total_pages}. "
-            f"More content: call web_fetch again with page={next_page}.]"
+            f"Page {result.page} of {result.total_pages}. More content: call "
+            f"web_fetch again with page={next_page}."
         )
     else:
         footer = (
-            f"[web_fetch: page {result.page}/{result.total_pages}. "
-            "End of extracted content.]"
+            f"Page {result.page} of {result.total_pages}. End of extracted content."
         )
         if looks_structurally_incomplete(result.content):
             footer += (
@@ -1580,17 +1599,21 @@ def _memory_element(name: str, memory: MemorySchema) -> str:
                 "id": memory.memory_id,
                 "title": memory.title,
                 "status": memory.status,
-                "time": memory.update_time.isoformat(),
+                "updated": memory.update_time.isoformat(),
             },
         )
-        + xml_text(clip(memory.content, MEMORY_CONTENT_LIMIT))
+        + clipped_text(memory.content, MEMORY_CONTENT_LIMIT)
         + _close(name)
     )
 
 
 def _error(name: str, code: str, detail: str, duration_ms: int) -> ToolOutcome:
-    safe_detail = clip(" ".join(detail.split()), ERROR_DETAIL_LIMIT)
-    content = f"<error{attributes({'code': code})}>{xml_text(safe_detail)}</error>"
+    normalized = " ".join(detail.split())
+    safe_detail = clip(normalized, ERROR_DETAIL_LIMIT)
+    content = (
+        f"<error{attributes({'code': code})}>"
+        f"{clipped_text(normalized, ERROR_DETAIL_LIMIT)}</error>"
+    )
     return ToolOutcome(
         content=content,
         data={
@@ -1605,13 +1628,35 @@ def _error(name: str, code: str, detail: str, duration_ms: int) -> ToolOutcome:
     )
 
 
-def _format_validation(exc: ValidationError) -> str:
+def _format_validation(exc: ValidationError, tool_name: str) -> str:
+    """Explain each rejected argument in words the model can act on.
+
+    A too-long string states its length and the limit; an unknown argument says
+    it is not part of the tool's schema. A too-long calculate expression also
+    says to split the work, because that is the only fix.
+    """
     messages: list[str] = []
+    split_hint = False
     for error in exc.errors()[:8]:
         location = ".".join(str(part) for part in error.get("loc", ()))
-        message = str(error.get("msg", "invalid value"))
+        error_type = error.get("type")
+        context = error.get("ctx") or {}
+        value = error.get("input")
+        if error_type == "string_too_long" and isinstance(value, str):
+            message = (
+                f"is {len(value)} characters long; the maximum is "
+                f"{context.get('max_length')} characters"
+            )
+            split_hint = split_hint or (tool_name == "calculate" and location == "expression")
+        elif error_type == "extra_forbidden":
+            message = f"is not an argument of {tool_name}; use only the arguments in its schema"
+        else:
+            message = str(error.get("msg", "invalid value"))
         messages.append(f"{location}: {message}" if location else message)
-    return clip("; ".join(messages) or "Invalid tool arguments.", ERROR_DETAIL_LIMIT)
+    detail = "; ".join(messages) or "Invalid tool arguments."
+    if split_hint:
+        detail += ". Split the work into several calculate calls."
+    return clip(detail, ERROR_DETAIL_LIMIT)
 
 
 def _exception_code(exc: Exception) -> str:

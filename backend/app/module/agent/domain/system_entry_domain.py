@@ -13,6 +13,7 @@ copy.
 
 from typing import Any
 
+from app.module.agent.domain.agent_status_domain import agent_status_guide
 from app.module.agent.domain.companion_persona_domain import CompanionPersona
 from app.module.agent.domain.system_prompt_domain import SystemPromptSection
 from app.module.agent.domain.tool_catalog import (
@@ -28,6 +29,10 @@ from app.module.agent.domain.user_profile_domain import UserProfile
 # - <current_time> is appended after the user text by the agent service. The
 #   description here must match the actual assembly order or the model may
 #   misread the message boundary.
+# - The "The <agent_status> block" section is not a seed row: it is rendered from
+#   agent_status_domain.ATTRIBUTE_DESCRIPTIONS so it always matches the attribute
+#   names the running code sends. Changing it changes the frozen prefix of new
+#   conversations, so bump PROMPT_VERSION with it.
 # - <compressed_view> marks a periodic summary. The XML already carries
 #   view="compressed", memory_count, and coverage; the instruction is a second
 #   guard so the model does not quote a derived view as original text.
@@ -240,6 +245,10 @@ def build_system_data(
         # it so the provider never receives a heading with no content.
         if section.body.strip()
     ]
+    # The runtime-protocol explanation of the per-request <agent_status>
+    # attributes is code, not an editable seed row: it must match the names the
+    # running code renders, so it is frozen with every new conversation.
+    rendered_sections.append(agent_status_guide())
     if user_profile is not None and user_profile.has_content:
         rendered_sections.append(
             {

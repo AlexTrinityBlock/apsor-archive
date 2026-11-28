@@ -11,6 +11,7 @@ from typing import Any, cast
 
 from pydantic import BaseModel
 
+from app.module.agent.domain.calculation_domain import MAX_EXPRESSION_CHARS
 from app.module.agent.domain.tool_args import (
     CalculateArgs,
     CompanionActionArgs,
@@ -49,7 +50,13 @@ from app.module.agent.domain.tool_args import (
 # the persona section, and tells the model about recall_my_memories.
 # v22 replaces "cite the url" with short web ids: cite a web page inline as
 # [web:wN], never by pasting a bare url, and never mix web ids with archive labels.
-PROMPT_VERSION = "archive-agent-v23"
+# v23 makes the seeded Identity and Instructions sections search the web and the
+# archive in parallel and adds part_of_day to the current_time guidance.
+# v24 freezes one code-defined "The <agent_status> block" section after the
+# editable sections: it explains every per-request status attribute (what it
+# measures, its unit, what to do near the limit) once, so the trailing block
+# carries only explicit names and values.
+PROMPT_VERSION = "archive-agent-v24"
 # v6 replaced web_fetch's line-offset pagination with server-defined pages. v7
 # makes ``objective`` a required web_search field in the model-facing schema
 # while keeping it optional on the validation model, so conversations frozen on
@@ -78,9 +85,39 @@ PROMPT_VERSION = "archive-agent-v23"
 # weight, and stops search_knowledge from carrying lore.
 # v21 gives every web_search result and web_fetch page a short id (id="w3",
 # stable per conversation) and tells the model to cite it as [web:w3].
-TOOLS_VERSION = "archive-tools-v22"
+# v22 aligns the web_search, web_fetch, and search_knowledge descriptions with
+# the web-first, parallel search guidance of archive-agent-v23.
+# v23 makes model-facing text explicit and the context strict XML: every
+# argument has a description that says what it controls (ranges say "on each
+# side", dates say which end of the window they are); search_knowledge and
+# read_timeline expose include_superseded instead of the misleading
+# include_history (the old name still validates for frozen conversations); the
+# calculate description states its expression cap, which left the per-request
+# agent_status block and rose from 300 to 2,000 characters (long sums fit; the
+# evaluator walks operator chains iteratively, refuses oversized integer
+# products early, and reports deep nesting as a clean error). From v23 on, a
+# replayed reply wrapper keeps a CDATA body when the text has markup characters
+# (strict_context_xml); conversations frozen earlier keep the legacy bytes.
+TOOLS_VERSION = "archive-tools-v23"
+# The first tools version whose conversations replay strict, well-formed XML
+# context wrappers. Earlier conversations keep their legacy rendering so their
+# replayed history, and the provider prompt cache, stay byte-identical.
+STRICT_CONTEXT_XML_TOOLS_VERSION = 23
+_TOOLS_VERSION_PREFIX = "archive-tools-v"
 
 PLOT_TOOL_NAME = "render_plot"
+
+
+def strict_context_xml(tools_version: str | None) -> bool:
+    """Return whether a conversation frozen at ``tools_version`` replays strict XML.
+
+    An unknown or legacy version string returns ``False`` so an old
+    conversation's history renders exactly as before.
+    """
+    if not tools_version or not tools_version.startswith(_TOOLS_VERSION_PREFIX):
+        return False
+    number = tools_version.removeprefix(_TOOLS_VERSION_PREFIX)
+    return number.isdigit() and int(number) >= STRICT_CONTEXT_XML_TOOLS_VERSION
 
 
 @dataclass(frozen=True)
@@ -215,7 +252,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "fabs; constants pi, e, tau. `%` is modulo, not percent; write 15% "
             "as 15/100. Do not use variables, strings, attributes, or symbolic "
             "algebra. If a calculation has several steps, call the tool once "
-            "per step or combine them with parentheses."
+            "per step or combine them with parentheses. The expression may be at "
+            f"most {MAX_EXPRESSION_CHARS} characters; split longer work into several "
+            "calls."
         ),
         args_model=CalculateArgs,
     ),

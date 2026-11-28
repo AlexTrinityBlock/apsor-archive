@@ -25,7 +25,10 @@ from simpleeval import (
 
 from app.module.agent.exception.domain_error import AgentError
 
-MAX_EXPRESSION_CHARS = 300
+# The single source of the calculate expression cap: the argument model's
+# ``max_length`` (and so the schema's ``maxLength``), the tool description, and
+# the evaluator's own check all read it.
+MAX_EXPRESSION_CHARS = 2_000
 MAX_EXPONENT = 10_000
 MAX_POWER_BITS = 100_000
 MAX_RESULT_BITS = 100_000
@@ -57,6 +60,27 @@ _ALLOWED_NODES: tuple[type[ast.AST], ...] = (
 _SAFE_CONSTANTS: dict[str, float] = {"pi": math.pi, "e": math.e, "tau": math.tau}
 
 
+INVALID_EXPRESSION_MESSAGE = (
+    "the expression is invalid. Use only numbers, the operators + - * / // % **, "
+    "parentheses, and the functions and constants listed in the calculate tool "
+    "description."
+)
+
+
+TOO_DEEP_MESSAGE = (
+    "the expression is nested too deeply. Use fewer nested parentheses, functions, "
+    "or ** operators per call, or split the work into several calculate calls."
+)
+
+
+def too_long_message(length: int) -> str:
+    """Explain the expression cap and what to do instead."""
+    return (
+        f"the expression has {length} characters; the maximum is "
+        f"{MAX_EXPRESSION_CHARS}. Split the work into several calculate calls."
+    )
+
+
 class CalculationError(AgentError):
     """An expression that is invalid, too large, or not a finite number."""
 
@@ -78,9 +102,9 @@ def evaluate_expression(expression: str) -> CalculationResult:
     """
     source = expression.strip()
     if not source:
-        raise CalculationError("expression is empty.")
+        raise CalculationError("the expression is empty.")
     if len(source) > MAX_EXPRESSION_CHARS:
-        raise CalculationError("expression is too long.")
+        raise CalculationError(too_long_message(len(source)))
     tree = _parse(source)
     try:
         value = _SafeEvaluator().eval(source, previously_parsed=tree.body)
@@ -91,9 +115,11 @@ def evaluate_expression(expression: str) -> CalculationResult:
     except OverflowError as exc:
         raise CalculationError("the result is too large.") from exc
     except (InvalidExpression, FeatureNotAvailable) as exc:
-        raise CalculationError("expression is invalid.") from exc
-    except (ArithmeticError, RecursionError, TypeError, ValueError) as exc:
-        raise CalculationError("expression is invalid.") from exc
+        raise CalculationError(INVALID_EXPRESSION_MESSAGE) from exc
+    except RecursionError as exc:
+        raise CalculationError(TOO_DEEP_MESSAGE) from exc
+    except (ArithmeticError, TypeError, ValueError) as exc:
+        raise CalculationError(INVALID_EXPRESSION_MESSAGE) from exc
     normalized = _normalize_result(value)
     return CalculationResult(
         expression=source,
@@ -114,6 +140,7 @@ class _SafeEvaluator(SimpleEval):
         # simpleeval dispatches ``ast.Pow`` through its operator table; it has
         # no ``_eval_power`` hook, so the guarded implementation is bound here.
         self.operators[ast.Pow] = self._power
+        self.operators[ast.Mult] = self._multiply
         # simpleeval has no list/tuple node by default. The parser only admits
         # literal numbers inside them, so these handlers stay numeric.
         self.nodes[ast.List] = self._eval_numeric_sequence
@@ -122,6 +149,39 @@ class _SafeEvaluator(SimpleEval):
     def _eval_numeric_sequence(self, node: Any) -> list[int | float]:
         """Evaluate a literal list/tuple whose items the parser already checked."""
         return [element.value for element in node.elts]
+
+    def _eval_binop(self, node: Any) -> Any:
+        """Evaluate a left-leaning operator chain without recursing down it.
+
+        ``1 + 2 + ... + n`` parses as a left-nested chain as deep as it has
+        terms, so a plain recursive walk would hit the recursion limit on a
+        long but ordinary sum. The chain's left spine is walked iteratively;
+        only right operands (each a short sub-expression) recurse.
+        """
+        chain: list[Any] = []
+        current = node
+        while isinstance(current, ast.BinOp):
+            chain.append(current)
+            current = current.left
+        value = self._eval(current)
+        for binop in reversed(chain):
+            value = self.operators[type(binop.op)](value, self._eval(binop.right))
+        return value
+
+    @staticmethod
+    def _multiply(left: Any, right: Any) -> Any:
+        """Refuse an integer product larger than the result cap before computing it.
+
+        A long chain of large factors would otherwise build a multi-megabit
+        intermediate integer only to be rejected at the end.
+        """
+        if (
+            type(left) is int
+            and type(right) is int
+            and left.bit_length() + right.bit_length() > MAX_RESULT_BITS + 1
+        ):
+            raise NumberTooHigh("the result is too large")
+        return left * right
 
     def _power(self, base: Any, exponent: Any) -> Any:
         """Reject an exponent that would allocate an enormous integer."""
@@ -232,8 +292,15 @@ def _parse(source: str) -> ast.Expression:
     """Parse ``source`` as one expression and enforce the AST allowlist."""
     try:
         tree = ast.parse(source, mode="eval")
-    except (SyntaxError, ValueError, RecursionError) as exc:
-        raise CalculationError("expression is invalid.") from exc
+    except RecursionError as exc:
+        raise CalculationError(TOO_DEEP_MESSAGE) from exc
+    except SyntaxError as exc:
+        # CPython's parser caps nesting ("too many nested parentheses").
+        if "too many nested" in str(exc.msg):
+            raise CalculationError(TOO_DEEP_MESSAGE) from exc
+        raise CalculationError(INVALID_EXPRESSION_MESSAGE) from exc
+    except ValueError as exc:
+        raise CalculationError(INVALID_EXPRESSION_MESSAGE) from exc
     # A whitelisted function name is only legal as the ``func`` of a call; the
     # same identifier used as a bare value stays rejected like any other name.
     call_functions = {
@@ -243,27 +310,27 @@ def _parse(source: str) -> ast.Expression:
     }
     for node in ast.walk(tree):
         if not isinstance(node, _ALLOWED_NODES):
-            raise CalculationError("expression is invalid.")
+            raise CalculationError(INVALID_EXPRESSION_MESSAGE)
         if isinstance(node, ast.Constant):
             # ``type`` rather than ``isinstance`` so bool and complex literals
             # (both subclasses or numeric lookalikes) never slip through.
             if type(node.value) not in (int, float):
-                raise CalculationError("expression is invalid.")
+                raise CalculationError(INVALID_EXPRESSION_MESSAGE)
         elif isinstance(node, ast.Name):
             if node.id not in _SAFE_CONSTANTS and id(node) not in call_functions:
-                raise CalculationError("expression is invalid.")
+                raise CalculationError(INVALID_EXPRESSION_MESSAGE)
         elif isinstance(node, ast.Call):
             if not isinstance(node.func, ast.Name) or node.func.id not in _SAFE_FUNCTIONS:
-                raise CalculationError("expression is invalid.")
+                raise CalculationError(INVALID_EXPRESSION_MESSAGE)
             if node.keywords:
-                raise CalculationError("expression is invalid.")
+                raise CalculationError(INVALID_EXPRESSION_MESSAGE)
         elif isinstance(node, (ast.List, ast.Tuple)):
             if any(
                 not isinstance(element, ast.Constant)
                 or type(element.value) not in (int, float)
                 for element in node.elts
             ):
-                raise CalculationError("expression is invalid.")
+                raise CalculationError(INVALID_EXPRESSION_MESSAGE)
     return tree
 
 
