@@ -15,6 +15,7 @@ import {
 } from "../tool-preview";
 import { readToolOutput, type ToolOutput } from "../tool-output";
 import { toolStepLabel } from "../tool-label";
+import { MemoryStepCard } from "./MemoryStepCard";
 import { PlotBlock } from "./PlotBlock";
 import { PlotSummary } from "./PlotSummary";
 import { ResourceCard } from "./ResourceCard";
@@ -457,7 +458,25 @@ function ToolOutputBlock({
 }
 
 /** One readable tool step shared by persisted history and the live stream. */
-export function ToolStepCard({
+export function ToolStepCard(props: ToolStepCardProps) {
+  // A memory write reads as its own short block: what is remembered and
+  // whether it landed, in the same place as every other tool step.
+  if (props.meta.tool === "save_memory") {
+    return (
+      <MemoryStepCard
+        meta={props.meta}
+        step={props.step}
+        entryId={props.entryId}
+        callId={props.callId}
+        selected={props.selected}
+        onSelect={props.onSelect}
+      />
+    );
+  }
+  return <GenericToolStepCard {...props} />;
+}
+
+function GenericToolStepCard({
   meta,
   step = null,
   entryId = null,

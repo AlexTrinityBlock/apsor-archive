@@ -623,13 +623,19 @@ same user entry, does not append a duplicate message, and is disabled while a
 stream is active. A `409 agent_run_not_retryable` response triggers a transcript
 refetch so the stale action disappears; a retry may hit the same budget again.
 
-When a run pauses for `save_memory`, a persisted approval card appears in the
-thread and in the dock. It shows the proposed memory, supersedes/occurred-at
-context, the write risk, and **Approve write** / **Reject** actions. The card is
-loaded from the durable approvals endpoint, so it survives a reload, and it is
-disabled while a resolution streams or the thread is archived. Approve resumes
-the run and appends the real tool result; Reject appends `memory_rejected` and
-never writes.
+When a run pauses for `save_memory`, a **Save this memory?** block appears in
+the thread in stream order, styled like the other tool steps. It shows the
+proposed memory, with supersedes/occurred-at context and the write risk in its
+collapsed details, and offers **Save memory** / **Reject**. The block is loaded
+from the durable approvals endpoint, so it survives a reload, and it is disabled
+while another stream runs or the thread is archived. Pressing a decision never
+covers the screen: the block leaves at once and the resumed turn continues
+below it, starting with the write as a quiet **Saving memory** step that turns
+into **Saved memory** when it lands. Success adds nothing more. If the write
+fails, the same step reads **Memory not saved**, and the agent receives that
+failure as the call's tool result, appended after the earlier context, so it
+knows the memory was not stored. Reject appends `memory_rejected` and never
+writes.
 
 The same desk exposes **Compact** and **Clear** for the active context. Compact
 is immediate; Clear asks for one inline confirmation. Both are disabled while a

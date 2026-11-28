@@ -25,6 +25,8 @@ interface AssistantEntryProps {
   readonly copyAction?: ReactNode;
   /** A linked result entry is rendered right after this step. */
   readonly hasToolStep?: boolean;
+  /** Calls represented by an approval block or the live turn instead. */
+  readonly approvalCallIds?: ReadonlySet<string>;
   readonly selectedTraceId?: string | null;
   readonly onSelectTrace?: (traceId: string) => void;
   readonly onOpenCitation?: (token: CitationToken) => void;
@@ -69,6 +71,7 @@ export function AssistantEntry({
   action,
   copyAction,
   hasToolStep = false,
+  approvalCallIds,
   selectedTraceId = null,
   onSelectTrace,
   onOpenCitation,
@@ -80,7 +83,10 @@ export function AssistantEntry({
   const usage = usageRows(meta.usage);
   // A call whose result entry is in the transcript is rendered by that entry.
   // Only a call that never produced one keeps a compact waiting chip here.
-  const pendingCalls = calls.filter((call) => !toolResults.has(call.id));
+  // A call awaiting approval is shown by its approval block, not a chip.
+  const pendingCalls = calls.filter(
+    (call) => !toolResults.has(call.id) && !approvalCallIds?.has(call.id),
+  );
 
   let body: ReactNode = null;
   if (text.length > 0) {
@@ -93,7 +99,12 @@ export function AssistantEntry({
         />
       </div>
     );
-  } else if (pendingCalls.length === 0 && !hasToolStep && !meta.error) {
+  } else if (
+    pendingCalls.length === 0 &&
+    !hasToolStep &&
+    !meta.error &&
+    calls.length === 0
+  ) {
     body = (
       <p className="chat-turn__silent">{t("chat.assistant.silent")}</p>
     );

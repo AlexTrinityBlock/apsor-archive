@@ -8,6 +8,7 @@ import {
   coalesceDeltas,
   createStreamView,
   isDeltaEvent,
+  seedResolvedApproval,
 } from "./stream-reducer";
 
 const start: AgentStreamEvent = {
@@ -101,5 +102,66 @@ describe("delta coalescing", () => {
     expect(isDeltaEvent(text("a"))).toBe(true);
     expect(isDeltaEvent(reasoning("a"))).toBe(true);
     expect(isDeltaEvent(start)).toBe(false);
+  });
+});
+
+describe("resolved approval seed", () => {
+  const approved = {
+    runId: 7,
+    callId: "call-mem",
+    name: "save_memory",
+    arguments: { content: "Grandma's recipe uses rice wine." },
+    decision: "approve" as const,
+  };
+
+  function toolEnd(status: string, errorCode: string | null): AgentStreamEvent {
+    return {
+      type: "tool_end",
+      data: {
+        entry_id: 42,
+        tool_call_id: "call-mem",
+        name: "save_memory",
+        status,
+        resource: null,
+        data: null,
+        duration_ms: 12,
+        error_code: errorCode,
+      },
+    };
+  }
+
+  test("shows an approved write as a pending step before any event", () => {
+    const state = seedResolvedApproval(createStreamView(1, "", [], null), approved);
+    expect(state.runId).toBe(7);
+    expect(state.segments).toHaveLength(1);
+    const tool = state.segments[0]?.toolCalls[0];
+    expect(tool?.id).toBe("call-mem");
+    expect(tool?.status).toBe("running");
+    expect(tool?.arguments).toEqual(approved.arguments);
+  });
+
+  test("settles the seeded step in place and keeps resumed steps after it", () => {
+    const seeded = seedResolvedApproval(createStreamView(1, "", [], null), approved);
+    const state = [toolEnd("error", "tool_execution_failed"), start, text("next")].reduce(
+      applyStreamEvent,
+      seeded,
+    );
+    expect(state.segments).toHaveLength(2);
+    const tool = state.segments[0]?.toolCalls[0];
+    expect(tool?.status).toBe("error");
+    expect(tool?.errorCode).toBe("tool_execution_failed");
+    expect(tool?.arguments).toEqual(approved.arguments);
+    expect(state.toolCalls).toHaveLength(1);
+    expect(state.segments[1]?.text).toBe("next");
+  });
+
+  test("a rejection seeds only the run id", () => {
+    const state = seedResolvedApproval(createStreamView(1, "", [], null), {
+      ...approved,
+      decision: "reject",
+    });
+    expect(state.runId).toBe(7);
+    expect(state.segments).toHaveLength(0);
+    expect(state.toolCalls).toHaveLength(0);
   });
 });

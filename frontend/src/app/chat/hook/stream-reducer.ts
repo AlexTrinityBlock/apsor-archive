@@ -289,6 +289,46 @@ export function createStreamView(
   };
 }
 
+/** The tool call a pressed approval resumes, known before any server event. */
+export interface ResolvedApprovalSeed {
+  readonly runId: number;
+  readonly callId: string;
+  readonly name: string;
+  readonly arguments: JsonRecord | null;
+  readonly decision: "approve" | "reject";
+}
+
+/**
+ * Show a resolved approval in the live turn the moment it is pressed.
+ *
+ * The run id comes from the approval, so approvals still open on the same run
+ * keep their place after the live turn. An approved write appears at once as
+ * a pending tool step; the server's `tool_end` for the same call id settles it
+ * in place, and the resumed steps follow it in stream order. A rejection has
+ * nothing to wait for, so only the run id is seeded.
+ */
+export function seedResolvedApproval(
+  view: ChatStreamView,
+  seed: ResolvedApprovalSeed,
+): ChatStreamView {
+  const withRun: ChatStreamView = { ...view, runId: seed.runId };
+  if (seed.decision !== "approve") {
+    return withRun;
+  }
+  const patch = {
+    name: seed.name,
+    arguments: seed.arguments,
+    status: "running",
+  } as const;
+  return {
+    ...withSegments(
+      withRun,
+      updateSegmentTool(withRun.segments, seed.callId, patch),
+    ),
+    toolCalls: upsertTool(withRun.toolCalls, seed.callId, patch),
+  };
+}
+
 /** Token-sized events that may be buffered until the next animation frame. */
 export function isDeltaEvent(event: AgentStreamEvent): boolean {
   return event.type === "message_delta" || event.type === "reasoning_delta";
