@@ -6,10 +6,17 @@ that is appended after the message text when the message is created. The server
 supplies authoritative UTC; the browser supplies its IANA timezone (or a fixed
 offset as a fallback). Historical blocks are immutable, so retries never rewrite
 the provider prefix.
+
+The block is strict XML with one child per fact (``<utc>``, ``<timezone>`` with
+``utc_offset`` and ``source`` attributes, ``<local>``, ``<part_of_day>``). It is
+rendered once when the user entry is written, so entries stored before this
+shape keep their original bytes on replay.
 """
 
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from app.module.agent.domain.xml_domain import attributes, xml_text
 
 
 def _offset_label(offset: timedelta) -> str:
@@ -67,12 +74,14 @@ def current_time_block(
     utc_now = now.astimezone(UTC)
     local_now = utc_now.astimezone(resolved)
     offset = local_now.utcoffset() or timedelta(0)
-    return (
-        "<current_time>\n"
-        f"utc: {utc_now.isoformat(timespec='seconds').replace('+00:00', 'Z')}\n"
-        f"timezone: {label} ({_offset_label(offset)})\n"
-        f"timezone_source: {source}\n"
-        f"local: {local_now.isoformat(timespec='seconds')}\n"
-        f"part_of_day: {part_of_day(local_now.hour)}\n"
-        "</current_time>"
+    timezone_attrs = attributes({"utc_offset": _offset_label(offset), "source": source})
+    return "\n".join(
+        [
+            "<current_time>",
+            f"<utc>{utc_now.isoformat(timespec='seconds').replace('+00:00', 'Z')}</utc>",
+            f"<timezone{timezone_attrs}>{xml_text(label)}</timezone>",
+            f"<local>{local_now.isoformat(timespec='seconds')}</local>",
+            f"<part_of_day>{part_of_day(local_now.hour)}</part_of_day>",
+            "</current_time>",
+        ]
     )

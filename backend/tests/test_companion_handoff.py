@@ -69,7 +69,7 @@ def test_switch_injects_the_new_persona_once_and_stamps_the_new_speaker(
     # The model sees the handoff on that user message.
     sent = _sent_messages(second)
     user_texts = [m["content"] for m in sent if m.get("role") == "user"]
-    assert any("<companion_handoff>" in str(text) for text in user_texts)
+    assert any("<companion_handoff kind=\"switch\"" in str(text) for text in user_texts)
 
     # Not repeated on the next turn; the handoff stays in history only once.
     third = _turn(client, conversation_id, "Thanks.", "You are welcome.")
@@ -80,7 +80,7 @@ def test_switch_injects_the_new_persona_once_and_stamps_the_new_speaker(
     handoffs = [
         m
         for m in sent
-        if m.get("role") == "user" and "<companion_handoff>" in str(m.get("content"))
+        if m.get("role") == "user" and "<companion_handoff " in str(m.get("content"))
     ]
     assert len(handoffs) == 1
     # Every reply is wrapped with who said it, Atlas's own included.
@@ -176,7 +176,8 @@ def test_current_companion_prefers_the_latest_switch() -> None:
     assert current_companion(system, off) is None
     persona = CompanionPersona(ref="preset:quill", name="Quill", locale="en", content="P")
     text = render_handoff(persona, "Vellum")
-    assert text.startswith("<companion_handoff>") and "\nP\n" in text
+    assert text.startswith('<companion_handoff kind="switch"')
+    assert "<persona>\nP\n</persona>" in text
 
 
 def test_after_a_switch_her_own_memories_belong_to_the_new_companion(client: TestClient) -> None:

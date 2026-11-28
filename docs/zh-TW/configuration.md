@@ -185,10 +185,10 @@
 也沒有位移需要計算：先呼叫 `page=1`，再呼叫 `page=2`，依此類推直到
 `has_more=false`。每筆結果都會回報 `page`/`total_pages`、`page_chars`、
 `total_chars`、`has_more`、`next_page` 與 `source_truncated`，且本文結尾
-會有一段純文字頁尾，例如：
+會有一個 `<fetch_hint>` 元素，例如：
 
-```text
-[web_fetch: page 1/2. More content: call web_fetch again with page=2.]
+```xml
+<fetch_hint>Page 1 of 2. More content: call web_fetch again with page=2.</fetch_hint>
 ```
 
 每當 `has_more=true` 時，`next_page` 都是精確的。串接每一頁會恰好涵蓋

@@ -211,10 +211,10 @@ page never exceeds its budget and always contains at least one line. There are n
 and no offsets to compute: call `page=1`, then `page=2`, and so on until
 `has_more=false`. Each result reports `page`/`total_pages`, `page_chars`,
 `total_chars`, `has_more`, `next_page`, and `source_truncated`, and the body ends
-with a plain-text footer such as:
+with a `<fetch_hint>` element such as:
 
-```text
-[web_fetch: page 1/2. More content: call web_fetch again with page=2.]
+```xml
+<fetch_hint>Page 1 of 2. More content: call web_fetch again with page=2.</fetch_hint>
 ```
 
 `next_page` is exact whenever `has_more=true`. Concatenating every page covers

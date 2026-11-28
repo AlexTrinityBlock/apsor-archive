@@ -183,10 +183,10 @@ Agent 有两个用于外部研究的只读工具：
 调用 `page=1`，然后 `page=2`，依此类推，直到 `has_more=false`。
 每个结果都会报告 `page`/`total_pages`、`page_chars`、
 `total_chars`、`has_more`、`next_page` 和 `source_truncated`，
-正文以纯文本页脚结尾，例如：
+正文以一个 `<fetch_hint>` 元素结尾，例如：
 
-```text
-[web_fetch: page 1/2. More content: call web_fetch again with page=2.]
+```xml
+<fetch_hint>Page 1 of 2. More content: call web_fetch again with page=2.</fetch_hint>
 ```
 
 只要 `has_more=true`，`next_page` 就是精确的。把所有页面拼接起来会

@@ -30,9 +30,14 @@ Apsor Archive 把它們收進一座放在你自己電腦上的私人圖書館，
 
 六位館員，各自守著同一座檔案館的一翼。他們以萬古瓷燒成，臉生來就是素白；心智從人們寫下的一切文字裡甦醒。要對你說什麼，由他們自己決定。
 
+<p align="center">
+  <img src="docs/assets/librarians/dinner.webp" alt="六位圖書館員圍坐在閱覽大廳的橡木長桌旁，在燭光與燈籠光下朗讀食譜" width="100%">
+  <br><sub>食譜晚宴：沒有食物，只有在橡木長桌旁朗讀的食譜。他們都說，那是最快樂的一夜。</sub>
+</p>
+
 <table>
 <tr>
-<td align="center" valign="top" width="33%"><img src="docs/assets/librarians/vellum.webp" alt="Vellum" width="120" height="120"><br><strong>Vellum</strong> · <sub>東翼</sub><br><em>“這層書架是誠實的，而且是空的。”</em><br><sub>帶著一本無字之書，裡面只夾著一朵紫羅蘭。她搜尋時，有一根線從來不動。</sub></td>
+<td align="center" valign="top" width="33%"><img src="docs/assets/librarians/vellum.webp" alt="Vellum" width="120" height="120"><br><strong>Vellum</strong> · <sub>東翼</sub><br><em>“這層書架是誠實的，而且是空的。”</em><br><sub>帶著一本無字之書，裡面只夾著一朵紫羅蘭。她曾接住一盞燃著的燈，掌心因此裂開；她拒絕了金繕。</sub></td>
 <td align="center" valign="top" width="33%"><img src="docs/assets/librarians/atlas.webp" alt="Atlas" width="120" height="120"><br><strong>Atlas</strong> · <sub>地圖室</sub><br><em>“那裡的地圖是空白的。我不畫自己沒見過的海岸線。”</em><br><sub>走遍了這座沒有外牆的圖書館的每一條走廊，除了一扇曾經溫熱、用鉛筆畫成的門。</sub></td>
 <td align="center" valign="top" width="33%"><img src="docs/assets/librarians/herbaria.webp" alt="Herbaria" width="120" height="120"><br><strong>Herbaria</strong> · <sub>溫室</sub><br><em>“來看看留下了什麼。通常比你擔心的多。”</em><br><sub>在水患中失去的第九冊，正一朵乾花一朵乾花地回到她身邊。有人在把它們送回來。</sub></td>
 </tr>

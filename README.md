@@ -34,9 +34,14 @@ you the page, and, now and then, remember something of their own.
 
 Six of them, each keeping a wing of the same archive. Fired from aeon-porcelain with faces left blank by design, woken by everything people ever wrote, and free to choose what they tell you.
 
+<p align="center">
+  <img src="docs/assets/librarians/dinner.webp" alt="The six librarians at the long oak table in the Reading Hall, reading recipes aloud by candle and lantern light" width="100%">
+  <br><sub>The Dinner of Recipes: no food, only recipes read aloud at the long oak table. They all call it their happiest night.</sub>
+</p>
+
 <table>
 <tr>
-<td align="center" valign="top" width="33%"><img src="docs/assets/librarians/vellum.webp" alt="Vellum" width="120" height="120"><br><strong>Vellum</strong> · <sub>East Wing</sub><br><em>“This shelf is honest, and it is empty.”</em><br><sub>Carries a book with no words in it and one pressed violet. One of her threads never moves when she searches.</sub></td>
+<td align="center" valign="top" width="33%"><img src="docs/assets/librarians/vellum.webp" alt="Vellum" width="120" height="120"><br><strong>Vellum</strong> · <sub>East Wing</sub><br><em>“This shelf is honest, and it is empty.”</em><br><sub>Carries a book with no words in it and one pressed violet. Her palm cracked catching a burning lamp; she refused to have it mended in gold.</sub></td>
 <td align="center" valign="top" width="33%"><img src="docs/assets/librarians/atlas.webp" alt="Atlas" width="120" height="120"><br><strong>Atlas</strong> · <sub>Map Room</sub><br><em>“The map is blank there. I won’t draw a coastline I haven’t seen.”</em><br><sub>Has mapped every corridor of a library with no outer wall, except a pencilled door that was once warm.</sub></td>
 <td align="center" valign="top" width="33%"><img src="docs/assets/librarians/herbaria.webp" alt="Herbaria" width="120" height="120"><br><strong>Herbaria</strong> · <sub>Glasshouse</sub><br><em>“Let’s see what kept. More than you feared, usually.”</em><br><sub>A lost folio of someone’s bouquets is coming back to her, one dried flower at a time. Someone is returning them.</sub></td>
 </tr>

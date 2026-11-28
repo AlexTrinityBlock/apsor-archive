@@ -83,8 +83,8 @@ READ_USAGE = {
     "prompt_cache_hit_tokens": 22,
     "prompt_cache_miss_tokens": 7,
 }
-PROMPT_VERSION = "archive-agent-v23"
-TOOLS_VERSION = "archive-tools-v22"
+PROMPT_VERSION = "archive-agent-v24"
+TOOLS_VERSION = "archive-tools-v23"
 PAGE_KEY = "/library"
 PAGE_PATH = "/library"
 PAGE_TITLE = "File Library"
@@ -135,16 +135,15 @@ def _agent_status_attributes(request: Any) -> dict[str, str]:
 def _agent_status_snapshot(*, retry_notice: str | None = None) -> AgentStatus:
     """Build a fixed status snapshot so two renders can be compared byte for byte."""
     return AgentStatus(
-        max_tool_result_chars=100_000,
-        max_page_context_chars=6_000,
-        max_expression_chars=300,
-        output_limit_tokens=10_000,
+        tool_result_text_max_chars=100_000,
+        user_viewed_app_page_text_max_chars=6_000,
+        reply_output_max_tokens=10_000,
         retry_notice=retry_notice,
-        context_used=42_000,
-        context_limit=1_000_000,
-        context_remaining=958_000,
-        compaction_at=75_000,
-        compaction_in=33_000,
+        context_window_used_estimated_tokens=42_000,
+        context_window_limit_tokens=1_000_000,
+        context_window_remaining_tokens=958_000,
+        auto_compaction_threshold_tokens=75_000,
+        tokens_until_auto_compaction=33_000,
     )
 
 
@@ -295,10 +294,10 @@ class FakeWebResearchService:
 
 
 def _web_fetch_body(xml: str) -> str:
-    """Return the Markdown body between the <web_fetch> tag and the footer."""
+    """Return the Markdown body between the <web_fetch> tag and its <fetch_hint>."""
     open_start = xml.index("<web_fetch ")
     body_start = xml.index(">", open_start) + 1
-    footer_start = xml.rindex("\n[web_fetch:")
+    footer_start = xml.rindex("\n<fetch_hint>")
     return xml[body_start:footer_start]
 
 
@@ -528,12 +527,14 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     system_data = system_entry["data"]
     assert system_data["prompt_version"] == PROMPT_VERSION
     assert system_data["tools_version"] == TOOLS_VERSION
-    # The account's default companion persona follows the four seeded rows.
+    # The code-defined agent_status guide follows the four seeded rows, and the
+    # account's default companion persona comes last.
     assert [section["name"] for section in system_data["sections"]] == [
         "system_prompt:1",
         "system_prompt:2",
         "system_prompt:3",
         "system_prompt:4",
+        "agent_status_guide",
         "companion_persona",
     ]
     assert system_data["companion"]["ref"] == "preset:vellum"
@@ -589,7 +590,8 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
             "role": "user",
             "content": (
                 f'<page_context key="{PAGE_KEY}" path="{PAGE_PATH}" '
-                f'title="{PAGE_TITLE}"><text>{PAGE_TEXT}</text></page_context>'
+                f'title="{PAGE_TITLE}" source="page_the_user_is_viewing_in_the_app" '
+                f'truncated="false"><text>{PAGE_TEXT}</text></page_context>'
             ),
         }
     ]
@@ -668,10 +670,11 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     assert PAGE_TEXT in first_request.messages[1]["content"]
     timed_question = first_request.messages[2]["content"]
     assert timed_question.startswith(first_question)
-    assert "utc: " in timed_question
-    assert "timezone: Asia/Taipei (UTC+08:00)" in timed_question
-    assert "timezone_source: browser" in timed_question
-    assert "local: " in timed_question
+    assert "<utc>" in timed_question
+    assert (
+        '<timezone utc_offset="UTC+08:00" source="browser">Asia/Taipei</timezone>'
+    ) in timed_question
+    assert "<local>" in timed_question
     assert "<current_time>" in timed_question
 
     first_detail = client.get(f"/api/v1/agent/conversations/{conversation_id}").json()
@@ -2338,6 +2341,7 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
         "system_prompt:2",
         "system_prompt:3",
         "system_prompt:4",
+        "agent_status_guide",
         "user_profile",
         "companion_persona",
     ]
@@ -2452,7 +2456,7 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     assert f'total_chars="{len(DEFAULT_FETCH_DOCUMENT)}"' in fetch_xml
     assert 'has_more="false"' in fetch_xml
     assert "next_page=" not in fetch_xml
-    assert "[web_fetch: page 1/1. End of extracted content.]" in fetch_xml
+    assert "<fetch_hint>Page 1 of 1. End of extracted content.</fetch_hint>" in fetch_xml
     assert "Markdown body for the fetched page." in fetch_xml
     fetch_data = fetch_result["data"]
     assert fetch_data["status"] == "ok"
@@ -2756,7 +2760,8 @@ def test_web_fetch_paginates_across_two_calls(client: TestClient) -> None:
     assert 'source_truncated="false"' in first_xml
     assert 'truncated="true"' in first_xml
     assert (
-        "[web_fetch: page 1/2. More content: call web_fetch again with page=2.]"
+        "<fetch_hint>Page 1 of 2. More content: call web_fetch again with page=2."
+        "</fetch_hint>"
     ) in first_xml
     assert "offset=" not in first_xml
     assert "next_offset" not in first_xml
@@ -2783,7 +2788,7 @@ def test_web_fetch_paginates_across_two_calls(client: TestClient) -> None:
     assert 'page_chars="449"' in second_xml
     assert 'has_more="false"' in second_xml
     assert "next_page=" not in second_xml
-    assert "[web_fetch: page 2/2. End of extracted content.]" in second_xml
+    assert "<fetch_hint>Page 2 of 2. End of extracted content.</fetch_hint>" in second_xml
     second_data = second_result["data"]
     assert second_data["page"] == 2
     assert second_data["page_chars"] == 449
@@ -3124,32 +3129,31 @@ def test_agent_status_system_message_exposes_runtime_limits(
     first_content = first_block["content"]
     first = _agent_status_attributes(fake.requests[0])
     expected_keys = {
-        "max_expression_chars",
-        "max_page_context_chars",
-        "max_tool_result_chars",
-        "output_limit_tokens",
-        "context_used",
-        "context_limit",
-        "context_remaining",
-        "compaction_at",
-        "compaction_in",
+        "user_viewed_app_page_text_max_chars",
+        "tool_result_text_max_chars",
+        "reply_output_max_tokens",
+        "context_window_used_estimated_tokens",
+        "context_window_limit_tokens",
+        "context_window_remaining_tokens",
+        "auto_compaction_threshold_tokens",
+        "tokens_until_auto_compaction",
     }
     # The default test deployment has no web provider, so the block also names
     # the withheld web tools.
-    assert set(first) - {"unavailable_tools"} == expected_keys
+    assert set(first) - {"unavailable_tool_names"} == expected_keys
     assert re.findall(r' ([a-z_]+)="', first_content) == sorted(
-        expected_keys | {"unavailable_tools"}
+        expected_keys | {"unavailable_tool_names"}
     )
 
     runtime = client.get("/api/v1/agent/settings").json()["config"]
-    context_limit = runtime["context_window_tokens"]
-    compaction_at = runtime["compaction_threshold_tokens"]
-    context_used = int(first["context_used"])
-    assert int(first["context_limit"]) == context_limit
-    assert int(first["compaction_at"]) == compaction_at
-    assert context_used > 0
-    assert int(first["context_remaining"]) == max(0, context_limit - context_used)
-    assert int(first["compaction_in"]) == max(0, compaction_at - context_used)
+    limit = runtime["context_window_tokens"]
+    threshold = runtime["compaction_threshold_tokens"]
+    used = int(first["context_window_used_estimated_tokens"])
+    assert int(first["context_window_limit_tokens"]) == limit
+    assert int(first["auto_compaction_threshold_tokens"]) == threshold
+    assert used > 0
+    assert int(first["context_window_remaining_tokens"]) == max(0, limit - used)
+    assert int(first["tokens_until_auto_compaction"]) == max(0, threshold - used)
 
     assert "active_provider" not in first_content
     assert "account_id" not in first_content
@@ -3158,7 +3162,7 @@ def test_agent_status_system_message_exposes_runtime_limits(
     assert "tool_count" not in first_content
     # Provider identity never appears; only the withheld tool names may.
     assert "web_search_provider" not in first_content
-    assert first["unavailable_tools"] == "web_fetch,web_search"
+    assert first["unavailable_tool_names"] == "web_fetch,web_search"
     assert "prompt_version" not in first_content
     assert "tools_version" not in first_content
     assert "context_window_tokens" not in first_content
@@ -3172,13 +3176,13 @@ def test_agent_status_system_message_exposes_runtime_limits(
     second_block = fake.requests[1].messages[-1]
     assert second_block["role"] == "system"
     second = _agent_status_attributes(fake.requests[1])
-    assert set(second) - {"unavailable_tools"} == expected_keys
-    second_used = int(second["context_used"])
-    assert second_used > context_used
-    assert int(second["context_limit"]) == context_limit
-    assert int(second["compaction_at"]) == compaction_at
-    assert int(second["context_remaining"]) == max(0, context_limit - second_used)
-    assert int(second["compaction_in"]) == max(0, compaction_at - second_used)
+    assert set(second) - {"unavailable_tool_names"} == expected_keys
+    second_used = int(second["context_window_used_estimated_tokens"])
+    assert second_used > used
+    assert int(second["context_window_limit_tokens"]) == limit
+    assert int(second["auto_compaction_threshold_tokens"]) == threshold
+    assert int(second["context_window_remaining_tokens"]) == max(0, limit - second_used)
+    assert int(second["tokens_until_auto_compaction"]) == max(0, threshold - second_used)
 
     # The frozen system message is unchanged and remains first.
     frozen_system = fake.requests[0].messages[0]
@@ -3202,6 +3206,17 @@ def test_agent_status_system_message_exposes_runtime_limits(
     assert "request_id" not in first_content
 
 
+_FULL_STATUS_OPENING = (
+    '<agent_status auto_compaction_threshold_tokens="75000" '
+    'context_window_limit_tokens="1000000" '
+    'context_window_remaining_tokens="958000" '
+    'context_window_used_estimated_tokens="42000" '
+    'reply_output_max_tokens="10000" tokens_until_auto_compaction="33000" '
+    'tool_result_text_max_chars="100000" '
+    'user_viewed_app_page_text_max_chars="6000"'
+)
+
+
 def test_agent_status_block_is_deterministic() -> None:
     """Identical inputs render byte-identical provider status blocks."""
     first = render_agent_status(_agent_status_snapshot())
@@ -3209,11 +3224,7 @@ def test_agent_status_block_is_deterministic() -> None:
 
     assert first == second
     assert first == (
-        '<agent_status compaction_at="75000" compaction_in="33000" '
-        'context_limit="1000000" context_remaining="958000" '
-        'context_used="42000" max_expression_chars="300" '
-        'max_page_context_chars="6000" max_tool_result_chars="100000" '
-        'output_limit_tokens="10000" />'
+        _FULL_STATUS_OPENING + " />"
     )
     keys = re.findall(r' ([a-z_]+)="', first)
     assert keys == sorted(keys)
@@ -3224,11 +3235,7 @@ def test_agent_status_block_is_deterministic() -> None:
         _agent_status_snapshot(retry_notice=notice)
     )
     assert with_notice == (
-        '<agent_status compaction_at="75000" compaction_in="33000" '
-        'context_limit="1000000" context_remaining="958000" '
-        'context_used="42000" max_expression_chars="300" '
-        'max_page_context_chars="6000" max_tool_result_chars="100000" '
-        'output_limit_tokens="10000">\n'
+        _FULL_STATUS_OPENING + ">\n"
         f"  {notice}\n"
         "</agent_status>"
     )
@@ -3238,48 +3245,42 @@ def test_agent_status_block_omits_output_limit_when_unlimited() -> None:
     """An unlimited output cap and absent telemetry drop their attributes."""
     unlimited = render_agent_status(
         AgentStatus(
-            max_tool_result_chars=100_000,
-            max_page_context_chars=6_000,
-            max_expression_chars=300,
-            output_limit_tokens=0,
+            tool_result_text_max_chars=100_000,
+            user_viewed_app_page_text_max_chars=6_000,
+            reply_output_max_tokens=0,
         )
     )
 
-    assert "output_limit_tokens" not in unlimited
+    assert "reply_output_max_tokens" not in unlimited
     for key in (
-        "context_used",
-        "context_limit",
-        "context_remaining",
-        "compaction_at",
-        "compaction_in",
+        "context_window_used_estimated_tokens",
+        "context_window_limit_tokens",
+        "context_window_remaining_tokens",
+        "auto_compaction_threshold_tokens",
+        "tokens_until_auto_compaction",
     ):
         assert key not in unlimited
     assert unlimited == (
-        '<agent_status max_expression_chars="300" max_page_context_chars="6000" '
-        'max_tool_result_chars="100000" />'
+        '<agent_status tool_result_text_max_chars="100000" '
+        'user_viewed_app_page_text_max_chars="6000" />'
     )
     keys = re.findall(r' ([a-z_]+)="', unlimited)
     assert keys == sorted(keys)
 
     with_context = render_agent_status(
         AgentStatus(
-            max_tool_result_chars=100_000,
-            max_page_context_chars=6_000,
-            max_expression_chars=300,
-            output_limit_tokens=10_000,
-            context_used=42_000,
-            context_limit=1_000_000,
-            context_remaining=958_000,
-            compaction_at=75_000,
-            compaction_in=33_000,
+            tool_result_text_max_chars=100_000,
+            user_viewed_app_page_text_max_chars=6_000,
+            reply_output_max_tokens=10_000,
+            context_window_used_estimated_tokens=42_000,
+            context_window_limit_tokens=1_000_000,
+            context_window_remaining_tokens=958_000,
+            auto_compaction_threshold_tokens=75_000,
+            tokens_until_auto_compaction=33_000,
         )
     )
     assert with_context == (
-        '<agent_status compaction_at="75000" compaction_in="33000" '
-        'context_limit="1000000" context_remaining="958000" '
-        'context_used="42000" max_expression_chars="300" '
-        'max_page_context_chars="6000" max_tool_result_chars="100000" '
-        'output_limit_tokens="10000" />'
+        _FULL_STATUS_OPENING + " />"
     )
     context_keys = re.findall(r' ([a-z_]+)="', with_context)
     assert context_keys == sorted(context_keys)
@@ -3351,7 +3352,8 @@ def test_provider_message_order_is_absolute(client: TestClient) -> None:
         f"/api/v1/agent/conversations/{conversation['id']}/entries"
     ).json()["entries"]
     assert body["answer"] == "Both answers are ready."
-    assert "<agent_status" not in json.dumps(entries)
+    # The frozen system prompt explains the block, but no rendered block is stored.
+    assert 'tool_result_text_max_chars="' not in json.dumps(entries)
 
 
 def test_agent_status_is_last_in_the_exact_request_order(
@@ -3420,7 +3422,8 @@ def test_agent_status_is_last_in_the_exact_request_order(
     chars_per_token = chars_per_token_for(model)
     for request in fake.requests:
         attributes = _agent_status_attributes(request)
-        assert int(attributes["context_used"]) == estimate_provider_context_tokens(
+        used = int(attributes["context_window_used_estimated_tokens"])
+        assert used == estimate_provider_context_tokens(
             ProviderContext(
                 system_message=request.messages[0],
                 tools=request.tools,
