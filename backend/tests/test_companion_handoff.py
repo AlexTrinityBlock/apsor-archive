@@ -1,4 +1,4 @@
-"""Switching companion mid-conversation: one handoff, labeled speakers, new owner."""
+"""Switching companion mid-conversation: one handoff, attributed speakers, new owner."""
 
 from collections.abc import Callable
 from typing import Any
@@ -82,10 +82,12 @@ def test_switch_injects_the_new_persona_once_and_stamps_the_new_speaker(
         if m.get("role") == "user" and "<companion_handoff>" in str(m.get("content"))
     ]
     assert len(handoffs) == 1
-    # Two speakers now: every earlier reply is labeled with who said it.
+    # Two speakers now: the other librarian's reply is wrapped with who said
+    # it; Atlas's own reply stays unwrapped so she has no pattern to copy.
     assistant_texts = [str(m.get("content")) for m in sent if m.get("role") == "assistant"]
-    assert any(text.startswith("[said by Vellum]") for text in assistant_texts)
-    assert any(text.startswith("[said by Atlas]") for text in assistant_texts)
+    assert '<reply speaker="Vellum">\nVellum here.\n</reply>' in assistant_texts
+    assert "Atlas here." in assistant_texts
+    assert not any("said by" in text for text in assistant_texts)
 
 
 def test_single_speaker_history_is_not_labeled(client: TestClient) -> None:
@@ -94,7 +96,9 @@ def test_single_speaker_history_is_not_labeled(client: TestClient) -> None:
     second = _turn(client, conversation_id, "Again.", "Second words.")
     sent = _sent_messages(second)
     assert not any(
-        str(m.get("content")).startswith("[said by") for m in sent if m.get("role") == "assistant"
+        str(m.get("content")).startswith(("[said by", "<reply"))
+        for m in sent
+        if m.get("role") == "assistant"
     )
 
 

@@ -43,6 +43,10 @@ class AgentStatus:
     # Catalog tools withheld from this request (sorted), e.g. web tools the
     # account has disabled or that have no configured provider.
     unavailable_tools: tuple[str, ...] = ()
+    # The rule that another speaker's ``<reply speaker=...>`` wrapper is
+    # metadata. Present on every request whose context replays such a wrapper,
+    # so it never fades the way a one-time handoff note does.
+    speaker_rule: str | None = None
 
 
 def render_agent_status(status: AgentStatus) -> str:
@@ -66,15 +70,10 @@ def render_agent_status(status: AgentStatus) -> str:
     if status.unavailable_tools:
         values["unavailable_tools"] = ",".join(sorted(status.unavailable_tools))
     opening = "<agent_status" + attributes(values, sort_keys=True)
-    if not status.retry_notice:
+    notes = [note for note in (status.retry_notice, status.speaker_rule) if note]
+    if not notes:
         return f"{opening} />"
-    return "\n".join(
-        [
-            f"{opening}>",
-            f"  {status.retry_notice}",
-            "</agent_status>",
-        ]
-    )
+    return "\n".join([f"{opening}>", *(f"  {note}" for note in notes), "</agent_status>"])
 
 
 def render_output_limit_notice() -> str:

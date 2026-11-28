@@ -29,9 +29,18 @@ from app.module.agent.domain.companion_context_domain import merge_user_suffixes
 from app.module.agent.domain.companion_persona_domain import (
     ARCHIVE_ASSISTANT_NAME,
     entry_speaker,
+    entry_switch,
+    frozen_companion,
+    frozen_speaker,
+    strip_speaker_attribution,
+    wrap_speaker_reply,
 )
 from app.module.agent.domain.tool_catalog import PLOT_TOOL_NAME
 from app.module.agent.domain.xml_domain import attributes
+
+# Who said an assistant reply: ``(ref, name)``; ``ref`` is ``None`` for the
+# plain archive assistant.
+Speaker = tuple[str | None, str]
 
 # A kept render_plot call replays its figure only up to this encoded size. This
 # is a provider-context budget, not a storage limit: a larger figure would cost
@@ -45,8 +54,15 @@ def build_context(
     *,
     cutoff_entry_id: int | None = None,
     keep_plot_run_id: int | None = None,
+    speaker_now: Speaker | None = None,
 ) -> ProviderContext:
-    """Derive the exact provider payload from an ordered entry log."""
+    """Derive the exact provider payload from an ordered entry log.
+
+    ``speaker_now`` names who answers this request; it defaults to the speaker
+    derived from ``entries`` (the frozen companion, then the latest handoff).
+    A caller that passes a partial log, such as the forced-compaction tail,
+    supplies it from the full transcript.
+    """
     ordered = sorted(
         (entry for entry in entries if cutoff_entry_id is None or entry.id <= cutoff_entry_id),
         key=lambda entry: entry.id,
@@ -79,8 +95,13 @@ def build_context(
     tools_list = list(tools.values())
     prompt_version, tools_version = _system_versions(system_entries)
 
-    contributions, tool_results, source_entry_ids = _contributions(
-        active, edits, keep_plot_run_id=keep_plot_run_id
+    current = speaker_now if speaker_now is not None else current_speaker(ordered)
+    contributions, tool_results, source_entry_ids, labeled = _contributions(
+        active,
+        edits,
+        keep_plot_run_id=keep_plot_run_id,
+        speakers=_assistant_speakers(ordered),
+        current=current,
     )
     messages = _assemble_messages(contributions, tool_results)
 
@@ -92,6 +113,7 @@ def build_context(
         cache_prefix_hash=_prefix_hash(system_message, tools_list),
         prompt_version=prompt_version,
         tools_version=tools_version,
+        labeled_speakers=labeled,
     )
 
 
@@ -207,17 +229,19 @@ def _contributions(
     edits: Mapping[int, ContextEdit],
     *,
     keep_plot_run_id: int | None,
+    speakers: Mapping[int, Speaker],
+    current: Speaker,
 ) -> tuple[
     list[tuple[TranscriptEntry, list[dict[str, Any]]]],
     dict[str, dict[str, Any]],
     list[int],
+    bool,
 ]:
     contributions: list[tuple[TranscriptEntry, list[dict[str, Any]]]] = []
     tool_results: dict[str, dict[str, Any]] = {}
     source_entry_ids: list[int] = []
     plot_figures = _plot_figures(entries)
-    speakers = _assistant_speakers(entries)
-    label_speakers = len(set(speakers.values())) > 1
+    labeled = False
 
     for entry in entries:
         if entry.kind == KIND_SYSTEM:
@@ -266,36 +290,92 @@ def _contributions(
                         content = message.get("content")
                         if message.get("role") == "user" and isinstance(content, str):
                             message["content"] = f"{content}\n\n{extra}"
-            if label_speakers and entry.id in speakers:
-                _label_speaker(normal, speakers[entry.id])
+            if entry.kind == KIND_ASSISTANT:
+                speaker = speakers.get(entry.id, current)
+                other = speaker[0] != current[0]
+                labeled = _attribute_speaker(normal, speaker[1] if other else None) or labeled
             contributions.append((entry, normal))
             source_entry_ids.append(entry.id)
 
-    return contributions, tool_results, source_entry_ids
+    return contributions, tool_results, source_entry_ids, labeled
 
 
-def _assistant_speakers(entries: Sequence[TranscriptEntry]) -> dict[int, str]:
-    """Map each assistant entry id to the name of whoever said it."""
-    speakers: dict[int, str] = {}
-    for entry in entries:
+def current_speaker(entries: Sequence[TranscriptEntry]) -> Speaker:
+    """Return who answers after ``entries``: the latest handoff, else the frozen companion."""
+    ordered = sorted(entries, key=lambda item: item.id)
+    speaker = _frozen_speaker(ordered)
+    for entry in ordered:
+        speaker = _switched_speaker(entry, speaker)
+    return speaker
+
+
+def _frozen_speaker(ordered: Sequence[TranscriptEntry]) -> Speaker:
+    """Return the companion frozen into the conversation's first system entry."""
+    system = next((entry for entry in ordered if entry.kind == KIND_SYSTEM), None)
+    frozen = frozen_companion(system.data) if system is not None else None
+    if system is None or frozen is None:
+        return None, ARCHIVE_ASSISTANT_NAME
+    named = frozen_speaker(system.data)
+    return frozen[0], (named["name"] if named else "") or frozen[0]
+
+
+def _switched_speaker(entry: TranscriptEntry, speaker: Speaker) -> Speaker:
+    """Return the speaker after ``entry``: a handoff user entry changes it."""
+    if entry.kind != KIND_USER:
+        return speaker
+    is_switch, switched = entry_switch(entry.data)
+    if not is_switch:
+        return speaker
+    if switched is None:
+        return None, ARCHIVE_ASSISTANT_NAME
+    return switched["ref"], switched["name"] or switched["ref"]
+
+
+def _assistant_speakers(entries: Sequence[TranscriptEntry]) -> dict[int, Speaker]:
+    """Map each assistant entry id to who said it.
+
+    The stamped ``data.speaker`` wins; an unstamped reply belongs to whoever
+    was speaking at that point of the log (the frozen companion or the latest
+    handoff before it).
+    """
+    ordered = sorted(entries, key=lambda item: item.id)
+    speakers: dict[int, Speaker] = {}
+    speaking = _frozen_speaker(ordered)
+    for entry in ordered:
+        speaking = _switched_speaker(entry, speaking)
         if entry.kind != KIND_ASSISTANT:
             continue
-        speaker = entry_speaker(entry.data)
-        name = speaker["name"] if speaker is not None else ""
-        speakers[entry.id] = name or (speaker["ref"] if speaker else ARCHIVE_ASSISTANT_NAME)
+        stamped = entry_speaker(entry.data)
+        if stamped is not None:
+            speakers[entry.id] = (stamped["ref"], stamped["name"] or stamped["ref"])
+        else:
+            speakers[entry.id] = speaking
     return speakers
 
 
-def _label_speaker(messages: list[dict[str, Any]], name: str) -> None:
-    """Prefix assistant text with who said it, once a conversation has several speakers.
+def _attribute_speaker(messages: list[dict[str, Any]], other_name: str | None) -> bool:
+    """Clean stored assistant text and wrap it when another speaker said it.
 
-    A companion handed a conversation mid-way reads the whole transcript; the
-    label keeps another librarian's words from passing as her own.
+    Any attribution already embedded in the stored text (a legacy
+    ``[said by X]`` prefix, possibly stacked, or a copied ``<reply>`` wrapper)
+    is stripped first, so old conversations heal at read time. The current
+    speaker's own replies stay unwrapped, so her turns carry no pattern to
+    imitate; another librarian's reply is wrapped once in
+    ``<reply speaker="...">`` so it never passes as her own words. Returns
+    whether any message was wrapped.
     """
+    wrapped = False
     for message in messages:
         content = message.get("content")
-        if message.get("role") == "assistant" and isinstance(content, str) and content:
-            message["content"] = f"[said by {name}]\n{content}"
+        if message.get("role") != "assistant" or not isinstance(content, str) or not content:
+            continue
+        cleaned = strip_speaker_attribution(content)
+        if other_name is not None and cleaned:
+            message["content"] = wrap_speaker_reply(other_name, cleaned)
+            wrapped = True
+        else:
+            message["content"] = cleaned
+    return wrapped
 
 
 def _drop_historical_plot_calls(
@@ -564,4 +644,11 @@ def _prefix_hash(system_message: Mapping[str, Any], tools: Sequence[Mapping[str,
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
-__all__ = ["active_start_entry_id", "build_context", "prefix_hash", "render_tool_result"]
+__all__ = [
+    "Speaker",
+    "active_start_entry_id",
+    "build_context",
+    "current_speaker",
+    "prefix_hash",
+    "render_tool_result",
+]

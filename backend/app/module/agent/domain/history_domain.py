@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from app.module.agent.domain.agent_domain import KIND_ASSISTANT, KIND_USER
+from app.module.agent.domain.companion_persona_domain import strip_speaker_attribution
 from app.shared.retrieval import (
     HISTORY_RESULT_LIMIT,
     HISTORY_RRF_K,
@@ -126,7 +127,20 @@ def entry_message_text(
 
     Only the provider-facing text of a user or assistant message is indexed.
     Chat-image parts, tool calls, and UI-only data are not conversation text.
+    A speaker label an older assistant reply carries in its text is metadata,
+    not words, so it is stripped (history search, ``history_message``, and
+    ``recall_my_memories`` all read through here).
     """
+    text = _entry_text(kind, messages)
+    if kind == KIND_ASSISTANT and text:
+        return normalize_history_text(strip_speaker_attribution(text))
+    return text
+
+
+def _entry_text(
+    kind: str,
+    messages: Sequence[Mapping[str, Any]] | None,
+) -> str:
     if kind not in HISTORY_INDEXED_KINDS or not messages:
         return ""
     for message in messages:

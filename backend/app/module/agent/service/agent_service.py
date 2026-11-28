@@ -63,13 +63,17 @@ from app.module.agent.domain.companion_persona_domain import (
     COMPANION_PERSONA_HEADING,
     COMPANION_SWITCH_KEY,
     GUIDANCE_VERSION_KEY,
+    SPEAKER_RULE,
     CompanionPersona,
+    SpeakerAttributionFilter,
     render_handoff,
     render_refresh,
+    strip_speaker_attribution,
     switch_record,
 )
 from app.module.agent.domain.context_domain import (
     build_context,
+    current_speaker,
     prefix_hash,
     render_tool_result,
 )
@@ -1113,7 +1117,13 @@ class AgentService:
         ]
         tail = [*system_entries, *active[current_user_index:]]
         enriched = await self.chat_attachments.enrich_transcript(tail)
-        tail_context = build_context(enriched, keep_plot_run_id=keep_plot_run_id)
+        # The tail may have lost the handoff that names today's speaker, so it
+        # comes from the whole transcript.
+        tail_context = build_context(
+            enriched,
+            keep_plot_run_id=keep_plot_run_id,
+            speaker_now=current_speaker(transcript),
+        )
         compaction_messages = [dict(message) for message in draft.messages]
         return replace(
             tail_context,
@@ -2304,12 +2314,23 @@ class AgentService:
         async def run() -> None:
             for attempt in range(1, max_attempts + 1):
                 emitted = False
+                # Each attempt streams from a clean start, so a copied speaker
+                # label or <reply> wrapper is held back and never reaches the UI.
+                attribution = SpeakerAttributionFilter()
 
-                async def on_delta(delta: str) -> None:
+                async def emit_text(text: str) -> None:
                     nonlocal emitted
+                    if not text:
+                        return
                     emitted = True
-                    outcome.text += delta
-                    await queue.put(("delta", delta))
+                    outcome.text += text
+                    await queue.put(("delta", text))
+
+                async def on_delta(
+                    delta: str,
+                    attribution: SpeakerAttributionFilter = attribution,
+                ) -> None:
+                    await emit_text(attribution.feed(delta))
 
                 async def on_reasoning(delta: str) -> None:
                     nonlocal emitted
@@ -2371,6 +2392,7 @@ class AgentService:
                         str(exc),
                         exc_info=(type(exc), exc, exc.__traceback__),
                     )
+                    await emit_text(attribution.flush())
                     await queue.put(("error", exc))
                     return
                 except Exception as exc:
@@ -2387,6 +2409,7 @@ class AgentService:
                         int((time.monotonic() - attempt_started) * 1000),
                         type(exc).__name__,
                     )
+                    await emit_text(attribution.flush())
                     await queue.put(("error", exc))
                     return
                 logger.info(
@@ -2403,6 +2426,10 @@ class AgentService:
                     len(result.tool_calls),
                 )
                 self._note_provider_prompt_tokens(result.usage)
+                await emit_text(attribution.flush())
+                cleaned = strip_speaker_attribution(result.text)
+                if cleaned != result.text:
+                    result = replace(result, text=cleaned)
                 await queue.put(("result", result))
                 return
 
@@ -2491,6 +2518,7 @@ class AgentService:
                     compaction_at=compaction_at,
                     compaction_in=max(0, compaction_at - used),
                     unavailable_tools=self._withheld_tools,
+                    speaker_rule=SPEAKER_RULE if context.labeled_speakers else None,
                 )
             )
 
@@ -3205,9 +3233,11 @@ def _entry_page(
 
 
 def _assistant_message(result: ChatResult) -> dict[str, Any]:
+    # Speaker attribution is provider-only metadata; a copy the model wrote
+    # never becomes part of the stored reply.
     message: dict[str, Any] = {
         "role": "assistant",
-        "content": result.text,
+        "content": strip_speaker_attribution(result.text),
     }
     if result.tool_calls:
         message["tool_calls"] = [
