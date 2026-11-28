@@ -6,6 +6,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from app.module.agent.domain.calculation_domain import MAX_EXPRESSION_CHARS
 from app.shared.companion_action import CompanionAction
 
 
@@ -15,58 +16,156 @@ class _ToolArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-# The calculator's model-facing argument cap. The runtime-limits block reports
-# the same value so the model never has to guess it.
-MAX_EXPRESSION_CHARS = 300
+class _SupersededArgs(_ToolArgs):
+    """Accept the legacy ``include_history`` name for ``include_superseded``.
+
+    Conversations frozen before archive-tools-v23 still advertise
+    ``include_history``. It meant non-current archive content, not conversation
+    history, so new schemas expose the explicit name and the old one is renamed
+    here before validation. Sending both is rejected.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _rename_legacy_flag(cls, data: object) -> object:
+        if isinstance(data, dict) and "include_history" in data:
+            if "include_superseded" in data:
+                raise ValueError("Use include_superseded only, not include_history.")
+            renamed = {key: value for key, value in data.items() if key != "include_history"}
+            renamed["include_superseded"] = data["include_history"]
+            return renamed
+        return data
 
 
-class SearchKnowledgeArgs(_ToolArgs):
+class SearchKnowledgeArgs(_SupersededArgs):
     """Arguments for hybrid archive search."""
 
-    query: str = Field(min_length=1, max_length=200)
-    result_number: int = Field(default=8, ge=1, le=20)
-    include_history: bool = False
+    query: str = Field(
+        min_length=1,
+        max_length=200,
+        description="Words or a question to search the archive for.",
+    )
+    result_number: int = Field(
+        default=8,
+        ge=1,
+        le=20,
+        description=(
+            "Maximum results for each kind of source (files, memories, summaries). "
+            "Past conversation windows are always searched and capped separately."
+        ),
+    )
+    include_superseded: bool = Field(
+        default=False,
+        description=(
+            "Also search older versions of files and superseded or deprecated "
+            "memories. It does not control conversation-history results."
+        ),
+    )
 
 
 class ReadFileArgs(_ToolArgs):
     """Arguments for a bounded file chunk window."""
 
-    file_id: int = Field(gt=0)
-    chunk: int = Field(default=1, ge=1)
-    chunk_range: int = Field(default=1, ge=0, le=25)
+    file_id: int = Field(gt=0, description="File id from search_knowledge or read_path.")
+    chunk: int = Field(
+        default=1,
+        ge=1,
+        description="1-based number of the chunk at the center of the window.",
+    )
+    chunk_range: int = Field(
+        default=1,
+        ge=0,
+        le=25,
+        description=(
+            "How many extra chunks to read on each side of chunk; 0 reads only chunk."
+        ),
+    )
 
 
-class ReadTimelineArgs(_ToolArgs):
+class ReadTimelineArgs(_SupersededArgs):
     """Arguments for the sparse timeline."""
 
-    year: int = Field(ge=1970, le=2100)
-    month: int = Field(ge=1, le=12)
-    day: int = Field(ge=1, le=31)
-    day_range: int = Field(default=7, ge=1, le=366)
-    include_history: bool = False
+    year: int = Field(ge=1970, le=2100, description="Year of the last day of the window.")
+    month: int = Field(ge=1, le=12, description="Month (1-12) of the last day of the window.")
+    day: int = Field(ge=1, le=31, description="Day of month of the last day of the window.")
+    day_range: int = Field(
+        default=7,
+        ge=1,
+        le=366,
+        description=(
+            "Window length in days, ending on and including year-month-day; 1 reads "
+            "that day only."
+        ),
+    )
+    include_superseded: bool = Field(
+        default=False,
+        description="Also list superseded or deprecated memories.",
+    )
 
 
 class ReadPathArgs(_ToolArgs):
     """Arguments for listing one library path."""
 
-    path: str = Field(default="/", min_length=1, max_length=1024)
-    path_depth: int = Field(default=2, ge=1, le=10)
-    fuzzy_search: str | None = Field(default=None, max_length=128)
+    path: str = Field(
+        default="/",
+        min_length=1,
+        max_length=1024,
+        description="Folder path to list; '/' is the File Library root.",
+    )
+    path_depth: int = Field(
+        default=2,
+        ge=1,
+        le=10,
+        description="How many folder levels below path to list; 1 lists direct children.",
+    )
+    fuzzy_search: str | None = Field(
+        default=None,
+        max_length=128,
+        description=(
+            "Fallback when the exact path is unknown: part of a file path or name to "
+            "match under path. Folders are not listed in this mode."
+        ),
+    )
 
 
 class ReadMemoryArgs(_ToolArgs):
     """Arguments for reading a memory and its chain."""
 
-    memory_id: int = Field(gt=0)
-    memory_range: int = Field(default=2, ge=0, le=10)
-    trace_history: bool = True
+    memory_id: int = Field(gt=0, description="Memory id, as in [memory:id].")
+    memory_range: int = Field(
+        default=2,
+        ge=0,
+        le=10,
+        description=(
+            "How many memories to include on each side of this one in time order; "
+            "0 reads only this memory."
+        ),
+    )
+    trace_history: bool = Field(
+        default=True,
+        description=(
+            "Include the memories this one replaced (supersedes) and the one that "
+            "replaced it (superseded_by)."
+        ),
+    )
 
 
 class HistoryMessageArgs(_ToolArgs):
     """Arguments for expanding one past conversation window by entry id."""
 
-    message_id: int = Field(gt=0)
-    message_range: int = Field(default=1, ge=0, le=5)
+    message_id: int = Field(
+        gt=0,
+        description="Entry id from a history_message search hit, as in [history:id].",
+    )
+    message_range: int = Field(
+        default=1,
+        ge=0,
+        le=5,
+        description=(
+            "How many neighbouring messages of the same conversation to include on "
+            "each side; 0 reads only this message."
+        ),
+    )
 
 
 class SaveMemoryArgs(_ToolArgs):
@@ -81,7 +180,11 @@ class SaveMemoryArgs(_ToolArgs):
             "memories listed in supersedes."
         ),
     )
-    supersedes: list[int] = Field(default_factory=list, max_length=50)
+    supersedes: list[int] = Field(
+        default_factory=list,
+        max_length=50,
+        description="Ids of existing memories this save replaces or retires.",
+    )
     reason: str | None = Field(
         default=None,
         max_length=500,
@@ -90,7 +193,13 @@ class SaveMemoryArgs(_ToolArgs):
             "omitted; it is stored on each deprecated row."
         ),
     )
-    occurred_at: datetime | None = None
+    occurred_at: datetime | None = Field(
+        default=None,
+        description=(
+            "When the remembered event happened (ISO 8601), if it is not now. Only "
+            "valid with content."
+        ),
+    )
     user_confirmed: bool = Field(
         default=False,
         description=(
@@ -123,15 +232,28 @@ class SaveMemoryArgs(_ToolArgs):
 class PresentResourceArgs(_ToolArgs):
     """Arguments for a viewer card."""
 
-    resource_type: Literal["file", "memory"]
-    resource_id: int = Field(gt=0)
-    chunk: int | None = Field(default=None, ge=1)
+    resource_type: Literal["file", "memory"] = Field(
+        description="Whether resource_id is a file id or a memory id.",
+    )
+    resource_id: int = Field(gt=0, description="The file id or memory id to show.")
+    chunk: int | None = Field(
+        default=None,
+        ge=1,
+        description="For a file: the 1-based chunk the viewer opens at.",
+    )
 
 
 class CalculateArgs(_ToolArgs):
     """Arguments for one arithmetic expression."""
 
-    expression: str = Field(min_length=1, max_length=MAX_EXPRESSION_CHARS)
+    expression: str = Field(
+        min_length=1,
+        max_length=MAX_EXPRESSION_CHARS,
+        description=(
+            f"One arithmetic expression of at most {MAX_EXPRESSION_CHARS} characters, "
+            "for example (120 * 15) / 100."
+        ),
+    )
 
 
 class RecallMyMemoriesArgs(_ToolArgs):
@@ -152,7 +274,12 @@ class RecallMyMemoriesArgs(_ToolArgs):
             "before; all: both."
         ),
     )
-    limit: int = Field(default=3, ge=1, le=5)
+    limit: int = Field(
+        default=3,
+        ge=1,
+        le=5,
+        description="Maximum memories to return for each scope.",
+    )
 
 
 class CompanionActionArgs(_ToolArgs):
@@ -178,8 +305,16 @@ class PlotFigureArgs(BaseModel):
 class RenderPlotArgs(_ToolArgs):
     """Arguments for one inline Plotly chart."""
 
-    title: str = Field(min_length=1, max_length=200)
-    caption: str | None = Field(default=None, max_length=500)
+    title: str = Field(
+        min_length=1,
+        max_length=200,
+        description="Chart title shown above the chart.",
+    )
+    caption: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Optional short note shown under the chart.",
+    )
     figure: PlotFigureArgs
 
     @field_validator("title")
@@ -200,7 +335,11 @@ class WebSearchArgs(_ToolArgs):
     # an oversized filter list. The 400-character query limit is enough to express
     # a query while keeping the model from stuffing a whole private document into
     # the URL or query string.
-    query: str = Field(min_length=1, max_length=400)
+    query: str = Field(
+        min_length=1,
+        max_length=400,
+        description="Public search terms; never private archive content or personal data.",
+    )
     # New conversations mark this field required in the model-facing schema
     # (``ToolSpec.required_fields``). It stays optional here so a conversation
     # frozen on archive-tools-v6 remains valid when it sends only ``query``.
@@ -213,10 +352,26 @@ class WebSearchArgs(_ToolArgs):
             "from them."
         ),
     )
-    max_results: int = Field(default=5, ge=1, le=10)
-    search_depth: Literal["basic", "advanced"] = "basic"
-    include_domains: list[str] = Field(default_factory=list, max_length=10)
-    exclude_domains: list[str] = Field(default_factory=list, max_length=10)
+    max_results: int = Field(
+        default=5,
+        ge=1,
+        le=10,
+        description="Maximum results to return.",
+    )
+    search_depth: Literal["basic", "advanced"] = Field(
+        default="basic",
+        description="advanced searches more thoroughly but is slower and costs more.",
+    )
+    include_domains: list[str] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Only return results from these domains, for example example.org.",
+    )
+    exclude_domains: list[str] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Never return results from these domains.",
+    )
 
 
 class WebFetchArgs(_ToolArgs):
@@ -231,8 +386,19 @@ class WebFetchArgs(_ToolArgs):
     # SkipJsonSchema keeps the model-facing schema limited to url and page for new
     # conversations. Page mode ignores max_chars and limit.
     # The URL length cap matches WebUrlSafety's 1-2048.
-    url: str = Field(min_length=1, max_length=2048)
-    page: int = Field(default=1, ge=1)
+    url: str = Field(
+        min_length=1,
+        max_length=2048,
+        description="Public http(s) URL to fetch.",
+    )
+    page: int = Field(
+        default=1,
+        ge=1,
+        description=(
+            "1-based page of the extracted text; use next_page from the previous "
+            "result to continue."
+        ),
+    )
     offset: SkipJsonSchema[int | None] = Field(default=None, ge=1)
     limit: SkipJsonSchema[int | None] = Field(default=None, ge=1, le=2_000)
     max_chars: SkipJsonSchema[int | None] = Field(default=None, ge=1_000, le=20_000)

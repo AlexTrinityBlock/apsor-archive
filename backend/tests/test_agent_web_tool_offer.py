@@ -87,20 +87,18 @@ def test_each_web_tool_follows_its_own_toggle_and_provider() -> None:
 
 def test_status_block_names_withheld_tools() -> None:
     status = AgentStatus(
-        max_tool_result_chars=1,
-        max_page_context_chars=1,
-        max_expression_chars=1,
-        output_limit_tokens=0,
-        unavailable_tools=("web_search", "web_fetch"),
+        tool_result_text_max_chars=1,
+        user_viewed_app_page_text_max_chars=1,
+        reply_output_max_tokens=0,
+        unavailable_tool_names=("web_search", "web_fetch"),
     )
-    assert 'unavailable_tools="web_fetch,web_search"' in render_agent_status(status)
+    assert 'unavailable_tool_names="web_fetch,web_search"' in render_agent_status(status)
     plain = AgentStatus(
-        max_tool_result_chars=1,
-        max_page_context_chars=1,
-        max_expression_chars=1,
-        output_limit_tokens=0,
+        tool_result_text_max_chars=1,
+        user_viewed_app_page_text_max_chars=1,
+        reply_output_max_tokens=0,
     )
-    assert "unavailable_tools" not in render_agent_status(plain)
+    assert "unavailable_tool_names" not in render_agent_status(plain)
 
 
 def test_run_without_web_providers_offers_no_web_tools(client: TestClient) -> None:

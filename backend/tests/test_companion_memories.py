@@ -102,7 +102,7 @@ def test_memory_agency_note_is_seeded_editable_and_before_the_address_rule() -> 
 
 def test_recall_tool_is_offered_only_with_a_companion(client: TestClient) -> None:
     assert "recall_my_memories" in {item["function"]["name"] for item in tool_definitions()}
-    assert TOOLS_VERSION == "archive-tools-v22"
+    assert TOOLS_VERSION == "archive-tools-v23"
 
     generator = FakeChatGenerator([text_result("ok."), text_result("ok.")])
     client.app.state.agent_chat_generator = generator
@@ -131,7 +131,7 @@ def test_recall_story_returns_any_weight_on_the_first_run(
     assert heart.key in {item["id"] for item in lore}
     assert {item["weight"] for item in lore} <= {"everyday", "past", "heart"}
     content = result["model"][0]["content"]
-    assert '<my_memories scope="story" companion="Vellum"' in content
+    assert '<recalled_memories scope="story" companion="Vellum"' in content
     assert f'id="{heart.key}" weight="heart"' in content
     assert "days_known=" in content and "conversations_together=" in content
     assert SEED.lore_guidance in content

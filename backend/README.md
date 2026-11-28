@@ -566,7 +566,7 @@ character budgets are unchanged. `AgentService` also treats the largest
 successful provider-reported `prompt_tokens` in the current context segment as a
 floor, and every budget/status decision uses the larger of that floor and the
 character estimate. A compaction boundary clears the floor because the old
-prompt no longer describes the new context. The status block's `context_used` is
+prompt no longer describes the new context. The status block's `context_window_used_estimated_tokens` is
 therefore a conservative estimate rather than a provider-exact count, and a
 reported overshoot cannot be silently repeated on the next step. All of these
 come from the immutable `agent_config` snapshot (with the account budget applied
@@ -754,10 +754,10 @@ message keeps its send time and the KV-cache prefix is never rewritten:
 
 ```xml
 <current_time>
-utc: 2026-10-25T00:45:00Z
-timezone: Asia/Taipei (UTC+08:00)
-timezone_source: browser
-local: 2026-10-25T08:45:00+08:00
+<utc>2026-10-25T00:45:00Z</utc>
+<timezone utc_offset="UTC+08:00" source="browser">Asia/Taipei</timezone>
+<local>2026-10-25T08:45:00+08:00</local>
+<part_of_day>morning</part_of_day>
 </current_time>
 ```
 
@@ -1178,13 +1178,13 @@ gaps or overlaps. An out-of-range page returns an empty page with
 `truncated`, and `cached`, then ends with a plain-text footer inside the
 element, for example:
 
-```text
-[web_fetch: page 1/5. More content: call web_fetch again with page=2.]
+```xml
+<fetch_hint>Page 1 of 5. More content: call web_fetch again with page=2.</fetch_hint>
 ```
 
-A completed document ends with `[web_fetch: page 5/5. Complete.]`. An
-out-of-range page says `[web_fetch: page 9 is past the end (5 pages).]`, and a
-clipped source appends `The source exceeded the fetch cache cap and was
+A completed document ends with `<fetch_hint>Page 5 of 5. End of extracted
+content.</fetch_hint>`. An out-of-range page says `Page 9 is past the end; this
+URL has 5 pages.`, and a clipped source appends `The source exceeded the fetch cache cap and was
 truncated.`
 
 `save_memory` is a write action and never executes from a model-supplied

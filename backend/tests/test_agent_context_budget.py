@@ -239,9 +239,9 @@ def test_chinese_context_is_counted_conservatively_before_the_call(
         strip_image_data=True,
         chars_per_token=CHARS_PER_TOKEN,
     )
-    assert int(status["context_used"]) == exact
-    assert int(status["context_used"]) <= window
-    assert int(status["context_limit"]) == window
+    assert int(status["context_window_used_estimated_tokens"]) == exact
+    assert int(status["context_window_used_estimated_tokens"]) <= window
+    assert int(status["context_window_limit_tokens"]) == window
 
 
 def test_provider_reported_prompt_tokens_force_the_next_step_to_fit(
@@ -268,9 +268,9 @@ def test_provider_reported_prompt_tokens_force_the_next_step_to_fit(
                 {"expression": "1 + 1"},
                 call_id="call_floor",
                 usage={
-                    "prompt_tokens": 8_100,
+                    "prompt_tokens": 12_000,
                     "completion_tokens": 20,
-                    "total_tokens": 8_120,
+                    "total_tokens": 12_020,
                 },
             ),
             text_result("The answer is 2."),
@@ -295,9 +295,9 @@ def test_provider_reported_prompt_tokens_force_the_next_step_to_fit(
     second = fake.requests[1]
     assert [message["role"] for message in second.messages] == ["system", "system"]
     status = _status_attributes(second)
-    assert int(status["context_used"]) == 8_100
-    assert int(status["context_remaining"]) == 0
-    assert int(status["compaction_in"]) == 0
+    assert int(status["context_window_used_estimated_tokens"]) == 12_000
+    assert int(status["context_window_remaining_tokens"]) == 0
+    assert int(status["tokens_until_auto_compaction"]) == 0
 
 
 def test_forced_compaction_targets_sixty_percent_of_the_budget(
