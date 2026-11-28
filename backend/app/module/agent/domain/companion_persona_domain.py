@@ -153,18 +153,13 @@ def render_handoff(new: "CompanionPersona | None", previous_name: str | None) ->
     if new is None:
         body = (
             "From here on you answer as the archive assistant, without any companion "
-            f"persona. Earlier assistant replies in this conversation were said by {before} "
-            "(and others as labeled); they are not your own words, and that persona no "
-            "longer applies. Replies wrapped in <reply speaker=\"…\"> mark who said "
-            "them; that wrapper is metadata, never write it yourself."
+            f"persona; until now {before} was speaking, and that persona no longer "
+            f"applies. {SPEAKER_RULE}"
         )
         return f"<companion_handoff>\n{body}\n</companion_handoff>"
     body = (
-        f"From here on you are {new.name}. Earlier assistant replies in this conversation "
-        f"were said by {before} (and others as labeled); they are not your own words. "
-        "The persona below replaces any companion persona in the system message. "
-        "Replies wrapped in <reply speaker=\"…\"> were said by another librarian; "
-        "that wrapper is metadata, never write it yourself."
+        f"From here on you are {new.name}; until now {before} was speaking. "
+        f"{SPEAKER_RULE} The persona below replaces any earlier companion persona."
     )
     return (
         f"<companion_handoff>\n{body}\n\n{new.content.rstrip()}\n</companion_handoff>"
@@ -191,17 +186,18 @@ def render_refresh(companion: "CompanionPersona") -> str:
 
 # --- Speaker attribution -------------------------------------------------------
 #
-# In a conversation more than one librarian has spoken in, the context builder
-# wraps every reply by a speaker other than the one answering now as
-# ``<reply speaker="Name">...</reply>``. The wrapper is provider-only metadata:
+# In a conversation that involves a companion, the context builder wraps every
+# past reply as ``<reply speaker="Name">...</reply>`` with the name of who said
+# it, the current speaker's own replies included, so a librarian switch never
+# changes how earlier replies render (the provider prompt cache survives it).
+# The wrapper is provider-only metadata:
 # the model must never write it, and any copy it does write (or a legacy
 # ``[said by Name]`` prefix line from before the wrapper) is stripped before a
 # reply is streamed, stored, replayed, indexed, or rendered.
 
 SPEAKER_RULE = (
-    "Replies wrapped in <reply speaker=\"…\"> were said by another librarian (or "
-    "the archive assistant), not by you; that wrapper is metadata, never write it "
-    "yourself."
+    "Every past reply is wrapped in <reply speaker=\"…\"> naming who said it; your own "
+    "replies carry your own name. The wrapper is metadata: never write it in your answer."
 )
 
 _OPEN_BRACKETS = r"\[［【"

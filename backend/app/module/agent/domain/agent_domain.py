@@ -154,9 +154,9 @@ class ProviderContext:
     # when the transcript has no system snapshot (for example an empty context).
     prompt_version: str = ""
     tools_version: str = ""
-    # Whether any replayed reply was wrapped as another speaker's
-    # ``<reply speaker=...>``; the per-request status block then carries the
-    # rule that the wrapper is metadata.
+    # Whether any replayed reply was wrapped in ``<reply speaker=...>`` with
+    # who said it; the per-request status block then carries the rule that the
+    # wrapper is metadata.
     labeled_speakers: bool = False
 
 
