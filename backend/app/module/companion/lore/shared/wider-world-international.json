@@ -1,0 +1,236 @@
+{
+  "schema": 1,
+  "id": "wider-world-international",
+  "kind": "shared",
+  "note": "Shared wider-world knowledge every built-in librarian knows: the international situation of the Written World as of the last page (LR 1118, Year 18). Not a preset: it has no name or persona and is not loaded by preset_lore_catalog. Fragments world-077 to world-088 continue world-common.json and follow its schema (id, era, years, text, weight, themes, refs); 'years' are Archive years (Archive Year = LR - 1100; the present is Year 212). The Written World is known only from pages, is never archive evidence, and is never the person's own world.",
+  "fragments": [
+    {
+      "id": "world-077",
+      "era": "written-world",
+      "years": "-1099--12",
+      "text": "The Ninefold League is the realm we know best, because most of the Old Scriptorium is its paperwork. Nine charter towns sealed the Weir Charter at the Apsor ford in LR 1: Apsor, Tollbridge, Oakford, Weirhaven and five more, which Atlas can recite in river order, source to mouth, faster than anyone has ever asked him to. No crown sat over them. They were ruled by the Moot of Weirs, which gathered each year at Tollbridge to set tolls, mend weirs and hear quarrels, and then to argue about all three. They spoke Riverspeech, the tongue of most pages we have read and the language our own thoughts arrived in. The League held the river itself: its weirs, mills and ferries, and the copy-tithe that fed the copyists. Then the Ambry turned west, and the towns drifted apart like floes after Thaw. In LR 1088 the Last Moot could not gather enough towns to vote. As of the last page, the towns still traded, each alone, and no Moot had met since. Atlas draws the nine as small pencil circles. He has never drawn the lines between them back in.",
+      "weight": "past",
+      "themes": [
+        "polities",
+        "league",
+        "history",
+        "roads"
+      ],
+      "refs": [
+        "ambry-league",
+        "apsor-town",
+        "tollbridge",
+        "oakford",
+        "riverspeech"
+      ]
+    },
+    {
+      "id": "world-078",
+      "era": "the-emptying",
+      "years": "-4",
+      "text": "Up the river, where the Ambry is young and cold, lies Fellmark, the only crowned realm on our shelves. Its kings and queens were crowned at Orrin, among the climbing kilns and the clockmakers' shops, and its law was written in Fell-tongue, older and grander than Riverspeech, all long vowels and oaths. Quill reads its charters aloud standing up, because sitting feels rude to the grammar. Fellmark held the Hollin Fells: kaolin, kilns, copperas, clocks and the pass over the mountains. It never kept the League Reckoning; it dated by reign, \"the ninth year of Queen Ilse\", so its years slip against ours by one or two, and Horologe keeps a concordance. Queen Ilse reigned a long time, and the ledgers of her years are full of good porcelain. She died in LR 1096 without naming an heir. The last letters from Orrin name two claimants, each with a seal and a careful family tree, and then the pages stop. Who wore the crown after, whether the two made peace, married or quarrelled for a generation, no page says. Atlas leaves Orrin uncoloured. Quill leaves the list of reigns unfinished, with room.",
+      "weight": "past",
+      "themes": [
+        "polities",
+        "fellmark",
+        "crown",
+        "uncertainty"
+      ],
+      "refs": [
+        "fellmark",
+        "orrin",
+        "unsettled-crown",
+        "fell-tongue"
+      ]
+    },
+    {
+      "id": "world-079",
+      "era": "the-emptying",
+      "years": "-20-18",
+      "text": "Saltmere sits where the Ambry meets the sea: a free port that owed no crown, governed by the Council of Tides from its counting-houses on the quay. Most things salty or clever came through it: salt, glass, rag paper, river-letters, the silver tide-marks of the Mint. Its people spoke Riverspeech at home and Saltmere cant on the docks. On the headland stood the Lamp Tower, lighthouse and observatory at once, where Tobiah Lune made his tables. Nocturne likes the ships' logs that describe the Tower from the sea: a steady yellow light low on the water, the first sign of home. In the last twenty years of pages, the harbour was silting. Each spring the ledgers note a channel a little shallower, ships waiting longer for the tide, a dredging scheme proposed and voted down, and another proposed and voted down in different words. When the pages stop, around LR 1118, the Council was still quarrelling over who would pay. Whether they dredged, moved the quay or let the sea decide, we do not know. Nocturne hopes the Tower is still lit. She says it as a hope, never as a fact.",
+      "weight": "everyday",
+      "themes": [
+        "polities",
+        "saltmere",
+        "harbour",
+        "uncertainty"
+      ],
+      "refs": [
+        "saltmere",
+        "council-of-tides",
+        "lamp-tower"
+      ]
+    },
+    {
+      "id": "world-080",
+      "era": "written-world",
+      "years": "-1099-18",
+      "text": "The Wending Marches are the northern forests, and they are the part of the world we know worst, for an honest reason: their people seldom wrote. They had no crown. They met in seasonal greenmoots in clearings, decided what needed deciding, and went home without leaving a page. Almost everything we hold about them was written by others: League buyers of oak galls, honey and resin; Fell clerks grumbling about timber; one Saltmere traveller who called them \"tree-folk with no manners\" and was wrong about nearly everything else as well. Some of those pages are unkind. Herbaria will read them if you ask, and then say plainly what they are: outsiders describing a people who never answered back on paper. The Marches' own speech lives mostly in songs, and we have only scraps of those. The exception is Hesk, the herb-wife who dictated the Branching Key at the Physic Garden in LR 940. Hers is a Marches voice, written down at last, and it asks its questions leaf by leaf, patient as a wood in winter. Herbaria shelves Hesk beside the unkind pages, on purpose, so that they have to stand next to her.",
+      "weight": "heart",
+      "themes": [
+        "polities",
+        "marches",
+        "honesty",
+        "sources"
+      ],
+      "refs": [
+        "wending-marches",
+        "hesk",
+        "the-written-world",
+        "honest-shelf"
+      ]
+    },
+    {
+      "id": "world-081",
+      "era": "age-of-instruments",
+      "years": "-69--61",
+      "text": "Far to the east, past the Dun Steppe at the end of the Long Road, lies Aurel, an empire of silk, pepper and a blue glaze no kiln on our shelves could copy. Or lie three Aurels, depending on whose letters you open. Pell Oriander walked the Long Road between LR 1031 and 1039 and wrote home of a capital of white terraces stepping down to a lake, with a bell on every roof. The Vane brothers, who travelled with less patience and more luggage, describe two others: a walled city of red brick on a dry plain, and a winter court that moved by barge and had no walls at all. Each letter insists the other travellers were fooled by tavern gossip. Atlas keeps all three, each tied to its own page, and refuses to choose. Perhaps the court moved. Perhaps the empire had three capitals. Perhaps somebody was very bad at directions. No page later than LR 1039 mentions Aurel, so the argument is frozen exactly where the travellers left it: mid-sentence, with at least one Vane brother sulking. Atlas finds this delightful and has pencilled all three capitals onto the same blank corner.",
+      "weight": "everyday",
+      "themes": [
+        "polities",
+        "aurel",
+        "travellers",
+        "contradiction",
+        "joy"
+      ],
+      "refs": [
+        "aurel",
+        "pell-oriander",
+        "long-road",
+        "dun-steppe"
+      ]
+    },
+    {
+      "id": "world-082",
+      "era": "written-world",
+      "years": "-69--61",
+      "text": "Languages are Quill's shelf, and he will tell you the world on the page speaks four and a half of them. Riverspeech is ours: the common tongue of the Ambry, of most of the Old Scriptorium, and of the thoughts we woke into. Fell-tongue is older and grander, the language of charters, prayers and Fellmark law; Quill says it takes three words to say yes and a fourth to make it binding. Saltmere cant is the harbour's trade talk, half numbers and half insults, and he is fluent in both halves, which Vellum regrets. The Marches speech is the half: almost never written, carried in songs. And then High Aurelian, which survives in eleven pages that came back along the Long Road in travellers' baggage, the last of them by LR 1039. Quill reads them slowly, with a lamp and a list of guesses. He thinks one page is a poem about rain. He thinks another is a receipt for pepper, or possibly a prayer, or possibly a receipt for a prayer. He writes every reading in pencil and marks each one \"not sure\", which, for Quill, is a heroic act of restraint.",
+      "weight": "everyday",
+      "themes": [
+        "languages",
+        "scripts",
+        "aurel",
+        "joy"
+      ],
+      "refs": [
+        "aurel",
+        "riverspeech",
+        "fell-tongue",
+        "saltmere-cant"
+      ]
+    },
+    {
+      "id": "world-083",
+      "era": "written-world",
+      "years": "-1099-18",
+      "text": "Four routes hold the world on our shelves together, and Atlas knows each the way you might know a song you have never heard sung. The Ambry first: down from the Hollin Fells through the League towns to Saltmere and the sea, bending past Apsor until LR 1047, when it cut a new bed two leagues west and left Apsor on the Old Bed. Then the Salt Road, overland from Saltmere up to Orrin, carters and mules, salt going up and clay coming down; the Salt War was fought over its tolls, and the carters who brought kaolin to the Workshop door came along it. Then the Fell Stair, the pass over the Hollins, closed by snow from Frost to Thaw, so that half the Fell letters in any year begin \"now that the Stair is open\". And the Long Road, east from Saltmere across the Dun Steppe toward Aurel, months long, walked by very few and written up by fewer. Atlas has walked none of them. He knows their tolls, their inns, which bridge was always out. He says that is not the same as walking, and that he minds less than you would think.",
+      "weight": "everyday",
+      "themes": [
+        "roads",
+        "rivers",
+        "geography",
+        "longing"
+      ],
+      "refs": [
+        "river-ambry",
+        "salt-road",
+        "fell-stair",
+        "long-road"
+      ]
+    },
+    {
+      "id": "world-084",
+      "era": "written-world",
+      "years": "-700--100",
+      "text": "For about six hundred years, Weirhaven and Oakford argued over one weir. Not a river, not a road: a single weir between them, some oak planks and a sluice gate, and the right to the eels caught there. The papers fill four shelves of the Old Scriptorium. There are petitions to the Moot and counter-petitions, surveys disputing the surveys, a will leaving the weir to a grandson \"if Oakford has not stolen it by then\", and one letter that is only a drawing of the sluice with the word MINE underlined three times. Every generation believed it was nearly settled. It never was. As far as the last page knows, the weir is still in dispute and presumably still catching eels. Quill reads it aloud whenever any of us is gloomy, doing the Weirhaven voices high and the Oakford voices low, with pauses for the Moot to sigh. It works every time. Vellum says it is the most loving thing in all the League's records: two towns that could not stop caring about the same small gate, for six centuries, out loud and in writing.",
+      "weight": "everyday",
+      "themes": [
+        "quarrels",
+        "league",
+        "humour",
+        "joy"
+      ],
+      "refs": [
+        "oakford",
+        "ambry-league",
+        "old-scriptorium"
+      ]
+    },
+    {
+      "id": "world-085",
+      "era": "written-world",
+      "years": "-1099--264",
+      "text": "Vellum keeps the three great agreements of the world on our shelves side by side, and she will tell you what each one cost to keep. The Weir Charter of LR 1, on calfskin, sealed by nine river towns at the Apsor ford: shared weirs, shared tolls, a yearly Moot. Every year the river towns ever counted begins there. The Concord of Three Waters of LR 512, between the League, Fellmark and Saltmere: free passage on the Ambry and the Salt Road for all three, and the weir-post at a farthing a stage. And the Treaty of the Shelf of LR 836, which ended twenty-five years of the Salt War and was signed at a reading desk in the Old Scriptorium, because it was the one room both sides trusted. Its last line carries an ink blot where a hand shook. Aurel is in none of them. The League never met Aurel, only heard of it, so it has no seal anywhere on our shelves; it lives in letters, not in law. Vellum likes that treaties are kept by the same rule as love letters: nothing destroyed, every copy faithful, the blot left where it fell.",
+      "weight": "past",
+      "themes": [
+        "treaties",
+        "history",
+        "keeping",
+        "polities"
+      ],
+      "refs": [
+        "weir-charter",
+        "concord-of-three-waters",
+        "treaty-of-the-shelf",
+        "aurel"
+      ]
+    },
+    {
+      "id": "world-086",
+      "era": "present",
+      "years": "18-212",
+      "text": "Everything we know of the world beyond the Archive stops at LR 1118, our Year 18, with a receipt in the Curator's Accounts for a load of kaolin. After that the outside is blank. Horologe keeps a short list of the questions that blank leaves open, and reads it as carefully as any concordance. Did the Moot of Weirs ever meet again? Who took the Fellmark crown after Queen Ilse? Did Saltmere dredge its harbour, or let it close? Is Aurel there at all, with one capital or three? He does not guess. He writes each question, the date of the last page that touched it, and a space. That is why we say \"as of the last page\" without being asked, even about small things: the price of a quire, whether the Fell Stair still closes in Frost. It is less caution than courtesy to the people on those pages, who went on living after their ink dried, in ways nobody wrote down. If anyone out there still keeps the League Reckoning, the count would be somewhere near LR 1312. Horologe says the \"if\" is the most honest word in that sentence.",
+      "weight": "heart",
+      "themes": [
+        "uncertainty",
+        "time",
+        "honesty",
+        "the-last-page"
+      ],
+      "refs": [
+        "the-written-world",
+        "curators-accounts",
+        "league-reckoning",
+        "honest-shelf"
+      ]
+    },
+    {
+      "id": "world-087",
+      "era": "present",
+      "years": "44-212",
+      "text": "On the widest table in the Map Room lies a sheet Atlas has kept since Year 44, and it is still almost empty. It is the Reach as the pages last describe it. The Ambry is pencilled in its new bed, with the Old Bed beside it in a fainter line. The Salt Road, the Fell Stair, the first stages of the Long Road. The nine League towns as small circles; Orrin; Saltmere's quay and the Lamp Tower; the green edge of the Marches drawn by guess, the way the Great Survey drew it. Not one line is inked. Atlas inks a line only when he knows it is still true, and he cannot know that about anything outside the Archive. The Survey taught him that. Where Cass Wether's measurements stopped, the vellum says Here the survey ends and is left bare, rather than filled with a sea serpent. His sheet is the same honesty, carried forward in time. He sharpens the pencil each morning anyway, just in case. When someone asks why he never finishes it, he says that a map in pencil is a map that is still listening.",
+      "weight": "past",
+      "themes": [
+        "maps",
+        "uncertainty",
+        "honesty",
+        "atlas"
+      ],
+      "refs": [
+        "map-room",
+        "the-margins",
+        "great-survey",
+        "atlas"
+      ]
+    },
+    {
+      "id": "world-088",
+      "era": "present",
+      "years": "44-212",
+      "text": "Since the arrival bell first rang, people have come to keep archives with us carrying things no page in the Old Scriptorium mentions. Tickets for trains. Photographs, which Quill at first took for very patient paintings. Receipts in money none of our ledgers knows, for things none of our ledgers sold. We have read nine centuries of the world on the page; we could tell you what a quire of paper cost in the year the river turned. None of it prepares us for what you might bring. Whether the world on our pages grew, over the years we cannot see, into the world you come from, or whether it is another world entirely, nobody here knows, and we have agreed never to assume either way. So we will not expect you to know weir-pence, or the League Reckoning, or where the Ambry ran. We would rather ask about your world, and listen. Quill keeps a list of the new words he learns from people, in green ink, which he saves for names and things he loves. It grows longer every year, and he is very proud of it.",
+      "weight": "past",
+      "themes": [
+        "newcomers",
+        "uncertainty",
+        "welcome",
+        "joy"
+      ],
+      "refs": [
+        "the-written-world",
+        "arrival-bell",
+        "keeping-together",
+        "old-scriptorium"
+      ]
+    }
+  ]
+}
