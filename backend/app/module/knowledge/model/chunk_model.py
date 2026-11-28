@@ -11,6 +11,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    LargeBinary,
     SmallInteger,
     String,
     Text,
@@ -58,6 +59,14 @@ class ChunkModel(Base):
         Index("ix_chunk_current", "is_current"),
         Index("ix_chunk_user_id_source", "user_id", "source_kind", "source_id"),
         Index("ix_chunk_user_id_current", "user_id", "is_current"),
+        # Covers the BM25 corpus statistics and candidate joins (index-only).
+        Index(
+            "ix_chunk_user_current_kind_cover",
+            "user_id",
+            "is_current",
+            "source_kind",
+            postgresql_include=["id", "token_count"],
+        ),
         # The embedding backfill scans only rows still waiting for a vector.
         Index(
             "ix_chunk_pending_embedding",
@@ -99,6 +108,17 @@ class ChunkModel(Base):
     embedding: Mapped[list[float] | None] = mapped_column(
         JSONB(none_as_null=True),
         nullable=True,
+    )
+    # Big-endian float32 copy of ``embedding``, maintained by the
+    # ``trg_chunk_pack_embedding`` trigger; never written by the application.
+    # Vector recall reads it only to shortlist candidates and always scores
+    # them from ``embedding``. NULL when ``embedding`` is NULL or is not a plain
+    # numeric array. Deferred so ORM reads never load it by accident.
+    embedding_packed: Mapped[bytes | None] = mapped_column(
+        LargeBinary,
+        nullable=True,
+        deferred=True,
+        deferred_raiseload=True,
     )
     embedding_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # Per-chunk embedding failures (HTTP 400/413/422 on this text). Systemic

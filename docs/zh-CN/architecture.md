@@ -101,7 +101,10 @@ token -> BLAKE2b -> bucket 0..383 + sign(+1/-1) -> accumulate -> normalize
 - **确定性的。** 相同的文本总是产生相同的向量，这使得摄取和测试
   可复现。
 - **在个人规模下进行精确扫描。** 当前实现最多扫描 20,000 个当前
-  向量，并在 Python 中计算余弦。在更大的语料上，请用 pgvector/HNSW
+  向量。由触发器维护的 float32 副本（`chunk.embedding_packed`）用向量化运算
+  筛选候选，每个返回的分数都从 JSONB 向量精确重算，因此结果与完整的 Python
+  余弦扫描相同。档案库与对话历史的向量扫描与 BM25 并发执行，各自使用带有
+  同一所有者 RLS 上下文的短期会话。在更大的语料上，请用 pgvector/HNSW
   或托管的嵌入模型替换它；`EmbedderProtocol` 边界保持不变。
 
 ## 数据模型

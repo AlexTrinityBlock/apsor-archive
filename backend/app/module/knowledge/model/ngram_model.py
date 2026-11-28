@@ -19,7 +19,13 @@ class ChunkNgramModel(Base):
         ),
         Index("ix_chunk_ngram_gram", "gram"),
         Index("ix_chunk_ngram_chunk_id", "chunk_id"),
-        Index("ix_chunk_ngram_user_id_gram", "user_id", "gram"),
+        # Covering index: BM25 statistics and candidates are index-only scans.
+        Index(
+            "ix_chunk_ngram_user_gram_cover",
+            "user_id",
+            "gram",
+            postgresql_include=["chunk_id", "term_frequency"],
+        ),
     )
 
     chunk_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

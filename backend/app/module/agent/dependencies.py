@@ -381,6 +381,7 @@ class _ToolServiceScope:
                     state,
                     session,
                     user_id=self.user_id,
+                    role=self.role,
                 ),
                 file_service=await build_file_service(
                     state,

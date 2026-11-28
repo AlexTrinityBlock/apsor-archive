@@ -74,6 +74,7 @@ from app.module.knowledge.protocol.provider_tester_protocol import ProviderTeste
 from app.module.knowledge.protocol.secret_cipher_protocol import SecretCipherProtocol
 from app.module.knowledge.protocol.text_generator_protocol import TextGeneratorProtocol
 from app.module.knowledge.protocol.vision_extractor_protocol import VisionExtractorProtocol
+from app.module.knowledge.repository.chunk_lane_repository import ChunkRepositoryLanes
 from app.module.knowledge.repository.chunk_repository import ChunkRepository
 from app.module.knowledge.repository.file_repository import FileRepository
 from app.module.knowledge.repository.file_thumbnail_repository import (
@@ -439,10 +440,46 @@ async def build_memory_service(
     )
 
 
-def build_search_service(state: State, session: AsyncSession, *, user_id: int) -> SearchService:
-    """Compose an owner-scoped hybrid search service."""
+# Process-wide budget of extra connections that concurrent search lanes may
+# hold at once. It is well below the engine's default pool overflow (10), and
+# a search that cannot reserve its lanes without waiting runs serially on its
+# own session, so search bursts never wait on the pool for each other.
+SEARCH_LANE_CONNECTIONS = 4
+
+
+def _search_lane_limiter(state: State) -> asyncio.Semaphore:
+    limiter = getattr(state, "search_lane_limiter", None)
+    if not isinstance(limiter, asyncio.Semaphore):
+        limiter = asyncio.Semaphore(SEARCH_LANE_CONNECTIONS)
+        state.search_lane_limiter = limiter
+    return limiter
+
+
+def build_search_service(
+    state: State,
+    session: AsyncSession,
+    *,
+    user_id: int,
+    role: str | None = None,
+) -> SearchService:
+    """Compose an owner-scoped hybrid search service.
+
+    With ``role``, independent retrieval stages run concurrently on extra
+    short-lived ``user_session`` scopes for the same owner and role. Without
+    it, every stage runs serially on ``session``.
+    """
     settings = cast(Settings, state.settings)
     runtime = cast(AiRuntime, state.ai_runtime)
+    lanes = (
+        ChunkRepositoryLanes(
+            cast(Database, state.db),
+            user_id=user_id,
+            role=role,
+            limiter=_search_lane_limiter(state),
+        )
+        if role is not None
+        else None
+    )
     return SearchService(
         user_id=user_id,
         chunk_repository=ChunkRepository(session, user_id),
@@ -455,6 +492,7 @@ def build_search_service(state: State, session: AsyncSession, *, user_id: int) -
         candidate_limit=settings.search_candidate_limit,
         vector_scan_limit=settings.search_vector_scan_limit,
         quota=AccountQuotaService(cast(Database, state.db), user_id),
+        lanes=lanes,
     )
 
 
@@ -808,7 +846,12 @@ def get_search_service(
     session: AsyncSession = Depends(get_db_session),
     user: UserSchema = Depends(require_authenticated),
 ) -> SearchService:
-    return build_search_service(request.app.state, session, user_id=user.user_id)
+    return build_search_service(
+        request.app.state,
+        session,
+        user_id=user.user_id,
+        role=user.role,
+    )
 
 
 def get_related_memory_service(

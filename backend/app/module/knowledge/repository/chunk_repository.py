@@ -5,13 +5,28 @@ that owner *before* limits, corpus statistics, or document-frequency counts are
 computed, so a shared index never mixes two private archives.
 """
 
+import asyncio
 import math
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from typing import Any
 
-from sqlalchemy import delete, func, insert, select, update
+import numpy as np
+import psycopg
+from sqlalchemy import and_, delete, func, insert, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.selectable import Select, Subquery
 
+from app.module.knowledge.domain.vector_recall_domain import (
+    PACKED_DTYPE,
+    BoolArray,
+    FloatArray,
+    approximate_scores,
+    exact_cosine,
+    query_vector,
+    shortlist,
+)
 from app.module.knowledge.model.chunk_model import SOURCE_FILE, ChunkModel
 from app.module.knowledge.model.ngram_model import ChunkNgramModel
 from app.module.knowledge.protocol.chunk_repository_protocol import (
@@ -20,6 +35,9 @@ from app.module.knowledge.protocol.chunk_repository_protocol import (
 )
 
 MIN_VECTOR_SIMILARITY = 0.12
+# Rows per server-side fetch during vector recall. Blocks are scored one at a
+# time off the event loop, so memory stays bounded by one block of vectors.
+VECTOR_SCAN_BATCH = 2048
 
 
 class ChunkRepository:
@@ -214,9 +232,15 @@ class ChunkRepository:
     async def get_by_ids(self, chunk_ids: Sequence[int]) -> list[ChunkModel]:
         if not chunk_ids:
             return []
-        statement = select(ChunkModel).where(
-            ChunkModel.user_id == self.user_id,
-            ChunkModel.id.in_(chunk_ids),
+        # Hydration needs text and source fields only. Leaving the vector out
+        # avoids printing and parsing every number of every hit.
+        statement = (
+            select(ChunkModel)
+            .options(defer(ChunkModel.embedding, raiseload=True))
+            .where(
+                ChunkModel.user_id == self.user_id,
+                ChunkModel.id.in_(chunk_ids),
+            )
         )
         return list((await self.session.execute(statement)).scalars().all())
 
@@ -369,26 +393,30 @@ class ChunkRepository:
         include_history: bool,
         source_kinds: Sequence[str] | None,
     ) -> tuple[int, float, dict[str, int]]:
-        """Return corpus size, average length, and term document frequencies."""
-        total_chunks = await self._count_chunks(include_history, source_kinds)
-        if total_chunks == 0:
-            return 0, 1.0, {}
+        """Return corpus size, average length, and term document frequencies.
 
+        One round trip: the corpus count and average share one aggregate, and
+        the per-term document frequencies are left-joined onto it so an empty
+        frequency set still returns the corpus row.
+        """
         current_filter = [] if include_history else [ChunkModel.is_current.is_(True)]
         source_filter = self._source_filters(source_kinds)
-        average_length_row = await self.session.execute(
-            select(func.coalesce(func.avg(ChunkModel.token_count), 0.0)).where(
+        corpus = (
+            select(
+                func.count(ChunkModel.id).label("total_chunks"),
+                func.coalesce(func.avg(ChunkModel.token_count), 0.0).label("average_length"),
+            )
+            .where(
                 ChunkModel.user_id == self.user_id,
                 *current_filter,
                 *source_filter,
             )
+            .cte("bm25_corpus")
         )
-        average_length = float(average_length_row.scalar_one()) or 1.0
-
-        frequency_rows = await self.session.execute(
+        frequencies = (
             select(
-                ChunkNgramModel.gram,
-                func.count(func.distinct(ChunkNgramModel.chunk_id)),
+                ChunkNgramModel.gram.label("gram"),
+                func.count(func.distinct(ChunkNgramModel.chunk_id)).label("document_frequency"),
             )
             .join(ChunkModel, ChunkNgramModel.chunk_id == ChunkModel.id)
             .where(
@@ -399,8 +427,25 @@ class ChunkRepository:
                 ChunkNgramModel.gram.in_(unique_terms),
             )
             .group_by(ChunkNgramModel.gram)
+            .cte("bm25_document_frequency")
         )
-        document_frequency = {str(gram): int(count) for gram, count in frequency_rows.all()}
+        rows = (
+            await self.session.execute(
+                select(
+                    corpus.c.total_chunks,
+                    corpus.c.average_length,
+                    frequencies.c.gram,
+                    frequencies.c.document_frequency,
+                ).select_from(corpus.outerjoin(frequencies, true()))
+            )
+        ).all()
+        total_chunks = int(rows[0].total_chunks)
+        if total_chunks == 0:
+            return 0, 1.0, {}
+        average_length = float(rows[0].average_length) or 1.0
+        document_frequency = {
+            str(row.gram): int(row.document_frequency) for row in rows if row.gram is not None
+        }
         return total_chunks, average_length, document_frequency
 
     @staticmethod
@@ -449,11 +494,44 @@ class ChunkRepository:
         scored.sort(key=lambda candidate: (-candidate.score, candidate.chunk_id))
         return scored
 
+    async def _candidate_kinds_and_lengths(
+        self,
+        candidates: Subquery,
+    ) -> tuple[dict[int, str], dict[int, int]]:
+        """Load each candidate's kind and BM25 length in the candidate round trip."""
+        rows = await self.session.execute(
+            select(
+                candidates.c.chunk_id,
+                candidates.c.source_kind,
+                ChunkModel.token_count,
+            )
+            .select_from(candidates)
+            .join(
+                ChunkModel,
+                and_(
+                    ChunkModel.id == candidates.c.chunk_id,
+                    ChunkModel.user_id == self.user_id,
+                ),
+            )
+        )
+        candidate_kinds: dict[int, str] = {}
+        lengths: dict[int, int] = {}
+        for chunk_id, source_kind, token_count in rows.all():
+            candidate_kinds[int(chunk_id)] = str(source_kind)
+            lengths[int(chunk_id)] = int(token_count)
+        return candidate_kinds, lengths
+
     async def _candidate_terms(
         self,
         candidate_ids: Sequence[int],
         unique_terms: Sequence[str],
     ) -> dict[int, dict[str, int]]:
+        """Load query-term frequencies with the original statement.
+
+        BM25 sums per-term contributions in this row order. Keeping the
+        statement unchanged keeps every score bit-for-bit identical, so it is
+        deliberately not folded into the candidate query.
+        """
         term_rows = await self.session.execute(
             select(
                 ChunkNgramModel.chunk_id,
@@ -469,18 +547,6 @@ class ChunkRepository:
         for chunk_id, gram, frequency in term_rows.all():
             terms_by_chunk.setdefault(int(chunk_id), {})[str(gram)] = int(frequency)
         return terms_by_chunk
-
-    async def _candidate_lengths(
-        self,
-        candidate_ids: Sequence[int],
-    ) -> dict[int, int]:
-        length_rows = await self.session.execute(
-            select(ChunkModel.id, ChunkModel.token_count).where(
-                ChunkModel.user_id == self.user_id,
-                ChunkModel.id.in_(candidate_ids),
-            )
-        )
-        return {int(chunk_id): int(length) for chunk_id, length in length_rows.all()}
 
     async def text_candidates(
         self,
@@ -503,8 +569,13 @@ class ChunkRepository:
             return []
 
         current_filter = [] if include_history else [ChunkModel.is_current.is_(True)]
-        candidate_rows = await self.session.execute(
-            select(ChunkNgramModel.chunk_id, ChunkModel.source_kind)
+        # The candidate statement is unchanged; it only runs as a subquery so
+        # its rows come back already joined to their lengths.
+        candidates = (
+            select(
+                ChunkNgramModel.chunk_id.label("chunk_id"),
+                ChunkModel.source_kind.label("source_kind"),
+            )
             .join(ChunkModel, ChunkNgramModel.chunk_id == ChunkModel.id)
             .where(
                 ChunkModel.user_id == self.user_id,
@@ -516,16 +587,12 @@ class ChunkRepository:
             .group_by(ChunkNgramModel.chunk_id, ChunkModel.source_kind)
             .order_by(func.sum(ChunkNgramModel.term_frequency).desc())
             .limit(candidate_limit)
+            .subquery("bm25_candidates")
         )
-        candidate_kinds: dict[int, str] = {}
-        for chunk_id, source_kind in candidate_rows.all():
-            candidate_kinds[int(chunk_id)] = str(source_kind)
-        candidate_ids = list(candidate_kinds)
-        if not candidate_ids:
+        candidate_kinds, lengths = await self._candidate_kinds_and_lengths(candidates)
+        if not candidate_kinds:
             return []
-
-        terms_by_chunk = await self._candidate_terms(candidate_ids, unique_terms)
-        lengths = await self._candidate_lengths(candidate_ids)
+        terms_by_chunk = await self._candidate_terms(list(candidate_kinds), unique_terms)
         return self._bm25_scores(
             total_chunks=total_chunks,
             average_length=average_length,
@@ -565,23 +632,23 @@ class ChunkRepository:
             return []
 
         current_filter = [] if include_history else [ChunkModel.is_current.is_(True)]
-        candidate_rows = await self.session.execute(
-            select(ChunkModel.id, ChunkModel.source_kind).where(
+        candidates = (
+            select(
+                ChunkModel.id.label("chunk_id"),
+                ChunkModel.source_kind.label("source_kind"),
+            )
+            .where(
                 ChunkModel.user_id == self.user_id,
                 ChunkModel.id.in_(unique_ids),
                 *current_filter,
                 *self._source_filters(source_kinds),
             )
+            .subquery("bm25_explicit_candidates")
         )
-        candidate_kinds = {
-            int(chunk_id): str(source_kind)
-            for chunk_id, source_kind in candidate_rows.all()
-        }
+        candidate_kinds, lengths = await self._candidate_kinds_and_lengths(candidates)
         if not candidate_kinds:
             return []
-
         terms_by_chunk = await self._candidate_terms(list(candidate_kinds), unique_terms)
-        lengths = await self._candidate_lengths(list(candidate_kinds))
         return self._bm25_scores(
             total_chunks=total_chunks,
             average_length=average_length,
@@ -601,12 +668,24 @@ class ChunkRepository:
         include_history: bool = False,
         source_kinds: Sequence[str] | None = None,
     ) -> list[VectorCandidate]:
+        """Return the exact top cosine candidates of one owner's vectors.
+
+        The result is identical to scoring every scanned JSONB vector in
+        Python: the float32 ``embedding_packed`` copy only shortlists rows, and
+        every returned score is recomputed from JSONB with the original
+        arithmetic (proof in ``vector_recall_domain``). The scan statement keeps
+        the original predicates and limit, and ties keep scan order.
+        """
         if not embedding or limit <= 0:
             return []
+        query, query_norm = query_vector(embedding)
+        if query_norm == 0:
+            return []
+        packed_width = PACKED_DTYPE.itemsize * len(query)
         statement = select(
             ChunkModel.id,
             ChunkModel.source_kind,
-            ChunkModel.embedding,
+            ChunkModel.embedding_packed,
         ).where(
             ChunkModel.user_id == self.user_id,
             ChunkModel.embedding.is_not(None),
@@ -616,30 +695,107 @@ class ChunkRepository:
             statement = statement.where(ChunkModel.is_current.is_(True))
         # The owner filter is part of the statement, so the scan limit applies
         # inside this account's private vector space, never the whole table.
-        rows = await self.session.execute(statement.limit(scan_limit))
-        query = [float(value) for value in embedding]
-        query_norm = math.sqrt(sum(value * value for value in query))
-        if query_norm == 0:
+        batches = self._stream_binary(statement.limit(scan_limit))
+        chunk_ids: list[int] = []
+        source_kinds_by_row: list[str] = []
+        # Rows without a usable packed copy are scored from JSONB, as before.
+        fallback_rows: list[int] = []
+        scored_rows: list[int] = []
+        score_blocks: list[FloatArray] = []
+        unsafe_blocks: list[BoolArray] = []
+        async for partition in batches:
+            block_rows: list[int] = []
+            block_packed: list[bytes] = []
+            for chunk_id, source_kind, packed in partition:
+                row = len(chunk_ids)
+                chunk_ids.append(int(chunk_id))
+                source_kinds_by_row.append(str(source_kind))
+                if packed is None:
+                    fallback_rows.append(row)
+                elif len(packed) == packed_width:
+                    block_rows.append(row)
+                    block_packed.append(bytes(packed))
+                # A packed vector of another width came from a JSON array of
+                # another length, which exact scoring skips anyway.
+            if block_packed:
+                scores, unsafe = await asyncio.to_thread(
+                    approximate_scores, query, query_norm, block_packed
+                )
+                scored_rows.extend(block_rows)
+                score_blocks.append(scores)
+                unsafe_blocks.append(unsafe)
+
+        rescore_rows = set(fallback_rows)
+        if score_blocks:
+            keep = shortlist(
+                np.concatenate(score_blocks),
+                np.concatenate(unsafe_blocks),
+                limit=limit,
+                floor=MIN_VECTOR_SIMILARITY,
+            )
+            rescore_rows.update(row for row, kept in zip(scored_rows, keep, strict=True) if kept)
+        if not rescore_rows:
             return []
 
+        exact_rows = sorted(rescore_rows)
+        raw_by_id = await self._embeddings_by_id([chunk_ids[row] for row in exact_rows])
         scored: list[VectorCandidate] = []
-        for chunk_id, source_kind, raw in rows.all():
-            if not isinstance(raw, list) or len(raw) != len(query):
+        for row in exact_rows:
+            chunk_id = chunk_ids[row]
+            if chunk_id not in raw_by_id:
                 continue
-            vector = [float(value) for value in raw]
-            vector_norm = math.sqrt(sum(value * value for value in vector))
-            if vector_norm == 0:
-                continue
-            dot = sum(left * right for left, right in zip(query, vector, strict=True))
-            score = dot / (query_norm * vector_norm)
-            if score <= MIN_VECTOR_SIMILARITY:
+            score = exact_cosine(query, query_norm, raw_by_id[chunk_id])
+            if score is None or score <= MIN_VECTOR_SIMILARITY:
                 continue
             scored.append(
                 VectorCandidate(
-                    chunk_id=int(chunk_id),
-                    source_kind=str(source_kind),
+                    chunk_id=chunk_id,
+                    source_kind=source_kinds_by_row[row],
                     score=score,
                 )
             )
         scored.sort(key=lambda candidate: candidate.score, reverse=True)
         return scored[:limit]
+
+    async def _stream_binary(
+        self,
+        statement: Select[int, str, bytes | None],
+    ) -> AsyncIterator[Sequence[tuple[Any, ...]]]:
+        """Stream rows in blocks over a binary-format server-side cursor.
+
+        The default text format sends ``bytea`` as hex, which doubles the bytes
+        on the wire and costs a decode per row. The cursor runs on this
+        session's own connection and transaction, so the transaction-local RLS
+        role and owner settings apply unchanged. A non-psycopg driver falls
+        back to an ordinary SQLAlchemy stream.
+        """
+        connection = await self.session.connection()
+        raw_connection = await connection.get_raw_connection()
+        driver = raw_connection.driver_connection
+        if not isinstance(driver, psycopg.AsyncConnection):
+            result = await self.session.stream(
+                statement.execution_options(yield_per=VECTOR_SCAN_BATCH)
+            )
+            async for partition in result.partitions():
+                yield [tuple(row) for row in partition]
+            return
+        compiled = statement.compile(
+            dialect=connection.dialect,
+            compile_kwargs={"render_postcompile": True},
+        )
+        async with driver.cursor(name="apsor_vector_scan", binary=True) as cursor:
+            await cursor.execute(str(compiled), compiled.params)
+            while rows := await cursor.fetchmany(VECTOR_SCAN_BATCH):
+                yield rows
+
+    async def _embeddings_by_id(self, chunk_ids: Sequence[int]) -> dict[int, object]:
+        """Load the JSONB vectors of a shortlist, owner-scoped."""
+        if not chunk_ids:
+            return {}
+        rows = await self.session.execute(
+            select(ChunkModel.id, ChunkModel.embedding).where(
+                ChunkModel.user_id == self.user_id,
+                ChunkModel.id.in_(chunk_ids),
+            )
+        )
+        return {int(chunk_id): raw for chunk_id, raw in rows.all()}
