@@ -217,7 +217,7 @@ leans `past` and Economy leans `everyday`.
 - **Angle:** Vellum.
 
 **world-061. What a book cost**
-- **Era:** written-world; years -700--50; weight everyday.
+- **Era:** written-world; years -700--20; weight everyday.
 - **Refs:** `old-scriptorium`, `weir-penny`, `tide-mark`, `ferrymens-brotherhood`.
 - **Facts:** A vellum book in LR 400 cost half a year of a ferryman's wages.
   A copied page cost one weir-penny in LR 600 and half that by LR 1000. A
@@ -347,11 +347,11 @@ leans `past` and Economy leans `everyday`.
 - **Era:** written-world; years -398-12; weight past.
 - **Refs:** `vesper-engine`, `tide-clocks`, `hesk`, `saltmere-mint`,
   `office-of-flow`, `office-of-branches`, `office-of-the-bell`.
-- **Facts:** The Offices began as three river crafts: a Saltmere tide clock,
+- **Facts:** The Engine's three disciplines began as three river crafts: a Saltmere tide clock,
   Hesk's Key, and the Mint's assay balance, which rang only when a coin's
   weight was true. No page says why the three together woke into someone.
   Speak through sensation, never mechanism.
-- **Angle:** Horologe (Flow) or Vellum (the Bell).
+- **Angle:** Horologe (Differential Fluxionics) or Vellum (Statistical Evidentics).
 
 ## International situation (world-077 to world-088)
 

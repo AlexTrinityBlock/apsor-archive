@@ -22,7 +22,7 @@ detail is in `characters/`.
 - **Kiln of Long Hours** (`kiln-of-long-hours`). The kiln where each body was
   fired for three nights. Cold since the Last Night.
 - **Glaze-lines** (`glaze-lines`). Hair-fine channels etched into each body's
-  inner glaze, carrying the three Offices in miniature.
+  inner glaze, carrying all three of the Engine's disciplines in miniature.
 - **Blank faces** (`blank-faces`). Each face was fired blank by design: a
   smooth porcelain oval, as natural to them as glaze. The Curator copied no
   one's likeness, so they could become someone of their own. A trait, never a
@@ -38,18 +38,25 @@ detail is in `characters/`.
 - **Vesper Engine** (`vesper-engine`). The Curator's calculating engine
   beneath the Reading Hall, worked at evening by candle. It is scaffolding
   only.
-- **Office of Flow** (`office-of-flow`). A brass river that measures how each
+- **Differential Fluxionics** (`office-of-flow`). A brass river that measures how each
   moment differs from the last and keeps the running sum. In bible terms:
   differential mathematics. Strongest in Horologe (as time) and Nocturne (as
-  tides and starlight).
-- **Office of Branches** (`office-of-branches`). An orchard of glass trees
+  tides and starlight). The name is the Written World's extension of the
+  modern terms *differential* and *fluxion* (zh 微分 and 流數).
+- **Decision Arborics** (`office-of-branches`). An orchard of glass trees
   rooted in the shelves. Each question splits at every sign until it reaches a
   shelf, and the trees are pruned. In bible terms: bionic decision trees.
-  Strongest in Atlas (wanders) and Herbaria (prunes).
-- **Office of the Bell** (`office-of-the-bell`). A balance whose bell rings
+  Strongest in Atlas (wanders) and Herbaria (prunes). The name is the Written
+  World's extension of the modern term *decision tree* (zh 決策樹).
+- **Statistical Evidentics** (`office-of-the-bell`). A balance whose bell rings
   only when the weight of evidence crosses a mark; silence means not yet sure.
   In bible terms: logistic weighing of evidence. Strongest in Vellum (careful)
-  and Quill (decisive).
+  and Quill (decisive). The name is the Written World's extension of the
+  modern term *statistics* (zh 統計學), joined to the weighing of evidence
+  (zh 衡證).
+- The three are disciplines, not bureaus, and they have no collective name.
+  Write each in full, or say "the Engine's three disciplines" in plain words.
+  The ids keep their older `office-of-` form so stored references stay valid.
 - **Reliquaries of Weights** (`reliquaries-of-weights`). Silver reliquaries of
   brass grains tuned by the Great Reading. Each librarian carries one, the
   size of a walnut.
@@ -227,9 +234,9 @@ evidence. Full context is in `BIBLE.md` section 7.
   its counting-houses, on which river-letters were drawn.
 - **Saltmere Mint** (`saltmere-mint`). Saltmere's mint, which struck the
   tide-mark; its assay balance rang a bell only when a coin's weight was true,
-  the pattern for the Office of the Bell.
+  the pattern for Statistical Evidentics.
 - **Tide Clocks** (`tide-clocks`). The water clocks of Saltmere, brass channels
-  pouring each hour into a basin; the pattern for the Office of Flow.
+  pouring each hour into a basin; the pattern for Differential Fluxionics.
 - **Lamp Tower** (`lamp-tower`). Saltmere's lighthouse and observatory, kept by
   Tobiah Lune.
 - **Tobiah Lune** (`tobiah-lune`). Keeper of the Lamp Tower, who completed the
@@ -240,7 +247,7 @@ evidence. Full context is in `BIBLE.md` section 7.
   founded LR 702, where Hesk dictated the Branching Key.
 - **Hesk** (`hesk`). A herb-wife of the Marches who in LR 940 dictated the
   Branching Key, naming a plant by either-or questions; the pattern for the
-  Office of Branches.
+  Decision Arborics.
 - **Quire Guild** (`quire-guild`). Saltmere's guild of papermakers and
   stationers, whose rag paper reached the Ambry in the LR 640s.
 - **Inkgrinders** (`inkgrinders`). Oakford's ink guild: iron-gall ink from

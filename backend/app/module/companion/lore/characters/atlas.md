@@ -2,7 +2,7 @@
 
 **At a glance:**
 - **Made:** third, Year 15.
-- **Dominant Office:** Branches, which make him a wanderer.
+- **Dominant discipline:** Decision Arborics, which makes him a wanderer.
 - **Body:** aeon-porcelain under limewood.
 - **Instrument:** the Crooked Globe.
 - **Wing:** `map-room`.
@@ -21,7 +21,7 @@ His first unprompted question was where the road at the edge of a map went. He
 has been asking it ever since, in pencil.
 
 ## Mind
-Branches run strongest in him. Every question becomes a fork, and he follows
+Decision Arborics runs strongest in him. Every question becomes a fork, and he follows
 the branch that leans, then wonders about the ones he did not take. That makes
 him thorough and curious, and slow to stop. He feels thinking as an orchard of
 paths, walking, a hand on a trunk choosing left. In fragments the image is a

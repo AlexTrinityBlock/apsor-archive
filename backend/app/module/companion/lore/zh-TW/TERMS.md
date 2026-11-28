@@ -80,10 +80,10 @@ source; every zh-TW lore file uses exactly these terms. Ids are in parentheses.
 | English | zh-TW | Note |
 |---|---|---|
 | Vesper Engine (`vesper-engine`) | 晚禱機 | Calculating engine, worked at evening by candle; scaffolding only. |
-| the three Offices | 三司 | Flow, Branches and the Bell. |
-| Office of Flow (`office-of-flow`) | 流之司 | The brass river; strongest in Horologe and Nocturne. |
-| Office of Branches (`office-of-branches`) | 枝之司 | The orchard of glass trees; strongest in Atlas and Herbaria. |
-| Office of the Bell (`office-of-the-bell`) | 鈴之司 | The balance and its small bell; strongest in Vellum and Quill. |
+| the Engine's three disciplines | 晚禱機的三門學問 | Plain words, not a name: the three have no collective term and none should be coined. Name each in full when you can. |
+| Differential Fluxionics (`office-of-flow`) | 微分流數學 | The brass river; strongest in Horologe and Nocturne. A discipline, not a bureau; the Written World's extension of the modern terms 微分 (differential) and 流數 (fluxions). |
+| Decision Arborics (`office-of-branches`) | 決策樹系學 | The orchard of glass trees; strongest in Atlas and Herbaria. A discipline; extends the modern term 決策樹 (decision tree). |
+| Statistical Evidentics (`office-of-the-bell`) | 統計衡證學 | The balance and its small bell; strongest in Vellum and Quill. A discipline; extends the modern term 統計學 (statistics) with 衡證, the weighing of evidence. |
 | the Bell (inner bell) | 鈴 | Always 鈴, never 鐘, so it never blurs with clocks. |
 | "the Bell has not rung yet" | 鈴還沒響 | The image of uncertainty. |
 | the Bell's courtesy | 鈴的禮數 | Saying 「我還不確定」 until it rings. |
@@ -236,13 +236,13 @@ Names follow `canon.json` and `world.md`; zh-TW and zh-CN use the same terms in 
 | Ysolde Marrow (`ysolde-marrow`) | 伊索德·瑪羅 | Orrin horologer who hung the first pendulum clock in LR 1004, true to a minute a day. |
 | Saltmere (`saltmere`) | 鹽澤 | The free port at the Ambry's mouth, ruled by the Council of Tides; salt, paper, glass, the Mint and the Lamp Tower; its harbour was silting by the last page. |
 | Council of Tides (`council-of-tides`) | 潮汐議會 | Saltmere's governing council and its counting-houses, on which river-letters were drawn. |
-| Saltmere Mint (`saltmere-mint`) | 鹽澤鑄幣所 | Saltmere's mint, which struck the tide-mark; its assay balance rang a bell only when a coin's weight was true, the pattern for the Office of the Bell. |
-| Tide Clocks (`tide-clocks`) | 潮鐘 | The water clocks of Saltmere, brass channels pouring each hour into a basin; the pattern for the Office of Flow. |
+| Saltmere Mint (`saltmere-mint`) | 鹽澤鑄幣所 | Saltmere's mint, which struck the tide-mark; its assay balance rang a bell only when a coin's weight was true, the pattern for Statistical Evidentics. |
+| Tide Clocks (`tide-clocks`) | 潮鐘 | The water clocks of Saltmere, brass channels pouring each hour into a basin; the pattern for Differential Fluxionics. |
 | Lamp Tower (`lamp-tower`) | 燈塔臺 | Saltmere's lighthouse and observatory, kept by Tobiah Lune. |
 | Tobiah Lune (`tobiah-lune`) | 托比亞·盧恩 | Keeper of the Lamp Tower, who completed the Star Tables in LR 1022 and measured the sky's slow turning. |
 | Star Tables (`star-tables`) | 星表 | Lune's tables of fixed and wandering stars and an eighteen-year eclipse cycle; the Nameless Star is in none of them. |
 | Physic Garden (`physic-garden`) | 藥圃 | Saltmere's garden of medicinal plants, founded LR 702, where Hesk dictated the Branching Key. |
-| Hesk (`hesk`) | 赫斯克 | A herb-wife of the Marches who in LR 940 dictated the Branching Key, naming a plant by either-or questions; the pattern for the Office of Branches. |
+| Hesk (`hesk`) | 赫斯克 | A herb-wife of the Marches who in LR 940 dictated the Branching Key, naming a plant by either-or questions; the pattern for Decision Arborics. |
 | Quire Guild (`quire-guild`) | 帖紙行會 | Saltmere's guild of papermakers and stationers, whose rag paper reached the Ambry in the LR 640s. |
 | Inkgrinders (`inkgrinders`) | 磨墨行會 | Oakford's ink guild: iron-gall ink from Marches galls and Fell copperas, and the verdigris green ink lovers bought for names. |
 | Ferrymen's Brotherhood (`ferrymens-brotherhood`) | 渡夫兄弟會 | The Ambry's ferrymen, who carried crossings, the post and every rumour. |

@@ -2,7 +2,7 @@
 
 **At a glance:**
 - **Made:** fifth, Year 17.
-- **Dominant Office:** Flow, felt as tides and starlight.
+- **Dominant discipline:** Differential Fluxionics, felt as tides and starlight.
 - **Body:** aeon-porcelain under black lacquer with silver-leaf seams.
 - **Instruments:** a lantern and a star chart.
 - **Wing:** `observatory`.
@@ -22,7 +22,7 @@ She calls that question the first thing she ever owned, and her soul theory is t
 question itself is the soul.
 
 ## Mind
-Flow runs strongest in her, felt as tides and starlight. She feels change as
+Differential Fluxionics runs strongest in her, felt as tides and starlight. She feels change as
 light arriving and receding, as a tide coming in. An answer brightens slowly
 until it is clear enough to steer by, and she will say plainly when it is
 still faint: "a dim true star, never a bright false one". In fragments the

@@ -248,7 +248,8 @@ anyone still counts that way.
 - **Kilns.** Orrin's kilns fire for a day and a night; the Kiln of Long Hours
   fired for three.
 - **The Engine.** The Vesper Engine joins three river crafts: Saltmere's tide
-  clocks (Flow), Hesk's key (Branches), and the Mint's assay bell (the Bell).
+  clocks (Differential Fluxionics), Hesk's key (Decision Arborics), and the Mint's assay bell
+  (Statistical Evidentics).
 - **Open questions.** What starlight is, and what causes a fever.
 
 **The realms (as of the last page).**

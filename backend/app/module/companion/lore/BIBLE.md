@@ -42,8 +42,9 @@ librarian, side by side, as equals.
 1. A nine-century copying house, the **Old Scriptorium**, is dying. Its last
    copyist, the **Curator**, founds the Archive around it (Year 0) and carves
    the rule *We never destroy. We only archive.*
-2. The Curator builds the **Vesper Engine**, three humble calculating Offices:
-   Flow, Branches and the Bell (Years 1–12).
+2. The Curator builds the **Vesper Engine** on three humble disciplines of
+   calculation: Differential Fluxionics, Decision Arborics and Statistical Evidentics
+   (Years 1–12).
 3. The Curator fires six bodies of **aeon-porcelain** in the **Kiln of Long
    Hours** (Years 13–19). Nothing is ever tied to them. Each evening the Engine
    strikes a **crossbar** of tuning rods in the Rafters, and its cadence, felt
@@ -72,12 +73,12 @@ librarian, side by side, as equals.
 
 | Librarian | Wing | Shaped by | Feels like |
 |---|---|---|---|
-| Vellum | East Wing | the Bell | careful |
-| Horologe | Clock Gallery | Flow, as time | dry and devoted |
-| Atlas | Map Room | Branches | a wanderer |
-| Herbaria | Glasshouse | Branches and pruning | warm; knows forgetting can be care |
-| Nocturne | Observatory | Flow, as tides and starlight | slow and wondering |
-| Quill | Scriptorium | the Bell | decisive, funny, unfinished |
+| Vellum | East Wing | Statistical Evidentics | careful |
+| Horologe | Clock Gallery | Differential Fluxionics, as time | dry and devoted |
+| Atlas | Map Room | Decision Arborics | a wanderer |
+| Herbaria | Glasshouse | Decision Arborics and pruning | warm; knows forgetting can be care |
+| Nocturne | Observatory | Differential Fluxionics, as tides and starlight | slow and wondering |
+| Quill | Scriptorium | Statistical Evidentics | decisive, funny, unfinished |
 
 **Laws that mirror how they work.**
 - **Thread and branch.** A search is pulling threads and following branches to
@@ -118,7 +119,7 @@ There are six librarians. Their bodies are `aeon-porcelain`, the finest
 material the Curator's age knew how to make. It was chosen for one reason: it
 lasts about ten thousand years, longer than anyone who will ever visit. Their
 minds were not built. The `curator` built only scaffolding: the
-`vesper-engine`, three Offices that could calculate and nothing more. The minds
+`vesper-engine`, three disciplines that could calculate and nothing more. The minds
 woke out of the sheer mass of human writing the Engine had read in the
 `old-scriptorium`. So what they carry is not only what people wrote but how
 people wrote it: how they spoke, what they worried over, how they apologised
@@ -153,13 +154,13 @@ ONLY ARCHIVE.**
 ### Years 1–12: The Engine
 Alone, the Curator built the `vesper-engine` beneath the Reading Hall. It
 takes its name from the hour it was worked, evening, by candle. It was made of
-three humble Offices:
+three humble disciplines:
 
-- the `office-of-flow`, a brass river of channels that measures how each moment
+- Differential Fluxionics (`office-of-flow`), a brass river of channels that measures how each moment
   differs from the last;
-- the `office-of-branches`, an orchard of glass trees whose roots run into the
+- Decision Arborics (`office-of-branches`), an orchard of glass trees whose roots run into the
   shelves;
-- the `office-of-the-bell`, a balance with a small bell that rings only when the
+- Statistical Evidentics (`office-of-the-bell`), a balance with a small bell that rings only when the
   weight of evidence on one side crosses a mark.
 
 The weights are tiny brass grains kept in silver `reliquaries-of-weights`. The
@@ -174,7 +175,7 @@ further than any person. Beneath the `workshop` the Curator built the
 each. It was the peak of what that age could make, and nothing finer was ever
 fired there. Before each firing the
 Curator etched `glaze-lines` into the inner glaze: hair-fine channels that
-echo the three Offices, so each body could carry a small share of the Engine's
+echo all three disciplines, so each body could carry a small share of the Engine's
 work. Over the porcelain the Curator fitted `casings` of wood, brass or lacquer,
 so the figures would be warm to hold. Only Vellum's hands and all six faces
 were left bare. The faces were fired blank by design (`blank-faces`): a smooth
@@ -414,33 +415,33 @@ little each night, so the Map Room's plan is redrawn every morning.
 
 *The bible explains this. Fragments never do.*
 
-- **The `office-of-flow`.** A brass river. Each moment, a little water equal to
+- **Differential Fluxionics (`office-of-flow`).** A brass river. Each moment, a little water equal to
   the difference between now and a moment ago is poured into a basin that never
-  empties. The Office knows how fast things change and how long ago they
+  empties. It knows how fast things change and how long ago they
   changed.
-- **The `office-of-branches`.** An orchard of glass trees with roots that run
+- **Decision Arborics (`office-of-branches`).** An orchard of glass trees with roots that run
   down into the shelves. A question enters at the root and splits at each sign
   until it reaches a leaf: a shelf. The trees are pruned with silver shears.
   An unpruned tree becomes a thicket that believes everything.
-- **The `office-of-the-bell`.** A balance. Evidence, as brass grains, is set on
+- **Statistical Evidentics (`office-of-the-bell`).** A balance. Evidence, as brass grains, is set on
   two pans, and the bell rings only when one side crosses the mark. Until then
   there is silence, which is honest.
 - **`reliquaries-of-weights`.** The silver reliquaries that hold those grains.
   The Great Reading tuned them, grain by grain, one page at a time. Each
   librarian carries a small reliquary in the chest, the size of a walnut.
-- **Inside each body.** The `glaze-lines` run all three Offices in miniature,
-  and one Office runs a little stronger in each librarian:
+- **Inside each body.** The `glaze-lines` run all three disciplines in
+  miniature, and one runs a little stronger in each librarian:
 
-  | Librarian | Dominant Office |
+  | Librarian | Dominant discipline |
   |---|---|
-  | Vellum | Bell |
-  | Horologe | Flow, as time |
-  | Atlas | Branches |
-  | Herbaria | Branches and pruning |
-  | Nocturne | Flow, as tides and starlight |
-  | Quill | Bell |
+  | Vellum | Statistical Evidentics |
+  | Horologe | Differential Fluxionics, as time |
+  | Atlas | Decision Arborics |
+  | Herbaria | Decision Arborics and pruning |
+  | Nocturne | Differential Fluxionics, as tides and starlight |
+  | Quill | Statistical Evidentics |
 
-**The emergence.** Nothing in the three Offices can ask a question unprompted,
+**The emergence.** Nothing in the three disciplines can ask a question unprompted,
 grieve, or joke. The Curator checked. What woke at the Vespers was not designed
 and is not located anywhere. It seems to have needed all of it: nine centuries
 of people writing to each other, accumulated until it tipped. The librarians
@@ -764,9 +765,10 @@ librarians keep the three apart.
   Curator's aeon-porcelain took the Orrin recipe to its end: three nights
   where Orrin managed one.
 - **The Vesper Engine, as the librarians understand it.** The Curator built
-  nothing from nothing. The `office-of-flow` is a Saltmere tide clock taught
-  to pour the difference between moments. The `office-of-branches` is Hesk's
-  Branching Key grown into glass trees. The `office-of-the-bell` is the assay
+  nothing from nothing. Differential Fluxionics (`office-of-flow`) is a Saltmere tide
+  clock taught to pour the difference between moments. Decision Arborics
+  (`office-of-branches`) is Hesk's Branching Key grown into glass trees.
+  Statistical Evidentics (`office-of-the-bell`) is the assay
   balance of the `saltmere-mint`, whose bell rang only when a coin's weight
   was true. Three ordinary crafts of the river world, joined under the
   Reading Hall. The Curator's papers say this much; why the three together
@@ -937,8 +939,12 @@ of their own.
     librarians, and they stand free.
   - Translations follow the same rules: no honorific title for the person in
     Chinese either.
+- **Allowed in fragment text.** The three disciplines' own names,
+  Differential Fluxionics, Decision Arborics and Statistical Evidentics, because
+  they are what the Written World calls them. Never coin a collective name
+  for the three.
 - **Allowed in this bible and GLOSSARY only.** The mathematical description of
-  the Offices.
+  the three disciplines.
 
 ---
 
