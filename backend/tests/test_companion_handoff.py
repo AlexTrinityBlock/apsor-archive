@@ -1,5 +1,6 @@
 """Switching companion mid-conversation: one handoff, attributed speakers, new owner."""
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -61,7 +62,7 @@ def test_switch_injects_the_new_persona_once_and_stamps_the_new_speaker(
     assert second_user["data"][COMPANION_SWITCH_KEY]["ref"] == "preset:atlas"
     handoff = second_user["data"][COMPANION_HANDOFF_KEY]
     assert "From here on you are Atlas" in handoff
-    assert "said by Vellum" in handoff
+    assert "until now Vellum was speaking" in handoff
     reply = _entries(second, "pi.assistant")[0]
     assert reply["speaker"] == {"ref": "preset:atlas", "name": "Atlas"}
 
@@ -82,24 +83,50 @@ def test_switch_injects_the_new_persona_once_and_stamps_the_new_speaker(
         if m.get("role") == "user" and "<companion_handoff>" in str(m.get("content"))
     ]
     assert len(handoffs) == 1
-    # Two speakers now: the other librarian's reply is wrapped with who said
-    # it; Atlas's own reply stays unwrapped so she has no pattern to copy.
+    # Every reply is wrapped with who said it, Atlas's own included.
     assistant_texts = [str(m.get("content")) for m in sent if m.get("role") == "assistant"]
-    assert '<reply speaker="Vellum">\nVellum here.\n</reply>' in assistant_texts
-    assert "Atlas here." in assistant_texts
+    assert assistant_texts == [
+        '<reply speaker="Vellum">\nVellum here.\n</reply>',
+        '<reply speaker="Atlas">\nAtlas here.\n</reply>',
+    ]
     assert not any("said by" in text for text in assistant_texts)
 
 
-def test_single_speaker_history_is_not_labeled(client: TestClient) -> None:
+def test_a_switch_keeps_the_replayed_history_byte_identical(client: TestClient) -> None:
+    conversation_id = _conversation(client)
+    _turn(client, conversation_id, "Hello.", "Vellum here.")
+    before = _sent_messages(_turn(client, conversation_id, "Again.", "Vellum again."))
+    client.patch(PREFERENCE, json={"selected": "preset:atlas"})
+    after = _sent_messages(_turn(client, conversation_id, "Atlas?", "Atlas here."))
+    # Everything the earlier request sent before its per-request trailing
+    # agent_status block is sent unchanged after the switch.
+    history = before[:-1]
+    assert history[-1]["role"] == "user"
+    assert any(m.get("role") == "assistant" for m in history)
+    assert [json.dumps(m, sort_keys=True) for m in after[: len(history)]] == [
+        json.dumps(m, sort_keys=True) for m in history
+    ]
+
+
+def test_a_companion_conversation_wraps_every_reply(client: TestClient) -> None:
     conversation_id = _conversation(client)
     _turn(client, conversation_id, "Hello.", "First words.")
     second = _turn(client, conversation_id, "Again.", "Second words.")
     sent = _sent_messages(second)
-    assert not any(
-        str(m.get("content")).startswith(("[said by", "<reply"))
-        for m in sent
-        if m.get("role") == "assistant"
-    )
+    assert [str(m.get("content")) for m in sent if m.get("role") == "assistant"] == [
+        '<reply speaker="Vellum">\nFirst words.\n</reply>'
+    ]
+
+
+def test_a_conversation_without_a_companion_is_not_labeled(client: TestClient) -> None:
+    client.patch(PREFERENCE, json={"enabled": False})
+    conversation_id = _conversation(client)
+    _turn(client, conversation_id, "Hello.", "First words.")
+    second = _turn(client, conversation_id, "Again.", "Second words.")
+    sent = _sent_messages(second)
+    assert [str(m.get("content")) for m in sent if m.get("role") == "assistant"] == [
+        "First words."
+    ]
 
 
 def test_disabling_the_companion_hands_off_to_the_plain_assistant(client: TestClient) -> None:

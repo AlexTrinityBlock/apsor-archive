@@ -43,7 +43,7 @@ class AgentStatus:
     # Catalog tools withheld from this request (sorted), e.g. web tools the
     # account has disabled or that have no configured provider.
     unavailable_tools: tuple[str, ...] = ()
-    # The rule that another speaker's ``<reply speaker=...>`` wrapper is
+    # The rule that the ``<reply speaker=...>`` wrapper on past replies is
     # metadata. Present on every request whose context replays such a wrapper,
     # so it never fades the way a one-time handoff note does.
     speaker_rule: str | None = None

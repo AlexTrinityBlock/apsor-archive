@@ -73,7 +73,6 @@ from app.module.agent.domain.companion_persona_domain import (
 )
 from app.module.agent.domain.context_domain import (
     build_context,
-    current_speaker,
     prefix_hash,
     render_tool_result,
 )
@@ -1117,12 +1116,12 @@ class AgentService:
         ]
         tail = [*system_entries, *active[current_user_index:]]
         enriched = await self.chat_attachments.enrich_transcript(tail)
-        # The tail may have lost the handoff that names today's speaker, so it
-        # comes from the whole transcript.
+        # The tail may have lost a handoff, so who said each reply (and
+        # whether replies are wrapped) comes from the whole transcript.
         tail_context = build_context(
             enriched,
             keep_plot_run_id=keep_plot_run_id,
-            speaker_now=current_speaker(transcript),
+            speaker_log=transcript,
         )
         compaction_messages = [dict(message) for message in draft.messages]
         return replace(

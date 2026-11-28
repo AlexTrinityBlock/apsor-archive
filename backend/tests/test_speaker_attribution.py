@@ -16,13 +16,14 @@ from app.module.agent.domain.agent_domain import (
 )
 from app.module.agent.domain.agent_status_domain import AgentStatus, render_agent_status
 from app.module.agent.domain.companion_persona_domain import (
+    ARCHIVE_ASSISTANT_NAME,
     COMPANION_SWITCH_KEY,
     SPEAKER_RULE,
     SpeakerAttributionFilter,
     strip_speaker_attribution,
     wrap_speaker_reply,
 )
-from app.module.agent.domain.context_domain import build_context, current_speaker
+from app.module.agent.domain.context_domain import build_context
 from app.module.agent.domain.history_domain import entry_message_text
 from app.module.agent.schema.agent_schema import AgentEntrySchema
 from app.module.agent.test.fake_chat_generator import FakeChatGenerator, text_result
@@ -93,12 +94,12 @@ def test_wrapper_escapes_the_speaker_name() -> None:
     assert strip_speaker_attribution(wrapped) == "Hi"
 
 
-def _system(companion: dict[str, str]) -> TranscriptEntry:
+def _system(companion: dict[str, str] | None) -> TranscriptEntry:
     return TranscriptEntry(
         id=1,
         kind=KIND_SYSTEM,
         messages=({"role": "system", "content": "frozen"},),
-        data={"companion": {**companion, "locale": "en"}},
+        data={"companion": {**companion, "locale": "en"}} if companion else {},
     )
 
 
@@ -109,6 +110,16 @@ def _user(entry_id: int, text: str, switch: dict[str, str] | None = None) -> Tra
         kind=KIND_USER,
         messages=({"role": "user", "content": text},),
         data=data,
+    )
+
+
+def _plain_handoff(entry_id: int, text: str) -> TranscriptEntry:
+    switch = {"ref": None, "name": ARCHIVE_ASSISTANT_NAME, "locale": None}
+    return TranscriptEntry(
+        id=entry_id,
+        kind=KIND_USER,
+        messages=({"role": "user", "content": text},),
+        data={COMPANION_SWITCH_KEY: switch},
     )
 
 
@@ -126,7 +137,11 @@ def _assistant_texts(entries: list[TranscriptEntry]) -> list[str]:
     return [str(m["content"]) for m in context.messages if m.get("role") == "assistant"]
 
 
-def test_own_turns_are_unlabeled_and_other_speakers_are_wrapped_once() -> None:
+def _wrapped(name: str, text: str) -> str:
+    return f'<reply speaker="{name}">\n{text}\n</reply>'
+
+
+def test_every_reply_is_wrapped_once_with_who_said_it() -> None:
     entries = [
         _system(VELLUM),
         _user(2, "Hello."),
@@ -135,16 +150,16 @@ def test_own_turns_are_unlabeled_and_other_speakers_are_wrapped_once() -> None:
         _assistant(5, "[said by Atlas]\nAtlas here.", ATLAS),
         _user(6, "Thanks."),
     ]
-    assert current_speaker(entries) == ("preset:atlas", "Atlas")
-    vellum, atlas = _assistant_texts(entries)
-    # Another librarian: wrapped exactly once, the three stored labels gone.
-    assert vellum == '<reply speaker="Vellum">\nThe real answer.\n</reply>'
-    # Her own turn: no wrapper and no copied label.
-    assert atlas == "Atlas here."
+    # Wrapped exactly once each with the stored labels gone; Atlas's own
+    # reply carries her own name like any other.
+    assert _assistant_texts(entries) == [
+        _wrapped("Vellum", "The real answer."),
+        _wrapped("Atlas", "Atlas here."),
+    ]
     assert build_context(entries).labeled_speakers is True
 
 
-def test_a_single_speaker_conversation_heals_stacked_labels_without_wrapping() -> None:
+def test_a_single_companion_conversation_heals_stacked_labels_and_wraps_once() -> None:
     entries = [
         _system(VELLUM),
         _user(2, "Hello."),
@@ -153,33 +168,107 @@ def test_a_single_speaker_conversation_heals_stacked_labels_without_wrapping() -
         _assistant(5, "[said by Vellum]\n[said by Vellum]\nSecond.", None),
         _user(6, "More."),
     ]
-    assert _assistant_texts(entries) == ["The real answer.", "Second."]
+    assert _assistant_texts(entries) == [
+        _wrapped("Vellum", "The real answer."),
+        _wrapped("Vellum", "Second."),
+    ]
+
+
+def test_a_conversation_without_a_companion_stays_unwrapped() -> None:
+    entries = [
+        _system(None),
+        _user(2, "Hello."),
+        _assistant(3, STACKED, None),
+        _user(4, "Again."),
+        _assistant(5, "Plain.", None),
+        _user(6, "More."),
+    ]
+    assert _assistant_texts(entries) == ["The real answer.", "Plain."]
     assert build_context(entries).labeled_speakers is False
 
 
-def test_handing_back_wraps_only_the_other_librarian() -> None:
+def test_a_handoff_anywhere_wraps_the_plain_assistant_too() -> None:
     entries = [
+        _system(None),
+        _user(2, "Hello."),
+        _assistant(3, "Plain.", None),
+        _user(4, "Atlas please.", switch=ATLAS),
+        _assistant(5, "Atlas here.", ATLAS),
+        _plain_handoff(6, "Plain again."),
+        _assistant(7, "Plain once more.", None),
+    ]
+    assert _assistant_texts(entries) == [
+        _wrapped(ARCHIVE_ASSISTANT_NAME, "Plain."),
+        _wrapped("Atlas", "Atlas here."),
+        _wrapped(ARCHIVE_ASSISTANT_NAME, "Plain once more."),
+    ]
+
+
+def test_tool_call_only_replies_are_not_wrapped() -> None:
+    call = {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "x", "arguments": "{}"}}
+        ],
+    }
+    entries = [
+        _system(VELLUM),
+        _user(2, "Hello."),
+        TranscriptEntry(id=3, kind=KIND_ASSISTANT, messages=(call,), data={"speaker": VELLUM}),
+    ]
+    sent = [m for m in build_context(entries).messages if m.get("role") == "assistant"]
+    assert sent and all(not m.get("content") for m in sent)
+
+
+def _wire(messages: list[dict[str, Any]]) -> list[str]:
+    return [json.dumps(m, ensure_ascii=False, sort_keys=True) for m in messages]
+
+
+@pytest.mark.parametrize("switch_to", [ATLAS, VELLUM, None])
+def test_history_before_a_switch_renders_byte_identically_after_it(
+    switch_to: dict[str, str] | None,
+) -> None:
+    before = [
         _system(VELLUM),
         _user(2, "Hello."),
         _assistant(3, "Vellum first.", VELLUM),
         _user(4, "Atlas please.", switch=ATLAS),
         _assistant(5, "Atlas here.", ATLAS),
-        _user(6, "Vellum again.", switch=VELLUM),
+        _user(6, "And now?"),
+        _assistant(7, "Still Atlas.", None),
     ]
-    assert _assistant_texts(entries) == [
-        "Vellum first.",
-        '<reply speaker="Atlas">\nAtlas here.\n</reply>',
-    ]
+    handoff = (
+        _user(8, "Someone else.", switch=switch_to)
+        if switch_to
+        else _plain_handoff(8, "Someone else.")
+    )
+    old = build_context(before)
+    new = build_context([*before, handoff, _assistant(9, "New voice.", switch_to)])
+    assert new.system_message == old.system_message and new.tools == old.tools
+    assert new.cache_prefix_hash == old.cache_prefix_hash
+    # The cache invariant: every earlier message is byte-identical.
+    assert _wire(new.messages)[: len(old.messages)] == _wire(old.messages)
+    assert len(new.messages) == len(old.messages) + 2
 
 
-def test_explicit_speaker_now_overrides_a_partial_log() -> None:
-    entries = [_system(VELLUM), _user(6, "Thanks."), _assistant(7, "Atlas reply.", ATLAS)]
-    context = build_context(entries, speaker_now=("preset:atlas", "Atlas"))
+def test_a_partial_log_takes_its_speakers_from_the_full_log() -> None:
+    full = [
+        _system(VELLUM),
+        _user(2, "Hello."),
+        _assistant(3, "Vellum first.", VELLUM),
+        _plain_handoff(4, "Plain please."),
+        _assistant(5, "Plain reply.", None),
+    ]
+    tail = [full[0], full[4]]
+    # Alone, the tail would credit the unstamped reply to the frozen companion.
+    assert _assistant_texts(tail) == [_wrapped("Vellum", "Plain reply.")]
+    context = build_context(tail, speaker_log=full)
     texts = [m["content"] for m in context.messages if m.get("role") == "assistant"]
-    assert texts == ["Atlas reply."]
+    assert texts == [_wrapped(ARCHIVE_ASSISTANT_NAME, "Plain reply.")]
 
 
-def test_speaker_rule_rides_the_status_block_only_when_labels_are_used() -> None:
+def test_speaker_rule_rides_the_status_block_only_when_replies_are_wrapped() -> None:
     base = AgentStatus(
         max_tool_result_chars=1,
         max_page_context_chars=1,
@@ -273,8 +362,8 @@ def test_labels_do_not_stack_across_turns_after_a_switch(client: TestClient) -> 
     assistant = [str(m.get("content")) for m in sent if m.get("role") == "assistant"]
     assert assistant == [
         '<reply speaker="Vellum">\nVellum here.\n</reply>',
-        "Atlas here.",
-        "Still Atlas.",
+        '<reply speaker="Atlas">\nAtlas here.\n</reply>',
+        '<reply speaker="Atlas">\nStill Atlas.\n</reply>',
     ]
     status = str(sent[-1].get("content"))
     assert SPEAKER_RULE in status

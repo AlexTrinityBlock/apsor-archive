@@ -54,14 +54,18 @@ def build_context(
     *,
     cutoff_entry_id: int | None = None,
     keep_plot_run_id: int | None = None,
-    speaker_now: Speaker | None = None,
+    speaker_log: Sequence[TranscriptEntry] | None = None,
 ) -> ProviderContext:
     """Derive the exact provider payload from an ordered entry log.
 
-    ``speaker_now`` names who answers this request; it defaults to the speaker
-    derived from ``entries`` (the frozen companion, then the latest handoff).
-    A caller that passes a partial log, such as the forced-compaction tail,
-    supplies it from the full transcript.
+    In a conversation that involves a companion, every assistant reply is
+    wrapped with the name of who said it. The rendering of a reply depends only
+    on who said it, never on who answers now, so a librarian switch leaves the
+    replayed history byte-identical and the provider prompt cache intact.
+    Who said each reply, and whether replies are wrapped at all
+    (:func:`speakers_labeled`), come from ``speaker_log`` when given, else from
+    ``entries``; a caller that passes a partial log, such as the
+    forced-compaction tail, passes the full transcript there.
     """
     ordered = sorted(
         (entry for entry in entries if cutoff_entry_id is None or entry.id <= cutoff_entry_id),
@@ -95,13 +99,12 @@ def build_context(
     tools_list = list(tools.values())
     prompt_version, tools_version = _system_versions(system_entries)
 
-    current = speaker_now if speaker_now is not None else current_speaker(ordered)
+    log = ordered if speaker_log is None else sorted(speaker_log, key=lambda entry: entry.id)
     contributions, tool_results, source_entry_ids, labeled = _contributions(
         active,
         edits,
         keep_plot_run_id=keep_plot_run_id,
-        speakers=_assistant_speakers(ordered),
-        current=current,
+        speakers=_assistant_speakers(log) if speakers_labeled(log) else None,
     )
     messages = _assemble_messages(contributions, tool_results)
 
@@ -229,8 +232,7 @@ def _contributions(
     edits: Mapping[int, ContextEdit],
     *,
     keep_plot_run_id: int | None,
-    speakers: Mapping[int, Speaker],
-    current: Speaker,
+    speakers: Mapping[int, Speaker] | None,
 ) -> tuple[
     list[tuple[TranscriptEntry, list[dict[str, Any]]]],
     dict[str, dict[str, Any]],
@@ -291,22 +293,30 @@ def _contributions(
                         if message.get("role") == "user" and isinstance(content, str):
                             message["content"] = f"{content}\n\n{extra}"
             if entry.kind == KIND_ASSISTANT:
-                speaker = speakers.get(entry.id, current)
-                other = speaker[0] != current[0]
-                labeled = _attribute_speaker(normal, speaker[1] if other else None) or labeled
+                speaker = speakers.get(entry.id) if speakers is not None else None
+                name = speaker[1] if speaker is not None else None
+                labeled = _attribute_speaker(normal, name) or labeled
             contributions.append((entry, normal))
             source_entry_ids.append(entry.id)
 
     return contributions, tool_results, source_entry_ids, labeled
 
 
-def current_speaker(entries: Sequence[TranscriptEntry]) -> Speaker:
-    """Return who answers after ``entries``: the latest handoff, else the frozen companion."""
-    ordered = sorted(entries, key=lambda item: item.id)
-    speaker = _frozen_speaker(ordered)
-    for entry in ordered:
-        speaker = _switched_speaker(entry, speaker)
-    return speaker
+def speakers_labeled(entries: Sequence[TranscriptEntry]) -> bool:
+    """Return whether replies in this log are wrapped with who said them.
+
+    True once a companion is involved anywhere: frozen into the system entry,
+    named by a handoff (including one back to the plain assistant), or stamped
+    on a reply. A conversation with no companion keeps unwrapped replies.
+    """
+    for entry in entries:
+        if entry.kind == KIND_SYSTEM and frozen_companion(entry.data) is not None:
+            return True
+        if entry.kind == KIND_USER and entry_switch(entry.data)[0]:
+            return True
+        if entry.kind == KIND_ASSISTANT and entry_speaker(entry.data) is not None:
+            return True
+    return False
 
 
 def _frozen_speaker(ordered: Sequence[TranscriptEntry]) -> Speaker:
@@ -353,16 +363,15 @@ def _assistant_speakers(entries: Sequence[TranscriptEntry]) -> dict[int, Speaker
     return speakers
 
 
-def _attribute_speaker(messages: list[dict[str, Any]], other_name: str | None) -> bool:
-    """Clean stored assistant text and wrap it when another speaker said it.
+def _attribute_speaker(messages: list[dict[str, Any]], name: str | None) -> bool:
+    """Clean stored assistant text and wrap it with who said it.
 
     Any attribution already embedded in the stored text (a legacy
     ``[said by X]`` prefix, possibly stacked, or a copied ``<reply>`` wrapper)
-    is stripped first, so old conversations heal at read time. The current
-    speaker's own replies stay unwrapped, so her turns carry no pattern to
-    imitate; another librarian's reply is wrapped once in
-    ``<reply speaker="...">`` so it never passes as her own words. Returns
-    whether any message was wrapped.
+    is stripped first, so old conversations heal at read time. With a ``name``
+    each non-empty reply is wrapped exactly once in ``<reply speaker="...">``;
+    the wrapping depends only on who said it, so it never changes when the
+    speaker does. Returns whether any message was wrapped.
     """
     wrapped = False
     for message in messages:
@@ -370,8 +379,8 @@ def _attribute_speaker(messages: list[dict[str, Any]], other_name: str | None) -
         if message.get("role") != "assistant" or not isinstance(content, str) or not content:
             continue
         cleaned = strip_speaker_attribution(content)
-        if other_name is not None and cleaned:
-            message["content"] = wrap_speaker_reply(other_name, cleaned)
+        if name is not None and cleaned:
+            message["content"] = wrap_speaker_reply(name, cleaned)
             wrapped = True
         else:
             message["content"] = cleaned
@@ -648,7 +657,7 @@ __all__ = [
     "Speaker",
     "active_start_entry_id",
     "build_context",
-    "current_speaker",
     "prefix_hash",
     "render_tool_result",
+    "speakers_labeled",
 ]
