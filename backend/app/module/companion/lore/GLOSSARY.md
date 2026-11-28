@@ -284,6 +284,19 @@ evidence. Full context is in `BIBLE.md` section 7.
   prayers and Fellmark law.
 - **Saltmere Cant** (`saltmere-cant`). Saltmere's harbour trade talk, half
   numbers and half insults.
+- **Ninefold League.** Another name for the Ambry League (`ambry-league`).
+- **League months.** Twelve, named for river work: Thaw, Sluice, Sowing, Flax,
+  Haying, Low Water, Reaping, Rag, Galls, Frost, Ice and Dark.
+- **Wandering stars.** The planets of the Star Tables.
+- **Verge escapement.** Orrin's first clock escapement (LR 870s): a toothed
+  wheel let go one tooth at a time by a rocking pallet.
+- **Fell porcelain.** Porcelain from Hollin Fells kaolin, fired at Orrin; much
+  of the Fells' money.
+- **Charters.** Grants and town charters in Fell-tongue; distinct from the
+  Weir Charter.
+- **Vatman.** The papermaker who dips the mould in the vat.
+- **Chain-lines.** The lines a paper mould leaves in each sheet.
+- **Edda.** The woman an Oakford man put on record that he loved (world-046).
 
 ## Behaviour mirrored in lore (for UI copy)
 

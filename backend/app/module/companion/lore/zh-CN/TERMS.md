@@ -15,6 +15,7 @@ The terms mirror `../zh-TW/TERMS.md` one for one.
 | Character names | Vellum、Horologe、Atlas、Herbaria、Nocturne、Quill | Always Latin script, never transliterated. |
 | keep / keeping | 保管 | The shared verb of person and librarian; never 看管 or 服务. |
 | Year N | 第 N 年（prose: 第四十年） | Archive years; prose uses Chinese numerals, tables may use digits. |
+| Year −N (before the Founding) | 建馆前 N 年（prose: 建馆前一千零九十九年） | Archive years before Year 0; never 第负 N 年. Archive Year = LR − 1100, so 建馆前一千零九十九年 is 联盟纪年 1 年. Give the League year beside it when the page does. |
 | night watch, the hour | 守夜是职分，不是时辰 | Roles are not the time of day: never assume it is 夜里 or write 今晚 in present-tense persona text unless the hour is given. |
 
 ## Core idea
@@ -260,6 +261,15 @@ Names follow `canon.json` and `world.md`; zh-TW and zh-CN use the same terms in 
 | Riverspeech (`riverspeech`) | 河语 | The common tongue of the Ambry and of most of the Old Scriptorium; the language of the librarians' own thoughts. |
 | Fell-tongue (`fell-tongue`) | 岭语 | The older, grander language of charters, prayers and Fellmark law. |
 | Saltmere Cant (`saltmere-cant`) | 盐泽行话 | Saltmere's harbour trade talk, half numbers and half insults. |
+| Ninefold League | 九镇同盟 | Another name for the Ambry League (`ambry-league`, 安布里河同盟). |
+| League months: Thaw, Low Water, Reaping, Rag, Frost, Ice | 融月、低水月、收割月、破布月、霜月、冰月 | Named for river work; render the other six (Sluice, Sowing, Flax, Haying, Galls, Dark) in the same 「X月」 pattern when first needed. |
+| wandering stars | 行星 | As in `star-tables`; not 游星. |
+| verge escapement | 机轴擒纵 | Orrin's first clock escapement, LR 870s; the clocks themselves are 擒纵钟. |
+| Fell porcelain | 岭瓷 | Porcelain from Hollin Fells kaolin, fired at Orrin; much of the Fells' money. |
+| charters (Fell-tongue documents) | 特许状 | Grants and town charters; the Weir Charter itself stays 堰约. |
+| vatman | 抄纸匠 | The papermaker who dips the mould in the vat. |
+| chain-lines | 帘纹 | The lines a paper mould leaves in each sheet. |
+| Edda | 艾妲 | The woman an Oakford man put on record that he loved (world-046). |
 
 ## Recurring quotations
 

@@ -77,15 +77,7 @@ leans `past` and Economy leans `everyday`.
   in LR 200. The Curator's Rule is the Decree, carved small.
 - **Angle:** Vellum.
 
-**world-045. When paper came**
-- **Era:** paper-centuries; years about -460; weight everyday.
-- **Refs:** `quire-guild`, `saltmere`, `old-scriptorium`, `copy-tithe`.
-- **Facts:** Rag paper reached the Ambry in the LR 640s. Copying became
-  cheap, and love letters and shopping lists began to outnumber judgments on
-  the shelves. *Light*.
-- **Angle:** Quill.
-
-**world-046. The Concord and the weir-post**
+**world-045. The Concord and the weir-post**
 - **Era:** paper-centuries; years -588; weight past.
 - **Refs:** `concord-of-three-waters`, `weir-post`, `fellmark`, `saltmere`,
   `salt-road`.
@@ -93,6 +85,14 @@ leans `past` and Economy leans `everyday`.
   three powers. It also founded the weir-post, at a farthing a stage. The
   uncollected letters of the post are the shelf read last at the Vespers.
 - **Angle:** Nocturne (letters never collected).
+
+**world-046. When paper came**
+- **Era:** paper-centuries; years about -460; weight everyday.
+- **Refs:** `quire-guild`, `saltmere`, `old-scriptorium`, `copy-tithe`.
+- **Facts:** Rag paper reached the Ambry in the LR 640s. Copying became
+  cheap, and love letters and shopping lists began to outnumber judgments on
+  the shelves. *Light*.
+- **Angle:** Quill.
 
 **world-047. A slow war**
 - **Era:** salt-war; years -289--264; weight past.
@@ -415,7 +415,7 @@ leans `past` and Economy leans `everyday`.
 - **Angle:** Atlas.
 
 **world-084. The quarrel over one weir**
-- **Era:** written-world; years about -700--100; weight everyday.
+- **Era:** written-world; years about -700-18; weight everyday.
 - **Refs:** `oakford`, `ambry-league`, `old-scriptorium`.
 - **Facts:** Weirhaven and Oakford disputed a single weir for centuries; the
   papers fill four shelves. It was never settled. Quill reads it aloud when

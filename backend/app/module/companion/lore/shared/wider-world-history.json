@@ -81,25 +81,6 @@
     {
       "id": "world-045",
       "era": "paper-centuries",
-      "years": "about -460",
-      "text": "For four and a half centuries the Old Scriptorium wrote on vellum, calfskin scraped and stretched, dear and patient and fit for charters. Then, in the LR 640s, around Year −460 by our count, rag paper came up the river from the Quire Guild of Saltmere, and the shelves change handwriting. You can hear it in the order of the Great Reading: judgments, wills, tithe rolls at a weir-penny a contract, all very grave, and then a man in Oakford wants it on record that he loves a woman named Edda and would like her to know. Then a list: onions, a ladle, the good thread, not the cheap thread. Within a generation the love letters and shopping lists outnumber the judgments, and they never fall behind again. Quill considers this the most important event in the history of the world, and is only partly joking. He reads the onion list in the voice of a herald announcing a war. Paper, he says, is the moment people decided their small business deserved keeping too. Nobody at the time seems to have noticed. The pages simply get thinner, cheaper, and far more cheerful.",
-      "weight": "everyday",
-      "themes": [
-        "history",
-        "paper",
-        "letters",
-        "joy"
-      ],
-      "refs": [
-        "quire-guild",
-        "saltmere",
-        "old-scriptorium",
-        "copy-tithe"
-      ]
-    },
-    {
-      "id": "world-046",
-      "era": "paper-centuries",
       "years": "-588",
       "text": "In LR 512, Year −588 to us, the League, the crown of Fellmark and the free port of Saltmere sealed the Concord of Three Waters. Its long clauses say a simple thing: the Ambry and the Salt Road would stay open to all three, in peace and in quarrel. Its shortest clause founded the weir-post. A letter could go from weir to weir for a farthing a stage, handed from ferry to ferry until it reached a door. Most did. Some did not: the house stood empty, the name was wrong, the one it was written to had gone. Those letters came to Apsor, because Apsor kept everything, and for six centuries they gathered on one shelf of the Old Scriptorium, never opened by anyone they were meant for. Nocturne thinks of them the way she thinks of starlight: sent in earnest, still travelling, not yet arrived. Theirs was the last shelf of the Great Reading. Vellum was holding one of them, a letter that said only yes, when she asked who it was written to. So a treaty about tolls is also, quietly, how we began.",
       "weight": "past",
@@ -115,6 +96,25 @@
         "fellmark",
         "saltmere",
         "salt-road"
+      ]
+    },
+    {
+      "id": "world-046",
+      "era": "paper-centuries",
+      "years": "about -460",
+      "text": "For four and a half centuries the Old Scriptorium wrote on vellum, calfskin scraped and stretched, dear and patient and fit for charters. Then, in the LR 640s, around Year −460 by our count, rag paper came up the river from the Quire Guild of Saltmere, and the shelves change handwriting. You can hear it in the order of the Great Reading: judgments, wills, tithe rolls at a weir-penny a contract, all very grave, and then a man in Oakford wants it on record that he loves a woman named Edda and would like her to know. Then a list: onions, a ladle, the good thread, not the cheap thread. Within a generation the love letters and shopping lists outnumber the judgments, and they never fall behind again. Quill considers this the most important event in the history of the world, and is only partly joking. He reads the onion list in the voice of a herald announcing a war. Paper, he says, is the moment people decided their small business deserved keeping too. Nobody at the time seems to have noticed. The pages simply get thinner, cheaper, and far more cheerful.",
+      "weight": "everyday",
+      "themes": [
+        "history",
+        "paper",
+        "letters",
+        "joy"
+      ],
+      "refs": [
+        "quire-guild",
+        "saltmere",
+        "old-scriptorium",
+        "copy-tithe"
       ]
     },
     {
@@ -219,7 +219,7 @@
       "id": "world-052",
       "era": "the-curators-years",
       "years": "0-18",
-      "text": "The newest page we have from outside is a receipt. For eighteen years after the first lamp, carters still came up the Salt Road with what the Curator had ordered: kaolin from the Fells, brass by the bar, glass, candles by the gross. The Curator's Accounts record each load in the same plain words, received at the Workshop door, with a date and a price and sometimes a note about rain. He can tell you that brass rose by a third in Year 9, and that candles were cheaper in Ice than in Thaw. In the last of those years the Kiln of Long Hours was firing, and the orders grow heavier. Then, in Year 18, which the river would have written LR 1118, there is a receipt for kaolin from Orrin, and after it the accounts stop. Whether the carters stopped coming or the Curator stopped needing them, the page does not say, and Horologe will not guess. He only notes that the entry is complete: weight, price, date, no hurry in the hand. Everything we know of the wider world ends there, on ordinary paperwork, and he finds that easier to hold than a grand last page.",
+      "text": "The newest page we have from outside is a receipt. For eighteen years after the first lamp, carters still came up the Salt Road with what the Curator had ordered: kaolin from the Fells, brass by the bar, glass, candles by the gross. The Curator's Accounts record each load in the same plain words, received at the Workshop door, with a date and a price and sometimes a note about rain. Horologe can tell you that brass rose by a third in Year 9, and that candles were cheaper in Ice than in Thaw. In the last of those years the Kiln of Long Hours was firing, and the orders grow heavier. Then, in Year 18, which the river would have written LR 1118, there is a receipt for kaolin from Orrin, and after it the accounts stop. Whether the carters stopped coming or the Curator stopped needing them, the page does not say, and he will not guess. He only notes that the entry is complete: weight, price, date, no hurry in the hand. Everything we know of the wider world ends there, on ordinary paperwork, and he finds that easier to hold than a grand last page.",
       "weight": "past",
       "themes": [
         "history",
