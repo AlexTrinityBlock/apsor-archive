@@ -3,6 +3,7 @@
 from datetime import datetime
 from typing import Any
 
+from pgvector.sqlalchemy import HALFVEC, VECTOR
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
@@ -17,7 +18,6 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.database.base import Base
@@ -58,6 +58,14 @@ class ChunkModel(Base):
         Index("ix_chunk_current", "is_current"),
         Index("ix_chunk_user_id_source", "user_id", "source_kind", "source_id"),
         Index("ix_chunk_user_id_current", "user_id", "is_current"),
+        # Covers the BM25 corpus statistics and candidate joins (index-only).
+        Index(
+            "ix_chunk_user_current_kind_cover",
+            "user_id",
+            "is_current",
+            "source_kind",
+            postgresql_include=["id", "token_count"],
+        ),
         # The embedding backfill scans only rows still waiting for a vector.
         Index(
             "ix_chunk_pending_embedding",
@@ -94,11 +102,21 @@ class ChunkModel(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     char_count: Mapped[int] = mapped_column(Integer, nullable=False)
     token_count: Mapped[int] = mapped_column(Integer, nullable=False)
-    # ``none_as_null`` stores a missing vector as SQL NULL, never JSON ``null``,
-    # so "pending" has one meaning and the partial index below can see it.
-    embedding: Mapped[list[float] | None] = mapped_column(
-        JSONB(none_as_null=True),
+    # The float32 embedding of record (pgvector ``vector``). Untyped: a
+    # provider change can leave rows of several dimensions, so recall filters
+    # by ``vector_dims``. NULL means "pending".
+    embedding: Mapped[list[float] | None] = mapped_column(VECTOR(), nullable=True)
+    # Power-of-two-scaled fp16 copy of ``embedding`` (pgvector ``halfvec``),
+    # maintained by the ``trg_chunk_embedding_halfvec`` trigger; never written
+    # by the application. Vector recall scans it inside PostgreSQL only to
+    # shortlist rows and always scores them on ``embedding``. NULL when
+    # ``embedding`` is NULL or its largest magnitude is outside the safe range
+    # (see ``vector_recall_domain``). Deferred so ORM reads never load it.
+    embedding_half: Mapped[list[float] | None] = mapped_column(
+        HALFVEC(),
         nullable=True,
+        deferred=True,
+        deferred_raiseload=True,
     )
     embedding_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # Per-chunk embedding failures (HTTP 400/413/422 on this text). Systemic
@@ -122,7 +140,7 @@ class ChunkModel(Base):
     )
 
     def embedding_as_list(self) -> list[float] | None:
-        """Return a typed embedding list from JSONB storage."""
+        """Return the embedding as a list of floats (its float32 values)."""
         raw: Any = self.embedding
         if raw is None:
             return None

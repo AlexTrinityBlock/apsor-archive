@@ -176,12 +176,21 @@ or tool-call budget again.
 `save_memory` is gated by a durable human approval. `ApprovalStack` in
 `chat/component/ApprovalCard.tsx` is used by the chat workspace. It
 loads `GET /api/v1/agent/conversations/{id}/approvals?status=pending`, so the
-card reappears after a reload while the run is waiting. Each card shows the
-proposed memory, supersedes/occurred-at context, write risk, and accessible
-**Approve write** / **Reject** buttons with loading and error states. Resolution
-streams through `streamAgentApproval()` (`agent-stream.ts`); duplicate or stale
-resolutions surface the backend `409` and the approvals query refetches. The
-composer is disabled while an approval is pending, and a stream that ends with
+card reappears after a reload while the run is waiting. Each card is a
+tool-step-styled **Save this memory?** block in stream order: the proposed
+memory stays visible, supersedes/occurred-at context and write risk sit in the
+collapsed details, and **Save memory** / **Reject** resolve it. Pressing a
+decision hides the block immediately (`resolvingApprovalIds` in `page.tsx`) and
+`useChatStream.resolveApproval()` seeds the live turn with the approved call as
+a pending step (`seedResolvedApproval()` in `stream-reducer.ts`), so nothing
+blocks the screen while the backend writes. The server's `tool_end` settles
+that step in place through `MemoryStepCard`: **Saving memory**, **Saved
+memory**, or **Memory not saved** with the failure the agent also received as
+its tool result. A transcript chip for a call with an open approval is hidden,
+since the block represents it. Resolution streams through
+`streamAgentApproval()` (`agent-stream.ts`); duplicate or stale resolutions
+surface the backend `409` and the approvals query refetches. The composer is
+disabled while an approval is pending, and a stream that ends with
 `run_end {status: "waiting"}` shows the waiting state instead of a generic
 failure. The durable rows come from backend migration `f2b3c4d5e6a7`
 (`agent_approval`).

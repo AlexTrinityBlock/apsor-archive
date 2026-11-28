@@ -5,7 +5,7 @@
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-171717" alt="MIT 许可"></a>
     <img src="https://img.shields.io/badge/self--hosted-yes-171717" alt="自托管">
-    <img src="https://img.shields.io/badge/docker-compose%20%7C%20swarm-2496ED?logo=docker&amp;logoColor=white" alt="Docker Compose 或 Swarm">
+    <img src="https://img.shields.io/badge/docker-compose-2496ED?logo=docker&amp;logoColor=white" alt="Docker Compose">
     <img src="https://img.shields.io/badge/languages-EN%20%C2%B7%20%E7%B9%81%E4%B8%AD%20%C2%B7%20%E7%AE%80%E4%B8%AD-171717" alt="英文、繁体中文、简体中文">
   </p>
   <p><a href="README.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <strong>简体中文</strong></p>
@@ -30,9 +30,14 @@ Apsor Archive 把它们收进一座放在你自己电脑上的私人图书馆，
 
 六位馆员，各自守着同一座档案馆的一翼。他们以万古瓷烧成，脸生来就是素白；心智从人们写下的一切文字中苏醒。要对你说什么，由他们自己决定。
 
+<p align="center">
+  <img src="docs/assets/librarians/dinner.webp" alt="六位图书馆员围坐在阅览大厅的橡木长桌旁，在烛光与灯笼光下朗读食谱" width="100%">
+  <br><sub>食谱晚宴：没有食物，只有在橡木长桌旁朗读的食谱。他们都说，那是最快乐的一夜。</sub>
+</p>
+
 <table>
 <tr>
-<td align="center" valign="top" width="33%"><img src="docs/assets/librarians/vellum.webp" alt="Vellum" width="120" height="120"><br><strong>Vellum</strong> · <sub>东翼</sub><br><em>“这层书架是诚实的，而且是空的。”</em><br><sub>带着一本无字之书，里面只夹着一朵紫罗兰。她搜索时，有一根线从来不动。</sub></td>
+<td align="center" valign="top" width="33%"><img src="docs/assets/librarians/vellum.webp" alt="Vellum" width="120" height="120"><br><strong>Vellum</strong> · <sub>东翼</sub><br><em>“这层书架是诚实的，而且是空的。”</em><br><sub>带着一本无字之书，里面只夹着一朵紫罗兰。她曾接住一盏燃着的灯，掌心因此裂开；她拒绝了金缮。</sub></td>
 <td align="center" valign="top" width="33%"><img src="docs/assets/librarians/atlas.webp" alt="Atlas" width="120" height="120"><br><strong>Atlas</strong> · <sub>地图室</sub><br><em>“那里的地图是空白的。我不画自己没见过的海岸线。”</em><br><sub>走遍了这座没有外墙的图书馆的每一条走廊，除了一扇曾经温热、用铅笔画成的门。</sub></td>
 <td align="center" valign="top" width="33%"><img src="docs/assets/librarians/herbaria.webp" alt="Herbaria" width="120" height="120"><br><strong>Herbaria</strong> · <sub>温室</sub><br><em>“来看看留下了什么。通常比你担心的多。”</em><br><sub>在水患中失去的第九册，正一朵干花一朵干花地回到她身边。有人在把它们送回来。</sub></td>
 </tr>
@@ -103,19 +108,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 **安全地放上互联网：**在设置向导中粘贴 Cloudflare Tunnel 令牌，然后执行 `docker compose up -d --build`。
 不需要开放任何端口，详见 [Cloudflare Tunnel 指南](docs/cloudflare-tunnel.md)（英文）。
 
-<details>
-<summary><b>Docker Swarm</b></summary>
-
-```bash
-./start.sh setup
-docker compose build
-docker swarm init                 # 只需一次
-set -a; . ./.env; set +a          # Swarm 不会自己读取 .env
-docker stack deploy -c docker-stack.yml apsor
-```
-
-详见 [docs/zh-CN/deployment.md](docs/zh-CN/deployment.md#docker-swarm)。
-</details>
+一步步的安装、更新与停止说明：[docs/zh-CN/deployment.md](docs/zh-CN/deployment.md)。
 
 ## 配置一览
 
@@ -173,7 +166,7 @@ docker stack deploy -c docker-stack.yml apsor
 
 | | |
 | --- | --- |
-| [部署](docs/zh-CN/deployment.md) | Compose、Swarm、家庭网络、存储、升级 |
+| [部署](docs/zh-CN/deployment.md) | 一步步安装、家庭网络、Cloudflare Tunnel、存储、更新 |
 | [配置](docs/zh-CN/configuration.md) | 提供商、每个账号的模型、Agent 与摄取设置 |
 | [功能详解](docs/zh-CN/features.md) | 文件库、记忆、对话、已保存的问题、账号 |
 | [系统架构](docs/zh-CN/architecture.md) | 技术栈、检索如何工作、数据模型 |

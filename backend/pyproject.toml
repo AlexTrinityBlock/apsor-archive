@@ -21,6 +21,7 @@ dependencies = [
     "fastapi>=0.121.0",
     "httpx>=0.28.1",
     "openpyxl>=3.1.5",
+    "pgvector==0.5.1",
     "pillow>=13.0.0",
     "psycopg[binary]>=3.2.10",
     "pydantic>=2.12.0",

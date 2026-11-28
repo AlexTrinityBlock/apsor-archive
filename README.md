@@ -5,7 +5,7 @@
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-171717" alt="MIT license"></a>
     <img src="https://img.shields.io/badge/self--hosted-yes-171717" alt="Self-hosted">
-    <img src="https://img.shields.io/badge/docker-compose%20%7C%20swarm-2496ED?logo=docker&amp;logoColor=white" alt="Docker Compose or Swarm">
+    <img src="https://img.shields.io/badge/docker-compose-2496ED?logo=docker&amp;logoColor=white" alt="Docker Compose">
     <img src="https://img.shields.io/badge/languages-EN%20%C2%B7%20%E7%B9%81%E4%B8%AD%20%C2%B7%20%E7%AE%80%E4%B8%AD-171717" alt="English, Traditional Chinese, Simplified Chinese">
   </p>
   <p><strong>English</strong> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.zh-CN.md">简体中文</a></p>
@@ -34,9 +34,14 @@ you the page, and, now and then, remember something of their own.
 
 Six of them, each keeping a wing of the same archive. Fired from aeon-porcelain with faces left blank by design, woken by everything people ever wrote, and free to choose what they tell you.
 
+<p align="center">
+  <img src="docs/assets/librarians/dinner.webp" alt="The six librarians at the long oak table in the Reading Hall, reading recipes aloud by candle and lantern light" width="100%">
+  <br><sub>The Dinner of Recipes: no food, only recipes read aloud at the long oak table. They all call it their happiest night.</sub>
+</p>
+
 <table>
 <tr>
-<td align="center" valign="top" width="33%"><img src="docs/assets/librarians/vellum.webp" alt="Vellum" width="120" height="120"><br><strong>Vellum</strong> · <sub>East Wing</sub><br><em>“This shelf is honest, and it is empty.”</em><br><sub>Carries a book with no words in it and one pressed violet. One of her threads never moves when she searches.</sub></td>
+<td align="center" valign="top" width="33%"><img src="docs/assets/librarians/vellum.webp" alt="Vellum" width="120" height="120"><br><strong>Vellum</strong> · <sub>East Wing</sub><br><em>“This shelf is honest, and it is empty.”</em><br><sub>Carries a book with no words in it and one pressed violet. Her palm cracked catching a burning lamp; she refused to have it mended in gold.</sub></td>
 <td align="center" valign="top" width="33%"><img src="docs/assets/librarians/atlas.webp" alt="Atlas" width="120" height="120"><br><strong>Atlas</strong> · <sub>Map Room</sub><br><em>“The map is blank there. I won’t draw a coastline I haven’t seen.”</em><br><sub>Has mapped every corridor of a library with no outer wall, except a pencilled door that was once warm.</sub></td>
 <td align="center" valign="top" width="33%"><img src="docs/assets/librarians/herbaria.webp" alt="Herbaria" width="120" height="120"><br><strong>Herbaria</strong> · <sub>Glasshouse</sub><br><em>“Let’s see what kept. More than you feared, usually.”</em><br><sub>A lost folio of someone’s bouquets is coming back to her, one dried flower at a time. Someone is returning them.</sub></td>
 </tr>
@@ -119,19 +124,7 @@ in **Settings**. That's it.
 and run `docker compose up -d --build`. No open ports are needed; see the
 [Cloudflare Tunnel guide](docs/cloudflare-tunnel.md).
 
-<details>
-<summary><b>Docker Swarm</b></summary>
-
-```bash
-./start.sh setup
-docker compose build
-docker swarm init                 # once
-set -a; . ./.env; set +a          # Swarm does not read .env by itself
-docker stack deploy -c docker-stack.yml apsor
-```
-
-Details: [docs/deployment.md](docs/deployment.md#docker-swarm).
-</details>
+Step-by-step guide, updating, and stopping: [docs/deployment.md](docs/deployment.md).
 
 ## Configuration at a glance
 
@@ -194,7 +187,7 @@ filled in automatically once credits are back.
 
 | | |
 | --- | --- |
-| [Deployment](docs/deployment.md) | Compose, Swarm, home network, storage, upgrades |
+| [Deployment](docs/deployment.md) | Step-by-step install, home network, Cloudflare Tunnel, storage, updates |
 | [Configuration](docs/configuration.md) | Providers, models per account, agent and ingestion settings |
 | [Features in depth](docs/features.md) | Library, memories, chat, saved questions, accounts |
 | [Architecture](docs/architecture.md) | Stack, how retrieval works, data model |

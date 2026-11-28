@@ -1,10 +1,7 @@
-import { useState } from "react";
-
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
-import { Loader } from "../../component/Loader";
-import { useI18n, type Translate } from "../../i18n";
+import { useI18n } from "../../i18n";
 import type { AgentApprovalSchema } from "../../generated-apis-types/schemas";
 import { isRecord, numberValue, stringValue } from "../types";
 
@@ -12,10 +9,14 @@ interface ApprovalStackProps {
   readonly approvals: readonly AgentApprovalSchema[];
   readonly disabled?: boolean;
   readonly archived?: boolean;
+  /**
+   * Resolve one approval. The caller hides the block at once and continues
+   * the conversation in the live turn; nothing here waits for the write.
+   */
   readonly onResolve: (
-    approvalId: number,
+    approval: AgentApprovalSchema,
     decision: "approve" | "reject",
-  ) => Promise<boolean>;
+  ) => void;
 }
 
 interface ApprovalPreview {
@@ -48,7 +49,39 @@ function readPreview(approval: AgentApprovalSchema): ApprovalPreview {
   };
 }
 
-function ApprovalBody({
+/** The always-visible proposal: the memory text, or the ids to retire. */
+function ApprovalProposal({
+  preview,
+  deprecating,
+}: {
+  readonly preview: ApprovalPreview;
+  readonly deprecating: boolean;
+}) {
+  const { t } = useI18n();
+  if (!deprecating) {
+    return <p className="chat-memory-step__text">{preview.content}</p>;
+  }
+  return (
+    <div className="chat-memory-step__retire">
+      <p className="chat-memory-step__ids">
+        {preview.supersedes.length > 0
+          ? preview.supersedes
+              .map((id) => t("chat.approval.crystalId", { id }))
+              .join(", ")
+          : t("chat.approval.noMemoryId")}
+      </p>
+      {preview.reason ? (
+        <p className="chat-approval__reason">
+          <span>{t("chat.approval.reason")}</span>
+          {preview.reason}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Collapsed metadata, matching the tool-step details disclosure. */
+function ApprovalDetails({
   approval,
   preview,
   deprecating,
@@ -63,133 +96,84 @@ function ApprovalBody({
       ? preview.supersedes.map((id) => `#${id}`).join(", ")
       : t("chat.approval.noExistingMemory");
   return (
-    <div className="chat-approval__body">
-      {deprecating ? (
-        <>
-          <p className="chat-approval__label">
-            {t("chat.approval.deprecateLabel")}
-          </p>
-          <p className="chat-approval__deprecate-ids">
-            {preview.supersedes.length > 0
-              ? preview.supersedes
-                  .map((id) => t("chat.approval.crystalId", { id }))
-                  .join(", ")
-              : t("chat.approval.noMemoryId")}
-          </p>
-          {preview.reason ? (
-            <p className="chat-approval__reason">
-              <span>{t("chat.approval.reason")}</span>
-              {preview.reason}
-            </p>
-          ) : null}
-        </>
-      ) : (
-        <>
-          <p className="chat-approval__label">
-            {t("chat.approval.proposedMemory")}
-          </p>
-          <pre className="chat-approval__content">{preview.content}</pre>
-        </>
-      )}
-
-      <dl className="chat-approval__meta">
-        <div>
-          <dt>{t("chat.approval.tool")}</dt>
-          <dd>{approval.tool_name}</dd>
-        </div>
-        <div>
-          <dt>
-            {deprecating
-              ? t("chat.approval.targets")
-              : t("chat.approval.supersedes")}
-          </dt>
-          <dd>{targets}</dd>
-        </div>
-        {deprecating ? null : (
+    <details className="chat-tool-step__details">
+      <summary className="chat-tool-step__details-summary">
+        <span className="chat-tool-step__details-label">
+          {t("chat.timeline.details")}
+        </span>
+      </summary>
+      <div className="chat-tool-step__details-body">
+        <dl className="chat-approval__meta">
           <div>
-            <dt>{t("chat.approval.occurred")}</dt>
-            <dd>
-              {preview.occurredAt
-                ? formatDateTime(preview.occurredAt)
-                : t("chat.approval.now")}
-            </dd>
+            <dt>
+              {deprecating
+                ? t("chat.approval.targets")
+                : t("chat.approval.supersedes")}
+            </dt>
+            <dd>{targets}</dd>
           </div>
-        )}
-        <div>
-          <dt>{t("chat.approval.requested")}</dt>
-          <dd>{formatRelative(approval.requested_at)}</dd>
-        </div>
-      </dl>
-
-      <p className="chat-approval__risk">
-        <Icon name="info" size={14} />
-        {preview.risk ??
-          (deprecating
-            ? t("chat.approval.riskDeprecate")
-            : t("chat.approval.riskSave"))}
-      </p>
-
-      {!deprecating && preview.contentChars !== null && preview.contentChars > 0 ? (
-        <p className="chat-approval__count">
-          {t(
-            preview.contentChars === 1
-              ? "chat.approval.charactersStoredOne"
-              : "chat.approval.charactersStoredOther",
-            { count: formatNumber(preview.contentChars) },
+          {deprecating ? null : (
+            <div>
+              <dt>{t("chat.approval.occurred")}</dt>
+              <dd>
+                {preview.occurredAt
+                  ? formatDateTime(preview.occurredAt)
+                  : t("chat.approval.now")}
+              </dd>
+            </div>
           )}
+          <div>
+            <dt>{t("chat.approval.requested")}</dt>
+            <dd>{formatRelative(approval.requested_at)}</dd>
+          </div>
+          <div>
+            <dt>{t("chat.approval.tool")}</dt>
+            <dd>{approval.tool_name}</dd>
+          </div>
+        </dl>
+        <p className="chat-approval__risk">
+          <Icon name="info" size={14} />
+          {preview.risk ??
+            (deprecating
+              ? t("chat.approval.riskDeprecate")
+              : t("chat.approval.riskSave"))}
         </p>
-      ) : null}
-    </div>
+        {!deprecating &&
+        preview.contentChars !== null &&
+        preview.contentChars > 0 ? (
+          <p className="chat-approval__count">
+            {t(
+              preview.contentChars === 1
+                ? "chat.approval.charactersStoredOne"
+                : "chat.approval.charactersStoredOther",
+              { count: formatNumber(preview.contentChars) },
+            )}
+          </p>
+        ) : null}
+      </div>
+    </details>
   );
-}
-
-function approveText(
-  resolving: "approve" | "reject" | null,
-  deprecating: boolean,
-  t: Translate,
-): string {
-  if (resolving === "approve") {
-    return deprecating
-      ? t("chat.approval.deprecating")
-      : t("chat.approval.saving");
-  }
-  return deprecating
-    ? t("chat.approval.approveDeprecation")
-    : t("chat.approval.approveWrite");
-}
-
-function approveAria(
-  approvalId: number,
-  deprecating: boolean,
-  t: Translate,
-): string {
-  return deprecating
-    ? t("chat.approval.approveDeprecationAria", { id: approvalId })
-    : t("chat.approval.approveWriteAria", { id: approvalId });
 }
 
 function ApprovalCard({
   approval,
   disabled,
   archived,
-  resolving,
   onResolve,
 }: {
   readonly approval: AgentApprovalSchema;
   readonly disabled: boolean;
   readonly archived: boolean;
-  readonly resolving: "approve" | "reject" | null;
   readonly onResolve: (decision: "approve" | "reject") => void;
 }) {
   const { t } = useI18n();
   const preview = readPreview(approval);
   const deprecating = preview.mode === "deprecate";
-  const busy = resolving !== null;
-  const blocked = disabled || archived || busy;
+  const blocked = disabled || archived;
 
   return (
-    <section
-      className="chat-approval"
+    <article
+      className="chat-result chat-tool-step chat-memory-step chat-approval"
       role="group"
       aria-label={
         deprecating
@@ -197,26 +181,24 @@ function ApprovalCard({
           : t("chat.approval.writeAria")
       }
     >
-      <header className="chat-approval__head">
-        <span className="chat-approval__mark" aria-hidden="true">
-          <Icon name={deprecating ? "history" : "memory"} size={18} />
+      <header className="chat-result__head chat-tool-step__head">
+        <span className="chat-result__mark" aria-hidden="true">
+          <Icon name={deprecating ? "history" : "memory"} size={15} />
         </span>
-        <div className="chat-approval__heading">
-          <p className="eyebrow">{t("chat.approval.eyebrow")}</p>
+        <div className="chat-result__heading">
+          <p className="eyebrow">{t("chat.memoryStep.eyebrow")}</p>
           <h3>
             {deprecating
               ? t("chat.approval.deprecateTitle")
               : t("chat.approval.writeTitle")}
           </h3>
         </div>
-        <Badge tone="ochre">{t("chat.approval.pending")}</Badge>
+        <span className="chat-tool-step__badges">
+          <Badge tone="ochre">{t("chat.approval.pending")}</Badge>
+        </span>
       </header>
 
-      <ApprovalBody
-        approval={approval}
-        preview={preview}
-        deprecating={deprecating}
-      />
+      <ApprovalProposal preview={preview} deprecating={deprecating} />
 
       {archived ? (
         <p className="chat-approval__notice" role="status">
@@ -232,47 +214,42 @@ function ApprovalCard({
           disabled={blocked}
           aria-label={t("chat.approval.rejectAria", { id: approval.id })}
         >
-          {resolving === "reject" ? (
-            <Loader size={14} label={t("chat.approval.rejectingLabel")} />
-          ) : (
-            <Icon name="close" size={14} />
-          )}
-          {resolving === "reject"
-            ? t("chat.approval.rejecting")
-            : t("chat.approval.reject")}
+          <Icon name="close" size={14} />
+          {t("chat.approval.reject")}
         </Button>
         <Button
           variant="primary"
           size="sm"
           onClick={() => onResolve("approve")}
           disabled={blocked}
-          aria-label={approveAria(approval.id, deprecating, t)}
+          aria-label={
+            deprecating
+              ? t("chat.approval.approveDeprecationAria", { id: approval.id })
+              : t("chat.approval.approveWriteAria", { id: approval.id })
+          }
         >
-          {resolving === "approve" ? (
-            <Loader
-              size={14}
-              label={
-                deprecating
-                  ? t("chat.approval.deprecatingLabel")
-                  : t("chat.approval.savingLabel")
-              }
-            />
-          ) : (
-            <Icon name={deprecating ? "history" : "check"} size={14} />
-          )}
-          {approveText(resolving, deprecating, t)}
+          <Icon name={deprecating ? "history" : "check"} size={14} />
+          {deprecating
+            ? t("chat.approval.approveDeprecation")
+            : t("chat.approval.approveWrite")}
         </Button>
       </footer>
-    </section>
+
+      <ApprovalDetails
+        approval={approval}
+        preview={preview}
+        deprecating={deprecating}
+      />
+    </article>
   );
 }
 
 /**
- * Persisted approval cards for the chat stream.
+ * Persisted Save Memory blocks awaiting a decision, in stream order.
  *
- * The cards come from the durable approvals endpoint, so they reappear after a
- * reload while the run is waiting. Resolution streams the resumed turn through
- * the parent hook; a duplicate resolution returns a clear 409.
+ * The blocks come from the durable approvals endpoint, so they reappear after
+ * a reload while the run is waiting. Pressing a decision hands off to the
+ * page, which removes the block and shows the write in the live turn.
  */
 export function ApprovalStack({
   approvals,
@@ -280,51 +257,20 @@ export function ApprovalStack({
   archived = false,
   onResolve,
 }: ApprovalStackProps) {
-  const [resolving, setResolving] = useState<{
-    readonly id: number;
-    readonly decision: "approve" | "reject";
-  } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const { t } = useI18n();
-
   if (approvals.length === 0) {
     return null;
   }
-
-  const resolve = async (
-    approval: AgentApprovalSchema,
-    decision: "approve" | "reject",
-  ) => {
-    if (resolving !== null) {
-      return;
-    }
-    setError(null);
-    setResolving({ id: approval.id, decision });
-    const ok = await onResolve(approval.id, decision);
-    if (!ok) {
-      setError(t("chat.approval.resolveFailed"));
-    }
-    setResolving(null);
-  };
-
   return (
-    <div className="chat-approvals" aria-live="polite">
+    <div className="chat-approvals chat-tool-flow" aria-live="polite">
       {approvals.map((approval) => (
         <ApprovalCard
           key={approval.id}
           approval={approval}
           disabled={disabled}
           archived={archived}
-          resolving={resolving?.id === approval.id ? resolving.decision : null}
-          onResolve={(decision) => void resolve(approval, decision)}
+          onResolve={(decision) => onResolve(approval, decision)}
         />
       ))}
-      {error ? (
-        <p className="chat-approval__error" role="alert">
-          <Icon name="info" size={14} />
-          {error}
-        </p>
-      ) : null}
     </div>
   );
 }

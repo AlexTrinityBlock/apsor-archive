@@ -79,14 +79,19 @@ from app.module.agent.domain.context_domain import (
 from app.module.agent.domain.plot_spec_domain import PlotLimits
 from app.module.agent.domain.system_entry_domain import build_system_data, build_system_model
 from app.module.agent.domain.time_context_domain import current_time_block
-from app.module.agent.domain.tool_args import MAX_EXPRESSION_CHARS
 from app.module.agent.domain.tool_catalog import (
     PROMPT_VERSION,
     TOOLS_VERSION,
     display_arguments,
 )
 from app.module.agent.domain.user_profile_domain import UserProfile
-from app.module.agent.domain.xml_domain import attributes, clip, xml_text
+from app.module.agent.domain.xml_domain import (
+    attributes,
+    clip,
+    clip_markup,
+    clipped_text,
+    xml_text,
+)
 from app.module.agent.exception.domain_error import (
     AgentApprovalNotFoundError,
     AgentConversationArchivedError,
@@ -2506,17 +2511,16 @@ class AgentService:
         def render(used: int) -> str:
             return render_agent_status(
                 AgentStatus(
-                    max_tool_result_chars=self.config.max_tool_result_chars,
-                    max_page_context_chars=self.config.max_page_context_chars,
-                    max_expression_chars=MAX_EXPRESSION_CHARS,
-                    output_limit_tokens=self.chat_generator.max_output_tokens,
+                    tool_result_text_max_chars=self.config.max_tool_result_chars,
+                    user_viewed_app_page_text_max_chars=self.config.max_page_context_chars,
+                    reply_output_max_tokens=self.chat_generator.max_output_tokens,
                     retry_notice=retry_notice,
-                    context_used=used,
-                    context_limit=limit,
-                    context_remaining=max(0, limit - used),
-                    compaction_at=compaction_at,
-                    compaction_in=max(0, compaction_at - used),
-                    unavailable_tools=self._withheld_tools,
+                    context_window_used_estimated_tokens=used,
+                    context_window_limit_tokens=limit,
+                    context_window_remaining_tokens=max(0, limit - used),
+                    auto_compaction_threshold_tokens=compaction_at,
+                    tokens_until_auto_compaction=max(0, compaction_at - used),
+                    unavailable_tool_names=self._withheld_tools,
                     speaker_rule=SPEAKER_RULE if context.labeled_speakers else None,
                 )
             )
@@ -3166,19 +3170,21 @@ def _page_context_draft(
         return None, None
 
     truncated = len(text) > max_chars
-    if truncated:
-        text = clip(text, max_chars)
     values: dict[str, object] = {"key": key, "path": path}
     if title:
         values["title"] = title
-    provider_content = (
-        f"<page_context{attributes(values)}><text>{xml_text(text)}</text></page_context>"
-    )
+    # Say outright what the snapshot is and whether it was cut, so the model
+    # never has to infer either from the text (new entries only; stored rows
+    # replay unchanged).
+    values["source"] = "page_the_user_is_viewing_in_the_app"
+    values["truncated"] = truncated
+    body = clipped_text(text, max_chars, reason="user_viewed_app_page_text_max_chars")
+    provider_content = f"<page_context{attributes(values)}><text>{body}</text></page_context>"
     data = {
         "page_key": key,
         "path": path,
         "title": title,
-        "text_chars": len(text),
+        "text_chars": min(len(text), max_chars),
         "truncated": truncated,
     }
     return (
@@ -3469,7 +3475,7 @@ def _clip_tool_result_content(content: str, cap: int) -> str:
         return content
     return (
         content[: opening_end + 1]
-        + clip(body, cap)
+        + clip_markup(body, cap, reason="context_budget")
         + content[closing_start:]
     )
 

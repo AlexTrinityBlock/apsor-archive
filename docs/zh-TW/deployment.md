@@ -4,19 +4,52 @@
 
 ## 快速開始
 
-### Docker Compose（正式環境）
+Apsor Archive 以 Docker Compose 在一台機器上執行。你需要
+[Docker](https://docs.docker.com/get-docker/)（含 `docker compose` 指令），以及
+大約 4 GB 的可用記憶體。你可以用下列兩種方式之一連進來：
 
-正式堆疊是 **Cloudflare Tunnel → Caddy → API + 資料匯入 worker**，並在私人的
-Compose 網路上執行 PostgreSQL、Valkey、RabbitMQ，以及（預設）隨附的 RustFS
-物件儲存。它不發布任何主機連接埠。
+- **只在家裡用**：從家用網路裡的電腦與手機開啟。不需要網域名稱，也不需要其他
+  外部帳號。請見[家用網路](#家用網路不使用-tunnel)。
+- **從任何地方用**：透過 Cloudflare Tunnel 放上網際網路。路由器維持關閉，
+  不需要設定連接埠轉送。請見 [Cloudflare Tunnel](#cloudflare-tunnel)。
 
-請執行設定精靈，而不是手動撰寫環境變數：
+兩種方式的開頭步驟都一樣：
 
-```bash
-./start.sh setup        # or: make setup
-mkdir -p data && sudo chown -R 10001:10001 data
-docker compose up -d --build
-```
+1. 下載程式碼並執行設定精靈。它會問你幾個問題，然後替你寫好設定與祕密檔案。
+
+   ```bash
+   git clone https://github.com/AlexTrinityBlock/apsor-archive.git
+   cd apsor-archive
+   ./start.sh setup        # or: make setup
+   ```
+
+2. 建立資料資料夾，並把它交給容器使用者：
+
+   ```bash
+   mkdir -p data && sudo chown -R 10001:10001 data
+   ```
+
+3. 啟動。在家使用：
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+   ```
+
+   使用 Cloudflare Tunnel：
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+4. 在瀏覽器開啟網址並建立 root 帳號。之後由 root 帳號從 **帳號** 加入其他人，
+   並從 **設定** 加入 AI 供應商。
+
+### 設定精靈做了什麼
+
+整個堆疊是 **Caddy → API + 資料匯入 worker**，並在私人的 Compose 網路上執行
+PostgreSQL、Valkey、RabbitMQ，以及（預設）隨附的 RustFS 物件儲存。使用 Tunnel
+時，`cloudflared` 位於 Caddy 前方，不發布任何主機連接埠；家用網路覆寫檔只發布
+Caddy 的 8080 埠。
 
 精靈會詢問公開主機名稱、儲存後端（預設為隨附的 **RustFS**，也可選
 Cloudflare R2、任何 S3 相容端點或本機磁碟）、工作階段時效、選用的 DeepSeek
@@ -26,7 +59,7 @@ RabbitMQ 憑證，把貼上的金鑰存進 `.secrets/*.env` 與 `secrets/*.txt` 
 `sudo chgrp` 指令。`./setup.sh --defaults` 以非互動方式執行同一流程（正式環境
 搭配 RustFS）；加上 `--dev` 則寫出開發用的 `.env`。
 
-將 Cloudflare Tunnel 的公開主機指向 **HTTP `caddy:80`**，再開啟
+使用 Tunnel 時，將 Cloudflare Tunnel 的公開主機指向 **HTTP `caddy:80`**，再開啟
 `https://$APSOR_PUBLIC_HOST`。請把 `APSOR_PUBLIC_HOST` 放進 `.env`，重啟後
 才能保留主機比對設定。第一次造訪時會要求你建立 root 帳號。root 接著可以從
 **帳號** 建立一般帳號；每個新帳號會收到一組一次性臨時密碼，並且必須在第一次
@@ -46,6 +79,23 @@ RabbitMQ 憑證，把貼上的金鑰存進 `.secrets/*.env` 與 `secrets/*.txt` 
 孤兒。在此次更名之前建立的堆疊使用了不同的實體磁碟區名稱，所以請在啟動前
 將該磁碟區的內容複製到新的磁碟區（或在本機 Compose 檔案中保留舊名稱）。
 否則 PostgreSQL 會初始化一個空資料庫。
+
+`db` 服務由 `docker/postgres/Dockerfile` 建置：使用相同的 `postgres:17-alpine`
+基底，並編入 pgvector 擴充（固定版本並驗證校驗和）。嵌入以 pgvector `vector`
+儲存，第一個需要它的移轉會以 `apsor` 超級使用者執行 `CREATE EXTENSION vector`。
+由於基底映像與主版本不變，既有的 `postgres-data` 磁碟區會照常啟動。若要把既有
+安裝換到此映像，請先備份，然後在應用程式執行移轉之前，只重新建置並重建資料庫
+容器：
+
+```bash
+docker compose exec db pg_dump -U apsor -Fc apsor_archive > apsor-archive.dump
+docker compose build db
+docker compose up -d --no-deps db
+docker compose up -d --build
+```
+
+API 會在啟動時以一個移轉轉換已儲存的嵌入，完成後才開始服務請求：每個分塊約
+2.3 毫秒，40,000 個分塊約 90 秒。
 
 Docker 建置會在前端階段從 `frontend/` 編譯前端，因此變更前端程式碼後
 直接執行 `docker compose up --build` 即可，不需要手動建置。只有在想在本機
@@ -152,22 +202,17 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 `docker-compose.local.yml` 會關閉 Tunnel 連接器，並讓登入 Cookie 在一般 HTTP 下也能運作。
 想換埠號，在 `.env` 設定 `APSOR_LOCAL_PORT`。凡是會從網際網路連進來的部署，都請改用 Cloudflare Tunnel。
 
-### Docker Swarm
+### 更新
 
-`docker-stack.yml` 會在單一節點的 Swarm 上執行同一組服務。Swarm 不會自己建置映像檔，
-也不會讀取 `.env`，所以要先用 Compose 建置，再把 `.env` 載入 shell：
+請先備份（見英文指南的 [Backups](../cloudflare-tunnel.md#7-backups)）。接著拉下新的
+程式碼，並執行你安裝時用的同一個啟動指令。Compose 會重新建置映像檔，API 啟動時
+會自動套用資料庫變更：
 
 ```bash
-./start.sh setup                     # 只需一次：寫入 .env 與 secret 檔
-docker compose build                 # 標記 apsor-archive-api、-worker 與 -caddy
-docker swarm init                    # 只需一次，若這台機器還不是 manager
-set -a; . ./.env; set +a
-docker stack deploy -c docker-stack.yml apsor
-docker stack services apsor          # 看著服務一一啟動
+git pull
+docker compose up -d --build
+# 在家使用時：docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 ```
 
-所有服務都固定在 manager 節點上，因為檔案館資料、`.secrets/` 資料夾和訊息佇列設定，
-都是掛載自這台機器的路徑。Swarm 會忽略 `depends_on`，所以 API 和 worker 會自動重啟，
-直到 PostgreSQL 準備好（通常一分鐘內）。RustFS 一定包含在 stack 裡；如果你的檔案存在
-Cloudflare R2 或其他 S3 服務，執行 `docker service scale apsor_rustfs=0` 即可。
-要更新時，拉下新的程式碼，再執行一次 `docker compose build`，然後重跑 `docker stack deploy` 那一行。
+想停止所有服務並保留資料，執行 `docker compose down`（在家使用時，加上同樣的兩個
+`-f` 選項）。千萬不要加 `-v`：它會刪除資料庫磁碟區。

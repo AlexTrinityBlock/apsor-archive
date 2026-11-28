@@ -77,8 +77,16 @@ def _disable_companion(client: TestClient) -> None:
 
 
 def _section_names(system_entry: dict[str, Any]) -> list[str]:
-    """Return the provider-visible section names in order."""
-    return [section["name"] for section in system_entry["data"]["sections"]]
+    """Return the provider-visible editable section names in order.
+
+    The code-defined ``agent_status_guide`` section always follows the editable
+    rows; :func:`test_system_prompt_module_and_section_order` checks it directly.
+    """
+    return [
+        section["name"]
+        for section in system_entry["data"]["sections"]
+        if section["name"] != "agent_status_guide"
+    ]
 
 
 def _prompt(system_entry: dict[str, Any]) -> str:
@@ -190,8 +198,10 @@ def test_system_prompt_module_and_section_order(
     assert _section_names(system_entry) == [
         f"system_prompt:{section_id}" for section_id in reordered_ids
     ]
-    assert system_entry["data"]["prompt_version"] == "archive-agent-v23"
+    assert system_entry["data"]["prompt_version"] == "archive-agent-v24"
     sections = system_entry["data"]["sections"]
+    assert sections[-1]["name"] == "agent_status_guide"
+    assert sections[-1]["title"] == "The <agent_status> block"
     assert sections[0] == {
         "name": f"system_prompt:{late_id}",
         "title": "Late",
@@ -240,7 +250,7 @@ def test_system_prompt_module_and_section_order(
     ]
     assert edited_entry["data"]["sections"][4]["title"] == "Who I am"
     assert edited_entry["data"]["sections"][4]["content"] == "Edited identity body."
-    assert edited_entry["data"]["sections"][-1]["title"] == "Early edited"
+    assert edited_entry["data"]["sections"][-2]["title"] == "Early edited"
     edited_prompt = _prompt(edited_entry)
     assert "# Who I am" in edited_prompt
     assert "# Early edited" in edited_prompt

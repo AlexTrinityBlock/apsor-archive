@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from app.module.agent.domain.xml_domain import xml_attr
+from app.module.agent.domain.xml_domain import attributes, cdata_text, xml_attr, xml_text
 
 PERSONA_SECTION_NAME = "companion_persona"
 # A user entry that hands the conversation to another companion (or to the plain
@@ -148,7 +148,12 @@ def switch_record(companion: "CompanionPersona | None") -> dict[str, str | None]
 
 
 def render_handoff(new: "CompanionPersona | None", previous_name: str | None) -> str:
-    """Render the provider-only handoff appended to the switching user message."""
+    """Render the provider-only handoff appended to the switching user message.
+
+    Strict XML: ``kind``, ``from_speaker``, and ``to_speaker`` are escaped
+    attributes, the explanation is a ``<note>``, and the new persona (when there
+    is one) is an escaped ``<persona>`` child.
+    """
     before = previous_name or ARCHIVE_ASSISTANT_NAME
     if new is None:
         body = (
@@ -156,13 +161,20 @@ def render_handoff(new: "CompanionPersona | None", previous_name: str | None) ->
             f"persona; until now {before} was speaking, and that persona no longer "
             f"applies. {SPEAKER_RULE}"
         )
-        return f"<companion_handoff>\n{body}\n</companion_handoff>"
+        return _handoff_block(
+            {"kind": "switch", "from_speaker": before, "to_speaker": ARCHIVE_ASSISTANT_NAME},
+            body,
+            None,
+        )
     body = (
         f"From here on you are {new.name}; until now {before} was speaking. "
-        f"{SPEAKER_RULE} The persona below replaces any earlier companion persona."
+        f"{SPEAKER_RULE} The persona element below replaces any earlier companion "
+        "persona."
     )
-    return (
-        f"<companion_handoff>\n{body}\n\n{new.content.rstrip()}\n</companion_handoff>"
+    return _handoff_block(
+        {"kind": "switch", "from_speaker": before, "to_speaker": new.name},
+        body,
+        new.content,
     )
 
 
@@ -175,13 +187,24 @@ def render_refresh(companion: "CompanionPersona") -> str:
     """
     body = (
         f"Your guidance as {companion.name} was updated after this conversation began. "
-        "The persona and rules below replace the companion persona in the system "
-        "message from here on; follow them, including the current_time block for the "
-        "time of day."
+        "The persona element below, with its rules, replaces the companion persona in "
+        "the system message from here on; follow it, including the current_time block "
+        "for the time of day."
     )
-    return (
-        f"<companion_handoff>\n{body}\n\n{companion.content.rstrip()}\n</companion_handoff>"
+    return _handoff_block(
+        {"kind": "guidance_refresh", "speaker": companion.name},
+        body,
+        companion.content,
     )
+
+
+def _handoff_block(values: dict[str, object], note: str, persona: str | None) -> str:
+    """Render one well-formed ``<companion_handoff>`` block."""
+    parts = [f"<companion_handoff{attributes(values)}>", f"<note>{xml_text(note)}</note>"]
+    if persona is not None:
+        parts.append(f"<persona>\n{xml_text(persona.rstrip())}\n</persona>")
+    parts.append("</companion_handoff>")
+    return "\n".join(parts)
 
 
 # --- Speaker attribution -------------------------------------------------------
@@ -196,29 +219,37 @@ def render_refresh(companion: "CompanionPersona") -> str:
 # reply is streamed, stored, replayed, indexed, or rendered.
 
 SPEAKER_RULE = (
-    "Every past reply is wrapped in <reply speaker=\"…\"> naming who said it; your own "
-    "replies carry your own name. The wrapper is metadata: never write it in your answer."
+    "Every past reply is wrapped in a reply element whose speaker attribute names who "
+    "said it; your own replies carry your own name. The wrapper is metadata: never "
+    "write a reply tag in your answer."
 )
 
 _OPEN_BRACKETS = r"\[［【"
 _CLOSE_BRACKETS = r"\]］】"
 _LEGACY_LABEL = rf"[{_OPEN_BRACKETS}]\s*said\s+by\b[^{_CLOSE_BRACKETS}\n]*[{_CLOSE_BRACKETS}]"
-_REPLY_OPEN = r"<\s*reply\b[^>\n]*>"
+# An opening tag, optionally followed by the CDATA opener a strict-XML wrapper
+# uses when the reply text contains markup characters.
+_CDATA_OPEN = r"<!\[CDATA\["
+_REPLY_OPEN = rf"<\s*reply\b[^>\n]*>(?:\s*{_CDATA_OPEN})?"
 _LEADING_ATTRIBUTION = re.compile(
     rf"^(?:\s*(?:{_LEGACY_LABEL}|{_REPLY_OPEN}))+\s*", re.IGNORECASE
 )
-_TRAILING_CLOSE = re.compile(r"\s*<\s*/\s*reply\s*>\s*$", re.IGNORECASE)
+# A closing tag, optionally preceded by the CDATA closer of a strict wrapper.
+_TRAILING_CLOSE = re.compile(r"\s*(?:\]\]>\s*)?<\s*/\s*reply\s*>\s*$", re.IGNORECASE)
 # A head that may still grow into a label or an opening tag.
 _PARTIAL_HEAD = re.compile(
     rf"^(?:[{_OPEN_BRACKETS}]\s*(?:s(?:a(?:i(?:d(?:\s+(?:b(?:y)?)?)?)?)?)?)?"
     r"|<\s*(?:r(?:e(?:p(?:l(?:y)?)?)?)?)?"
     rf"|[{_OPEN_BRACKETS}]\s*said\s+by\b[^{_CLOSE_BRACKETS}\n]*"
-    r"|<\s*reply\b[^>\n]*)$",
+    r"|<\s*reply\b[^>\n]*"
+    r"|<!(?:\[(?:C(?:D(?:A(?:T(?:A)?)?)?)?)?)?)$",
     re.IGNORECASE,
 )
-# A tail that may still grow into (or already is) a closing ``</reply>``.
+# A tail that may still grow into (or already is) a closing ``</reply>``,
+# optionally preceded by a CDATA closer ``]]>``.
+_PARTIAL_CLOSE = r"<\s*(?:/\s*(?:r(?:e(?:p(?:l(?:y\s*(?:>\s*)?)?)?)?)?)?)?"
 _PARTIAL_TAIL = re.compile(
-    r"\s*(?:<\s*(?:/\s*(?:r(?:e(?:p(?:l(?:y\s*(?:>\s*)?)?)?)?)?)?)?)?$",
+    rf"\s*(?:\](?:\](?:>\s*(?:{_PARTIAL_CLOSE})?)?)?|{_PARTIAL_CLOSE})?$",
     re.IGNORECASE,
 )
 # Past this many undecided characters the head is plain text.
@@ -229,8 +260,9 @@ def strip_speaker_attribution(text: str) -> str:
     """Remove leading speaker labels/opening tags and a trailing ``</reply>``.
 
     Any run of legacy ``[said by X]`` lines and ``<reply ...>`` opening tags at
-    the start (with the whitespace around them) and one closing ``</reply>`` at
-    the end are removed. Text without them is returned unchanged.
+    the start (with the whitespace around them, and the CDATA opener a strict
+    wrapper adds) and one closing ``</reply>`` at the end (with a CDATA closer
+    before it) are removed. Text without them is returned unchanged.
     """
     head = _LEADING_ATTRIBUTION.match(text)
     if head is not None:
@@ -241,9 +273,18 @@ def strip_speaker_attribution(text: str) -> str:
     return text
 
 
-def wrap_speaker_reply(name: str, content: str) -> str:
-    """Wrap another speaker's reply in the provider-only attribution tag."""
-    return f"<reply speaker={xml_attr(name)}>\n{content}\n</reply>"
+def wrap_speaker_reply(name: str, content: str, *, strict: bool = False) -> str:
+    """Wrap a reply in the provider-only attribution tag.
+
+    ``strict`` keeps the wrapper well-formed XML whatever the reply says: text
+    with ``<``, ``&``, or ``]]>`` (including a literal ``</reply>``) goes into a
+    CDATA section, so the model still reads its exact words without entity
+    escapes. Conversations frozen before strict context XML keep the legacy
+    rendering so their replayed history, and its prompt cache, stay
+    byte-identical.
+    """
+    body = cdata_text(content) if strict else content
+    return f"<reply speaker={xml_attr(name)}>\n{body}\n</reply>"
 
 
 class SpeakerAttributionFilter:

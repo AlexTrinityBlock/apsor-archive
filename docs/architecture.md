@@ -7,7 +7,7 @@
 | Layer | Choice |
 |---|---|
 | API | Python 3.13, FastAPI, SQLAlchemy 2 async, Alembic, psycopg 3 |
-| Storage | PostgreSQL 17 (`pg_trgm` for path fuzzy search); original bytes in RustFS (default), Cloudflare R2, any S3-compatible bucket, or local disk |
+| Storage | PostgreSQL 17 with pgvector (`vector`/`halfvec` embeddings, no approximate index) and `pg_trgm` for path fuzzy search; original bytes in RustFS (default), Cloudflare R2, any S3-compatible bucket, or local disk |
 | Cache | Valkey / Redis-compatible, with a memory fallback |
 | Retrieval | CJK bigram + Latin token n-grams, BM25, signed hashing vectors, RRF |
 | AI | DeepSeek `deepseek-flash`, Anthropic Claude, or any OpenAI-compatible chat endpoint |
@@ -112,10 +112,19 @@ Consequences:
   handles exact terms, but query phrasing matters.
 - **Deterministic.** The same text always produces the same vector, which makes
   ingestion and tests reproducible.
-- **Exact scan at personal scale.** The current implementation scans up to
-  20,000 current vectors and computes cosine in Python. At a larger corpus,
-  replace it with pgvector/HNSW or a hosted embedding model; the
-  `EmbedderProtocol` boundary stays the same.
+- **Exact scan at personal scale.** Embeddings are stored as pgvector
+  `vector` (float32). Recall scans up to 20,000 of the owner's vectors in `id`
+  order, entirely in one SQL statement and without an approximate (HNSW or
+  IVFFlat) index. The scan scores a trigger-maintained fp16 copy
+  (`chunk.embedding_half`, scaled by a power of two) and keeps a shortlist
+  that provably contains every row of the exact top results; only those rows
+  are re-scored with the exact float32 cosine (`<=>`) and ranked, so the result
+  equals an exact full scan. The margin proof lives in
+  `backend/app/module/knowledge/domain/vector_recall_domain.py`. The archive
+  and history vector scans run concurrently with BM25 on short-lived sessions
+  that carry the same owner's RLS context. At a much larger corpus, an
+  approximate index or a hosted vector store would trade exactness for speed;
+  the `EmbedderProtocol` boundary stays the same.
 
 
 ## Data model
@@ -151,7 +160,8 @@ user context exists; global config tables are read-all/root-write.
 - `folder`: explicit folder records (`parent_id`, `path`, `name`, `depth`).
   Empty folders and folder identity survive independently of files. Uniqueness
   is per account: `(user_id, path)`.
-- `chunk`: `(source_kind, source_id, chunk_index)` with an optional JSONB vector.
+- `chunk`: `(source_kind, source_id, chunk_index)` with an optional pgvector
+  `vector` embedding and its trigger-maintained `halfvec` copy.
   `source_kind` is `file`, `memory`, `summary`, or `history`; a history chunk's
   `source_id` is the immutable `agent_entry` id and its content is one raw
   256-character window.

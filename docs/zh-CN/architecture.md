@@ -7,7 +7,7 @@
 | 层 | 选择 |
 |---|---|
 | API | Python 3.13、FastAPI、SQLAlchemy 2 async、Alembic、psycopg 3 |
-| 存储 | PostgreSQL 17（`pg_trgm` 用于路径模糊搜索）；原始字节位于 RustFS（默认）、Cloudflare R2、任何 S3 兼容存储桶或本地磁盘 |
+| 存储 | PostgreSQL 17 搭配 pgvector（`vector`/`halfvec` 嵌入，不使用近似索引），并以 `pg_trgm` 进行路径模糊搜索；原始字节位于 RustFS（默认）、Cloudflare R2、任何 S3 兼容存储桶或本地磁盘 |
 | 缓存 | Valkey / Redis 兼容，带内存回退 |
 | 检索 | CJK 二元组 + 拉丁词元 n-gram、BM25、带符号哈希向量、RRF |
 | AI | DeepSeek `deepseek-flash`、Anthropic Claude，或任何 OpenAI 兼容的聊天端点 |
@@ -100,9 +100,16 @@ token -> BLAKE2b -> bucket 0..383 + sign(+1/-1) -> accumulate -> normalize
   BM25 处理精确术语，但查询措辞很重要。
 - **确定性的。** 相同的文本总是产生相同的向量，这使得摄取和测试
   可复现。
-- **在个人规模下进行精确扫描。** 当前实现最多扫描 20,000 个当前
-  向量，并在 Python 中计算余弦。在更大的语料上，请用 pgvector/HNSW
-  或托管的嵌入模型替换它；`EmbedderProtocol` 边界保持不变。
+- **在个人规模下进行精确扫描。** 嵌入以 pgvector `vector`（float32）存储。
+  召回按 `id` 顺序扫描所有者最多 20,000 个向量，全程在一条 SQL 语句中完成，
+  且不使用近似索引（HNSW 或 IVFFlat）。扫描先为触发器维护的 fp16 副本
+  （`chunk.embedding_half`，按 2 的幂缩放）评分，并保留一份可证明包含精确
+  前几名全部行的候选清单；只有这些行会用精确的 float32 余弦（`<=>`）重新评分
+  并排序，因此结果与精确的完整扫描相同。边界的证明位于
+  `backend/app/module/knowledge/domain/vector_recall_domain.py`。档案库与对话
+  历史的向量扫描与 BM25 并发执行，各自使用带有同一所有者 RLS 上下文的短期
+  会话。在大得多的语料上，近似索引或托管的向量存储会以精确度换取速度；
+  `EmbedderProtocol` 边界保持不变。
 
 ## 数据模型
 
@@ -134,7 +141,7 @@ agent_entry ──────┘  (source_kind = history)
   `depth`）。空文件夹和文件夹身份独立于文件而存在。唯一性按账户：
   `(user_id, path)`。
 - `chunk`：`(source_kind, source_id, chunk_index)`，带有一个可选的
-  JSONB 向量。`source_kind` 是 `file`、`memory`、`summary` 或 `history`；
+  pgvector `vector` 嵌入，以及由触发器维护的 `halfvec` 副本。`source_kind` 是 `file`、`memory`、`summary` 或 `history`；
   历史分块的 `source_id` 是不可变的 `agent_entry` id，内容是一个原始的
   256 字符窗口。
 - `chunk_ngram`：BM25 使用的倒排索引。

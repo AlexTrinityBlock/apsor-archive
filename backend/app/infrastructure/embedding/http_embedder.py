@@ -1,8 +1,14 @@
 """OpenAI-compatible embedding provider."""
 
+import math
+
 import httpx
 
 from app.module.knowledge.exception.domain_error import EmbeddingProviderError
+
+# pgvector ``vector`` limits: float32 values and at most 16000 dimensions.
+_FLOAT32_MAX = 3.4028234663852886e38
+_VECTOR_MAX_DIMENSION = 16000
 
 
 class OpenAICompatibleEmbedder:
@@ -55,7 +61,12 @@ class OpenAICompatibleEmbedder:
             embedding = item.get("embedding") if isinstance(item, dict) else None
             if not isinstance(embedding, list):
                 raise EmbeddingProviderError("An embedding item has no vector.")
-            vectors.append([float(value) for value in embedding])
+            vector = [float(value) for value in embedding]
+            if not vector or len(vector) > _VECTOR_MAX_DIMENSION:
+                raise EmbeddingProviderError("An embedding has an unsupported dimension.")
+            if not all(math.isfinite(value) and abs(value) <= _FLOAT32_MAX for value in vector):
+                raise EmbeddingProviderError("An embedding is not a finite float32 vector.")
+            vectors.append(vector)
         return vectors
 
 

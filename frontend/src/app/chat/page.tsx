@@ -35,7 +35,10 @@ import {
   useListAgentWebSources,
   useUpdateAgentConversation,
 } from "../generated-apis-types/agent/agent";
-import type { AgentEntrySchema } from "../generated-apis-types/schemas";
+import type {
+  AgentApprovalSchema,
+  AgentEntrySchema,
+} from "../generated-apis-types/schemas";
 import {
   getActiveLocale,
   translate,
@@ -528,6 +531,12 @@ export function ChatPage() {
   const forkConversation = useForkAgentConversation();
   const toast = useToast();
   const [forkingEntryId, setForkingEntryId] = useState<number | null>(null);
+  // Approvals the reader just pressed. Their cards leave the stream at once and
+  // the resumed live turn shows the write in their place; the ids clear once
+  // the resolution settles and the approvals list has been refetched.
+  const [resolvingApprovalIds, setResolvingApprovalIds] = useState<
+    ReadonlySet<number>
+  >(() => new Set());
 
   const addImages = useCallback(
     (files: File[]) => {
@@ -884,12 +893,25 @@ export function ChatPage() {
       ),
     [entries, lastError, locale],
   );
-  const pendingApprovals = useMemo(
+  const openApprovals = useMemo(
     () =>
       conversationId === null || approvalsQuery.data === undefined
         ? []
         : approvalsQuery.data.resources,
     [approvalsQuery.data, conversationId],
+  );
+  const pendingApprovals = useMemo(
+    () =>
+      openApprovals.filter(
+        (approval) => !resolvingApprovalIds.has(approval.id),
+      ),
+    [openApprovals, resolvingApprovalIds],
+  );
+  // A call with an open approval is shown by its approval card or, once
+  // pressed, by the live turn, so the transcript drops its waiting chip.
+  const approvalCallIds = useMemo(
+    () => new Set(openApprovals.map((approval) => approval.tool_call_id)),
+    [openApprovals],
   );
   const waitingForApproval = pendingApprovals.length > 0;
 
@@ -903,16 +925,26 @@ export function ChatPage() {
   );
 
   const handleResolveApproval = useCallback(
-    (approvalId: number, decision: "approve" | "reject") => {
-      if (conversationId === null) {
-        return Promise.resolve(false);
+    (approval: AgentApprovalSchema, decision: "approve" | "reject") => {
+      if (conversationId === null || isStreaming) {
+        return;
       }
       stickRef.current();
       setLastError(null);
       setPinnedId(null);
-      return resolveApproval(conversationId, approvalId, decision);
+      setResolvingApprovalIds((current) => new Set(current).add(approval.id));
+      // The conversation continues in the live turn; nothing waits on this
+      // promise. A failed request surfaces through the stream error banner
+      // and the refetched approvals list restores a still-open card.
+      void resolveApproval(conversationId, approval, decision).finally(() => {
+        setResolvingApprovalIds((current) => {
+          const next = new Set(current);
+          next.delete(approval.id);
+          return next;
+        });
+      });
     },
-    [conversationId, resolveApproval],
+    [conversationId, isStreaming, resolveApproval],
   );
 
   const forkAtEntry = useCallback(
@@ -1492,6 +1524,7 @@ export function ChatPage() {
         <ChatThread
           entries={entries}
           memoryTitles={memoryTitles}
+          approvalCallIds={approvalCallIds}
           onForkEntry={handleForkEntry}
           forkingEntryId={forkingEntryId}
           forkDisabled={archived || isStreaming || forkingEntryId !== null}

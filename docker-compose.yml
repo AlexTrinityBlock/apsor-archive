@@ -33,7 +33,9 @@ x-storage-env: &storage-env
 # on R2, then prefers a configured S3 store, then local disk.
 services:
   db:
-    image: postgres:17-alpine
+    # PostgreSQL 17 (Alpine) with pgvector; see docker/postgres/Dockerfile.
+    build:
+      context: ./docker/postgres
     environment:
       POSTGRES_USER: apsor
       POSTGRES_PASSWORD: apsor

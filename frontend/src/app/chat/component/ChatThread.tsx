@@ -27,6 +27,8 @@ const HIDDEN_KINDS = new Set(["pi.system"]);
 interface ChatThreadProps {
   readonly entries: readonly AgentEntrySchema[];
   readonly memoryTitles?: ReadonlyMap<number, string>;
+  /** Tool calls shown by an approval block or the live turn instead. */
+  readonly approvalCallIds?: ReadonlySet<string>;
   readonly onForkEntry?: (entryId: number) => void;
   readonly forkingEntryId?: number | null;
   readonly forkDisabled?: boolean;
@@ -98,6 +100,7 @@ function entryCopyValue(entry: AgentEntrySchema): string {
 function ThreadEntry({
   entry,
   toolResults,
+  approvalCallIds,
   memoryTitles,
   onForkEntry,
   forkingEntryId,
@@ -109,6 +112,7 @@ function ThreadEntry({
 }: {
   readonly entry: AgentEntrySchema;
   readonly toolResults: ReadonlyMap<string, ToolResultInfo>;
+  readonly approvalCallIds?: ReadonlySet<string>;
   readonly memoryTitles?: ReadonlyMap<number, string>;
   readonly onForkEntry?: (entryId: number) => void;
   readonly forkingEntryId?: number | null;
@@ -152,6 +156,7 @@ function ThreadEntry({
         <AssistantEntry
           entry={entry}
           toolResults={toolResults}
+          approvalCallIds={approvalCallIds}
           memoryTitles={memoryTitles}
           action={headerAction}
           copyAction={copyAction}
@@ -187,6 +192,7 @@ function entryClassName(highlighted: boolean): string {
 export const ChatThread = memo(function ChatThread({
   entries,
   memoryTitles,
+  approvalCallIds,
   onForkEntry,
   forkingEntryId = null,
   forkDisabled = false,
@@ -231,6 +237,7 @@ export const ChatThread = memo(function ChatThread({
                 <ThreadEntry
                   entry={item.entry}
                   toolResults={toolResults}
+                  approvalCallIds={approvalCallIds}
                   memoryTitles={memoryTitles}
                   onForkEntry={onForkEntry}
                   forkingEntryId={forkingEntryId}
@@ -273,6 +280,7 @@ export const ChatThread = memo(function ChatThread({
                 <AssistantEntry
                   entry={item.entry}
                   toolResults={toolResults}
+                  approvalCallIds={approvalCallIds}
                   memoryTitles={memoryTitles}
                   action={headerAction}
                   copyAction={copyAction}

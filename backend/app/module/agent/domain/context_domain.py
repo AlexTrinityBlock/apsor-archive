@@ -35,7 +35,7 @@ from app.module.agent.domain.companion_persona_domain import (
     strip_speaker_attribution,
     wrap_speaker_reply,
 )
-from app.module.agent.domain.tool_catalog import PLOT_TOOL_NAME
+from app.module.agent.domain.tool_catalog import PLOT_TOOL_NAME, strict_context_xml
 from app.module.agent.domain.xml_domain import attributes
 
 # Who said an assistant reply: ``(ref, name)``; ``ref`` is ``None`` for the
@@ -105,6 +105,7 @@ def build_context(
         edits,
         keep_plot_run_id=keep_plot_run_id,
         speakers=_assistant_speakers(log) if speakers_labeled(log) else None,
+        strict_xml=strict_context_xml(tools_version),
     )
     messages = _assemble_messages(contributions, tool_results)
 
@@ -233,6 +234,7 @@ def _contributions(
     *,
     keep_plot_run_id: int | None,
     speakers: Mapping[int, Speaker] | None,
+    strict_xml: bool = False,
 ) -> tuple[
     list[tuple[TranscriptEntry, list[dict[str, Any]]]],
     dict[str, dict[str, Any]],
@@ -295,7 +297,7 @@ def _contributions(
             if entry.kind == KIND_ASSISTANT:
                 speaker = speakers.get(entry.id) if speakers is not None else None
                 name = speaker[1] if speaker is not None else None
-                labeled = _attribute_speaker(normal, name) or labeled
+                labeled = _attribute_speaker(normal, name, strict=strict_xml) or labeled
             contributions.append((entry, normal))
             source_entry_ids.append(entry.id)
 
@@ -363,7 +365,12 @@ def _assistant_speakers(entries: Sequence[TranscriptEntry]) -> dict[int, Speaker
     return speakers
 
 
-def _attribute_speaker(messages: list[dict[str, Any]], name: str | None) -> bool:
+def _attribute_speaker(
+    messages: list[dict[str, Any]],
+    name: str | None,
+    *,
+    strict: bool = False,
+) -> bool:
     """Clean stored assistant text and wrap it with who said it.
 
     Any attribution already embedded in the stored text (a legacy
@@ -371,7 +378,10 @@ def _attribute_speaker(messages: list[dict[str, Any]], name: str | None) -> bool
     is stripped first, so old conversations heal at read time. With a ``name``
     each non-empty reply is wrapped exactly once in ``<reply speaker="...">``;
     the wrapping depends only on who said it, so it never changes when the
-    speaker does. Returns whether any message was wrapped.
+    speaker does. ``strict`` (conversations frozen at a tools version with
+    strict context XML) keeps the wrapper well-formed with a CDATA body; older
+    conversations keep the legacy bytes so their prompt cache holds. Returns
+    whether any message was wrapped.
     """
     wrapped = False
     for message in messages:
@@ -380,7 +390,7 @@ def _attribute_speaker(messages: list[dict[str, Any]], name: str | None) -> bool
             continue
         cleaned = strip_speaker_attribution(content)
         if name is not None and cleaned:
-            message["content"] = wrap_speaker_reply(name, cleaned)
+            message["content"] = wrap_speaker_reply(name, cleaned, strict=strict)
             wrapped = True
         else:
             message["content"] = cleaned
