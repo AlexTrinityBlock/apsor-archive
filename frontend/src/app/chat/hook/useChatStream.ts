@@ -18,12 +18,14 @@ import {
   translate,
   translateApiErrorWithActiveLocale,
 } from "../../i18n";
+import type { AgentApprovalSchema } from "../../generated-apis-types/schemas";
 import { invalidateConversation } from "../query";
 import type { ChatAttachmentView } from "../types";
 import {
   applyStreamEvents,
   createStreamView,
   isDeltaEvent,
+  seedResolvedApproval,
   type ChatStreamView,
 } from "./stream-reducer";
 
@@ -45,7 +47,7 @@ interface UseChatStreamResult {
   readonly retry: (conversationId: number, userContent?: string) => Promise<void>;
   readonly resolveApproval: (
     conversationId: number,
-    approvalId: number,
+    approval: AgentApprovalSchema,
     decision: "approve" | "reject",
   ) => Promise<boolean>;
   readonly stop: () => void;
@@ -103,6 +105,7 @@ export function useChatStream(
         signal: AbortSignal,
         onEvent: (event: AgentStreamEvent) => void,
       ) => Promise<void>,
+      seed?: (view: ChatStreamView) => ChatStreamView,
     ): Promise<boolean> => {
       if (activeRef.current) {
         return false;
@@ -113,14 +116,13 @@ export function useChatStream(
       let ok = true;
       const controller = new AbortController();
       controllerRef.current = controller;
-      setStream(
-        createStreamView(
-          conversationId,
-          userContent,
-          userAttachments,
-          pageContextKey,
-        ),
+      const initial = createStreamView(
+        conversationId,
+        userContent,
+        userAttachments,
+        pageContextKey,
       );
+      setStream(seed ? seed(initial) : initial);
 
       // Token deltas are buffered to one state update per animation frame;
       // any structural event flushes the buffer first so order never changes.
@@ -262,9 +264,12 @@ export function useChatStream(
   const resolveApproval = useCallback(
     async (
       conversationId: number,
-      approvalId: number,
+      approval: AgentApprovalSchema,
       decision: "approve" | "reject",
     ) => {
+      // The resolution request runs the approved write before it streams, so
+      // the live turn shows the write as a pending step right away instead of
+      // leaving the reader on a spinner until the server answers.
       return runTurn(
         conversationId,
         "",
@@ -272,10 +277,18 @@ export function useChatStream(
         null,
         (signal, onEvent) =>
           streamAgentApproval({
-            approvalId,
+            approvalId: approval.id,
             decision,
             signal,
             onEvent,
+          }),
+        (view) =>
+          seedResolvedApproval(view, {
+            runId: approval.run_id,
+            callId: approval.tool_call_id,
+            name: approval.tool_name,
+            arguments: approval.arguments,
+            decision,
           }),
       );
     },
