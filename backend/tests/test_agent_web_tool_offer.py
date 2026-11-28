@@ -42,9 +42,9 @@ def _service(*, search: str, fetch: str, quota: _Quota | None) -> AgentService:
 
 def _context() -> ProviderContext:
     return ProviderContext(
-        # A companion conversation, so recall_my_memories is offered.
+        # A companion conversation (the frozen persona heading is present).
         system_message={"role": "system", "content": "# Companion persona: Vellum"},
-        tools=tool_definitions(),
+        tools=tool_definitions(companion=True),
         messages=[],
         source_entry_ids=[],
         cache_prefix_hash="x",

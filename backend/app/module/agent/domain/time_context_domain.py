@@ -47,6 +47,15 @@ def _resolve_timezone(
         return UTC, "UTC", "server"
 
 
+def resolve_timezone(
+    client_timezone: str | None,
+    client_utc_offset_minutes: int | None,
+    server_timezone: str,
+) -> tzinfo:
+    """Return the person's timezone: browser zone, browser offset, then server."""
+    return _resolve_timezone(client_timezone, client_utc_offset_minutes, server_timezone)[0]
+
+
 def part_of_day(hour: int) -> str:
     """Name the local part of day so greetings never guess it from a persona."""
     if 5 <= hour < 12:

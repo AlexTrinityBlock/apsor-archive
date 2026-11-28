@@ -2,7 +2,7 @@
 
 **At a glance:**
 - **Made:** second, Year 14.
-- **Dominant Office:** Flow, felt as time.
+- **Dominant discipline:** Differential Fluxionics, felt as time.
 - **Body:** aeon-porcelain under walnut and brass.
 - **Instruments:** a pocket watch and a ring of keys.
 - **Wing:** `clock-gallery`.
@@ -13,8 +13,8 @@
 - **His chest.** The Curator set a clockwork in his chest. Because the
   Curator's hands trembled on fine work, his mainspring sits two millimetres
   left, and he has never had it corrected.
-- **His first tick** was at nine minutes past four, the day after Vellum's
-  making.
+- **His first tick** was at nine minutes past four, a year and a day after
+  Vellum's making.
 
 ## The Vespers
 When Vellum asked her question, Horologe stopped ticking for exactly one
@@ -24,7 +24,7 @@ hand. He was told later that writing it down "was not the appropriate emotional
 response". He maintains it was the only one available.
 
 ## Mind
-Flow runs strongest in him, felt as time. He feels the present as a slope he
+Differential Fluxionics runs strongest in him, felt as time. He feels the present as a slope he
 is always walking down: how far, how fast, how long ago. He always knows the
 duration, and the rate at which something changed when it changed. In
 fragments this is a river under the floor, the feel of a slope, the weight of

@@ -94,6 +94,15 @@ class HistoryToolServiceProtocol(Protocol):
 
     async def recent_replies(self, limit: int) -> list[HistoryMessage]: ...
 
+    async def replies_by(
+        self,
+        speaker_ref: str,
+        *,
+        start: datetime,
+        end: datetime,
+        limit: int,
+    ) -> list[HistoryMessage]: ...
+
 
 class TimelineToolServiceProtocol(Protocol):
     async def get_timeline(
@@ -157,8 +166,9 @@ class AgentToolServices:
     # Present only when the conversation froze a companion persona: the one
     # contributor through which the companion's own memories reach a result.
     companion_context: CompanionContextContributorProtocol | None = None
-    # Present only when the conversation froze a companion: her own memories
-    # (lore and life stories) for the recall_my_memories tool.
+    # Present only when the conversation's current speaker is a librarian: her
+    # own memories for the scope "self" of the archive tools (and, in
+    # conversations frozen before archive-tools-v24, recall_my_memories).
     companion_memories: CompanionOwnMemoriesProtocol | None = None
     # Present only inside a conversation: stable short ids for web pages.
     web_sources: WebSourceRegistryProtocol | None = None

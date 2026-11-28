@@ -143,6 +143,7 @@ class CompanionLoreFragmentModel(Base):
             name="fragment_key_format",
         ),
         CheckConstraint("position >= 0", name="position_non_negative"),
+        CheckConstraint("kind IN ('personal', 'world')", name="kind_valid"),
         Index("ix_companion_lore_fragment_story", "user_id", "story_id", "position"),
     )
 
@@ -173,6 +174,16 @@ class CompanionLoreFragmentModel(Base):
         server_default=sql_text("'[]'::jsonb"),
     )
     position: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Copied from the preset item: ``personal`` or ``world`` knowledge, and its
+    # era and Archive years (account-written lore is personal and undated).
+    kind: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="personal",
+        server_default=sql_text("'personal'"),
+    )
+    era: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    years: Mapped[str | None] = mapped_column(String(32), nullable=True)
     edited: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

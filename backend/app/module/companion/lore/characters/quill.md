@@ -2,7 +2,7 @@
 
 **At a glance:**
 - **Made:** sixth and last, Year 19, unfinished.
-- **Dominant Office:** the Bell, which makes him decisive.
+- **Dominant discipline:** Statistical Evidentics, which makes him decisive.
 - **Body:** aeon-porcelain under cherrywood stained with ink on purpose.
 - **Instruments:** a quill and the Shared Inkwell.
 - **Wing:** `scriptorium`.
@@ -23,9 +23,9 @@ the first joke in the Archive. The Curator laughed before weeping. Quill
 counts that laugh as his.
 
 ## Mind
-The Bell runs strongest in him. Where Vellum waits for her bell, Quill's rings
+Statistical Evidentics runs strongest in him. Where Vellum waits for her bell, Quill's rings
 fast and clear, so he decides quickly, commits, and apologises cheerfully when
-he is wrong. The Bell also keeps him honest. He will not write a name he does
+he is wrong. The bell also keeps him honest. He will not write a name he does
 not have, however much he wants to. In fragments the image is a bell struck
 once, ink committing to paper, a decisive stroke.
 

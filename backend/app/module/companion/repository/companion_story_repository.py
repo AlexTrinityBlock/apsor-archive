@@ -123,6 +123,10 @@ class CompanionStoryRepository:
         position: int,
         edited: bool,
         now: datetime,
+        kind: str = "personal",
+        era: str | None = None,
+        years: str | None = None,
+        refs: Sequence[str] = (),
     ) -> CompanionLoreFragmentModel:
         fragment = CompanionLoreFragmentModel(
             user_id=self.user_id,
@@ -133,6 +137,10 @@ class CompanionStoryRepository:
             weight=weight,
             position=position,
             edited=edited,
+            kind=kind,
+            era=era,
+            years=years,
+            refs=list(refs),
             created_at=now,
             updated_at=now,
         )

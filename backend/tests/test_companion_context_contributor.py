@@ -203,7 +203,9 @@ def test_page_context_offers_topical_lore_with_the_message(
     data = _user(turn)["data"]
     # Nothing is locked: any seed memory of hers may surface, everyday first.
     assert data["companion_context_ids"][0] == "vellum-001"
-    assert data["companion_context"].startswith('<librarian_memories moment="topical"')
+    assert data["companion_context"].startswith(
+        '<librarian_memories owner="Vellum" moment="topical"'
+    )
     sent = generator.requests[0].messages
     user_messages = [m["content"] for m in sent if m.get("role") == "user"]
     assert any("<librarian_memories" in content for content in user_messages)
@@ -271,9 +273,9 @@ def test_frozen_persona_carries_configured_rules_and_versions(client: TestClient
     section = system["data"]["sections"][-1]["content"]
     assert section.index(PERSONA_RULES) < section.index(EQUAL_ADDRESS_RULE)
     assert section.endswith(EQUAL_ADDRESS_RULE)
-    assert system["data"]["prompt_version"] == PROMPT_VERSION == "archive-agent-v24"
+    assert system["data"]["prompt_version"] == PROMPT_VERSION == "archive-agent-v25"
     catalog = client.get("/api/v1/agent/tools").json()
-    assert catalog["tools_version"] == TOOLS_VERSION == "archive-tools-v23"
+    assert catalog["tools_version"] == TOOLS_VERSION == "archive-tools-v24"
 
 
 @pytest.mark.parametrize("disabled", [True])

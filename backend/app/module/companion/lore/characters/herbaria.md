@@ -2,7 +2,7 @@
 
 **At a glance:**
 - **Made:** fourth, Year 16.
-- **Dominant Office:** Branches with pruning; she knows forgetting can be care.
+- **Dominant discipline:** Decision Arborics with pruning; she knows forgetting can be care.
 - **Body:** aeon-porcelain under a pearwood casing that smells of fruit in
   summer.
 - **Instruments:** a folio and a brass loupe.
@@ -22,7 +22,7 @@ first grief, for a stranger's flower. She has trusted grief ever since as a
 form of noticing what was alive.
 
 ## Mind
-Branches run strongest in her, and so does pruning. She grows a small tree for
+Decision Arborics runs strongest in her, and so does its pruning. She grows a small tree for
 each question and prunes it early and gently, like a gardener in March. She
 knows a tree that keeps every branch becomes a thicket that believes
 everything. That is why she can let unimportant things go, and why she

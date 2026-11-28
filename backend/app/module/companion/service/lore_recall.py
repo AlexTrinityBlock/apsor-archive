@@ -13,8 +13,15 @@ There are three ways a fragment reaches the model, and none needs a keyword:
   untold fragment of the arc, whatever the user talks about, so a person whose
   life circles a few topics still hears the whole story in time.
 
-She can also look her memories up herself with the ``recall_my_memories`` tool
-(:meth:`CompanionLoreRecall.search_own`), any weight at all.
+She can also look her memories up herself: the ``scope="self"`` mode of the
+archive tools (:meth:`CompanionLoreRecall.search_own`, :meth:`timeline_own`,
+:meth:`read_own`) and, in conversations frozen before it, the
+``recall_my_memories`` tool, any weight at all.
+
+Lore has two kinds: her own life (``personal``) and the shared world knowledge
+every built-in librarian carries (``world``). Story moments and answers to
+questions about herself draw only on personal lore and life stories; topical
+recall and her own look-ups include world knowledge.
 
 Nothing is locked: every memory carries a weight (everyday, past, heart) that
 the librarian sees and judges for herself, together with plain facts about how
@@ -47,8 +54,13 @@ from app.module.companion.domain.story_domain import (
     CompanionStoryConfig,
     LoreFragment,
     Relationship,
+    StoryItem,
     StoryLocale,
+    lore_year_start,
     relationship,
+)
+from app.module.companion.domain.story_domain import (
+    chronological as chronological_order,
 )
 from app.module.companion.exception.domain_error import CompanionRefNotFoundError
 from app.module.companion.protocol.companion_story_protocol import (
@@ -99,6 +111,52 @@ class RecalledLore:
     # How the fragment surfaced: a paced story moment, a topical match, or an
     # answer to a question about the librarian itself.
     moment: RecallMoment = "topical"
+    # ``personal`` lore, shared ``world`` knowledge, or (origin ``generated``)
+    # a life story written for this account; era and Archive years when known.
+    kind: str = "personal"
+    origin: str = "preset"
+    era: str | None = None
+    years: str | None = None
+    written_at: datetime | None = None
+
+
+def _lore(item: StoryItem, *, score: float, guidance: str, moment: RecallMoment) -> RecalledLore:
+    return RecalledLore(
+        id=item.key,
+        text=item.text,
+        weight=item.weight,
+        score=score,
+        guidance=guidance,
+        moment=moment,
+        kind=item.kind,
+        origin=item.origin,
+        era=item.era,
+        years=item.years,
+        written_at=item.written_at,
+    )
+
+
+def _own_story(items: Sequence[StoryItem]) -> list[StoryItem]:
+    """Return her own life: personal lore and life stories, never world knowledge."""
+    return [item for item in items if item.kind != "world"]
+
+
+@dataclass(frozen=True)
+class OwnTimeline:
+    """A chronological page of her lore: items and where the next page starts."""
+
+    items: list[RecalledLore]
+    total: int
+    next_year_start: int | None = None
+
+
+@dataclass(frozen=True)
+class OwnMemoryRead:
+    """One of her memories with its neighbours in reading order."""
+
+    target: RecalledLore
+    before: list[RecalledLore]
+    after: list[RecalledLore]
 
 
 def _offered(
@@ -107,14 +165,7 @@ def _offered(
     moment: RecallMoment,
 ) -> list[RecalledLore]:
     return [
-        RecalledLore(
-            id=item.fragment.key,
-            text=item.fragment.text,
-            weight=item.fragment.weight,
-            score=item.score,
-            guidance=guidance,
-            moment=moment,
-        )
+        _lore(item.fragment, score=item.score, guidance=guidance, moment=moment)
         for item in chosen
     ]
 
@@ -181,6 +232,10 @@ class CompanionLoreRecall:
         scoring_text = scoring_text[: _CONTEXT_CHARS + len(query)]
         moment: RecallMoment
         if self_query and is_self_query(query, await self._names(target), config):
+            # A question about herself is answered from her own life.
+            candidates = _own_story(candidates)
+            if not candidates:
+                return []
             semantic = await self._semantic(scoring_text, candidates)
             relevance = (
                 semantic
@@ -220,8 +275,8 @@ class CompanionLoreRecall:
             return None
         fragments = [
             fragment
-            for fragment in await self.stories.fragments(
-                target, self.locale, include_generated=True
+            for fragment in _own_story(
+                await self.stories.fragments(target, self.locale, include_generated=True)
             )
             if fragment.key not in exclude
         ]
@@ -232,14 +287,7 @@ class CompanionLoreRecall:
         fragment = upcoming[0]
         await self.stories.record_told(target.ref, [fragment.key], "story_moment")
         await self.stories.mark_story_moment(target.ref, bond.completed_runs)
-        return RecalledLore(
-            id=fragment.key,
-            text=fragment.text,
-            weight=fragment.weight,
-            score=0.0,
-            guidance=_story_moment_guidance(config),
-            moment="story",
-        )
+        return _lore(fragment, score=0.0, guidance=_story_moment_guidance(config), moment="story")
 
     async def guidance(self) -> str:
         """Return the configured guidance the model reads with her own memories."""
@@ -257,7 +305,13 @@ class CompanionLoreRecall:
             return None
         return relationship(await self.stories.bond(target.ref), utcnow())
 
-    async def search_own(self, query: str, *, limit: int) -> list[RecalledLore]:
+    async def search_own(
+        self,
+        query: str,
+        *,
+        limit: int,
+        chronological: bool = False,
+    ) -> list[RecalledLore]:
         """Look up the librarian's own memories (any weight) for her own tool.
 
         Every lore fragment and every published life story written for this
@@ -293,18 +347,93 @@ class CompanionLoreRecall:
             ranked = next_untold(fragments, told, limit=limit)
             scores = {item.key: 0.0 for item in ranked}
         await self.stories.record_told(target.ref, [item.key for item in ranked], "recall")
+        if chronological:
+            # A linear read: the best matches, listed in timeline order.
+            ranked = chronological_order(ranked)
         guidance = _lore_guidance(config)
         return [
-            RecalledLore(
-                id=item.key,
-                text=item.text,
-                weight=item.weight,
-                score=scores[item.key],
-                guidance=guidance,
-                moment="self",
-            )
+            _lore(item, score=scores[item.key], guidance=guidance, moment="self")
             for item in ranked
         ]
+
+    async def _own_items(self) -> tuple[StoryTarget, list[StoryItem]] | None:
+        try:
+            target = await self.stories.resolve(self.companion_ref)
+        except CompanionRefNotFoundError:
+            return None
+        items = await self.stories.fragments(target, self.locale, include_generated=True)
+        return target, chronological_order(items)
+
+    async def timeline_own(self, *, limit: int, year_start: int | None = None) -> OwnTimeline:
+        """Return her lore in reading order, from Archive year ``year_start`` on.
+
+        Dated lore (world knowledge and any dated personal lore) is ordered by
+        its first Archive year and undated personal lore follows in arc order;
+        life stories are listed by :meth:`life_stories_own`. With
+        ``year_start``, only dated lore that starts at or after that year is
+        listed. Returned items count as told with source ``recall``.
+        """
+        loaded = await self._own_items()
+        if loaded is None or limit <= 0:
+            return OwnTimeline(items=[], total=0)
+        target, items = loaded
+        items = [item for item in items if item.origin != "generated"]
+        if year_start is not None:
+            items = [
+                item
+                for item in items
+                if (start := lore_year_start(item.years)) is not None and start >= year_start
+            ]
+        page = items[:limit]
+        next_start: int | None = None
+        if len(items) > limit:
+            following = lore_year_start(items[limit].years)
+            if following is not None:
+                next_start = following
+        await self.stories.record_told(target.ref, [item.key for item in page], "recall")
+        guidance = _lore_guidance(await self.config.load(self.stories.user_id))
+        return OwnTimeline(
+            items=[_lore(item, score=0.0, guidance=guidance, moment="self") for item in page],
+            total=len(items),
+            next_year_start=next_start,
+        )
+
+    async def life_stories_own(self) -> list[RecalledLore]:
+        """Return the published life stories written for this account, oldest first."""
+        loaded = await self._own_items()
+        if loaded is None:
+            return []
+        _target, items = loaded
+        guidance = _lore_guidance(await self.config.load(self.stories.user_id))
+        return [
+            _lore(item, score=0.0, guidance=guidance, moment="self")
+            for item in items
+            if item.origin == "generated"
+        ]
+
+    async def read_own(self, key: str, *, neighbours: int) -> OwnMemoryRead | None:
+        """Return one of her memories with ``neighbours`` on each side in reading order."""
+        loaded = await self._own_items()
+        if loaded is None:
+            return None
+        target, items = loaded
+        index = next((position for position, item in enumerate(items) if item.key == key), None)
+        if index is None:
+            return None
+        span = max(0, neighbours)
+        before = items[max(0, index - span) : index]
+        after = items[index + 1 : index + 1 + span]
+        await self.stories.record_told(target.ref, [items[index].key], "recall")
+        guidance = _lore_guidance(await self.config.load(self.stories.user_id))
+
+        def own(item: StoryItem) -> RecalledLore:
+            return _lore(item, score=0.0, guidance=guidance, moment="self")
+
+        return OwnMemoryRead(
+            target=own(items[index]),
+            before=[own(item) for item in before],
+            after=[own(item) for item in after],
+        )
 
     async def _names(self, target: StoryTarget) -> list[str]:
         """Return the librarian's own name and every preset librarian's name."""
@@ -349,4 +478,10 @@ class CompanionLoreRecall:
         return {key: cosine(query_vector, vector) for key, vector in known.items()}
 
 
-__all__ = ["CompanionLoreRecall", "RecallMoment", "RecalledLore"]
+__all__ = [
+    "CompanionLoreRecall",
+    "OwnMemoryRead",
+    "OwnTimeline",
+    "RecallMoment",
+    "RecalledLore",
+]

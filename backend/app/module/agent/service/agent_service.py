@@ -40,6 +40,8 @@ from app.module.agent.domain.agent_domain import (
 )
 from app.module.agent.domain.agent_status_domain import (
     AgentStatus,
+    RelationshipStatus,
+    relationship_status,
     render_agent_status,
     render_context_overflow_notice,
     render_invalid_arguments_notice,
@@ -78,7 +80,7 @@ from app.module.agent.domain.context_domain import (
 )
 from app.module.agent.domain.plot_spec_domain import PlotLimits
 from app.module.agent.domain.system_entry_domain import build_system_data, build_system_model
-from app.module.agent.domain.time_context_domain import current_time_block
+from app.module.agent.domain.time_context_domain import current_time_block, resolve_timezone
 from app.module.agent.domain.tool_catalog import (
     PROMPT_VERSION,
     TOOLS_VERSION,
@@ -128,6 +130,7 @@ from app.module.agent.protocol.companion_protocol import (
     ContextContribution,
     ContextSignal,
     ContextSite,
+    SpeakerOverride,
 )
 from app.module.agent.protocol.usage_quota_protocol import AgentQuotaProtocol
 from app.module.agent.schema.agent_schema import (
@@ -184,6 +187,8 @@ _INVALID_ARGUMENTS_TEXT_ONLY_THRESHOLD = 3
 # next cap and re-estimates; the current user message is only touched after
 # page context is gone and tool results are as small as this ladder allows.
 _TOOL_RESULT_BODY_CAPS = (8_000, 2_000, 500)
+# Extra passes that shrink a truncated user message until the request fits.
+_USER_TRUNCATION_REFITS = 3
 _FORCED_COMPACTION_BUDGET_RATIO = 0.6
 _USER_MESSAGE_HEAD_RATIO = 0.6
 _IMAGE_OMITTED_TEXT = "[image omitted: context budget]"
@@ -320,6 +325,9 @@ class AgentService:
         # Whether the run this instance drives speaks as a companion (resolved at
         # run start from the latest handoff, else the frozen system entry).
         self._companion_active: bool | None = None
+        # The current librarian's relationship with the person, recomputed at
+        # the start of every run for the per-request <agent_status> block.
+        self._relationship: RelationshipStatus | None = None
         # Per-run companion state for the run this service instance drives;
         # every tool result of the run shares it.
         self._companion_turn: CompanionTurnContext | None = None
@@ -389,6 +397,7 @@ class AgentService:
         content: str,
         page_context: AgentPageContextSchema | None,
         attachment_names: Sequence[str],
+        speaker: SpeakerOverride | None = None,
     ) -> list[ContextContribution]:
         """Offer the companion's memories for a new message; best-effort.
 
@@ -397,6 +406,9 @@ class AgentService:
         per-run cap and the no-repeat rule hold across all of them.
         """
         if self.companion_context is None:
+            return []
+        if speaker is not None and speaker.ref is None:
+            # Handed to the plain archive assistant: no librarian's memories.
             return []
         page_text = None
         if page_context is not None:
@@ -416,6 +428,7 @@ class AgentService:
                 text=text,
                 offered_this_run=frozenset(item.id for item in offered),
                 query=query,
+                speaker=speaker,
             )
             try:
                 offered.extend(await self.companion_context.contribute(signal))
@@ -427,6 +440,42 @@ class AgentService:
                     exc_info=True,
                 )
         return offered
+
+    async def _relationship_status(self, turn: AgentTurnState) -> RelationshipStatus | None:
+        """Return the current librarian's relationship facts for this run; best-effort.
+
+        Days are counted between local dates in the person's timezone (the
+        browser zone or offset stored on the user entry, else the server zone).
+        """
+        lookup = getattr(self.companion_handoff, "relationship", None)
+        if lookup is None:
+            return None
+        try:
+            facts = await lookup(turn.conversation.id)
+        except Exception:
+            logger.warning(
+                "companion relationship lookup failed conversation_id=%s",
+                turn.conversation.id,
+                exc_info=True,
+            )
+            return None
+        if facts is None:
+            return None
+        data = turn.user_entry.data if isinstance(turn.user_entry.data, dict) else {}
+        raw_zone = data.get("client_timezone")
+        raw_offset = data.get("client_utc_offset_minutes")
+        zone = resolve_timezone(
+            raw_zone if isinstance(raw_zone, str) else None,
+            raw_offset if isinstance(raw_offset, int) else None,
+            self.server_timezone,
+        )
+        return relationship_status(
+            of=facts.companion_name,
+            first_met_at=facts.first_met_at,
+            conversation_count=facts.conversations,
+            now=utcnow(),
+            tz=zone,
+        )
 
     async def _current_companion_active(self, conversation_id: int) -> bool | None:
         """Return whether the conversation speaks as a companion now; ``None`` if unknown."""
@@ -700,10 +749,19 @@ class AgentService:
         if attachments:
             data["attachments"] = [attachment.to_entry_data() for attachment in attachments]
         handoff = await self._companion_handoff(conversation_id)
+        speaker: SpeakerOverride | None = None
         if handoff is not None:
             record, text = handoff
             if record is not None:
                 data[COMPANION_SWITCH_KEY] = record
+                # The switch is saved with this entry, so the conversation still
+                # names the previous speaker; this message's memories must come
+                # from the new one.
+                speaker = SpeakerOverride(
+                    ref=record.get("ref"),
+                    name=record.get("name"),
+                    locale=record.get("locale"),
+                )
             data[COMPANION_HANDOFF_KEY] = text
             data[GUIDANCE_VERSION_KEY] = PROMPT_VERSION
         contributions = await self._message_contributions(
@@ -711,6 +769,7 @@ class AgentService:
             content=content,
             page_context=payload.page_context,
             attachment_names=[attachment.file_name for attachment in attachments],
+            speaker=speaker,
         )
         if contributions:
             data["companion_context"] = render_contributions(contributions)
@@ -1290,6 +1349,7 @@ class AgentService:
         run_id = turn.run.id
         self._companion_turn = _companion_turn(turn)
         self._companion_active = await self._current_companion_active(conversation_id)
+        self._relationship = await self._relationship_status(turn)
         # The reported prompt floor is scoped to this run. A resumed approval
         # starts a fresh loop snapshot, so it re-learns the floor from the first
         # successful call in the resumed segment.
@@ -2522,6 +2582,7 @@ class AgentService:
                     tokens_until_auto_compaction=max(0, compaction_at - used),
                     unavailable_tool_names=self._withheld_tools,
                     speaker_rule=SPEAKER_RULE if context.labeled_speakers else None,
+                    relationship=getattr(self, "_relationship", None),
                 )
             )
 
@@ -3429,7 +3490,20 @@ def _fit_provider_context(
         if truncated_chars:
             messages = list(current.messages)
             messages[user_index] = truncated
-            current = replace(current, messages=messages)
+            candidate = replace(current, messages=messages)
+            # The estimate rounds per message and the truncation marker has its
+            # own length, so the first fit can miss by a token or two; shrink
+            # the allowance by the measured overshoot a few times before giving
+            # up on the message.
+            for _ in range(_USER_TRUNCATION_REFITS):
+                over = estimate(candidate) - budget_tokens
+                if over <= 0 or allowance <= 0:
+                    break
+                allowance = max(0, allowance - math.ceil(over * chars_per_token) - 8)
+                truncated, truncated_chars = _truncate_user_text(user_message, allowance)
+                messages[user_index] = truncated
+                candidate = replace(current, messages=messages)
+            current = candidate
             stats.truncated_user_chars = truncated_chars
             if estimate(current) <= budget_tokens:
                 return current, stats
