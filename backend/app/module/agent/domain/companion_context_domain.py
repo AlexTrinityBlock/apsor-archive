@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.module.agent.domain.xml_domain import attributes, clip, xml_text
-from app.module.agent.protocol.companion_protocol import ContextContribution, RelationshipFacts
+from app.module.agent.protocol.companion_protocol import ContextContribution
 
 # Bounded text of one signal; embeddings and phrase checks need no more.
 SIGNAL_TEXT_LIMIT = 1_600
@@ -61,20 +61,22 @@ def signal_text(*parts: str | None, limit: int = SIGNAL_TEXT_LIMIT) -> str:
 def render_contributions(contributions: Sequence[ContextContribution]) -> str:
     """Return one ``<librarian_memories>`` block, or ``""`` when none are offered.
 
-    The block carries ``moment`` when every memory shares it, the relationship
-    facts (when known: first met, days known, conversations together), each
-    distinct configured guidance once, and every memory with its id, weight, and
-    moment.
+    The block names its ``owner`` (the librarian whose memories they are) and
+    carries ``moment`` when every memory shares it, each distinct configured
+    guidance once, and every memory with its id, weight, moment, and
+    ``memory_kind`` (her ``personal`` lore or shared ``world`` knowledge).
+    Relationship facts are not frozen into the block: they change every day,
+    so the per-request ``<agent_status>`` carries them.
     """
     if not contributions:
         return ""
     moments = {item.moment for item in contributions}
     block_attrs: dict[str, object] = {}
+    owner = next((item.owner for item in contributions if item.owner), None)
+    if owner:
+        block_attrs["owner"] = owner
     if len(moments) == 1:
         block_attrs["moment"] = next(iter(moments))
-    facts = next((item.relationship for item in contributions if item.relationship), None)
-    if facts is not None:
-        block_attrs.update(relationship_attributes(facts))
     parts = [f"<librarian_memories{attributes(block_attrs)}>"]
     seen: set[str] = set()
     for item in contributions:
@@ -85,7 +87,12 @@ def render_contributions(contributions: Sequence[ContextContribution]) -> str:
                 f"<guidance{attributes({'moment': item.moment})}>{xml_text(guidance)}</guidance>"
             )
     for item in contributions:
-        values = {"id": item.id, "weight": item.weight, "moment": item.moment}
+        values = {
+            "id": item.id,
+            "weight": item.weight,
+            "moment": item.moment,
+            "memory_kind": item.kind,
+        }
         parts.append(
             f"<librarian_memory{attributes(values)}>{xml_text(item.text)}</librarian_memory>"
         )
@@ -99,17 +106,6 @@ def contribution_data(contributions: Sequence[ContextContribution]) -> list[dict
         {"id": item.id, "weight": item.weight, "text": item.text, "moment": item.moment}
         for item in contributions
     ]
-
-
-def relationship_attributes(facts: RelationshipFacts) -> dict[str, object]:
-    """Return the attributes that tell the librarian how long they have known each other."""
-    values: dict[str, object] = {
-        "days_known": facts.days_known,
-        "conversations_together": facts.conversations,
-    }
-    if facts.first_met:
-        values["first_met"] = facts.first_met
-    return values
 
 
 def merge_user_suffixes(data: Mapping[str, Any] | None) -> list[str]:
@@ -129,7 +125,6 @@ __all__ = [
     "CompanionTurnContext",
     "contribution_data",
     "merge_user_suffixes",
-    "relationship_attributes",
     "render_contributions",
     "signal_text",
 ]

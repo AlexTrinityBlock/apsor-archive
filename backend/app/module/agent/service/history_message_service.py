@@ -1,5 +1,7 @@
 """Read one past conversation message and its immediate neighbours."""
 
+from datetime import datetime
+
 from app.infrastructure.database.session import Database
 from app.module.agent.domain.agent_domain import KIND_USER
 from app.module.agent.domain.companion_persona_domain import entry_speaker
@@ -105,6 +107,28 @@ class AgentHistoryMessageService:
                 session,
                 user_id=self.user_id,
             ).recent_assistant_entries(limit)
+            return [
+                message
+                for message in (_message(entry, conversation) for entry, conversation in rows)
+                if message.content
+            ]
+
+    async def replies_by(
+        self,
+        speaker_ref: str,
+        *,
+        start: datetime,
+        end: datetime,
+        limit: int,
+    ) -> list[HistoryMessage]:
+        """Return one librarian's replies in ``[start, end)``, oldest first."""
+        if limit <= 0:
+            return []
+        async with self.database.user_session(self.user_id, self.role) as session:
+            rows = await AgentHistoryRepository(
+                session,
+                user_id=self.user_id,
+            ).assistant_entries_by(speaker_ref, start=start, end=end, limit=limit)
             return [
                 message
                 for message in (_message(entry, conversation) for entry, conversation in rows)

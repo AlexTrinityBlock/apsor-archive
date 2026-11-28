@@ -130,7 +130,7 @@ def test_default_persona_is_frozen_and_disabled_companion_has_none(
     persona = load_presets()["vellum"].persona
     # The persona comes first; the rules that outrank it follow.
     assert section["content"].index(persona) < section["content"].index(PERSONA_RULES)
-    assert system["data"]["prompt_version"] == "archive-agent-v24"
+    assert system["data"]["prompt_version"] == "archive-agent-v25"
 
     zh = _system_entry(client, _new_conversation(client, locale="zh-TW"))
     assert zh["data"]["companion"]["locale"] == "zh-TW"
@@ -348,7 +348,7 @@ def test_self_query_in_the_message_answers_with_untold_story(
     ids = data["companion_context_ids"]
     assert 1 <= len(ids) <= 2
     block = data["companion_context"]
-    assert block.startswith('<librarian_memories moment="self"')
+    assert block.startswith('<librarian_memories owner="Vellum" moment="self"')
     assert SEED.lore_guidance in block
     assert {key: value[1] for key, value in _progress(owner_engine).items()} == {
         key: "self_query" for key in ids
@@ -411,7 +411,9 @@ def test_topical_recall_has_no_locks_and_shows_weights(
     assert "past" in {item["weight"] for item in lore}
     content = result["model"][0]["content"]
     assert 'weight="past"' in content
-    assert 'days_known="0"' in content and "conversations_together=" in content
+    # Relationship counts ride the per-request agent_status, never this block.
+    assert "days_known=" not in content and "conversations_together=" not in content
+    assert 'owner="Vellum"' in content
     assert all(_progress(owner_engine)[item["id"]][1] == "topical" for item in lore)
     assert semantic_embedder.calls >= 1
 
@@ -430,7 +432,7 @@ def test_story_moments_pace_the_arc_whatever_the_topic(
     assert all(value is None for value in moments[2:-1])
     assert moments[-1] == "vellum-002"
     block = users[1]["data"]["companion_context"]
-    assert block.startswith('<librarian_memories moment="story"')
+    assert block.startswith('<librarian_memories owner="Vellum" moment="story"')
     assert "keep it for another time" in block
     progress = _progress(owner_engine)
     assert progress["vellum-001"] == (1, "story_moment")
@@ -643,11 +645,17 @@ def test_shipped_lore_loads_in_every_locale() -> None:
         preset_id: [fragment.key for fragment in story.fragments]
         for preset_id, story in english.items()
     }
+    personal_ids = {
+        preset_id: [fragment.key for fragment in story.fragments if fragment.kind == "personal"]
+        for preset_id, story in english.items()
+    }
     from app.module.companion.service.preset_lore_catalog import LORE_DIRECTORY as seed_dir
 
     for preset_id, ids in english_ids.items():
         seed = json.loads((seed_dir / f"{preset_id}.json").read_text(encoding="utf-8"))
-        assert ids == [fragment["id"] for fragment in seed["fragments"]]
+        # The preset's own lore, then the shared world knowledge.
+        assert personal_ids[preset_id] == [fragment["id"] for fragment in seed["fragments"]]
+        assert ids[: len(personal_ids[preset_id])] == personal_ids[preset_id]
     for locale in ("zh-TW", "zh-CN"):
         translated = load_presets(locale)
         for preset_id, story in translated.items():

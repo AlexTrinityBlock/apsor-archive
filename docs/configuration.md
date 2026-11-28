@@ -294,17 +294,28 @@ order, frame delete, frame image, and `GET/PATCH /api/v1/companions/preference`)
 
 Each companion also has a story: a persona that becomes its voice in new
 conversations (frozen per conversation, in the conversation's language), and
-lore, its own memories. Nothing is locked: every memory carries a weight
-(everyday, past, or heart) and the librarian decides whether, when, and how much
-to share, knowing how long she and the person have known each other. Relevant
-memories may ride beside a message or a tool result in a separate block, and she
-can look her own memories up with the `recall_my_memories` tool, including what
-she and the other librarians said to this person before (each past reply records
-who said it). Her memories are never archive evidence or citations;
-`search_knowledge` searches only the person's archive. The persona rules treat the user as an equal: the librarian uses
-their name or a plain "you", never a title such as Keeper or master. Every
-account can edit the persona and lore of any companion per language and reset
-to the default (`/api/v1/companions/stories/...`).
+lore, its own memories. Every built-in librarian also carries the same world
+knowledge: the shared history, economy, science, and international affairs of
+her world (`lore/shared/`), each passage dated by era and Archive years. Nothing
+is locked: every memory carries a weight (everyday, past, or heart) and the
+librarian decides whether, when, and how much to share. How long she and the
+person have known each other (first met, days known in the person's timezone,
+conversations together) is recomputed for every request rather than written
+into a memory block. Relevant memories may ride beside a message or a tool
+result in a separate block that names whose memories they are, and in
+conversations with a librarian she can look her own memories up herself: the
+archive tools `search_knowledge`, `read_timeline`, `read_memory`, and
+`history_message` take `scope: "self"` (the default `"archive"` searches only
+the person's archive, as before), which reads her own lore, the world knowledge,
+the life stories written for this person, and her own past replies, labeled
+with whose memory each is and listed in timeline order. Conversations started
+before this change keep the older `recall_my_memories` tool. Her memories are
+never archive evidence or citations. The persona rules treat the user as an
+equal: the librarian uses their name or a plain "you", never a title such as
+Keeper or master; and she asks only when a request is truly ambiguous,
+otherwise she answers first. Every account can edit the persona and lore
+(world knowledge included) of any companion per language and reset to the
+default (`/api/v1/companions/stories/...`).
 
 ### Agent runtime settings
 

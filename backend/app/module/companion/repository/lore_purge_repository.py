@@ -46,20 +46,22 @@ DELETE_RETIRED_ITEMS_SQL = (
     "WHERE retired_at IS NOT NULL AND seed_hash IS NOT NULL AND NOT admin_modified"
 )
 
+# The statements below are constants: ``_ACTIVE_ITEM`` is formatted only with
+# fixed column expressions, never with input, so bandit B608 is a false positive.
 DELETE_STALE_TOLD_SQL = (
-    "DELETE FROM companion_lore_told t "
+    "DELETE FROM companion_lore_told t "  # nosec B608 - constant SQL
     "WHERE t.companion_ref LIKE 'preset:%' "
     "AND t.fragment_key NOT LIKE 'u-%' AND t.fragment_key NOT LIKE 'g-%' "
     "AND NOT EXISTS ("
     + _ACTIVE_ITEM.format(preset="substr(t.companion_ref, 8)", key="t.fragment_key")
-    + ") AND NOT EXISTS ("
+    + ") AND NOT EXISTS ("  # nosec B608
     "SELECT 1 FROM companion_admin_lore_override o "
     "WHERE o.user_id = t.user_id AND o.companion_ref = t.companion_ref "
     "AND o.fragment_key = t.fragment_key AND o.action = 'add')"
 )
 
 DELETE_STALE_COPIES_SQL = (
-    "DELETE FROM companion_lore_fragment f USING companion_story s "
+    "DELETE FROM companion_lore_fragment f USING companion_story s "  # nosec B608 - constant SQL
     "WHERE s.id = f.story_id AND s.user_id = f.user_id AND s.preset_id IS NOT NULL "
     "AND NOT f.edited AND f.fragment_key NOT LIKE 'u-%' "
     "AND NOT EXISTS (" + _ACTIVE_ITEM.format(preset="s.preset_id", key="f.fragment_key") + ")"
@@ -67,9 +69,11 @@ DELETE_STALE_COPIES_SQL = (
 
 REFRESH_COPIES_SQL = (
     "UPDATE companion_lore_fragment f "
-    "SET text = live.text, weight = live.weight, themes = live.themes, refs = live.refs "
+    "SET text = live.text, weight = live.weight, themes = live.themes, refs = live.refs, "
+    "kind = live.kind, era = live.era, years = live.years "
     "FROM ("
     "  SELECT s.id AS story_id, s.user_id, i.fragment_key, i.weight, i.themes, i.refs, "
+    "  i.kind, i.era, i.years, "
     "  COALESCE("
     "    (SELECT tx.text FROM companion_lore_item_text tx "
     "     WHERE tx.item_id = i.id AND tx.locale = s.locale),"
@@ -101,7 +105,7 @@ RESET_EMPTY_STORIES_SQL = (
 )
 
 DELETE_STALE_OVERRIDES_SQL = (
-    "DELETE FROM companion_admin_lore_override o "
+    "DELETE FROM companion_admin_lore_override o "  # nosec B608 - constant SQL
     "WHERE o.companion_ref LIKE 'preset:%' AND o.action IN ('replace', 'hide') "
     "AND NOT EXISTS ("
     + _ACTIVE_ITEM.format(preset="substr(o.companion_ref, 8)", key="o.fragment_key")

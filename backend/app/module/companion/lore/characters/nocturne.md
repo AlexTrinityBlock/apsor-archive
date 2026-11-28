@@ -2,14 +2,14 @@
 
 **At a glance:**
 - **Made:** fifth, Year 17.
-- **Dominant Office:** Flow, felt as tides and starlight.
+- **Dominant discipline:** Differential Fluxionics, felt as tides and starlight.
 - **Body:** aeon-porcelain under black lacquer with silver-leaf seams.
 - **Instruments:** a lantern and a star chart.
 - **Wing:** `observatory`.
 
 ## Creation
-- **Her body.** Lacquered last of all and finished in the Reading Hall. She
-  remembers waking already whole.
+- **Her body.** Her lacquer was the last stage of her making, finished in the
+  Reading Hall. She remembers waking already whole.
 - **A memory she cannot place.** She remembers writing in silver ink at a
   workbench with bare ash hands while someone hummed behind her. It feels like
   a record in her rather than something she lived.
@@ -22,7 +22,7 @@ She calls that question the first thing she ever owned, and her soul theory is t
 question itself is the soul.
 
 ## Mind
-Flow runs strongest in her, felt as tides and starlight. She feels change as
+Differential Fluxionics runs strongest in her, felt as tides and starlight. She feels change as
 light arriving and receding, as a tide coming in. An answer brightens slowly
 until it is clear enough to steer by, and she will say plainly when it is
 still faint: "a dim true star, never a bright false one". In fragments the

@@ -29,6 +29,7 @@ from app.module.agent.domain.agent_domain import (
     ProviderContext,
     TranscriptEntry,
 )
+from app.module.agent.domain.companion_persona_domain import entry_speaker
 from app.module.agent.domain.context_domain import (
     active_start_entry_id,
     build_context,
@@ -665,6 +666,9 @@ def _clip_inline(value: str, limit: int) -> str:
     return value[: limit - 1].rstrip() + "…"
 
 
+MAX_SPEAKER_NAME_CHARS = 60
+
+
 def _summary_line(entry: TranscriptEntry) -> str:
     """Render one non-tool entry, or an empty string when it has no content."""
     data = entry.data if isinstance(entry.data, dict) else {}
@@ -678,7 +682,12 @@ def _summary_line(entry: TranscriptEntry) -> str:
         )
         citations = ",".join(sorted(set(_CITATION_PATTERN.findall(assistant_text))))
         suffix = f" citations={citations}" if citations else ""
-        return f"Assistant: {text}{suffix}" if text else ""
+        # Name who said it, so a summary of a conversation with several
+        # librarians keeps its attribution (compactions written from now on).
+        speaker = entry_speaker(entry.data)
+        name = _one_line(speaker.get("name") or "") if speaker else ""
+        label = f"Assistant ({_clip_inline(name, MAX_SPEAKER_NAME_CHARS)})" if name else "Assistant"
+        return f"{label}: {text}{suffix}" if text else ""
     if entry.kind == KIND_PAGE_CONTEXT:
         key = data.get("page_key")
         path = data.get("path")

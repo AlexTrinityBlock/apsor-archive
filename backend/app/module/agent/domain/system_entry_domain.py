@@ -265,7 +265,9 @@ def build_system_data(
         "provider": provider,
         "model": model,
         "sections": rendered_sections,
-        "tools": tool_definitions(),
+        "tools": tool_definitions(
+            companion=companion is not None and bool(companion.content.strip())
+        ),
     }
     if companion is not None and companion.content.strip():
         data["companion"] = companion.frozen()

@@ -16,7 +16,7 @@ process never serves an empty world.
 """
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from app.infrastructure.database.session import ROLE_USER, Database
@@ -33,6 +33,7 @@ from app.module.companion.domain.story_domain import (
     StoryItem,
     WorldDoc,
     WorldDocKind,
+    normalize_kind,
     normalize_themes,
     normalize_weight,
 )
@@ -121,6 +122,9 @@ class DbCompanionContentProvider:
                         weight=normalize_weight(item.weight),
                         refs=_strings(item.refs),
                         origin="preset",
+                        kind=normalize_kind(item.kind),
+                        era=item.era,
+                        years=item.years,
                     ),
                 )
             )
@@ -141,16 +145,7 @@ class DbCompanionContentProvider:
                 (item_id, "en")
             )
             if text:
-                fragments.append(
-                    StoryItem(
-                        key=item.key,
-                        text=text,
-                        themes=item.themes,
-                        weight=item.weight,
-                        refs=item.refs,
-                        origin="preset",
-                    )
-                )
+                fragments.append(replace(item, text=text))
         return PresetStory(
             preset_id=preset_id,
             name=localized[0] or english[0],

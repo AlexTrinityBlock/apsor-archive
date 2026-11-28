@@ -20,6 +20,22 @@ ContributionMoment = Literal["story", "topical", "self"]
 
 
 @dataclass(frozen=True)
+class SpeakerOverride:
+    """Who speaks for a message whose switch is not stored yet.
+
+    On a librarian switch turn the handoff record is saved together with the
+    user entry, so the conversation still names the previous speaker while the
+    message's memories are gathered. The override makes those memories come
+    from the new speaker; ``ref`` ``None`` is the plain archive assistant,
+    which has no memories to offer.
+    """
+
+    ref: str | None
+    name: str | None = None
+    locale: str | None = None
+
+
+@dataclass(frozen=True)
 class ContextSignal:
     """One input the companion may answer with its own memories.
 
@@ -39,14 +55,22 @@ class ContextSignal:
     resource: tuple[str, int] | None = None
     offered_this_run: frozenset[str] = field(default_factory=frozenset)
     query: str | None = None
+    # The new speaker on a switch turn (see :class:`SpeakerOverride`); ``None``
+    # means the conversation's current speaker.
+    speaker: SpeakerOverride | None = None
 
 
 @dataclass(frozen=True)
 class RelationshipFacts:
-    """Plain facts about how long the person and the librarian have known each other."""
+    """Raw facts about the person and the current librarian.
 
-    first_met: str | None
-    days_known: int
+    The agent renders them per request in the trailing ``<agent_status>``
+    block, counting days in the person's own timezone, so a number is never
+    frozen into an appended block where it would go stale.
+    """
+
+    companion_name: str
+    first_met_at: datetime | None
     conversations: int
 
 
@@ -55,7 +79,8 @@ class ContextContribution:
     """One memory the companion offers, with the guidance the model reads.
 
     ``weight`` (everyday, past, heart) is how much the memory means to her; it
-    is never a lock. ``relationship`` carries the relationship facts she weighs.
+    is never a lock. ``owner`` names the librarian whose memory it is.
+    ``kind`` is ``personal`` lore or shared ``world`` knowledge.
     """
 
     id: str
@@ -63,16 +88,47 @@ class ContextContribution:
     text: str
     moment: ContributionMoment
     guidance: str
-    relationship: RelationshipFacts | None = None
+    owner: str | None = None
+    kind: str = "personal"
+
+
+OwnMemoryKind = Literal["personal", "world", "life_story"]
 
 
 @dataclass(frozen=True)
 class OwnMemory:
-    """One of the librarian's own memories (lore or a life story) for her own tool."""
+    """One of the librarian's own memories for her own look-ups.
+
+    ``kind``: her ``personal`` lore, the shared ``world`` knowledge, or a
+    ``life_story`` written for this person. ``era`` and ``years`` (Archive
+    years) date lore when known; ``written_at`` dates a life story.
+    """
 
     id: str
     weight: str
     text: str
+    kind: OwnMemoryKind = "personal"
+    era: str | None = None
+    years: str | None = None
+    written_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class OwnTimelinePage:
+    """A page of her memories in reading order, and where the next page starts."""
+
+    memories: list[OwnMemory]
+    total: int
+    next_archive_year_start: int | None = None
+
+
+@dataclass(frozen=True)
+class OwnMemoryNeighbourhood:
+    """One of her memories with its neighbours in reading order."""
+
+    target: OwnMemory
+    before: list[OwnMemory]
+    after: list[OwnMemory]
 
 
 @dataclass(frozen=True)
@@ -88,9 +144,30 @@ class CompanionOwnMemoriesProtocol(Protocol):
 
     identity: CompanionIdentity
 
-    async def search_own(self, query: str, *, limit: int) -> list[OwnMemory]: ...
+    async def search_own(
+        self,
+        query: str,
+        *,
+        limit: int,
+        chronological: bool = False,
+    ) -> list[OwnMemory]:
+        """Return her best matches; ``chronological`` lists them in timeline order."""
+        ...
 
-    async def relationship(self) -> RelationshipFacts | None: ...
+    async def life_stories(self) -> list[OwnMemory]:
+        """Return the life stories written for this person, oldest first."""
+        ...
+
+    async def timeline_own(
+        self,
+        *,
+        limit: int,
+        archive_year_start: int | None = None,
+    ) -> OwnTimelinePage: ...
+
+    async def read_own(self, memory_id: str, *, neighbours: int) -> OwnMemoryNeighbourhood | None:
+        """Return one memory and ``neighbours`` on each side, or ``None`` if unknown."""
+        ...
 
     async def guidance(self) -> str: ...
 
@@ -124,6 +201,10 @@ class CompanionHandoffProtocol(Protocol):
 
     async def active(self, locale: str | None) -> CompanionPersona | None: ...
 
+    async def relationship(self, conversation_id: int) -> RelationshipFacts | None:
+        """Return the current librarian's relationship facts, or ``None``."""
+        ...
+
     async def guidance_version(self, conversation_id: int) -> str | None:
         """Return the prompt version the conversation's guidance was last given at.
 
@@ -151,5 +232,9 @@ __all__ = [
     "ContextSite",
     "ContributionMoment",
     "OwnMemory",
+    "OwnMemoryKind",
+    "OwnMemoryNeighbourhood",
+    "OwnTimelinePage",
     "RelationshipFacts",
+    "SpeakerOverride",
 ]

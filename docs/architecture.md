@@ -9,7 +9,7 @@
 | API | Python 3.13, FastAPI, SQLAlchemy 2 async, Alembic, psycopg 3 |
 | Storage | PostgreSQL 17 with pgvector (`vector`/`halfvec` embeddings, no approximate index) and `pg_trgm` for path fuzzy search; original bytes in RustFS (default), Cloudflare R2, any S3-compatible bucket, or local disk |
 | Cache | Valkey / Redis-compatible, with a memory fallback |
-| Retrieval | CJK bigram + Latin token n-grams, BM25, signed hashing vectors, RRF |
+| Retrieval | CJK bigram + Latin token n-grams, BM25, exact pgvector cosine recall (signed hashing or a hosted embedding model), RRF |
 | AI | DeepSeek `deepseek-flash`, Anthropic Claude, or any OpenAI-compatible chat endpoint |
 | Frontend | React 19, TypeScript, Vite, React Router, React Query, Orval |
 | Deploy | Docker Compose with Caddy and Cloudflare Tunnel, or bare metal with `uv` |
@@ -21,9 +21,14 @@
    stores a unique n-gram list with term frequencies.
 3. **BM25** scores candidates (`k1=1.2`, `b=0.75`). A union query such as
    `automobile ford` naturally favours chunks that contain both terms.
-4. **Vector recall** uses a 384-dimensional signed feature-hashing embedder by
-   default, so it works offline. Set `APSOR_EMBEDDING_PROVIDER=openai` and the
-   matching base URL/model to use a hosted embedding model instead.
+4. **Vector recall** compares the query vector with the stored chunk vectors,
+   which live in PostgreSQL with pgvector; recall is an exact scan inside the
+   database, with no approximate index. The default embedder is an offline
+   384-dimensional signed feature-hashing model that needs no key. A hosted
+   OpenAI-compatible model such as `text-embedding-3-small` (1536 dimensions)
+   adds semantic recall, so `car` also finds `automobile`. If you have an API
+   key, the hosted model is the recommended choice for home use; hashing stays
+   the no-key option. See [Do I need an embedding model key?](#do-i-need-an-embedding-model-key)
 5. **Fuse** with reciprocal rank fusion. Each archive source kind keeps its own
    top `result_number`, so a summary cannot be crowded out by file chunks.
 6. **Deduplicate** by chunk id, then hydrate the file, memory, or summary row.
@@ -112,15 +117,24 @@ Consequences:
   handles exact terms, but query phrasing matters.
 - **Deterministic.** The same text always produces the same vector, which makes
   ingestion and tests reproducible.
-- **Exact scan at personal scale.** Embeddings are stored as pgvector
-  `vector` (float32). Recall scans up to 20,000 of the owner's vectors in `id`
-  order, entirely in one SQL statement and without an approximate (HNSW or
-  IVFFlat) index. The scan scores a trigger-maintained fp16 copy
-  (`chunk.embedding_half`, scaled by a power of two) and keeps a shortlist
-  that provably contains every row of the exact top results; only those rows
-  are re-scored with the exact float32 cosine (`<=>`) and ranked, so the result
-  equals an exact full scan. The margin proof lives in
-  `backend/app/module/knowledge/domain/vector_recall_domain.py`. The archive
+
+### How vector search is stored and scanned
+
+This applies to every embedder, hashing or hosted.
+
+- **Stored in pgvector.** Each chunk's embedding is a pgvector `vector`
+  (float32) in `chunk.embedding`. Its dimension follows the configured model:
+  384 for the hashing embedder, 1536 for `text-embedding-3-small`. After a
+  model change, rows of the old dimension are skipped by vector search (text
+  search still finds them) until **Re-embed library** refreshes them.
+- **Exact scan at personal scale.** Recall scans up to 20,000 of the owner's
+  vectors in `id` order (`APSOR_SEARCH_VECTOR_SCAN_LIMIT`), entirely in one SQL
+  statement and without an approximate (HNSW or IVFFlat) index. The scan scores
+  a trigger-maintained fp16 copy (`chunk.embedding_half`, scaled by a power of
+  two) and keeps a shortlist that provably contains every row of the exact top
+  results; only those rows are re-scored with the exact float32 cosine (`<=>`)
+  and ranked, so the result equals an exact full scan. The margin proof lives
+  in `backend/app/module/knowledge/domain/vector_recall_domain.py`. The archive
   and history vector scans run concurrently with BM25 on short-lived sessions
   that carry the same owner's RLS context. At a much larger corpus, an
   approximate index or a hosted vector store would trade exactness for speed;

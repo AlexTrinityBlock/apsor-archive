@@ -9,7 +9,7 @@
 | API | Python 3.13、FastAPI、SQLAlchemy 2 async、Alembic、psycopg 3 |
 | 存储 | PostgreSQL 17 搭配 pgvector（`vector`/`halfvec` 嵌入，不使用近似索引），并以 `pg_trgm` 进行路径模糊搜索；原始字节位于 RustFS（默认）、Cloudflare R2、任何 S3 兼容存储桶或本地磁盘 |
 | 缓存 | Valkey / Redis 兼容，带内存回退 |
-| 检索 | CJK 二元组 + 拉丁词元 n-gram、BM25、带符号哈希向量、RRF |
+| 检索 | CJK 二元组 + 拉丁词元 n-gram、BM25、精确的 pgvector 余弦召回（带符号哈希或托管的嵌入模型）、RRF |
 | AI | DeepSeek `deepseek-flash`、Anthropic Claude，或任何 OpenAI 兼容的聊天端点 |
 | 前端 | React 19、TypeScript、Vite、React Router、React Query、Orval |
 | 部署 | Docker Compose（Caddy + Cloudflare Tunnel），或使用 `uv` 的裸机 |
@@ -21,9 +21,12 @@
    一个唯一的 n-gram 列表及其词频。
 3. **BM25** 对候选打分（`k1=1.2`、`b=0.75`）。像
    `automobile ford` 这样的并集查询会自然偏向同时包含两个词的分块。
-4. **向量召回** 默认使用 384 维的带符号特征哈希嵌入器，因此可以
-   离线工作。设置 `APSOR_EMBEDDING_PROVIDER=openai` 以及匹配的基础
-   URL/模型，即可改用托管的嵌入模型。
+4. **向量召回** 会把查询向量与已存储的分块向量比对；这些向量以 pgvector 存放在
+   PostgreSQL 中，召回是在数据库内的精确扫描，不使用近似索引。默认的嵌入器是
+   离线、384 维的带符号特征哈希模型，不需要密钥。托管的 OpenAI 兼容模型，例如
+   `text-embedding-3-small`（1536 维），能提供语义召回，因此搜索 `car` 也会找到
+   `automobile`。如果你有 API 密钥，在家使用时推荐选择托管模型；哈希则是不需要
+   密钥的选项。请见[我需要嵌入模型密钥吗？](#我需要嵌入模型密钥吗)。
 5. **融合**：使用倒数排名融合。每种档案来源类型保留自己的顶部
    `result_number`，因此摘要不会被文件分块挤掉。
 6. **去重**：按分块 id 去重，然后填充文件、记忆或摘要行。
@@ -100,9 +103,18 @@ token -> BLAKE2b -> bucket 0..383 + sign(+1/-1) -> accumulate -> normalize
   BM25 处理精确术语，但查询措辞很重要。
 - **确定性的。** 相同的文本总是产生相同的向量，这使得摄取和测试
   可复现。
-- **在个人规模下进行精确扫描。** 嵌入以 pgvector `vector`（float32）存储。
-  召回按 `id` 顺序扫描所有者最多 20,000 个向量，全程在一条 SQL 语句中完成，
-  且不使用近似索引（HNSW 或 IVFFlat）。扫描先为触发器维护的 fp16 副本
+
+### 向量搜索如何存储与扫描
+
+以下适用于所有嵌入器，无论是哈希还是托管模型。
+
+- **存储在 pgvector。** 每个分块的嵌入是 `chunk.embedding` 中的 pgvector
+  `vector`（float32）。维度跟随配置的模型：哈希嵌入器为 384，
+  `text-embedding-3-small` 为 1536。更换模型后，旧维度的行会被向量搜索跳过
+  （文本搜索仍能找到），直到 **重新嵌入文件库** 更新它们为止。
+- **在个人规模下进行精确扫描。** 召回按 `id` 顺序扫描所有者最多 20,000 个向量
+  （`APSOR_SEARCH_VECTOR_SCAN_LIMIT`），全程在一条 SQL 语句中完成，且不使用
+  近似索引（HNSW 或 IVFFlat）。扫描先为触发器维护的 fp16 副本
   （`chunk.embedding_half`，按 2 的幂缩放）评分，并保留一份可证明包含精确
   前几名全部行的候选清单；只有这些行会用精确的 float32 余弦（`<=>`）重新评分
   并排序，因此结果与精确的完整扫描相同。边界的证明位于

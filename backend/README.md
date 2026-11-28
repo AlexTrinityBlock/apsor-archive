@@ -944,12 +944,17 @@ metadata only and never gate recall.
   (never bytes), and the successful results of `read_file`, `read_memory`,
   `read_timeline`, `present_resource`, and `web_fetch` (never `search_knowledge`,
   which searches only the person's archive). Offers
-  are rendered as one `<librarian_memories>` block (with `moment` and the
-  configured guidance) after every archive source; tool data carries them as
-  `lore: [{id, weight, text, moment}]`; the block also carries relationship
-  facts (`days_known`, `conversations_together`, `first_met`); they are never in the source lists or the
-  citation vocabulary. A run offers at most `max_contributions_per_run`
-  fragments across all sites and never repeats one.
+  are rendered as one `<librarian_memories owner="<name>">` block (with `moment`,
+  the configured guidance, and each memory's `memory_kind`, `personal` or
+  `world`) after every archive source; tool data carries them as
+  `lore: [{id, weight, text, moment}]`. They are never in the source lists or
+  the citation vocabulary. A run offers at most `max_contributions_per_run`
+  fragments across all sites and never repeats one. On a librarian switch turn
+  the message's memories come from the **new** speaker (the switch record is
+  passed to the contributor as a `SpeakerOverride`, because it is saved
+  together with the user entry). Relationship facts are not written into the
+  block (older stored blocks keep `days_known`/`conversations_together`/
+  `first_met` and replay unchanged); see **Relationship** below.
 - **Topical recall.** Page context, attachment names, and tool results use
   **semantic** relevance only: cosine similarity between the fragment and the
   input, using the account's embedder, must reach 0.30. There is no keyword
@@ -1001,13 +1006,55 @@ metadata only and never gate recall.
   seeded `memory_agency` note in her persona section ("Your memories are all
   yours ..."). `companion_bond` counts completed runs and conversations per
   companion reference and records `first_met_at`.
-- **`recall_my_memories`.** A read-only agent tool (offered only when the
-  conversation froze a companion): `scope=story` returns her lore and the life
+- **World knowledge.** `lore/shared/*.json` (and `lore/<locale>/shared/`) is the
+  world knowledge every built-in librarian carries. The seed parser keeps each
+  fragment's `era` and `years` (Archive years, free text such as `-900-0` or
+  `about -460`) and the seeder writes the fragments as `kind='world'` lore items
+  of **every** preset (personal lore is `kind='personal'`; migration
+  `c4e8a2f6d1b9` adds `kind`, `era`, and `years` to `companion_lore_item` and to
+  the private copy-on-write `companion_lore_fragment`). Because they are
+  ordinary preset items, root edits, copy-on-write edits, reset, progress, and
+  the purge work unchanged; a copy taken before world knowledge shipped shows
+  the preset's world items until its next edit, which copies them in. Topical
+  recall and her own look-ups include world knowledge; story moments and
+  answers to questions about herself use only personal lore and life stories.
+  Custom companions carry no shared world knowledge.
+- **Her own look-ups: `scope="self"`.** From `archive-tools-v24`,
+  conversations created with a librarian freeze `search_knowledge`,
+  `read_timeline`, `read_memory`, and `history_message` with a `scope`
+  argument: `"archive"` (default) behaves exactly as before; `"self"` reads only
+  the current librarian's personal lore, the world knowledge, the life stories
+  written for this person, and her own past replies (stamped with her ref,
+  after `said_memory_since`). Self results (`service/self_memory_tools.py`)
+  carry no citation labels and say whose memory each item is (`owner`, or
+  `known_by="every librarian"` for world knowledge) or who said it
+  (`said_by="<name>"` plus `own`), in timeline order: lore by Archive year
+  (`archive_era`, `archive_years`), undated lore in arc order, life stories by
+  `written_at`, replies by `said_at`. `read_timeline` pages lore with
+  `archive_year_start` and lists replies and life stories inside the date
+  window; `read_memory` takes a self id such as `world-031`; `history_message`
+  accepts only her own reply. A self call draws no `<librarian_memories>` aside.
+  Without a librarian speaking now, `scope="self"` returns
+  `agent_self_scope_unavailable_error`. Conversations without a librarian
+  freeze the schemas without `scope`.
+- **`recall_my_memories` (retired).** No longer offered to new conversations
+  (archive-tools-v24) but still validated and executed for conversations frozen
+  on earlier tools versions: `scope=story` returns her lore and the life
   stories written for this person, any weight (told with source `recall`);
   `scope=said` returns past assistant replies by **any** librarian in this
-  person's conversations, each labeled `said_by` (`you` for her own words,
-  otherwise the librarian's name), her own first; `scope=all` returns both. The
-  `<my_memories>` block is never archive evidence.
+  person's conversations, each labeled `said_by="<name>"` and `own` (`true` for
+  her own words), her own first; `scope=all` returns both. The
+  `<recalled_memories>` block is never archive evidence and no longer carries
+  relationship counts.
+- **Relationship.** Each run reads the current librarian's `companion_bond`
+  once and every provider request renders it inside the trailing
+  `<agent_status>` as `<relationship of="<name>" first_met_date="YYYY-MM-DD"
+  days_known="N" conversation_count="N" />`. Days are counted between local
+  dates in the person's timezone (the browser zone or offset stored on the user
+  entry, else the server zone), so meeting yesterday evening is one day this
+  morning. `first_met_date` and `days_known` are omitted before the first
+  completed run. Because the block is per request, no stale count is ever
+  frozen into the transcript.
 - **Who said it.** Every assistant entry records `data.speaker = {ref, name}`
   from the conversation's frozen companion (migration `d6a1f3c8e2b7` backfilled
   older replies). The entry API exposes `speaker`; history windows and

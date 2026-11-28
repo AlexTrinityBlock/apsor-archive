@@ -70,6 +70,10 @@ class CompanionStoryRepositoryProtocol(Protocol):
         position: int,
         edited: bool,
         now: datetime,
+        kind: str = "personal",
+        era: str | None = None,
+        years: str | None = None,
+        refs: Sequence[str] = (),
     ) -> CompanionLoreFragmentModel: ...
 
     async def delete_fragment(self, fragment: CompanionLoreFragmentModel) -> None: ...

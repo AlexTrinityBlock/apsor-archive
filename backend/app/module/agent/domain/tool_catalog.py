@@ -16,15 +16,19 @@ from app.module.agent.domain.tool_args import (
     CalculateArgs,
     CompanionActionArgs,
     HistoryMessageArgs,
+    HistoryMessageScopedArgs,
     PresentResourceArgs,
     ReadFileArgs,
     ReadMemoryArgs,
+    ReadMemoryScopedArgs,
     ReadPathArgs,
     ReadTimelineArgs,
+    ReadTimelineScopedArgs,
     RecallMyMemoriesArgs,
     RenderPlotArgs,
     SaveMemoryArgs,
     SearchKnowledgeArgs,
+    SearchKnowledgeScopedArgs,
     WebFetchArgs,
     WebSearchArgs,
 )
@@ -56,7 +60,12 @@ from app.module.agent.domain.tool_args import (
 # editable sections: it explains every per-request status attribute (what it
 # measures, its unit, what to do near the limit) once, so the trailing block
 # carries only explicit names and values.
-PROMPT_VERSION = "archive-agent-v24"
+# v25 explains the per-request <relationship> child of <agent_status> (who the
+# current librarian is, when you first met, days known in the person's
+# timezone, conversations together) in that frozen section; the companion
+# persona rules now say to ask only when a request is truly ambiguous and point
+# the librarian at the scope "self" of the archive tools.
+PROMPT_VERSION = "archive-agent-v25"
 # v6 replaced web_fetch's line-offset pagination with server-defined pages. v7
 # makes ``objective`` a required web_search field in the model-facing schema
 # while keeping it optional on the validation model, so conversations frozen on
@@ -98,7 +107,15 @@ PROMPT_VERSION = "archive-agent-v24"
 # products early, and reports deep nesting as a clean error). From v23 on, a
 # replayed reply wrapper keeps a CDATA body when the text has markup characters
 # (strict_context_xml); conversations frozen earlier keep the legacy bytes.
-TOOLS_VERSION = "archive-tools-v23"
+# v24 merges the librarian's own look-up into the archive tools:
+# search_knowledge, read_timeline, read_memory, and history_message take
+# scope ("archive", the default and unchanged behaviour, or "self": her own
+# lore, the shared world knowledge, the life stories written for this person,
+# and her own past replies, uncited, labeled with whose memory each is, in
+# timeline order). The argument is frozen only into conversations created with
+# a librarian; recall_my_memories is no longer offered to new conversations but
+# still runs for conversations frozen on earlier tools versions.
+TOOLS_VERSION = "archive-tools-v24"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
@@ -132,10 +149,21 @@ class ToolSpec:
     # conversations. They stay optional on the Pydantic model so a conversation
     # frozen on an earlier tools version can still omit them.
     required_fields: tuple[str, ...] = ()
+    # The schema and description frozen into a conversation without a
+    # librarian, when they differ from ``args_model`` / ``description`` (the
+    # librarian's ``scope`` argument exists only in companion conversations).
+    plain_args_model: type[BaseModel] | None = None
+    plain_description: str | None = None
+    # A retired tool still validates and runs for conversations that froze it,
+    # but is never offered to a new conversation nor listed in the catalog.
+    retired: bool = False
 
-    def parameters(self) -> dict[str, Any]:
+    def parameters(self, *, companion: bool = True) -> dict[str, Any]:
         """Return a compact, deterministic JSON schema for the arguments."""
-        schema = _inline_refs(_clean_schema(self.args_model.model_json_schema()))
+        model = self.args_model
+        if not companion and self.plain_args_model is not None:
+            model = self.plain_args_model
+        schema = _inline_refs(_clean_schema(model.model_json_schema()))
         if self.required_fields:
             required = list(schema.get("required", []))
             for field_name in self.required_fields:
@@ -144,34 +172,88 @@ class ToolSpec:
             schema["required"] = required
         return schema
 
-    def definition(self) -> dict[str, Any]:
+    def definition(self, *, companion: bool = True) -> dict[str, Any]:
         """Return one OpenAI-compatible function tool definition."""
+        description = self.description
+        if not companion and self.plain_description is not None:
+            description = self.plain_description
         return {
             "type": "function",
             "function": {
                 "name": self.name,
-                "description": self.description,
-                "parameters": self.parameters(),
+                "description": description,
+                "parameters": self.parameters(companion=companion),
             },
         }
 
 
+# Model-facing descriptions of the four tools that take ``scope``. The archive
+# part alone is the description in a conversation without a librarian.
+_SEARCH_ARCHIVE = (
+    "Search the owner's own archive: files, memories, periodic summaries, "
+    "and past conversation windows. Call it alongside web_search in the "
+    "same step for most questions, since the archive often holds the "
+    "owner's earlier notes, preferences, or conversations on the topic, "
+    "and always before making claims about the owner's files or memories. "
+    "Results carry source labels such as [file:10#2], [memory:7], and "
+    "[history:123]. A history hit is a raw 256-character window; use "
+    "history_message with its id when the excerpt is not enough. "
+)
+_SEARCH_SELF = (
+    'The scope argument chooses whose memory to search. "archive" (the '
+    'default) searches only the archive, as described. "self" searches only '
+    "your own memories as the librarian instead: your own life, the world "
+    "knowledge every librarian carries, the life stories written for this "
+    "person, and your own past replies to them. Each self result says whose "
+    "memory it is or who said it, and results are listed in timeline order "
+    "(lore by Archive year, replies by time). Self results are your memories, "
+    "never archive evidence: they carry no citation labels and must not be "
+    "cited. Whether and how much of them to share is your choice."
+)
+_TIMELINE_ARCHIVE = (
+    "Read a sparse timeline of memories, summaries, and file updates for "
+    "one date range. Use it for questions about what happened when. "
+)
+_TIMELINE_SELF = (
+    'The scope argument chooses whose timeline to read. "archive" (the '
+    'default) reads the archive\'s timeline, as described. "self" reads your '
+    "own memories in timeline order instead: your lore and the world knowledge "
+    "by Archive year (from archive_year_start on), then your own past replies "
+    "to this person and the life stories written for them within the date "
+    "window, by time. Self results are never cited."
+)
+_MEMORY_ARCHIVE = (
+    "Read one memory with its neighboring memories, supersession chain, "
+    "and deprecation history. Cite it as [memory:id]. "
+)
+_MEMORY_SELF = (
+    'The scope argument chooses whose memory to read. "archive" (the default) '
+    'reads one archive memory, as described. "self" reads one of your own '
+    "memories instead: memory_id is its id exactly as a self result shows it, "
+    "and memory_range adds your memories just before and after it in timeline "
+    "order. Self results are never cited."
+)
+_HISTORY_ARCHIVE = (
+    "Read one past conversation message by its stable entry id, with "
+    "optional neighbouring messages. search_knowledge returns history "
+    'windows as <history_message id="...">; use that id here when the '
+    "window is not enough. Cite the message as [history:id]. "
+)
+_HISTORY_SELF = (
+    'The scope argument chooses how to read it. "archive" (the default) reads '
+    'it as archive history, as described. "self" reads one of your own past '
+    "replies as your memory of that exchange instead: message_id must be a "
+    "reply you said, and each message says who said it. Self results are "
+    "never cited."
+)
+
 TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         name="search_knowledge",
-        description=(
-            "Search the owner's own archive: files, memories, periodic summaries, "
-            "and past conversation windows. Call it alongside web_search in the "
-            "same step for most questions, since the archive often holds the "
-            "owner's earlier notes, preferences, or conversations on the topic, "
-            "and always before making claims about the owner's files or memories. "
-            "Results carry source labels such as [file:10#2], [memory:7], and "
-            "[history:123]. A history hit is a raw 256-character window; use "
-            "history_message with its id when the excerpt is not enough. A "
-            "librarian's own memories are not here; she recalls them with "
-            "recall_my_memories."
-        ),
-        args_model=SearchKnowledgeArgs,
+        description=_SEARCH_ARCHIVE + _SEARCH_SELF,
+        args_model=SearchKnowledgeScopedArgs,
+        plain_args_model=SearchKnowledgeArgs,
+        plain_description=_SEARCH_ARCHIVE.rstrip(),
     ),
     ToolSpec(
         name="read_file",
@@ -183,11 +265,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         name="read_timeline",
-        description=(
-            "Read a sparse timeline of memories, summaries, and file updates for "
-            "one date range. Use it for questions about what happened when."
-        ),
-        args_model=ReadTimelineArgs,
+        description=_TIMELINE_ARCHIVE + _TIMELINE_SELF,
+        args_model=ReadTimelineScopedArgs,
+        plain_args_model=ReadTimelineArgs,
+        plain_description=_TIMELINE_ARCHIVE.rstrip(),
     ),
     ToolSpec(
         name="read_path",
@@ -199,21 +280,17 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         name="read_memory",
-        description=(
-            "Read one memory with its neighboring memories, supersession chain, "
-            "and deprecation history. Cite it as [memory:id]."
-        ),
-        args_model=ReadMemoryArgs,
+        description=_MEMORY_ARCHIVE + _MEMORY_SELF,
+        args_model=ReadMemoryScopedArgs,
+        plain_args_model=ReadMemoryArgs,
+        plain_description=_MEMORY_ARCHIVE.rstrip(),
     ),
     ToolSpec(
         name="history_message",
-        description=(
-            "Read one past conversation message by its stable entry id, with "
-            "optional neighbouring messages. search_knowledge returns history "
-            "windows as <history_message id=\"...\">; use that id here when the "
-            "window is not enough. Cite the message as [history:id]."
-        ),
-        args_model=HistoryMessageArgs,
+        description=_HISTORY_ARCHIVE + _HISTORY_SELF,
+        args_model=HistoryMessageScopedArgs,
+        plain_args_model=HistoryMessageArgs,
+        plain_description=_HISTORY_ARCHIVE.rstrip(),
     ),
     ToolSpec(
         name="save_memory",
@@ -326,6 +403,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "choice. Read-only."
         ),
         args_model=RecallMyMemoriesArgs,
+        # From archive-tools-v24 the scope "self" of the archive tools replaces
+        # it; conversations frozen earlier keep calling it.
+        retired=True,
     ),
     ToolSpec(
         name="companion_action",
@@ -342,13 +422,18 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
 )
 
 
-def tool_definitions() -> list[dict[str, Any]]:
-    """Build a fresh frozen tool-definition list for a new conversation."""
-    return [spec.definition() for spec in TOOL_SPECS]
+def tool_definitions(*, companion: bool = False) -> list[dict[str, Any]]:
+    """Build a fresh frozen tool-definition list for a new conversation.
+
+    ``companion`` is whether the conversation is created with a librarian; only
+    then do the archive tools carry the ``scope`` argument. Retired tools are
+    never offered.
+    """
+    return [spec.definition(companion=companion) for spec in TOOL_SPECS if not spec.retired]
 
 
 def tool_catalog() -> list[dict[str, Any]]:
-    """Return the public catalog shown by the UI and method page."""
+    """Return the public catalog shown by the UI and method page (librarian form)."""
     return [
         {
             "name": spec.name,
@@ -357,6 +442,7 @@ def tool_catalog() -> list[dict[str, Any]]:
             "requires_confirmation": spec.requires_confirmation,
         }
         for spec in TOOL_SPECS
+        if not spec.retired
     ]
 
 

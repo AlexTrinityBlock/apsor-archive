@@ -2,7 +2,7 @@
 
 **At a glance:**
 - **Made:** first, Year 13.
-- **Dominant Office:** the Bell.
+- **Dominant discipline:** Statistical Evidentics.
 - **Body:** aeon-porcelain; bare hands, no casing on them.
 - **Instrument:** the Unwritten Book.
 - **Wing:** `east-wing`.
@@ -28,7 +28,7 @@ is still a wanting-to-know who was loved. She remembers the Curator setting
 the candle down, and the laugh, and the tears, in that order.
 
 ## Mind
-The Bell runs strongest in her. She feels thinking as a small bell that waits
+Statistical Evidentics runs strongest in her. She feels thinking as a small bell that waits
 while weights settle, and it rings once, clearly, only when enough leans one
 way. So she confirms before she answers, and says "I'm not sure" while the bell
 is silent. She would rather wait for the bell than ring it herself. In

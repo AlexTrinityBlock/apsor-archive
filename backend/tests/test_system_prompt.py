@@ -198,7 +198,7 @@ def test_system_prompt_module_and_section_order(
     assert _section_names(system_entry) == [
         f"system_prompt:{section_id}" for section_id in reordered_ids
     ]
-    assert system_entry["data"]["prompt_version"] == "archive-agent-v24"
+    assert system_entry["data"]["prompt_version"] == "archive-agent-v25"
     sections = system_entry["data"]["sections"]
     assert sections[-1]["name"] == "agent_status_guide"
     assert sections[-1]["title"] == "The <agent_status> block"

@@ -12,19 +12,27 @@ edits a preset copy-on-write; custom companions own their story outright.
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, tzinfo
 from typing import Literal, cast
 
 # How much a memory means to the librarian: everyday things, the past, and
 # matters of the heart. A weight is metadata she can see, never a lock: every
 # memory is hers to share or keep, whenever she judges the moment right.
 LoreWeight = Literal["everyday", "past", "heart"]
+# Whose memory a lore item is: one librarian's own life (``personal``), or the
+# shared world knowledge every built-in librarian carries (``world``, seeded
+# from ``lore/shared``).
+LoreKind = Literal["personal", "world"]
 StoryLocale = Literal["en", "zh-TW", "zh-CN"]
 
 STORY_LOCALES: tuple[str, ...] = ("en", "zh-TW", "zh-CN")
 DEFAULT_LOCALE = "en"
 
 LORE_WEIGHTS: tuple[str, ...] = ("everyday", "past", "heart")
+LORE_KINDS: tuple[str, ...] = ("personal", "world")
+# Bounds of the optional chronology of a lore item (schema sizes).
+ERA_MAX_CHARS = 64
+YEARS_MAX_CHARS = 32
 # Seed files written before weights used tiers; map them on read.
 LEGACY_TIER_WEIGHTS: dict[str, str] = {
     "first": "everyday",
@@ -175,6 +183,15 @@ class StoryItem:
     # account-written lore.
     refs: tuple[str, ...] = ()
     origin: StoryItemOrigin = "preset"
+    # ``personal`` lore is the librarian's own life; ``world`` is the shared
+    # world knowledge every built-in librarian carries.
+    kind: LoreKind = "personal"
+    # The era slug and the Archive years (counted from the first lamp in the
+    # Reading Hall; the present is Year 212) the passage is set in, when known.
+    era: str | None = None
+    years: str | None = None
+    # When a generated life story was written (``None`` for every other origin).
+    written_at: datetime | None = None
 
 
 # Backward-compatible name used across the slice and the tests.
@@ -242,17 +259,75 @@ class Relationship:
     completed_runs: int
 
 
-def relationship(bond: Bond, now: datetime) -> Relationship:
-    """Return the relationship facts for ``bond`` as of ``now``."""
-    days = 0
-    if bond.first_met_at is not None:
-        days = max(0, (now - bond.first_met_at).days)
+def days_known(first_met_at: datetime | None, now: datetime, tz: tzinfo | None = None) -> int:
+    """Return the calendar days between the first meeting and ``now`` in ``tz``.
+
+    Both instants are converted to the person's timezone (UTC when ``tz`` is
+    ``None``) and compared by local date, so meeting yesterday evening is one
+    day ago this morning rather than zero whole 24-hour periods.
+    """
+    if first_met_at is None:
+        return 0
+    zone = tz or UTC
+    met = first_met_at if first_met_at.tzinfo else first_met_at.replace(tzinfo=UTC)
+    current = now if now.tzinfo else now.replace(tzinfo=UTC)
+    return max(0, (current.astimezone(zone).date() - met.astimezone(zone).date()).days)
+
+
+def relationship(bond: Bond, now: datetime, tz: tzinfo | None = None) -> Relationship:
+    """Return the relationship facts for ``bond`` as of ``now`` (local days in ``tz``)."""
+    days = days_known(bond.first_met_at, now, tz)
     return Relationship(
         first_met_at=bond.first_met_at,
         days_known=days,
         conversations=bond.conversations,
         completed_runs=bond.completed_runs,
     )
+
+
+_YEAR_NUMBER = re.compile(r"-?\d+")
+
+
+def lore_year_start(years: str | None) -> int | None:
+    """Return the first Archive year of a ``years`` value, or ``None`` when undated.
+
+    ``years`` is free text from the seed files: ``"41"``, ``"-900-0"`` (a span),
+    ``"-1099--53"`` (a span of negative years), ``"about -460"``, or
+    ``"before -1099"``. The first signed number is the start; "before" sorts
+    one year earlier so it precedes the year it names.
+    """
+    if not years:
+        return None
+    match = _YEAR_NUMBER.search(years)
+    if match is None:
+        return None
+    start = int(match.group(0))
+    if years.strip().lower().startswith("before"):
+        start -= 1
+    return start
+
+
+def chronological(items: Iterable[StoryItem]) -> list[StoryItem]:
+    """Return lore in reading order for a linear (timeline) read.
+
+    Dated passages come first by their first Archive year (then by id);
+    undated lore follows in arc order (everyday, past, heart; then by id); life
+    stories come last in the order they were written.
+    """
+    rank = {weight: index for index, weight in enumerate(LORE_WEIGHTS)}
+    floor = datetime.min.replace(tzinfo=UTC)
+
+    def key(item: StoryItem) -> tuple[int, int, int, datetime, str]:
+        if item.origin == "generated":
+            written = item.written_at or floor
+            written = written if written.tzinfo else written.replace(tzinfo=UTC)
+            return (2, 0, 0, written, item.key)
+        start = lore_year_start(item.years)
+        if start is not None:
+            return (0, start, 0, floor, item.key)
+        return (1, 0, rank.get(item.weight, len(rank)), floor, item.key)
+
+    return sorted(items, key=key)
 
 
 def normalize_weight(value: object) -> LoreWeight:
@@ -265,6 +340,11 @@ def normalize_weight(value: object) -> LoreWeight:
         if mapped is not None:
             return cast(LoreWeight, mapped)
     return "everyday"
+
+
+def normalize_kind(value: object) -> LoreKind:
+    """Map a stored lore kind to a kind; anything unknown is personal lore."""
+    return "world" if value == "world" else "personal"
 
 
 def normalize_locale(value: str | None) -> StoryLocale:
@@ -343,9 +423,11 @@ class ToldRecord:
 
 __all__ = [
     "DEFAULT_LOCALE",
+    "ERA_MAX_CHARS",
     "FRAGMENT_KEY_MAX_CHARS",
     "FRAGMENT_MAX_CHARS",
     "LEGACY_TIER_WEIGHTS",
+    "LORE_KINDS",
     "LORE_WEIGHTS",
     "MAX_FRAGMENTS_PER_COMPANION",
     "MAX_THEMES_PER_FRAGMENT",
@@ -363,12 +445,14 @@ __all__ = [
     "TEMPLATE_PLACEHOLDERS",
     "TEMPLATE_STORY_MOMENT_GUIDANCE",
     "THEME_MAX_CHARS",
+    "YEARS_MAX_CHARS",
     "Bond",
     "CanonEntry",
     "CompanionRuntimeConfig",
     "CompanionStoryConfig",
     "LifeStoryConfig",
     "LoreFragment",
+    "LoreKind",
     "LoreWeight",
     "PresetStory",
     "Relationship",
@@ -378,9 +462,13 @@ __all__ = [
     "ToldRecord",
     "WorldDoc",
     "WorldDocKind",
+    "chronological",
     "custom_persona",
+    "days_known",
     "is_fragment_key",
+    "lore_year_start",
     "missing_placeholders",
+    "normalize_kind",
     "normalize_locale",
     "normalize_themes",
     "normalize_weight",

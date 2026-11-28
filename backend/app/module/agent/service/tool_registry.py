@@ -18,7 +18,6 @@ from app.module.agent.domain.calculation_domain import evaluate_expression
 from app.module.agent.domain.companion_context_domain import (
     CompanionTurnContext,
     contribution_data,
-    relationship_attributes,
     render_contributions,
     signal_text,
 )
@@ -36,15 +35,19 @@ from app.module.agent.domain.tool_args import (
     CalculateArgs,
     CompanionActionArgs,
     HistoryMessageArgs,
+    HistoryMessageScopedArgs,
     PresentResourceArgs,
     ReadFileArgs,
     ReadMemoryArgs,
+    ReadMemoryScopedArgs,
     ReadPathArgs,
     ReadTimelineArgs,
+    ReadTimelineScopedArgs,
     RecallMyMemoriesArgs,
     RenderPlotArgs,
     SaveMemoryArgs,
     SearchKnowledgeArgs,
+    SearchKnowledgeScopedArgs,
     WebFetchArgs,
     WebSearchArgs,
 )
@@ -73,6 +76,15 @@ from app.module.agent.protocol.companion_protocol import (
 from app.module.agent.protocol.tool_service_protocol import (
     AgentToolServices,
     ToolServiceScopeProtocol,
+)
+from app.module.agent.service.self_memory_tools import (
+    MEMORY_KIND_LABELS,
+    WORLD_KNOWN_BY,
+    is_self_scope,
+    self_history_message,
+    self_read_memory,
+    self_search,
+    self_timeline,
 )
 from app.module.knowledge.exception.domain_error import (
     FileRecordNotFoundError,
@@ -121,7 +133,8 @@ WEB_TOOL_NAMES = frozenset({"web_search", "web_fetch"})
 # Tools whose successful results the companion may answer with its own
 # memories (topical asides only). search_knowledge searches only the person's
 # archive and never carries lore; the librarian looks her own memories up with
-# recall_my_memories.
+# the scope "self" of the archive tools (recall_my_memories in conversations
+# frozen before archive-tools-v24); a scope "self" call draws no asides.
 COMPANION_SIGNAL_TOOLS = frozenset(
     {
         "read_file",
@@ -364,7 +377,8 @@ async def _companion_contributions(
     companion: CompanionTurnContext | None,
 ) -> list[ContextContribution]:
     """Ask the companion contributor about one result, never raising."""
-    if companion is None:
+    if companion is None or is_self_scope(args):
+        # Reading her own memories draws no further asides.
         return []
     try:
         contributor = getattr(services, "companion_context", None)
@@ -385,6 +399,15 @@ async def _dispatch(
     services: AgentToolServices,
     plot_limits: PlotLimits,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
+    if is_self_scope(args):
+        if isinstance(args, SearchKnowledgeScopedArgs):
+            return await self_search(args, services)
+        if isinstance(args, ReadTimelineScopedArgs):
+            return await self_timeline(args, services)
+        if isinstance(args, ReadMemoryScopedArgs):
+            return await self_read_memory(args, services)
+        if isinstance(args, HistoryMessageScopedArgs):
+            return await self_history_message(args, services)
     if name == "search_knowledge" and isinstance(args, SearchKnowledgeArgs):
         return await _search_knowledge(args, services)
     if name == "recall_my_memories" and isinstance(args, RecallMyMemoriesArgs):
@@ -795,7 +818,7 @@ async def _read_memory(
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], None]:
     result = await services.memory_service.read_memory(
-        args.memory_id,
+        int(args.memory_id),
         memory_range=args.memory_range,
         trace_history=args.trace_history,
     )
@@ -910,11 +933,11 @@ async def _recall_my_memories(
             # stay in the archive's history but are no longer her memories.
             said = [message for message in said if message.created_at >= cutoff]
     my_ref = own.identity.ref
+    my_name = own.identity.name
     said.sort(key=lambda message: 0 if message.speaker_ref == my_ref else 1)
-    facts = await own.relationship()
-    block: dict[str, object] = {"scope": args.scope, "companion": own.identity.name}
-    if facts is not None:
-        block.update(relationship_attributes(facts))
+    # Relationship facts are not frozen here; the per-request agent_status
+    # carries them.
+    block: dict[str, object] = {"scope": args.scope, "companion": my_name}
     parts = [_open("recalled_memories", block)]
     guidance = (await own.guidance()).strip()
     if guidance:
@@ -923,7 +946,13 @@ async def _recall_my_memories(
         parts.append(
             _open(
                 "librarian_memory",
-                {"kind": "story", "id": memory.id, "weight": memory.weight},
+                {
+                    "kind": "story",
+                    "id": memory.id,
+                    "weight": memory.weight,
+                    "owner": WORLD_KNOWN_BY if memory.kind == "world" else my_name,
+                    "memory_kind": MEMORY_KIND_LABELS.get(memory.kind, memory.kind),
+                },
             )
             + xml_text(memory.text)
             + _close("librarian_memory")
@@ -931,13 +960,14 @@ async def _recall_my_memories(
     said_data: list[dict[str, Any]] = []
     for message in said[:limit]:
         own_words = message.speaker_ref == my_ref
-        said_by = "you" if own_words else _speaker(message)
+        said_by = _speaker(message)
         parts.append(
             _open(
                 "past_reply",
                 {
                     "id": message.entry_id,
                     "said_by": said_by,
+                    "own": "true" if own_words else "false",
                     "conversation_id": message.conversation_id,
                     "time": message.created_at.isoformat(),
                 },
