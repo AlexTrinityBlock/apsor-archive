@@ -113,9 +113,14 @@ Consequences:
 - **Deterministic.** The same text always produces the same vector, which makes
   ingestion and tests reproducible.
 - **Exact scan at personal scale.** The current implementation scans up to
-  20,000 current vectors and computes cosine in Python. At a larger corpus,
-  replace it with pgvector/HNSW or a hosted embedding model; the
-  `EmbedderProtocol` boundary stays the same.
+  20,000 current vectors. A trigger-maintained float32 copy
+  (`chunk.embedding_packed`) shortlists candidates with vectorised arithmetic,
+  and every returned score is recomputed exactly from the JSONB vector, so the
+  results are the same as a full Python cosine scan. The archive and history
+  vector scans run concurrently with BM25 on short-lived sessions that carry
+  the same owner's RLS context. At a larger corpus, replace it with
+  pgvector/HNSW or a hosted embedding model; the `EmbedderProtocol` boundary
+  stays the same.
 
 
 ## Data model
