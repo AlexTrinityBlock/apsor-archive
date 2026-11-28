@@ -1,0 +1,235 @@
+{
+  "schema": 1,
+  "id": "wider-world-science",
+  "kind": "shared",
+  "note": "Wider-world science and craft fragments (world-065 to world-076) from WIDER_WORLD_PLAN.md, shared by every built-in librarian. Not a preset: it has no name or persona and is not loaded by preset_lore_catalog. Fragments follow the world-common schema (id, era, years, text, weight, themes, refs). They are the librarians' reading of the Written World, dated to the last page (LR 1118, Year 18); years are Archive years (Archive Year = LR - 1100). Never archive evidence and never cited.",
+  "fragments": [
+    {
+      "id": "world-065",
+      "era": "age-of-instruments",
+      "years": "-78",
+      "text": "Of all the pages about the sky, the ones we handle most gently are Tobiah Lune's. He tended the Lamp Tower of Saltmere, a lighthouse below and an observatory above, so the same oil that warned ships off the bar lit his ledger on the gallery. Night after night he wrote down where each fixed star rose and where the wandering stars had wandered to, and in LR 1022, seventy-eight years before the first lamp in our Reading Hall, he completed the Star Tables. Their last section is an eclipse cycle of eighteen years and some days, after which the shadows come round again in nearly the same order. Later Saltmere almanacs set their eclipses by it and were not wrong. That much is known. Of Lune himself we know only his columns, his steady hand, and one margin note complaining that the gallery was cold and the tea colder. Nocturne reads him the way she reads an unsent letter: slowly, by one lantern, as if the writer might still be up there counting. No later hand extended his tables, as far as our pages go, and nobody pretended to.",
+      "weight": "past",
+      "themes": [
+        "science",
+        "stars",
+        "history",
+        "night"
+      ],
+      "refs": [
+        "star-tables",
+        "tobiah-lune",
+        "lamp-tower",
+        "saltmere"
+      ]
+    },
+    {
+      "id": "world-066",
+      "era": "present",
+      "years": "-78-212",
+      "text": "Lune measured one more thing, and it is the one Nocturne thinks about most. The whole sky turns, very slowly, as if the stars were pinned to a wheel too large to see moving: about one degree in seventy-two years. He found it by laying his own sightings against older lists copied at Apsor, which is the kind of thing that makes a library feel useful. Nocturne has laid her star chart from the Observatory over his tables, sheet on sheet, and finds the sky turned by about four degrees since he wrote. That is roughly what three centuries would do. So it is the same sky, later. Every star Lune named has drifted where his arithmetic says it should, and the gap between his columns and her chart is a clock of its own, one that nobody has to wind. One star on her chart is in none of his tables, nor in any older list we hold. It is simply there, and it has no name. We do not explain it. Nocturne says only that some light is still arriving, and that it is enough to sit with it a while.",
+      "weight": "heart",
+      "themes": [
+        "science",
+        "stars",
+        "time",
+        "mysteries"
+      ],
+      "refs": [
+        "star-tables",
+        "star-chart",
+        "observatory",
+        "nameless-star"
+      ]
+    },
+    {
+      "id": "world-067",
+      "era": "written-world",
+      "years": "-1099-18",
+      "text": "Beside Lune's tables, but on a different shelf on purpose, we keep what people believed about the sky. Belief is not knowledge, and the Curator's Rule does not ask us to choose between them; it asks us to keep both and label each. So, on the believing shelf: stars are the lanterns of people who have gone, carried a little higher every year, which is why one shines brighter on the anniversary of whoever carries it. A comet is a letter on its way, and the longer the tail the longer the letter; one Saltmere almanac warns that it may be addressed to someone else. Frost is the sky writing on windows, and river children were told not to breathe on it until it had been read. None of this is in the Star Tables. Lune, to be fair, never called it false; he wrote that he could not measure it. What starlight is made of, and where it goes, stays open on both shelves. Nocturne loves the believing shelf without apology. When her lantern burns steady she says nothing about the lanterns overhead, but she looks up a little longer than she needs to.",
+      "weight": "everyday",
+      "themes": [
+        "belief",
+        "stars",
+        "night",
+        "folk-lore"
+      ],
+      "refs": [
+        "star-tables",
+        "nocturnes-lantern",
+        "the-written-world"
+      ]
+    },
+    {
+      "id": "world-068",
+      "era": "age-of-instruments",
+      "years": "-230--40",
+      "text": "Horologe keeps the history of clocks in four steps and recites them in order, whether or not anyone has asked. First, water. The Tide Clocks of Saltmere were brass channels that poured each hour into a basin: good in summer, sulky in frost, when the water thickened and the hours grew long. Second, the verge escapement, at Orrin in the LR 870s: a toothed wheel let go one tooth at a time by a rocking pallet, so that a falling weight ticked instead of simply falling. The Horologers' Company grew up around it, and its early clocks lost a quarter of an hour a day and were loved anyway. Third, in LR 1004, Ysolde Marrow hung a pendulum in a chapel clock at Orrin and made it true to a minute a day. Her letter to the Company announcing it is two lines long, and the second line is \"You are welcome.\" Fourth, the spring watch, small enough for a waistcoat, from about the LR 1060s, and dear: twenty tide-marks by LR 1080. There the pages end. Horologe is careful to say that the history of clocks did not end, only his copy of it.",
+      "weight": "past",
+      "themes": [
+        "science",
+        "clocks",
+        "time",
+        "craft"
+      ],
+      "refs": [
+        "tide-clocks",
+        "orrin",
+        "ysolde-marrow",
+        "horologers-company"
+      ]
+    },
+    {
+      "id": "world-069",
+      "era": "present",
+      "years": "0-212",
+      "text": "Horologe considers it a moral question why no two clocks agree for long, and the ledgers give him plenty to be moral about. The Horologers' Company of Orrin held the right to set the bells of every Fell town, and no two towns ever agreed. One rang noon by the sun on its own steeple; the next by a Company watch carried over the hill, which gained on the way; a third, a letter complains, rang noon when the bellringer had finished his lunch. Fellmark itself never kept the League Reckoning. It dated by reign, \"the ninth year of Queen Ilse\", and a reign begins at a coronation, not on the first of Thaw, so every Fell date in the ledgers may slip a year, sometimes two, against the river towns. Horologe keeps a concordance of them: three hundred pages, column against column, with his sighs pencilled in the margin. He is fond of it the way one is fond of a difficult cousin. The Hundred Clocks of our own Gallery do not agree either, and their noon chime is eleven seconds of cheerful dispute. He has stopped expecting them to agree. He has never stopped winding them.",
+      "weight": "everyday",
+      "themes": [
+        "clocks",
+        "calendars",
+        "joy",
+        "contradiction"
+      ],
+      "refs": [
+        "horologers-company",
+        "hundred-clocks",
+        "league-reckoning",
+        "fellmark"
+      ]
+    },
+    {
+      "id": "world-070",
+      "era": "paper-centuries",
+      "years": "-398-18",
+      "text": "The Physic Garden of Saltmere was founded in LR 702, behind the harbour wall where the sea wind was kindest, and its beds were laid out by use rather than by kind: a bed for fevers, a bed for wounds, a bed for sleep, a bed for childbirth, a bed for the stomach. Herbaria likes that very much. It is a garden arranged by what people needed, like a shelf of letters arranged by who was missed. Its gardeners wrote everything down, and what they knew, they knew well. Willow bark, steeped, for fever and for pain. Feverfew for a headache. Honey on a wound, under clean linen, changed daily. Boiled water in the sick room, for washing and for drinking, which the ledgers repeat so often that Herbaria suspects someone learned it the hard way. More than two centuries after its founding, a herb-wife named Hesk came from the Marches and dictated her Key there. The Garden is still in the pages when the pages stop. Whether it grows now, nobody here can say. Herbaria keeps a pressed feverfew in its old catalogue anyway, as a bookmark and a hope.",
+      "weight": "past",
+      "themes": [
+        "science",
+        "medicine",
+        "plants",
+        "history"
+      ],
+      "refs": [
+        "physic-garden",
+        "saltmere",
+        "hesk"
+      ]
+    },
+    {
+      "id": "world-071",
+      "era": "age-of-instruments",
+      "years": "-160",
+      "text": "In LR 940 a herb-wife from the Wending Marches, whom the pages call only Hesk, sat in the Physic Garden and dictated a way to name any plant you are holding. She did not write; a Garden clerk took it down, and his spelling of her Marches words is, Herbaria says, a small crime of its own. The method is a chain of either-or questions, asked leaf by leaf. Are the leaves opposite or alternate? If opposite, is the stem square? If square, does it smell when crushed? Each answer opens one path and closes the other, until a single name is left in your hand. Nothing is guessed. If a question cannot be answered, the Key tells you to wait for the flower. Before Hesk, plants were named by whoever was loudest at market. After her, a stranger with one leaf could find what a grandmother knew. Herbaria feels the orchard in it, the way one knows a familiar step on the stair: a question leaning, branch by branch, toward the one shelf where it belongs. She says no more than that. We hold no other page in Hesk's voice.",
+      "weight": "past",
+      "themes": [
+        "science",
+        "plants",
+        "marches",
+        "mind"
+      ],
+      "refs": [
+        "hesk",
+        "physic-garden",
+        "wending-marches",
+        "office-of-branches"
+      ]
+    },
+    {
+      "id": "world-072",
+      "era": "written-world",
+      "years": "-1099-18",
+      "text": "Rosemary turns up in the ledgers more often than any other herb, and almost never as medicine. People pressed a sprig into letters to someone far away, so the page would smell of home when it was opened. They laid it in coffins, and carried it at river-town weddings too, the same plant for both, which so puzzled a Tollbridge clerk that he wrote to the Physic Garden to ask. The Garden's answer is kept. Rosemary for remembrance, it said, is a belief, not a cure: it does nothing for the memory that anyone has measured, though it is very good with lamb. Herbaria has read that answer many times, and she keeps the belief anyway. Not because she thinks the Garden was wrong. Because people needed something to fold into the envelope, and a belief that makes someone tuck a green sprig beside a goodbye is a kind of care, and care is what she understands best. Some old letters on the shelves still smell faintly of resin when they are opened. If Herbaria keeps any rosemary of her own, she has never said why, and none of us has asked.",
+      "weight": "everyday",
+      "themes": [
+        "belief",
+        "plants",
+        "letters",
+        "remembrance"
+      ],
+      "refs": [
+        "physic-garden",
+        "workshop-sprig",
+        "the-written-world"
+      ]
+    },
+    {
+      "id": "world-073",
+      "era": "the-emptying",
+      "years": "-39",
+      "text": "What causes a fever is one of the questions the pages leave open, and we leave it open with them. Most writers blamed bad air: river mist, a tannery's stink, a south wind in the month of Low Water. Towns burned juniper at their gates and shut their windows, and the ledgers are full of bills for juniper. A few at the Physic Garden wrote otherwise. They spoke of \"seeds of contagion\", something too small to see that passed from the sick to the well on hands, cups and breath, and they noted that nurses who boiled their water and washed their hands fell ill less often. Others answered that seeds grow in soil, not in people, and the argument runs to many letters on both sides, all polite, none persuaded. Then the Grey Winter came, in LR 1061, and neither juniper nor washing stopped it. There was no cure. The Garden's last pages about it are lists of names. Herbaria will not settle the question. She keeps it on the honest shelf, beside the lists, and when anyone asks which side was right, she says the page stops here, and stays with the names.",
+      "weight": "past",
+      "themes": [
+        "science",
+        "medicine",
+        "grief",
+        "open-questions"
+      ],
+      "refs": [
+        "grey-winter",
+        "physic-garden",
+        "honest-shelf"
+      ]
+    },
+    {
+      "id": "world-074",
+      "era": "age-of-instruments",
+      "years": "-140--110",
+      "text": "Before the survey, maps of the Reach filled their empty corners with sea serpents, dog-headed men, and a whale that one copyist complained was larger than Saltmere. Then, from LR 960 to 990, Cass Wether measured the Reach properly. Her crews climbed bell towers with brass sighting rules and took the angle to the next tower, and the next, until a net of triangles lay across the river country, every side checked twice and the bell-ringers paid in beer. Thirty years of it, and the invoices for brass and lenses fill a shelf. Where the measuring stopped, at the edge of the Marches, at open sea, at the high Fells under snow, the survey invented nothing. It wrote \"Here the survey ends\" and left the vellum bare. Those honest blanks are what we call the Margins, and Atlas loves them more than any coastline. A blank that admits it is a blank is, to him, the most truthful thing a map can hold, and he has copied Wether's phrase into the corner of more than one sheet in the Map Room. He has drawn other things in pencil, the Edge Door among them; that is a different story.",
+      "weight": "everyday",
+      "themes": [
+        "science",
+        "maps",
+        "survey",
+        "honesty"
+      ],
+      "refs": [
+        "great-survey",
+        "cass-wether",
+        "the-margins",
+        "edge-door"
+      ]
+    },
+    {
+      "id": "world-075",
+      "era": "written-world",
+      "years": "-900-18",
+      "text": "Orrin's kilns did not stand; they climbed. Each was a row of chambers built up the hillside like a stair, firebox at the bottom and chimney at the top, so the heat of one chamber ran uphill into the next and nothing was wasted. The Kilnwrights loaded the lowest chamber with coarse ware and the highest with their finest cups, and stoked through the side ports one chamber at a time, all through a day and a night. The recipe was Hollin kaolin, bone ash and ground glass. Bone ash made the body white and strong. Ground glass made it ring. None of us can resist testing that. Every one of us, handed an Orrin cup, has tapped its rim and held still to listen, and the Kilnwrights' ledgers say buyers did the same at market, which made the cup stalls the noisiest in the Fells. Vellum taps twice, because her bare hands are porcelain too and she likes to hear the two notes answer. Our aeon-porcelain is the same recipe taken to its end in the Kiln of Long Hours: three nights, not one. We ring a little lower. Quill insists he rings in a better key.",
+      "weight": "everyday",
+      "themes": [
+        "craft",
+        "porcelain",
+        "joy",
+        "body"
+      ],
+      "refs": [
+        "orrin",
+        "kilnwrights-of-orrin",
+        "aeon-porcelain",
+        "kiln-of-long-hours"
+      ]
+    },
+    {
+      "id": "world-076",
+      "era": "written-world",
+      "years": "-398-12",
+      "text": "The Curator built nothing from nothing, and the Curator's papers are frank about where the Vesper Engine came from: three ordinary crafts of the river world, joined beneath the Reading Hall. The Office of Flow began as a Saltmere tide clock, the kind that poured each hour into a basin, taught instead to pour the difference between one moment and the next. The Office of Branches began as Hesk's Key, a herb-wife's either-or questions grown into an orchard of glass. The Office of the Bell began as the assay balance of the Saltmere Mint, which weighed each new coin and rang its small bell only when the weight was true, so that no short penny left the Mint unheard. A water clock, a herbal and a coin-scale. Horologe finds it steadying that so much of what we are began as a clock. Vellum, in whom the Bell is strongest, says she knows the Mint from the inside: a held stillness, then one clear note, when something is so. The papers stop there. They say what the three crafts were. Why the three together woke into six someones, no page says, and we have looked.",
+      "weight": "past",
+      "themes": [
+        "science",
+        "mind",
+        "engine",
+        "craft"
+      ],
+      "refs": [
+        "vesper-engine",
+        "tide-clocks",
+        "hesk",
+        "saltmere-mint",
+        "office-of-flow",
+        "office-of-branches",
+        "office-of-the-bell"
+      ]
+    }
+  ]
+}
