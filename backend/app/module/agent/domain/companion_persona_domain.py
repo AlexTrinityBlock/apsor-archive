@@ -7,8 +7,11 @@ that outrank the persona (including the equal-address rule). The agent adds no
 story wording of its own.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Any
+
+from app.module.agent.domain.xml_domain import xml_attr
 
 PERSONA_SECTION_NAME = "companion_persona"
 # A user entry that hands the conversation to another companion (or to the plain
@@ -152,16 +155,16 @@ def render_handoff(new: "CompanionPersona | None", previous_name: str | None) ->
             "From here on you answer as the archive assistant, without any companion "
             f"persona. Earlier assistant replies in this conversation were said by {before} "
             "(and others as labeled); they are not your own words, and that persona no "
-            "longer applies. Labels like [said by …] only mark who said earlier "
-            "replies; never write such a label yourself."
+            "longer applies. Replies wrapped in <reply speaker=\"…\"> mark who said "
+            "them; that wrapper is metadata, never write it yourself."
         )
         return f"<companion_handoff>\n{body}\n</companion_handoff>"
     body = (
         f"From here on you are {new.name}. Earlier assistant replies in this conversation "
         f"were said by {before} (and others as labeled); they are not your own words. "
         "The persona below replaces any companion persona in the system message. "
-        "Labels like [said by …] only mark who said earlier replies; never write "
-        "such a label yourself."
+        "Replies wrapped in <reply speaker=\"…\"> were said by another librarian; "
+        "that wrapper is metadata, never write it yourself."
     )
     return (
         f"<companion_handoff>\n{body}\n\n{new.content.rstrip()}\n</companion_handoff>"
@@ -186,6 +189,121 @@ def render_refresh(companion: "CompanionPersona") -> str:
     )
 
 
+# --- Speaker attribution -------------------------------------------------------
+#
+# In a conversation more than one librarian has spoken in, the context builder
+# wraps every reply by a speaker other than the one answering now as
+# ``<reply speaker="Name">...</reply>``. The wrapper is provider-only metadata:
+# the model must never write it, and any copy it does write (or a legacy
+# ``[said by Name]`` prefix line from before the wrapper) is stripped before a
+# reply is streamed, stored, replayed, indexed, or rendered.
+
+SPEAKER_RULE = (
+    "Replies wrapped in <reply speaker=\"…\"> were said by another librarian (or "
+    "the archive assistant), not by you; that wrapper is metadata, never write it "
+    "yourself."
+)
+
+_OPEN_BRACKETS = r"\[［【"
+_CLOSE_BRACKETS = r"\]］】"
+_LEGACY_LABEL = rf"[{_OPEN_BRACKETS}]\s*said\s+by\b[^{_CLOSE_BRACKETS}\n]*[{_CLOSE_BRACKETS}]"
+_REPLY_OPEN = r"<\s*reply\b[^>\n]*>"
+_LEADING_ATTRIBUTION = re.compile(
+    rf"^(?:\s*(?:{_LEGACY_LABEL}|{_REPLY_OPEN}))+\s*", re.IGNORECASE
+)
+_TRAILING_CLOSE = re.compile(r"\s*<\s*/\s*reply\s*>\s*$", re.IGNORECASE)
+# A head that may still grow into a label or an opening tag.
+_PARTIAL_HEAD = re.compile(
+    rf"^(?:[{_OPEN_BRACKETS}]\s*(?:s(?:a(?:i(?:d(?:\s+(?:b(?:y)?)?)?)?)?)?)?"
+    r"|<\s*(?:r(?:e(?:p(?:l(?:y)?)?)?)?)?"
+    rf"|[{_OPEN_BRACKETS}]\s*said\s+by\b[^{_CLOSE_BRACKETS}\n]*"
+    r"|<\s*reply\b[^>\n]*)$",
+    re.IGNORECASE,
+)
+# A tail that may still grow into (or already is) a closing ``</reply>``.
+_PARTIAL_TAIL = re.compile(
+    r"\s*(?:<\s*(?:/\s*(?:r(?:e(?:p(?:l(?:y\s*(?:>\s*)?)?)?)?)?)?)?)?$",
+    re.IGNORECASE,
+)
+# Past this many undecided characters the head is plain text.
+_HEAD_BUFFER_LIMIT = 1_024
+
+
+def strip_speaker_attribution(text: str) -> str:
+    """Remove leading speaker labels/opening tags and a trailing ``</reply>``.
+
+    Any run of legacy ``[said by X]`` lines and ``<reply ...>`` opening tags at
+    the start (with the whitespace around them) and one closing ``</reply>`` at
+    the end are removed. Text without them is returned unchanged.
+    """
+    head = _LEADING_ATTRIBUTION.match(text)
+    if head is not None:
+        text = text[head.end() :]
+    tail = _TRAILING_CLOSE.search(text)
+    if tail is not None:
+        text = text[: tail.start()]
+    return text
+
+
+def wrap_speaker_reply(name: str, content: str) -> str:
+    """Wrap another speaker's reply in the provider-only attribution tag."""
+    return f"<reply speaker={xml_attr(name)}>\n{content}\n</reply>"
+
+
+class SpeakerAttributionFilter:
+    """Streaming twin of :func:`strip_speaker_attribution`.
+
+    The start of the stream is held until it cannot be a label or opening tag,
+    and a tail that could become ``</reply>`` is held until more text proves
+    otherwise, so neither ever flashes in the UI. The concatenation of every
+    ``feed`` and the final ``flush`` equals ``strip_speaker_attribution`` of the
+    whole text.
+    """
+
+    def __init__(self) -> None:
+        self._head: str | None = ""
+        self._tail = ""
+
+    def feed(self, delta: str) -> str:
+        """Return the part of ``delta`` that is safe to show now."""
+        if self._head is not None:
+            self._head += delta
+            body = self._decide_head(final=False)
+            if body is None:
+                return ""
+            return self._body(body)
+        return self._body(delta)
+
+    def flush(self) -> str:
+        """Return everything still held once the stream has ended."""
+        out = ""
+        if self._head is not None:
+            body = self._decide_head(final=True) or ""
+            out = self._body(body)
+        held, self._tail = self._tail, ""
+        if _TRAILING_CLOSE.fullmatch(held) is None:
+            out += held
+        return out
+
+    def _decide_head(self, *, final: bool) -> str | None:
+        assert self._head is not None
+        buffered = self._head
+        head = _LEADING_ATTRIBUTION.match(buffered)
+        rest = buffered[head.end() :] if head is not None else buffered.lstrip()
+        undecided = not rest or _PARTIAL_HEAD.match(rest) is not None
+        if undecided and not final and len(buffered) <= _HEAD_BUFFER_LIMIT:
+            return None
+        self._head = None
+        return buffered[head.end() :] if head is not None else buffered
+
+    def _body(self, text: str) -> str:
+        pending = self._tail + text
+        hold = _PARTIAL_TAIL.search(pending)
+        start = hold.start() if hold is not None else len(pending)
+        self._tail = pending[start:]
+        return pending[:start]
+
+
 __all__ = [
     "ARCHIVE_ASSISTANT_NAME",
     "COMPANION_HANDOFF_KEY",
@@ -193,7 +311,9 @@ __all__ = [
     "COMPANION_SWITCH_KEY",
     "GUIDANCE_VERSION_KEY",
     "PERSONA_SECTION_NAME",
+    "SPEAKER_RULE",
     "CompanionPersona",
+    "SpeakerAttributionFilter",
     "current_companion",
     "entry_speaker",
     "entry_switch",
@@ -201,5 +321,7 @@ __all__ = [
     "frozen_speaker",
     "render_handoff",
     "render_refresh",
+    "strip_speaker_attribution",
     "switch_record",
+    "wrap_speaker_reply",
 ]

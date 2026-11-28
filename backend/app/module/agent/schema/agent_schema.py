@@ -4,9 +4,12 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, computed_field, field_validator
 
-from app.module.agent.domain.companion_persona_domain import entry_speaker
+from app.module.agent.domain.companion_persona_domain import (
+    entry_speaker,
+    strip_speaker_attribution,
+)
 
 AgentConversationStatus = Literal["active", "archived"]
 AgentProvider = Literal["deepseek", "openai-compatible", "anthropic"]
@@ -148,6 +151,30 @@ class AgentEntrySchema(BaseModel):
     edits: list[dict[str, Any]] | None
     by_run_id: int | None
     created_at: datetime
+
+    @field_validator("model")
+    @classmethod
+    def _strip_speaker_attribution(
+        cls,
+        value: list[dict[str, Any]] | None,
+        info: ValidationInfo,
+    ) -> list[dict[str, Any]] | None:
+        """Show an assistant reply without a speaker label stored in its text.
+
+        Older replies may carry ``[said by X]`` lines the model copied; the
+        stored row stays immutable and is cleaned on the way out.
+        """
+        if info.data.get("kind") != "pi.assistant" or not value:
+            return value
+        cleaned: list[dict[str, Any]] = []
+        for message in value:
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, str) and message.get("role") == "assistant":
+                stripped = strip_speaker_attribution(content)
+                if stripped != content:
+                    message = {**message, "content": stripped}
+            cleaned.append(message)
+        return cleaned
 
     @computed_field  # type: ignore[prop-decorator]
     @property
