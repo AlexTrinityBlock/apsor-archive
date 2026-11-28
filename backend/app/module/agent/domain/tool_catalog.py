@@ -65,7 +65,10 @@ from app.module.agent.domain.tool_args import (
 # timezone, conversations together) in that frozen section; the companion
 # persona rules now say to ask only when a request is truly ambiguous and point
 # the librarian at the scope "self" of the archive tools.
-PROMPT_VERSION = "archive-agent-v25"
+# v26 adds a short "Who you are" paragraph to the companion persona rules: the
+# librarian is a made being of the archive and recognises surfaced memories as
+# her own remembering instead of being startled by them.
+PROMPT_VERSION = "archive-agent-v26"
 # v6 replaced web_fetch's line-offset pagination with server-defined pages. v7
 # makes ``objective`` a required web_search field in the model-facing schema
 # while keeping it optional on the validation model, so conversations frozen on
