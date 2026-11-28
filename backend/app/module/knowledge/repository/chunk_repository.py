@@ -5,27 +5,36 @@ that owner *before* limits, corpus statistics, or document-frequency counts are
 computed, so a shared index never mixes two private archives.
 """
 
-import asyncio
 import math
-from collections.abc import AsyncIterator, Sequence
-from typing import Any
+from collections.abc import Sequence
 
-import numpy as np
-import psycopg
-from sqlalchemy import and_, delete, func, insert, select, true, update
+from pgvector.sqlalchemy import HALFVEC, VECTOR
+from sqlalchemy import (
+    Float,
+    String,
+    and_,
+    bindparam,
+    case,
+    cast,
+    delete,
+    func,
+    insert,
+    literal,
+    null,
+    or_,
+    select,
+    true,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Select, Subquery
 
 from app.module.knowledge.domain.vector_recall_domain import (
-    PACKED_DTYPE,
-    BoolArray,
-    FloatArray,
-    approximate_scores,
-    exact_cosine,
-    query_vector,
-    shortlist,
+    VectorQuery,
+    prepare_query,
+    recall_margin,
 )
 from app.module.knowledge.model.chunk_model import SOURCE_FILE, ChunkModel
 from app.module.knowledge.model.ngram_model import ChunkNgramModel
@@ -35,9 +44,6 @@ from app.module.knowledge.protocol.chunk_repository_protocol import (
 )
 
 MIN_VECTOR_SIMILARITY = 0.12
-# Rows per server-side fetch during vector recall. Blocks are scored one at a
-# time off the event loop, so memory stays bounded by one block of vectors.
-VECTOR_SCAN_BATCH = 2048
 
 
 class ChunkRepository:
@@ -668,134 +674,134 @@ class ChunkRepository:
         include_history: bool = False,
         source_kinds: Sequence[str] | None = None,
     ) -> list[VectorCandidate]:
-        """Return the exact top cosine candidates of one owner's vectors.
+        """Return the exact top float32 cosine candidates of one owner's vectors.
 
-        The result is identical to scoring every scanned JSONB vector in
-        Python: the float32 ``embedding_packed`` copy only shortlists rows, and
-        every returned score is recomputed from JSONB with the original
-        arithmetic (proof in ``vector_recall_domain``). The scan statement keeps
-        the original predicates and limit, and ties keep scan order.
+        One statement, on this session (so the owner's RLS context applies)
+        and without an approximate index. The scan covers the owner's
+        matching rows in ``id`` order up to ``scan_limit`` and scores each
+        one on its fp16 ``embedding_half`` copy. A provably lossless shortlist
+        (proof in ``vector_recall_domain``) is then scored exactly on the
+        float32 ``embedding`` and ranked by score, then ``id``. The result
+        equals scoring the whole scan exactly (``_ranked_vector_scores`` is
+        the scoring rule of record).
         """
-        if not embedding or limit <= 0:
+        if limit <= 0:
             return []
-        query, query_norm = query_vector(embedding)
-        if query_norm == 0:
+        query = prepare_query(embedding)
+        if query is None:
             return []
-        packed_width = PACKED_DTYPE.itemsize * len(query)
-        statement = select(
-            ChunkModel.id,
-            ChunkModel.source_kind,
-            ChunkModel.embedding_packed,
-        ).where(
+        scan_filters = self._vector_scan_filters(include_history, source_kinds)
+        if query.probe is None:
+            # No safe approximation of this query: score the whole scan exactly.
+            whole_scan = (
+                select(ChunkModel.id).where(*scan_filters).order_by(ChunkModel.id).limit(scan_limit)
+            )
+            return await self._vector_results(self._ranked_vector_scores(whole_scan, query, limit))
+        probe = select(cast(bindparam("probe", query.probe, type_=String), HALFVEC()))
+        unsafe = ChunkModel.embedding_half.is_(None)
+        approximate = case(
+            (
+                func.vector_dims(ChunkModel.embedding_half) == query.dimension,
+                1.0
+                - ChunkModel.embedding_half.op("<=>", return_type=Float)(probe.scalar_subquery()),
+            ),
+            else_=null(),
+        )
+        scan = (
+            select(
+                ChunkModel.id.label("id"),
+                unsafe.label("unsafe"),
+                approximate.label("approximate"),
+            )
+            .where(*scan_filters)
+            .order_by(ChunkModel.id)
+            .limit(scan_limit)
+            .cte("vector_scan")
+        )
+        margin = recall_margin(query.dimension)
+        lower = MIN_VECTOR_SIMILARITY - margin
+        kth = (
+            select(scan.c.approximate)
+            .where(scan.c.unsafe.is_(False), scan.c.approximate > lower)
+            .order_by(scan.c.approximate.desc())
+            .offset(limit - 1)
+            .limit(1)
+            .scalar_subquery()
+        )
+        threshold = func.coalesce(kth - 2.0 * margin, lower)
+        shortlisted = (
+            select(scan.c.id)
+            .where(
+                or_(
+                    scan.c.unsafe,
+                    and_(scan.c.approximate > lower, scan.c.approximate >= threshold),
+                )
+            )
+            .cte("vector_shortlist")
+        )
+        return await self._vector_results(
+            self._ranked_vector_scores(select(shortlisted.c.id), query, limit)
+        )
+
+    async def _vector_results(self, statement: Select[int, str, float]) -> list[VectorCandidate]:
+        rows = await self.session.execute(statement)
+        return [
+            VectorCandidate(chunk_id=int(chunk_id), source_kind=str(kind), score=float(score))
+            for chunk_id, kind, score in rows.all()
+        ]
+
+    def _vector_scan_filters(
+        self,
+        include_history: bool,
+        source_kinds: Sequence[str] | None,
+    ) -> list[ColumnElement[bool]]:
+        """The predicates of one recall scan; the owner filter comes first."""
+        filters: list[ColumnElement[bool]] = [
             ChunkModel.user_id == self.user_id,
             ChunkModel.embedding.is_not(None),
             *self._source_filters(source_kinds),
-        )
+        ]
         if not include_history:
-            statement = statement.where(ChunkModel.is_current.is_(True))
-        # The owner filter is part of the statement, so the scan limit applies
-        # inside this account's private vector space, never the whole table.
-        batches = self._stream_binary(statement.limit(scan_limit))
-        chunk_ids: list[int] = []
-        source_kinds_by_row: list[str] = []
-        # Rows without a usable packed copy are scored from JSONB, as before.
-        fallback_rows: list[int] = []
-        scored_rows: list[int] = []
-        score_blocks: list[FloatArray] = []
-        unsafe_blocks: list[BoolArray] = []
-        async for partition in batches:
-            block_rows: list[int] = []
-            block_packed: list[bytes] = []
-            for chunk_id, source_kind, packed in partition:
-                row = len(chunk_ids)
-                chunk_ids.append(int(chunk_id))
-                source_kinds_by_row.append(str(source_kind))
-                if packed is None:
-                    fallback_rows.append(row)
-                elif len(packed) == packed_width:
-                    block_rows.append(row)
-                    block_packed.append(bytes(packed))
-                # A packed vector of another width came from a JSON array of
-                # another length, which exact scoring skips anyway.
-            if block_packed:
-                scores, unsafe = await asyncio.to_thread(
-                    approximate_scores, query, query_norm, block_packed
-                )
-                scored_rows.extend(block_rows)
-                score_blocks.append(scores)
-                unsafe_blocks.append(unsafe)
+            filters.append(ChunkModel.is_current.is_(True))
+        return filters
 
-        rescore_rows = set(fallback_rows)
-        if score_blocks:
-            keep = shortlist(
-                np.concatenate(score_blocks),
-                np.concatenate(unsafe_blocks),
-                limit=limit,
-                floor=MIN_VECTOR_SIMILARITY,
-            )
-            rescore_rows.update(row for row, kept in zip(scored_rows, keep, strict=True) if kept)
-        if not rescore_rows:
-            return []
-
-        exact_rows = sorted(rescore_rows)
-        raw_by_id = await self._embeddings_by_id([chunk_ids[row] for row in exact_rows])
-        scored: list[VectorCandidate] = []
-        for row in exact_rows:
-            chunk_id = chunk_ids[row]
-            if chunk_id not in raw_by_id:
-                continue
-            score = exact_cosine(query, query_norm, raw_by_id[chunk_id])
-            if score is None or score <= MIN_VECTOR_SIMILARITY:
-                continue
-            scored.append(
-                VectorCandidate(
-                    chunk_id=chunk_id,
-                    source_kind=source_kinds_by_row[row],
-                    score=score,
-                )
-            )
-        scored.sort(key=lambda candidate: candidate.score, reverse=True)
-        return scored[:limit]
-
-    async def _stream_binary(
+    def _ranked_vector_scores(
         self,
-        statement: Select[int, str, bytes | None],
-    ) -> AsyncIterator[Sequence[tuple[Any, ...]]]:
-        """Stream rows in blocks over a binary-format server-side cursor.
+        rows: Select[int],
+        query: VectorQuery,
+        limit: int,
+    ) -> Select[int, str, float]:
+        """Score ``rows`` exactly on ``embedding`` and rank them.
 
-        The default text format sends ``bytea`` as hex, which doubles the bytes
-        on the wire and costs a decode per row. The cursor runs on this
-        session's own connection and transaction, so the transaction-local RLS
-        role and owner settings apply unchanged. A non-psycopg driver falls
-        back to an ordinary SQLAlchemy stream.
+        The scoring rule of record: ``1 - (embedding <=> query)`` in float32,
+        rows of another dimension and NaN scores (zero vectors) never score, a
+        score must exceed the floor, and ties keep ``id`` order.
         """
-        connection = await self.session.connection()
-        raw_connection = await connection.get_raw_connection()
-        driver = raw_connection.driver_connection
-        if not isinstance(driver, psycopg.AsyncConnection):
-            result = await self.session.stream(
-                statement.execution_options(yield_per=VECTOR_SCAN_BATCH)
-            )
-            async for partition in result.partitions():
-                yield [tuple(row) for row in partition]
-            return
-        compiled = statement.compile(
-            dialect=connection.dialect,
-            compile_kwargs={"render_postcompile": True},
+        vector = select(cast(bindparam("query", query.vector, type_=String), VECTOR()))
+        score = case(
+            (
+                func.vector_dims(ChunkModel.embedding) == query.dimension,
+                1.0 - ChunkModel.embedding.cosine_distance(vector.scalar_subquery()),
+            ),
+            else_=null(),
         )
-        async with driver.cursor(name="apsor_vector_scan", binary=True) as cursor:
-            await cursor.execute(str(compiled), compiled.params)
-            while rows := await cursor.fetchmany(VECTOR_SCAN_BATCH):
-                yield rows
-
-    async def _embeddings_by_id(self, chunk_ids: Sequence[int]) -> dict[int, object]:
-        """Load the JSONB vectors of a shortlist, owner-scoped."""
-        if not chunk_ids:
-            return {}
-        rows = await self.session.execute(
-            select(ChunkModel.id, ChunkModel.embedding).where(
-                ChunkModel.user_id == self.user_id,
-                ChunkModel.id.in_(chunk_ids),
-            )
+        candidates = rows.subquery("vector_rows")
+        # MATERIALIZED fences the score: the floor filter below cannot be
+        # pushed into a scan of the whole table, so ``<=>`` runs on the given
+        # rows only.
+        scored = (
+            select(ChunkModel.id, ChunkModel.source_kind, score.label("score"))
+            .select_from(candidates.join(ChunkModel, ChunkModel.id == candidates.c.id))
+            .where(ChunkModel.user_id == self.user_id)
+            .cte("vector_scored")
+            .prefix_with("MATERIALIZED")
         )
-        return {int(chunk_id): raw for chunk_id, raw in rows.all()}
+        return (
+            select(scored.c.id, scored.c.source_kind, scored.c.score)
+            .where(
+                scored.c.score > MIN_VECTOR_SIMILARITY,
+                scored.c.score != literal(math.nan, Float),
+            )
+            .order_by(scored.c.score.desc(), scored.c.id)
+            .limit(limit)
+        )

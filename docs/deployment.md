@@ -50,6 +50,26 @@ used a different physical volume name, so copy that volume's contents into the
 new one (or keep the old name in the local Compose file) before starting.
 Otherwise PostgreSQL initialises an empty database.
 
+The `db` service is built from `docker/postgres/Dockerfile`: the same
+`postgres:17-alpine` base with the pgvector extension (a pinned release,
+checksum-verified) compiled in. Embeddings are stored as pgvector `vector`, and
+the first migration that needs it runs `CREATE EXTENSION vector` as the
+`apsor` superuser. Because the base image and major version are unchanged, an
+existing `postgres-data` volume starts as before. To move an existing install
+onto the image, back up first, then rebuild and recreate only the database
+container before the application starts its migrations:
+
+```bash
+docker compose exec db pg_dump -U apsor -Fc apsor_archive > apsor-archive.dump
+docker compose build db
+docker compose up -d --no-deps db
+docker compose up -d --build
+```
+
+The API converts the stored embeddings in one migration at startup and serves
+requests once it finishes: about 2.3 ms per chunk, so roughly 90 seconds for
+40,000 chunks.
+
 The Docker build compiles the frontend from `frontend/` in a Bun stage, so
 `docker compose up --build` picks up a frontend change without a manual build.
 Run `cd frontend && bun run build` only when you want a local preview.
@@ -172,7 +192,7 @@ build images and does not read `.env`, so build with Compose first and load
 
 ```bash
 ./start.sh setup                     # once: writes .env and the secret files
-docker compose build                 # tags apsor-archive-api, -worker and -caddy
+docker compose build                 # tags apsor-archive-api, -worker, -caddy and -db
 docker swarm init                    # once, if this machine is not a manager yet
 set -a; . ./.env; set +a
 docker stack deploy -c docker-stack.yml apsor

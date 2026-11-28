@@ -1198,7 +1198,7 @@ def _read_chunks(
     with engine.begin() as connection:
         rows = connection.execute(
             text(
-                "SELECT (embedding IS NULL OR embedding = 'null'::jsonb), "
+                "SELECT embedding IS NULL, "
                 "embedding_model FROM chunk "
                 "WHERE user_id = :user_id AND source_kind = 'memory' "
                 "AND source_id = :source_id"

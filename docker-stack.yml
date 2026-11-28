@@ -2,7 +2,7 @@
 # because the archive data, secrets, and broker config are host bind mounts).
 #
 #   ./start.sh setup                 # once: writes .env and the secret files
-#   docker compose build             # builds apsor-archive-api/-worker/-caddy
+#   docker compose build             # builds apsor-archive-api/-worker/-caddy/-db
 #   docker swarm init                # once, if this machine is not a manager yet
 #   set -a; . ./.env; set +a         # `docker stack deploy` does not read .env
 #   docker stack deploy -c docker-stack.yml apsor
@@ -33,7 +33,8 @@ x-manager: &on-manager
 
 services:
   db:
-    image: postgres:17-alpine
+    # Built by `docker compose build` from docker/postgres/Dockerfile.
+    image: apsor-archive-db:latest
     environment:
       POSTGRES_USER: apsor
       POSTGRES_PASSWORD: apsor

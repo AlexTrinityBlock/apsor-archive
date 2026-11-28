@@ -1,120 +1,175 @@
-"""Exact cosine recall with a float32 shortlist.
+"""Exact float32 cosine recall with a provably lossless halfvec shortlist.
 
-Vector recall must return the same candidates, order, and scores as scoring
-every stored JSONB vector in Python. Doing that for every row is slow: the
-database has to print each number as text and Python has to parse and multiply
-each one. Recall therefore runs in two passes:
+Embeddings are stored as pgvector ``vector`` (float32) in ``chunk.embedding``.
+The score of record is pgvector's exact float32 cosine,
+``1 - (embedding <=> query)``, over the scanned rows: the owner's rows that
+match the lane's predicates, in ``id`` order, up to the scan limit. Ties keep
+``id`` order. Rows of another dimension and rows whose score is NaN (a zero
+vector) never score; a row must score strictly above the similarity floor.
 
-1. ``approximate_scores`` scores every row from ``chunk.embedding_packed``, a
-   float32 copy, with vectorised arithmetic.
-2. ``shortlist`` keeps every row whose exact score could still reach the final
-   top ``limit`` or the similarity floor. ``exact_cosine`` then re-scores only
-   those rows from JSONB, with the original arithmetic, and the caller ranks
-   them as before.
+Scoring every row on the 4 KB float32 vector is the slow part, so recall runs
+in one SQL statement with two passes and no approximate index:
 
-Rounding a component to float32 changes it by at most 2**-24 relative (values
-below 1e-30 become 0, an absolute change of at most 1e-30). For vectors whose
-norm is at least ``MIN_SAFE_NORM`` the approximate cosine is therefore within
-about 2e-7 of the exact one. ``PREFILTER_MARGIN`` is five times that. A row
-whose approximate score is non-finite, or whose approximate norm is below
-``MIN_SAFE_NORM``, is always re-scored exactly.
+1. The scan scores every row on ``chunk.embedding_half``, a trigger-maintained
+   fp16 copy, against an fp16 copy of the query (``halfvec_probe``).
+2. A shortlist keeps every row whose exact score could still reach the final
+   top ``limit`` or the floor, plus every row without a copy. Only those rows
+   are re-scored exactly on ``embedding`` and ranked.
 
-Proof that the shortlist loses nothing: let ``c`` be the ``limit``-th largest
-approximate score above ``floor - m``. At least ``limit`` rows then have exact
-scores of at least ``c - m``, so the exact ``limit``-th score is at least
-``c - m``. A row left out has an approximate score below ``c - 2m``, so its
-exact score is below ``c - m``. That is strictly below every row in the final
-top ``limit``, so it can neither enter the top ``limit`` nor tie with a row
-there. A row with an approximate score of ``floor - m`` or less has an exact
-score of ``floor`` or less, which the original rule also rejects.
+Both fp16 copies are scaled by a power of two so the L2 norm lies in
+``[2**14, 2**15)`` (up to the float64 rounding of the computed norm, which the
+slack below absorbs). Scaling by a power of two is exact and does not change a
+cosine; every component stays below the norm and so far below the fp16 maximum
+(65504), and the absolute rounding of tiny components is negligible next to
+the norm. A vector gets a copy only when its norm lies in
+``[2**-30, 2**14]``, so the scale factor is never below one: pgvector's
+element-wise product then cannot underflow, and the exact float32 arithmetic
+cannot overflow. A stored row without a copy (NULL) is always re-scored
+exactly. A query outside that range gets no probe and every row is scored
+exactly (the oracle itself).
+
+Error bound. ``n`` is the dimension, ``u = 2**-24`` (float32 unit roundoff),
+``g(k) = k u / (1 - k u)``. Let ``X`` be the exact score, ``C`` the real
+cosine of the stored float32 vectors, ``C'`` the real cosine of the two fp16
+copies, and ``A`` the approximate score.
+
+* Quantisation. Each scaled float32 component ``v`` is exact (a float32
+  times a power of two of at least one) and becomes ``fp16(v)``: an error of
+  at most ``2**-11 |v|`` in the fp16 normal range and at most ``2**-24``
+  absolute below it. With the scaled norm at least ``2**14`` (less a relative
+  ``2**-40`` for the computed norm), a copy ``x'`` of ``x`` has
+  ``|x' - x| <= rho |x|`` with ``rho = 2**-11 + 2**-22 + sqrt(n) 2**-38``, so
+  the angle between them is at most ``asin(rho)``. Angles obey the triangle
+  inequality and cosine is 1-Lipschitz in the angle:
+  ``|C' - C| <= 2 asin(rho)``.
+* Approximate pass. pgvector widens fp16 to float32 exactly. A product of two
+  fp16 values has at most 22 significant bits and lies in the float32 normal
+  range, so it is exact (fused or not). Each of the three sums is a float32
+  sum of ``n`` terms in an order the compiler may change
+  (``-fassociative-math``); any order is a tree of depth at most ``n - 1``, so
+  the dot product is off by at most ``g(n - 1) |q'| |x'|`` and each squared
+  norm by a relative ``g(n - 1)``. The widening to double and the product of
+  the two norms are exact; the square root and the division round once each,
+  the clamp to ``[-1, 1]`` only moves towards ``C'``, and ``1 - (1 - s)``
+  rounds twice more: ``|A - C'| <= 2 g(n-1) / (1 - g(n-1)) + 2**-49``.
+* Exact pass. The same analysis on float32 inputs, where each product also
+  rounds once: ``|X - C| <= 2 g(n) / (1 - g(n)) + 2**-49``. Float32 underflow
+  of tiny products adds at most ``n 2**-150`` against ``|q| |x| >= 2**-60``.
+
+``recall_margin(n)`` adds the terms, inflates the sum, and adds ``2**-40``,
+which covers the float64 rounding of the thresholds below. For ``n = 1024`` it
+is about ``1.22e-3``.
+
+Proof that the shortlist loses nothing. Let ``M`` be the true bound and
+``m >= M + 2**-40`` the margin used. Let ``c`` be the ``limit``-th largest
+approximate score above ``floor - m``. At least ``limit`` rows have
+``A >= c`` and therefore ``X >= c - M``, so the exact ``limit``-th score is at
+least ``c - M``. A row left out has ``A < c - 2M``, so ``X < c - M``: strictly
+below every row of the final top ``limit``, so it can neither enter it nor
+tie with a row there. A row with ``A <= floor - m`` has ``X <= floor``, which
+the scoring rule rejects. A row with a copy of another dimension cannot score.
+The kept rows are scored with the oracle's own expression and ranked by the
+oracle's own order, so the result equals the full exact scan.
+
+The analysis is of pgvector 0.8.7's C code (``HalfvecCosineSimilarity``,
+``VectorCosineSimilarity``, ``cosine_distance``, and the ``vector``-to-
+``halfvec`` cast), pinned in ``docker/postgres/Dockerfile``. Re-check it
+before upgrading pgvector.
 """
 
 import math
+import struct
 from collections.abc import Sequence
+from dataclasses import dataclass
 
-import numpy as np
-import numpy.typing as npt
-
-PREFILTER_MARGIN = 1e-6
-MIN_SAFE_NORM = 1e-20
-PACKED_DTYPE = np.dtype(">f4")
-
-FloatArray = npt.NDArray[np.float64]
-BoolArray = npt.NDArray[np.bool_]
-
-
-def query_vector(embedding: Sequence[float]) -> tuple[list[float], float]:
-    """Return the query as floats and its norm, exactly as recall always has."""
-    query = [float(value) for value in embedding]
-    return query, math.sqrt(sum(value * value for value in query))
+# pgvector's limit for ``vector`` and ``halfvec``.
+VECTOR_MAX_DIMENSION = 16000
+# The scaled L2 norm lies in [2**SCALE_EXPONENT, 2**(SCALE_EXPONENT + 1)).
+SCALE_EXPONENT = 14
+# Norm range in which a vector gets an fp16 copy (stored) or a probe (query).
+SAFE_NORM_MIN = 2.0**-30
+SAFE_NORM_MAX = 2.0**14
+_FLOAT32 = struct.Struct("<f")
+_HALF = struct.Struct("<e")
 
 
-def exact_cosine(query: Sequence[float], query_norm: float, raw: object) -> float | None:
-    """Score one stored JSONB vector; ``None`` means the row is skipped.
+@dataclass(frozen=True, slots=True)
+class VectorQuery:
+    """A recall query as PostgreSQL literals.
 
-    This is the original per-row arithmetic, unchanged, so every returned score
-    is bit-for-bit what a full scan would produce.
+    ``vector`` spells the float32 query exactly; ``probe`` is its scaled fp16
+    copy, or ``None`` when no approximation is safe and every row must be
+    scored exactly.
     """
-    if not isinstance(raw, list) or len(raw) != len(query):
-        return None
-    vector = [float(value) for value in raw]
-    vector_norm = math.sqrt(sum(value * value for value in vector))
-    if vector_norm == 0:
-        return None
-    dot = sum(left * right for left, right in zip(query, vector, strict=True))
-    return dot / (query_norm * vector_norm)
+
+    dimension: int
+    vector: str
+    probe: str | None
 
 
-def approximate_scores(
-    query: Sequence[float],
-    query_norm: float,
-    packed: Sequence[bytes],
-) -> tuple[FloatArray, BoolArray]:
-    """Return approximate cosine scores and a must-rescore mask for one block.
+def _float32(value: float) -> float:
+    return float(_FLOAT32.unpack(_FLOAT32.pack(value))[0])
 
-    Every item in ``packed`` must be exactly ``4 * len(query)`` bytes.
+
+def prepare_query(embedding: Sequence[float]) -> VectorQuery | None:
+    """Round a query to float32 and build its probe.
+
+    ``None`` means the query cannot score anything: it is empty, longer than
+    pgvector allows, not finite, outside float32, or zero after rounding.
     """
-    dimension = len(query)
-    if not packed:
-        return np.empty(0, dtype=np.float64), np.empty(0, dtype=np.bool_)
-    matrix = (
-        np.frombuffer(b"".join(packed), dtype=PACKED_DTYPE)
-        .reshape(len(packed), dimension)
-        .astype(np.float64)
-    )
-    query_array = np.asarray(query, dtype=np.float64)
-    with np.errstate(all="ignore"):
-        norms = np.sqrt(np.einsum("ij,ij->i", matrix, matrix))
-        scores = (matrix @ query_array) / (norms * query_norm)
-    unsafe = ~np.isfinite(scores) | ~(norms >= MIN_SAFE_NORM)
-    return scores, unsafe
+    if not embedding or len(embedding) > VECTOR_MAX_DIMENSION:
+        return None
+    query: list[float] = []
+    for raw in embedding:
+        value = float(raw)
+        if not math.isfinite(value):
+            return None
+        try:
+            query.append(_float32(value))
+        except OverflowError:
+            return None
+    if not any(query):
+        return None
+    vector = "[" + ",".join(repr(value) for value in query) + "]"
+    return VectorQuery(dimension=len(query), vector=vector, probe=halfvec_probe(query))
 
 
-def shortlist(
-    scores: FloatArray,
-    unsafe: BoolArray,
-    *,
-    limit: int,
-    floor: float,
-    margin: float = PREFILTER_MARGIN,
-) -> BoolArray:
-    """Return a mask of rows that must be re-scored exactly (see module doc)."""
-    candidate = ~unsafe & (scores > floor - margin)
-    candidate_scores = scores[candidate]
-    if limit > 0 and candidate_scores.size > limit:
-        kth = float(np.partition(candidate_scores, -limit)[-limit])
-        candidate &= scores >= kth - 2 * margin
-    return candidate | unsafe
+def halfvec_probe(query: Sequence[float]) -> str | None:
+    """Return the scaled fp16 copy of a float32 query as a ``halfvec`` literal.
+
+    Each component is rounded to fp16 once, here; the literal spells those
+    values exactly, so PostgreSQL parses them without further rounding.
+    """
+    norm = math.sqrt(math.fsum(value * value for value in query))
+    if not SAFE_NORM_MIN <= norm <= SAFE_NORM_MAX:
+        return None
+    # norm = mantissa * 2**exponent with mantissa in [0.5, 1).
+    shift = SCALE_EXPONENT + 1 - math.frexp(norm)[1]
+    halves = [_HALF.unpack(_HALF.pack(math.ldexp(value, shift)))[0] for value in query]
+    return "[" + ",".join(repr(value) for value in halves) + "]"
+
+
+def recall_margin(dimension: int) -> float:
+    """Return a proven bound on ``|approximate - exact|`` (see module doc)."""
+    n = max(1, dimension)
+    rho = 2.0**-11 + 2.0**-22 + math.sqrt(n) * 2.0**-38
+    quantisation = 2.0 * math.asin(rho)
+
+    def g(k: int) -> float:
+        return k * 2.0**-24 / (1.0 - k * 2.0**-24)
+
+    approximate = 2.0 * g(n - 1) / (1.0 - g(n - 1)) + 2.0**-49
+    exact = 2.0 * g(n) / (1.0 - g(n)) + 2.0**-49 + n * 2.0**-90
+    return (quantisation + approximate + exact) * (1.0 + 2.0**-20) + 2.0**-40
 
 
 __all__ = [
-    "MIN_SAFE_NORM",
-    "PACKED_DTYPE",
-    "PREFILTER_MARGIN",
-    "BoolArray",
-    "FloatArray",
-    "approximate_scores",
-    "exact_cosine",
-    "query_vector",
-    "shortlist",
+    "SAFE_NORM_MAX",
+    "SAFE_NORM_MIN",
+    "SCALE_EXPONENT",
+    "VECTOR_MAX_DIMENSION",
+    "VectorQuery",
+    "halfvec_probe",
+    "prepare_query",
+    "recall_margin",
 ]

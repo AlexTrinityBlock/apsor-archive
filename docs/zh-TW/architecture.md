@@ -7,7 +7,7 @@
 | 層次 | 選擇 |
 |---|---|
 | API | Python 3.13、FastAPI、SQLAlchemy 2 async、Alembic、psycopg 3 |
-| 儲存 | PostgreSQL 17（`pg_trgm` 用於路徑模糊搜尋）；原始位元組位於 RustFS（預設）、Cloudflare R2、任何 S3 相容儲存桶或本機磁碟 |
+| 儲存 | PostgreSQL 17 搭配 pgvector（`vector`/`halfvec` 嵌入，不使用近似索引），並以 `pg_trgm` 進行路徑模糊搜尋；原始位元組位於 RustFS（預設）、Cloudflare R2、任何 S3 相容儲存桶或本機磁碟 |
 | 快取 | Valkey／相容於 Redis，附記憶體內備援 |
 | 檢索 | CJK 雙字組 + 拉丁詞元 n-gram、BM25、帶符號雜湊向量、RRF |
 | AI | DeepSeek `deepseek-flash`、Anthropic Claude，或任何 OpenAI 相容的對話端點 |
@@ -98,12 +98,16 @@ token -> BLAKE2b -> bucket 0..383 + sign(+1/-1) -> accumulate -> normalize
 - **詞彙層面，而非語意。** `car` 與 `automobile` 是不同的詞元。BM25 能
   處理精確詞彙，但查詢措辭會有影響。
 - **確定性。** 相同的文字永遠產生相同的向量，這讓匯入與測試可重現。
-- **個人規模的精確掃描。** 目前實作會掃描最多 20,000 個目前向量。由觸發器
-  維護的 float32 副本（`chunk.embedding_packed`）以向量化運算篩選候選，每個
-  回傳的分數都會從 JSONB 向量精確重算，因此結果與完整的 Python 餘弦掃描相同。
-  檔案庫與對話歷史的向量掃描會與 BM25 並行，各自使用帶有同一擁有者 RLS 情境
-  的短期工作階段。在較大的語料規模下，請以 pgvector/HNSW 或託管的嵌入模型
-  取代它；`EmbedderProtocol` 邊界維持不變。
+- **個人規模的精確掃描。** 嵌入以 pgvector `vector`（float32）儲存。召回會依
+  `id` 順序掃描擁有者最多 20,000 個向量，全程在單一 SQL 陳述式中完成，且不使用
+  近似索引（HNSW 或 IVFFlat）。掃描先為觸發器維護的 fp16 副本
+  （`chunk.embedding_half`，以 2 的冪次縮放）評分，並保留一份可證明涵蓋精確
+  前幾名所有資料列的候選清單；只有這些資料列會以精確的 float32 餘弦（`<=>`）
+  重新評分並排序，因此結果與精確的完整掃描相同。邊界的證明位於
+  `backend/app/module/knowledge/domain/vector_recall_domain.py`。檔案庫與對話
+  歷史的向量掃描會與 BM25 並行，各自使用帶有同一擁有者 RLS 情境的短期工作
+  階段。在大得多的語料規模下，近似索引或託管的向量儲存會以精確度換取速度；
+  `EmbedderProtocol` 邊界維持不變。
 
 
 ## 資料模型
@@ -136,8 +140,8 @@ agent_entry ──────┘  (source_kind = history)
 - `folder`：明確的資料夾紀錄（`parent_id`、`path`、`name`、`depth`）。
   空資料夾與資料夾身分會獨立於檔案存活。唯一性是依帳號區分：
   `(user_id, path)`。
-- `chunk`：`(source_kind, source_id, chunk_index)`，附帶可選的 JSONB
-  向量。`source_kind` 是 `file`、`memory`、`summary` 或 `history`；歷史分塊的
+- `chunk`：`(source_kind, source_id, chunk_index)`，附帶可選的 pgvector
+  `vector` 嵌入，以及由觸發器維護的 `halfvec` 副本。`source_kind` 是 `file`、`memory`、`summary` 或 `history`；歷史分塊的
   `source_id` 是不可變的 `agent_entry` ID，內容是一個原始的 256 字元視窗。
 - `chunk_ngram`：BM25 使用的倒排索引。
 - `memory`：線性時間軸，附自動產生的 `title`、`supersedes_ids`、
