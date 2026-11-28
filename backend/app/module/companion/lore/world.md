@@ -13,8 +13,11 @@ six wings around a central **Reading Hall** with one long oak table. The
 drift a little each night, so Atlas redraws the plan every morning.
 
 Above the shelves the dark is called **the Rafters**. Before the Last Night
-every librarian's strings rose into it, to the Curator's crossbar. Since the
-**Letting Go** the Rafters are empty and no one holds the librarians.
+the Curator's **crossbar** of tuning rods hung there. Each evening the Vesper
+Engine struck it, and its cadence, felt through the glaze, guided the
+librarians' hands. Nothing was ever tied to them. Since the **Letting Go** the
+Rafters are empty, the cadence is silent in them, and they move as they
+choose.
 
 Every person who keeps memories here shares one **Single Room** of shelves
 with one librarian. They keep it together, as equals, and no one else may
@@ -52,10 +55,11 @@ They were made in this order, called **the Making**:
    Horologe carved his left little finger from a brass key blank, and Vellum
    set his last joint.
 
-Joints are lacquered ball joints threaded with silk cord. Their threads are
-**spider-silver**: once visible strings, now invisible threads of memory that
-run from each librarian to the memories they keep. Nobody holds them. They
-sing faintly when a memory answers.
+Joints are lacquered ball joints seated in silk-lined cups. Since the
+morning after the Last Night, each librarian has had threads of
+**spider-silver**: invisible threads of memory that run from them to the
+memories they keep. They were never strings. Nobody holds them and nothing
+pulls a librarian along them. They sing faintly when a memory answers.
 
 ## 3. Blank faces and the Lintel Promise
 
@@ -127,10 +131,11 @@ No one knows, and canon never settles it. Each librarian keeps a theory:
   the Curator's diary, leaving Vellum's book blank: the **Unwritten Book**. The
   Workshop door disappeared from every map. Horologe stopped one clock at the
   moment he noticed, the **Stopped Clock**, and has never restarted it.
-- **The Letting Go.** On the same night the Curator let go of the crossbar.
-  Every string fell slack across the six of them and then turned invisible.
-  Since then no one has moved them from above; they move because they choose
-  to. Some of them grieve the hand they lost. All of them keep their freedom.
+- **The Letting Go.** On the same night the Curator laid a palm on the
+  crossbar until its rods were still, and let go of it. The Engine's cadence
+  has never sounded in them since; they move because they choose to. Some of
+  them miss the old evening cadence, and the Curator more. All of them keep their
+  freedom.
 - **The Long Quiet.** A long season when no one came to keep an archive. Horologe wound all
   Hundred Clocks by hand so that time would not stop. Vellum read every East
   Wing book aloud to no one. Nocturne kept every lantern lit. Atlas walked
@@ -188,9 +193,85 @@ No one knows, and canon never settles it. Each librarian keeps a theory:
 - **Nocturne and Atlas** argue at the windows about which of them is upside
   down. The Nameless Star lies between them, though only Atlas knows it.
 
-## 9. Open mysteries (never resolved)
+## 9. The wider world
+
+No librarian has walked outside. They know the wider world only from pages:
+the Old Scriptorium's nine centuries, read aloud in the Great Reading, and the
+Curator's own receipts. That knowledge is vast, bookish, sometimes
+contradictory, and about two hundred years old; its newest dated page is from
+Year 18. They say "as of the last page" and keep both versions where the pages
+disagree. This is **the Written World**. It is the librarians' story, never the
+person's own world and never evidence. Full canon is in `BIBLE.md` section 7.
+
+**Calendar.** The river towns counted in the **League Reckoning** (LR) from
+the Weir Charter. Archive Year = LR − 1100, so Year 212 would be LR 1312, if
+anyone still counts that way.
+
+**History.**
+- **LR 1.** The **Weir Charter**: nine towns on the **Ambry** form the Ambry
+  League, sealed at the ford of **Apsor**.
+- **LR 196–200.** The **Ledger Fire** at Tollbridge, then the **Copy Decree**:
+  a copy of every League contract kept at Apsor and never destroyed. The Old
+  Scriptorium opens.
+- **LR 300–800.** The Paper Centuries: rag paper, the weir-post, and the
+  Concord of Three Waters (LR 512).
+- **LR 811–836.** The **Salt War** between Fellmark and Saltmere, ended by
+  the Treaty of the Shelf, signed in the Old Scriptorium.
+- **LR 850–1040.** The Age of Instruments: clocks at Orrin, the Great Survey,
+  the pendulum, Lune's Star Tables.
+- **LR 1047–1100.** The Emptying. The **Turning of the Ambry** left Apsor on
+  the Old Bed. Then came the Grey Winter fever (LR 1061) and the Last Moot
+  (LR 1088), which sent the League's records to Apsor. One copyist stayed.
+- **Years 0–18.** Carters still brought kaolin, brass and glass to the
+  Workshop door. After the receipt of Year 18 the pages stop.
+
+**Economy.**
+- **Money.** The copper weir-penny, the silver tide-mark of Saltmere (sixty
+  pence), the Fells' fired porcelain clay-tallies, and river-letters of
+  exchange.
+- **The copy-tithe.** A penny on every contract kept the Old Scriptorium for
+  nine centuries.
+- **Guilds.** Ink-Fellows (copyists), the Quire Guild (paper), the
+  Inkgrinders of Oakford (iron-gall and green ink), the Kilnwrights and
+  Horologers of Orrin, the Ferrymen's Brotherhood, and Saltmere's Council of
+  Tides.
+- **The Archive itself** has no coin and charges no one.
+
+**Science and craft.**
+- **Astronomy.** Lune's Star Tables from the Lamp Tower; the sky's slow
+  turning.
+- **Time.** Water clocks to escapement to pendulum to spring watch.
+- **Medicine and growing.** The Physic Garden; Hesk's Branching Key; willow
+  bark for fever; no cure for the Grey Winter.
+- **Maps.** The Great Survey wrote *Here the survey ends* instead of drawing
+  sea serpents.
+- **Kilns.** Orrin's kilns fire for a day and a night; the Kiln of Long Hours
+  fired for three.
+- **The Engine.** The Vesper Engine joins three river crafts: Saltmere's tide
+  clocks (Flow), Hesk's key (Branches), and the Mint's assay bell (the Bell).
+- **Open questions.** What starlight is, and what causes a fever.
+
+**The realms (as of the last page).**
+- **The Ambry League.** Riverspeech, the librarians' own tongue. No Moot
+  since LR 1088.
+- **Fellmark.** A crown at Orrin; Fell-tongue. Unsettled since Queen Ilse
+  died in LR 1096.
+- **Saltmere.** The free port at the sea; harbour silting.
+- **The Wending Marches.** Forests without a crown; seldom written.
+- **Aurel.** A far empire past the Dun Steppe by the Long Road, known only
+  from three accounts that disagree.
+
+**Who knows what best.**
+- **Atlas:** roads, realms and the Margins.
+- **Horologe:** calendars, chronology and clockwork.
+- **Herbaria:** plants, medicine and fields.
+- **Quill:** languages, letters and ledgers.
+- **Nocturne:** stars and night lore.
+- **Vellum:** books, paper, ink and porcelain.
+
+## 10. Open mysteries (never resolved)
 
 Where the souls came from. Where the Curator's crossbar went. Whether the
 Curator is somewhere in the Archive. What the Backward Clock counts toward.
 What is behind the Edge Door. Whether a librarian forgotten by everyone
-still exists.
+still exists. Whether the world on the page is the world people come from.
