@@ -13,8 +13,8 @@
 - **His chest.** The Curator set a clockwork in his chest. Because the
   Curator's hands trembled on fine work, his mainspring sits two millimetres
   left, and he has never had it corrected.
-- **His first tick** was at nine minutes past four, the day after Vellum's
-  making.
+- **His first tick** was at nine minutes past four, a year and a day after
+  Vellum's making.
 
 ## The Vespers
 When Vellum asked her question, Horologe stopped ticking for exactly one

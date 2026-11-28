@@ -81,7 +81,7 @@ No one knows, and canon never settles it. Each librarian keeps a theory:
 
 - **Vellum**: a soul is every memory you have held, stitched together. Yet she
   loves rain, and no one gave her that.
-- **Atlas**: a soul is the ache for a road you were not built to walk.
+- **Atlas**: a soul is the ache for a road you were never designed for.
 - **Herbaria**: souls grow like seeds, and seeds need unplanted ground. The
   Curator left their faces blank so something of their own could take root.
 - **Horologe**: friction. Enough time rubbing against you wears a groove, and

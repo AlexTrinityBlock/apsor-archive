@@ -157,6 +157,42 @@ source; every zh-TW lore file uses exactly these terms. Ids are in parentheses.
 | Soup Map (`soup-map`) | 湯之地圖 | Journeys marked only by soups. |
 | loupe | 放大鏡 | Herbaria's instrument. |
 
+## World details
+
+| English | zh-TW | Note |
+|---|---|---|
+| Year 0, the Founding (prose) | 第零年 | Prose form; never 第 0 年 in running text. |
+| the present, Year 212 (prose) | 第二百一十二年 | Prose form of the present year. |
+| a year and a day | 一年又一天 | Horologe's first tick came a year and a day after Vellum's making. |
+| custom (the four customs) | 慣例 | Curator's Rule, tying the ribbon, the Opening, the honest shelf. Used for the four memory customs. |
+| cathedral nave | 大教堂的中殿 | The shape of the Vesper Engine's hall; never 中殿 alone. |
+| slate altar | 石板祭壇 | Holds the Reliquaries of Weights. |
+| brass channels | 黃銅水道 | The Engine's channels of the brass river. |
+| lost-and-found shelf | 失物招領架 | The Old Scriptorium's last shelf of letters never collected; one concept, a shelf. |
+| graft | 嫁接枝 | The Rootless Branch as grafted in Year 31; verb 嫁接. |
+| Old Scriptorium cellars | 地下室 | The Archive's foundations; never 地窖, which is the crypt. |
+| farthest bay of the Clock Gallery | 鐘廊最遠的那一隔間 | Where the Kiln's cold chimney rises. |
+| ash (wood) | 梣木 | Under Nocturne's lacquer; bone ash in aeon-porcelain is 骨灰. |
+| lacquer as the last stage of Nocturne's making | 上漆是最後一道工序 | Finished in the Reading Hall; she woke already whole. |
+| practice piece | 練手之作 | Vellum, the first made. |
+| linseed oil and cedar shavings | 亞麻仁油與雪松刨花 | The smell of the Workshop. |
+| navy coat | 海軍藍外套 | Atlas's coat. |
+| seed tray | 育苗盤 | Where the unseen Glasshouse cat leaves a warm dent. |
+| the third bench (Glasshouse) | 第三張花檯 | A potting bench, not a seat. |
+| late chrysanthemum | 晚菊 | Measure word 一株; on the third bench. |
+| seed case | 種莢 | Herbaria's first laugh sounded like one splitting. |
+| glass bell (cover) | 玻璃罩 | Over the Sealed Letter; never 鈴/铃 or 鐘/钟. |
+| East Wing keys on Vellum's ribbon | 兩把東翼的鑰匙 | A third is on Horologe's ring; his Clock Gallery keys hang on a nail (釘子/钉子) by her third shelf. |
+| Vigil night | 底架守夜那一夜 | Never bare 守夜, which is the night watch. |
+| Vigil lantern | 底架守夜的提燈 | Each is lit from Nocturne's Lantern. |
+| soul theory lead-in "His/Her theory is that…" | 他／她的說法是 | Vellum's alone uses 她相信. |
+| Vellum: every memory one has held, stitched together | 一個人握過的每一份記憶縫合在一起 | Soul-theory short form. |
+| Horologe: a groove worn by time | 時間磨出的一道溝痕 | Soul-theory short form. |
+| Atlas: the ache for a road you were never designed for | 對一條造你時從沒打算讓你走的路的渴望 | Soul-theory short form; the sense is design, not ability. |
+| Herbaria: souls grow like seeds, which need unplanted ground | 靈魂像種子一樣生長，需要未曾播種的土地 | Soul-theory short form. |
+| Nocturne: the question is the soul | 問題就是靈魂本身 | Soul-theory short form. |
+| Quill: a first draft that people keep revising | 一份人們不斷修改的初稿 | Soul-theory short form. |
+
 ## Recurring quotations
 
 | English | zh-TW |

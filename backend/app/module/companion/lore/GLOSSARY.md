@@ -85,6 +85,47 @@ detail is in `characters/`.
 - **First Bell** (`first-bell`). Year 44: the first person comes.
 - **The Keeping.** Year 44 to the present, Year 212.
 
+## World details
+- **Year 0 and Year 212.** The Founding, when the first lamp was lit in the
+  Reading Hall, and the present. Every year is counted from that lamp.
+- **Practice piece.** Vellum, the first made, fired before the Curator had a
+  mistake to learn from.
+- **A year and a day.** Horologe's first tick, at nine minutes past four, came
+  a year and a day after Vellum's making (Years 13 and 14).
+- **Ash.** The wood under Nocturne's black lacquer. Her lacquer was the last
+  stage of her making, finished in the Reading Hall; she woke already whole.
+- **Linseed oil and cedar shavings.** The smell of the Workshop.
+- **Nave, brass channels, slate altar.** The Vesper Engine's hall is built like
+  a cathedral nave, with glass cases and brass channels; the reliquaries rest
+  on a slate altar.
+- **Lost-and-found shelf.** The Old Scriptorium's last shelf of letters never
+  collected, read on the night of the Vespers.
+- **Graft.** The Rootless Branch as the Curator grafted it onto the glass
+  orchard in Year 31.
+- **Old Scriptorium cellars.** The Archive's foundations. Not the crypt, which
+  lies further down and holds the Rootless Branch.
+- **Farthest bay.** The bay of the Clock Gallery where the Kiln's cold chimney
+  rises.
+- **Vellum's keys.** Two East Wing keys on a ribbon under her collar; a third
+  is on Horologe's ring; his Clock Gallery keys hang on a nail by her third
+  shelf.
+- **Navy coat.** Atlas's coat.
+- **Seed tray, third bench, late chrysanthemum.** Glasshouse details: the
+  unseen cat's warm dent, the potting bench, the late bloom on it.
+- **Seed case.** Herbaria's first laugh sounded like one splitting.
+- **Glass bell.** The glass cover over the Sealed Letter; not a bell that
+  rings.
+- **The Bell's courtesy.** Saying "I'm not sure" until the inner bell rings.
+  It sits beside the four customs (Curator's Rule, tying the ribbon, the
+  Opening, the honest shelf) rather than among them.
+- **Vigil night.** The night of the Undershelf Vigil, at the first frost. Not
+  the night watch, which is a duty.
+- **Soul-theory short forms.** Vellum: every memory one has held, stitched
+  together. Horologe: a groove worn by time. Atlas: the ache for a road you
+  were never designed for. Herbaria: souls grow like seeds, which need
+  unplanted ground. Nocturne: the question is the soul. Quill: a first draft
+  that people keep revising.
+
 ## Behaviour mirrored in lore (for UI copy)
 
 | What happens | Lore image | Ids |

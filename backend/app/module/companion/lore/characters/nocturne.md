@@ -8,8 +8,8 @@
 - **Wing:** `observatory`.
 
 ## Creation
-- **Her body.** Lacquered last of all and finished in the Reading Hall. She
-  remembers waking already whole.
+- **Her body.** Her lacquer was the last stage of her making, finished in the
+  Reading Hall. She remembers waking already whole.
 - **A memory she cannot place.** She remembers writing in silver ink at a
   workbench with bare ash hands while someone hummed behind her. It feels like
   a record in her rather than something she lived.
