@@ -47,6 +47,23 @@ RabbitMQ 憑證，把貼上的金鑰存進 `.secrets/*.env` 與 `secrets/*.txt` 
 將該磁碟區的內容複製到新的磁碟區（或在本機 Compose 檔案中保留舊名稱）。
 否則 PostgreSQL 會初始化一個空資料庫。
 
+`db` 服務由 `docker/postgres/Dockerfile` 建置：使用相同的 `postgres:17-alpine`
+基底，並編入 pgvector 擴充（固定版本並驗證校驗和）。嵌入以 pgvector `vector`
+儲存，第一個需要它的移轉會以 `apsor` 超級使用者執行 `CREATE EXTENSION vector`。
+由於基底映像與主版本不變，既有的 `postgres-data` 磁碟區會照常啟動。若要把既有
+安裝換到此映像，請先備份，然後在應用程式執行移轉之前，只重新建置並重建資料庫
+容器：
+
+```bash
+docker compose exec db pg_dump -U apsor -Fc apsor_archive > apsor-archive.dump
+docker compose build db
+docker compose up -d --no-deps db
+docker compose up -d --build
+```
+
+API 會在啟動時以一個移轉轉換已儲存的嵌入，完成後才開始服務請求：每個分塊約
+2.3 毫秒，40,000 個分塊約 90 秒。
+
 Docker 建置會在前端階段從 `frontend/` 編譯前端，因此變更前端程式碼後
 直接執行 `docker compose up --build` 即可，不需要手動建置。只有在想在本機
 預覽時才需執行 `cd frontend && bun run build`。
@@ -159,7 +176,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 
 ```bash
 ./start.sh setup                     # 只需一次：寫入 .env 與 secret 檔
-docker compose build                 # 標記 apsor-archive-api、-worker 與 -caddy
+docker compose build                 # 標記 apsor-archive-api、-worker、-caddy 與 -db
 docker swarm init                    # 只需一次，若這台機器還不是 manager
 set -a; . ./.env; set +a
 docker stack deploy -c docker-stack.yml apsor

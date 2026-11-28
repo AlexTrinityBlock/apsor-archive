@@ -349,7 +349,7 @@ def _chunk_shapes(engine: Engine, file_id: int) -> set[tuple[str | None, int | N
     with engine.connect() as connection:
         rows = connection.execute(
             text(
-                "SELECT DISTINCT embedding_model, jsonb_array_length(embedding) "
+                "SELECT DISTINCT embedding_model, vector_dims(embedding) "
                 "FROM chunk WHERE source_kind = 'file' AND source_id = :file_id"
             ),
             {"file_id": file_id},

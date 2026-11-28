@@ -75,7 +75,7 @@ uv run pip-audit                        # needs network; part of `make audit`
 
 `mypy` runs with `ignore_missing_imports`, so it does not catch a stale first-party import after a module move; `lint-imports` and the test suite do. Keep the `ignore_imports` debt lists in `pyproject.toml` shrinking: remove an entry when its layering fix lands, and do not add one without a reason comment.
 
-Run the suite serially. It shares one disposable test database (`APSOR_TEST_DATABASE_NAME`, default `apsor_archive_test`, must end with `_test`; give each parallel worktree its own name), builds it with `alembic upgrade head`, resets it before each test, verifies the `apsor_app` role/grants/policies, and treats warnings as errors. Migration downgrade is a separate check against a development database.
+Run the suite serially. It shares one disposable test database (`APSOR_TEST_DATABASE_NAME`, default `apsor_archive_test`, must end with `_test`; give each parallel worktree its own name; `APSOR_TEST_DATABASE_PORT` selects another local pgvector cluster, default `55432`), builds it with `alembic upgrade head`, resets it before each test, verifies the `apsor_app` role/grants/policies, and treats warnings as errors. Migration downgrade is a separate check against a development database.
 
 ## Related guides
 

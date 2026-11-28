@@ -22,7 +22,11 @@ bun run dev
 
 The dev database is PostgreSQL on `127.0.0.1:55432` with role `apsor` and
 database `apsor_archive`
-(`postgresql+psycopg://apsor:apsor@127.0.0.1:55432/apsor_archive`). Vite runs on
+(`postgresql+psycopg://apsor:apsor@127.0.0.1:55432/apsor_archive`). Its image is
+built from `docker/postgres/Dockerfile` (PostgreSQL 17 on Alpine with pgvector),
+because embeddings are stored as pgvector `vector`. A dev database created from
+the plain `postgres:17-alpine` image needs one rebuild, which keeps the volume:
+`docker compose -f docker-compose.dev.yml up -d --build --wait db`. Vite runs on
 <http://127.0.0.1:5173> and proxies `/api` to the API. To build the client that
 the container serves:
 
@@ -152,8 +156,9 @@ check. Branches follow Gitflow: `feat/*` and `fix/*` start from `develop` and
 merge back through a pull request, and `develop` merges into `main` for release.
 
 The integration suite uses one real PostgreSQL test database
-(`apsor_archive_test`) on the same instance, runs sequentially, and resets every
-tracked table between tests. The database is built by `alembic upgrade head`,
+(`apsor_archive_test`, or `APSOR_TEST_DATABASE_NAME`) on the same instance
+(`127.0.0.1:55432`, or `APSOR_TEST_DATABASE_PORT` for another local pgvector
+cluster), runs sequentially, and resets every tracked table between tests. The database is built by `alembic upgrade head`,
 not `create_all`, so the `apsor_app` role, grants, and RLS policies are present
 in every request. Each test exercises the real HTTP surface and database. The multi-user tests cover the root/user lifecycle,
 forced password change, one-time temporary passwords, disable/reset session
@@ -182,7 +187,7 @@ the filename caption, stored original, path listing, and search result; its R2
 case exercises the adapter with a fake client and checks missing-object
 translation without network access.
 
-The latest migration is `d6a1f3c8e2b7`. The migrations after `agent_config` on
+The latest migration is `d2a6f4c8b1e3`. The migrations after `agent_config` on
 this branch are:
 
 - `f3c8d5a1b7e2` drops the turn-wide tool-result budget;
@@ -336,12 +341,17 @@ this branch are:
 - `e7b2d5a9c4f1` adds `chunk.embedding_failures`, a partial
   pending-embedding index, and converts JSON `null` embeddings to SQL NULL so
   the worker can backfill vectors after a provider or allowance outage.
-- `d6a1f3c8e2b7` (current head) replaces lore tiers with weights (`first` →
+- `d6a1f3c8e2b7` replaces lore tiers with weights (`first` →
   `everyday`, `familiar` → `past`, `rare` → `heart`) on every lore table, drops
   the unlock counters and unlock timestamps, adds `companion_bond.first_met_at`,
   lets `companion_lore_told.source` record `recall`, and stamps every past
   assistant entry with `data.speaker = {ref, name}` from its conversation's
   frozen companion.
+- `d2a6f4c8b1e3` (current head) creates the pgvector extension, converts
+  `chunk.embedding` from JSONB to pgvector `vector` (values that are not a
+  float32 vector become NULL and are re-embedded), drops the
+  `embedding_packed` float32 copy, and adds the trigger-maintained
+  `chunk.embedding_half` halfvec copy that vector recall scans first.
 
 Earlier, `e7a1c4b9d2f6` created the singleton `agent_config` table and seeded
 row `1`. The integration suite runs the migration chain on a disposable

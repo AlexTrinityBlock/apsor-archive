@@ -23,6 +23,10 @@ bun run dev
 开发数据库是位于 `127.0.0.1:55432` 的 PostgreSQL，角色为 `apsor`，
 数据库为 `apsor_archive`
 （`postgresql+psycopg://apsor:apsor@127.0.0.1:55432/apsor_archive`）。
+由于嵌入以 pgvector `vector` 存储，其镜像由 `docker/postgres/Dockerfile` 构建
+（Alpine 上的 PostgreSQL 17 搭配 pgvector）。用普通 `postgres:17-alpine` 镜像
+创建的开发数据库需要重新构建一次，卷会保留：
+`docker compose -f docker-compose.dev.yml up -d --build --wait db`。
 Vite 运行在 <http://127.0.0.1:5173>，并把 `/api` 代理到 API。
 要构建容器所服务的客户端：
 
@@ -147,7 +151,8 @@ bun audit
 `develop` 创建并通过 pull request 合并回去，`develop` 再合并到 `main` 进行发布。
 
 集成测试套件在同一实例上使用一个真实的 PostgreSQL 测试数据库
-（`apsor_archive_test`），顺序运行，并在测试之间重置每张被跟踪的表。
+（`apsor_archive_test`，或 `APSOR_TEST_DATABASE_NAME`；位于 `127.0.0.1:55432`，
+或用 `APSOR_TEST_DATABASE_PORT` 指向另一个本地 pgvector 集群），顺序运行，并在测试之间重置每张被跟踪的表。
 数据库由 `alembic upgrade head` 构建，而不是 `create_all`，因此
 `apsor_app` 角色、授权和 RLS 策略在每个请求中都存在。每个测试都会演练
 真实的 HTTP 接口和数据库。多用户测试覆盖
@@ -170,7 +175,7 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
 文字、已存储原始文件、路径列表和搜索结果；其 R2 用例使用假客户端
 演练适配器，并在无网络访问的情况下检查缺失对象的转换。
 
-最新的迁移是 `d6a1f3c8e2b7`。此分支上
+最新的迁移是 `d2a6f4c8b1e3`。此分支上
 `agent_config` 之后的迁移是：
 
 - `f3c8d5a1b7e2` 删除轮次范围的工具结果预算；
@@ -307,11 +312,15 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
 - `e7b2d5a9c4f1` 新增 `chunk.embedding_failures` 与待嵌入的部分
   索引，并把 JSON `null` 嵌入转为 SQL NULL，让 worker 能在供应商或额度中断后
   补上向量。
-- `d6a1f3c8e2b7`（当前 head）把所有传说表的层级换成分量（`first` →
+- `d6a1f3c8e2b7` 把所有传说表的层级换成分量（`first` →
   `everyday`、`familiar` → `past`、`rare` → `heart`），移除解锁计数与解锁时间，
   新增 `companion_bond.first_met_at`，让 `companion_lore_told.source` 可记录
   `recall`，并按对话冻结的伙伴，给每条过去的助手回复盖上
   `data.speaker = {ref, name}`。
+- `d2a6f4c8b1e3`（当前 head）创建 pgvector 扩展，把 `chunk.embedding` 从 JSONB
+  转为 pgvector `vector`（不是 float32 向量的值会变为 NULL 并重新嵌入），移除
+  `embedding_packed` float32 副本，并新增由触发器维护、向量召回会先扫描的
+  `chunk.embedding_half` halfvec 副本。
 
 更早的时候，`e7a1c4b9d2f6` 创建了单例 `agent_config` 表并预置了
 第 `1` 行。集成测试套件在一次性 PostgreSQL 数据库上运行迁移链，

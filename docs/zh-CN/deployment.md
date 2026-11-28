@@ -49,6 +49,23 @@ PostgreSQL 使用命名卷；本地原始字节和生成的密钥文件位于宿
 新卷（或在本地 Compose 文件中保留旧名称）。否则 PostgreSQL 会
 初始化一个空数据库。
 
+`db` 服务由 `docker/postgres/Dockerfile` 构建：使用相同的 `postgres:17-alpine`
+基础镜像，并编入 pgvector 扩展（固定版本并校验校验和）。嵌入以 pgvector
+`vector` 存储，第一个需要它的迁移会以 `apsor` 超级用户执行
+`CREATE EXTENSION vector`。由于基础镜像和主版本不变，现有的 `postgres-data`
+卷会照常启动。要把现有安装换到此镜像，请先备份，然后在应用执行迁移之前，
+只重新构建并重建数据库容器：
+
+```bash
+docker compose exec db pg_dump -U apsor -Fc apsor_archive > apsor-archive.dump
+docker compose build db
+docker compose up -d --no-deps db
+docker compose up -d --build
+```
+
+API 会在启动时用一个迁移转换已存储的嵌入，完成后才开始服务请求：每个分块约
+2.3 毫秒，40,000 个分块约 90 秒。
+
 Docker 构建会在前端阶段从 `frontend/` 编译前端，因此修改前端代码后
 直接运行 `docker compose up --build` 即可，不需要手动构建。只有想在本机
 预览时才需要运行 `cd frontend && bun run build`。
@@ -161,7 +178,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 
 ```bash
 ./start.sh setup                     # 只需一次：写入 .env 和 secret 文件
-docker compose build                 # 生成 apsor-archive-api、-worker 和 -caddy 镜像
+docker compose build                 # 生成 apsor-archive-api、-worker、-caddy 和 -db 镜像
 docker swarm init                    # 只需一次，如果这台机器还不是 manager
 set -a; . ./.env; set +a
 docker stack deploy -c docker-stack.yml apsor
