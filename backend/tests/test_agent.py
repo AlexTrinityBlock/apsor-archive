@@ -83,8 +83,8 @@ READ_USAGE = {
     "prompt_cache_hit_tokens": 22,
     "prompt_cache_miss_tokens": 7,
 }
-PROMPT_VERSION = "archive-agent-v24"
-TOOLS_VERSION = "archive-tools-v23"
+PROMPT_VERSION = "archive-agent-v25"
+TOOLS_VERSION = "archive-tools-v24"
 PAGE_KEY = "/library"
 PAGE_PATH = "/library"
 PAGE_TITLE = "File Library"
@@ -104,7 +104,6 @@ TOOL_NAMES = [
     "render_plot",
     "web_search",
     "web_fetch",
-    "recall_my_memories",
     "companion_action",
 ]
 
@@ -1436,7 +1435,8 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     assert auto_compaction["model"][0]["role"] == "user"
     assert auto_content.startswith("<compaction>")
     assert first_compact_question in auto_content
-    assert "Assistant:" in auto_content
+    # New summaries name the librarian who said each reply.
+    assert "Assistant (Vellum):" in auto_content
 
     auto_request = compact_fake.requests[1]
     assert [message["role"] for message in _context_messages(auto_request)] == [
@@ -3141,9 +3141,14 @@ def test_agent_status_system_message_exposes_runtime_limits(
     # The default test deployment has no web provider, so the block also names
     # the withheld web tools.
     assert set(first) - {"unavailable_tool_names"} == expected_keys
-    assert re.findall(r' ([a-z_]+)="', first_content) == sorted(
+    opening = first_content.split(">", 1)[0]
+    assert re.findall(r' ([a-z_]+)="', opening) == sorted(
         expected_keys | {"unavailable_tool_names"}
     )
+    # The librarian's relationship rides the same per-request block as a child.
+    relationship = re.search(r"<relationship ([^/]*)/>", first_content)
+    assert relationship is not None
+    assert re.findall(r'([a-z_]+)="', relationship.group(1)) == ["conversation_count", "of"]
 
     runtime = client.get("/api/v1/agent/settings").json()["config"]
     limit = runtime["context_window_tokens"]

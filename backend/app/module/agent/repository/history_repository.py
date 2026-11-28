@@ -6,6 +6,8 @@ and a few adjacent messages. Entries and conversations stay in the agent slice;
 only the search windows live in the shared knowledge chunk table.
 """
 
+from datetime import datetime
+
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -85,6 +87,43 @@ class AgentHistoryRepository:
                 AgentConversationModel.deleted_at.is_(None),
             )
             .order_by(AgentEntryModel.id.desc())
+            .limit(limit)
+        )
+        return [
+            (entry, conversation)
+            for entry, conversation in (await self.session.execute(statement)).all()
+        ]
+
+    async def assistant_entries_by(
+        self,
+        speaker_ref: str,
+        *,
+        start: datetime,
+        end: datetime,
+        limit: int,
+    ) -> list[tuple[AgentEntryModel, AgentConversationModel]]:
+        """Return one librarian's replies in ``[start, end)``, oldest first.
+
+        A reply's speaker is the ``data.speaker.ref`` stamped when it was saved.
+        """
+        statement = (
+            select(AgentEntryModel, AgentConversationModel)
+            .join(
+                AgentConversationModel,
+                and_(
+                    AgentConversationModel.id == AgentEntryModel.conversation_id,
+                    AgentConversationModel.user_id == AgentEntryModel.user_id,
+                ),
+            )
+            .where(
+                AgentEntryModel.user_id == self.user_id,
+                AgentEntryModel.kind == KIND_ASSISTANT,
+                AgentConversationModel.deleted_at.is_(None),
+                AgentEntryModel.data["speaker"]["ref"].astext == speaker_ref,
+                AgentEntryModel.created_at >= start,
+                AgentEntryModel.created_at < end,
+            )
+            .order_by(AgentEntryModel.created_at, AgentEntryModel.id)
             .limit(limit)
         )
         return [

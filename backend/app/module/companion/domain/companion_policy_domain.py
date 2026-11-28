@@ -18,7 +18,7 @@ account's own copy-on-write edit. Generated life stories are appended.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from app.module.companion.domain.story_domain import StoryItem
@@ -162,7 +162,14 @@ def apply_admin_overrides(
             hidden.add(override.key)
         elif override.action == "replace" and override.item is not None:
             if override.key in index:
-                result[index[override.key]] = override.item
+                base = result[index[override.key]]
+                # Root rewrites the text; the item stays the same kind of memory.
+                result[index[override.key]] = replace(
+                    override.item,
+                    kind=base.kind,
+                    era=base.era,
+                    years=base.years,
+                )
             else:
                 additions.append((_position(override, len(result)), override.item))
         elif override.action == "add" and override.item is not None:

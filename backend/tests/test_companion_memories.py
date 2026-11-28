@@ -100,20 +100,18 @@ def test_memory_agency_note_is_seeded_editable_and_before_the_address_rule() -> 
     assert agency not in rendered
 
 
-def test_recall_tool_is_offered_only_with_a_companion(client: TestClient) -> None:
-    assert "recall_my_memories" in {item["function"]["name"] for item in tool_definitions()}
-    assert TOOLS_VERSION == "archive-tools-v23"
+def test_recall_tool_is_retired_from_new_conversations(client: TestClient) -> None:
+    """From archive-tools-v24 the archive tools' scope "self" replaces it."""
+    for companion in (True, False):
+        names = {item["function"]["name"] for item in tool_definitions(companion=companion)}
+        assert "recall_my_memories" not in names
+    assert TOOLS_VERSION == "archive-tools-v24"
 
-    generator = FakeChatGenerator([text_result("ok."), text_result("ok.")])
+    generator = FakeChatGenerator([text_result("ok.")])
     client.app.state.agent_chat_generator = generator
     _turn(client, _new_conversation(client), "hello")
     offered = {tool["function"]["name"] for tool in generator.requests[0].tools}
-    assert "recall_my_memories" in offered
-
-    client.patch(PREFERENCE, json={"enabled": False})
-    _turn(client, _new_conversation(client), "hello")
-    withheld = {tool["function"]["name"] for tool in generator.requests[1].tools}
-    assert "recall_my_memories" not in withheld
+    assert "recall_my_memories" not in offered
 
 
 # --- her own memories ----------------------------------------------------------------
@@ -132,8 +130,9 @@ def test_recall_story_returns_any_weight_on_the_first_run(
     assert {item["weight"] for item in lore} <= {"everyday", "past", "heart"}
     content = result["model"][0]["content"]
     assert '<recalled_memories scope="story" companion="Vellum"' in content
-    assert f'id="{heart.key}" weight="heart"' in content
-    assert "days_known=" in content and "conversations_together=" in content
+    assert f'id="{heart.key}" weight="heart" owner="Vellum"' in content
+    # Relationship counts ride the per-request agent_status, never this block.
+    assert "days_known=" not in content and "conversations_together=" not in content
     assert SEED.lore_guidance in content
     with owner_engine.connect() as connection:
         source = connection.execute(
@@ -167,11 +166,14 @@ def test_said_scope_labels_every_librarian_and_puts_her_own_first(
     result = _recall(client, scope="said", limit=5)
     said = result["data"]["said"]
     labels = [(item["said_by"], item["own"]) for item in said]
-    # Atlas is asking: his own words come first, labeled "you"; Vellum's carry her name.
-    assert labels[0] == ("you", True)
+    # Atlas is asking: his own words come first, named and marked own; Vellum's
+    # carry her name.
+    assert labels[0] == ("Atlas", True)
     assert ("Vellum", False) in labels
     content = result["model"][0]["content"]
-    assert 'said_by="you"' in content and 'said_by="Vellum"' in content
+    assert 'said_by="Atlas" own="true"' in content
+    assert 'said_by="Vellum" own="false"' in content
+    assert 'said_by="you"' not in content
     assert "the lighthouse keeps its own hours" in content
 
 

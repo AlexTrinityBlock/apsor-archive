@@ -57,7 +57,11 @@ from app.module.agent.protocol.companion_protocol import (
     ContextContribution,
     ContextSignal,
     OwnMemory,
+    OwnMemoryKind,
+    OwnMemoryNeighbourhood,
+    OwnTimelinePage,
     RelationshipFacts,
+    SpeakerOverride,
 )
 from app.module.agent.protocol.system_prompt_cache_protocol import (
     SystemPromptCacheProtocol,
@@ -96,14 +100,13 @@ from app.module.companion.dependencies import (
     record_companion_run,
 )
 from app.module.companion.domain.story_domain import (
-    Relationship,
     normalize_locale,
     render_persona_section,
 )
 from app.module.companion.service.companion_context_contributor import (
     CompanionContextContributor,
 )
-from app.module.companion.service.lore_recall import CompanionLoreRecall
+from app.module.companion.service.lore_recall import CompanionLoreRecall, RecalledLore
 from app.module.knowledge.dependencies import (
     build_file_service,
     build_memory_service,
@@ -430,24 +433,52 @@ async def _conversation_contributor(
     user_id: int,
     conversation_id: int,
     quota: AccountQuotaService | None = None,
+    speaker: SpeakerOverride | None = None,
 ) -> CompanionContextContributorProtocol | None:
-    """Return the contributor for the companion frozen in one conversation."""
-    frozen = await CompanionContextRepository(
-        session,
-        user_id,
-    ).conversation_companion(conversation_id)
-    if frozen is None:
-        return None
-    companion_ref, locale = frozen
+    """Return the contributor for the conversation's current companion.
+
+    ``speaker`` names the new librarian on a switch turn, whose handoff is not
+    stored yet; the plain archive assistant (``ref`` ``None``) offers nothing.
+    """
+    if speaker is not None:
+        if speaker.ref is None:
+            return None
+        ref, name, locale = speaker.ref, speaker.name or speaker.ref, speaker.locale
+    else:
+        identity = await CompanionContextRepository(
+            session,
+            user_id,
+        ).conversation_identity(conversation_id)
+        if identity is None:
+            return None
+        ref, name, locale = identity
     return _ContextContributorAdapter(
         build_companion_context_contributor(
             state,
             session,
             user_id=user_id,
-            companion_ref=companion_ref,
+            companion_ref=ref,
             locale=normalize_locale(locale),
             quota=quota,
-        )
+        ),
+        owner=name or ref,
+    )
+
+
+def _own_memory(item: RecalledLore) -> OwnMemory:
+    kind: OwnMemoryKind = "personal"
+    if item.origin == "generated":
+        kind = "life_story"
+    elif item.kind == "world":
+        kind = "world"
+    return OwnMemory(
+        id=item.id,
+        weight=item.weight,
+        text=item.text,
+        kind=kind,
+        era=item.era,
+        years=item.years,
+        written_at=item.written_at,
     )
 
 
@@ -458,14 +489,52 @@ class _OwnMemoriesAdapter:
         self.recall = recall
         self.identity = identity
 
-    async def search_own(self, query: str, *, limit: int) -> list[OwnMemory]:
+    async def search_own(
+        self,
+        query: str,
+        *,
+        limit: int,
+        chronological: bool = False,
+    ) -> list[OwnMemory]:
         return [
-            OwnMemory(id=item.id, weight=item.weight, text=item.text)
-            for item in await self.recall.search_own(query, limit=limit)
+            _own_memory(item)
+            for item in await self.recall.search_own(
+                query,
+                limit=limit,
+                chronological=chronological,
+            )
         ]
 
-    async def relationship(self) -> RelationshipFacts | None:
-        return _relationship_facts(await self.recall.relationship())
+    async def life_stories(self) -> list[OwnMemory]:
+        return [_own_memory(item) for item in await self.recall.life_stories_own()]
+
+    async def timeline_own(
+        self,
+        *,
+        limit: int,
+        archive_year_start: int | None = None,
+    ) -> OwnTimelinePage:
+        page = await self.recall.timeline_own(limit=limit, year_start=archive_year_start)
+        return OwnTimelinePage(
+            memories=[_own_memory(item) for item in page.items],
+            total=page.total,
+            next_archive_year_start=page.next_year_start,
+        )
+
+    async def read_own(
+        self,
+        memory_id: str,
+        *,
+        neighbours: int,
+    ) -> OwnMemoryNeighbourhood | None:
+        read = await self.recall.read_own(memory_id, neighbours=neighbours)
+        if read is None:
+            return None
+        return OwnMemoryNeighbourhood(
+            target=_own_memory(read.target),
+            before=[_own_memory(item) for item in read.before],
+            after=[_own_memory(item) for item in read.after],
+        )
 
     async def guidance(self) -> str:
         return await self.recall.guidance()
@@ -482,7 +551,7 @@ async def _conversation_own_memories(
     conversation_id: int,
     quota: AccountQuotaService | None = None,
 ) -> CompanionOwnMemoriesProtocol | None:
-    """Return the frozen companion's own memories for ``recall_my_memories``."""
+    """Return the current companion's own memories for her own look-ups."""
     identity = await CompanionContextRepository(
         session,
         user_id,
@@ -504,8 +573,9 @@ async def _conversation_own_memories(
 class _ContextContributorAdapter:
     """Map the agent's context signal onto the companion slice's contributor."""
 
-    def __init__(self, contributor: CompanionContextContributor) -> None:
+    def __init__(self, contributor: CompanionContextContributor, *, owner: str) -> None:
         self.contributor = contributor
+        self.owner = owner
 
     async def contribute(self, signal: ContextSignal) -> list[ContextContribution]:
         recalled = await self.contributor.contribute(
@@ -514,9 +584,6 @@ class _ContextContributorAdapter:
             query=signal.query,
             offered=signal.offered_this_run,
         )
-        if not recalled:
-            return []
-        facts = _relationship_facts(await self.contributor.relationship())
         return [
             ContextContribution(
                 id=item.id,
@@ -524,21 +591,11 @@ class _ContextContributorAdapter:
                 text=item.text,
                 moment=item.moment,
                 guidance=item.guidance,
-                relationship=facts,
+                owner=self.owner,
+                kind=item.kind,
             )
             for item in recalled
         ]
-
-
-def _relationship_facts(value: Relationship | None) -> RelationshipFacts | None:
-    """Map the companion slice's relationship onto the agent's plain facts."""
-    if value is None:
-        return None
-    return RelationshipFacts(
-        first_met=value.first_met_at.date().isoformat() if value.first_met_at else None,
-        days_known=value.days_known,
-        conversations=value.conversations,
-    )
 
 
 class _MessageContextContributor:
@@ -558,6 +615,7 @@ class _MessageContextContributor:
                 user_id=self.user_id,
                 conversation_id=signal.conversation_id,
                 quota=AccountQuotaService(self.database, self.user_id),
+                speaker=signal.speaker,
             )
             if contributor is None:
                 return []
@@ -618,6 +676,27 @@ class _CompanionHandoff:
             return await CompanionContextRepository(session, self.user_id).guidance_version(
                 conversation_id
             )
+
+    async def relationship(self, conversation_id: int) -> RelationshipFacts | None:
+        """Return the current librarian's bond with this account, read fresh."""
+        async with self.database.user_session(self.user_id, self.role) as session:
+            identity = await CompanionContextRepository(
+                session,
+                self.user_id,
+            ).conversation_identity(conversation_id)
+            if identity is None:
+                return None
+            ref, name, _locale = identity
+            bond = await build_companion_story_service(
+                session,
+                user_id=self.user_id,
+                state=self.state,
+            ).bond(ref)
+        return RelationshipFacts(
+            companion_name=name or ref,
+            first_met_at=bond.first_met_at,
+            conversations=bond.conversations,
+        )
 
 
 class _CompanionRunObserver:

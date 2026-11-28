@@ -39,6 +39,7 @@ from app.module.companion.domain.story_domain import (
     StoryLocale,
     ToldRecord,
     custom_persona,
+    normalize_kind,
     normalize_themes,
     normalize_weight,
 )
@@ -105,6 +106,9 @@ def _fragment_from_row(row: CompanionLoreFragmentModel) -> LoreFragment:
         edited=row.edited,
         refs=tuple(_strings(getattr(row, "refs", None))),
         origin="user",
+        kind=normalize_kind(getattr(row, "kind", "personal")),
+        era=getattr(row, "era", None),
+        years=getattr(row, "years", None),
     )
 
 
@@ -134,6 +138,7 @@ def _generated_item(row: CompanionGeneratedStoryModel) -> StoryItem:
         themes=normalize_themes(_strings(row.themes)),
         weight=normalize_weight(row.weight),
         origin="generated",
+        written_at=row.created_at,
     )
 
 
@@ -296,6 +301,8 @@ class CompanionStoryService:
             user_items = tuple(
                 _fragment_from_row(row) for row in await self.repository.list_fragments(story.id)
             )
+        if user_items is not None and target.preset_id is not None:
+            user_items = await self._with_world_defaults(target, locale, user_items)
         base = user_items if user_items is not None else await self.default_fragments(
             target, locale
         )
@@ -307,6 +314,29 @@ class CompanionStoryService:
                 if row.locale == locale and not row.fragment_key.startswith("g-pending-")
             )
         return resolve_story_items(StoryLayers(user_items=base, generated_items=generated))
+
+    async def _with_world_defaults(
+        self,
+        target: StoryTarget,
+        locale: str,
+        user_items: tuple[StoryItem, ...],
+    ) -> tuple[StoryItem, ...]:
+        """Append the shared world knowledge to a copy made before it existed.
+
+        A copy-on-write copy taken before world knowledge shipped holds no
+        ``world`` rows. Until its next edit (which upgrades the copy, see
+        :meth:`_ensure_lore_copy`) the preset's world items are layered after
+        the account's own rows, so every librarian still knows the world.
+        """
+        if any(item.kind == "world" for item in user_items):
+            return user_items
+        own = {item.key for item in user_items}
+        world = tuple(
+            item
+            for item in await self.default_fragments(target, locale)
+            if item.kind == "world" and item.key not in own
+        )
+        return (*user_items, *world)
 
     async def persona(self, target: StoryTarget, locale: str) -> tuple[str, bool]:
         """Return the persona in effect and whether it is the default."""
@@ -564,21 +594,53 @@ class CompanionStoryService:
         if not story.lore_customized:
             defaults: Sequence[LoreFragment] = await self.default_fragments(target, locale)
             now = utcnow()
-            for position, fragment in enumerate(defaults):
-                await self.repository.add_fragment(
-                    story_id=story.id,
-                    fragment_key=fragment.key,
-                    text=fragment.text,
-                    themes=fragment.themes,
-                    weight=fragment.weight,
-                    position=position,
-                    edited=fragment.edited,
-                    now=now,
-                )
+            await self._copy_fragments(story.id, defaults, start=0, now=now)
             story.lore_customized = True
             story.updated_at = now
             await self.repository.flush()
-        return story, await self.repository.list_fragments(story.id)
+            return story, await self.repository.list_fragments(story.id)
+        rows = await self.repository.list_fragments(story.id)
+        if target.preset_id is not None and not any(
+            getattr(row, "kind", "personal") == "world" for row in rows
+        ):
+            # A copy taken before world knowledge shipped: add it now, so the
+            # account can edit it like the rest and reset drops it too.
+            own = {row.fragment_key for row in rows}
+            world = [
+                item
+                for item in await self.default_fragments(target, locale)
+                if item.kind == "world" and item.key not in own
+            ]
+            if world:
+                start = max((row.position for row in rows), default=-1) + 1
+                await self._copy_fragments(story.id, world, start=start, now=utcnow())
+                await self.repository.flush()
+                rows = await self.repository.list_fragments(story.id)
+        return story, rows
+
+    async def _copy_fragments(
+        self,
+        story_id: int,
+        fragments: Sequence[LoreFragment],
+        *,
+        start: int,
+        now: Any,
+    ) -> None:
+        for offset, fragment in enumerate(fragments):
+            await self.repository.add_fragment(
+                story_id=story_id,
+                fragment_key=fragment.key,
+                text=fragment.text,
+                themes=fragment.themes,
+                weight=fragment.weight,
+                position=start + offset,
+                edited=fragment.edited,
+                now=now,
+                kind=fragment.kind,
+                era=fragment.era,
+                years=fragment.years,
+                refs=fragment.refs,
+            )
 
     async def _drop_if_empty(self, story: CompanionStoryModel) -> None:
         if story.persona is None and not story.lore_customized:

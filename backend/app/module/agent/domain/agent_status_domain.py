@@ -27,9 +27,16 @@ withheld.
 
 The block is strict XML: one ``<agent_status>`` root, escaped attribute values
 and text, and only element children.
+
+A conversation whose current speaker is a librarian also carries one
+``<relationship>`` child: who she is (``of``), the local date they first met,
+the calendar days since then in the person's own timezone, and how many
+conversations they have had. These numbers change every day, so they are never
+frozen into an appended block; they are recomputed for every request here.
 """
 
 from dataclasses import dataclass
+from datetime import UTC, date, datetime, tzinfo
 
 from app.module.agent.domain.xml_domain import attributes, xml_text
 
@@ -96,8 +103,69 @@ ATTRIBUTE_DESCRIPTIONS: tuple[tuple[str, str], ...] = (
         "tool list describes them. Do not call them; say so if the user needs one.",
     ),
 )
+# The <relationship> child, explained once in the frozen guide.
+RELATIONSHIP_DESCRIPTION = (
+    "A <relationship> child appears when a librarian is speaking. of is her name; "
+    "first_met_date is the person's local date of your first conversation "
+    "(absent before you have finished one); days_known is how many calendar days "
+    "have passed since then in the person's own timezone (0 on the day you met); "
+    "conversation_count is how many conversations you have had together. They "
+    "are recomputed for every request, so trust them over any count in an older "
+    "message, and let them inform how much you share, never how you address the "
+    "person."
+)
 AGENT_STATUS_SECTION_NAME = "agent_status_guide"
 AGENT_STATUS_SECTION_TITLE = "The <agent_status> block"
+
+
+@dataclass(frozen=True)
+class RelationshipStatus:
+    """The current librarian and the person, as of this request."""
+
+    of: str
+    conversation_count: int
+    first_met_date: date | None = None
+    days_known: int | None = None
+
+
+def relationship_status(
+    *,
+    of: str,
+    first_met_at: datetime | None,
+    conversation_count: int,
+    now: datetime,
+    tz: tzinfo,
+) -> RelationshipStatus:
+    """Return the relationship as of ``now``, counting calendar days in ``tz``.
+
+    Both instants become the person's local dates, so meeting yesterday evening
+    is one day ago this morning (not zero whole 24-hour periods).
+    """
+    if first_met_at is None:
+        return RelationshipStatus(of=of, conversation_count=max(0, conversation_count))
+    met = first_met_at if first_met_at.tzinfo else first_met_at.replace(tzinfo=UTC)
+    current = now if now.tzinfo else now.replace(tzinfo=UTC)
+    met_date = met.astimezone(tz).date()
+    days = max(0, (current.astimezone(tz).date() - met_date).days)
+    return RelationshipStatus(
+        of=of,
+        conversation_count=max(0, conversation_count),
+        first_met_date=met_date,
+        days_known=days,
+    )
+
+
+def render_relationship(status: RelationshipStatus) -> str:
+    """Render the self-closing ``<relationship>`` child (sorted attributes)."""
+    values: dict[str, int | str] = {
+        "of": status.of,
+        "conversation_count": status.conversation_count,
+    }
+    if status.first_met_date is not None:
+        values["first_met_date"] = status.first_met_date.isoformat()
+    if status.days_known is not None:
+        values["days_known"] = status.days_known
+    return f"<relationship{attributes(values, sort_keys=True)} />"
 
 
 @dataclass(frozen=True)
@@ -123,14 +191,17 @@ class AgentStatus:
     # metadata. Present on every request whose context replays such a wrapper,
     # so it never fades the way a one-time handoff note does.
     speaker_rule: str | None = None
+    # The current librarian's relationship with the person, recomputed per
+    # request (``None`` for the plain archive assistant).
+    relationship: RelationshipStatus | None = None
 
 
 def render_agent_status(status: AgentStatus) -> str:
     """Render the one trailing system message with the current runtime limits.
 
     Sorted, escaped attributes sit on the root; the optional children are the
-    ``<retry_notice>`` and ``<speaker_rule>``. Without children the root is
-    self-closing.
+    ``<retry_notice>``, ``<speaker_rule>``, and ``<relationship>``. Without
+    children the root is self-closing.
     """
     values: dict[str, int | str] = {
         TOOL_RESULT_TEXT_MAX_CHARS: status.tool_result_text_max_chars,
@@ -155,6 +226,8 @@ def render_agent_status(status: AgentStatus) -> str:
         children.append(status.retry_notice)
     if status.speaker_rule:
         children.append(f"<speaker_rule>{xml_text(status.speaker_rule)}</speaker_rule>")
+    if status.relationship is not None:
+        children.append(render_relationship(status.relationship))
     if not children:
         return f"{opening} />"
     return "\n".join([f"{opening}>", *(f"  {child}" for child in children), "</agent_status>"])
@@ -173,6 +246,7 @@ def agent_status_guide() -> dict[str, str]:
         "what to do differently. A <speaker_rule> child explains the reply wrapper "
         "on past replies."
     )
+    lines.append(f"- {RELATIONSHIP_DESCRIPTION}")
     return {
         "name": AGENT_STATUS_SECTION_NAME,
         "title": AGENT_STATUS_SECTION_TITLE,
@@ -220,15 +294,19 @@ __all__ = [
     "CONTEXT_WINDOW_LIMIT_TOKENS",
     "CONTEXT_WINDOW_REMAINING_TOKENS",
     "CONTEXT_WINDOW_USED_ESTIMATED_TOKENS",
+    "RELATIONSHIP_DESCRIPTION",
     "REPLY_OUTPUT_MAX_TOKENS",
     "TOKENS_UNTIL_AUTO_COMPACTION",
     "TOOL_RESULT_TEXT_MAX_CHARS",
     "UNAVAILABLE_TOOL_NAMES",
     "USER_VIEWED_APP_PAGE_TEXT_MAX_CHARS",
     "AgentStatus",
+    "RelationshipStatus",
     "agent_status_guide",
+    "relationship_status",
     "render_agent_status",
     "render_context_overflow_notice",
     "render_invalid_arguments_notice",
     "render_output_limit_notice",
+    "render_relationship",
 ]

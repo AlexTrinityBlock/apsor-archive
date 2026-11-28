@@ -1,5 +1,6 @@
 """Validated argument models for every agent tool."""
 
+import re
 from datetime import datetime
 from typing import Any, Literal
 
@@ -280,6 +281,96 @@ class RecallMyMemoriesArgs(_ToolArgs):
         le=5,
         description="Maximum memories to return for each scope.",
     )
+
+
+MemoryScope = Literal["archive", "self"]
+SCOPE_DESCRIPTION = (
+    'Whose memory to read. "archive" (the default) reads the person\'s own '
+    'archive exactly as without this argument. "self" reads only your own '
+    "memories as the librarian: your own life, the world knowledge every "
+    "librarian carries, the life stories written for this person, and your own "
+    "past replies to them. Self results are your memories, never archive "
+    "evidence: they carry no citation labels and must not be cited."
+)
+# The Archive's calendar, for the self timeline (the first lamp is Year 0; the
+# present is Year 212; older years are negative).
+ARCHIVE_YEAR_MIN = -5000
+ARCHIVE_YEAR_MAX = 5000
+SELF_MEMORY_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
+
+
+def _scope_field() -> Any:
+    return Field(default="archive", description=SCOPE_DESCRIPTION)
+
+
+class SearchKnowledgeScopedArgs(SearchKnowledgeArgs):
+    """Arguments for hybrid search of the archive, or of your own memories."""
+
+    scope: MemoryScope = _scope_field()
+
+
+class ReadTimelineScopedArgs(ReadTimelineArgs):
+    """Arguments for the sparse timeline of the archive, or of your own memories."""
+
+    scope: MemoryScope = _scope_field()
+    archive_year_start: int | None = Field(
+        default=None,
+        ge=ARCHIVE_YEAR_MIN,
+        le=ARCHIVE_YEAR_MAX,
+        description=(
+            "Only with scope self: list your lore from this Archive year on. "
+            "Archive years count from the first lamp in the Reading Hall (Year 0); "
+            "the present is Year 212 and earlier years are negative. Omit it to "
+            "start at the beginning; a cut-off result names the year to continue "
+            "from."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _archive_year_needs_self(self) -> "ReadTimelineScopedArgs":
+        if self.archive_year_start is not None and self.scope != "self":
+            raise ValueError("archive_year_start is only valid with scope self.")
+        return self
+
+
+class ReadMemoryScopedArgs(ReadMemoryArgs):
+    """Arguments for reading one archive memory, or one of your own memories."""
+
+    memory_id: int | str = Field(  # type: ignore[assignment]
+        description=(
+            "With scope archive: the memory number, as in [memory:id]. With scope "
+            "self: the id of one of your own memories exactly as a self result "
+            "shows it (for example vellum-012 or world-031)."
+        ),
+    )
+    scope: MemoryScope = _scope_field()
+
+    @model_validator(mode="after")
+    def _memory_id_matches_scope(self) -> "ReadMemoryScopedArgs":
+        value = self.memory_id
+        if self.scope == "archive":
+            if isinstance(value, str):
+                if not value.strip().isdigit():
+                    raise ValueError(
+                        "With scope archive, memory_id is a memory number; use scope "
+                        "self for one of your own memories."
+                    )
+                value = int(value.strip())
+            if value <= 0:
+                raise ValueError("memory_id must be greater than 0.")
+            self.memory_id = value
+            return self
+        text = str(value).strip()
+        if not re.fullmatch(SELF_MEMORY_ID_PATTERN, text):
+            raise ValueError("With scope self, memory_id is an id shown in a self result.")
+        self.memory_id = text
+        return self
+
+
+class HistoryMessageScopedArgs(HistoryMessageArgs):
+    """Arguments for reading one past message, or one of your own past replies."""
+
+    scope: MemoryScope = _scope_field()
 
 
 class CompanionActionArgs(_ToolArgs):

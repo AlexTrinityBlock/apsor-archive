@@ -10,6 +10,30 @@ class AgentCompanionUnavailableError(AgentError):
         super().__init__("This conversation has no companion, so there are no own memories.")
 
 
+class AgentSelfScopeUnavailableError(AgentError):
+    def __init__(self) -> None:
+        super().__init__(
+            'scope "self" reads a librarian\'s own memories, but no librarian is '
+            'speaking in this conversation now. Use scope "archive".'
+        )
+
+
+class AgentSelfMemoryNotFoundError(AgentError):
+    def __init__(self, memory_id: str) -> None:
+        super().__init__(
+            f"You have no memory with id {memory_id!r}; use an id exactly as a "
+            'scope "self" result shows it.'
+        )
+
+
+class AgentNotOwnReplyError(AgentError):
+    def __init__(self, entry_id: int) -> None:
+        super().__init__(
+            f'Message {entry_id} is not one of your own replies; scope "self" reads '
+            'only replies you said. Use scope "archive" for other messages.'
+        )
+
+
 class AgentConversationNotFoundError(AgentError):
     def __init__(self, conversation_id: int) -> None:
         super().__init__(f"Agent conversation {conversation_id} was not found.")
