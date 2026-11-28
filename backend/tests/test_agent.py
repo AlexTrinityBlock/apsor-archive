@@ -907,9 +907,15 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     assert final_request.messages[4]["tool_call_id"] == "call_search_1"
     assert final_request.messages[5]["tool_calls"][0]["id"] == "call_read_1"
     assert final_request.messages[6]["tool_call_id"] == "call_read_1"
-    assert final_request.messages[7]["content"] == final_answer
+    # The conversation froze the default companion, so every replayed reply
+    # carries who said it.
+    assert final_request.messages[7]["content"] == (
+        f'<reply speaker="Vellum">\n{final_answer}\n</reply>'
+    )
     assert final_request.messages[8]["content"].startswith(second_question)
-    assert final_request.messages[9]["content"] == second_answer
+    assert final_request.messages[9]["content"] == (
+        f'<reply speaker="Vellum">\n{second_answer}\n</reply>'
+    )
     assert final_request.messages[10]["content"].startswith(
         f'<page_context key="{SECOND_PAGE_KEY}"'
     )
