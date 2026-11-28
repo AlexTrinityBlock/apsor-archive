@@ -4,19 +4,56 @@
 
 ## Quick start
 
-### Docker Compose (production)
+Apsor Archive runs on one machine with Docker Compose. You need
+[Docker](https://docs.docker.com/get-docker/) (with the `docker compose`
+command) and about 4 GB of free memory. You can reach it in one of two ways:
 
-The production stack is **Cloudflare Tunnel → Caddy → API + ingestion worker**,
-with PostgreSQL, Valkey, RabbitMQ, and (by default) a bundled RustFS object
-store on the private Compose network. It publishes no host port.
+- **At home only**: open it from the computers and phones on your home
+  network. You need no domain name and no outside account. See
+  [Home network](#home-network-no-tunnel).
+- **From anywhere**: put it on the internet through a Cloudflare Tunnel. Your
+  router stays closed and needs no port forwarding. See
+  [Cloudflare Tunnel](#cloudflare-tunnel).
 
-Run the setup wizard instead of writing environment variables by hand:
+Both start the same way:
 
-```bash
-./start.sh setup        # or: make setup
-mkdir -p data && sudo chown -R 10001:10001 data
-docker compose up -d --build
-```
+1. Download the code and run the setup wizard. It asks a few questions and
+   writes the settings and secret files for you.
+
+   ```bash
+   git clone https://github.com/AlexTrinityBlock/apsor-archive.git
+   cd apsor-archive
+   ./start.sh setup        # or: make setup
+   ```
+
+2. Create the data folder and hand it to the container user:
+
+   ```bash
+   mkdir -p data && sudo chown -R 10001:10001 data
+   ```
+
+3. Start it. At home:
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+   ```
+
+   With a Cloudflare Tunnel:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+4. Open the address in your browser and create the root account. The root
+   account then adds everyone else from **Accounts** and an AI provider from
+   **Settings**.
+
+### What the setup wizard does
+
+The stack is **Caddy → API + ingestion worker**, with PostgreSQL, Valkey,
+RabbitMQ, and (by default) a bundled RustFS object store on the private Compose
+network. With a tunnel, `cloudflared` sits in front of Caddy and no host port is
+published; the home-network override publishes only Caddy's port 8080.
 
 The wizard asks for the public hostname, the storage backend (bundled
 **RustFS** by default, or Cloudflare R2, or any S3-compatible endpoint, or local
@@ -28,7 +65,7 @@ and prints the `sudo chgrp` commands the containers need to read the secret
 files. `./setup.sh --defaults` runs the same flow non-interactively (production
 with RustFS); add `--dev` for a development `.env`.
 
-Point the Cloudflare Tunnel public hostname at **HTTP `caddy:80`**, then open
+With a tunnel, point its public hostname at **HTTP `caddy:80`**, then open
 `https://$APSOR_PUBLIC_HOST`. Put `APSOR_PUBLIC_HOST` in `.env` so restarts keep
 the host matcher. The first visit asks you to create the root account. The root
 can then create normal accounts from **Accounts**; each new account receives a
@@ -184,25 +221,17 @@ session cookie work over plain HTTP. Set `APSOR_LOCAL_PORT` in `.env` to use a
 different port. Use the Cloudflare Tunnel for anything reachable from the
 internet.
 
-### Docker Swarm
+### Updating
 
-`docker-stack.yml` runs the same services on a single-node Swarm. Swarm does not
-build images and does not read `.env`, so build with Compose first and load
-`.env` into the shell:
+Make a backup first (see [Backups](cloudflare-tunnel.md#7-backups)). Then pull
+the new code and run the same start command you used to install. Compose
+rebuilds the images, and the API applies any database changes when it starts:
 
 ```bash
-./start.sh setup                     # once: writes .env and the secret files
-docker compose build                 # tags apsor-archive-api, -worker, -caddy and -db
-docker swarm init                    # once, if this machine is not a manager yet
-set -a; . ./.env; set +a
-docker stack deploy -c docker-stack.yml apsor
-docker stack services apsor          # watch the services come up
+git pull
+docker compose up -d --build
+# at home: docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 ```
 
-Every service is pinned to the manager node because the archive data, the
-`.secrets/` folder and the broker config are bind mounts on that machine.
-`depends_on` is ignored by Swarm, so the API and worker simply restart until
-PostgreSQL is ready (usually within a minute). RustFS is always part of the
-stack; if you store files in Cloudflare R2 or another S3 service, run
-`docker service scale apsor_rustfs=0`. To update, pull the new code, run
-`docker compose build` again, then repeat the `docker stack deploy` line.
+To stop everything and keep your data, run `docker compose down` (at home, add
+the same two `-f` options). Never add `-v`: it deletes the database volume.

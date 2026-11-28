@@ -5,7 +5,7 @@
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-171717" alt="MIT 许可"></a>
     <img src="https://img.shields.io/badge/self--hosted-yes-171717" alt="自托管">
-    <img src="https://img.shields.io/badge/docker-compose%20%7C%20swarm-2496ED?logo=docker&amp;logoColor=white" alt="Docker Compose 或 Swarm">
+    <img src="https://img.shields.io/badge/docker-compose-2496ED?logo=docker&amp;logoColor=white" alt="Docker Compose">
     <img src="https://img.shields.io/badge/languages-EN%20%C2%B7%20%E7%B9%81%E4%B8%AD%20%C2%B7%20%E7%AE%80%E4%B8%AD-171717" alt="英文、繁体中文、简体中文">
   </p>
   <p><a href="README.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <strong>简体中文</strong></p>
@@ -108,19 +108,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 **安全地放上互联网：**在设置向导中粘贴 Cloudflare Tunnel 令牌，然后执行 `docker compose up -d --build`。
 不需要开放任何端口，详见 [Cloudflare Tunnel 指南](docs/cloudflare-tunnel.md)（英文）。
 
-<details>
-<summary><b>Docker Swarm</b></summary>
-
-```bash
-./start.sh setup
-docker compose build
-docker swarm init                 # 只需一次
-set -a; . ./.env; set +a          # Swarm 不会自己读取 .env
-docker stack deploy -c docker-stack.yml apsor
-```
-
-详见 [docs/zh-CN/deployment.md](docs/zh-CN/deployment.md#docker-swarm)。
-</details>
+一步步的安装、更新与停止说明：[docs/zh-CN/deployment.md](docs/zh-CN/deployment.md)。
 
 ## 配置一览
 
@@ -178,7 +166,7 @@ docker stack deploy -c docker-stack.yml apsor
 
 | | |
 | --- | --- |
-| [部署](docs/zh-CN/deployment.md) | Compose、Swarm、家庭网络、存储、升级 |
+| [部署](docs/zh-CN/deployment.md) | 一步步安装、家庭网络、Cloudflare Tunnel、存储、更新 |
 | [配置](docs/zh-CN/configuration.md) | 提供商、每个账号的模型、Agent 与摄取设置 |
 | [功能详解](docs/zh-CN/features.md) | 文件库、记忆、对话、已保存的问题、账号 |
 | [系统架构](docs/zh-CN/architecture.md) | 技术栈、检索如何工作、数据模型 |

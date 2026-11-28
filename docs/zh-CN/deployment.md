@@ -4,19 +4,52 @@
 
 ## 快速开始
 
-### Docker Compose（生产环境）
+Apsor Archive 用 Docker Compose 在一台机器上运行。你需要
+[Docker](https://docs.docker.com/get-docker/)（含 `docker compose` 命令），以及
+大约 4 GB 的可用内存。你可以用下列两种方式之一访问它：
 
-生产栈是 **Cloudflare Tunnel → Caddy → API + 摄取 worker**，并在私有的 Compose
-网络上运行 PostgreSQL、Valkey、RabbitMQ，以及（默认）随附的 RustFS 对象存储。
-它不发布任何主机端口。
+- **只在家里用**：从家庭网络里的电脑和手机打开。不需要域名，也不需要其他外部
+  账户。请见[家庭网络](#家庭网络不使用-tunnel)。
+- **从任何地方用**：通过 Cloudflare Tunnel 放到互联网上。路由器保持关闭，
+  不需要设置端口转发。请见 [Cloudflare Tunnel](#cloudflare-tunnel)。
 
-请运行设置向导，而不是手动编写环境变量：
+两种方式的开头步骤都一样：
 
-```bash
-./start.sh setup        # or: make setup
-mkdir -p data && sudo chown -R 10001:10001 data
-docker compose up -d --build
-```
+1. 下载代码并运行设置向导。它会问你几个问题，然后替你写好设置和机密文件。
+
+   ```bash
+   git clone https://github.com/AlexTrinityBlock/apsor-archive.git
+   cd apsor-archive
+   ./start.sh setup        # or: make setup
+   ```
+
+2. 创建数据文件夹，并把它交给容器用户：
+
+   ```bash
+   mkdir -p data && sudo chown -R 10001:10001 data
+   ```
+
+3. 启动。在家使用：
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+   ```
+
+   使用 Cloudflare Tunnel：
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+4. 在浏览器中打开地址并创建 root 账户。之后由 root 账户从 **账户** 添加其他人，
+   并从 **设置** 添加 AI 提供商。
+
+### 设置向导做了什么
+
+整个栈是 **Caddy → API + 摄取 worker**，并在私有的 Compose 网络上运行
+PostgreSQL、Valkey、RabbitMQ，以及（默认）随附的 RustFS 对象存储。使用 Tunnel
+时，`cloudflared` 位于 Caddy 前方，不发布任何主机端口；家庭网络覆盖文件只发布
+Caddy 的 8080 端口。
 
 向导会询问公开主机名、存储后端（默认为随附的 **RustFS**，也可选 Cloudflare R2、
 任何 S3 兼容端点或本地磁盘）、会话时长、可选的 DeepSeek 密钥，以及 Cloudflare
@@ -26,7 +59,7 @@ Tunnel 令牌。它会写出非机密的 `.env`，生成 RustFS 与 RabbitMQ 凭
 `./setup.sh --defaults` 以非交互方式运行同一流程（生产环境搭配 RustFS）；加上
 `--dev` 则写出开发用的 `.env`。
 
-把 Cloudflare Tunnel 的公开主机指向 **HTTP `caddy:80`**，然后打开
+使用 Tunnel 时，把 Cloudflare Tunnel 的公开主机指向 **HTTP `caddy:80`**，然后打开
 `https://$APSOR_PUBLIC_HOST`。请把 `APSOR_PUBLIC_HOST` 放进 `.env`，重启后
 才能保留主机匹配设置。首次访问会要求创建 root 账户。root 随后可以从
 **账户** 创建普通账户；每个新账户会收到一次性临时密码，并必须在首次登录时
@@ -171,22 +204,17 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 `docker-compose.local.yml` 会关闭 Tunnel 连接器，并让登录 Cookie 在普通 HTTP 下也能工作。
 想更换端口，在 `.env` 中设置 `APSOR_LOCAL_PORT`。凡是会从互联网访问的部署，都请改用 Cloudflare Tunnel。
 
-### Docker Swarm
+### 更新
 
-`docker-stack.yml` 会在单节点 Swarm 上运行同一组服务。Swarm 不会自己构建镜像，
-也不会读取 `.env`，所以要先用 Compose 构建，再把 `.env` 载入 shell：
+请先备份（见英文指南的 [Backups](../cloudflare-tunnel.md#7-backups)）。然后拉取新
+代码，并运行你安装时用的同一条启动命令。Compose 会重新构建镜像，API 启动时会
+自动应用数据库变更：
 
 ```bash
-./start.sh setup                     # 只需一次：写入 .env 和 secret 文件
-docker compose build                 # 生成 apsor-archive-api、-worker、-caddy 和 -db 镜像
-docker swarm init                    # 只需一次，如果这台机器还不是 manager
-set -a; . ./.env; set +a
-docker stack deploy -c docker-stack.yml apsor
-docker stack services apsor          # 查看服务逐个启动
+git pull
+docker compose up -d --build
+# 在家使用时：docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 ```
 
-所有服务都固定在 manager 节点上，因为档案馆数据、`.secrets/` 目录和消息队列配置，
-都是挂载自这台机器的路径。Swarm 会忽略 `depends_on`，所以 API 和 worker 会自动重启，
-直到 PostgreSQL 就绪（通常一分钟内）。RustFS 始终包含在 stack 中；如果你的文件存放在
-Cloudflare R2 或其他 S3 服务，执行 `docker service scale apsor_rustfs=0` 即可。
-更新时，拉取新代码，再执行一次 `docker compose build`，然后重新运行 `docker stack deploy` 那一行。
+想停止所有服务并保留数据，运行 `docker compose down`（在家使用时，加上同样的两个
+`-f` 选项）。千万不要加 `-v`：它会删除数据库卷。
