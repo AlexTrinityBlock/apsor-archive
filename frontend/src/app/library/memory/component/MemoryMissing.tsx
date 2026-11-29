@@ -9,7 +9,7 @@ import { useI18n } from "../../../i18n";
 import { MemoryEmptyState } from "./MemoryStates";
 import {
   libraryMemoriesUrl,
-  libraryNewMemoryUrl,
+  writeMemoryUrl,
 } from "../../../../lib/library-url";
 
 interface MemoryMissingProps {
@@ -62,7 +62,7 @@ export function MemoryMissing({ memoryId, invalid = false }: MemoryMissingProps)
               {t("memory.missing.browseVault")}
               <Icon name="arrow-right" size={15} />
             </ButtonLink>
-            <ButtonLink to={libraryNewMemoryUrl()} variant="ghost" size="sm">
+            <ButtonLink to={writeMemoryUrl()} variant="ghost" size="sm">
               {t("memory.missing.pressNew")}
             </ButtonLink>
           </>

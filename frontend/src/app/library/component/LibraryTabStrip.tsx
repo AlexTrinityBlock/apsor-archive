@@ -1,13 +1,12 @@
 import { useGetStats } from "../../generated-apis-types/system/system";
 import { useI18n, type TranslationKey } from "../../i18n";
 
-export type LibraryCollection = "files" | "media" | "memories";
+export type LibraryCollection = "files" | "memories";
 
 interface LibraryTabStripProps {
   readonly active: LibraryCollection;
   /** Counts for the current folder listing; omitted while loading. */
   readonly fileCount?: number | null;
-  readonly mediaCount?: number | null;
   readonly onSelect: (collection: LibraryCollection) => void;
 }
 
@@ -16,7 +15,6 @@ const TABS: readonly {
   readonly labelKey: TranslationKey;
 }[] = [
   { collection: "files", labelKey: "library.toolbar.filesTab" },
-  { collection: "media", labelKey: "library.toolbar.mediaTab" },
   { collection: "memories", labelKey: "library.toolbar.memoriesTab" },
 ];
 
@@ -26,13 +24,12 @@ export function libraryTabId(collection: LibraryCollection): string {
 }
 
 /**
- * Files · Media · Memories. Files and Media share one folder listing; Memories
- * is a separate collection, so its count comes from the archive statistics.
+ * Files · Memories. Files counts the current folder listing; Memories is a
+ * separate collection, so its count comes from the archive statistics.
  */
 export function LibraryTabStrip({
   active,
   fileCount,
-  mediaCount,
   onSelect,
 }: LibraryTabStripProps) {
   const { t, formatNumber } = useI18n();
@@ -40,7 +37,6 @@ export function LibraryTabStrip({
   const memoryCount = stats.data?.memory_count ?? null;
   const counts: Record<LibraryCollection, number | null | undefined> = {
     files: fileCount,
-    media: mediaCount,
     memories: memoryCount,
   };
 

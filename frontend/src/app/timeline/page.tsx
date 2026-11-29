@@ -22,12 +22,19 @@ import {
   MemoryEditDialog,
   type MemoryActionTarget,
 } from "../component/memory/MemoryActionDialogs";
+import { WriteMemoryDialog } from "../component/memory/WriteMemoryDialog";
 import { useListMemories } from "../generated-apis-types/memories/memories";
 import {
   getReadTimelineQueryOptions,
   useReadTimeline,
 } from "../generated-apis-types/timeline/timeline";
 import { useI18n, type Translate } from "../i18n";
+import {
+  WRITE_MEMORY_PARAM,
+  WRITE_MEMORY_VALUE,
+  clearWriteMemoryRequest,
+  readWriteMemoryRequest,
+} from "../../lib/library-url";
 
 import { TimelineControls } from "./component/TimelineControls";
 import { TimelineDensity } from "./component/TimelineDensity";
@@ -346,6 +353,20 @@ export function TimelinePage() {
     [setSearchParams],
   );
 
+  // The Write memory dialog lives in the URL (`?write=memory[&supersedes=…]`)
+  // so the retired new-memory page and other surfaces can deep-link into it.
+  const writeRequest = readWriteMemoryRequest(searchParams);
+  const openWriteMemory = useCallback(() => {
+    updateParams((next) => {
+      next.set(WRITE_MEMORY_PARAM, WRITE_MEMORY_VALUE);
+    });
+  }, [updateParams]);
+  const closeWriteMemory = useCallback(() => {
+    setSearchParams((previous) => clearWriteMemoryRequest(previous), {
+      replace: true,
+    });
+  }, [setSearchParams]);
+
   const handleAnchorChange = (date: Date) => {
     updateParams((next) => writeWindowParams(next, date, range, includeHistory));
   };
@@ -578,6 +599,7 @@ export function TimelinePage() {
       <TimelineHeader
         rangeLabel={rangeLabel}
         isFetching={timeline.isFetching || awaitingAnchor}
+        onWriteMemory={openWriteMemory}
       />
       <TimelineControls
         anchor={anchor}
@@ -614,6 +636,13 @@ export function TimelinePage() {
         })}
       </div>
 
+      {writeRequest ? (
+        <WriteMemoryDialog
+          initialSupersedes={writeRequest.supersedes}
+          afterSave="stay"
+          onClose={closeWriteMemory}
+        />
+      ) : null}
       {editTarget ? (
         <MemoryEditDialog
           memory={editTarget}

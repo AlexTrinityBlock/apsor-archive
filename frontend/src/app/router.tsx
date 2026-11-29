@@ -163,17 +163,18 @@ function LegacyMemoryRedirect() {
   return <Navigate to={to} state={location.state} replace />;
 }
 
+/** The Media gallery was folded into Files; old media links open the file. */
 function ViewerMediaRedirect() {
   const { mediaId } = useParams<{ mediaId: string }>();
   const location = useLocation();
   const id = viewerFileTarget(mediaId);
   if (id === null) {
-    return <Navigate to="/library/media" replace />;
+    return <Navigate to="/library" replace />;
   }
   const params = new URLSearchParams(location.search);
   return (
     <Navigate
-      to={libraryFileUrl(id, "media", {
+      to={libraryFileUrl(id, "files", {
         chunk: params.get("chunk"),
         mode: params.get("mode"),
       })}
@@ -205,7 +206,7 @@ export const router = createBrowserRouter([
           { path: "timeline", element: <TimelinePage /> },
           { path: "library/*", element: <LibraryPage /> },
           { path: "tree", element: <Navigate to="/library" replace /> },
-          { path: "media", element: <RedirectWithQuery to="/library/media" /> },
+          { path: "media", element: <RedirectWithQuery to="/library" /> },
           { path: "memory", element: <LegacyMemoryRedirect /> },
           { path: "memory/*", element: <LegacyMemoryRedirect /> },
           { path: "chat", element: <ChatEntry /> },

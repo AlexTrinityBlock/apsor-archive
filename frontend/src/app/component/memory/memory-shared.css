@@ -1,6 +1,6 @@
 /*
- * Memory surfaces shared by Library and Timeline: status pills and the edit /
- * deprecate dialog forms. Imported by the components that render them, so the
+ * Memory surfaces shared by Library and Timeline: status pills, the Write
+ * memory dialog, and the edit / deprecate dialog forms. Imported by the components that render them, so the
  * styles load with whichever workspace uses them first.
  */
 
@@ -98,4 +98,102 @@
   color: var(--accent-vermilion);
   font-size: 10.5px;
   line-height: 1.5;
+}
+
+/* --------------------------------------------------------------------------
+   Write memory dialog
+   -------------------------------------------------------------------------- */
+
+.memory-write {
+  gap: 16px;
+  min-width: 0;
+}
+
+.memory-write__hint {
+  color: var(--mono-muted);
+  font-family: var(--mono-font-mono);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.memory-write__content {
+  min-height: 180px;
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.memory-write__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.memory-write__count {
+  margin-left: auto;
+  color: var(--mono-muted);
+  font-family: var(--mono-font-mono);
+  font-size: 10px;
+}
+
+.memory-write__count.is-near-limit {
+  color: var(--accent-seal);
+  font-weight: 700;
+}
+
+.memory-write__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.memory-write__grid .input {
+  min-width: 0;
+}
+
+.memory-write__deprecations {
+  padding: 10px 12px;
+  background: var(--mono-card-bg);
+  border: 0.7px solid var(--mono-grid);
+  border-radius: 3px;
+}
+
+.memory-write__deprecations p {
+  margin: 0 0 8px;
+  color: var(--mono-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.memory-write__deprecations ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.memory-write__deprecations li {
+  padding: 3px 8px;
+  color: var(--accent-seal);
+  font-family: var(--mono-font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  border: 0.7px solid rgba(200, 75, 49, 0.3);
+  border-radius: 3px;
+}
+
+@media (max-width: 560px) {
+  .memory-write__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 16px keeps iOS from zooming into the field on focus. */
+  .memory-write__content,
+  .memory-write__grid .input {
+    font-size: 16px;
+  }
 }

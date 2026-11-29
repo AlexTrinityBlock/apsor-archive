@@ -21,18 +21,16 @@ import {
   MemoryDeprecateDialog,
   MemoryEditDialog,
 } from "../../../component/memory/MemoryActionDialogs";
+import { WriteMemoryDialog } from "../../../component/memory/WriteMemoryDialog";
 import { MemoryMissing } from "./MemoryMissing";
 import { RelatedMemories } from "./RelatedMemories";
 import { MemoryErrorState, MemorySkeleton } from "./MemoryStates";
 import { MemoryStatus } from "../../../component/memory/MemoryStatus";
-import {
-  parseMemorySaveReceipt,
-  type MemorySaveReceipt,
-} from "./helpers";
+import { parseMemorySaveReceipt } from "./helpers";
+import type { MemorySaveReceipt } from "../../../component/memory/write-memory";
 import {
   libraryMemoriesUrl,
   libraryMemoryUrl,
-  libraryNewMemoryUrl,
 } from "../../../../lib/library-url";
 
 interface MemoryReadViewProps {
@@ -344,8 +342,10 @@ function Chain({ data }: { readonly data: MemoryReadSchema }) {
   );
 }
 
+/** Supersede in place: the Write memory dialog opens pre-filled with this id. */
 function SupersedeAction({ target }: { readonly target: MemorySchema }) {
   const { t } = useI18n();
+  const [writing, setWriting] = useState(false);
 
   if (target.status !== "active") {
     return (
@@ -361,14 +361,24 @@ function SupersedeAction({ target }: { readonly target: MemorySchema }) {
     );
   }
   return (
-    <ButtonLink
-      to={libraryNewMemoryUrl([target.memory_id])}
-      variant="primary"
-      size="sm"
-    >
-      <Icon name="branch" size={15} />
-      {t("memory.reader.supersede.action")}
-    </ButtonLink>
+    <>
+      <Button
+        variant="primary"
+        size="sm"
+        onClick={() => setWriting(true)}
+        aria-haspopup="dialog"
+      >
+        <Icon name="branch" size={15} />
+        {t("memory.reader.supersede.action")}
+      </Button>
+      {writing ? (
+        <WriteMemoryDialog
+          initialSupersedes={String(target.memory_id)}
+          afterSave="open"
+          onClose={() => setWriting(false)}
+        />
+      ) : null}
+    </>
   );
 }
 

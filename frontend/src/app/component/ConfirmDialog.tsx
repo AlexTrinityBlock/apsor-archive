@@ -17,6 +17,8 @@ interface ConfirmDialogProps {
   readonly children: ReactNode;
   readonly actions: ReactNode;
   readonly onClose: () => void;
+  /** `md` widens the panel for a compose form; confirmations stay `sm`. */
+  readonly size?: "sm" | "md";
 }
 
 const FOCUSABLE =
@@ -35,6 +37,7 @@ export function ConfirmDialog({
   children,
   actions,
   onClose,
+  size = "sm",
 }: ConfirmDialogProps) {
   const { t } = useI18n();
   const titleId = useId();
@@ -117,7 +120,7 @@ export function ConfirmDialog({
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
-        className="modal-dialog modal-dialog--sm"
+        className={`modal-dialog modal-dialog--${size}`}
       >
         <header className="modal-head">
           <div className="settings-dialog__heading">

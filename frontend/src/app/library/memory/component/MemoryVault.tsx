@@ -34,7 +34,7 @@ import { MemoryStatus } from "../../../component/memory/MemoryStatus";
 import { splitMemoryPreview } from "./helpers";
 import {
   libraryMemoryUrl,
-  libraryNewMemoryUrl,
+  writeMemoryUrl,
 } from "../../../../lib/library-url";
 
 const PAGE_SIZE = 20;
@@ -557,7 +557,7 @@ function BrowseResults({
         title={t("memory.vault.emptyTitle")}
         description={t("memory.vault.emptyDescription")}
         action={
-          <ButtonLink to={libraryNewMemoryUrl()} variant="ink" size="sm">
+          <ButtonLink to={writeMemoryUrl()} variant="ink" size="sm">
             <Icon name="plus" size={15} />
             {t("memory.vault.pressFirstMemory")}
           </ButtonLink>
@@ -848,7 +848,7 @@ export function MemoryVault() {
           </span>
         }
         actions={
-          <ButtonLink to={libraryNewMemoryUrl()} variant="primary" size="md">
+          <ButtonLink to={writeMemoryUrl()} variant="primary" size="md">
             <Icon name="plus" size={15} />
             {t("memory.vault.pressMemory")}
           </ButtonLink>

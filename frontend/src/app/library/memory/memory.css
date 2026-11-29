@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Memory: vault feed, record reader, and pressing room.
+   Memory: vault feed and record reader.
    Global tokens and component classes live in src/styles; this file only
    composes the memory surfaces.
    ========================================================================== */
@@ -952,192 +952,6 @@
 }
 
 /* --------------------------------------------------------------------------
-   Pressing room
-   -------------------------------------------------------------------------- */
-
-.memory-new {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(290px, 0.65fr);
-  align-items: start;
-  gap: clamp(24px, 3.6vw, 42px);
-}
-
-.memory-new__form,
-.memory-new__aside {
-  min-width: 0;
-}
-
-.memory-new__aside {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.memory-form {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.memory-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.memory-field__label {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 10px;
-  color: var(--mono-ink);
-  font-family: var(--mono-font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.memory-field__label small {
-  color: var(--mono-muted);
-  font-size: 9px;
-  font-weight: 400;
-  letter-spacing: 0.02em;
-  text-transform: none;
-}
-
-.memory-field .textarea {
-  min-height: 260px;
-  padding: 14px 16px;
-  font-size: 14px;
-  line-height: 1.65;
-  resize: vertical;
-}
-
-.memory-field .input {
-  height: 38px;
-  font-family: var(--mono-font-mono);
-  font-size: 12px;
-}
-
-.memory-field__footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 12px;
-}
-
-.memory-field__count {
-  margin-left: auto;
-  color: var(--mono-muted);
-  font-family: var(--mono-font-mono);
-  font-size: 10px;
-}
-
-.memory-field__count.is-near-limit {
-  color: var(--accent-seal);
-  font-weight: 700;
-}
-
-.memory-form__grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.memory-form__failure {
-  padding: 9px 11px;
-  color: var(--accent-seal);
-  font-size: 11.5px;
-  line-height: 1.55;
-  background: rgba(200, 75, 49, 0.06);
-  border: 0.7px solid rgba(200, 75, 49, 0.25);
-  border-radius: 3px;
-}
-
-.memory-form__submit {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 18px;
-  padding-top: 4px;
-}
-
-.memory-form__submit p {
-  max-width: 46ch;
-  color: var(--mono-muted);
-  font-family: var(--mono-font-mono);
-  font-size: 10px;
-  line-height: 1.6;
-}
-
-.memory-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.memory-steps li {
-  display: grid;
-  grid-template-columns: 26px minmax(0, 1fr);
-  gap: 9px;
-  padding-bottom: 12px;
-  border-bottom: 0.7px solid var(--mono-grid);
-}
-
-.memory-steps li:last-child {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.memory-steps li > span {
-  padding-top: 2px;
-  color: var(--accent-ochre);
-  font-family: var(--mono-font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.memory-steps p {
-  color: var(--mono-l2);
-  font-size: 11.5px;
-  line-height: 1.62;
-}
-
-.memory-steps strong {
-  color: var(--mono-ink);
-  font-weight: 600;
-}
-
-.memory-deprecation-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 12px;
-}
-
-.memory-deprecation-list a {
-  display: inline-flex;
-  padding: 3px 7px;
-  color: var(--accent-seal);
-  font-family: var(--mono-font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  background: rgba(200, 75, 49, 0.05);
-  border: 0.7px solid rgba(200, 75, 49, 0.24);
-  border-radius: 3px;
-}
-
-.memory-deprecation-list a:hover {
-  color: var(--mono-ink);
-  border-color: var(--mono-ink);
-}
-
-/* --------------------------------------------------------------------------
    Responsive
    -------------------------------------------------------------------------- */
 
@@ -1153,29 +967,11 @@
   }
 }
 
-@media (max-width: 980px) {
-  .memory-new {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .memory-new__aside {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-  }
-}
-
 @media (max-width: 760px) {
   .memory-lineage,
   .memory-neighbours,
-  .memory-receipt__list .memory-mini-list,
-  .memory-form__grid {
+  .memory-receipt__list .memory-mini-list {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .memory-new__aside {
-    display: flex;
-    flex-direction: column;
   }
 
   .memory-card {
@@ -1223,15 +1019,6 @@
 
   .memory-record {
     padding: 20px 16px;
-  }
-
-  .memory-form__submit {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .memory-form__submit .btn {
-    width: 100%;
   }
 
   .memory-state {
