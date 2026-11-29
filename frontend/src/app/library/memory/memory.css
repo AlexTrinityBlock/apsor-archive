@@ -1074,3 +1074,10 @@
   color: var(--mono-muted);
   font-size: 10.5px;
 }
+
+/* Reader cards whose body is a link carry the reference copy as an overlay;
+   the head keeps room for it so the MEMORY #id and status never sit under it. */
+.memory-ref-host > .memory-mini .memory-mini__head,
+.memory-ref-host > .memory-chain__node .memory-chain__head {
+  padding-right: 28px;
+}

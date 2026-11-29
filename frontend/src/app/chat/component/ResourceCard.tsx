@@ -10,6 +10,7 @@ import { Link } from "react-router-dom";
 
 import { Icon, type IconName } from "../../component/Icon";
 import { Loader } from "../../component/Loader";
+import { MemoryReferenceCopy } from "../../component/memory/MemoryReferenceCopy";
 import { useI18n } from "../../i18n";
 import {
   classifyFile,
@@ -451,5 +452,17 @@ export const ResourceCard = memo(function ResourceCard({
     );
   }
 
-  return <div className="chat-resource-row">{card}</div>;
+  // The card is itself a button or link, so the memory's reference copy is a
+  // sibling overlay rather than a nested control.
+  const memoryId =
+    resource.resourceType === "memory" ? resource.resourceId : null;
+  if (memoryId === null) {
+    return <div className="chat-resource-row">{card}</div>;
+  }
+  return (
+    <div className="chat-resource-row memory-ref-host">
+      {card}
+      <MemoryReferenceCopy memoryId={memoryId} />
+    </div>
+  );
 });

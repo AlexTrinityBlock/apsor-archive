@@ -1,5 +1,6 @@
 import { Badge } from "../../component/Badge";
 import { Icon } from "../../component/Icon";
+import { MemoryReferenceCopy } from "../../component/memory/MemoryReferenceCopy";
 import { useI18n, type TranslationKey } from "../../i18n";
 import type { BadgeTone } from "../../type/ui";
 import type { JsonRecord, ToolResultMeta } from "../types";
@@ -91,6 +92,27 @@ const BADGE_TONES: Readonly<Record<MemoryStepState, BadgeTone>> = {
   failed: "vermilion",
 };
 
+/**
+ * The memories a retirement touches, each with its reference copy control.
+ * Shared by the memory step and the approval card.
+ */
+export function MemoryIdList({ ids }: { readonly ids: readonly number[] }) {
+  const { t } = useI18n();
+  if (ids.length === 0) {
+    return <p className="chat-memory-step__ids">{t("chat.approval.noMemoryId")}</p>;
+  }
+  return (
+    <ul className="chat-memory-step__ids">
+      {ids.map((id) => (
+        <li key={id} className="memory-ref-inline">
+          <code>{t("chat.approval.crystalId", { id })}</code>
+          <MemoryReferenceCopy memoryId={id} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** The memory text, or the ids a retirement touched. */
 function MemoryStepBody({
   state,
@@ -107,20 +129,17 @@ function MemoryStepBody({
   return (
     <>
       {content.deprecating ? (
-        <p className="chat-memory-step__ids">
-          {content.retiredIds.length > 0
-            ? content.retiredIds
-                .map((id) => t("chat.approval.crystalId", { id }))
-                .join(", ")
-            : t("chat.approval.noMemoryId")}
-        </p>
+        <MemoryIdList ids={content.retiredIds} />
       ) : (
         <>
           {state === "saved" && (content.title || content.memoryId !== null) ? (
             <p className="chat-memory-step__title">
               {content.title ? <span>{content.title}</span> : null}
               {content.memoryId !== null ? (
-                <code>{t("chat.approval.crystalId", { id: content.memoryId })}</code>
+                <span className="memory-ref-inline">
+                  <code>{t("chat.approval.crystalId", { id: content.memoryId })}</code>
+                  <MemoryReferenceCopy memoryId={content.memoryId} />
+                </span>
               ) : null}
             </p>
           ) : null}

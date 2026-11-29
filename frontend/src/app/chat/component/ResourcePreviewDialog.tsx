@@ -9,6 +9,7 @@ import { Link } from "react-router-dom";
 
 import { Badge } from "../../component/Badge";
 import { Icon } from "../../component/Icon";
+import { MemoryReferenceCopy } from "../../component/memory/MemoryReferenceCopy";
 import { useGetFile } from "../../generated-apis-types/files/files";
 import { useReadMemory } from "../../generated-apis-types/memories/memories";
 import { useI18n } from "../../i18n";
@@ -218,7 +219,10 @@ function MemoryResourceBody({
         <div>
           <p className="eyebrow">{t("chat.inspector.memoryPreview")}</p>
           <h3>{memory.title}</h3>
-          <code>memory:{memory.memory_id}</code>
+          <span className="memory-ref-inline">
+            <code>memory:{memory.memory_id}</code>
+            <MemoryReferenceCopy memoryId={memory.memory_id} />
+          </span>
         </div>
         <Badge tone={memory.status === "active" ? "moss" : "ochre"}>
           {memory.status}

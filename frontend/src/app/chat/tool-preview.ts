@@ -42,6 +42,8 @@ export interface ToolPreviewExcerpt {
   readonly label: string;
   readonly title: string | null;
   readonly excerpt: string;
+  /** The memory a hit or event points at, for its reference copy control. */
+  readonly memoryId?: number | null;
 }
 
 export interface ToolPreviewField {
@@ -82,6 +84,8 @@ export type ToolPreview =
       readonly kind: "text";
       readonly title: string | null;
       readonly text: string;
+      /** Set when the text is one memory, for its reference copy control. */
+      readonly memoryId?: number | null;
     }
   | {
       readonly kind: "calculation";
@@ -206,6 +210,7 @@ function memoryPreview(data: JsonRecord): ToolPreview {
     kind: "text",
     title: stringValue(target?.title),
     text: clip(content, DETAIL_TEXT_LIMIT),
+    memoryId: positiveId(target?.memory_id) ?? positiveId(data.memory_id),
   };
 }
 
@@ -228,6 +233,13 @@ function filePreview(data: JsonRecord): ToolPreview {
   };
 }
 
+/** A positive integer id, or null for anything else. */
+function positiveId(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? value
+    : null;
+}
+
 function knowledgePreview(data: JsonRecord): ToolPreview {
   const items: ToolPreviewExcerpt[] = [];
   const add = (
@@ -244,6 +256,7 @@ function knowledgePreview(data: JsonRecord): ToolPreview {
         label,
         title: titleKey ? stringValue(row[titleKey]) : null,
         excerpt: clip(excerpt, HIT_EXCERPT_LIMIT),
+        memoryId: label === "memory" ? positiveId(row.memory_id) : null,
       });
     }
   };
@@ -288,6 +301,10 @@ function timelinePreview(data: JsonRecord): ToolPreview {
           label: stringValue(event.kind) ?? "event",
           title: null,
           excerpt: clip(excerpt, HIT_EXCERPT_LIMIT),
+          memoryId:
+            stringValue(event.kind) === "memory"
+              ? positiveId(event.memory_id)
+              : null,
         },
       ];
     },

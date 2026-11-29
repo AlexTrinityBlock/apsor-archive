@@ -25,6 +25,7 @@ import { WriteMemoryDialog } from "../../../component/memory/WriteMemoryDialog";
 import { MemoryMissing } from "./MemoryMissing";
 import { RelatedMemories } from "./RelatedMemories";
 import { MemoryErrorState, MemorySkeleton } from "./MemoryStates";
+import { MemoryReferenceCopy } from "../../../component/memory/MemoryReferenceCopy";
 import { MemoryStatus } from "../../../component/memory/MemoryStatus";
 import { parseMemorySaveReceipt } from "./helpers";
 import type { MemorySaveReceipt } from "../../../component/memory/write-memory";
@@ -41,24 +42,27 @@ function MemoryMiniCard({ memory }: { readonly memory: MemorySchema }) {
   const { t, formatDateTime } = useI18n();
 
   return (
-    <Link
-      className={[
-        "memory-mini",
-        memory.status === "active" ? "is-active" : "is-deprecated",
-      ].join(" ")}
-      to={libraryMemoryUrl(memory.memory_id)}
-    >
-      <span className="memory-mini__head">
-        <span className="memory-mini__id">
-          {t("memory.common.crystal", { id: memory.memory_id })}
+    <div className="memory-ref-host">
+      <Link
+        className={[
+          "memory-mini",
+          memory.status === "active" ? "is-active" : "is-deprecated",
+        ].join(" ")}
+        to={libraryMemoryUrl(memory.memory_id)}
+      >
+        <span className="memory-mini__head">
+          <span className="memory-mini__id">
+            {t("memory.common.crystal", { id: memory.memory_id })}
+          </span>
+          <MemoryStatus status={memory.status} small />
         </span>
-        <MemoryStatus status={memory.status} small />
-      </span>
-      <time className="memory-mini__time" dateTime={memory.update_time}>
-        {formatDateTime(memory.update_time)}
-      </time>
-      <span className="memory-mini__copy">{truncate(memory.title, 124)}</span>
-    </Link>
+        <time className="memory-mini__time" dateTime={memory.update_time}>
+          {formatDateTime(memory.update_time)}
+        </time>
+        <span className="memory-mini__copy">{truncate(memory.title, 124)}</span>
+      </Link>
+      <MemoryReferenceCopy memoryId={memory.memory_id} />
+    </div>
   );
 }
 
@@ -145,8 +149,11 @@ function MemoryRecord({ target }: { readonly target: MemorySchema }) {
   return (
     <article className="memory-record">
       <header className="memory-record__head">
-        <span className="memory-record__id">
-          {t("memory.common.crystal", { id: target.memory_id })}
+        <span className="memory-ref-inline">
+          <span className="memory-record__id">
+            {t("memory.common.crystal", { id: target.memory_id })}
+          </span>
+          <MemoryReferenceCopy memoryId={target.memory_id} />
         </span>
         <MemoryStatus status={target.status} />
       </header>
@@ -308,26 +315,29 @@ function Chain({ data }: { readonly data: MemoryReadSchema }) {
                     <Icon name="arrow-down" size={14} />
                   </span>
                 ) : null}
-                <Link
-                  className={[
-                    "memory-chain__node",
-                    memory.status === "active" ? "is-active" : "is-deprecated",
-                    memory.memory_id === data.target.memory_id ? "is-target" : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                  to={libraryMemoryUrl(memory.memory_id)}
-                  aria-current={memory.memory_id === data.target.memory_id ? "page" : undefined}
-                >
-                  <span className="memory-chain__head">
-                    <span>{t("memory.common.crystal", { id: memory.memory_id })}</span>
-                    <MemoryStatus status={memory.status} small />
-                  </span>
-                  <time className="memory-chain__time" dateTime={memory.update_time}>
-                    {formatDateTime(memory.update_time)}
-                  </time>
-                  <span className="memory-chain__excerpt">{truncate(memory.content, 92)}</span>
-                </Link>
+                <div className="memory-ref-host">
+                  <Link
+                    className={[
+                      "memory-chain__node",
+                      memory.status === "active" ? "is-active" : "is-deprecated",
+                      memory.memory_id === data.target.memory_id ? "is-target" : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                    to={libraryMemoryUrl(memory.memory_id)}
+                    aria-current={memory.memory_id === data.target.memory_id ? "page" : undefined}
+                  >
+                    <span className="memory-chain__head">
+                      <span>{t("memory.common.crystal", { id: memory.memory_id })}</span>
+                      <MemoryStatus status={memory.status} small />
+                    </span>
+                    <time className="memory-chain__time" dateTime={memory.update_time}>
+                      {formatDateTime(memory.update_time)}
+                    </time>
+                    <span className="memory-chain__excerpt">{truncate(memory.content, 92)}</span>
+                  </Link>
+                  <MemoryReferenceCopy memoryId={memory.memory_id} />
+                </div>
               </li>
             ))}
           </ol>

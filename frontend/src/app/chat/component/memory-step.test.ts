@@ -1,7 +1,12 @@
 // @ts-expect-error -- `bun:test` is provided by the Bun runtime; the frontend tsconfig does not load @types/bun.
 import { describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
-import { memoryStepState, readMemoryStep } from "./MemoryStepCard";
+import { ToastProvider } from "../../component/Toast";
+import { I18nProvider } from "../../i18n";
+import type { ToolResultMeta } from "../types";
+import { MemoryStepCard, memoryStepState, readMemoryStep } from "./MemoryStepCard";
 
 describe("memory step state", () => {
   test("a live or seeded write is saving", () => {
@@ -53,5 +58,71 @@ describe("memory step content", () => {
     );
     expect(done.deprecating).toBe(true);
     expect(done.retiredIds).toEqual([3]);
+  });
+});
+
+describe("memory step card reference copy", () => {
+  const render = (meta: ToolResultMeta): string => {
+    // Bun's navigator reports no language, so pin one for locale detection
+    // while rendering and put the runtime's own back afterwards.
+    const original = (globalThis as { navigator?: unknown }).navigator;
+    const pin = (value: unknown) =>
+      Object.defineProperty(globalThis, "navigator", {
+        value,
+        configurable: true,
+        writable: true,
+      });
+    pin({ language: "en", languages: ["en"] });
+    try {
+      return renderToStaticMarkup(
+        createElement(
+          I18nProvider,
+          null,
+          createElement(ToastProvider, null, createElement(MemoryStepCard, { meta })),
+        ),
+      );
+    } finally {
+      pin(original);
+    }
+  };
+  const base: ToolResultMeta = {
+    tool: "save_memory",
+    status: "ok",
+    errorCode: null,
+    durationMs: null,
+    arguments: { content: "draft" },
+    resource: null,
+    data: null,
+    detail: null,
+  };
+
+  test("a saved memory shows MEMORY #id with its [memory:id] copy control", () => {
+    const html = render({
+      ...base,
+      data: {
+        mode: "save",
+        memory_id: 9,
+        memory: { memory_id: 9, title: "Recipe", content: "stored text" },
+      },
+    });
+    expect(html).toContain("MEMORY #9");
+    expect(html).toContain("memory-ref-copy");
+    expect(html).toContain("[memory:9]");
+  });
+
+  test("a retirement lists every touched memory with its own copy control", () => {
+    const html = render({
+      ...base,
+      arguments: { content: "", supersedes: [3, 4] },
+      data: { mode: "deprecate", memory_ids: [3, 4] },
+    });
+    expect(html).toContain("[memory:3]");
+    expect(html).toContain("[memory:4]");
+    expect(html.match(/memory-ref-copy/g)?.length).toBe(2);
+  });
+
+  test("a write still saving has no id and no copy control yet", () => {
+    const html = render({ ...base, status: "running" });
+    expect(html).not.toContain("memory-ref-copy");
   });
 });

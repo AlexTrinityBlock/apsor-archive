@@ -34,6 +34,7 @@ import {
 } from "../component/ContextMenu";
 import { Panel } from "../component/Panel";
 import { QueryState } from "../component/QueryState";
+import { writeClipboard } from "../component/CopyButton";
 import { useToast } from "../component/Toast";
 import { useI18n } from "../i18n";
 import { useDebouncedValue } from "../hook/useDebouncedValue";
@@ -927,10 +928,10 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   const copyArchivePath = useCallback(
     async (archivePath: string) => {
       try {
-        await navigator.clipboard.writeText(archivePath);
+        await writeClipboard(archivePath);
         toast.success(t("library.contextMenu.pathCopied"));
       } catch {
-        toast.error(t("library.errors.generic"));
+        toast.error(t("core.copy.failed"));
       }
     },
     [t, toast],

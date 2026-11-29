@@ -164,7 +164,13 @@ and every result with a clickable URL, excerpt, and score; `web_fetch` opens the
 source metadata and the fetched body. Web result URLs and fetched content have
 copy actions. Memory citations display as `Memory: <generated title>` for people
 while the model and tooltip keep the stable `[memory:id]`. Memory text, each file
-chunk, and the conversation transcript also have one-click copy actions.
+chunk, and the conversation transcript also have one-click copy actions. Every
+memory card or row (Library Memories, the memory reader, related memories,
+Timeline, Dashboard, Search, chat memory steps and presented memories, and the
+chat inspector) has a copy button beside its location that copies the
+`[memory:id]` reference; pasting it into chat points the assistant at that
+memory. Every copy action in the app uses the same icon, tooltip, and Copied
+feedback, and copying never opens the card it sits on.
 
 Every memory row stores a short auto-generated `title`. On save and edit the
 backend asks the configured chat provider for a name before the single insert or

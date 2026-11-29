@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { Button } from "../Button";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Icon } from "../Icon";
+import { MemoryReferenceCopy } from "./MemoryReferenceCopy";
 import { useToast } from "../Toast";
 import type { MemorySaveSchema } from "../../generated-apis-types/schemas";
 import { useSaveMemory } from "../../generated-apis-types/memories/memories";
@@ -310,7 +311,10 @@ export function WriteMemoryDialog({
             <p>{t("memory.writeDialog.deprecationsNote")}</p>
             <ul aria-label={t("memory.writeDialog.deprecationsLabel")}>
               {parsedSupersedes.ids.map((id) => (
-                <li key={id}>{t("memory.common.crystal", { id })}</li>
+                <li key={id}>
+                  <span>{t("memory.common.crystal", { id })}</span>
+                  <MemoryReferenceCopy memoryId={id} />
+                </li>
               ))}
             </ul>
           </div>

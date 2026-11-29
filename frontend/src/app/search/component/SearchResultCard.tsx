@@ -6,6 +6,7 @@ import { libraryFileUrl } from "../../../lib/library-url";
 import { Badge } from "../../component/Badge";
 import { Button, ButtonLink } from "../../component/Button";
 import { Icon } from "../../component/Icon";
+import { MemoryReferenceCopy } from "../../component/memory/MemoryReferenceCopy";
 import type {
   FileSearchResultSchema,
   HistorySearchResultSchema,
@@ -170,6 +171,7 @@ export function MemoryResultCard({ result, query, rank }: CardProps<MemorySearch
                 id: String(result.memory_id),
               })}
             </Link>
+            <MemoryReferenceCopy memoryId={result.memory_id} />
             <Badge tone={result.status === "active" ? "moss" : "ochre"} dot>
               {memoryStatusLabel(result.status, t)}
             </Badge>

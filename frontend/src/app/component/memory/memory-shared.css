@@ -177,7 +177,10 @@
 }
 
 .memory-write__deprecations li {
-  padding: 3px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 0 0 8px;
   color: var(--accent-seal);
   font-family: var(--mono-font-mono);
   font-size: 10px;
@@ -196,4 +199,37 @@
   .memory-write__grid .input {
     font-size: 16px;
   }
+}
+
+/* --------------------------------------------------------------------------
+   Memory reference copy
+   The copy control beside a memory's location. Inline rows place it after the
+   MEMORY #id label; cards whose whole body is a link or button cannot nest a
+   button, so a `.memory-ref-host` wrapper overlays it on the card's top-right
+   corner and the card reserves room for it in its head.
+   -------------------------------------------------------------------------- */
+
+.copy-button.memory-ref-copy {
+  flex: none;
+  vertical-align: middle;
+}
+
+.memory-ref-inline {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 2px;
+}
+
+.memory-ref-host {
+  position: relative;
+  min-width: 0;
+}
+
+.memory-ref-host > .copy-button.memory-ref-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
 }

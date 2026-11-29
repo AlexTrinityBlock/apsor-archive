@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 
 import { CopyButton } from "../../../component/CopyButton";
 import { Icon } from "../../../component/Icon";
+import { MemoryReferenceCopy } from "../../../component/memory/MemoryReferenceCopy";
 import { useReadMemory } from "../../../generated-apis-types/memories/memories";
 import type { MemorySchema } from "../../../generated-apis-types/schemas";
 import { useI18n } from "../../../i18n";
@@ -55,9 +56,12 @@ function LeafRef({
         <span className="pi-leaf-chain__role">{role}</span>
         <p>{truncate(memory.content, 260)}</p>
         <div className="pi-leaf-chain__meta">
-          <Link to={libraryMemoryUrl(memory.memory_id)}>
-            memory:{memory.memory_id}
-          </Link>
+          <span className="memory-ref-inline">
+            <Link to={libraryMemoryUrl(memory.memory_id)}>
+              memory:{memory.memory_id}
+            </Link>
+            <MemoryReferenceCopy memoryId={memory.memory_id} />
+          </span>
           <span>{memory.status}</span>
         </div>
       </div>
@@ -81,7 +85,10 @@ function LineageSection({
       <ul>
         {memories.map((memory) => (
           <li key={memory.memory_id}>
-            <Link to={libraryMemoryUrl(memory.memory_id)}>memory:{memory.memory_id}</Link>
+            <span className="memory-ref-inline">
+              <Link to={libraryMemoryUrl(memory.memory_id)}>memory:{memory.memory_id}</Link>
+              <MemoryReferenceCopy memoryId={memory.memory_id} />
+            </span>
             <span>{truncate(memory.content, 140)}</span>
           </li>
         ))}
@@ -142,7 +149,10 @@ export function ReadMemoryPanel({ item }: PanelProps) {
       <header className="pi-leaf-chain__head">
         <div>
           <p className="eyebrow">{t("chat.panels.memory.lineage")}</p>
-          <strong>memory:{target.memory_id}</strong>
+          <span className="memory-ref-inline">
+            <strong>memory:{target.memory_id}</strong>
+            <MemoryReferenceCopy memoryId={target.memory_id} />
+          </span>
           <span>
             {target.status} ·{" "}
             {t("chat.panels.common.updated", {
@@ -278,9 +288,12 @@ export function SaveMemoryPanel({ item }: PanelProps) {
               return (
                 <li key={id ?? title ?? "deprecated"}>
                   {id !== null ? (
-                    <Link to={libraryMemoryUrl(id)}>
-                      {t("chat.panels.memory.crystalId", { id })}
-                    </Link>
+                    <span className="memory-ref-inline">
+                      <Link to={libraryMemoryUrl(id)}>
+                        {t("chat.panels.memory.crystalId", { id })}
+                      </Link>
+                      <MemoryReferenceCopy memoryId={id} />
+                    </span>
                   ) : (
                     <span>{t("chat.panels.memory.crystal")}</span>
                   )}
@@ -331,9 +344,14 @@ export function SaveMemoryPanel({ item }: PanelProps) {
       <div className="pi-seal-receipt__body">
         <p className="eyebrow">{t("chat.panels.memory.receiptEyebrow")}</p>
         <h3>
-          {memoryId === null
-            ? t("chat.panels.memory.newLeaf")
-            : `memory:${memoryId}`}
+          {memoryId === null ? (
+            t("chat.panels.memory.newLeaf")
+          ) : (
+            <span className="memory-ref-inline">
+              {`memory:${memoryId}`}
+              <MemoryReferenceCopy memoryId={memoryId} />
+            </span>
+          )}
         </h3>
         <blockquote>{content}</blockquote>
         <dl className="pi-seal-receipt__meta">
