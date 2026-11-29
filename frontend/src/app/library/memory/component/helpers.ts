@@ -1,12 +1,5 @@
-import type { QueryClient } from "@tanstack/react-query";
-
-import type { Translate } from "../../../i18n";
 import type { MemorySchema, SummarySchema } from "../../../generated-apis-types/schemas";
-
-export interface MemorySaveReceipt {
-  readonly deprecated: MemorySchema[];
-  readonly summary: SummarySchema | null;
-}
+import type { MemorySaveReceipt } from "../../../component/memory/write-memory";
 
 interface UnknownRecord {
   readonly [key: string]: unknown;
@@ -50,7 +43,7 @@ function isSummarySchema(value: unknown): value is SummarySchema {
   );
 }
 
-/** Recovers the save receipt handed over by the composer after navigation. */
+/** Recovers the save receipt handed over by the Write memory dialog. */
 export function parseMemorySaveReceipt(state: unknown): MemorySaveReceipt | null {
   if (!isRecord(state) || !Array.isArray(state.deprecated)) {
     return null;
@@ -67,60 +60,6 @@ export function parseMemoryId(raw: string | undefined): number | null {
   }
   const value = Number(raw);
   return Number.isSafeInteger(value) && value > 0 ? value : null;
-}
-
-export function nowLocalInput(): string {
-  const now = new Date();
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
-}
-
-export interface ParsedSupersedes {
-  readonly ids: number[];
-  readonly error: string | null;
-}
-
-/** Parses the comma-separated supersede field while preserving first-seen order. */
-export function parseSupersedes(raw: string, t: Translate): ParsedSupersedes {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return { ids: [], error: null };
-  }
-  const seen = new Set<number>();
-  for (const token of trimmed.split(/[\s,]+/).filter(Boolean)) {
-    if (!/^\d+$/.test(token)) {
-      return {
-        ids: [],
-        error: t("memory.newView.supersedesInvalidFormat"),
-      };
-    }
-    const id = Number(token);
-    if (!Number.isSafeInteger(id) || id < 1) {
-      return { ids: [], error: t("memory.newView.supersedesPositive") };
-    }
-    seen.add(id);
-  }
-  if (seen.size > 50) {
-    return { ids: [], error: t("memory.newView.supersedesLimit") };
-  }
-  return { ids: [...seen], error: null };
-}
-
-export function savedMemoryMessage(
-  t: Translate,
-  memoryId: number,
-  deprecatedCount: number,
-): string {
-  if (deprecatedCount === 0) {
-    return t("memory.newView.savedToast", { id: memoryId });
-  }
-  if (deprecatedCount === 1) {
-    return t("memory.newView.savedToastWithDeprecatedOne", { id: memoryId });
-  }
-  return t("memory.newView.savedToastWithDeprecatedOther", {
-    id: memoryId,
-    count: deprecatedCount,
-  });
 }
 
 export interface MemoryPreview {
@@ -162,26 +101,4 @@ export function splitMemoryPreview(
     };
   }
   return { thesis: clipAtWord(compact, 150), body: "" };
-}
-
-/**
- * Invalidates every memory query variant plus the derived archive surfaces
- * after a save. The generated keys use the full path as their first element,
- * so memory details need a predicate rather than a single literal prefix.
- */
-export function invalidateMemoryQueries(queryClient: QueryClient): void {
-  void queryClient.invalidateQueries({
-    predicate: (query) => {
-      const [root] = query.queryKey;
-      return typeof root === "string" && root.startsWith("/api/v1/memories");
-    },
-  });
-  for (const key of [
-    "/api/v1/stats",
-    "/api/v1/timeline",
-    "/api/v1/summaries",
-    "/api/v1/search",
-  ]) {
-    void queryClient.invalidateQueries({ queryKey: [key] });
-  }
 }

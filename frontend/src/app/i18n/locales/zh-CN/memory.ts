@@ -37,7 +37,7 @@ export const memory = {
       "每一条压印的记忆，按发生时间从新到旧排列。有效的记忆仍会出现在搜索与时间线中；已淘汰的记忆仍可连同谱系阅读。",
     activeLabel: "条有效",
     deprecatedLabel: "条已淘汰",
-    pressMemory: "压印记忆",
+    pressMemory: "写下记忆",
     searchLabel: "搜索记忆",
     searchPlaceholder: "按语句或关键词搜索记忆…",
     clearSearchAria: "清除记忆搜索",
@@ -86,7 +86,7 @@ export const memory = {
     emptyTitle: "还没有任何记忆被压印。",
     emptyDescription:
       "记忆记录一个决定、一项观察，或一次想法转变。压印第一条记忆，打开记忆库。",
-    pressFirstMemory: "压印第一条记忆",
+    pressFirstMemory: "写下第一条记忆",
     loadMoreError: "下一页记忆没有加载。",
     retryOlderRecords: "重试较旧记录",
     loadedOfTotal: "已加载 {loaded} / {total} 条记录",
@@ -114,25 +114,18 @@ export const memory = {
     retry: "重试",
     didNotAnswer: "档案馆没有响应。",
   },
-  newView: {
-    breadcrumbCurrent: "压印室",
-    eyebrow: "记忆 · 压印室",
-    title: "压印一条新记忆。",
+  writeDialog: {
+    eyebrow: "记忆 · 新记录",
+    title: "写下一条记忆",
     description:
       "新记忆记录一次发生，并可能取代先前的看法。较旧的项目会变成已淘汰，而不是被删除：它们会离开默认搜索与时间线，但谱系仍可阅读。",
-    metaNewRecord: "新记录",
-    metaSupersedesOne: "取代 {count} 条记录",
-    metaSupersedesOther: "取代 {count} 条记录",
-    backToVault: "返回记忆",
-    formEyebrow: "新记录",
-    formTitle: "应该记住什么？",
     contentLabel: "内容",
     contentHint: "必填 · 最多 8,000 个字符",
     contentPlaceholder:
       "一个决定、一次想法转变、一项观察，或一个应该留存下来的时刻。",
     contentHelp: "纯文本；会按原文存储和索引。",
     contentCount: "{count} / 8,000",
-    contentRequired: "请先写下记忆，再将它压印进档案馆。",
+    contentRequired: "请先写下记忆，再保存。",
     contentTooLong: "一条记忆最多 8,000 个字符。",
     occurredLabel: "发生时间",
     occurredHint: "选填 · 默认为现在",
@@ -145,34 +138,19 @@ export const memory = {
       "请使用以逗号分隔的数字记忆 ID，例如 12, 14。",
     supersedesPositive: "记忆 ID 必须是正整数。",
     supersedesLimit: "一条记忆最多可取代 50 条较早的记忆。",
+    deprecationsNote:
+      "保存后，下列记忆若存在且仍为有效状态，就会被淘汰：",
+    deprecationsLabel: "这次保存会淘汰的记忆",
     save: "保存记忆",
-    saving: "正在压印记忆…",
+    saving: "正在保存记忆…",
     saveFailed: "无法保存记忆。{detail}",
     savedToast: "记忆 {id} 已保存。",
     savedToastWithDeprecatedOne:
       "记忆 {id} 已保存；1 条较早的记忆现已淘汰。",
     savedToastWithDeprecatedOther:
       "记忆 {id} 已保存；{count} 条较早的记忆现已淘汰。",
-    sourceNoteBefore: "记录会以来源 ",
-    sourceNoteAfter:
-      " 保存。若 API 返回自动创建的摘要，它会出现在已保存记录的收据上。",
-    consequencesEyebrow: "后续影响",
-    consequencesTitle: "保存后会发生什么",
-    step1Before: "新记忆会变成",
-    step1Strong: "有效",
-    step1After: "，并获得新的 ID 与发生时间。",
-    step2Before: "每一条列出的记忆都会变成",
-    step2Strong: "已淘汰",
-    step2After: "，并指向新记录作为其后继。",
-    step3:
-      "已淘汰的记忆会离开默认搜索与默认时间线。它们的分段不再被检索；文本仍可连同完整链阅读。",
-    step4:
-      "若已累积足够多尚未摘要的记忆，响应中可能包含一条自动创建的摘要。",
-    deprecationsEyebrow: "即将淘汰",
-    deprecationsTitle: "列出的较早记忆",
-    deprecationsNote:
-      "这些 ID 若存在且仍为有效状态，就会被淘汰。后端会拒绝已经淘汰的 ID。",
-    deprecationsEmpty: "没有列出较早的记忆。这次保存不会淘汰任何内容。",
+    openSaved: "打开记忆",
+    discardConfirm: "要舍弃这条尚未保存的记忆吗？",
   },
   reader: {
     eyebrow: "记忆 · 阅读器",
@@ -275,7 +253,7 @@ export const memory = {
     emptyDescription:
       "已淘汰的记忆仍可阅读，因此找不到记录代表它确实不存在，而不只是被淘汰。请返回记忆库浏览仍存续的谱系。",
     browseVault: "浏览记忆库",
-    pressNew: "压印一条新记忆",
+    pressNew: "写下一条新记忆",
   },
   related: {
     title: "关联记忆",

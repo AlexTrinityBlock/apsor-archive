@@ -13,7 +13,6 @@ import { RenameFolderDialog } from "./RenameFolderDialog";
 import type {
   FileOperationMode,
   FileOperationTarget,
-  LibraryTab,
 } from "./library-utils";
 
 export interface FolderMoveCopyRequest {
@@ -139,7 +138,6 @@ export function DeleteSelectionDialogRequest({
 }
 
 interface LibrarySelectionBarSlotProps {
-  readonly tab: LibraryTab;
   readonly selecting: boolean;
   readonly selectedFileCount: number;
   readonly selectedFolderCount: number;
@@ -151,13 +149,12 @@ interface LibrarySelectionBarSlotProps {
   readonly onExit: () => void;
 }
 
-/** Renders the Files-tab selection bar without branching in the page body. */
+/** Renders the selection bar without branching in the page body. */
 export function LibrarySelectionBarSlot({
-  tab,
   selecting,
   ...barProps
 }: LibrarySelectionBarSlotProps) {
-  if (tab !== "files" || !selecting) {
+  if (!selecting) {
     return null;
   }
   return <LibrarySelectionBar {...barProps} />;

@@ -158,7 +158,7 @@ export const insights = {
         "選定範圍內的每一筆記憶、摘要與檔案更新，串成一份連續年表。較早的範圍會隨捲動自動載入；代理仍只讀取稀疏取樣。",
       readingWindow: "正在讀取範圍",
       windowSpan: "範圍跨度",
-      recordMemory: "記錄記憶",
+      writeMemory: "寫下記憶",
     },
     controls: {
       aria: "時間軸範圍控制項",

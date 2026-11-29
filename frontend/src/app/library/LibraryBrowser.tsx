@@ -2,9 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
-  type ChangeEvent,
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -44,7 +42,6 @@ import { BatchMoveDialog, type BatchMoveResult } from "./component/BatchMoveDial
 import { DeleteFileDialog } from "./component/DeleteFileDialog";
 import { FilePreviewModal } from "./component/FilePreviewModal";
 import { LibraryFilesContent } from "./component/LibraryFilesContent";
-import { LibraryMediaGallery } from "./component/LibraryMediaGallery";
 import { LibraryToolbar } from "./component/LibraryToolbar";
 import { LibraryUploadTray } from "./component/LibraryUploadTray";
 import { MarkdownEditorDialog } from "./component/MarkdownEditorDialog";
@@ -53,14 +50,10 @@ import { NewFolderDialog } from "./component/NewFolderDialog";
 import { ReingestDialog } from "./component/ReingestDialog";
 import { UploadDialog } from "./component/UploadDialog";
 import {
-  IMAGE_UPLOAD_ACCEPT,
   clipboardFiles,
   describeError,
-  filterImageFiles,
-  imageFiles,
   invalidateLibraryQueries,
   isEditablePasteTarget,
-  isImageFileName,
   isMarkdownFile,
   isNotFoundError,
   isPathInside,
@@ -75,7 +68,6 @@ import {
   type FileOperationTarget,
   type LibraryContextMenuTrigger,
   type LibrarySort,
-  type LibraryTab,
   type LibraryView,
 } from "./component/library-utils";
 import { useFileReingest } from "./hook/useFileReingest";
@@ -133,19 +125,17 @@ type LibraryDestination =
   | {
       readonly kind: "folder";
       readonly path: string;
-      readonly tab?: LibraryTab;
     }
   | {
       readonly kind: "file";
       readonly fileId: number;
-      readonly tab?: LibraryTab;
     };
 
 /**
- * The unified file workspace. One `readPath` listing feeds both the Files tab
- * and the image-only Media gallery; the preview modal keeps the shelf behind
- * it. Resource location lives in path parameters: `/library/folders/...`,
- * `/library/files/:id`, and the `/library/media` variants. `q`, `view`,
+ * The file workspace. One `readPath` listing feeds the Files board and list,
+ * images included; the preview modal keeps the shelf behind it. Resource
+ * location lives in path parameters: `/library/folders/...` and
+ * `/library/files/:id`. `q`, `view`,
  * `chunk`, and `mode` remain query parameters because they refine the current
  * resource rather than identify it.
  */
@@ -159,7 +149,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const { t, formatNumber } = useI18n();
-  const mediaInputRef = useRef<HTMLInputElement>(null);
   const {
     tasks: uploadTasks,
     enqueueFiles,
@@ -198,14 +187,12 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   const [deleteSelectionRequest, setDeleteSelectionRequest] =
     useState<DeleteSelectionRequest | null>(null);
   const [sort, setSort] = useState<LibrarySort>("modified");
-  const [mediaFilter, setMediaFilter] = useState("");
 
-  const tab: LibraryTab = route.tab;
   const previewFileId = route.fileId;
   const { previewFolderPath, path, resolvingPath } = usePreviewRoute(route);
 
   const requestedChunk = parsePositiveInt(searchParams.get("chunk")) ?? 1;
-  const rawQuery = tab === "files" ? searchParams.get("q") ?? "" : "";
+  const rawQuery = searchParams.get("q") ?? "";
   const query = rawQuery.trim();
   const debouncedQuery = useDebouncedValue(query, 300);
   const activeQuery = query.length > 0 ? debouncedQuery.trim() : "";
@@ -216,7 +203,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
     {
       path,
       path_depth: 1,
-      fuzzy_search: tab === "files" && activeQuery ? activeQuery : undefined,
+      fuzzy_search: activeQuery ? activeQuery : undefined,
     },
     { query: { enabled: !resolvingPath } },
   );
@@ -277,18 +264,17 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
           next.set(key, String(value));
         }
       }
-      const targetTab = destination.tab ?? tab;
       const pathname =
         destination.kind === "folder"
-          ? libraryFolderUrl(destination.path || "/", targetTab)
-          : libraryFileUrl(destination.fileId, targetTab);
+          ? libraryFolderUrl(destination.path || "/")
+          : libraryFileUrl(destination.fileId);
       const search = next.toString();
       navigate(
         { pathname, search: search.length > 0 ? `?${search}` : "" },
         { replace: options?.replace ?? false, state: options?.state ?? null },
       );
     },
-    [location.search, navigate, tab],
+    [location.search, navigate],
   );
 
   // Re-ingest lives at page level so progress survives closing the preview.
@@ -325,7 +311,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   const openFolder = useCallback(
     (folderPath: string) => {
       resetSelection();
-      setMediaFilter("");
       navigateLibrary(
         { kind: "folder", path: folderPath || "/" },
         { chunk: null, q: null, mode: null },
@@ -364,7 +349,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   const openMarkdownEditor = useCallback(
     (nextFileId: number) => {
       resetSelection();
-      setMediaFilter("");
       navigateLibrary(
         { kind: "file", fileId: nextFileId },
         { mode: "edit", chunk: null, q: null },
@@ -402,7 +386,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
     (file: FileSchema) => {
       setUploadOpen(false);
       resetSelection();
-      setMediaFilter("");
       toast.success(
         t("library.page.archivedToast", {
           name: file.file_name,
@@ -416,16 +399,14 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         search: true,
         fileIds: [file.id],
       });
-      const image = isImageFileName(file.file_name) || file.mime_type.startsWith("image/");
       const nextPath = parentPath(file.raw_file_path);
-      const targetTab: LibraryTab = tab === "media" && image ? "media" : "files";
       navigateLibrary(
-        { kind: "file", fileId: file.id, tab: targetTab },
+        { kind: "file", fileId: file.id },
         { chunk: null, q: null, mode: null },
         { state: { libraryFolderPath: nextPath } },
       );
     },
-    [navigateLibrary, queryClient, resetSelection, t, tab, toast],
+    [navigateLibrary, queryClient, resetSelection, t, toast],
   );
 
   const handleQueryChange = useCallback(
@@ -445,21 +426,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   const clearQuery = useCallback(() => {
     updateParams({ q: null }, { replace: true });
   }, [updateParams]);
-
-  const handleTabChange = useCallback(
-    (nextTab: LibraryTab) => {
-      if (nextTab === tab) {
-        return;
-      }
-      resetSelection();
-      setMediaFilter("");
-      navigateLibrary(
-        { kind: "folder", path, tab: nextTab },
-        { chunk: null, q: null, mode: null },
-      );
-    },
-    [navigateLibrary, path, resetSelection, tab],
-  );
 
   const handleViewChange = useCallback(
     (nextView: LibraryView) => {
@@ -497,23 +463,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
     window.addEventListener("paste", handlePaste);
     return () => window.removeEventListener("paste", handlePaste);
   }, [enqueueFiles, pasteListingQuery.data, path]);
-
-  const handleMediaInputChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files ?? []);
-    event.target.value = "";
-    const images = files.filter((file) => isImageFileName(file.name));
-    if (images.length === 0) {
-      if (files.length > 0) {
-        toast.error(t("library.page.imagePickerError"));
-      }
-      return;
-    }
-    void enqueueFiles(images, path);
-  };
-
-  const openMediaPicker = () => {
-    mediaInputRef.current?.click();
-  };
 
   const handleOperationDone = useCallback(
     (result: FileSchema, targetFolder: string, mode: FileOperationMode) => {
@@ -744,12 +693,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
     () => (activeQuery ? [] : sortedListing?.directories ?? []),
     [activeQuery, sortedListing],
   );
-  const imageListing = useMemo(() => imageFiles(visibleFiles), [visibleFiles]);
-  const visibleImages = useMemo(
-    () => filterImageFiles(imageListing, mediaFilter),
-    [imageListing, mediaFilter],
-  );
-  const settling = tab === "files" && query !== activeQuery;
+  const settling = query !== activeQuery;
 
   const activeSelectedFileIds =
     selectionPath === path ? selectedFileIds : EMPTY_SELECTED_FILE_IDS;
@@ -899,7 +843,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
       if (previewFileId !== null && result.movedIds.includes(previewFileId)) {
         const chunk = requestedChunk > 1 ? requestedChunk : null;
         navigateLibrary(
-          { kind: "file", fileId: previewFileId, tab },
+          { kind: "file", fileId: previewFileId },
           { chunk, mode: null },
           {
             replace: true,
@@ -950,7 +894,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
       queryClient,
       requestedChunk,
       t,
-      tab,
       toast,
     ],
   );
@@ -958,7 +901,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   const handleNewMarkdownSaved = useCallback(
     (savedFile: FileSchema) => {
       resetSelection();
-      setMediaFilter("");
       const nextPath = parentPath(savedFile.raw_file_path);
       // Keep the editor dialog open for continuous editing. Only the folder
       // behind it follows the saved file so closing the dialog lands in place.
@@ -1200,7 +1142,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   }, [listing?.directories, path]);
 
   let panelContent: ReactNode = null;
-  if (tab === "files" && sortedListing) {
+  if (sortedListing) {
     panelContent = (
       <LibraryFilesContent
         listing={{ ...sortedListing, directories: visibleFolders }}
@@ -1239,20 +1181,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         }}
       />
     );
-  } else if (tab === "media") {
-    panelContent = (
-      <LibraryMediaGallery
-        path={path}
-        images={visibleImages}
-        totalImages={imageListing.length}
-        filter={mediaFilter}
-        onFilterChange={setMediaFilter}
-        onClearFilter={() => setMediaFilter("")}
-        onOpen={openPreview}
-        onUploadImage={openMediaPicker}
-        onOpenRoot={() => openFolder("/")}
-      />
-    );
   }
 
   return (
@@ -1261,7 +1189,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
 
       <LibraryToolbar
         path={path}
-        tab={tab}
         rawQuery={rawQuery}
         activeQuery={activeQuery}
         sort={sort}
@@ -1269,7 +1196,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         selecting={selecting}
         folderCount={visibleFolders.length}
         fileCount={visibleFiles.length}
-        mediaCount={imageListing.length}
         loading={browseQuery.isLoading}
         settling={settling}
         onNavigate={openFolder}
@@ -1277,7 +1203,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         onQuerySubmit={handleQuerySubmit}
         onClearQuery={clearQuery}
         onSortChange={setSort}
-        onTabChange={handleTabChange}
         onOpenMemories={() => navigate(libraryMemoriesUrl())}
         onViewChange={handleViewChange}
         onToggleSelecting={toggleSelecting}
@@ -1291,7 +1216,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         className="library-canvas"
         id="library-panel"
         role="tabpanel"
-        aria-labelledby={tab === "files" ? "library-tab-files" : "library-tab-media"}
+        aria-labelledby="library-tab-files"
       >
         <LibraryUploadTray
           tasks={uploadTasks}
@@ -1300,7 +1225,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         />
 
         <LibrarySelectionBarSlot
-          tab={tab}
           selecting={selecting}
           selectedFileCount={selectedFiles.length}
           selectedFolderCount={selectedFolders.length}
@@ -1337,17 +1261,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
           </QueryState>
         )}
       </div>
-
-      <input
-        ref={mediaInputRef}
-        type="file"
-        accept={IMAGE_UPLOAD_ACCEPT}
-        multiple
-        className="visually-hidden"
-        tabIndex={-1}
-        aria-hidden="true"
-        onChange={handleMediaInputChange}
-      />
 
       {uploadOpen ? (
         <UploadDialog

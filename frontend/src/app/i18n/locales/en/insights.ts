@@ -160,7 +160,7 @@ export const insights = {
         "Every memory, summary, and file update in the selected window, read as one continuous chronology. Earlier windows load automatically as you scroll; the agent still reads a sparse sample.",
       readingWindow: "Reading window",
       windowSpan: "Window span",
-      recordMemory: "Record Memory",
+      writeMemory: "Write memory",
     },
     controls: {
       aria: "Timeline window controls",

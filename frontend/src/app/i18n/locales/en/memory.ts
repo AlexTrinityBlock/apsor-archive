@@ -1,6 +1,6 @@
 /**
  * Memory workspace strings (English source of truth): the memory vault, the
- * pressing room, the reader, saved questions, and the user profile.
+ * Write memory dialog, the reader, saved questions, and the user profile.
  */
 export const memory = {
   common: {
@@ -37,7 +37,7 @@ export const memory = {
       "Every pressed memory, newest occurrence first. Active memories stay in search and the timeline; deprecated memories remain readable with their lineage.",
     activeLabel: "active",
     deprecatedLabel: "deprecated",
-    pressMemory: "Press memory",
+    pressMemory: "Write memory",
     searchLabel: "Search memories",
     searchPlaceholder: "Search memories by phrase or keyword…",
     clearSearchAria: "Clear memory search",
@@ -92,7 +92,7 @@ export const memory = {
     emptyTitle: "No memories have been pressed yet.",
     emptyDescription:
       "A memory records a decision, an observation, or a change of mind. Press the first memory to open the vault.",
-    pressFirstMemory: "Press the first memory",
+    pressFirstMemory: "Write the first memory",
     loadMoreError: "The next page of memories did not load.",
     retryOlderRecords: "Retry older records",
     loadedOfTotal: "{loaded} of {total} records loaded",
@@ -121,26 +121,18 @@ export const memory = {
     retry: "Retry",
     didNotAnswer: "The archive did not answer.",
   },
-  newView: {
-    breadcrumbCurrent: "Pressing room",
-    eyebrow: "Memory · pressing room",
-    title: "Press a new memory.",
+  writeDialog: {
+    eyebrow: "Memory · new record",
+    title: "Write a memory",
     description:
       "A new memory records an occurrence and may supersede earlier beliefs. The older entries become deprecated, not deleted: they leave default search and the timeline, yet the lineage remains readable.",
-    metaNewRecord: "new record",
-    metaSupersedesOne: "supersedes {count} record",
-    metaSupersedesOther: "supersedes {count} records",
-    backToVault: "Back to memories",
-    formEyebrow: "New record",
-    formTitle: "What should be remembered?",
     contentLabel: "Content",
     contentHint: "required · 8,000 characters max",
     contentPlaceholder:
       "A decision, a change of mind, an observation, a moment that should survive.",
     contentHelp: "Plain text; stored and indexed exactly as written.",
     contentCount: "{count} / 8,000",
-    contentRequired:
-      "Write the memory before pressing it into the archive.",
+    contentRequired: "Write the memory before saving it.",
     contentTooLong: "A memory is limited to 8,000 characters.",
     occurredLabel: "Occurred at",
     occurredHint: "optional · defaults to now",
@@ -155,35 +147,19 @@ export const memory = {
     supersedesPositive: "Memory ids must be positive integers.",
     supersedesLimit:
       "A memory can supersede at most 50 earlier memories.",
+    deprecationsNote:
+      "Saving deprecates these memories if they exist and are still active:",
+    deprecationsLabel: "Memories this save deprecates",
     save: "Save memory",
-    saving: "Pressing the memory…",
+    saving: "Saving the memory…",
     saveFailed: "Could not save the memory. {detail}",
     savedToast: "Memory {id} saved.",
     savedToastWithDeprecatedOne:
       "Memory {id} saved; 1 earlier memory is now deprecated.",
     savedToastWithDeprecatedOther:
       "Memory {id} saved; {count} earlier memories are now deprecated.",
-    sourceNoteBefore: "The record is saved with source ",
-    sourceNoteAfter:
-      ". If the API returns an auto-created summary, it appears in the receipt on the saved record.",
-    consequencesEyebrow: "Consequences",
-    consequencesTitle: "What saving does",
-    step1Before: "The new memory becomes ",
-    step1Strong: "active",
-    step1After: " with a fresh id and its occurred-at time.",
-    step2Before: "Every listed memory becomes ",
-    step2Strong: "deprecated",
-    step2After: " and points to the new record as its successor.",
-    step3:
-      "Deprecated memories leave default search and the default timeline. Their chunks stop being retrieved; their text remains readable with the full chain.",
-    step4:
-      "If enough unsummarized memories have accumulated, the response may include an auto-created summary.",
-    deprecationsEyebrow: "Will be deprecated",
-    deprecationsTitle: "Listed earlier memories",
-    deprecationsNote:
-      "These ids will be deprecated if they exist and are still active. The backend rejects an id that is already deprecated.",
-    deprecationsEmpty:
-      "No earlier memories are listed. This save will not deprecate anything.",
+    openSaved: "Open memory",
+    discardConfirm: "Discard this unsaved memory?",
   },
   reader: {
     eyebrow: "Memory · reader",
@@ -293,7 +269,7 @@ export const memory = {
     emptyDescription:
       "Deprecated memories remain readable, so a missing record means it is genuinely absent rather than merely retired. Return to the vault to browse the surviving lineage.",
     browseVault: "Browse the vault",
-    pressNew: "Press a new memory",
+    pressNew: "Write a new memory",
   },
   related: {
     title: "Related memories",

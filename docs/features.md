@@ -59,7 +59,8 @@ result carries its source, chunk number, and time.
 - **Time is sampled honestly.** The agent's timeline tool returns up to five
   anchors per event kind and reports exactly how many events were skipped. The
   human Timeline page requests the complete selected window (`complete=true`)
-  and loads earlier windows automatically as you scroll.
+  and loads earlier windows automatically as you scroll. Its **Write memory**
+  button opens the dialog where a person records a new memory.
 - **AI answers are grounded.** The assigned chat model receives retrieved
   passages, not the whole library, and every claim must carry a citation.
   Without a usable assignment, agent turns fail closed with a stable code.
@@ -238,6 +239,9 @@ browsing, selected explicitly with `view=list`.
   free ` (n)` suffix (`image (1).png`) instead of silently becoming a new
   version; pasting several files with one name numbers each in order. Dragging
   or using the upload dialog keeps the explicit same-name version behavior.
+- **Images are ordinary files.** They appear on the Files board with their
+  thumbnails and open in the same preview; there is no separate Media gallery.
+  Old `/library/media/...` links redirect to the same Files folder or file.
 - **Move versus copy** is explicit. A normal drag onto a folder moves the file;
   holding Alt/Option while dropping copies it. Touch and keyboard users get
   separate **Move** and **Copy** actions instead of drag.
@@ -652,8 +656,8 @@ citations resolve to File Library previews or memory readers. Saved questions
 remain available at `/questions` for later agent turns.
 
 The rail is grouped rather than flat. The archive workspaces come first (Chat,
-File library, Timeline, Search, Dashboard; memories are the File library's
-Memories tab), then a personal block with
+File library, Timeline, Search, Dashboard; the File library has two tabs, Files
+and Memories), then a personal block with
 **User profile**, then the system block (Settings, **Change password**,
 **Accounts** for the root account only, About), and a separate **Session**
 block with **Sign out**. The footer identity is also the root user switcher:
@@ -715,6 +719,15 @@ memories section ranked from stored embeddings, shared keywords, and shared
 summaries. Legacy `/memory/*` and `/viewer/*` URLs redirect into those surfaces,
 so old citations and bookmarks keep working.
 
+A person writes a memory in the **Write memory** dialog on the Timeline
+(`/timeline?write=memory`). It takes the memory text (required, up to 8,000
+characters), an optional occurred-at time that defaults to now, and optional
+earlier memory ids to supersede (up to 50); the listed memories become
+deprecated. The memory reader's **Supersede** action opens the same dialog in
+place with that memory's id filled in and then shows the new record with its
+save receipt. The retired `/library/memories/new` page redirects to the
+Timeline dialog and keeps any `supersedes` ids.
+
 | Resource | Renderer |
 |---|---|
 | PDF | `react-pdf` 11 + bundled `pdfjs-dist` 6, page navigation, zoom, fit width, text layer |
@@ -733,7 +746,7 @@ Legacy text-only records have `has_original=false`; the sheet skips the
 
 Every uploaded image, PDF, and Office file with an embedded preview also gets a
 tiny WebP thumbnail during ingestion (`GET /api/v1/files/{file_id}/thumbnail`).
-Library cards, the Media grid, chat resource cards, and preview loading states
+Library cards, chat resource cards, and preview loading states
 paint it first inside a box sized from its known dimensions, so nothing jumps
 or flickers while the full preview loads. The ingestion worker backfills
 thumbnails for files uploaded earlier (`APSOR_THUMBNAIL_BACKFILL_ENABLED`, on

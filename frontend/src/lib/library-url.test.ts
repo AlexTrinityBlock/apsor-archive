@@ -5,9 +5,15 @@ import {
   legacyMemoryRedirect,
   libraryMemoriesUrl,
   libraryMemoryUrl,
-  libraryNewMemoryUrl,
+  clearWriteMemoryRequest,
+  legacyLibraryRedirect,
+  legacyNewMemoryRedirect,
+  libraryFileUrl,
+  libraryFolderUrl,
   parseLibraryMemoryUrl,
   parseLibraryUrl,
+  readWriteMemoryRequest,
+  writeMemoryUrl,
 } from "./library-url";
 
 describe("memory URLs", () => {
@@ -35,10 +41,27 @@ describe("memory URLs", () => {
     expect(libraryMemoriesUrl({ q: "tea", status: null })).toBe(
       "/library/memories?q=tea",
     );
-    expect(libraryNewMemoryUrl([3, 4])).toBe(
-      "/library/memories/new?supersedes=3&supersedes=4",
+    expect(writeMemoryUrl([3, 4])).toBe(
+      "/timeline?write=memory&supersedes=3&supersedes=4",
     );
-    expect(libraryNewMemoryUrl()).toBe("/library/memories/new");
+    expect(writeMemoryUrl()).toBe("/timeline?write=memory");
+  });
+
+  test("the retired new-memory page redirects to the Timeline dialog", () => {
+    expect(legacyNewMemoryRedirect("?supersedes=3&supersedes=4&x=1")).toBe(
+      "/timeline?write=memory&supersedes=3&supersedes=4",
+    );
+    expect(legacyNewMemoryRedirect("")).toBe("/timeline?write=memory");
+  });
+
+  test("read and clear the Write memory dialog request", () => {
+    const params = new URLSearchParams(
+      "range=30&write=memory&supersedes=3&supersedes=4",
+    );
+    expect(readWriteMemoryRequest(params)).toEqual({ supersedes: "3, 4" });
+    expect(readWriteMemoryRequest(new URLSearchParams("write=file"))).toBeNull();
+    expect(readWriteMemoryRequest(new URLSearchParams(""))).toBeNull();
+    expect(clearWriteMemoryRequest(params).toString()).toBe("range=30");
   });
 
   test("redirect legacy memory URLs", () => {
@@ -57,5 +80,39 @@ describe("memory URLs", () => {
 
   test("memory paths are not folder or file routes", () => {
     expect(parseLibraryUrl("/library/memories")).toBeNull();
+  });
+});
+
+describe("retired Media URLs", () => {
+  test("redirect media paths to the same Files resource", () => {
+    expect(legacyLibraryRedirect("/library/media", "")).toEqual({ to: "/library" });
+    expect(legacyLibraryRedirect("/library/media/", "?q=x")).toEqual({
+      to: "/library?q=x",
+    });
+    expect(legacyLibraryRedirect("/library/media/folders/a%20b", "")).toEqual({
+      to: "/library/folders/a%20b",
+    });
+    expect(legacyLibraryRedirect("/library/media/files/7", "?chunk=2")).toEqual({
+      to: "/library/files/7?chunk=2",
+    });
+  });
+
+  test("redirect legacy media query links to Files", () => {
+    expect(legacyLibraryRedirect("/library", "?tab=media&media=9")).toEqual({
+      to: "/library/files/9",
+    });
+    expect(legacyLibraryRedirect("/library", "?tab=media&path=/a")).toEqual({
+      to: "/library/folders/a",
+    });
+  });
+
+  test("media is no longer a canonical collection", () => {
+    expect(parseLibraryUrl("/library/media")).toBeNull();
+    expect(parseLibraryUrl("/library/files/7")).toEqual({
+      folderPath: null,
+      fileId: 7,
+    });
+    expect(libraryFileUrl(7)).toBe("/library/files/7");
+    expect(libraryFolderUrl("/a")).toBe("/library/folders/a");
   });
 });
