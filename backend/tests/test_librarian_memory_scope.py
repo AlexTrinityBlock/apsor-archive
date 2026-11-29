@@ -112,11 +112,38 @@ def test_personas_name_each_librarian_and_her_pronouns() -> None:
             assert f"「{chinese}」" in persona[:40]
 
 
+def test_vellum_answers_first_and_shares_her_memories() -> None:
+    persona = load_presets("en")["vellum"].persona
+    for removed in ("Speak softly", "short sentences", "Ask which letter", "rarely share",
+                    "threads"):
+        assert removed not in persona
+    assert "Look, then answer" in persona and "share freely" in persona
+    assert "receive it first and stay with it" in persona
+    assert "who was loved" in persona and len(persona) <= 4000
+    for locale in ("zh-TW", "zh-CN"):
+        translated = load_presets(locale)["vellum"].persona
+        assert "輕聲" not in translated and "轻声" not in translated
+        assert "主人" not in translated and "館主" not in translated and "馆主" not in translated
+
+
+def test_every_librarian_looks_before_she_answers() -> None:
+    markers = (("en", "before you answer"), ("zh-TW", "之前"), ("zh-CN", "之前"))
+    for locale, marker in markers:
+        for preset_id in PRESETS:
+            persona = load_presets(locale)[preset_id].persona
+            assert marker in persona and ("先" in persona or locale == "en"), (locale, preset_id)
+            assert "rarely share" not in persona and "偶爾" not in persona
+            assert "偶尔" not in persona and len(persona) <= 4000
+
+
 def test_persona_rules_send_her_to_her_memory_first() -> None:
     rules = load_seed_bundle().templates[("persona_rules", "en")]
     assert "your memory is where your life is kept" in rules
     assert 'always look it up first with search_knowledge using scope "self"' in rules
     assert "trust your memory" in rules
+    assert "Look first, always: before you answer anything" in rules
+    assert "Never answer from assumption when a look is possible." in rules
+    assert "Looking is not asking" in rules
     assert "world knowledge" not in rules
 
 
