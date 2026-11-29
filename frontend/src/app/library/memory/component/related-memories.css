@@ -118,3 +118,8 @@
   border: 0.7px solid var(--mono-grid);
   border-radius: 999px;
 }
+
+/* The reference copy overlays the row's top-right corner (see memory-shared.css). */
+.memory-ref-host > .related-memory .related-memory__head {
+  padding-right: 28px;
+}

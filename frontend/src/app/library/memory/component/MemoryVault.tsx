@@ -30,6 +30,7 @@ import {
   MemoryErrorState,
   MemorySkeleton,
 } from "./MemoryStates";
+import { MemoryReferenceCopy } from "../../../component/memory/MemoryReferenceCopy";
 import { MemoryStatus } from "../../../component/memory/MemoryStatus";
 import { splitMemoryPreview } from "./helpers";
 import {
@@ -227,6 +228,7 @@ function MemoryCard({
           <Link className="memory-card__id" to={href}>
             {t("memory.common.crystal", { id: memory.memory_id })}
           </Link>
+          <MemoryReferenceCopy memoryId={memory.memory_id} />
           <MemoryStatus status={memory.status} />
         </div>
         <span className="memory-card__epoch">

@@ -4,6 +4,7 @@ import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
 import type { AgentApprovalSchema } from "../../generated-apis-types/schemas";
 import { isRecord, numberValue, stringValue } from "../types";
+import { MemoryIdList } from "./MemoryStepCard";
 
 interface ApprovalStackProps {
   readonly approvals: readonly AgentApprovalSchema[];
@@ -63,13 +64,7 @@ function ApprovalProposal({
   }
   return (
     <div className="chat-memory-step__retire">
-      <p className="chat-memory-step__ids">
-        {preview.supersedes.length > 0
-          ? preview.supersedes
-              .map((id) => t("chat.approval.crystalId", { id }))
-              .join(", ")
-          : t("chat.approval.noMemoryId")}
-      </p>
+      <MemoryIdList ids={preview.supersedes} />
       {preview.reason ? (
         <p className="chat-approval__reason">
           <span>{t("chat.approval.reason")}</span>

@@ -1,9 +1,10 @@
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { lazyRetry } from "../../component/chunk-error";
 import { useQuery } from "@tanstack/react-query";
 
 import type { FileSchema } from "../../generated-apis-types/schemas";
 import { Button } from "../../component/Button";
+import { CopyButton } from "../../component/CopyButton";
 import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
 import { CsvSheet } from "./CsvSheet";
@@ -35,10 +36,8 @@ interface TextToolbarProps {
   readonly content: string;
   readonly lineCount: number;
   readonly wrap: boolean;
-  readonly copied: boolean;
   readonly usingChunks: boolean;
   readonly onToggleWrap: () => void;
-  readonly onCopy: () => void;
 }
 
 function TextToolbar({
@@ -47,10 +46,8 @@ function TextToolbar({
   content,
   lineCount,
   wrap,
-  copied,
   usingChunks,
   onToggleWrap,
-  onCopy,
 }: TextToolbarProps) {
   const { t, formatNumber } = useI18n();
   return (
@@ -68,17 +65,7 @@ function TextToolbar({
         <Button variant="ghost" size="sm" onClick={onToggleWrap} aria-pressed={wrap}>
           {wrap ? t("library.viewer.text.noWrap") : t("library.viewer.text.wrap")}
         </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onCopy}
-          disabled={content.length === 0}
-        >
-          <Icon name={copied ? "check" : "copy"} size={15} />
-          <span aria-live="polite">
-            {copied ? t("core.copy.copied") : t("core.copy.copy")}
-          </span>
-        </Button>
+        <CopyButton value={content} />
         {usingChunks ? null : (
           <a
             className="btn btn--ghost btn--sm"
@@ -190,7 +177,6 @@ export function TextSheet({ file }: TextSheetProps) {
   const kind = classifyFile(file);
   const mode = textMode(kind);
   const [wrap, setWrap] = useState(mode !== "json" && mode !== "csv");
-  const [copied, setCopied] = useState(false);
 
   const hasStoredOriginal = file.has_original;
   const contentQuery = useQuery({
@@ -213,23 +199,6 @@ export function TextSheet({ file }: TextSheetProps) {
     (hasStoredOriginal && contentQuery.isLoading) ||
     (unavailable && chunksQuery.isLoading);
   const lineCount = countLines(content);
-
-  useEffect(() => {
-    if (!copied) {
-      return;
-    }
-    const timer = window.setTimeout(() => setCopied(false), 2_000);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(content);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
 
   if (loading) {
     return <ViewerLoading label={t("library.viewer.loading.storedText")} />;
@@ -280,10 +249,8 @@ export function TextSheet({ file }: TextSheetProps) {
         content={content}
         lineCount={lineCount}
         wrap={wrap}
-        copied={copied}
         usingChunks={usingChunks}
         onToggleWrap={() => setWrap((current) => !current)}
-        onCopy={() => void handleCopy()}
       />
 
       {usingChunks ? (

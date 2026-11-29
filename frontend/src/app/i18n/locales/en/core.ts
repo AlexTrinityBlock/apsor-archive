@@ -515,6 +515,9 @@ export const core = {
     copied: "Copied",
     copiedToast: "Copied to the clipboard.",
     failed: "The browser could not copy that text.",
+    memoryReference: "Copy memory reference",
+    memoryReferenceTitle:
+      "Copy {reference} — paste it into chat to point at this memory",
   },
   queryState: {
     defaultLoadingLabel: "Reading the archive",

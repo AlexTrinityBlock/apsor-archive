@@ -17,6 +17,7 @@ import { libraryFileUrl } from "../../../lib/library-url";
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
+import { MemoryReferenceCopy } from "../../component/memory/MemoryReferenceCopy";
 import { useI18n, type Translate, type TranslationKey } from "../../i18n";
 
 import {
@@ -189,7 +190,15 @@ function EventFooter({
         <Icon name="clock" size={11} />
         {formatDateTime(event.time)}
       </time>
-      {sourceLabel ? <span className="timeline-node__id">{sourceLabel}</span> : null}
+      {event.kind === "memory" && typeof event.memory_id === "number" ? (
+        <span className="memory-ref-inline">
+          <span className="timeline-node__id">{sourceLabel}</span>
+          <MemoryReferenceCopy memoryId={event.memory_id} />
+        </span>
+      ) : null}
+      {sourceLabel && event.kind !== "memory" ? (
+        <span className="timeline-node__id">{sourceLabel}</span>
+      ) : null}
       {event.kind === "memory" && typeof event.memory_id === "number" ? (
         <>
           {onEditMemory ? (

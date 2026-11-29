@@ -1333,6 +1333,16 @@
   border-color: var(--mono-grid);
 }
 
+.copy-button:focus-visible {
+  color: var(--mono-ink);
+  outline: 2px solid var(--accent-seal);
+  outline-offset: 1px;
+}
+
+.copy-button.is-copied {
+  color: var(--mono-ink);
+}
+
 .copy-button:disabled {
   opacity: 0.4;
   cursor: not-allowed;
