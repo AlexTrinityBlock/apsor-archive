@@ -119,14 +119,7 @@ class CompanionLoreItemModel(_SeedTrackedMixin, Base):
     themes: Mapped[list[Any]] = _jsonb_list()
     refs: Mapped[list[Any]] = _jsonb_list()
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    # ``personal`` (the librarian's own life) or ``world`` (shared world
-    # knowledge seeded from ``lore/shared``), with its era and Archive years.
-    kind: Mapped[str] = mapped_column(
-        String(16),
-        nullable=False,
-        default="personal",
-        server_default=sql_text("'personal'"),
-    )
+    # The era and Archive years the passage is set in, when it is dated.
     era: Mapped[str | None] = mapped_column(String(64), nullable=True)
     years: Mapped[str | None] = mapped_column(String(32), nullable=True)
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

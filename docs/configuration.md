@@ -294,28 +294,38 @@ order, frame delete, frame image, and `GET/PATCH /api/v1/companions/preference`)
 
 Each companion also has a story: a persona that becomes its voice in new
 conversations (frozen per conversation, in the conversation's language), and
-lore, its own memories. Every built-in librarian also carries the same world
-knowledge: the shared history, economy, science, and international affairs of
-her world (`lore/shared/`), each passage dated by era and Archive years. Nothing
-is locked: every memory carries a weight (everyday, past, or heart) and the
-librarian decides whether, when, and how much to share. How long she and the
-person have known each other (first met, days known in the person's timezone,
-conversations together) is recomputed for every request rather than written
-into a memory block. Relevant memories may ride beside a message or a tool
-result in a separate block that names whose memories they are, and in
-conversations with a librarian she can look her own memories up herself: the
-archive tools `search_knowledge`, `read_timeline`, `read_memory`, and
-`history_message` take `scope: "self"` (the default `"archive"` searches only
-the person's archive, as before), which reads her own lore, the world knowledge,
-the life stories written for this person, and her own past replies, labeled
-with whose memory each is and listed in timeline order. Conversations started
-before this change keep the older `recall_my_memories` tool. Her memories are
+lore, its own memories. The persona is only a short sketch that tells the
+librarian who she is (her name and pronouns first); her memory is where her
+life is kept, so the persona rules tell her to look herself up whenever the
+conversation touches her (her past, her looks and clothes, her wing, the other
+librarians, the Archive, or the world she has read about) and to trust her
+memory over the sketch. Memories have no categories: each built-in librarian's
+lore is all her own, including what she knows of her world's history,
+economy, science, and international affairs (dated by era and Archive years)
+and how she dresses. Nothing is locked: every memory carries a weight
+(everyday, past, or heart) and the librarian decides whether, when, and how
+much to share. How long she and the person have known each other (first met,
+days known in the person's timezone, conversations together) is recomputed
+for every request rather than written into a memory block. Relevant memories
+may ride beside a message or a tool result in a separate block that names
+whose memories they are, and in conversations with a librarian she can look
+her own memories up herself: the archive tools `search_knowledge`,
+`read_timeline`, `read_memory`, and `history_message` take `scope: "self"`
+(the default `"archive"` searches only the person's archive, as before).
+`"self"` reads everything that is hers at once, with no sub-category to pick:
+her lore, the life stories written for this person (in any language), and her
+own past replies. Search ranks them by shared words and by meaning, the
+timeline pages through all of them, and `read_memory` or `history_message`
+opens any of them by the id a result shows. Each result is labeled with its
+weight, whose memory it is or who said it, and its era and years when known.
+Conversations started before this change keep the tools they were created
+with (`recall_my_memories`, or the year-paged self timeline). Her memories are
 never archive evidence or citations. The persona rules treat the user as an
 equal: the librarian uses their name or a plain "you", never a title such as
 Keeper or master; and she asks only when a request is truly ambiguous,
-otherwise she answers first. Every account can edit the persona and lore
-(world knowledge included) of any companion per language and reset to the
-default (`/api/v1/companions/stories/...`).
+otherwise she answers first. Every account can edit the persona and lore of
+any companion per language and reset to the default
+(`/api/v1/companions/stories/...`).
 
 ### Agent runtime settings
 

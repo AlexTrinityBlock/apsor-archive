@@ -101,11 +101,19 @@ class AgentHistoryRepository:
         start: datetime,
         end: datetime,
         limit: int,
+        newest_first: bool = False,
     ) -> list[tuple[AgentEntryModel, AgentConversationModel]]:
         """Return one librarian's replies in ``[start, end)``, oldest first.
 
         A reply's speaker is the ``data.speaker.ref`` stamped when it was saved.
+        ``newest_first`` keeps the ``limit`` most recent replies (still returned
+        oldest first) instead of the earliest ones.
         """
+        order = (
+            (AgentEntryModel.created_at.desc(), AgentEntryModel.id.desc())
+            if newest_first
+            else (AgentEntryModel.created_at, AgentEntryModel.id)
+        )
         statement = (
             select(AgentEntryModel, AgentConversationModel)
             .join(
@@ -123,13 +131,16 @@ class AgentHistoryRepository:
                 AgentEntryModel.created_at >= start,
                 AgentEntryModel.created_at < end,
             )
-            .order_by(AgentEntryModel.created_at, AgentEntryModel.id)
+            .order_by(*order)
             .limit(limit)
         )
-        return [
+        rows = [
             (entry, conversation)
             for entry, conversation in (await self.session.execute(statement)).all()
         ]
+        if newest_first:
+            rows.reverse()
+        return rows
 
     async def get_message(
         self,

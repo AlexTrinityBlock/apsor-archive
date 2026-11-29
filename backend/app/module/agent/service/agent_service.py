@@ -331,6 +331,8 @@ class AgentService:
         # Per-run companion state for the run this service instance drives;
         # every tool result of the run shares it.
         self._companion_turn: CompanionTurnContext | None = None
+        # The frozen tools version of the conversation whose step is running.
+        self._tools_version: str | None = None
         # Provider availability is resolved by the composition root from the
         # account assignment. They are safe names only; keys and base URLs never
         # reach the agent service.
@@ -1446,6 +1448,7 @@ class AgentService:
                         last_entry_id,
                         last_compaction_entry_id,
                     )
+                    self._tools_version = context.tools_version or None
                 except AgentRunNotActiveError:
                     terminal = True
                     yield AgentStreamEvent(
@@ -2302,6 +2305,7 @@ class AgentService:
                 approved=approved,
                 plot_limits=self._plot_limits(),
                 companion=self._companion_turn,
+                tools_version=self._tools_version,
             )
         except Exception:
             logger.exception(

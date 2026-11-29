@@ -70,10 +70,10 @@ DELETE_STALE_COPIES_SQL = (
 REFRESH_COPIES_SQL = (
     "UPDATE companion_lore_fragment f "
     "SET text = live.text, weight = live.weight, themes = live.themes, refs = live.refs, "
-    "kind = live.kind, era = live.era, years = live.years "
+    "era = live.era, years = live.years "
     "FROM ("
     "  SELECT s.id AS story_id, s.user_id, i.fragment_key, i.weight, i.themes, i.refs, "
-    "  i.kind, i.era, i.years, "
+    "  i.era, i.years, "
     "  COALESCE("
     "    (SELECT tx.text FROM companion_lore_item_text tx "
     "     WHERE tx.item_id = i.id AND tx.locale = s.locale),"

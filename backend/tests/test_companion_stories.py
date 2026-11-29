@@ -130,7 +130,7 @@ def test_default_persona_is_frozen_and_disabled_companion_has_none(
     persona = load_presets()["vellum"].persona
     # The persona comes first; the rules that outrank it follow.
     assert section["content"].index(persona) < section["content"].index(PERSONA_RULES)
-    assert system["data"]["prompt_version"] == "archive-agent-v26"
+    assert system["data"]["prompt_version"] == "archive-agent-v27"
 
     zh = _system_entry(client, _new_conversation(client, locale="zh-TW"))
     assert zh["data"]["companion"]["locale"] == "zh-TW"
@@ -645,17 +645,12 @@ def test_shipped_lore_loads_in_every_locale() -> None:
         preset_id: [fragment.key for fragment in story.fragments]
         for preset_id, story in english.items()
     }
-    personal_ids = {
-        preset_id: [fragment.key for fragment in story.fragments if fragment.kind == "personal"]
-        for preset_id, story in english.items()
-    }
     from app.module.companion.service.preset_lore_catalog import LORE_DIRECTORY as seed_dir
 
     for preset_id, ids in english_ids.items():
         seed = json.loads((seed_dir / f"{preset_id}.json").read_text(encoding="utf-8"))
-        # The preset's own lore, then the shared world knowledge.
-        assert personal_ids[preset_id] == [fragment["id"] for fragment in seed["fragments"]]
-        assert ids[: len(personal_ids[preset_id])] == personal_ids[preset_id]
+        # Every fragment in her file is hers, in file order.
+        assert ids == [fragment["id"] for fragment in seed["fragments"]]
     for locale in ("zh-TW", "zh-CN"):
         translated = load_presets(locale)
         for preset_id, story in translated.items():

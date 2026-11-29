@@ -945,8 +945,8 @@ metadata only and never gate recall.
   `read_timeline`, `present_resource`, and `web_fetch` (never `search_knowledge`,
   which searches only the person's archive). Offers
   are rendered as one `<librarian_memories owner="<name>">` block (with `moment`,
-  the configured guidance, and each memory's `memory_kind`, `personal` or
-  `world`) after every archive source; tool data carries them as
+  the configured guidance, and each memory's id, weight, and moment) after
+  every archive source; tool data carries them as
   `lore: [{id, weight, text, moment}]`. They are never in the source lists or
   the citation vocabulary. A run offers at most `max_contributions_per_run`
   fragments across all sites and never repeats one. On a librarian switch turn
@@ -1006,37 +1006,46 @@ metadata only and never gate recall.
   seeded `memory_agency` note in her persona section ("Your memories are all
   yours ..."). `companion_bond` counts completed runs and conversations per
   companion reference and records `first_met_at`.
-- **World knowledge.** `lore/shared/*.json` (and `lore/<locale>/shared/`) is the
-  world knowledge every built-in librarian carries. The seed parser keeps each
-  fragment's `era` and `years` (Archive years, free text such as `-900-0` or
-  `about -460`) and the seeder writes the fragments as `kind='world'` lore items
-  of **every** preset (personal lore is `kind='personal'`; migration
-  `c4e8a2f6d1b9` adds `kind`, `era`, and `years` to `companion_lore_item` and to
-  the private copy-on-write `companion_lore_fragment`). Because they are
-  ordinary preset items, root edits, copy-on-write edits, reset, progress, and
-  the purge work unchanged; a copy taken before world knowledge shipped shows
-  the preset's world items until its next edit, which copies them in. Topical
-  recall and her own look-ups include world knowledge; story moments and
-  answers to questions about herself use only personal lore and life stories.
-  Custom companions carry no shared world knowledge.
+- **No memory categories.** Every lore fragment of a built-in librarian is her
+  own, in her own file (`lore/<id>.json` and its translations): her life, her
+  wing, how she dresses (`<id>-051`, Atlas `atlas-054`), and what she knows of
+  her world's history, economy, science, and international affairs
+  (`<id>-101` .. `<id>-188`, the same text for each librarian). A fragment may
+  carry `era` and `years` (Archive years, free text such as `-900-0` or
+  `about -460`), stored on `companion_lore_item` and the private copy-on-write
+  `companion_lore_fragment`; `weight` (everyday, past, heart) is the only
+  other per-memory attribute. Migration `a9d3f1c7e5b2` dropped the former
+  `kind` column, renamed the former shared `world-NNN` keys to each preset's
+  `<id>-<100+NNN>` in every table that stores a fragment key (items, account
+  copies, told progress, root overrides), and materialized those items into
+  customized copies taken before they existed. Story moments, self queries,
+  topical recall, and her own look-ups all draw on the same pool.
 - **Her own look-ups: `scope="self"`.** From `archive-tools-v24`,
   conversations created with a librarian freeze `search_knowledge`,
   `read_timeline`, `read_memory`, and `history_message` with a `scope`
-  argument: `"archive"` (default) behaves exactly as before; `"self"` reads only
-  the current librarian's personal lore, the world knowledge, the life stories
-  written for this person, and her own past replies (stamped with her ref,
-  after `said_memory_since`). Self results (`service/self_memory_tools.py`)
-  carry no citation labels and say whose memory each item is (`owner`, or
-  `known_by="every librarian"` for world knowledge) or who said it
-  (`said_by="<name>"` plus `own`), in timeline order: lore by Archive year
-  (`archive_era`, `archive_years`), undated lore in arc order, life stories by
-  `written_at`, replies by `said_at`. `read_timeline` pages lore with
-  `archive_year_start` and lists replies and life stories inside the date
-  window; `read_memory` takes a self id such as `world-031`; `history_message`
-  accepts only her own reply. A self call draws no `<librarian_memories>` aside.
-  Without a librarian speaking now, `scope="self"` returns
-  `agent_self_scope_unavailable_error`. Conversations without a librarian
-  freeze the schemas without `scope`.
+  argument: `"archive"` (default) behaves exactly as before; `"self"` reads
+  everything that is the current librarian's own at once, with no
+  sub-category: all of her lore, the life stories written for this person (any
+  locale), and her own past replies (stamped with her ref, after
+  `said_memory_since`). Self results (`service/self_memory_tools.py`) carry no
+  citation labels and say whose memory each item is (`owner`) or who said it
+  (`said_by="<name>"` plus `own`), with `weight`, `archive_era`,
+  `archive_years`, and for a life story `written_for` / `written_at`.
+  `search_knowledge` ranks her memories by reciprocal-rank fusion of a lexical
+  lane (IDF-weighted shared words, light stemming, CJK bigrams;
+  `app/shared/text/overlap.py`) and a vector lane (cosine, when a semantic
+  embedder is configured), and her replies by fusing the archive's hybrid
+  history lane with a lexical lane over her most recent replies; results are
+  listed in timeline order. From `archive-tools-v25` `read_timeline` pages
+  through every memory with `page` (dated by Archive year, then undated, then
+  life stories; 60 per page with `next_page`) and lists her replies inside the
+  date window; conversations frozen on v24 keep the `archive_year_start`
+  timeline (hidden from new schemas). `read_memory` and `history_message` both
+  open anything of hers by the id a self result shows (a memory id such as
+  `vellum-131`, or a reply number); a reply must be her own. A self call draws
+  no `<librarian_memories>` aside. Without a librarian speaking now,
+  `scope="self"` returns `agent_self_scope_unavailable_error`. Conversations
+  without a librarian freeze the schemas without `scope`.
 - **`recall_my_memories` (retired).** No longer offered to new conversations
   (archive-tools-v24) but still validated and executed for conversations frozen
   on earlier tools versions: `scope=story` returns her lore and the life

@@ -131,6 +131,28 @@ def test_seeder_fills_an_empty_world(owner_engine: Engine) -> None:
     assert _seed().applied is False
 
 
+def test_new_persona_rules_reach_an_unedited_row(owner_engine: Engine) -> None:
+    """A changed shipped template replaces the live row root has not edited."""
+    shipped = load_seed_bundle().templates[("persona_rules", "en")]
+    with owner_engine.begin() as connection:
+        # What the previous release left: older text and hash, never edited.
+        connection.execute(
+            text(
+                "UPDATE companion_prompt_template SET body = 'The persona above shapes only "
+                "your voice.', seed_hash = 'old', admin_modified = false "
+                "WHERE template_key = 'persona_rules' AND locale = 'en'"
+            )
+        )
+        connection.execute(text("UPDATE companion_seed_state SET content_hash = ''"))
+    assert _seed().applied is True
+    body = _scalar(
+        owner_engine,
+        "SELECT body FROM companion_prompt_template "
+        "WHERE template_key = 'persona_rules' AND locale = 'en'",
+    )
+    assert body == shipped and "trust your memory" in body
+
+
 def test_seeder_keeps_admin_edits_and_flags_upstream_changes(owner_engine: Engine) -> None:
     with owner_engine.begin() as connection:
         connection.execute(

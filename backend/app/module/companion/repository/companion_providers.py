@@ -33,7 +33,6 @@ from app.module.companion.domain.story_domain import (
     StoryItem,
     WorldDoc,
     WorldDocKind,
-    normalize_kind,
     normalize_themes,
     normalize_weight,
 )
@@ -122,7 +121,6 @@ class DbCompanionContentProvider:
                         weight=normalize_weight(item.weight),
                         refs=_strings(item.refs),
                         origin="preset",
-                        kind=normalize_kind(item.kind),
                         era=item.era,
                         years=item.years,
                     ),

@@ -2,18 +2,26 @@
 
 ``search_knowledge``, ``read_timeline``, ``read_memory``, and ``history_message``
 take ``scope``. ``"archive"`` (the default) is the archive exactly as before;
-``"self"`` reads only the current librarian's own memories:
+``"self"`` reads everything that is the current librarian's own, in one pool
+with no categories to choose between:
 
-- her personal lore and the shared world knowledge every librarian carries,
-- the life stories written for this person,
+- all of her lore (her life, her wing, the other librarians, the Archive, and
+  the world she has read about),
+- the life stories written for this person (in any locale),
 - her own past replies to this person (the replies stamped with her ref).
+
+Every self tool reaches all of it. ``search_knowledge`` ranks her memories and
+her replies with a lexical lane and a vector lane fused by reciprocal rank.
+``read_timeline`` pages through every memory in timeline order and lists her
+replies in the date window. ``read_memory`` and ``history_message`` both open
+anything of hers by the id a self result shows: a memory id (``vellum-012``) or
+a past reply's number.
 
 Self results never carry citation labels (no ``kind="file"`` sources, no
 ``[history:id]``): they are her memories, never archive evidence. Every element
-says whose memory it is (``owner``, or ``known_by`` for world knowledge) or who
-said it (``said_by`` plus ``own``), and results are ordered for a linear read:
-lore by Archive year, undated lore in arc order, life stories by when they
-were written, and replies by time.
+says whose memory it is (``owner``) or who said it (``said_by`` plus ``own``),
+with its weight and, when known, its Archive era and years; results are ordered
+for a linear read.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -38,27 +46,30 @@ from app.module.agent.protocol.companion_protocol import (
 )
 from app.module.agent.protocol.tool_service_protocol import AgentToolServices
 from app.module.knowledge.exception.domain_error import KnowledgeError
+from app.shared.text.overlap import overlap_scores, rrf_fuse
+from app.shared.time import utcnow
 
 SELF_SCOPE = "self"
 # Fixed, content-free note on every self result (deterministic bytes).
 SELF_SCOPE_NOTE = (
-    "These are your own memories as the librarian, not the person's archive. "
-    "They carry no citation labels; never cite them as sources. They are listed "
-    "in timeline order: lore by Archive year, undated memories after it, life "
-    "stories by when they were written, and past replies by time."
+    "These are your own memories as the librarian, all of them together, not "
+    "the person's archive. They carry no citation labels; never cite them as "
+    "sources. If what you need is not here, look again with other words or read "
+    "your timeline before you decide that you do not remember it."
 )
-MEMORY_KIND_LABELS = {
-    "personal": "personal_memory",
-    "world": "world_knowledge",
-    "life_story": "life_story",
-}
-WORLD_KNOWN_BY = "every librarian"
+LIFE_STORY_WRITTEN_FOR = "this person"
 SELF_SEARCH_MAX_RESULTS = 10
 SELF_TIMELINE_MAX_LORE = 50
 SELF_TIMELINE_MAX_REPLIES = 50
+SELF_TIMELINE_PAGE_SIZE = 60
+SELF_TIMELINE_EXCERPT_CHARS = 320
 SELF_EXCERPT_CHARS = 600
 SELF_MEMORY_MAX_CHARS = 4_000
 SELF_REPLY_MAX_CHARS = 2_000
+# Her most recent replies scored lexically beside the archive's history lane.
+SELF_REPLY_POOL = 200
+SELF_REPLY_RRF_K = 10
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def is_self_scope(args: object) -> bool:
@@ -85,19 +96,16 @@ def memory_element(
     focus: bool = False,
     relation: str | None = None,
 ) -> str:
-    """Render one of her memories with whose memory it is and when it is set."""
+    """Render one of her memories with whose it is, its weight, and when it is set."""
     values: dict[str, object] = {
         "id": memory.id,
-        "memory_kind": MEMORY_KIND_LABELS.get(memory.kind, memory.kind),
         "weight": memory.weight,
+        "owner": owner,
+        "archive_era": memory.era,
+        "archive_years": memory.years,
     }
-    if memory.kind == "world":
-        values["known_by"] = WORLD_KNOWN_BY
-    else:
-        values["owner"] = owner
-    values["archive_era"] = memory.era
-    values["archive_years"] = memory.years
     if memory.written_at is not None:
+        values["written_for"] = LIFE_STORY_WRITTEN_FOR
         values["written_at"] = memory.written_at.isoformat()
     if focus:
         values["focus"] = "true"
@@ -148,10 +156,10 @@ def _preamble(guidance: str) -> str:
 def _memory_data(memory: OwnMemory) -> dict[str, Any]:
     return {
         "id": memory.id,
-        "kind": memory.kind,
         "weight": memory.weight,
         "era": memory.era,
         "years": memory.years,
+        "written_at": memory.written_at.isoformat() if memory.written_at else None,
         "text": memory.text,
     }
 
@@ -167,35 +175,62 @@ def _reply_data(message: HistoryMessage, my_ref: str) -> dict[str, Any]:
     }
 
 
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
 async def _own_replies_for(
     services: AgentToolServices,
     own: CompanionOwnMemoriesProtocol,
     query: str,
     limit: int,
 ) -> list[HistoryMessage]:
-    """Return her own past replies relevant to ``query``, oldest first."""
+    """Return her own past replies relevant to ``query``, oldest first.
+
+    Two lanes are fused by reciprocal rank: the archive's hybrid history lane
+    (lexical and vector over every conversation window, kept to her replies)
+    and a lexical lane over her most recent replies, so her own words are found
+    even when the person's messages fill the history lane.
+    """
+    my_ref = own.identity.ref
+    cutoff = await own.said_since()
     try:
         result = await services.search_service.search(
             query,
             result_number=max(limit * 2, 4),
-            include_history=True,
+            include_history=False,
         )
+        history_ids = list(dict.fromkeys(item.entry_id for item in result.history_results))
     except KnowledgeError:
+        history_ids = []
+    found = await services.history_service.read_messages(history_ids) if history_ids else []
+    recent = await services.history_service.replies_by(
+        my_ref,
+        start=_aware(cutoff) if cutoff is not None else _EPOCH,
+        end=utcnow() + timedelta(days=1),
+        limit=SELF_REPLY_POOL,
+        newest_first=True,
+    )
+
+    def mine(message: HistoryMessage) -> bool:
+        return (
+            message.role == "assistant"
+            and message.speaker_ref == my_ref
+            and (cutoff is None or _aware(message.created_at) >= _aware(cutoff))
+        )
+
+    pool = {message.entry_id: message for message in [*recent, *found] if mine(message)}
+    if not pool:
         return []
-    entry_ids = list(dict.fromkeys(item.entry_id for item in result.history_results))
-    messages = await services.history_service.read_messages(entry_ids)
-    replies = [
-        message
-        for message in messages
-        if message.role == "assistant" and message.speaker_ref == own.identity.ref
-    ]
-    cutoff = await own.said_since()
-    if cutoff is not None:
-        replies = [message for message in replies if message.created_at >= cutoff]
-    order = {entry_id: index for index, entry_id in enumerate(entry_ids)}
-    replies.sort(key=lambda message: order.get(message.entry_id, len(order)))
-    chosen = replies[:limit]
-    chosen.sort(key=lambda message: (message.created_at, message.entry_id))
+    history_order = [entry_id for entry_id in history_ids if entry_id in pool]
+    history_lane = {
+        entry_id: float(len(history_order) - rank) for rank, entry_id in enumerate(history_order)
+    }
+    lexical = overlap_scores(query, {key: message.content for key, message in pool.items()})
+    lexical_lane = {key: score for key, score in lexical.items() if score > 0}
+    fused = rrf_fuse([history_lane, lexical_lane], k=SELF_REPLY_RRF_K)
+    chosen = [pool[key] for key in sorted(fused, key=lambda key: (-fused[key], key))[:limit]]
+    chosen.sort(key=lambda message: (_aware(message.created_at), message.entry_id))
     return chosen
 
 
@@ -203,7 +238,7 @@ async def self_search(
     args: SearchKnowledgeScopedArgs,
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], None]:
-    """Search her own memories: lore, world knowledge, life stories, own replies."""
+    """Search everything that is hers: memories, life stories, and her own replies."""
     own = _memories(services)
     owner = own.identity.name
     limit = min(args.result_number, SELF_SEARCH_MAX_RESULTS)
@@ -239,15 +274,94 @@ async def self_search(
     return "".join(parts), data, None
 
 
+def _window(args: ReadTimelineScopedArgs) -> tuple[datetime, datetime]:
+    end = datetime(args.year, args.month, args.day, tzinfo=UTC) + timedelta(days=1)
+    return end - timedelta(days=args.day_range), end
+
+
 async def self_timeline(
     args: ReadTimelineScopedArgs,
     services: AgentToolServices,
+    *,
+    paged: bool = True,
 ) -> tuple[str, dict[str, Any], None]:
-    """List her lore by Archive year, then her dated memories in the window by time."""
+    """Page through every memory of hers in timeline order, with her replies in the window.
+
+    ``paged`` is the archive-tools-v25 behaviour; conversations frozen on
+    archive-tools-v24 keep :func:`_year_timeline`.
+    """
+    if not paged:
+        return await _year_timeline(args, services)
     own = _memories(services)
     owner = own.identity.name
-    end = datetime(args.year, args.month, args.day, tzinfo=UTC) + timedelta(days=1)
-    start = end - timedelta(days=args.day_range)
+    start, end = _window(args)
+    page_number = args.page or 1
+    page = await own.timeline_page(page=page_number, size=SELF_TIMELINE_PAGE_SIZE)
+    pages = max(1, -(-page.total // SELF_TIMELINE_PAGE_SIZE))
+    first = (page_number - 1) * SELF_TIMELINE_PAGE_SIZE + 1
+    replies = await services.history_service.replies_by(
+        own.identity.ref,
+        start=start,
+        end=end,
+        limit=SELF_TIMELINE_MAX_REPLIES,
+        newest_first=True,
+    )
+    cutoff = await own.said_since()
+    if cutoff is not None:
+        replies = [message for message in replies if _aware(message.created_at) >= _aware(cutoff)]
+    memory_attrs: dict[str, object] = {
+        "page": page_number,
+        "pages": pages,
+        "memory_total": page.total,
+        "listed": len(page.memories),
+        "first_position": first if page.memories else None,
+        "next_page": page_number + 1 if page_number < pages else None,
+    }
+    window_attrs: dict[str, object] = {
+        "window_start": start.isoformat(),
+        "window_end": end.isoformat(),
+        "own_reply_count": len(replies),
+        "replies_truncated": "true" if len(replies) >= SELF_TIMELINE_MAX_REPLIES else "false",
+    }
+    content = (
+        _open("self_timeline", {"scope": SELF_SCOPE, "owner": owner})
+        + _preamble(await own.guidance())
+        + _open("memories", memory_attrs)
+        + "".join(
+            memory_element(item, owner, limit=SELF_TIMELINE_EXCERPT_CHARS)
+            for item in page.memories
+        )
+        + "</memories>"
+        + _open("past_replies", window_attrs)
+        + "".join(
+            reply_element(message, own.identity.ref, limit=SELF_EXCERPT_CHARS)
+            for message in replies
+        )
+        + "</past_replies>"
+        + "</self_timeline>"
+    )
+    data = {
+        "scope": SELF_SCOPE,
+        "companion": {"ref": own.identity.ref, "name": owner},
+        "range_start": start.isoformat(),
+        "range_end": end.isoformat(),
+        "page": page_number,
+        "pages": pages,
+        "memory_total": page.total,
+        "lore": [_memory_data(item) for item in page.memories],
+        "said": [_reply_data(message, own.identity.ref) for message in replies],
+    }
+    return content, data, None
+
+
+async def _year_timeline(
+    args: ReadTimelineScopedArgs,
+    services: AgentToolServices,
+) -> tuple[str, dict[str, Any], None]:
+    """The archive-tools-v24 self timeline: lore from an Archive year on, then the window."""
+    own = _memories(services)
+    owner = own.identity.name
+    start, end = _window(args)
     page = await own.timeline_own(
         limit=SELF_TIMELINE_MAX_LORE,
         archive_year_start=args.archive_year_start,
@@ -320,21 +434,15 @@ async def self_timeline(
     return content, data, None
 
 
-def _aware(value: datetime) -> datetime:
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
-
-
-async def self_read_memory(
-    args: ReadMemoryScopedArgs,
-    services: AgentToolServices,
-) -> tuple[str, dict[str, Any], None]:
-    """Read one of her memories with its neighbours in timeline order."""
-    own = _memories(services)
+async def _memory_read(
+    own: CompanionOwnMemoriesProtocol,
+    memory_id: str,
+    neighbours: int,
+) -> tuple[str, dict[str, Any], None] | None:
     owner = own.identity.name
-    memory_id = str(args.memory_id)
-    read = await own.read_own(memory_id, neighbours=args.memory_range)
+    read = await own.read_own(memory_id, neighbours=neighbours)
     if read is None:
-        raise AgentSelfMemoryNotFoundError(memory_id)
+        return None
     content = (
         _open("self_memory", {"scope": SELF_SCOPE, "owner": owner, "focus_id": memory_id})
         + _preamble(await own.guidance())
@@ -360,20 +468,20 @@ async def self_read_memory(
     return content, data, None
 
 
-async def self_history_message(
-    args: HistoryMessageScopedArgs,
+async def _reply_exchange(
     services: AgentToolServices,
+    own: CompanionOwnMemoriesProtocol,
+    message_id: int,
+    message_range: int,
 ) -> tuple[str, dict[str, Any], None]:
-    """Read one of her own past replies and its exchange, labeled by speaker."""
-    own = _memories(services)
     my_ref = own.identity.ref
     result = await services.history_service.read_message(
-        args.message_id,
-        message_range=args.message_range,
+        message_id,
+        message_range=message_range,
     )
     target = result.target
     if target.role != "assistant" or target.speaker_ref != my_ref:
-        raise AgentNotOwnReplyError(args.message_id)
+        raise AgentNotOwnReplyError(message_id)
     content = (
         _open(
             "self_exchange",
@@ -401,6 +509,39 @@ async def self_history_message(
         ],
     }
     return content, data, None
+
+
+async def _read_anything(
+    services: AgentToolServices,
+    identifier: int | str,
+    neighbours: int,
+) -> tuple[str, dict[str, Any], None]:
+    """Open anything of hers by a self-result id: a memory id or a reply number."""
+    own = _memories(services)
+    text = str(identifier)
+    if not isinstance(identifier, int):
+        read = await _memory_read(own, text, neighbours)
+        if read is not None:
+            return read
+    if text.isdigit() and int(text) > 0:
+        return await _reply_exchange(services, own, int(text), min(neighbours, 5))
+    raise AgentSelfMemoryNotFoundError(text)
+
+
+async def self_read_memory(
+    args: ReadMemoryScopedArgs,
+    services: AgentToolServices,
+) -> tuple[str, dict[str, Any], None]:
+    """Read one of her memories (or one of her replies) with its neighbours."""
+    return await _read_anything(services, str(args.memory_id), args.memory_range)
+
+
+async def self_history_message(
+    args: HistoryMessageScopedArgs,
+    services: AgentToolServices,
+) -> tuple[str, dict[str, Any], None]:
+    """Read one of her own past replies and its exchange, or one of her memories."""
+    return await _read_anything(services, args.message_id, args.message_range)
 
 
 __all__ = [

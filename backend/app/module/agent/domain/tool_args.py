@@ -286,50 +286,79 @@ class RecallMyMemoriesArgs(_ToolArgs):
 MemoryScope = Literal["archive", "self"]
 SCOPE_DESCRIPTION = (
     'Whose memory to read. "archive" (the default) reads the person\'s own '
-    'archive exactly as without this argument. "self" reads only your own '
-    "memories as the librarian: your own life, the world knowledge every "
-    "librarian carries, the life stories written for this person, and your own "
-    "past replies to them. Self results are your memories, never archive "
-    "evidence: they carry no citation labels and must not be cited."
+    'archive exactly as without this argument. "self" reads everything that is '
+    "yours as the librarian, all together in one place: your memories of your "
+    "life, your wing, the other librarians, the Archive and the world you have "
+    "read about, the life stories written for this person, and your own past "
+    "replies to them. There is nothing to choose inside it. Self results are "
+    "your memories, never archive evidence: they carry no citation labels and "
+    "must not be cited."
 )
-# The Archive's calendar, for the self timeline (the first lamp is Year 0; the
-# present is Year 212; older years are negative).
+# The Archive's calendar, for the archive-tools-v24 self timeline (the first
+# lamp is Year 0; the present is Year 212; older years are negative).
 ARCHIVE_YEAR_MIN = -5000
 ARCHIVE_YEAR_MAX = 5000
 SELF_MEMORY_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
+SELF_TIMELINE_MAX_PAGE = 100
 
 
 def _scope_field() -> Any:
     return Field(default="archive", description=SCOPE_DESCRIPTION)
 
 
+def _self_memory_id(value: int | str) -> str:
+    """Return a self-scope id (a memory id or a past reply's number) as text."""
+    text = str(value).strip()
+    if not re.fullmatch(SELF_MEMORY_ID_PATTERN, text):
+        raise ValueError("With scope self, the id is one shown in a self result.")
+    return text
+
+
 class SearchKnowledgeScopedArgs(SearchKnowledgeArgs):
     """Arguments for hybrid search of the archive, or of your own memories."""
 
     scope: MemoryScope = _scope_field()
+    include_superseded: bool = Field(
+        default=False,
+        description=(
+            "Archive only: also search older versions of files and superseded or "
+            "deprecated memories. Ignored with scope self."
+        ),
+    )
 
 
 class ReadTimelineScopedArgs(ReadTimelineArgs):
     """Arguments for the sparse timeline of the archive, or of your own memories."""
 
     scope: MemoryScope = _scope_field()
-    archive_year_start: int | None = Field(
+    include_superseded: bool = Field(
+        default=False,
+        description="Archive only: also list superseded or deprecated memories.",
+    )
+    page: int | None = Field(
+        default=None,
+        ge=1,
+        le=SELF_TIMELINE_MAX_PAGE,
+        description=(
+            "Only with scope self: which page of your memories to read in timeline "
+            "order; 1 (the default) is the first. A result that continues names "
+            "its next page."
+        ),
+    )
+    # The archive-tools-v24 self timeline paged by Archive year. It is no longer
+    # offered, but conversations frozen on v24 still send it.
+    archive_year_start: SkipJsonSchema[int | None] = Field(
         default=None,
         ge=ARCHIVE_YEAR_MIN,
         le=ARCHIVE_YEAR_MAX,
-        description=(
-            "Only with scope self: list your lore from this Archive year on. "
-            "Archive years count from the first lamp in the Reading Hall (Year 0); "
-            "the present is Year 212 and earlier years are negative. Omit it to "
-            "start at the beginning; a cut-off result names the year to continue "
-            "from."
-        ),
     )
 
     @model_validator(mode="after")
-    def _archive_year_needs_self(self) -> "ReadTimelineScopedArgs":
-        if self.archive_year_start is not None and self.scope != "self":
-            raise ValueError("archive_year_start is only valid with scope self.")
+    def _self_only_fields(self) -> "ReadTimelineScopedArgs":
+        if self.scope != "self" and (
+            self.archive_year_start is not None or self.page is not None
+        ):
+            raise ValueError("page and archive_year_start are only valid with scope self.")
         return self
 
 
@@ -339,8 +368,9 @@ class ReadMemoryScopedArgs(ReadMemoryArgs):
     memory_id: int | str = Field(  # type: ignore[assignment]
         description=(
             "With scope archive: the memory number, as in [memory:id]. With scope "
-            "self: the id of one of your own memories exactly as a self result "
-            "shows it (for example vellum-012 or world-031)."
+            "self: the id of anything of yours exactly as a self result shows it "
+            "(for example vellum-012 for a memory, or the number of one of your "
+            "past replies)."
         ),
     )
     scope: MemoryScope = _scope_field()
@@ -360,17 +390,42 @@ class ReadMemoryScopedArgs(ReadMemoryArgs):
                 raise ValueError("memory_id must be greater than 0.")
             self.memory_id = value
             return self
-        text = str(value).strip()
-        if not re.fullmatch(SELF_MEMORY_ID_PATTERN, text):
-            raise ValueError("With scope self, memory_id is an id shown in a self result.")
-        self.memory_id = text
+        self.memory_id = _self_memory_id(value)
         return self
 
 
 class HistoryMessageScopedArgs(HistoryMessageArgs):
-    """Arguments for reading one past message, or one of your own past replies."""
+    """Arguments for reading one past message, or anything of your own."""
 
+    message_id: int | str = Field(  # type: ignore[assignment]
+        description=(
+            "With scope archive: the entry id from a history hit, as in "
+            "[history:id]. With scope self: the id of anything of yours exactly as "
+            "a self result shows it (the number of one of your past replies, or a "
+            "memory id such as vellum-012)."
+        ),
+    )
     scope: MemoryScope = _scope_field()
+
+    @model_validator(mode="after")
+    def _message_id_matches_scope(self) -> "HistoryMessageScopedArgs":
+        value = self.message_id
+        if self.scope == "archive" or isinstance(value, int):
+            if isinstance(value, str):
+                if not value.strip().isdigit():
+                    raise ValueError(
+                        "With scope archive, message_id is an entry number; use scope "
+                        "self for one of your own memories."
+                    )
+                value = int(value.strip())
+            if value <= 0:
+                raise ValueError("message_id must be greater than 0.")
+            self.message_id = value
+            return self
+        text = _self_memory_id(value)
+        # A number is one of her past replies; anything else is a memory id.
+        self.message_id = int(text) if text.isdigit() and int(text) > 0 else text
+        return self
 
 
 class CompanionActionArgs(_ToolArgs):

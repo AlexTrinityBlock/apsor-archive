@@ -80,7 +80,6 @@ class ContextContribution:
 
     ``weight`` (everyday, past, heart) is how much the memory means to her; it
     is never a lock. ``owner`` names the librarian whose memory it is.
-    ``kind`` is ``personal`` lore or shared ``world`` knowledge.
     """
 
     id: str
@@ -89,25 +88,20 @@ class ContextContribution:
     moment: ContributionMoment
     guidance: str
     owner: str | None = None
-    kind: str = "personal"
-
-
-OwnMemoryKind = Literal["personal", "world", "life_story"]
 
 
 @dataclass(frozen=True)
 class OwnMemory:
     """One of the librarian's own memories for her own look-ups.
 
-    ``kind``: her ``personal`` lore, the shared ``world`` knowledge, or a
-    ``life_story`` written for this person. ``era`` and ``years`` (Archive
-    years) date lore when known; ``written_at`` dates a life story.
+    Every memory is hers; there are no categories. ``era`` and ``years``
+    (Archive years) date lore when known; ``written_at`` dates a life story
+    written for this person (``None`` for every other memory).
     """
 
     id: str
     weight: str
     text: str
-    kind: OwnMemoryKind = "personal"
     era: str | None = None
     years: str | None = None
     written_at: datetime | None = None
@@ -163,7 +157,13 @@ class CompanionOwnMemoriesProtocol(Protocol):
         *,
         limit: int,
         archive_year_start: int | None = None,
-    ) -> OwnTimelinePage: ...
+    ) -> OwnTimelinePage:
+        """Return her lore from an Archive year on (archive-tools-v24 timeline)."""
+        ...
+
+    async def timeline_page(self, *, page: int, size: int) -> OwnTimelinePage:
+        """Return one page of every memory that is hers, in reading order."""
+        ...
 
     async def read_own(self, memory_id: str, *, neighbours: int) -> OwnMemoryNeighbourhood | None:
         """Return one memory and ``neighbours`` on each side, or ``None`` if unknown."""
@@ -232,7 +232,6 @@ __all__ = [
     "ContextSite",
     "ContributionMoment",
     "OwnMemory",
-    "OwnMemoryKind",
     "OwnMemoryNeighbourhood",
     "OwnTimelinePage",
     "RelationshipFacts",

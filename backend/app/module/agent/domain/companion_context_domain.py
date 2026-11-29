@@ -63,8 +63,7 @@ def render_contributions(contributions: Sequence[ContextContribution]) -> str:
 
     The block names its ``owner`` (the librarian whose memories they are) and
     carries ``moment`` when every memory shares it, each distinct configured
-    guidance once, and every memory with its id, weight, moment, and
-    ``memory_kind`` (her ``personal`` lore or shared ``world`` knowledge).
+    guidance once, and every memory with its id, weight, and moment.
     Relationship facts are not frozen into the block: they change every day,
     so the per-request ``<agent_status>`` carries them.
     """
@@ -91,7 +90,6 @@ def render_contributions(contributions: Sequence[ContextContribution]) -> str:
             "id": item.id,
             "weight": item.weight,
             "moment": item.moment,
-            "memory_kind": item.kind,
         }
         parts.append(
             f"<librarian_memory{attributes(values)}>{xml_text(item.text)}</librarian_memory>"

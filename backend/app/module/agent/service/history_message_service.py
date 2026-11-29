@@ -120,15 +120,25 @@ class AgentHistoryMessageService:
         start: datetime,
         end: datetime,
         limit: int,
+        newest_first: bool = False,
     ) -> list[HistoryMessage]:
-        """Return one librarian's replies in ``[start, end)``, oldest first."""
+        """Return one librarian's replies in ``[start, end)``, oldest first.
+
+        ``newest_first`` keeps the ``limit`` most recent ones.
+        """
         if limit <= 0:
             return []
         async with self.database.user_session(self.user_id, self.role) as session:
             rows = await AgentHistoryRepository(
                 session,
                 user_id=self.user_id,
-            ).assistant_entries_by(speaker_ref, start=start, end=end, limit=limit)
+            ).assistant_entries_by(
+                speaker_ref,
+                start=start,
+                end=end,
+                limit=limit,
+                newest_first=newest_first,
+            )
             return [
                 message
                 for message in (_message(entry, conversation) for entry, conversation in rows)

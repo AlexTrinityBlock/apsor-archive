@@ -19,17 +19,12 @@ from typing import Literal, cast
 # matters of the heart. A weight is metadata she can see, never a lock: every
 # memory is hers to share or keep, whenever she judges the moment right.
 LoreWeight = Literal["everyday", "past", "heart"]
-# Whose memory a lore item is: one librarian's own life (``personal``), or the
-# shared world knowledge every built-in librarian carries (``world``, seeded
-# from ``lore/shared``).
-LoreKind = Literal["personal", "world"]
 StoryLocale = Literal["en", "zh-TW", "zh-CN"]
 
 STORY_LOCALES: tuple[str, ...] = ("en", "zh-TW", "zh-CN")
 DEFAULT_LOCALE = "en"
 
 LORE_WEIGHTS: tuple[str, ...] = ("everyday", "past", "heart")
-LORE_KINDS: tuple[str, ...] = ("personal", "world")
 # Bounds of the optional chronology of a lore item (schema sizes).
 ERA_MAX_CHARS = 64
 YEARS_MAX_CHARS = 32
@@ -183,9 +178,6 @@ class StoryItem:
     # account-written lore.
     refs: tuple[str, ...] = ()
     origin: StoryItemOrigin = "preset"
-    # ``personal`` lore is the librarian's own life; ``world`` is the shared
-    # world knowledge every built-in librarian carries.
-    kind: LoreKind = "personal"
     # The era slug and the Archive years (counted from the first lamp in the
     # Reading Hall; the present is Year 212) the passage is set in, when known.
     era: str | None = None
@@ -342,11 +334,6 @@ def normalize_weight(value: object) -> LoreWeight:
     return "everyday"
 
 
-def normalize_kind(value: object) -> LoreKind:
-    """Map a stored lore kind to a kind; anything unknown is personal lore."""
-    return "world" if value == "world" else "personal"
-
-
 def normalize_locale(value: str | None) -> StoryLocale:
     """Map a client locale tag to a supported story locale (English fallback)."""
     if not value:
@@ -427,7 +414,6 @@ __all__ = [
     "FRAGMENT_KEY_MAX_CHARS",
     "FRAGMENT_MAX_CHARS",
     "LEGACY_TIER_WEIGHTS",
-    "LORE_KINDS",
     "LORE_WEIGHTS",
     "MAX_FRAGMENTS_PER_COMPANION",
     "MAX_THEMES_PER_FRAGMENT",
@@ -452,7 +438,6 @@ __all__ = [
     "CompanionStoryConfig",
     "LifeStoryConfig",
     "LoreFragment",
-    "LoreKind",
     "LoreWeight",
     "PresetStory",
     "Relationship",
@@ -468,7 +453,6 @@ __all__ = [
     "is_fragment_key",
     "lore_year_start",
     "missing_placeholders",
-    "normalize_kind",
     "normalize_locale",
     "normalize_themes",
     "normalize_weight",
