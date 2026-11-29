@@ -259,6 +259,20 @@ export function resolveBox(
 }
 
 /**
+ * Desktop safety net: keep the whole box inside the visible band, whatever a
+ * saved or dragged position, a narrow panel, or a window resize asks for.
+ * Pure and stateless, so a layout change re-clamps on the next render without
+ * animating. A box taller or wider than the band keeps its top-left corner
+ * (the head and the controls) on screen.
+ */
+export function containInViewport(rect: Rect, context: LayoutContext): Rect {
+  const band = visibleBand(context);
+  const left = clamp(rect.left, band.left + EDGE_MARGIN, band.right - rect.width - EDGE_MARGIN);
+  const top = clamp(rect.top, band.top + EDGE_MARGIN, band.bottom - rect.height - EDGE_MARGIN);
+  return { left, top, width: rect.width, height: rect.height };
+}
+
+/**
  * Where a released drag lands: project the throw a short way along its
  * velocity (px/ms), then snap to the nearest dock line.
  */

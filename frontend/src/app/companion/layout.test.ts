@@ -12,6 +12,7 @@ import {
   avoidance,
   bookmarkTop,
   boxSize,
+  containInViewport,
   feetLine,
   keyboardOpen,
   topLimit,
@@ -32,6 +33,19 @@ const desktop: LayoutContext = {
   composer: { left: 250, top: 760, width: 760, height: 120 },
   column: { left: 290, top: 100, width: 680, height: 640 },
 };
+
+function insideVisible(
+  rect: { left: number; top: number; width: number; height: number },
+  context: LayoutContext,
+): boolean {
+  const band = visibleBand(context);
+  return (
+    rect.left >= band.left &&
+    rect.top >= band.top &&
+    rect.left + rect.width <= band.right &&
+    rect.top + rect.height <= band.bottom
+  );
+}
 
 describe("breakpoints and sizes", () => {
   test("breakpoints", () => {
@@ -231,15 +245,6 @@ describe("keyboard and the visual viewport", () => {
     composer: { left: 0, top: 400, width: 390, height: 100 },
   };
 
-  const insideVisible = (rect: { left: number; top: number; width: number; height: number }, context: LayoutContext) => {
-    const band = visibleBand(context);
-    return (
-      rect.left >= band.left &&
-      rect.top >= band.top &&
-      rect.left + rect.width <= band.right &&
-      rect.top + rect.height <= band.bottom
-    );
-  };
 
   test("detects the keyboard from the visible band", () => {
     expect(keyboardOpen(phone)).toBe(false);
@@ -286,5 +291,63 @@ describe("keyboard and the visual viewport", () => {
     expect(placement.top).toBeGreaterThanOrEqual(64);
     expect(placement.top + 56).toBeLessThanOrEqual(500);
     expect(placement.right).toBe(0);
+  });
+});
+
+describe("desktop viewport containment", () => {
+  const box = { width: 288, height: 452 };
+
+  test("a box already inside is left alone", () => {
+    const rect = { left: 700, top: 300, ...box };
+    expect(containInViewport(rect, desktop)).toEqual(rect);
+  });
+
+  test("a saved position from a wider window is pulled back inside", () => {
+    // Saved at 1920 wide on the right edge, then the window shrinks to 1024.
+    const small: LayoutContext = { ...desktop, viewport: { width: 1024, height: 576 } };
+    const rect = containInViewport({ left: 1600, top: 560, ...box }, small);
+    expect(insideVisible(rect, small)).toBe(true);
+    expect(rect.left).toBe(1024 - box.width - EDGE_MARGIN);
+    expect(rect.top).toBe(576 - box.height - EDGE_MARGIN);
+    expect(rect.width).toBe(box.width);
+    expect(rect.height).toBe(box.height);
+  });
+
+  test("negative coordinates from a drag or a closed panel are clamped", () => {
+    const rect = containInViewport({ left: -120, top: -40, ...box }, desktop);
+    expect(rect.left).toBe(EDGE_MARGIN);
+    expect(rect.top).toBe(EDGE_MARGIN);
+  });
+
+  test("the visible band (zoom) wins over the layout viewport", () => {
+    const zoomed: LayoutContext = { ...desktop, visible: { top: 100, bottom: 800, left: 200, right: 1200 } };
+    const rect = containInViewport({ left: 1300, top: 600, ...box }, zoomed);
+    expect(insideVisible(rect, zoomed)).toBe(true);
+  });
+
+  test("a box larger than the window keeps its head and controls on screen", () => {
+    const tiny: LayoutContext = { ...desktop, viewport: { width: 200, height: 300 } };
+    const rect = containInViewport({ left: 50, top: 80, ...box }, tiny);
+    expect(rect.left).toBe(EDGE_MARGIN);
+    expect(rect.top).toBe(EDGE_MARGIN);
+  });
+
+  test("a resolved dock position followed by the clamp is always inside", () => {
+    const narrowPanel: LayoutContext = {
+      viewport: { width: 1024, height: 576 },
+      panel: { left: 760, top: 54, width: 250, height: 510 },
+      composer: { left: 760, top: 320, width: 250, height: 244 },
+      column: { left: 770, top: 54, width: 230, height: 260 },
+      content: { left: 760, top: 54, width: 250, height: 510 },
+    };
+    for (const side of ["viewport-left", "viewport-right", "panel-left", "panel-right"] as const) {
+      for (const feet of [0, 0.5, 0.95, 1]) {
+        const rect = containInViewport(
+          resolveBox({ side, y: 0.2, feet }, narrowPanel, { width: 228, height: 362 }),
+          narrowPanel,
+        );
+        expect(insideVisible(rect, narrowPanel)).toBe(true);
+      }
+    }
   });
 });
