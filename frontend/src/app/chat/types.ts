@@ -41,6 +41,8 @@ export interface ResourceMeta {
   readonly chunk: number | null;
   /** Server WebP thumbnail; absent on older transcripts and non-visual files. */
   readonly thumbnail: ThumbnailInfo | null;
+  /** Short memory text for the transcript card; absent on files and older transcripts. */
+  readonly excerpt: string | null;
 }
 
 export interface AssistantMeta {
@@ -521,6 +523,7 @@ export function readResource(value: unknown): ResourceMeta | null {
     rawFilePath: stringValue(record.raw_file_path),
     chunk: numberValue(record.chunk),
     thumbnail: readThumbnail(record.thumbnail),
+    excerpt: resourceType === "memory" ? stringValue(record.excerpt) : null,
   };
 }
 

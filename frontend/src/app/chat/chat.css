@@ -2296,6 +2296,20 @@
   overflow-wrap: anywhere;
 }
 
+.chat-resource__excerpt {
+  /* Archive text, never translated: two lines at most, then an ellipsis. */
+  display: -webkit-box;
+  margin: 3px 0 2px;
+  overflow: hidden;
+  color: var(--mono-l2);
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
 .chat-resource__meta {
   display: block;
   color: var(--mono-muted);

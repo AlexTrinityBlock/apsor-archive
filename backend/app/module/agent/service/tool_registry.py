@@ -1181,6 +1181,9 @@ async def _present_resource(
             "viewer_url": f"/viewer/memory/{memory.memory_id}",
             "title": memory.title,
             "mime_type": None,
+            # UI-only: a short text preview for the transcript step. The
+            # model-facing XML never includes it.
+            "excerpt": _excerpt(memory.content),
         }
 
     content = _empty(

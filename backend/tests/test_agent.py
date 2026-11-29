@@ -3647,3 +3647,45 @@ def test_web_fetch_footer_warns_about_an_empty_heading_section() -> None:
     assert "End of extracted content." in footer
     assert "may have skipped that section" in footer
     assert "Do not treat it as empty" in footer
+
+
+def test_present_resource_memory_carries_a_ui_only_excerpt(client: TestClient) -> None:
+    """A presented memory gives the transcript a text preview the model never sees."""
+    created = create_memory(
+        client,
+        "Grandma's   plum jam\nrecipe uses rock sugar and a pinch of salt.",
+        "2024-06-01T00:00:00Z",
+    )
+    memory = created["memory"]
+    assert isinstance(memory, dict)
+    memory_id = int(memory["memory_id"])
+    client.app.state.agent_chat_generator = FakeChatGenerator(
+        [
+            tool_call_result(
+                "present_resource",
+                {"resource_type": "memory", "resource_id": memory_id},
+                call_id="call_present_memory",
+            ),
+            text_result("Here is the recipe memory."),
+        ]
+    )
+    conversation = client.post(
+        "/api/v1/agent/conversations",
+        json={"title": "Present memory"},
+    ).json()
+    response = client.post(
+        f"/api/v1/agent/conversations/{conversation['id']}/messages",
+        json={"content": "Show me the jam recipe."},
+        headers={"Accept": "application/json"},
+    )
+    assert response.status_code == 200, response.text
+    results = [
+        entry
+        for entry in response.json()["tool_results"]
+        if entry["data"]["tool"] == "present_resource"
+    ]
+    assert len(results) == 1
+    resource = results[0]["data"]["resource"]
+    assert resource["resource_type"] == "memory"
+    assert resource["excerpt"] == "Grandma's plum jam recipe uses rock sugar and a pinch of salt."
+    assert "excerpt" not in json.dumps(results[0]["model"])
