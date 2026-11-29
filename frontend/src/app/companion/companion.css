@@ -78,6 +78,16 @@
   transform: scale(var(--companion-peek-scale, 0.6));
 }
 
+/*
+ * Desktop steps aside by fading in place: the figure keeps its size and
+ * position, so opening a panel never makes it jump, shrink, or leave the
+ * window. It applies in every opacity mode, like the shrink and slide peeks.
+ */
+.companion.is-peek-fade:not(:hover, :focus-visible, :focus-within) .companion-stage {
+  --companion-fade: 0.3;
+  opacity: 0.3;
+}
+
 .companion.is-resizing .companion-stage {
   transition: none;
 }

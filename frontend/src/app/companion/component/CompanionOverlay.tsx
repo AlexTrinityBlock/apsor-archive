@@ -31,13 +31,17 @@ import {
   isLeftSide,
   isViewportSide,
   bookmarkTop,
+  containInViewport,
   landingPosition,
   peekGeometry,
   resolveBox,
   shiftPosition,
   type BookmarkPlacement,
+  type BoxSize,
   type Breakpoint,
   type DockSide,
+  type LayoutContext,
+  type Rect,
   type SavedPosition,
 } from "../layout";
 import type { CompanionCharacter } from "../manifest";
@@ -123,15 +127,37 @@ const KEY_STEP = 0.04;
 const READOUT_LINGER_MS = 900;
 const ANNOUNCE_DELAY_MS = 500;
 const HINT_HOVER_MS = 700;
-/** Step-aside style: slide out at a window edge, shrink elsewhere. */
+/**
+ * Step-aside style: slide out at a window edge, shrink elsewhere. Desktop
+ * only fades in place, so the figure keeps its size and never leaves the
+ * window.
+ */
 function peekStyleFor(
   peeking: boolean,
   side: DockSide,
-): "none" | "slide" | "shrink" {
+  breakpoint: Breakpoint,
+): "none" | "slide" | "shrink" | "fade" {
   if (!peeking) {
     return "none";
   }
+  if (breakpoint === "desktop") {
+    return "fade";
+  }
   return isViewportSide(side) ? "slide" : "shrink";
+}
+
+/**
+ * The box for a saved position. On desktop it is also clamped fully inside
+ * the visible window, so no layout change can push the figure off screen.
+ */
+function placeBox(
+  position: SavedPosition,
+  context: LayoutContext,
+  size: BoxSize,
+  breakpoint: Breakpoint,
+): Rect {
+  const rect = resolveBox(position, context, size);
+  return breakpoint === "desktop" ? containInViewport(rect, context) : rect;
 }
 
 interface MinimizedTabProps {
@@ -297,8 +323,8 @@ export function CompanionOverlay({
   const position =
     positions[breakpoint] ?? defaultPosition(breakpoint, context, size);
   const box = useMemo(
-    () => resolveBox(position, context, size),
-    [position, context, size],
+    () => placeBox(position, context, size, breakpoint),
+    [position, context, size, breakpoint],
   );
   let presence = avoidance(box, context, dialogOpen, breakpoint, position.side);
   if (!fitted.room && presence !== "hidden") {
@@ -337,7 +363,7 @@ export function CompanionOverlay({
     next: SavedPosition,
     from: { left: number; top: number },
   ) => {
-    const nextBox = resolveBox(next, context, size);
+    const nextBox = placeBox(next, context, size, breakpoint);
     writePosition(breakpoint, next);
     setPositions((current) => ({ ...current, [breakpoint]: next }));
     landingCounter.current += 1;
@@ -366,10 +392,15 @@ export function CompanionOverlay({
     options: { animate: boolean; deferred?: boolean },
   ) => {
     const settled = settleLevel(next);
-    const nextFigure = figureForLevel(settled, range);
+    // Desktop draws the chosen size capped by the window height; anchor the
+    // feet and spring towards that drawn box, not the uncapped one.
+    const nextFigure =
+      breakpoint === "desktop"
+        ? fittedFigure(figureForLevel(settled, range), breakpoint, context).figure
+        : figureForLevel(settled, range);
     const nextBox = boxForFigure(nextFigure);
     const nextPosition = anchorFeet(position, context, box, nextBox);
-    const nextRect = resolveBox(nextPosition, context, nextBox);
+    const nextRect = placeBox(nextPosition, context, nextBox, breakpoint);
     writePosition(breakpoint, nextPosition);
     setPositions((current) => ({ ...current, [breakpoint]: nextPosition }));
     landingCounter.current += 1;
@@ -414,10 +445,11 @@ export function CompanionOverlay({
     live.display = shown.level;
     live.snapped = shown.snapped;
     const liveBox = boxForFigure(figureForDisplayLevel(shown.level, range));
-    const target = resolveBox(
+    const target = placeBox(
       anchorFeet(position, context, box, liveBox),
       context,
       liveBox,
+      breakpoint,
     );
     live.dx = target.left - box.left;
     live.dy = target.top - box.top;
@@ -789,7 +821,7 @@ export function CompanionOverlay({
     }
   };
 
-  const peekStyle = peekStyleFor(peeking, position.side);
+  const peekStyle = peekStyleFor(peeking, position.side, breakpoint);
   const label = t(ACTION_LABEL_KEYS[action]);
   const actionAnnouncement = isAnnouncedAction(action)
     ? t("companion.overlay.announce", { name: character.name, action: label })

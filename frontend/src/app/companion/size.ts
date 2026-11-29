@@ -6,8 +6,10 @@
  * feels the same at any size. Compact, Medium and Full act as magnets.
  */
 import {
+  EDGE_MARGIN,
   FIGURE_HEADROOM,
   INTRINSIC_FIGURE,
+  TOP_MARGIN,
   feetLine,
   figureSize,
   gutterWidth,
@@ -85,7 +87,47 @@ export function levelForHeight(height: number, range: SizeRange): number {
   return Math.log(height / range.minHeight) / Math.log(range.maxHeight / range.minHeight);
 }
 
+/**
+ * Desktop Full height. On desktop the size is a fixed function of the chosen
+ * level, never of the panels, the composer, or the reading column, so the
+ * figure keeps the same size while the rail or the inspector opens, the
+ * composer grows, or a reply streams.
+ */
+export const DESKTOP_FULL_HEIGHT = 432;
+
+/**
+ * Height kept free under the figure on desktop for the composer (up to about
+ * seven lines of draft) when deciding whether a size fits the window. It is a
+ * constant on purpose: measuring the composer would make the figure shrink
+ * while the reader types.
+ */
+export const DESKTOP_BOTTOM_RESERVE = 250;
+
+/** The constant desktop range: Compact to {@link DESKTOP_FULL_HEIGHT}. */
+export const DESKTOP_RANGE: SizeRange = {
+  minHeight: figureSize("desktop").height,
+  maxHeight: DESKTOP_FULL_HEIGHT,
+  fitLevel: null,
+  resizable: true,
+};
+
+/**
+ * The tallest desktop figure this window can show in full: only the layout
+ * viewport height counts (a window or zoom change), with fixed allowances for
+ * the top bar, the effect headroom, and the composer. Never below Compact, so
+ * the figure is never tiny; a window too short even for Compact keeps Compact
+ * and the placement clamp keeps its head on screen.
+ */
+export function desktopHeightCap(context: LayoutContext): number {
+  const free =
+    context.viewport.height - TOP_MARGIN - FIGURE_HEADROOM - DESKTOP_BOTTOM_RESERVE - EDGE_MARGIN;
+  return Math.max(DESKTOP_RANGE.minHeight, Math.min(DESKTOP_RANGE.maxHeight, Math.floor(free)));
+}
+
 export function sizeRange(breakpoint: Breakpoint, context: LayoutContext): SizeRange {
+  if (breakpoint === "desktop") {
+    return DESKTOP_RANGE;
+  }
   const minHeight = figureSize(breakpoint).height;
   // Derived every layout pass from the visible band, never persisted: an
   // on-screen keyboard narrows it, and closing the keyboard restores it, while
@@ -361,12 +403,24 @@ function smallerFigure(a: BoxSize, b: BoxSize): BoxSize {
  * and drawing the unfitted chosen size there blew the figure up to Full and
  * slid most of it past the window edge.
  * Phones and an open keyboard keep the moderate, height-bounded size.
+ *
+ * Desktop is different: the drawn size depends only on the chosen size and
+ * the window height ({@link desktopHeightCap}), never on the gutter, so it
+ * stays put while panels open and close. When it covers the reading column
+ * the overlay fades it instead of shrinking it.
  */
 export function fittedFigure(
   chosen: BoxSize,
   breakpoint: Breakpoint,
   context: LayoutContext,
 ): FittedFigure {
+  if (breakpoint === "desktop") {
+    const cap = desktopHeightCap(context);
+    if (chosen.height <= cap) {
+      return { figure: chosen, room: true };
+    }
+    return { figure: { width: Math.round((cap * 2) / 3), height: cap }, room: true };
+  }
   if (breakpoint === "phone" || keyboardOpen(context) || context.column === null) {
     return { figure: chosen, room: true };
   }

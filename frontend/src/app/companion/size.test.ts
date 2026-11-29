@@ -4,6 +4,9 @@ import { describe, expect, test } from "bun:test";
 import type { LayoutContext } from "./layout";
 import {
   ART,
+  DESKTOP_FULL_HEIGHT,
+  DESKTOP_RANGE as DESKTOP_STABLE_RANGE,
+  desktopHeightCap,
   detentsFor,
   displayLevel,
   effectiveLevel,
@@ -47,11 +50,20 @@ const phone: LayoutContext = {
 const DESKTOP_RANGE: SizeRange = { minHeight: 222, maxHeight: 576, fitLevel: null, resizable: true };
 
 describe("size range", () => {
-  test("desktop spans compact to the native art height", () => {
+  test("desktop spans compact to a fixed Full, whatever the layout", () => {
     const range = sizeRange("desktop", desktop);
     expect(range.minHeight).toBe(222);
-    expect(range.maxHeight).toBe(ART.height);
+    expect(range.maxHeight).toBe(DESKTOP_FULL_HEIGHT);
+    expect(DESKTOP_FULL_HEIGHT).toBeLessThanOrEqual(ART.height);
     expect(range.resizable).toBe(true);
+    expect(range.fitLevel).toBeNull();
+  });
+
+  test("tablets span compact to the native art height", () => {
+    const tablet = { ...desktop, viewport: { width: 960, height: 1200 } };
+    const range = sizeRange("tablet", { ...tablet, content: { left: 0, top: 0, width: 960, height: 1200 } });
+    expect(range.minHeight).toBe(186);
+    expect(range.maxHeight).toBe(576);
   });
 
   test("phones are capped by width", () => {
@@ -60,15 +72,15 @@ describe("size range", () => {
     expect(range.maxHeight).toBe(292);
   });
 
-  test("short windows are capped by height", () => {
-    const short = { ...desktop, viewport: { width: 1280, height: 560 }, composer: null };
-    const range = sizeRange("desktop", short);
+  test("short tablet windows are capped by height", () => {
+    const short = { ...phone, viewport: { width: 800, height: 560 }, composer: null, content: null };
+    const range = sizeRange("tablet", short);
     expect(range.maxHeight).toBe(560 - 6 - 64 - 20);
   });
 
-  test("no room means not resizable", () => {
-    const tiny = { ...desktop, viewport: { width: 1280, height: 310 }, composer: null };
-    expect(sizeRange("desktop", tiny).resizable).toBe(false);
+  test("no room means not resizable (tablet)", () => {
+    const tiny = { ...phone, viewport: { width: 800, height: 280 }, composer: null, content: null };
+    expect(sizeRange("tablet", tiny).resizable).toBe(false);
   });
 });
 
@@ -219,84 +231,114 @@ describe("fitted figure (derived, never persisted)", () => {
     expect(fittedFigure(figureForLevel(1, range), "phone", keyboard).room).toBe(true);
   });
 
-  test("desktop: shrinks to the free gutter, never below a readable size", () => {
-    const roomy: LayoutContext = { ...desktop, column: { left: 305, top: 80, width: 700, height: 600 } };
-    const chosen = figureForLevel(1, sizeRange("desktop", roomy));
-    const fitted = fittedFigure(chosen, "desktop", roomy);
+  const tablet: LayoutContext = { ...desktop, viewport: { width: 960, height: 800 } };
+
+  test("tablet: shrinks to the free gutter, never below a readable size", () => {
+    const roomy: LayoutContext = { ...tablet, column: { left: 305, top: 80, width: 700, height: 600 } };
+    const chosen = figureForLevel(1, sizeRange("tablet", roomy));
+    const fitted = fittedFigure(chosen, "tablet", roomy);
     expect(fitted.room).toBe(true);
     expect(fitted.figure.width).toBeLessThan(chosen.width);
     expect(fitted.figure.width).toBeGreaterThanOrEqual(READABLE_FIGURE.width);
   });
 
-  test("desktop with no gutter at all: step aside at a readable size", () => {
-    const chosen = figureForLevel(0.5, sizeRange("desktop", desktop));
-    const fitted = fittedFigure(chosen, "desktop", desktop);
+  test("tablet with no gutter at all: step aside at a readable size", () => {
+    const chosen = figureForLevel(0.5, sizeRange("tablet", tablet));
+    const fitted = fittedFigure(chosen, "tablet", tablet);
     expect(fitted.room).toBe(false);
     expect(fitted.figure).toEqual(READABLE_FIGURE);
   });
 
   test("no gutter never enlarges a figure already smaller than readable", () => {
     const small = { width: 80, height: 120 };
-    expect(fittedFigure(small, "desktop", desktop).figure).toEqual(small);
+    expect(fittedFigure(small, "tablet", tablet).figure).toEqual(small);
   });
 });
 
-describe("conversation rail toggle (desktop regression)", () => {
-  // Measured at 1440×900 with the inspector closed: opening the 240 px
-  // conversation rail narrows the chat panel from 1174 to 926 px while the
-  // reading column stays 900 px wide (872 px of text after the inset).
+describe("desktop size stability", () => {
+  // Measured layouts: the conversation rail and the inspector open and close,
+  // the composer grows, and the reading column is as wide as the panel.
   const viewport = { width: 1440, height: 900 };
-  const railClosed: LayoutContext = {
-    viewport,
-    panel: { left: 242, top: 54, width: 1174, height: 834 },
-    composer: { left: 242, top: 768, width: 1174, height: 120 },
-    column: { left: 393, top: 54, width: 872, height: 700 },
-    content: { left: 242, top: 54, width: 1174, height: 834 },
-  };
-  const railOpen: LayoutContext = {
-    viewport,
-    panel: { left: 490, top: 54, width: 926, height: 834 },
-    composer: { left: 490, top: 768, width: 926, height: 120 },
-    column: { left: 517, top: 54, width: 872, height: 700 },
-    content: { left: 490, top: 54, width: 926, height: 834 },
+  const layouts: Record<string, LayoutContext> = {
+    railClosed: {
+      viewport,
+      panel: { left: 242, top: 54, width: 1174, height: 834 },
+      composer: { left: 242, top: 768, width: 1174, height: 120 },
+      column: { left: 393, top: 54, width: 872, height: 700 },
+      content: { left: 242, top: 54, width: 1174, height: 834 },
+    },
+    railOpen: {
+      viewport,
+      panel: { left: 490, top: 54, width: 926, height: 834 },
+      composer: { left: 490, top: 768, width: 926, height: 120 },
+      column: { left: 517, top: 54, width: 872, height: 700 },
+      content: { left: 490, top: 54, width: 926, height: 834 },
+    },
+    inspectorOpen: {
+      viewport,
+      panel: { left: 490, top: 54, width: 520, height: 834 },
+      composer: { left: 490, top: 700, width: 520, height: 188 },
+      column: { left: 501, top: 54, width: 498, height: 640 },
+      content: { left: 490, top: 54, width: 520, height: 834 },
+    },
+    composerGrown: {
+      viewport,
+      panel: { left: 490, top: 54, width: 926, height: 834 },
+      composer: { left: 490, top: 600, width: 926, height: 288 },
+      column: { left: 517, top: 54, width: 872, height: 540 },
+      content: { left: 490, top: 54, width: 926, height: 834 },
+    },
   };
 
   const drawn = (level: number, context: LayoutContext) =>
     fittedFigure(figureForLevel(level, sizeRange("desktop", context)), "desktop", context);
 
-  test("opening the rail never makes the figure larger", () => {
+  test("panels, composer and column never change the drawn size", () => {
     for (const level of [0, 0.25, 0.5, 0.75, 1]) {
-      const closed = drawn(level, railClosed);
-      const open = drawn(level, railOpen);
-      expect(open.figure.height).toBeLessThanOrEqual(closed.figure.height);
-      expect(open.figure.width).toBeLessThanOrEqual(READABLE_FIGURE.width);
+      const sizes = Object.values(layouts).map((context) => drawn(level, context));
+      for (const size of sizes) {
+        expect(size).toEqual(sizes[0]!);
+        expect(size.room).toBe(true);
+      }
     }
   });
 
-  test("resizing starts from the drawn size when the gutter caps it", () => {
-    const wide: LayoutContext = {
-      ...railClosed,
-      viewport: { width: 1920, height: 1080 },
-      panel: { left: 242, top: 54, width: 1654, height: 1014 },
-      content: { left: 242, top: 54, width: 1654, height: 1014 },
-      composer: { left: 242, top: 948, width: 1654, height: 120 },
-      column: { left: 633, top: 54, width: 872, height: 880 },
-    };
-    const range = sizeRange("desktop", wide);
-    const chosen = figureForLevel(0.5, range);
-    const fitted = fittedFigure(chosen, "desktop", wide);
-    // Medium fits the ~370 px gutter: what is drawn is what was chosen.
-    expect(visibleLevel(0.5, fitted.figure, range)).toEqual({ level: 0.5, capped: false });
-    // A narrower gutter caps the drawn figure below the chosen one.
-    const capped = visibleLevel(1, { width: 160, height: 240 }, range);
-    expect(capped.capped).toBe(true);
-    expect(capped.level).toBeLessThan(1);
-    expect(heightForLevel(capped.level, range)).toBeCloseTo(240, 0);
+  test("the chosen level maps to a fixed height", () => {
+    expect(drawn(0, layouts.railOpen!).figure).toEqual({ width: 148, height: 222 });
+    expect(drawn(1, layouts.railOpen!).figure).toEqual({ width: 288, height: DESKTOP_FULL_HEIGHT });
   });
 
-  test("with the rail open the figure steps aside at a readable size", () => {
-    const open = drawn(1, railOpen);
-    expect(open.room).toBe(false);
-    expect(open.figure).toEqual(READABLE_FIGURE);
+  test("never smaller than Compact, even when the gutter is gone", () => {
+    for (const context of Object.values(layouts)) {
+      expect(drawn(0, context).figure.height).toBe(DESKTOP_STABLE_RANGE.minHeight);
+    }
+  });
+
+  test("a small window-height change does not resize a figure that fits", () => {
+    const base = layouts.railOpen!;
+    const nudged = { ...base, viewport: { width: 1403, height: 877 } };
+    expect(drawn(1, nudged).figure).toEqual(drawn(1, base).figure);
+  });
+
+  test("a short window caps the drawn size by height only, down to Compact", () => {
+    const short = { ...layouts.railOpen!, viewport: { width: 1024, height: 576 } };
+    expect(desktopHeightCap(short)).toBe(576 - 64 - 20 - 250 - 10);
+    expect(drawn(1, short).figure.height).toBe(desktopHeightCap(short));
+    const tiny = { ...short, viewport: { width: 1024, height: 360 } };
+    expect(desktopHeightCap(tiny)).toBe(222);
+    expect(drawn(1, tiny).figure.height).toBe(222);
+  });
+
+  test("resizing starts from the drawn size when the window caps it", () => {
+    const short = { ...layouts.railOpen!, viewport: { width: 1024, height: 576 } };
+    const range = sizeRange("desktop", short);
+    const fitted = drawn(1, short);
+    const shown = visibleLevel(1, fitted.figure, range);
+    expect(shown.capped).toBe(true);
+    expect(heightForLevel(shown.level, range)).toBeCloseTo(fitted.figure.height, 0);
+    expect(visibleLevel(0.5, drawn(0.5, layouts.railOpen!).figure, range)).toEqual({
+      level: 0.5,
+      capped: false,
+    });
   });
 });
