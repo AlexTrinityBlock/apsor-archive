@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { Icon } from "../../../component/Icon";
+import { MemoryReferenceCopy } from "../../../component/memory/MemoryReferenceCopy";
 import { useI18n, type Translate } from "../../../i18n";
 import { basename, truncate } from "../../../../lib/format";
 import {
@@ -169,7 +170,14 @@ function ResultGroup({
             return (
               <li className="pi-constellation__node" key={resultKey(kind, result, index)}>
                 <div className="pi-constellation__node-head">
-                  <strong>{result.title}</strong>
+                  {kind === "memory" && result.id !== null ? (
+                    <span className="memory-ref-inline">
+                      <strong>{result.title}</strong>
+                      <MemoryReferenceCopy memoryId={result.id} />
+                    </span>
+                  ) : (
+                    <strong>{result.title}</strong>
+                  )}
                   {result.score !== null ? (
                     <span className="pi-constellation__score">
                       {result.score.toFixed(3)}

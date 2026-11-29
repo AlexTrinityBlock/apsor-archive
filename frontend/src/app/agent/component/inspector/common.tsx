@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { Icon, type IconName } from "../../../component/Icon";
+import { MemoryReferenceCopy } from "../../../component/memory/MemoryReferenceCopy";
 import { Loader } from "../../../component/Loader";
 import { useGetFile } from "../../../generated-apis-types/files/files";
 import { useReadMemory } from "../../../generated-apis-types/memories/memories";
@@ -178,7 +179,10 @@ export function InspectorMemoryStage({ memoryId }: { readonly memoryId: number }
   return (
     <div className="pi-memory-stage">
       <div className="pi-memory-stage__head">
-        <span className="pi-memory-stage__id">memory:{memory.memory_id}</span>
+        <span className="memory-ref-inline">
+          <span className="pi-memory-stage__id">memory:{memory.memory_id}</span>
+          <MemoryReferenceCopy memoryId={memory.memory_id} />
+        </span>
         <span className="pi-memory-stage__status">{memory.status}</span>
       </div>
       <blockquote>{memory.content}</blockquote>

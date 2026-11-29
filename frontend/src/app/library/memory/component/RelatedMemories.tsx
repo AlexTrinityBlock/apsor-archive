@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { libraryMemoryUrl } from "../../../../lib/library-url";
+import { MemoryReferenceCopy } from "../../../component/memory/MemoryReferenceCopy";
 import { MemoryStatus } from "../../../component/memory/MemoryStatus";
 import {
   useListFileRelatedMemories,
@@ -36,7 +37,7 @@ function RelatedRow({ item }: { readonly item: RelatedMemorySchema }) {
   const { memory } = item;
   const reasons = orderRelatedReasons(item.reasons);
   return (
-    <li>
+    <li className="memory-ref-host">
       <Link
         className={[
           "related-memory",
@@ -63,6 +64,7 @@ function RelatedRow({ item }: { readonly item: RelatedMemorySchema }) {
           ))}
         </span>
       </Link>
+      <MemoryReferenceCopy memoryId={memory.memory_id} />
     </li>
   );
 }

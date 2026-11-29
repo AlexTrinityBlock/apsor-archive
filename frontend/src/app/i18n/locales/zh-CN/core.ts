@@ -487,6 +487,8 @@ export const core = {
     copied: "已复制",
     copiedToast: "已复制到剪贴板。",
     failed: "浏览器无法复制这段文字。",
+    memoryReference: "复制记忆引用",
+    memoryReferenceTitle: "复制 {reference}，粘贴到对话中即可指向这条记忆",
   },
   queryState: {
     defaultLoadingLabel: "正在读取档案馆",

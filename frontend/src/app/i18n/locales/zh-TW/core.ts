@@ -490,6 +490,8 @@ export const core = {
     copied: "已複製",
     copiedToast: "已複製到剪貼簿。",
     failed: "瀏覽器無法複製這段文字。",
+    memoryReference: "複製記憶引用",
+    memoryReferenceTitle: "複製 {reference}，貼到對話中即可指向這則記憶",
   },
   queryState: {
     defaultLoadingLabel: "正在讀取檔案館",

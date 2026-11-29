@@ -478,3 +478,8 @@
     align-items: flex-start;
   }
 }
+
+/* A memory event keeps its reader link and reference copy on one row. */
+.overview-event__ref {
+  align-self: flex-start;
+}

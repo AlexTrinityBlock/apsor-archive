@@ -2,7 +2,9 @@ import type { ReactNode } from "react";
 
 import { Badge } from "../../component/Badge";
 import { Icon } from "../../component/Icon";
+import { MemoryReferenceCopy } from "../../component/memory/MemoryReferenceCopy";
 import { useI18n, type Translate } from "../../i18n";
+import { memoryReference } from "../../../lib/memory-reference";
 import { formatArgumentValue } from "../format";
 import type { ResourceMeta, ToolResultMeta } from "../types";
 import {
@@ -208,6 +210,7 @@ function ExcerptList({
           <div className="chat-tool-step__hit-head">
             <code className="chat-tool-step__hit-label">{item.label}</code>
             {item.title ? <span>{item.title}</span> : null}
+            {item.memoryId ? <MemoryReferenceCopy memoryId={item.memoryId} /> : null}
           </div>
           <p className="chat-tool-step__excerpt">
             {clipText(item.excerpt, 220)}
@@ -261,7 +264,13 @@ function TextPreview({
   return (
     <section className="chat-tool-step__preview">
       <p className="chat-tool-step__preview-label">
-        {preview.title ?? t("chat.timeline.resultPreview")}
+        <span>{preview.title ?? t("chat.timeline.resultPreview")}</span>
+        {preview.memoryId ? (
+          <span className="memory-ref-inline">
+            <code>{memoryReference(preview.memoryId)}</code>
+            <MemoryReferenceCopy memoryId={preview.memoryId} />
+          </span>
+        ) : null}
       </p>
       <p className="chat-tool-step__text">{visible}</p>
       {preview.text.length > visible.length ? (

@@ -17,6 +17,7 @@ import type {
 import { Badge } from "../component/Badge";
 import { Button, ButtonLink } from "../component/Button";
 import { Icon } from "../component/Icon";
+import { MemoryReferenceCopy } from "../component/memory/MemoryReferenceCopy";
 import { Panel } from "../component/Panel";
 import { StatCard } from "../component/StatCard";
 import {
@@ -676,7 +677,16 @@ function RecentTimelinePanel({
                   190,
                 )}
               </p>
-              {link ? (
+              {link && event.kind === "memory" && event.memory_id != null ? (
+                <span className="memory-ref-inline overview-event__ref">
+                  <Link className="overview-event__link" to={link.to}>
+                    {link.label}
+                    <Icon name="arrow-right" size={12} />
+                  </Link>
+                  <MemoryReferenceCopy memoryId={event.memory_id} />
+                </span>
+              ) : null}
+              {link && event.kind !== "memory" ? (
                 <Link className="overview-event__link" to={link.to}>
                   {link.label}
                   <Icon name="arrow-right" size={12} />
