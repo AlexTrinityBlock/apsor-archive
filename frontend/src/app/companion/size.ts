@@ -311,14 +311,40 @@ export function previewRange(maxHeight: number): SizeRange {
   };
 }
 
+export interface VisibleLevel {
+  /** The level that matches what is drawn; resizing starts from here. */
+  readonly level: number;
+  /** True when the free space, not the chosen level, sets the drawn size. */
+  readonly capped: boolean;
+}
+
+/**
+ * The level of the figure actually drawn. On desktop the gutter beside the
+ * reading column can cap the chosen size; starting a resize from the chosen
+ * (larger, invisible) level made the first steps do nothing on screen, so
+ * every resize starts from what the reader sees instead.
+ */
+export function visibleLevel(level: number, drawn: BoxSize, range: SizeRange): VisibleLevel {
+  const chosen = figureForLevel(level, range);
+  if (drawn.height >= chosen.height) {
+    return { level, capped: false };
+  }
+  return { level: clamp(levelForHeight(drawn.height, range), 0, level), capped: true };
+}
+
 /** Smallest figure that still reads as a person (2:3), on any screen. */
 export const READABLE_FIGURE: BoxSize = { width: 96, height: 144 };
 
 export interface FittedFigure {
   /** What to draw this layout pass; never persisted. */
   readonly figure: BoxSize;
-  /** False when not even a readable figure fits: show the bookmark tab. */
+  /** False when not even a readable figure fits: the figure steps aside. */
   readonly room: boolean;
+}
+
+/** The smaller of two 2:3 figures. */
+function smallerFigure(a: BoxSize, b: BoxSize): BoxSize {
+  return a.height <= b.height ? a : b;
 }
 
 /**
@@ -327,7 +353,13 @@ export interface FittedFigure {
  * drawn. Height is already bounded by the visible band through
  * {@link sizeRange}. On wider screens the figure also shrinks to the free
  * gutter beside the reading column so it never covers messages, but never
- * below a readable size: with less room than that it tucks into a bookmark.
+ * below a readable size: with less room than that it is drawn at that
+ * readable size and steps aside (peeks) until hovered.
+ *
+ * Narrowing the gutter must never enlarge the figure: opening the
+ * conversation rail on desktop squeezes the gutter below the readable width,
+ * and drawing the unfitted chosen size there blew the figure up to Full and
+ * slid most of it past the window edge.
  * Phones and an open keyboard keep the moderate, height-bounded size.
  */
 export function fittedFigure(
@@ -344,7 +376,7 @@ export function fittedFigure(
   }
   const width = Math.floor(gutter);
   if (width < READABLE_FIGURE.width) {
-    return { figure: chosen, room: false };
+    return { figure: smallerFigure(chosen, READABLE_FIGURE), room: false };
   }
   return { figure: { width, height: Math.round(width * 1.5) }, room: true };
 }

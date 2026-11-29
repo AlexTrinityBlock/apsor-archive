@@ -14,7 +14,7 @@ import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
 import { ACTION_LABEL_KEYS, isAnnouncedAction } from "../actions";
 import type { CompanionStreamInput } from "../director";
-import type { DragRelease, ResizeSource } from "../gesture";
+import type { DragRelease, PointerKind, ResizeSource } from "../gesture";
 import { useBusySignal } from "../hook/useBusySignal";
 import { useChatLayout } from "../hook/useChatLayout";
 import { useCompanionDirector } from "../hook/useCompanionDirector";
@@ -57,6 +57,7 @@ import {
   sizeRange,
   stepLevel,
   toggleFull,
+  visibleLevel,
   wheelLevel,
   type Detent,
   type Readout,
@@ -215,7 +216,8 @@ function setTransform(
 
 /**
  * The free-standing companion beside the chat box: placement, drag/throw/snap,
- * direct resizing (corner grip, pinch, Ctrl/⌘+wheel, double-click, keys),
+ * direct resizing (corner grip, pinch, wheel, hover −/+ buttons, double-click,
+ * keys),
  * minimize, reader-avoidance, and the live caption.
  */
 export function CompanionOverlay({
@@ -257,6 +259,9 @@ export function CompanionOverlay({
   const [spoken, setSpoken] = useState("");
   const [hintSeen, setHintSeen] = useState(readResizeHintSeen);
   const [hintOpen, setHintOpen] = useState(false);
+  // What last pointed at the figure. Mouse and pen get the hover size
+  // buttons and wheel resizing; touch keeps pinch. Never guessed from width.
+  const [pointer, setPointer] = useState<PointerKind | null>(null);
 
   const director = useCompanionDirector({
     stream,
@@ -284,6 +289,9 @@ export function CompanionOverlay({
     context,
   );
   const figure = fitted.figure;
+  // Resizing starts from what is drawn, not from a larger chosen level the
+  // gutter is hiding, so every step and wheel notch shows on screen.
+  const shown = visibleLevel(level, figure, range);
   const size = boxForFigure(figure);
   const busy = useBusySignal(opacityMode === "auto");
   const position =
@@ -529,7 +537,7 @@ export function CompanionOverlay({
   }, [minimized]);
 
   const startResize = (source: ResizeSource) => {
-    const startLevel = level;
+    const startLevel = shown.level;
     liveRef.current = {
       startHeight: heightForLevel(startLevel, range),
       display: startLevel,
@@ -640,7 +648,7 @@ export function CompanionOverlay({
       const toggled = toggleFull(level, lastNonFull.current);
       commitLevel(toggled.level, { animate: true });
     },
-  });
+  }, { resizable: range.resizable });
 
   const setMinimizedPersisted = (value: boolean, moveFocus: boolean) => {
     focusTabRef.current = moveFocus;
@@ -677,12 +685,12 @@ export function CompanionOverlay({
     if (!event.ctrlKey && !event.metaKey && !event.altKey) {
       if (event.key === "+" || event.key === "=") {
         event.preventDefault();
-        resizeByKey(stepLevel(level, 1, false, detents));
+        resizeByKey(stepLevel(shown.level, 1, false, detents));
         return;
       }
       if (event.key === "-" || event.key === "_") {
         event.preventDefault();
-        resizeByKey(stepLevel(level, -1, false, detents));
+        resizeByKey(stepLevel(shown.level, -1, false, detents));
         return;
       }
       if (event.key === "0") {
@@ -719,22 +727,33 @@ export function CompanionOverlay({
     }
   };
 
+  const smaller = stepLevel(shown.level, -1, true, detents);
+  const larger = stepLevel(shown.level, 1, true, detents);
+  const canGrow = range.resizable && shown.level < 0.999 && !shown.capped;
+  const canShrink = range.resizable && shown.level > 0.001;
+
+  const notePointer = (kind: string) => {
+    const next: PointerKind =
+      kind === "touch" || kind === "pen" ? kind : "mouse";
+    setPointer((current) => (current === next ? current : next));
+  };
+
   const onGripKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     let next: number | null = null;
     switch (event.key) {
       case "ArrowUp":
       case "ArrowRight":
-        next = stepLevel(level, 1, false, detents);
+        next = stepLevel(shown.level, 1, false, detents);
         break;
       case "ArrowDown":
       case "ArrowLeft":
-        next = stepLevel(level, -1, false, detents);
+        next = stepLevel(shown.level, -1, false, detents);
         break;
       case "PageUp":
-        next = stepLevel(level, 1, true, detents);
+        next = stepLevel(shown.level, 1, true, detents);
         break;
       case "PageDown":
-        next = stepLevel(level, -1, true, detents);
+        next = stepLevel(shown.level, -1, true, detents);
         break;
       case "Home":
         next = 0;
@@ -826,6 +845,7 @@ export function CompanionOverlay({
           held ? "is-held" : null,
           resizing ? "is-resizing" : null,
           expanded ? "is-awake" : null,
+          pointer === "mouse" || pointer === "pen" ? "has-fine-pointer" : null,
         ]
           .filter(Boolean)
           .join(" ")}
@@ -836,12 +856,19 @@ export function CompanionOverlay({
         aria-describedby={hintId}
         aria-hidden={presence === "hidden" ? true : undefined}
         onKeyDown={onRootKeyDown}
-        onPointerDown={gestures.onPointerDown}
+        onPointerDown={(event) => {
+          notePointer(event.pointerType);
+          gestures.onPointerDown(event);
+        }}
         onPointerMove={gestures.onPointerMove}
         onPointerUp={gestures.onPointerUp}
         onPointerCancel={gestures.onPointerCancel}
         onLostPointerCapture={gestures.onLostPointerCapture}
-        onPointerEnter={armHint}
+        onPointerEnter={(event) => {
+          notePointer(event.pointerType);
+          gestures.onPointerEnter(event);
+          armHint();
+        }}
         onPointerLeave={disarmHint}
         onFocus={armHint}
         onBlur={disarmHint}
@@ -878,6 +905,36 @@ export function CompanionOverlay({
             onKeyDown={onGripKeyDown}
           />
         ) : null}
+        {canGrow || canShrink ? (
+          <div
+            className="companion__sizer"
+            role="group"
+            aria-label={t("companion.overlay.resize.controls", {
+              name: character.name,
+            })}
+          >
+            <button
+              type="button"
+              className="companion__size-button"
+              onClick={() => resizeByKey(larger)}
+              disabled={!canGrow}
+              aria-label={t("companion.overlay.resize.larger")}
+              title={t("companion.overlay.resize.larger")}
+            >
+              <Icon name="plus" size={14} />
+            </button>
+            <button
+              type="button"
+              className="companion__size-button"
+              onClick={() => resizeByKey(smaller)}
+              disabled={!canShrink}
+              aria-label={t("companion.overlay.resize.smaller")}
+              title={t("companion.overlay.resize.smaller")}
+            >
+              <Icon name="minus" size={14} />
+            </button>
+          </div>
+        ) : null}
         <button
           type="button"
           className="companion__minimize"
@@ -897,7 +954,7 @@ export function CompanionOverlay({
             showPercent={readout.labelKey !== null}
           />
         ) : null}
-        {hintOpen ? <CompanionResizeHint onDismiss={dismissHint} /> : null}
+        {hintOpen ? <CompanionResizeHint pointer={pointer} onDismiss={dismissHint} /> : null}
         <span className="visually-hidden" id={hintId}>
           {t("companion.overlay.hint")}
         </span>

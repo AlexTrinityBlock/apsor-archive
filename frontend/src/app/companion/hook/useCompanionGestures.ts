@@ -20,6 +20,7 @@ import {
   type HitTarget,
   type PointerKind,
   type ResizeSource,
+  wheelResizes,
 } from "../gesture";
 
 
@@ -53,20 +54,24 @@ function hitTarget(target: EventTarget | null): HitTarget {
 }
 
 /**
- * Wires pointer and Ctrl/⌘+wheel events on the companion root into the pure
+ * Wires pointer and wheel events on the companion root into the pure
  * gesture machine. Live drag velocity is shared through `dragMotion` so the
  * stage can sway without React renders.
  */
 export function useCompanionGestures(
   rootRef: RefObject<HTMLElement | null>,
   callbacks: GestureCallbacks,
+  options: { readonly resizable: boolean },
 ) {
   const dragMotion = useRef<DragMotion>({ vx: 0 });
   const state = useRef<GestureState>(IDLE);
   const callbacksRef = useRef(callbacks);
+  const resizableRef = useRef(options.resizable);
+  const lastPointer = useRef<PointerKind | null>(null);
   const wheelTimer = useRef<number | null>(null);
   useLayoutEffect(() => {
     callbacksRef.current = callbacks;
+    resizableRef.current = options.resizable;
   });
 
   const run = useCallback((effects: readonly GestureEffect[], element: HTMLElement | null, id?: number) => {
@@ -135,6 +140,7 @@ export function useCompanionGestures(
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
+      lastPointer.current = pointerKind(event.pointerType);
       dispatch(
         {
           type: "down",
@@ -155,6 +161,9 @@ export function useCompanionGestures(
 
   const pointerEvent = useCallback(
     (type: "move" | "up" | "cancel") => (event: ReactPointerEvent<HTMLElement>) => {
+      if (type === "move") {
+        lastPointer.current = pointerKind(event.pointerType);
+      }
       if (!isActive(state.current)) {
         return;
       }
@@ -175,16 +184,22 @@ export function useCompanionGestures(
     [dispatch],
   );
 
-  // Ctrl/⌘+wheel (and macOS trackpad pinch) over the figure resizes it; a
-  // plain wheel scrolls the page as usual.
+  // A wheel over the figure resizes it under a mouse (Ctrl/⌘+wheel and a
+  // trackpad pinch always do); see `wheelResizes`. Elsewhere the wheel
+  // scrolls the page as usual, because the listener sits on the figure only.
   useEffect(() => {
     const element = rootRef.current;
     if (element === null) {
       return undefined;
     }
     const onWheel = (event: WheelEvent) => {
-      const modified = event.ctrlKey || event.metaKey;
-      if (!modified) {
+      const resizes = wheelResizes({
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        pointer: lastPointer.current,
+        resizable: resizableRef.current,
+      });
+      if (!resizes) {
         return;
       }
       event.preventDefault();
@@ -192,7 +207,7 @@ export function useCompanionGestures(
         type: "wheel",
         deltaY: event.deltaY,
         deltaMode: event.deltaMode,
-        modified,
+        modified: true,
         t: event.timeStamp,
       });
       if (wheelTimer.current !== null) {
@@ -222,8 +237,14 @@ export function useCompanionGestures(
     return true;
   }, [dispatch]);
 
+  /** Remember what is hovering the figure (a wheel carries no pointer type). */
+  const onPointerEnter = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    lastPointer.current = pointerKind(event.pointerType);
+  }, []);
+
   return {
     onPointerDown,
+    onPointerEnter,
     onPointerMove: pointerEvent("move"),
     onPointerUp: pointerEvent("up"),
     onPointerCancel: pointerEvent("cancel"),

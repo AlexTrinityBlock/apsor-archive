@@ -43,7 +43,10 @@ export const companion = {
       announce: "{name} size: {label}",
       stepsAside: "Steps aside while you read",
       coach:
-        "Drag the corner to resize. Ctrl-scroll or pinch over the figure, or double-click for full size.",
+        "Scroll over the figure or use the + and − buttons to resize. Double-click for full size.",
+      controls: "Resize {name}",
+      larger: "Larger",
+      smaller: "Smaller",
       coachTouch: "Pinch to resize, or double-tap for full size.",
       coachDismiss: "Got it",
     },

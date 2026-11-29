@@ -160,7 +160,72 @@
   }
 }
 
+/*
+ * Size buttons (+ above −) under the minimize button. They appear only on
+ * hover for a mouse or pen pointer (the overlay sets .has-fine-pointer from
+ * the pointer type), or for keyboard focus; touch keeps pinch and double-tap.
+ */
+.companion__sizer {
+  position: absolute;
+  top: 34px;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: 100% 0;
+  transition: opacity var(--speed-fast) var(--ease-soft);
+}
+
+.companion.is-left .companion__sizer {
+  right: auto;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.companion.has-fine-pointer:hover .companion__sizer,
+.companion.is-resizing.has-fine-pointer .companion__sizer,
+.companion:has(:focus-visible) .companion__sizer {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.companion__size-button {
+  display: inline-grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  padding: 0;
+  border: 0.7px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--mono-l2);
+  cursor: pointer;
+}
+
+.companion__size-button:hover:not(:disabled) {
+  color: var(--mono-ink);
+  border-color: var(--mono-l3);
+}
+
+.companion__size-button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.companion__size-button:focus-visible {
+  outline: 2px solid var(--mono-ink);
+  outline-offset: 1px;
+}
+
+.companion.is-peek:not(:hover, :focus-within) .companion__sizer {
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* Controls keep their on-screen size while the box is live-scaled. */
+.companion__sizer,
 .companion__minimize,
 .companion__grip,
 .companion-readout,
