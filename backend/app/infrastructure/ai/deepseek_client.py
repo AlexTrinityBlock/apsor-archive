@@ -45,6 +45,20 @@ def effort_unsupported(base_url: str, model: str) -> bool:
     return (base_url.rstrip("/"), model) in _EFFORT_UNSUPPORTED
 
 
+def _reasoning_field(message: dict[str, Any]) -> str:
+    """Return reasoning text from a message or delta, or ``""``.
+
+    DeepSeek and most OpenAI-compatible servers name the field
+    ``reasoning_content``; several gateways (OpenRouter, vLLM, Ollama) name it
+    ``reasoning``. The first non-empty string wins.
+    """
+    for key in ("reasoning_content", "reasoning"):
+        value = message.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
 class DeepSeekClient:
     """The only place that knows the DeepSeek HTTP contract."""
 
@@ -529,9 +543,7 @@ class DeepSeekClient:
             )
         finish_reason = str(choice.get("finish_reason") or ("tool_calls" if tool_calls else "stop"))
         usage = _normalize_usage(body.get("usage"))
-        reasoning = message.get("reasoning_content")
-        if not isinstance(reasoning, str):
-            reasoning = ""
+        reasoning = _reasoning_field(message)
         response_model = body.get("model") or payload.get("model") or self.model_name
         result = ChatResult(
             text=text,
@@ -667,8 +679,8 @@ class DeepSeekClient:
                             delta = choice.get("delta")
                             if not isinstance(delta, dict):
                                 delta = {}
-                            reasoning_piece = delta.get("reasoning_content")
-                            if isinstance(reasoning_piece, str) and reasoning_piece:
+                            reasoning_piece = _reasoning_field(delta)
+                            if reasoning_piece:
                                 reasoning_parts.append(reasoning_piece)
                                 if on_reasoning_delta is not None:
                                     await on_reasoning_delta(reasoning_piece)

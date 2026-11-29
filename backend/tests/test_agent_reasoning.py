@@ -211,7 +211,7 @@ def _sse(events: list[tuple[str, dict[str, Any]]]) -> str:
 def test_anthropic_non_streaming_captures_thinking_blocks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A returned thinking block is preserved without changing the request."""
+    """A returned thinking block is preserved; the request only asks to see it."""
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -235,7 +235,8 @@ def test_anthropic_non_streaming_captures_thinking_blocks(
     assert result.text == "Answer"
     assert result.reasoning == "Consider it."
     sent = json.loads(requests[0].content)
-    assert "thinking" not in sent
+    # The model always thinks; the request asks only for a readable summary.
+    assert sent["thinking"] == {"type": "adaptive", "display": "summarized"}
     assert "budget_tokens" not in json.dumps(sent)
 
 
@@ -346,7 +347,7 @@ def test_anthropic_streaming_captures_thinking_deltas(
     assert result.reasoning == "First second"
     assert result.text == "Answer"
     sent = json.loads(requests[0].content)
-    assert "thinking" not in sent
+    assert sent["thinking"] == {"type": "adaptive", "display": "summarized"}
 
 
 def _new_conversation(client: TestClient, title: str) -> int:
@@ -532,3 +533,101 @@ def test_absent_reasoning_adds_no_placeholder(client: TestClient) -> None:
     entries = _assistant_entries(client, conversation_id)
     assert "reasoning" not in entries[0]["data"]
     assert "reasoning_tokens" not in entries[0]["data"]
+
+
+def test_openai_compatible_reasoning_field_streams_incrementally(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gateways that name the field ``reasoning`` stream it like DeepSeek."""
+    lines = (
+        'data: {"choices":[{"delta":{"reasoning":"Plan "},"finish_reason":null}]}',
+        'data: {"choices":[{"delta":{"reasoning":"ahead."},"finish_reason":null}]}',
+        'data: {"choices":[{"delta":{"content":"Done"},"finish_reason":"stop"}]}',
+        "data: [DONE]",
+    )
+    _install_transport(
+        monkeypatch,
+        deepseek_client,
+        lambda request: httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text="\n\n".join(lines) + "\n\n",
+        ),
+    )
+    reasoning_chunks: list[str] = []
+
+    async def on_reasoning(delta: str) -> None:
+        reasoning_chunks.append(delta)
+
+    result = asyncio.run(
+        _deepseek_client().complete_chat(
+            [{"role": "user", "content": "Hi"}],
+            [],
+            stream=True,
+            on_reasoning_delta=on_reasoning,
+        )
+    )
+
+    assert reasoning_chunks == ["Plan ", "ahead."]
+    assert result.reasoning == "Plan ahead."
+    assert result.text == "Done"
+
+
+class _SlowThinkingGenerator(FakeChatGenerator):
+    """Streams reasoning, pauses like a thinking model, then answers."""
+
+    async def complete_chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+        stream: bool = False,
+        on_text_delta: Any = None,
+        on_reasoning_delta: Any = None,
+    ) -> Any:
+        async def slow_reasoning(delta: str) -> None:
+            await on_reasoning_delta(delta)
+            await asyncio.sleep(0.03)
+
+        return await super().complete_chat(
+            messages,
+            tools,
+            model=model,
+            stream=stream,
+            on_text_delta=on_text_delta,
+            on_reasoning_delta=slow_reasoning if on_reasoning_delta else None,
+        )
+
+
+def test_reasoning_duration_is_persisted_with_the_entry(client: TestClient) -> None:
+    """The time spent thinking is kept so history can say "Thought for 3s"."""
+    client.app.state.agent_chat_generator = _SlowThinkingGenerator(
+        [text_result("Answer", reasoning="Weigh it.")]
+    )
+    conversation_id = _new_conversation(client, "Reasoning duration")
+
+    response = client.post(
+        f"/api/v1/agent/conversations/{conversation_id}/messages",
+        json={"content": "Question"},
+    )
+    assert response.status_code == 200, response.text
+
+    data = _assistant_entries(client, conversation_id)[0]["data"]
+    assert data["reasoning"] == "Weigh it."
+    assert isinstance(data["reasoning_ms"], int)
+    assert data["reasoning_ms"] >= 20
+
+
+def test_absent_reasoning_has_no_duration(client: TestClient) -> None:
+    client.app.state.agent_chat_generator = FakeChatGenerator([text_result("Plain")])
+    conversation_id = _new_conversation(client, "No reasoning duration")
+
+    response = client.post(
+        f"/api/v1/agent/conversations/{conversation_id}/messages",
+        json={"content": "Question"},
+    )
+    assert response.status_code == 200, response.text
+
+    data = _assistant_entries(client, conversation_id)[0]["data"]
+    assert "reasoning_ms" not in data

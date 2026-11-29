@@ -1,7 +1,9 @@
 """HTTP adapters for agent conversations, entries, and turns."""
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Query, Response, status
@@ -311,11 +313,64 @@ def _wants_json(accept: str | None) -> bool:
     return "application/json" in accept and "text/event-stream" not in accept
 
 
-async def _sse(events: AsyncIterator[AgentStreamEvent]) -> AsyncIterator[str]:
-    async for event in events:
-        payload = json.dumps(
-            event.data,
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
-        yield f"event: {event.event}\ndata: {payload}\n\n"
+SSE_HEARTBEAT_SECONDS = 15.0
+SSE_HEARTBEAT_FRAME = ": keepalive\n\n"
+
+_EVENT = "event"
+_DONE = "done"
+_FAILED = "failed"
+
+
+def _frame(event: AgentStreamEvent) -> str:
+    payload = json.dumps(
+        event.data,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return f"event: {event.event}\ndata: {payload}\n\n"
+
+
+async def _sse(
+    events: AsyncIterator[AgentStreamEvent],
+    *,
+    heartbeat_seconds: float = SSE_HEARTBEAT_SECONDS,
+) -> AsyncIterator[str]:
+    """Frame agent events as SSE and keep a quiet stream alive.
+
+    A provider can think, or a tool can run, for minutes without an event.
+    Proxies and tunnels close an idle response, so an SSE comment frame is
+    written after ``heartbeat_seconds`` of silence; clients ignore comments.
+    The event source runs in one pump task for its whole life, so waiting with
+    a timeout never cancels it mid-step, and a client disconnect cancels the
+    pump exactly as it used to cancel the inline loop.
+    """
+    queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
+
+    async def pump() -> None:
+        try:
+            async for event in events:
+                await queue.put((_EVENT, event))
+        except Exception as exc:  # re-raised in the response task below
+            await queue.put((_FAILED, exc))
+            return
+        await queue.put((_DONE, None))
+
+    task = asyncio.create_task(pump())
+    try:
+        while True:
+            try:
+                kind, item = await asyncio.wait_for(queue.get(), heartbeat_seconds)
+            except TimeoutError:
+                yield SSE_HEARTBEAT_FRAME
+                continue
+            if kind == _EVENT and isinstance(item, AgentStreamEvent):
+                yield _frame(item)
+            elif kind == _FAILED and isinstance(item, Exception):
+                raise item
+            else:
+                return
+    finally:
+        if not task.done():
+            task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task

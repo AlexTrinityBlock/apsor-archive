@@ -50,6 +50,43 @@ _CONTEXT_ERROR_MARKERS = (
 
 _JSON_ONLY_INSTRUCTION = "Return only one valid JSON object and nothing else."
 
+# Model families that always think (adaptive) and default ``thinking.display``
+# to ``"omitted"``: their thinking blocks stream with empty text unless the
+# request asks for a readable summary. Sending ``{"type": "adaptive",
+# "display": "summarized"}`` to them changes visibility only, never whether or
+# how much the model thinks. Older families are left untouched: on Opus/Sonnet
+# 4.6-4.8 the same field would newly turn thinking on, and Haiku 4.5 rejects it.
+_SUMMARIZED_THINKING_FAMILIES = (
+    "claude-opus-5",
+    "claude-sonnet-5",
+    "claude-haiku-5",
+    "claude-fable-",
+    "claude-mythos-",
+)
+_SUMMARIZED_THINKING = {"type": "adaptive", "display": "summarized"}
+
+# Endpoint/model pairs that rejected the ``thinking`` field with a 400. A retry
+# without it follows, and later calls in this process omit it, so a gateway or
+# model that does not accept the field never fails a chat because of it.
+_THINKING_UNSUPPORTED: set[tuple[str, str]] = set()
+
+
+def _thinking_rejection(payload: dict[str, Any], exc: AiProviderError) -> bool:
+    """Return whether a 400 rejected the optional ``thinking`` field."""
+    if "thinking" not in payload or exc.status_code != 400:
+        return False
+    message = (exc.provider_error_message or str(exc)).lower()
+    return "thinking" in message or "display" in message
+
+
+def _wants_summarized_thinking(model: str) -> bool:
+    """Return whether ``model`` defaults to hidden thinking that can be shown."""
+    name = model.strip().lower()
+    start = name.find("claude-")
+    if start < 0:
+        return False
+    return name[start:].startswith(_SUMMARIZED_THINKING_FAMILIES)
+
 _STOP_REASON_MAP = {
     "end_turn": "stop",
     "stop_sequence": "stop",
@@ -167,6 +204,39 @@ class AnthropicClient:
         effort = self._effective_effort(None)
         if effort is not None:
             payload["output_config"] = {"effort": effort}
+        if (
+            _wants_summarized_thinking(request_model)
+            and (self.base_url.rstrip("/"), request_model) not in _THINKING_UNSUPPORTED
+        ):
+            payload["thinking"] = dict(_SUMMARIZED_THINKING)
+        try:
+            return await self._send_chat(
+                payload, should_stream, on_text_delta, on_reasoning_delta
+            )
+        except AiProviderError as exc:
+            if not _thinking_rejection(payload, exc):
+                raise
+        # A 400 arrives before any stream event, so retrying cannot duplicate
+        # visible output. Remember the rejection for this endpoint and model.
+        _THINKING_UNSUPPORTED.add((self.base_url.rstrip("/"), request_model))
+        logger.warning(
+            "provider rejected thinking display; retrying without it "
+            "provider=anthropic model=%s status=400",
+            request_model or "-",
+        )
+        trimmed = dict(payload)
+        trimmed.pop("thinking", None)
+        return await self._send_chat(
+            trimmed, should_stream, on_text_delta, on_reasoning_delta
+        )
+
+    async def _send_chat(
+        self,
+        payload: dict[str, Any],
+        should_stream: bool,
+        on_text_delta: TextDeltaCallback | None,
+        on_reasoning_delta: TextDeltaCallback | None,
+    ) -> ChatResult:
         if should_stream:
             return await self._stream_chat(
                 payload,

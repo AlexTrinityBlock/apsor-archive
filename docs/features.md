@@ -369,13 +369,23 @@ continues a durable waiting run. `tool_start` and `tool_end` also carry
 and `error_code`, so the inspector can render previews before the transcript
 refetch settles. `message_start` has `entry_id=null` because the assistant entry
 is persisted only at `message_end`; deltas are transport-only. Provider
-reasoning is kept as bounded display telemetry in the assistant entry and shown
-as a plain-text `Thinking` block; it never enters provider messages, the frozen
-system prefix, or the cache-prefix hash. A deterministic compaction summary may
-carry one bounded `Thinking:` line. Send
-`Accept: application/json` for the completed turn instead. SSE responses set
-`Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`, and
-Starlette's GZip middleware excludes `text/event-stream`.
+reasoning is kept as bounded display telemetry in the assistant entry, together
+with `reasoning_ms`, the wall-clock time the step spent streaming it; it never
+enters provider messages, the frozen system prefix, or the cache-prefix hash. A
+deterministic compaction summary may carry one bounded `Thinking:` line. In the
+chat, a step that is thinking opens a short, self-scrolling thinking panel with
+a live timer; it collapses to a "Thought for 12s" line at the step's first
+answer text, tool call, or end, and the reader can reopen it for the full
+trace. A manual toggle is never overridden. Claude models that always think but
+hide the text by default (the Opus, Sonnet, and Haiku 5 families, Fable, and
+Mythos) are asked for `thinking.display: "summarized"` so the summary streams;
+an endpoint that rejects the field is retried once without it and remembered.
+OpenAI-compatible servers may send reasoning as `reasoning_content` or
+`reasoning`. Send `Accept: application/json` for the completed turn instead.
+SSE responses set `Cache-Control: no-cache, no-transform` and
+`X-Accel-Buffering: no`, Starlette's GZip middleware excludes
+`text/event-stream`, and a `: keepalive` comment frame is written after 15
+seconds without an event so proxies and tunnels keep a quiet turn open.
 
 Each conversation allows one active run at a time. The defaults allow 6
 parallel tools, 75,000 tokens of active context before auto compaction, and

@@ -3,7 +3,11 @@
  * state; everything here is deterministic so it can be tested with bun:test.
  */
 import type { AgentStreamEvent } from "../../../apis/agent-stream";
-import { appendReasoningDelta } from "./reasoning-stream";
+import {
+  appendReasoningDelta,
+  closeReasoning,
+  emptySegment,
+} from "./reasoning-stream";
 import {
   readResource,
   type ChatAttachmentView,
@@ -33,6 +37,10 @@ export interface ChatStreamSegment {
   readonly reasoning: string;
   /** Provider-reported reasoning tokens for this step, when available. */
   readonly reasoningTokens: number;
+  /** Milliseconds of closed reasoning spans in this step. */
+  readonly reasoningMs: number;
+  /** Epoch ms when the open reasoning span started; null while not thinking. */
+  readonly reasoningSince: number | null;
 }
 
 export interface ChatStreamView {
@@ -102,15 +110,7 @@ function ensureSegments(
 ): ChatStreamSegment[] {
   return segments.length > 0
     ? [...segments]
-    : [
-        {
-          index: 1,
-          text: "",
-          toolCalls: [],
-          reasoning: "",
-          reasoningTokens: 0,
-        },
-      ];
+    : [emptySegment(1)];
 }
 
 function updateLastSegment(
@@ -146,8 +146,22 @@ function updateSegmentTool(
   );
 }
 
-function startAssistantSegment(state: ChatStreamView): ChatStreamView {
-  const segments = [...state.segments];
+/** Close every open reasoning span: thinking has ended for this step. */
+function endThinking(state: ChatStreamView, now: number): ChatStreamView {
+  if (!state.segments.some((segment) => segment.reasoningSince !== null)) {
+    return state;
+  }
+  return withSegments(
+    state,
+    state.segments.map((segment) => closeReasoning(segment, now)),
+  );
+}
+
+function startAssistantSegment(
+  state: ChatStreamView,
+  now: number,
+): ChatStreamView {
+  const segments = endThinking(state, now).segments.slice();
   const current = segments.at(-1);
   const fresh =
     current === undefined ||
@@ -155,13 +169,7 @@ function startAssistantSegment(state: ChatStreamView): ChatStreamView {
     current.toolCalls.length > 0 ||
     current.reasoning.length > 0;
   if (fresh) {
-    segments.push({
-      index: segments.length + 1,
-      text: "",
-      toolCalls: [],
-      reasoning: "",
-      reasoningTokens: 0,
-    });
+    segments.push(emptySegment(segments.length + 1));
   }
   return {
     ...withSegments(state, segments),
@@ -171,9 +179,23 @@ function startAssistantSegment(state: ChatStreamView): ChatStreamView {
   };
 }
 
+/** Apply one server event at the current wall-clock time. */
 export function applyStreamEvent(
   state: ChatStreamView,
   event: AgentStreamEvent,
+): ChatStreamView {
+  return applyStreamEventAt(state, event, Date.now());
+}
+
+/**
+ * Apply one server event. `now` (epoch ms) times the thinking spans: a span
+ * opens at the first reasoning delta of a step and closes at the step's first
+ * answer text, a tool call, the end of the message, or the end of the run.
+ */
+export function applyStreamEventAt(
+  state: ChatStreamView,
+  event: AgentStreamEvent,
+  now: number,
 ): ChatStreamView {
   switch (event.type) {
     case "run_start":
@@ -184,30 +206,32 @@ export function applyStreamEvent(
         pageContextAttached: event.data.page_context_attached,
       };
     case "message_start":
-      return startAssistantSegment(state);
+      return startAssistantSegment(state, now);
     case "message_delta": {
-      const segments = updateLastSegment(state.segments, (segment) => ({
-        ...segment,
-        text: segment.text + event.data.delta,
-      }));
+      const segments = updateLastSegment(state.segments, (segment) => {
+        const closed =
+          event.data.delta.length > 0 ? closeReasoning(segment, now) : segment;
+        return { ...closed, text: closed.text + event.data.delta };
+      });
       return withSegments(state, segments);
     }
     case "reasoning_delta":
       return withSegments(
         state,
-        appendReasoningDelta(state.segments, event.data.delta),
+        appendReasoningDelta(state.segments, event.data.delta, now),
       );
     case "message_end": {
+      const ended = endThinking(state, now);
       const reasoningTokens = event.data.usage.reasoning_tokens ?? 0;
       const segments =
         reasoningTokens > 0
-          ? updateLastSegment(state.segments, (segment) => ({
+          ? updateLastSegment(ended.segments, (segment) => ({
               ...segment,
               reasoningTokens,
             }))
-          : state.segments;
+          : ended.segments;
       return {
-        ...withSegments(state, segments),
+        ...withSegments(ended, segments),
         usage: event.data.usage,
         finishReason: event.data.finish_reason,
       };
@@ -219,12 +243,13 @@ export function applyStreamEvent(
         status: "running",
         entryId: event.data.entry_id,
       } as const;
+      const ended = endThinking(state, now);
       return {
         ...withSegments(
-          state,
-          updateSegmentTool(state.segments, event.data.tool_call_id, patch),
+          ended,
+          updateSegmentTool(ended.segments, event.data.tool_call_id, patch),
         ),
-        toolCalls: upsertTool(state.toolCalls, event.data.tool_call_id, patch),
+        toolCalls: upsertTool(ended.toolCalls, event.data.tool_call_id, patch),
       };
     }
     case "tool_end": {
@@ -246,7 +271,7 @@ export function applyStreamEvent(
       };
     }
     case "approval_required":
-      return { ...state, status: "waiting" };
+      return { ...endThinking(state, now), status: "waiting" };
     case "run_end": {
       const status = event.data.status;
       let mapped: ChatStreamView["status"] = "failed";
@@ -255,10 +280,14 @@ export function applyStreamEvent(
       } else if (status === "waiting") {
         mapped = "waiting";
       }
-      return { ...state, status: mapped };
+      return { ...endThinking(state, now), status: mapped };
     }
     case "error":
-      return { ...state, error: event.data, status: "failed" };
+      return {
+        ...endThinking(state, now),
+        error: event.data,
+        status: "failed",
+      };
     default:
       return state;
   }
@@ -366,10 +395,28 @@ export function coalesceDeltas(
   return merged;
 }
 
-/** Apply a batch of events in order. */
+/** Apply a batch of events in order, all stamped with the same `now`. */
 export function applyStreamEvents(
   state: ChatStreamView,
   events: readonly AgentStreamEvent[],
+  now: number = Date.now(),
 ): ChatStreamView {
-  return coalesceDeltas(events).reduce(applyStreamEvent, state);
+  return coalesceDeltas(events).reduce(
+    (current, event) => applyStreamEventAt(current, event, now),
+    state,
+  );
+}
+
+/**
+ * Settle a turn whose stream ended without `run_end`: the reader stopped it or
+ * the connection dropped. Open thinking spans close, so the live panel stops
+ * ticking and collapses while the transcript refetch is still in flight.
+ */
+export function settleInterruptedStream(
+  state: ChatStreamView,
+  status: "done" | "failed",
+  now: number = Date.now(),
+): ChatStreamView {
+  const ended = endThinking(state, now);
+  return ended.status === "running" ? { ...ended, status } : ended;
 }
