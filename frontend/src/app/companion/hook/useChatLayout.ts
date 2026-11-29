@@ -154,9 +154,30 @@ export function useChatLayout(enabled: boolean): ChatLayoutSnapshot {
         setSnapshot((current) => (sameSnapshot(current, next) ? current : next));
       });
     };
+    // Opening or closing the conversation rail or the inspector resizes the
+    // chat panel without a window resize; observe the panel so the figure
+    // refits on that frame instead of waiting for the next poll.
+    let observed: Element | null = null;
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => update());
+    const observePanel = () => {
+      const panel = document.querySelector(CHAT_LAYOUT_SELECTORS.panel);
+      if (observer === null || panel === observed) {
+        return;
+      }
+      if (observed !== null) {
+        observer.unobserve(observed);
+      }
+      observed = panel;
+      if (panel !== null) {
+        observer.observe(panel);
+      }
+    };
+    observePanel();
     update();
     const interval = window.setInterval(() => {
       if (document.visibilityState === "visible") {
+        observePanel();
         update();
       }
     }, POLL_MS);
@@ -166,6 +187,7 @@ export function useChatLayout(enabled: boolean): ChatLayoutSnapshot {
     document.addEventListener("visibilitychange", update);
     return () => {
       cancelAnimationFrame(frame);
+      observer?.disconnect();
       window.clearInterval(interval);
       window.removeEventListener("resize", update);
       window.visualViewport?.removeEventListener("resize", update);
