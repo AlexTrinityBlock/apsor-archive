@@ -37,6 +37,25 @@ const PRESENTED_LABEL_KEYS = {
   memory: "chat.resource.presentedMemory",
 } as const;
 
+/** Code points kept for a presented memory's preview; CSS clamps it to two lines. */
+const MEMORY_PREVIEW_LIMIT = 160;
+
+/**
+ * A presented memory's preview text: whitespace collapsed and clipped by code
+ * point (so CJK and emoji never split) with an ellipsis. Empty means none.
+ */
+export function memoryPreviewText(
+  excerpt: string | null,
+  limit: number = MEMORY_PREVIEW_LIMIT,
+): string {
+  const text = (excerpt ?? "").replace(/\s+/g, " ").trim();
+  const points = Array.from(text);
+  if (points.length <= limit) {
+    return text;
+  }
+  return `${points.slice(0, limit - 1).join("").trimEnd()}…`;
+}
+
 const ResourcePdfThumb = lazyRetry(() =>
   import("./ResourcePdfThumb").then((module) => ({
     default: module.ResourcePdfThumb,
@@ -370,6 +389,8 @@ export const ResourceCard = memo(function ResourceCard({
     resource.resourceType === "file"
       ? t("chat.resource.preview")
       : t("chat.resource.openMemory");
+  const preview =
+    resource.resourceType === "memory" ? memoryPreviewText(resource.excerpt) : "";
   const fallbackDetail =
     resource.resourceType === "memory"
       ? t("chat.resource.openMemory")
@@ -386,6 +407,9 @@ export const ResourceCard = memo(function ResourceCard({
             {t(PRESENTED_LABEL_KEYS[resource.resourceType])}
           </span>
           <span className="chat-resource__title">{title}</span>
+          {preview.length > 0 ? (
+            <span className="chat-resource__excerpt">{preview}</span>
+          ) : null}
           <span className="chat-resource__meta">
             {details.length > 0 ? details.join(" · ") : fallbackDetail}
           </span>

@@ -13,6 +13,7 @@ const RESOURCE: ResourceMeta = {
   rawFilePath: "uploads/report.pdf",
   chunk: null,
   thumbnail: null,
+  excerpt: null,
 };
 
 function plotData(): Record<string, unknown> {
