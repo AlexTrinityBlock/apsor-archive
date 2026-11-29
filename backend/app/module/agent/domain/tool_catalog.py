@@ -75,7 +75,10 @@ from app.module.agent.domain.tool_args import (
 # her memory wins when it and the sketch disagree. Every preset persona now
 # opens with the librarian's name and pronouns. Memories have no categories
 # any more: all lore is the librarian's own.
-PROMPT_VERSION = "archive-agent-v27"
+# v28 rewrites Vellum's preset persona temperament (warm, curious about who
+# was loved, natural length, answers first, light care for the person, shares
+# her memories freely); existing conversations get the one-time refresh.
+PROMPT_VERSION = "archive-agent-v28"
 # v6 replaced web_fetch's line-offset pagination with server-defined pages. v7
 # makes ``objective`` a required web_search field in the model-facing schema
 # while keeping it optional on the validation model, so conversations frozen on
