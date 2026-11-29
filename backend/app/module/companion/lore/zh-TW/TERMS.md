@@ -268,7 +268,7 @@ Names follow `canon.json` and `world.md`; zh-TW and zh-CN use the same terms in 
 | charters (Fell-tongue documents) | 特許狀 | Grants and town charters; the Weir Charter itself stays 堰約. |
 | vatman | 抄紙匠 | The papermaker who dips the mould in the vat. |
 | chain-lines | 簾紋 | The lines a paper mould leaves in each sheet. |
-| Edda | 艾妲 | The woman an Oakford man put on record that he loved (world-046). |
+| Edda | 艾妲 | The woman an Oakford man put on record that he loved (passage 146 of every librarian's lore). |
 
 ## Recurring quotations
 

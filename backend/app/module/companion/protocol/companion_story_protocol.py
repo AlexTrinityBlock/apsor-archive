@@ -70,7 +70,6 @@ class CompanionStoryRepositoryProtocol(Protocol):
         position: int,
         edited: bool,
         now: datetime,
-        kind: str = "personal",
         era: str | None = None,
         years: str | None = None,
         refs: Sequence[str] = (),

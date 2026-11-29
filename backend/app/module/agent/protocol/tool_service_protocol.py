@@ -101,6 +101,7 @@ class HistoryToolServiceProtocol(Protocol):
         start: datetime,
         end: datetime,
         limit: int,
+        newest_first: bool = False,
     ) -> list[HistoryMessage]: ...
 
 

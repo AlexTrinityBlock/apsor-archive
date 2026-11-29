@@ -14,14 +14,12 @@ There are three ways a fragment reaches the model, and none needs a keyword:
   life circles a few topics still hears the whole story in time.
 
 She can also look her memories up herself: the ``scope="self"`` mode of the
-archive tools (:meth:`CompanionLoreRecall.search_own`, :meth:`timeline_own`,
+archive tools (:meth:`CompanionLoreRecall.search_own`, :meth:`timeline_page`,
 :meth:`read_own`) and, in conversations frozen before it, the
-``recall_my_memories`` tool, any weight at all.
-
-Lore has two kinds: her own life (``personal``) and the shared world knowledge
-every built-in librarian carries (``world``). Story moments and answers to
-questions about herself draw only on personal lore and life stories; topical
-recall and her own look-ups include world knowledge.
+``recall_my_memories`` tool, any weight at all. Her own look-ups see every
+memory that is hers in one pool: all of her lore (her life, her wing, and the
+world she has read about) and every life story written for this person, in
+any locale. There are no categories to choose between.
 
 Nothing is locked: every memory carries a weight (everyday, past, heart) that
 the librarian sees and judges for herself, together with plain facts about how
@@ -39,9 +37,11 @@ from typing import Literal
 from app.module.companion.domain.recall_domain import (
     RecalledFragment,
     cosine,
+    fuse_own_relevance,
     is_self_query,
     is_semantic_embedder,
     lexical_overlap,
+    lexical_scores,
     next_untold,
     rank_self_query,
     rank_topical,
@@ -111,9 +111,8 @@ class RecalledLore:
     # How the fragment surfaced: a paced story moment, a topical match, or an
     # answer to a question about the librarian itself.
     moment: RecallMoment = "topical"
-    # ``personal`` lore, shared ``world`` knowledge, or (origin ``generated``)
-    # a life story written for this account; era and Archive years when known.
-    kind: str = "personal"
+    # ``generated`` for a life story written for this account; era and
+    # Archive years when known.
     origin: str = "preset"
     era: str | None = None
     years: str | None = None
@@ -128,17 +127,11 @@ def _lore(item: StoryItem, *, score: float, guidance: str, moment: RecallMoment)
         score=score,
         guidance=guidance,
         moment=moment,
-        kind=item.kind,
         origin=item.origin,
         era=item.era,
         years=item.years,
         written_at=item.written_at,
     )
-
-
-def _own_story(items: Sequence[StoryItem]) -> list[StoryItem]:
-    """Return her own life: personal lore and life stories, never world knowledge."""
-    return [item for item in items if item.kind != "world"]
 
 
 @dataclass(frozen=True)
@@ -232,10 +225,7 @@ class CompanionLoreRecall:
         scoring_text = scoring_text[: _CONTEXT_CHARS + len(query)]
         moment: RecallMoment
         if self_query and is_self_query(query, await self._names(target), config):
-            # A question about herself is answered from her own life.
-            candidates = _own_story(candidates)
-            if not candidates:
-                return []
+            # A question about herself is answered from her own memories.
             semantic = await self._semantic(scoring_text, candidates)
             relevance = (
                 semantic
@@ -275,8 +265,8 @@ class CompanionLoreRecall:
             return None
         fragments = [
             fragment
-            for fragment in _own_story(
-                await self.stories.fragments(target, self.locale, include_generated=True)
+            for fragment in await self.stories.fragments(
+                target, self.locale, include_generated=True
             )
             if fragment.key not in exclude
         ]
@@ -314,43 +304,44 @@ class CompanionLoreRecall:
     ) -> list[RecalledLore]:
         """Look up the librarian's own memories (any weight) for her own tool.
 
-        Every lore fragment and every published life story written for this
-        account is a candidate. Ranking is by meaning when a semantic embedder
-        is available, otherwise by word overlap; with an empty query the arc
-        order (untold first) decides. Returned fragments count as told with
-        source ``recall``.
+        Every memory that is hers is a candidate: all of her lore and every
+        published life story written for this account, in any locale. Ranking
+        fuses a lexical lane (shared words, rarer words weigh more) and a
+        vector lane (meaning, when a semantic embedder is available) by
+        reciprocal rank, so an exact name and a paraphrase both find their
+        passage. When nothing matches, or the query is empty, the arc order
+        (untold first) decides. Returned fragments count as told with source
+        ``recall``.
         """
         if limit <= 0:
             return []
-        try:
-            target = await self.stories.resolve(self.companion_ref)
-        except CompanionRefNotFoundError:
+        loaded = await self._own_items()
+        if loaded is None:
             return []
-        config = await self.config.load(self.stories.user_id)
-        fragments = list(
-            await self.stories.fragments(target, self.locale, include_generated=True)
-        )
+        target, fragments = loaded
         if not fragments:
             return []
         told = await self.stories.told(target.ref)
-        cleaned = query.strip()
+        cleaned = " ".join(query.split())
+        relevance: dict[str, float] = {}
         if cleaned:
-            relevance = await self._semantic(cleaned, fragments)
-            if relevance is None:
-                relevance = {item.key: lexical_overlap(cleaned, item) for item in fragments}
+            relevance = fuse_own_relevance(
+                lexical_scores(cleaned, fragments),
+                await self._semantic(cleaned, fragments),
+            )
+        if relevance:
             ranked = sorted(
-                fragments,
-                key=lambda item: (-round(relevance.get(item.key, 0.0), 4), item.key),
+                (item for item in fragments if item.key in relevance),
+                key=lambda item: (-relevance[item.key], item.key),
             )[:limit]
-            scores = {item.key: round(relevance.get(item.key, 0.0), 4) for item in ranked}
         else:
             ranked = next_untold(fragments, told, limit=limit)
-            scores = {item.key: 0.0 for item in ranked}
+        scores = {item.key: round(relevance.get(item.key, 0.0), 6) for item in ranked}
         await self.stories.record_told(target.ref, [item.key for item in ranked], "recall")
         if chronological:
             # A linear read: the best matches, listed in timeline order.
             ranked = chronological_order(ranked)
-        guidance = _lore_guidance(config)
+        guidance = _lore_guidance(await self.config.load(self.stories.user_id))
         return [
             _lore(item, score=scores[item.key], guidance=guidance, moment="self")
             for item in ranked
@@ -361,15 +352,42 @@ class CompanionLoreRecall:
             target = await self.stories.resolve(self.companion_ref)
         except CompanionRefNotFoundError:
             return None
-        items = await self.stories.fragments(target, self.locale, include_generated=True)
+        items = await self.stories.fragments(
+            target,
+            self.locale,
+            include_generated=True,
+            generated_any_locale=True,
+        )
         return target, chronological_order(items)
+
+    async def timeline_page(self, *, page: int, size: int) -> OwnTimeline:
+        """Return one page of everything that is hers, in reading order.
+
+        Dated lore by its first Archive year, then undated lore in arc order,
+        then the life stories written for this account (any locale) by when
+        they were written. ``page`` counts from 1; ``next_year_start`` is
+        unused and ``total`` counts every memory. Returned items count as told
+        with source ``recall``.
+        """
+        loaded = await self._own_items()
+        if loaded is None or size <= 0:
+            return OwnTimeline(items=[], total=0)
+        target, items = loaded
+        start = (max(1, page) - 1) * size
+        chosen = items[start : start + size]
+        await self.stories.record_told(target.ref, [item.key for item in chosen], "recall")
+        guidance = _lore_guidance(await self.config.load(self.stories.user_id))
+        return OwnTimeline(
+            items=[_lore(item, score=0.0, guidance=guidance, moment="self") for item in chosen],
+            total=len(items),
+        )
 
     async def timeline_own(self, *, limit: int, year_start: int | None = None) -> OwnTimeline:
         """Return her lore in reading order, from Archive year ``year_start`` on.
 
-        Dated lore (world knowledge and any dated personal lore) is ordered by
-        its first Archive year and undated personal lore follows in arc order;
-        life stories are listed by :meth:`life_stories_own`. With
+        The read_timeline behaviour of conversations frozen on archive-tools-v24:
+        dated lore ordered by its first Archive year, then undated lore in arc
+        order; life stories are listed by :meth:`life_stories_own`. With
         ``year_start``, only dated lore that starts at or after that year is
         listed. Returned items count as told with source ``recall``.
         """

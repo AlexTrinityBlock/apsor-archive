@@ -163,10 +163,9 @@ def apply_admin_overrides(
         elif override.action == "replace" and override.item is not None:
             if override.key in index:
                 base = result[index[override.key]]
-                # Root rewrites the text; the item stays the same kind of memory.
+                # Root rewrites the text; the item keeps its era and years.
                 result[index[override.key]] = replace(
                     override.item,
-                    kind=base.kind,
                     era=base.era,
                     years=base.years,
                 )

@@ -19,6 +19,7 @@ from app.module.companion.domain.story_domain import (
     StoryItem,
     ToldRecord,
 )
+from app.shared.text.overlap import overlap_scores, rrf_fuse
 
 _LATIN_WORD = re.compile(r"[a-z][a-z']{2,}")
 _CJK_RUN = re.compile(r"[㐀-鿿豈-﫿]+")
@@ -133,6 +134,43 @@ def lexical_overlap(query: str, fragment: StoryItem) -> float:
     return min(1.0, overlap / 4)
 
 
+# Reciprocal-rank-fusion constant for the lexical and vector lanes of her own
+# look-ups (the same small-k fusion the archive's history lane uses).
+OWN_RRF_K = 10
+# A vector-only match needs at least this cosine similarity to count.
+OWN_MIN_VECTOR_SIMILARITY = 0.2
+
+
+def lexical_scores(query: str, items: Sequence[StoryItem]) -> dict[str, float]:
+    """Score items by the query words they share, rarer words counting more.
+
+    A passage that names "Vesper Engine" outranks one that only says
+    "engine"; items that share nothing score 0 (see
+    :func:`app.shared.text.overlap.overlap_scores`).
+    """
+    return overlap_scores(query, {item.key: item.text for item in items})
+
+
+def fuse_own_relevance(
+    lexical: Mapping[str, float],
+    semantic: Mapping[str, float] | None,
+) -> dict[str, float]:
+    """Fuse the lexical and vector lanes by reciprocal rank; only matches count.
+
+    A lexical match needs a positive score; a vector match needs
+    :data:`OWN_MIN_VECTOR_SIMILARITY`. An item found by both lanes ranks above
+    one found by either alone.
+    """
+    lanes: list[Mapping[str, float]] = [
+        {key: score for key, score in lexical.items() if score > 0}
+    ]
+    if semantic:
+        lanes.append(
+            {key: score for key, score in semantic.items() if score >= OWN_MIN_VECTOR_SIMILARITY}
+        )
+    return rrf_fuse(lanes, k=OWN_RRF_K)
+
+
 def arc_order(fragments: Iterable[StoryItem]) -> list[StoryItem]:
     """Return fragments in story order: everyday, past, heart; then by id."""
     rank = {weight: index for index, weight in enumerate(LORE_WEIGHTS)}
@@ -232,12 +270,16 @@ def rank_self_query(
 
 
 __all__ = [
+    "OWN_MIN_VECTOR_SIMILARITY",
+    "OWN_RRF_K",
     "RecalledFragment",
     "arc_order",
     "cosine",
+    "fuse_own_relevance",
     "is_self_query",
     "is_semantic_embedder",
     "lexical_overlap",
+    "lexical_scores",
     "next_untold",
     "rank_self_query",
     "rank_topical",

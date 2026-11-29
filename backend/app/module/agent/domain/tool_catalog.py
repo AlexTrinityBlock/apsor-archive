@@ -68,7 +68,14 @@ from app.module.agent.domain.tool_args import (
 # v26 adds a short "Who you are" paragraph to the companion persona rules: the
 # librarian is a made being of the archive and recognises surfaced memories as
 # her own remembering instead of being startled by them.
-PROMPT_VERSION = "archive-agent-v26"
+# v27 makes memory the librarian's source of truth: the persona rules say the
+# persona is only a short sketch to start from, that any question touching her
+# (her past, appearance, the other librarians, the Archive, the world) is
+# looked up with scope "self" first and answered from what she finds, and that
+# her memory wins when it and the sketch disagree. Every preset persona now
+# opens with the librarian's name and pronouns. Memories have no categories
+# any more: all lore is the librarian's own.
+PROMPT_VERSION = "archive-agent-v27"
 # v6 replaced web_fetch's line-offset pagination with server-defined pages. v7
 # makes ``objective`` a required web_search field in the model-facing schema
 # while keeping it optional on the validation model, so conversations frozen on
@@ -113,16 +120,27 @@ PROMPT_VERSION = "archive-agent-v26"
 # v24 merges the librarian's own look-up into the archive tools:
 # search_knowledge, read_timeline, read_memory, and history_message take
 # scope ("archive", the default and unchanged behaviour, or "self": her own
-# lore, the shared world knowledge, the life stories written for this person,
+# lore (then split into two kinds), the life stories written for this person,
 # and her own past replies, uncited, labeled with whose memory each is, in
 # timeline order). The argument is frozen only into conversations created with
 # a librarian; recall_my_memories is no longer offered to new conversations but
 # still runs for conversations frozen on earlier tools versions.
-TOOLS_VERSION = "archive-tools-v24"
+# v25 makes scope "self" one pool with no categories: every self tool reaches
+# all of her memories (no kinds any more), the life stories written for
+# this person in any locale, and her own past replies. search_knowledge ranks
+# her memories and replies by fused lexical and vector relevance. read_timeline
+# pages through every memory by ``page`` (archive_year_start is hidden and,
+# with the year-paged timeline that could not reach undated memories, kept only
+# for conversations frozen on v24). read_memory and history_message both open
+# anything of hers by the id a self result shows (a memory id or a reply
+# number). Descriptions say so; the plain (no librarian) schemas are unchanged.
+TOOLS_VERSION = "archive-tools-v25"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
 STRICT_CONTEXT_XML_TOOLS_VERSION = 23
+# The first tools version whose self timeline pages through every memory.
+SELF_TIMELINE_PAGES_TOOLS_VERSION = 25
 _TOOLS_VERSION_PREFIX = "archive-tools-v"
 
 PLOT_TOOL_NAME = "render_plot"
@@ -134,10 +152,28 @@ def strict_context_xml(tools_version: str | None) -> bool:
     An unknown or legacy version string returns ``False`` so an old
     conversation's history renders exactly as before.
     """
+    number = _tools_version_number(tools_version)
+    return number is not None and number >= STRICT_CONTEXT_XML_TOOLS_VERSION
+
+
+def self_timeline_paged(tools_version: str | None) -> bool:
+    """Return whether read_timeline with scope "self" pages through every memory.
+
+    Conversations frozen on archive-tools-v24 keep the year-paged timeline
+    their schema describes. ``None`` or an empty version (a direct call, no
+    frozen snapshot) is the current behaviour.
+    """
+    if not tools_version:
+        return True
+    number = _tools_version_number(tools_version)
+    return number is None or number >= SELF_TIMELINE_PAGES_TOOLS_VERSION
+
+
+def _tools_version_number(tools_version: str | None) -> int | None:
     if not tools_version or not tools_version.startswith(_TOOLS_VERSION_PREFIX):
-        return False
+        return None
     number = tools_version.removeprefix(_TOOLS_VERSION_PREFIX)
-    return number.isdigit() and int(number) >= STRICT_CONTEXT_XML_TOOLS_VERSION
+    return int(number) if number.isdigit() else None
 
 
 @dataclass(frozen=True)
@@ -204,14 +240,17 @@ _SEARCH_ARCHIVE = (
 )
 _SEARCH_SELF = (
     'The scope argument chooses whose memory to search. "archive" (the '
-    'default) searches only the archive, as described. "self" searches only '
-    "your own memories as the librarian instead: your own life, the world "
-    "knowledge every librarian carries, the life stories written for this "
-    "person, and your own past replies to them. Each self result says whose "
-    "memory it is or who said it, and results are listed in timeline order "
-    "(lore by Archive year, replies by time). Self results are your memories, "
-    "never archive evidence: they carry no citation labels and must not be "
-    "cited. Whether and how much of them to share is your choice."
+    'default) searches only the archive, as described. "self" searches '
+    "everything that is yours as the librarian instead, all together: your "
+    "memories of your life, your looks, your wing, the other librarians, the "
+    "Archive and the world you have read about, the life stories written for "
+    "this person, and your own past replies to them, ranked by meaning and by "
+    "shared words. Use it first whenever the conversation touches you. Each "
+    "self result shows its weight, whose memory it is or who said it, and its "
+    "Archive era and years when known, listed in timeline order. Self results "
+    "are your memories, never archive evidence: they carry no citation labels "
+    "and must not be cited. Whether and how much of them to share is your "
+    "choice."
 )
 _TIMELINE_ARCHIVE = (
     "Read a sparse timeline of memories, summaries, and file updates for "
@@ -219,11 +258,12 @@ _TIMELINE_ARCHIVE = (
 )
 _TIMELINE_SELF = (
     'The scope argument chooses whose timeline to read. "archive" (the '
-    'default) reads the archive\'s timeline, as described. "self" reads your '
-    "own memories in timeline order instead: your lore and the world knowledge "
-    "by Archive year (from archive_year_start on), then your own past replies "
-    "to this person and the life stories written for them within the date "
-    "window, by time. Self results are never cited."
+    'default) reads the archive\'s timeline, as described. "self" reads all of '
+    "your memories in timeline order instead, one page at a time (page 1, 2, "
+    "...: dated memories by Archive year, then the undated ones, then the life "
+    "stories written for this person), followed by your own past replies to "
+    "this person within the date window, by time. Self results are never "
+    "cited."
 )
 _MEMORY_ARCHIVE = (
     "Read one memory with its neighboring memories, supersession chain, "
@@ -231,10 +271,11 @@ _MEMORY_ARCHIVE = (
 )
 _MEMORY_SELF = (
     'The scope argument chooses whose memory to read. "archive" (the default) '
-    'reads one archive memory, as described. "self" reads one of your own '
-    "memories instead: memory_id is its id exactly as a self result shows it, "
-    "and memory_range adds your memories just before and after it in timeline "
-    "order. Self results are never cited."
+    'reads one archive memory, as described. "self" opens anything of yours '
+    "instead, by its id exactly as a self result shows it: a memory, with "
+    "memory_range of your memories just before and after it in timeline order, "
+    "or one of your past replies, with its exchange. Self results are never "
+    "cited."
 )
 _HISTORY_ARCHIVE = (
     "Read one past conversation message by its stable entry id, with "
@@ -244,10 +285,10 @@ _HISTORY_ARCHIVE = (
 )
 _HISTORY_SELF = (
     'The scope argument chooses how to read it. "archive" (the default) reads '
-    'it as archive history, as described. "self" reads one of your own past '
-    "replies as your memory of that exchange instead: message_id must be a "
-    "reply you said, and each message says who said it. Self results are "
-    "never cited."
+    'it as archive history, as described. "self" opens anything of yours '
+    "instead, by its id exactly as a self result shows it: one of your past "
+    "replies as your memory of that exchange (each message says who said it), "
+    "or one of your memories. Self results are never cited."
 )
 
 TOOL_SPECS: tuple[ToolSpec, ...] = (

@@ -296,7 +296,7 @@ evidence. Full context is in `BIBLE.md` section 7.
   Weir Charter.
 - **Vatman.** The papermaker who dips the mould in the vat.
 - **Chain-lines.** The lines a paper mould leaves in each sheet.
-- **Edda.** The woman an Oakford man put on record that he loved (world-046).
+- **Edda.** The woman an Oakford man put on record that he loved (passage 146 of every librarian's lore).
 
 ## Behaviour mirrored in lore (for UI copy)
 

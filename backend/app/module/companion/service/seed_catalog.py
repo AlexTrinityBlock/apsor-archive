@@ -3,10 +3,8 @@
 The files under ``companion/lore`` are the **seed**, never the live data:
 
 - ``<id>.json`` (English, canonical) and ``<locale>/<id>.json`` translations:
-  presets, personas, and lore fragments.
-- ``shared/*.json`` and ``<locale>/shared/*.json``: the world knowledge every
-  built-in librarian carries, seeded as ``kind='world'`` lore items of every
-  preset (with ``era`` and ``years``).
+  presets, personas, and lore fragments (dated ones with ``era`` and
+  ``years``).
 - ``canon.json`` and ``<locale>/canon.json``: canon entities.
 - ``BIBLE.md``, ``GLOSSARY.md``, ``world.md``, ``characters/<id>.md`` and the
   locale folders' ``world.md`` / ``TERMS.md``: world documents.
@@ -44,15 +42,14 @@ from app.module.companion.domain.story_domain import (
 )
 from app.module.companion.service.preset_lore_catalog import (
     LORE_DIRECTORY,
-    SHARED_DIRECTORY_NAME,
     PresetLoreError,
     load_presets,
-    translated_texts,
 )
 
 # Bump when the row layout (not the content) changes, to force a reseed.
-# 2: lore items carry ``kind``, ``era``, and ``years`` (shared world knowledge).
-SEED_SCHEMA_VERSION = 2
+# 2: lore items carry ``era`` and ``years``. 3: lore items have no category
+# column; every fragment is the librarian's own.
+SEED_SCHEMA_VERSION = 3
 SEED_DIRECTORY = LORE_DIRECTORY / "seed"
 
 _WORLD_DOC_FILES: dict[str, str] = {
@@ -255,17 +252,6 @@ def _translation(directory: Path, locale: str, preset_id: str) -> dict[str, Any]
     return cast(dict[str, Any], raw)
 
 
-def _shared_translations(directory: Path, locale: str) -> dict[str, str]:
-    """Return ``fragment id -> text`` of every shared translation in ``locale``."""
-    texts: dict[str, str] = {}
-    folder = directory / locale / SHARED_DIRECTORY_NAME
-    if not folder.is_dir():
-        return texts
-    for path in sorted(folder.glob("*.json")):
-        texts.update(translated_texts(_read_json(path), f"{locale}/shared/{path.name}"))
-    return texts
-
-
 def _preset_rows(
     directory: Path,
     order: tuple[str, ...],
@@ -280,7 +266,6 @@ def _preset_rows(
     texts: list[dict[str, Any]] = []
     items: list[dict[str, Any]] = []
     item_texts: list[dict[str, Any]] = []
-    shared_texts: dict[str, dict[str, str]] = {}
     for position, preset_id in enumerate(ids):
         preset = english[preset_id]
         presets.append(
@@ -303,7 +288,6 @@ def _preset_rows(
                     "themes": list(fragment.themes),
                     "refs": list(fragment.refs),
                     "position": index,
-                    "kind": fragment.kind,
                     "era": fragment.era,
                     "years": fragment.years,
                 }
@@ -316,22 +300,10 @@ def _preset_rows(
                     "text": fragment.text,
                 }
             )
-        keys = {fragment.key for fragment in preset.fragments if fragment.kind == "personal"}
-        world_keys = [fragment.key for fragment in preset.fragments if fragment.kind == "world"]
+        keys = {fragment.key for fragment in preset.fragments}
         for locale in STORY_LOCALES:
             if locale == "en":
                 continue
-            shared = shared_texts.setdefault(locale, _shared_translations(directory, locale))
-            item_texts.extend(
-                {
-                    "preset_id": preset_id,
-                    "fragment_key": key,
-                    "locale": locale,
-                    "text": shared[key],
-                }
-                for key in world_keys
-                if key in shared
-            )
             raw = _translation(directory, locale, preset_id)
             if not raw:
                 continue
