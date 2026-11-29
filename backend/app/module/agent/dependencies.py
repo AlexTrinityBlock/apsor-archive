@@ -57,7 +57,6 @@ from app.module.agent.protocol.companion_protocol import (
     ContextContribution,
     ContextSignal,
     OwnMemory,
-    OwnMemoryKind,
     OwnMemoryNeighbourhood,
     OwnTimelinePage,
     RelationshipFacts,
@@ -466,16 +465,10 @@ async def _conversation_contributor(
 
 
 def _own_memory(item: RecalledLore) -> OwnMemory:
-    kind: OwnMemoryKind = "personal"
-    if item.origin == "generated":
-        kind = "life_story"
-    elif item.kind == "world":
-        kind = "world"
     return OwnMemory(
         id=item.id,
         weight=item.weight,
         text=item.text,
-        kind=kind,
         era=item.era,
         years=item.years,
         written_at=item.written_at,
@@ -519,6 +512,13 @@ class _OwnMemoriesAdapter:
             memories=[_own_memory(item) for item in page.items],
             total=page.total,
             next_archive_year_start=page.next_year_start,
+        )
+
+    async def timeline_page(self, *, page: int, size: int) -> OwnTimelinePage:
+        result = await self.recall.timeline_page(page=page, size=size)
+        return OwnTimelinePage(
+            memories=[_own_memory(item) for item in result.items],
+            total=result.total,
         )
 
     async def read_own(
@@ -592,7 +592,6 @@ class _ContextContributorAdapter:
                 moment=item.moment,
                 guidance=item.guidance,
                 owner=self.owner,
-                kind=item.kind,
             )
             for item in recalled
         ]

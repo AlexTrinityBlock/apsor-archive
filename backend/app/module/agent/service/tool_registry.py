@@ -54,6 +54,7 @@ from app.module.agent.domain.tool_args import (
 from app.module.agent.domain.tool_catalog import (
     TOOL_SPECS,
     ToolSpec,
+    self_timeline_paged,
     tool_catalog,
 )
 from app.module.agent.domain.web_source_domain import ephemeral_refs, web_ref
@@ -78,8 +79,6 @@ from app.module.agent.protocol.tool_service_protocol import (
     ToolServiceScopeProtocol,
 )
 from app.module.agent.service.self_memory_tools import (
-    MEMORY_KIND_LABELS,
-    WORLD_KNOWN_BY,
     is_self_scope,
     self_history_message,
     self_read_memory,
@@ -219,6 +218,7 @@ class AgentToolRegistry:
         approved: bool = False,
         plot_limits: PlotLimits = DEFAULT_PLOT_LIMITS,
         companion: CompanionTurnContext | None = None,
+        tools_version: str | None = None,
     ) -> ToolOutcome:
         """Execute one tool call and never raise for an expected failure.
 
@@ -227,7 +227,10 @@ class AgentToolRegistry:
         ``plot_limits`` carries the stored render_plot budgets; its default keeps
         direct callers on the module defaults. ``companion`` is the run's
         companion state; when present, a successful result may carry the
-        companion's own memories in one separate block.
+        companion's own memories in one separate block. ``tools_version`` is the
+        conversation's frozen tools version; a tool whose behaviour changed
+        with its schema keeps the old behaviour for an older version (``None``
+        is the current version).
         """
         started = time.perf_counter()
         spec = _SPECS.get(name)
@@ -269,6 +272,7 @@ class AgentToolRegistry:
                     parsed,
                     services,
                     plot_limits,
+                    tools_version,
                 )
                 contributions = await _companion_contributions(
                     name,
@@ -398,12 +402,17 @@ async def _dispatch(
     args: BaseModel,
     services: AgentToolServices,
     plot_limits: PlotLimits,
+    tools_version: str | None = None,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
     if is_self_scope(args):
         if isinstance(args, SearchKnowledgeScopedArgs):
             return await self_search(args, services)
         if isinstance(args, ReadTimelineScopedArgs):
-            return await self_timeline(args, services)
+            return await self_timeline(
+                args,
+                services,
+                paged=self_timeline_paged(tools_version),
+            )
         if isinstance(args, ReadMemoryScopedArgs):
             return await self_read_memory(args, services)
         if isinstance(args, HistoryMessageScopedArgs):
@@ -950,8 +959,7 @@ async def _recall_my_memories(
                     "kind": "story",
                     "id": memory.id,
                     "weight": memory.weight,
-                    "owner": WORLD_KNOWN_BY if memory.kind == "world" else my_name,
-                    "memory_kind": MEMORY_KIND_LABELS.get(memory.kind, memory.kind),
+                    "owner": my_name,
                 },
             )
             + xml_text(memory.text)

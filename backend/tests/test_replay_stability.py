@@ -1,11 +1,13 @@
 """Existing conversations replay byte-identically; new structure is append-only.
 
 The pinned digests were computed by running ``tests/replay_fixtures.py``
-against the code before archive-tools-v24 / archive-agent-v25. Everything this
-change renders differently (world-knowledge memories, the ``owner`` of a
-``<librarian_memories>`` block, scope "self" results, named compaction
-speakers, the ``<relationship>`` status child) is written into new entries or
-the per-request ``<agent_status>`` only.
+against the code before archive-tools-v24 / archive-agent-v25, and (for
+``v24_self_scope``) before archive-tools-v25 / archive-agent-v27. Everything
+these changes render differently (memories without a kind, the ``owner`` of a
+``<librarian_memories>`` block, scope "self" results, the paged self timeline,
+named compaction speakers, the ``<relationship>`` status child) is written into
+new entries or the per-request ``<agent_status>`` only; stored ``world-NNN`` ids
+and ``memory_kind`` labels in old entries replay unchanged.
 """
 
 import json
@@ -46,13 +48,15 @@ PINNED = {
     "v23_switch": "6725435614bfa99b6e1f6ffc528e40bfde10a6b99660b42dcbf4a496d286a17a",
     "v23_compacted": "ec8c61e90843e82f560d2aadb9d40b6647ade37ebd6bccfcdda9a916fbcf40f2",
     "v21_legacy_xml": "9ab91631c31fa5ed7d31cd9909a9a59196f4f22f994590101631f8ff709db6da",
+    # Pinned with the archive-tools-v24 code (origin/develop before this change).
+    "v24_self_scope": "5963c656edf8907512b8e0d2166d4f3c087282c71211731e558591c689e8d906",
 }
 SCOPED_TOOLS = ("search_knowledge", "read_timeline", "read_memory", "history_message")
 
 
 def test_versions_were_bumped() -> None:
-    assert PROMPT_VERSION == "archive-agent-v26"
-    assert TOOLS_VERSION == "archive-tools-v24"
+    assert PROMPT_VERSION == "archive-agent-v27"
+    assert TOOLS_VERSION == "archive-tools-v25"
 
 
 @pytest.mark.parametrize("name", sorted(PINNED))
@@ -76,13 +80,12 @@ def _new_turns(start: int) -> list[TranscriptEntry]:
     block = render_contributions(
         [
             ContextContribution(
-                id="world-031",
+                id="quill-131",
                 weight="past",
                 text="The Vespers rang once.",
                 moment="topical",
                 guidance="Your own memories.",
                 owner="Quill",
-                kind="world",
             )
         ]
     )
@@ -129,7 +132,7 @@ def _new_turns(start: int) -> list[TranscriptEntry]:
     ]
 
 
-@pytest.mark.parametrize("name", ["v23_switch", "v23_compacted"])
+@pytest.mark.parametrize("name", ["v23_switch", "v23_compacted", "v24_self_scope"])
 def test_new_turns_only_append_to_an_existing_conversation(name: str) -> None:
     entries = legacy_conversations()[name]
     before = build_context(entries)
@@ -193,7 +196,7 @@ def test_librarian_memories_name_their_owner_and_carry_no_counts() -> None:
     assert root.get("owner") == 'Ve"llum'
     assert root.get("days_known") is None and root.get("conversations_together") is None
     memory = root.find("librarian_memory")
-    assert memory is not None and memory.get("memory_kind") == "personal"
+    assert memory is not None and memory.get("memory_kind") is None
     assert memory.text == "A <violet> & a crack"
 
 
