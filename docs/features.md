@@ -691,7 +691,13 @@ navigation drawer opened from the mobile bar.
 `/chat` is a fixed-height three-column workspace: a collapsible conversations
 drawer, the stream column, and a tool inspector. A 12 px separator supports
 pointer drag, click-to-collapse, and keyboard arrows/Home/End; the ratio and
-collapsed state persist locally. Below 900 px the inspector becomes a tab. The
+collapsed state persist locally. On desktop the inspector starts hidden until
+the reader opens it with the header toggle, and that choice is remembered.
+Below 900 px the inspector becomes a tab. On desktop the chat companion keeps
+the size the reader chose while the drawer or inspector opens, the composer
+grows, or a reply streams; only a window too short for it caps the size, never
+below Compact, and the figure always stays inside the window. When it would
+cover the answer it fades in place instead of shrinking. The
 composer sends on Enter, inserts a newline on Shift+Enter, and exposes Stop while
 streaming.
 

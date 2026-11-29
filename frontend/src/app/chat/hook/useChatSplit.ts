@@ -7,8 +7,20 @@ import {
   type PointerEvent,
 } from "react";
 
-const STORAGE_KEY = "apsor-archive.chat-inspector";
+/**
+ * The v1 key was written on every mount, so its `collapsed: false` records no
+ * real choice. v2 starts every reader at the hidden default and keeps only the
+ * v1 width.
+ */
+const STORAGE_KEY = "apsor-archive.chat-inspector.v2";
+const LEGACY_STORAGE_KEY = "apsor-archive.chat-inspector";
 const DEFAULT_RATIO = 0.42;
+/**
+ * The desktop inspector starts hidden for a reader who has never toggled it;
+ * an explicit open or close is remembered. Phones ignore this flag: their
+ * inspector is a drawer driven by the chat pane.
+ */
+export const DEFAULT_COLLAPSED = true;
 const MIN_WIDTH = 280;
 const STREAM_MIN_WIDTH = 320;
 const MIN_RATIO = 0.2;
@@ -20,18 +32,17 @@ interface StoredSplit {
   readonly collapsed: boolean;
 }
 
-function readStoredSplit(): StoredSplit {
-  if (typeof window === "undefined") {
-    return { ratio: DEFAULT_RATIO, collapsed: false };
+const DEFAULT_SPLIT: StoredSplit = { ratio: DEFAULT_RATIO, collapsed: DEFAULT_COLLAPSED };
+
+/** Parse the stored split; anything missing or malformed falls back to the default. */
+export function parseStoredSplit(raw: string | null): StoredSplit {
+  if (!raw) {
+    return DEFAULT_SPLIT;
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return { ratio: DEFAULT_RATIO, collapsed: false };
-    }
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) {
-      return { ratio: DEFAULT_RATIO, collapsed: false };
+      return DEFAULT_SPLIT;
     }
     const record = parsed as Record<string, unknown>;
     const ratio =
@@ -41,9 +52,27 @@ function readStoredSplit(): StoredSplit {
       record.ratio <= MAX_RATIO
         ? record.ratio
         : DEFAULT_RATIO;
-    return { ratio, collapsed: record.collapsed === true };
+    const collapsed =
+      typeof record.collapsed === "boolean" ? record.collapsed : DEFAULT_COLLAPSED;
+    return { ratio, collapsed };
   } catch {
-    return { ratio: DEFAULT_RATIO, collapsed: false };
+    return DEFAULT_SPLIT;
+  }
+}
+
+function readStoredSplit(): StoredSplit {
+  if (typeof window === "undefined") {
+    return DEFAULT_SPLIT;
+  }
+  try {
+    const current = window.localStorage.getItem(STORAGE_KEY);
+    if (current !== null) {
+      return parseStoredSplit(current);
+    }
+    const legacy = parseStoredSplit(window.localStorage.getItem(LEGACY_STORAGE_KEY));
+    return { ratio: legacy.ratio, collapsed: DEFAULT_COLLAPSED };
+  } catch {
+    return DEFAULT_SPLIT;
   }
 }
 
