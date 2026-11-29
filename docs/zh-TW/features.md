@@ -315,12 +315,20 @@ client_utc_offset_minutes?}`，而 `.../retry` 接受 `{request_id?}`。最多�
 `tool_end` 帶有已保存的工具結果 `data` 酬載，加上 `duration_ms` 與
 `error_code`，因此檢視器可以在對話記錄重新取得完成前先呈現預覽。
 `message_start` 的 `entry_id=null`，因為助理項目只會在 `message_end` 時保存；
-增量僅供傳輸。供應商推理會作為有上限的顯示用遙測保存在助理項目中，並以純文字
-`Thinking` 區塊呈現；它永遠不會進入供應商訊息、凍結的系統前綴或快取前綴雜湊。
-確定性的壓縮摘要可能帶有一行有上限的 `Thinking:`。若想要取得完成的回合，請
-改送 `Accept: application/json`。SSE 回應會設定
-`Cache-Control: no-cache, no-transform` 與 `X-Accel-Buffering: no`，且
-Starlette 的 GZip 中介軟體會排除 `text/event-stream`。
+增量僅供傳輸。供應商推理會作為有上限的顯示用遙測保存在助理項目中，並附上
+`reasoning_ms`，即該步驟串流推理所花的實際時間；它永遠不會進入供應商訊息、
+凍結的系統前綴或快取前綴雜湊。確定性的壓縮摘要可能帶有一行有上限的
+`Thinking:`。在聊天中，正在思考的步驟會開啟一個簡短、會自動捲動的思考面板，
+並顯示即時計時；在該步驟出現第一段回答文字、工具呼叫或結束時，它會收合成
+「思考了 12 秒」一行，讀者可以再次展開閱讀完整內容。手動切換永遠不會被覆寫。
+對於一律會思考但預設隱藏文字的 Claude 模型（Opus、Sonnet、Haiku 5 系列、
+Fable 與 Mythos），請求會帶上 `thinking.display: "summarized"`，讓摘要得以
+串流；若端點拒絕此欄位，會不帶它重試一次並記住此結果。OpenAI 相容伺服器可以用
+`reasoning_content` 或 `reasoning` 傳送推理。若想要取得完成的回合，請改送
+`Accept: application/json`。SSE 回應會設定
+`Cache-Control: no-cache, no-transform` 與 `X-Accel-Buffering: no`，
+Starlette 的 GZip 中介軟體會排除 `text/event-stream`，且在 15 秒沒有事件後會
+寫入一個 `: keepalive` 註解框架，讓代理與通道不會關閉安靜的回合。
 
 每個對話一次只允許一筆使用中的執行。預設值允許 6 個平行工具、自動壓縮前
 75,000 個權杖的活動脈絡，以及每個工具 100,000 個結果字元。沒有步驟上限、

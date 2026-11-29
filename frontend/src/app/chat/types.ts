@@ -55,6 +55,8 @@ export interface AssistantMeta {
   readonly reasoning: string;
   readonly reasoningTokens: number | null;
   readonly reasoningTruncated: boolean;
+  /** Wall-clock thinking time in ms, when the server measured it. */
+  readonly reasoningMs: number | null;
   readonly error: { readonly code: string; readonly detail: string } | null;
 }
 
@@ -273,6 +275,7 @@ export function readAssistantMeta(entry: AgentEntrySchema): AssistantMeta {
     reasoning: stringValue(data?.reasoning) ?? "",
     reasoningTokens: numberValue(data?.reasoning_tokens),
     reasoningTruncated: data?.reasoning_truncated === true,
+    reasoningMs: numberValue(data?.reasoning_ms),
     error: errorRecord
       ? {
           code: stringValue(errorRecord.code) ?? "agent_error",

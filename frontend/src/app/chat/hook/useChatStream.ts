@@ -26,6 +26,7 @@ import {
   createStreamView,
   isDeltaEvent,
   seedResolvedApproval,
+  settleInterruptedStream,
   type ChatStreamView,
 } from "./stream-reducer";
 
@@ -182,6 +183,12 @@ export function useChatStream(
         }
       } finally {
         flush();
+        if (!terminal && mountedRef.current) {
+          const settled = controller.signal.aborted ? "done" : "failed";
+          setStream((current) =>
+            current ? settleInterruptedStream(current, settled) : current,
+          );
+        }
         try {
           await invalidateConversation(queryClient, conversationId);
         } catch {

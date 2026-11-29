@@ -319,12 +319,20 @@ assistant 调用批次的 `parallel`、`batch_size` 和 `parallel_index`。`tool
 带有已持久化的工具结果 `data` 负载，以及 `duration_ms` 和 `error_code`，因此
 检查器可以在对话记录重新获取完成之前先渲染预览。`message_start` 的
 `entry_id=null`，因为 assistant 条目只在 `message_end` 时持久化；增量仅用于
-传输。提供商推理会作为有界的显示用遥测保存在 assistant 条目中，并以纯文本
-`Thinking` 块显示；它永远不会进入提供商消息、冻结的系统前缀或缓存前缀哈希。
-确定性的压缩摘要可能带有一行有界的 `Thinking:`。如果想获取完成的轮次，请改为
+传输。提供商推理会作为有界的显示用遥测保存在 assistant 条目中，并附带
+`reasoning_ms`，即该步骤流式输出推理所花的实际时间；它永远不会进入提供商消息、
+冻结的系统前缀或缓存前缀哈希。确定性的压缩摘要可能带有一行有界的
+`Thinking:`。在聊天中，正在思考的步骤会打开一个简短、会自动滚动的思考面板，
+并显示实时计时；在该步骤出现第一段回答文本、工具调用或结束时，它会折叠成
+“思考了 12 秒”一行，读者可以再次展开阅读完整内容。手动切换永远不会被覆盖。
+对于始终会思考但默认隐藏文本的 Claude 模型（Opus、Sonnet、Haiku 5 系列、
+Fable 和 Mythos），请求会带上 `thinking.display: "summarized"`，让摘要得以
+流式输出；如果端点拒绝该字段，会不带它重试一次并记住该结果。OpenAI 兼容服务器
+可以用 `reasoning_content` 或 `reasoning` 发送推理。如果想获取完成的轮次，请改为
 发送 `Accept: application/json`。SSE 响应会设置
-`Cache-Control: no-cache, no-transform` 和 `X-Accel-Buffering: no`，并且
-Starlette 的 GZip 中间件会排除 `text/event-stream`。
+`Cache-Control: no-cache, no-transform` 和 `X-Accel-Buffering: no`，
+Starlette 的 GZip 中间件会排除 `text/event-stream`，并且在 15 秒没有事件后会
+写入一个 `: keepalive` 注释帧，让代理和隧道不会关闭安静的轮次。
 
 每个对话一次只允许一个活动运行。默认值允许 6 个并行工具、自动压缩前 75,000
 个令牌的活动上下文，以及每个工具 100,000 个结果字符。没有步骤上限、工具调用

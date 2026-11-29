@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 
 import { Badge } from "../../component/Badge";
 import { Icon } from "../../component/Icon";
@@ -16,6 +16,7 @@ import { useLiveSpeaker } from "../hook/useLiveSpeaker";
 import { MarkdownBody } from "./MarkdownBody";
 import { ReplyAuthor } from "./ReplyAuthor";
 import { ThinkingBlock } from "./ThinkingBlock";
+import { thinkingPinKey } from "../thinking-panel";
 import { ToolStepCard } from "./ToolStepCard";
 import { UserMarginalia } from "./UserMarginalia";
 import { finishReasonTone } from "./status";
@@ -89,6 +90,39 @@ const StreamingToolStep = memo(function StreamingToolStep({
   );
 });
 
+/**
+ * A pulsing wait line with a quiet elapsed counter. It mounts when the wait
+ * begins, so the counter measures this wait, not the whole turn; it re-renders
+ * only itself once a second.
+ */
+function WaitingLine({
+  label,
+  role,
+}: {
+  readonly label: string;
+  readonly role?: "status";
+}) {
+  const { t } = useI18n();
+  const [startedAt] = useState(() => Date.now());
+  const [now, setNow] = useState(startedAt);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const seconds = Math.floor((now - startedAt) / 1000);
+  return (
+    <p className="chat-turn__silent is-live" role={role}>
+      <span className="chat-pulse" aria-hidden="true" />
+      {label}
+      {seconds >= 2 ? (
+        <span className="chat-turn__elapsed" aria-hidden="true">
+          {t("chat.assistant.durationSeconds", { seconds })}
+        </span>
+      ) : null}
+    </p>
+  );
+}
+
 /** The optimistic turn shown while the SSE stream is open. */
 export const StreamingTurn = memo(function StreamingTurn({
   stream,
@@ -110,6 +144,18 @@ export const StreamingTurn = memo(function StreamingTurn({
   const running = stream.status === "running";
   const speaker = useLiveSpeaker();
   const lastIndex = visibleSegments.at(-1)?.index ?? null;
+  const latest = stream.segments.at(-1);
+  // Between steps the turn would otherwise sit silent: the tools have settled
+  // (or a new step has begun) and nothing has streamed yet. Say so.
+  const awaitingNextStep =
+    running &&
+    hasHistory &&
+    latest !== undefined &&
+    // The newest step is still blank, so it is filtered out of the view…
+    (latest.index !== lastIndex ||
+      // …or the newest visible step ended in tool calls that have all settled.
+      (latest.toolCalls.length > 0 &&
+        latest.toolCalls.every((tool) => tool.status !== "running")));
 
   return (
     <div className="chat-live-turn" aria-busy={stream.status === "running"}>
@@ -143,10 +189,7 @@ export const StreamingTurn = memo(function StreamingTurn({
                 running &&
                 segment.index === lastIndex &&
                 segment.toolCalls.length === 0;
-              const thinking =
-                writing &&
-                segment.text.trim().length === 0 &&
-                segment.reasoning.trim().length > 0;
+              const thinking = running && segment.reasoningSince !== null;
               return (
               <div className="chat-timeline__segment" key={segment.index}>
                 {segment.reasoning.trim().length > 0 ||
@@ -158,13 +201,11 @@ export const StreamingTurn = memo(function StreamingTurn({
                     <ThinkingBlock
                       text={segment.reasoning}
                       tokens={segment.reasoningTokens}
+                      thinking={thinking}
+                      durationMs={segment.reasoningMs}
+                      thinkingSince={segment.reasoningSince}
+                      pinKey={thinkingPinKey(stream.runId, segment.reasoning)}
                     />
-                    {thinking ? (
-                      <p className="chat-live-thinking">
-                        <span className="chat-pulse" aria-hidden="true" />
-                        {t("chat.streaming.thinking")}
-                      </p>
-                    ) : null}
                     {segment.text.trim().length > 0 ? (
                       <div
                         className={
@@ -202,18 +243,19 @@ export const StreamingTurn = memo(function StreamingTurn({
           </div>
         ) : null}
 
+        {awaitingNextStep ? (
+          <WaitingLine
+            key={`next-${lastIndex ?? 0}`}
+            label={t("chat.streaming.nextStep")}
+          />
+        ) : null}
+
         {stream.status === "waiting" ? (
-          <p className="chat-turn__silent is-live" role="status">
-            <span className="chat-pulse" aria-hidden="true" />
-            {t("chat.streaming.waitingApproval")}
-          </p>
+          <WaitingLine label={t("chat.streaming.waitingApproval")} role="status" />
         ) : null}
 
         {!hasHistory && stream.status !== "waiting" && !stream.error ? (
-          <p className="chat-turn__silent is-live">
-            <span className="chat-pulse" aria-hidden="true" />
-            {t("chat.streaming.waitingFirstLine")}
-          </p>
+          <WaitingLine label={t("chat.streaming.waitingFirstLine")} />
         ) : null}
 
         {stream.pageContextKey !== null && stream.runId !== null ? (

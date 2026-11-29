@@ -1228,3 +1228,112 @@ def test_vision_extractor_wraps_provider_errors(monkeypatch: pytest.MonkeyPatch)
         )
 
     assert "Vision extraction failed" in str(info.value)
+
+
+# ---------------------------------------------------------------------------
+# Visible thinking
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("claude-opus-5-5", {"type": "adaptive", "display": "summarized"}),
+        ("claude-sonnet-5-5", {"type": "adaptive", "display": "summarized"}),
+        ("claude-haiku-5-5", {"type": "adaptive", "display": "summarized"}),
+        ("claude-fable-5-2", {"type": "adaptive", "display": "summarized"}),
+        ("anthropic.claude-opus-5-5", {"type": "adaptive", "display": "summarized"}),
+        ("claude-haiku-4-5", None),
+        ("claude-opus-4-7", None),
+        ("some-gateway-model", None),
+    ],
+)
+def test_chat_asks_for_summarized_thinking_only_on_hidden_thinking_models(
+    monkeypatch: pytest.MonkeyPatch,
+    model: str,
+    expected: dict[str, str] | None,
+) -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json=_message_body([{"type": "text", "text": "OK"}]))
+
+    _install_transport(monkeypatch, handler)
+    monkeypatch.setattr(anthropic_client, "_THINKING_UNSUPPORTED", set())
+    client = _make_client(model=model)
+
+    asyncio.run(client.complete_chat([{"role": "user", "content": "Question"}], []))
+
+    assert _request_json(calls[0]).get("thinking") == expected
+
+
+def test_text_completions_never_send_thinking(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json=_message_body([{"type": "text", "text": "OK"}]))
+
+    _install_transport(monkeypatch, handler)
+    asyncio.run(_make_client(model="claude-opus-5-5").complete_text("System", "User"))
+
+    assert "thinking" not in _request_json(calls[0])
+
+
+def test_rejected_thinking_field_is_retried_without_it_and_remembered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = _request_json(request)
+        calls.append(payload)
+        if "thinking" in payload:
+            return httpx.Response(
+                400,
+                json={
+                    "type": "error",
+                    "error": {
+                        "type": "invalid_request_error",
+                        "message": "thinking.display: Extra inputs are not permitted",
+                    },
+                },
+            )
+        return httpx.Response(200, json=_message_body([{"type": "text", "text": "OK"}]))
+
+    _install_transport(monkeypatch, handler)
+    monkeypatch.setattr(anthropic_client, "_THINKING_UNSUPPORTED", set())
+    client = _make_client(model="claude-opus-5-5")
+
+    first = asyncio.run(client.complete_chat([{"role": "user", "content": "Q"}], []))
+    second = asyncio.run(client.complete_chat([{"role": "user", "content": "Q"}], []))
+
+    assert first.text == "OK"
+    assert second.text == "OK"
+    assert ["thinking" in call for call in calls] == [True, False, False]
+
+
+def test_unrelated_400_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(
+            400,
+            json={
+                "type": "error",
+                "error": {"type": "invalid_request_error", "message": "messages: empty"},
+            },
+        )
+
+    _install_transport(monkeypatch, handler)
+    monkeypatch.setattr(anthropic_client, "_THINKING_UNSUPPORTED", set())
+
+    with pytest.raises(AiProviderError):
+        asyncio.run(
+            _make_client(model="claude-opus-5-5").complete_chat(
+                [{"role": "user", "content": "Q"}], []
+            )
+        )
+    assert len(calls) == 1

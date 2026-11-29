@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import type { AgentStreamEvent } from "../../../apis/agent-stream";
 import {
   applyStreamEvent,
+  applyStreamEventAt,
   applyStreamEvents,
   coalesceDeltas,
   createStreamView,
@@ -55,8 +56,11 @@ describe("stream reducer", () => {
       text("Bye"),
     ];
     const seed = createStreamView(1, "hi", [], null);
-    const oneByOne = events.reduce(applyStreamEvent, seed);
-    const batched = applyStreamEvents(seed, events);
+    const oneByOne = events.reduce(
+      (state, event) => applyStreamEventAt(state, event, 5),
+      seed,
+    );
+    const batched = applyStreamEvents(seed, events, 5);
     expect(batched.segments).toEqual(oneByOne.segments);
     expect(batched.assistantText).toBe(oneByOne.assistantText);
   });

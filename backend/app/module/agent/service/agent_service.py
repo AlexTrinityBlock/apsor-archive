@@ -245,6 +245,21 @@ class _CompletionOutcome:
     # Provider-reported reasoning streamed before the visible answer. It is
     # transport/UI telemetry and never part of the provider messages.
     reasoning: str = ""
+    # Wall-clock milliseconds spent streaming reasoning, summed over every
+    # reasoning span. ``reasoning_since`` is the monotonic start of the open
+    # span; text, a result, or an error closes it.
+    reasoning_ms: int = 0
+    reasoning_since: float | None = None
+
+    def open_reasoning(self) -> None:
+        if self.reasoning_since is None:
+            self.reasoning_since = time.monotonic()
+
+    def close_reasoning(self) -> None:
+        if self.reasoning_since is not None:
+            elapsed = time.monotonic() - self.reasoning_since
+            self.reasoning_ms += max(0, int(elapsed * 1000))
+            self.reasoning_since = None
 
 
 @dataclass
@@ -1723,6 +1738,7 @@ class AgentService:
                     finish_reason,
                     context.cache_prefix_hash,
                     model=self._current_model,
+                    reasoning_ms=completion.reasoning_ms,
                 )
                 try:
                     assistant_entry = await self.repository.append_assistant(
@@ -2391,6 +2407,7 @@ class AgentService:
                     if not text:
                         return
                     emitted = True
+                    outcome.close_reasoning()
                     outcome.text += text
                     await queue.put(("delta", text))
 
@@ -2403,6 +2420,7 @@ class AgentService:
                 async def on_reasoning(delta: str) -> None:
                     nonlocal emitted
                     emitted = True
+                    outcome.open_reasoning()
                     outcome.reasoning += delta
                     await queue.put(("reasoning", delta))
 
@@ -2461,6 +2479,7 @@ class AgentService:
                         exc_info=(type(exc), exc, exc.__traceback__),
                     )
                     await emit_text(attribution.flush())
+                    outcome.close_reasoning()
                     await queue.put(("error", exc))
                     return
                 except Exception as exc:
@@ -2478,6 +2497,7 @@ class AgentService:
                         type(exc).__name__,
                     )
                     await emit_text(attribution.flush())
+                    outcome.close_reasoning()
                     await queue.put(("error", exc))
                     return
                 logger.info(
@@ -2495,6 +2515,7 @@ class AgentService:
                 )
                 self._note_provider_prompt_tokens(result.usage)
                 await emit_text(attribution.flush())
+                outcome.close_reasoning()
                 cleaned = strip_speaker_attribution(result.text)
                 if cleaned != result.text:
                     result = replace(result, text=cleaned)
@@ -2795,6 +2816,7 @@ class AgentService:
                         finish_reason,
                         context.cache_prefix_hash,
                         model=self._current_model,
+                        reasoning_ms=completion.reasoning_ms,
                     ),
                 ),
                 now=utcnow(),
@@ -3350,6 +3372,7 @@ def _assistant_data(
     cache_prefix_hash: str,
     *,
     model: str,
+    reasoning_ms: int = 0,
 ) -> dict[str, Any]:
     data: dict[str, Any] = {
         "finish_reason": finish_reason,
@@ -3366,6 +3389,8 @@ def _assistant_data(
         data["reasoning"] = clipped
         data["reasoning_chars"] = len(reasoning)
         data["reasoning_truncated"] = clipped != reasoning
+        if reasoning_ms > 0:
+            data["reasoning_ms"] = reasoning_ms
     reasoning_tokens = result.usage.get("reasoning_tokens", 0)
     if isinstance(reasoning_tokens, int) and not isinstance(reasoning_tokens, bool):
         if reasoning_tokens > 0:
