@@ -37,7 +37,7 @@ export const memory = {
       "每一則壓印的記憶，依發生時間由新到舊排列。有效的記憶仍會出現在搜尋與時間軸；已淘汰的記憶仍可連同系譜閱讀。",
     activeLabel: "則有效",
     deprecatedLabel: "則已淘汰",
-    pressMemory: "壓印記憶",
+    pressMemory: "寫下記憶",
     searchLabel: "搜尋記憶",
     searchPlaceholder: "依詞句或關鍵字搜尋記憶…",
     clearSearchAria: "清除記憶搜尋",
@@ -86,7 +86,7 @@ export const memory = {
     emptyTitle: "還沒有任何記憶被壓印。",
     emptyDescription:
       "記憶記錄一個決定、一項觀察，或一次想法轉變。壓印第一則記憶，開啟記憶庫。",
-    pressFirstMemory: "壓印第一則記憶",
+    pressFirstMemory: "寫下第一則記憶",
     loadMoreError: "下一頁記憶沒有載入。",
     retryOlderRecords: "重試較舊紀錄",
     loadedOfTotal: "已載入 {loaded} / {total} 筆紀錄",
@@ -114,25 +114,18 @@ export const memory = {
     retry: "重試",
     didNotAnswer: "檔案館沒有回應。",
   },
-  newView: {
-    breadcrumbCurrent: "壓印室",
-    eyebrow: "記憶 · 壓印室",
-    title: "壓印一則新記憶。",
+  writeDialog: {
+    eyebrow: "記憶 · 新紀錄",
+    title: "寫下一則記憶",
     description:
       "新記憶記錄一次發生，並可能取代先前的看法。較舊的項目會變成已淘汰，而不是被刪除：它們會離開預設搜尋與時間軸，但系譜仍可閱讀。",
-    metaNewRecord: "新紀錄",
-    metaSupersedesOne: "取代 {count} 筆紀錄",
-    metaSupersedesOther: "取代 {count} 筆紀錄",
-    backToVault: "返回記憶",
-    formEyebrow: "新紀錄",
-    formTitle: "應該記住什麼？",
     contentLabel: "內容",
     contentHint: "必填 · 最多 8,000 個字元",
     contentPlaceholder:
       "一個決定、一次想法轉變、一項觀察，或一個應該留存下來的時刻。",
     contentHelp: "純文字；會依原文儲存與索引。",
     contentCount: "{count} / 8,000",
-    contentRequired: "請先寫下記憶，再將它壓印進檔案館。",
+    contentRequired: "請先寫下記憶，再儲存。",
     contentTooLong: "一則記憶最多 8,000 個字元。",
     occurredLabel: "發生時間",
     occurredHint: "選填 · 預設為現在",
@@ -145,34 +138,19 @@ export const memory = {
       "請使用以逗號分隔的數字記憶 ID，例如 12, 14。",
     supersedesPositive: "記憶 ID 必須是正整數。",
     supersedesLimit: "一則記憶最多可取代 50 則較早的記憶。",
+    deprecationsNote:
+      "儲存後，下列記憶若存在且仍為有效狀態，就會被淘汰：",
+    deprecationsLabel: "這次儲存會淘汰的記憶",
     save: "儲存記憶",
-    saving: "正在壓印記憶…",
+    saving: "正在儲存記憶…",
     saveFailed: "無法儲存記憶。{detail}",
     savedToast: "記憶 {id} 已儲存。",
     savedToastWithDeprecatedOne:
       "記憶 {id} 已儲存；1 則較早的記憶現已淘汰。",
     savedToastWithDeprecatedOther:
       "記憶 {id} 已儲存；{count} 則較早的記憶現已淘汰。",
-    sourceNoteBefore: "紀錄會以來源 ",
-    sourceNoteAfter:
-      " 儲存。若 API 傳回自動建立的摘要，它會出現在已儲存紀錄的收據上。",
-    consequencesEyebrow: "後續影響",
-    consequencesTitle: "儲存後會發生什麼",
-    step1Before: "新記憶會變成",
-    step1Strong: "有效",
-    step1After: "，並取得新的 ID 與發生時間。",
-    step2Before: "每一則列出的記憶都會變成",
-    step2Strong: "已淘汰",
-    step2After: "，並指向新紀錄作為其後繼。",
-    step3:
-      "已淘汰的記憶會離開預設搜尋與預設時間軸。它們的分段不再被檢索；文字仍可連同完整鏈結閱讀。",
-    step4:
-      "若已累積足夠多尚未摘要的記憶，回應中可能包含一則自動建立的摘要。",
-    deprecationsEyebrow: "即將淘汰",
-    deprecationsTitle: "列出的較早記憶",
-    deprecationsNote:
-      "這些 ID 若存在且仍為有效狀態，就會被淘汰。後端會拒絕已經淘汰的 ID。",
-    deprecationsEmpty: "沒有列出較早的記憶。這次儲存不會淘汰任何內容。",
+    openSaved: "開啟記憶",
+    discardConfirm: "要捨棄這則尚未儲存的記憶嗎？",
   },
   reader: {
     eyebrow: "記憶 · 閱讀器",
@@ -276,7 +254,7 @@ export const memory = {
     emptyDescription:
       "已淘汰的記憶仍可閱讀，因此找不到紀錄代表它確實不存在，而不只是被淘汰。請返回記憶庫瀏覽仍存續的系譜。",
     browseVault: "瀏覽記憶庫",
-    pressNew: "壓印一則新記憶",
+    pressNew: "寫下一則新記憶",
   },
   related: {
     title: "關聯記憶",

@@ -40,8 +40,8 @@ src/
     accounts/                   root-only account directory and usage
     agent/                      page context, trace, inspector panels
     home/ search/ timeline/     workspace routes
-    library/                    files, media gallery, preview modal, intake
-    memory/                     vault, pressing room, reader
+    library/                    files, preview modal, intake
+    library/memory/             memory vault and reader
     chat/                       persistent agent workspace
     questions/                  saved-question Q&A library
     profile/                    display name and profile cards
@@ -494,8 +494,9 @@ into the Library or the Memory reader, so deep links keep working:
   with `react-zoom-pan-pinch` 4.2.0, and an archive sheet for
   text/JSON/Markdown/CSV (`react-markdown` 10.1.0 + `remark-gfm` 4.0.1,
   `skipHtml`).
-- `/viewer/media/:mediaId` → `/library?tab=media&media=…` — the same file
-  preview for image files.
+- `/viewer/media/:mediaId` → `/library/files/:id` — the same file preview for
+  image files. The Media gallery was folded into Files, so `/media` and
+  `/library/media/...` links redirect to the matching Files URL.
 - `/viewer/memory/:memoryId` → `/memory/:memoryId` — the memory leaf with
   lineage and trace links.
 

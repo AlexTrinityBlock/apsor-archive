@@ -8,13 +8,11 @@ import { LibraryTabStrip } from "./LibraryTabStrip";
 import {
   LIBRARY_SORT_OPTIONS,
   type LibrarySort,
-  type LibraryTab,
   type LibraryView,
 } from "./library-utils";
 
 interface LibraryToolbarProps {
   readonly path: string;
-  readonly tab: LibraryTab;
   readonly rawQuery: string;
   readonly activeQuery: string;
   readonly sort: LibrarySort;
@@ -22,7 +20,6 @@ interface LibraryToolbarProps {
   readonly selecting: boolean;
   readonly folderCount: number;
   readonly fileCount: number;
-  readonly mediaCount: number;
   readonly loading: boolean;
   readonly settling: boolean;
   readonly onNavigate: (path: string) => void;
@@ -30,7 +27,6 @@ interface LibraryToolbarProps {
   readonly onQuerySubmit: (value: string) => void;
   readonly onClearQuery: () => void;
   readonly onSortChange: (sort: LibrarySort) => void;
-  readonly onTabChange: (tab: LibraryTab) => void;
   readonly onOpenMemories: () => void;
   readonly onViewChange: (view: LibraryView) => void;
   readonly onToggleSelecting: () => void;
@@ -48,40 +44,20 @@ const SORT_LABEL_KEYS: Record<LibrarySort, TranslationKey> = {
 };
 
 function StatusLine({
-  tab,
   activeQuery,
   folderCount,
   fileCount,
-  mediaCount,
   loading,
   settling,
 }: Pick<
   LibraryToolbarProps,
-  | "tab"
-  | "activeQuery"
-  | "folderCount"
-  | "fileCount"
-  | "mediaCount"
-  | "loading"
-  | "settling"
+  "activeQuery" | "folderCount" | "fileCount" | "loading" | "settling"
 >) {
   const { t, formatNumber } = useI18n();
   if (loading) {
     return (
       <span className="library-status library-status--busy">
         {t("library.toolbar.readingShelf")}
-      </span>
-    );
-  }
-  if (tab === "media") {
-    return (
-      <span className="library-status">
-        {t(
-          mediaCount === 1
-            ? "library.toolbar.mediaStatusOne"
-            : "library.toolbar.mediaStatusOther",
-          { count: formatNumber(mediaCount) },
-        )}
       </span>
     );
   }
@@ -122,11 +98,11 @@ function StatusLine({
 
 /**
  * The compact library header: breadcrumb, fuzzy path search, client-side sort,
- * primary actions, tab strip, and the files-only board/list and select controls.
+ * primary actions, the Files/Memories tab strip, and the board/list and select
+ * controls.
  */
 export function LibraryToolbar({
   path,
-  tab,
   rawQuery,
   activeQuery,
   sort,
@@ -134,7 +110,6 @@ export function LibraryToolbar({
   selecting,
   folderCount,
   fileCount,
-  mediaCount,
   loading,
   settling,
   onNavigate,
@@ -142,7 +117,6 @@ export function LibraryToolbar({
   onQuerySubmit,
   onClearQuery,
   onSortChange,
-  onTabChange,
   onOpenMemories,
   onViewChange,
   onToggleSelecting,
@@ -168,9 +142,7 @@ export function LibraryToolbar({
         </div>
 
         <div className="library-topbar__tools">
-          {tab === "files" ? (
-            <>
-              <form className="library-search-mini" role="search" onSubmit={handleSearchSubmit}>
+          <form className="library-search-mini" role="search" onSubmit={handleSearchSubmit}>
                 <span className="library-search-mini__icon" aria-hidden="true">
                   <Icon name="search" size={14} />
                 </span>
@@ -214,8 +186,6 @@ export function LibraryToolbar({
                   ))}
                 </select>
               </label>
-            </>
-          ) : null}
 
           <Button variant="secondary" size="sm" onClick={onUpload}>
             <Icon name="arrow-up" size={14} />
@@ -229,7 +199,7 @@ export function LibraryToolbar({
             <Icon name="folder" size={14} />
             {t("library.common.newFolder")}
           </Button>
-          {tab === "files" && path !== "/" ? (
+          {path !== "/" ? (
             <Button variant="danger" size="sm" onClick={onDeleteFolder}>
               <Icon name="trash" size={14} />
               {t("library.toolbar.deleteFolder")}
@@ -240,27 +210,25 @@ export function LibraryToolbar({
 
       <div className="library-viewstrip">
         <LibraryTabStrip
-          active={tab}
+          active="files"
           fileCount={loading ? null : fileCount}
-          mediaCount={loading ? null : mediaCount}
-          onSelect={(collection) =>
-            collection === "memories" ? onOpenMemories() : onTabChange(collection)
-          }
+          onSelect={(collection) => {
+            if (collection === "memories") {
+              onOpenMemories();
+            }
+          }}
         />
 
         <div className="library-viewstrip__meta">
           <StatusLine
-            tab={tab}
             activeQuery={activeQuery}
             folderCount={folderCount}
             fileCount={fileCount}
-            mediaCount={mediaCount}
             loading={loading}
             settling={settling}
           />
 
-          {tab === "files" ? (
-            <div className="library-viewstrip__controls">
+          <div className="library-viewstrip__controls">
               <div
                 className="library-view-toggle"
                 role="group"
@@ -300,7 +268,6 @@ export function LibraryToolbar({
                 {selecting ? t("library.toolbar.selecting") : t("library.toolbar.select")}
               </button>
             </div>
-          ) : null}
         </div>
       </div>
     </header>

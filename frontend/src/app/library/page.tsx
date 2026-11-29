@@ -6,6 +6,7 @@ import "../viewer/viewer.css";
 
 import {
   legacyLibraryRedirect,
+  legacyNewMemoryRedirect,
   parseLibraryMemoryUrl,
   parseLibraryUrl,
 } from "../../lib/library-url";
@@ -19,9 +20,10 @@ const LibraryMemoryWorkspace = lazy(() =>
 );
 
 /**
- * Canonical entry point. Old query-string Library links are redirected before
- * the browser state hooks mount so saved citations and history entries keep
- * working after the REST URL migration.
+ * Canonical entry point. Old query-string Library links, retired Media
+ * gallery URLs, and the retired new-memory page are redirected before the
+ * browser state hooks mount, so saved citations and history entries keep
+ * working.
  */
 export function LibraryPage() {
   const location = useLocation();
@@ -30,6 +32,10 @@ export function LibraryPage() {
     return <Navigate to={legacy.to} state={legacy.state} replace />;
   }
   const memoryRoute = parseLibraryMemoryUrl(location.pathname);
+  if (memoryRoute?.kind === "new") {
+    // The new-memory page became the Timeline's Write memory dialog.
+    return <Navigate to={legacyNewMemoryRedirect(location.search)} replace />;
+  }
   if (memoryRoute !== null) {
     return (
       <Suspense fallback={<RouteFallback />}>

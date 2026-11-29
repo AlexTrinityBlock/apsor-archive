@@ -8,10 +8,14 @@
  * only, so a citation link can never be broken by a file name.
  */
 
-export type LibraryTab = "files" | "media";
+/**
+ * The Library's only folder collection. The former Media gallery was folded
+ * into Files; the parameter stays on the URL builders so call sites that name
+ * the collection explicitly keep compiling.
+ */
+export type LibraryTab = "files";
 
 export interface LibraryRoute {
-  readonly tab: LibraryTab;
   readonly folderPath: string | null;
   readonly fileId: number | null;
 }
@@ -24,7 +28,8 @@ export interface LegacyLibraryRedirect {
 type QueryValue = string | number | null | undefined;
 
 const LIBRARY_ROOT = "/library";
-const MEDIA_ROOT = "/library/media";
+/** Retired Media gallery root; its URLs redirect to the matching Files URL. */
+const LEGACY_MEDIA_ROOT = "/library/media";
 const LEGACY_KEYS = ["tab", "path", "file", "media"] as const;
 const PRESERVED_LEGACY_KEYS = ["q", "view", "chunk", "mode"] as const;
 
@@ -119,10 +124,8 @@ export function isLibraryPath(pathname: string): boolean {
 /**
  * Parse a canonical Library pathname.
  *
- * `/library` and `/library/media` are the two collection roots.
- * `/library/folders/...` and `/library/media/folders/...` address folders by
- * encoded archive path. `/library/files/:id` and
- * `/library/media/files/:id` address one file.
+ * `/library` is the collection root, `/library/folders/...` addresses a folder
+ * by encoded archive path, and `/library/files/:id` addresses one file.
  */
 export function parseLibraryUrl(pathname: string): LibraryRoute | null {
   if (!isLibraryPath(pathname)) {
@@ -130,25 +133,15 @@ export function parseLibraryUrl(pathname: string): LibraryRoute | null {
   }
   const tail = pathname.slice(LIBRARY_ROOT.length);
   if (tail === "" || tail === "/") {
-    return { tab: "files", folderPath: "/", fileId: null };
+    return { folderPath: "/", fileId: null };
   }
   if (!tail.startsWith("/")) {
     return null;
   }
 
-  const rawSegments = stripTrailingSlashes(tail.slice(1)).split("/");
-  if (rawSegments.some((segment) => segment === "")) {
+  const segments = stripTrailingSlashes(tail.slice(1)).split("/");
+  if (segments.some((segment) => segment === "")) {
     return null;
-  }
-
-  let tab: LibraryTab = "files";
-  let segments = rawSegments;
-  if (segments[0] === "media") {
-    tab = "media";
-    segments = segments.slice(1);
-    if (segments.length === 0) {
-      return { tab, folderPath: "/", fileId: null };
-    }
   }
 
   if (segments[0] === "folders") {
@@ -156,16 +149,21 @@ export function parseLibraryUrl(pathname: string): LibraryRoute | null {
       return null;
     }
     const folderPath = decodeLibraryFolderSegments(segments.slice(1));
-    return folderPath === null ? null : { tab, folderPath, fileId: null };
+    return folderPath === null ? null : { folderPath, fileId: null };
   }
 
   if (segments[0] === "files" && segments.length === 2) {
     const fileId = parsePositiveId(segments[1]);
-    return fileId === null ? null : { tab, folderPath: null, fileId };
+    return fileId === null ? null : { folderPath: null, fileId };
   }
 
   return null;
 }
+
+/** The URL root of each folder collection. */
+const COLLECTION_ROOTS: Readonly<Record<LibraryTab, string>> = {
+  files: LIBRARY_ROOT,
+};
 
 /** Build the canonical URL for one archive folder. */
 export function libraryFolderUrl(
@@ -173,7 +171,7 @@ export function libraryFolderUrl(
   tab: LibraryTab = "files",
   params?: Readonly<Record<string, QueryValue>>,
 ): string {
-  const base = tab === "media" ? MEDIA_ROOT : LIBRARY_ROOT;
+  const base = COLLECTION_ROOTS[tab];
   const encoded = encodeLibraryFolderPath(path);
   const pathname = encoded.length > 0 ? `${base}/folders/${encoded}` : base;
   return withQuery(pathname, params);
@@ -185,8 +183,7 @@ export function libraryFileUrl(
   tab: LibraryTab = "files",
   params?: Readonly<Record<string, QueryValue>>,
 ): string {
-  const base = tab === "media" ? `${MEDIA_ROOT}/files` : `${LIBRARY_ROOT}/files`;
-  return withQuery(`${base}/${fileId}`, params);
+  return withQuery(`${COLLECTION_ROOTS[tab]}/files/${fileId}`, params);
 }
 
 function normalizeLegacyFolderPath(raw: string | null): string {
@@ -203,8 +200,28 @@ function normalizeLegacyFolderPath(raw: string | null): string {
 }
 
 /**
- * Canonicalize a legacy `/library?...` link. Old citations used
- * `?tab=files&file=123&chunk=2`, and folder links used `?path=/a/b`.
+ * Map a retired `/library/media...` URL to the same Files resource:
+ * `/library/media` → `/library`, `/library/media/folders/a` →
+ * `/library/folders/a`, and `/library/media/files/3` → `/library/files/3`.
+ * The query string is kept. Returns null for any other pathname.
+ */
+function legacyMediaRedirect(pathname: string, search: string): string | null {
+  if (
+    pathname !== LEGACY_MEDIA_ROOT &&
+    !pathname.startsWith(`${LEGACY_MEDIA_ROOT}/`)
+  ) {
+    return null;
+  }
+  const tail = stripTrailingSlashes(pathname.slice(LEGACY_MEDIA_ROOT.length));
+  const query = search.startsWith("?") ? search.slice(1) : search;
+  const suffix = query ? `?${query}` : "";
+  return `${LIBRARY_ROOT}${tail}${suffix}`;
+}
+
+/**
+ * Canonicalize a legacy Library link. Old citations used
+ * `?tab=files&file=123&chunk=2`, folder links used `?path=/a/b`, and the
+ * retired Media gallery used `?tab=media&media=123` and `/library/media/...`.
  *
  * Returns null when the location is not a legacy Library URL, so canonical
  * paths render without a redirect.
@@ -213,6 +230,10 @@ export function legacyLibraryRedirect(
   pathname: string,
   search: string,
 ): LegacyLibraryRedirect | null {
+  const media = legacyMediaRedirect(pathname, search);
+  if (media !== null) {
+    return { to: media };
+  }
   if (pathname !== LIBRARY_ROOT && pathname !== `${LIBRARY_ROOT}/`) {
     return null;
   }
@@ -221,9 +242,8 @@ export function legacyLibraryRedirect(
     return null;
   }
 
-  const tab: LibraryTab = params.get("tab") === "media" ? "media" : "files";
   const idSource =
-    tab === "media"
+    params.get("tab") === "media"
       ? params.get("media") ?? params.get("file")
       : params.get("file");
   const fileId = parsePositiveId(idSource);
@@ -238,17 +258,17 @@ export function legacyLibraryRedirect(
   }
 
   if (fileId !== null) {
-    const to = libraryFileUrl(fileId, tab, preserved);
+    const to = libraryFileUrl(fileId, "files", preserved);
     return folderPath === "/"
       ? { to }
       : { to, state: { libraryFolderPath: folderPath } };
   }
 
-  return { to: libraryFolderUrl(folderPath, tab, preserved) };
+  return { to: libraryFolderUrl(folderPath, "files", preserved) };
 }
 
 /* --------------------------------------------------------------------------
-   Memories: the Library's third collection. Memories have no folders, so they
+   Memories: the Library's second collection. Memories have no folders, so they
    are addressed separately from `LibraryTab` and its folder/file builders.
    -------------------------------------------------------------------------- */
 
@@ -278,21 +298,68 @@ export function libraryMemoryUrl(
   );
 }
 
-/** Build the new-memory URL; every superseded id is kept as its own param. */
-export function libraryNewMemoryUrl(supersedes: readonly number[] = []): string {
+/*
+ * Writing a memory happens in the Write memory dialog on the Timeline.
+ * `/timeline?write=memory` opens it; each `supersedes` param pre-fills one id.
+ * The retired `/library/memories/new` page redirects here with its query.
+ */
+
+const TIMELINE_ROOT = "/timeline";
+export const WRITE_MEMORY_PARAM = "write";
+export const WRITE_MEMORY_VALUE = "memory";
+export const SUPERSEDES_PARAM = "supersedes";
+
+/** Build the Timeline URL that opens the Write memory dialog. */
+export function writeMemoryUrl(supersedes: readonly number[] = []): string {
   const search = new URLSearchParams();
+  search.set(WRITE_MEMORY_PARAM, WRITE_MEMORY_VALUE);
   for (const id of supersedes) {
-    search.append("supersedes", String(id));
+    search.append(SUPERSEDES_PARAM, String(id));
   }
-  const query = search.toString();
-  return query
-    ? `${LIBRARY_MEMORIES_ROOT}/new?${query}`
-    : `${LIBRARY_MEMORIES_ROOT}/new`;
+  return `${TIMELINE_ROOT}?${search.toString()}`;
 }
 
 /**
- * Parse `/library/memories`, `/library/memories/new`, and
- * `/library/memories/:id`. The reader keeps the raw id so an invalid id still
+ * Map the retired new-memory page's query to the Timeline dialog URL. Every
+ * `supersedes` value is kept verbatim, so the dialog validates it the same way.
+ */
+export function legacyNewMemoryRedirect(search: string): string {
+  const legacy = new URLSearchParams(search);
+  const next = new URLSearchParams();
+  next.set(WRITE_MEMORY_PARAM, WRITE_MEMORY_VALUE);
+  for (const value of legacy.getAll(SUPERSEDES_PARAM)) {
+    next.append(SUPERSEDES_PARAM, value);
+  }
+  return `${TIMELINE_ROOT}?${next.toString()}`;
+}
+
+/** The dialog request carried by a Timeline query string, if any. */
+export interface WriteMemoryRequest {
+  /** The raw supersedes field text, comma-joined from repeated params. */
+  readonly supersedes: string;
+}
+
+/** Read `?write=memory[&supersedes=…]`; null when the dialog is not requested. */
+export function readWriteMemoryRequest(
+  params: URLSearchParams,
+): WriteMemoryRequest | null {
+  if (params.get(WRITE_MEMORY_PARAM) !== WRITE_MEMORY_VALUE) {
+    return null;
+  }
+  return { supersedes: params.getAll(SUPERSEDES_PARAM).join(", ") };
+}
+
+/** Remove the dialog request from a Timeline query, keeping everything else. */
+export function clearWriteMemoryRequest(params: URLSearchParams): URLSearchParams {
+  const next = new URLSearchParams(params);
+  next.delete(WRITE_MEMORY_PARAM);
+  next.delete(SUPERSEDES_PARAM);
+  return next;
+}
+
+/**
+ * Parse `/library/memories`, the retired `/library/memories/new` (which the
+ * workspace redirects to the Timeline dialog), and `/library/memories/:id`. The reader keeps the raw id so an invalid id still
  * renders the "memory missing" state instead of silently redirecting.
  */
 export function parseLibraryMemoryUrl(

@@ -31,9 +31,6 @@ export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 /** Text creation ceiling enforced by the API, mirrored here for a faster hint. */
 export const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 
-/** The two workspaces that share one path listing. */
-export type LibraryTab = "files" | "media";
-
 /** The two file operation modes used by move/copy dialogs and drag drops. */
 export type FileOperationMode = "move" | "copy";
 
@@ -49,19 +46,6 @@ export const LIBRARY_SORT_OPTIONS: readonly LibrarySort[] = [
   "size",
   "type",
 ];
-
-/** The image extensions the merged media gallery recognises. */
-export const IMAGE_EXTENSIONS = [
-  ".jpg",
-  ".jpeg",
-  ".png",
-  ".webp",
-  ".gif",
-  ".avif",
-] as const;
-
-/** The image types the file ingest endpoint currently accepts. */
-export const IMAGE_UPLOAD_ACCEPT = ".jpg,.jpeg,.png,.webp";
 
 /** Vision prompt modes selectable for a re-ingested source. */
 export type ReingestVisionMode = "image" | "document";
@@ -503,12 +487,6 @@ export function isAcceptedFileName(name: string): boolean {
   return ALLOWED_EXTENSIONS.some((extension) => lower.endsWith(extension));
 }
 
-/** Returns true when a stored file name is one of the gallery image types. */
-export function isImageFileName(name: string): boolean {
-  const lower = name.toLowerCase();
-  return IMAGE_EXTENSIONS.some((extension) => lower.endsWith(extension));
-}
-
 /** Whether a stored path is a Markdown document the editor can open. */
 export function isMarkdownFile(rawPath: string): boolean {
   const lower = rawPath.toLowerCase();
@@ -767,27 +745,6 @@ export function sortListing(
     directories: sortFolders(listing.directories),
     files: sortFiles(listing.files, sort),
   };
-}
-
-/** Keeps only files whose stored name is an image extension. */
-export function imageFiles(files: readonly PathFileSchema[]): PathFileSchema[] {
-  return files.filter((file) => isImageFileName(file.file_name));
-}
-
-/** Applies the Media tab's local text filter to image files. */
-export function filterImageFiles(
-  files: readonly PathFileSchema[],
-  query: string,
-): PathFileSchema[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) {
-    return [...files];
-  }
-  return files.filter(
-    (file) =>
-      file.file_name.toLowerCase().includes(needle) ||
-      file.raw_file_path.toLowerCase().includes(needle),
-  );
 }
 
 /** True when a paste event landed in a field that owns the clipboard. */

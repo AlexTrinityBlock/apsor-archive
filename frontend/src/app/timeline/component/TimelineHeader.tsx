@@ -1,17 +1,19 @@
-import { ButtonLink } from "../../component/Button";
+import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
-import {
-  libraryNewMemoryUrl,
-} from "../../../lib/library-url";
 
 interface TimelineHeaderProps {
   readonly rangeLabel: string;
   readonly isFetching: boolean;
+  readonly onWriteMemory: () => void;
 }
 
-/** Timeline masthead with the real API range and the memory-recording entry point. */
-export function TimelineHeader({ rangeLabel, isFetching }: TimelineHeaderProps) {
+/** Timeline masthead with the real API range and the Write memory entry point. */
+export function TimelineHeader({
+  rangeLabel,
+  isFetching,
+  onWriteMemory,
+}: TimelineHeaderProps) {
   const { t } = useI18n();
   return (
     <header className="timeline-header">
@@ -39,10 +41,15 @@ export function TimelineHeader({ rangeLabel, isFetching }: TimelineHeaderProps) 
           </span>
           <strong>{rangeLabel}</strong>
         </div>
-        <ButtonLink to={libraryNewMemoryUrl()} variant="ink" size="md">
+        <Button
+          variant="ink"
+          size="md"
+          onClick={onWriteMemory}
+          aria-haspopup="dialog"
+        >
           <Icon name="plus" size={13} />
-          {t("insights.timeline.header.recordMemory")}
-        </ButtonLink>
+          {t("insights.timeline.header.writeMemory")}
+        </Button>
       </div>
     </header>
   );

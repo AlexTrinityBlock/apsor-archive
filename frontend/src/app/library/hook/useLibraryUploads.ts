@@ -48,7 +48,7 @@ export interface LibraryUploadsState {
 
 /**
  * Owns the Library's shared upload queue. Drag/drop, clipboard paste, the
- * Media tab picker, and retries all pass through the same file ingest endpoint
+ * intake dialog, and retries all pass through the same file ingest endpoint
  * and the same tray state.
  */
 export function useLibraryUploads(): LibraryUploadsState {
