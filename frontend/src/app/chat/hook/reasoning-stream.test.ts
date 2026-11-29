@@ -11,6 +11,8 @@ function segment(index: number, reasoning = ""): ChatStreamSegment {
     toolCalls: [],
     reasoning,
     reasoningTokens: 0,
+    reasoningMs: 0,
+    reasoningSince: null,
   };
 }
 
@@ -42,7 +44,7 @@ describe("appendReasoningDelta", () => {
   });
 
   test("creates the first segment when the stream has none yet", () => {
-    const segments = appendReasoningDelta([], "opening thought");
+    const segments = appendReasoningDelta([], "opening thought", 1_000);
 
     expect(segments).toHaveLength(1);
     expect(segments[0]).toMatchObject({
@@ -51,6 +53,8 @@ describe("appendReasoningDelta", () => {
       toolCalls: [],
       reasoning: "opening thought",
       reasoningTokens: 0,
+      reasoningMs: 0,
+      reasoningSince: 1_000,
     });
   });
 });

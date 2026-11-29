@@ -14,6 +14,7 @@ import {
 import { MarkdownBody } from "./MarkdownBody";
 import { ReplyAuthor } from "./ReplyAuthor";
 import { ThinkingBlock } from "./ThinkingBlock";
+import { thinkingPinKey } from "../thinking-panel";
 import { ToolCallCard } from "./ToolCallCard";
 import { finishReasonTone } from "./status";
 
@@ -145,7 +146,12 @@ export function AssistantEntry({
         </div>
       ) : null}
 
-      <ThinkingBlock text={meta.reasoning} tokens={meta.reasoningTokens} />
+      <ThinkingBlock
+        text={meta.reasoning}
+        tokens={meta.reasoningTokens}
+        durationMs={meta.reasoningMs}
+        pinKey={thinkingPinKey(entry.by_run_id, meta.reasoning)}
+      />
 
       {body}
 
