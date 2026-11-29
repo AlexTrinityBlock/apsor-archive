@@ -48,6 +48,7 @@ export type IconName =
   | "spark"
   | "send"
   | "plus"
+  | "minus"
   | "history"
   | "filter"
   | "ring"
@@ -306,6 +307,7 @@ const ICONS: Record<IconName, ReactNode> = {
     </>
   ),
   plus: <path d="M12 4v16M4 12h16" />,
+  minus: <path d="M4 12h16" />,
   history: (
     <>
       <path d="M4.5 5.5V10H9" />

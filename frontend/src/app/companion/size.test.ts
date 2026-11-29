@@ -22,6 +22,7 @@ import {
   sizeRange,
   stepLevel,
   toggleFull,
+  visibleLevel,
   wheelLevel,
   type Detent,
   type SizeRange,
@@ -227,8 +228,75 @@ describe("fitted figure (derived, never persisted)", () => {
     expect(fitted.figure.width).toBeGreaterThanOrEqual(READABLE_FIGURE.width);
   });
 
-  test("desktop with no gutter at all: tuck away as a bookmark", () => {
+  test("desktop with no gutter at all: step aside at a readable size", () => {
     const chosen = figureForLevel(0.5, sizeRange("desktop", desktop));
-    expect(fittedFigure(chosen, "desktop", desktop).room).toBe(false);
+    const fitted = fittedFigure(chosen, "desktop", desktop);
+    expect(fitted.room).toBe(false);
+    expect(fitted.figure).toEqual(READABLE_FIGURE);
+  });
+
+  test("no gutter never enlarges a figure already smaller than readable", () => {
+    const small = { width: 80, height: 120 };
+    expect(fittedFigure(small, "desktop", desktop).figure).toEqual(small);
+  });
+});
+
+describe("conversation rail toggle (desktop regression)", () => {
+  // Measured at 1440×900 with the inspector closed: opening the 240 px
+  // conversation rail narrows the chat panel from 1174 to 926 px while the
+  // reading column stays 900 px wide (872 px of text after the inset).
+  const viewport = { width: 1440, height: 900 };
+  const railClosed: LayoutContext = {
+    viewport,
+    panel: { left: 242, top: 54, width: 1174, height: 834 },
+    composer: { left: 242, top: 768, width: 1174, height: 120 },
+    column: { left: 393, top: 54, width: 872, height: 700 },
+    content: { left: 242, top: 54, width: 1174, height: 834 },
+  };
+  const railOpen: LayoutContext = {
+    viewport,
+    panel: { left: 490, top: 54, width: 926, height: 834 },
+    composer: { left: 490, top: 768, width: 926, height: 120 },
+    column: { left: 517, top: 54, width: 872, height: 700 },
+    content: { left: 490, top: 54, width: 926, height: 834 },
+  };
+
+  const drawn = (level: number, context: LayoutContext) =>
+    fittedFigure(figureForLevel(level, sizeRange("desktop", context)), "desktop", context);
+
+  test("opening the rail never makes the figure larger", () => {
+    for (const level of [0, 0.25, 0.5, 0.75, 1]) {
+      const closed = drawn(level, railClosed);
+      const open = drawn(level, railOpen);
+      expect(open.figure.height).toBeLessThanOrEqual(closed.figure.height);
+      expect(open.figure.width).toBeLessThanOrEqual(READABLE_FIGURE.width);
+    }
+  });
+
+  test("resizing starts from the drawn size when the gutter caps it", () => {
+    const wide: LayoutContext = {
+      ...railClosed,
+      viewport: { width: 1920, height: 1080 },
+      panel: { left: 242, top: 54, width: 1654, height: 1014 },
+      content: { left: 242, top: 54, width: 1654, height: 1014 },
+      composer: { left: 242, top: 948, width: 1654, height: 120 },
+      column: { left: 633, top: 54, width: 872, height: 880 },
+    };
+    const range = sizeRange("desktop", wide);
+    const chosen = figureForLevel(0.5, range);
+    const fitted = fittedFigure(chosen, "desktop", wide);
+    // Medium fits the ~370 px gutter: what is drawn is what was chosen.
+    expect(visibleLevel(0.5, fitted.figure, range)).toEqual({ level: 0.5, capped: false });
+    // A narrower gutter caps the drawn figure below the chosen one.
+    const capped = visibleLevel(1, { width: 160, height: 240 }, range);
+    expect(capped.capped).toBe(true);
+    expect(capped.level).toBeLessThan(1);
+    expect(heightForLevel(capped.level, range)).toBeCloseTo(240, 0);
+  });
+
+  test("with the rail open the figure steps aside at a readable size", () => {
+    const open = drawn(1, railOpen);
+    expect(open.room).toBe(false);
+    expect(open.figure).toEqual(READABLE_FIGURE);
   });
 });

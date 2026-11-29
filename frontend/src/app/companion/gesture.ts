@@ -1,6 +1,7 @@
 /**
  * Pure pointer/wheel gesture machine for the companion: tap, double-tap,
- * move (drag/throw), corner-grip resize, two-finger pinch, and Ctrl/⌘+wheel.
+ * move (drag/throw), corner-grip resize, two-finger pinch, and wheel resize
+ * (see {@link wheelResizes} for when a wheel counts).
  * It reports raw deltas only; `size.ts` turns them into sizes.
  */
 
@@ -391,6 +392,33 @@ export function reduceGesture(state: GestureState, event: GestureEvent): Gesture
     case "pinchTail":
       return reducePinchTail(state, event);
   }
+}
+
+export interface WheelInput {
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  /** The last pointer seen over the figure, or null before any. */
+  readonly pointer: PointerKind | null;
+  /** Whether the figure can be resized at all on this screen. */
+  readonly resizable: boolean;
+}
+
+/**
+ * Whether a wheel event over the figure resizes it. Ctrl/⌘+wheel (and a
+ * trackpad pinch, which browsers report as Ctrl+wheel) always does. A plain
+ * wheel does only under a mouse or pen pointer: the figure floats outside
+ * every scroll container, so a wheel over it scrolls nothing and is free to
+ * mean "resize". The listener sits on the figure, so a wheel anywhere else
+ * keeps scrolling the page as usual. Touch devices keep pinch only.
+ */
+export function wheelResizes(input: WheelInput): boolean {
+  if (!input.resizable) {
+    return false;
+  }
+  if (input.ctrlKey || input.metaKey) {
+    return true;
+  }
+  return input.pointer === "mouse" || input.pointer === "pen";
 }
 
 /** True while a pointer or wheel gesture is in progress. */

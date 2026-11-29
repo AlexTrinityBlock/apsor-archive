@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import {
   IDLE,
   reduceGesture,
+  wheelResizes,
   type GestureEffect,
   type GestureEvent,
   type GestureState,
@@ -164,7 +165,7 @@ describe("resizing", () => {
     expect(result.types).toEqual(["resizeStart", "resizeWheel", "resizeWheel", "resizeEnd"]);
   });
 
-  test("plain wheel and wheel during a pointer gesture are ignored", () => {
+  test("a non-resizing wheel and a wheel during a pointer gesture are ignored", () => {
     expect(run([{ type: "wheel", deltaY: -100, deltaMode: 0, modified: false, t: 0 }]).types).toEqual([]);
     const during = run([
       down(1, 0, 0, 0, "grip"),
@@ -179,5 +180,28 @@ describe("resizing", () => {
       down(1, 0, 0, 50),
     ]);
     expect(result.types).toEqual(["resizeStart", "resizeWheel", "resizeEnd", "capture"]);
+  });
+});
+
+describe("wheelResizes (desktop vs touch)", () => {
+  const base = { ctrlKey: false, metaKey: false, resizable: true } as const;
+
+  test("a plain wheel under a mouse or pen resizes", () => {
+    expect(wheelResizes({ ...base, pointer: "mouse" })).toBe(true);
+    expect(wheelResizes({ ...base, pointer: "pen" })).toBe(true);
+  });
+
+  test("a plain wheel after touch, or before any pointer, does not", () => {
+    expect(wheelResizes({ ...base, pointer: "touch" })).toBe(false);
+    expect(wheelResizes({ ...base, pointer: null })).toBe(false);
+  });
+
+  test("Ctrl/⌘+wheel and trackpad pinch always resize", () => {
+    expect(wheelResizes({ ...base, ctrlKey: true, pointer: "touch" })).toBe(true);
+    expect(wheelResizes({ ...base, metaKey: true, pointer: null })).toBe(true);
+  });
+
+  test("never when the screen has no size range", () => {
+    expect(wheelResizes({ ...base, ctrlKey: true, pointer: "mouse", resizable: false })).toBe(false);
   });
 });
