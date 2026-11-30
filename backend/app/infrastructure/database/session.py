@@ -27,7 +27,7 @@ transaction-local role and RLS settings.
 """
 
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import Request
 from sqlalchemy import text
@@ -46,6 +46,12 @@ _USER_ROLE_SETTING = "app.user_role"
 ADMIN_SCOPE_SETTING = "app.admin_scope"
 ADMIN_SCOPE_COMPANION = "companion"
 ADMIN_SCOPES = frozenset({ADMIN_SCOPE_COMPANION})
+# Transaction-local marker that opens the read-only ``{file,folder}_share_read``
+# policies for the acting account as a share recipient. Only the
+# shared-with-me repository sets it, around its own reads, and clears it again;
+# no other table has a policy that reads it.
+SHARE_SCOPE_SETTING = "app.share_scope"
+SHARE_SCOPE_RECIPIENT = "recipient"
 
 
 class Database:
@@ -200,6 +206,36 @@ async def apply_admin_scope(session: AsyncSession, scope: str) -> None:
     if role != ROLE_ROOT:
         raise PermissionError("admin scope requires the root role")
     await _set_local_setting(session, ADMIN_SCOPE_SETTING, scope)
+
+
+@asynccontextmanager
+async def share_recipient_scope(session: AsyncSession) -> AsyncIterator[AsyncSession]:
+    """Open the recipient share policies for the statements inside the block.
+
+    Requires an authenticated account context: the policies match share rows
+    addressed to ``app.user_id``, so without it nothing becomes visible. The
+    marker is cleared on exit (also on error), so later statements in the same
+    request transaction see only the caller's own archive again.
+    """
+    user_id = (
+        await session.execute(
+            text("SELECT current_setting(:name, true)"),
+            {"name": _USER_ID_SETTING},
+        )
+    ).scalar_one_or_none()
+    if not user_id:
+        raise PermissionError("share scope requires an account context")
+    await _set_local_setting(session, SHARE_SCOPE_SETTING, SHARE_SCOPE_RECIPIENT)
+    try:
+        yield session
+    except BaseException:
+        # A failed statement aborts the transaction, which then rolls back and
+        # takes the transaction-local marker with it; resetting could only add
+        # a second error on top of the real one.
+        with suppress(Exception):
+            await _set_local_setting(session, SHARE_SCOPE_SETTING, "")
+        raise
+    await _set_local_setting(session, SHARE_SCOPE_SETTING, "")
 
 
 async def commit_and_reapply(session: AsyncSession, user_id: int, role: str) -> None:

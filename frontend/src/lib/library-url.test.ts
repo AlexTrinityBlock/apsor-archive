@@ -10,6 +10,8 @@ import {
   legacyNewMemoryRedirect,
   libraryFileUrl,
   libraryFolderUrl,
+  librarySharedUrl,
+  parseLibrarySharedUrl,
   parseLibraryMemoryUrl,
   parseLibraryUrl,
   readWriteMemoryRequest,
@@ -114,5 +116,22 @@ describe("retired Media URLs", () => {
     });
     expect(libraryFileUrl(7)).toBe("/library/files/7");
     expect(libraryFolderUrl("/a")).toBe("/library/folders/a");
+  });
+});
+
+describe("shared-with-me URLs", () => {
+  test("build and parse the index and one share", () => {
+    expect(librarySharedUrl()).toBe("/library/shared");
+    expect(librarySharedUrl(12)).toBe("/library/shared/12");
+    expect(librarySharedUrl(12, "/a b/c")).toBe("/library/shared/12?path=%2Fa+b%2Fc");
+    expect(parseLibrarySharedUrl("/library/shared")).toEqual({ kind: "index" });
+    expect(parseLibrarySharedUrl("/library/shared/12/")).toEqual({ kind: "share", shareId: 12 });
+  });
+
+  test("reject anything that is not a positive id", () => {
+    expect(parseLibrarySharedUrl("/library/shared/0")).toBeNull();
+    expect(parseLibrarySharedUrl("/library/shared/abc")).toBeNull();
+    expect(parseLibrarySharedUrl("/library/shared/1/2")).toBeNull();
+    expect(parseLibrarySharedUrl("/library/files/1")).toBeNull();
   });
 });

@@ -8,6 +8,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { clampMenuPosition, nextMenuIndex } from "./context-menu";
 import { Icon, type IconName } from "./Icon";
 import "./ContextMenu.css";
 
@@ -29,9 +30,6 @@ export interface ContextMenuProps {
   readonly onClose: () => void;
   readonly returnFocus?: HTMLElement | null;
 }
-
-/** Gap kept between the menu and the viewport edge. */
-const VIEWPORT_MARGIN = 8;
 
 /** Collect the enabled (not disabled) item buttons, in the same order as the filtered items. */
 function enabledElements(menu: HTMLDivElement): HTMLButtonElement[] {
@@ -95,21 +93,14 @@ export function ContextMenu({
       return;
     }
     const rect = menu.getBoundingClientRect();
-    let left = x;
-    let top = y;
-
-    if (left + rect.width > window.innerWidth - VIEWPORT_MARGIN) {
-      left = x - rect.width;
-    }
-    if (left < VIEWPORT_MARGIN) {
-      left = VIEWPORT_MARGIN;
-    }
-    if (top + rect.height > window.innerHeight - VIEWPORT_MARGIN) {
-      top = y - rect.height;
-    }
-    if (top < VIEWPORT_MARGIN) {
-      top = VIEWPORT_MARGIN;
-    }
+    const { left, top } = clampMenuPosition(
+      x,
+      y,
+      rect.width,
+      rect.height,
+      window.innerWidth,
+      window.innerHeight,
+    );
 
     setPosition({ left, top });
     setMeasured(true);
@@ -171,31 +162,21 @@ export function ContextMenu({
     );
 
     switch (event.key) {
-      case "ArrowDown": {
-        event.preventDefault();
-        if (availableElements.length > 0) {
-          const nextIndex = activeIndex < 0 ? 0 : (activeIndex + 1) % availableElements.length;
-          availableElements[nextIndex]?.focus();
-        }
-        break;
-      }
-      case "ArrowUp": {
-        event.preventDefault();
-        if (availableElements.length > 0) {
-          const nextIndex =
-            activeIndex <= 0 ? availableElements.length - 1 : activeIndex - 1;
-          availableElements[nextIndex]?.focus();
-        }
-        break;
-      }
+      case "ArrowDown":
+      case "ArrowUp":
       case "Home":
+      case "End": {
         event.preventDefault();
-        availableElements[0]?.focus();
+        const nextIndex = nextMenuIndex(
+          event.key,
+          activeIndex,
+          availableElements.length,
+        );
+        if (nextIndex >= 0) {
+          availableElements[nextIndex]?.focus();
+        }
         break;
-      case "End":
-        event.preventDefault();
-        availableElements[availableElements.length - 1]?.focus();
-        break;
+      }
       case "Enter":
       case " ": {
         event.preventDefault();

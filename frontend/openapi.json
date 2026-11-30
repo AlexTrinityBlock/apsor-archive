@@ -5921,6 +5921,37 @@
         "title": "CompanionWorldDocUpdateSchema",
         "type": "object"
       },
+      "DirectoryAccountSchema": {
+        "description": "The minimal identity another account may see: no role, dates, or usage.",
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "display_name"
+        ],
+        "title": "DirectoryAccountSchema",
+        "type": "object"
+      },
       "DirectorySchema": {
         "description": "One directory in a path listing.",
         "properties": {
@@ -5943,6 +5974,38 @@
           "depth"
         ],
         "title": "DirectorySchema",
+        "type": "object"
+      },
+      "DirectorySearchSchema": {
+        "description": "One page of matching accounts.",
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/DirectoryAccountSchema"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total_results": {
+            "title": "Total Results",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_results",
+          "offset",
+          "limit",
+          "accounts"
+        ],
+        "title": "DirectorySearchSchema",
         "type": "object"
       },
       "EmbeddingBackfillStatusSchema": {
@@ -9699,6 +9762,423 @@
           "confirm_password"
         ],
         "title": "SetupSchema",
+        "type": "object"
+      },
+      "ShareAccountSchema": {
+        "description": "The minimal identity of the other party: never an email or a role.",
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "display_name"
+        ],
+        "title": "ShareAccountSchema",
+        "type": "object"
+      },
+      "ShareCreateSchema": {
+        "additionalProperties": false,
+        "description": "Share one current file (by id) or one folder (by path) with one account.",
+        "properties": {
+          "file_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
+          },
+          "folder_path": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Path"
+          },
+          "recipient_user_id": {
+            "minimum": 1.0,
+            "title": "Recipient User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "recipient_user_id"
+        ],
+        "title": "ShareCreateSchema",
+        "type": "object"
+      },
+      "ShareListSchema": {
+        "description": "Every account one item is shared with.",
+        "properties": {
+          "shares": {
+            "items": {
+              "$ref": "#/components/schemas/ShareSchema"
+            },
+            "title": "Shares",
+            "type": "array"
+          }
+        },
+        "required": [
+          "shares"
+        ],
+        "title": "ShareListSchema",
+        "type": "object"
+      },
+      "ShareSchema": {
+        "description": "One outgoing share as the owner sees it.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
+          },
+          "folder_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Path"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "item_kind": {
+            "enum": [
+              "file",
+              "folder"
+            ],
+            "title": "Item Kind",
+            "type": "string"
+          },
+          "permission": {
+            "const": "read",
+            "title": "Permission",
+            "type": "string"
+          },
+          "recipient": {
+            "$ref": "#/components/schemas/ShareAccountSchema"
+          }
+        },
+        "required": [
+          "id",
+          "item_kind",
+          "file_id",
+          "folder_path",
+          "permission",
+          "recipient",
+          "created_at"
+        ],
+        "title": "ShareSchema",
+        "type": "object"
+      },
+      "SharedCopyResultSchema": {
+        "description": "Folders created and ingestion jobs queued in the caller's own archive.",
+        "properties": {
+          "folders_created": {
+            "title": "Folders Created",
+            "type": "integer"
+          },
+          "job_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Job Ids",
+            "type": "array"
+          },
+          "skipped_files": {
+            "title": "Skipped Files",
+            "type": "integer"
+          },
+          "target_path": {
+            "title": "Target Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_path",
+          "folders_created",
+          "job_ids",
+          "skipped_files"
+        ],
+        "title": "SharedCopyResultSchema",
+        "type": "object"
+      },
+      "SharedCopySchema": {
+        "additionalProperties": false,
+        "description": "Copy a shared file, or a folder inside a share, into the caller's archive.\n\n``file_id`` copies one file; otherwise ``path`` (relative to the shared\nroot, ``/`` for the shared folder itself) copies a folder subtree.\n``target_path`` is the full destination path in the caller's own archive.",
+        "properties": {
+          "file_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "target_path": {
+            "maxLength": 1024,
+            "title": "Target Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_path"
+        ],
+        "title": "SharedCopySchema",
+        "type": "object"
+      },
+      "SharedDirectorySchema": {
+        "description": "One folder inside a shared folder; ``path`` is relative to the shared root.",
+        "properties": {
+          "depth": {
+            "title": "Depth",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "name",
+          "depth"
+        ],
+        "title": "SharedDirectorySchema",
+        "type": "object"
+      },
+      "SharedFileSchema": {
+        "description": "One file a recipient can see; ``path`` is relative to the shared root.",
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "has_original": {
+            "title": "Has Original",
+            "type": "boolean"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "update_time": {
+            "format": "date-time",
+            "title": "Update Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id",
+          "file_name",
+          "path",
+          "mime_type",
+          "size_bytes",
+          "has_original",
+          "update_time"
+        ],
+        "title": "SharedFileSchema",
+        "type": "object"
+      },
+      "SharedItemListSchema": {
+        "description": "Everything shared with the caller that is still available.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SharedItemSchema"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SharedItemListSchema",
+        "type": "object"
+      },
+      "SharedItemSchema": {
+        "description": "One share addressed to the caller, with the item's current name.",
+        "properties": {
+          "file": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SharedFileSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "item_kind": {
+            "enum": [
+              "file",
+              "folder"
+            ],
+            "title": "Item Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/ShareAccountSchema"
+          },
+          "permission": {
+            "const": "read",
+            "title": "Permission",
+            "type": "string"
+          },
+          "share_id": {
+            "title": "Share Id",
+            "type": "integer"
+          },
+          "shared_at": {
+            "format": "date-time",
+            "title": "Shared At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "share_id",
+          "item_kind",
+          "name",
+          "permission",
+          "owner",
+          "file",
+          "shared_at"
+        ],
+        "title": "SharedItemSchema",
+        "type": "object"
+      },
+      "SharedListingSchema": {
+        "description": "One directory inside a share, as the recipient browses it.",
+        "properties": {
+          "directories": {
+            "items": {
+              "$ref": "#/components/schemas/SharedDirectorySchema"
+            },
+            "title": "Directories",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/SharedFileSchema"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "item_kind": {
+            "enum": [
+              "file",
+              "folder"
+            ],
+            "title": "Item Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/ShareAccountSchema"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "share_id": {
+            "title": "Share Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "share_id",
+          "item_kind",
+          "name",
+          "owner",
+          "path",
+          "directories",
+          "files"
+        ],
+        "title": "SharedListingSchema",
         "type": "object"
       },
       "StatsSchema": {
@@ -18265,6 +18745,55 @@
         ]
       }
     },
+    "/api/v1/folders/download": {
+      "get": {
+        "description": "Stream one folder subtree, with its stored originals, as a ZIP archive.\n\nThe member list is resolved and bounded before streaming starts; the stream\nitself only reads stored bytes and never holds the request session.",
+        "operationId": "downloadFolder",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 1024,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A streamed ZIP archive of the folder."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Folder",
+        "tags": [
+          "folders"
+        ]
+      }
+    },
     "/api/v1/folders/move": {
       "post": {
         "description": "Move one folder subtree to a complete destination path.",
@@ -19829,6 +20358,389 @@
         ]
       }
     },
+    "/api/v1/shared-with-me": {
+      "get": {
+        "description": "Everything other accounts currently share with the caller.",
+        "operationId": "listSharedWithMe",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedItemListSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Shared With Me",
+        "tags": [
+          "shares"
+        ]
+      }
+    },
+    "/api/v1/shared-with-me/{share_id}/copy": {
+      "post": {
+        "description": "Copy a shared file or folder into the caller's own archive as ingest jobs.",
+        "operationId": "copySharedItem",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "share_id",
+            "required": true,
+            "schema": {
+              "title": "Share Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SharedCopySchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedCopyResultSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Copy Shared Item",
+        "tags": [
+          "shares"
+        ]
+      }
+    },
+    "/api/v1/shared-with-me/{share_id}/download": {
+      "get": {
+        "description": "Stream a folder inside a share as a ZIP archive.",
+        "operationId": "downloadSharedFolder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "share_id",
+            "required": true,
+            "schema": {
+              "title": "Share Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "/",
+              "maxLength": 1024,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A streamed ZIP archive of the folder."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Shared Folder",
+        "tags": [
+          "shares"
+        ]
+      }
+    },
+    "/api/v1/shared-with-me/{share_id}/files/{file_id}/download": {
+      "get": {
+        "description": "Download the original bytes of one shared file.",
+        "operationId": "downloadSharedFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "share_id",
+            "required": true,
+            "schema": {
+              "title": "Share Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Shared File",
+        "tags": [
+          "shares"
+        ]
+      }
+    },
+    "/api/v1/shared-with-me/{share_id}/paths": {
+      "get": {
+        "description": "List one directory inside a share; ``path`` is relative to the shared root.",
+        "operationId": "readSharedPath",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "share_id",
+            "required": true,
+            "schema": {
+              "title": "Share Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "/",
+              "maxLength": 1024,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedListingSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Shared Path",
+        "tags": [
+          "shares"
+        ]
+      }
+    },
+    "/api/v1/shares": {
+      "get": {
+        "description": "List the accounts one of the caller's files or folders is shared with.",
+        "operationId": "listItemShares",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "file_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "File Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "folder_path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Folder Path"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareListSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Item Shares",
+        "tags": [
+          "shares"
+        ]
+      },
+      "post": {
+        "description": "Share one current file or folder read-only; repeating a grant returns it.",
+        "operationId": "createShare",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareCreateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Share",
+        "tags": [
+          "shares"
+        ]
+      }
+    },
+    "/api/v1/shares/{share_id}": {
+      "delete": {
+        "description": "Revoke a share; the recipient loses access immediately.",
+        "operationId": "deleteShare",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "share_id",
+            "required": true,
+            "schema": {
+              "title": "Share Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Share",
+        "tags": [
+          "shares"
+        ]
+      }
+    },
     "/api/v1/stats": {
       "get": {
         "operationId": "getStats",
@@ -20644,6 +21556,74 @@
         "summary": "Search Knowledge Tool",
         "tags": [
           "tools"
+        ]
+      }
+    },
+    "/api/v1/users/search": {
+      "get": {
+        "description": "Find active accounts other than the caller by username or display name.\n\nReturns only the id, username, and display name. A query needs at least\ntwo characters; shorter queries are ``422 invalid_directory_query``.",
+        "operationId": "searchUsers",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 10000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorySearchSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Users",
+        "tags": [
+          "users"
         ]
       }
     }

@@ -123,3 +123,10 @@ class InvalidUsageQuotaError(AuthError):
 
     def __init__(self, detail: str) -> None:
         super().__init__(detail)
+
+
+class InvalidDirectoryQueryError(AuthError):
+    """An account-directory search outside the allowed query length."""
+
+    def __init__(self, minimum: int, maximum: int) -> None:
+        super().__init__(f"Search for an account with {minimum} to {maximum} characters.")

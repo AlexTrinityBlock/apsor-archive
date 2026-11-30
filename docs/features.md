@@ -273,6 +273,68 @@ account's folder tree. They bump that account's archive cache version when they
 change the folder or file index; a path in another account is a separate,
 non-conflicting tree.
 
+#### Context menu, clipboard, and sharing
+
+Right-click (or press Shift+F10 or the ContextMenu key) on a file or folder card
+to open the Library's own menu; the browser's native menu is suppressed with
+`preventDefault()`. The menu is positioned at the pointer and kept inside the
+viewport, closes on Escape, an outside click, or a scroll, and is traversed with
+the arrow keys, Home/End, and Enter.
+
+- **Download** saves a file's original. On a folder it is **Download as ZIP**:
+  the server streams the subtree (stored originals only; legacy text-only rows
+  without an original are skipped) as a ZIP, bounded to 2,000 files and 1 GiB
+  (`422 folder_download_too_large`).
+- **Rename** opens the existing file or folder rename dialog.
+- **Copy** puts a reference to the item on the Library's in-app clipboard. It is
+  not the operating-system clipboard, holds ids and paths only, lives in this
+  tab's memory, and belongs to the account that copied it.
+- **Share…** opens the share dialog (below). **Move to…** and **Copy to…** keep
+  the path dialogs.
+
+Right-click on empty space in a folder (or long-press it on touch, or press
+Shift+F10 with the folder surface focused) opens **Paste** and **New folder**.
+**Paste** is disabled while the clipboard is empty. It copies each item into the
+open folder with the existing server-side copy (`copyFile`, or `copyFolder`,
+which copies the whole subtree), and a name that is already taken becomes
+`name (copy).ext`, then `name (copy 2).ext`. A folder cannot be pasted into its
+own subtree.
+
+**Sharing** is read-only and per item. The share dialog searches other accounts
+with a debounced, keyboard-accessible picker (`GET /api/v1/users/search`: at
+least two characters, at most 20 results, only active accounts other than you,
+and only id, username, and display name), lists who has access, and removes a
+person at once. A shared file follows its newest version; a shared folder
+follows renames and moves and includes everything below it. Deleting the item
+ends the share.
+
+The recipient finds shared items under **Library → Shared with me**. They can
+browse inside a shared folder (paths are relative to the shared folder, so the
+owner's parent folder names are never shown), download a file or a folder ZIP,
+and **Copy** an item and **Paste** it into their own files. A pasted copy is
+re-ingested in the recipient's own archive as ordinary durable jobs (up to 200
+files and 256 MiB per folder; `422 shared_copy_too_large`) and is theirs from
+then on. Recipients cannot rename, move, delete, re-share, or edit the owner's
+items.
+
+Shared items are for browsing and downloading only. They never appear in the
+recipient's search, timeline, dashboard counts, related memories, or the
+agent's retrieval and AI answers; only a copy pasted into the recipient's own
+archive is indexed there.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/folders/download?path=` | Stream one of your folders as a ZIP |
+| `GET` | `/api/v1/users/search?q=` | Find share recipients (minimal fields) |
+| `GET` | `/api/v1/shares?file_id=` or `?folder_path=` | List who one of your items is shared with |
+| `POST` | `/api/v1/shares` | Share a file (`file_id`) or folder (`folder_path`) with one account; repeating it returns the same share |
+| `DELETE` | `/api/v1/shares/{share_id}` | Revoke a share (owner only) |
+| `GET` | `/api/v1/shared-with-me` | Items shared with you |
+| `GET` | `/api/v1/shared-with-me/{share_id}/paths?path=` | Browse inside a share |
+| `GET` | `/api/v1/shared-with-me/{share_id}/files/{file_id}/download` | Download a shared file |
+| `GET` | `/api/v1/shared-with-me/{share_id}/download?path=` | Download a shared folder as a ZIP |
+| `POST` | `/api/v1/shared-with-me/{share_id}/copy` | Copy a shared file or folder into your own archive |
+
 ### Agent conversations
 
 `/api/v1/agent` is a persistent, Pi-shaped multi-turn archive agent. The term

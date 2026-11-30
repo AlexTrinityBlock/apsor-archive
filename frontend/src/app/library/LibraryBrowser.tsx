@@ -2,7 +2,11 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -19,12 +23,19 @@ import {
   copyFile,
   moveFile,
 } from "../generated-apis-types/files/files";
+import {
+  copyFolder,
+  getDownloadFolderUrl,
+} from "../generated-apis-types/folders/folders";
+import { copySharedItem } from "../generated-apis-types/shares/shares";
+import { useAuth } from "../auth/AuthProvider";
 import { useReadPath } from "../generated-apis-types/tree/tree";
 import { basename, parentPath, pathSegments } from "../../lib/format";
 import {
   libraryFileUrl,
   libraryFolderUrl,
   libraryMemoriesUrl,
+  librarySharedUrl,
   type LibraryRoute,
 } from "../../lib/library-url";
 import { Button } from "../component/Button";
@@ -32,6 +43,7 @@ import {
   ContextMenu,
   type ContextMenuItem,
 } from "../component/ContextMenu";
+import { isContextMenuKey as isMenuKey } from "../component/context-menu";
 import { Panel } from "../component/Panel";
 import { QueryState } from "../component/QueryState";
 import { writeClipboard } from "../component/CopyButton";
@@ -49,6 +61,14 @@ import { MarkdownEditorDialog } from "./component/MarkdownEditorDialog";
 import { MoveCopyDialog } from "./component/MoveCopyDialog";
 import { NewFolderDialog } from "./component/NewFolderDialog";
 import { ReingestDialog } from "./component/ReingestDialog";
+import { ShareDialog, type ShareTarget } from "./component/ShareDialog";
+import {
+  pastesIntoItself,
+  planPaste,
+  setLibraryClipboard,
+  useLibraryClipboard,
+  type ClipboardItem,
+} from "./component/library-clipboard";
 import { UploadDialog } from "./component/UploadDialog";
 import {
   clipboardFiles,
@@ -103,7 +123,34 @@ interface DeleteRequest {
 
 type LibraryContextTarget =
   | { readonly kind: "file"; readonly file: PathFileSchema }
-  | { readonly kind: "folder"; readonly folder: DirectorySchema };
+  | { readonly kind: "folder"; readonly folder: DirectorySchema }
+  | { readonly kind: "empty" };
+
+/** How long a touch must rest on empty space to open the Paste menu. */
+const LONG_PRESS_MS = 550;
+const LONG_PRESS_SLOP_PX = 10;
+
+/** True when a pointer or menu event started on a card, row, or control. */
+function startsOnItem(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest("button, a, input, textarea, select, article, tr, li, [role='button']") !==
+      null
+  );
+}
+
+/** Start a same-origin browser download without leaving the SPA. */
+function startDownload(url: string, fileName?: string): void {
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  if (fileName) {
+    anchor.download = fileName;
+  }
+  anchor.rel = "noopener";
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+}
 
 interface LibraryContextMenuState {
   readonly x: number;
@@ -150,6 +197,15 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const { t, formatNumber } = useI18n();
+  const { user } = useAuth();
+  const clipboardItems = useLibraryClipboard(user?.user_id);
+  const [shareTarget, setShareTarget] = useState<ShareTarget | null>(null);
+  const [pasting, setPasting] = useState(false);
+  const longPressRef = useRef<{
+    readonly timer: number;
+    readonly x: number;
+    readonly y: number;
+  } | null>(null);
   const {
     tasks: uploadTasks,
     enqueueFiles,
@@ -916,14 +972,102 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   const downloadArchiveFile = useCallback((file: PathFileSchema) => {
     // A temporary anchor is safer than window.location: it never leaves the SPA
     // and reuses the download endpoint.
-    const anchor = document.createElement("a");
-    anchor.href = fileDownloadUrl(file.file_id);
-    anchor.download = file.file_name;
-    anchor.rel = "noopener";
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
+    startDownload(fileDownloadUrl(file.file_id), file.file_name);
   }, []);
+
+  const downloadArchiveFolder = useCallback((folder: DirectorySchema) => {
+    // The server streams the subtree as a ZIP; the browser names it.
+    startDownload(getDownloadFolderUrl({ path: folder.path }));
+  }, []);
+
+  const copyToLibraryClipboard = useCallback(
+    (item: ClipboardItem) => {
+      if (!user) {
+        return;
+      }
+      setLibraryClipboard(user.user_id, [item]);
+      toast.success(t("library.clipboard.copiedToast", { name: item.name }));
+    },
+    [t, toast, user],
+  );
+
+  const pasteClipboard = useCallback(async () => {
+    if (clipboardItems.length === 0 || pasting) {
+      return;
+    }
+    const listingNow = pasteListingQuery.data;
+    const existing = [
+      ...(listingNow?.files ?? []).map((file) => file.file_name),
+      ...(listingNow?.directories ?? []).map((folder) => folder.name),
+    ];
+    const plan = planPaste(clipboardItems, path, existing);
+    setPasting(true);
+    let pasted = 0;
+    let queued = 0;
+    try {
+      for (const { item, targetPath } of plan) {
+        if (pastesIntoItself(item, path)) {
+          toast.error(t("library.clipboard.intoItself", { name: item.name }));
+          continue;
+        }
+        try {
+          if (item.source === "own" && item.kind === "file") {
+            await copyFile(item.fileId, { path: targetPath });
+          } else if (item.source === "own") {
+            await copyFolder({ path: item.path, target_path: targetPath });
+          } else if (item.kind === "file") {
+            const result = await copySharedItem(item.shareId, {
+              file_id: item.fileId,
+              target_path: targetPath,
+            });
+            queued += result.job_ids.length;
+          } else {
+            const result = await copySharedItem(item.shareId, {
+              path: item.path,
+              target_path: targetPath,
+            });
+            queued += result.job_ids.length;
+          }
+          pasted += 1;
+        } catch (error) {
+          toast.error(describeError(error));
+        }
+      }
+    } finally {
+      setPasting(false);
+    }
+    if (pasted > 0) {
+      invalidateLibraryQueries(queryClient, {
+        paths: true,
+        stats: true,
+        timeline: true,
+        search: true,
+      });
+      if (queued > 0) {
+        void queryClient.invalidateQueries({ queryKey: ["/api/v1/files/ingest-jobs"] });
+      }
+      toast.success(
+        queued > 0
+          ? t("library.clipboard.queuedToast", {
+              count: formatNumber(queued),
+              folder: path,
+            })
+          : t("library.clipboard.pastedToast", {
+              count: formatNumber(pasted),
+              folder: path,
+            }),
+      );
+    }
+  }, [
+    clipboardItems,
+    formatNumber,
+    pasteListingQuery.data,
+    path,
+    pasting,
+    queryClient,
+    t,
+    toast,
+  ]);
 
   const copyArchivePath = useCallback(
     async (archivePath: string) => {
@@ -977,9 +1121,104 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
     setContextMenu(null);
   }, []);
 
+  const openEmptyContextMenu = useCallback(
+    (x: number, y: number, returnFocus: HTMLElement | null) => {
+      setContextMenu({ x, y, target: { kind: "empty" }, returnFocus });
+    },
+    [],
+  );
+
+  // Right-click on empty canvas space. Cards and rows open their own menus and
+  // stop propagation; a control without its own menu keeps the native one.
+  const handleCanvasContextMenu = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget && startsOnItem(event.target)) {
+        return;
+      }
+      event.preventDefault();
+      openEmptyContextMenu(event.clientX, event.clientY, event.currentTarget);
+    },
+    [openEmptyContextMenu],
+  );
+
+  const handleCanvasKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget || !isMenuKey(event)) {
+        return;
+      }
+      event.preventDefault();
+      const rect = event.currentTarget.getBoundingClientRect();
+      openEmptyContextMenu(rect.left + 24, rect.top + 24, event.currentTarget);
+    },
+    [openEmptyContextMenu],
+  );
+
+  const cancelLongPress = useCallback(() => {
+    if (longPressRef.current !== null) {
+      window.clearTimeout(longPressRef.current.timer);
+      longPressRef.current = null;
+    }
+  }, []);
+
+  // Touch browsers that never fire `contextmenu` (iOS Safari) get the same
+  // empty-space menu from a long press. Item cards keep their own menus.
+  const handleCanvasPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.pointerType !== "touch" || startsOnItem(event.target)) {
+        return;
+      }
+      cancelLongPress();
+      const { clientX, clientY } = event;
+      const surface = event.currentTarget;
+      const timer = window.setTimeout(() => {
+        longPressRef.current = null;
+        openEmptyContextMenu(clientX, clientY, surface);
+      }, LONG_PRESS_MS);
+      longPressRef.current = { timer, x: clientX, y: clientY };
+    },
+    [cancelLongPress, openEmptyContextMenu],
+  );
+
+  const handleCanvasPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const pending = longPressRef.current;
+      if (
+        pending !== null &&
+        Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > LONG_PRESS_SLOP_PX
+      ) {
+        cancelLongPress();
+      }
+    },
+    [cancelLongPress],
+  );
+
+  useEffect(() => cancelLongPress, [cancelLongPress]);
+
   const contextMenuItems = useMemo<readonly ContextMenuItem[]>(() => {
     if (!contextMenu) {
       return [];
+    }
+
+    if (contextMenu.target.kind === "empty") {
+      const count = clipboardItems.length;
+      return [
+        {
+          id: "paste",
+          label:
+            count > 0
+              ? t("library.contextMenu.pasteCount", { count: formatNumber(count) })
+              : t("library.contextMenu.paste"),
+          icon: "layers",
+          disabled: count === 0 || pasting,
+          onSelect: () => void pasteClipboard(),
+        },
+        {
+          id: "newFolder",
+          label: t("library.contextMenu.newFolder"),
+          icon: "folder",
+          onSelect: () => setNewFolderOpen(true),
+        },
+      ];
     }
 
     if (contextMenu.target.kind === "file") {
@@ -1002,23 +1241,40 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         });
       }
 
-      items.push({
-        id: "rename",
-        label: t("library.common.rename"),
-        icon: "pencil",
-        onSelect: () => handleRequestRename(file),
-      });
-
-      if (file.has_original) {
-        items.push({
+      items.push(
+        {
           id: "download",
           label: t("library.contextMenu.download"),
           icon: "arrow-down",
+          disabled: !file.has_original,
           onSelect: () => downloadArchiveFile(file),
-        });
-      }
-
-      items.push(
+        },
+        {
+          id: "rename",
+          label: t("library.common.rename"),
+          icon: "pencil",
+          onSelect: () => handleRequestRename(file),
+        },
+        {
+          id: "copyItem",
+          label: t("library.contextMenu.copyItem"),
+          icon: "copy",
+          onSelect: () =>
+            copyToLibraryClipboard({
+              source: "own",
+              kind: "file",
+              fileId: file.file_id,
+              name: file.file_name,
+              path: file.raw_file_path,
+            }),
+        },
+        {
+          id: "share",
+          label: t("library.contextMenu.share"),
+          icon: "users",
+          onSelect: () =>
+            setShareTarget({ kind: "file", fileId: file.file_id, name: file.file_name }),
+        },
         {
           id: "move",
           label: t("library.contextMenu.move"),
@@ -1057,6 +1313,37 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         onSelect: () => openFolder(folder.path),
       },
       {
+        id: "download",
+        label: t("library.contextMenu.downloadZip"),
+        icon: "arrow-down",
+        onSelect: () => downloadArchiveFolder(folder),
+      },
+      {
+        id: "renameFolder",
+        label: t("library.contextMenu.renameFolder"),
+        icon: "pencil",
+        onSelect: () => handleRequestRenameFolder(folder),
+      },
+      {
+        id: "copyItem",
+        label: t("library.contextMenu.copyItem"),
+        icon: "copy",
+        onSelect: () =>
+          copyToLibraryClipboard({
+            source: "own",
+            kind: "folder",
+            name: folder.name,
+            path: folder.path,
+          }),
+      },
+      {
+        id: "share",
+        label: t("library.contextMenu.share"),
+        icon: "users",
+        onSelect: () =>
+          setShareTarget({ kind: "folder", path: folder.path, name: folder.name }),
+      },
+      {
         id: "newMarkdownHere",
         label: t("library.contextMenu.newMarkdownHere"),
         icon: "file",
@@ -1067,12 +1354,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         label: t("library.contextMenu.uploadHere"),
         icon: "plus",
         onSelect: () => openUpload(folder.path),
-      },
-      {
-        id: "renameFolder",
-        label: t("library.contextMenu.renameFolder"),
-        icon: "pencil",
-        onSelect: () => handleRequestRenameFolder(folder),
       },
       {
         id: "moveFolder",
@@ -1101,9 +1382,15 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
       },
     ];
   }, [
+    clipboardItems.length,
     contextMenu,
     copyArchivePath,
+    copyToLibraryClipboard,
     downloadArchiveFile,
+    downloadArchiveFolder,
+    formatNumber,
+    pasteClipboard,
+    pasting,
     handleRequestDelete,
     handleRequestDeleteFolder,
     handleRequestMoveCopy,
@@ -1205,6 +1492,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         onClearQuery={clearQuery}
         onSortChange={setSort}
         onOpenMemories={() => navigate(libraryMemoriesUrl())}
+        onOpenShared={() => navigate(librarySharedUrl())}
         onViewChange={handleViewChange}
         onToggleSelecting={toggleSelecting}
         onUpload={() => openUpload()}
@@ -1218,6 +1506,14 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         id="library-panel"
         role="tabpanel"
         aria-labelledby="library-tab-files"
+        aria-keyshortcuts="Shift+F10"
+        tabIndex={0}
+        onContextMenu={handleCanvasContextMenu}
+        onKeyDown={handleCanvasKeyDown}
+        onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
+        onPointerUp={cancelLongPress}
+        onPointerCancel={cancelLongPress}
       >
         <LibraryUploadTray
           tasks={uploadTasks}
@@ -1382,6 +1678,10 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
           onConfirm={reingest.confirm}
           onClose={reingest.close}
         />
+      ) : null}
+
+      {shareTarget ? (
+        <ShareDialog target={shareTarget} onClose={() => setShareTarget(null)} />
       ) : null}
 
       {contextMenu ? (

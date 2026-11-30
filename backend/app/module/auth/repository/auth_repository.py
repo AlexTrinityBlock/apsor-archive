@@ -1,8 +1,9 @@
 """SQLAlchemy persistence for accounts and their sessions."""
 
+from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.auth.domain.quota_domain import QUOTA_FIELDS, QuotaCategory
@@ -33,6 +34,64 @@ class UserRepository:
             case((AppUserModel.role == "root", 0), else_=1),
             AppUserModel.created_at,
             AppUserModel.id,
+        )
+        return list((await self.session.execute(statement)).scalars().all())
+
+    async def search_active(
+        self,
+        query: str,
+        *,
+        exclude_user_id: int,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[AppUserModel], int]:
+        """Active accounts whose username or display name contains ``query``.
+
+        ``query`` is matched literally: ``%``, ``_``, and ``\\`` are escaped so
+        a search cannot become a wildcard enumeration. Exact and prefix
+        username matches sort first.
+        """
+        escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        lowered = query.lower()
+        conditions = (
+            AppUserModel.is_active.is_(True),
+            AppUserModel.id != exclude_user_id,
+            or_(
+                AppUserModel.username.ilike(pattern, escape="\\"),
+                AppUserModel.display_name.ilike(pattern, escape="\\"),
+            ),
+        )
+        total = int(
+            (
+                await self.session.execute(
+                    select(func.count(AppUserModel.id)).where(*conditions)
+                )
+            ).scalar_one()
+        )
+        statement = (
+            select(AppUserModel)
+            .where(*conditions)
+            .order_by(
+                case(
+                    (func.lower(AppUserModel.username) == lowered, 0),
+                    (func.lower(AppUserModel.username).startswith(lowered, autoescape=True), 1),
+                    else_=2,
+                ),
+                AppUserModel.username,
+                AppUserModel.id,
+            )
+            .limit(limit)
+            .offset(offset)
+        )
+        return list((await self.session.execute(statement)).scalars().all()), total
+
+    async def list_active_by_ids(self, user_ids: Sequence[int]) -> list[AppUserModel]:
+        if not user_ids:
+            return []
+        statement = select(AppUserModel).where(
+            AppUserModel.id.in_(list(user_ids)),
+            AppUserModel.is_active.is_(True),
         )
         return list((await self.session.execute(statement)).scalars().all())
 

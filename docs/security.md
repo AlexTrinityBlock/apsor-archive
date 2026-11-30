@@ -35,6 +35,23 @@
   `companion_admin_access_log` (root can insert and read it; nothing can update
   or delete it), and story listings never carry the text. The account's
   Companion page states that the administrator can read these stories.
+- **Read-only sharing is the one owner-granted exception.** An owner may share
+  one file or one folder with another account (`file_share`). The recipient can
+  list the share rows addressed to them, and, only inside the dedicated
+  shared-with-me service, which sets the transaction-local
+  `app.share_scope = 'recipient'` around its own reads, the SELECT-only
+  `file_share_read` / `folder_share_read` policies expose the shared file (or
+  the shared folder and everything below it) while it is current and not
+  deleted. Nothing else of the owner's archive (other files, chunks,
+  embeddings, memories, summaries, thumbnails, conversations) has a share
+  policy, so search, the timeline, related memories, and the agent never see
+  shared rows; the service also repeats the owner and subtree boundary in SQL.
+  A recipient can never update, lock, move, or delete the owner's rows,
+  revoking (or deleting the item, or disabling the owner) ends access on the
+  next request, and recipients see paths relative to the shared folder only.
+  The recipient search returns only active accounts other than the caller,
+  with id, username, and display name, needs at least two characters, and
+  returns at most 20 rows per page.
 - **RLS is an application boundary, not a host boundary.** The deployment login
   is a PostgreSQL superuser used for migrations and maintenance; the app
   switches to `apsor_app` for request transactions. Any local OS user, any
