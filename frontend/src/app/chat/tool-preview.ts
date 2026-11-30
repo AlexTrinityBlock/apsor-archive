@@ -353,6 +353,9 @@ function knowledgePreview(data: JsonRecord): ToolPreview {
 }
 
 function historyPreview(data: JsonRecord): ToolPreview {
+  if (stringValue(data.grep) !== null) {
+    return historyGrepPreview(data);
+  }
   const content = stringValue(data.content);
   if (!content) {
     return { kind: "none" };
@@ -364,6 +367,28 @@ function historyPreview(data: JsonRecord): ToolPreview {
       stringValue(data.role) ??
       null,
     text: clip(content, DETAIL_TEXT_LIMIT),
+  };
+}
+
+/** `history_message` with `grep`: the matching past messages, newest first. */
+function historyGrepPreview(data: JsonRecord): ToolPreview {
+  const items = recordList(data.matches).flatMap((match) => {
+    const excerpt = stringValue(match.excerpt);
+    const id = positiveId(match.message_id);
+    return excerpt && id !== null
+      ? [
+          {
+            label: `#${id}`,
+            title: stringValue(match.conversation_title),
+            excerpt: clip(excerpt, HIT_EXCERPT_LIMIT),
+          },
+        ]
+      : [];
+  });
+  return {
+    kind: "excerpts",
+    items: items.slice(0, MAX_PREVIEW_ITEMS),
+    total: items.length,
   };
 }
 
