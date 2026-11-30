@@ -1,4 +1,4 @@
-import type { SVGProps } from "react";
+import type { CSSProperties, SVGProps } from "react";
 
 /**
  * Work-mode graph icons. In work mode these replace the librarian portraits:
@@ -13,7 +13,9 @@ import type { SVGProps } from "react";
  * accent). Secondary edges and nodes drop to a lighter tone through opacity.
  * Glyphs keep to five or six nodes on the half-pixel grid so they stay legible
  * from 12 px upwards. Edges are computed from node centres and stop at each
- * ring, so a glyph is defined purely as a graph.
+ * ring, so a glyph is defined purely as a graph. The family lies along the
+ * reading direction like small living things rather than rising like trees:
+ * the marks are wider than tall and come alive from left to right.
  */
 export type WorkIconName = "archive-core" | "grounded-answer" | "memory-constellation";
 
@@ -49,26 +51,26 @@ const CORE_DOT_RATIO = 0.44;
 const EDGE_GAP = 0.35;
 
 export const WORK_GLYPHS: Readonly<Record<WorkIconName, Glyph>> = {
-  // The archive as a tree traced in nodes: a root and trunk rise to the
-  // ringed core, which holds up a crown of three records meshed together, and
-  // a faint new shoot branches off to the side, the archive still growing.
+  // The archive as a small living creature traced in nodes, swimming to the
+  // right: the ringed core is its heart and eye, two feelers reach ahead of
+  // it, and a sinuous spine of records tapers behind it into a faint tail,
+  // the newest memory still forming. It lies along the reading direction,
+  // wider than tall, instead of rising like a tree.
   "archive-core": {
     nodes: [
-      { x: 12, y: 13.5, r: 2.5, kind: "core" }, // 0 core
-      { x: 4.5, y: 8, r: 1.75, kind: "hollow" }, // 1 crown left
-      { x: 12, y: 3.5, r: 1.75, kind: "hollow" }, // 2 crown top
-      { x: 19.5, y: 8, r: 1.75, kind: "hollow" }, // 3 crown right
-      { x: 12, y: 21, r: 1.5, kind: "solid" }, // 4 root
-      { x: 18.5, y: 18, r: 1.25, kind: "hollow", faint: true }, // 5 new shoot
+      { x: 16.5, y: 12, r: 2.75, kind: "core" }, // 0 heart and eye
+      { x: 10.5, y: 15.5, r: 1.75, kind: "hollow" }, // 1 spine
+      { x: 5, y: 11, r: 1.5, kind: "hollow" }, // 2 spine
+      { x: 2, y: 14.5, r: 1, kind: "solid", faint: true }, // 3 forming tail
+      { x: 21.5, y: 7.5, r: 1.25, kind: "solid" }, // 4 upper feeler
+      { x: 21.5, y: 16.5, r: 1.25, kind: "solid" }, // 5 lower feeler
     ],
     edges: [
-      [0, 1],
-      [0, 2],
-      [0, 3],
+      [3, 2, "faint"],
+      [2, 1],
+      [1, 0],
       [0, 4],
-      [1, 2, "faint"],
-      [2, 3, "faint"],
-      [0, 5, "faint"],
+      [0, 5],
     ],
   },
   // Grounded answer: cited sources, two of them joined through one link
@@ -91,24 +93,25 @@ export const WORK_GLYPHS: Readonly<Record<WorkIconName, Glyph>> = {
     ],
   },
   // Memory as a constellation: recollections strung on a faint arc that
-  // curls around the remembered core, whose glow (the halo) every strong
-  // edge reaches for.
+  // sweeps over the remembered core from one side to the other, whose glow
+  // (the halo) every strong edge reaches for. Like the archive mark it lies
+  // wide rather than tall.
   "memory-constellation": {
     nodes: [
-      { x: 12, y: 12, r: 2.25, kind: "core" }, // 0 remembered core
-      { x: 4, y: 7, r: 1.75, kind: "hollow" }, // 1
-      { x: 14, y: 3, r: 1.1, kind: "solid", faint: true }, // 2
-      { x: 20.5, y: 10.5, r: 1.5, kind: "hollow" }, // 3
-      { x: 6.5, y: 20, r: 1.25, kind: "solid" }, // 4
-      { x: 17.5, y: 20.5, r: 1.1, kind: "solid", faint: true }, // 5
+      { x: 11.5, y: 12.5, r: 2.25, kind: "core" }, // 0 remembered core
+      { x: 3, y: 14.5, r: 1.5, kind: "hollow" }, // 1
+      { x: 6, y: 7, r: 1.1, kind: "solid", faint: true }, // 2
+      { x: 14, y: 5.5, r: 1.1, kind: "solid", faint: true }, // 3
+      { x: 20.5, y: 9.5, r: 1.75, kind: "hollow" }, // 4
+      { x: 18, y: 18, r: 1.25, kind: "solid" }, // 5
     ],
     edges: [
-      [0, 1],
-      [0, 3],
+      [1, 0],
       [0, 4],
+      [0, 5],
       [1, 2, "faint"],
       [2, 3, "faint"],
-      [3, 5, "faint"],
+      [3, 4, "faint"],
     ],
     halo: [0, 4.25],
   },
@@ -150,13 +153,19 @@ function edgeInset(node: GraphNode, halo: number | null): number {
 /**
  * Flatten a glyph into SVG primitives. Edges stop just short of hollow and
  * core rings so every node reads as a clean circle, while they run into solid
- * discs. Shared by the React icon and the standalone favicon document.
+ * discs, and always run left to right. Shared by the React icon and the
+ * standalone favicon document.
  */
 export function glyphPrimitives(glyph: Glyph): GlyphPrimitives {
   const lines: GlyphLine[] = [];
   const haloOf = (index: number): number | null =>
     glyph.halo && glyph.halo[0] === index ? glyph.halo[1] : null;
-  for (const [from, to, tone] of glyph.edges) {
+  for (const [first, second, tone] of glyph.edges) {
+    // Orient every edge left to right so the draw-in flows with the reading
+    // direction, the way the creature swims.
+    const swap = glyph.nodes[second].x < glyph.nodes[first].x;
+    const from = swap ? second : first;
+    const to = swap ? first : second;
     const a = glyph.nodes[from];
     const b = glyph.nodes[to];
     const length = Math.hypot(b.x - a.x, b.y - a.y);
@@ -210,6 +219,14 @@ export interface WorkIconProps extends Omit<SVGProps<SVGSVGElement>, "name"> {
   readonly size?: number;
 }
 
+/** Draw-in stagger per viewBox unit, so a glyph comes alive from left to right. */
+const DELAY_PER_UNIT_MS = 12;
+
+/** The `--work-icon-delay` custom property for an element starting at `x`. */
+function delayStyle(x: number): CSSProperties {
+  return { "--work-icon-delay": `${Math.round(Math.max(0, x) * DELAY_PER_UNIT_MS)}ms` } as CSSProperties;
+}
+
 /** One work-mode graph icon. Decorative: the adjacent text carries the name. */
 export function WorkIcon({ name, size = 20, className, ...rest }: WorkIconProps) {
   const { lines, circles } = glyphPrimitives(WORK_GLYPHS[name]);
@@ -239,6 +256,7 @@ export function WorkIcon({ name, size = 20, className, ...rest }: WorkIconProps)
           x2={line.x2}
           y2={line.y2}
           pathLength={1}
+          style={delayStyle(line.x1)}
           strokeOpacity={line.faint ? WORK_ICON_FAINT : undefined}
         />
       ))}
@@ -252,6 +270,7 @@ export function WorkIcon({ name, size = 20, className, ...rest }: WorkIconProps)
           fill={circle.paint === "disc" || circle.paint === "accent" ? "currentColor" : undefined}
           stroke={circle.paint === "disc" || circle.paint === "accent" ? "none" : undefined}
           opacity={circle.faint ? WORK_ICON_FAINT : undefined}
+          style={delayStyle(circle.cx - circle.r)}
         />
       ))}
     </svg>
@@ -262,6 +281,8 @@ export function WorkIcon({ name, size = 20, className, ...rest }: WorkIconProps)
 const FAVICON_INK = "#1c1c1a";
 const FAVICON_PAPER = "#f0efeb";
 const FAVICON_ACCENT = "#c84b31";
+/** The tab icon's heavier stroke, so the thin creature survives a 16 px tab. */
+const FAVICON_STROKE = 2;
 
 /**
  * The archive-core glyph as a standalone SVG document for the browser tab
@@ -297,7 +318,7 @@ export function workFaviconSvg(): string {
     `<style>.b{fill:${FAVICON_PAPER}}.g{color:${FAVICON_INK}}.a{fill:${FAVICON_ACCENT}}` +
     `@media (prefers-color-scheme:dark){.b{fill:${FAVICON_INK}}.g{color:${FAVICON_PAPER}}}</style>` +
     '<rect class="b" width="24" height="24" rx="5"/>' +
-    `<g class="g" fill="none" stroke="currentColor" stroke-width="1.7" ` +
+    `<g class="g" fill="none" stroke="currentColor" stroke-width="${FAVICON_STROKE}" ` +
     'stroke-linecap="round" stroke-linejoin="round">' +
     edges +
     nodes +

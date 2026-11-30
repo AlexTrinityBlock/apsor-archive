@@ -66,6 +66,41 @@ describe("work mode icons", () => {
     }
   });
 
+  test("the brand and memory marks lie wide like living things, not tall like trees", () => {
+    const extent = (name: WorkIconName) => {
+      const nodes = WORK_GLYPHS[name].nodes;
+      const left = Math.min(...nodes.map((node) => node.x - node.r));
+      const right = Math.max(...nodes.map((node) => node.x + node.r));
+      const top = Math.min(...nodes.map((node) => node.y - node.r));
+      const bottom = Math.max(...nodes.map((node) => node.y + node.r));
+      return { width: right - left, height: bottom - top, middle: (top + bottom) / 2 };
+    };
+    const creature = extent("archive-core");
+    expect(creature.width).toBeGreaterThan(creature.height * 1.6);
+    expect(Math.abs(creature.middle - 12)).toBeLessThanOrEqual(0.5);
+    const memory = extent("memory-constellation");
+    expect(memory.width).toBeGreaterThan(memory.height);
+    expect(Math.abs(memory.middle - 12)).toBeLessThanOrEqual(1);
+    // No node stands straight above the archive core like a trunk and crown.
+    const glyph = WORK_GLYPHS["archive-core"];
+    const core = glyph.nodes.find((node) => node.kind === "core");
+    for (const node of glyph.nodes) {
+      if (node !== core && core) {
+        expect(Math.abs(node.x - core.x)).toBeGreaterThan(Math.abs(node.y - core.y) * 0.5);
+      }
+    }
+  });
+
+  test("edges run left to right so the graph comes alive in reading order", () => {
+    for (const name of NAMES) {
+      for (const line of glyphPrimitives(WORK_GLYPHS[name]).lines) {
+        expect(line.x1).toBeLessThanOrEqual(line.x2);
+      }
+      const html = renderToStaticMarkup(createElement(WorkIcon, { name, size: 20 }));
+      expect(html).toContain("--work-icon-delay:");
+    }
+  });
+
   test("the three icons are distinct compositions", () => {
     const shapes = NAMES.map((name) => JSON.stringify(WORK_GLYPHS[name]));
     expect(new Set(shapes).size).toBe(NAMES.length);

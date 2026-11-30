@@ -8,8 +8,11 @@ interface BrandMarkProps {
   readonly size: number;
 }
 
-/** The work-mode glyph fills about two thirds of the round seal. */
-const WORK_MARK_RATIO = 0.68;
+/**
+ * The work-mode glyph spans about four fifths of the round seal; the creature
+ * lies wide and short, so it clears the circle with room to spare.
+ */
+const WORK_MARK_RATIO = 0.8;
 
 /**
  * The app's brand mark: the flagship librarian's compressed head portrait
