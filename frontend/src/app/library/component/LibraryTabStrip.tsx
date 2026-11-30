@@ -1,7 +1,7 @@
 import { useGetStats } from "../../generated-apis-types/system/system";
 import { useI18n, type TranslationKey } from "../../i18n";
 
-export type LibraryCollection = "files" | "memories";
+export type LibraryCollection = "files" | "memories" | "shared";
 
 interface LibraryTabStripProps {
   readonly active: LibraryCollection;
@@ -16,6 +16,7 @@ const TABS: readonly {
 }[] = [
   { collection: "files", labelKey: "library.toolbar.filesTab" },
   { collection: "memories", labelKey: "library.toolbar.memoriesTab" },
+  { collection: "shared", labelKey: "library.toolbar.sharedTab" },
 ];
 
 /** The tab id used by the shared `library-panel` tabpanel. */
@@ -24,7 +25,7 @@ export function libraryTabId(collection: LibraryCollection): string {
 }
 
 /**
- * Files · Memories. Files counts the current folder listing; Memories is a
+ * Files · Memories · Shared with me. Files counts the current folder listing; Memories is a
  * separate collection, so its count comes from the archive statistics.
  */
 export function LibraryTabStrip({
@@ -38,6 +39,7 @@ export function LibraryTabStrip({
   const counts: Record<LibraryCollection, number | null | undefined> = {
     files: fileCount,
     memories: memoryCount,
+    shared: null,
   };
 
   return (

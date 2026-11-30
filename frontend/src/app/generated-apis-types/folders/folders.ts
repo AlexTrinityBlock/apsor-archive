@@ -5,17 +5,27 @@
  * OpenAPI spec version: 0.1.0
  */
 import {
-  useMutation
+  useMutation,
+  useQuery
 } from '@tanstack/react-query';
 import type {
+  DataTag,
+  DefinedInitialDataOptions,
+  DefinedUseQueryResult,
   MutationFunction,
   QueryClient,
+  QueryFunction,
+  QueryKey,
+  UndefinedInitialDataOptions,
   UseMutationOptions,
-  UseMutationResult
+  UseMutationResult,
+  UseQueryOptions,
+  UseQueryResult
 } from '@tanstack/react-query';
 
 import type {
   DirectorySchema,
+  DownloadFolderParams,
   FolderCopySchema,
   FolderCreateSchema,
   FolderMoveSchema,
@@ -30,6 +40,21 @@ import { apiFetch } from '../../../apis/fetch-client';
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 
+
+const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
+  const result = { queryKey } as T & { queryKey: K };
+  for (const key of Object.keys(query)) {
+    // The explicit queryKey always wins, matching the previous
+    // `{ ...query, queryKey }` spread where it was set last.
+    if (key === 'queryKey') continue;
+    Object.defineProperty(result, key, {
+      enumerable: true,
+      configurable: true,
+      get: () => (query as Record<string, unknown>)[key],
+    });
+  }
+  return result;
+};
 
 export const getCreateFolderUrl = () => {
 
@@ -210,7 +235,118 @@ export const useCopyFolder = <TError = HTTPValidationError,
       > => {
       return useMutation(getCopyFolderMutationOptions(options), queryClient);
     }
-    export const getMoveFolderUrl = () => {
+    export const getDownloadFolderUrl = (params: DownloadFolderParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/folders/download?${stringifiedParams}` : `/api/v1/folders/download`
+}
+
+/**
+ * Stream one folder subtree, with its stored originals, as a ZIP archive.
+ *
+ * The member list is resolved and bounded before streaming starts; the stream
+ * itself only reads stored bytes and never holds the request session.
+ * @summary Download Folder
+ */
+export const downloadFolder = async (params: DownloadFolderParams, options?: Parameters<typeof apiFetch>[1]): Promise<unknown | Blob> => {
+
+  return apiFetch<unknown | Blob>(getDownloadFolderUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getDownloadFolderQueryKey = (params?: DownloadFolderParams,) => {
+    return [
+    `/api/v1/folders/download`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getDownloadFolderQueryOptions = <TData = Awaited<ReturnType<typeof downloadFolder>>, TError = HTTPValidationError>(params: DownloadFolderParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadFolder>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getDownloadFolderQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof downloadFolder>>> = ({ signal }) => downloadFolder(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof downloadFolder>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type DownloadFolderQueryResult = NonNullable<Awaited<ReturnType<typeof downloadFolder>>>
+export type DownloadFolderQueryError = HTTPValidationError
+
+
+export function useDownloadFolder<TData = Awaited<ReturnType<typeof downloadFolder>>, TError = HTTPValidationError>(
+ params: DownloadFolderParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadFolder>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadFolder>>,
+          TError,
+          Awaited<ReturnType<typeof downloadFolder>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDownloadFolder<TData = Awaited<ReturnType<typeof downloadFolder>>, TError = HTTPValidationError>(
+ params: DownloadFolderParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadFolder>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadFolder>>,
+          TError,
+          Awaited<ReturnType<typeof downloadFolder>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDownloadFolder<TData = Awaited<ReturnType<typeof downloadFolder>>, TError = HTTPValidationError>(
+ params: DownloadFolderParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadFolder>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Download Folder
+ */
+
+export function useDownloadFolder<TData = Awaited<ReturnType<typeof downloadFolder>>, TError = HTTPValidationError>(
+ params: DownloadFolderParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadFolder>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getDownloadFolderQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getMoveFolderUrl = () => {
 
 
 

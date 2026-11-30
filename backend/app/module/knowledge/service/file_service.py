@@ -9,6 +9,7 @@ import zipfile
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from io import BytesIO
 from typing import Any, Literal, TypeVar, cast
 from uuid import uuid4
@@ -42,6 +43,11 @@ from app.module.knowledge.domain.path_domain import (
     parent_directory,
     path_segments,
 )
+from app.module.knowledge.domain.share_domain import (
+    FOLDER_DOWNLOAD_MAX_BYTES,
+    FOLDER_DOWNLOAD_MAX_FILES,
+    archive_member_name,
+)
 from app.module.knowledge.domain.spreadsheet_domain import (
     SPREADSHEET_EXTENSIONS,
     SPREADSHEET_MAX_TEXT_CHARS,
@@ -72,6 +78,7 @@ from app.module.knowledge.exception.domain_error import (
     FileTooLargeError,
     FileVersionConflictError,
     FolderCopyTooLargeError,
+    FolderDownloadTooLargeError,
     IngestSourceStaleError,
     InvalidChunkWindowError,
     InvalidPathError,
@@ -127,6 +134,7 @@ from app.module.knowledge.service.thumbnail_renderer import (
     ThumbnailRenderer,
     render_thumbnail,
 )
+from app.module.knowledge.service.zip_stream import ZipEntry
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -2269,6 +2277,92 @@ class FileService:
             deleted_files=len(deleted_file_ids),
             deleted_folders=len(folders),
         )
+
+    async def is_path_occupied(self, path: str) -> bool:
+        """Whether a folder or a current file already sits at ``path``."""
+        return await self._target_is_occupied(path)
+
+    async def read_stored_original(self, file: FileModel) -> bytes:
+        """Read the stored original of a row the caller has already authorized.
+
+        The shared-with-me service resolves the row through the recipient share
+        policies first; this only maps storage failures to the stable errors.
+        """
+        if not file.storage_key:
+            raise FileContentUnavailableError(file.id)
+        return await self._storage_read(
+            file.storage_key,
+            backend=file.storage_backend,
+            file_id=file.id,
+        )
+
+    def zip_entries(
+        self,
+        *,
+        root: str,
+        root_name: str,
+        folders: Sequence[FolderModel],
+        files: Sequence[FileModel],
+    ) -> tuple[list[ZipEntry], int]:
+        """Build ZIP members for a folder subtree; returns entries and skipped files.
+
+        Files without a stored original (legacy text-only rows) are skipped. The
+        member list is bounded before any byte is read.
+        """
+        stored = [file for file in files if file.storage_key]
+        total_bytes = sum(file.size_bytes for file in stored)
+        if len(stored) > FOLDER_DOWNLOAD_MAX_FILES or total_bytes > FOLDER_DOWNLOAD_MAX_BYTES:
+            raise FolderDownloadTooLargeError(len(stored), total_bytes)
+        entries: list[ZipEntry] = []
+        for folder in folders:
+            entries.append(
+                ZipEntry(
+                    name=archive_member_name(root, folder.path, root_name),
+                    modified=folder.updated_at,
+                )
+            )
+        if not any(folder.path == root for folder in folders):
+            entries.insert(0, ZipEntry(name=root_name, modified=utcnow()))
+        for file in stored:
+            entries.append(
+                ZipEntry(
+                    name=archive_member_name(root, file.raw_file_path, root_name),
+                    modified=file.updated_at,
+                    load=partial(self.read_stored_original, file),
+                )
+            )
+        return entries, len(files) - len(stored)
+
+    async def folder_download(self, path: str) -> tuple[str, list[ZipEntry]]:
+        """Resolve one of the owner's folders into streamed ZIP members."""
+        normalized = self._normalized_directory(path)
+        if normalized == "/":
+            root_name = "archive"
+            folders = await self.folder_repository.list_descendants(
+                root_path="/",
+                root_depth=0,
+                max_depth=MAX_PATH_LENGTH,
+                limit=FOLDER_DOWNLOAD_MAX_FILES * 4,
+            )
+        else:
+            folder = await self.folder_repository.get_by_path(normalized)
+            if folder is None:
+                raise PathNotFoundError(normalized)
+            root_name = folder.name
+            folders = await self.folder_repository.list_descendants(
+                root_path=normalized,
+                root_depth=folder.depth,
+                max_depth=MAX_PATH_LENGTH,
+                limit=FOLDER_DOWNLOAD_MAX_FILES * 4,
+            )
+        files = await self.file_repository.list_current_under(normalized)
+        entries, _skipped = self.zip_entries(
+            root=normalized,
+            root_name=root_name,
+            folders=folders,
+            files=files,
+        )
+        return root_name, entries
 
     async def download(self, file_id: int) -> tuple[bytes, str, str]:
         original = await self.read_original(file_id)

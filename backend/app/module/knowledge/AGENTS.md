@@ -43,7 +43,8 @@ Keep file lineage, search visibility, and memory history consistent across synch
 - `domain/spreadsheet_domain.py` — spreadsheet limits, cell formatting, and Markdown table rendering.
 - `service/spreadsheet_extractor.py` — calamine extraction, formula fallback, merged cells.
 - `service/spreadsheet_guard.py` — pre-parse zip and declared-grid guards for ODS/XLSX.
-- `service/file_service.py` — extraction, versioning, Markdown update, move/copy/delete, path reads, re-ingest source.
+- `service/file_service.py` — extraction, versioning, Markdown update, move/copy/delete, path reads, re-ingest source, and the bounded folder ZIP member list.
+- `model/file_share_model.py`, `repository/file_share_repository.py`, `service/file_share_service.py`, `router/share_router.py` — read-only shares: owner grants and revocation, the recipient's shared-with-me browser, downloads, and copying a shared item into the recipient's own archive as durable ingest jobs. `domain/share_domain.py` holds the limits and relative-path mapping; `service/zip_stream.py` streams folder ZIPs one original at a time.
 - `model/file_thumbnail_model.py`, `repository/file_thumbnail_repository.py` — per-version WebP thumbnail rows, reuse by content hash, and clone.
 - `domain/thumbnail_domain.py`, `service/thumbnail_renderer.py`, `service/pdfium_lock.py` — thumbnail size/quality rules, the CPU-bound renderer, and the process-wide PDFium lock.
 - `service/thumbnail_backfill.py` — worker-only cross-account backfill (ids via maintenance session, work in each owner's `user_session`).

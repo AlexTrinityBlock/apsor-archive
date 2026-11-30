@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   libraryFolderUrl,
   libraryMemoriesUrl,
+  librarySharedUrl,
   type LibraryMemoryRoute,
 } from "../../../lib/library-url";
 import { useI18n } from "../../i18n";
@@ -46,7 +47,7 @@ export function LibraryMemoryWorkspace({
       }
       return;
     }
-    navigate(libraryFolderUrl("/"));
+    navigate(collection === "shared" ? librarySharedUrl() : libraryFolderUrl("/"));
   };
 
   return (

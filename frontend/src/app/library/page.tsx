@@ -8,6 +8,7 @@ import {
   legacyLibraryRedirect,
   legacyNewMemoryRedirect,
   parseLibraryMemoryUrl,
+  parseLibrarySharedUrl,
   parseLibraryUrl,
 } from "../../lib/library-url";
 import { LibraryBrowser } from "./LibraryBrowser";
@@ -16,6 +17,12 @@ import { RouteFallback } from "../component/RouteFallback";
 const LibraryMemoryWorkspace = lazy(() =>
   import("./memory/LibraryMemoryWorkspace").then((module) => ({
     default: module.LibraryMemoryWorkspace,
+  })),
+);
+
+const LibrarySharedWorkspace = lazy(() =>
+  import("./shared/LibrarySharedWorkspace").then((module) => ({
+    default: module.LibrarySharedWorkspace,
   })),
 );
 
@@ -40,6 +47,14 @@ export function LibraryPage() {
     return (
       <Suspense fallback={<RouteFallback />}>
         <LibraryMemoryWorkspace route={memoryRoute} />
+      </Suspense>
+    );
+  }
+  const sharedRoute = parseLibrarySharedUrl(location.pathname);
+  if (sharedRoute !== null) {
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <LibrarySharedWorkspace route={sharedRoute} />
       </Suspense>
     );
   }

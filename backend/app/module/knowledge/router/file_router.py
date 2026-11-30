@@ -48,7 +48,7 @@ router = APIRouter(prefix="/files", tags=["files"])
 _BYTE_RANGE = re.compile(r"^bytes=(\d*)-(\d*)$", re.IGNORECASE)
 
 
-def _content_disposition(disposition: str, file_name: str) -> str:
+def content_disposition(disposition: str, file_name: str) -> str:
     """Build a header-safe inline or attachment disposition for a file name."""
     encoded = quote(file_name, safe="")
     fallback = "".join(
@@ -75,7 +75,7 @@ def _http_date(value: datetime) -> str:
 
 def _cache_headers(original: FileOriginal) -> dict[str, str]:
     return {
-        "Content-Disposition": _content_disposition("inline", original.file_name),
+        "Content-Disposition": content_disposition("inline", original.file_name),
         "X-Content-Type-Options": "nosniff",
         "Accept-Ranges": "bytes",
         "Content-Security-Policy": _content_security_policy(original.mime_type),
@@ -474,7 +474,7 @@ async def download_file(
         content=data,
         media_type=mime_type,
         headers={
-            "Content-Disposition": _content_disposition("attachment", file_name),
+            "Content-Disposition": content_disposition("attachment", file_name),
             "X-Content-Type-Options": "nosniff",
         },
     )

@@ -411,3 +411,41 @@ export function legacyMemoryRedirect(
   const suffix = query ? `?${query}` : "";
   return `${LIBRARY_MEMORIES_ROOT}${tail}${suffix}`;
 }
+
+/* --------------------------------------------------------------------------
+   Shared with me: items other accounts shared read-only with this account.
+   `/library/shared` lists them; `/library/shared/:shareId?path=/a/b` browses
+   inside one share, with `path` relative to the shared root.
+   -------------------------------------------------------------------------- */
+
+export const LIBRARY_SHARED_ROOT = "/library/shared";
+
+export type LibrarySharedRoute =
+  | { readonly kind: "index" }
+  | { readonly kind: "share"; readonly shareId: number };
+
+/** Build the Shared with me URL, optionally inside one share and folder. */
+export function librarySharedUrl(shareId?: number | null, path?: string | null): string {
+  if (shareId === null || shareId === undefined) {
+    return LIBRARY_SHARED_ROOT;
+  }
+  return withQuery(`${LIBRARY_SHARED_ROOT}/${encodeURIComponent(String(shareId))}`, {
+    path: path && path !== "/" ? path : null,
+  });
+}
+
+/** Parse `/library/shared` and `/library/shared/:shareId`; null otherwise. */
+export function parseLibrarySharedUrl(pathname: string): LibrarySharedRoute | null {
+  if (pathname !== LIBRARY_SHARED_ROOT && !pathname.startsWith(`${LIBRARY_SHARED_ROOT}/`)) {
+    return null;
+  }
+  const tail = stripTrailingSlashes(pathname.slice(LIBRARY_SHARED_ROOT.length));
+  if (tail === "") {
+    return { kind: "index" };
+  }
+  const segments = tail.slice(1).split("/");
+  if (segments.length !== 1 || !/^[1-9]\d{0,15}$/.test(segments[0])) {
+    return null;
+  }
+  return { kind: "share", shareId: Number(segments[0]) };
+}

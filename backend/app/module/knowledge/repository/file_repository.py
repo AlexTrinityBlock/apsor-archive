@@ -132,6 +132,21 @@ class FileRepository:
         )
         return list((await self.session.execute(statement)).scalars().all())
 
+    async def list_current_under(self, directory: str) -> list[FileModel]:
+        """Every current file anywhere below ``directory``, in path order."""
+        prefix = self._directory_prefix(directory)
+        statement = (
+            select(FileModel)
+            .where(
+                FileModel.user_id == self.user_id,
+                FileModel.is_current.is_(True),
+                FileModel.deleted_at.is_(None),
+                func.starts_with(FileModel.raw_file_path, prefix),
+            )
+            .order_by(FileModel.raw_file_path)
+        )
+        return list((await self.session.execute(statement)).scalars().all())
+
     @staticmethod
     def _directory_prefix(directory: str) -> str:
         return "/" if directory == "/" else f"{directory.rstrip('/')}/"

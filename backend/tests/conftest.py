@@ -86,6 +86,7 @@ PRIVATE_TABLES: tuple[str, ...] = (
     "companion_generated_story",
     "file",
     "file_ingest_job",
+    "file_share",
     "file_thumbnail",
     "folder",
     "frequently_used_prompt",
@@ -116,6 +117,11 @@ ADMIN_MANAGED_PRIVATE_TABLES: tuple[str, ...] = (
 AUDIT_TABLES: tuple[str, ...] = ("companion_admin_access_log",)
 # ``companion`` is owner-only plus a root read policy for custom companion names.
 COMPANION_ADMIN_READ_TABLES: tuple[str, ...] = ("companion", "companion_preference")
+# Archive tables a share recipient may read, SELECT-only, under the
+# ``app.share_scope = 'recipient'`` marker (``{table}_share_read``).
+SHARE_READ_TABLES: tuple[str, ...] = ("file", "folder")
+# ``file_share`` is owner-managed plus a recipient read of rows addressed to them.
+SHARE_RECIPIENT_TABLES: tuple[str, ...] = ("file_share",)
 GLOBAL_TABLES: tuple[str, ...] = (
     "agent_config",
     "chat_provider_config",
@@ -402,6 +408,22 @@ def _verify_admin_policy(entry: Any, table: str, cmd: str) -> None:
         )
 
 
+def _verify_share_policy(entry: Any, table: str) -> None:
+    """A share policy must be SELECT-only and require the recipient share scope."""
+    _require(entry is not None, f"{table} is missing its {table}_share_read policy")
+    assert entry is not None
+    _require(entry["cmd"] == "SELECT", f"{entry['policyname']} must be SELECT")
+    _require(set(entry["roles"]) == {APP_ROLE}, f"{entry['policyname']} has the wrong role")
+    qual = entry["qual"] or ""
+    _require(
+        "app.share_scope" in qual
+        and "'recipient'" in qual
+        and "recipient_user_id" in qual
+        and "app.user_id" in qual,
+        f"{entry['policyname']} must require the recipient share scope",
+    )
+
+
 def _verify_policies(connection: Connection) -> None:
     """Check the owner/global-write policy shapes and the auth-table exception."""
     rows = (
@@ -428,6 +450,20 @@ def _verify_policies(connection: Connection) -> None:
         elif table in COMPANION_ADMIN_READ_TABLES:
             extra = {f"{table}_companion_admin_read"}
             _verify_admin_policy(policies.get(f"{table}_companion_admin_read"), table, "SELECT")
+        elif table in SHARE_READ_TABLES:
+            extra = {f"{table}_share_read"}
+            _verify_share_policy(policies.get(f"{table}_share_read"), table)
+        elif table in SHARE_RECIPIENT_TABLES:
+            extra = {f"{table}_recipient_read"}
+            read = policies.get(f"{table}_recipient_read")
+            _require(read is not None, f"{table}_recipient_read is missing")
+            assert read is not None
+            _require(read["cmd"] == "SELECT", f"{table}_recipient_read must be SELECT")
+            _require(
+                "recipient_user_id" in (read["qual"] or "")
+                and "app.user_id" in (read["qual"] or ""),
+                f"{table}_recipient_read must be scoped to the recipient",
+            )
         _require(
             set(policies) == {f"{table}_owner", *extra},
             f"{table} must have exactly the {table}_owner policy"

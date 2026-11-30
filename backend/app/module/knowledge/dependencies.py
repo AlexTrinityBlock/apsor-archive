@@ -12,7 +12,7 @@ read the singleton config rows through the root request context or a
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Any, cast
@@ -48,6 +48,7 @@ from app.infrastructure.database.session import (
     system_session,
 )
 from app.infrastructure.queue.rabbitmq import RabbitMQJobConsumer, RabbitMQJobNotifier
+from app.module.auth.repository.auth_repository import UserRepository
 from app.module.auth.schema.auth_schema import UserSchema
 from app.module.auth.service.quota_service import AccountQuotaService
 from app.module.knowledge.domain.ingest_config_domain import (
@@ -55,6 +56,7 @@ from app.module.knowledge.domain.ingest_config_domain import (
     normalize_vision_description_language,
 )
 from app.module.knowledge.domain.ingest_progress_domain import ProgressTracker
+from app.module.knowledge.domain.share_domain import AccountRef
 from app.module.knowledge.domain.vision_prompt_domain import (
     DEFAULT_VISION_DOCUMENT_PROMPT,
     DEFAULT_VISION_IMAGE_PROMPT,
@@ -77,6 +79,10 @@ from app.module.knowledge.protocol.vision_extractor_protocol import VisionExtrac
 from app.module.knowledge.repository.chunk_lane_repository import ChunkRepositoryLanes
 from app.module.knowledge.repository.chunk_repository import ChunkRepository
 from app.module.knowledge.repository.file_repository import FileRepository
+from app.module.knowledge.repository.file_share_repository import (
+    FileShareRepository,
+    SharedItemRepository,
+)
 from app.module.knowledge.repository.file_thumbnail_repository import (
     FileThumbnailRepository,
 )
@@ -100,6 +106,10 @@ from app.module.knowledge.service.embedding_backfill_status import (
     EmbeddingBackfillStatusService,
 )
 from app.module.knowledge.service.file_service import CpuRunner, FileService
+from app.module.knowledge.service.file_share_service import (
+    FileShareService,
+    SharedWithMeService,
+)
 from app.module.knowledge.service.history_chunk_store import HistoryChunkStore
 from app.module.knowledge.service.indexer_service import IndexerService
 from app.module.knowledge.service.ingest_job_service import IngestJobService, IngestWorker
@@ -1115,3 +1125,63 @@ def get_model_assignment_service(
 ) -> ModelAssignmentService:
     """FastAPI dependency for the assignment router."""
     return build_model_assignment_service(request, session, probe=probe)
+
+
+class AuthAccountDirectory:
+    """Adapter from the auth slice's account table to ``AccountDirectoryProtocol``.
+
+    It lives in the composition root because it reads ``app_user`` (owned by
+    the auth slice) and exposes only the minimal identity sharing needs.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._users = UserRepository(session)
+
+    async def get_active(self, user_id: int) -> AccountRef | None:
+        found = await self.get_many([user_id])
+        return found.get(user_id)
+
+    async def get_many(self, user_ids: Sequence[int]) -> dict[int, AccountRef]:
+        users = await self._users.list_active_by_ids(user_ids)
+        return {
+            user.id: AccountRef(
+                user_id=user.id,
+                username=user.username,
+                display_name=user.display_name,
+            )
+            for user in users
+        }
+
+
+def get_file_share_service(
+    session: AsyncSession = Depends(get_db_session),
+    user: UserSchema = Depends(require_authenticated),
+) -> FileShareService:
+    """The owner side of sharing for the signed-in account."""
+    return FileShareService(
+        user_id=user.user_id,
+        share_repository=FileShareRepository(session, user.user_id),
+        file_repository=FileRepository(session, user.user_id),
+        folder_repository=FolderRepository(session, user.user_id),
+        directory=AuthAccountDirectory(session),
+    )
+
+
+async def get_shared_with_me_service(
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+    user: UserSchema = Depends(require_authenticated),
+) -> SharedWithMeService:
+    """The recipient side: reads shared rows, writes copies to the caller's archive."""
+    ingest_job_service = await build_ingest_job_service(
+        request.app.state,
+        session,
+        user_id=user.user_id,
+    )
+    return SharedWithMeService(
+        user_id=user.user_id,
+        shared_repository=SharedItemRepository(session, user.user_id),
+        directory=AuthAccountDirectory(session),
+        file_service=ingest_job_service.file_service,
+        ingest_job_service=ingest_job_service,
+    )

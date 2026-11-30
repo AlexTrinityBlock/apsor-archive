@@ -1,8 +1,10 @@
 """HTTP adapters for folder creation, rename, move, and copy."""
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
+from fastapi.responses import StreamingResponse
 
 from app.module.knowledge.dependencies import get_file_service
+from app.module.knowledge.router.file_router import content_disposition
 from app.module.knowledge.schema.file_schema import (
     DirectorySchema,
     FolderCopySchema,
@@ -12,6 +14,8 @@ from app.module.knowledge.schema.file_schema import (
     FolderRenameSchema,
 )
 from app.module.knowledge.service.file_service import FileService
+from app.module.knowledge.service.file_share_service import zip_file_name
+from app.module.knowledge.service.zip_stream import stream_zip
 
 router = APIRouter(prefix="/folders", tags=["folders"])
 
@@ -74,3 +78,34 @@ async def copy_folder(
 ) -> FolderMutationSchema:
     """Copy one folder subtree, cloning its chunks without re-embedding."""
     return await file_service.copy_folder(payload.path, target_path=payload.target_path)
+
+
+@router.get(
+    "/download",
+    operation_id="downloadFolder",
+    responses={
+        200: {
+            "description": "A streamed ZIP archive of the folder.",
+            "content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}},
+        }
+    },
+)
+async def download_folder(
+    path: str = Query(min_length=1, max_length=1024),
+    file_service: FileService = Depends(get_file_service),
+) -> StreamingResponse:
+    """Stream one folder subtree, with its stored originals, as a ZIP archive.
+
+    The member list is resolved and bounded before streaming starts; the stream
+    itself only reads stored bytes and never holds the request session.
+    """
+    name, entries = await file_service.folder_download(path)
+    return StreamingResponse(
+        stream_zip(entries),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": content_disposition("attachment", zip_file_name(name)),
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+        },
+    )

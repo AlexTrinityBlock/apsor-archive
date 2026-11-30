@@ -28,6 +28,7 @@ interface LibraryToolbarProps {
   readonly onClearQuery: () => void;
   readonly onSortChange: (sort: LibrarySort) => void;
   readonly onOpenMemories: () => void;
+  readonly onOpenShared: () => void;
   readonly onViewChange: (view: LibraryView) => void;
   readonly onToggleSelecting: () => void;
   readonly onUpload: () => void;
@@ -118,6 +119,7 @@ export function LibraryToolbar({
   onClearQuery,
   onSortChange,
   onOpenMemories,
+  onOpenShared,
   onViewChange,
   onToggleSelecting,
   onUpload,
@@ -215,6 +217,8 @@ export function LibraryToolbar({
           onSelect={(collection) => {
             if (collection === "memories") {
               onOpenMemories();
+            } else if (collection === "shared") {
+              onOpenShared();
             }
           }}
         />
