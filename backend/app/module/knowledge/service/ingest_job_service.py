@@ -29,7 +29,7 @@ import logging
 import mimetypes
 from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast
@@ -114,7 +114,14 @@ from app.module.knowledge.service.file_service import (
     FileService,
     ReingestSource,
 )
-from app.shared.byte_stream import SavedObject, StreamLimitExceeded, limit_stream
+from app.shared.byte_stream import (
+    ByteStream,
+    SavedObject,
+    StreamLimitExceeded,
+    iterate_bytes,
+    limit_stream,
+)
+from app.shared.spooled_file import SpooledFile, spool_stream
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -253,7 +260,11 @@ class IngestJobService:
     async def _store_payload(self, storage_key: str, data: bytes, backend: str) -> None:
         """Store a queued payload, translating storage failures into a 503."""
         try:
-            await self.file_service.storage.save(storage_key, data, backend=backend)
+            await self.file_service.storage.save_stream(
+                storage_key,
+                iterate_bytes(data),
+                backend=backend,
+            )
         except (StorageObjectMissingError, StorageUnavailableError, StorageError, OSError) as exc:
             raise FileStorageUnavailableError() from exc
 
@@ -726,16 +737,33 @@ class IngestWorker:
             logger.warning("Requeued %d interrupted ingestion job(s)", recovered)
         return recovered
 
-    async def _read_payload(self, storage_key: str | None, storage_backend: str | None) -> bytes:
-        """Read one job payload with provider-safe error translation."""
+    @asynccontextmanager
+    async def _spool_payload(
+        self,
+        storage_key: str | None,
+        storage_backend: str | None,
+        *,
+        suffix: str,
+    ) -> AsyncIterator[SpooledFile]:
+        """Stream one job payload into a temporary file for the parsers.
+
+        The object is read in bounded chunks with provider-safe error
+        translation, including failures in the middle of the body. The
+        temporary file is removed when the context exits.
+        """
         if storage_key is None:
             raise FileNotFoundError("The job payload is missing.")
         try:
-            return await self.storage.read(storage_key, backend=storage_backend)
+            stream = await self.storage.open_stream(storage_key, backend=storage_backend)
         except StorageObjectMissingError as exc:
             raise FileNotFoundError("The job payload is missing.") from exc
         except (StorageUnavailableError, StorageError, OSError) as exc:
             raise FileStorageUnavailableError() from exc
+        try:
+            async with spool_stream(_payload_chunks(stream), suffix=suffix) as spooled:
+                yield spooled
+        finally:
+            await stream.aclose()
 
     async def _delete_payload(
         self,
@@ -1073,6 +1101,7 @@ class IngestWorker:
             self._report_progress_forever(progress),
             name=f"ingest-progress-{job_id}",
         )
+        spools = AsyncExitStack()
         try:
             if job.source_kind == INGEST_SOURCE_REINGEST:
                 if job.source_file_id is None:
@@ -1091,14 +1120,23 @@ class IngestWorker:
                         expected_path=job.path,
                     )
                 # The source original is shared with the current file version;
-                # read it after the locking transaction closes.
-                data = await source_service.read_reingest_bytes(source)
+                # spool it to a temporary file after the locking transaction
+                # closes. The parsers read that file, never a whole buffer.
+                spooled = await spools.enter_async_context(
+                    source_service.spool_reingest_source(source)
+                )
                 storage_key = source.storage_key
                 storage_backend = source.storage_backend
                 occurred_at = source.created_at
                 force_vision = True
             else:
-                data = await self._read_payload(job.storage_key, job.storage_backend)
+                spooled = await spools.enter_async_context(
+                    self._spool_payload(
+                        job.storage_key,
+                        job.storage_backend,
+                        suffix=extension(job.path),
+                    )
+                )
                 storage_key = job.storage_key
                 storage_backend = job.storage_backend
                 occurred_at = job.occurred_at
@@ -1116,7 +1154,7 @@ class IngestWorker:
                 extracted = await file_service.prepare_job_document(
                     source_kind=job.source_kind,
                     path=job.path,
-                    data=data,
+                    source=spooled.path,
                     force_vision=force_vision,
                 )
                 # Announce chunking before chunk_text starts. announce() moves
@@ -1137,7 +1175,7 @@ class IngestWorker:
 
                 file_schema = await file_service.ingest_extracted(
                     path=job.path,
-                    data=data,
+                    original=spooled,
                     extracted=extracted,
                     mime_type=job.mime_type,
                     storage_key=storage_key,
@@ -1148,6 +1186,8 @@ class IngestWorker:
                     checkpoint=checkpoint,
                 )
             staged_file_id = file_schema.id
+            # Extraction and thumbnails are done; drop the temporary file now.
+            await spools.aclose()
 
             await progress.announce(
                 file_id=file_schema.id,
@@ -1204,6 +1244,7 @@ class IngestWorker:
                 progress.file_id or staged_file_id,
             )
         finally:
+            await spools.aclose()
             reporter.cancel()
             with suppress(asyncio.CancelledError):
                 await reporter
@@ -1282,6 +1323,19 @@ class IngestWorker:
             stage_unit=None,
             finished_at=utcnow(),
         )
+
+
+async def _payload_chunks(stream: ByteStream) -> AsyncIterator[bytes]:
+    """Translate a storage failure in the middle of a payload body."""
+    try:
+        async for chunk in stream:
+            yield chunk
+    except StorageObjectMissingError as exc:
+        raise FileNotFoundError("The job payload is missing.") from exc
+    except (StorageUnavailableError, StorageError, OSError) as exc:
+        raise FileStorageUnavailableError() from exc
+    finally:
+        await stream.aclose()
 
 
 __all__ = [

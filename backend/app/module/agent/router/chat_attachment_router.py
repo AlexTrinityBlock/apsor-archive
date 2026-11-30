@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -12,6 +13,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import StreamingResponse
 
 from app.dependency.auth import require_stateless_authenticated
 from app.infrastructure.config.settings import Settings
@@ -25,6 +27,8 @@ from app.module.agent.schema.chat_attachment_schema import (
     AgentChatAttachmentSchema,
 )
 from app.module.agent.service.chat_attachment_service import ChatAttachmentService
+from app.shared.byte_stream import STREAM_CHUNK_BYTES
+from app.shared.spooled_file import bounded_chunks
 from app.shared.types.list_response import ListResponseSchema
 
 router = APIRouter(
@@ -58,9 +62,10 @@ async def upload_chat_attachment(
     settings: Settings = Depends(get_app_settings),
 ) -> AgentChatAttachmentSchema:
     """Store one pasted image in the account's temporary chat area."""
-    data = await file.read(settings.chat_attachment_max_bytes + 1)
+    # Streamed to a temporary file in chunks; the limit is enforced while
+    # streaming and only the decoded image is ever held in memory.
     return await service.upload(
-        data=data,
+        chunks=bounded_chunks(file.read, settings.chat_attachment_max_bytes, STREAM_CHUNK_BYTES),
         file_name=file.filename,
         content_type=file.content_type,
         client_token=client_token,
@@ -130,10 +135,13 @@ async def get_chat_attachment_content(
 ) -> Response:
     """Return one live image to its owner."""
     content = await service.content(attachment_id)
-    return Response(
-        content=content.data,
+    cleanup = BackgroundTasks()
+    cleanup.add_task(content.stream.aclose)
+    return StreamingResponse(
+        content.stream,
         media_type=content.mime_type,
-        headers=_IMAGE_HEADERS,
+        headers={**_IMAGE_HEADERS, "Content-Length": str(content.stream.content_length)},
+        background=cleanup,
     )
 
 

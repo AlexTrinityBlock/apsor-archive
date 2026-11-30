@@ -1,9 +1,10 @@
 # File storage
 
-Original uploads are stored behind `FileStorageProtocol`: whole-buffer `save`,
-`read`, and `delete`, plus the streaming `save_stream`, `open_stream`, and
-`size`. The infrastructure package mirrors that contract in
-`storage_protocol.py`, so adapters and the router never import a module package.
+Original uploads are stored behind `FileStorageProtocol`, which only moves
+bytes in chunks: `save_stream`, `open_stream`, `size`, and `delete`. The
+infrastructure package's `storage_protocol.py` additionally keeps the
+whole-buffer `save` and `read` for the few callers listed below, so adapters and
+the router never import a module package.
 
 - `local_storage.py` keeps bytes under `APSOR_DATA_DIR`.
 - `s3_storage.py` stores bytes in any private S3-compatible bucket (the bundled
@@ -38,9 +39,21 @@ Every adapter also implements chunked transfers, with types from
   missing key fails before a response starts) and returns a `ByteStream` that
   reads 1 MiB chunks lazily. Ranges are inclusive and use a seek on disk or a
   native `Range` header on object storage. `size(key)` returns the stored size.
-- `save`/`read` remain for callers that need a whole buffer (the ingestion
-  parsers, chat images, companion frames, migration scripts). `save` uses the
-  streaming path internally, so a large buffer is also uploaded in parts.
+  A range outside the object raises `StorageRangeNotSatisfiableError` (S3
+  `InvalidRange` / HTTP 416, or an out-of-bounds seek on disk) carrying the
+  object size when the backend reported it.
+- `save`/`read` remain only for callers that need a whole buffer: the agent
+  turn, which sends attached chat images inline to the provider, and the
+  one-off storage migration scripts. `save` uses the streaming path internally,
+  so a large buffer is also uploaded in parts.
+
+Whole-file parsers never call `read`. `app/shared/spooled_file.py` provides
+`spool_stream`, which writes an `open_stream` (or an upload) chunk by chunk to a
+private temporary file, computes its size and SHA-256 on the way, optionally
+enforces a byte limit, and deletes the file when its context exits. Parsers
+take a `BinarySource` (a path or small `bytes`), so PDFium, pypdf,
+python-docx, python-pptx, calamine, openpyxl, `zipfile`, and Pillow open the
+spooled path directly.
 
 Peak memory per transfer is one chunk on local disk and about one part (plus
 one chunk) on object storage, independent of the file size.
@@ -49,7 +62,7 @@ Callers that have a database row use the row value explicitly:
 
 ```python
 storage = router.take(file.storage_backend)
-data = await storage.read(file.storage_key)
+stream = await storage.open_stream(file.storage_key)
 ```
 
 `router.default_backend` is the value to persist with a new `storage_key`.
@@ -81,6 +94,9 @@ alongside PostgreSQL, the data directory, and the separate Fernet key.
 `storage_errors.py` exposes provider-safe errors:
 
 - `StorageObjectMissingError` for `NoSuchKey` / HTTP 404.
+- `StorageRangeNotSatisfiableError` for `InvalidRange` / HTTP 416; the
+  knowledge slice turns it into `416 range_not_satisfiable` with
+  `Content-Range: bytes */size`.
 - `StorageUnavailableError` for credentials, permissions, missing buckets,
   timeouts, throttling, and every other botocore failure.
 - `StorageConfigurationError` when a requested backend is not configured.

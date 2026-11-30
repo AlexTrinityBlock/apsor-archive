@@ -25,6 +25,19 @@ class StorageObjectMissingError(StorageError):
         super().__init__("The stored object was not found.")
 
 
+class StorageRangeNotSatisfiableError(StorageError):
+    """The requested byte range lies outside the stored object.
+
+    S3-compatible stores answer such a ranged GET with ``InvalidRange`` (HTTP
+    416). ``size`` is the object's total size when the backend reported it,
+    so an HTTP layer can answer with ``Content-Range: bytes */size``.
+    """
+
+    def __init__(self, size: int | None = None) -> None:
+        super().__init__("The requested byte range is outside the stored object.")
+        self.size = size
+
+
 class StorageUnavailableError(StorageError):
     """The backend could not be reached or rejected the request.
 

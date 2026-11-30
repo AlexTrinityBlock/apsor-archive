@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import logging
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -54,6 +54,8 @@ from app.module.companion.schema.companion_schema import (
     CompanionUpdateSchema,
 )
 from app.module.companion.service.companion_frame_image import EncodedFrame, encode_frame
+from app.shared.byte_stream import ByteStream, StreamLimitExceeded, iterate_bytes
+from app.shared.spooled_file import spool_stream
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -63,9 +65,9 @@ API_PREFIX = "/api/v1/companions"
 
 @dataclass(frozen=True)
 class FrameUpload:
-    """One uploaded file as read from the request (size-capped by the router)."""
+    """One uploaded file as a chunk stream (read at most limit + 1 bytes)."""
 
-    data: bytes
+    chunks: AsyncIterator[bytes]
 
 
 @dataclass(frozen=True)
@@ -79,9 +81,9 @@ class FrameMeta:
 
 @dataclass(frozen=True)
 class FrameImage:
-    """One stored frame's bytes and cache metadata."""
+    """One stored frame opened as a chunk stream, plus its cache metadata."""
 
-    data: bytes
+    stream: ByteStream
     meta: FrameMeta
 
 
@@ -165,11 +167,6 @@ class CompanionService:
             raise CompanionInvalidError("Upload at least one image.")
         if len(uploads) > MAX_FILES_PER_UPLOAD:
             raise CompanionFrameLimitError(MAX_FRAMES_PER_ACTION)
-        for upload in uploads:
-            if not upload.data:
-                raise CompanionFrameUnsupportedError()
-            if len(upload.data) > MAX_FRAME_UPLOAD_BYTES:
-                raise CompanionFrameTooLargeError(MAX_FRAME_UPLOAD_BYTES)
 
         existing = [
             frame
@@ -179,9 +176,11 @@ class CompanionService:
         if len(existing) + len(uploads) > MAX_FRAMES_PER_ACTION:
             raise CompanionFrameLimitError(MAX_FRAMES_PER_ACTION)
 
+        # Each upload is streamed to a temporary file under the size limit and
+        # decoded from there; only the small re-encoded frames are kept.
         encoded: list[EncodedFrame] = []
         for upload in uploads:
-            encoded.append(await asyncio.to_thread(encode_frame, upload.data))
+            encoded.append(await self._encode_upload(upload))
 
         backend = self.storage.default_backend
         saved: list[tuple[str, str]] = []
@@ -196,7 +195,7 @@ class CompanionService:
                     frame.mime_type,
                 )
                 try:
-                    await self.storage.save(key, frame.data)
+                    await self.storage.save_stream(key, iterate_bytes(frame.data))
                 except (StorageError, OSError) as exc:
                     logger.warning(
                         "companion frame upload failed at storage user_id=%s reason=%s",
@@ -224,6 +223,16 @@ class CompanionService:
             await self._delete_objects(saved)
             raise
         return await self._read(companion)
+
+    @staticmethod
+    async def _encode_upload(upload: FrameUpload) -> EncodedFrame:
+        try:
+            async with spool_stream(upload.chunks, limit=MAX_FRAME_UPLOAD_BYTES) as spooled:
+                if spooled.size == 0:
+                    raise CompanionFrameUnsupportedError()
+                return await asyncio.to_thread(encode_frame, spooled.path)
+        except StreamLimitExceeded:
+            raise CompanionFrameTooLargeError(MAX_FRAME_UPLOAD_BYTES) from None
 
     async def delete_frame(self, companion_id: int, frame_id: int) -> None:
         companion = await self._require_companion(companion_id)
@@ -268,12 +277,15 @@ class CompanionService:
         if frame is None:
             raise CompanionFrameNotFoundError(frame_id)
         try:
-            data = await self.storage.read(frame.storage_key, backend=frame.storage_backend)
-        except StorageObjectMissingError as exc:
+            stream = await self.storage.open_stream(
+                frame.storage_key,
+                backend=frame.storage_backend,
+            )
+        except (StorageObjectMissingError, FileNotFoundError) as exc:
             raise CompanionFrameNotFoundError(frame_id) from exc
         except (StorageError, OSError) as exc:
             raise CompanionStorageError() from exc
-        return FrameImage(data=data, meta=_frame_meta(frame))
+        return FrameImage(stream=stream, meta=_frame_meta(frame))
 
     async def frame_meta(self, companion_id: int, frame_id: int) -> FrameMeta:
         """Return the frame's cache identity without reading its bytes."""

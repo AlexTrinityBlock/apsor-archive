@@ -7,6 +7,7 @@ import logging
 import mimetypes
 import zipfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -24,6 +25,7 @@ from sqlalchemy.exc import IntegrityError
 from app.infrastructure.files.storage_errors import (
     StorageError,
     StorageObjectMissingError,
+    StorageRangeNotSatisfiableError,
     StorageUnavailableError,
 )
 from app.module.knowledge.domain.chunking_domain import chunk_text
@@ -72,6 +74,7 @@ from app.module.knowledge.exception.domain_error import (
     ChatUsageLimitExceededError,
     EmptyContentError,
     FileContentUnavailableError,
+    FileRangeNotSatisfiableError,
     FileRecordNotFoundError,
     FileStorageUnavailableError,
     FileThumbnailNotFoundError,
@@ -135,7 +138,22 @@ from app.module.knowledge.service.thumbnail_renderer import (
     render_thumbnail,
 )
 from app.module.knowledge.service.zip_stream import ZipEntry
-from app.shared.byte_stream import ByteStream, SavedObject, iterate_bytes
+from app.shared.byte_stream import (
+    ByteStream,
+    SavedObject,
+    StreamLimitExceeded,
+    iterate_bytes,
+)
+from app.shared.spooled_file import (
+    BinarySource,
+    SpooledFile,
+    file_chunks,
+    native_source,
+    open_binary,
+    read_binary,
+    source_size,
+    spool_stream,
+)
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -316,13 +334,8 @@ class FileService:
         await self.cache.bump_version(user_version_scope(self.user_id))
 
     async def _storage_save(self, key: str, data: bytes) -> None:
-        """Write a new original, translating provider failures into a safe 503."""
-        try:
-            await self.storage.save(key, data, backend=self.storage.default_backend)
-        except StorageObjectMissingError as exc:  # pragma: no cover - defensive
-            raise FileStorageUnavailableError() from exc
-        except (StorageUnavailableError, StorageError, OSError) as exc:
-            raise FileStorageUnavailableError() from exc
+        """Write a small in-memory original (direct text) as a chunk stream."""
+        await self._storage_save_stream(key, iterate_bytes(data))
 
     async def _storage_save_stream(self, key: str, chunks: AsyncIterator[bytes]) -> SavedObject:
         """Stream a new original into storage; provider failures become a safe 503."""
@@ -344,21 +357,6 @@ class FileService:
         await self._storage_save(storage_key, data)
         return storage_key, self.storage.default_backend
 
-    async def _storage_read(
-        self,
-        key: str,
-        *,
-        backend: str | None,
-        file_id: int,
-    ) -> bytes:
-        """Read one original; a missing object becomes ``file_content_unavailable``."""
-        try:
-            return await self.storage.read(key, backend=backend)
-        except (StorageObjectMissingError, FileNotFoundError) as exc:
-            raise FileContentUnavailableError(file_id) from exc
-        except (StorageUnavailableError, StorageError, OSError) as exc:
-            raise FileStorageUnavailableError() from exc
-
     async def _storage_open(
         self,
         key: str,
@@ -373,8 +371,48 @@ class FileService:
             return await self.storage.open_stream(key, backend=backend, start=start, end=end)
         except (StorageObjectMissingError, FileNotFoundError) as exc:
             raise FileContentUnavailableError(file_id) from exc
+        except StorageRangeNotSatisfiableError as exc:
+            raise FileRangeNotSatisfiableError(file_id, exc.size) from exc
         except (StorageUnavailableError, StorageError, OSError) as exc:
             raise FileStorageUnavailableError() from exc
+
+    @staticmethod
+    async def _mapped_chunks(stream: ByteStream, file_id: int) -> AsyncIterator[bytes]:
+        """Re-raise a failure in the middle of a stored stream as a domain error."""
+        try:
+            async for chunk in stream:
+                yield chunk
+        except (StorageObjectMissingError, FileNotFoundError) as exc:
+            raise FileContentUnavailableError(file_id) from exc
+        except (StorageUnavailableError, StorageError, OSError) as exc:
+            raise FileStorageUnavailableError() from exc
+        finally:
+            await stream.aclose()
+
+    @asynccontextmanager
+    async def spool_original(
+        self,
+        key: str,
+        *,
+        backend: str | None,
+        file_id: int,
+        suffix: str = "",
+    ) -> AsyncIterator[SpooledFile]:
+        """Stream one stored original into a temporary file for a parser.
+
+        The object is read in bounded chunks and written to disk; parsers then
+        open the file by path. The temporary file is removed when the context
+        exits, whatever the outcome.
+        """
+        stream = await self._storage_open(key, backend=backend, file_id=file_id)
+        try:
+            async with spool_stream(
+                self._mapped_chunks(stream, file_id),
+                suffix=suffix,
+            ) as spooled:
+                yield spooled
+        finally:
+            await stream.aclose()
 
     async def _storage_delete_quietly(self, key: str, *, backend: str | None) -> None:
         """Best-effort cleanup that never masks the original ingestion failure."""
@@ -489,7 +527,7 @@ class FileService:
         return f"users/{user_id}/files/{uuid4().hex[:2]}/{uuid4().hex}{suffix}"
 
     @staticmethod
-    def _pdf_text(data: bytes, tracker: ProgressTracker | None = None) -> str:
+    def _pdf_text(source: BinarySource, tracker: ProgressTracker | None = None) -> str:
         """Extract PDF text synchronously; callers run this in a thread.
 
         One page is one progress unit. The tracker is advanced only after a
@@ -497,18 +535,26 @@ class FileService:
         still being decoded.
         """
         try:
-            reader = PdfReader(BytesIO(data))
-            total = len(reader.pages)
-            if tracker is not None:
-                tracker.begin(PHASE_PARSING, total, "page")
-            pages: list[str] = []
-            for page in reader.pages:
-                pages.append(page.extract_text() or "")
+            # pypdf reads pages lazily from the open file, so it stays open
+            # for the whole extraction.
+            with open_binary(source) as stream:
+                reader = PdfReader(stream)
+                total = len(reader.pages)
                 if tracker is not None:
-                    tracker.advance()
+                    tracker.begin(PHASE_PARSING, total, "page")
+                pages: list[str] = []
+                for page in reader.pages:
+                    pages.append(page.extract_text() or "")
+                    if tracker is not None:
+                        tracker.advance()
             return "\n\n".join(page for page in pages if page.strip())
         except Exception:
             return ""
+
+    @staticmethod
+    def _decode_source(source: BinarySource) -> str:
+        """Decode a text original; decoding needs the complete buffer."""
+        return FileService._decode_text(read_binary(source))
 
     @staticmethod
     def _decode_text(data: bytes) -> str:
@@ -594,7 +640,7 @@ class FileService:
         )
 
     @staticmethod
-    def _render_pdf_pages(data: bytes, max_pages: int) -> list[bytes]:
+    def _render_pdf_pages(source: BinarySource, max_pages: int) -> list[bytes]:
         """Render PDF pages to PNG bytes; callers run this in a thread.
 
         PDFium is not thread-safe across threads, even for different documents,
@@ -604,7 +650,8 @@ class FileService:
         """
         images: list[bytes] = []
         with _PDFIUM_RENDER_LOCK:
-            pdf = pdfium.PdfDocument(data)
+            # A path lets PDFium load the document from disk itself.
+            pdf = pdfium.PdfDocument(native_source(source))
             try:
                 for index in range(min(len(pdf), max_pages)):
                     bitmap = pdf[index].render(scale=2.0)
@@ -652,7 +699,7 @@ class FileService:
 
     async def _vision_pdf(
         self,
-        data: bytes,
+        source: BinarySource,
     ) -> tuple[str, str | None, list[str], str, RenderedVisionPrompt]:
         """Render up to N PDF pages and extract text, tables, and a layout note."""
         rendered = self._vision_prompts["document"]
@@ -666,7 +713,7 @@ class FileService:
         try:
             pages = await self._run_cpu(
                 self._render_pdf_pages,
-                data,
+                source,
                 self.vision_max_pages,
             )
             # Rendering stays coarse; one rendered page is one vision unit.
@@ -715,14 +762,15 @@ class FileService:
         )
 
     @staticmethod
-    def _docx_text(data: bytes, tracker: ProgressTracker | None = None) -> str:
+    def _docx_text(source: BinarySource, tracker: ProgressTracker | None = None) -> str:
         """Read paragraphs and table rows, one progress unit per rendered line.
 
         DOCX is text-only when vision is unnecessary; the paragraph/row count is
         known after the document parses, so the render stays coarse while the
         per-unit advances are exact.
         """
-        document = Document(BytesIO(data))
+        with open_binary(source) as stream:
+            document = Document(stream)
         paragraphs = [
             paragraph.text for paragraph in document.paragraphs if paragraph.text.strip()
         ]
@@ -746,9 +794,9 @@ class FileService:
         return "\n".join(parts)
 
     @staticmethod
-    def _docx_images(data: bytes) -> list[tuple[bytes, str]]:
+    def _docx_images(source: BinarySource) -> list[tuple[bytes, str]]:
         images: list[tuple[bytes, str]] = []
-        with zipfile.ZipFile(BytesIO(data)) as archive:
+        with open_binary(source) as stream, zipfile.ZipFile(stream) as archive:
             for name in archive.namelist():
                 if not name.startswith("word/media/"):
                     continue
@@ -810,7 +858,7 @@ class FileService:
         ]
 
     @staticmethod
-    def _pptx_text(data: bytes, tracker: ProgressTracker | None = None) -> str:
+    def _pptx_text(source: BinarySource, tracker: ProgressTracker | None = None) -> str:
         """Read slide text frames, tables, grouped shapes, and speaker notes.
 
         One slide is one progress unit. The slide count is known once the
@@ -818,7 +866,8 @@ class FileService:
         contributes no text, and a slide's ``[Slide N]`` marker is emitted only
         when that slide produced content.
         """
-        presentation = Presentation(BytesIO(data))
+        with open_binary(source) as stream:
+            presentation = Presentation(stream)
         slides = list(presentation.slides)
         if tracker is not None:
             tracker.begin(PHASE_PARSING, len(slides), "slide")
@@ -836,10 +885,10 @@ class FileService:
         return "\n".join(parts)
 
     @staticmethod
-    def _pptx_images(data: bytes) -> list[tuple[bytes, str]]:
+    def _pptx_images(source: BinarySource) -> list[tuple[bytes, str]]:
         """Read embedded PPTX media in package order, mirroring DOCX media."""
         images: list[tuple[bytes, str]] = []
-        with zipfile.ZipFile(BytesIO(data)) as archive:
+        with open_binary(source) as stream, zipfile.ZipFile(stream) as archive:
             for name in archive.namelist():
                 if not name.startswith("ppt/media/"):
                     continue
@@ -909,20 +958,23 @@ class FileService:
     async def _extract_document(
         self,
         path: str,
-        data: bytes,
+        source: BinarySource,
         *,
         force_vision: bool = False,
     ) -> ExtractedDocument:
         """Extract text; use vision when required or explicitly forced.
 
-        ``force_vision`` is used by re-ingest so a text-based PDF or DOCX still
-        applies the current prompt. Images are always extracted with vision when
-        a provider is configured.
+        ``source`` is normally a spooled temporary file: PDF, DOCX, PPTX,
+        spreadsheet, and thumbnail parsers open it by path. Only plain text
+        (which must be decoded whole) and images sent to a vision provider are
+        read into memory. ``force_vision`` is used by re-ingest so a text-based
+        PDF or DOCX still applies the current prompt. Images are always
+        extracted with vision when a provider is configured.
         """
         suffix = extension(path)
         file_name_value = file_name(path)
         if suffix in TEXT_EXTENSIONS:
-            text = await self._run_cpu(self._decode_text, data)
+            text = await self._run_cpu(self._decode_source, source)
             analysis = await self._analyze_text(
                 text,
                 file_name_value=file_name_value,
@@ -949,7 +1001,7 @@ class FileService:
             )
             text = await self._run_cpu(
                 extract_spreadsheet_text,
-                data,
+                source,
                 suffix,
                 spreadsheet_max_chars,
             )
@@ -968,7 +1020,7 @@ class FileService:
                 ai_tags=analysis.tags,
             )
         if suffix == ".pdf":
-            text = await self._run_cpu(self._pdf_text, data, self.progress_tracker)
+            text = await self._run_cpu(self._pdf_text, source, self.progress_tracker)
             analysis = await self._analyze_text(
                 text,
                 file_name_value=file_name_value,
@@ -987,7 +1039,7 @@ class FileService:
                     tags,
                     document_type,
                     rendered,
-                ) = await self._vision_pdf(data)
+                ) = await self._vision_pdf(source)
                 combined = "\n\n".join(part for part in (text.strip(), vision_text) if part)
                 if not combined:
                     raise EmptyContentError()
@@ -1012,7 +1064,7 @@ class FileService:
             )
         if suffix == ".docx":
             try:
-                text = await self._run_cpu(self._docx_text, data, self.progress_tracker)
+                text = await self._run_cpu(self._docx_text, source, self.progress_tracker)
             except Exception as exc:
                 raise EmptyContentError() from exc
             analysis = await self._analyze_text(
@@ -1024,7 +1076,7 @@ class FileService:
                 force_vision or not analysis.has_meaningful_text or analysis.use_vision
             )
             if needs_vision and self.vision_extractor.configured:
-                images = await self._run_cpu(self._docx_images, data)
+                images = await self._run_cpu(self._docx_images, source)
                 if images:
                     (
                         vision_text,
@@ -1056,7 +1108,7 @@ class FileService:
             )
         if suffix == ".pptx":
             try:
-                text = await self._run_cpu(self._pptx_text, data, self.progress_tracker)
+                text = await self._run_cpu(self._pptx_text, source, self.progress_tracker)
             except Exception as exc:
                 raise EmptyContentError() from exc
             analysis = await self._analyze_text(
@@ -1068,7 +1120,7 @@ class FileService:
                 force_vision or not analysis.has_meaningful_text or analysis.use_vision
             )
             if needs_vision and self.vision_extractor.configured:
-                images = await self._run_cpu(self._pptx_images, data)
+                images = await self._run_cpu(self._pptx_images, source)
                 if images:
                     (
                         vision_text,
@@ -1115,8 +1167,10 @@ class FileService:
                     ai_tags=[],
                 )
             rendered = self._vision_prompts["image"]
+            # The provider receives the image inline, so it is read whole here.
+            image_bytes = await self._run_cpu(read_binary, source)
             vision = await self.vision_extractor.extract(
-                data,
+                image_bytes,
                 {
                     ".jpg": "image/jpeg",
                     ".jpeg": "image/jpeg",
@@ -1195,7 +1249,9 @@ class FileService:
         self,
         *,
         path: str,
-        data: bytes,
+        original: BinarySource | None,
+        size_bytes: int,
+        content_hash: str,
         text: str,
         mime_type: str,
         storage_key: str | None,
@@ -1213,6 +1269,11 @@ class FileService:
         checkpoint: IngestCheckpoint | None = None,
     ) -> FileSchema:
         """Chunk, stage or publish a file version, and index its chunks.
+
+        ``original`` is the stored original as a spooled file (or a small
+        buffer) for the thumbnail renderer; ``None`` means "render from the
+        stored object only if no reusable thumbnail exists", which a copy uses.
+        ``size_bytes``/``content_hash`` describe the stored original.
 
         The synchronous API keeps ``publish=True``: old rows stop being current
         before the new version is inserted. The durable worker passes
@@ -1256,8 +1317,8 @@ class FileService:
                 file_name=file_name(path),
                 extension=extension(path),
                 mime_type=mime_type,
-                size_bytes=len(data),
-                content_hash=hashlib.sha256(data).hexdigest(),
+                size_bytes=size_bytes,
+                content_hash=content_hash,
                 storage_key=storage_key,
                 storage_backend=resolved_backend,
                 ai_summary=ai_summary,
@@ -1277,7 +1338,7 @@ class FileService:
         )
 
         await self._ensure_parent_folder(path)
-        thumbnail = await self._create_thumbnail(file, data)
+        thumbnail = await self._create_thumbnail(file, original)
 
         if checkpoint is not None:
             await checkpoint()
@@ -1298,7 +1359,7 @@ class FileService:
     async def _create_thumbnail(
         self,
         file: FileModel,
-        data: bytes,
+        source: BinarySource | None,
     ) -> ThumbnailMeta | None:
         """Render or reuse the thumbnail for a freshly inserted file version.
 
@@ -1320,18 +1381,51 @@ class FileService:
             target_file_id=file.id,
         ):
             return (await repository.meta_for([file.id])).get(file.id)
-        return await self._render_and_store_thumbnail(file, data)
+        if source is None:
+            return await self._render_thumbnail_from_storage(file, decorative=True)
+        return await self._render_and_store_thumbnail(file, source)
+
+    async def _render_thumbnail_from_storage(
+        self,
+        file: FileModel,
+        *,
+        decorative: bool = False,
+    ) -> ThumbnailMeta | None:
+        """Spool the stored original to a temporary file and render from it.
+
+        A missing original is recorded as a failure. With ``decorative`` (a
+        copy that just wrote the object), an unavailable backend only skips the
+        thumbnail; otherwise it propagates so the backfill retries later.
+        """
+        if not file.storage_key:
+            return None
+        try:
+            async with self.spool_original(
+                file.storage_key,
+                backend=file.storage_backend,
+                file_id=file.id,
+                suffix=file.extension,
+            ) as spooled:
+                return await self._render_and_store_thumbnail(file, spooled.path)
+        except FileContentUnavailableError:
+            await self._store_thumbnail_failure(file.id, "original_missing")
+            return None
+        except FileStorageUnavailableError:
+            if not decorative:
+                raise
+            logger.warning("Thumbnail skipped for file_id=%s: storage unavailable", file.id)
+            return None
 
     async def _render_and_store_thumbnail(
         self,
         file: FileModel,
-        data: bytes,
+        source: BinarySource,
     ) -> ThumbnailMeta | None:
         repository = self.thumbnail_repository
         if repository is None:
             return None
         try:
-            rendered = await self._run_cpu(self.thumbnail_renderer, data, file.extension)
+            rendered = await self._run_cpu(self.thumbnail_renderer, source, file.extension)
         except asyncio.CancelledError:
             raise
         except ThumbnailRenderError as exc:
@@ -1410,16 +1504,7 @@ class FileService:
             target_file_id=file.id,
         ):
             return True
-        try:
-            data = await self._storage_read(
-                file.storage_key,
-                backend=file.storage_backend,
-                file_id=file.id,
-            )
-        except FileContentUnavailableError:
-            await self._store_thumbnail_failure(file.id, "original_missing")
-            return True
-        await self._render_and_store_thumbnail(file, data)
+        await self._render_thumbnail_from_storage(file)
         return True
 
     async def read_thumbnail(self, file_id: int) -> ThumbnailBytes:
@@ -1438,7 +1523,7 @@ class FileService:
         self,
         *,
         path: str,
-        data: bytes,
+        original: SpooledFile,
         extracted: ExtractedDocument,
         mime_type: str,
         storage_key: str | None,
@@ -1451,7 +1536,9 @@ class FileService:
         """Persist an already-extracted document through the shared pipeline."""
         return await self._ingest(
             path=path,
-            data=data,
+            original=original.path,
+            size_bytes=original.size,
+            content_hash=original.sha256,
             text=extracted.text,
             mime_type=mime_type,
             storage_key=storage_key,
@@ -1583,19 +1670,23 @@ class FileService:
             raise AiNotConfiguredError()
         return self._reingest_source(file)
 
-    async def read_reingest_bytes(self, source: ReingestSource) -> bytes:
-        """Read the shared source original without owning or deleting it."""
-        return await self._storage_read(
+    def spool_reingest_source(
+        self,
+        source: ReingestSource,
+    ) -> AbstractAsyncContextManager[SpooledFile]:
+        """Spool the shared source original without owning or deleting it."""
+        return self.spool_original(
             source.storage_key,
             backend=source.storage_backend,
             file_id=source.file_id,
+            suffix=source.extension,
         )
 
     async def extract_upload(
         self,
         *,
         path: str,
-        data: bytes,
+        source: BinarySource,
         force_vision: bool = False,
     ) -> ExtractedDocument:
         """Validate and extract one uploaded document for a queued job."""
@@ -1603,21 +1694,22 @@ class FileService:
         suffix = extension(normalized)
         if suffix not in ALLOWED_EXTENSIONS:
             raise UnsupportedFileTypeError(suffix)
-        if len(data) > self.max_upload_bytes:
-            raise FileTooLargeError(len(data), self.max_upload_bytes)
-        return await self._extract_document(normalized, data, force_vision=force_vision)
+        size = await self._run_cpu(source_size, source)
+        if size > self.max_upload_bytes:
+            raise FileTooLargeError(size, self.max_upload_bytes)
+        return await self._extract_document(normalized, source, force_vision=force_vision)
 
     async def prepare_job_document(
         self,
         *,
         source_kind: str,
         path: str,
-        data: bytes,
+        source: BinarySource,
         force_vision: bool = False,
     ) -> ExtractedDocument:
         """Extract the payload referenced by a durable ingestion job."""
         if source_kind == "text":
-            text = await self._run_cpu(self._decode_text, data)
+            text = await self._run_cpu(self._decode_source, source)
             return ExtractedDocument(
                 text=text,
                 document_type=extension(path).lstrip(".") or "text",
@@ -1625,7 +1717,7 @@ class FileService:
                 ai_summary=None,
                 ai_tags=[],
             )
-        return await self.extract_upload(path=path, data=data, force_vision=force_vision)
+        return await self.extract_upload(path=path, source=source, force_vision=force_vision)
 
     async def ingest_text(
         self,
@@ -1647,7 +1739,9 @@ class FileService:
         try:
             return await self._ingest(
                 path=normalized,
-                data=encoded,
+                original=encoded,
+                size_bytes=len(encoded),
+                content_hash=hashlib.sha256(encoded).hexdigest(),
                 text=content,
                 mime_type=mime_type,
                 storage_key=storage_key,
@@ -1687,7 +1781,9 @@ class FileService:
         try:
             return await self._ingest(
                 path=file.raw_file_path,
-                data=encoded_content,
+                original=encoded_content,
+                size_bytes=len(encoded_content),
+                content_hash=hashlib.sha256(encoded_content).hexdigest(),
                 text=content,
                 mime_type=mime_type,
                 storage_key=storage_key,
@@ -1709,28 +1805,57 @@ class FileService:
         self,
         *,
         path: str,
-        data: bytes,
+        chunks: AsyncIterator[bytes],
         content_type: str | None,
         occurred_at: datetime | None = None,
     ) -> FileSchema:
-        """Create or version an uploaded file and index its extracted text."""
+        """Create or version an uploaded file and index its extracted text.
+
+        The upload is streamed to a temporary file under the upload limit (the
+        first chunk past it fails with ``file_too_large``), extracted from that
+        file, and then streamed into storage. The original is never held in
+        memory as a whole.
+        """
         normalized = self._normalized_path(path)
         suffix = extension(normalized)
         if suffix not in ALLOWED_EXTENSIONS:
             raise UnsupportedFileTypeError(suffix)
-        if len(data) > self.max_upload_bytes:
-            raise FileTooLargeError(len(data), self.max_upload_bytes)
+        try:
+            async with spool_stream(
+                chunks,
+                suffix=suffix,
+                limit=self.max_upload_bytes,
+            ) as spooled:
+                return await self._ingest_spooled_upload(
+                    normalized,
+                    spooled,
+                    content_type=content_type,
+                    occurred_at=occurred_at,
+                )
+        except StreamLimitExceeded as exc:
+            raise FileTooLargeError(exc.seen, self.max_upload_bytes) from None
 
-        extracted = await self._extract_document(normalized, data)
+    async def _ingest_spooled_upload(
+        self,
+        normalized: str,
+        spooled: SpooledFile,
+        *,
+        content_type: str | None,
+        occurred_at: datetime | None,
+    ) -> FileSchema:
+        suffix = extension(normalized)
+        extracted = await self._extract_document(normalized, spooled.path)
         mime_type = (
             content_type or mimetypes.guess_type(normalized)[0] or "application/octet-stream"
         )
         storage_key = self._new_storage_key(suffix)
-        await self._storage_save(storage_key, data)
+        saved = await self._storage_save_stream(storage_key, file_chunks(spooled.path))
         try:
             return await self._ingest(
                 path=normalized,
-                data=data,
+                original=spooled.path,
+                size_bytes=saved.size,
+                content_hash=saved.sha256,
                 text=extracted.text,
                 mime_type=mime_type,
                 storage_key=storage_key,
@@ -2111,23 +2236,33 @@ class FileService:
         if not text.strip():
             raise EmptyContentError()
 
+        storage_key = self._new_storage_key(source.extension)
+        storage_backend = self.storage.default_backend
         if source.storage_key is not None:
-            data = await self._storage_read(
+            # Copy the original object to object, one chunk at a time.
+            source_stream = await self._storage_open(
                 source.storage_key,
                 backend=source.storage_backend,
                 file_id=source.id,
             )
+            try:
+                saved = await self._storage_save_stream(storage_key, source_stream)
+            finally:
+                await source_stream.aclose()
         else:
-            data = text.encode("utf-8")
-
-        storage_key, storage_backend = await self.store_new_original(
-            data,
-            suffix=source.extension,
-        )
+            # Legacy text-only rows have no original; promote the merged chunks.
+            saved = await self._storage_save_stream(
+                storage_key,
+                iterate_bytes(text.encode("utf-8")),
+            )
         try:
+            # ``original=None``: the thumbnail is reused from the identical
+            # source, or rendered from the new stored object if it must be.
             return await self._ingest(
                 path=target,
-                data=data,
+                original=None,
+                size_bytes=saved.size,
+                content_hash=saved.sha256,
                 text=text,
                 mime_type=source.mime_type,
                 storage_key=storage_key,

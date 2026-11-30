@@ -50,6 +50,20 @@ class FileContentUnavailableError(KnowledgeError):
         super().__init__(f"File {file_id} has no stored original bytes.")
 
 
+class FileRangeNotSatisfiableError(KnowledgeError):
+    """A byte range of an original lies outside the stored object.
+
+    ``response_headers`` lets the shared error envelope answer with the
+    ``Content-Range: bytes */size`` header RFC 9110 asks for when the size is
+    known.
+    """
+
+    def __init__(self, file_id: int, size: int | None = None) -> None:
+        super().__init__(f"The requested byte range is outside file {file_id}.")
+        self.size = size
+        self.response_headers = {"Content-Range": f"bytes */{size}"} if size is not None else {}
+
+
 class FileThumbnailNotFoundError(KnowledgeError):
     """The file exists but has no ready thumbnail."""
 

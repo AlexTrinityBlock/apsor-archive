@@ -100,8 +100,11 @@ class StreamHasher:
         self._digest.update(chunk)
         self.size += len(chunk)
 
+    def hexdigest(self) -> str:
+        return self._digest.hexdigest()
+
     def result(self, key: str) -> SavedObject:
-        return SavedObject(key=key, size=self.size, sha256=self._digest.hexdigest())
+        return SavedObject(key=key, size=self.size, sha256=self.hexdigest())
 
 
 async def iterate_bytes(
