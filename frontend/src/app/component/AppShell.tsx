@@ -28,6 +28,7 @@ import { RouteFallback } from "./RouteFallback";
 import { routeLabelKey, workspaceSegment } from "./route-title";
 import { useToast } from "./Toast";
 import { BrandMark } from "./BrandMark";
+import { WorkModeFavicon } from "./WorkModeFavicon";
 
 
 interface NavItem {
@@ -494,6 +495,7 @@ export function AppShell() {
 
   return (
     <div className={railCollapsed ? "app-shell rail-collapsed" : "app-shell"}>
+      <WorkModeFavicon />
       <a className="skip-link" href="#main-content" inert={drawerOpen}>
         {t("core.nav.skipToArchive")}
       </a>

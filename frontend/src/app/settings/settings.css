@@ -3035,3 +3035,38 @@
     transition: none;
   }
 }
+
+/* Work mode (Interface tab): switch, a preview of the line icons, a note. */
+.work-mode-panel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.work-mode-panel__preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.work-mode-panel__glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  color: var(--mono-ink);
+  background: var(--mono-card-warm);
+  border: 0.7px solid var(--mono-grid);
+  border-radius: 50%;
+}
+
+.work-mode-panel__note {
+  margin: 0;
+  padding-top: 12px;
+  color: var(--mono-l3);
+  border-top: 0.7px solid var(--mono-grid);
+  font-size: 12px;
+  line-height: 1.55;
+}

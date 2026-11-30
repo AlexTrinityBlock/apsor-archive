@@ -4,6 +4,7 @@ import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { Panel } from "../../component/Panel";
 import { SwitchField } from "../../component/SwitchField";
+import { useWorkMode } from "../../hook/useWorkMode";
 import { useToast } from "../../component/Toast";
 import { useI18n, type TranslationKey } from "../../i18n";
 import {
@@ -235,6 +236,7 @@ function SizeSlider({
  */
 export function CompanionControls() {
   const { t } = useI18n();
+  const workMode = useWorkMode();
   const toast = useToast();
   const [preference, update] = useCompanionPreference();
   const catalog = useCompanionCatalog();
@@ -322,6 +324,11 @@ export function CompanionControls() {
               disabled={false}
               onChange={(enabled) => update({ enabled })}
             />
+            {workMode ? (
+              <p className="companions-look__work-mode" role="note">
+                {t("companion.settings.workModeActive")}
+              </p>
+            ) : null}
             <Segmented
               name="companion-size"
               legend={t("companion.page.sizeLegend")}
