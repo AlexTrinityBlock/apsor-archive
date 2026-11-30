@@ -20,6 +20,7 @@ from app.module.companion.domain.companion_domain import (
     MAX_SOURCE_PIXELS,
 )
 from app.module.companion.exception.domain_error import CompanionFrameUnsupportedError
+from app.shared.spooled_file import BinarySource, seekable_input
 
 _ACCEPTED_FORMATS = frozenset({"PNG", "JPEG", "WEBP", "AVIF"})
 _AVIF_QUALITY_STEPS = (60, 52, 44, 36, 28)
@@ -45,22 +46,26 @@ def avif_available() -> bool:
     return bool(features.check("avif"))
 
 
-def encode_frame(data: bytes, *, prefer_avif: bool | None = None) -> EncodedFrame:
+def encode_frame(source: BinarySource, *, prefer_avif: bool | None = None) -> EncodedFrame:
     """Return a frame that fits 384x576 and the encoded byte budget.
+
+    ``source`` is normally the path of a spooled upload: Pillow reads the
+    header first and decodes pixels from the file, so the raw upload is never
+    held in memory as a whole.
 
     Transparency is preserved. When the highest quality step is still too large,
     the quality is lowered first and then the image is shrunk until it fits.
     """
-    image = _decode(data)
+    image = _decode(source)
     use_avif = avif_available() if prefer_avif is None else prefer_avif
     if use_avif:
         return _fit(image, "image/avif", _AVIF_QUALITY_STEPS, _encode_avif)
     return _fit(image, "image/webp", _WEBP_QUALITY_STEPS, _encode_webp)
 
 
-def _decode(data: bytes) -> Image.Image:
+def _decode(source: BinarySource) -> Image.Image:
     try:
-        with Image.open(BytesIO(data)) as opened:
+        with Image.open(seekable_input(source)) as opened:
             image_format = (opened.format or "").upper()
             if image_format not in _ACCEPTED_FORMATS:
                 raise CompanionFrameUnsupportedError()

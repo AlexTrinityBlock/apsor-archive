@@ -38,6 +38,7 @@ from app.module.knowledge.exception.domain_error import EmptyContentError
 from app.module.knowledge.service.spreadsheet_guard import (
     validate_spreadsheet_archive,
 )
+from app.shared.spooled_file import BinarySource, open_binary, seekable_input
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ _ODS_INTER_TAG_WHITESPACE = re.compile(rb">\s+<")
 _FormulaMap = dict[tuple[int, int], str]
 
 
-def _ods_with_collapsed_whitespace(data: bytes) -> bytes:
+def _ods_with_collapsed_whitespace(source: BinarySource) -> bytes:
     """Rebuild an ODS archive with inter-tag whitespace removed from content.xml.
 
     Some writers pretty-print ``content.xml`` between tags, which calamine's ODS
@@ -56,12 +57,12 @@ def _ods_with_collapsed_whitespace(data: bytes) -> bytes:
     """
     rebuilt = BytesIO()
     with (
-        zipfile.ZipFile(BytesIO(data)) as source,
+        zipfile.ZipFile(seekable_input(source)) as archive,
         zipfile.ZipFile(rebuilt, "w") as target,
     ):
-        target.comment = source.comment
-        for entry in source.infolist():
-            payload = source.read(entry)
+        target.comment = archive.comment
+        for entry in archive.infolist():
+            payload = archive.read(entry)
             if entry.filename == "content.xml":
                 payload = _ODS_INTER_TAG_WHITESPACE.sub(b"><", payload)
             clone = zipfile.ZipInfo(entry.filename, entry.date_time)
@@ -73,10 +74,10 @@ def _ods_with_collapsed_whitespace(data: bytes) -> bytes:
     return rebuilt.getvalue()
 
 
-def _open_ods_workbook(data: bytes) -> CalamineWorkbook:
+def _open_ods_workbook(source: BinarySource) -> CalamineWorkbook:
     """Retry calamine once on a whitespace-normalized in-memory copy."""
     try:
-        normalized = _ods_with_collapsed_whitespace(data)
+        normalized = _ods_with_collapsed_whitespace(source)
         return CalamineWorkbook.from_filelike(BytesIO(normalized))
     except (
         CalamineError,
@@ -309,10 +310,10 @@ def _worksheet_formulas(
     return formulas
 
 
-def _archive_contains_formula_cells(data: bytes) -> bool:
+def _archive_contains_formula_cells(source: BinarySource) -> bool:
     """Stream the OOXML sheet parts and look for a formula element."""
     try:
-        with zipfile.ZipFile(BytesIO(data)) as archive:
+        with zipfile.ZipFile(seekable_input(source)) as archive:
             for name in archive.namelist():
                 if not (name.startswith("xl/worksheets/") and name.endswith(".xml")):
                     continue
@@ -328,7 +329,7 @@ def _archive_contains_formula_cells(data: bytes) -> bool:
 
 
 def _load_formula_map(
-    data: bytes,
+    source: BinarySource,
     windows: Mapping[str, tuple[int, int]],
 ) -> dict[str, _FormulaMap]:
     """Recover OOXML formulas per worksheet, keyed by worksheet title.
@@ -337,13 +338,15 @@ def _load_formula_map(
     same absolute coordinate. Any openpyxl failure is ignored: calamine values
     remain authoritative.
     """
-    if not _archive_contains_formula_cells(data):
+    if not _archive_contains_formula_cells(source):
         return {}
     formulas: dict[str, _FormulaMap] = {}
     workbook = None
+    # A file object (not a path) keeps openpyxl from judging the temp name.
+    stream = open_binary(source)
     try:
         workbook = load_workbook(
-            BytesIO(data),
+            stream,
             read_only=True,
             data_only=False,
             keep_links=False,
@@ -361,11 +364,12 @@ def _load_formula_map(
     finally:
         if workbook is not None:
             workbook.close()
+        stream.close()
     return formulas
 
 
 def extract_spreadsheet_text(
-    data: bytes,
+    source: BinarySource,
     suffix: str,
     max_chars: int = SPREADSHEET_MAX_TEXT_CHARS,
 ) -> str:
@@ -377,10 +381,10 @@ def extract_spreadsheet_text(
     that would exhaust the parser's memory.
     """
     normalized_suffix = suffix.lower()
-    validate_spreadsheet_archive(data, normalized_suffix)
+    validate_spreadsheet_archive(source, normalized_suffix)
 
     sheets: list[SpreadsheetSheet] = []
-    stream = BytesIO(data)
+    stream = open_binary(source)
     workbook: CalamineWorkbook | None = None
     try:
         try:
@@ -388,7 +392,7 @@ def extract_spreadsheet_text(
         except (CalamineError, OSError, ValueError) as exc:
             if normalized_suffix != ".ods":
                 raise EmptyContentError() from exc
-            workbook = _open_ods_workbook(data)
+            workbook = _open_ods_workbook(source)
 
         selected: list[tuple[SheetMetadata, CalamineSheet]] = []
         for metadata in workbook.sheets_metadata:
@@ -399,7 +403,7 @@ def extract_spreadsheet_text(
             metadata.name: _sheet_start(sheet) for metadata, sheet in selected
         }
         formulas = (
-            _load_formula_map(data, windows)
+            _load_formula_map(source, windows)
             if normalized_suffix in SPREADSHEET_FORMULA_FALLBACK_EXTENSIONS
             else {}
         )
@@ -416,6 +420,7 @@ def extract_spreadsheet_text(
     finally:
         if workbook is not None:
             workbook.close()
+        stream.close()
 
     if not any(sheet.rows for sheet in sheets):
         raise EmptyContentError()

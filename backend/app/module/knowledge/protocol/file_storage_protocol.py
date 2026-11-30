@@ -14,9 +14,9 @@ from app.shared.byte_stream import ByteStream, SavedObject
 class FileStorageProtocol(Protocol):
     """Persist and retrieve opaque file bytes on a selectable backend.
 
-    Uploads and downloads use ``save_stream``/``open_stream`` so an original is
-    never held in memory as a whole; ``save``/``read`` remain for callers that
-    must parse the complete buffer anyway.
+    Every read and write moves bounded chunks through ``save_stream`` and
+    ``open_stream``, so an original is never held in memory as a whole; whole-
+    file parsers spool the stream to a temporary file first.
     """
 
     @property
@@ -28,14 +28,6 @@ class FileStorageProtocol(Protocol):
         """Resolve a stored backend name, falling back to the default."""
         ...
 
-    async def save(
-        self,
-        key: str,
-        data: bytes,
-        *,
-        backend: str | None = None,
-    ) -> str: ...
-
     async def save_stream(
         self,
         key: str,
@@ -43,8 +35,6 @@ class FileStorageProtocol(Protocol):
         *,
         backend: str | None = None,
     ) -> SavedObject: ...
-
-    async def read(self, key: str, *, backend: str | None = None) -> bytes: ...
 
     async def size(self, key: str, *, backend: str | None = None) -> int: ...
 

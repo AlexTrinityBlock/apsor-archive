@@ -1,6 +1,6 @@
 """Ports the companion service depends on."""
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
 from typing import Protocol
 
@@ -9,6 +9,7 @@ from app.module.companion.model.companion_model import (
     CompanionModel,
     CompanionPreferenceModel,
 )
+from app.shared.byte_stream import ByteStream, SavedObject
 
 
 class CompanionStorageProtocol(Protocol):
@@ -17,9 +18,22 @@ class CompanionStorageProtocol(Protocol):
     @property
     def default_backend(self) -> str: ...
 
-    async def save(self, key: str, data: bytes, *, backend: str | None = None) -> str: ...
+    async def save_stream(
+        self,
+        key: str,
+        chunks: AsyncIterator[bytes],
+        *,
+        backend: str | None = None,
+    ) -> SavedObject: ...
 
-    async def read(self, key: str, *, backend: str | None = None) -> bytes: ...
+    async def open_stream(
+        self,
+        key: str,
+        *,
+        backend: str | None = None,
+        start: int | None = None,
+        end: int | None = None,
+    ) -> ByteStream: ...
 
     async def delete(self, key: str, *, backend: str | None = None) -> None: ...
 

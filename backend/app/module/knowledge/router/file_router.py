@@ -29,6 +29,7 @@ from app.module.knowledge.dependencies import (
     get_upload_file_service,
 )
 from app.module.knowledge.domain.thumbnail_domain import thumbnail_version
+from app.module.knowledge.exception.domain_error import FileRangeNotSatisfiableError
 from app.module.knowledge.schema.file_schema import (
     FileChunksSchema,
     FileCopySchema,
@@ -46,6 +47,7 @@ from app.module.knowledge.schema.file_schema import (
 from app.module.knowledge.service.file_service import FileOriginal, FileService
 from app.module.knowledge.service.ingest_job_service import IngestJobService
 from app.shared.byte_stream import STREAM_CHUNK_BYTES, ByteStream
+from app.shared.spooled_file import bounded_chunks
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -89,25 +91,14 @@ def _cache_headers(original: FileOriginal) -> dict[str, str]:
     }
 
 
-async def upload_chunks(file: UploadFile, limit: int) -> AsyncIterator[bytes]:
+def upload_chunks(file: UploadFile, limit: int) -> AsyncIterator[bytes]:
     """Read a spooled upload in bounded chunks, never past ``limit + 1`` bytes.
 
     Reading one byte past the limit is what lets the consumer tell "exactly at
     the limit" from "too large" without ever buffering the whole body; the
     reported size of an oversized upload is therefore ``limit + 1``, as before.
     """
-    remaining = limit + 1
-    while remaining > 0:
-        chunk = await file.read(min(STREAM_CHUNK_BYTES, remaining))
-        if not chunk:
-            return
-        remaining -= len(chunk)
-        yield chunk
-
-
-async def _read_bounded(file: UploadFile, limit: int) -> bytes:
-    """Buffer an upload chunk by chunk for the callers that must parse it whole."""
-    return b"".join([chunk async for chunk in upload_chunks(file, limit)])
+    return bounded_chunks(file.read, limit, STREAM_CHUNK_BYTES)
 
 
 def stream_response(
@@ -188,11 +179,11 @@ async def upload_file(
     should use ``POST /files/async`` (``uploadFileAsync``) and follow the job.
     The route stays for existing scripts and tests until it is removed.
     """
-    # Extraction runs inside this request, so the bounded upload is buffered.
-    data = await _read_bounded(file, settings.max_upload_bytes)
+    # The body is streamed to a temporary file under the limit, extracted from
+    # that file, and streamed into storage; it is never buffered whole.
     return await file_service.ingest_upload(
         path=path,
-        data=data,
+        chunks=upload_chunks(file, settings.max_upload_bytes),
         content_type=file.content_type,
         occurred_at=occurred_at,
     )
@@ -446,7 +437,16 @@ async def get_file_content(
         )
 
     start, end = resolved
-    stream = await file_service.open_original(original, start=start, end=end)
+    try:
+        stream = await file_service.open_original(original, start=start, end=end)
+    except FileRangeNotSatisfiableError as exc:
+        # The object changed size between the size probe and the ranged read
+        # (or the store rejected the range itself): answer like the probe.
+        headers["Content-Range"] = f"bytes */{exc.size if exc.size is not None else size}"
+        return Response(
+            status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE,
+            headers=headers,
+        )
     headers["Content-Range"] = f"bytes {stream.start}-{stream.end}/{stream.total_size}"
     return stream_response(
         stream,
