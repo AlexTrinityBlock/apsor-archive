@@ -498,6 +498,7 @@ class _JobProgress(IngestProgressProtocol):
         self.progress_bus = progress_bus
         self.file_id: int | None = None
         self.embedded_count: int | None = None
+        self._contextualized = False
         self._last_pct = 0
         self._lock = asyncio.Lock()
 
@@ -526,9 +527,31 @@ class _JobProgress(IngestProgressProtocol):
         async with self._lock:
             await self.worker.update_job(self.job_id, self.user_id, file_id=file_id)
 
+    async def contextualized(self, done: int, total: int) -> None:
+        """Report contextual-retrieval progress (60-80% of the bar).
+
+        Context generation happens after chunking and before embedding, so it
+        stays under the ``chunking`` status with a determinate chunk count.
+        """
+        self._contextualized = True
+        ratio = 0.0 if total <= 0 else done / total
+        async with self._lock:
+            self.tracker.finish()
+            await self.worker.update_job(
+                self.job_id,
+                self.user_id,
+                status=INGEST_STATUS_CHUNKING,
+                stage=f"Contextualizing chunks {done}/{total}",
+                progress_pct=self._raise_high_water(min(80, 60 + int(20 * ratio))),
+                stage_done=done if total > 0 else None,
+                stage_total=total if total > 0 else None,
+                stage_unit="chunk" if total > 0 else None,
+            )
+
     async def embedded(self, done: int, total: int) -> None:
         self.embedded_count = done
         ratio = 0.0 if total <= 0 else done / total
+        start, span = (80, 12) if self._contextualized else (60, 32)
         async with self._lock:
             self.tracker.finish()
             await self.worker.update_job(
@@ -536,7 +559,7 @@ class _JobProgress(IngestProgressProtocol):
                 self.user_id,
                 status=INGEST_STATUS_EMBEDDING,
                 stage=f"Embedding chunks {done}/{total}",
-                progress_pct=self._raise_high_water(min(92, 60 + int(32 * ratio))),
+                progress_pct=self._raise_high_water(min(92, start + int(span * ratio))),
                 stage_done=None,
                 stage_total=None,
                 stage_unit=None,

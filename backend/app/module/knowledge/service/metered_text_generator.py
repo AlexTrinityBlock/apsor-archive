@@ -9,8 +9,12 @@ successful one. It must never be used for the agent's own generator.
 
 import logging
 from collections.abc import Mapping
+from typing import cast
 
-from app.module.knowledge.exception.domain_error import ChatUsageLimitExceededError
+from app.module.knowledge.exception.domain_error import (
+    AiProviderError,
+    ChatUsageLimitExceededError,
+)
 from app.module.knowledge.protocol.chat_usage_quota_protocol import (
     ChatUsageQuotaProtocol,
 )
@@ -70,6 +74,30 @@ class MeteredTextGenerator:
     async def complete_json(self, system_prompt: str, user_prompt: str) -> AiCompletion:
         await self._ensure_allowed()
         completion = await self._inner.complete_json(system_prompt, user_prompt)
+        await self._record(completion.usage)
+        return completion
+
+    async def complete_brief(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: int,
+    ) -> AiCompletion:
+        """Run a capped, minimal-reasoning completion with accounting.
+
+        An inner generator without ``complete_brief`` cannot honour the output
+        cap, so it is treated as a non-retryable provider failure and the
+        caller falls back instead of sending an uncapped request.
+        """
+        brief = getattr(self._inner, "complete_brief", None)
+        if brief is None:
+            raise AiProviderError("generator does not support capped completions")
+        await self._ensure_allowed()
+        completion = cast(
+            AiCompletion,
+            await brief(system_prompt, user_prompt, max_tokens=max_tokens),
+        )
         await self._record(completion.usage)
         return completion
 

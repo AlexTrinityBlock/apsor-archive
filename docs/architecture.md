@@ -70,6 +70,53 @@ system notices (`GET /api/v1/system/embedding-backfill`; `POST
 switch model or dimension in the middle of a durable job still fails that job,
 so one file never mixes two vector spaces.
 
+### Contextual retrieval for file chunks
+
+A chunk cut from the middle of a document often lacks the words that name what
+it is about. Contextual retrieval fixes that for **file chunks only**:
+
+1. After chunking, the durable worker asks the account's **auxiliary** chat
+   model (the same slot that writes titles and summaries; there is no global or
+   environment fallback) for a short context per chunk. The prompt holds the
+   file path, up to two chunks before, the chunk itself, and up to two chunks
+   after. A file with a single chunk gets a short summary of the whole
+   document instead. The context situates the chunk (document, section, who or
+   what "it" refers to, dates) rather than restating it, and is written in the
+   document's language.
+2. Each request is capped at **100 output tokens** and asks for one to three
+   sentences. OpenAI-compatible endpoints are called with reasoning switched
+   off; Anthropic endpoints use the lowest effort (`low`). A reply cut off by
+   the cap is trimmed back to its last complete sentence. The prompt keeps the
+   fixed instructions and the document path first, so providers with prefix
+   caching reuse them across a file's chunks.
+3. The context is stored in `chunk.context`; `chunk.content` is never changed,
+   so display, citations, `read_file`, and grep see the original text. The
+   embedding, the BM25 n-grams, and the BM25 document length are built from
+   `context + "\n\n" + content`, so both vector and keyword search can match a
+   word that appears only in the context. The embedding backfill and an
+   embedding reindex use the same composed text.
+4. Calls run with bounded concurrency shared by every job in the worker and
+   are retried with exponential backoff. If the auxiliary model is not
+   assigned, the chat allowance is spent, the file has more chunks than the
+   limit, or a call still fails, that chunk keeps `context IS NULL` and is
+   embedded as plain text exactly as before. Context generation never fails an
+   ingestion. Usage counts against the account's chat token allowance.
+5. Progress appears under the `chunking` status as "Contextualizing chunks
+   n/total" (60–80 %) before embedding.
+
+Request-path writes (pasted text, Markdown edits, copies) do not call the model
+and are stored without context. Existing chunks are never rewritten on read or
+on deploy. To fill missing contexts, run the explicit command described in
+[Configuration](./configuration.md#contextual-retrieval).
+
+**Cost.** Each chunk is one request whose input is roughly the chunk plus up to
+four neighbours (about five times the chunk size, plus about 250 tokens of
+instructions) and whose output is at most 100 tokens. With the default
+4,000-character chunks that is about 5,000–6,000 input tokens per chunk for
+English text and more for CJK text, so a file costs roughly five times its own
+length in input tokens. The worker is slower accordingly; this trade-off is
+intentional.
+
 ### Do I need an embedding model key?
 
 No. The default signed feature-hashing embedder runs offline and gives real

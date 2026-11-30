@@ -377,6 +377,40 @@ uv run python -m app.worker --once
 API 上設定 `APSOR_INGEST_WORKER_ENABLED=false`，因此恰好只有一個程序擁有
 佇列。
 
+#### 情境式檢索
+
+worker 會以帳號的輔助聊天模型，為新匯入檔案的每個片段撰寫一段簡短的檢索情境
+（最多 100 個輸出 token），並以 `情境 + 片段` 建立嵌入與關鍵字索引。片段文字
+本身永遠不會改變，而且只影響檔案片段。請見
+[檔案片段的情境式檢索](./architecture.md#檔案片段的情境式檢索)。
+
+| 變數 | 預設值 | 意義 |
+|---|---|---|
+| `APSOR_CONTEXTUAL_RETRIEVAL_ENABLED` | `true` | 為新的可持久化檔案匯入產生情境 |
+| `APSOR_CONTEXTUAL_RETRIEVAL_MAX_CHUNKS` | `500` | 片段數超過此值的檔案不產生情境 |
+| `APSOR_CONTEXTUAL_RETRIEVAL_CONCURRENCY` | `4` | 每個 worker 程序、所有工作合計的並行情境請求數 |
+| `APSOR_CONTEXTUAL_RETRIEVAL_MAX_ATTEMPTS` | `3` | 每個片段的嘗試次數，用完後退回純片段 |
+| `APSOR_CONTEXTUAL_RETRIEVAL_RETRY_SECONDS` | `1.0` | 第一次重試的延遲；每次嘗試加倍 |
+
+沒有指派輔助模型的帳號就不會產生情境。情境呼叫會計入帳號的聊天 token 額度。
+
+在此功能之前寫入、由請求路徑寫入（貼上的文字、Markdown 編輯、複製），或在
+模型無法使用時寫入的片段，情境會保持空白。系統不會自動補上。當你決定要補時，
+請在 worker 容器中執行明確的指令：
+
+```bash
+# count the files that would be processed
+docker compose exec worker apsor-archive recontextualize --dry-run
+# one account, at most 20 files
+docker compose exec worker apsor-archive recontextualize --user 2 --limit 20
+# every account
+docker compose exec worker apsor-archive recontextualize
+```
+
+這個指令只處理情境為空白的現行檔案片段，使用各帳號自己的輔助模型與額度，
+並只重新嵌入這些片段。可以隨時中斷再重跑：已完成的片段會被略過。執行期間嵌入
+失敗的片段會保持待補狀態，之後由嵌入補齊流程連同情境一起嵌入。
+
 #### RabbitMQ 派送
 
 Compose 堆疊也會執行 `rabbitmq:4-management-alpine`，作為可持久化資料匯入

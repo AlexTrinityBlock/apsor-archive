@@ -193,6 +193,7 @@ class ChunkRepository:
                     source_id=target_id,
                     chunk_index=chunk.chunk_index,
                     content=chunk.content,
+                    context=chunk.context,
                     char_count=chunk.char_count,
                     token_count=chunk.token_count,
                     embedding=list(chunk.embedding) if chunk.embedding is not None else None,
@@ -204,6 +205,83 @@ class ChunkRepository:
             await self.add_ngrams(duplicate.id, frequencies)
             cloned += 1
         return cloned
+
+    async def get_current_file_chunks(self, file_id: int) -> list[ChunkModel]:
+        """Return a file's current chunks in order, without loading vectors."""
+        statement = (
+            select(ChunkModel)
+            .options(defer(ChunkModel.embedding, raiseload=True))
+            .where(
+                ChunkModel.user_id == self.user_id,
+                ChunkModel.source_kind == SOURCE_FILE,
+                ChunkModel.source_id == file_id,
+                ChunkModel.is_current.is_(True),
+            )
+            .order_by(ChunkModel.chunk_index)
+        )
+        return list((await self.session.execute(statement)).scalars().all())
+
+    async def list_files_missing_context(
+        self,
+        *,
+        after_file_id: int,
+        limit: int,
+    ) -> list[int]:
+        """List this owner's file ids with a current chunk lacking context."""
+        statement = (
+            select(ChunkModel.source_id)
+            .where(
+                ChunkModel.user_id == self.user_id,
+                ChunkModel.source_kind == SOURCE_FILE,
+                ChunkModel.is_current.is_(True),
+                ChunkModel.context.is_(None),
+                ChunkModel.source_id > after_file_id,
+            )
+            .group_by(ChunkModel.source_id)
+            .order_by(ChunkModel.source_id)
+            .limit(limit)
+        )
+        return [int(value) for value in (await self.session.execute(statement)).scalars()]
+
+    async def replace_contextual_index(
+        self,
+        chunk_id: int,
+        *,
+        context: str,
+        token_count: int,
+        frequencies: dict[str, int],
+        embedding: list[float] | None,
+        embedding_model: str | None,
+    ) -> None:
+        """Store a file chunk's context and rebuild its n-grams and vector.
+
+        ``content`` is left untouched. A ``None`` embedding marks the chunk
+        pending so the embedding backfill re-embeds it with the context; the
+        previous plain-text vector is never kept beside a new context.
+        """
+        await self.session.execute(
+            update(ChunkModel)
+            .where(
+                ChunkModel.user_id == self.user_id,
+                ChunkModel.id == chunk_id,
+                ChunkModel.source_kind == SOURCE_FILE,
+            )
+            .values(
+                context=context,
+                token_count=token_count,
+                embedding=embedding,
+                embedding_model=embedding_model,
+                embedding_failures=0,
+                updated_at=func.now(),
+            )
+        )
+        await self.session.execute(
+            delete(ChunkNgramModel).where(
+                ChunkNgramModel.user_id == self.user_id,
+                ChunkNgramModel.chunk_id == chunk_id,
+            )
+        )
+        await self.add_ngrams(chunk_id, frequencies)
 
     async def get_ngram_frequencies(self, chunk_id: int) -> dict[str, int]:
         """Return gram -> term frequency for one chunk."""

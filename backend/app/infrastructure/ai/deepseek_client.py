@@ -356,6 +356,28 @@ class DeepSeekClient:
             json_mode=True,
         )
 
+    async def complete_brief(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: int,
+    ) -> AiCompletion:
+        """Run a capped completion with reasoning switched off.
+
+        An empty effort override omits ``reasoning_effort`` and, on endpoints
+        that accept it, sends ``thinking: disabled``: the lowest reasoning
+        setting this adapter can express, so hidden reasoning does not spend
+        the small output cap.
+        """
+        return await self._complete(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            json_mode=False,
+            max_tokens=max(1, max_tokens),
+            reasoning_effort="",
+        )
+
     async def probe(
         self,
         *,
@@ -772,6 +794,16 @@ class NullTextGenerator:
         raise AiNotConfiguredError()
 
     async def complete_json(self, system_prompt: str, user_prompt: str) -> AiCompletion:
+        raise AiNotConfiguredError()
+
+    async def complete_brief(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: int,
+    ) -> AiCompletion:
+        del system_prompt, user_prompt, max_tokens
         raise AiNotConfiguredError()
 
     async def probe(

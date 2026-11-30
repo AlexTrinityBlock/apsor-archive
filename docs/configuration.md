@@ -439,6 +439,45 @@ The standard and Cloudflare Compose stacks run this as a dedicated `worker`
 service and set `APSOR_INGEST_WORKER_ENABLED=false` on the API, so exactly one
 process owns the queue.
 
+#### Contextual retrieval
+
+The worker writes a short retrieval context (at most 100 output tokens) for
+every chunk of a newly ingested file with the account's auxiliary chat model,
+and embeds and keyword-indexes `context + chunk`. The chunk text itself is never
+changed, and only file chunks are affected. See
+[Contextual retrieval for file chunks](./architecture.md#contextual-retrieval-for-file-chunks).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `APSOR_CONTEXTUAL_RETRIEVAL_ENABLED` | `true` | Generate contexts for new durable file ingestions |
+| `APSOR_CONTEXTUAL_RETRIEVAL_MAX_CHUNKS` | `500` | A file with more chunks than this is indexed without context |
+| `APSOR_CONTEXTUAL_RETRIEVAL_CONCURRENCY` | `4` | Concurrent context requests per worker process, across all jobs |
+| `APSOR_CONTEXTUAL_RETRIEVAL_MAX_ATTEMPTS` | `3` | Attempts per chunk before falling back to the plain chunk |
+| `APSOR_CONTEXTUAL_RETRIEVAL_RETRY_SECONDS` | `1.0` | First retry delay; doubles on each attempt |
+
+An account without an auxiliary model assignment simply gets no contexts.
+Context calls count against the account's chat token allowance.
+
+Chunks written before this feature, by request-path writes (pasted text,
+Markdown edits, copies), or while the model was unavailable keep an empty
+context. Nothing fills them automatically. Run the explicit command in the
+worker container when you choose to:
+
+```bash
+# count the files that would be processed
+docker compose exec worker apsor-archive recontextualize --dry-run
+# one account, at most 20 files
+docker compose exec worker apsor-archive recontextualize --user 2 --limit 20
+# every account
+docker compose exec worker apsor-archive recontextualize
+```
+
+The command touches only current file chunks whose context is empty, uses each
+account's own auxiliary model and allowances, and re-embeds just those chunks.
+It is safe to stop and re-run: finished chunks are skipped. A chunk whose
+embedding fails during the run is left pending, and the embedding backfill
+embeds it with its context later.
+
 #### RabbitMQ dispatch
 
 The Compose stacks also run `rabbitmq:4-management-alpine` as an optional

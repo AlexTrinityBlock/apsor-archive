@@ -73,6 +73,19 @@ class ChunkModel(Base):
             "id",
             postgresql_where=text("embedding IS NULL"),
         ),
+        # Re-contextualize scans current file chunks still without context.
+        Index(
+            "ix_chunk_file_missing_context",
+            "user_id",
+            "source_id",
+            postgresql_where=text(
+                "source_kind = 'file' AND is_current AND context IS NULL"
+            ),
+        ),
+        CheckConstraint(
+            "context IS NULL OR source_kind = 'file'",
+            name="context_file_only",
+        ),
         CheckConstraint(
             "source_kind IN ('file', 'memory', 'summary', 'history')",
             name="source_kind_valid",
@@ -100,7 +113,15 @@ class ChunkModel(Base):
     source_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    # Contextual retrieval, file chunks only: a short model-written context
+    # that situates ``content`` in its document. ``content`` is never changed;
+    # the embedding and n-grams are built from ``context + "\n\n" + content``.
+    # NULL means "no context" (not a file chunk, feature off, or generation
+    # failed); ``apsor-archive recontextualize`` fills current file chunks.
+    context: Mapped[str | None] = mapped_column(Text, nullable=True)
     char_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    # BM25 document length: the index terms of the lexical representation
+    # (context plus content when a context exists).
     token_count: Mapped[int] = mapped_column(Integer, nullable=False)
     # The float32 embedding of record (pgvector ``vector``). Untyped: a
     # provider change can leave rows of several dimensions, so recall filters

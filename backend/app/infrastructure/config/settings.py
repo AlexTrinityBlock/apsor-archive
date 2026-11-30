@@ -158,6 +158,18 @@ class Settings(BaseSettings):
     ingest_embedding_concurrency: int = 6
     ingest_embedding_max_attempts: int = 3
     ingest_embedding_retry_seconds: float = 0.25
+    # Contextual retrieval: the durable worker asks the account's auxiliary
+    # chat model for a short (at most 100 output tokens) context per file
+    # chunk and prepends it to the chunk for embedding and keyword indexing.
+    # Applies to new durable ingestions only; existing chunks are filled by
+    # ``apsor-archive recontextualize``. Files with more chunks than the limit
+    # are indexed without context. Concurrency is shared by every job in the
+    # worker process.
+    contextual_retrieval_enabled: bool = True
+    contextual_retrieval_max_chunks: int = Field(default=500, ge=0)
+    contextual_retrieval_concurrency: int = Field(default=4, ge=1, le=32)
+    contextual_retrieval_max_attempts: int = Field(default=3, ge=1, le=10)
+    contextual_retrieval_retry_seconds: float = Field(default=1.0, ge=0.0, le=60.0)
 
     # RabbitMQ wake-up dispatch for durable ingestion. PostgreSQL
     # ``file_ingest_job`` remains the authoritative ledger; the broker only

@@ -28,7 +28,7 @@ from app.infrastructure.files.storage_errors import (
     StorageRangeNotSatisfiableError,
     StorageUnavailableError,
 )
-from app.module.knowledge.domain.chunking_domain import chunk_text
+from app.module.knowledge.domain.chunking_domain import ChunkDraft, chunk_text
 from app.module.knowledge.domain.grep_domain import grep_hit
 from app.module.knowledge.domain.ingest_progress_domain import (
     PHASE_CHUNKING,
@@ -133,6 +133,7 @@ from app.module.knowledge.schema.file_schema import (
     PathListingSchema,
 )
 from app.module.knowledge.service.cache_keys import user_version_scope
+from app.module.knowledge.service.chunk_contextualizer import ChunkContextualizer
 from app.module.knowledge.service.indexer_service import IndexerService
 from app.module.knowledge.service.pdfium_lock import PDFIUM_RENDER_LOCK
 from app.module.knowledge.service.spreadsheet_extractor import extract_spreadsheet_text
@@ -298,7 +299,9 @@ class FileService:
         progress_tracker: ProgressTracker | None = None,
         thumbnail_repository: FileThumbnailRepositoryProtocol | None = None,
         thumbnail_renderer: ThumbnailRenderer | None = None,
+        contextualizer: ChunkContextualizer | None = None,
     ) -> None:
+        self.contextualizer = contextualizer
         self.user_id = user_id
         self.file_repository = file_repository
         self.folder_repository = folder_repository
@@ -1363,6 +1366,11 @@ class FileService:
             await checkpoint()
         if progress is not None:
             await progress.file_created(file.id)
+        contexts = await self._chunk_contexts(path, drafts, progress)
+        if contexts is not None and checkpoint is not None:
+            # Context generation can take minutes; do not hold the staged
+            # file's transaction open across it any longer than needed.
+            await checkpoint()
         await self.indexer.index_chunks(
             source_kind=SOURCE_FILE,
             source_id=file.id,
@@ -1370,10 +1378,35 @@ class FileService:
             is_current=publish,
             progress=progress.embedded if progress is not None else None,
             checkpoint=checkpoint,
+            contexts=contexts,
         )
         if publish:
             await self._bump_index_version()
         return self._to_schema(file, thumbnail)
+
+    async def _chunk_contexts(
+        self,
+        path: str,
+        drafts: Sequence[ChunkDraft],
+        progress: IngestProgressProtocol | None,
+    ) -> list[str | None] | None:
+        """Generate contextual-retrieval contexts when this service has them.
+
+        Only the durable worker's file service carries a contextualizer, so
+        request-path writes (text, Markdown updates, copies) index plain text
+        and are left for ``apsor-archive recontextualize``.
+        """
+        contextualizer = self.contextualizer
+        if contextualizer is None or not contextualizer.configured:
+            return None
+        result = await contextualizer.contextualize(
+            path,
+            [draft.content for draft in drafts],
+            progress=progress.contextualized if progress is not None else None,
+        )
+        if result.generated == 0:
+            return None
+        return result.contexts
 
     async def _create_thumbnail(
         self,
