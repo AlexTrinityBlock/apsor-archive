@@ -9,7 +9,6 @@ workbook above the declared grid budget is rejected with the same stable
 
 import re
 import zipfile
-from io import BytesIO
 
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
@@ -26,6 +25,7 @@ from app.module.knowledge.exception.domain_error import (
     EmptyContentError,
     SpreadsheetArchiveTooLargeError,
 )
+from app.shared.spooled_file import BinarySource, seekable_input
 
 _ODS_TABLE_NAMESPACE = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
 _ODS_OFFICE_NAMESPACE = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
@@ -91,9 +91,9 @@ def _dimension_bounds(reference: str | None) -> tuple[int, int] | None:
     return int(end_match.group(2)), _column_number(end_match.group(1))
 
 
-def _validate_zip(data: bytes) -> zipfile.ZipFile:
+def _validate_zip(source: BinarySource) -> zipfile.ZipFile:
     try:
-        archive = zipfile.ZipFile(BytesIO(data))
+        archive = zipfile.ZipFile(seekable_input(source))
     except zipfile.BadZipFile as exc:
         raise EmptyContentError() from exc
     entries = archive.infolist()
@@ -232,11 +232,11 @@ def _validate_xlsx_grid(archive: zipfile.ZipFile) -> None:
             return
 
 
-def validate_spreadsheet_archive(data: bytes, suffix: str) -> None:
+def validate_spreadsheet_archive(source: BinarySource, suffix: str) -> None:
     """Reject zip bombs and declared grids that would exhaust calamine memory."""
     if suffix not in {".xlsx", ".xlsm", ".ods"}:
         return
-    archive = _validate_zip(data)
+    archive = _validate_zip(source)
     try:
         if suffix == ".ods":
             _validate_ods_grid(archive)

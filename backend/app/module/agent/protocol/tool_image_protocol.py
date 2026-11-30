@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from app.module.agent.domain.agent_domain import TranscriptEntry
+from app.shared.spooled_file import SpooledFile
 
 
 @dataclass(frozen=True)
@@ -19,12 +20,21 @@ class StoredThumbnail:
 class ToolImageReaderProtocol(Protocol):
     """Read one account's own archive image bytes inside its RLS session.
 
-    Implementations resolve the file through the owner-scoped file repository,
+    Originals are never read into one buffer: they stream through the
+    storage API into a spooled temporary file that the renderer opens by
+    path. Implementations resolve the file through the owner-scoped file repository,
     so another account's file, a shared-with-me file, or an unknown id raises
     the knowledge slice's not-found error exactly like ``read_file``.
     """
 
-    async def read_original(self, file_id: int, *, max_bytes: int) -> bytes: ...
+    def spool_original(
+        self,
+        file_id: int,
+        *,
+        max_bytes: int,
+    ) -> AbstractAsyncContextManager[SpooledFile]:
+        """Stream the original into a private temp file, removed on exit."""
+        ...
 
     async def read_thumbnail(self, file_id: int) -> StoredThumbnail | None: ...
 

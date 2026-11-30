@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
+from pathlib import PurePosixPath
 from typing import cast
 
 from fastapi import Depends, Request
@@ -125,6 +126,8 @@ from app.module.knowledge.exception.domain_error import FileThumbnailNotFoundErr
 from app.module.knowledge.protocol.text_generator_protocol import TextGeneratorProtocol
 from app.module.knowledge.service.file_service import FileService
 from app.module.web_research.dependencies import get_web_research_service
+from app.shared.byte_stream import StreamLimitExceeded
+from app.shared.spooled_file import SpooledFile, spool_stream
 
 logger = logging.getLogger(__name__)
 
@@ -442,28 +445,34 @@ class _FileImageReader:
 
     The file service resolves every id through the owner-scoped file
     repository inside the caller's RLS session, so another account's file and
-    a shared-with-me file raise the ordinary not-found error. Originals are
-    streamed and the read stops at ``max_bytes``.
+    a shared-with-me file raise the ordinary not-found error. Originals
+    stream through the storage API into a spooled temporary file (removed
+    on exit) and the stream stops at ``max_bytes``.
     """
 
     def __init__(self, file_service: FileService) -> None:
         self.file_service = file_service
 
-    async def read_original(self, file_id: int, *, max_bytes: int) -> bytes:
+    @asynccontextmanager
+    async def spool_original(
+        self,
+        file_id: int,
+        *,
+        max_bytes: int,
+    ) -> AsyncIterator[SpooledFile]:
         original = await self.file_service.get_original(file_id)
         stream = await self.file_service.open_original(original)
-        if stream.total_size > max_bytes:
-            await stream.aclose()
-            raise ToolImageRenderError("source_too_large")
-        buffer = bytearray()
         try:
-            async for chunk in stream:
-                buffer.extend(chunk)
-                if len(buffer) > max_bytes:
-                    raise ToolImageRenderError("source_too_large")
+            if stream.total_size > max_bytes:
+                raise ToolImageRenderError("source_too_large")
+            suffix = PurePosixPath(original.file_name).suffix.lower()
+            try:
+                async with spool_stream(stream, suffix=suffix, limit=max_bytes) as spooled:
+                    yield spooled
+            except StreamLimitExceeded as exc:
+                raise ToolImageRenderError("source_too_large") from exc
         finally:
             await stream.aclose()
-        return bytes(buffer)
 
     async def read_thumbnail(self, file_id: int) -> StoredThumbnail | None:
         try:

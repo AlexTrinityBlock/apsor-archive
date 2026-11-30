@@ -7,7 +7,19 @@ the integer path parameter.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
+from fastapi.responses import StreamingResponse
 
 from app.module.companion.dependencies import get_companion_service
 from app.module.companion.domain.companion_domain import (
@@ -16,7 +28,6 @@ from app.module.companion.domain.companion_domain import (
 )
 from app.module.companion.exception.domain_error import (
     CompanionFrameLimitError,
-    CompanionFrameTooLargeError,
 )
 from app.module.companion.schema.companion_schema import (
     CompanionCreateSchema,
@@ -27,7 +38,9 @@ from app.module.companion.schema.companion_schema import (
     CompanionUpdateSchema,
 )
 from app.module.companion.service.companion_service import CompanionService, FrameUpload
+from app.shared.byte_stream import STREAM_CHUNK_BYTES
 from app.shared.companion_action import CompanionAction
+from app.shared.spooled_file import bounded_chunks
 from app.shared.types.list_response import ListResponseSchema
 
 router = APIRouter(prefix="/companions", tags=["companions"])
@@ -137,12 +150,12 @@ async def upload_companion_frames(
     """Append one or more images to an action, in upload order."""
     if len(files) > MAX_FILES_PER_UPLOAD:
         raise CompanionFrameLimitError(MAX_FILES_PER_UPLOAD)
-    uploads: list[FrameUpload] = []
-    for upload in files:
-        data = await upload.read(MAX_FRAME_UPLOAD_BYTES + 1)
-        if len(data) > MAX_FRAME_UPLOAD_BYTES:
-            raise CompanionFrameTooLargeError(MAX_FRAME_UPLOAD_BYTES)
-        uploads.append(FrameUpload(data=data))
+    # Each body is streamed in chunks; the service spools it to a temporary
+    # file under the size limit and decodes the image from there.
+    uploads = [
+        FrameUpload(chunks=bounded_chunks(upload.read, MAX_FRAME_UPLOAD_BYTES, STREAM_CHUNK_BYTES))
+        for upload in files
+    ]
     return await service.upload_frames(companion_id, action, uploads)
 
 
@@ -212,7 +225,14 @@ async def get_companion_frame(
     if _etag_matches(request.headers.get("if-none-match"), etag):
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
     image = await service.frame_image(companion_id, frame_id)
-    return Response(content=image.data, media_type=image.meta.mime_type, headers=headers)
+    cleanup = BackgroundTasks()
+    cleanup.add_task(image.stream.aclose)
+    return StreamingResponse(
+        image.stream,
+        media_type=image.meta.mime_type,
+        headers={**headers, "Content-Length": str(image.stream.content_length)},
+        background=cleanup,
+    )
 
 
 def _etag_matches(header: str | None, etag: str) -> bool:

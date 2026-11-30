@@ -814,18 +814,33 @@ def test_endpoint_vision_override_is_saved_and_read_back(
     assert tool["content"][1] == {"type": "text", "text": TOOL_IMAGE_NO_VISION_TEXT}
 
 
-def test_rendering_is_off_the_event_loop() -> None:
-    """render_new runs the CPU work in a worker thread."""
+def test_originals_are_spooled_to_a_temp_file_and_removed() -> None:
+    """render_new streams the original to disk, renders by path, then deletes it."""
+    import hashlib
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+
     from app.module.agent.protocol.tool_image_protocol import StoredThumbnail
     from app.module.agent.service.tool_image_service import ToolImageCache, ToolImageService
+    from app.shared.spooled_file import SpooledFile, spool_stream
 
     source = _image_bytes(600, 400)
+    paths: list[Any] = []
+
+    async def chunks() -> AsyncIterator[bytes]:
+        for start in range(0, len(source), 1024):
+            yield source[start : start + 1024]
 
     class _Reader:
-        async def read_original(self, file_id: int, *, max_bytes: int) -> bytes:
+        @asynccontextmanager
+        async def spool_original(
+            self, file_id: int, *, max_bytes: int
+        ) -> AsyncIterator[SpooledFile]:
             assert file_id == 9
             assert max_bytes > len(source)
-            return source
+            async with spool_stream(chunks(), suffix=".png", limit=max_bytes) as spooled:
+                paths.append(spooled.path)
+                yield spooled
 
         async def read_thumbnail(self, file_id: int) -> StoredThumbnail | None:
             return None
@@ -834,6 +849,16 @@ def test_rendering_is_off_the_event_loop() -> None:
     ref = asyncio.run(service.render_new(_Reader(), file_id=9, variant="full", source="original"))
     assert (ref.width, ref.height) == (600, 400)
     assert ref.mime_type == "image/jpeg"
+    assert ref.source_sha256 == hashlib.sha256(source).hexdigest()
+    assert paths and not paths[0].exists()
+
+
+def test_render_accepts_a_spooled_path(tmp_path: Any) -> None:
+    path = tmp_path / "photo.png"
+    path.write_bytes(_image_bytes(900, 300))
+    assert render_tool_image(path, RENDITIONS["full"]) == render_tool_image(
+        path.read_bytes(), RENDITIONS["full"]
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -14,10 +14,10 @@ from app.shared.byte_stream import ByteStream, SavedObject
 class StorageAdapterProtocol(Protocol):
     """Persist, retrieve, and delete opaque file bytes.
 
-    ``save``/``read`` move whole buffers and remain for small payloads (chat
-    images, companion frames, parser input). ``save_stream``/``open_stream``
-    move bytes in bounded chunks so an upload or download never needs the
-    whole original in memory.
+    ``save_stream``/``open_stream`` move bytes in bounded chunks so an upload,
+    download, copy, or parser spool never needs the whole original in memory.
+    ``save``/``read`` move whole buffers and remain only for the agent turn
+    (chat images sent inline to a provider) and one-off migration scripts.
     """
 
     async def save(self, key: str, data: bytes) -> str: ...

@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import BinaryIO
 
+from app.infrastructure.files.storage_errors import StorageRangeNotSatisfiableError
 from app.shared.byte_stream import (
     STREAM_CHUNK_BYTES,
     ByteStream,
@@ -86,7 +87,10 @@ class LocalFileStorage:
         handle = await asyncio.to_thread(path.open, "rb")
         try:
             total = (await asyncio.to_thread(os.fstat, handle.fileno())).st_size
-            first, last = resolve_range(total, start, end)
+            try:
+                first, last = resolve_range(total, start, end)
+            except ValueError:
+                raise StorageRangeNotSatisfiableError(total) from None
         except BaseException:
             await asyncio.to_thread(handle.close)
             raise

@@ -13,7 +13,8 @@ import asyncio
 import hashlib
 import logging
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from io import BytesIO
 
@@ -36,6 +37,7 @@ from app.module.agent.protocol.tool_image_protocol import (
     ToolImageReaderProtocol,
     ToolImageReaderScopeProtocol,
 )
+from app.shared.spooled_file import BinarySource, seekable_input, source_size
 
 logger = logging.getLogger(__name__)
 
@@ -67,17 +69,17 @@ class RenderedToolImage:
     sha256: str
 
 
-def render_tool_image(source: bytes, spec: RenditionSpec) -> RenderedToolImage:
+def render_tool_image(source: BinarySource, spec: RenditionSpec) -> RenderedToolImage:
     """Decode, orient, flatten, downscale, and re-encode one image as JPEG.
 
     The output is always baseline JPEG, which every chat provider accepts, and
     re-encoding drops EXIF and other metadata. Quality steps down, then the
     image shrinks, until the encoded bytes fit ``spec.max_bytes``.
     """
-    if not source:
+    if source_size(source) == 0:
         raise ToolImageRenderError("empty_source")
     try:
-        with Image.open(BytesIO(source)) as opened:
+        with Image.open(seekable_input(source)) as opened:
             if (opened.format or "").upper() not in _ACCEPTED_FORMATS:
                 raise ToolImageRenderError("unsupported_format")
             width, height = opened.size
@@ -208,21 +210,22 @@ class ToolImageService:
         Errors propagate: the tool turns a missing file into its not-found
         result and a load or render failure into a text-only result.
         """
-        source_bytes, source_sha256 = await self._load(reader, file_id=file_id, source=source)
-        key = self._key(
-            file_id=file_id,
-            variant=variant,
-            source=source,
-            source_sha256=source_sha256,
-        )
-        rendered = self.cache.get(key)
-        if rendered is None:
-            rendered = await asyncio.to_thread(
-                render_tool_image,
-                source_bytes,
-                RENDITIONS[variant],
+        async with self._load(reader, file_id=file_id, source=source) as loaded:
+            source_data, source_sha256 = loaded
+            key = self._key(
+                file_id=file_id,
+                variant=variant,
+                source=source,
+                source_sha256=source_sha256,
             )
-            self.cache.put(key, rendered)
+            rendered = self.cache.get(key)
+            if rendered is None:
+                rendered = await asyncio.to_thread(
+                    render_tool_image,
+                    source_data,
+                    RENDITIONS[variant],
+                )
+                self.cache.put(key, rendered)
         return ToolImageRef(
             file_id=file_id,
             variant=variant,
@@ -294,16 +297,12 @@ class ToolImageService:
                 ref.render_version,
             )
         try:
-            source_bytes, _source_sha256 = await self._load(
-                reader,
-                file_id=ref.file_id,
-                source=ref.source,
-            )
-            rendered = await asyncio.to_thread(
-                render_tool_image,
-                source_bytes,
-                RENDITIONS[ref.variant],
-            )
+            async with self._load(reader, file_id=ref.file_id, source=ref.source) as loaded:
+                rendered = await asyncio.to_thread(
+                    render_tool_image,
+                    loaded[0],
+                    RENDITIONS[ref.variant],
+                )
         except Exception as exc:
             logger.warning(
                 "agent tool image unavailable file_id=%s reason=%s",
@@ -320,19 +319,26 @@ class ToolImageService:
         return rendered.data
 
     @staticmethod
+    @asynccontextmanager
     async def _load(
         reader: ToolImageReaderProtocol,
         *,
         file_id: int,
         source: ImageSource,
-    ) -> tuple[bytes, str]:
+    ) -> AsyncIterator[tuple[BinarySource, str]]:
+        """Yield the source and its hash: thumbnail bytes or a spooled original.
+
+        An original streams into a temporary file (removed on exit) and is
+        handed to Pillow by path, so it is never held in memory as a whole.
+        """
         if source == "stored_thumbnail":
             thumbnail = await reader.read_thumbnail(file_id)
             if thumbnail is None:
                 raise ToolImageRenderError("thumbnail_missing")
-            return thumbnail.data, thumbnail.sha256
-        data = await reader.read_original(file_id, max_bytes=IMAGE_MAX_SOURCE_BYTES)
-        return data, hashlib.sha256(data).hexdigest()
+            yield thumbnail.data, thumbnail.sha256
+            return
+        async with reader.spool_original(file_id, max_bytes=IMAGE_MAX_SOURCE_BYTES) as spooled:
+            yield spooled.path, spooled.sha256
 
 
 __all__ = [

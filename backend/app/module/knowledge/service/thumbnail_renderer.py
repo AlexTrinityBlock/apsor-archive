@@ -32,8 +32,9 @@ from app.module.knowledge.domain.thumbnail_domain import (
     ThumbnailRenderError,
 )
 from app.module.knowledge.service.pdfium_lock import PDFIUM_RENDER_LOCK
+from app.shared.spooled_file import BinarySource, native_source, open_binary, seekable_input
 
-ThumbnailRenderer = Callable[[bytes, str], RenderedThumbnail | None]
+ThumbnailRenderer = Callable[[BinarySource, str], RenderedThumbnail | None]
 
 # Render PDF pages a little larger than the thumbnail, then downsample with
 # LANCZOS for a sharper result than rendering straight at the target size.
@@ -42,17 +43,21 @@ _PDF_RENDER_EDGE = THUMBNAIL_MAX_EDGE * 2
 BLANK_PREVIEW_RANGE = 6
 
 
-def render_thumbnail(data: bytes, extension: str) -> RenderedThumbnail | None:
-    """Return a WebP thumbnail for ``data`` or ``None`` when it has no visual."""
+def render_thumbnail(source: BinarySource, extension: str) -> RenderedThumbnail | None:
+    """Return a WebP thumbnail for ``source`` or ``None`` when it has no visual.
+
+    ``source`` is usually the path of a spooled original, so Pillow, PDFium,
+    and ``zipfile`` read only what they decode instead of a whole buffer.
+    """
     ext = extension.lower()
     if ext in IMAGE_THUMBNAIL_EXTENSIONS:
-        return _encode(_open_image(data))
+        return _encode(_open_image(source))
     if ext in PDF_THUMBNAIL_EXTENSIONS:
-        return _encode(_render_pdf_first_page(data))
+        return _encode(_render_pdf_first_page(source))
     if ext in OFFICE_THUMBNAIL_EXTENSIONS:
-        return _encode_embedded(_embedded_preview(data, OFFICE_PREVIEW_PARTS))
+        return _encode_embedded(_embedded_preview(source, OFFICE_PREVIEW_PARTS))
     if ext in OPENDOCUMENT_THUMBNAIL_EXTENSIONS:
-        return _encode_embedded(_embedded_preview(data, OPENDOCUMENT_PREVIEW_PARTS))
+        return _encode_embedded(_embedded_preview(source, OPENDOCUMENT_PREVIEW_PARTS))
     return None
 
 
@@ -81,20 +86,22 @@ def _is_blank(image: Image.Image) -> bool:
     return float(extrema[1]) - float(extrema[0]) <= BLANK_PREVIEW_RANGE
 
 
-def _open_image(data: bytes) -> Image.Image:
+def _open_image(source: BinarySource) -> Image.Image:
     """Decode a still image after a header-only pixel-count check."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            opened = Image.open(BytesIO(data))
-            width, height = opened.size
-            if width * height > MAX_SOURCE_PIXELS:
-                raise ThumbnailRenderError("image_too_large")
-            # JPEG draft decoding skips most of the work for large photos.
-            opened.draft("RGB", (THUMBNAIL_MAX_EDGE * 2, THUMBNAIL_MAX_EDGE * 2))
-            image = ImageOps.exif_transpose(opened)
-            image.load()
-            return image
+            # The file stays open only while the pixels are decoded.
+            with open_binary(source) as stream:
+                opened = Image.open(stream)
+                width, height = opened.size
+                if width * height > MAX_SOURCE_PIXELS:
+                    raise ThumbnailRenderError("image_too_large")
+                # JPEG draft decoding skips most of the work for large photos.
+                opened.draft("RGB", (THUMBNAIL_MAX_EDGE * 2, THUMBNAIL_MAX_EDGE * 2))
+                image = ImageOps.exif_transpose(opened)
+                image.load()
+                return image
     except ThumbnailRenderError:
         raise
     except (Image.DecompressionBombWarning, Image.DecompressionBombError) as exc:
@@ -103,11 +110,11 @@ def _open_image(data: bytes) -> Image.Image:
         raise ThumbnailRenderError("image_unreadable") from exc
 
 
-def _render_pdf_first_page(data: bytes) -> Image.Image:
+def _render_pdf_first_page(source: BinarySource) -> Image.Image:
     """Render page one under the shared PDFium lock."""
     try:
         with PDFIUM_RENDER_LOCK:
-            pdf = pdfium.PdfDocument(data)
+            pdf = pdfium.PdfDocument(native_source(source))
             try:
                 if len(pdf) == 0:
                     raise ThumbnailRenderError("pdf_empty")
@@ -131,10 +138,10 @@ def _render_pdf_first_page(data: bytes) -> Image.Image:
     return image
 
 
-def _embedded_preview(data: bytes, parts: Iterable[str]) -> bytes | None:
+def _embedded_preview(source: BinarySource, parts: Iterable[str]) -> bytes | None:
     """Return the preview image a document writer embedded, if any."""
     try:
-        with zipfile.ZipFile(BytesIO(data)) as archive:
+        with zipfile.ZipFile(seekable_input(source)) as archive:
             names = set(archive.namelist())
             for part in parts:
                 if part not in names:
