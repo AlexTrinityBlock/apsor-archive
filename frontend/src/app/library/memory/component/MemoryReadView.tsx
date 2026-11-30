@@ -30,7 +30,7 @@ import { MemoryStatus } from "../../../component/memory/MemoryStatus";
 import { parseMemorySaveReceipt } from "./helpers";
 import type { MemorySaveReceipt } from "../../../component/memory/write-memory";
 import {
-  libraryMemoriesUrl,
+  MEMORIES_HOME_URL,
   libraryMemoryUrl,
 } from "../../../../lib/library-url";
 
@@ -439,7 +439,7 @@ export function MemoryReadView({ memoryId }: MemoryReadViewProps) {
   return (
     <div className="content-container memory-page memory-reader-page">
       <nav className="memory-breadcrumb" aria-label={t("memory.common.breadcrumbAria")}>
-        <Link to={libraryMemoriesUrl()}>{t("memory.vault.title")}</Link>
+        <Link to={MEMORIES_HOME_URL}>{t("core.nav.timeline")}</Link>
         <span aria-hidden="true">/</span>
         <span className="memory-breadcrumb__current" aria-current="page">
           {t("memory.common.crystal", { id: memoryId })}
@@ -490,9 +490,9 @@ export function MemoryReadView({ memoryId }: MemoryReadViewProps) {
               </Button>
             ) : null}
             {target ? <SupersedeAction target={target} /> : null}
-            <ButtonLink to={libraryMemoriesUrl()} variant="ghost" size="sm">
+            <ButtonLink to={MEMORIES_HOME_URL} variant="ghost" size="sm">
               <Icon name="arrow-right" size={15} className="memory-back-icon" />
-              {t("memory.reader.backToVault")}
+              {t("memory.reader.backToTimeline")}
             </ButtonLink>
           </div>
         }

@@ -268,24 +268,22 @@ export function legacyLibraryRedirect(
 }
 
 /* --------------------------------------------------------------------------
-   Memories: the Library's second collection. Memories have no folders, so they
-   are addressed separately from `LibraryTab` and its folder/file builders.
+   Memories. A memory record is read at `/library/memories/:id`, the target of
+   every memory citation. Memories are browsed on the Timeline in the side
+   navigation, so the Library has no Memories tab: the retired
+   `/library/memories` index redirects to the Timeline.
    -------------------------------------------------------------------------- */
 
 export const LIBRARY_MEMORIES_ROOT = "/library/memories";
 const LEGACY_MEMORY_ROOT = "/memory";
 
+/** Where memories are browsed: the Timeline. */
+export const MEMORIES_HOME_URL = "/timeline";
+
 export type LibraryMemoryRoute =
   | { readonly kind: "index" }
   | { readonly kind: "new" }
   | { readonly kind: "read"; readonly rawId: string };
-
-/** Build the Memories collection URL, optionally with `q` / `status`. */
-export function libraryMemoriesUrl(
-  params?: Readonly<Record<string, QueryValue>>,
-): string {
-  return withQuery(LIBRARY_MEMORIES_ROOT, params);
-}
 
 /** Build the canonical reader URL for one memory. */
 export function libraryMemoryUrl(
@@ -304,7 +302,7 @@ export function libraryMemoryUrl(
  * The retired `/library/memories/new` page redirects here with its query.
  */
 
-const TIMELINE_ROOT = "/timeline";
+const TIMELINE_ROOT = MEMORIES_HOME_URL;
 export const WRITE_MEMORY_PARAM = "write";
 export const WRITE_MEMORY_VALUE = "memory";
 export const SUPERSEDES_PARAM = "supersedes";
@@ -358,8 +356,8 @@ export function clearWriteMemoryRequest(params: URLSearchParams): URLSearchParam
 }
 
 /**
- * Parse `/library/memories`, the retired `/library/memories/new` (which the
- * workspace redirects to the Timeline dialog), and `/library/memories/:id`. The reader keeps the raw id so an invalid id still
+ * Parse the retired `/library/memories` index and `/library/memories/new` (which
+ * `LibraryPage` redirects to the Timeline), and `/library/memories/:id`. The reader keeps the raw id so an invalid id still
  * renders the "memory missing" state instead of silently redirecting.
  */
 export function parseLibraryMemoryUrl(
@@ -393,8 +391,9 @@ export function parseLibraryMemoryUrl(
 
 /**
  * Map a legacy `/memory`, `/memory/new`, or `/memory/:id` URL to its Library
- * location, keeping the query string (including repeated `supersedes`).
- * Returns null for any other pathname.
+ * location, keeping the query string (including repeated `supersedes`). The
+ * bare `/memory` index goes straight to the Timeline, where memories are
+ * browsed. Returns null for any other pathname.
  */
 export function legacyMemoryRedirect(
   pathname: string,
@@ -407,6 +406,9 @@ export function legacyMemoryRedirect(
     return null;
   }
   const tail = stripTrailingSlashes(pathname.slice(LEGACY_MEMORY_ROOT.length));
+  if (tail === "") {
+    return MEMORIES_HOME_URL;
+  }
   const query = search.startsWith("?") ? search.slice(1) : search;
   const suffix = query ? `?${query}` : "";
   return `${LIBRARY_MEMORIES_ROOT}${tail}${suffix}`;

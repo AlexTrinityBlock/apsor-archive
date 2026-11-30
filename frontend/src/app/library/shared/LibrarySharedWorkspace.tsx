@@ -1,10 +1,14 @@
 import { useCallback, useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
+import type { UseQueryResult } from "@tanstack/react-query";
+
 import type {
   SharedDirectorySchema,
   SharedFileSchema,
+  SharedItemListSchema,
   SharedItemSchema,
+  SharedListingSchema,
 } from "../../generated-apis-types/schemas";
 import {
   getDownloadSharedFileUrl,
@@ -14,13 +18,11 @@ import {
 } from "../../generated-apis-types/shares/shares";
 import {
   libraryFolderUrl,
-  libraryMemoriesUrl,
   librarySharedUrl,
   type LibrarySharedRoute,
 } from "../../../lib/library-url";
 import { formatBytes } from "../../../lib/format";
 import { useAuth } from "../../auth/AuthProvider";
-import { Button } from "../../component/Button";
 import { ContextMenu, type ContextMenuItem } from "../../component/ContextMenu";
 import {
   isContextMenuKey,
@@ -31,11 +33,8 @@ import { Icon } from "../../component/Icon";
 import { QueryState } from "../../component/QueryState";
 import { useToast } from "../../component/Toast";
 import { useI18n } from "../../i18n";
-import {
-  LibraryTabStrip,
-  libraryTabId,
-  type LibraryCollection,
-} from "../component/LibraryTabStrip";
+import { libraryTabId } from "../component/LibraryTabStrip";
+import { LibrarySharedToolbar } from "../component/LibraryToolbar";
 import { setLibraryClipboard, type ClipboardItem } from "../component/library-clipboard";
 import { contextMenuTriggerFromKeyboard } from "../component/library-utils";
 import { accountLabel } from "../component/user-search";
@@ -45,6 +44,9 @@ type SharedTarget =
   | { readonly kind: "item"; readonly item: SharedItemSchema }
   | { readonly kind: "folder"; readonly shareId: number; readonly folder: SharedDirectorySchema }
   | { readonly kind: "file"; readonly shareId: number; readonly file: SharedFileSchema };
+
+type SharedIndexQuery = UseQueryResult<SharedItemListSchema, unknown>;
+type SharedBrowserQuery = UseQueryResult<SharedListingSchema, unknown>;
 
 /** Start a browser download from a same-origin URL without leaving the SPA. */
 function startDownload(url: string, fileName?: string): void {
@@ -77,38 +79,138 @@ function relativePath(raw: string | null): string {
 export function LibrarySharedWorkspace({ route }: { readonly route: LibrarySharedRoute }) {
   const { t } = useI18n();
   const navigate = useNavigate();
+  const location = useLocation();
+  const shareId = route.kind === "share" ? route.shareId : null;
+  const path = relativePath(new URLSearchParams(location.search).get("path"));
 
-  const selectCollection = (collection: LibraryCollection) => {
-    if (collection === "files") {
-      navigate(libraryFolderUrl("/"));
-    } else if (collection === "memories") {
-      navigate(libraryMemoriesUrl());
-    } else if (route.kind !== "index") {
-      navigate(librarySharedUrl());
-    }
-  };
+  // Both listings are read here, not inside the canvas, so the header's
+  // breadcrumb and status line have their data without a second header.
+  const index = useListSharedWithMe({ query: { enabled: shareId === null } });
+  const listing = useReadSharedPath(
+    shareId ?? 0,
+    { path },
+    { query: { enabled: shareId !== null } },
+  );
+
+  let folderCount: number;
+  let fileCount: number;
+  let loading: boolean;
+  if (shareId === null) {
+    const items = index.data?.items ?? [];
+    fileCount = items.filter((item) => item.item_kind === "file").length;
+    folderCount = items.length - fileCount;
+    loading = index.isLoading;
+  } else {
+    folderCount = listing.data?.directories.length ?? 0;
+    fileCount = listing.data?.files.length ?? 0;
+    loading = listing.isLoading;
+  }
 
   return (
-    <div className="library-page library-page--shared">
+    <div className="library-page">
       <h1 className="visually-hidden">{t("library.page.title")}</h1>
-      <header className="library-topbar library-topbar--shared">
-        <div className="library-viewstrip">
-          <LibraryTabStrip active="shared" onSelect={selectCollection} />
-        </div>
-      </header>
+      <LibrarySharedToolbar
+        lead={
+          <SharedBreadcrumbs
+            shareId={shareId}
+            shareName={listing.data?.name ?? null}
+            path={path}
+          />
+        }
+        folderCount={folderCount}
+        fileCount={fileCount}
+        loading={loading}
+        onOpenFiles={() => navigate(libraryFolderUrl("/"))}
+        onOpenSharedIndex={() => {
+          if (shareId !== null) {
+            navigate(librarySharedUrl());
+          }
+        }}
+      />
       <div
-        className="library-canvas library-canvas--shared"
+        className="library-canvas"
         id="library-panel"
         role="tabpanel"
         aria-labelledby={libraryTabId("shared")}
       >
-        {route.kind === "index" ? (
-          <SharedIndex />
+        {shareId === null ? (
+          <SharedIndex query={index} />
         ) : (
-          <SharedBrowser key={route.shareId} shareId={route.shareId} />
+          <SharedBrowser key={shareId} shareId={shareId} query={listing} />
         )}
       </div>
     </div>
+  );
+}
+
+/** The Shared with me breadcrumb, built from the Files breadcrumb's classes. */
+function SharedBreadcrumbs({
+  shareId,
+  shareName,
+  path,
+}: {
+  readonly shareId: number | null;
+  readonly shareName: string | null;
+  readonly path: string;
+}) {
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const segments = path.split("/").filter(Boolean);
+  const trail: { readonly key: string; readonly label: string; readonly to: string }[] = [];
+  if (shareId !== null) {
+    trail.push({ key: "share", label: shareName ?? "…", to: librarySharedUrl(shareId) });
+    segments.forEach((segment, index) => {
+      const target = `/${segments.slice(0, index + 1).join("/")}`;
+      trail.push({ key: target, label: segment, to: librarySharedUrl(shareId, target) });
+    });
+  }
+  const rootLabel = (
+    <>
+      <Icon name="users" size={15} />
+      <span>{t("library.shared.title")}</span>
+    </>
+  );
+
+  return (
+    <nav className="library-crumbs" aria-label={t("library.shared.breadcrumbs")}>
+      <ol>
+        <li>
+          {trail.length === 0 ? (
+            <span className="library-crumb library-crumb--root is-current" aria-current="page">
+              {rootLabel}
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="library-crumb library-crumb--root"
+              onClick={() => navigate(librarySharedUrl())}
+            >
+              {rootLabel}
+            </button>
+          )}
+        </li>
+        {trail.map((crumb, index) => (
+          <li key={crumb.key}>
+            <span className="library-crumbs__sep" aria-hidden="true">
+              <Icon name="chevron-right" size={11} />
+            </span>
+            {index === trail.length - 1 ? (
+              <span className="library-crumb is-current" aria-current="page">
+                {crumb.label}
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="library-crumb"
+                onClick={() => navigate(crumb.to)}
+              >
+                {crumb.label}
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+    </nav>
   );
 }
 
@@ -276,10 +378,9 @@ function useSharedMenu() {
   return { open, openFromKey, element };
 }
 
-function SharedIndex() {
+function SharedIndex({ query: shared }: { readonly query: SharedIndexQuery }) {
   const { t, formatDate } = useI18n();
   const navigate = useNavigate();
-  const shared = useListSharedWithMe();
   const menu = useSharedMenu();
   const items = shared.data?.items ?? [];
 
@@ -296,7 +397,9 @@ function SharedIndex() {
   return (
     <section className="library-shared" aria-labelledby="library-shared-title">
       <header className="library-shared__head">
-        <h2 id="library-shared-title">{t("library.shared.title")}</h2>
+        <h2 id="library-shared-title" className="visually-hidden">
+          {t("library.shared.title")}
+        </h2>
         <p className="library-shared__note">{t("library.shared.note")}</p>
       </header>
       <QueryState
@@ -343,42 +446,21 @@ function SharedIndex() {
   );
 }
 
-function SharedBrowser({ shareId }: { readonly shareId: number }) {
+function SharedBrowser({
+  shareId,
+  query: listing,
+}: {
+  readonly shareId: number;
+  readonly query: SharedBrowserQuery;
+}) {
   const { t, formatDate } = useI18n();
   const navigate = useNavigate();
-  const location = useLocation();
-  const path = relativePath(new URLSearchParams(location.search).get("path"));
-  const listing = useReadSharedPath(shareId, { path });
   const menu = useSharedMenu();
   const data = listing.data;
-  const segments = path.split("/").filter(Boolean);
 
   return (
     <section className="library-shared" aria-labelledby="library-shared-title">
       <header className="library-shared__head">
-        <nav className="library-shared__crumbs" aria-label={t("library.shared.breadcrumbs")}>
-          <Button variant="ghost" size="sm" onClick={() => navigate(librarySharedUrl())}>
-            {t("library.shared.title")}
-          </Button>
-          <Icon name="chevron-right" size={14} />
-          <Button variant="ghost" size="sm" onClick={() => navigate(librarySharedUrl(shareId))}>
-            {data?.name ?? "…"}
-          </Button>
-          {segments.map((segment, index) => (
-            <span key={`${segment}-${index}`} className="library-shared__crumb">
-              <Icon name="chevron-right" size={14} />
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() =>
-                  navigate(librarySharedUrl(shareId, `/${segments.slice(0, index + 1).join("/")}`))
-                }
-              >
-                {segment}
-              </Button>
-            </span>
-          ))}
-        </nav>
         <h2 id="library-shared-title" className="visually-hidden">
           {data?.name ?? t("library.shared.title")}
         </h2>

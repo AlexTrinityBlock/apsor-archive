@@ -34,7 +34,6 @@ import { basename, parentPath, pathSegments } from "../../lib/format";
 import {
   libraryFileUrl,
   libraryFolderUrl,
-  libraryMemoriesUrl,
   librarySharedUrl,
   type LibraryRoute,
 } from "../../lib/library-url";
@@ -1491,7 +1490,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         onQuerySubmit={handleQuerySubmit}
         onClearQuery={clearQuery}
         onSortChange={setSort}
-        onOpenMemories={() => navigate(libraryMemoriesUrl())}
         onOpenShared={() => navigate(librarySharedUrl())}
         onViewChange={handleViewChange}
         onToggleSelecting={toggleSelecting}

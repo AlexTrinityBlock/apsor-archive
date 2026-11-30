@@ -1,16 +1,7 @@
 /* Shared with me: read-only items other accounts shared with this account. */
 
-.library-topbar--shared .library-viewstrip {
-  border-top: 0;
-}
-
-.library-canvas.library-canvas--shared {
-  display: block;
-}
-
 .library-shared {
   display: flex;
-  max-width: 960px;
   min-width: 0;
   flex-direction: column;
   gap: 14px;
@@ -32,20 +23,6 @@
 .library-shared__empty {
   margin: 0;
   color: var(--mono-muted);
-}
-
-.library-shared__crumbs {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-}
-
-.library-shared__crumb {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
 }
 
 .library-shared__list {
