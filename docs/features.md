@@ -697,7 +697,9 @@ Below 900 px the inspector becomes a tab. On desktop the chat companion keeps
 the size the reader chose while the drawer or inspector opens, the composer
 grows, or a reply streams; only a window too short for it caps the size, never
 below Compact, and the figure always stays inside the window. When it would
-cover the answer it fades in place instead of shrinking. The
+cover the answer it stays in place instead of shrinking, at exactly the chosen
+opacity: Opaque stays fully visible and Translucent stays at its fixed level;
+only Auto fades until pointed at or focused. The
 composer sends on Enter, inserts a newline on Shift+Enter, and exposes Stop while
 streaming.
 
