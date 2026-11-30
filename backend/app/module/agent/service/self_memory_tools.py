@@ -15,7 +15,8 @@ her replies with a lexical lane and a vector lane fused by reciprocal rank.
 ``read_timeline`` pages through every memory in timeline order and lists her
 replies in the date window. ``read_memory`` and ``history_message`` both open
 anything of hers by the id a self result shows: a memory id (``vellum-012``) or
-a past reply's number.
+a past reply's number. ``history_message`` ``grep`` finds words in her own past
+replies only.
 
 Self results never carry citation labels (no ``kind="file"`` sources, no
 ``[history:id]``): they are her memories, never archive evidence. Every element
@@ -47,6 +48,7 @@ from app.module.agent.protocol.companion_protocol import (
 from app.module.agent.protocol.tool_service_protocol import AgentToolServices
 from app.module.knowledge.exception.domain_error import KnowledgeError
 from app.shared.text.overlap import overlap_scores, rrf_fuse
+from app.shared.text_grep import GREP_MAX_MATCHES
 from app.shared.time import utcnow
 
 SELF_SCOPE = "self"
@@ -541,7 +543,97 @@ async def self_history_message(
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], None]:
     """Read one of her own past replies and its exchange, or one of her memories."""
+    assert args.message_id is not None
     return await _read_anything(services, args.message_id, args.message_range)
+
+
+SELF_GREP_HINT = (
+    "These are your own past replies, never archive evidence; do not cite them. "
+    "To read one with the messages around it, call history_message with scope "
+    "self and its id as message_id. Your other memories are found with "
+    "search_knowledge scope self."
+)
+SELF_GREP_MORE_HINT = (
+    "More of your replies match than are listed. Narrow grep with a longer "
+    "phrase or fewer terms."
+)
+
+
+async def self_history_grep(
+    args: HistoryMessageScopedArgs,
+    services: AgentToolServices,
+) -> tuple[str, dict[str, Any], None]:
+    """Grep her own past replies to this person (never her lore).
+
+    The same literal, OR'd, newest-first search as the archive grep, kept to
+    the replies stamped with her ref and, like every self read of a reply, to
+    those said on or after ``said_since``. Her lore and life stories are not
+    plain archive rows; they are found with ``search_knowledge`` scope self.
+    """
+    assert args.grep is not None
+    own = _memories(services)
+    my_ref = own.identity.ref
+    cutoff = await own.said_since()
+    result = await services.history_service.grep_messages(
+        args.grep,
+        limit=GREP_MAX_MATCHES,
+        speaker_ref=my_ref,
+        since=_aware(cutoff) if cutoff is not None else None,
+    )
+    parts = [
+        _open(
+            "self_grep",
+            {
+                "scope": SELF_SCOPE,
+                "owner": own.identity.name,
+                "query": result.query,
+                "terms": len(result.terms),
+                "matches": len(result.matches),
+                "has_more": "true" if result.has_more else "false",
+            },
+        ),
+        _preamble(""),
+    ]
+    for hit in result.matches:
+        message = hit.message
+        parts.append(
+            _open(
+                "past_reply",
+                {
+                    "id": message.entry_id,
+                    "said_by": _said_by(message),
+                    "own": "true",
+                    "conversation_id": message.conversation_id,
+                    "said_at": message.created_at.isoformat(),
+                    "count": hit.match_count,
+                },
+            )
+            + "".join(f"<term>{xml_text(term)}</term>" for term in hit.terms)
+            + f"<snippet>{xml_text(hit.snippet)}</snippet>"
+            + "</past_reply>"
+        )
+    if not result.matches:
+        parts.append("<no_matches>None of your past replies contains that text.</no_matches>")
+    hint = SELF_GREP_HINT + (" " + SELF_GREP_MORE_HINT if result.has_more else "")
+    parts.append(f"<grep_hint>{xml_text(hint)}</grep_hint></self_grep>")
+    data = {
+        "scope": SELF_SCOPE,
+        "companion": {"ref": my_ref, "name": own.identity.name},
+        "grep": result.query,
+        "terms": result.terms,
+        "has_more": result.has_more,
+        "matches": [
+            {
+                **_reply_data(hit.message, my_ref),
+                "message_id": hit.message.entry_id,
+                "match_count": hit.match_count,
+                "terms": hit.terms,
+                "excerpt": hit.snippet,
+            }
+            for hit in result.matches
+        ],
+    }
+    return "".join(parts), data, None
 
 
 __all__ = [
@@ -550,6 +642,7 @@ __all__ = [
     "is_self_scope",
     "memory_element",
     "reply_element",
+    "self_history_grep",
     "self_history_message",
     "self_read_memory",
     "self_search",

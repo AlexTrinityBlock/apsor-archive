@@ -55,8 +55,8 @@ SCOPED_TOOLS = ("search_knowledge", "read_timeline", "read_memory", "history_mes
 
 
 def test_versions_were_bumped() -> None:
-    assert PROMPT_VERSION == "archive-agent-v29"
-    assert TOOLS_VERSION == "archive-tools-v26"
+    assert PROMPT_VERSION == "archive-agent-v30"
+    assert TOOLS_VERSION == "archive-tools-v27"
 
 
 @pytest.mark.parametrize("name", sorted(PINNED))

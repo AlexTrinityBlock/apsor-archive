@@ -83,7 +83,10 @@ from app.module.agent.domain.tool_args import (
 # shows image files and can grep inside one file (archive-tools-v26), and
 # adds the rule to read the text before and after a found answer (read_file
 # chunk_range, history_message message_range) before answering.
-PROMPT_VERSION = "archive-agent-v29"
+# v30 adds the curiosity rule to the seeded Instructions: look things up even
+# when you think you know, go one step further after a find, and treat this
+# archive as a new context instead of relying on assumptions.
+PROMPT_VERSION = "archive-agent-v30"
 # v6 replaced web_fetch's line-offset pagination with server-defined pages. v7
 # makes ``objective`` a required web_search field in the model-facing schema
 # while keeping it optional on the validation model, so conversations frozen on
@@ -151,7 +154,14 @@ PROMPT_VERSION = "archive-agent-v29"
 # card present_resource used to return, so present_resource is retired: it is
 # no longer offered, but conversations frozen earlier keep it, their read_file
 # schema, and its text-only image results.
-TOOLS_VERSION = "archive-tools-v26"
+# v27 adds grep to history_message: message_id becomes optional and exactly
+# one of message_id or grep is required. grep finds literal, case-insensitive
+# terms (OR'd, quoted phrases kept whole) in the account's past conversation
+# messages, newest first, and lists the matching entry ids with snippets; a
+# librarian's scope "self" greps only her own past replies. Conversations
+# frozen earlier keep their schema, and a grep they send is refused
+# (history_grep_offered).
+TOOLS_VERSION = "archive-tools-v27"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
@@ -160,6 +170,8 @@ STRICT_CONTEXT_XML_TOOLS_VERSION = 23
 SELF_TIMELINE_PAGES_TOOLS_VERSION = 25
 # The first tools version whose read_file shows images (read_image, thumbnail).
 READ_FILE_IMAGES_TOOLS_VERSION = 26
+# The first tools version whose history_message takes grep.
+HISTORY_GREP_TOOLS_VERSION = 27
 _TOOLS_VERSION_PREFIX = "archive-tools-v"
 
 PLOT_TOOL_NAME = "render_plot"
@@ -200,6 +212,19 @@ def read_file_images_offered(tools_version: str | None) -> bool:
         return True
     number = _tools_version_number(tools_version)
     return number is not None and number >= READ_FILE_IMAGES_TOOLS_VERSION
+
+
+def history_grep_offered(tools_version: str | None) -> bool:
+    """Return whether history_message takes grep in a conversation at ``tools_version``.
+
+    A conversation frozen earlier never saw grep in its schema, so a grep it
+    sends is refused instead of silently changing the tool's contract.
+    ``None`` or an empty version (a direct call) is the current behaviour.
+    """
+    if not tools_version:
+        return True
+    number = _tools_version_number(tools_version)
+    return number is not None and number >= HISTORY_GREP_TOOLS_VERSION
 
 
 def _tools_version_number(tools_version: str | None) -> int | None:
@@ -316,13 +341,19 @@ _HISTORY_ARCHIVE = (
     "optional neighbouring messages. search_knowledge returns history "
     'windows as <history_message id="...">; use that id here when the '
     "window is not enough. Cite the message as [history:id]. "
+    "Pass grep instead of message_id to find words or a quoted phrase in past "
+    "conversations (not this one): space-separated terms are OR'd, and it "
+    "lists the newest matching messages with their ids and snippets. Then open "
+    "a match with message_id and message_range before answering from it. "
 )
 _HISTORY_SELF = (
     'The scope argument chooses how to read it. "archive" (the default) reads '
     'it as archive history, as described. "self" opens anything of yours '
     "instead, by its id exactly as a self result shows it: one of your past "
     "replies as your memory of that exchange (each message says who said it), "
-    "or one of your memories. Self results are never cited."
+    'or one of your memories. With scope "self", grep searches only your own '
+    "past replies (find your other memories with search_knowledge). Self "
+    "results are never cited."
 )
 
 TOOL_SPECS: tuple[ToolSpec, ...] = (

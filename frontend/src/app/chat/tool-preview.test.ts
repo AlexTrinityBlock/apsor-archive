@@ -76,3 +76,43 @@ describe("buildToolPreview read_file images and grep", () => {
     }
   });
 });
+
+describe("buildToolPreview history_message grep", () => {
+  test("lists matching past messages with their ids and conversations", () => {
+    const preview = buildToolPreview("history_message", {
+      grep: 'plum "apple tree"',
+      terms: ["plum", "apple tree"],
+      has_more: false,
+      matches: [
+        {
+          message_id: 41,
+          conversation_title: "Orchard",
+          excerpt: "the plum tree by the gate",
+        },
+        { message_id: 12, excerpt: "an apple tree" },
+        { message_id: "x", excerpt: "dropped" },
+      ],
+    });
+    expect(preview).toEqual({
+      kind: "excerpts",
+      items: [
+        { label: "#41", title: "Orchard", excerpt: "the plum tree by the gate" },
+        { label: "#12", title: null, excerpt: "an apple tree" },
+      ],
+      total: 2,
+    });
+  });
+
+  test("still shows one read message as text", () => {
+    const preview = buildToolPreview("history_message", {
+      message_id: 41,
+      conversation_title: "Orchard",
+      content: "the plum tree",
+    });
+    expect(preview).toEqual({
+      kind: "text",
+      title: "Orchard",
+      text: "the plum tree",
+    });
+  });
+});

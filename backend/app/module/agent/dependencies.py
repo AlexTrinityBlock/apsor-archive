@@ -418,6 +418,7 @@ class _ToolServiceScope:
                     database=self.database,
                     user_id=self.user_id,
                     role=self.role,
+                    current_conversation_id=conversation_id,
                 ),
                 # Cross-module dependencies are only allowed in this assembly
                 # root: the agent tool layer only sees
