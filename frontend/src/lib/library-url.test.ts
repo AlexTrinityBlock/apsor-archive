@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   legacyMemoryRedirect,
-  libraryMemoriesUrl,
+  MEMORIES_HOME_URL,
   libraryMemoryUrl,
   clearWriteMemoryRequest,
   legacyLibraryRedirect,
@@ -40,9 +40,7 @@ describe("memory URLs", () => {
   });
 
   test("build query strings", () => {
-    expect(libraryMemoriesUrl({ q: "tea", status: null })).toBe(
-      "/library/memories?q=tea",
-    );
+    expect(MEMORIES_HOME_URL).toBe("/timeline");
     expect(writeMemoryUrl([3, 4])).toBe(
       "/timeline?write=memory&supersedes=3&supersedes=4",
     );
@@ -67,8 +65,9 @@ describe("memory URLs", () => {
   });
 
   test("redirect legacy memory URLs", () => {
-    expect(legacyMemoryRedirect("/memory", "")).toBe("/library/memories");
-    expect(legacyMemoryRedirect("/memory/", "")).toBe("/library/memories");
+    // The Library has no Memories tab; the bare index opens the Timeline.
+    expect(legacyMemoryRedirect("/memory", "")).toBe("/timeline");
+    expect(legacyMemoryRedirect("/memory/", "?q=tea")).toBe("/timeline");
     expect(legacyMemoryRedirect("/memory/new", "?supersedes=3&supersedes=4")).toBe(
       "/library/memories/new?supersedes=3&supersedes=4",
     );

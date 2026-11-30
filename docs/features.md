@@ -165,7 +165,7 @@ source metadata and the fetched body. Web result URLs and fetched content have
 copy actions. Memory citations display as `Memory: <generated title>` for people
 while the model and tooltip keep the stable `[memory:id]`. Memory text, each file
 chunk, and the conversation transcript also have one-click copy actions. Every
-memory card or row (Library Memories, the memory reader, related memories,
+memory card or row (the memory reader, related memories,
 Timeline, Dashboard, Search, chat memory steps and presented memories, and the
 chat inspector) has a copy button beside its location that copies the
 `[memory:id]` reference; pasting it into chat points the assistant at that
@@ -316,6 +316,12 @@ re-ingested in the recipient's own archive as ordinary durable jobs (up to 200
 files and 256 MiB per folder; `422 shared_copy_too_large`) and is theirs from
 then on. Recipients cannot rename, move, delete, re-share, or edit the owner's
 items.
+
+Files and Shared with me are the Library's two tabs and share one header: the
+breadcrumb, search, sort, upload, new note, new folder, and view controls stay
+in the same place on both tabs. Because shared items are read-only, those
+controls are disabled on Shared with me rather than removed, so switching tabs
+never moves the page.
 
 Shared items are for browsing and downloading only. They never appear in the
 recipient's search, timeline, dashboard counts, related memories, or the
@@ -816,8 +822,10 @@ from `frontend/`, so a frontend change only needs an image rebuild.
 
 ### Resource preview
 
-Files open in an in-situ preview modal inside the File Library; memories live
-in its Memories tab, with the reader at `/library/memories/:id` and a Related
+Files open in an in-situ preview modal inside the File Library. Memories are
+browsed on the Timeline in the side navigation, so the Library has no Memories
+tab; the retired `/library/memories` index redirects to the Timeline. A memory
+link or citation opens the reader at `/library/memories/:id`, with a Related
 memories section ranked from stored embeddings, shared keywords, and shared
 summaries. Legacy `/memory/*` and `/viewer/*` URLs redirect into those surfaces,
 so old citations and bookmarks keep working.

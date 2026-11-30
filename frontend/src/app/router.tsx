@@ -5,7 +5,7 @@ import { createBrowserRouter } from "react-router-dom";
 import {
   legacyMemoryRedirect,
   libraryFileUrl,
-  libraryMemoriesUrl,
+  MEMORIES_HOME_URL,
   libraryMemoryUrl,
 } from "../lib/library-url";
 import { AuthGate } from "./auth/AuthGate";
@@ -159,7 +159,7 @@ function LegacyMemoryRedirect() {
   const location = useLocation();
   const to =
     legacyMemoryRedirect(location.pathname, location.search) ??
-    libraryMemoriesUrl();
+    MEMORIES_HOME_URL;
   return <Navigate to={to} state={location.state} replace />;
 }
 
