@@ -163,6 +163,10 @@ class ChatProviderConfigModel(Base, ProviderConfigMixin):
     # default, so a Claude row and a DeepSeek row can coexist without forcing
     # the smaller cap onto every provider.
     max_output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Whether this endpoint's models accept image input. NULL means automatic:
+    # the model catalog decides for a known model, then the provider kind
+    # (Anthropic yes, OpenAI-compatible and DeepSeek no).
+    supports_vision: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
 
 class EmbeddingProviderConfigModel(Base, ProviderConfigMixin):

@@ -1170,6 +1170,7 @@ entries, 50 timeline events).
 |---|---|
 | `search_knowledge` | `file_results[].excerpt/viewer_url`, `memory_results[].title/excerpt/viewer_url`, `summary_results[].excerpt`, `history_results[].entry_id/chunk/excerpt` |
 | `read_file` | `viewer_url`, `chunks[].excerpt` |
+| `read_file` (v26 image file / grep / `show_user_file`) | adds `read_image`, `image_attached`, `image_status` (`attached`, `thumbnail_attached`, `thumbnail_fallback`, `no_vision`, `unavailable`, `not_an_image`), `thumbnail`, and `image_ref` (the rendition pointer re-materialized at provider-call time; never image bytes); a grep returns `grep`, `has_more`, `matches[].chunk/match_count/excerpt/viewer_url`; `show_user_file` (and `read_memory` `show_user_memory`) adds the same `resource` descriptor `present_resource` returned |
 | `read_timeline` | `events[].content`, `events[].summary_id`, nullable `events[].viewer_url` |
 | `read_path` | `directories[]`, `files[].viewer_url` |
 | `read_memory` | `target` preview, `neighbors[]` previews, plus the id lists |
@@ -1188,7 +1189,7 @@ dimensions, tags, memory previews, and viewer URLs without waiting for a
 transcript refetch. Provider-facing tool content remains the separate XML
 payload in `model`.
 
-Tool names: `search_knowledge`, `read_file`, `read_timeline`, `read_path`,
+Tool names (`present_resource` is retired from `archive-tools-v26` but still runs for conversations that froze it): `search_knowledge`, `read_file`, `read_timeline`, `read_path`,
 `read_memory`, `history_message`, `save_memory`, `present_resource`,
 `web_search`, `web_fetch`.
 The two web tools are read-only. They call the active `web_search` / `web_fetch`

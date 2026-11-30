@@ -496,6 +496,7 @@ export const settings = {
     metaProvider: "供應商",
     metaModel: "模型",
     metaMaxOutputTokens: "最大輸出",
+    metaSupportsVision: "圖像輸入",
     metaBaseUrl: "基礎 URL",
     metaDimension: "維度",
     metaKey: "金鑰",
@@ -529,6 +530,12 @@ export const settings = {
     maxOutputTokensHelp:
       "256–131,072。留空會使用供應商預設值；已知模型可能再降低實際上限。",
     maxOutputSummary: "最大輸出 {tokens}",
+    fieldSupportsVision: "圖像輸入",
+    supportsVisionHelp:
+      "此端點的模型能否查看代理附上的圖像。自動會先依模型目錄判斷，再依供應商類型判斷（Anthropic 支援，其他不支援）。",
+    visionAuto: "自動",
+    visionYes: "支援",
+    visionNo: "不支援",
     fieldBaseUrl: "基礎 URL",
     baseUrlHelpDefault: "留白以使用供應商預設值（{url}）。",
     baseUrlHelp: "留白以使用供應商預設值。",

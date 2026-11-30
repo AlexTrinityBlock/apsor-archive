@@ -8896,6 +8896,17 @@
             "minLength": 1,
             "title": "Provider",
             "type": "string"
+          },
+          "supports_vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports Vision"
           }
         },
         "required": [
@@ -9153,6 +9164,17 @@
             "title": "Source",
             "type": "string"
           },
+          "supports_vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports Vision"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -9349,6 +9371,17 @@
             "minLength": 1,
             "title": "Provider",
             "type": "string"
+          },
+          "supports_vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports Vision"
           }
         },
         "required": [

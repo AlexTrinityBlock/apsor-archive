@@ -29,6 +29,9 @@ class ProviderReadSchema(BaseModel):
     # Defaulted so a registry cache entry written by the previous release still
     # validates during a rolling deploy.
     max_output_tokens: int | None = None
+    # Chat only: whether the endpoint's models accept image input. ``None``
+    # means automatic (model catalog, then provider kind).
+    supports_vision: bool | None = None
     is_active: bool
     priority: int
     configured: bool
@@ -77,6 +80,7 @@ class ProviderCreateSchema(BaseModel):
     base_url: str | None = Field(default=None, max_length=500)
     dimension: int | None = Field(default=None, ge=16, le=4096)
     max_output_tokens: int | None = Field(default=None, ge=256, le=131072)
+    supports_vision: bool | None = None
     api_key: str | None = Field(default=None, max_length=500)
     activate: bool = True
 
@@ -99,6 +103,7 @@ class ProviderUpdateSchema(BaseModel):
     base_url: str | None = Field(default=None, max_length=500)
     dimension: int | None = Field(default=None, ge=16, le=4096)
     max_output_tokens: int | None = Field(default=None, ge=256, le=131072)
+    supports_vision: bool | None = None
     api_key: str | None = Field(default=None, max_length=500)
     clear_api_key: bool = False
     activate: bool = False

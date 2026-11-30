@@ -31,6 +31,7 @@ from sqlalchemy.orm import defer
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Select, Subquery
 
+from app.module.knowledge.domain.grep_domain import LIKE_ESCAPE, escape_like
 from app.module.knowledge.domain.vector_recall_domain import (
     VectorQuery,
     prepare_query,
@@ -232,6 +233,46 @@ class ChunkRepository:
                 ChunkModel.chunk_index <= end_index,
             )
             .order_by(ChunkModel.chunk_index)
+        )
+        return list((await self.session.execute(statement)).scalars().all())
+
+    async def grep_source(
+        self,
+        source_kind: str,
+        source_id: int,
+        needles: Sequence[str],
+        *,
+        limit: int,
+    ) -> list[ChunkModel]:
+        """Return one source's chunks containing any of ``needles``.
+
+        Each needle is a literal, case-insensitive substring: ``%``, ``_``, and
+        the escape character are escaped, and every pattern is a bound
+        parameter of one ``ILIKE ... OR ILIKE ...`` predicate, so a model can
+        neither inject SQL nor turn a term into a wildcard. The
+        ``(user_id, source_kind, source_id)`` index narrows the scan to one
+        file's chunks; RLS still applies. At most ``limit`` rows come back, in
+        chunk order.
+        """
+        if not needles:
+            return []
+        matches = or_(
+            *(
+                ChunkModel.content.ilike("%" + escape_like(needle) + "%", escape=LIKE_ESCAPE)
+                for needle in needles
+            )
+        )
+        statement = (
+            select(ChunkModel)
+            .options(defer(ChunkModel.embedding, raiseload=True))
+            .where(
+                ChunkModel.user_id == self.user_id,
+                ChunkModel.source_kind == source_kind,
+                ChunkModel.source_id == source_id,
+                matches,
+            )
+            .order_by(ChunkModel.chunk_index)
+            .limit(limit)
         )
         return list((await self.session.execute(statement)).scalars().all())
 

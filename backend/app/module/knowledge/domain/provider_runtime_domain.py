@@ -39,6 +39,9 @@ class ProviderConfig(BaseModel):
     # Per-row output cap for a chat endpoint. ``None`` means the deployment
     # default; only chat rows persist this column.
     max_output_tokens: int | None = None
+    # Per-row image-input override for a chat endpoint. ``None`` means
+    # automatic (model catalog, then provider kind); only chat rows persist it.
+    supports_vision: bool | None = None
 
 
 class ProviderDefaults(BaseModel):

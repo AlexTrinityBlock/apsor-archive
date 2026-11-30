@@ -29,4 +29,5 @@ export interface ProviderUpdateSchema {
      * @maxLength 32
      */
   provider: string;
+  supports_vision?: boolean | null;
 }

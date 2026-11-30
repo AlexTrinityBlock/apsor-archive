@@ -9,6 +9,8 @@ import logging
 import re
 import time
 from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -54,8 +56,18 @@ from app.module.agent.domain.tool_args import (
 from app.module.agent.domain.tool_catalog import (
     TOOL_SPECS,
     ToolSpec,
+    read_file_images_offered,
     self_timeline_paged,
     tool_catalog,
+)
+from app.module.agent.domain.tool_image_domain import (
+    IMAGE_THUMBNAIL_MAX_EDGE,
+    READ_IMAGE_MAX_EDGE,
+    TOOL_IMAGE_DATA_KEY,
+    ImageSource,
+    ImageVariant,
+    ToolImageRef,
+    is_image_file,
 )
 from app.module.agent.domain.web_source_domain import ephemeral_refs, web_ref
 from app.module.agent.domain.xml_domain import (
@@ -85,11 +97,16 @@ from app.module.agent.service.self_memory_tools import (
     self_search,
     self_timeline,
 )
+from app.module.agent.service.tool_image_service import (
+    ToolImageRenderError,
+    ToolImageService,
+)
 from app.module.knowledge.exception.domain_error import (
     FileRecordNotFoundError,
     InvalidChunkWindowError,
     KnowledgeError,
 )
+from app.module.knowledge.schema.file_schema import FileSchema
 from app.module.knowledge.schema.memory_schema import MemorySchema
 from app.module.knowledge.schema.timeline_schema import TimelineEventSchema
 from app.module.web_research.domain.fetch_quality_domain import looks_structurally_incomplete
@@ -101,6 +118,7 @@ from app.module.web_research.exception.domain_error import (
     WebUsageLimitExceededError,
 )
 from app.module.web_research.schema.web_research_schema import WebFetchResponse
+from app.shared.file_grep import GREP_MAX_MATCHES
 
 logger = logging.getLogger(__name__)
 
@@ -154,8 +172,15 @@ _SPECS: dict[str, ToolSpec] = {spec.name: spec for spec in TOOL_SPECS}
 class AgentToolRegistry:
     """Validate, execute, and normalize one tool call at a time."""
 
-    def __init__(self, service_scope: ToolServiceScopeProtocol) -> None:
+    def __init__(
+        self,
+        service_scope: ToolServiceScopeProtocol,
+        *,
+        tool_images: ToolImageService | None = None,
+    ) -> None:
         self.service_scope = service_scope
+        # Renders read_file image renditions; without it images stay text only.
+        self.tool_images = tool_images
 
     @staticmethod
     def catalog() -> list[dict[str, Any]]:
@@ -219,6 +244,7 @@ class AgentToolRegistry:
         plot_limits: PlotLimits = DEFAULT_PLOT_LIMITS,
         companion: CompanionTurnContext | None = None,
         tools_version: str | None = None,
+        vision_enabled: bool = False,
     ) -> ToolOutcome:
         """Execute one tool call and never raise for an expected failure.
 
@@ -230,7 +256,9 @@ class AgentToolRegistry:
         companion's own memories in one separate block. ``tools_version`` is the
         conversation's frozen tools version; a tool whose behaviour changed
         with its schema keeps the old behaviour for an older version (``None``
-        is the current version).
+        is the current version). ``vision_enabled`` says whether the current
+        chat model accepts image input; ``read_file`` attaches an image only
+        when it does.
         """
         started = time.perf_counter()
         spec = _SPECS.get(name)
@@ -273,6 +301,7 @@ class AgentToolRegistry:
                     services,
                     plot_limits,
                     tools_version,
+                    images=_ImageContext(self.tool_images, vision_enabled),
                 )
                 contributions = await _companion_contributions(
                     name,
@@ -397,12 +426,22 @@ async def _companion_contributions(
         return []
 
 
+@dataclass(frozen=True)
+class _ImageContext:
+    """What an image read_file needs beyond the session-bound services."""
+
+    service: ToolImageService | None
+    vision_enabled: bool
+
+
 async def _dispatch(
     name: str,
     args: BaseModel,
     services: AgentToolServices,
     plot_limits: PlotLimits,
     tools_version: str | None = None,
+    *,
+    images: _ImageContext | None = None,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
     if is_self_scope(args):
         if isinstance(args, SearchKnowledgeScopedArgs):
@@ -422,7 +461,11 @@ async def _dispatch(
     if name == "recall_my_memories" and isinstance(args, RecallMyMemoriesArgs):
         return await _recall_my_memories(args, services)
     if name == "read_file" and isinstance(args, ReadFileArgs):
-        return await _read_file(args, services)
+        return await _read_file(
+            args,
+            services,
+            images if read_file_images_offered(tools_version) else None,
+        )
     if name == "read_timeline" and isinstance(args, ReadTimelineArgs):
         return await _read_timeline(args, services)
     if name == "read_path" and isinstance(args, ReadPathArgs):
@@ -598,10 +641,75 @@ async def _search_knowledge(
     return "".join(content), data, None
 
 
+# read_file on an image file (archive-tools-v26 onward): what the model got.
+IMAGE_SUMMARY_LIMIT = 1_200
+_IMAGE_NOTES = {
+    "attached": (
+        "The picture itself is attached right after this result, at most "
+        f"{READ_IMAGE_MAX_EDGE} pixels on the long side."
+    ),
+    "thumbnail_attached": (
+        "A small thumbnail of the picture, at most "
+        f"{IMAGE_THUMBNAIL_MAX_EDGE} pixels on the long side, is attached right "
+        "after this result. Call read_file with read_image=true to see it in detail."
+    ),
+    "thumbnail_fallback": (
+        "The original picture is not stored, so only its small thumbnail is "
+        "attached right after this result."
+    ),
+    "no_vision": (
+        "No picture is attached because the current model cannot see images. "
+        "Answer from the text and say that you could not look at the picture itself."
+    ),
+    "unavailable": (
+        "The picture could not be loaded, so none is attached. Answer from the text."
+    ),
+    "not_an_image": (
+        "read_image applies only to image files (.jpg, .jpeg, .png, .webp); this "
+        "file's text is returned as usual."
+    ),
+}
+GREP_HINT = (
+    "Cite a match as [file:id#chunk]. Before answering, call read_file with "
+    "that chunk and chunk_range 2 to check the text around it."
+)
+GREP_MORE_HINT = (
+    "More chunks match than are listed. Narrow grep with a longer phrase, or read "
+    "the listed chunks first."
+)
+
+
 async def _read_file(
     args: ReadFileArgs,
     services: AgentToolServices,
-) -> tuple[str, dict[str, Any], None]:
+    images: _ImageContext | None = None,
+) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
+    """Read or grep one file and, with ``show_user_file``, show its card."""
+    content, data, file = await _read_file_body(args, services, images)
+    if not args.show_user_file:
+        return content, data, None
+    if file is None:
+        file = await services.file_service.get_file(args.file_id)
+    if file.deleted_at is not None:
+        return content + _empty("not_shown_to_user", {"reason": "deleted"}), data, None
+    chunk = args.chunk if args.grep is None and args.chunk <= file.total_chunks else None
+    resource = _file_resource(file, chunk)
+    return content + _shown_element(resource), {**data, "resource": resource}, resource
+
+
+async def _read_file_body(
+    args: ReadFileArgs,
+    services: AgentToolServices,
+    images: _ImageContext | None = None,
+) -> tuple[str, dict[str, Any], FileSchema | None]:
+    """Read a chunk window, grep one file, or show an image file.
+
+    ``images`` is ``None`` for a conversation frozen before archive-tools-v26:
+    its image results stay the exact text-only window they always were.
+    """
+    if args.grep is not None:
+        grep_content, grep_data = await _grep_file(args, services)
+        return grep_content, grep_data, None
     result = await services.file_service.read_chunks(
         args.file_id,
         chunk=args.chunk,
@@ -635,7 +743,7 @@ async def _read_file(
         + "".join(chunks)
         + _close("file")
     )
-    data = {
+    data: dict[str, Any] = {
         "file_id": result.file_id,
         "raw_file_path": result.raw_file_path,
         "file_name": result.file_name,
@@ -654,7 +762,163 @@ async def _read_file(
             for item in result.chunks
         ],
     }
-    return content, data, None
+    if images is None:
+        return content, data, None
+    is_image = is_image_file(PurePosixPath(result.file_name).suffix)
+    if not is_image:
+        if args.read_image:
+            content += _image_note("not_an_image")
+            data["image_status"] = "not_an_image"
+        return content, data, None
+    file = await services.file_service.get_file(result.file_id)
+    if args.read_image:
+        content += _image_text(file)
+    ref, note = await _image_rendition(args, file, services, images)
+    content += _image_note(note)
+    data.update(
+        {
+            "read_image": args.read_image,
+            "image_attached": ref is not None,
+            "image_status": note,
+            "thumbnail": file.thumbnail.model_dump(mode="json") if file.thumbnail else None,
+        }
+    )
+    if ref is not None:
+        data[TOOL_IMAGE_DATA_KEY] = ref.to_data()
+    return content, data, file
+
+
+def _image_note(status: str) -> str:
+    return _open("image_note", {"status": status}) + xml_text(_IMAGE_NOTES[status]) + _close(
+        "image_note"
+    )
+
+
+def _image_text(file: FileSchema) -> str:
+    """The file-level text read_image adds: the AI summary and tags."""
+    parts: list[str] = []
+    if file.ai_summary:
+        parts.append(
+            _open("summary")
+            + clipped_text(file.ai_summary, IMAGE_SUMMARY_LIMIT)
+            + _close("summary")
+        )
+    if file.ai_tags:
+        parts.append(_open("tags") + xml_text(", ".join(file.ai_tags)) + _close("tags"))
+    if not parts:
+        return ""
+    return _open("image_file_text", {"id": file.id}) + "".join(parts) + _close("image_file_text")
+
+
+async def _image_rendition(
+    args: ReadFileArgs,
+    file: FileSchema,
+    services: AgentToolServices,
+    images: _ImageContext,
+) -> tuple[ToolImageRef | None, str]:
+    """Choose and render the rendition, or say why there is none.
+
+    A load or render failure never fails the tool: the text still answers.
+    """
+    if not images.vision_enabled:
+        return None, "no_vision"
+    reader = getattr(services, "image_reader", None)
+    if images.service is None or reader is None:
+        return None, "unavailable"
+    variant: ImageVariant
+    source: ImageSource
+    if args.read_image and file.has_original:
+        variant, source, note = "full", "original", "attached"
+    elif args.read_image and file.thumbnail is not None:
+        variant, source, note = "thumbnail", "stored_thumbnail", "thumbnail_fallback"
+    elif not args.read_image and file.thumbnail is not None:
+        variant, source, note = "thumbnail", "stored_thumbnail", "thumbnail_attached"
+    elif not args.read_image and file.has_original:
+        variant, source, note = "thumbnail", "original", "thumbnail_attached"
+    else:
+        return None, "unavailable"
+    try:
+        ref = await images.service.render_new(
+            reader,
+            file_id=file.id,
+            variant=variant,
+            source=source,
+        )
+    except (KnowledgeError, ToolImageRenderError, OSError) as exc:
+        logger.warning(
+            "agent read_file image rendition failed file_id=%s reason=%s",
+            file.id,
+            type(exc).__name__,
+        )
+        return None, "unavailable"
+    return ref, note
+
+
+async def _grep_file(
+    args: ReadFileArgs,
+    services: AgentToolServices,
+) -> tuple[str, dict[str, Any]]:
+    """List the chunks of one owned file that contain ``args.grep`` literally."""
+    assert args.grep is not None
+    result = await services.file_service.grep_chunks(
+        args.file_id,
+        query=args.grep,
+        limit=GREP_MAX_MATCHES,
+    )
+    rendered = [
+        _open("match", {"chunk": hit.chunk, "count": hit.match_count})
+        + "".join(_open("term") + xml_text(term) + _close("term") for term in hit.terms)
+        + _open("snippet")
+        + xml_text(hit.snippet)
+        + _close("snippet")
+        + _close("match")
+        for hit in result.matches
+    ]
+    body = "".join(rendered) if rendered else (
+        "<no_matches>No chunk of this file contains that text.</no_matches>"
+    )
+    hint = GREP_HINT + (" " + GREP_MORE_HINT if result.has_more else "")
+    content = (
+        _open(
+            "file_grep",
+            {
+                "id": result.file_id,
+                "path": result.raw_file_path,
+                "name": result.file_name,
+                "total_chunks": result.total_chunks,
+                "query": result.query,
+                "terms": len(result.terms),
+                "matches": len(result.matches),
+                "has_more": _xml_bool(result.has_more),
+            },
+        )
+        + body
+        + _open("grep_hint")
+        + xml_text(hint)
+        + _close("grep_hint")
+        + _close("file_grep")
+    )
+    data = {
+        "file_id": result.file_id,
+        "raw_file_path": result.raw_file_path,
+        "file_name": result.file_name,
+        "total_chunks": result.total_chunks,
+        "grep": result.query,
+        "terms": result.terms,
+        "has_more": result.has_more,
+        "viewer_url": _file_viewer_url(result.file_id),
+        "matches": [
+            {
+                "chunk": hit.chunk,
+                "match_count": hit.match_count,
+                "terms": hit.terms,
+                "excerpt": _excerpt(hit.snippet),
+                "viewer_url": _file_viewer_url(result.file_id, hit.chunk),
+            }
+            for hit in result.matches
+        ],
+    }
+    return content, data
 
 
 async def _read_timeline(
@@ -825,7 +1089,7 @@ async def _read_path(
 async def _read_memory(
     args: ReadMemoryArgs,
     services: AgentToolServices,
-) -> tuple[str, dict[str, Any], None]:
+) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
     result = await services.memory_service.read_memory(
         int(args.memory_id),
         memory_range=args.memory_range,
@@ -854,7 +1118,10 @@ async def _read_memory(
         ),
         "chain": [item.memory_id for item in result.chain],
     }
-    return content, data, None
+    if not args.show_user_memory:
+        return content, data, None
+    resource = _memory_resource(result.target)
+    return content + _shown_element(resource), {**data, "resource": resource}, resource
 
 
 HISTORY_NEIGHBOR_EXCERPT_LIMIT = 2_000
@@ -1147,6 +1414,56 @@ async def _save_memory(
     return content, data, None
 
 
+def _file_resource(file: FileSchema, chunk: int | None) -> dict[str, Any]:
+    """The viewer-card descriptor of one file, as present_resource returned it."""
+    viewer_url = f"/viewer/file/{file.id}"
+    if chunk is not None:
+        viewer_url += f"?chunk={chunk}"
+    return {
+        "resource_type": "file",
+        "resource_id": file.id,
+        "viewer_url": viewer_url,
+        "title": file.file_name,
+        "mime_type": file.mime_type,
+        "raw_file_path": file.raw_file_path,
+        "chunk": chunk,
+        # UI-only: lets the chat card reserve its box and paint the tiny
+        # WebP immediately. The model-facing XML never includes it.
+        "thumbnail": (
+            file.thumbnail.model_dump(mode="json") if file.thumbnail is not None else None
+        ),
+    }
+
+
+def _memory_resource(memory: MemorySchema) -> dict[str, Any]:
+    """The viewer-card descriptor of one memory, as present_resource returned it."""
+    return {
+        "resource_type": "memory",
+        "resource_id": memory.memory_id,
+        "viewer_url": f"/viewer/memory/{memory.memory_id}",
+        "title": memory.title,
+        "mime_type": None,
+        # UI-only: a short text preview for the transcript step. The
+        # model-facing XML never includes it.
+        "excerpt": _excerpt(memory.content),
+    }
+
+
+def _resource_attributes(resource: Mapping[str, Any]) -> dict[str, object]:
+    return {
+        "type": resource["resource_type"],
+        "id": resource["resource_id"],
+        "url": resource["viewer_url"],
+        "title": resource["title"],
+        "mime_type": resource["mime_type"],
+    }
+
+
+def _shown_element(resource: Mapping[str, Any]) -> str:
+    """Tell the model the card is on screen (read_file / read_memory flags)."""
+    return _empty("shown_to_user", _resource_attributes(resource))
+
+
 async def _present_resource(
     args: PresentResourceArgs,
     services: AgentToolServices,
@@ -1159,51 +1476,15 @@ async def _present_resource(
             raise InvalidChunkWindowError(
                 f"chunk {args.chunk} exceeds the file's {file.total_chunks} chunks."
             )
-        viewer_url = f"/viewer/file/{file.id}"
-        if args.chunk is not None:
-            viewer_url += f"?chunk={args.chunk}"
-        resource: dict[str, Any] = {
-            "resource_type": "file",
-            "resource_id": file.id,
-            "viewer_url": viewer_url,
-            "title": file.file_name,
-            "mime_type": file.mime_type,
-            "raw_file_path": file.raw_file_path,
-            "chunk": args.chunk,
-            # UI-only: lets the chat card reserve its box and paint the tiny
-            # WebP immediately. The model-facing XML never includes it.
-            "thumbnail": (
-                file.thumbnail.model_dump(mode="json") if file.thumbnail is not None else None
-            ),
-        }
+        resource = _file_resource(file, args.chunk)
     elif args.resource_type == "memory":
         result = await services.memory_service.read_memory(
             args.resource_id,
             memory_range=0,
             trace_history=False,
         )
-        memory = result.target
-        resource = {
-            "resource_type": "memory",
-            "resource_id": memory.memory_id,
-            "viewer_url": f"/viewer/memory/{memory.memory_id}",
-            "title": memory.title,
-            "mime_type": None,
-            # UI-only: a short text preview for the transcript step. The
-            # model-facing XML never includes it.
-            "excerpt": _excerpt(memory.content),
-        }
-
-    content = _empty(
-        "resource",
-        {
-            "type": resource["resource_type"],
-            "id": resource["resource_id"],
-            "url": resource["viewer_url"],
-            "title": resource["title"],
-            "mime_type": resource["mime_type"],
-        },
-    )
+        resource = _memory_resource(result.target)
+    content = _empty("resource", _resource_attributes(resource))
     return content, {"resource": resource}, resource
 
 

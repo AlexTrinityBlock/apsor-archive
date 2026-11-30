@@ -26,5 +26,6 @@ export interface ProviderReadSchema {
   priority: number;
   provider: string;
   source: ProviderReadSchemaSource;
+  supports_vision?: boolean | null;
   updated_at: string | null;
 }

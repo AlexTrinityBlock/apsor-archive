@@ -34,6 +34,7 @@ from app.module.agent.domain.context_domain import (
     active_start_entry_id,
     build_context,
 )
+from app.module.agent.domain.image_tokens_domain import data_url_image_tokens
 from app.module.agent.domain.xml_domain import TRUNCATION_MARKER, clip, xml_text
 
 MAX_SUMMARY_ITEM_CHARS = 280
@@ -248,20 +249,25 @@ def estimate_provider_context_tokens(
     """Estimate tokens for an already-built system/tools/messages request.
 
     ``strip_image_data`` replaces inline base64 image URLs with a short
-    placeholder before serializing. Compression estimates use the default, so
-    their behavior is unchanged; the provider-only self block opts in because it
-    runs after chat-image enrichment. ``chars_per_token`` is the primary model's
+    placeholder before serializing and charges each image its approximate
+    pixel-area cost instead (``image_tokens_domain``), because providers bill an
+    image by its size, not by its base64 length. Compression estimates use the
+    default, so their behavior is unchanged; every estimate of an enriched
+    provider request (the budget ladder and the self block, which run after
+    chat-image and tool-image enrichment) opts in. ``chars_per_token`` is the primary model's
     catalog ratio, so an unknown or non-Claude model uses the conservative
     default. The serialized character count is weighted per script: ASCII keeps
     the catalog ratio, while CJK characters use the tighter density above, so a
     CJK-heavy request is never undercounted by an English ratio.
     """
     _validate_chars_per_token(chars_per_token)
-    messages = (
-        _strip_image_data_urls(context.messages)
-        if strip_image_data
-        else context.messages
-    )
+    image_tokens = 0
+    messages: Any = context.messages
+    if strip_image_data:
+        image_tokens = sum(
+            data_url_image_tokens(url) for url in _image_data_urls(context.messages)
+        )
+        messages = _strip_image_data_urls(context.messages)
     serialized = json.dumps(
         {
             "system": context.system_message,
@@ -273,7 +279,7 @@ def estimate_provider_context_tokens(
         separators=(",", ":"),
         default=str,
     )
-    return _cjk_aware_token_estimate(serialized, chars_per_token)
+    return _cjk_aware_token_estimate(serialized, chars_per_token) + image_tokens
 
 
 def _is_cjk_character(character: str) -> bool:
@@ -308,6 +314,21 @@ def _cjk_aware_token_estimate(value: str, chars_per_token: float) -> int:
 
 
 IMAGE_DATA_PLACEHOLDER = "[image-data-url]"
+
+
+def _image_data_urls(value: Any) -> list[str]:
+    """Return every inline data URL under an ``image_url`` part, in order."""
+    found: list[str] = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "url" and isinstance(item, str) and item.startswith("data:"):
+                found.append(item)
+            else:
+                found.extend(_image_data_urls(item))
+    elif isinstance(value, list):
+        for item in value:
+            found.extend(_image_data_urls(item))
+    return found
 
 
 def _strip_image_data_urls(value: Any) -> Any:
