@@ -708,12 +708,14 @@ every account sees) is a browser-local switch for working in front of others.
 While it is on, the chat companion is hidden on desktop and mobile, and the
 librarian portraits at the top of the shell (the brand seal and the browser-tab
 icon), beside each reply's author name, and on "The librarian's own memory"
-traces become small knowledge-graph icons drawn for the archive: a tree traced
-in nodes, its root and trunk rising to a ringed core under a crown of meshed
-records; cited sources converging through a link node on one ringed answer; and
-a constellation of recollections arcing around a glowing remembered core. Each
-icon marks its core node with the seal accent and draws its edges in on first
-paint (skipped under reduced motion). The setting is stored only in this
+traces become small knowledge-graph icons drawn for the archive: a small living
+creature traced in nodes that lies wide and swims to the right, a ringed core
+for its heart and eye with two feelers ahead and a sinuous spine of records
+tapering into a faint tail behind; cited sources converging through a link node
+on one ringed answer; and a constellation of recollections arcing across a
+glowing remembered core. Each icon marks its core node with the seal accent,
+comes alive from left to right on first paint, and breathes its core on hover
+(both skipped under reduced motion). The setting is stored only in this
 browser's `localStorage`, follows other open tabs, and never changes the
 account's companion settings, so turning it off brings the librarian back
 exactly as before.
