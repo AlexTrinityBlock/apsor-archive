@@ -74,7 +74,10 @@ from app.module.knowledge.protocol.progress_bus_protocol import (
 )
 from app.module.knowledge.protocol.provider_tester_protocol import ProviderTesterProtocol
 from app.module.knowledge.protocol.secret_cipher_protocol import SecretCipherProtocol
-from app.module.knowledge.protocol.text_generator_protocol import TextGeneratorProtocol
+from app.module.knowledge.protocol.text_generator_protocol import (
+    BriefTextGeneratorProtocol,
+    TextGeneratorProtocol,
+)
 from app.module.knowledge.protocol.vision_extractor_protocol import VisionExtractorProtocol
 from app.module.knowledge.repository.chunk_lane_repository import ChunkRepositoryLanes
 from app.module.knowledge.repository.chunk_repository import ChunkRepository
@@ -101,6 +104,7 @@ from app.module.knowledge.repository.provider_config_repository import (
 from app.module.knowledge.repository.stats_repository import StatsRepository
 from app.module.knowledge.repository.summary_repository import SummaryRepository
 from app.module.knowledge.service.ai_service import AiService
+from app.module.knowledge.service.chunk_contextualizer import ChunkContextualizer
 from app.module.knowledge.service.embedding_backfill import EmbeddingBackfill
 from app.module.knowledge.service.embedding_backfill_status import (
     EmbeddingBackfillStatusService,
@@ -123,6 +127,10 @@ from app.module.knowledge.service.model_assignment_service import (
 from app.module.knowledge.service.provider_config_service import ProviderConfigService
 from app.module.knowledge.service.provider_error_notice_service import (
     ProviderErrorNoticeService,
+)
+from app.module.knowledge.service.recontextualize_service import (
+    FileContextService,
+    Recontextualizer,
 )
 from app.module.knowledge.service.related_memory_service import RelatedMemoryService
 from app.module.knowledge.service.search_service import SearchService
@@ -278,8 +286,15 @@ async def build_file_service(
     fail_on_embedding_error: bool = False,
     embedding_refresh: Callable[[], Awaitable[EmbedderProtocol]] | None = None,
     progress_tracker: ProgressTracker | None = None,
+    context_semaphore: asyncio.Semaphore | None = None,
 ) -> FileService:
     """Compose a file service for one owner, for requests, workers, and tools.
+
+    ``context_semaphore`` is supplied only by the durable worker (and the
+    re-contextualize command). With it, and with
+    ``APSOR_CONTEXTUAL_RETRIEVAL_ENABLED``, the service generates a retrieval
+    context per file chunk on the account's auxiliary endpoint; request-path
+    services never do.
 
     Titles, tags, document analysis, and extraction use the account's auxiliary
     endpoint, read from ``app_user`` in the caller's session. An unassigned,
@@ -344,6 +359,17 @@ async def build_file_service(
         embedding_refresh=embedding_refresh,
         quota=quota,
     )
+    text_generator = MeteredTextGenerator(built.generator, quota)
+    contextualizer = (
+        build_chunk_contextualizer(
+            settings,
+            MeteredTextGenerator(_context_generator(state, built.generator), quota),
+            user_id=user_id,
+            semaphore=context_semaphore,
+        )
+        if context_semaphore is not None and settings.contextual_retrieval_enabled
+        else None
+    )
     return FileService(
         user_id=user_id,
         file_repository=FileRepository(session, user_id),
@@ -352,7 +378,7 @@ async def build_file_service(
         indexer=indexer,
         storage=cast(FileStorageProtocol, state.storage),
         cache=cast(CacheProtocol, state.cache),
-        text_generator=MeteredTextGenerator(built.generator, quota),
+        text_generator=text_generator,
         vision_extractor=_vision_extractor_for_state(state, assignment),
         vision_description_language=resolved_vision_language,
         vision_image_prompt=resolved_image_prompt,
@@ -378,7 +404,82 @@ async def build_file_service(
         thumbnail_repository=FileThumbnailRepository(session, user_id),
         # Tests may inject ``app.state.thumbnail_renderer`` as an offline seam.
         thumbnail_renderer=getattr(state, "thumbnail_renderer", None),
+        contextualizer=contextualizer,
     )
+
+
+def build_chunk_contextualizer(
+    settings: Settings,
+    generator: BriefTextGeneratorProtocol,
+    *,
+    user_id: int,
+    semaphore: asyncio.Semaphore | None,
+) -> ChunkContextualizer:
+    """Compose the per-owner contextual-retrieval generator.
+
+    ``generator`` is the account's metered auxiliary endpoint, so context
+    calls count against the account's chat allowance like summaries and
+    titles, and an unassigned slot yields no contexts (never a fallback).
+    """
+    return ChunkContextualizer(
+        generator,
+        user_id=user_id,
+        semaphore=semaphore,
+        concurrency=settings.contextual_retrieval_concurrency,
+        max_attempts=settings.contextual_retrieval_max_attempts,
+        retry_seconds=settings.contextual_retrieval_retry_seconds,
+        max_chunks=settings.contextual_retrieval_max_chunks,
+    )
+
+
+def build_recontextualizer(
+    state: State,
+    database: Database,
+    *,
+    user_id: int | None = None,
+    limit: int | None = None,
+) -> Recontextualizer:
+    """Compose the explicit ``apsor-archive recontextualize`` runner.
+
+    Each owner's service is built inside that owner's ``user_session`` with
+    the account's own auxiliary endpoint and embedding allowance; the
+    contextual-retrieval gate is shared by every owner in the run.
+    """
+    settings = cast(Settings, state.settings)
+    runtime = cast(AiRuntime, state.ai_runtime)
+    slots = asyncio.Semaphore(max(1, settings.contextual_retrieval_concurrency))
+
+    async def service_factory(session: AsyncSession, owner_id: int) -> FileContextService:
+        assignment = await load_assignment(session, owner_id)
+        built = build_user_text_generator(runtime, assignment, slot="auxiliary")
+        quota = AccountQuotaService(database, owner_id)
+        chunk_repository, indexer = _build_indexer(state, session, user_id=owner_id)
+        return FileContextService(
+            user_id=owner_id,
+            file_repository=FileRepository(session, owner_id),
+            chunk_repository=chunk_repository,
+            indexer=indexer,
+            contextualizer=build_chunk_contextualizer(
+                settings,
+                MeteredTextGenerator(_context_generator(state, built.generator), quota),
+                user_id=owner_id,
+                semaphore=slots,
+            ),
+            cache=cast(CacheProtocol, state.cache),
+        )
+
+    return Recontextualizer(
+        database=database,
+        service_factory=service_factory,
+        user_id=user_id,
+        limit=limit,
+    )
+
+
+def _context_generator(state: State, built: TextGeneratorProtocol) -> TextGeneratorProtocol:
+    """Return the auxiliary generator, or the offline test seam when set."""
+    override = getattr(state, "context_generator", None)
+    return cast(TextGeneratorProtocol, override) if override is not None else built
 
 
 def build_history_chunk_store(
@@ -731,6 +832,8 @@ def build_ingest_worker(
     )
     extract_slots = asyncio.Semaphore(max(1, initial_config.extract_workers))
     embedding_slots = asyncio.Semaphore(max(1, initial_config.embedding_concurrency))
+    # One process-wide gate for contextual-retrieval calls across all jobs.
+    context_slots = asyncio.Semaphore(max(1, settings.contextual_retrieval_concurrency))
 
     async def file_service_factory(
         session: AsyncSession,
@@ -750,6 +853,7 @@ def build_ingest_worker(
             fail_on_embedding_error=True,
             embedding_refresh=provider_refresh,
             progress_tracker=progress_tracker,
+            context_semaphore=context_slots,
         )
 
     return IngestWorker(

@@ -5,17 +5,20 @@ import logging
 from collections.abc import Awaitable, Callable, Sequence
 
 from app.module.knowledge.domain.chunking_domain import ChunkDraft
+from app.module.knowledge.domain.contextual_retrieval_domain import (
+    compose_contextual_text,
+)
 from app.module.knowledge.exception.domain_error import (
     EmbeddingConfigurationChangedError,
     EmbeddingProviderError,
 )
-from app.module.knowledge.model.chunk_model import ChunkModel
+from app.module.knowledge.model.chunk_model import SOURCE_FILE, ChunkModel
 from app.module.knowledge.protocol.chunk_repository_protocol import ChunkRepositoryProtocol
 from app.module.knowledge.protocol.embedder_protocol import EmbedderProtocol
 from app.module.knowledge.protocol.embedding_quota_protocol import (
     EmbeddingQuotaProtocol,
 )
-from app.shared.text.ngram import term_frequencies
+from app.shared.text.ngram import count_terms, term_frequencies
 
 logger = logging.getLogger(__name__)
 
@@ -28,13 +31,48 @@ EmbeddingRefresh = Callable[[], Awaitable[EmbedderProtocol]]
 _AUTH_STATUS_CODES = frozenset({401, 403})
 
 
+class _ContextualDraft(ChunkDraft):
+    """A file chunk draft plus its contextual-retrieval context.
+
+    ``content`` and ``char_count`` describe the stored chunk text;
+    ``token_count`` is the BM25 length of the contextual representation.
+    """
+
+    context: str
+
+
+def _contextual_draft(draft: ChunkDraft, context: str | None) -> ChunkDraft:
+    if context is None or not context.strip():
+        return draft
+    cleaned = context.strip()
+    return _ContextualDraft(
+        index=draft.index,
+        content=draft.content,
+        char_count=draft.char_count,
+        token_count=count_terms(compose_contextual_text(cleaned, draft.content)),
+        context=cleaned,
+    )
+
+
+def _draft_context(draft: ChunkDraft) -> str | None:
+    return draft.context if isinstance(draft, _ContextualDraft) else None
+
+
+def _index_text(draft: ChunkDraft) -> str:
+    """The embedding and n-gram input: context plus content, or content."""
+    return compose_contextual_text(_draft_context(draft), draft.content)
+
+
 def sum_embedding_characters(drafts: Sequence[ChunkDraft]) -> int:
     """Return the exact input characters one embedding batch will send.
 
     Embedding usage is measured in characters, so the chunker's token estimate
-    is deliberately ignored here.
+    is deliberately ignored here. A contextualized draft sends its context too.
     """
-    return sum(max(0, draft.char_count) for draft in drafts)
+    return sum(
+        len(_index_text(draft)) if isinstance(draft, _ContextualDraft) else max(0, draft.char_count)
+        for draft in drafts
+    )
 
 
 class IndexerService:
@@ -239,6 +277,7 @@ class IndexerService:
         is_current: bool = True,
         progress: EmbeddingProgress | None = None,
         checkpoint: IndexCheckpoint | None = None,
+        contexts: Sequence[str | None] | None = None,
     ) -> int:
         """Index every draft in bounded batches and return the chunk count.
 
@@ -248,10 +287,25 @@ class IndexerService:
         the job row's counter and progress bar moving without per-chunk writes.
         ``checkpoint`` commits the worker's transaction after each batch, which
         keeps a long embedding pass from holding one database transaction open.
+
+        ``contexts`` (file chunks only, aligned with ``drafts``) adds the
+        contextual-retrieval context: the stored ``content`` stays the draft
+        text, while the embedding, n-grams, and BM25 length use
+        ``context + "\\n\\n" + content``. A ``None`` entry indexes the plain
+        text exactly as before.
         """
         total = len(drafts)
         if total == 0:
             return 0
+        if contexts is not None:
+            if source_kind != SOURCE_FILE:
+                raise ValueError("contextual retrieval applies to file chunks only")
+            if len(contexts) != total:
+                raise ValueError("contexts must align with drafts")
+            drafts = [
+                _contextual_draft(draft, context)
+                for draft, context in zip(drafts, contexts, strict=True)
+            ]
 
         embeddings_allowed = await self._embeddings_allowed(drafts)
         batches = [
@@ -260,7 +314,7 @@ class IndexerService:
         ]
         tasks = {
             asyncio.create_task(
-                self._embeddings([draft.content for draft in batch])
+                self._embeddings([_index_text(draft) for draft in batch])
                 if embeddings_allowed
                 else self._no_embeddings(len(batch))
             ): batch
@@ -285,6 +339,7 @@ class IndexerService:
                             source_id=source_id,
                             chunk_index=draft.index,
                             content=draft.content,
+                            context=_draft_context(draft),
                             char_count=draft.char_count,
                             token_count=draft.token_count,
                             embedding=embedding,
@@ -296,7 +351,7 @@ class IndexerService:
                         await self.chunk_repository.add(chunk)
                         await self.chunk_repository.add_ngrams(
                             chunk.id,
-                            dict(term_frequencies(draft.content)),
+                            dict(term_frequencies(_index_text(draft))),
                         )
                     processed += len(batch)
                     if checkpoint is not None:
@@ -310,6 +365,66 @@ class IndexerService:
                 await asyncio.gather(*pending, return_exceptions=True)
             raise
         return total
+
+    async def apply_contexts(
+        self,
+        chunks: Sequence[ChunkModel],
+        contexts: Sequence[str | None],
+    ) -> int:
+        """Add contexts to existing file chunks and re-index them in place.
+
+        Used by the explicit re-contextualize path. Only chunks with a new
+        context change: their ``context``, n-grams, BM25 length, and vector
+        are rebuilt from ``context + "\\n\\n" + content``; ``content`` and the
+        chunk id stay the same. When the embedding provider or the allowance
+        fails, the vector becomes pending (NULL) so the embedding backfill
+        re-embeds it with the context. Returns the number of chunks updated.
+        """
+        pairs = [
+            (chunk, context)
+            for chunk, context in zip(chunks, contexts, strict=True)
+            if context is not None and chunk.source_kind == SOURCE_FILE
+        ]
+        if not pairs:
+            return 0
+        drafts = [
+            _contextual_draft(
+                ChunkDraft(
+                    index=chunk.chunk_index,
+                    content=chunk.content,
+                    char_count=chunk.char_count,
+                    token_count=chunk.token_count,
+                ),
+                context,
+            )
+            for chunk, context in pairs
+        ]
+        embeddings_allowed = await self._embeddings_allowed(drafts)
+        updated = 0
+        for start in range(0, len(pairs), self.embedding_batch_size):
+            batch_pairs = pairs[start : start + self.embedding_batch_size]
+            batch_drafts = drafts[start : start + self.embedding_batch_size]
+            embeddings = (
+                await self._embeddings([_index_text(draft) for draft in batch_drafts])
+                if embeddings_allowed
+                else await self._no_embeddings(len(batch_drafts))
+            )
+            await self._record_embedding_usage(batch_drafts, embeddings)
+            for (chunk, _context), draft, embedding in zip(
+                batch_pairs, batch_drafts, embeddings, strict=True
+            ):
+                await self.chunk_repository.replace_contextual_index(
+                    chunk.id,
+                    context=_draft_context(draft) or "",
+                    token_count=draft.token_count,
+                    frequencies=dict(term_frequencies(_index_text(draft))),
+                    embedding=embedding,
+                    embedding_model=(
+                        self.embedder.model_name if embedding is not None else None
+                    ),
+                )
+                updated += 1
+        return updated
 
     async def index_many_sources(
         self,

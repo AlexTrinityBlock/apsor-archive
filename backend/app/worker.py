@@ -38,6 +38,8 @@ from app.bootstrap import build_background_services, close_process_state, open_p
 from app.infrastructure.config.settings import Settings, get_settings
 from app.infrastructure.database.migrations import upgrade_to_head
 from app.infrastructure.logger.logging import configure_logging
+from app.module.knowledge.dependencies import build_recontextualizer
+from app.module.knowledge.service.recontextualize_service import RecontextualizeSummary
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +119,77 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
             await services.stop()
     finally:
         await close_process_state(state)
+
+
+async def run_recontextualize(
+    settings: Settings,
+    *,
+    user_id: int | None = None,
+    limit: int | None = None,
+    dry_run: bool = False,
+) -> RecontextualizeSummary | int:
+    """Fill missing contextual-retrieval contexts on current file chunks.
+
+    Explicit and operator-run only; it never starts with the worker. It uses
+    each account's auxiliary chat model and embedding allowance, touches only
+    current file chunks whose ``context`` is NULL, and re-embeds just those.
+    Returns the candidate file count for a dry run.
+    """
+    configure_logging(debug=settings.debug)
+    state = State()
+    try:
+        await open_process_state(state, settings)
+        runner = build_recontextualizer(
+            state,
+            state.db,
+            user_id=user_id,
+            limit=limit,
+        )
+        if dry_run:
+            return await runner.count_files()
+        return await runner.run()
+    finally:
+        await close_process_state(state)
+
+
+def recontextualize_main(argv: Sequence[str] | None = None) -> None:
+    """``apsor-archive recontextualize [--user ID] [--limit N] [--dry-run]``."""
+    parser = argparse.ArgumentParser(
+        prog="apsor-archive recontextualize",
+        description=(
+            "Generate contextual-retrieval contexts for current file chunks "
+            "that have none, and re-embed those chunks."
+        ),
+    )
+    parser.add_argument("--user", type=int, default=None, help="Limit to one account id.")
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Process at most N files in this run.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Count the files that would be processed, then exit.",
+    )
+    arguments = parser.parse_args(argv)
+    outcome = asyncio.run(
+        run_recontextualize(
+            get_settings(),
+            user_id=arguments.user,
+            limit=arguments.limit,
+            dry_run=bool(arguments.dry_run),
+        )
+    )
+    if isinstance(outcome, int):
+        print(f"recontextualize_candidate_files={outcome}")
+        return
+    print(
+        f"recontextualize owners={outcome.owners} files={outcome.files} "
+        f"chunks_updated={outcome.chunks_updated} "
+        f"chunks_without_context={outcome.chunks_without_context}"
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> None:
