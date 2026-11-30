@@ -1,7 +1,8 @@
 # File storage
 
-Original uploads are stored behind the three-method `FileStorageProtocol`
-(`save`, `read`, `delete`). The infrastructure package mirrors that contract in
+Original uploads are stored behind `FileStorageProtocol`: whole-buffer `save`,
+`read`, and `delete`, plus the streaming `save_stream`, `open_stream`, and
+`size`. The infrastructure package mirrors that contract in
 `storage_protocol.py`, so adapters and the router never import a module package.
 
 - `local_storage.py` keeps bytes under `APSOR_DATA_DIR`.
@@ -17,6 +18,32 @@ Original uploads are stored behind the three-method `FileStorageProtocol`
   back to the configured backend when the row value is null.
 - `storage_factory.py` builds the router for both the API lifespan and the
   ingestion worker.
+
+## Streaming
+
+Every adapter also implements chunked transfers, with types from
+`app/shared/byte_stream.py`:
+
+- `save_stream(key, chunks)` consumes an async iterator of bytes and returns a
+  `SavedObject` (key, size, SHA-256). The local adapter writes a same-directory
+  temporary file and renames it into place after the last chunk. The S3/R2
+  adapter buffers one part (`MULTIPART_PART_BYTES`, 8 MiB; S3 requires at least
+  5 MiB for every part but the last): a stream shorter than one part becomes a
+  single `put_object`, a longer one a multipart upload
+  (`create_multipart_upload` / `upload_part` / `complete_multipart_upload`).
+  Any exception or cancellation, including a size-limit error raised by the
+  source stream, aborts the multipart upload or removes the temporary file
+  before it propagates.
+- `open_stream(key, start=None, end=None)` resolves the object immediately (a
+  missing key fails before a response starts) and returns a `ByteStream` that
+  reads 1 MiB chunks lazily. Ranges are inclusive and use a seek on disk or a
+  native `Range` header on object storage. `size(key)` returns the stored size.
+- `save`/`read` remain for callers that need a whole buffer (the ingestion
+  parsers, chat images, companion frames, migration scripts). `save` uses the
+  streaming path internally, so a large buffer is also uploaded in parts.
+
+Peak memory per transfer is one chunk on local disk and about one part (plus
+one chunk) on object storage, independent of the file size.
 
 Callers that have a database row use the row value explicitly:
 

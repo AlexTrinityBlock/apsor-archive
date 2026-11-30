@@ -6,7 +6,7 @@ import json
 import logging
 import mimetypes
 import zipfile
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -135,6 +135,7 @@ from app.module.knowledge.service.thumbnail_renderer import (
     render_thumbnail,
 )
 from app.module.knowledge.service.zip_stream import ZipEntry
+from app.shared.byte_stream import ByteStream, SavedObject, iterate_bytes
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -215,13 +216,19 @@ class ReingestSource:
 
 @dataclass(frozen=True)
 class FileOriginal:
-    """The stored bytes and validators for one file version."""
+    """Where one file version's original lives, plus its HTTP validators.
 
-    data: bytes
+    No bytes are loaded: callers open the original as a stream (optionally a
+    byte range) through ``FileService.open_original``.
+    """
+
+    file_id: int
     file_name: str
     mime_type: str
     content_hash: str
     updated_at: datetime
+    storage_key: str
+    storage_backend: str | None
 
 
 class FileService:
@@ -317,6 +324,20 @@ class FileService:
         except (StorageUnavailableError, StorageError, OSError) as exc:
             raise FileStorageUnavailableError() from exc
 
+    async def _storage_save_stream(self, key: str, chunks: AsyncIterator[bytes]) -> SavedObject:
+        """Stream a new original into storage; provider failures become a safe 503."""
+        try:
+            return await self.storage.save_stream(
+                key,
+                chunks,
+                backend=self.storage.default_backend,
+            )
+        except FileContentUnavailableError:
+            # The source stream's own "original missing" error passes through.
+            raise
+        except (StorageUnavailableError, StorageError, OSError) as exc:
+            raise FileStorageUnavailableError() from exc
+
     async def store_new_original(self, data: bytes, *, suffix: str) -> tuple[str, str]:
         """Persist exact bytes as a new original and return its key and backend."""
         storage_key = self._new_storage_key(suffix)
@@ -333,6 +354,23 @@ class FileService:
         """Read one original; a missing object becomes ``file_content_unavailable``."""
         try:
             return await self.storage.read(key, backend=backend)
+        except (StorageObjectMissingError, FileNotFoundError) as exc:
+            raise FileContentUnavailableError(file_id) from exc
+        except (StorageUnavailableError, StorageError, OSError) as exc:
+            raise FileStorageUnavailableError() from exc
+
+    async def _storage_open(
+        self,
+        key: str,
+        *,
+        backend: str | None,
+        file_id: int,
+        start: int | None = None,
+        end: int | None = None,
+    ) -> ByteStream:
+        """Open one original as a chunk stream with the same error mapping as reads."""
+        try:
+            return await self.storage.open_stream(key, backend=backend, start=start, end=end)
         except (StorageObjectMissingError, FileNotFoundError) as exc:
             raise FileContentUnavailableError(file_id) from exc
         except (StorageUnavailableError, StorageError, OSError) as exc:
@@ -1884,11 +1922,18 @@ class FileService:
                 new_path = f"{target_path}{old_file.raw_file_path[len(source.path):]}"
                 self._check_path_length(new_path)
                 if old_file.storage_key is not None:
-                    data = await self._storage_read(
+                    # Stream the original into its copy one chunk at a time.
+                    source_stream = await self._storage_open(
                         old_file.storage_key,
                         backend=old_file.storage_backend,
                         file_id=old_file.id,
                     )
+                    new_key = self._new_storage_key(old_file.extension)
+                    new_backend = self.storage.default_backend
+                    try:
+                        saved = await self._storage_save_stream(new_key, source_stream)
+                    finally:
+                        await source_stream.aclose()
                 else:
                     # Legacy text-only rows have no original; promote the merged
                     # chunks into a real stored original for the copy.
@@ -1899,11 +1944,12 @@ class FileService:
                     text = self._merge_chunk_contents(chunks)
                     if not text:
                         raise EmptyContentError()
-                    data = text.encode("utf-8")
-                new_key, new_backend = await self.store_new_original(
-                    data,
-                    suffix=old_file.extension,
-                )
+                    new_key = self._new_storage_key(old_file.extension)
+                    new_backend = self.storage.default_backend
+                    saved = await self._storage_save_stream(
+                        new_key,
+                        iterate_bytes(text.encode("utf-8")),
+                    )
                 created_keys.append((new_key, new_backend))
                 new_file = await self.file_repository.add(
                     FileModel(
@@ -1912,8 +1958,8 @@ class FileService:
                         file_name=old_file.file_name,
                         extension=old_file.extension,
                         mime_type=old_file.mime_type,
-                        size_bytes=len(data),
-                        content_hash=hashlib.sha256(data).hexdigest(),
+                        size_bytes=saved.size,
+                        content_hash=saved.sha256,
                         storage_key=new_key,
                         storage_backend=new_backend,
                         ai_summary=old_file.ai_summary,
@@ -2282,15 +2328,17 @@ class FileService:
         """Whether a folder or a current file already sits at ``path``."""
         return await self._target_is_occupied(path)
 
-    async def read_stored_original(self, file: FileModel) -> bytes:
-        """Read the stored original of a row the caller has already authorized.
+    async def open_stored_original(self, file: FileModel) -> ByteStream:
+        """Open the stored original of a row the caller has already authorized.
 
         The shared-with-me service resolves the row through the recipient share
         policies first; this only maps storage failures to the stable errors.
+        The object is resolved now, so a missing original fails before a
+        response starts; its bytes are read lazily, one chunk at a time.
         """
         if not file.storage_key:
             raise FileContentUnavailableError(file.id)
-        return await self._storage_read(
+        return await self._storage_open(
             file.storage_key,
             backend=file.storage_backend,
             file_id=file.id,
@@ -2328,7 +2376,8 @@ class FileService:
                 ZipEntry(
                     name=archive_member_name(root, file.raw_file_path, root_name),
                     modified=file.updated_at,
-                    load=partial(self.read_stored_original, file),
+                    open=partial(self.open_stored_original, file),
+                    size=file.size_bytes,
                 )
             )
         return entries, len(files) - len(stored)
@@ -2364,12 +2413,8 @@ class FileService:
         )
         return root_name, entries
 
-    async def download(self, file_id: int) -> tuple[bytes, str, str]:
-        original = await self.read_original(file_id)
-        return original.data, original.file_name, original.mime_type
-
-    async def read_original(self, file_id: int) -> FileOriginal:
-        """Load the stored original for inline viewing or attachment download.
+    async def get_original(self, file_id: int) -> FileOriginal:
+        """Resolve where a file version's original lives, without reading it.
 
         Text created through ``POST /files/text`` stores its exact bytes as the
         original. Legacy text-only rows may still have no stored original; their
@@ -2382,15 +2427,40 @@ class FileService:
             raise FileRecordNotFoundError(file_id)
         if not file.storage_key:
             raise FileContentUnavailableError(file_id)
-        data = await self._storage_read(
-            file.storage_key,
-            backend=file.storage_backend,
-            file_id=file.id,
-        )
         return FileOriginal(
-            data=data,
+            file_id=file.id,
             file_name=file.file_name,
             mime_type=file.mime_type,
             content_hash=file.content_hash,
             updated_at=file.updated_at,
+            storage_key=file.storage_key,
+            storage_backend=file.storage_backend,
+        )
+
+    async def original_size(self, original: FileOriginal) -> int:
+        """Stored size of an original, from the backend rather than the row."""
+        try:
+            return await self.storage.size(
+                original.storage_key,
+                backend=original.storage_backend,
+            )
+        except (StorageObjectMissingError, FileNotFoundError) as exc:
+            raise FileContentUnavailableError(original.file_id) from exc
+        except (StorageUnavailableError, StorageError, OSError) as exc:
+            raise FileStorageUnavailableError() from exc
+
+    async def open_original(
+        self,
+        original: FileOriginal,
+        *,
+        start: int | None = None,
+        end: int | None = None,
+    ) -> ByteStream:
+        """Open an original, or an inclusive byte range of it, as a chunk stream."""
+        return await self._storage_open(
+            original.storage_key,
+            backend=original.storage_backend,
+            file_id=original.file_id,
+            start=start,
+            end=end,
         )

@@ -1,6 +1,7 @@
 """HTTP adapters for files, chunk reads, inline content, and downloads."""
 
 import re
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from email.utils import format_datetime
 from typing import Annotated
@@ -8,6 +9,7 @@ from urllib.parse import quote
 
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -17,6 +19,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import StreamingResponse
 
 from app.infrastructure.config.settings import Settings
 from app.module.knowledge.dependencies import (
@@ -42,6 +45,7 @@ from app.module.knowledge.schema.file_schema import (
 )
 from app.module.knowledge.service.file_service import FileOriginal, FileService
 from app.module.knowledge.service.ingest_job_service import IngestJobService
+from app.shared.byte_stream import STREAM_CHUNK_BYTES, ByteStream
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -83,6 +87,51 @@ def _cache_headers(original: FileOriginal) -> dict[str, str]:
         "ETag": f'W/"{original.content_hash}"',
         "Last-Modified": _http_date(original.updated_at),
     }
+
+
+async def upload_chunks(file: UploadFile, limit: int) -> AsyncIterator[bytes]:
+    """Read a spooled upload in bounded chunks, never past ``limit + 1`` bytes.
+
+    Reading one byte past the limit is what lets the consumer tell "exactly at
+    the limit" from "too large" without ever buffering the whole body; the
+    reported size of an oversized upload is therefore ``limit + 1``, as before.
+    """
+    remaining = limit + 1
+    while remaining > 0:
+        chunk = await file.read(min(STREAM_CHUNK_BYTES, remaining))
+        if not chunk:
+            return
+        remaining -= len(chunk)
+        yield chunk
+
+
+async def _read_bounded(file: UploadFile, limit: int) -> bytes:
+    """Buffer an upload chunk by chunk for the callers that must parse it whole."""
+    return b"".join([chunk async for chunk in upload_chunks(file, limit)])
+
+
+def stream_response(
+    stream: ByteStream,
+    *,
+    media_type: str,
+    headers: dict[str, str],
+    status_code: int = status.HTTP_200_OK,
+) -> StreamingResponse:
+    """Send an opened storage stream with an exact ``Content-Length``.
+
+    The stream is closed by the response background task as well, so an
+    aborted download releases its file handle or object-store body promptly.
+    """
+    headers["Content-Length"] = str(stream.content_length)
+    cleanup = BackgroundTasks()
+    cleanup.add_task(stream.aclose)
+    return StreamingResponse(
+        stream,
+        status_code=status_code,
+        media_type=media_type,
+        headers=headers,
+        background=cleanup,
+    )
 
 
 def _etag_matches(if_none_match: str, content_hash: str) -> bool:
@@ -139,7 +188,8 @@ async def upload_file(
     should use ``POST /files/async`` (``uploadFileAsync``) and follow the job.
     The route stays for existing scripts and tests until it is removed.
     """
-    data = await file.read(settings.max_upload_bytes + 1)
+    # Extraction runs inside this request, so the bounded upload is buffered.
+    data = await _read_bounded(file, settings.max_upload_bytes)
     return await file_service.ingest_upload(
         path=path,
         data=data,
@@ -184,10 +234,11 @@ async def upload_file_async(
     The synchronous ``POST /files`` endpoint remains available for clients that
     need the fully indexed file in the same response.
     """
-    data = await file.read(settings.max_upload_bytes + 1)
-    return await ingest_job_service.enqueue_upload(
+    # The body is streamed to storage in chunks (multipart on object storage)
+    # and never buffered whole; the limit is enforced while streaming.
+    return await ingest_job_service.enqueue_upload_stream(
         path=path,
-        data=data,
+        chunks=upload_chunks(file, settings.max_upload_bytes),
         content_type=file.content_type,
         occurred_at=occurred_at,
     )
@@ -371,20 +422,21 @@ async def get_file_content(
     file_service: FileService = Depends(get_file_service),
 ) -> Response:
     """Serve the stored original inline, with byte-range support for viewers."""
-    original = await file_service.read_original(file_id)
+    # The body is streamed from storage in chunks. A range is resolved against
+    # the stored size and read with the backend's native range support (a seek
+    # on local disk, an HTTP ``Range`` on object storage), so a viewer paging
+    # through a large PDF never makes the API load the whole file.
+    original = await file_service.get_original(file_id)
     headers = _cache_headers(original)
-    size = len(original.data)
 
     if if_none_match and _etag_matches(if_none_match, original.content_hash):
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
 
     if range_header is None:
-        return Response(
-            content=original.data,
-            media_type=original.mime_type,
-            headers=headers,
-        )
+        stream = await file_service.open_original(original)
+        return stream_response(stream, media_type=original.mime_type, headers=headers)
 
+    size = await file_service.original_size(original)
     resolved = _byte_range(range_header, size)
     if resolved is None:
         headers["Content-Range"] = f"bytes */{size}"
@@ -394,9 +446,10 @@ async def get_file_content(
         )
 
     start, end = resolved
-    headers["Content-Range"] = f"bytes {start}-{end}/{size}"
-    return Response(
-        content=original.data[start : end + 1],
+    stream = await file_service.open_original(original, start=start, end=end)
+    headers["Content-Range"] = f"bytes {stream.start}-{stream.end}/{stream.total_size}"
+    return stream_response(
+        stream,
         status_code=status.HTTP_206_PARTIAL_CONTENT,
         media_type=original.mime_type,
         headers=headers,
@@ -469,12 +522,14 @@ async def download_file(
     file_id: int,
     file_service: FileService = Depends(get_file_service),
 ) -> Response:
-    data, file_name, mime_type = await file_service.download(file_id)
-    return Response(
-        content=data,
-        media_type=mime_type,
+    # Streamed from storage; the original is never loaded whole.
+    original = await file_service.get_original(file_id)
+    stream = await file_service.open_original(original)
+    return stream_response(
+        stream,
+        media_type=original.mime_type,
         headers={
-            "Content-Disposition": content_disposition("attachment", file_name),
+            "Content-Disposition": content_disposition("attachment", original.file_name),
             "X-Content-Type-Options": "nosniff",
         },
     )
