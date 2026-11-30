@@ -267,10 +267,12 @@ def test_provider_reported_prompt_tokens_force_the_next_step_to_fit(
                 "calculate",
                 {"expression": "1 + 1"},
                 call_id="call_floor",
+                # Comfortably above the frozen system prompt and tool catalog,
+                # so the reported floor (not the local estimate) wins.
                 usage={
-                    "prompt_tokens": 12_000,
+                    "prompt_tokens": 20_000,
                     "completion_tokens": 20,
-                    "total_tokens": 12_020,
+                    "total_tokens": 20_020,
                 },
             ),
             text_result("The answer is 2."),
@@ -295,7 +297,7 @@ def test_provider_reported_prompt_tokens_force_the_next_step_to_fit(
     second = fake.requests[1]
     assert [message["role"] for message in second.messages] == ["system", "system"]
     status = _status_attributes(second)
-    assert int(status["context_window_used_estimated_tokens"]) == 12_000
+    assert int(status["context_window_used_estimated_tokens"]) == 20_000
     assert int(status["context_window_remaining_tokens"]) == 0
     assert int(status["tokens_until_auto_compaction"]) == 0
 

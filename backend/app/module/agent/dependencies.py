@@ -65,6 +65,10 @@ from app.module.agent.protocol.companion_protocol import (
 from app.module.agent.protocol.system_prompt_cache_protocol import (
     SystemPromptCacheProtocol,
 )
+from app.module.agent.protocol.tool_image_protocol import (
+    StoredThumbnail,
+    ToolImageReaderProtocol,
+)
 from app.module.agent.protocol.tool_service_protocol import (
     AgentToolServices,
     ToolServiceScopeProtocol,
@@ -86,6 +90,10 @@ from app.module.agent.service.chat_attachment_service import ChatAttachmentServi
 from app.module.agent.service.history_message_service import AgentHistoryMessageService
 from app.module.agent.service.saved_question_service import SavedQuestionService
 from app.module.agent.service.system_prompt_service import SystemPromptService
+from app.module.agent.service.tool_image_service import (
+    ToolImageRenderError,
+    ToolImageService,
+)
 from app.module.agent.service.tool_registry import AgentToolRegistry
 from app.module.auth.dependencies import get_auth_service
 from app.module.auth.schema.auth_schema import UserSchema
@@ -113,7 +121,9 @@ from app.module.knowledge.dependencies import (
     build_timeline_service,
 )
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
+from app.module.knowledge.exception.domain_error import FileThumbnailNotFoundError
 from app.module.knowledge.protocol.text_generator_protocol import TextGeneratorProtocol
+from app.module.knowledge.service.file_service import FileService
 from app.module.web_research.dependencies import get_web_research_service
 
 logger = logging.getLogger(__name__)
@@ -378,6 +388,11 @@ class _ToolServiceScope:
                 if conversation_id is not None
                 else None
             )
+            file_service = await build_file_service(
+                state,
+                session,
+                user_id=self.user_id,
+            )
             services = AgentToolServices(
                 search_service=build_search_service(
                     state,
@@ -385,11 +400,7 @@ class _ToolServiceScope:
                     user_id=self.user_id,
                     role=self.role,
                 ),
-                file_service=await build_file_service(
-                    state,
-                    session,
-                    user_id=self.user_id,
-                ),
+                file_service=file_service,
                 memory_service=await build_memory_service(
                     state,
                     session,
@@ -421,8 +432,89 @@ class _ToolServiceScope:
                     if conversation_id is not None
                     else None
                 ),
+                image_reader=_FileImageReader(file_service),
             )
             yield services
+
+
+class _FileImageReader:
+    """Read archive image bytes through one owner's file service.
+
+    The file service resolves every id through the owner-scoped file
+    repository inside the caller's RLS session, so another account's file and
+    a shared-with-me file raise the ordinary not-found error. Originals are
+    streamed and the read stops at ``max_bytes``.
+    """
+
+    def __init__(self, file_service: FileService) -> None:
+        self.file_service = file_service
+
+    async def read_original(self, file_id: int, *, max_bytes: int) -> bytes:
+        original = await self.file_service.get_original(file_id)
+        stream = await self.file_service.open_original(original)
+        if stream.total_size > max_bytes:
+            await stream.aclose()
+            raise ToolImageRenderError("source_too_large")
+        buffer = bytearray()
+        try:
+            async for chunk in stream:
+                buffer.extend(chunk)
+                if len(buffer) > max_bytes:
+                    raise ToolImageRenderError("source_too_large")
+        finally:
+            await stream.aclose()
+        return bytes(buffer)
+
+    async def read_thumbnail(self, file_id: int) -> StoredThumbnail | None:
+        try:
+            thumbnail = await self.file_service.read_thumbnail(file_id)
+        except FileThumbnailNotFoundError:
+            return None
+        return StoredThumbnail(data=thumbnail.data, sha256=thumbnail.sha256)
+
+
+class _ToolImageReaderScope:
+    """Open one owner-scoped session for replaying read_file image renditions."""
+
+    def __init__(self, request: Request, *, user_id: int, role: str) -> None:
+        self.state = request.app.state
+        self.database = cast(Database, request.app.state.db)
+        self.user_id = user_id
+        self.role = role
+
+    def __call__(self) -> AbstractAsyncContextManager[ToolImageReaderProtocol]:
+        return self._scope()
+
+    @asynccontextmanager
+    async def _scope(self) -> AsyncIterator[ToolImageReaderProtocol]:
+        async with self.database.user_session(self.user_id, self.role) as session:
+            file_service = await build_file_service(
+                self.state,
+                session,
+                user_id=self.user_id,
+            )
+            yield _FileImageReader(file_service)
+
+
+def _vision_override(
+    request: Request,
+    runtime: AiRuntime,
+    user_generator: UserGenerator,
+    *,
+    test_seam: bool,
+) -> bool | None:
+    """Return the endpoint row's explicit image-input setting, if any.
+
+    ``None`` means automatic: the model catalog, then the provider kind,
+    decides per model. The test seam may set ``app.state.agent_vision_override``.
+    """
+    if test_seam:
+        override = getattr(request.app.state, "agent_vision_override", None)
+        return override if isinstance(override, bool) else None
+    if user_generator.provider_config_id is None:
+        return None
+    resolved = resolve_endpoint(runtime.chat_chain, user_generator.provider_config_id)
+    return resolved.supports_vision if resolved is not None else None
 
 
 async def _conversation_contributor(
@@ -892,8 +984,13 @@ def get_agent_service(
         user_id=user.user_id,
         role=user.role,
     )
+    tool_images = ToolImageService(
+        user_id=user.user_id,
+        reader_scope=_ToolImageReaderScope(request, user_id=user.user_id, role=user.role),
+    )
     tool_registry = AgentToolRegistry(
-        _ToolServiceScope(request, user_id=user.user_id, role=user.role)
+        _ToolServiceScope(request, user_id=user.user_id, role=user.role),
+        tool_images=tool_images,
     )
     companion_observer = _CompanionRunObserver(
         database,
@@ -935,6 +1032,13 @@ def get_agent_service(
             request.app.state,
             user_id=user.user_id,
             role=user.role,
+        ),
+        tool_images=tool_images,
+        vision_override=_vision_override(
+            request,
+            runtime,
+            user_generator,
+            test_seam=assignment is None,
         ),
     )
 

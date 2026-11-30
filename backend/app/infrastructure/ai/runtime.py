@@ -190,6 +190,7 @@ class AiRuntime:
             # ``model_copy(update={"reasoning_effort": ...})``.
             reasoning_effort=None,
             max_output_tokens=getattr(row, "max_output_tokens", None),
+            supports_vision=getattr(row, "supports_vision", None),
         )
 
     def _environment_key(

@@ -7,6 +7,7 @@
  * key/value list; arrays and objects are summarized by count and a sample
  * label instead of being serialized as JSON.
  */
+import { readThumbnail, type ThumbnailInfo } from "../viewer/component/thumbnail";
 import { readCalculationResult } from "./plot";
 import { isRecord, numberValue, stringValue, type JsonRecord } from "./types";
 
@@ -88,6 +89,16 @@ export type ToolPreview =
       readonly memoryId?: number | null;
     }
   | {
+      readonly kind: "image";
+      readonly fileId: number | null;
+      readonly title: string | null;
+      /** The file's stored WebP thumbnail, for the chip; never the model's copy. */
+      readonly thumbnail: ThumbnailInfo | null;
+      /** What the model received: the image, a thumbnail, or text only. */
+      readonly status: ToolImageStatus;
+      readonly text: string;
+    }
+  | {
       readonly kind: "calculation";
       readonly expression: string;
       readonly formatted: string;
@@ -98,6 +109,21 @@ export type ToolPreview =
       readonly collections: readonly ToolPreviewCollection[];
     }
   | { readonly kind: "none" };
+
+export type ToolImageStatus =
+  | "attached"
+  | "thumbnail_attached"
+  | "thumbnail_fallback"
+  | "no_vision"
+  | "unavailable";
+
+const IMAGE_STATUSES: ReadonlySet<string> = new Set([
+  "attached",
+  "thumbnail_attached",
+  "thumbnail_fallback",
+  "no_vision",
+  "unavailable",
+]);
 
 function asRecord(value: unknown): JsonRecord | null {
   return isRecord(value) ? value : null;
@@ -215,6 +241,13 @@ function memoryPreview(data: JsonRecord): ToolPreview {
 }
 
 function filePreview(data: JsonRecord): ToolPreview {
+  if (stringValue(data.grep) !== null) {
+    return grepPreview(data);
+  }
+  const imageStatus = stringValue(data.image_status);
+  if (imageStatus !== null && IMAGE_STATUSES.has(imageStatus)) {
+    return imagePreview(data);
+  }
   const chunks = recordList(data.chunks).flatMap((chunk) => {
     const content = stringValue(chunk.content) ?? stringValue(chunk.excerpt);
     return content ? [content] : [];
@@ -230,6 +263,51 @@ function filePreview(data: JsonRecord): ToolPreview {
     kind: "text",
     title: stringValue(data.file_name) ?? stringValue(data.raw_file_path),
     text: clip(content, DETAIL_TEXT_LIMIT),
+  };
+}
+
+/** `read_file` with `grep`: the matching chunks of one file. */
+function grepPreview(data: JsonRecord): ToolPreview {
+  const items = recordList(data.matches).flatMap((match) => {
+    const excerpt = stringValue(match.excerpt);
+    const chunk = positiveId(match.chunk);
+    return excerpt && chunk !== null
+      ? [
+          {
+            label: `#${chunk}`,
+            title: null,
+            excerpt: clip(excerpt, HIT_EXCERPT_LIMIT),
+          },
+        ]
+      : [];
+  });
+  return {
+    kind: "excerpts",
+    items: items.slice(0, MAX_PREVIEW_ITEMS),
+    total: items.length,
+  };
+}
+
+/** `read_file` on an image file: which image the model saw, with its text. */
+function imagePreview(data: JsonRecord): ToolPreview {
+  const raw = stringValue(data.image_status);
+  const status: ToolImageStatus =
+    raw !== null && IMAGE_STATUSES.has(raw)
+      ? (raw as ToolImageStatus)
+      : "unavailable";
+  const text = recordList(data.chunks)
+    .flatMap((chunk) => {
+      const excerpt = stringValue(chunk.excerpt);
+      return excerpt ? [excerpt] : [];
+    })
+    .join("\n\n");
+  return {
+    kind: "image",
+    fileId: positiveId(data.file_id),
+    title: stringValue(data.file_name) ?? stringValue(data.raw_file_path),
+    thumbnail: readThumbnail(data.thumbnail),
+    status,
+    text: clip(text, DETAIL_TEXT_LIMIT),
   };
 }
 

@@ -9,6 +9,12 @@ from pydantic.json_schema import SkipJsonSchema
 
 from app.module.agent.domain.calculation_domain import MAX_EXPRESSION_CHARS
 from app.shared.companion_action import CompanionAction
+from app.shared.file_grep import (
+    GREP_MAX_CHARS,
+    GREP_MAX_MATCHES,
+    GREP_MIN_CHARS,
+    parse_grep_terms,
+)
 
 
 class _ToolArgs(BaseModel):
@@ -78,9 +84,46 @@ class ReadFileArgs(_ToolArgs):
         ge=0,
         le=25,
         description=(
-            "How many extra chunks to read on each side of chunk; 0 reads only chunk."
+            "How many neighbouring chunks to read before and after chunk; 0 reads "
+            "only chunk. Use 2 to check the text around a hit before answering."
         ),
     )
+    grep: str | None = Field(
+        default=None,
+        min_length=GREP_MIN_CHARS,
+        max_length=GREP_MAX_CHARS,
+        description=(
+            "Text to find inside this file instead of reading a window: literal, "
+            "case-insensitive terms (no wildcards or regex). Space-separated terms "
+            'are OR\'d (at most 8); quote a phrase to keep it whole, as in "plum '
+            'tree". Returns the matching chunk numbers with the terms that hit and '
+            f"a short snippet, at most {GREP_MAX_MATCHES}."
+        ),
+    )
+    read_image: bool = Field(
+        default=False,
+        description=(
+            "For an image file (.jpg, .jpeg, .png, .webp): true attaches the picture "
+            "itself, resized, with its indexed text; false (default) returns the "
+            "text with a small thumbnail. Ignored for other files."
+        ),
+    )
+    show_user_file: bool = Field(
+        default=False,
+        description=(
+            "Also show the file to the user as a viewer card (opening at chunk), "
+            "so they can open it."
+        ),
+    )
+
+    @field_validator("grep")
+    @classmethod
+    def _grep_has_text(cls, value: str | None) -> str | None:
+        if value is not None and not parse_grep_terms(value):
+            raise ValueError(
+                f"grep needs at least one term of {GREP_MIN_CHARS} or more characters."
+            )
+        return value
 
 
 class ReadTimelineArgs(_SupersededArgs):
@@ -148,6 +191,10 @@ class ReadMemoryArgs(_ToolArgs):
             "Include the memories this one replaced (supersedes) and the one that "
             "replaced it (superseded_by)."
         ),
+    )
+    show_user_memory: bool = Field(
+        default=False,
+        description="Also show this memory to the user as a viewer card.",
     )
 
 

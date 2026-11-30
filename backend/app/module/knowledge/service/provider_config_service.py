@@ -76,6 +76,7 @@ class _NormalizedProvider:
     base_url: str | None
     dimension: int | None
     max_output_tokens: int | None
+    supports_vision: bool | None = None
 
 
 class ProviderConfigService:
@@ -180,6 +181,7 @@ class ProviderConfigService:
             base_url=row.base_url,
             dimension=row.dimension,
             max_output_tokens=getattr(row, "max_output_tokens", None),
+            supports_vision=getattr(row, "supports_vision", None),
             is_active=row.is_active,
             priority=row.priority,
             configured=self._row_configured(spec, row),
@@ -224,6 +226,7 @@ class ProviderConfigService:
             base_url=row.base_url,
             dimension=row.dimension,
             max_output_tokens=getattr(row, "max_output_tokens", None),
+            supports_vision=getattr(row, "supports_vision", None),
             is_active=True,
             priority=row.priority,
             configured=(
@@ -255,6 +258,7 @@ class ProviderConfigService:
             base_url=config.base_url,
             dimension=config.dimension,
             max_output_tokens=config.max_output_tokens,
+            supports_vision=config.supports_vision,
             is_active=config.enabled,
             priority=0,
             configured=self._active_configured(spec),
@@ -397,8 +401,9 @@ class ProviderConfigService:
             "updated_at": now,
         }
         if spec.capability == CAPABILITY_CHAT:
-            # Only the chat table has the per-row output cap column.
+            # Only the chat table has the per-row output cap and vision columns.
             row_options["max_output_tokens"] = normalized.max_output_tokens
+            row_options["supports_vision"] = normalized.supports_vision
         row: ProviderConfigMixin = model_factory(**row_options)
         self._apply_key(
             row=row,
@@ -430,8 +435,9 @@ class ProviderConfigService:
         row.base_url = normalized.base_url
         row.dimension = normalized.dimension
         if spec.capability == CAPABILITY_CHAT:
-            # Only the chat table has the per-row output cap column.
+            # Only the chat table has the per-row output cap and vision columns.
             cast(Any, row).max_output_tokens = normalized.max_output_tokens
+            cast(Any, row).supports_vision = normalized.supports_vision
         row.updated_at = utcnow()
         self._apply_key(
             row=row,
@@ -662,6 +668,17 @@ class ProviderConfigService:
                 )
             max_output_tokens = None
 
+        if spec.capability == CAPABILITY_CHAT:
+            # NULL means "automatic": the model catalog decides, then the
+            # provider kind. A disabled row keeps no override.
+            supports_vision = None if provider == "none" else payload.supports_vision
+        else:
+            if payload.supports_vision is not None:
+                raise InvalidProviderConfigError(
+                    "supports_vision is only supported by the chat capability."
+                )
+            supports_vision = None
+
         return _NormalizedProvider(
             provider=provider,
             label=label,
@@ -669,6 +686,7 @@ class ProviderConfigService:
             base_url=base_url,
             dimension=dimension,
             max_output_tokens=max_output_tokens,
+            supports_vision=supports_vision,
         )
 
     @staticmethod
@@ -932,6 +950,7 @@ class ProviderConfigService:
             # row never stores it.
             reasoning_effort=None,
             max_output_tokens=getattr(row, "max_output_tokens", None),
+            supports_vision=getattr(row, "supports_vision", None),
         )
 
     def _decrypt_key(self, row: ProviderConfigMixin) -> str | None:

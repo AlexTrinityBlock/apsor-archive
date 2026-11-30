@@ -274,6 +274,32 @@ class ChunkSchema(BaseModel):
     is_current: bool
 
 
+class ChunkGrepHitSchema(BaseModel):
+    """One chunk that contains the searched text, with a snippet around it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    chunk: int
+    snippet: str
+    match_count: int
+    terms: list[str]
+
+
+class FileGrepSchema(BaseModel):
+    """Chunks of one file that contain a literal substring."""
+
+    model_config = ConfigDict(frozen=True)
+
+    file_id: int
+    raw_file_path: str
+    file_name: str
+    total_chunks: int
+    query: str
+    terms: list[str]
+    matches: list[ChunkGrepHitSchema]
+    has_more: bool
+
+
 class FileChunksSchema(BaseModel):
     """The response of the read_file tool."""
 

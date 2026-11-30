@@ -204,16 +204,45 @@ def chars_per_token_for(model: str) -> float:
     return spec.chars_per_token if spec is not None else DEFAULT_CHARS_PER_TOKEN
 
 
+# Provider kinds whose every current chat model accepts image input. Used only
+# when a model is not in the catalog and the endpoint row has no override.
+VISION_PROVIDER_KINDS: frozenset[str] = frozenset({"anthropic"})
+
+
+def model_supports_vision(
+    provider: str,
+    model: str,
+    override: bool | None = None,
+) -> bool:
+    """Return whether ``model`` on a ``provider`` endpoint accepts image input.
+
+    The endpoint row's explicit ``supports_vision`` wins. Otherwise a catalog
+    model uses its catalog flag, and an unknown model is treated as able to see
+    images only on a provider kind whose chat models all do (Anthropic). A
+    disabled endpoint (``"none"``) never does.
+    """
+    if not provider or provider == "none" or not model:
+        return False
+    if override is not None:
+        return override
+    spec = spec_for(model)
+    if spec is not None:
+        return spec.supports_vision
+    return provider in VISION_PROVIDER_KINDS
+
+
 __all__ = [
     "AUXILIARY_TASKS",
     "DEFAULT_CHARS_PER_TOKEN",
     "MODEL_CATALOG",
     "TIER_ORDER",
+    "VISION_PROVIDER_KINDS",
     "ModelPrices",
     "ModelSpec",
     "ModelStatus",
     "ModelTier",
     "TaskClass",
     "chars_per_token_for",
+    "model_supports_vision",
     "spec_for",
 ]

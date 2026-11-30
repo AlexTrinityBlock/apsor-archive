@@ -23,6 +23,7 @@ import { PlotSummary } from "./PlotSummary";
 import { ResourceCard } from "./ResourceCard";
 import { isToolFailure, toolStatusLabel, toolStatusTone } from "./status";
 import { CompanionLoreTrace } from "../../companion/component/CompanionLoreTrace";
+import { FileThumbnail } from "../../viewer/component/FileThumbnail";
 
 const VISIBLE_TEXT_LIMIT = 320;
 const VISIBLE_ITEMS = 2;
@@ -283,6 +284,50 @@ function TextPreview({
   );
 }
 
+const IMAGE_STATUS_KEYS = {
+  attached: "chat.timeline.imageAttached",
+  thumbnail_attached: "chat.timeline.imageThumbnailAttached",
+  thumbnail_fallback: "chat.timeline.imageThumbnailFallback",
+  no_vision: "chat.timeline.imageNoVision",
+  unavailable: "chat.timeline.imageUnavailable",
+} as const;
+
+/** `read_file` on an image: a thumbnail chip saying what the model looked at. */
+function ImagePreview({
+  preview,
+}: {
+  readonly preview: Extract<ToolPreview, { kind: "image" }>;
+}) {
+  const { t } = useI18n();
+  const visible = clipText(preview.text, VISIBLE_TEXT_LIMIT);
+  const shown =
+    preview.status === "attached" ||
+    preview.status === "thumbnail_attached" ||
+    preview.status === "thumbnail_fallback";
+  return (
+    <section className="chat-tool-step__preview">
+      <p
+        className={`chat-tool-step__image-chip${shown ? "" : " is-text-only"}`}
+      >
+        {preview.thumbnail !== null && preview.fileId !== null ? (
+          <FileThumbnail
+            fileId={preview.fileId}
+            thumbnail={preview.thumbnail}
+            className="chat-tool-step__image-thumb"
+            fit="cover"
+            sizing="fill"
+          />
+        ) : null}
+        <span className="chat-tool-step__image-label">
+          <span>{t(IMAGE_STATUS_KEYS[preview.status])}</span>
+          {preview.title ? <code>{preview.title}</code> : null}
+        </span>
+      </p>
+      {visible ? <p className="chat-tool-step__text">{visible}</p> : null}
+    </section>
+  );
+}
+
 function CalculationPreview({
   preview,
 }: {
@@ -430,6 +475,8 @@ function ToolPreviewBody({
       return <ExcerptsPreview preview={preview} />;
     case "text":
       return <TextPreview preview={preview} />;
+    case "image":
+      return <ImagePreview preview={preview} />;
     case "calculation":
       return <CalculationPreview preview={preview} />;
     case "fields":

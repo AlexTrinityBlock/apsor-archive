@@ -504,6 +504,7 @@ export const settings = {
     metaProvider: "Provider",
     metaModel: "Model",
     metaMaxOutputTokens: "Max output",
+    metaSupportsVision: "Image input",
     metaBaseUrl: "Base URL",
     metaDimension: "Dimension",
     metaKey: "Key",
@@ -538,6 +539,12 @@ export const settings = {
     maxOutputTokensHelp:
       "256–131,072. Blank uses the provider default; a known model may lower the effective cap.",
     maxOutputSummary: "max output {tokens}",
+    fieldSupportsVision: "Image input",
+    supportsVisionHelp:
+      "Whether this endpoint's models can look at images the agent attaches. Automatic uses the model catalog, then the provider kind (Anthropic yes, others no).",
+    visionAuto: "Automatic",
+    visionYes: "Supported",
+    visionNo: "Not supported",
     fieldBaseUrl: "Base URL",
     baseUrlHelpDefault: "Leave blank to use the provider default ({url}).",
     baseUrlHelp: "Leave blank to use the provider default.",

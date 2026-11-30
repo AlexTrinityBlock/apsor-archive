@@ -9,7 +9,10 @@
 
 - **對話** —— `chat_provider_config`：DeepSeek、Anthropic Claude 或任何
   OpenAI 相容的對話端點。對話資料列是帳號所指派的 **端點**；它有選用的
-  `max_output_tokens` 上限（256–131,072）。
+  `max_output_tokens` 上限（256–131,072），以及選用的 `supports_vision`
+  覆寫（**圖像輸入**：自動、支援或不支援）。自動（`null`）讓模型目錄判斷已知
+  模型，未知模型只有在 Anthropic 端點上才視為能看圖；代理的 `read_file`
+  只在指派的模型能看圖時才附上圖像。
 - **嵌入** —— `embedding_provider_config`：離線的 `hashing`、`openai` 或
   `openai-compatible`。多個資料列可以組成一條鏈結，但每個使用中的資料列都
   必須使用相同的模型與維度。

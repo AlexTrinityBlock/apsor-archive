@@ -25,6 +25,7 @@ from app.module.agent.domain.agent_status_domain import (
 )
 from app.module.agent.domain.compaction_domain import estimate_provider_context_tokens
 from app.module.agent.domain.context_domain import _prefix_hash
+from app.module.agent.domain.image_tokens_domain import UNKNOWN_IMAGE_TOKENS
 from app.module.agent.service import agent_service as agent_service_module
 from app.module.agent.service.agent_service import (
     _estimated_provider_request_tokens,
@@ -83,8 +84,8 @@ READ_USAGE = {
     "prompt_cache_hit_tokens": 22,
     "prompt_cache_miss_tokens": 7,
 }
-PROMPT_VERSION = "archive-agent-v28"
-TOOLS_VERSION = "archive-tools-v25"
+PROMPT_VERSION = "archive-agent-v29"
+TOOLS_VERSION = "archive-tools-v26"
 PAGE_KEY = "/library"
 PAGE_PATH = "/library"
 PAGE_TITLE = "File Library"
@@ -99,7 +100,6 @@ TOOL_NAMES = [
     "read_memory",
     "history_message",
     "save_memory",
-    "present_resource",
     "calculate",
     "render_plot",
     "web_search",
@@ -3566,7 +3566,9 @@ def test_context_estimate_ignores_inline_image_data_urls() -> None:
     )
 
     assert full_estimate > 50_000
-    assert stripped_estimate < 500
+    # The image is charged by area instead; this header is unreadable, so it
+    # costs the fixed conservative amount.
+    assert stripped_estimate < 500 + UNKNOWN_IMAGE_TOKENS
     assert stripped_estimate < full_estimate
 
 

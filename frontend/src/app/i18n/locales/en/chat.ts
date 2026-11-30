@@ -361,6 +361,11 @@ export const chat = {
   timeline: {
     step: "Step {step}",
     toolStep: "Tool step",
+    imageAttached: "Viewed the image",
+    imageThumbnailAttached: "Viewed a thumbnail",
+    imageThumbnailFallback: "Viewed a thumbnail (original not stored)",
+    imageNoVision: "Text only: this model cannot see images",
+    imageUnavailable: "Text only: the image could not be loaded",
     inspect: "Inspect",
     callId: "call {id}",
     durationMilliseconds: "{value} ms",

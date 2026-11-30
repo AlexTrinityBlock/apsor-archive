@@ -78,7 +78,12 @@ from app.module.agent.domain.tool_args import (
 # v28 rewrites Vellum's preset persona temperament (warm, curious about who
 # was loved, natural length, answers first, light care for the person, shares
 # her memories freely); existing conversations get the one-time refresh.
-PROMPT_VERSION = "archive-agent-v28"
+# v29 replaces the seeded present_resource line and example with the
+# show_user_file / show_user_memory flags and tells the model that read_file
+# shows image files and can grep inside one file (archive-tools-v26), and
+# adds the rule to read the text before and after a found answer (read_file
+# chunk_range, history_message message_range) before answering.
+PROMPT_VERSION = "archive-agent-v29"
 # v6 replaced web_fetch's line-offset pagination with server-defined pages. v7
 # makes ``objective`` a required web_search field in the model-facing schema
 # while keeping it optional on the validation model, so conversations frozen on
@@ -137,13 +142,24 @@ PROMPT_VERSION = "archive-agent-v28"
 # for conversations frozen on v24). read_memory and history_message both open
 # anything of hers by the id a self result shows (a memory id or a reply
 # number). Descriptions say so; the plain (no librarian) schemas are unchanged.
-TOOLS_VERSION = "archive-tools-v25"
+# v26 extends read_file. grep finds a literal, case-insensitive substring in
+# one file and lists the matching chunks with snippets. On an image file,
+# read_image=true attaches the picture itself (resized) with its indexed text,
+# and the default returns the text window plus a small thumbnail; a model that
+# cannot see images gets the text with a note. show_user_file on read_file and
+# show_user_memory on read_memory show the resource to the user as the viewer
+# card present_resource used to return, so present_resource is retired: it is
+# no longer offered, but conversations frozen earlier keep it, their read_file
+# schema, and its text-only image results.
+TOOLS_VERSION = "archive-tools-v26"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
 STRICT_CONTEXT_XML_TOOLS_VERSION = 23
 # The first tools version whose self timeline pages through every memory.
 SELF_TIMELINE_PAGES_TOOLS_VERSION = 25
+# The first tools version whose read_file shows images (read_image, thumbnail).
+READ_FILE_IMAGES_TOOLS_VERSION = 26
 _TOOLS_VERSION_PREFIX = "archive-tools-v"
 
 PLOT_TOOL_NAME = "render_plot"
@@ -170,6 +186,20 @@ def self_timeline_paged(tools_version: str | None) -> bool:
         return True
     number = _tools_version_number(tools_version)
     return number is None or number >= SELF_TIMELINE_PAGES_TOOLS_VERSION
+
+
+def read_file_images_offered(tools_version: str | None) -> bool:
+    """Return whether read_file shows images in a conversation at ``tools_version``.
+
+    Only then does a read_file result on an image file attach a thumbnail or,
+    with read_image, the picture, so a conversation frozen earlier replays and
+    continues exactly as before.
+    ``None`` or an empty version (a direct call) is the current behaviour.
+    """
+    if not tools_version:
+        return True
+    number = _tools_version_number(tools_version)
+    return number is not None and number >= READ_FILE_IMAGES_TOOLS_VERSION
 
 
 def _tools_version_number(tools_version: str | None) -> int | None:
@@ -270,7 +300,8 @@ _TIMELINE_SELF = (
 )
 _MEMORY_ARCHIVE = (
     "Read one memory with its neighboring memories, supersession chain, "
-    "and deprecation history. Cite it as [memory:id]. "
+    "and deprecation history. Cite it as [memory:id]. Pass "
+    "show_user_memory=true to also show it to the user as a viewer card. "
 )
 _MEMORY_SELF = (
     'The scope argument chooses whose memory to read. "archive" (the default) '
@@ -305,8 +336,17 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         name="read_file",
         description=(
-            "Read a bounded chunk window from a text file by file id. Find ids "
-            "with search_knowledge or read_path. Cite chunks as [file:id#chunk]."
+            "Read a bounded chunk window of one archive file by file id. Find ids "
+            "with search_knowledge or read_path. Cite chunks as [file:id#chunk]. "
+            "Pass grep to find words or a quoted phrase inside the file instead: it "
+            "lists the matching chunks with snippets. Before answering from a hit "
+            "(grep or search_knowledge), open it with chunk and chunk_range 2 to "
+            "check the text around it. For an image file (.jpg, .jpeg, "
+            ".png, .webp) the text is its description and OCR; read_image=true "
+            "also attaches the picture itself, "
+            "and the default adds a small thumbnail. If the current model cannot "
+            "see images, you get the text with a note instead. Pass "
+            "show_user_file=true to also show the file to the user as a viewer card."
         ),
         args_model=ReadFileArgs,
     ),
@@ -362,6 +402,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "content."
         ),
         args_model=PresentResourceArgs,
+        # From archive-tools-v26 read_file show_user_file and read_memory
+        # show_user_memory show the card; conversations frozen earlier keep it.
+        retired=True,
     ),
     ToolSpec(
         name="calculate",

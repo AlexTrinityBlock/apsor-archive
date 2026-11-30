@@ -9,7 +9,10 @@
 
 - **聊天** —— `chat_provider_config`：DeepSeek、Anthropic Claude 或任何
   OpenAI 兼容的聊天端点。聊天行是账户所分配的 **端点**；它有可选的
-  `max_output_tokens` 上限（256–131,072）。
+  `max_output_tokens` 上限（256–131,072），以及可选的 `supports_vision`
+  覆盖（**图像输入**：自动、支持或不支持）。自动（`null`）让模型目录判断已知
+  模型，未知模型只有在 Anthropic 端点上才被视为能看图；agent 的 `read_file`
+  工具只在分配的模型能看图时才附上图像。
 - **嵌入** —— `embedding_provider_config`：离线的 `hashing`、`openai` 或
   `openai-compatible`。多行可以组成一条链，但每个活动行都必须使用相同的
   模型和维度。
