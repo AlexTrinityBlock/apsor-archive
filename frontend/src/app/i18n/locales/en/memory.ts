@@ -1,6 +1,6 @@
 /**
- * Memory workspace strings (English source of truth): the memory vault, the
- * Write memory dialog, the reader, saved questions, and the user profile.
+ * Memory workspace strings (English source of truth): the Write memory
+ * dialog, the reader, saved questions, and the user profile.
  */
 export const memory = {
   common: {
@@ -22,98 +22,6 @@ export const memory = {
   status: {
     active: "Active tip",
     deprecated: "Deprecated",
-    filterAria: "Filter memories by status",
-    filterAll: "All",
-    filterActive: "Active",
-    filterDeprecated: "Deprecated",
-    nounActive: "active",
-    nounDeprecated: "deprecated",
-    nounMatching: "matching",
-  },
-  vault: {
-    eyebrow: "Library · memories",
-    title: "Memories",
-    description:
-      "Every pressed memory, newest occurrence first. Active memories stay in search and the timeline; deprecated memories remain readable with their lineage.",
-    activeLabel: "active",
-    deprecatedLabel: "deprecated",
-    pressMemory: "Write memory",
-    searchLabel: "Search memories",
-    searchPlaceholder: "Search memories by phrase or keyword…",
-    clearSearchAria: "Clear memory search",
-    shownLoadedTotal:
-      "{visible} shown · {loaded} loaded · {total} total",
-    searchingMemories: "Searching memories…",
-    readingMemories: "Reading memories…",
-    searchMatchesCount: "{visible} of {loaded} memory matches",
-    searchModeTextVector: "Text + vector search",
-    searchModeNewest: "Newest occurrence first",
-    textCandidatesTitle: "Selected text candidates across all result kinds",
-    vectorCandidatesTitle: "Selected vector candidates across all result kinds",
-    mergedCandidatesTitle:
-      "Deduplicated union of text and vector candidates",
-    serverDurationTitle: "Server search duration",
-    diagnosticText: "text",
-    diagnosticVector: "vector",
-    diagnosticMerged: "merged",
-    filterNoteSearch:
-      "The status filter applies to the {count} memory matches returned by this search.",
-    filterNoteLoaded:
-      "The status filter applies to the {count} loaded records.",
-    filterNoteLoadedMore:
-      "The status filter applies to the {count} loaded records; load older records to widen the scan.",
-    searchNote:
-      "Search is capped at {limit} memory matches and ranked by fused text and vector score. Refine the phrase to narrow the set.",
-    searchSkeleton: "Searching the vault",
-    searchErrorTitle: "The vault search did not answer.",
-    searchErrorDescription:
-      "The memory search request failed before any results were returned.",
-    noMatchEyebrow: "No match",
-    noMatchTitle: "No memory answers this phrase.",
-    noMatchDescription:
-      "Search returned no memory matches for “{query}”. Try a broader phrase, or search the whole archive for related files and summaries.",
-    clearSearch: "Clear search",
-    searchWholeArchive: "Search the whole archive",
-    filteredEyebrow: "Filtered out",
-    filteredSearchTitle: "No {status} memories in these matches.",
-    filteredBrowseTitle: "No {status} memories in the loaded records.",
-    filteredSearchDescription:
-      "The search returned matches, but none have the selected status. Clear the status filter to see every match.",
-    filteredBrowseMoreDescription:
-      "The status filter only scans records already loaded. Load older records below, or clear the filter.",
-    filteredBrowseEndDescription:
-      "Every loaded record has a different status. Clear the filter to see the full vault.",
-    showAllStatuses: "Show all statuses",
-    browseSkeleton: "Reading the memory vault",
-    browseErrorTitle: "The vault did not answer.",
-    browseErrorDescription:
-      "The memory list request failed before any records were returned.",
-    emptyEyebrow: "Empty vault",
-    emptyTitle: "No memories have been pressed yet.",
-    emptyDescription:
-      "A memory records a decision, an observation, or a change of mind. Press the first memory to open the vault.",
-    pressFirstMemory: "Write the first memory",
-    loadMoreError: "The next page of memories did not load.",
-    retryOlderRecords: "Retry older records",
-    loadedOfTotal: "{loaded} of {total} records loaded",
-    loadingOlder: "Loading older records…",
-    loadOlder: "Load older memories",
-    endOfVault: "End of the vault · {count} memories read",
-  },
-  card: {
-    matchedBy: "matched by {by}",
-    fusedScoreTitle: "Fused text and vector rank score returned by search",
-    fusedScore: "fused {score}",
-    pressedAt: "pressed {date}",
-    edit: "Edit",
-    deprecate: "Deprecate",
-    readRecord: "Read record",
-    supersededByPrefix: "Superseded by ",
-    supersededBySuffix: ". Kept in the ledger; no longer retrieved.",
-    deprecatedDirectly:
-      "Deprecated directly and kept in the ledger for provenance.",
-    replacesPrefix: "Replaces ",
-    replacesSuffix: ".",
   },
   states: {
     readingMemories: "Reading memories",
@@ -168,11 +76,11 @@ export const memory = {
     readingRecord: "Reading record",
     editText: "Edit text",
     deprecate: "Deprecate",
-    backToVault: "Back to memories",
+    backToTimeline: "Back to timeline",
     skeleton: "Reading the memory trace",
     errorTitle: "The memory trace did not answer.",
     errorDescription:
-      "The record could not be read. Retry, or return to the vault and choose another memory.",
+      "The record could not be read. Retry, or return to the timeline and choose another memory.",
     saveReceipt: {
       eyebrow: "Just pressed",
       title: "Memory saved",
@@ -263,12 +171,12 @@ export const memory = {
       "Memory {id} is not in the archive. It may have been removed, or the id may never have existed.",
     missingDescriptionFallback:
       "The memory on this route is not in the archive. It may have been removed, or the id may never have existed.",
-    backToVault: "Back to memories",
+    backToTimeline: "Back to timeline",
     emptyEyebrow: "No memory at this address",
     emptyTitle: "This memory is not in the archive.",
     emptyDescription:
-      "Deprecated memories remain readable, so a missing record means it is genuinely absent rather than merely retired. Return to the vault to browse the surviving lineage.",
-    browseVault: "Browse the vault",
+      "Deprecated memories remain readable, so a missing record means it is genuinely absent rather than merely retired. Return to the timeline to browse the surviving memories.",
+    browseTimeline: "Browse the timeline",
     pressNew: "Write a new memory",
   },
   related: {

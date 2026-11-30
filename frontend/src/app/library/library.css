@@ -223,22 +223,6 @@ button.library-crumb:hover {
   flex: none;
 }
 
-.library-tab-count {
-  margin-left: 6px;
-  padding: 0 5px;
-  color: var(--mono-muted);
-  background: var(--mono-subtle);
-  border-radius: 2px;
-  font-family: var(--mono-font-mono);
-  font-size: 9.5px;
-  line-height: 1.5;
-}
-
-.library-viewstrip .tab.is-active .library-tab-count {
-  color: var(--mono-paper);
-  background: rgba(255, 255, 255, 0.14);
-}
-
 .library-viewstrip__meta {
   display: flex;
   min-width: 0;
@@ -331,6 +315,27 @@ button.library-crumb:hover {
   color: var(--mono-ink);
   background: var(--mono-card-bg);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+/* A read-only tab (Shared with me) keeps every header control in place but
+   disabled, so the header never changes height between tabs. */
+.library-view-toggle__btn:disabled,
+.library-search-mini:has(input:disabled),
+.library-sort:has(select:disabled) {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.library-view-toggle__btn:disabled:hover {
+  color: var(--mono-muted);
+}
+
+.library-view-toggle__btn.is-active:disabled {
+  color: var(--mono-ink);
+}
+
+.library-sort:has(select:disabled):hover {
+  border-color: var(--mono-grid);
 }
 
 .library-select-toggle {

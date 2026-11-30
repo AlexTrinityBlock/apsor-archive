@@ -1,21 +1,24 @@
-import { useGetStats } from "../../generated-apis-types/system/system";
 import { useI18n, type TranslationKey } from "../../i18n";
 
-export type LibraryCollection = "files" | "memories" | "shared";
+export type LibraryCollection = "files" | "shared";
 
 interface LibraryTabStripProps {
   readonly active: LibraryCollection;
-  /** Counts for the current folder listing; omitted while loading. */
-  readonly fileCount?: number | null;
   readonly onSelect: (collection: LibraryCollection) => void;
 }
 
-const TABS: readonly {
+/**
+ * The Library's tabs. Memories are not a Library collection: they live on the
+ * Timeline in the side navigation, so the Library only switches between the
+ * account's own files and the items other accounts shared with it. The tabs
+ * carry no counts (the status line beside them does), so their widths never
+ * change when the active tab changes.
+ */
+export const LIBRARY_TABS: readonly {
   readonly collection: LibraryCollection;
   readonly labelKey: TranslationKey;
 }[] = [
   { collection: "files", labelKey: "library.toolbar.filesTab" },
-  { collection: "memories", labelKey: "library.toolbar.memoriesTab" },
   { collection: "shared", labelKey: "library.toolbar.sharedTab" },
 ];
 
@@ -24,28 +27,13 @@ export function libraryTabId(collection: LibraryCollection): string {
   return `library-tab-${collection}`;
 }
 
-/**
- * Files · Memories · Shared with me. Files counts the current folder listing; Memories is a
- * separate collection, so its count comes from the archive statistics.
- */
-export function LibraryTabStrip({
-  active,
-  fileCount,
-  onSelect,
-}: LibraryTabStripProps) {
-  const { t, formatNumber } = useI18n();
-  const stats = useGetStats();
-  const memoryCount = stats.data?.memory_count ?? null;
-  const counts: Record<LibraryCollection, number | null | undefined> = {
-    files: fileCount,
-    memories: memoryCount,
-    shared: null,
-  };
+/** Files · Shared with me. */
+export function LibraryTabStrip({ active, onSelect }: LibraryTabStripProps) {
+  const { t } = useI18n();
 
   return (
     <div className="tabs" role="tablist" aria-label={t("library.toolbar.workspaceTabs")}>
-      {TABS.map(({ collection, labelKey }) => {
-        const count = counts[collection];
+      {LIBRARY_TABS.map(({ collection, labelKey }) => {
         const selected = active === collection;
         return (
           <button
@@ -59,18 +47,6 @@ export function LibraryTabStrip({
             onClick={() => onSelect(collection)}
           >
             {t(labelKey)}
-            {count === null || count === undefined ? null : (
-              <span
-                className="library-tab-count"
-                aria-label={
-                  collection === "memories"
-                    ? t("library.toolbar.memoriesTabCountAria", { count })
-                    : undefined
-                }
-              >
-                {formatNumber(count)}
-              </span>
-            )}
           </button>
         );
       })}

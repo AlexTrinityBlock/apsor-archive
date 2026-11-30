@@ -5,6 +5,7 @@ import "./library.css";
 import "../viewer/viewer.css";
 
 import {
+  MEMORIES_HOME_URL,
   legacyLibraryRedirect,
   legacyNewMemoryRedirect,
   parseLibraryMemoryUrl,
@@ -12,6 +13,7 @@ import {
   parseLibraryUrl,
 } from "../../lib/library-url";
 import { LibraryBrowser } from "./LibraryBrowser";
+import { LibrarySharedWorkspace } from "./shared/LibrarySharedWorkspace";
 import { RouteFallback } from "../component/RouteFallback";
 
 const LibraryMemoryWorkspace = lazy(() =>
@@ -20,17 +22,15 @@ const LibraryMemoryWorkspace = lazy(() =>
   })),
 );
 
-const LibrarySharedWorkspace = lazy(() =>
-  import("./shared/LibrarySharedWorkspace").then((module) => ({
-    default: module.LibrarySharedWorkspace,
-  })),
-);
-
 /**
  * Canonical entry point. Old query-string Library links, retired Media
- * gallery URLs, and the retired new-memory page are redirected before the
- * browser state hooks mount, so saved citations and history entries keep
- * working.
+ * gallery URLs, the retired Memories tab, and the retired new-memory page are
+ * redirected before the browser state hooks mount, so saved citations and
+ * history entries keep working.
+ *
+ * Files and Shared with me are the Library's two tabs and share one page
+ * chrome. Shared with me is imported eagerly: a lazy chunk would swap the
+ * whole page, header included, for a loading fallback on every tab switch.
  */
 export function LibraryPage() {
   const location = useLocation();
@@ -43,6 +43,10 @@ export function LibraryPage() {
     // The new-memory page became the Timeline's Write memory dialog.
     return <Navigate to={legacyNewMemoryRedirect(location.search)} replace />;
   }
+  if (memoryRoute?.kind === "index") {
+    // Memories are browsed on the Timeline; the Library has no Memories tab.
+    return <Navigate to={MEMORIES_HOME_URL} replace />;
+  }
   if (memoryRoute !== null) {
     return (
       <Suspense fallback={<RouteFallback />}>
@@ -52,11 +56,7 @@ export function LibraryPage() {
   }
   const sharedRoute = parseLibrarySharedUrl(location.pathname);
   if (sharedRoute !== null) {
-    return (
-      <Suspense fallback={<RouteFallback />}>
-        <LibrarySharedWorkspace route={sharedRoute} />
-      </Suspense>
-    );
+    return <LibrarySharedWorkspace route={sharedRoute} />;
   }
   const route = parseLibraryUrl(location.pathname);
   if (route === null) {

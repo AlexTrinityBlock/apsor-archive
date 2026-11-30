@@ -8,7 +8,7 @@ import { useI18n } from "../../../i18n";
 
 import { MemoryEmptyState } from "./MemoryStates";
 import {
-  libraryMemoriesUrl,
+  MEMORIES_HOME_URL,
   writeMemoryUrl,
 } from "../../../../lib/library-url";
 
@@ -30,7 +30,7 @@ export function MemoryMissing({ memoryId, invalid = false }: MemoryMissingProps)
   return (
     <div className="content-container memory-page memory-missing-page">
       <nav className="memory-breadcrumb" aria-label={t("memory.common.breadcrumbAria")}>
-        <Link to={libraryMemoriesUrl()}>{t("memory.vault.title")}</Link>
+        <Link to={MEMORIES_HOME_URL}>{t("core.nav.timeline")}</Link>
         <span aria-hidden="true">/</span>
         <span className="memory-breadcrumb__current" aria-current="page">
           {t("memory.missing.breadcrumbCurrent")}
@@ -44,9 +44,9 @@ export function MemoryMissing({ memoryId, invalid = false }: MemoryMissingProps)
         description={description}
         meta={<Badge tone="vermilion">404</Badge>}
         actions={
-          <ButtonLink to={libraryMemoriesUrl()} variant="secondary" size="sm">
+          <ButtonLink to={MEMORIES_HOME_URL} variant="secondary" size="sm">
             <Icon name="arrow-right" size={15} className="memory-back-icon" />
-            {t("memory.missing.backToVault")}
+            {t("memory.missing.backToTimeline")}
           </ButtonLink>
         }
       />
@@ -58,8 +58,8 @@ export function MemoryMissing({ memoryId, invalid = false }: MemoryMissingProps)
         description={t("memory.missing.emptyDescription")}
         action={
           <>
-            <ButtonLink to={libraryMemoriesUrl()} variant="ink" size="sm">
-              {t("memory.missing.browseVault")}
+            <ButtonLink to={MEMORIES_HOME_URL} variant="ink" size="sm">
+              {t("memory.missing.browseTimeline")}
               <Icon name="arrow-right" size={15} />
             </ButtonLink>
             <ButtonLink to={writeMemoryUrl()} variant="ghost" size="sm">

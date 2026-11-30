@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Memory: vault feed and record reader.
+   Memory: the record reader.
    Global tokens and component classes live in src/styles; this file only
    composes the memory surfaces.
    ========================================================================== */
@@ -12,10 +12,6 @@
 .library-canvas.library-canvas--memories {
   display: block;
   padding: 0;
-}
-
-.library-topbar--memories .library-viewstrip {
-  border-top: 0;
 }
 
 .memory-back-icon {
@@ -39,30 +35,8 @@
 }
 
 /* --------------------------------------------------------------------------
-   Masthead counters and breadcrumb
+   Breadcrumb
    -------------------------------------------------------------------------- */
-
-.memory-masthead__counts {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 7px;
-  color: var(--mono-muted);
-  font-family: var(--mono-font-mono);
-  font-size: 10px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-
-.memory-masthead__counts strong {
-  color: var(--mono-ink);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.memory-masthead__sep {
-  color: var(--mono-faint);
-}
 
 .memory-breadcrumb {
   display: flex;
@@ -92,337 +66,6 @@
 
 .memory-breadcrumb + .page-header {
   margin-top: -16px;
-}
-
-/* --------------------------------------------------------------------------
-   Vault search, telemetry, and filters
-   -------------------------------------------------------------------------- */
-
-.memory-vault__tools {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.memory-search {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  width: 100%;
-  max-width: 920px;
-  height: 52px;
-  margin: 0 auto;
-  padding: 0 20px;
-  background: #ffffff;
-  border: 0.7px solid var(--mono-grid);
-  border-radius: 26px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03);
-  transition:
-    border-color var(--transition-fast),
-    box-shadow var(--transition-fast);
-}
-
-.memory-search:focus-within {
-  border-color: var(--mono-ink);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.06);
-}
-
-.memory-search__icon {
-  display: flex;
-  flex: none;
-  color: var(--mono-muted);
-}
-
-.memory-search__input {
-  flex: 1;
-  min-width: 0;
-  color: var(--mono-ink);
-  font-family: var(--mono-font);
-  font-size: 15px;
-  background: transparent;
-  border: 0;
-  outline: none;
-}
-
-.memory-search__input::placeholder {
-  color: var(--mono-muted);
-  font-size: 14px;
-}
-
-.memory-search__input::-webkit-search-cancel-button,
-.memory-search__input::-webkit-search-decoration {
-  display: none;
-}
-
-.memory-search__clear {
-  display: grid;
-  flex: none;
-  width: 24px;
-  height: 24px;
-  place-items: center;
-  color: var(--mono-ink);
-  background: var(--mono-subtle);
-  border: 0;
-  border-radius: 50%;
-  cursor: pointer;
-}
-
-.memory-search__clear:hover {
-  background: var(--mono-grid);
-}
-
-.memory-telemetry {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 18px;
-  width: 100%;
-  max-width: 920px;
-  margin: 0 auto;
-  padding: 0 4px;
-  color: var(--mono-muted);
-  font-family: var(--mono-font-mono);
-  font-size: 11px;
-}
-
-.memory-telemetry__group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  min-width: 0;
-}
-
-.memory-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
-  color: var(--mono-ink);
-  font-weight: 500;
-  white-space: nowrap;
-  background: #ffffff;
-  border: 0.7px solid var(--mono-grid);
-  border-radius: 3px;
-}
-
-.memory-chip__dot {
-  width: 6px;
-  height: 6px;
-  background: var(--status-ok);
-  border-radius: 50%;
-}
-
-.memory-chip__dot--seal {
-  background: var(--accent-seal);
-}
-
-.memory-telemetry__count {
-  color: var(--mono-ink);
-  font-weight: 600;
-}
-
-.memory-telemetry__diagnostics {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  color: var(--mono-muted);
-}
-
-.memory-telemetry__diagnostics strong {
-  color: var(--mono-ink);
-  font-weight: 700;
-}
-
-.memory-filter {
-  flex: none;
-}
-
-.memory-filter .tab {
-  font-family: var(--mono-font);
-  font-size: 11px;
-}
-
-.memory-filter-note {
-  width: 100%;
-  max-width: 920px;
-  margin: 0 auto;
-  color: var(--mono-muted);
-  font-family: var(--mono-font-mono);
-  font-size: 10.5px;
-  line-height: 1.55;
-}
-
-/* --------------------------------------------------------------------------
-   Waterfall cards
-   -------------------------------------------------------------------------- */
-
-.memory-list {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  width: 100%;
-}
-
-.memory-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 22px 26px;
-  background: #ffffff;
-  border: 0.7px solid var(--mono-grid);
-  border-radius: 6px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
-  transition:
-    border-color var(--transition-fast),
-    box-shadow var(--transition-fast);
-}
-
-.memory-card:hover {
-  border-color: var(--mono-ink);
-  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.04);
-}
-
-.memory-card.is-deprecated {
-  background: var(--mono-card-warm);
-}
-
-.memory-card__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 12px;
-}
-
-.memory-card__ids {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.memory-card__id {
-  padding: 3px 8px;
-  color: var(--mono-ink);
-  font-family: var(--mono-font-mono);
-  font-size: 11px;
-  font-weight: 700;
-  background: var(--mono-subtle);
-  border: 0.7px solid var(--mono-grid);
-  border-radius: 3px;
-}
-
-.memory-card__id:hover {
-  border-color: var(--mono-ink);
-}
-
-.memory-card__epoch {
-  color: var(--mono-muted);
-  font-family: var(--mono-font-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.02em;
-}
-
-.memory-card__thesis {
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1.35;
-  letter-spacing: -0.015em;
-}
-
-.memory-card__thesis a {
-  color: inherit;
-}
-
-.memory-card__thesis a:hover {
-  color: var(--accent-seal);
-}
-
-.memory-card.is-deprecated .memory-card__thesis {
-  color: var(--mono-muted);
-}
-
-.memory-card__body {
-  max-width: 92ch;
-  color: var(--mono-l2);
-  font-size: 14px;
-  line-height: 1.6;
-}
-
-.memory-card__banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  padding: 8px 12px;
-  color: var(--mono-ink);
-  font-family: var(--mono-font-mono);
-  font-size: 11.5px;
-  line-height: 1.5;
-  background: var(--mono-paper);
-  border: 0.7px solid var(--mono-grid);
-  border-left: 3px solid var(--accent-seal);
-  border-radius: 3px;
-}
-
-.memory-card__banner.is-deprecated {
-  border-left-color: var(--mono-muted);
-}
-
-.memory-card__banner a {
-  color: var(--accent-seal);
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.memory-card__foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 9px 14px;
-  padding-top: 12px;
-  color: var(--mono-muted);
-  font-family: var(--mono-font-mono);
-  font-size: 10.5px;
-  border-top: 0.7px solid var(--mono-grid);
-}
-
-.memory-card__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-}
-
-.memory-card__tag {
-  padding: 2px 6px;
-  color: var(--mono-muted);
-  background: var(--mono-subtle);
-  border: 0.7px solid var(--mono-grid);
-  border-radius: 3px;
-}
-
-.memory-card__score {
-  color: var(--mono-ink);
-  font-weight: 600;
-}
-
-.memory-card__read {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--mono-ink);
-  font-weight: 600;
-}
-
-.memory-card__read:hover {
-  color: var(--accent-seal);
 }
 
 /* --------------------------------------------------------------------------
@@ -557,42 +200,6 @@
 .memory-state--error .memory-state__mark {
   color: var(--accent-seal);
   background: rgba(200, 75, 49, 0.06);
-}
-
-/* --------------------------------------------------------------------------
-   Load more / end of vault
-   -------------------------------------------------------------------------- */
-
-.memory-load {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 18px 0 4px;
-  text-align: center;
-}
-
-.memory-load__note,
-.memory-end {
-  color: var(--mono-muted);
-  font-family: var(--mono-font-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.02em;
-}
-
-.memory-load__error {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 8px 14px;
-  padding: 12px 16px;
-  color: var(--accent-seal);
-  font-family: var(--mono-font-mono);
-  font-size: 11px;
-  background: rgba(200, 75, 49, 0.05);
-  border: 0.7px solid rgba(200, 75, 49, 0.22);
-  border-radius: 4px;
 }
 
 /* --------------------------------------------------------------------------
@@ -974,17 +581,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .memory-card {
-    padding: 18px 16px;
-  }
-
   .memory-skeleton {
     padding: 18px 16px;
-  }
-
-  .memory-card__foot {
-    align-items: flex-start;
-    flex-direction: column;
   }
 
   .memory-receipt__summary-meta {
@@ -993,30 +591,6 @@
 }
 
 @media (max-width: 600px) {
-  .memory-search {
-    height: 48px;
-    padding: 0 14px;
-    border-radius: 24px;
-  }
-
-  .memory-search__input,
-  .memory-search__input::placeholder {
-    font-size: 13.5px;
-  }
-
-  .memory-telemetry {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .memory-filter {
-    width: 100%;
-  }
-
-  .memory-filter .tab {
-    flex: 1;
-  }
-
   .memory-record {
     padding: 20px 16px;
   }
@@ -1033,33 +607,6 @@
 }
 
 /* Edit and deprecate ---------------------------------------------------- */
-
-.memory-card__action {
-  padding: 0;
-  color: var(--mono-muted);
-  font-family: var(--mono-font-mono);
-  font-size: 9px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-}
-
-.memory-card__action:hover {
-  color: var(--mono-ink);
-}
-
-.memory-card__action.is-danger:hover {
-  color: var(--accent-vermilion);
-}
-
-.memory-card__banner-reason {
-  display: block;
-  margin-top: 3px;
-  color: var(--mono-muted);
-  font-size: 10px;
-}
 
 .memory-record__title {
   margin: 4px 0 10px;
