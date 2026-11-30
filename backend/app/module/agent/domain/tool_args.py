@@ -199,11 +199,15 @@ class ReadMemoryArgs(_ToolArgs):
 
 
 class HistoryMessageArgs(_ToolArgs):
-    """Arguments for expanding one past conversation window by entry id."""
+    """Arguments for reading one past message by entry id, or grepping them all."""
 
-    message_id: int = Field(
+    message_id: int | None = Field(
+        default=None,
         gt=0,
-        description="Entry id from a history_message search hit, as in [history:id].",
+        description=(
+            "Entry id from a history hit or a grep match, as in [history:id]. "
+            "Omit it when passing grep."
+        ),
     )
     message_range: int = Field(
         default=1,
@@ -214,6 +218,36 @@ class HistoryMessageArgs(_ToolArgs):
             "each side; 0 reads only this message."
         ),
     )
+    grep: str | None = Field(
+        default=None,
+        min_length=GREP_MIN_CHARS,
+        max_length=GREP_MAX_CHARS,
+        description=(
+            "Text to find in past conversations instead of reading one message: "
+            "literal, case-insensitive terms (no wildcards or regex). Space-"
+            "separated terms are OR'd (at most 8); quote a phrase to keep it "
+            'whole, as in "plum tree". Returns the matching messages, newest '
+            f"first, at most {GREP_MAX_MATCHES}."
+        ),
+    )
+
+    @field_validator("grep")
+    @classmethod
+    def _grep_has_text(cls, value: str | None) -> str | None:
+        if value is not None and not parse_grep_terms(value):
+            raise ValueError(
+                f"grep needs at least one term of {GREP_MIN_CHARS} or more characters."
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _one_mode(self) -> "HistoryMessageArgs":
+        if (self.message_id is None) == (self.grep is None):
+            raise ValueError(
+                "Pass exactly one of message_id (read one message) or grep (find "
+                "messages)."
+            )
+        return self
 
 
 class SaveMemoryArgs(_ToolArgs):
@@ -444,12 +478,13 @@ class ReadMemoryScopedArgs(ReadMemoryArgs):
 class HistoryMessageScopedArgs(HistoryMessageArgs):
     """Arguments for reading one past message, or anything of your own."""
 
-    message_id: int | str = Field(  # type: ignore[assignment]
+    message_id: int | str | None = Field(  # type: ignore[assignment]
+        default=None,
         description=(
-            "With scope archive: the entry id from a history hit, as in "
-            "[history:id]. With scope self: the id of anything of yours exactly as "
-            "a self result shows it (the number of one of your past replies, or a "
-            "memory id such as vellum-012)."
+            "With scope archive: the entry id from a history hit or a grep match, "
+            "as in [history:id]. With scope self: the id of anything of yours "
+            "exactly as a self result shows it (the number of one of your past "
+            "replies, or a memory id such as vellum-012). Omit it when passing grep."
         ),
     )
     scope: MemoryScope = _scope_field()
@@ -457,6 +492,8 @@ class HistoryMessageScopedArgs(HistoryMessageArgs):
     @model_validator(mode="after")
     def _message_id_matches_scope(self) -> "HistoryMessageScopedArgs":
         value = self.message_id
+        if value is None:
+            return self
         if self.scope == "archive" or isinstance(value, int):
             if isinstance(value, str):
                 if not value.strip().isdigit():

@@ -447,7 +447,9 @@ a mutable chat log:
   entry id 0 at process start and skips rows that already exist, so a restart is
   safe. A history hit is rendered as `<history_message id="...">`; the
   `history_message` tool reads the full message from `agent_entry` and returns
-  bounded neighbours.
+  bounded neighbours. From `archive-tools-v27` its `grep` searches the message
+  text in `agent_entry` directly (literal, OR'd terms; newest first; at most 20;
+  the asking conversation and deleted conversations left out).
 - `agent_approval` stores a pending human decision for a confirmation-required
   tool call: validated arguments, safe preview, and the loop snapshot used to
   resume the waiting run.
@@ -1175,6 +1177,7 @@ entries, 50 timeline events).
 | `read_path` | `directories[]`, `files[].viewer_url` |
 | `read_memory` | `target` preview, `neighbors[]` previews, plus the id lists |
 | `history_message` | `message_id`, `conversation_id/title`, `role`, `content`, `before_ids`/`after_ids`, `neighbors[]` previews |
+| `history_message` (v27 grep) | `grep`, `terms`, `has_more`, `matches[].message_id/conversation_id/conversation_title/role/speaker/time/match_count/terms/excerpt`; with `scope="self"` only her own replies, plus `scope` and `companion` |
 | `save_memory` | `mode` (`save`/`deprecate`), `memory` preview, `supersedes[]`, or `memory_ids[]` + `deprecated[]` + `reason` for a direct deprecation |
 | `present_resource` | `resource` descriptor |
 | `web_search` | `results[].title/url/excerpt/score`, `retrieved_at`, `cached`, `truncated` |

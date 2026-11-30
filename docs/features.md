@@ -159,7 +159,8 @@ re-ingested. Past conversation messages use a separate fixed window: 256
 characters with a 32-character overlap (stride 224). The agent's tool schemas
 choose their own defaults, such as `result_number=8` and `day_range=7`.
 `history_message` takes the `id` shown on a `<history_message>` search hit and
-returns the full message plus bounded neighbours. For external LLM callers, the
+returns the full message plus bounded neighbours, or, with `grep`, finds words
+in past conversations (see below). For external LLM callers, the
 separate `/api/v1/tools/*` facade renders the same services as compact XML; the
 persistent agent calls the services directly through its own registry.
 
@@ -222,6 +223,38 @@ neighbouring chunks (`read_file` with `chunk_range`) or messages
 conditions, exceptions, continuing paragraphs, lists, tables, or footnotes
 around the passage do not change the answer. The chat shows a small thumbnail chip on the tool step that says
 whether the model saw the picture, a thumbnail, or text only.
+
+From `archive-agent-v30` (new conversations only, librarian conversations
+included) the seeded Instructions add one more rule right after that one: be
+curious. Whether or not the model thinks it already knows, it looks the answer
+up first and goes one step further after a find, because the same thing can
+mean something different in another context; it treats this archive as a new
+context instead of relying on assumptions. The rule is added to the stored
+`Instructions` row only where that row still holds the seeded text, so a
+section root has edited is left alone.
+
+From `archive-tools-v27` the agent's `history_message` also takes `grep`, the
+same multi-keyword search as `read_file` but over past conversations. Exactly
+one of `message_id` or `grep` is required. `grep` (at most 200 characters)
+follows the same rules: space-separated terms are OR'd, a double-quoted phrase
+stays one term, duplicates and terms shorter than two characters are dropped,
+at most eight terms are kept, and each term is a literal, case-insensitive
+substring matched by one parameterised `ILIKE ... OR ILIKE ...` query with
+`%`, `_`, and `\` escaped. It searches the text of the account's own user and
+assistant messages (never tool calls, tool results, page context, system
+prompts, or image parts) in conversations that are not deleted, leaving out
+the conversation that is asking, under the owner's row-level security. It
+lists at most 20 messages, newest first, each with its entry id, conversation
+title, time, who said it, the terms that hit, and a snippet around the first
+hit, plus `has_more`; the model cites a match as `[history:id]` and opens it
+with `message_id` and `message_range`. Because it reads the messages
+themselves, a message is found as soon as it is saved, before the history
+indexer has run. In a librarian conversation `scope="self"` greps only her own
+past replies (from the `said_memory_since` cutoff on), labeled as her memory
+and never cited; her other memories are found with `search_knowledge`
+`scope="self"`. Conversations frozen on an earlier tools version keep their
+schema, and a grep they send is refused. The tool step lists the matching
+messages with their ids and conversation titles.
 
 In the chat inspector, `web_search` opens the query, provider, retrieval time,
 and every result with a clickable URL, excerpt, and score; `web_fetch` opens the

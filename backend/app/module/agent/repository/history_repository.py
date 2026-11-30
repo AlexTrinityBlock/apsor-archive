@@ -6,14 +6,31 @@ and a few adjacent messages. Entries and conversations stay in the agent slice;
 only the search windows live in the shared knowledge chunk table.
 """
 
+from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.agent.domain.agent_domain import KIND_ASSISTANT
 from app.module.agent.domain.history_domain import HISTORY_INDEXED_KINDS
 from app.module.agent.model.agent_model import AgentConversationModel, AgentEntryModel
+from app.shared.text_grep import LIKE_ESCAPE, like_pattern
+
+# The provider-facing text of a user or assistant message, as
+# ``entry_message_text`` reads it: a string ``content``, or the ``text`` of
+# each text part (a part with no ``type`` or ``type: "text"``). Tool calls,
+# tool-call arguments, image parts, and UI-only ``data`` are never searched.
+_STRING_CONTENT_PATH = (
+    '$[*] ? (@."role" == "user" || @."role" == "assistant")'
+    '."content" ? (@.type() == "string")'
+)
+_PART_TEXT_PATH = (
+    '$[*] ? (@."role" == "user" || @."role" == "assistant")'
+    '."content"[*] ? (@.type() == "object" && (!exists(@."type") || @."type" == "text"))'
+    '."text" ? (@.type() == "string")'
+)
 
 
 class AgentHistoryRepository:
@@ -206,6 +223,76 @@ class AgentHistoryRepository:
             )
             after_rows = list((await self.session.execute(statement)).scalars().all())
         return before_rows, after_rows
+
+    async def grep_messages(
+        self,
+        needles: Sequence[str],
+        *,
+        limit: int,
+        exclude_conversation_id: int | None = None,
+        speaker_ref: str | None = None,
+        since: datetime | None = None,
+    ) -> list[tuple[AgentEntryModel, AgentConversationModel]]:
+        """Return the newest live messages whose text contains any of ``needles``.
+
+        Each needle is a literal, case-insensitive substring: ``%``, ``_``, and
+        the escape character are escaped, and every pattern is a bound
+        parameter of one ``ILIKE ... OR ILIKE ...`` predicate over the message
+        text extracted from the immutable ``model`` JSON, so a model can
+        neither inject SQL nor turn a term into a wildcard. Only user and
+        assistant entries of non-deleted conversations are searched (the rows
+        ``history_message`` reads); ``exclude_conversation_id`` leaves out the
+        conversation that is asking. ``speaker_ref`` keeps only the replies one
+        librarian said, from ``since`` on. RLS still applies. At most
+        ``limit`` rows come back, newest first.
+        """
+        if not needles or limit <= 0:
+            return []
+        texts = func.jsonb_array_elements_text(
+            func.jsonb_path_query_array(
+                AgentEntryModel.model,
+                literal(_STRING_CONTENT_PATH, JSONPATH),
+            ).op("||")(
+                func.jsonb_path_query_array(
+                    AgentEntryModel.model,
+                    literal(_PART_TEXT_PATH, JSONPATH),
+                )
+            )
+        ).table_valued("value")
+        matches = or_(
+            *(texts.c.value.ilike(like_pattern(needle), escape=LIKE_ESCAPE) for needle in needles)
+        )
+        filters = [
+            AgentEntryModel.user_id == self.user_id,
+            AgentEntryModel.kind.in_(HISTORY_INDEXED_KINDS),
+            AgentEntryModel.model.is_not(None),
+            AgentConversationModel.deleted_at.is_(None),
+            select(literal(1)).select_from(texts).where(matches).exists(),
+        ]
+        if exclude_conversation_id is not None:
+            filters.append(AgentEntryModel.conversation_id != exclude_conversation_id)
+        if speaker_ref is not None:
+            filters.append(AgentEntryModel.kind == KIND_ASSISTANT)
+            filters.append(AgentEntryModel.data["speaker"]["ref"].astext == speaker_ref)
+        if since is not None:
+            filters.append(AgentEntryModel.created_at >= since)
+        statement = (
+            select(AgentEntryModel, AgentConversationModel)
+            .join(
+                AgentConversationModel,
+                and_(
+                    AgentConversationModel.id == AgentEntryModel.conversation_id,
+                    AgentConversationModel.user_id == AgentEntryModel.user_id,
+                ),
+            )
+            .where(*filters)
+            .order_by(AgentEntryModel.id.desc())
+            .limit(limit)
+        )
+        return [
+            (entry, conversation)
+            for entry, conversation in (await self.session.execute(statement)).all()
+        ]
 
     async def conversation_entry_ids(self, conversation_id: int) -> list[int]:
         """Return every indexable entry id in one conversation.

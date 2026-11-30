@@ -76,6 +76,26 @@ class HistoryMessageRead:
     after: list[HistoryMessage]
 
 
+@dataclass(frozen=True)
+class HistoryGrepMatch:
+    """One past message that contains at least one grep term."""
+
+    message: HistoryMessage
+    terms: list[str]
+    match_count: int
+    snippet: str
+
+
+@dataclass(frozen=True)
+class HistoryGrepResult:
+    """The newest past messages that contain any term of a grep query."""
+
+    query: str
+    terms: list[str]
+    matches: list[HistoryGrepMatch]
+    has_more: bool
+
+
 def normalize_history_text(value: str) -> str:
     """Normalize line endings and remove characters that cannot be indexed."""
     normalized = value.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "")
@@ -179,6 +199,8 @@ __all__ = [
     "HISTORY_WINDOW_CHARS",
     "HISTORY_WINDOW_OVERLAP_CHARS",
     "HISTORY_WINDOW_STRIDE_CHARS",
+    "HistoryGrepMatch",
+    "HistoryGrepResult",
     "HistoryMessage",
     "HistoryMessageRead",
     "HistoryWindow",

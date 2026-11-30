@@ -6,7 +6,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Protocol
 
-from app.module.agent.domain.history_domain import HistoryMessage, HistoryMessageRead
+from app.module.agent.domain.history_domain import (
+    HistoryGrepResult,
+    HistoryMessage,
+    HistoryMessageRead,
+)
 from app.module.agent.protocol.companion_protocol import (
     CompanionContextContributorProtocol,
     CompanionOwnMemoriesProtocol,
@@ -105,6 +109,15 @@ class HistoryToolServiceProtocol(Protocol):
     ) -> HistoryMessageRead: ...
 
     async def read_messages(self, entry_ids: list[int]) -> list[HistoryMessage]: ...
+
+    async def grep_messages(
+        self,
+        query: str,
+        *,
+        limit: int = ...,
+        speaker_ref: str | None = None,
+        since: datetime | None = None,
+    ) -> HistoryGrepResult: ...
 
     async def recent_replies(self, limit: int) -> list[HistoryMessage]: ...
 

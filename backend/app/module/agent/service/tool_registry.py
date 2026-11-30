@@ -56,6 +56,7 @@ from app.module.agent.domain.tool_args import (
 from app.module.agent.domain.tool_catalog import (
     TOOL_SPECS,
     ToolSpec,
+    history_grep_offered,
     read_file_images_offered,
     self_timeline_paged,
     tool_catalog,
@@ -92,6 +93,7 @@ from app.module.agent.protocol.tool_service_protocol import (
 )
 from app.module.agent.service.self_memory_tools import (
     is_self_scope,
+    self_history_grep,
     self_history_message,
     self_read_memory,
     self_search,
@@ -118,7 +120,7 @@ from app.module.web_research.exception.domain_error import (
     WebUsageLimitExceededError,
 )
 from app.module.web_research.schema.web_research_schema import WebFetchResponse
-from app.shared.file_grep import GREP_MAX_MATCHES
+from app.shared.text_grep import GREP_MAX_MATCHES
 
 logger = logging.getLogger(__name__)
 
@@ -283,6 +285,17 @@ class AgentToolRegistry:
                 name,
                 "invalid_tool_arguments",
                 _format_validation(exc, name),
+                _elapsed_ms(started),
+            )
+        if (
+            isinstance(parsed, HistoryMessageArgs)
+            and parsed.grep is not None
+            and not history_grep_offered(tools_version)
+        ):
+            return _error(
+                name,
+                "invalid_tool_arguments",
+                HISTORY_GREP_UNAVAILABLE,
                 _elapsed_ms(started),
             )
         if spec.requires_confirmation and not approved:
@@ -455,6 +468,8 @@ async def _dispatch(
         if isinstance(args, ReadMemoryScopedArgs):
             return await self_read_memory(args, services)
         if isinstance(args, HistoryMessageScopedArgs):
+            if args.grep is not None:
+                return await self_history_grep(args, services)
             return await self_history_message(args, services)
     if name == "search_knowledge" and isinstance(args, SearchKnowledgeArgs):
         return await _search_knowledge(args, services)
@@ -473,6 +488,8 @@ async def _dispatch(
     if name == "read_memory" and isinstance(args, ReadMemoryArgs):
         return await _read_memory(args, services)
     if name == "history_message" and isinstance(args, HistoryMessageArgs):
+        if args.grep is not None:
+            return await _history_grep(args, services)
         return await _history_message(args, services)
     if name == "save_memory" and isinstance(args, SaveMemoryArgs):
         return await _save_memory(args, services)
@@ -1297,11 +1314,99 @@ async def _past_replies(
     return replies
 
 
+HISTORY_GREP_UNAVAILABLE = (
+    "grep is not available for history_message in this conversation; pass "
+    "message_id, or find past messages with search_knowledge."
+)
+HISTORY_GREP_HINT = (
+    "Cite a match as [history:id]. Before answering from it, call "
+    "history_message with that id as message_id and message_range 1 or 2 to "
+    "read the messages around it."
+)
+HISTORY_GREP_MORE_HINT = (
+    "More messages match than are listed. Narrow grep with a longer phrase or "
+    "fewer terms, or read the listed messages first."
+)
+
+
+async def _history_grep(
+    args: HistoryMessageArgs,
+    services: AgentToolServices,
+) -> tuple[str, dict[str, Any], None]:
+    """List the newest past messages that contain any grep term literally."""
+    assert args.grep is not None
+    result = await services.history_service.grep_messages(
+        args.grep,
+        limit=GREP_MAX_MATCHES,
+    )
+    rendered = [
+        _open(
+            "match",
+            {
+                "id": hit.message.entry_id,
+                "role": hit.message.role,
+                "speaker": _speaker(hit.message),
+                "conversation_id": hit.message.conversation_id,
+                "title": hit.message.conversation_title,
+                "time": hit.message.created_at.isoformat(),
+                "count": hit.match_count,
+            },
+        )
+        + "".join(_open("term") + xml_text(term) + _close("term") for term in hit.terms)
+        + _open("snippet")
+        + xml_text(hit.snippet)
+        + _close("snippet")
+        + _close("match")
+        for hit in result.matches
+    ]
+    body = "".join(rendered) if rendered else (
+        "<no_matches>No past conversation message contains that text.</no_matches>"
+    )
+    hint = HISTORY_GREP_HINT + (" " + HISTORY_GREP_MORE_HINT if result.has_more else "")
+    content = (
+        _open(
+            "history_grep",
+            {
+                "query": result.query,
+                "terms": len(result.terms),
+                "matches": len(result.matches),
+                "has_more": _xml_bool(result.has_more),
+            },
+        )
+        + body
+        + _open("grep_hint")
+        + xml_text(hint)
+        + _close("grep_hint")
+        + _close("history_grep")
+    )
+    data = {
+        "grep": result.query,
+        "terms": result.terms,
+        "has_more": result.has_more,
+        "matches": [
+            {
+                "message_id": hit.message.entry_id,
+                "conversation_id": hit.message.conversation_id,
+                "conversation_title": hit.message.conversation_title,
+                "role": hit.message.role,
+                "speaker": _speaker(hit.message),
+                "time": hit.message.created_at.isoformat(),
+                "match_count": hit.match_count,
+                "terms": hit.terms,
+                "excerpt": _excerpt(hit.snippet),
+            }
+            for hit in result.matches
+        ],
+    }
+    return content, data, None
+
+
 async def _history_message(
     args: HistoryMessageArgs,
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], None]:
     """Expand one search hit into the full immutable message and neighbours."""
+    assert args.message_id is not None
     result: HistoryMessageRead = await services.history_service.read_message(
         args.message_id,
         message_range=args.message_range,
