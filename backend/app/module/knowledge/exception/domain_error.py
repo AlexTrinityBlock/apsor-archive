@@ -287,3 +287,38 @@ class ModelProbeFailedError(KnowledgeError):
         super().__init__(f"{slot}: {detail}")
         self.slot = slot
         self.detail = detail
+
+
+class ShareNotFoundError(KnowledgeError):
+    """The share does not exist, or is not addressed to (or owned by) the caller."""
+
+    def __init__(self, share_id: int) -> None:
+        super().__init__(f"Share {share_id} was not found.")
+
+
+class ShareRecipientInvalidError(KnowledgeError):
+    """The recipient is the owner, unknown, or a disabled account."""
+
+    def __init__(self) -> None:
+        super().__init__("Choose another active account to share with.")
+
+
+class ShareLimitReachedError(KnowledgeError):
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"An item can be shared with at most {limit} accounts.")
+
+
+class FolderDownloadTooLargeError(KnowledgeError):
+    def __init__(self, files: int, total_bytes: int) -> None:
+        super().__init__(
+            f"The folder holds {files} files ({total_bytes} bytes), more than one "
+            "download may contain."
+        )
+
+
+class SharedCopyTooLargeError(KnowledgeError):
+    def __init__(self, files: int, total_bytes: int) -> None:
+        super().__init__(
+            f"The shared folder holds {files} files ({total_bytes} bytes), more than "
+            "one copy may contain."
+        )

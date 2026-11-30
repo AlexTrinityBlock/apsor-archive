@@ -14,6 +14,7 @@ from app.module.knowledge.exception.domain_error import (
     FileTooLargeError,
     FileVersionConflictError,
     FolderCopyTooLargeError,
+    FolderDownloadTooLargeError,
     IngestJobConflictError,
     IngestJobNotFoundError,
     IngestJobNotRetryableError,
@@ -33,6 +34,10 @@ from app.module.knowledge.exception.domain_error import (
     PathNotFoundError,
     ProviderNotFoundError,
     ProviderNoticeNotFoundError,
+    SharedCopyTooLargeError,
+    ShareLimitReachedError,
+    ShareNotFoundError,
+    ShareRecipientInvalidError,
     SpreadsheetArchiveTooLargeError,
     SummaryNotEnoughMemoriesError,
     SummaryNotFoundError,
@@ -98,4 +103,9 @@ def register_exceptions() -> None:
         "invalid_model_assignment",
     )
     ExceptionRegistry.register(ModelProbeFailedError, 422, "model_probe_failed")
+    ExceptionRegistry.register(ShareNotFoundError, 404, "share_not_found")
+    ExceptionRegistry.register(ShareRecipientInvalidError, 422, "share_recipient_invalid")
+    ExceptionRegistry.register(ShareLimitReachedError, 422, "share_limit_reached")
+    ExceptionRegistry.register(FolderDownloadTooLargeError, 422, "folder_download_too_large")
+    ExceptionRegistry.register(SharedCopyTooLargeError, 422, "shared_copy_too_large")
     ExceptionRegistry.register(KnowledgeError, 500, "knowledge_error")

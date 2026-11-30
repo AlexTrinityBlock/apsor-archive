@@ -13,6 +13,7 @@ from app.module.auth.exception.domain_error import (
     ImpersonationPasswordChangeForbiddenError,
     ImpersonationPasswordInvalidError,
     InvalidCredentialsError,
+    InvalidDirectoryQueryError,
     InvalidProfileError,
     InvalidUsageQuotaError,
     InvalidUsernameError,
@@ -60,3 +61,4 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(WeakPasswordError, 422, "weak_password")
     ExceptionRegistry.register(PasswordMismatchError, 422, "password_mismatch")
     ExceptionRegistry.register(LoginThrottledError, 429, "login_throttled")
+    ExceptionRegistry.register(InvalidDirectoryQueryError, 422, "invalid_directory_query")

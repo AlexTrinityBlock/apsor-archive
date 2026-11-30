@@ -4406,3 +4406,91 @@ button.library-crumb:hover {
     transition: none;
   }
 }
+
+/* Share dialog and its async account picker. */
+.library-user-search {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.library-user-search__list {
+  display: flex;
+  max-height: 220px;
+  margin: 0;
+  padding: 4px 0;
+  flex-direction: column;
+  overflow-y: auto;
+  list-style: none;
+  border: 0.7px solid var(--mono-grid);
+  background: var(--mono-card-bg);
+}
+
+.library-user-search__list[hidden] {
+  display: none;
+}
+
+.library-user-search__option {
+  padding: 8px 12px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.library-user-search__option:hover,
+.library-user-search__option.is-active {
+  background: var(--mono-subtle);
+  color: var(--accent-seal);
+}
+
+.library-user-search__status {
+  min-height: 1.2em;
+  margin: 0;
+  color: var(--mono-muted);
+  font-size: 0.85rem;
+}
+
+.library-share-dialog__recipients {
+  display: flex;
+  margin-top: 12px;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.library-share-dialog__recipients h3 {
+  margin: 0;
+}
+
+.library-share-dialog__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.library-share-dialog__row {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 0.7px solid var(--mono-grid);
+}
+
+.library-share-dialog__name {
+  min-width: 0;
+  flex: 1 1 160px;
+  overflow-wrap: anywhere;
+}
+
+.library-share-dialog__permission,
+.library-share-dialog__empty,
+.library-share-dialog__note {
+  margin: 0;
+  color: var(--mono-muted);
+  font-size: 0.85rem;
+}
+
+.library-share-dialog__note {
+  margin-top: 12px;
+}

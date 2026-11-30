@@ -34,6 +34,7 @@ from app.module.agent.router import router as agent_router
 from app.module.auth.exception.handler import register_exceptions as register_auth_exceptions
 from app.module.auth.router.account_router import router as account_router
 from app.module.auth.router.auth_router import router as auth_router
+from app.module.auth.router.directory_router import router as directory_router
 from app.module.companion.exception.handler import (
     register_exceptions as register_companion_exceptions,
 )
@@ -196,6 +197,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth_router, prefix="/api/v1")
     app.include_router(account_router, prefix="/api/v1")
     app.include_router(health_router, prefix="/api/v1")
+    app.include_router(
+        directory_router,
+        prefix="/api/v1",
+        dependencies=[Depends(require_authenticated)],
+    )
     app.include_router(
         ingest_progress_router,
         prefix="/api/v1",
