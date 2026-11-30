@@ -7,7 +7,7 @@ from app.module.knowledge.dependencies import (
     get_file_share_service,
     get_shared_with_me_service,
 )
-from app.module.knowledge.router.file_router import content_disposition
+from app.module.knowledge.router.file_router import content_disposition, stream_response
 from app.module.knowledge.schema.share_schema import (
     ShareCreateSchema,
     SharedCopyResultSchema,
@@ -112,9 +112,9 @@ async def download_shared_file(
     service: SharedWithMeService = Depends(get_shared_with_me_service),
 ) -> Response:
     """Download the original bytes of one shared file."""
-    data, file_name, mime_type = await service.download_file(share_id, file_id)
-    return Response(
-        content=data,
+    stream, file_name, mime_type = await service.download_file(share_id, file_id)
+    return stream_response(
+        stream,
         media_type=mime_type,
         headers={
             "Content-Disposition": content_disposition("attachment", file_name),

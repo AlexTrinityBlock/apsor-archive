@@ -8,10 +8,12 @@ archive.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import Literal
 
 from app.infrastructure.files.storage_errors import StorageConfigurationError
 from app.infrastructure.files.storage_protocol import StorageAdapterProtocol
+from app.shared.byte_stream import ByteStream, SavedObject
 
 StorageBackendName = Literal["local", "r2", "s3"]
 SUPPORTED_STORAGE_BACKENDS: tuple[StorageBackendName, ...] = ("local", "r2", "s3")
@@ -101,8 +103,30 @@ class StorageRouter:
     ) -> str:
         return await self.take(backend).save(key, data)
 
+    async def save_stream(
+        self,
+        key: str,
+        chunks: AsyncIterator[bytes],
+        *,
+        backend: str | None = None,
+    ) -> SavedObject:
+        return await self.take(backend).save_stream(key, chunks)
+
     async def read(self, key: str, *, backend: str | None = None) -> bytes:
         return await self.take(backend).read(key)
+
+    async def size(self, key: str, *, backend: str | None = None) -> int:
+        return await self.take(backend).size(key)
+
+    async def open_stream(
+        self,
+        key: str,
+        *,
+        backend: str | None = None,
+        start: int | None = None,
+        end: int | None = None,
+    ) -> ByteStream:
+        return await self.take(backend).open_stream(key, start=start, end=end)
 
     async def delete(self, key: str, *, backend: str | None = None) -> None:
         await self.take(backend).delete(key)

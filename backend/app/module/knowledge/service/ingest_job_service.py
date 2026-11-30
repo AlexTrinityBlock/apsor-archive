@@ -27,7 +27,7 @@ bounded ``ThreadPoolExecutor`` while a semaphore caps in-flight jobs per worker.
 import asyncio
 import logging
 import mimetypes
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
@@ -114,6 +114,7 @@ from app.module.knowledge.service.file_service import (
     FileService,
     ReingestSource,
 )
+from app.shared.byte_stream import SavedObject, StreamLimitExceeded, limit_stream
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -256,27 +257,56 @@ class IngestJobService:
         except (StorageObjectMissingError, StorageUnavailableError, StorageError, OSError) as exc:
             raise FileStorageUnavailableError() from exc
 
-    async def enqueue_upload(
+    async def _store_payload_stream(
+        self,
+        storage_key: str,
+        chunks: AsyncIterator[bytes],
+        backend: str,
+    ) -> SavedObject:
+        """Stream a queued payload into storage under the upload byte limit.
+
+        The adapter aborts its multipart upload (or removes its temporary
+        file) before a limit or storage error reaches this method, so a
+        rejected upload never leaves an object behind.
+        """
+        limit = self.file_service.max_upload_bytes
+        try:
+            return await self.file_service.storage.save_stream(
+                storage_key,
+                limit_stream(chunks, limit),
+                backend=backend,
+            )
+        except StreamLimitExceeded as exc:
+            raise FileTooLargeError(exc.seen, limit) from None
+        except (StorageObjectMissingError, StorageUnavailableError, StorageError, OSError) as exc:
+            raise FileStorageUnavailableError() from exc
+
+    async def enqueue_upload_stream(
         self,
         *,
         path: str,
-        data: bytes,
+        chunks: AsyncIterator[bytes],
         content_type: str | None,
         occurred_at: datetime | None,
     ) -> IngestJobSchema:
-        """Store the original bytes and queue an upload for background ingest."""
+        """Stream the original into storage and queue an upload for background ingest.
+
+        The path and extension are validated before any byte is read. The
+        upload limit is enforced while streaming: the first chunk that crosses
+        it aborts the write and raises the same ``file_too_large`` error as a
+        buffered upload. Peak memory is one chunk (local disk) or about one
+        multipart part (object storage), independent of the file size.
+        """
         normalized = self.file_service.normalize_path(path)
         suffix = extension(normalized)
         if suffix not in ALLOWED_EXTENSIONS:
             raise UnsupportedFileTypeError(suffix)
-        if len(data) > self.file_service.max_upload_bytes:
-            raise FileTooLargeError(len(data), self.file_service.max_upload_bytes)
         mime_type = (
             content_type or mimetypes.guess_type(normalized)[0] or "application/octet-stream"
         )
         storage_key = self.file_service.new_storage_key(self.user_id, suffix)
         storage_backend = self.file_service.storage_backend
-        await self._store_payload(storage_key, data, storage_backend)
+        saved = await self._store_payload_stream(storage_key, chunks, storage_backend)
         job = FileIngestJobModel(
             user_id=self.user_id,
             source_kind=INGEST_SOURCE_UPLOAD,
@@ -285,7 +315,7 @@ class IngestJobService:
             storage_backend=storage_backend,
             mime_type=mime_type,
             file_name=normalized.rsplit("/", 1)[-1],
-            size_bytes=len(data),
+            size_bytes=saved.size,
             occurred_at=occurred_at,
             status=INGEST_STATUS_QUEUED,
             stage="Queued",

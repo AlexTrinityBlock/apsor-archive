@@ -243,6 +243,24 @@ bucket, or in an S3-compatible bucket (RustFS by default), selected per file by
 `storage_backend`; the extracted chunks
 and their n-grams remain in PostgreSQL.
 
+Uploads and downloads stream original bytes in 1 MiB chunks instead of loading
+whole files into memory. `POST /files/async` reads the request body chunk by
+chunk and enforces the upload limit while streaming: an oversized upload is
+stopped at the first byte past the limit and returns the same `413
+file_too_large` error as before. On local disk each write goes to a temporary
+file in the destination folder and is renamed into place only after the last
+chunk. On R2 and S3-compatible storage a file smaller than one 8 MiB part is
+written with a single request; a larger one uses an S3 multipart upload with
+8 MiB parts, and any failure, rejection, or cancelled request aborts the
+multipart upload so no partial object or orphaned parts remain. Inline content,
+attachment downloads, shared-file downloads, and folder ZIPs stream from
+storage, and HTTP `Range` requests are served with the backend's own range
+reads (a seek on disk, a ranged `GET` on object storage). Folder copies and
+copying a shared item stream from one stored object into another. Parsing still
+needs the whole file, so the ingestion worker, the deprecated synchronous
+`POST /files`, chat images, and companion frames keep reading their bounded
+originals into memory.
+
 Code, comments, and documentation are written in English, which is canonical.
 The interface and this README also ship complete Traditional and Simplified
 Chinese translations that are updated together with the English source.

@@ -65,6 +65,7 @@ from app.module.knowledge.schema.share_schema import (
 from app.module.knowledge.service.file_service import ALLOWED_EXTENSIONS, FileService
 from app.module.knowledge.service.ingest_job_service import IngestJobService
 from app.module.knowledge.service.zip_stream import ZipEntry
+from app.shared.byte_stream import ByteStream
 
 
 def _account(ref: AccountRef) -> ShareAccountSchema:
@@ -353,11 +354,11 @@ class SharedWithMeService:
             ],
         )
 
-    async def download_file(self, share_id: int, file_id: int) -> tuple[bytes, str, str]:
+    async def download_file(self, share_id: int, file_id: int) -> tuple[ByteStream, str, str]:
         share, _owner = await self._share(share_id)
         file = await self._shared_file(share, file_id)
-        data = await self.file_service.read_stored_original(file)
-        return data, file.file_name, file.mime_type
+        stream = await self.file_service.open_stored_original(file)
+        return stream, file.file_name, file.mime_type
 
     async def _shared_subtree(
         self,
@@ -401,13 +402,18 @@ class SharedWithMeService:
 
     async def _enqueue_copy(self, file: FileModel, target: str) -> int:
         ingest = self._require_ingest()
-        data = await self.file_service.read_stored_original(file)
-        job = await ingest.enqueue_upload(
-            path=target,
-            data=data,
-            content_type=file.mime_type,
-            occurred_at=None,
-        )
+        # Stream the owner's original straight into the caller's new payload;
+        # neither copy is ever held in memory as a whole.
+        source = await self.file_service.open_stored_original(file)
+        try:
+            job = await ingest.enqueue_upload_stream(
+                path=target,
+                chunks=source,
+                content_type=file.mime_type,
+                occurred_at=None,
+            )
+        finally:
+            await source.aclose()
         return job.id
 
     async def copy_to_archive(
