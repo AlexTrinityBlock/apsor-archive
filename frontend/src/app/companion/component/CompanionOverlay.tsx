@@ -129,8 +129,8 @@ const ANNOUNCE_DELAY_MS = 500;
 const HINT_HOVER_MS = 700;
 /**
  * Step-aside style: slide out at a window edge, shrink elsewhere. Desktop
- * only fades in place, so the figure keeps its size and never leaves the
- * window.
+ * stays in place, so the figure keeps its size and never leaves the window;
+ * its "fade" only sets --companion-fade, which only Auto opacity honours.
  */
 function peekStyleFor(
   peeking: boolean,
