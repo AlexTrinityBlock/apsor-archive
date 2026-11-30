@@ -114,6 +114,13 @@
   object-fit: cover;
 }
 
+/* Work mode: the archive-core line mark, centred in the round seal. */
+.brand-mark-work {
+  display: block;
+  flex: none;
+  color: var(--mono-ink);
+}
+
 .brand-meta {
   display: flex;
   flex-direction: column;

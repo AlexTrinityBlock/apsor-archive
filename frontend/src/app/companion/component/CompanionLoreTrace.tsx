@@ -1,5 +1,7 @@
 import type { CSSProperties } from "react";
 
+import { WorkIcon } from "../../component/WorkModeIcons";
+import { useWorkMode } from "../../hook/useWorkMode";
 import { useI18n } from "../../i18n";
 import { selectCharacter, useCompanionCatalog, useCompanionPreference } from "../api";
 import { readSurfacedLore } from "../story";
@@ -27,6 +29,26 @@ function LoreTraceBody({
   const [preference] = useCompanionPreference();
   const catalog = useCompanionCatalog();
   const character = selectCharacter(catalog, preference.companionId);
+  const workMode = useWorkMode();
+  // Work mode shows the memory-strata line icon in the portrait's place.
+  let portrait = null;
+  if (workMode) {
+    portrait = (
+      <span className="companion-lore-trace__portrait companion-lore-trace__work-icon" aria-hidden="true">
+        <WorkIcon name="memory-strata" size={14} />
+      </span>
+    );
+  } else if (character?.portrait) {
+    portrait = (
+      <img
+        className="companion-lore-trace__portrait"
+        src={character.portrait}
+        alt=""
+        width={22}
+        height={22}
+      />
+    );
+  }
 
   return (
     <aside
@@ -34,15 +56,7 @@ function LoreTraceBody({
       style={character ? ({ "--companion-accent": character.accent } as CSSProperties) : undefined}
     >
       <header className="companion-lore-trace__head">
-        {character?.portrait ? (
-          <img
-            className="companion-lore-trace__portrait"
-            src={character.portrait}
-            alt=""
-            width={22}
-            height={22}
-          />
-        ) : null}
+        {portrait}
         <span className="companion-lore-trace__spool" aria-hidden="true" />
         <span className="companion-lore-trace__title">
           {t("companion.lore.traceTitle")}

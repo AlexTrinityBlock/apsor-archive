@@ -36,6 +36,18 @@
   gap: 20px;
 }
 
+/* Work mode (a browser-local Settings switch) hides the chat figure. */
+.companions-look__work-mode {
+  margin: -8px 0 0;
+  padding: 8px 10px;
+  color: var(--mono-l2);
+  background: var(--mono-card-warm);
+  border: 0.7px solid var(--mono-grid);
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 /* Segmented pickers ------------------------------------------------------- */
 
 .companions-segmented {

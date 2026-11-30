@@ -916,6 +916,20 @@
   border-radius: 50%;
 }
 
+/* Work mode: the grounded-answer line icon in the portrait's place. */
+.chat-turn__speaker-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: var(--mono-ink);
+  background: var(--mono-card-bg);
+  border: 0.7px solid var(--mono-grid);
+  border-radius: 50%;
+}
+
 .chat-turn__speaker-name {
   overflow: hidden;
   text-overflow: ellipsis;

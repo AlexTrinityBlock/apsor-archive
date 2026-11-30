@@ -604,6 +604,14 @@ export const core = {
       "This changes only the interface. Files, memories, summaries, prompts, and citations keep their original language.",
     aria: "Interface language",
   },
+  workModePanel: {
+    eyebrow: "Interface",
+    title: "Work mode",
+    label: "Work mode",
+    hint: "Hides the librarian beside the chat and shows line icons in place of her portraits.",
+    note:
+      "Saved only in this browser and applied immediately. Your companion settings are not changed; turning work mode off brings the librarian back exactly as before.",
+  },
   settingsNav: {
     aria: "Settings sections",
     title: "Settings",

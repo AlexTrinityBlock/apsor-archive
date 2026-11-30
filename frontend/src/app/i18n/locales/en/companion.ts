@@ -57,6 +57,8 @@ export const companion = {
     description:
       "A librarian keeps you company beside the chat, free to move on its own. It searches, reads, and writes along with the assistant, and steps aside whenever it would cover what you are reading.",
     enabled: "Show the companion",
+    workModeActive:
+      "Work mode is on in Settings, so the librarian stays hidden in chat on this browser.",
     enabledHint:
       "Appears beside the chat box. Drag it anywhere, or minimize it to a small tab.",
     motionLegend: "Motion",

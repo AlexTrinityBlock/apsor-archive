@@ -2057,6 +2057,16 @@
   background: var(--surface);
 }
 
+/* Work mode: the memory-strata line icon in the portrait's place. */
+.companion-lore-trace__work-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--mono-ink);
+  border: 0.7px solid var(--mono-grid);
+}
+
 .companion-lore-trace__spool {
   width: 11px;
   height: 14px;
