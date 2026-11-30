@@ -37,6 +37,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.database.session import Database
+from app.module.knowledge.domain.contextual_retrieval_domain import (
+    compose_contextual_text,
+)
 from app.module.knowledge.domain.embedding_backfill_domain import (
     MAX_EMBEDDING_FAILURES,
     CircuitBreaker,
@@ -51,6 +54,11 @@ from app.module.knowledge.protocol.chunk_repository_protocol import ChunkReposit
 from app.module.knowledge.protocol.embedder_protocol import EmbedderProtocol
 from app.module.knowledge.protocol.embedding_quota_protocol import EmbeddingQuotaProtocol
 from app.module.knowledge.service.cache_keys import user_version_scope
+
+
+def _embedding_text(chunk: ChunkModel) -> str:
+    """Embed a file chunk with its retrieval context, as ingestion does."""
+    return compose_contextual_text(chunk.context, chunk.content)
 
 logger = logging.getLogger(__name__)
 
@@ -224,7 +232,7 @@ class EmbeddingBackfill:
             )
             if not chunks:
                 return
-            characters = sum(max(0, chunk.char_count) for chunk in chunks)
+            characters = sum(len(_embedding_text(chunk)) for chunk in chunks)
             if not await quota.embedding_allowed(characters):
                 # The account allowance is spent; retry this owner on a later
                 # cycle (root may raise the grant, or the period may reset).
@@ -232,7 +240,7 @@ class EmbeddingBackfill:
                 return
             embedded, failed = await self._embed_chunks(repository, embedder, chunks)
         if embedded:
-            embedded_chars = sum(max(0, chunk.char_count) for chunk in embedded)
+            embedded_chars = sum(len(_embedding_text(chunk)) for chunk in embedded)
             await quota.record_embedding(embedded_chars)
             await self._bump_owner_index(owner_id)
         batch.embedded += len(embedded)
@@ -246,7 +254,7 @@ class EmbeddingBackfill:
     ) -> tuple[list[ChunkModel], int]:
         """Embed a batch; isolate per-chunk failures; trip on systemic ones."""
         try:
-            vectors = await self._embed([chunk.content for chunk in chunks], embedder)
+            vectors = await self._embed([_embedding_text(chunk) for chunk in chunks], embedder)
         except EmbeddingProviderError as exc:
             if not is_per_chunk_failure(exc.status_code):
                 self._trip(exc)
@@ -266,7 +274,7 @@ class EmbeddingBackfill:
         poisoned: list[int] = []
         for chunk in chunks:
             try:
-                vectors = await self._embed([chunk.content], embedder)
+                vectors = await self._embed([_embedding_text(chunk)], embedder)
             except EmbeddingProviderError as exc:
                 if not is_per_chunk_failure(exc.status_code):
                     self._trip(exc)

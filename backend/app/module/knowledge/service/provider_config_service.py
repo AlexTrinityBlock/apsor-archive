@@ -16,6 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.database.session import ROLE_USER, Database
 from app.infrastructure.security.secret_cipher import SecretCipherError
+from app.module.knowledge.domain.contextual_retrieval_domain import (
+    compose_contextual_text,
+)
 from app.module.knowledge.domain.provider_config_domain import (
     CAPABILITY_CHAT,
     CAPABILITY_EMBEDDING,
@@ -878,7 +881,9 @@ class ProviderConfigService:
                     )
                     if not chunks:
                         return updated, False
-                    vectors = await embedder.embed([chunk.content for chunk in chunks])
+                    vectors = await embedder.embed(
+                        [compose_contextual_text(chunk.context, chunk.content) for chunk in chunks]
+                    )
                     if len(vectors) != len(chunks):
                         raise EmbeddingProviderError(
                             f"The provider returned {len(vectors)} vectors for "

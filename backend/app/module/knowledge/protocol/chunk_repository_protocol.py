@@ -60,6 +60,26 @@ class ChunkRepositoryProtocol(Protocol):
         target_id: int,
     ) -> int: ...
 
+    async def get_current_file_chunks(self, file_id: int) -> list[ChunkModel]: ...
+
+    async def list_files_missing_context(
+        self,
+        *,
+        after_file_id: int,
+        limit: int,
+    ) -> list[int]: ...
+
+    async def replace_contextual_index(
+        self,
+        chunk_id: int,
+        *,
+        context: str,
+        token_count: int,
+        frequencies: dict[str, int],
+        embedding: list[float] | None,
+        embedding_model: str | None,
+    ) -> None: ...
+
     async def get_ngram_frequencies(self, chunk_id: int) -> dict[str, int]: ...
 
     async def get_chunk_window(

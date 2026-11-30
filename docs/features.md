@@ -56,6 +56,15 @@ result carries its source, chunk number, and time.
   conversation messages are also indexed as raw 256-character windows; a
   separate cosine → BM25 → RRF lane returns the best 15 windows, and the agent
   can expand any hit by its stable message id.
+- **File chunks carry their context.** When a file is ingested by the worker,
+  the account's auxiliary model writes a short context (at most 100 tokens) for
+  every chunk from the two chunks before it, the two after it, and the file
+  path; a one-chunk file gets a short document summary instead. The context is
+  added to the chunk's embedding and keyword index, so a passage that only says
+  "it was approved on Tuesday" is still found by the project it belongs to. The
+  chunk text you read, cite, and grep never changes. Memories, summaries, and
+  past conversations are indexed as before. See
+  [Contextual retrieval](./architecture.md#contextual-retrieval-for-file-chunks).
 - **Time is sampled honestly.** The agent's timeline tool returns up to five
   anchors per event kind and reports exactly how many events were skipped. The
   human Timeline page requests the complete selected window (`complete=true`)

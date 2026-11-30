@@ -153,6 +153,29 @@ class AnthropicClient:
             json_mode=True,
         )
 
+    async def complete_brief(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: int,
+    ) -> AiCompletion:
+        """Run a capped completion at the lowest effort.
+
+        Current Claude models think adaptively and several reject
+        ``thinking: {"type": "disabled"}``, so the textual request sends no
+        ``thinking`` field and ``output_config.effort = "low"``, the lowest
+        level they accept. Thinking still counts against ``max_tokens``; a
+        reply that comes back empty raises and the caller falls back.
+        """
+        return await self._complete_textual(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            json_mode=False,
+            max_tokens=_clamp_tokens(max(1, max_tokens)),
+            reasoning_effort="low",
+        )
+
     async def probe(
         self,
         *,

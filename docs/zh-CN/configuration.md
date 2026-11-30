@@ -376,6 +376,40 @@ uv run python -m app.worker --once
 并在 API 上设置 `APSOR_INGEST_WORKER_ENABLED=false`，因此恰好有
 一个进程拥有该队列。
 
+#### 上下文检索
+
+worker 会用账户的辅助聊天模型，为新摄取文件的每个片段撰写一段简短的检索上下文
+（最多 100 个输出 token），并以 `上下文 + 片段` 构建嵌入和关键词索引。片段文本
+本身永远不会改变，而且只影响文件片段。参见
+[文件片段的上下文检索](./architecture.md#文件片段的上下文检索)。
+
+| 变量 | 默认值 | 含义 |
+|---|---|---|
+| `APSOR_CONTEXTUAL_RETRIEVAL_ENABLED` | `true` | 为新的持久化文件摄取生成上下文 |
+| `APSOR_CONTEXTUAL_RETRIEVAL_MAX_CHUNKS` | `500` | 片段数超过此值的文件不生成上下文 |
+| `APSOR_CONTEXTUAL_RETRIEVAL_CONCURRENCY` | `4` | 每个 worker 进程、所有任务合计的并发上下文请求数 |
+| `APSOR_CONTEXTUAL_RETRIEVAL_MAX_ATTEMPTS` | `3` | 每个片段的尝试次数，用完后回退到纯片段 |
+| `APSOR_CONTEXTUAL_RETRIEVAL_RETRY_SECONDS` | `1.0` | 第一次重试的延迟；每次尝试加倍 |
+
+没有分配辅助模型的账户就不会生成上下文。上下文调用会计入账户的聊天 token 额度。
+
+在此功能之前写入、由请求路径写入（粘贴的文本、Markdown 编辑、复制），或在
+模型不可用时写入的片段，上下文会保持为空。系统不会自动补上。当你决定要补时，
+请在 worker 容器中运行显式命令：
+
+```bash
+# count the files that would be processed
+docker compose exec worker apsor-archive recontextualize --dry-run
+# one account, at most 20 files
+docker compose exec worker apsor-archive recontextualize --user 2 --limit 20
+# every account
+docker compose exec worker apsor-archive recontextualize
+```
+
+这个命令只处理上下文为空的当前文件片段，使用各账户自己的辅助模型和额度，
+并只重新嵌入这些片段。可以随时中断再重跑：已完成的片段会被跳过。运行期间嵌入
+失败的片段会保持待补状态，之后由嵌入补齐流程连同上下文一起嵌入。
+
 #### RabbitMQ 派发
 
 Compose 栈还会运行 `rabbitmq:4-management-alpine`，作为持久化摄取的可选
