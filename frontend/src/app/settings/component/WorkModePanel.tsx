@@ -4,12 +4,17 @@ import { WorkIcon, type WorkIconName } from "../../component/WorkModeIcons";
 import { useWorkModeSetting } from "../../hook/useWorkMode";
 import { useI18n } from "../../i18n";
 
-const PREVIEW_ICONS: readonly WorkIconName[] = ["archive-core", "grounded-answer", "memory-strata"];
+const PREVIEW_ICONS: readonly WorkIconName[] = [
+  "archive-core",
+  "grounded-answer",
+  "memory-constellation",
+];
 
 /**
- * Work mode: a browser-local switch that hides the chat librarian and swaps
- * her portraits for line icons. It applies immediately, is stored only in this
- * browser, and never changes the account's companion settings.
+ * Work mode, the first Appearance preference: a browser-local switch that
+ * hides the chat librarian and swaps her portraits for knowledge-graph icons.
+ * It applies immediately, is stored only in this browser, and never changes
+ * the account's companion settings.
  */
 export function WorkModePanel() {
   const { t } = useI18n();

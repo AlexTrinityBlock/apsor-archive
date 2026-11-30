@@ -17,7 +17,7 @@ export const settings = {
     personalEyebrow: "Settings · personal configuration",
     personalTitle: "Personal settings.",
     personalDescription:
-      "Review the model your administrator assigned, curate the shortcuts shown on your empty chat page, and choose the interface language. Account management and global runtime settings belong to the root account.",
+      "Review the model your administrator assigned, curate the shortcuts shown on your empty chat page, choose the interface language, and adjust how the interface looks. Account management and global runtime settings belong to the root account.",
     personalMeta: "Settings 02 · local-first archive",
   },
   utils: {

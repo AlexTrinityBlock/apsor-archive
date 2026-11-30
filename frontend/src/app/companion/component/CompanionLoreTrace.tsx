@@ -30,12 +30,12 @@ function LoreTraceBody({
   const catalog = useCompanionCatalog();
   const character = selectCharacter(catalog, preference.companionId);
   const workMode = useWorkMode();
-  // Work mode shows the memory-strata line icon in the portrait's place.
+  // Work mode shows the memory-constellation graph icon in the portrait's place.
   let portrait = null;
   if (workMode) {
     portrait = (
       <span className="companion-lore-trace__portrait companion-lore-trace__work-icon" aria-hidden="true">
-        <WorkIcon name="memory-strata" size={14} />
+        <WorkIcon name="memory-constellation" size={14} />
       </span>
     );
   } else if (character?.portrait) {

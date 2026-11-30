@@ -703,16 +703,20 @@ only Auto fades until pointed at or focused. The
 composer sends on Enter, inserts a newline on Shift+Enter, and exposes Stop while
 streaming.
 
-**Work mode** (Settings → Language, under the language picker) is a
-browser-local switch for working in front of others. While it is on, the chat
-companion is hidden on desktop and mobile, and the librarian portraits at the
-top of the shell (the brand seal and the browser-tab icon), beside each reply's
-author name, and on "The librarian's own memory" traces become line icons drawn for the archive: a
-growth ring crossed by a trunk inside a circuit seal, sources converging on one
-answer node, and stacked memory strata. It is stored only in this browser's
-`localStorage`, follows other open tabs, and never changes the account's
-companion settings, so turning it off brings the librarian back exactly as
-before.
+**Work mode** (Settings → Appearance, `/settings#settings-appearance`, a tab
+every account sees) is a browser-local switch for working in front of others.
+While it is on, the chat companion is hidden on desktop and mobile, and the
+librarian portraits at the top of the shell (the brand seal and the browser-tab
+icon), beside each reply's author name, and on "The librarian's own memory"
+traces become small knowledge-graph icons drawn for the archive: a tree traced
+in nodes, its root and trunk rising to a ringed core under a crown of meshed
+records; cited sources converging through a link node on one ringed answer; and
+a constellation of recollections arcing around a glowing remembered core. Each
+icon marks its core node with the seal accent and draws its edges in on first
+paint (skipped under reduced motion). The setting is stored only in this
+browser's `localStorage`, follows other open tabs, and never changes the
+account's companion settings, so turning it off brings the librarian back
+exactly as before.
 
 There is no second composer. The former floating dock and command palette were
 removed; a saved question runs through `/chat` like any other turn.
@@ -849,7 +853,7 @@ password or open the target's session, and therefore could sign in as that
 account. Protect the root credential accordingly; RLS is not a defense against
 a malicious root who uses those capabilities. Normal users do not see the
 global Settings tabs or the **Accounts** page; their Settings shows only
-**Frequent prompts**, **Model**, and **Language**, while root sees all nine
+**Frequent prompts**, **Model**, **Language**, and **Appearance**, while root sees all ten
 tabs. Dashboard and stats counts are scoped to the signed-in account; AI status
 is the deployment-global runtime diagnostic, not the account's model
 assignment. Passwords are hashed with Argon2; the database stores only a SHA-256

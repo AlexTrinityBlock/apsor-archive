@@ -605,10 +605,10 @@ export const core = {
     aria: "Interface language",
   },
   workModePanel: {
-    eyebrow: "Interface",
+    eyebrow: "Appearance",
     title: "Work mode",
     label: "Work mode",
-    hint: "Hides the librarian beside the chat and shows line icons in place of her portraits.",
+    hint: "Hides the librarian beside the chat and shows knowledge-graph icons in place of her portraits.",
     note:
       "Saved only in this browser and applied immediately. Your companion settings are not changed; turning work mode off brings the librarian back exactly as before.",
   },
@@ -627,6 +627,7 @@ export const core = {
     ingestRuntime: "Ingestion runtime",
     maintenance: "Maintenance",
     language: "Language",
+    appearance: "Appearance",
   },
   settings: {
     model: {
