@@ -10,7 +10,12 @@ tables, so one capability can never overwrite another:
 
 - **Chat** — `chat_provider_config`: DeepSeek, Anthropic Claude, or any
   OpenAI-compatible chat endpoint. A chat row is an **endpoint** that accounts
-  are assigned to; it has an optional `max_output_tokens` cap (256–131,072).
+  are assigned to; it has an optional `max_output_tokens` cap (256–131,072)
+  and an optional `supports_vision` override (**Image input**: automatic,
+  supported, or not supported). Automatic (`null`) lets the model catalog decide
+  for a known model and treats an unknown model as able to see images only on an
+  Anthropic endpoint; the agent's `read_file` attaches images only when
+  the assigned model can see them.
 - **Embedding** — `embedding_provider_config`: offline `hashing`, `openai`, or
   `openai-compatible`. Several rows may form one chain, but every active row
   must use the same model and dimension.

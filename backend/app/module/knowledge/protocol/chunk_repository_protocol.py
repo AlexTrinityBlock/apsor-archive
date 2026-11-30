@@ -70,6 +70,15 @@ class ChunkRepositoryProtocol(Protocol):
         end_index: int,
     ) -> list[ChunkModel]: ...
 
+    async def grep_source(
+        self,
+        source_kind: str,
+        source_id: int,
+        needles: Sequence[str],
+        *,
+        limit: int,
+    ) -> list[ChunkModel]: ...
+
     async def get_by_ids(self, chunk_ids: Sequence[int]) -> list[ChunkModel]: ...
 
     async def text_candidates(

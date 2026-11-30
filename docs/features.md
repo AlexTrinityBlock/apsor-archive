@@ -159,6 +159,61 @@ or `/viewer/memory/{id}` and never fetches the resource. The client redirects
 file links into the File Library preview modal and memory links into the memory
 reader.
 
+From `archive-tools-v26` the agent's `read_file` takes three more optional
+arguments beside `file_id`, `chunk`, and `chunk_range`:
+
+- `grep` finds words inside that one file instead of reading a window
+  (at most 200 characters). Space-separated terms are OR'd, a double-quoted
+  phrase stays one term, duplicates and terms shorter than two characters are
+  dropped, and at most eight terms are kept. Each term is a literal,
+  case-insensitive substring (`%`, `_`, and `\` are escaped and every pattern
+  is a bound parameter of one `ILIKE ... OR ILIKE ...` query, so nothing is a
+  wildcard), scoped to the file id under the owner's row-level security. It
+  lists at most 20 matching chunks in chunk order, each with its chunk number,
+  the terms that hit, a match count, and a snippet around the first hit, plus
+  `has_more` when more chunks match. The model cites a match as
+  `[file:id#chunk]` and opens it with `chunk` and `chunk_range`.
+- `read_image` applies to the account's own image files (`.jpg`, `.jpeg`,
+  `.png`, `.webp`). By default (`false`) an image file returns its usual text
+  window (vision description and OCR) plus a small thumbnail of at most 256
+  pixels, from the stored File Library thumbnail when one exists. With `true`
+  it attaches the picture itself, re-encoded server-side as JPEG with the long
+  side at most 1,568 pixels and about 1.2 MB, together with the file's summary
+  and tags. On another file `read_image` is ignored with a short note.
+- `show_user_file` also shows the file to the user as the viewer card that
+  `present_resource` used to return; `read_memory` takes `show_user_memory` for
+  the same memory card. `present_resource` is therefore retired: new
+  conversations no longer offer it, while conversations frozen on an earlier
+  tools version keep it, and their tool steps still render the same card.
+
+An image is sent only when the assigned chat model can see images. The model
+catalog decides for a known model; an unknown model counts as able to see images
+only on an Anthropic endpoint, and root can override this per chat endpoint
+with **Image input** in the provider settings. Without image input the result
+is the text with a note that says so. Anthropic receives the image inside the
+`tool_result` block; an OpenAI-compatible endpoint, whose tool messages are text
+only, receives the tool text unchanged and one following user message that
+carries the images, each labelled with its tool call id.
+
+The transcript never stores image bytes. An image `read_file` result stores its
+text and an `image_ref` (file id, rendition, source hash) in the UI data, and
+every later provider request re-renders the same rendition from the same
+immutable file version, so the replayed context is byte-identical and the
+prompt cache survives. If the file can no longer be read, or the account
+switches to a model that cannot see images, only the image part becomes a fixed
+text note. Shared-with-me files are never visible to the agent: `read_file`
+reads through the owner's row-level-security session. Images count toward the
+context budget by pixel area (about one token per 750 pixels), and the overflow
+ladder drops tool images, oldest first, before it shortens the current message.
+Conversations frozen on an earlier tools version keep their text-only image
+results. The seeded Instructions (`archive-agent-v29`, new conversations
+only) also tell the model not to answer from the first hit: it reads the
+neighbouring chunks (`read_file` with `chunk_range`) or messages
+(`history_message` with `message_range`) and answers only after checking that
+conditions, exceptions, continuing paragraphs, lists, tables, or footnotes
+around the passage do not change the answer. The chat shows a small thumbnail chip on the tool step that says
+whether the model saw the picture, a thumbnail, or text only.
+
 In the chat inspector, `web_search` opens the query, provider, retrieval time,
 and every result with a clickable URL, excerpt, and score; `web_fetch` opens the
 source metadata and the fetched body. Web result URLs and fetched content have

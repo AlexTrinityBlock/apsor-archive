@@ -13,7 +13,10 @@ from dataclasses import dataclass, replace
 from typing import Any, Protocol
 from uuid import uuid4
 
-from app.infrastructure.ai.model_catalog import chars_per_token_for
+from app.infrastructure.ai.model_catalog import (
+    chars_per_token_for,
+    model_supports_vision,
+)
 from app.module.agent.domain.agent_config_domain import AgentRuntimeConfig
 from app.module.agent.domain.agent_domain import (
     ERROR_FINISH_REASONS,
@@ -132,6 +135,7 @@ from app.module.agent.protocol.companion_protocol import (
     ContextSite,
     SpeakerOverride,
 )
+from app.module.agent.protocol.tool_image_protocol import ToolImageServiceProtocol
 from app.module.agent.protocol.usage_quota_protocol import AgentQuotaProtocol
 from app.module.agent.schema.agent_schema import (
     AgentApprovalSchema,
@@ -324,8 +328,16 @@ class AgentService:
         companion_runs: CompanionRunObserverProtocol | None = None,
         companion_context: CompanionContextContributorProtocol | None = None,
         companion_handoff: CompanionHandoffProtocol | None = None,
+        tool_images: ToolImageServiceProtocol | None = None,
+        vision_override: bool | None = None,
     ) -> None:
         self.repository = repository
+        # Re-materializes the images earlier image read_file results showed. The
+        # endpoint row's explicit image-input setting (None = automatic) is
+        # combined with the current model at every step, so an escalated model
+        # is judged on its own.
+        self.tool_images = tool_images
+        self.vision_override = vision_override
         self.chat_generator = chat_generator
         self.tool_registry = tool_registry
         self.default_provider = default_provider
@@ -1196,7 +1208,7 @@ class AgentService:
             entry for entry in transcript if entry.kind == KIND_SYSTEM
         ]
         tail = [*system_entries, *active[current_user_index:]]
-        enriched = await self.chat_attachments.enrich_transcript(tail)
+        enriched = await self._enrich_transcript(tail)
         # The tail may have lost a handoff, so who said each reply (and
         # whether replies are wrapped) comes from the whole transcript.
         tail_context = build_context(
@@ -1294,6 +1306,7 @@ class AgentService:
         return max(
             estimate_provider_context_tokens(
                 context,
+                strip_image_data=True,
                 chars_per_token=self._chars_per_token(),
             ),
             self._prompt_token_floor,
@@ -2322,6 +2335,7 @@ class AgentService:
                 plot_limits=self._plot_limits(),
                 companion=self._companion_turn,
                 tools_version=self._tools_version,
+                vision_enabled=self._vision_enabled(),
             )
         except Exception:
             logger.exception(
@@ -2868,8 +2882,34 @@ class AgentService:
             cutoff_entry_id=cutoff_entry_id,
         )
         transcript = _transcript_from_rows(rows)
-        enriched = await self.chat_attachments.enrich_transcript(transcript)
+        enriched = await self._enrich_transcript(transcript)
         return build_context(enriched, keep_plot_run_id=keep_plot_run_id)
+
+    def _vision_enabled(self) -> bool:
+        """Return whether the model this step calls accepts image input."""
+        return model_supports_vision(
+            self.active_provider,
+            self._current_model,
+            self.vision_override,
+        )
+
+    async def _enrich_transcript(
+        self,
+        entries: Sequence[TranscriptEntry],
+    ) -> list[TranscriptEntry]:
+        """Attach pasted chat images and earlier read_file image renditions.
+
+        Both are materialized from stored references at provider-call time, so
+        the stored transcript never holds image bytes and a replayed request
+        carries the same bytes as the first one.
+        """
+        enriched = await self.chat_attachments.enrich_transcript(entries)
+        if self.tool_images is None:
+            return enriched
+        return await self.tool_images.enrich_transcript(
+            enriched,
+            vision_enabled=self._vision_enabled(),
+        )
 
     async def _append_failure_assistant(
         self,
@@ -3444,6 +3484,7 @@ def _fit_provider_context(
         return max(
             estimate_provider_context_tokens(
                 candidate,
+                strip_image_data=True,
                 chars_per_token=chars_per_token,
             ),
             floor_tokens,
@@ -3477,11 +3518,16 @@ def _fit_provider_context(
             if message.get("role") != "tool":
                 continue
             content = message.get("content")
-            if not isinstance(content, str):
+            if isinstance(content, str):
+                limited = _clip_tool_result_content(content, cap)
+                if limited != content:
+                    messages[index] = {**message, "content": limited}
+                    clipped_indices.add(index)
+                    changed = True
                 continue
-            limited = _clip_tool_result_content(content, cap)
-            if limited != content:
-                messages[index] = {**message, "content": limited}
+            limited_parts = _clip_tool_result_parts(content, cap)
+            if limited_parts is not None:
+                messages[index] = {**message, "content": limited_parts}
                 clipped_indices.add(index)
                 changed = True
         if changed:
@@ -3489,6 +3535,21 @@ def _fit_provider_context(
             current = replace(current, messages=messages)
             if estimate(current) <= budget_tokens:
                 return current, stats
+
+    # Step 3b: drop the images earlier read_file results attached, oldest
+    # first, keeping their text and a short omitted marker.
+    messages = list(current.messages)
+    for index, message in enumerate(messages):
+        if message.get("role") != "tool":
+            continue
+        dropped, count = _drop_user_attachments(message)
+        if count:
+            messages[index] = dropped
+            stats.truncated_attachments += count
+            current = replace(current, messages=messages)
+            if estimate(current) <= budget_tokens:
+                return current, stats
+            messages = list(current.messages)
 
     # Step 4: truncate the outbound copy of the current user message. Page
     # contexts are already gone, so the last user-role message is the turn's
@@ -3542,7 +3603,7 @@ def _fit_provider_context(
                 messages = list(current.messages)
                 messages[user_index] = dropped
                 current = replace(current, messages=messages)
-                stats.truncated_attachments = attachment_count
+                stats.truncated_attachments += attachment_count
                 if estimate(current) <= budget_tokens:
                     return current, stats
 
@@ -3581,6 +3642,28 @@ def _clip_tool_result_content(content: str, cap: int) -> str:
         + clip_markup(body, cap, reason="context_budget")
         + content[closing_start:]
     )
+
+
+def _clip_tool_result_parts(content: object, cap: int) -> list[Any] | None:
+    """Clip the text part of a ``[text, image]`` tool result, or ``None``."""
+    if not isinstance(content, list):
+        return None
+    changed = False
+    updated: list[Any] = []
+    for part in content:
+        if (
+            isinstance(part, dict)
+            and part.get("type") == "text"
+            and isinstance(part.get("text"), str)
+            and part["text"].startswith("<tool_result")
+        ):
+            limited = _clip_tool_result_content(part["text"], cap)
+            if limited != part["text"]:
+                updated.append({**part, "text": limited})
+                changed = True
+                continue
+        updated.append(part)
+    return updated if changed else None
 
 
 def _last_user_message_index(messages: Sequence[Mapping[str, Any]]) -> int | None:

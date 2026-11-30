@@ -1,0 +1,78 @@
+// @ts-expect-error -- `bun:test` is provided by the Bun runtime; the frontend tsconfig does not load @types/bun.
+import { describe, expect, test } from "bun:test";
+
+import { buildToolPreview } from "./tool-preview";
+
+describe("buildToolPreview read_file images and grep", () => {
+  test("reads the thumbnail chip, status, and text excerpts", () => {
+    const preview = buildToolPreview("read_file", {
+      file_id: 42,
+      file_name: "hills.png",
+      raw_file_path: "/photos/hills.png",
+      image_status: "attached",
+      thumbnail: { version: "0123456789abcdef", width: 320, height: 240 },
+      chunks: [{ chunk: 1, excerpt: "Rolling hills under a clear sky." }],
+      image_ref: { file_id: 42, variant: "full" },
+    });
+    expect(preview).toEqual({
+      kind: "image",
+      fileId: 42,
+      title: "hills.png",
+      thumbnail: { version: "0123456789abcdef", width: 320, height: 240 },
+      status: "attached",
+      text: "Rolling hills under a clear sky.",
+    });
+  });
+
+  test("ignores untrusted thumbnails and non-image statuses", () => {
+    const preview = buildToolPreview("read_file", {
+      file_id: 42,
+      image_status: "attached",
+      thumbnail: { version: "not-hex", width: 9000, height: 1 },
+    });
+    expect(preview.kind).toBe("image");
+    if (preview.kind === "image") {
+      expect(preview.thumbnail).toBeNull();
+    }
+    const text = buildToolPreview("read_file", {
+      file_name: "notes.md",
+      image_status: "not_an_image",
+      chunks: [{ chunk: 1, excerpt: "Plain words." }],
+    });
+    expect(text.kind).toBe("text");
+  });
+
+  test("lists grep matches as chunk excerpts", () => {
+    const preview = buildToolPreview("read_file", {
+      file_id: 9,
+      grep: "harbour",
+      matches: [
+        { chunk: 2, excerpt: "the Harbour Light" },
+        { chunk: 7, excerpt: "harbour wall" },
+        { chunk: "x", excerpt: "dropped" },
+      ],
+    });
+    expect(preview).toEqual({
+      kind: "excerpts",
+      items: [
+        { label: "#2", title: null, excerpt: "the Harbour Light" },
+        { label: "#7", title: null, excerpt: "harbour wall" },
+      ],
+      total: 2,
+    });
+  });
+
+  test("keeps the no-vision status so the chip can say why", () => {
+    const preview = buildToolPreview("read_file", {
+      file_id: 7,
+      file_name: "scan.jpg",
+      image_status: "no_vision",
+      thumbnail: null,
+    });
+    expect(preview.kind).toBe("image");
+    if (preview.kind === "image") {
+      expect(preview.status).toBe("no_vision");
+      expect(preview.thumbnail).toBeNull();
+    }
+  });
+});

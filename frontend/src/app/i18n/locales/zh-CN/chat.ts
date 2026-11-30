@@ -345,6 +345,11 @@ export const chat = {
   timeline: {
     step: "步骤 {step}",
     toolStep: "工具步骤",
+    imageAttached: "已查看图像",
+    imageThumbnailAttached: "已查看缩略图",
+    imageThumbnailFallback: "已查看缩略图（未保存原图）",
+    imageNoVision: "仅文字：此模型无法查看图像",
+    imageUnavailable: "仅文字：无法加载图像",
     inspect: "检查",
     callId: "调用 {id}",
     durationMilliseconds: "{value} 毫秒",

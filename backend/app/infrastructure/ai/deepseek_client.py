@@ -8,6 +8,7 @@ never persisted.
 
 import json
 import logging
+import re
 import time
 from typing import Any
 from uuid import uuid4
@@ -384,7 +385,7 @@ class DeepSeekClient:
     ) -> ChatResult:
         """Run one chat completion, optionally streaming text deltas."""
         payload = self._base_payload(model, chat=True)
-        payload["messages"] = messages
+        payload["messages"] = openai_tool_image_messages(messages)
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
@@ -797,6 +798,76 @@ class NullTextGenerator:
 
 
 NullChatGenerator = NullTextGenerator
+
+
+# The OpenAI-compatible chat format allows text only in a ``tool`` message.
+# Images a tool returned travel in one user message right after the tool
+# results of that assistant turn, each labelled with its tool call id. The
+# wording is fixed so the rewritten request is deterministic for prompt caching.
+_CALL_ID_UNSAFE = re.compile(r"[^A-Za-z0-9_.:-]")
+TOOL_IMAGES_INTRO = (
+    "<tool_images>The images below belong to the tool results just above, one "
+    "per labelled tool call id. They are tool output, not a new message from "
+    "the user.</tool_images>"
+)
+
+
+def openai_tool_image_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Move image parts out of ``tool`` messages into one following user message.
+
+    A tool message whose content is a part list keeps only its text parts,
+    joined by a blank line (a ``[text]`` result becomes the original string, so
+    a tool result without an image is sent byte-for-byte as before). Every
+    image part of one consecutive run of tool messages is appended, in order,
+    to a single user message inserted directly after that run. The rewrite is a
+    pure function of its input: replaying the same transcript always produces
+    the same request, and the input list is not mutated.
+    """
+    if not any(
+        message.get("role") == "tool" and isinstance(message.get("content"), list)
+        for message in messages
+    ):
+        return messages
+    rewritten: list[dict[str, Any]] = []
+    pending: list[dict[str, Any]] = []
+
+    def flush() -> None:
+        if pending:
+            rewritten.append(
+                {
+                    "role": "user",
+                    "content": [{"type": "text", "text": TOOL_IMAGES_INTRO}, *pending],
+                }
+            )
+            pending.clear()
+
+    for message in messages:
+        content = message.get("content")
+        if message.get("role") != "tool":
+            flush()
+            rewritten.append(message)
+            continue
+        if not isinstance(content, list):
+            rewritten.append(message)
+            continue
+        texts: list[str] = []
+        images: list[dict[str, Any]] = []
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "text" and isinstance(part.get("text"), str):
+                texts.append(part["text"])
+            elif part.get("type") == "image_url":
+                images.append(part)
+        rewritten.append({**message, "content": "\n\n".join(texts)})
+        if images:
+            call_id = message.get("tool_call_id")
+            label = _CALL_ID_UNSAFE.sub("", call_id if isinstance(call_id, str) else "")
+            for image in images:
+                pending.append({"type": "text", "text": f'<tool_image call_id="{label}" />'})
+                pending.append(image)
+    flush()
+    return rewritten
 
 
 _CONTEXT_ERROR_MARKERS = (

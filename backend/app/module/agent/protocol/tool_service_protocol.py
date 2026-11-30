@@ -11,7 +11,13 @@ from app.module.agent.protocol.companion_protocol import (
     CompanionContextContributorProtocol,
     CompanionOwnMemoriesProtocol,
 )
-from app.module.knowledge.schema.file_schema import FileChunksSchema, FileSchema, PathListingSchema
+from app.module.agent.protocol.tool_image_protocol import ToolImageReaderProtocol
+from app.module.knowledge.schema.file_schema import (
+    FileChunksSchema,
+    FileGrepSchema,
+    FileSchema,
+    PathListingSchema,
+)
 from app.module.knowledge.schema.memory_schema import (
     MemoryReadSchema,
     MemorySaveSchema,
@@ -45,6 +51,14 @@ class FileToolServiceProtocol(Protocol):
         chunk: int,
         chunk_range: int,
     ) -> FileChunksSchema: ...
+
+    async def grep_chunks(
+        self,
+        file_id: int,
+        *,
+        query: str,
+        limit: int,
+    ) -> FileGrepSchema: ...
 
     async def list_path(
         self,
@@ -173,6 +187,8 @@ class AgentToolServices:
     companion_memories: CompanionOwnMemoriesProtocol | None = None
     # Present only inside a conversation: stable short ids for web pages.
     web_sources: WebSourceRegistryProtocol | None = None
+    # Owner-scoped reader of archive image bytes for read_file on an image.
+    image_reader: ToolImageReaderProtocol | None = None
 
 
 class ToolServiceScopeProtocol(Protocol):

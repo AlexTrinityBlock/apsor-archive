@@ -29,6 +29,7 @@ from app.infrastructure.files.storage_errors import (
     StorageUnavailableError,
 )
 from app.module.knowledge.domain.chunking_domain import chunk_text
+from app.module.knowledge.domain.grep_domain import grep_hit
 from app.module.knowledge.domain.ingest_progress_domain import (
     PHASE_CHUNKING,
     PHASE_PARSING,
@@ -119,9 +120,11 @@ from app.module.knowledge.protocol.vision_extractor_protocol import (
     VisionExtractorProtocol,
 )
 from app.module.knowledge.schema.file_schema import (
+    ChunkGrepHitSchema,
     ChunkSchema,
     DirectorySchema,
     FileChunksSchema,
+    FileGrepSchema,
     FileSchema,
     FileThumbnailSchema,
     FolderMutationSchema,
@@ -144,6 +147,7 @@ from app.shared.byte_stream import (
     StreamLimitExceeded,
     iterate_bytes,
 )
+from app.shared.file_grep import parse_grep_terms
 from app.shared.spooled_file import (
     BinarySource,
     SpooledFile,
@@ -247,6 +251,21 @@ class FileOriginal:
     updated_at: datetime
     storage_key: str
     storage_backend: str | None
+
+
+def _grep_hit_schema(
+    chunk: int,
+    content: str,
+    terms: list[str],
+    snippet_chars: int,
+) -> ChunkGrepHitSchema:
+    snippet, count, hit_terms = grep_hit(content, terms, snippet_chars)
+    return ChunkGrepHitSchema(
+        chunk=chunk,
+        snippet=snippet,
+        match_count=count,
+        terms=hit_terms,
+    )
 
 
 class FileService:
@@ -2335,6 +2354,50 @@ class FileService:
                 )
                 for item in chunks
             ],
+        )
+
+    async def grep_chunks(
+        self,
+        file_id: int,
+        *,
+        query: str,
+        limit: int,
+        snippet_chars: int = 240,
+    ) -> FileGrepSchema:
+        """Find the chunks of one owned file that contain any term of ``query``.
+
+        ``query`` is split by ``parse_grep_terms`` (whitespace-separated terms,
+        double-quoted phrases, at most eight). Matching is a case-insensitive
+        literal substring test in PostgreSQL (escaped ILIKE, OR'd). ``limit +
+        1`` rows are read so ``has_more`` is exact without counting every match.
+        """
+        terms = parse_grep_terms(query)
+        if not terms:
+            raise InvalidChunkWindowError(
+                "grep needs at least one term of two or more characters."
+            )
+        file = await self.file_repository.get_by_id(file_id)
+        if file is None:
+            raise FileRecordNotFoundError(file_id)
+        rows = await self.chunk_repository.grep_source(
+            SOURCE_FILE,
+            file_id,
+            terms,
+            limit=limit + 1,
+        )
+        hits = [
+            _grep_hit_schema(row.chunk_index, row.content, terms, snippet_chars)
+            for row in rows[:limit]
+        ]
+        return FileGrepSchema(
+            file_id=file.id,
+            raw_file_path=file.raw_file_path,
+            file_name=file.file_name,
+            total_chunks=file.total_chunks,
+            query=query.strip(),
+            terms=terms,
+            matches=hits,
+            has_more=len(rows) > limit,
         )
 
     async def list_path(

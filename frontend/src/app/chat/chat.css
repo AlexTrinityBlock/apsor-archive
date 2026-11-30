@@ -4264,3 +4264,45 @@ ul.chat-memory-step__ids {
     transition: none;
   }
 }
+
+/* view_image: the small chip that says which image the model looked at. */
+.chat-tool-step__image-chip {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  max-width: 100%;
+  gap: 7px;
+  margin: 0;
+  padding: 3px 9px 3px 3px;
+  border: 0.7px solid var(--line);
+  border-radius: 999px;
+  color: var(--mono-muted);
+  font-family: var(--mono-font-mono);
+  font-size: 8.5px;
+  line-height: 1.5;
+}
+
+.chat-tool-step__image-chip.is-text-only {
+  padding-left: 9px;
+  border-style: dashed;
+}
+
+.chat-tool-step__image-thumb {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  border-radius: 999px;
+}
+
+.chat-tool-step__image-label {
+  display: inline-flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 9px;
+}
+
+.chat-tool-step__image-label code {
+  overflow-wrap: anywhere;
+}

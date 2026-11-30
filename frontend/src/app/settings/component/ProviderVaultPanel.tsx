@@ -78,9 +78,51 @@ interface ProviderEditorDraft {
   readonly base_url: string | null;
   readonly dimension: number | null;
   readonly max_output_tokens: number | null;
+  readonly supports_vision: boolean | null;
   readonly api_key: string | null;
   readonly clear_api_key: boolean;
   readonly activate: boolean;
+}
+
+/** The chat endpoint's image-input setting; "auto" stores NULL. */
+type VisionChoice = "auto" | "yes" | "no";
+
+function visionChoice(value: boolean | null | undefined): VisionChoice {
+  if (value === true) {
+    return "yes";
+  }
+  return value === false ? "no" : "auto";
+}
+
+function readVisionChoice(value: string): VisionChoice {
+  return value === "yes" || value === "no" ? value : "auto";
+}
+
+function visionValue(choice: VisionChoice): boolean | null {
+  if (choice === "auto") {
+    return null;
+  }
+  return choice === "yes";
+}
+
+/** Only a working chat endpoint stores an image-input setting. */
+function visionPayload(
+  capability: string,
+  provider: string,
+  choice: VisionChoice,
+): boolean | null {
+  return capability === "chat" && provider !== "none"
+    ? visionValue(choice)
+    : null;
+}
+
+function visionLabel(choice: VisionChoice, t: Translate): string {
+  if (choice === "yes") {
+    return t("settings.providers.visionYes");
+  }
+  return choice === "no"
+    ? t("settings.providers.visionNo")
+    : t("settings.providers.visionAuto");
 }
 
 interface ProviderEditorStateCreate {
@@ -339,6 +381,7 @@ function createPayload(draft: ProviderEditorDraft): ProviderCreateSchema {
     base_url: draft.base_url,
     dimension: draft.dimension,
     max_output_tokens: draft.max_output_tokens,
+    supports_vision: draft.supports_vision,
     api_key: draft.api_key,
     activate: draft.activate,
   };
@@ -352,6 +395,7 @@ function updatePayload(draft: ProviderEditorDraft): ProviderUpdateSchema {
     base_url: draft.base_url,
     dimension: draft.dimension,
     max_output_tokens: draft.max_output_tokens,
+    supports_vision: draft.supports_vision,
     api_key: draft.api_key,
     clear_api_key: draft.clear_api_key,
     activate: draft.activate,
@@ -491,6 +535,9 @@ function ProviderEditorDialog({
       ? ""
       : String(initial.max_output_tokens),
   );
+  const [vision, setVision] = useState<VisionChoice>(
+    visionChoice(initial?.supports_vision),
+  );
   const [apiKey, setApiKey] = useState("");
   const [clearKey, setClearKey] = useState(false);
   const [activate, setActivate] = useState(
@@ -518,6 +565,7 @@ function ProviderEditorDialog({
   const baseUrlFieldId = `${fieldId}-base-url`;
   const dimensionFieldId = `${fieldId}-dimension`;
   const maxOutputFieldId = `${fieldId}-max-output`;
+  const visionFieldId = `${fieldId}-vision`;
   const keyFieldId = `${fieldId}-key`;
   let submitLabel = initial
     ? t("settings.providers.submitSave")
@@ -535,6 +583,7 @@ function ProviderEditorDialog({
       setBaseUrl("");
       setDimension("");
       setMaxOutput("");
+      setVision("auto");
       setApiKey("");
       setActivate(false);
       return;
@@ -630,6 +679,7 @@ function ProviderEditorDialog({
       dimension: dimensionValue,
       max_output_tokens:
         supportsMaxOutput && !isNone ? parsedMaxOutput.value : null,
+      supports_vision: visionPayload(group.capability, provider, vision),
       api_key: trimmedKey.length > 0 ? trimmedKey : null,
       clear_api_key: clearKey,
       activate: isNone ? false : activate,
@@ -836,6 +886,33 @@ function ProviderEditorDialog({
             </label>
           ) : null}
 
+          {supportsMaxOutput ? (
+            <label className="field" htmlFor={visionFieldId}>
+              <span className="field-label">
+                {t("settings.providers.fieldSupportsVision")}
+              </span>
+              <select
+                id={visionFieldId}
+                className="select"
+                value={vision}
+                onChange={(event) => {
+                  setVision(readVisionChoice(event.target.value));
+                  setFormError(null);
+                }}
+                disabled={saving || isNone}
+              >
+                <option value="auto">
+                  {t("settings.providers.visionAuto")}
+                </option>
+                <option value="yes">{t("settings.providers.visionYes")}</option>
+                <option value="no">{t("settings.providers.visionNo")}</option>
+              </select>
+              <span className="field-help">
+                {t("settings.providers.supportsVisionHelp")}
+              </span>
+            </label>
+          ) : null}
+
           <div className="field registry-form__wide">
             <label className="field-label" htmlFor={keyFieldId}>
               {t("settings.providers.fieldApiKey")}
@@ -1002,6 +1079,16 @@ function ProviderChainCard({
               provider.max_output_tokens === undefined
                 ? t("settings.providers.providerDefault")
                 : String(provider.max_output_tokens)}
+            </dd>
+          </div>
+        ) : null}
+        {group.capability === "chat" ? (
+          <div className="meta-item">
+            <dt className="meta-key">
+              {t("settings.providers.metaSupportsVision")}
+            </dt>
+            <dd className="meta-value">
+              {visionLabel(visionChoice(provider.supports_vision), t)}
             </dd>
           </div>
         ) : null}
