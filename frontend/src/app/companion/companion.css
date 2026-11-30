@@ -2057,7 +2057,7 @@
   background: var(--surface);
 }
 
-/* Work mode: the memory-strata line icon in the portrait's place. */
+/* Work mode: the memory-constellation graph icon in the portrait's place. */
 .companion-lore-trace__work-icon {
   display: inline-flex;
   flex: none;

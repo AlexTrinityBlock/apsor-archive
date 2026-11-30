@@ -60,6 +60,11 @@ export const SETTINGS_SECTIONS = [
     labelKey: "core.settingsNav.language",
     roles: "all",
   },
+  {
+    id: "settings-appearance",
+    labelKey: "core.settingsNav.appearance",
+    roles: "all",
+  },
 ] as const satisfies readonly SettingsSectionDefinition[];
 
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"];
