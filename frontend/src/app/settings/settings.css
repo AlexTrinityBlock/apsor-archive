@@ -3036,7 +3036,7 @@
   }
 }
 
-/* Work mode (Interface tab): switch, a preview of the line icons, a note. */
+/* Work mode (Appearance tab): switch, a preview of the graph icons, a note. */
 .work-mode-panel {
   display: flex;
   min-width: 0;

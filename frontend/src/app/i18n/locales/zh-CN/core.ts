@@ -573,10 +573,10 @@ export const core = {
     aria: "界面语言",
   },
   workModePanel: {
-    eyebrow: "界面",
+    eyebrow: "外观",
     title: "上班模式",
     label: "上班模式",
-    hint: "隐藏聊天框旁的图书馆员，并以线条图标取代她的肖像。",
+    hint: "隐藏聊天框旁的图书馆员，并以知识图谱图标取代她的肖像。",
     note:
       "只保存在这个浏览器，并立即生效。不会改变你的伙伴设置；关闭上班模式后，图书馆员会原样回来。",
   },
@@ -595,6 +595,7 @@ export const core = {
     ingestRuntime: "摄取运行环境",
     maintenance: "维护",
     language: "语言",
+    appearance: "外观",
   },
   settings: {
     model: {

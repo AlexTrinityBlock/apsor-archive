@@ -11,10 +11,11 @@ import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
 import { PageHeader } from "../component/PageHeader";
 import { useI18n } from "../i18n";
+import { AppearanceSection } from "./component/AppearanceSection";
 import { DiagnosticsPanel } from "./component/DiagnosticsPanel";
 import { FrequentlyUsedPromptsPanel } from "./component/FrequentlyUsedPromptsPanel";
 import { IngestRuntimeSection } from "./component/IngestRuntimeSection";
-import { InterfaceSection } from "./component/InterfaceSection";
+import { LanguagePanel } from "./component/LanguagePanel";
 import { MaintenancePanel } from "./component/MaintenancePanel";
 import { ModelSettingsPanel } from "./component/ModelSettingsPanel";
 import { ProviderVaultPanel } from "./component/ProviderVaultPanel";
@@ -41,7 +42,8 @@ const SECTION_PANELS: Record<SettingsSectionId, ComponentType> = {
   "settings-agent-runtime": AgentRuntimeSettingsPanel,
   "settings-ingest-runtime": IngestRuntimeSection,
   "settings-maintenance": MaintenancePanel,
-  "settings-language": InterfaceSection,
+  "settings-language": LanguagePanel,
+  "settings-appearance": AppearanceSection,
 };
 
 function readSectionFromLocation(isRoot: boolean): SettingsSectionId {
@@ -94,9 +96,9 @@ export function SettingsPage() {
 /**
  * Settings: a top tab strip that mounts one section at a time. Root accounts
  * see the global configuration tabs; every other account only sees personal
- * prompts and interface language. Keeping inactive panels unmounted avoids the
- * long anchor scroll and the blank canvas that appeared when the language
- * switch changed the whole document layout.
+ * prompts, the model assignment, interface language, and appearance. Keeping
+ * inactive panels unmounted avoids the long anchor scroll and the blank canvas
+ * that appeared when the language switch changed the whole document layout.
  */
 function SettingsWorkspace() {
   const { t } = useI18n();

@@ -51,7 +51,7 @@ export const companion = {
     description:
       "一位圖書館員在聊天框旁陪著你，自由地活動。它會隨助理一起搜尋、閱讀與書寫，並在可能遮住你閱讀的內容時自動退開。",
     enabled: "顯示夥伴",
-    workModeActive: "設定中的上班模式已開啟，所以在這個瀏覽器的聊天中，圖書館員會保持隱藏。",
+    workModeActive: "「設定 → 外觀」中的上班模式已開啟，所以在這個瀏覽器的聊天中，圖書館員會保持隱藏。",
     enabledHint: "出現在聊天框旁。可以拖到任何位置，或收成一個小標籤。",
     motionLegend: "動態",
     motionFull: "完整",

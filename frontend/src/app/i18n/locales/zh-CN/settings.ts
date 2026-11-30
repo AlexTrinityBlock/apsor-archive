@@ -16,7 +16,7 @@ export const settings = {
     personalEyebrow: "设置 · 个人设置",
     personalTitle: "个人设置。",
     personalDescription:
-      "查看管理员指派的模型、整理空白聊天页显示的常用提示词，并选择界面语言。账号管理与全局运行环境设置属于 root 账号。",
+      "查看管理员指派的模型、整理空白聊天页显示的常用提示词，选择界面语言，并调整界面外观。账号管理与全局运行环境设置属于 root 账号。",
     personalMeta: "设置 02 · 本地优先档案馆",
   },
   utils: {
