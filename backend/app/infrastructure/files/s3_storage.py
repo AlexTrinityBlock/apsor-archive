@@ -29,6 +29,7 @@ from pydantic import SecretStr
 from app.infrastructure.files.storage_errors import (
     StorageConfigurationError,
     StorageObjectMissingError,
+    StorageRangeNotSatisfiableError,
     StorageUnavailableError,
 )
 from app.shared.byte_stream import (
@@ -46,6 +47,7 @@ logger = logging.getLogger(__name__)
 # bytes buffered per in-flight upload to about one part.
 MULTIPART_PART_BYTES: Final[int] = 8 * 1024 * 1024
 _CONTENT_RANGE = re.compile(r"^bytes (\d+)-(\d+)/(\d+)$")
+_UNSATISFIED_RANGE = re.compile(r"^bytes \*/(\d+)$")
 _MISSING_ERROR_CODES: Final[frozenset[str]] = frozenset({"NoSuchKey", "NotFound", "404"})
 _CLIENT_CACHE: dict[tuple[str, str, str, str, str], Any] = {}
 _CLIENT_LOCK = threading.Lock()
@@ -268,7 +270,7 @@ class S3ObjectStorage:
         if start is not None or end is not None:
             first = 0 if start is None else start
             if first < 0 or (end is not None and end < first):
-                raise ValueError("Requested byte range is outside the stored object.")
+                raise StorageRangeNotSatisfiableError()
             range_header = f"bytes={first}-" if end is None else f"bytes={first}-{end}"
         try:
             client = self._client()
@@ -455,10 +457,34 @@ def _is_missing_object(exc: ClientError) -> bool:
     return code in _MISSING_ERROR_CODES or status == 404
 
 
+def _is_invalid_range(exc: ClientError) -> bool:
+    code = str(exc.response.get("Error", {}).get("Code", ""))
+    status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+    return code == "InvalidRange" or status == 416
+
+
+def _unsatisfied_range_size(exc: ClientError) -> int | None:
+    """Total object size reported with an ``InvalidRange`` error, if any.
+
+    AWS puts it in the error body as ``ActualObjectSize``; R2 and other
+    S3-compatible stores send ``Content-Range: bytes */size``. Only digits are
+    accepted, so no provider text can reach a caller.
+    """
+    actual = str(exc.response.get("Error", {}).get("ActualObjectSize", "")).strip()
+    if actual.isdigit():
+        return int(actual)
+    headers = exc.response.get("ResponseMetadata", {}).get("HTTPHeaders", {}) or {}
+    content_range = str(headers.get("content-range") or headers.get("Content-Range") or "")
+    match = _UNSATISFIED_RANGE.fullmatch(content_range.strip())
+    return int(match.group(1)) if match is not None else None
+
+
 def _translate_client_error(
     exc: ClientError,
-) -> StorageObjectMissingError | StorageUnavailableError:
+) -> StorageObjectMissingError | StorageRangeNotSatisfiableError | StorageUnavailableError:
     """Map botocore errors without copying provider messages into the error."""
     if _is_missing_object(exc):
         return StorageObjectMissingError()
+    if _is_invalid_range(exc):
+        return StorageRangeNotSatisfiableError(_unsatisfied_range_size(exc))
     return StorageUnavailableError()

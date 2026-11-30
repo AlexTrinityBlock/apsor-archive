@@ -25,6 +25,7 @@ from app.infrastructure.files.local_storage import LocalFileStorage
 from app.infrastructure.files.s3_storage import S3ObjectStorage
 from app.infrastructure.files.storage_errors import (
     StorageObjectMissingError,
+    StorageRangeNotSatisfiableError,
     StorageUnavailableError,
 )
 from app.shared.byte_stream import StreamLimitExceeded, iterate_bytes, limit_stream
@@ -387,8 +388,9 @@ def test_local_open_stream_reads_chunks_and_ranges(tmp_path: Path) -> None:
         clamped = await storage.open_stream("users/1/g.txt", start=14, end=999)
         assert await clamped.read_all() == payload[14:]
 
-        with pytest.raises(ValueError):
+        with pytest.raises(StorageRangeNotSatisfiableError) as outside:
             await storage.open_stream("users/1/g.txt", start=len(payload))
+        assert outside.value.size == len(payload)
         with pytest.raises(FileNotFoundError):
             await storage.open_stream("users/1/missing.txt")
 

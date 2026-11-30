@@ -43,9 +43,18 @@ class ExceptionRegistry:
             else:
                 logger.info("%s: %s", exc.__class__.__name__, exc)
                 detail = str(exc) if str(exc) else error_code
+            # A domain error may name extra response headers (for example a
+            # 416's ``Content-Range``); only string pairs are forwarded.
+            extra = getattr(exc, "response_headers", None)
+            headers = (
+                {str(key): str(value) for key, value in extra.items()}
+                if isinstance(extra, dict) and status < 500
+                else None
+            )
             return JSONResponse(
                 status_code=status,
                 content={"status": status, "error": error_code, "detail": detail},
+                headers=headers or None,
             )
 
         async def handle_validation(
