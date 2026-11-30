@@ -13,8 +13,8 @@ import { PageHeader } from "../component/PageHeader";
 import { useI18n } from "../i18n";
 import { DiagnosticsPanel } from "./component/DiagnosticsPanel";
 import { FrequentlyUsedPromptsPanel } from "./component/FrequentlyUsedPromptsPanel";
-import { LanguagePanel } from "./component/LanguagePanel";
 import { IngestRuntimeSection } from "./component/IngestRuntimeSection";
+import { InterfaceSection } from "./component/InterfaceSection";
 import { MaintenancePanel } from "./component/MaintenancePanel";
 import { ModelSettingsPanel } from "./component/ModelSettingsPanel";
 import { ProviderVaultPanel } from "./component/ProviderVaultPanel";
@@ -41,7 +41,7 @@ const SECTION_PANELS: Record<SettingsSectionId, ComponentType> = {
   "settings-agent-runtime": AgentRuntimeSettingsPanel,
   "settings-ingest-runtime": IngestRuntimeSection,
   "settings-maintenance": MaintenancePanel,
-  "settings-language": LanguagePanel,
+  "settings-language": InterfaceSection,
 };
 
 function readSectionFromLocation(isRoot: boolean): SettingsSectionId {

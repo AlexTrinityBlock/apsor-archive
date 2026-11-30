@@ -1,7 +1,8 @@
+import { useWorkMode } from "../../hook/useWorkMode";
 import { selectCharacter, useCompanionCatalog, useCompanionPreference } from "../api";
 import type { CompanionStreamInput } from "../director";
 import { useReducedMotion } from "../hook/useReducedMotion";
-import { effectiveMotion } from "../preference";
+import { companionShown, effectiveMotion } from "../preference";
 import { effectiveLevel, presetForLevel } from "../size";
 import { CompanionOverlay } from "./CompanionOverlay";
 import "../companion.css";
@@ -27,7 +28,10 @@ export function ChatCompanion({ stream, draft, conversationKey }: ChatCompanionP
   const [preference, update] = useCompanionPreference();
   const catalog = useCompanionCatalog();
   const systemReduced = useReducedMotion();
-  if (!preference.enabled) {
+  // Work mode hides the figure in this browser only; the account's companion
+  // preference is untouched, so turning work mode off restores it as it was.
+  const workMode = useWorkMode();
+  if (!companionShown(preference.enabled, workMode)) {
     return null;
   }
   const character = selectCharacter(catalog, preference.companionId);

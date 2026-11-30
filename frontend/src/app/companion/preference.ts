@@ -131,3 +131,11 @@ export function effectiveMotion(
   }
   return systemReduced ? "reduced" : preference;
 }
+
+/**
+ * Whether the chat overlay should render. Work mode is a browser-local
+ * override that wins over the account setting without changing it.
+ */
+export function companionShown(enabled: boolean, workMode: boolean): boolean {
+  return enabled && !workMode;
+}
