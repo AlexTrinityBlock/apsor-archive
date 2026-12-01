@@ -663,11 +663,28 @@ instead of failing the provider call:
 - The same transaction writes compaction → page context (when the page is
   reattached) → user, so the model sees the summary before the new request.
 
-Compaction is deterministic: it never calls a provider. The summary is bounded
-by `compaction_max_output_tokens` (2,600 by default) and rendered from the
-root-editable `compaction_prompt`, which must contain `{max_output_tokens}`; the
-legacy character caps still apply. The overflow ladder can also build an
-ephemeral compaction for one outbound request without appending a boundary.
+A stored compaction's `<summary>` is written by the account's auxiliary
+model. It is told to record every intermediate result the remaining work
+needs (findings with exact numbers, ids and names of files, memories,
+conversation entries, and web sources, quotes that matter, decisions and their
+reasons, what was tried and failed or ruled out, open questions, and the next
+steps) in the densest complete form, filling the summary share of the budget
+as fully as possible and keeping everything the previous summary carried
+unless it was superseded. Forgotten intermediate results make the assistant
+repeat work, so more is better. It writes in the language the user mostly
+writes in and keeps ids, names, numbers, and quotes exactly. The summary is
+hard-clipped (and marked) at its share; the request log and the latest request
+are still copied by code. The call is metered against the account's chat
+allowance and no database session is held while it runs. If there is no
+auxiliary model, the allowance is used up, the provider fails, it times out
+(90 seconds), or the answer is empty, the deterministic summary is used
+instead, so compaction never fails; the entry records `summary_source`
+(`auxiliary_model` or `deterministic`) and, on a fallback, `summary_fallback`.
+The deterministic summary is bounded by `compaction_max_output_tokens` (2,600
+by default) and rendered from the root-editable `compaction_prompt`, which
+must contain `{max_output_tokens}`. The overflow ladder can also build an
+ephemeral, deterministic compaction for one outbound request without
+appending a boundary.
 
 This starts a new KV-cache lineage. The system prompt and tool snapshot stay
 frozen, and the old transcript remains readable in `/chat` and the dock.

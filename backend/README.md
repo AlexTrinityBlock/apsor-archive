@@ -699,8 +699,25 @@ newest-first until the rendered entry fits. The overflow ladder can build one of
 these bounded compactions for a single outbound request without appending a
 boundary or touching the stored transcript.
 
-`POST .../compact` builds the same deterministic summary manually (`reason:
-"manual"`, `auto: false`) without a provider call. `POST .../clear` appends
+Every stored compaction (threshold, provider-overflow retry, and manual)
+asks the account's auxiliary model for the `<summary>` text
+(`domain/compaction_summary_domain.py`: an English instruction that stresses
+recording every intermediate result densely and completely, filling the
+summary share and keeping the previous summary's results; the model writes in
+the user's dominant language). The input is the compacted entries (user and
+assistant text, tool calls, tool results clipped to 3,000 characters, newest
+kept first within 150,000 characters) plus the previous `<summary>`. The call
+goes through `complete_brief` on the auxiliary slot wrapped in
+`MeteredTextGenerator`, with an output cap sized from the summary share and a
+hard, marked character clip. Missing model, quota, provider error, a
+90-second timeout, or an empty answer fall back to the deterministic summary;
+`data.summary_source` (`auxiliary_model` | `deterministic`),
+`data.summary_fallback`, `data.summary_model`, and `data.summary_truncated`
+record the path. No session is open during the call, the entry is stored once,
+and the ephemeral overflow-ladder compaction stays deterministic.
+
+`POST .../compact` builds a manual compaction the same way (`reason:
+"manual"`, `auto: false`). `POST .../clear` appends
 `pi.reset` with a self `head_entry_id`, empty provider messages, and `data:
 {"reason": "manual_clear"}`. Operation ids are `compactAgentConversation` and
 `clearAgentConversation`. Clear preserves every transcript row while starting an

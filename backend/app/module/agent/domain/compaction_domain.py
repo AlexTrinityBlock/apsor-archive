@@ -9,7 +9,7 @@ future requests without rewriting any immutable row.
 import json
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from string import Formatter
 from typing import Any
@@ -387,6 +387,9 @@ def build_compaction_draft(
     target_tokens: int | None = None,
     chars_per_token: float = CHARS_PER_ESTIMATED_TOKEN,
     request_log: Sequence[TranscriptEntry] | None = None,
+    model_summary: str | None = None,
+    model_summary_entry_ids: Sequence[int] | None = None,
+    summary_meta: Mapping[str, Any] | None = None,
 ) -> EntryDraft:
     """Build the provider message and UI data for one compaction entry.
 
@@ -408,22 +411,39 @@ def build_compaction_draft(
     is set, whole items are kept newest-first until the rendered entry fits the
     budget, and the summary and carry line share the derived character cap.
     Omitting it preserves the original threshold-compaction output exactly.
+
+    ``model_summary`` replaces the deterministic summary lines with the
+    auxiliary model's text (already fitted by the caller; clipped here again
+    as a backstop) for a persisted compaction without ``target_tokens``.
+    ``summary_meta`` (the summary source, a fallback reason, the model name) is
+    merged into ``data``. The request log and the latest request stay
+    mechanical either way.
     """
     compactable = compactable_context_entries(entries)
     requests = _user_request_entries(entries if request_log is None else request_log)
     last_user_entry = requests[-1] if requests else None
     earlier_requests = requests[:-1]
+    source_entry_ids: list[int] | None = None
     if target_tokens is None:
-        selected = compactable[-MAX_SUMMARY_ITEMS:]
-        omitted = len(compactable) - len(selected)
-        lines: list[str] = []
-        if omitted > 0:
-            lines.append(f"[{omitted} earlier entries omitted]")
-        lines.extend(_summary_lines(selected))
-        summary = "\n".join(lines)
-        if not summary:
-            summary = "No active conversation content to compact."
-        summary = clip(summary, max_summary_chars)
+        if model_summary is not None:
+            selected = []
+            source_entry_ids = list(
+                model_summary_entry_ids
+                if model_summary_entry_ids is not None
+                else [entry.id for entry in compactable]
+            )
+            summary = clip(model_summary, max_summary_chars)
+        else:
+            selected = compactable[-MAX_SUMMARY_ITEMS:]
+            omitted = len(compactable) - len(selected)
+            lines: list[str] = []
+            if omitted > 0:
+                lines.append(f"[{omitted} earlier entries omitted]")
+            lines.extend(_summary_lines(selected))
+            summary = "\n".join(lines)
+            if not summary:
+                summary = "No active conversation content to compact."
+            summary = clip(summary, max_summary_chars)
         last_user_text = (
             clip(_request_text(last_user_entry), max_last_user_chars)
             if last_user_entry is not None
@@ -493,8 +513,13 @@ def build_compaction_draft(
             "last_user_entry_id": (last_user_entry.id if last_user_entry is not None else None),
             "user_request_entry_ids": listed,
             "user_request_count": len(earlier_requests),
-            "source_entry_ids": [entry.id for entry in selected],
+            "source_entry_ids": (
+                source_entry_ids
+                if source_entry_ids is not None
+                else [entry.id for entry in selected]
+            ),
             "auto": auto,
+            **(dict(summary_meta) if summary_meta else {}),
         },
     )
 
