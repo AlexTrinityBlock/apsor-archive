@@ -34,7 +34,7 @@ const PRESETS: FileIndexPresetSchema[] = [
     chunk_unit: "tokens",
     chunk_size: 256,
     chunk_overlap: 32,
-    file_search_top_k: 15,
+    file_search_top_k: 30,
     profile_key: "tokens:256:32:c1+e1",
   },
   {
@@ -88,7 +88,7 @@ describe("file index utils", () => {
       chunk_unit: "tokens",
       chunk_size: 256,
       chunk_overlap: 32,
-      file_search_top_k: 15,
+      file_search_top_k: 30,
     });
     expect(draftEquals(precise, valuesFromDraft(precise))).toBe(true);
     expect(draftFromValues(valuesFromDraft(precise))).toEqual(precise);

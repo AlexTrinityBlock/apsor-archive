@@ -6,7 +6,7 @@ Create Date: 2026-12-01 10:00:00.000000
 
 * ``file_index_config`` (global, read-all/root-write) holds the file chunking
   profile and the number of file passages a search returns. It is seeded
-  with the ``precise`` preset (256 estimated tokens, 32 overlap, top 15).
+  with the ``precise`` preset (256 estimated tokens, 32 overlap, top 30).
 * ``ingest_config`` loses ``chunk_target_chars``/``chunk_overlap_chars``: the
   chunk shape now lives only in ``file_index_config``.
 * ``file.chunk_profile`` records the profile each file version was chunked
@@ -77,7 +77,7 @@ def _create_config_table() -> None:
     op.execute(
         "INSERT INTO file_index_config "
         "(id, preset, chunk_unit, chunk_size, chunk_overlap, file_search_top_k) "
-        "VALUES (1, 'precise', 'tokens', 256, 32, 15)"
+        "VALUES (1, 'precise', 'tokens', 256, 32, 30)"
     )
     op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON file_index_config TO {APP_ROLE}")
     op.execute("ALTER TABLE file_index_config ENABLE ROW LEVEL SECURITY")

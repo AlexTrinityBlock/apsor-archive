@@ -115,7 +115,7 @@ def test_reassembly_without_a_known_profile_joins_safely() -> None:
 
 def test_profile_validation_and_keys() -> None:
     assert DEFAULT_PROFILE.preset == "precise"
-    assert DEFAULT_PROFILE.values() == ("tokens", 256, 32, 15)
+    assert DEFAULT_PROFILE.values() == ("tokens", 256, 32, 30)
     assert preset_profile("balanced").values() == ("tokens", 256, 32, 8)
     assert DEFAULT_PROFILE.profile_key == preset_profile("balanced").profile_key == TOKENS_KEY
     assert LEGACY_PROFILE.profile_key == LEGACY_KEY
@@ -137,7 +137,7 @@ def test_profile_validation_and_keys() -> None:
             chunk_unit="tokens",
             chunk_size=512,
             chunk_overlap=32,
-            file_search_top_k=15,
+            file_search_top_k=30,
         )
 
 
@@ -184,11 +184,11 @@ class _Services:
 def test_search_limits_follow_the_frozen_tools_version() -> None:
     omitted = SearchKnowledgeArgs(query="harbour")
     explicit = SearchKnowledgeArgs(query="harbour", result_number=5)
-    services = cast(Any, _Services(file_search_top_k=15))
+    services = cast(Any, _Services(file_search_top_k=30))
     assert file_top_k_configured("archive-tools-v28")
     assert not file_top_k_configured("archive-tools-v27")
-    assert _search_limits(omitted, services, "archive-tools-v28") == (8, 15)
-    assert _search_limits(omitted, services, None) == (8, 15)
+    assert _search_limits(omitted, services, "archive-tools-v28") == (8, 30)
+    assert _search_limits(omitted, services, None) == (8, 30)
     assert _search_limits(omitted, services, "archive-tools-v27") == (8, 8)
     assert _search_limits(explicit, services, "archive-tools-v28") == (5, 5)
     assert _search_limits(omitted, cast(Any, _Services(None)), "archive-tools-v28") == (8, 8)
@@ -197,7 +197,7 @@ def test_search_limits_follow_the_frozen_tools_version() -> None:
 
 def test_search_schema_never_states_the_configured_number() -> None:
     schema = SearchKnowledgeArgs.model_json_schema()["properties"]["result_number"]
-    assert "15" not in schema["description"]
+    assert "30" not in schema["description"]
     assert schema.get("default") is None
 
 
@@ -210,7 +210,7 @@ def _put_profile(client: TestClient, preset: str, **values: Any) -> dict[str, An
             "chunk_unit": "tokens",
             "chunk_size": 256,
             "chunk_overlap": 32,
-            "file_search_top_k": 15,
+            "file_search_top_k": 30,
         },
         "balanced": {
             "chunk_unit": "tokens",
@@ -294,7 +294,7 @@ def test_settings_read_for_everyone_write_for_root(
             "chunk_unit": "tokens",
             "chunk_size": 512,
             "chunk_overlap": 32,
-            "file_search_top_k": 15,
+            "file_search_top_k": 30,
         },
     )
     assert mismatched.status_code == 400

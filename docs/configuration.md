@@ -561,7 +561,7 @@ reads it; only root changes it, under **Settings → Search index**.
 
 | Preset | Unit | Size / overlap | File passages per search |
 |---|---|---|---|
-| `precise` (default, "Recommended") | estimated tokens | 256 / 32 | 15 |
+| `precise` (default, "Recommended") | estimated tokens | 256 / 32 | 30 |
 | `balanced` | estimated tokens | 256 / 32 | 8 |
 | `legacy` | characters | 4,000 / 500 | 8 |
 | `custom` | tokens 64–2,048 or characters 1,000–20,000 | overlap 0 to half the size | 1–30 |

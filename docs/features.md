@@ -158,7 +158,7 @@ examples use explicit parameters; the HTTP server defaults are
 files keep their chunk boundaries until their owner rebuilds the index. Past conversation messages use a separate fixed window: 256
 characters with a 32-character overlap (stride 224). The agent's tool schemas
 choose their own defaults, such as `day_range=7`; from `archive-tools-v28` an
-omitted `result_number` returns the configured number of file passages (15 by
+omitted `result_number` returns the configured number of file passages (30 by
 default) and 8 memories and summaries, while earlier conversations keep 8 for
 every kind.
 `history_message` takes the `id` shown on a `<history_message>` search hit and

@@ -120,7 +120,7 @@ class _PresetValues:
 
 
 PRESETS: Final[dict[str, _PresetValues]] = {
-    PRESET_PRECISE: _PresetValues("tokens", 256, 32, 15),
+    PRESET_PRECISE: _PresetValues("tokens", 256, 32, 30),
     PRESET_BALANCED: _PresetValues("tokens", 256, 32, 8),
     PRESET_LEGACY: _PresetValues("chars", 4_000, 500, LEGACY_TOP_K),
 }
