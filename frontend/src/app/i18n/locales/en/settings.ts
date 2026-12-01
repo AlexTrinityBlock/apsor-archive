@@ -132,12 +132,16 @@ export const settings = {
     fieldCleanupIntervalUnit: "seconds",
     fieldCleanupIntervalHint:
       "How often the worker checks for expired staged images. Default 900 seconds.",
-    fieldSummaryCharsLabel: "Summary chars",
-    fieldSummaryCharsUnit: "chars",
-    fieldSummaryCharsHint: "Size reserved for the folded-turn summary.",
-    fieldLastUserCharsLabel: "Last user input chars",
-    fieldLastUserCharsUnit: "chars",
-    fieldLastUserCharsHint: "Most recent user message kept verbatim.",
+    compactionBudgetLabel: "Summary size for long chats",
+    compactionBudgetValue: "{chars} characters",
+    compactionBudgetHint:
+      "How much room the condensed summary of a long chat may take in total. {min} to {max} characters; default {default}.",
+    compactionShareLabel: "Room kept for the latest message",
+    compactionShareValue: "{percent}% · {chars} characters",
+    compactionShareHint:
+      "The part of that room that keeps the most recent message word for word. {min}% to {max}%; default {default}%.",
+    compactionBudgetSummary:
+      "When a long chat is condensed, the latest message keeps up to {latest} characters word for word. Earlier requests get {requests} characters and the summary of the conversation gets {summary}. Anything longer is shortened and marked, so the assistant can look up the full text.",
     fieldCompactionMaxOutputLabel: "Compaction output cap",
     fieldCompactionMaxOutputUnit: "tokens",
     fieldCompactionMaxOutputHint:

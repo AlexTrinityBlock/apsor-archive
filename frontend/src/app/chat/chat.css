@@ -1708,7 +1708,7 @@
 }
 
 .context-card__last {
-  max-height: 110px;
+  max-height: 220px;
   margin-top: 2px;
   overflow: auto;
   color: var(--mono-ink);
@@ -1721,28 +1721,6 @@
 .context-card__details {
   margin-top: 7px;
   border-top: 0.7px dashed var(--mono-grid);
-}
-
-.context-card__summary-row {
-  display: flex;
-  min-width: 0;
-  align-items: flex-start;
-  gap: 4px;
-  margin-top: 7px;
-  border-top: 0.7px dashed var(--mono-grid);
-}
-
-.context-card__summary-row .context-card__details {
-  min-width: 0;
-  flex: 1;
-  margin-top: 0;
-  border-top: 0;
-}
-
-.context-card__summary-copy {
-  flex: none;
-  margin-top: 1px;
-  white-space: nowrap;
 }
 
 .context-card__details summary {
@@ -1769,18 +1747,46 @@
   transform: rotate(180deg);
 }
 
-.context-card__summary {
-  max-height: 260px;
-  margin-top: 6px;
-  padding: 7px 9px;
-  overflow: auto;
-  color: var(--mono-l2);
-  background: var(--mono-card-bg);
-  border: 0.7px solid var(--mono-grid);
+/* Every part the model receives stays reachable: long parts scroll, nothing
+   is visually clipped. */
+.context-card__truncated {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  color: var(--accent-seal-deep);
+  border: 0.7px solid currentColor;
   border-radius: 3px;
+  font-size: 8px;
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+
+.context-card__requests {
+  max-height: 320px;
+  margin: 6px 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.context-card__requests li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 0;
+  border-bottom: 0.7px dotted var(--mono-grid);
+}
+
+.context-card__request-head {
+  color: var(--mono-muted);
   font-family: var(--mono-font-mono);
-  font-size: 9.5px;
-  line-height: 1.55;
+  font-size: 8.5px;
+}
+
+.context-card__request-text {
+  color: var(--mono-ink);
+  font-size: 10.5px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }

@@ -163,7 +163,7 @@ def test_agent_status_without_children_is_self_closing() -> None:
 
 def test_frozen_system_prompt_explains_every_status_attribute_once() -> None:
     data = build_system_data(provider="fake", model="fake-model", sections=[])
-    assert data["prompt_version"] == PROMPT_VERSION == "archive-agent-v30"
+    assert data["prompt_version"] == PROMPT_VERSION == "archive-agent-v31"
     guide = next(s for s in data["sections"] if s["name"] == AGENT_STATUS_SECTION_NAME)
     assert guide["title"] == "The <agent_status> block"
     full = render_agent_status(

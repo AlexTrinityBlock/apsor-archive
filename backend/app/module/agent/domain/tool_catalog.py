@@ -86,7 +86,15 @@ from app.module.agent.domain.tool_args import (
 # v30 adds the curiosity rule to the seeded Instructions: look things up even
 # when you think you know, go one step further after a find, and treat this
 # archive as a new context instead of relying on assumptions.
-PROMPT_VERSION = "archive-agent-v30"
+# v31 makes the tool descriptions the single source of truth for tool
+# mechanics: the seeded Instructions and Examples no longer name arguments
+# (objective/query, supersedes, show_user_file/show_user_memory, read_image,
+# grep, chunk_range, message_range) or show argument JSON, and keep only the
+# behaviour (show a viewer card, look at the picture itself, read the
+# neighbouring text before answering). The compaction lines describe the new
+# <compaction> layout: every earlier user request in order, the summary, and
+# the latest user request verbatim (migration a6c2e8f4d1b7).
+PROMPT_VERSION = "archive-agent-v31"
 # v6 replaced web_fetch's line-offset pagination with server-defined pages. v7
 # makes ``objective`` a required web_search field in the model-facing schema
 # while keeping it optional on the validation model, so conversations frozen on

@@ -10,12 +10,12 @@ from app.module.agent.domain.agent_domain import (
     AUTO_COMPACTION_ENABLED,
     CHAT_ATTACHMENT_CLEANUP_INTERVAL_SECONDS,
     CHAT_ATTACHMENT_STAGED_TTL_HOURS,
+    COMPACTION_BUDGET_CHARS,
+    COMPACTION_LAST_USER_PERCENT,
     COMPACTION_MAX_OUTPUT_TOKENS,
     COMPACTION_THRESHOLD_TOKENS,
     CONTEXT_WINDOW_TOKENS,
     DEFAULT_COMPACTION_PROMPT,
-    MAX_COMPACTION_LAST_USER_CHARS,
-    MAX_COMPACTION_SUMMARY_CHARS,
     MAX_PAGE_CONTEXT_CHARS,
     MAX_PARALLEL_TOOLS,
     MAX_PLOT_BYTES,
@@ -59,12 +59,12 @@ class AgentConfigModel(Base):
             name="max_page_context_chars_range",
         ),
         CheckConstraint(
-            "max_compaction_summary_chars BETWEEN 1000 AND 20000",
-            name="max_compaction_summary_chars_range",
+            "compaction_budget_chars BETWEEN 8000 AND 40000",
+            name="compaction_budget_chars_range",
         ),
         CheckConstraint(
-            "max_compaction_last_user_chars BETWEEN 500 AND 10000",
-            name="max_compaction_last_user_chars_range",
+            "compaction_last_user_percent BETWEEN 10 AND 70",
+            name="compaction_last_user_percent_range",
         ),
         CheckConstraint(
             "compaction_max_output_tokens BETWEEN 256 AND 16384",
@@ -143,17 +143,19 @@ class AgentConfigModel(Base):
         default=MAX_PAGE_CONTEXT_CHARS,
         server_default=text(str(MAX_PAGE_CONTEXT_CHARS)),
     )
-    max_compaction_summary_chars: Mapped[int] = mapped_column(
+    # Total characters of one compaction entry and the percent of it kept
+    # verbatim for the latest user request (``split_compaction_budget``).
+    compaction_budget_chars: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
-        default=MAX_COMPACTION_SUMMARY_CHARS,
-        server_default=text(str(MAX_COMPACTION_SUMMARY_CHARS)),
+        default=COMPACTION_BUDGET_CHARS,
+        server_default=text(str(COMPACTION_BUDGET_CHARS)),
     )
-    max_compaction_last_user_chars: Mapped[int] = mapped_column(
+    compaction_last_user_percent: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
-        default=MAX_COMPACTION_LAST_USER_CHARS,
-        server_default=text(str(MAX_COMPACTION_LAST_USER_CHARS)),
+        default=COMPACTION_LAST_USER_PERCENT,
+        server_default=text(str(COMPACTION_LAST_USER_PERCENT)),
     )
     model_escalation_enabled: Mapped[bool] = mapped_column(
         Boolean,

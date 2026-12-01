@@ -74,8 +74,40 @@ COMPACTION_THRESHOLD_TOKENS = 75_000
 # Tool output stays on its own, smaller budget: every tool result is clipped
 # independently, with no turn-wide result budget.
 MAX_TOOL_RESULT_CHARS = 100_000
-MAX_COMPACTION_SUMMARY_CHARS = 6_000
-MAX_COMPACTION_LAST_USER_CHARS = 4_000
+# One compaction entry is sized by a single character budget. A share of it is
+# reserved for the latest user request, copied verbatim; of the remainder one
+# third goes to the log of earlier requests and two thirds to the summary of
+# earlier turns.
+# The defaults give the latest request 10,000 characters (40% of 25,000) and
+# the request log 5,000 and the summary 10,000 (the owner's default: 10,000
+# characters of summary output and 10,000 of verbatim latest request). Root edits both on the agent
+# runtime settings; the bounds below match the ``agent_config`` CHECKs.
+COMPACTION_BUDGET_CHARS = 25_000
+MIN_COMPACTION_BUDGET_CHARS = 8_000
+MAX_COMPACTION_BUDGET_CHARS = 40_000
+COMPACTION_LAST_USER_PERCENT = 40
+MIN_COMPACTION_LAST_USER_PERCENT = 10
+MAX_COMPACTION_LAST_USER_PERCENT = 70
+
+
+def split_compaction_budget(budget_chars: int, last_user_percent: int) -> tuple[int, int, int]:
+    """Return ``(latest request, request log, summary)`` character caps.
+
+    The latest request gets ``last_user_percent`` of the budget (rounded down);
+    the request log gets a third of the remainder (rounded down) and the summary
+    the rest, so the three caps always add up to the budget exactly.
+    """
+    last_user = budget_chars * last_user_percent // 100
+    remainder = budget_chars - last_user
+    requests = remainder // 3
+    return last_user, requests, remainder - requests
+
+
+(
+    MAX_COMPACTION_LAST_USER_CHARS,
+    MAX_COMPACTION_REQUESTS_CHARS,
+    MAX_COMPACTION_SUMMARY_CHARS,
+) = split_compaction_budget(COMPACTION_BUDGET_CHARS, COMPACTION_LAST_USER_PERCENT)
 # Provider reasoning is display-only telemetry. It is bounded once on the path
 # into the transcript so a long or repeated thinking stream cannot inflate an
 # entry; the provider-facing message never contains it.

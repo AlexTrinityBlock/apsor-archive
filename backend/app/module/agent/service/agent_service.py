@@ -58,6 +58,21 @@ from app.module.agent.domain.compaction_domain import (
     estimate_provider_context_tokens,
     render_compaction_prompt,
 )
+from app.module.agent.domain.compaction_summary_domain import (
+    COMPACTION_SUMMARY_TIMEOUT_SECONDS,
+    FALLBACK_EMPTY,
+    FALLBACK_NOT_CONFIGURED,
+    FALLBACK_NOTHING_TO_SUMMARIZE,
+    FALLBACK_PROVIDER_ERROR,
+    FALLBACK_TIMEOUT,
+    SUMMARY_SOURCE_DETERMINISTIC,
+    SUMMARY_SOURCE_MODEL,
+    CompactionSummaryUnavailableError,
+    fit_model_summary,
+    summarizer_input,
+    summarizer_max_tokens,
+    summarizer_system_prompt,
+)
 from app.module.agent.domain.companion_context_domain import (
     CompanionTurnContext,
     render_contributions,
@@ -125,6 +140,9 @@ from app.module.agent.protocol.chat_generator_protocol import (
     ChatGeneratorProtocol,
     ChatResult,
     ChatToolCall,
+)
+from app.module.agent.protocol.compaction_summarizer_protocol import (
+    CompactionSummarizerProtocol,
 )
 from app.module.agent.protocol.companion_protocol import (
     CompanionContextContributorProtocol,
@@ -330,8 +348,14 @@ class AgentService:
         companion_handoff: CompanionHandoffProtocol | None = None,
         tool_images: ToolImageServiceProtocol | None = None,
         vision_override: bool | None = None,
+        compaction_summarizer: CompactionSummarizerProtocol | None = None,
+        compaction_summary_timeout_seconds: float = COMPACTION_SUMMARY_TIMEOUT_SECONDS,
     ) -> None:
         self.repository = repository
+        # Writes the summary of a persisted compaction on the account's
+        # auxiliary endpoint; None (or any failure) keeps the deterministic one.
+        self.compaction_summarizer = compaction_summarizer
+        self.compaction_summary_timeout_seconds = compaction_summary_timeout_seconds
         # Re-materializes the images earlier image read_file results showed. The
         # endpoint row's explicit image-input setting (None = automatic) is
         # combined with the current model at every step, so an escalated model
@@ -803,7 +827,10 @@ class AgentService:
         if contributions:
             data["companion_context"] = render_contributions(contributions)
             data["companion_context_ids"] = [item.id for item in contributions]
-        compaction_draft = await self._auto_compaction_draft(conversation_id)
+        compaction_draft = await self._auto_compaction_draft(
+            conversation_id,
+            request_id=payload.request_id,
+        )
         page_context_draft, page_context_key = _page_context_draft(
             payload.page_context,
             max_chars=self.config.max_page_context_chars,
@@ -880,11 +907,12 @@ class AgentService:
         self,
         conversation_id: int,
     ) -> AgentEntrySchema:
-        """Append a deterministic manual compaction boundary.
+        """Append a manual compaction boundary.
 
-        The summary is built from the current active context; no provider call is
-        made. The new entry points its head at itself, which starts a new context
-        and KV-cache segment without changing any earlier row. An empty active
+        The summary is written from the current active context by the
+        auxiliary model, or deterministically when that is unavailable. The
+        new entry points its head at itself, which starts a new context and
+        KV-cache segment without changing any earlier row. An empty active
         context still yields a small explicit entry instead of an error.
         """
         conversation = await self.repository.get_conversation(conversation_id)
@@ -892,11 +920,14 @@ class AgentService:
             raise AgentConversationNotFoundError(conversation_id)
         if conversation.status != "active":
             raise AgentConversationArchivedError(conversation_id)
+        # Refuse a busy conversation before the auxiliary summary is paid for;
+        # the append repeats the check under the conversation lock.
+        await self.repository.ensure_run_can_begin(conversation_id, request_id=None)
         rows = await self.repository.load_context_entries(
             conversation_id,
             cutoff_entry_id=None,
         )
-        draft = self._compaction_draft(
+        draft = await self._persisted_compaction_draft(
             _transcript_from_rows(rows),
             reason="manual",
             auto=False,
@@ -929,6 +960,8 @@ class AgentService:
     async def _auto_compaction_draft(
         self,
         conversation_id: int,
+        *,
+        request_id: str | None = None,
     ) -> EntryDraft | None:
         """Return a compaction draft when the active context crosses the limit.
 
@@ -953,7 +986,14 @@ class AgentService:
             chars_per_token=self._chars_per_token(),
         ) <= self.config.compaction_threshold_tokens:
             return None
-        return self._compaction_draft(
+        # The summary may be a metered auxiliary-model call of up to the
+        # timeout; do not spend it on a turn the append would refuse (a run is
+        # still active, or this request id was already accepted).
+        await self.repository.ensure_run_can_begin(
+            conversation_id,
+            request_id=request_id,
+        )
+        return await self._persisted_compaction_draft(
             transcript,
             reason="auto_context_threshold",
             auto=True,
@@ -1198,11 +1238,15 @@ class AgentService:
         earlier = active[:current_user_index]
         if not compactable_context_entries(earlier):
             return None
+        current_user_id = active[current_user_index].id
         draft = self._compaction_draft(
             earlier,
             reason="forced_context_budget",
             auto=True,
             target_tokens=target_tokens,
+            # Earlier requests reach back past older compaction boundaries; the
+            # current request follows the summary in full.
+            request_log=[entry for entry in transcript if entry.id < current_user_id],
         )
         system_entries = [
             entry for entry in transcript if entry.kind == KIND_SYSTEM
@@ -1222,6 +1266,78 @@ class AgentService:
             messages=[*compaction_messages, *tail_context.messages],
         )
 
+    async def _persisted_compaction_draft(
+        self,
+        transcript: Sequence[TranscriptEntry],
+        *,
+        reason: str,
+        auto: bool,
+    ) -> EntryDraft:
+        """Build a compaction that will be stored, its summary by the aux model.
+
+        The auxiliary model writes only the ``<summary>``, sized to the
+        summary share of the compaction budget and hard-clipped to it; the
+        request log and the verbatim latest request stay mechanical. Any
+        failure (no auxiliary model, allowance used up, provider error,
+        timeout, empty answer) falls back to the deterministic summary, so
+        compaction never fails. ``data.summary_source`` records the path and
+        ``data.summary_fallback`` the reason. No database session is open
+        during the provider call: the repository reads and writes in their
+        own short transactions before and after it.
+        """
+        meta: dict[str, Any] = {"summary_source": SUMMARY_SOURCE_DETERMINISTIC}
+        summarizer = self.compaction_summarizer
+        compactable = compactable_context_entries(transcript)
+        if summarizer is None:
+            meta["summary_fallback"] = FALLBACK_NOT_CONFIGURED
+        elif not compactable:
+            meta["summary_fallback"] = FALLBACK_NOTHING_TO_SUMMARIZE
+        else:
+            max_chars = self.config.max_compaction_summary_chars
+            prompt, entry_ids = summarizer_input(compactable)
+            try:
+                text = await asyncio.wait_for(
+                    summarizer.summarize(
+                        summarizer_system_prompt(max_chars),
+                        prompt,
+                        max_tokens=summarizer_max_tokens(max_chars),
+                    ),
+                    timeout=self.compaction_summary_timeout_seconds,
+                )
+            except CompactionSummaryUnavailableError as exc:
+                meta["summary_fallback"] = exc.reason
+            except TimeoutError:
+                meta["summary_fallback"] = FALLBACK_TIMEOUT
+            except Exception:
+                logger.warning(
+                    "Compaction summary fell back to the deterministic summary",
+                    exc_info=True,
+                )
+                meta["summary_fallback"] = FALLBACK_PROVIDER_ERROR
+            else:
+                summary, truncated = fit_model_summary(text, max_chars)
+                if not summary:
+                    meta["summary_fallback"] = FALLBACK_EMPTY
+                else:
+                    return build_compaction_draft(
+                        transcript,
+                        reason=reason,
+                        auto=auto,
+                        max_summary_chars=max_chars,
+                        max_last_user_chars=self.config.max_compaction_last_user_chars,
+                        max_requests_chars=self.config.max_compaction_requests_chars,
+                        model_summary=summary,
+                        model_summary_entry_ids=entry_ids,
+                        summary_meta={
+                            "summary_source": SUMMARY_SOURCE_MODEL,
+                            "summary_model": summarizer.model_name,
+                            "summary_truncated": truncated,
+                        },
+                    )
+        draft = self._compaction_draft(transcript, reason=reason, auto=auto)
+        base = draft.data if isinstance(draft.data, dict) else {}
+        return replace(draft, data={**base, **meta})
+
     def _compaction_draft(
         self,
         transcript: Sequence[TranscriptEntry],
@@ -1229,11 +1345,12 @@ class AgentService:
         reason: str,
         auto: bool,
         target_tokens: int | None = None,
+        request_log: Sequence[TranscriptEntry] | None = None,
     ) -> EntryDraft:
         """Build one compaction entry, rendering the prompt only when forced.
 
-        Threshold, manual, and provider-overflow compaction keep the legacy
-        bytes exactly. Overflow-forced compaction additionally renders the
+        Threshold, manual, and provider-overflow compaction render no template.
+        Overflow-forced compaction additionally renders the
         operator's template and states the output cap it derived, because that
         entry is the one created to protect the budget.
         """
@@ -1244,6 +1361,8 @@ class AgentService:
                 auto=auto,
                 max_summary_chars=self.config.max_compaction_summary_chars,
                 max_last_user_chars=self.config.max_compaction_last_user_chars,
+                max_requests_chars=self.config.max_compaction_requests_chars,
+                request_log=request_log,
             )
         chars_per_token = self._chars_per_token()
         draft = build_compaction_draft(
@@ -1252,8 +1371,10 @@ class AgentService:
             auto=auto,
             max_summary_chars=self.config.max_compaction_summary_chars,
             max_last_user_chars=self.config.max_compaction_last_user_chars,
+            max_requests_chars=self.config.max_compaction_requests_chars,
             target_tokens=target_tokens,
             chars_per_token=chars_per_token,
+            request_log=request_log,
         )
         rendered = render_compaction_prompt(
             self.config.compaction_prompt,
@@ -1328,7 +1449,7 @@ class AgentService:
         transcript = _transcript_from_rows(rows)
         if not compactable_context_entries(transcript):
             return None
-        draft = self._compaction_draft(
+        draft = await self._persisted_compaction_draft(
             transcript,
             reason=reason,
             auto=True,

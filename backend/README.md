@@ -612,8 +612,8 @@ replacement rather than a patch.
 | `max_parallel_tools` | 6 | 1–24; `<= max_tool_calls_per_turn` |
 | `max_tool_result_chars` | 100,000 | 1,000–200,000 |
 | `max_page_context_chars` | 6,000 | 500–50,000 |
-| `max_compaction_summary_chars` | 6,000 | 1,000–20,000 |
-| `max_compaction_last_user_chars` | 4,000 | 500–10,000 |
+| `compaction_budget_chars` | 25,000 | 8,000–40,000; total characters of one compaction entry |
+| `compaction_last_user_percent` | 40 | 10–70; share of that budget kept verbatim for the latest user request (10,000 characters by default); of the rest, one third goes to the earlier-request log and two thirds to the summary (5,000 and 10,000 characters by default) |
 | `compaction_prompt` | built-in template | 1–20,000 characters; must contain `{max_output_tokens}`; only the documented placeholders |
 | `compaction_max_output_tokens` | 2,600 | 256–16,384 |
 | `model_escalation_enabled` | `true` | boolean |
@@ -663,11 +663,31 @@ The service appends one `pi.compaction` entry with `head_entry_id` set to its ow
 id. Its provider message is a user-role envelope:
 
 ```xml
-<compaction><last_user_input>...</last_user_input><summary>...</summary></compaction>
+<compaction><user_requests count="2"><request n="1" entry_id="12">...</request>...</user_requests><summary>...</summary><last_user_input label="Latest user request (verbatim)" entry_id="31">...</last_user_input></compaction>
 ```
 
-The summary and last-user text are clipped by the active snapshot's
-`max_compaction_summary_chars` and `max_compaction_last_user_chars`. The same
+The user's requests are carried mechanically, never paraphrased.
+`<user_requests>` lists every earlier user request since the newest reset, in
+order and across earlier compaction boundaries, one whitespace-collapsed line
+each; the per-request cap shrinks from 300 to 60 characters until the list fits
+its share of the budget, and only then are middle requests folded into one
+counted `<omitted_requests count first_entry_id last_entry_id>` (the first and
+newest stay). `<last_user_input>` is the latest request copied verbatim (line
+breaks kept) with the names of attached chat images, clipped with
+`[truncated]` only past its share. One budget sizes the whole entry:
+`compaction_last_user_percent` of `compaction_budget_chars` goes to the latest
+request (10,000 of 25,000 characters by default); of the remainder one third
+goes to the request log and two thirds to the summary (5,000 and 10,000). The
+auxiliary summariser's output cap is the summary share at the CJK estimate
+(1.6 characters per token) plus 50% headroom: 9,375 tokens for 10,000
+characters. A clipped
+`<request>` or `<last_user_input>` carries `truncated="true"` next to its
+`entry_id`, and the seeded Instructions tell the model to read that entry's
+full text from the conversation history (`history_message` reads any entry of
+the current conversation by id) when the clipped meaning is unclear. Stored
+compaction entries are never rewritten; only new compactions use a changed
+budget. An earlier compaction contributes only its summary text. Entry `data` adds `user_request_entry_ids` and
+`user_request_count`. The same
 transaction writes compaction → page context (if the page is reattached) → user,
 all with one `commit_seq` and `by_run_id`. Older entries remain immutable but
 fall outside the new active context.
@@ -682,8 +702,25 @@ newest-first until the rendered entry fits. The overflow ladder can build one of
 these bounded compactions for a single outbound request without appending a
 boundary or touching the stored transcript.
 
-`POST .../compact` builds the same deterministic summary manually (`reason:
-"manual"`, `auto: false`) without a provider call. `POST .../clear` appends
+Every stored compaction (threshold, provider-overflow retry, and manual)
+asks the account's auxiliary model for the `<summary>` text
+(`domain/compaction_summary_domain.py`: an English instruction that stresses
+recording every intermediate result densely and completely, filling the
+summary share and keeping the previous summary's results; the model writes in
+the user's dominant language). The input is the compacted entries (user and
+assistant text, tool calls, tool results clipped to 3,000 characters, newest
+kept first within 150,000 characters) plus the previous `<summary>`. The call
+goes through `complete_brief` on the auxiliary slot wrapped in
+`MeteredTextGenerator`, with an output cap sized from the summary share and a
+hard, marked character clip. Missing model, quota, provider error, a
+90-second timeout, or an empty answer fall back to the deterministic summary;
+`data.summary_source` (`auxiliary_model` | `deterministic`),
+`data.summary_fallback`, `data.summary_model`, and `data.summary_truncated`
+record the path. No session is open during the call, the entry is stored once,
+and the ephemeral overflow-ladder compaction stays deterministic.
+
+`POST .../compact` builds a manual compaction the same way (`reason:
+"manual"`, `auto: false`). `POST .../clear` appends
 `pi.reset` with a self `head_entry_id`, empty provider messages, and `data:
 {"reason": "manual_clear"}`. Operation ids are `compactAgentConversation` and
 `clearAgentConversation`. Clear preserves every transcript row while starting an

@@ -29,6 +29,16 @@ export interface AgentSettingsValuesSchema {
      */
   chat_attachment_staged_ttl_hours: number;
   /**
+     * @minimum 8000
+     * @maximum 40000
+     */
+  compaction_budget_chars: number;
+  /**
+     * @minimum 10
+     * @maximum 70
+     */
+  compaction_last_user_percent: number;
+  /**
      * @minimum 256
      * @maximum 16384
      */
@@ -48,16 +58,6 @@ export interface AgentSettingsValuesSchema {
      * @maximum 2000000
      */
   context_window_tokens: number;
-  /**
-     * @minimum 500
-     * @maximum 10000
-     */
-  max_compaction_last_user_chars: number;
-  /**
-     * @minimum 1000
-     * @maximum 20000
-     */
-  max_compaction_summary_chars: number;
   /**
      * @minimum 500
      * @maximum 50000

@@ -365,8 +365,8 @@ fields are rejected.
 | `max_parallel_tools` | 6 | 1–24 |
 | `max_tool_result_chars` | 100,000 | 1,000–200,000 |
 | `max_page_context_chars` | 6,000 | 500–50,000 |
-| `max_compaction_summary_chars` | 6,000 | 1,000–20,000 |
-| `max_compaction_last_user_chars` | 4,000 | 500–10,000 |
+| `compaction_budget_chars` | 25,000 | 8,000–40,000; total characters of one compaction entry |
+| `compaction_last_user_percent` | 40 | 10–70; share of that budget kept verbatim for the latest user request (10,000 characters by default); of the rest, one third goes to the earlier-request log and two thirds to the summary (5,000 and 10,000 characters by default) |
 | `compaction_prompt` | built-in template | 1–20,000 characters; must contain `{max_output_tokens}` |
 | `compaction_max_output_tokens` | 2,600 | 256–16,384 |
 | `model_escalation_enabled` | `true` | boolean |

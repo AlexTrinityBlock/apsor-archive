@@ -259,4 +259,11 @@ class AgentRepositoryProtocol(Protocol):
 
     async def last_page_context_key(self, conversation_id: int) -> str | None: ...
 
+    async def ensure_run_can_begin(
+        self,
+        conversation_id: int,
+        *,
+        request_id: str | None,
+    ) -> None: ...
+
     async def is_abort_requested(self, conversation_id: int, run_id: int) -> bool: ...
