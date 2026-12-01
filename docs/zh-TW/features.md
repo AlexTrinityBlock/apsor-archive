@@ -124,10 +124,13 @@ Apsor Archive 不是筆記清單。它是一個檢索介面，專為少量而刻
 常駐典藏代理對模型提供十個工具：上述六個加上 `present_resource`、
 `web_search`、`web_fetch` 與 `history_message`。HTTP 範例使用明確參數；HTTP 伺服器預設值為
 `result_number=2`、`chunk_range=1`、`day_range=1`、`path_depth=1` 與
-`memory_range=0`。文字會以約 4,000 字元、500 字元重疊的方式分塊；現有
-檔案會保留其原始分塊邊界，直到重新匯入為止。過去的對話訊息使用另一種
+`memory_range=0`。檔案文字依搜尋索引設定分段（預設為 256 個估算詞元、
+32 個詞元重疊；見 `configuration.md`）；現有檔案會保留其分段邊界，直到擁有者
+重建索引為止。過去的對話訊息使用另一種
 固定視窗：256 字元、32 字元重疊（步幅 224）。代理的工具結構描述會選擇
-自己的預設值，例如 `result_number=8` 與 `day_range=7`。`history_message`
+自己的預設值，例如 `day_range=7`；自 `archive-tools-v28` 起，省略
+`result_number` 時會取回設定的檔案段落數（預設 15）以及 8 筆記憶與摘要，
+先前的對話則每種來源都維持 8。`history_message`
 接受 `<history_message>` 搜尋命中結果上顯示的 `id`，並傳回完整訊息加上
 有上限的相鄰訊息；或者搭配 `grep`，在過去的對話中尋找文字（見下文）。對於外部的 LLM
 呼叫者，另有一個 `/api/v1/tools/*`  façade 會將相同的服務呈現為精簡的
