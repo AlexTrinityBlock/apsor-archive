@@ -1,0 +1,452 @@
+"""The dedicated worker's file-index rebuild loop.
+
+Each cycle settles cancellations nobody holds, requeues expired leases, and
+claims at most one queued job in a maintenance session (ids only). The job
+then runs file by file in its owner's RLS session, never holding a session
+across a model or embedding call:
+
+1. **Plan** (owner session, short): cancel check, next target file after the
+   cursor, and that file's current chunk texts.
+2. **Chunk and contextualize** (no session): rebuild the text from the old
+   chunks (``reassemble_chunks``), re-chunk it with the job's profile, and ask
+   the account's auxiliary model for contexts.
+3. **Stage** (owner session, committed per embedding batch): write the new
+   chunks through ``IndexerService`` with ``is_current=false`` and the job id;
+   every search ignores them.
+4. **Swap** (owner session, one short transaction): lock the file; if it is
+   still current, replace its current chunks with the staged rows and stamp
+   ``file.chunk_profile``; otherwise discard the staged rows.
+
+Search keeps working throughout: every file is wholly old or wholly new. A
+spent chat or embedding allowance pauses the job before the file is touched;
+the owner resumes it later. Logs carry ids and counts only.
+"""
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import timedelta
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.infrastructure.database.session import Database, commit_and_reapply
+from app.module.knowledge.domain.chunking_domain import (
+    ChunkDraft,
+    ChunkUnit,
+    chunk_text,
+    reassemble_chunks,
+)
+from app.module.knowledge.domain.file_index_domain import parse_profile_key, profile_key
+from app.module.knowledge.model.chunk_model import SOURCE_FILE
+from app.module.knowledge.model.file_index_model import (
+    REBUILD_CANCELLED,
+    REBUILD_CANCELLING,
+    REBUILD_COMPLETED,
+    REBUILD_FAILED,
+    REBUILD_PAUSED,
+    REBUILD_RUNNING,
+)
+from app.module.knowledge.protocol.cache_protocol import CacheProtocol
+from app.module.knowledge.protocol.chunk_repository_protocol import ChunkRepositoryProtocol
+from app.module.knowledge.protocol.file_index_protocol import (
+    FileIndexJobQueueFactory,
+    FileIndexRepositoryProtocol,
+)
+from app.module.knowledge.service.cache_keys import user_version_scope
+from app.module.knowledge.service.chunk_contextualizer import ChunkContextualizer
+from app.module.knowledge.service.indexer_service import IndexerService
+from app.shared.time import utcnow
+
+logger = logging.getLogger(__name__)
+
+LEASE = timedelta(minutes=10)
+HEARTBEAT_SECONDS = 60.0
+
+PAUSE_CHAT_ALLOWANCE = "chat_allowance"
+PAUSE_EMBEDDING_ALLOWANCE = "embedding_allowance"
+FAIL_PROFILE = "target_profile_unsupported"
+FAIL_INTERNAL = "internal_error"
+
+
+@dataclass
+class RebuildTools:
+    """One owner's collaborators, bound to one session."""
+
+    repository: FileIndexRepositoryProtocol
+    chunk_repository: ChunkRepositoryProtocol
+    indexer: IndexerService
+    contextualizer: ChunkContextualizer | None
+    embedding_allowed: Callable[[int], Awaitable[bool]] | None = None
+
+
+RebuildToolsFactory = Callable[[AsyncSession, int], Awaitable[RebuildTools]]
+
+
+# ``_plan_next`` result: the cursor moved past a vanished file; plan again.
+_AGAIN = object()
+
+
+@dataclass(frozen=True)
+class _FilePlan:
+    job_id: int
+    file_id: int
+    path: str
+    contents: tuple[str, ...]
+    source_unit: ChunkUnit | None
+    source_overlap: int | None
+    target_key: str
+    unit: ChunkUnit
+    size: int
+    overlap: int
+
+
+class FileIndexRebuildWorker:
+    """Claim queued rebuilds and run them one file at a time."""
+
+    def __init__(
+        self,
+        *,
+        database: Database,
+        tools: RebuildToolsFactory,
+        queue: FileIndexJobQueueFactory,
+        cache: CacheProtocol | None,
+        max_chunks_per_file: int,
+        poll_seconds: float = 5.0,
+        lease: timedelta = LEASE,
+        heartbeat_seconds: float = HEARTBEAT_SECONDS,
+    ) -> None:
+        self.database = database
+        self.tools = tools
+        self.queue = queue
+        self.cache = cache
+        self.max_chunks_per_file = max(1, max_chunks_per_file)
+        self.poll_seconds = max(0.1, poll_seconds)
+        self.lease = lease
+        self.heartbeat_seconds = heartbeat_seconds
+
+    # --- loop ----------------------------------------------------------------
+
+    async def run_forever(self, stop_event: asyncio.Event | None = None) -> None:
+        logger.info("file index rebuild worker started")
+        while stop_event is None or not stop_event.is_set():
+            processed = False
+            try:
+                processed = await self.run_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("file index rebuild cycle failed")
+            if processed:
+                await asyncio.sleep(0)
+                continue
+            if stop_event is None:
+                await asyncio.sleep(self.poll_seconds)
+                continue
+            with suppress(TimeoutError):
+                await asyncio.wait_for(stop_event.wait(), timeout=self.poll_seconds)
+
+    async def run_once(self) -> bool:
+        """Settle, recover, and process at most one job; return whether one ran."""
+        now = utcnow()
+        async with self.database.maintenance_session() as session:
+            queue = self.queue(session)
+            cancelling = await queue.cancelling_jobs(now)
+            await queue.recover_stale(now)
+        for job_id, user_id, role in cancelling:
+            await self._settle_cancel(job_id, user_id, role)
+        async with self.database.maintenance_session() as session:
+            claimed = await self.queue(session).claim(utcnow(), self.lease)
+        if claimed is None:
+            return False
+        job_id, user_id, role = claimed
+        heartbeat = asyncio.create_task(self._heartbeat(job_id, user_id, role))
+        try:
+            await self.process(job_id, user_id, role)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("file index rebuild failed job_id=%s user_id=%s", job_id, user_id)
+            await self._finish(job_id, user_id, role, REBUILD_FAILED, FAIL_INTERNAL)
+        finally:
+            heartbeat.cancel()
+            with suppress(asyncio.CancelledError):
+                await heartbeat
+        return True
+
+    async def drain(self, max_jobs: int = 20) -> int:
+        """Run queued jobs until none is left (tests and one-off runs)."""
+        ran = 0
+        for _ in range(max(1, max_jobs)):
+            if not await self.run_once():
+                break
+            ran += 1
+        return ran
+
+    async def _heartbeat(self, job_id: int, user_id: int, role: str) -> None:
+        while True:
+            await asyncio.sleep(self.heartbeat_seconds)
+            try:
+                async with self.database.user_session(user_id, role) as session:
+                    tools = await self.tools(session, user_id)
+                    await tools.repository.extend_lease(job_id, utcnow() + self.lease)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("file index rebuild lease refresh failed job_id=%s", job_id)
+
+    # --- one job -------------------------------------------------------------
+
+    async def process(self, job_id: int, user_id: int, role: str) -> None:
+        while True:
+            plan = await self._plan_next(job_id, user_id, role)
+            if plan is _AGAIN:
+                continue
+            if not isinstance(plan, _FilePlan):
+                return
+            if not await self._rebuild_file(plan, user_id, role):
+                return
+
+    async def _plan_next(
+        self,
+        job_id: int,
+        user_id: int,
+        role: str,
+    ) -> "_FilePlan | object | None":
+        async with self.database.user_session(user_id, role) as session:
+            tools = await self.tools(session, user_id)
+            job = await tools.repository.get_job(job_id, for_update=True)
+            if job is None:
+                return None
+            now = utcnow()
+            if job.cancel_requested or job.status == REBUILD_CANCELLING:
+                await tools.chunk_repository.delete_staged(job_id)
+                job.status = REBUILD_CANCELLED
+                job.lease_until = None
+                job.finished_at = now
+                job.updated_at = now
+                return None
+            if job.status != REBUILD_RUNNING:
+                return None
+            target = parse_profile_key(job.target_profile)
+            if target is None or (
+                profile_key(target.unit, target.size, target.overlap) != job.target_profile
+            ):
+                job.status = REBUILD_FAILED
+                job.error_code = FAIL_PROFILE
+                job.lease_until = None
+                job.finished_at = now
+                job.updated_at = now
+                return None
+            ids = await tools.repository.next_target_file_ids(
+                scope=job.scope,
+                target_profile=job.target_profile,
+                after_id=job.cursor_file_id,
+                limit=1,
+            )
+            if not ids:
+                job.status = REBUILD_COMPLETED
+                job.lease_until = None
+                job.finished_at = now
+                job.updated_at = now
+                logger.info(
+                    "file index rebuild completed job_id=%s user_id=%s files=%s skipped=%s",
+                    job_id,
+                    user_id,
+                    job.files_done,
+                    job.files_skipped,
+                )
+                return None
+            file = await tools.repository.get_file(ids[0])
+            if file is None:
+                job.cursor_file_id = ids[0]
+                job.updated_at = now
+                return _AGAIN
+            chunks = await tools.chunk_repository.get_current_file_chunks(file.id)
+            source = parse_profile_key(file.chunk_profile)
+            await tools.repository.extend_lease(job_id, now + self.lease)
+            return _FilePlan(
+                job_id=job_id,
+                file_id=file.id,
+                path=file.raw_file_path,
+                contents=tuple(chunk.content for chunk in chunks),
+                source_unit=source.unit if source is not None else None,
+                source_overlap=source.overlap if source is not None else None,
+                target_key=job.target_profile,
+                unit=target.unit,
+                size=target.size,
+                overlap=target.overlap,
+            )
+
+    async def _rebuild_file(self, plan: _FilePlan, user_id: int, role: str) -> bool:
+        """Rebuild one file; return ``False`` when the job must stop here."""
+        text = reassemble_chunks(plan.contents, unit=plan.source_unit, overlap=plan.source_overlap)
+        drafts: list[ChunkDraft] = (
+            await asyncio.to_thread(
+                chunk_text,
+                text,
+                size=plan.size,
+                overlap=plan.overlap,
+                unit=plan.unit,
+            )
+            if text
+            else []
+        )
+        if not drafts or len(drafts) > self.max_chunks_per_file:
+            # Keep the old chunks: a file the new profile cannot index stays
+            # searchable exactly as before.
+            await self._skip_file(plan, user_id, role)
+            return True
+
+        async with self.database.user_session(user_id, role) as session:
+            tools = await self.tools(session, user_id)
+        contexts: list[str | None] | None = None
+        generated = 0
+        if tools.contextualizer is not None and tools.contextualizer.configured:
+            result = await tools.contextualizer.contextualize(
+                plan.path,
+                [draft.content for draft in drafts],
+            )
+            if result.aborted_reason == "allowance":
+                await self._pause(plan, user_id, role, PAUSE_CHAT_ALLOWANCE)
+                return False
+            contexts = result.contexts
+            generated = result.generated
+        if tools.embedding_allowed is not None:
+            characters = sum(len(draft.content) for draft in drafts)
+            if not await tools.embedding_allowed(characters):
+                await self._pause(plan, user_id, role, PAUSE_EMBEDDING_ALLOWANCE)
+                return False
+
+        async with self.database.user_session(user_id, role) as session:
+            tools = await self.tools(session, user_id)
+            await tools.chunk_repository.delete_staged(plan.job_id, plan.file_id)
+
+            async def checkpoint() -> None:
+                await tools.repository.extend_lease(plan.job_id, utcnow() + self.lease)
+                await commit_and_reapply(session, user_id, role)
+
+            await tools.indexer.index_chunks(
+                source_kind=SOURCE_FILE,
+                source_id=plan.file_id,
+                drafts=drafts,
+                is_current=False,
+                checkpoint=checkpoint,
+                contexts=contexts,
+                rebuild_job_id=plan.job_id,
+            )
+
+        swapped = False
+        async with self.database.user_session(user_id, role) as session:
+            tools = await self.tools(session, user_id)
+            job = await tools.repository.get_job(plan.job_id, for_update=True)
+            if job is None or job.status != REBUILD_RUNNING or job.cancel_requested:
+                # The next plan step settles the cancellation and its rows.
+                return job is not None
+            file = await tools.repository.lock_current_file(plan.file_id)
+            now = utcnow()
+            if file is None:
+                await tools.chunk_repository.delete_staged(plan.job_id, plan.file_id)
+                job.files_skipped += 1
+            else:
+                count = await tools.chunk_repository.swap_staged_file_chunks(
+                    plan.file_id,
+                    plan.job_id,
+                )
+                file.total_chunks = count
+                file.chunk_profile = plan.target_key
+                job.files_done += 1
+                job.chunks_written += count
+                job.contexts_generated += generated
+                job.contexts_missing += count - generated
+                swapped = True
+            job.cursor_file_id = plan.file_id
+            job.updated_at = now
+        if swapped:
+            await self._bump_cache(user_id)
+        return True
+
+    async def _skip_file(self, plan: _FilePlan, user_id: int, role: str) -> None:
+        async with self.database.user_session(user_id, role) as session:
+            tools = await self.tools(session, user_id)
+            job = await tools.repository.get_job(plan.job_id, for_update=True)
+            if job is None:
+                return
+            job.files_skipped += 1
+            job.cursor_file_id = plan.file_id
+            job.updated_at = utcnow()
+
+    async def _pause(self, plan: _FilePlan, user_id: int, role: str, code: str) -> None:
+        async with self.database.user_session(user_id, role) as session:
+            tools = await self.tools(session, user_id)
+            await tools.chunk_repository.delete_staged(plan.job_id, plan.file_id)
+            job = await tools.repository.get_job(plan.job_id, for_update=True)
+            if job is None or job.status != REBUILD_RUNNING:
+                return
+            job.status = REBUILD_PAUSED
+            job.error_code = code
+            job.lease_until = None
+            job.updated_at = utcnow()
+        logger.info(
+            "file index rebuild paused job_id=%s user_id=%s code=%s",
+            plan.job_id,
+            user_id,
+            code,
+        )
+
+    async def _settle_cancel(self, job_id: int, user_id: int, role: str) -> None:
+        async with self.database.user_session(user_id, role) as session:
+            tools = await self.tools(session, user_id)
+            job = await tools.repository.get_job(job_id, for_update=True)
+            if job is None or job.status != REBUILD_CANCELLING:
+                return
+            await tools.chunk_repository.delete_staged(job_id)
+            now = utcnow()
+            job.status = REBUILD_CANCELLED
+            job.lease_until = None
+            job.finished_at = now
+            job.updated_at = now
+
+    async def _finish(
+        self,
+        job_id: int,
+        user_id: int,
+        role: str,
+        status: str,
+        error: str | None,
+    ) -> None:
+        try:
+            async with self.database.user_session(user_id, role) as session:
+                tools = await self.tools(session, user_id)
+                await tools.chunk_repository.delete_staged(job_id)
+                job = await tools.repository.get_job(job_id, for_update=True)
+                if job is None:
+                    return
+                now = utcnow()
+                job.status = status
+                job.error_code = error
+                job.lease_until = None
+                job.finished_at = now
+                job.updated_at = now
+        except Exception:
+            logger.exception("could not record the rebuild outcome job_id=%s", job_id)
+
+    async def _bump_cache(self, user_id: int) -> None:
+        if self.cache is None:
+            return
+        try:
+            await self.cache.bump_version(user_version_scope(user_id))
+        except Exception:  # pragma: no cover - the cache is disposable.
+            logger.debug("could not bump the search cache after a rebuild step")
+
+
+__all__ = [
+    "FAIL_INTERNAL",
+    "FAIL_PROFILE",
+    "PAUSE_CHAT_ALLOWANCE",
+    "PAUSE_EMBEDDING_ALLOWANCE",
+    "FileIndexRebuildWorker",
+    "RebuildTools",
+    "RebuildToolsFactory",
+]

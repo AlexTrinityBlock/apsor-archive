@@ -161,7 +161,12 @@ PROMPT_VERSION = "archive-agent-v30"
 # librarian's scope "self" greps only her own past replies. Conversations
 # frozen earlier keep their schema, and a grep they send is refused
 # (history_grep_offered).
-TOOLS_VERSION = "archive-tools-v27"
+# v28: search_knowledge's result_number becomes optional. Omitted, files use the
+# archive's configured number of passages (file_index_config, chosen by root in
+# Settings → Search index) and memories and summaries keep 8. The schema never
+# states the number, so changing the setting leaves the frozen catalog
+# byte-identical. Conversations frozen earlier keep 8 for every kind.
+TOOLS_VERSION = "archive-tools-v28"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
@@ -172,6 +177,11 @@ SELF_TIMELINE_PAGES_TOOLS_VERSION = 25
 READ_FILE_IMAGES_TOOLS_VERSION = 26
 # The first tools version whose history_message takes grep.
 HISTORY_GREP_TOOLS_VERSION = 27
+# The first tools version whose search_knowledge uses the configured file top-k.
+FILE_TOP_K_TOOLS_VERSION = 28
+# search_knowledge's per-kind default before archive-tools-v28, and still the
+# default for memories and summaries.
+DEFAULT_SEARCH_RESULT_NUMBER = 8
 _TOOLS_VERSION_PREFIX = "archive-tools-v"
 
 PLOT_TOOL_NAME = "render_plot"
@@ -225,6 +235,19 @@ def history_grep_offered(tools_version: str | None) -> bool:
         return True
     number = _tools_version_number(tools_version)
     return number is not None and number >= HISTORY_GREP_TOOLS_VERSION
+
+
+def file_top_k_configured(tools_version: str | None) -> bool:
+    """Return whether an omitted result_number uses the configured file top-k.
+
+    Conversations frozen before archive-tools-v28 keep the default of 8 for
+    every kind that their schema described. ``None`` or an empty version (a
+    direct call) is the current behaviour.
+    """
+    if not tools_version:
+        return True
+    number = _tools_version_number(tools_version)
+    return number is not None and number >= FILE_TOP_K_TOOLS_VERSION
 
 
 def _tools_version_number(tools_version: str | None) -> int | None:

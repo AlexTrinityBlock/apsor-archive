@@ -121,6 +121,11 @@ class FileModel(Base):
         nullable=False, default=True, server_default=text("true")
     )
     total_chunks: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # The chunk shape this version's current chunks were built with, for
+    # example ``tokens:256:32:c1+e1`` (see ``file_index_domain.profile_key``).
+    # A key different from the global ``file_index_config`` marks the file's
+    # index out of date until its owner rebuilds it.
+    chunk_profile: Mapped[str | None] = mapped_column(String(48), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

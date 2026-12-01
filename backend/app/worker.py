@@ -96,10 +96,16 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                     if services.embedding_backfill is not None
                     else 0
                 )
+                rebuilds = (
+                    await services.file_index_rebuild.drain()
+                    if services.file_index_rebuild is not None
+                    else 0
+                )
                 logger.info(
-                    "Worker --once finished; processed=%s attachments_removed=%s "
+                    "Worker --once finished; rebuild_jobs=%s processed=%s attachments_removed=%s "
                     "history_examined=%s history_indexed=%s thumbnails=%s lore_vectors=%s "
                     "life_stories=%s embeddings_backfilled=%s",
+                    rebuilds,
                     processed,
                     removed,
                     history_batch.examined,
@@ -114,6 +120,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                 services.start_thumbnail_backfill(stop_event)
                 services.start_life_stories(stop_event)
                 services.start_embedding_backfill(stop_event)
+                services.start_file_index_rebuild(stop_event)
                 await services.worker.run_forever(stop_event)
         finally:
             await services.stop()

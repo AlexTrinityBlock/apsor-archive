@@ -47,6 +47,18 @@ from app.module.knowledge.protocol.chunk_repository_protocol import (
 MIN_VECTOR_SIMILARITY = 0.12
 
 
+def _visibility(include_history: bool) -> list[ColumnElement[bool]]:
+    """Rows a search may see: current rows, or every row that is not staged.
+
+    ``include_history`` widens a search to superseded versions, but a row a
+    file-index rebuild is still staging (``rebuild_job_id`` set) is never
+    history and must never be returned.
+    """
+    if include_history:
+        return [ChunkModel.rebuild_job_id.is_(None)]
+    return [ChunkModel.is_current.is_(True)]
+
+
 class ChunkRepository:
     """One inverted index and one vector table, scoped to one owner."""
 
@@ -112,6 +124,7 @@ class ChunkRepository:
                 ChunkModel.user_id == self.user_id,
                 ChunkModel.source_kind == source_kind,
                 ChunkModel.source_id == source_id,
+                ChunkModel.rebuild_job_id.is_(None),
             )
             .values(is_current=True, updated_at=func.now())
         )
@@ -137,6 +150,57 @@ class ChunkRepository:
                 ChunkModel.source_id == source_id,
             )
         )
+
+    async def delete_staged(self, job_id: int, file_id: int | None = None) -> int:
+        """Delete rows a rebuild job staged (for one file, or all of them)."""
+        staged = [
+            ChunkModel.user_id == self.user_id,
+            ChunkModel.rebuild_job_id == job_id,
+            ChunkModel.source_kind == SOURCE_FILE,
+        ]
+        if file_id is not None:
+            staged.append(ChunkModel.source_id == file_id)
+        await self.session.execute(
+            delete(ChunkNgramModel).where(
+                ChunkNgramModel.user_id == self.user_id,
+                ChunkNgramModel.chunk_id.in_(select(ChunkModel.id).where(*staged)),
+            )
+        )
+        result = await self.session.execute(delete(ChunkModel).where(*staged))
+        return int(getattr(result, "rowcount", 0) or 0)
+
+    async def swap_staged_file_chunks(self, file_id: int, job_id: int) -> int:
+        """Replace a file's current chunks with the rows a rebuild staged.
+
+        The old current rows and their n-grams are deleted rather than kept as
+        history: they belong to the same file version, so keeping them would
+        duplicate that version in superseded searches. The caller holds the
+        file row lock and commits this together with the file's new profile.
+        """
+        current = [
+            ChunkModel.user_id == self.user_id,
+            ChunkModel.source_kind == SOURCE_FILE,
+            ChunkModel.source_id == file_id,
+            ChunkModel.is_current.is_(True),
+        ]
+        await self.session.execute(
+            delete(ChunkNgramModel).where(
+                ChunkNgramModel.user_id == self.user_id,
+                ChunkNgramModel.chunk_id.in_(select(ChunkModel.id).where(*current)),
+            )
+        )
+        await self.session.execute(delete(ChunkModel).where(*current))
+        result = await self.session.execute(
+            update(ChunkModel)
+            .where(
+                ChunkModel.user_id == self.user_id,
+                ChunkModel.source_kind == SOURCE_FILE,
+                ChunkModel.source_id == file_id,
+                ChunkModel.rebuild_job_id == job_id,
+            )
+            .values(is_current=True, rebuild_job_id=None, updated_at=func.now())
+        )
+        return int(getattr(result, "rowcount", 0) or 0)
 
     async def source_ids_present(
         self,
@@ -165,6 +229,7 @@ class ChunkRepository:
                 ChunkModel.user_id == self.user_id,
                 ChunkModel.source_kind == source_kind,
                 ChunkModel.source_id == source_id,
+                ChunkModel.rebuild_job_id.is_(None),
             )
             .order_by(ChunkModel.chunk_index)
         )
@@ -309,6 +374,7 @@ class ChunkRepository:
                 ChunkModel.source_id == source_id,
                 ChunkModel.chunk_index >= start_index,
                 ChunkModel.chunk_index <= end_index,
+                ChunkModel.rebuild_job_id.is_(None),
             )
             .order_by(ChunkModel.chunk_index)
         )
@@ -347,6 +413,7 @@ class ChunkRepository:
                 ChunkModel.user_id == self.user_id,
                 ChunkModel.source_kind == source_kind,
                 ChunkModel.source_id == source_id,
+                ChunkModel.rebuild_job_id.is_(None),
                 matches,
             )
             .order_by(ChunkModel.chunk_index)
@@ -389,8 +456,7 @@ class ChunkRepository:
             ChunkModel.user_id == self.user_id,
             ChunkModel.embedding.is_not(None),
         )
-        if not include_history:
-            statement = statement.where(ChunkModel.is_current.is_(True))
+        statement = statement.where(*_visibility(include_history))
         statement = statement.group_by(ChunkModel.embedding_model)
         return {
             str(model or "unknown"): int(count)
@@ -457,6 +523,7 @@ class ChunkRepository:
                 ChunkModel.id > after_id,
                 ChunkModel.embedding.is_(None),
                 ChunkModel.embedding_failures < max_failures,
+                ChunkModel.rebuild_job_id.is_(None),
             )
             .order_by(ChunkModel.id)
             .limit(limit)
@@ -469,6 +536,7 @@ class ChunkRepository:
             ChunkModel.user_id == self.user_id,
             ChunkModel.embedding.is_(None),
             ChunkModel.embedding_failures < max_failures,
+            ChunkModel.rebuild_job_id.is_(None),
         )
         return int((await self.session.execute(statement)).scalar_one())
 
@@ -507,8 +575,7 @@ class ChunkRepository:
             ChunkModel.user_id == self.user_id,
             *self._source_filters(source_kinds),
         )
-        if not include_history:
-            statement = statement.where(ChunkModel.is_current.is_(True))
+        statement = statement.where(*_visibility(include_history))
         return int((await self.session.execute(statement)).scalar_one())
 
     async def _bm25_corpus_stats(
@@ -524,7 +591,7 @@ class ChunkRepository:
         the per-term document frequencies are left-joined onto it so an empty
         frequency set still returns the corpus row.
         """
-        current_filter = [] if include_history else [ChunkModel.is_current.is_(True)]
+        current_filter = _visibility(include_history)
         source_filter = self._source_filters(source_kinds)
         corpus = (
             select(
@@ -693,7 +760,7 @@ class ChunkRepository:
         if total_chunks == 0:
             return []
 
-        current_filter = [] if include_history else [ChunkModel.is_current.is_(True)]
+        current_filter = _visibility(include_history)
         # The candidate statement is unchanged; it only runs as a subquery so
         # its rows come back already joined to their lengths.
         candidates = (
@@ -756,7 +823,7 @@ class ChunkRepository:
         if total_chunks == 0:
             return []
 
-        current_filter = [] if include_history else [ChunkModel.is_current.is_(True)]
+        current_filter = _visibility(include_history)
         candidates = (
             select(
                 ChunkModel.id.label("chunk_id"),
@@ -880,8 +947,7 @@ class ChunkRepository:
             ChunkModel.embedding.is_not(None),
             *self._source_filters(source_kinds),
         ]
-        if not include_history:
-            filters.append(ChunkModel.is_current.is_(True))
+        filters.extend(_visibility(include_history))
         return filters
 
     def _ranked_vector_scores(

@@ -16,8 +16,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.database.base import Base
 from app.module.knowledge.domain.ingest_config_domain import (
-    INGEST_CHUNK_OVERLAP_CHARS,
-    INGEST_CHUNK_TARGET_CHARS,
     INGEST_EMBEDDING_CONCURRENCY,
     INGEST_EXTRACT_WORKERS,
     INGEST_MAX_INFLIGHT_JOBS,
@@ -55,18 +53,6 @@ class IngestConfigModel(Base):
         CheckConstraint(
             "embedding_concurrency BETWEEN 1 AND 32",
             name="embedding_concurrency_range",
-        ),
-        CheckConstraint(
-            "chunk_target_chars BETWEEN 1000 AND 20000",
-            name="chunk_target_chars_range",
-        ),
-        CheckConstraint(
-            "chunk_overlap_chars BETWEEN 0 AND 5000",
-            name="chunk_overlap_chars_range",
-        ),
-        CheckConstraint(
-            "chunk_overlap_chars < chunk_target_chars",
-            name="overlap_below_target",
         ),
         CheckConstraint(
             "char_length(btrim(vision_description_language)) BETWEEN 1 AND 80",
@@ -108,18 +94,6 @@ class IngestConfigModel(Base):
         nullable=False,
         default=INGEST_EMBEDDING_CONCURRENCY,
         server_default=text(str(INGEST_EMBEDDING_CONCURRENCY)),
-    )
-    chunk_target_chars: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        default=INGEST_CHUNK_TARGET_CHARS,
-        server_default=text(str(INGEST_CHUNK_TARGET_CHARS)),
-    )
-    chunk_overlap_chars: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        default=INGEST_CHUNK_OVERLAP_CHARS,
-        server_default=text(str(INGEST_CHUNK_OVERLAP_CHARS)),
     )
     vision_description_language: Mapped[str] = mapped_column(
         String(80),

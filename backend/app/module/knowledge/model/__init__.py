@@ -9,6 +9,10 @@ from app.module.knowledge.model.chunk_model import (
     SOURCE_SUMMARY,
     ChunkModel,
 )
+from app.module.knowledge.model.file_index_model import (
+    FileIndexConfigModel,
+    FileIndexRebuildJobModel,
+)
 from app.module.knowledge.model.file_model import FileModel
 from app.module.knowledge.model.file_share_model import FileShareModel
 from app.module.knowledge.model.file_thumbnail_model import FileThumbnailModel
@@ -84,6 +88,8 @@ __all__ = [
     "ChunkModel",
     "ChunkNgramModel",
     "EmbeddingProviderConfigModel",
+    "FileIndexConfigModel",
+    "FileIndexRebuildJobModel",
     "FileIngestJobModel",
     "FileModel",
     "FileShareModel",

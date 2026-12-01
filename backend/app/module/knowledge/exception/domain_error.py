@@ -336,3 +336,29 @@ class SharedCopyTooLargeError(KnowledgeError):
             f"The shared folder holds {files} files ({total_bytes} bytes), more than "
             "one copy may contain."
         )
+
+
+class FileIndexRebuildActiveError(KnowledgeError):
+    """The account already has a queued, running, or paused index rebuild."""
+
+    def __init__(self) -> None:
+        super().__init__("An index rebuild is already in progress for this archive.")
+
+
+class FileIndexUpToDateError(KnowledgeError):
+    """Every current file already uses the configured index profile."""
+
+    def __init__(self) -> None:
+        super().__init__("The file index already uses the current settings.")
+
+
+class FileIndexRebuildNotFoundError(KnowledgeError):
+    def __init__(self, job_id: int) -> None:
+        super().__init__(f"Index rebuild {job_id} was not found.")
+
+
+class FileIndexRebuildNotActiveError(KnowledgeError):
+    """The rebuild is not in a state that allows the requested change."""
+
+    def __init__(self, job_id: int) -> None:
+        super().__init__(f"Index rebuild {job_id} cannot be changed in its current state.")
