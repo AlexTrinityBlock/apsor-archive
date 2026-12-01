@@ -308,3 +308,19 @@ def test_aux_adapter_returns_the_capped_completion() -> None:
     assert asyncio.run(adapter.summarize("s", "u", max_tokens=600)) == "dense notes"
     assert generator.max_tokens == 600
     assert adapter.model_name == "aux"
+
+
+def test_lazy_aux_summarizer_builds_only_on_first_use() -> None:
+    from app.module.agent.dependencies import _LazyAuxCompactionSummarizer
+
+    builds: list[int] = []
+
+    def factory() -> _AuxCompactionSummarizer:
+        builds.append(1)
+        return _AuxCompactionSummarizer(_FakeMetered(), model_name="aux")  # type: ignore[arg-type]
+
+    lazy = _LazyAuxCompactionSummarizer(factory)
+    assert builds == []
+    assert asyncio.run(lazy.summarize("s", "u", max_tokens=600)) == "dense notes"
+    assert lazy.model_name == "aux"
+    assert builds == [1]

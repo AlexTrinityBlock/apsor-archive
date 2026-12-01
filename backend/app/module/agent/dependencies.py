@@ -11,7 +11,7 @@ settings routers; they never carry a ``user_id``.
 """
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -988,6 +988,32 @@ class _AuxCompactionSummarizer:
         return completion.text
 
 
+class _LazyAuxCompactionSummarizer:
+    """Build the auxiliary summariser only when a compaction needs it.
+
+    Most requests never compact, so the auxiliary generator is not built (and
+    no provider client is created) until the first ``summarize`` call.
+    """
+
+    def __init__(self, factory: Callable[[], _AuxCompactionSummarizer]) -> None:
+        self._factory = factory
+        self._built: _AuxCompactionSummarizer | None = None
+
+    def _summarizer(self) -> _AuxCompactionSummarizer:
+        if self._built is None:
+            self._built = self._factory()
+        return self._built
+
+    @property
+    def model_name(self) -> str:
+        return self._summarizer().model_name
+
+    async def summarize(self, system_prompt: str, user_prompt: str, *, max_tokens: int) -> str:
+        return await self._summarizer().summarize(
+            system_prompt, user_prompt, max_tokens=max_tokens
+        )
+
+
 def _compaction_summarizer(
     request: Request,
     assignment: ChatAssignment | None,
@@ -1004,11 +1030,15 @@ def _compaction_summarizer(
         override = getattr(request.app.state, "agent_compaction_summarizer", None)
         return cast(CompactionSummarizerProtocol | None, override)
     runtime = cast(AiRuntime, request.app.state.ai_runtime)
-    built = build_user_text_generator(runtime, assignment, slot="auxiliary")
-    return _AuxCompactionSummarizer(
-        MeteredTextGenerator(built.generator, AccountQuotaService(database, user_id)),
-        model_name=built.model,
-    )
+
+    def build() -> _AuxCompactionSummarizer:
+        built = build_user_text_generator(runtime, assignment, slot="auxiliary")
+        return _AuxCompactionSummarizer(
+            MeteredTextGenerator(built.generator, AccountQuotaService(database, user_id)),
+            model_name=built.model,
+        )
+
+    return _LazyAuxCompactionSummarizer(build)
 
 
 def get_agent_service(
