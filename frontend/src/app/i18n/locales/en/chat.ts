@@ -360,6 +360,10 @@ export const chat = {
       "Truncated when saved: {omitted} of {original} characters omitted (limit {limit}).",
     truncatedUnknown:
       "Truncated when saved: the omitted length was not recorded.",
+    copyResult: "Copy full result",
+    copyRecord: "Copy JSON record",
+    copyArguments: "Copy all arguments",
+    copyError: "Copy error detail",
   },
   tool: {
     noArguments: "no arguments",

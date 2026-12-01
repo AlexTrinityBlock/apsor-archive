@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
@@ -7,7 +7,10 @@ import { useI18n } from "../../i18n";
 import { fullValueText } from "../../chat/tool-raw";
 import { MarkdownBody } from "../../chat/component/MarkdownBody";
 import { PlotSummary } from "../../chat/component/PlotSummary";
-import { ToolFullRecord } from "../../chat/component/ToolFullRecord";
+import {
+  ToolArgumentsCopy,
+  ToolFullRecord,
+} from "../../chat/component/ToolFullRecord";
 import { toolStatusLabel, toolStatusTone } from "../../chat/component/status";
 import {
   currentTraceIndex,
@@ -115,6 +118,7 @@ function TraceMeta({ item }: { readonly item: TraceItem }) {
   const duration = formatDuration(item.durationMs, formatNumber);
   const argumentsList = item.arguments ? Object.entries(item.arguments) : [];
   const statusLabel = toolStatusLabel(item.status, t, item.status);
+  const argumentsRef = useRef<HTMLDListElement>(null);
 
   return (
     <>
@@ -147,7 +151,10 @@ function TraceMeta({ item }: { readonly item: TraceItem }) {
       {item.tool !== "render_plot" && argumentsList.length > 0 ? (
         <details className="pi-inspector__args">
           <summary>{t("chat.workbench.toolArguments")}</summary>
-          <dl>
+          {item.arguments ? (
+            <ToolArgumentsCopy args={item.arguments} target={argumentsRef} />
+          ) : null}
+          <dl ref={argumentsRef}>
             {argumentsList.map(([key, value]) => (
               <div key={key}>
                 <dt>{key}</dt>
