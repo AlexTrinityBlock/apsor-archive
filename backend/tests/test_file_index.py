@@ -29,7 +29,10 @@ from app.module.knowledge.domain.file_index_domain import (
     preset_profile,
 )
 from app.module.knowledge.exception.domain_error import ChatUsageLimitExceededError
+from app.module.knowledge.model.file_index_model import FileIndexRebuildJobModel
 from app.module.knowledge.protocol.text_generator_protocol import AiCompletion
+from app.module.knowledge.repository.chunk_repository import ChunkRepository
+from app.module.knowledge.repository.file_index_repository import FileIndexRepository
 from app.shared.text.token_estimate import estimate_tokens
 from tests.conftest import UserClient
 from tests.helpers import create_text
@@ -551,3 +554,125 @@ def test_spent_allowance_pauses_and_resume_finishes(
             {"id": file_id},
         ).scalar_one()
     assert missing == 0
+
+
+# --- review hardening -----------------------------------------------------------
+
+
+def test_reassembly_tolerates_a_larger_overlap_than_recorded() -> None:
+    """Files stamped at migration time may have been built with a larger overlap."""
+    document = _document(3_000)
+    drafts = chunk_text(document, size=4_000, overlap=1_500, unit="chars")
+    assert len(drafts) > 2
+    rebuilt = reassemble_chunks([draft.content for draft in drafts], unit="chars", overlap=500)
+    assert _no_space(rebuilt) == _no_space(document)
+
+
+def _stage(engine: Engine, user_id: int, file_id: int, job_id: int, index: int) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO chunk (user_id, source_kind, source_id, chunk_index, content, "
+                "char_count, token_count, is_current, rebuild_job_id, created_at, updated_at) "
+                "VALUES (:user_id, 'file', :file_id, :index, 'staged piece', 12, 2, false, "
+                ":job_id, now(), now())"
+            ),
+            {"user_id": user_id, "file_id": file_id, "job_id": job_id, "index": index},
+        )
+
+
+def test_swap_refuses_an_incomplete_staged_set(
+    client: TestClient,
+    root_account: UserClient,
+    owner_engine: Engine,
+) -> None:
+    _put_profile(client, "legacy")
+    created = create_text(client, "/notes/guard.txt", _document())
+    file_id = int(cast(int, created["id"]))
+    before = [row.id for row in _chunks(owner_engine, file_id)]
+    _put_profile(client, "precise")
+    job = client.post("/api/v1/file-index/rebuild", json={"scope": "outdated"}).json()
+    # A second worker left a partial set: indexes 1 and 1 (duplicate), no 2.
+    _stage(owner_engine, root_account.user_id, file_id, job["id"], 1)
+    _stage(owner_engine, root_account.user_id, file_id, job["id"], 1)
+
+    async def swap(expected: int) -> int | None:
+        async with client.app.state.db.user_session(root_account.user_id, "root") as session:
+            repository = ChunkRepository(session, root_account.user_id)
+            return await repository.swap_staged_file_chunks(file_id, job["id"], expected=expected)
+
+    assert client.portal is not None
+    assert client.portal.call(swap, 2) is None
+    assert client.portal.call(swap, 3) is None
+    current = [row.id for row in _chunks(owner_engine, file_id) if row.is_current]
+    assert current == before
+
+    # The worker discards the bad set and rebuilds the file cleanly.
+    assert _drain(client) == 1
+    rows = _chunks(owner_engine, file_id)
+    assert all(row.is_current and row.rebuild_job_id is None for row in rows)
+    assert "staged piece" not in {row.content for row in rows}
+    assert _file_row(owner_engine, file_id).chunk_profile == TOKENS_KEY
+
+
+def test_completion_drops_staged_rows_of_a_vanished_file(
+    client: TestClient,
+    root_account: UserClient,
+    owner_engine: Engine,
+) -> None:
+    _put_profile(client, "legacy")
+    gone = int(cast(int, create_text(client, "/notes/gone.txt", _document(300))["id"]))
+    kept = int(cast(int, create_text(client, "/notes/kept.txt", _document(300))["id"]))
+    _put_profile(client, "precise")
+    job = client.post("/api/v1/file-index/rebuild", json={"scope": "outdated"}).json()
+    # A crashed run staged ``gone`` before the owner deleted it.
+    _stage(owner_engine, root_account.user_id, gone, job["id"], 1)
+    assert client.delete(f"/api/v1/files/{gone}").status_code == 204
+
+    assert _drain(client) == 1
+    status = client.get("/api/v1/file-index/status").json()
+    assert status["last_job"]["status"] == "completed"
+    with owner_engine.connect() as connection:
+        staged = connection.execute(
+            text("SELECT count(*) FROM chunk WHERE rebuild_job_id IS NOT NULL")
+        ).scalar_one()
+    assert staged == 0
+    assert _file_row(owner_engine, kept).chunk_profile == TOKENS_KEY
+
+
+def test_a_racing_second_job_is_reported_as_active(
+    client: TestClient,
+    root_account: UserClient,
+) -> None:
+    _put_profile(client, "legacy")
+    create_text(client, "/notes/race.txt", _document(300))
+    _put_profile(client, "precise")
+    assert client.post("/api/v1/file-index/rebuild", json={"scope": "outdated"}).status_code == 202
+
+    async def insert_second() -> object:
+        async with client.app.state.db.user_session(root_account.user_id, "root") as session:
+            repository = FileIndexRepository(session, root_account.user_id)
+            added = await repository.add_job(
+                FileIndexRebuildJobModel(
+                    status="queued",
+                    scope="outdated",
+                    target_profile=TOKENS_KEY,
+                    requested_by="self",
+                    cancel_requested=False,
+                    cursor_file_id=0,
+                    files_total=1,
+                    files_done=0,
+                    files_skipped=0,
+                    chunks_written=0,
+                    contexts_generated=0,
+                    contexts_missing=0,
+                    estimate={},
+                    attempts=0,
+                )
+            )
+            # The transaction is still usable after the rejected insert.
+            assert await repository.get_active_job() is not None
+            return added
+
+    assert client.portal is not None
+    assert client.portal.call(insert_second) is None

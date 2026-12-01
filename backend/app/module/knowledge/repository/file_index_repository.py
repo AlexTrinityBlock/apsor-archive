@@ -10,6 +10,7 @@ owner ids, statuses, and counters only, never file names or chunk text.
 from datetime import datetime, timedelta
 
 from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -218,10 +219,22 @@ class FileIndexRepository:
 
     # --- jobs ----------------------------------------------------------------
 
-    async def add_job(self, job: FileIndexRebuildJobModel) -> FileIndexRebuildJobModel:
+    async def add_job(self, job: FileIndexRebuildJobModel) -> FileIndexRebuildJobModel | None:
+        """Insert a queued job, or return ``None`` when one is already active.
+
+        Two concurrent starts (a double click, or root's fan-out racing the
+        owner) both pass the active-job check; the partial unique index
+        rejects the loser, and only its savepoint is rolled back.
+        """
         job.user_id = self.user_id
-        self.session.add(job)
-        await self.session.flush()
+        try:
+            async with self.session.begin_nested():
+                self.session.add(job)
+                await self.session.flush()
+        except IntegrityError:
+            if await self.get_active_job() is None:
+                raise
+            return None
         return job
 
     async def get_job(

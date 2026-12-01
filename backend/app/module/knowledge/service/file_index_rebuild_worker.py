@@ -102,6 +102,17 @@ class _FilePlan:
     overlap: int
 
 
+def _rechunk(plan: _FilePlan) -> list[ChunkDraft]:
+    """Rebuild a file's text from its chunks and split it with the new profile.
+
+    CPU-bound; the worker runs it off the event loop.
+    """
+    text = reassemble_chunks(plan.contents, unit=plan.source_unit, overlap=plan.source_overlap)
+    if not text:
+        return []
+    return chunk_text(text, size=plan.size, overlap=plan.overlap, unit=plan.unit)
+
+
 class FileIndexRebuildWorker:
     """Claim queued rebuilds and run them one file at a time."""
 
@@ -233,6 +244,7 @@ class FileIndexRebuildWorker:
             if target is None or (
                 profile_key(target.unit, target.size, target.overlap) != job.target_profile
             ):
+                await tools.chunk_repository.delete_staged(job_id)
                 job.status = REBUILD_FAILED
                 job.error_code = FAIL_PROFILE
                 job.lease_until = None
@@ -246,6 +258,9 @@ class FileIndexRebuildWorker:
                 limit=1,
             )
             if not ids:
+                # A crash after staging a file that was then deleted or
+                # replaced leaves rows no later step visits; drop them.
+                await tools.chunk_repository.delete_staged(job_id)
                 job.status = REBUILD_COMPLETED
                 job.lease_until = None
                 job.finished_at = now
@@ -281,18 +296,7 @@ class FileIndexRebuildWorker:
 
     async def _rebuild_file(self, plan: _FilePlan, user_id: int, role: str) -> bool:
         """Rebuild one file; return ``False`` when the job must stop here."""
-        text = reassemble_chunks(plan.contents, unit=plan.source_unit, overlap=plan.source_overlap)
-        drafts: list[ChunkDraft] = (
-            await asyncio.to_thread(
-                chunk_text,
-                text,
-                size=plan.size,
-                overlap=plan.overlap,
-                unit=plan.unit,
-            )
-            if text
-            else []
-        )
+        drafts = await asyncio.to_thread(_rechunk, plan)
         if not drafts or len(drafts) > self.max_chunks_per_file:
             # Keep the old chunks: a file the new profile cannot index stays
             # searchable exactly as before.
@@ -353,7 +357,20 @@ class FileIndexRebuildWorker:
                 count = await tools.chunk_repository.swap_staged_file_chunks(
                     plan.file_id,
                     plan.job_id,
+                    expected=len(drafts),
                 )
+                if count is None:
+                    # Another worker that took over an expired lease touched
+                    # this file's staged rows. Keep the old chunks, drop the
+                    # staged set, and plan the same file again.
+                    await tools.chunk_repository.delete_staged(plan.job_id, plan.file_id)
+                    job.updated_at = now
+                    logger.warning(
+                        "file index rebuild staged set incomplete job_id=%s file_id=%s",
+                        plan.job_id,
+                        plan.file_id,
+                    )
+                    return True
                 file.total_chunks = count
                 file.chunk_profile = plan.target_key
                 job.files_done += 1

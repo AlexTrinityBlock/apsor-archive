@@ -261,6 +261,8 @@ class FileIndexRebuildService:
                 attempts=0,
             )
         )
+        if job is None:
+            raise FileIndexRebuildActiveError()
         return job_schema(job)
 
     async def cancel(self, job_id: int) -> FileIndexRebuildJobSchema:
@@ -347,7 +349,7 @@ class FileIndexAdminService:
                 if files == 0:
                     up_to_date += 1
                     continue
-                await repository.add_job(
+                added = await repository.add_job(
                     FileIndexRebuildJobModel(
                         user_id=owner_id,
                         status=REBUILD_QUEUED,
@@ -366,6 +368,9 @@ class FileIndexAdminService:
                         attempts=0,
                     )
                 )
+                if added is None:
+                    active += 1
+                    continue
                 queued += 1
         return FileIndexRebuildAllResultSchema(
             queued=queued,

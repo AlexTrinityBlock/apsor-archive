@@ -247,9 +247,12 @@ def reassemble_chunks(
             if expected and content.startswith(expected):
                 rest = content[len(expected) :]
         if rest is None:
-            limit = _FALLBACK_OVERLAP_CHARS
-            if measure is not None and measure.unit == "chars" and overlap is not None:
-                limit = overlap
+            # Never cap the search at the recorded overlap: files indexed
+            # before the profile existed were stamped with the overlap
+            # configured at migration time, which may be smaller than the
+            # one they were built with, and a capped search would duplicate
+            # the real overlap into the rebuilt text.
+            limit = max(_FALLBACK_OVERLAP_CHARS, overlap or 0)
             size = _longest_overlap(merged, content, limit)
             if size >= _MIN_FALLBACK_OVERLAP or (size and size == len(content)):
                 rest = content[size:]

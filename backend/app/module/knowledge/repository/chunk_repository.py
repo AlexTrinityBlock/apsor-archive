@@ -169,14 +169,44 @@ class ChunkRepository:
         result = await self.session.execute(delete(ChunkModel).where(*staged))
         return int(getattr(result, "rowcount", 0) or 0)
 
-    async def swap_staged_file_chunks(self, file_id: int, job_id: int) -> int:
+    async def swap_staged_file_chunks(
+        self,
+        file_id: int,
+        job_id: int,
+        *,
+        expected: int,
+    ) -> int | None:
         """Replace a file's current chunks with the rows a rebuild staged.
 
         The old current rows and their n-grams are deleted rather than kept as
         history: they belong to the same file version, so keeping them would
         duplicate that version in superseded searches. The caller holds the
         file row lock and commits this together with the file's new profile.
+
+        The swap runs only when exactly ``expected`` staged rows with the
+        distinct indexes ``1..expected`` exist. Otherwise (a second worker that
+        took over an expired lease deleted or duplicated rows) nothing is
+        changed and ``None`` is returned: the old chunks hold the file's text,
+        so they are never replaced by an incomplete set.
         """
+        staged = [
+            ChunkModel.user_id == self.user_id,
+            ChunkModel.source_kind == SOURCE_FILE,
+            ChunkModel.source_id == file_id,
+            ChunkModel.rebuild_job_id == job_id,
+        ]
+        shape = (
+            await self.session.execute(
+                select(
+                    func.count(ChunkModel.id),
+                    func.count(func.distinct(ChunkModel.chunk_index)),
+                    func.min(ChunkModel.chunk_index),
+                    func.max(ChunkModel.chunk_index),
+                ).where(*staged)
+            )
+        ).one()
+        if expected <= 0 or tuple(shape) != (expected, expected, 1, expected):
+            return None
         current = [
             ChunkModel.user_id == self.user_id,
             ChunkModel.source_kind == SOURCE_FILE,
@@ -192,12 +222,7 @@ class ChunkRepository:
         await self.session.execute(delete(ChunkModel).where(*current))
         result = await self.session.execute(
             update(ChunkModel)
-            .where(
-                ChunkModel.user_id == self.user_id,
-                ChunkModel.source_kind == SOURCE_FILE,
-                ChunkModel.source_id == file_id,
-                ChunkModel.rebuild_job_id == job_id,
-            )
+            .where(*staged)
             .values(is_current=True, rebuild_job_id=None, updated_at=func.now())
         )
         return int(getattr(result, "rowcount", 0) or 0)
