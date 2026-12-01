@@ -308,8 +308,8 @@ PostgreSQL 中，套用至新的執行且無需重新啟動，並由每個帳號
 | `max_parallel_tools` | 6 | 1–24 |
 | `max_tool_result_chars` | 100,000 | 1,000–200,000 |
 | `max_page_context_chars` | 6,000 | 500–50,000 |
-| `max_compaction_summary_chars` | 6,000 | 1,000–20,000 |
-| `max_compaction_last_user_chars` | 4,000 | 500–10,000 |
+| `compaction_budget_chars` | 25,000 | 8,000–40,000；一筆壓縮項目的總字元數 |
+| `compaction_last_user_percent` | 40 | 10–70；此預算中逐字保留最新使用者請求的比例（預設 10,000 字元）；其餘的三分之一給較早請求清單、三分之二給摘要（預設 5,000 與 10,000 字元） |
 | `compaction_prompt` | 內建範本 | 1–20,000 字元；必須包含 `{max_output_tokens}` |
 | `compaction_max_output_tokens` | 2,600 | 256–16,384 |
 | `model_escalation_enabled` | `true` | 布林值 |
@@ -387,7 +387,7 @@ worker 會以帳號的輔助聊天模型，為新匯入檔案的每個片段撰�
 | 變數 | 預設值 | 意義 |
 |---|---|---|
 | `APSOR_CONTEXTUAL_RETRIEVAL_ENABLED` | `true` | 為新的可持久化檔案匯入產生情境 |
-| `APSOR_CONTEXTUAL_RETRIEVAL_MAX_CHUNKS` | `500` | 片段數超過此值的檔案不產生情境 |
+| `APSOR_CONTEXTUAL_RETRIEVAL_MAX_CHUNKS` | `2000` | 片段數超過此值的檔案不產生情境 |
 | `APSOR_CONTEXTUAL_RETRIEVAL_CONCURRENCY` | `4` | 每個 worker 程序、所有工作合計的並行情境請求數 |
 | `APSOR_CONTEXTUAL_RETRIEVAL_MAX_ATTEMPTS` | `3` | 每個片段的嘗試次數，用完後退回純片段 |
 | `APSOR_CONTEXTUAL_RETRIEVAL_RETRY_SECONDS` | `1.0` | 第一次重試的延遲；每次嘗試加倍 |
@@ -455,16 +455,52 @@ Compose 堆疊也會執行 `rabbitmq:4-management-alpine`，作為可持久化�
 | `extract_workers` | 2 | 1–8 |
 | `max_inflight_jobs` | 2 | 1–4 |
 | `embedding_concurrency` | 6 | 1–32 |
-| `chunk_target_chars` | 4,000 | 1,000–20,000 |
-| `chunk_overlap_chars` | 500 | 0–5,000；須低於目標值 |
 | `vision_description_language` | `English` | 1–80 個字元；自由文字 |
 
 worker 會在每次迴圈與每個工作讀取最新的資料庫快照，因此已儲存的 worker
 變更無需重新啟動即可套用；已在執行中的工作則保留其快照。環境值會為全新
-安裝提供初始值，並持續作為備援。變更分塊大小只會影響未來的匯入。
+安裝提供初始值，並持續作為備援。檔案分段大小請見下方的搜尋索引設定。
 `vision_description_language` 只控制視覺描述、圖說、標題、摘要與標籤；
 OCR 文字與表格儲存格文字會逐字維持原文語言。變更此設定只會影響未來的
 匯入，既有檔案會保留目前的擷取結果。後端契約描述於 `backend/README.md`。
+
+#### 搜尋索引（檔案分段）
+
+檔案文字如何切成段落，以及代理每次搜尋取回多少個檔案段落，由
+`file_index_config` 中的一組全域設定決定。每個帳號都能讀取，只有 root
+能在「設定 → 搜尋索引」中修改。
+
+| 方法 | 路徑 | 操作 | 對象 |
+|---|---|---|---|
+| `GET` | `/api/v1/settings/file-index` | `getFileIndexSettings` | 任何帳號 |
+| `PUT` | `/api/v1/settings/file-index` | `updateFileIndexSettings` | root |
+| `POST` | `/api/v1/settings/file-index/reset` | `resetFileIndexSettings` | root |
+| `GET` | `/api/v1/settings/file-index/accounts` | `listFileIndexAccountStatus` | root |
+| `POST` | `/api/v1/settings/file-index/rebuild-all` | `startFileIndexRebuildAll` | root |
+| `GET` | `/api/v1/file-index/status` | `getFileIndexStatus` | 自己的典藏 |
+| `GET` | `/api/v1/file-index/rebuild/estimate` | `estimateFileIndexRebuild` | 自己的典藏 |
+| `POST` | `/api/v1/file-index/rebuild` | `startFileIndexRebuild` | 自己的典藏 |
+| `POST` | `/api/v1/file-index/rebuild/{id}/cancel` | `cancelFileIndexRebuild` | 自己的典藏 |
+| `POST` | `/api/v1/file-index/rebuild/{id}/resume` | `resumeFileIndexRebuild` | 自己的典藏 |
+
+| 預設組合 | 單位 | 大小 / 重疊 | 每次搜尋的檔案段落數 |
+|---|---|---|---|
+| `precise`（預設，「建議」） | 估算詞元 | 256 / 32 | 30 |
+| `balanced` | 估算詞元 | 256 / 32 | 8 |
+| `legacy` | 字元 | 4,000 / 500 | 8 |
+| `custom` | 詞元 64–2,048 或字元 1,000–20,000 | 重疊 0 到大小的一半 | 1–30 |
+
+詞元以離線方式估算（一個中日韓字元算一個詞元，連續的拉丁字母或數字每四個
+字元算一個，其他符號各算一個），不會下載任何分詞器。新的大小或重疊會立刻
+套用到新檔案。每個檔案都會記錄其分段所用的設定；以其他設定建立的檔案會
+視為「待更新」，直到擁有者重建索引為止。重建是由 worker 執行、每個帳號
+各自的持久化工作：它從已儲存的分段重建每個檔案的文字（不重新擷取、不呼叫
+視覺模型），重新分段，用該帳號的輔助模型寫入情境說明，為新段落建立向量，
+再逐一檔案替換，因此搜尋全程可用。對話或向量用量額度用完時工作會暫停，
+擁有者可以繼續或取消。root 可以為所有帳號排入重建；每個工作仍在該帳號內
+執行並使用該帳號的額度，root 只會看到數量。`precise` 與 `balanced` 使用
+相同的分段方式，在兩者之間切換不需要重建。每次搜尋的檔案段落數會立刻套用
+到新對話（`archive-tools-v28`）；先前的對話維持 8。
 
 #### 視覺提示詞
 

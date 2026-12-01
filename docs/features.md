@@ -153,11 +153,14 @@ The persistent archive agent exposes ten model tools: the six above plus
 `present_resource`, `web_search`, `web_fetch`, and `history_message`. The HTTP
 examples use explicit parameters; the HTTP server defaults are
 `result_number=2`, `chunk_range=1`, `day_range=1`, `path_depth=1`, and
-`memory_range=0`. File text is chunked at about 4,000 characters with a
-500-character overlap; existing files keep their original chunk boundaries until
-re-ingested. Past conversation messages use a separate fixed window: 256
+`memory_range=0`. File text is chunked by the Search index profile (by default
+256 estimated tokens with a 32-token overlap; see `configuration.md`); existing
+files keep their chunk boundaries until their owner rebuilds the index. Past conversation messages use a separate fixed window: 256
 characters with a 32-character overlap (stride 224). The agent's tool schemas
-choose their own defaults, such as `result_number=8` and `day_range=7`.
+choose their own defaults, such as `day_range=7`; from `archive-tools-v28` an
+omitted `result_number` returns the configured number of file passages (30 by
+default) and 8 memories and summaries, while earlier conversations keep 8 for
+every kind.
 `history_message` takes the `id` shown on a `<history_message>` search hit and
 returns the full message plus bounded neighbours, or, with `grep`, finds words
 in past conversations (see below). For external LLM callers, the
@@ -255,6 +258,25 @@ and never cited; her other memories are found with `search_knowledge`
 `scope="self"`. Conversations frozen on an earlier tools version keep their
 schema, and a grep they send is refused. The tool step lists the matching
 messages with their ids and conversation titles.
+
+When a tool cannot be used for a step, the model is told so plainly instead
+of being silently denied. The web tools are withheld when no web search or
+fetch service is configured (`no_provider`), when the account's web switch is
+off (`disabled_for_account`), or when its allowance is used up
+(`allowance_exhausted`); the librarian's own recall is withheld when no
+librarian speaks (`no_librarian`). From `archive-agent-v32` (new conversations
+only) the trailing per-request status message then carries one compact
+element per capability, for example
+`<tool_status><web_access reason="no_provider" state="off" tools="web_fetch,web_search" /></tool_status>`,
+and the frozen system prompt explains it once: with web access off the model
+must not claim to have browsed, answers from the archive, and says web lookup
+is unavailable. Older conversations keep the `unavailable_tool_names`
+attribute their prompt describes. The frozen system prompt is never
+rewritten. In the chat, every step that had a tool switched off shows a
+collapsed **Tool status** line (for example "Web tools off: no web search or
+fetch service is configured"); opening it shows the exact injected element and
+the whole status message that step sent, in full. The record is kept only for
+review and is never sent back to the model.
 
 In the chat inspector, `web_search` opens the query, provider, retrieval time,
 and every result with a clickable URL, excerpt, and score; `web_fetch` opens the
@@ -567,7 +589,7 @@ floor. `context_window_used_estimated_tokens` in the provider-only status block 
 conservative, not a provider-exact token count. Each
 result is clipped independently at that per-result cap with a visible
 `<truncated />` element (the XML stays well-formed); there is no turn-wide result budget or second summarization
-call. A 100,000-character cap spans roughly twenty-five 4,000-character chunks.
+call. A 100,000-character cap spans roughly twenty-five chunks of the 4,000-character `legacy` profile.
 These are runtime settings, not code constants; see **Agent runtime settings**
 above. Eligible tool calls start together and execute through `asyncio.gather`
 when parallel tools are enabled. Result persistence and `tool_end` order follow
@@ -640,16 +662,55 @@ instead of failing the provider call:
 
 - The entry sets `head_entry_id` to its own id, so older entries stay immutable
   but fall outside the new active context.
-- Its provider message starts with `<compaction>` and carries
-  `<last_user_input>` (the last user input before compaction) and `<summary>`.
+- Its provider message starts with `<compaction>` and carries, in order,
+  `<user_requests>` (every earlier user request since the last Clear, oldest
+  first, one bounded line each, even those made before an earlier
+  compaction), `<summary>`, and `<last_user_input label="Latest user request
+  (verbatim)">` (the latest user request copied exactly, line breaks kept,
+  with the names of attached images). Both request parts are copied by code,
+  never paraphrased, so a long task survives any number of compactions.
+- One character budget sizes the entry. In Settings → Agent runtime, root
+  drags two sliders: the total size (8,000–40,000 characters, default 25,000)
+  and the share kept word for word for the latest message (10–70%, default
+  40%, so 10,000 characters); the page shows the resulting character counts.
+  Of the rest, one third holds the earlier requests and two thirds the
+  summary, so by default the summary gets 10,000 characters too. A
+  request that had to be shortened is marked `truncated="true"` next to its
+  entry number, and the assistant is told to read the full original from the
+  conversation history when the shortened meaning is unclear. Existing
+  compaction entries are never rewritten; a new budget applies to new
+  compactions only.
 - The same transaction writes compaction → page context (when the page is
   reattached) → user, so the model sees the summary before the new request.
+- The compaction card in the chat shows everything the model receives from
+  that entry, never visually cut (long parts scroll): the latest request, the
+  full list of earlier requests, the full summary, which path wrote the
+  summary (the auxiliary model, or the mechanical summary and why), every
+  part that was shortened with the entry number that holds its full text, and
+  the exact text sent to the model, with a copy button.
 
-Compaction is deterministic: it never calls a provider. The summary is bounded
-by `compaction_max_output_tokens` (2,600 by default) and rendered from the
-root-editable `compaction_prompt`, which must contain `{max_output_tokens}`; the
-legacy character caps still apply. The overflow ladder can also build an
-ephemeral compaction for one outbound request without appending a boundary.
+A stored compaction's `<summary>` is written by the account's auxiliary
+model. It is told to record every intermediate result the remaining work
+needs (findings with exact numbers, ids and names of files, memories,
+conversation entries, and web sources, quotes that matter, decisions and their
+reasons, what was tried and failed or ruled out, open questions, and the next
+steps) in the densest complete form, filling the summary share of the budget
+as fully as possible and keeping everything the previous summary carried
+unless it was superseded. Forgotten intermediate results make the assistant
+repeat work, so more is better. It writes in the language the user mostly
+writes in and keeps ids, names, numbers, and quotes exactly. The summary is
+hard-clipped (and marked) at its share; the request log and the latest request
+are still copied by code. The call is metered against the account's chat
+allowance and no database session is held while it runs. If there is no
+auxiliary model, the allowance is used up, the provider fails, it times out
+(60 seconds), or the answer is empty, the deterministic summary is used
+instead, so compaction never fails; the entry records `summary_source`
+(`auxiliary_model` or `deterministic`) and, on a fallback, `summary_fallback`.
+The deterministic summary is bounded by `compaction_max_output_tokens` (2,600
+by default) and rendered from the root-editable `compaction_prompt`, which
+must contain `{max_output_tokens}`. The overflow ladder can also build an
+ephemeral, deterministic compaction for one outbound request without
+appending a boundary.
 
 This starts a new KV-cache lineage. The system prompt and tool snapshot stay
 frozen, and the old transcript remains readable in `/chat` and the dock.

@@ -8,6 +8,10 @@ from app.module.knowledge.exception.domain_error import (
     EmbeddingUsageLimitExceededError,
     EmptyContentError,
     FileContentUnavailableError,
+    FileIndexRebuildActiveError,
+    FileIndexRebuildNotActiveError,
+    FileIndexRebuildNotFoundError,
+    FileIndexUpToDateError,
     FileRangeNotSatisfiableError,
     FileRecordNotFoundError,
     FileStorageUnavailableError,
@@ -99,6 +103,14 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(IngestJobNotRetryableError, 409, "ingest_job_not_retryable")
     ExceptionRegistry.register(IngestSourceStaleError, 409, "ingest_source_stale")
     ExceptionRegistry.register(InvalidVisionPromptError, 422, "invalid_vision_prompt")
+    ExceptionRegistry.register(FileIndexRebuildActiveError, 409, "file_index_rebuild_active")
+    ExceptionRegistry.register(FileIndexUpToDateError, 409, "file_index_up_to_date")
+    ExceptionRegistry.register(FileIndexRebuildNotFoundError, 404, "file_index_rebuild_not_found")
+    ExceptionRegistry.register(
+        FileIndexRebuildNotActiveError,
+        409,
+        "file_index_rebuild_not_active",
+    )
     ExceptionRegistry.register(
         InvalidModelAssignmentError,
         422,

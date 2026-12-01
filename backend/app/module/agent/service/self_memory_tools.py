@@ -35,6 +35,7 @@ from app.module.agent.domain.tool_args import (
     ReadTimelineScopedArgs,
     SearchKnowledgeScopedArgs,
 )
+from app.module.agent.domain.tool_catalog import DEFAULT_SEARCH_RESULT_NUMBER
 from app.module.agent.domain.xml_domain import attributes, clipped_text, xml_text
 from app.module.agent.exception.domain_error import (
     AgentNotOwnReplyError,
@@ -243,7 +244,10 @@ async def self_search(
     """Search everything that is hers: memories, life stories, and her own replies."""
     own = _memories(services)
     owner = own.identity.name
-    limit = min(args.result_number, SELF_SEARCH_MAX_RESULTS)
+    limit = min(
+        args.result_number if args.result_number is not None else DEFAULT_SEARCH_RESULT_NUMBER,
+        SELF_SEARCH_MAX_RESULTS,
+    )
     query = " ".join(args.query.split())
     memories = await own.search_own(query, limit=limit, chronological=True)
     replies = await _own_replies_for(services, own, query, limit)

@@ -59,8 +59,8 @@ def _user(turn: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_versions_and_web_first_guidance() -> None:
-    assert PROMPT_VERSION == "archive-agent-v30"
-    assert TOOLS_VERSION == "archive-tools-v27"
+    assert PROMPT_VERSION == "archive-agent-v32"
+    assert TOOLS_VERSION == "archive-tools-v28"
     sections = {section["title"]: section["body"] for section in default_sections()}
     assert "Most questions are about the world" in sections["Identity"]
     instructions = sections["Instructions"]

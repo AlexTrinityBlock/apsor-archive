@@ -84,8 +84,8 @@ READ_USAGE = {
     "prompt_cache_hit_tokens": 22,
     "prompt_cache_miss_tokens": 7,
 }
-PROMPT_VERSION = "archive-agent-v30"
-TOOLS_VERSION = "archive-tools-v27"
+PROMPT_VERSION = "archive-agent-v32"
+TOOLS_VERSION = "archive-tools-v28"
 PAGE_KEY = "/library"
 PAGE_PATH = "/library"
 PAGE_TITLE = "File Library"
@@ -335,8 +335,8 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
         "max_parallel_tools": 6,
         "max_tool_result_chars": 100_000,
         "max_page_context_chars": 6_000,
-        "max_compaction_summary_chars": 6_000,
-        "max_compaction_last_user_chars": 4_000,
+        "compaction_budget_chars": 25_000,
+        "compaction_last_user_percent": 40,
         "compaction_prompt": DEFAULT_COMPACTION_PROMPT,
         "compaction_max_output_tokens": 2_600,
         "model_escalation_enabled": True,
@@ -440,8 +440,8 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
         "compaction_threshold_tokens": 1_000_000,
         "max_parallel_tools": 2,
         "max_page_context_chars": 5_000,
-        "max_compaction_summary_chars": 5_000,
-        "max_compaction_last_user_chars": 3_000,
+        "compaction_budget_chars": 30_000,
+        "compaction_last_user_percent": 55,
         "save_memory_requires_approval": False,
         "chat_attachment_staged_ttl_hours": 2,
         "chat_attachment_cleanup_interval_seconds": 600,
@@ -3138,13 +3138,16 @@ def test_agent_status_system_message_exposes_runtime_limits(
         "auto_compaction_threshold_tokens",
         "tokens_until_auto_compaction",
     }
-    # The default test deployment has no web provider, so the block also names
-    # the withheld web tools.
-    assert set(first) - {"unavailable_tool_names"} == expected_keys
+    # The default test deployment has no web provider, so the block reports the
+    # withheld web tools in the compact <tool_status> child (archive-agent-v32),
+    # not the legacy root attribute.
+    assert set(first) == expected_keys
     opening = first_content.split(">", 1)[0]
-    assert re.findall(r' ([a-z_]+)="', opening) == sorted(
-        expected_keys | {"unavailable_tool_names"}
-    )
+    assert re.findall(r' ([a-z_]+)="', opening) == sorted(expected_keys)
+    assert (
+        '<tool_status><web_access reason="no_provider" state="off" '
+        'tools="web_fetch,web_search" /></tool_status>'
+    ) in first_content
     # The librarian's relationship rides the same per-request block as a child.
     relationship = re.search(r"<relationship ([^/]*)/>", first_content)
     assert relationship is not None
@@ -3167,7 +3170,7 @@ def test_agent_status_system_message_exposes_runtime_limits(
     assert "tool_count" not in first_content
     # Provider identity never appears; only the withheld tool names may.
     assert "web_search_provider" not in first_content
-    assert first["unavailable_tool_names"] == "web_fetch,web_search"
+    assert "unavailable_tool_names" not in first_content
     assert "prompt_version" not in first_content
     assert "tools_version" not in first_content
     assert "context_window_tokens" not in first_content
@@ -3181,7 +3184,7 @@ def test_agent_status_system_message_exposes_runtime_limits(
     second_block = fake.requests[1].messages[-1]
     assert second_block["role"] == "system"
     second = _agent_status_attributes(fake.requests[1])
-    assert set(second) - {"unavailable_tool_names"} == expected_keys
+    assert set(second) == expected_keys
     second_used = int(second["context_window_used_estimated_tokens"])
     assert second_used > used
     assert int(second["context_window_limit_tokens"]) == limit

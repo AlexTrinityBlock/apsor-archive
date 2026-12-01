@@ -22,6 +22,13 @@ interface CopyButtonProps {
   readonly className?: string;
   readonly disabled?: boolean;
   readonly iconOnly?: boolean;
+  /**
+   * Runs when neither clipboard path copied the text, before the error
+   * toast; a long-text block uses it to select its text for a manual copy.
+   */
+  readonly onFailed?: () => void;
+  /** Error toast override, for example one that says the text is selected. */
+  readonly failedMessage?: string;
 }
 
 /**
@@ -48,8 +55,12 @@ export async function writeClipboard(value: string): Promise<void> {
   area.style.position = "fixed";
   area.style.top = "-1000px";
   area.style.opacity = "0";
+  // 16px keeps iOS Safari from zooming the page while the textarea is focused.
+  area.style.fontSize = "16px";
   document.body.appendChild(area);
   area.select();
+  // iOS Safari ignores select() on a readonly field without an explicit range.
+  area.setSelectionRange?.(0, value.length);
   let copied = false;
   try {
     copied = document.execCommand("copy");
@@ -59,6 +70,25 @@ export async function writeClipboard(value: string): Promise<void> {
   if (!copied) {
     throw new Error("The browser rejected the copy command.");
   }
+}
+
+/**
+ * Selects all text inside `node` so a reader can copy it by hand when the
+ * browser refuses both clipboard paths. Returns whether a selection was made.
+ */
+export function selectNodeText(
+  node: Node | null,
+  selection: Pick<Selection, "removeAllRanges" | "selectAllChildren"> | null =
+    typeof window !== "undefined" && typeof window.getSelection === "function"
+      ? window.getSelection()
+      : null,
+): boolean {
+  if (!node || !selection) {
+    return false;
+  }
+  selection.removeAllRanges();
+  selection.selectAllChildren(node);
+  return true;
 }
 
 /**
@@ -101,6 +131,8 @@ export function CopyButton({
   className,
   disabled = false,
   iconOnly = false,
+  onFailed,
+  failedMessage,
 }: CopyButtonProps) {
   const { t } = useI18n();
   const toast = useToast();
@@ -126,7 +158,8 @@ export function CopyButton({
       toast.success(t("core.copy.copiedToast"));
     } catch {
       setCopied(false);
-      toast.error(t("core.copy.failed"));
+      onFailed?.();
+      toast.error(failedMessage ?? t("core.copy.failed"));
     }
   };
 

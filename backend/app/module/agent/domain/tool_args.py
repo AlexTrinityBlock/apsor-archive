@@ -52,13 +52,18 @@ class SearchKnowledgeArgs(_SupersededArgs):
         max_length=200,
         description="Words or a question to search the archive for.",
     )
-    result_number: int = Field(
-        default=8,
+    # Omitted means the default: the archive's configured number of file
+    # passages (archive-tools-v28+) and 8 memories and summaries. The schema
+    # text never states the number, so changing the setting never changes the
+    # frozen tool catalog.
+    result_number: int | None = Field(
+        default=None,
         ge=1,
-        le=20,
+        le=30,
         description=(
-            "Maximum results for each kind of source (files, memories, summaries). "
-            "Past conversation windows are always searched and capped separately."
+            "Maximum results for each kind of source (files, memories, summaries); "
+            "omit it to use the archive's default. Past conversation windows are "
+            "always searched and capped separately."
         ),
     )
     include_superseded: bool = Field(

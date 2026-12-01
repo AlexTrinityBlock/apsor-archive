@@ -11,6 +11,7 @@ import { useI18n } from "../../i18n";
 import { plotMinimumWidth } from "../plot-layout";
 import { readPlotSpec, type PlotSpec } from "../plot";
 import { isRecord } from "../types";
+import { LazyDetails } from "./ToolFullRecord";
 
 /**
  * The small runtime surface PlotBlock needs from the Plotly bundle.
@@ -85,12 +86,10 @@ function plotConfig(is3d: boolean): Partial<Config> {
   };
 }
 
-const MAX_TABLE_ROWS = 30;
-
+/** Every point of the chart; the table mounts only when the reader opens it. */
 interface PlotTable {
   readonly columns: readonly [string, string];
   readonly rows: ReadonlyArray<readonly [string, string]>;
-  readonly total: number;
 }
 
 /** Matches Plotly's cartesian axis layout keys: xaxis, yaxis2, xaxis3, ... */
@@ -214,11 +213,10 @@ function pairTable(
     return null;
   }
   const rows: Array<readonly [string, string]> = [];
-  const shown = Math.min(total, MAX_TABLE_ROWS);
-  for (let index = 0; index < shown; index += 1) {
+  for (let index = 0; index < total; index += 1) {
     rows.push([left[index] ?? "", right[index] ?? ""]);
   }
-  return { columns, rows, total };
+  return { columns, rows };
 }
 
 /** Build a readable table for a single simple x/y or labels/values trace. */
@@ -291,7 +289,7 @@ interface PlotBlockProps {
 
 /** One persisted or streaming Plotly chart with an accessible data table. */
 export const PlotBlock = memo(function PlotBlock({ data }: PlotBlockProps) {
-  const { t, formatNumber } = useI18n();
+  const { t } = useI18n();
   // Compare charts by content, not object identity: a refetch or the
   // live-to-persisted handoff hands over equal data in a new object, which
   // must not purge and redraw the canvas.
@@ -508,45 +506,41 @@ export const PlotBlock = memo(function PlotBlock({ data }: PlotBlockProps) {
         </p>
       ) : null}
 
-      <details className="chat-plot__data">
-        <summary>{t("chat.plot.dataTable")}</summary>
-        {table ? (
-          <>
-            <table className="chat-plot__table">
-              <caption className="visually-hidden">
-                {t("chat.plot.dataTable")}
-              </caption>
-              <thead>
-                <tr>
-                  {table.columns.map((column, columnIndex) => (
-                    <th key={`${column}-${columnIndex}`} scope="col">
-                      {column}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {table.rows.map((row, rowIndex) => (
-                  <tr key={rowIndex}>
-                    <td>{row[0]}</td>
-                    <td>{row[1]}</td>
+      <LazyDetails
+        className="chat-plot__data"
+        summary={t("chat.plot.dataTable")}
+      >
+        {() =>
+          table ? (
+            <div className="chat-plot__table-scroll">
+              <table className="chat-plot__table">
+                <caption className="visually-hidden">
+                  {t("chat.plot.dataTable")}
+                </caption>
+                <thead>
+                  <tr>
+                    {table.columns.map((column, columnIndex) => (
+                      <th key={`${column}-${columnIndex}`} scope="col">
+                        {column}
+                      </th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            {table.total > table.rows.length ? (
-              <p className="chat-plot__truncated">
-                {t("chat.plot.truncated", {
-                  shown: formatNumber(table.rows.length),
-                  total: formatNumber(table.total),
-                })}
-              </p>
-            ) : null}
-          </>
-        ) : (
-          <p className="chat-plot__empty">{t("chat.plot.dataTableEmpty")}</p>
-        )}
-      </details>
+                </thead>
+                <tbody>
+                  {table.rows.map((row, rowIndex) => (
+                    <tr key={rowIndex}>
+                      <td>{row[0]}</td>
+                      <td>{row[1]}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="chat-plot__empty">{t("chat.plot.dataTableEmpty")}</p>
+          )
+        }
+      </LazyDetails>
     </figure>
   );
 });

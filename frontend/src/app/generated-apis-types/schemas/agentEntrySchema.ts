@@ -9,6 +9,7 @@ import type { AgentEntrySchemaEdits } from './agentEntrySchemaEdits';
 import type { AgentEntrySchemaKind } from './agentEntrySchemaKind';
 import type { AgentEntrySchemaModel } from './agentEntrySchemaModel';
 import type { AgentSpeakerSchema } from './agentSpeakerSchema';
+import type { AgentToolStatusSchema } from './agentToolStatusSchema';
 
 /**
  * One immutable transcript entry as returned by the API.
@@ -29,4 +30,6 @@ export interface AgentEntrySchema {
   model: AgentEntrySchemaModel;
   /** Return the companion stamped on an assistant entry, if any. */
   readonly speaker: AgentSpeakerSchema | null;
+  /** Return the withheld-tool report an assistant step was sent, if any. */
+  readonly tool_status: AgentToolStatusSchema | null;
 }

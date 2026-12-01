@@ -44,6 +44,7 @@ from app.module.agent.test.fake_chat_generator import (
 )
 from app.shared.text_grep import GREP_MAX_MATCHES, parse_grep_terms
 from tests.conftest import UserClient
+from tests.test_prompt_tools_v31 import seed_at_v30
 
 CONVERSATIONS = "/api/v1/agent/conversations"
 PREFERENCE = "/api/v1/companions/preference"
@@ -85,7 +86,7 @@ def test_scoped_arguments_keep_self_ids_and_take_grep() -> None:
 
 
 def test_new_schemas_offer_grep_in_both_forms() -> None:
-    assert TOOLS_VERSION == "archive-tools-v27"
+    assert TOOLS_VERSION == "archive-tools-v28"
     for companion in (False, True):
         function = next(
             item["function"]
@@ -450,11 +451,12 @@ def _migration() -> ModuleType:
 
 
 def test_curiosity_rule_is_seeded_after_the_check_rule() -> None:
-    assert PROMPT_VERSION == "archive-agent-v30"
+    assert PROMPT_VERSION == "archive-agent-v32"
     module = _migration()
-    instructions = next(
-        section["body"] for section in default_sections() if section["title"] == "Instructions"
-    )
+    # archive-agent-v31 rewrote the check rule (a6c2e8f4d1b7); compare with the
+    # seed as it stood at v30.
+    assert default_sections()
+    instructions = seed_at_v30()["Instructions"]
     for title, old, new in module._REPLACEMENTS:
         assert title == "Instructions"
         assert new in instructions and new.startswith(old)
@@ -467,11 +469,16 @@ def test_curiosity_rule_is_seeded_after_the_check_rule() -> None:
 def test_curiosity_migration_round_trips_and_spares_edited_rows(owner_engine: Engine) -> None:
     module = _migration()
     (title, old, new), = module._REPLACEMENTS
-    seeded = next(section["body"] for section in default_sections() if section["title"] == title)
+    seeded = seed_at_v30()[title]
     previous = seeded.replace(new, old)
+    assert previous != seeded
     with owner_engine.connect() as connection:
         transaction = connection.begin()
         try:
+            connection.execute(
+                text("UPDATE system_prompt_section SET body = :body WHERE title = :title"),
+                {"title": title, "body": seeded},
+            )
             rows = connection.execute(
                 text("SELECT id, body FROM system_prompt_section WHERE title = :title"),
                 {"title": title},

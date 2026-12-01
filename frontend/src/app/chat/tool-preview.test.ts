@@ -116,3 +116,30 @@ describe("buildToolPreview history_message grep", () => {
     });
   });
 });
+
+describe("buildToolPreview keeps the whole result", () => {
+  test("never shortens long text, excerpts, fields, or lists", () => {
+    const long = "word ".repeat(2_000).trim();
+    const fetched = buildToolPreview("web_fetch", { content: long });
+    expect(fetched.kind === "fetch" ? fetched.content : "").toBe(long);
+
+    const results = Array.from({ length: 30 }, (_, index) => ({
+      title: `Result ${index}`,
+      url: `https://example.com/${index}`,
+      excerpt: long,
+    }));
+    const search = buildToolPreview("web_search", { results });
+    expect(search.kind).toBe("search");
+    if (search.kind === "search") {
+      expect(search.hits).toHaveLength(30);
+      expect(search.hits[29].excerpt).toBe(long);
+    }
+
+    const generic = buildToolPreview("custom_tool", { note: long });
+    expect(generic).toEqual({
+      kind: "fields",
+      fields: [{ key: "note", value: long }],
+      collections: [],
+    });
+  });
+});

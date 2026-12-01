@@ -21,6 +21,7 @@ from app.module.auth.domain.quota_domain import (
     QuotaCategory,
     quota_allows,
     quota_chat_allowed,
+    quota_denial,
 )
 from app.module.auth.model.auth_model import AppUserModel
 
@@ -135,6 +136,29 @@ class AccountQuotaService:
     async def web_search_allowed(self) -> bool:
         """Return whether the account may make one web search provider call."""
         return await self._allowed("web_search", 1)
+
+    async def web_tool_denial(self, tool_name: str) -> str | None:
+        """Return why a web tool cannot make one call now, or ``None`` if it can.
+
+        ``tool_name`` is ``web_search`` or ``web_fetch``. The codes are the agent's
+        withheld-tool reasons: ``disabled_for_account`` (the account's switch is
+        off, or the row is missing) or ``allowance_exhausted`` (no grant left).
+        """
+        if tool_name not in ("web_search", "web_fetch"):
+            return None
+        category: QuotaCategory = "web_search" if tool_name == "web_search" else "web_fetch"
+        row = await self._load()
+        if row is None:
+            logger.warning(
+                "Usage quota check skipped user_id=%s category=%s reason=missing_row",
+                self.user_id,
+                category,
+            )
+            return "disabled_for_account"
+        denial = quota_denial(row, category, 1)
+        if denial is None:
+            return None
+        return "disabled_for_account" if denial == "disabled" else "allowance_exhausted"
 
     async def record_web_search(self) -> None:
         """Add one call to the web-search lifetime counter; best effort."""

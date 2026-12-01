@@ -106,8 +106,8 @@ def _config_from_model(row: AgentConfigModel) -> AgentRuntimeConfig:
         max_parallel_tools=row.max_parallel_tools,
         max_tool_result_chars=row.max_tool_result_chars,
         max_page_context_chars=row.max_page_context_chars,
-        max_compaction_summary_chars=row.max_compaction_summary_chars,
-        max_compaction_last_user_chars=row.max_compaction_last_user_chars,
+        compaction_budget_chars=row.compaction_budget_chars,
+        compaction_last_user_percent=row.compaction_last_user_percent,
         model_escalation_enabled=row.model_escalation_enabled,
         compaction_prompt=row.compaction_prompt,
         compaction_max_output_tokens=row.compaction_max_output_tokens,
@@ -136,8 +136,8 @@ def _apply_config(
     row.max_parallel_tools = config.max_parallel_tools
     row.max_tool_result_chars = config.max_tool_result_chars
     row.max_page_context_chars = config.max_page_context_chars
-    row.max_compaction_summary_chars = config.max_compaction_summary_chars
-    row.max_compaction_last_user_chars = config.max_compaction_last_user_chars
+    row.compaction_budget_chars = config.compaction_budget_chars
+    row.compaction_last_user_percent = config.compaction_last_user_percent
     row.model_escalation_enabled = config.model_escalation_enabled
     row.compaction_prompt = config.compaction_prompt
     row.compaction_max_output_tokens = config.compaction_max_output_tokens
@@ -162,8 +162,8 @@ def _values_schema(config: AgentRuntimeConfig) -> AgentSettingsValuesSchema:
         max_parallel_tools=config.max_parallel_tools,
         max_tool_result_chars=config.max_tool_result_chars,
         max_page_context_chars=config.max_page_context_chars,
-        max_compaction_summary_chars=config.max_compaction_summary_chars,
-        max_compaction_last_user_chars=config.max_compaction_last_user_chars,
+        compaction_budget_chars=config.compaction_budget_chars,
+        compaction_last_user_percent=config.compaction_last_user_percent,
         model_escalation_enabled=config.model_escalation_enabled,
         compaction_prompt=config.compaction_prompt,
         compaction_max_output_tokens=config.compaction_max_output_tokens,

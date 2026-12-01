@@ -9,7 +9,7 @@ future requests without rewriting any immutable row.
 import json
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from string import Formatter
 from typing import Any
@@ -24,6 +24,7 @@ from app.module.agent.domain.agent_domain import (
     KIND_TOOL_RESULT,
     KIND_USER,
     MAX_COMPACTION_LAST_USER_CHARS,
+    MAX_COMPACTION_REQUESTS_CHARS,
     MAX_COMPACTION_SUMMARY_CHARS,
     EntryDraft,
     ProviderContext,
@@ -35,7 +36,12 @@ from app.module.agent.domain.context_domain import (
     build_context,
 )
 from app.module.agent.domain.image_tokens_domain import data_url_image_tokens
-from app.module.agent.domain.xml_domain import TRUNCATION_MARKER, clip, xml_text
+from app.module.agent.domain.xml_domain import (
+    TRUNCATION_MARKER,
+    attributes,
+    clip,
+    xml_text,
+)
 
 MAX_SUMMARY_ITEM_CHARS = 280
 MAX_SUMMARY_ARGUMENT_CHARS = 80
@@ -43,6 +49,23 @@ MAX_SUMMARY_ARGUMENT_VALUES = 3
 MAX_SUMMARY_THINKING_CHARS = 200
 MAX_COMPACTION_CARRY_CHARS = 1_200
 MAX_SUMMARY_ITEMS = 40
+# The latest user request is copied verbatim by code (whitespace and line breaks
+# kept) into every compaction, so a long task survives any number of
+# compactions. It is cut only past the runtime latest-request share of the
+# compaction budget (default 10,000 characters), with an explicit
+# ``[truncated]`` marker and ``truncated="true"`` on the element, whose
+# ``entry_id`` names the full original in the conversation history.
+LATEST_USER_REQUEST_LABEL = "Latest user request (verbatim)"
+# Every earlier user request since the last reset is listed in order, one
+# bounded line each, within the runtime request-log share of the compaction
+# budget (default 5,000 characters). The per-request cap shrinks step by step
+# until the list fits; a clipped request carries ``truncated="true"`` next to
+# its ``entry_id``. Only when even the smallest cap cannot fit are middle
+# requests folded into one counted ``<omitted_requests>`` element naming the
+# first and last folded entry ids (the first request, which usually states the
+# goal, and the newest ones always stay).
+MAX_USER_REQUESTS_CHARS = MAX_COMPACTION_REQUESTS_CHARS
+USER_REQUEST_ITEM_CAPS = (300, 200, 120, 60)
 CHARS_PER_ESTIMATED_TOKEN = 3
 # The catalog chars-per-token ratio describes English-heavy text. One CJK code
 # point costs about one token even though it is one character, so charging it at
@@ -70,7 +93,11 @@ _CJK_CODE_RANGES = (
 # Fixed XML envelope sizes. The bounded path reserves these before spending the
 # remaining characters on the carry line and the summary items.
 _COMPACTION_ENVELOPE_CHARS = len("<compaction><summary></summary></compaction>")
-_LAST_USER_ENVELOPE_CHARS = len("<last_user_input></last_user_input>")
+_LAST_USER_ENVELOPE_CHARS = len(
+    "<last_user_input"
+    f"{attributes({'label': LATEST_USER_REQUEST_LABEL, 'entry_id': 10**19, 'truncated': True})}>"
+    "</last_user_input>"
+)
 # The operator-editable compaction template is a closed vocabulary. Literal
 # braces must be doubled, and ``{max_output_tokens}`` is mandatory so the
 # summary always states its bound.
@@ -356,45 +383,85 @@ def build_compaction_draft(
     auto: bool,
     max_summary_chars: int = MAX_COMPACTION_SUMMARY_CHARS,
     max_last_user_chars: int = MAX_COMPACTION_LAST_USER_CHARS,
+    max_requests_chars: int = MAX_COMPACTION_REQUESTS_CHARS,
     target_tokens: int | None = None,
     chars_per_token: float = CHARS_PER_ESTIMATED_TOKEN,
+    request_log: Sequence[TranscriptEntry] | None = None,
+    model_summary: str | None = None,
+    model_summary_entry_ids: Sequence[int] | None = None,
+    summary_meta: Mapping[str, Any] | None = None,
 ) -> EntryDraft:
     """Build the provider message and UI data for one compaction entry.
 
-    The summary and carried last-user-input caps come from the active runtime
-    config snapshot; the defaults keep the pure builder usable in isolation.
+    The user's requests are carried mechanically, never paraphrased: every
+    earlier user request since the last reset is listed first, in order, one
+    bounded line each (``<user_requests>``), and the latest one is copied
+    verbatim with its attachment names at the end (``<last_user_input>``).
+    They come from ``request_log`` (default ``entries``), which may reach back
+    past earlier compaction boundaries, so a request made before an earlier
+    compaction is never lost.
+
+    The summary, request-log, and latest-request caps come from the active
+    runtime config snapshot (one compaction budget split by
+    ``split_compaction_budget``); the defaults keep the pure builder usable in
+    isolation. A clipped request is marked ``truncated="true"`` next to its
+    ``entry_id`` so the model can read the full original from the history.
 
     ``target_tokens`` is the output budget used by the overflow ladder. When it
     is set, whole items are kept newest-first until the rendered entry fits the
     budget, and the summary and carry line share the derived character cap.
     Omitting it preserves the original threshold-compaction output exactly.
+
+    ``model_summary`` replaces the deterministic summary lines with the
+    auxiliary model's text (already fitted by the caller; clipped here again
+    as a backstop) for a persisted compaction without ``target_tokens``.
+    ``summary_meta`` (the summary source, a fallback reason, the model name) is
+    merged into ``data``. The request log and the latest request stay
+    mechanical either way.
     """
     compactable = compactable_context_entries(entries)
-    last_user_entry = _last_user_entry(compactable)
+    requests = _user_request_entries(entries if request_log is None else request_log)
+    last_user_entry = requests[-1] if requests else None
+    earlier_requests = requests[:-1]
+    source_entry_ids: list[int] | None = None
     if target_tokens is None:
-        selected = compactable[-MAX_SUMMARY_ITEMS:]
-        omitted = len(compactable) - len(selected)
-        lines: list[str] = []
-        if omitted > 0:
-            lines.append(f"[{omitted} earlier entries omitted]")
-        lines.extend(_summary_lines(selected))
-        summary = "\n".join(lines)
-        if not summary:
-            summary = "No active conversation content to compact."
-        summary = clip(summary, max_summary_chars)
+        if model_summary is not None:
+            selected = []
+            source_entry_ids = list(
+                model_summary_entry_ids
+                if model_summary_entry_ids is not None
+                else [entry.id for entry in compactable]
+            )
+            summary = clip(model_summary, max_summary_chars)
+        else:
+            selected = compactable[-MAX_SUMMARY_ITEMS:]
+            omitted = len(compactable) - len(selected)
+            lines: list[str] = []
+            if omitted > 0:
+                lines.append(f"[{omitted} earlier entries omitted]")
+            lines.extend(_summary_lines(selected))
+            summary = "\n".join(lines)
+            if not summary:
+                summary = "No active conversation content to compact."
+            summary = clip(summary, max_summary_chars)
         last_user_text = (
-            clip(_one_line(_user_text(last_user_entry)), max_last_user_chars)
+            clip(_request_text(last_user_entry), max_last_user_chars)
             if last_user_entry is not None
             else ""
+        )
+        requests_block, listed = _requests_block(
+            earlier_requests,
+            max_requests_chars,
         )
     else:
         _validate_positive_int("target_tokens", target_tokens)
         _validate_chars_per_token(chars_per_token)
         budget_chars = _char_budget(target_tokens, chars_per_token)
         summary_cap = min(max_summary_chars, budget_chars)
+        # The latest request has its own share of the budget and is not tied
+        # to the summary cap.
         carry_cap = min(
             max_last_user_chars,
-            summary_cap,
             max(
                 0,
                 budget_chars
@@ -403,61 +470,202 @@ def build_compaction_draft(
             ),
         )
         last_user_text = (
-            _clip_budget(_one_line(_user_text(last_user_entry)), carry_cap)
+            _clip_budget(_request_text(last_user_entry), carry_cap)
             if last_user_entry is not None
             else ""
         )
+        last_block = _last_user_block(
+            last_user_entry,
+            last_user_text,
+            truncated=_was_clipped(last_user_entry, last_user_text),
+        )
+        # The request list may take at most half of what the carried request
+        # leaves; the summary items share the rest.
+        room = max(0, budget_chars - len(_compaction_content("", last_block, "")))
+        requests_block, listed = _requests_block(
+            earlier_requests,
+            min(max_requests_chars, room // 2),
+        )
         selected, summary = _bounded_summary(
             compactable,
-            last_user_text=last_user_text,
+            last_block=last_block,
+            requests_block=requests_block,
             budget_chars=budget_chars,
             summary_cap=summary_cap,
         )
 
+    last_block = _last_user_block(
+        last_user_entry,
+        last_user_text,
+        truncated=_was_clipped(last_user_entry, last_user_text),
+    )
     return EntryDraft(
         kind=KIND_COMPACTION,
         messages=[
             {
                 "role": "user",
-                "content": _compaction_content(summary, last_user_text),
+                "content": _compaction_content(summary, last_block, requests_block),
             }
         ],
         data={
             "reason": reason,
             "summary_chars": len(summary),
             "last_user_entry_id": (last_user_entry.id if last_user_entry is not None else None),
-            "source_entry_ids": [entry.id for entry in selected],
+            "user_request_entry_ids": listed,
+            "user_request_count": len(earlier_requests),
+            "source_entry_ids": (
+                source_entry_ids
+                if source_entry_ids is not None
+                else [entry.id for entry in selected]
+            ),
             "auto": auto,
+            **(dict(summary_meta) if summary_meta else {}),
         },
     )
 
 
-def _compaction_content(summary: str, last_user_text: str) -> str:
-    """Render the provider-visible compaction message."""
-    values: list[str] = ["<compaction>"]
-    if last_user_text:
-        values.append(f"<last_user_input>{xml_text(last_user_text)}</last_user_input>")
-    values.append(f"<summary>{xml_text(summary)}</summary>")
-    values.append("</compaction>")
-    return "".join(values)
+def _compaction_content(summary: str, last_block: str, requests_block: str) -> str:
+    """Render the provider-visible compaction message.
 
-
-def _last_user_entry(compactable: Sequence[TranscriptEntry]) -> TranscriptEntry | None:
-    """Return the newest user entry that carries text."""
-    return next(
-        (
-            entry
-            for entry in reversed(compactable)
-            if entry.kind == KIND_USER and _user_text(entry)
-        ),
-        None,
+    Earlier requests come first, then the summary, and the latest request last,
+    right before the conversation continues.
+    """
+    return (
+        f"<compaction>{requests_block}<summary>{xml_text(summary)}</summary>"
+        f"{last_block}</compaction>"
     )
+
+
+def _last_user_block(
+    entry: TranscriptEntry | None,
+    text: str,
+    *,
+    truncated: bool = False,
+) -> str:
+    """Render the labelled, verbatim latest user request.
+
+    A clipped request adds ``truncated="true"``; its ``entry_id`` is where the
+    full original can be read.
+    """
+    if entry is None or not text:
+        return ""
+    values: dict[str, object] = {"label": LATEST_USER_REQUEST_LABEL, "entry_id": entry.id}
+    if truncated:
+        values["truncated"] = True
+    return f"<last_user_input{attributes(values)}>{xml_text(text)}</last_user_input>"
+
+
+def _was_clipped(entry: TranscriptEntry | None, text: str) -> bool:
+    """Return whether ``text`` is shorter than the request it was copied from."""
+    return entry is not None and bool(text) and text != _request_text(entry)
+
+
+def _user_request_entries(
+    entries: Sequence[TranscriptEntry],
+) -> list[TranscriptEntry]:
+    """Return every user request since the newest reset, oldest first.
+
+    Compaction boundaries do not stop the walk, so requests made before an
+    earlier compaction stay listed; a reset (Clear) does, because the user
+    asked to start over. An image-only message counts as a request.
+    """
+    ordered = sorted(entries, key=lambda entry: entry.id)
+    start = 0
+    for index, entry in enumerate(ordered):
+        if entry.kind == KIND_RESET:
+            start = index + 1
+    return [
+        entry
+        for entry in ordered[start:]
+        if entry.kind == KIND_USER and (_user_text(entry).strip() or _attachment_names(entry))
+    ]
+
+
+def _attachment_names(entry: TranscriptEntry) -> list[str]:
+    """Return the display names of the chat images attached to a user entry."""
+    data = entry.data if isinstance(entry.data, dict) else {}
+    attachments = data.get("attachments")
+    if not isinstance(attachments, list):
+        return []
+    names: list[str] = []
+    for item in attachments:
+        if not isinstance(item, dict):
+            continue
+        name = _one_line(str(item.get("file_name") or "")) or "image"
+        attachment_id = item.get("id")
+        names.append(f"{name} (chat image {attachment_id})" if attachment_id else name)
+    return names
+
+
+def _request_text(entry: TranscriptEntry) -> str:
+    """Return a user request exactly as sent, plus its attachment names."""
+    text = _user_text(entry)
+    names = _attachment_names(entry)
+    if not names:
+        return text
+    attached = "Attached: " + "; ".join(names)
+    return f"{text}\n\n{attached}" if text.strip() else attached
+
+
+def _requests_block(
+    requests: Sequence[TranscriptEntry],
+    budget_chars: int,
+) -> tuple[str, list[int]]:
+    """Render every earlier request in order inside ``budget_chars``.
+
+    Returns the block and the entry ids it lists. The per-request cap shrinks
+    until the whole list fits; if even the smallest cap is too long, middle
+    requests are folded into one counted element, keeping the first request and
+    as many of the newest as fit.
+    """
+    if not requests or budget_chars <= 0:
+        return "", []
+    lines = {
+        cap: [_request_line(index, entry, cap) for index, entry in enumerate(requests, 1)]
+        for cap in USER_REQUEST_ITEM_CAPS
+    }
+    for cap in USER_REQUEST_ITEM_CAPS:
+        block = _wrap_requests(len(requests), lines[cap])
+        if len(block) <= budget_chars:
+            return block, [entry.id for entry in requests]
+    smallest = lines[USER_REQUEST_ITEM_CAPS[-1]]
+    for keep_newest in range(len(requests) - 2, -1, -1):
+        omitted = len(requests) - 1 - keep_newest
+        folded = requests[1 : len(requests) - keep_newest]
+        span = {
+            "count": omitted,
+            "first_entry_id": folded[0].id,
+            "last_entry_id": folded[-1].id,
+        }
+        kept = [smallest[0], f"<omitted_requests{attributes(span)} />"]
+        kept.extend(smallest[len(smallest) - keep_newest :] if keep_newest else [])
+        block = _wrap_requests(len(requests), kept)
+        if len(block) <= budget_chars:
+            ids = [requests[0].id]
+            ids.extend(entry.id for entry in requests[len(requests) - keep_newest :])
+            return block, ids if keep_newest else ids[:1]
+    return "", []
+
+
+def _request_line(index: int, entry: TranscriptEntry, cap: int) -> str:
+    """Render one earlier request on one line; a clipped one says so."""
+    full = _one_line(_request_text(entry))
+    text = _clip_inline(full, cap)
+    values: dict[str, object] = {"n": index, "entry_id": entry.id}
+    if text != full:
+        values["truncated"] = True
+    return f"<request{attributes(values)}>{xml_text(text)}</request>"
+
+
+def _wrap_requests(count: int, lines: Sequence[str]) -> str:
+    return f"<user_requests{attributes({'count': count})}>{''.join(lines)}</user_requests>"
 
 
 def _bounded_summary(
     compactable: Sequence[TranscriptEntry],
     *,
-    last_user_text: str,
+    last_block: str,
+    requests_block: str,
     budget_chars: int,
     summary_cap: int,
 ) -> tuple[list[TranscriptEntry], str]:
@@ -478,12 +686,12 @@ def _bounded_summary(
         if count == 0:
             if not summary:
                 summary = "No active conversation content to compact."
-            overhead = len(_compaction_content("", last_user_text))
+            overhead = len(_compaction_content("", last_block, requests_block))
             available = max(0, budget_chars - overhead)
             return [], _clip_budget(summary, min(summary_cap, available))
         if len(summary) > summary_cap:
             continue
-        if len(_compaction_content(summary, last_user_text)) <= budget_chars:
+        if len(_compaction_content(summary, last_block, requests_block)) <= budget_chars:
             return selected, summary
     return [], ""
 
@@ -694,7 +902,7 @@ def _summary_line(entry: TranscriptEntry) -> str:
     """Render one non-tool entry, or an empty string when it has no content."""
     data = entry.data if isinstance(entry.data, dict) else {}
     if entry.kind == KIND_USER:
-        return f"User: {clip(_one_line(_user_text(entry)), MAX_SUMMARY_ITEM_CHARS)}"
+        return f"User: {clip(_one_line(_request_text(entry)), MAX_SUMMARY_ITEM_CHARS)}"
     if entry.kind == KIND_ASSISTANT:
         assistant_text = _assistant_text(entry)
         text = clip(
@@ -716,7 +924,7 @@ def _summary_line(entry: TranscriptEntry) -> str:
     if entry.kind == KIND_RESET:
         return f"Boundary: context cleared ({data.get('reason') or 'reset'})."
     if entry.kind == KIND_COMPACTION:
-        previous = _role_text(entry, "user")
+        previous = _previous_summary(_role_text(entry, "user"))
         if previous:
             return "Previous compaction: " + clip(
                 _one_line(previous),
@@ -724,6 +932,21 @@ def _summary_line(entry: TranscriptEntry) -> str:
             )
         return f"Boundary: context compacted ({data.get('reason') or 'compaction'})."
     return f"Entry {entry.kind}."
+
+
+def _previous_summary(content: str) -> str:
+    """Return the summary text of an earlier compaction message.
+
+    The earlier requests and the latest request are listed again from the log,
+    so only the summary part is carried forward; content without a summary
+    element is returned unchanged.
+    """
+    start = content.find("<summary>")
+    end = content.rfind("</summary>")
+    if start < 0 or end < start:
+        return content
+    inner = content[start + len("<summary>") : end]
+    return inner.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
 
 def _user_text(entry: TranscriptEntry | None) -> str:

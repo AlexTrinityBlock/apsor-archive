@@ -45,6 +45,16 @@ class ChunkRepositoryProtocol(Protocol):
 
     async def delete_source(self, source_kind: str, source_id: int) -> None: ...
 
+    async def delete_staged(self, job_id: int, file_id: int | None = None) -> int: ...
+
+    async def swap_staged_file_chunks(
+        self,
+        file_id: int,
+        job_id: int,
+        *,
+        expected: int,
+    ) -> int | None: ...
+
     async def source_ids_present(
         self,
         source_kind: str,

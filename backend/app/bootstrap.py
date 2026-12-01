@@ -44,6 +44,7 @@ from app.module.companion.service.life_story_worker import LifeStoryWorker
 from app.module.companion.service.lore_vectors import LoreVectorWarmer
 from app.module.knowledge.dependencies import (
     build_embedding_backfill,
+    build_file_index_rebuild_worker,
     build_history_chunk_store,
     build_ingest_worker,
     build_job_consumer,
@@ -54,6 +55,7 @@ from app.module.knowledge.dependencies import (
     reload_ai_runtime,
 )
 from app.module.knowledge.service.embedding_backfill import EmbeddingBackfill
+from app.module.knowledge.service.file_index_rebuild_worker import FileIndexRebuildWorker
 from app.module.knowledge.service.ingest_job_service import IngestWorker
 from app.module.knowledge.service.provider_error_notice_service import (
     ProviderErrorNoticeService,
@@ -165,6 +167,7 @@ class BackgroundServices:
     # --- C: life stories --- written only by the dedicated worker.
     life_stories: LifeStoryWorker | None = None
     embedding_backfill: EmbeddingBackfill | None = None
+    file_index_rebuild: FileIndexRebuildWorker | None = None
     _tasks: list[asyncio.Task[None]] = field(default_factory=list)
 
     def _spawn(self, coroutine: Coroutine[Any, Any, None], name: str) -> None:
@@ -202,6 +205,14 @@ class BackgroundServices:
             self._spawn(
                 self.embedding_backfill.run_forever(stop_event),
                 "embedding-backfill",
+            )
+
+    def start_file_index_rebuild(self, stop_event: asyncio.Event | None) -> None:
+        """Start the per-account file-index rebuild loop (dedicated worker only)."""
+        if self.file_index_rebuild is not None:
+            self._spawn(
+                self.file_index_rebuild.run_forever(stop_event),
+                "file-index-rebuild",
             )
 
     def start_worker_loop(self) -> None:
@@ -251,6 +262,7 @@ async def build_background_services(state: State, settings: Settings) -> Backgro
             if settings.thumbnail_backfill_enabled
             else None
         ),
+        file_index_rebuild=build_file_index_rebuild_worker(state, database),
         embedding_backfill=(
             build_embedding_backfill(state, database)
             if settings.embedding_backfill_enabled

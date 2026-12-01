@@ -2,7 +2,6 @@ import { Link } from "react-router-dom";
 
 import { MemoryReferenceCopy } from "../../../component/memory/MemoryReferenceCopy";
 import { useI18n } from "../../../i18n";
-import { truncate } from "../../../../lib/format";
 import { libraryFileUrl, libraryMemoryUrl } from "../../../../lib/library-url";
 import {
   excerptOf,
@@ -50,7 +49,7 @@ function eventsOf(data: Record<string, unknown> | null): TimelineEvent[] {
     return {
       kind: textField(record, "kind") ?? "",
       time,
-      content: excerptOf(record, ["content", "excerpt"], 300),
+      content: excerptOf(record, ["content", "excerpt"]),
       memoryId: recordId(record, "memory_id"),
       fileId: recordId(record, "file_id"),
       position: eventPosition(time, start, end),
@@ -93,7 +92,7 @@ function EventCard({ event }: { readonly event: TimelineEvent }) {
           ) : null}
         </header>
         {event.content.length > 0 ? (
-          <p>{truncate(event.content, 300)}</p>
+          <p>{event.content}</p>
         ) : (
           <p className="is-muted">{t("chat.panels.timeline.noText")}</p>
         )}

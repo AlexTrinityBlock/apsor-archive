@@ -19,6 +19,15 @@ import {
   type RuntimeNumberSpec,
 } from "./RuntimeControls";
 import { SwitchField } from "../../component/SwitchField";
+import { CompactionBudgetField } from "./CompactionBudgetField";
+import {
+  COMPACTION_BUDGET_MAX,
+  COMPACTION_BUDGET_MIN,
+  COMPACTION_BUDGET_STEP,
+  COMPACTION_SHARE_MAX,
+  COMPACTION_SHARE_MIN,
+  COMPACTION_SHARE_STEP,
+} from "./compaction-budget";
 
 /** The runtime bounds the agent applies to a new run. */
 export interface AgentRuntimeValues {
@@ -27,8 +36,8 @@ export interface AgentRuntimeValues {
   readonly max_parallel_tools: number;
   readonly max_tool_result_chars: number;
   readonly max_page_context_chars: number;
-  readonly max_compaction_summary_chars: number;
-  readonly max_compaction_last_user_chars: number;
+  readonly compaction_budget_chars: number;
+  readonly compaction_last_user_percent: number;
   readonly auto_compaction_enabled: boolean;
   readonly parallel_tools_enabled: boolean;
   readonly save_memory_requires_approval: boolean;
@@ -188,25 +197,30 @@ const ATTACHMENT_FIELDS: readonly NumericFieldSpec[] = [
   },
 ];
 
+// Edited by the two sliders of CompactionBudgetField; listed here so they are
+// validated like every other numeric field.
+const COMPACTION_BUDGET_FIELDS: readonly NumericFieldSpec[] = [
+  {
+    key: "compaction_budget_chars",
+    labelKey: "settings.agent.compactionBudgetLabel",
+    unitKey: "settings.agent.compactionBudgetLabel",
+    min: COMPACTION_BUDGET_MIN,
+    max: COMPACTION_BUDGET_MAX,
+    step: COMPACTION_BUDGET_STEP,
+    hintKey: "settings.agent.compactionBudgetLabel",
+  },
+  {
+    key: "compaction_last_user_percent",
+    labelKey: "settings.agent.compactionShareLabel",
+    unitKey: "settings.agent.compactionShareLabel",
+    min: COMPACTION_SHARE_MIN,
+    max: COMPACTION_SHARE_MAX,
+    step: COMPACTION_SHARE_STEP,
+    hintKey: "settings.agent.compactionShareLabel",
+  },
+];
+
 const COMPACTION_FIELDS: readonly NumericFieldSpec[] = [
-  {
-    key: "max_compaction_summary_chars",
-    labelKey: "settings.agent.fieldSummaryCharsLabel",
-    unitKey: "settings.agent.fieldSummaryCharsUnit",
-    min: 1000,
-    max: 20000,
-    step: 500,
-    hintKey: "settings.agent.fieldSummaryCharsHint",
-  },
-  {
-    key: "max_compaction_last_user_chars",
-    labelKey: "settings.agent.fieldLastUserCharsLabel",
-    unitKey: "settings.agent.fieldLastUserCharsUnit",
-    min: 500,
-    max: 10000,
-    step: 500,
-    hintKey: "settings.agent.fieldLastUserCharsHint",
-  },
   {
     key: "compaction_max_output_tokens",
     labelKey: "settings.agent.fieldCompactionMaxOutputLabel",
@@ -234,6 +248,7 @@ const ALL_FIELD_SPECS: readonly NumericFieldSpec[] = [
   ...CONTEXT_FIELDS,
   ...TOOL_FIELDS,
   ...ATTACHMENT_FIELDS,
+  ...COMPACTION_BUDGET_FIELDS,
   ...COMPACTION_FIELDS,
 ];
 
@@ -243,8 +258,8 @@ const VALUE_KEYS: readonly (keyof AgentRuntimeValues)[] = [
   "max_parallel_tools",
   "max_tool_result_chars",
   "max_page_context_chars",
-  "max_compaction_summary_chars",
-  "max_compaction_last_user_chars",
+  "compaction_budget_chars",
+  "compaction_last_user_percent",
   "auto_compaction_enabled",
   "parallel_tools_enabled",
   "save_memory_requires_approval",
@@ -266,8 +281,8 @@ function toDraft(values: AgentRuntimeValues): DraftValues {
     max_parallel_tools: String(values.max_parallel_tools),
     max_tool_result_chars: String(values.max_tool_result_chars),
     max_page_context_chars: String(values.max_page_context_chars),
-    max_compaction_summary_chars: String(values.max_compaction_summary_chars),
-    max_compaction_last_user_chars: String(values.max_compaction_last_user_chars),
+    compaction_budget_chars: String(values.compaction_budget_chars),
+    compaction_last_user_percent: String(values.compaction_last_user_percent),
     auto_compaction_enabled: values.auto_compaction_enabled,
     parallel_tools_enabled: values.parallel_tools_enabled,
     save_memory_requires_approval: values.save_memory_requires_approval,
@@ -294,8 +309,8 @@ function fromDraft(draft: DraftValues): AgentRuntimeValues {
     max_parallel_tools: Number(draft.max_parallel_tools),
     max_tool_result_chars: Number(draft.max_tool_result_chars),
     max_page_context_chars: Number(draft.max_page_context_chars),
-    max_compaction_summary_chars: Number(draft.max_compaction_summary_chars),
-    max_compaction_last_user_chars: Number(draft.max_compaction_last_user_chars),
+    compaction_budget_chars: Number(draft.compaction_budget_chars),
+    compaction_last_user_percent: Number(draft.compaction_last_user_percent),
     auto_compaction_enabled: draft.auto_compaction_enabled,
     parallel_tools_enabled: draft.parallel_tools_enabled,
     save_memory_requires_approval: draft.save_memory_requires_approval,
@@ -766,6 +781,21 @@ export function AgentRuntimePanel({
             description={t("settings.agent.groupCompactionDescription")}
             advanced
           >
+            <CompactionBudgetField
+              budget={draft.compaction_budget_chars}
+              share={draft.compaction_last_user_percent}
+              defaultBudget={defaults.compaction_budget_chars}
+              defaultShare={defaults.compaction_last_user_percent}
+              disabled={saving}
+              budgetError={validation.fieldErrors.compaction_budget_chars}
+              shareError={validation.fieldErrors.compaction_last_user_percent}
+              onBudgetChange={(next) =>
+                updateNumber("compaction_budget_chars", next)
+              }
+              onShareChange={(next) =>
+                updateNumber("compaction_last_user_percent", next)
+              }
+            />
             <div className="runtime-field runtime-field--wide">
               <label className="runtime-field__label" htmlFor={promptFieldId}>
                 <span>{t("settings.agent.fieldCompactionPromptLabel")}</span>
@@ -818,26 +848,6 @@ export function AgentRuntimePanel({
             </div>
             <RuntimeNumberField
               spec={compactionFields[0]}
-              value={draft.max_compaction_summary_chars}
-              defaultValue={defaults.max_compaction_summary_chars}
-              disabled={saving}
-              error={validation.fieldErrors.max_compaction_summary_chars}
-              onValueChange={(next) =>
-                updateNumber("max_compaction_summary_chars", next)
-              }
-            />
-            <RuntimeNumberField
-              spec={compactionFields[1]}
-              value={draft.max_compaction_last_user_chars}
-              defaultValue={defaults.max_compaction_last_user_chars}
-              disabled={saving}
-              error={validation.fieldErrors.max_compaction_last_user_chars}
-              onValueChange={(next) =>
-                updateNumber("max_compaction_last_user_chars", next)
-              }
-            />
-            <RuntimeNumberField
-              spec={compactionFields[2]}
               value={draft.compaction_max_output_tokens}
               defaultValue={defaults.compaction_max_output_tokens}
               disabled={saving}

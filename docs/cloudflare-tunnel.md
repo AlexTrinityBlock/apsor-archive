@@ -263,12 +263,11 @@ defaults are:
 | `extract_workers` | 2 |
 | `max_inflight_jobs` | 2 |
 | `embedding_concurrency` | 6 |
-| `chunk_target_chars` | 4,000 |
-| `chunk_overlap_chars` | 500 |
 
 Change them under **Settings → Ingestion runtime**. Worker changes apply to the
-next loop or job. Changing chunk sizes affects future ingests only; existing
-files keep their current boundaries until re-ingested.
+next loop or job. File chunk sizes live under **Settings → Search index**; a
+changed size applies to new files, and each account rebuilds its existing files
+from that tab.
 
 ## 7. Backups
 

@@ -137,11 +137,10 @@ def _provider_context() -> ProviderContext:
     )
 
 
-# Legacy golden output from the pre-template compactor. Stored old compactions
-# remain valid because the renderer reads only the XML envelope. New
-# compactions use the compact format, but this particular transcript renders
-# identically: it has one un-argumented tool result and no empty assistant
-# step, so repeated-tool grouping and concrete arguments add nothing here.
+# Golden output for the representative transcript. Stored old compactions
+# remain valid because the renderer reads only the XML envelope. Since
+# archive-agent-v31 every earlier user request is listed first (mechanically,
+# in order) and the latest one is carried verbatim and labelled at the end.
 _LEGACY_SUMMARY = (
     "User: First question about the wrench.\n"
     "Assistant: The wrench is a hand tool [file:3#1]. citations=[file:3#1]\n"
@@ -152,8 +151,12 @@ _LEGACY_SUMMARY = (
 )
 _LEGACY_CONTENT = (
     "<compaction>"
-    "<last_user_input>Second question about the timeline.</last_user_input>"
+    '<user_requests count="1">'
+    '<request n="1" entry_id="1">First question about the wrench.</request>'
+    "</user_requests>"
     f"<summary>{_LEGACY_SUMMARY}</summary>"
+    '<last_user_input label="Latest user request (verbatim)" entry_id="3">'
+    "Second question about the timeline.</last_user_input>"
     "</compaction>"
 )
 
@@ -330,6 +333,8 @@ def test_build_compaction_draft_without_target_tokens_preserves_legacy_output() 
             "reason": "manual",
             "summary_chars": len(_LEGACY_SUMMARY),
             "last_user_entry_id": 3,
+            "user_request_entry_ids": [1],
+            "user_request_count": 1,
             "source_entry_ids": [1, 2, 3, 4, 5, 6],
             "auto": False,
         },
@@ -677,7 +682,7 @@ def test_build_compaction_draft_target_tokens_caps_the_carry_line() -> None:
         target_tokens=100,
     )
     content = draft.messages[0]["content"]
-    carried = content.split("<last_user_input>", 1)[1].split(
+    carried = content.split('entry_id="3" truncated="true">', 1)[1].split(
         "</last_user_input>",
         1,
     )[0]

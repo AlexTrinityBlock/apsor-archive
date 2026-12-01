@@ -86,7 +86,23 @@ from app.module.agent.domain.tool_args import (
 # v30 adds the curiosity rule to the seeded Instructions: look things up even
 # when you think you know, go one step further after a find, and treat this
 # archive as a new context instead of relying on assumptions.
-PROMPT_VERSION = "archive-agent-v30"
+# v31 makes the tool descriptions the single source of truth for tool
+# mechanics: the seeded Instructions and Examples no longer name arguments
+# (objective/query, supersedes, show_user_file/show_user_memory, read_image,
+# grep, chunk_range, message_range) or show argument JSON, and keep only the
+# behaviour (show a viewer card, look at the picture itself, read the
+# neighbouring text before answering). The compaction lines describe the new
+# <compaction> layout: every earlier user request in order, the summary, and
+# the latest user request verbatim (migration a6c2e8f4d1b7).
+# v32 replaces the guide's unavailable_tool_names attribute line with the
+# <tool_status> child (one element per capability group with a state, the
+# withheld tools, and a reason code) and tells the model never to claim it
+# browsed while web_access is off. Conversations frozen earlier keep the legacy
+# attribute in their trailing status block (see tool_status_explained).
+PROMPT_VERSION = "archive-agent-v32"
+# The first prompt version whose frozen guide explains <tool_status>.
+TOOL_STATUS_PROMPT_VERSION = 32
+_PROMPT_VERSION_PREFIX = "archive-agent-v"
 # v6 replaced web_fetch's line-offset pagination with server-defined pages. v7
 # makes ``objective`` a required web_search field in the model-facing schema
 # while keeping it optional on the validation model, so conversations frozen on
@@ -161,7 +177,12 @@ PROMPT_VERSION = "archive-agent-v30"
 # librarian's scope "self" greps only her own past replies. Conversations
 # frozen earlier keep their schema, and a grep they send is refused
 # (history_grep_offered).
-TOOLS_VERSION = "archive-tools-v27"
+# v28: search_knowledge's result_number becomes optional. Omitted, files use the
+# archive's configured number of passages (file_index_config, chosen by root in
+# Settings → Search index) and memories and summaries keep 8. The schema never
+# states the number, so changing the setting leaves the frozen catalog
+# byte-identical. Conversations frozen earlier keep 8 for every kind.
+TOOLS_VERSION = "archive-tools-v28"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
@@ -172,6 +193,11 @@ SELF_TIMELINE_PAGES_TOOLS_VERSION = 25
 READ_FILE_IMAGES_TOOLS_VERSION = 26
 # The first tools version whose history_message takes grep.
 HISTORY_GREP_TOOLS_VERSION = 27
+# The first tools version whose search_knowledge uses the configured file top-k.
+FILE_TOP_K_TOOLS_VERSION = 28
+# search_knowledge's per-kind default before archive-tools-v28, and still the
+# default for memories and summaries.
+DEFAULT_SEARCH_RESULT_NUMBER = 8
 _TOOLS_VERSION_PREFIX = "archive-tools-v"
 
 PLOT_TOOL_NAME = "render_plot"
@@ -225,6 +251,32 @@ def history_grep_offered(tools_version: str | None) -> bool:
         return True
     number = _tools_version_number(tools_version)
     return number is not None and number >= HISTORY_GREP_TOOLS_VERSION
+
+
+def file_top_k_configured(tools_version: str | None) -> bool:
+    """Return whether an omitted result_number uses the configured file top-k.
+
+    Conversations frozen before archive-tools-v28 keep the default of 8 for
+    every kind that their schema described. ``None`` or an empty version (a
+    direct call) is the current behaviour.
+    """
+    if not tools_version:
+        return True
+    number = _tools_version_number(tools_version)
+    return number is not None and number >= FILE_TOP_K_TOOLS_VERSION
+
+
+def tool_status_explained(prompt_version: str | None) -> bool:
+    """Return whether a conversation frozen at ``prompt_version`` gets <tool_status>.
+
+    Its frozen agent_status guide explains the child from archive-agent-v32 on.
+    An unknown, empty, or earlier version keeps the legacy
+    ``unavailable_tool_names`` attribute its guide describes.
+    """
+    if not prompt_version or not prompt_version.startswith(_PROMPT_VERSION_PREFIX):
+        return False
+    number = prompt_version.removeprefix(_PROMPT_VERSION_PREFIX)
+    return number.isdigit() and int(number) >= TOOL_STATUS_PROMPT_VERSION
 
 
 def _tools_version_number(tools_version: str | None) -> int | None:

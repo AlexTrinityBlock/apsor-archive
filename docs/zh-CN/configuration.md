@@ -307,8 +307,8 @@ Agent 也可以调用只读的 `companion_action` 工具做出明确的手势。
 | `max_parallel_tools` | 6 | 1–24 |
 | `max_tool_result_chars` | 100,000 | 1,000–200,000 |
 | `max_page_context_chars` | 6,000 | 500–50,000 |
-| `max_compaction_summary_chars` | 6,000 | 1,000–20,000 |
-| `max_compaction_last_user_chars` | 4,000 | 500–10,000 |
+| `compaction_budget_chars` | 25,000 | 8,000–40,000；一个压缩条目的总字符数 |
+| `compaction_last_user_percent` | 40 | 10–70；此预算中逐字保留最新用户请求的比例（默认 10,000 字符）；其余的三分之一给较早请求列表、三分之二给摘要（默认 5,000 与 10,000 字符） |
 | `compaction_prompt` | 内置模板 | 1–20,000 个字符；必须包含 `{max_output_tokens}` |
 | `compaction_max_output_tokens` | 2,600 | 256–16,384 |
 | `model_escalation_enabled` | `true` | 布尔值 |
@@ -386,7 +386,7 @@ worker 会用账户的辅助聊天模型，为新摄取文件的每个片段撰�
 | 变量 | 默认值 | 含义 |
 |---|---|---|
 | `APSOR_CONTEXTUAL_RETRIEVAL_ENABLED` | `true` | 为新的持久化文件摄取生成上下文 |
-| `APSOR_CONTEXTUAL_RETRIEVAL_MAX_CHUNKS` | `500` | 片段数超过此值的文件不生成上下文 |
+| `APSOR_CONTEXTUAL_RETRIEVAL_MAX_CHUNKS` | `2000` | 片段数超过此值的文件不生成上下文 |
 | `APSOR_CONTEXTUAL_RETRIEVAL_CONCURRENCY` | `4` | 每个 worker 进程、所有任务合计的并发上下文请求数 |
 | `APSOR_CONTEXTUAL_RETRIEVAL_MAX_ATTEMPTS` | `3` | 每个片段的尝试次数，用完后回退到纯片段 |
 | `APSOR_CONTEXTUAL_RETRIEVAL_RETRY_SECONDS` | `1.0` | 第一次重试的延迟；每次尝试加倍 |
@@ -453,16 +453,52 @@ updated_at}` 以及“数据库／默认”标签。worker 可以跨账户认领
 | `extract_workers` | 2 | 1–8 |
 | `max_inflight_jobs` | 2 | 1–4 |
 | `embedding_concurrency` | 6 | 1–32 |
-| `chunk_target_chars` | 4,000 | 1,000–20,000 |
-| `chunk_overlap_chars` | 500 | 0–5,000；须低于目标值 |
 | `vision_description_language` | `English` | 1–80 个字符；自由文本 |
 
 worker 会在每次循环和每个任务读取最新的数据库快照，因此已保存的 worker 更改
 无需重启即可应用；已在运行的任务保留其快照。环境值为全新安装提供初始值，并
-持续作为回退。更改分块大小只影响以后的摄取。`vision_description_language`
+持续作为回退。文件分段大小请见下方的搜索索引设置。`vision_description_language`
 只控制视觉描述、说明文字、标题、摘要和标签；OCR 文本和表格单元格文本会逐字
 保持原文语言。更改此设置只影响以后的摄取，现有文件保留当前的提取结果。后端
 契约描述于 `backend/README.md`。
+
+#### 搜索索引（文件分段）
+
+文件文字如何切成段落，以及 agent 每次搜索取回多少个文件段落，由
+`file_index_config` 中的一组全局设置决定。每个账号都能读取，只有 root
+能在“设置 → 搜索索引”中修改。
+
+| 方法 | 路径 | 操作 | 对象 |
+|---|---|---|---|
+| `GET` | `/api/v1/settings/file-index` | `getFileIndexSettings` | 任何账号 |
+| `PUT` | `/api/v1/settings/file-index` | `updateFileIndexSettings` | root |
+| `POST` | `/api/v1/settings/file-index/reset` | `resetFileIndexSettings` | root |
+| `GET` | `/api/v1/settings/file-index/accounts` | `listFileIndexAccountStatus` | root |
+| `POST` | `/api/v1/settings/file-index/rebuild-all` | `startFileIndexRebuildAll` | root |
+| `GET` | `/api/v1/file-index/status` | `getFileIndexStatus` | 自己的档案库 |
+| `GET` | `/api/v1/file-index/rebuild/estimate` | `estimateFileIndexRebuild` | 自己的档案库 |
+| `POST` | `/api/v1/file-index/rebuild` | `startFileIndexRebuild` | 自己的档案库 |
+| `POST` | `/api/v1/file-index/rebuild/{id}/cancel` | `cancelFileIndexRebuild` | 自己的档案库 |
+| `POST` | `/api/v1/file-index/rebuild/{id}/resume` | `resumeFileIndexRebuild` | 自己的档案库 |
+
+| 预设组合 | 单位 | 大小 / 重叠 | 每次搜索的文件段落数 |
+|---|---|---|---|
+| `precise`（默认，“推荐”） | 估算词元 | 256 / 32 | 30 |
+| `balanced` | 估算词元 | 256 / 32 | 8 |
+| `legacy` | 字符 | 4,000 / 500 | 8 |
+| `custom` | 词元 64–2,048 或字符 1,000–20,000 | 重叠 0 到大小的一半 | 1–30 |
+
+词元以离线方式估算（一个中日韩字符算一个词元，连续的拉丁字母或数字每四个
+字符算一个，其他符号各算一个），不会下载任何分词器。新的大小或重叠会立即
+应用到新文件。每个文件都会记录其分段所用的设置；以其他设置建立的文件会
+视为“待更新”，直到所有者重建索引为止。重建是由 worker 运行、每个账号
+各自的持久化任务：它从已保存的分段重建每个文件的文字（不重新提取、不调用
+视觉模型），重新分段，用该账号的辅助模型写入上下文说明，为新段落生成向量，
+再逐个文件替换，因此搜索全程可用。对话或向量用量额度用完时任务会暂停，
+所有者可以继续或取消。root 可以为所有账号安排重建；每个任务仍在该账号内
+运行并使用该账号的额度，root 只会看到数量。`precise` 与 `balanced` 使用
+相同的分段方式，在两者之间切换不需要重建。每次搜索的文件段落数会立即应用
+到新对话（`archive-tools-v28`）；之前的对话保持 8。
 
 #### 视觉提示词
 

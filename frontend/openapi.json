@@ -1113,6 +1113,18 @@
             ],
             "description": "Return the companion stamped on an assistant entry, if any.",
             "readOnly": true
+          },
+          "tool_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentToolStatusSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Return the withheld-tool report an assistant step was sent, if any.",
+            "readOnly": true
           }
         },
         "required": [
@@ -1126,7 +1138,8 @@
           "edits",
           "by_run_id",
           "created_at",
-          "speaker"
+          "speaker",
+          "tool_status"
         ],
         "title": "AgentEntrySchema",
         "type": "object"
@@ -1515,6 +1528,18 @@
             "title": "Chat Attachment Staged Ttl Hours",
             "type": "integer"
           },
+          "compaction_budget_chars": {
+            "maximum": 40000.0,
+            "minimum": 8000.0,
+            "title": "Compaction Budget Chars",
+            "type": "integer"
+          },
+          "compaction_last_user_percent": {
+            "maximum": 70.0,
+            "minimum": 10.0,
+            "title": "Compaction Last User Percent",
+            "type": "integer"
+          },
           "compaction_max_output_tokens": {
             "maximum": 16384.0,
             "minimum": 256.0,
@@ -1537,18 +1562,6 @@
             "maximum": 2000000.0,
             "minimum": 8000.0,
             "title": "Context Window Tokens",
-            "type": "integer"
-          },
-          "max_compaction_last_user_chars": {
-            "maximum": 10000.0,
-            "minimum": 500.0,
-            "title": "Max Compaction Last User Chars",
-            "type": "integer"
-          },
-          "max_compaction_summary_chars": {
-            "maximum": 20000.0,
-            "minimum": 1000.0,
-            "title": "Max Compaction Summary Chars",
             "type": "integer"
           },
           "max_page_context_chars": {
@@ -1606,8 +1619,8 @@
           "max_parallel_tools",
           "max_tool_result_chars",
           "max_page_context_chars",
-          "max_compaction_summary_chars",
-          "max_compaction_last_user_chars",
+          "compaction_budget_chars",
+          "compaction_last_user_percent",
           "compaction_prompt",
           "compaction_max_output_tokens",
           "model_escalation_enabled",
@@ -1650,6 +1663,18 @@
             "title": "Chat Attachment Staged Ttl Hours",
             "type": "integer"
           },
+          "compaction_budget_chars": {
+            "maximum": 40000.0,
+            "minimum": 8000.0,
+            "title": "Compaction Budget Chars",
+            "type": "integer"
+          },
+          "compaction_last_user_percent": {
+            "maximum": 70.0,
+            "minimum": 10.0,
+            "title": "Compaction Last User Percent",
+            "type": "integer"
+          },
           "compaction_max_output_tokens": {
             "maximum": 16384.0,
             "minimum": 256.0,
@@ -1672,18 +1697,6 @@
             "maximum": 2000000.0,
             "minimum": 8000.0,
             "title": "Context Window Tokens",
-            "type": "integer"
-          },
-          "max_compaction_last_user_chars": {
-            "maximum": 10000.0,
-            "minimum": 500.0,
-            "title": "Max Compaction Last User Chars",
-            "type": "integer"
-          },
-          "max_compaction_summary_chars": {
-            "maximum": 20000.0,
-            "minimum": 1000.0,
-            "title": "Max Compaction Summary Chars",
             "type": "integer"
           },
           "max_page_context_chars": {
@@ -1741,8 +1754,8 @@
           "max_parallel_tools",
           "max_tool_result_chars",
           "max_page_context_chars",
-          "max_compaction_summary_chars",
-          "max_compaction_last_user_chars",
+          "compaction_budget_chars",
+          "compaction_last_user_percent",
           "compaction_prompt",
           "compaction_max_output_tokens",
           "model_escalation_enabled",
@@ -1833,6 +1846,42 @@
           "requires_confirmation"
         ],
         "title": "AgentToolSchema",
+        "type": "object"
+      },
+      "AgentToolStatusSchema": {
+        "description": "What one model step was told about withheld tools, verbatim.\n\n``injected`` is the exact ``<tool_status>`` element (or, for conversations\ncreated before ``archive-agent-v32``, the ``unavailable_tool_names``\nattribute) inside ``agent_status``, the whole trailing status message that\nstep sent to the provider. Display only; never sent back to the provider.",
+        "properties": {
+          "agent_status": {
+            "title": "Agent Status",
+            "type": "string"
+          },
+          "format": {
+            "enum": [
+              "tool_status",
+              "unavailable_tool_names"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "injected": {
+            "title": "Injected",
+            "type": "string"
+          },
+          "withheld": {
+            "items": {
+              "$ref": "#/components/schemas/AgentWithheldToolSchema"
+            },
+            "title": "Withheld",
+            "type": "array"
+          }
+        },
+        "required": [
+          "format",
+          "injected",
+          "agent_status",
+          "withheld"
+        ],
+        "title": "AgentToolStatusSchema",
         "type": "object"
       },
       "AgentTurnResultSchema": {
@@ -1959,6 +2008,32 @@
           "url"
         ],
         "title": "AgentWebSourceSchema",
+        "type": "object"
+      },
+      "AgentWithheldToolSchema": {
+        "description": "One catalog tool withheld from a model step, and why.",
+        "properties": {
+          "group": {
+            "description": "Capability group: web_access, librarian_memory, ...",
+            "title": "Group",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Reason code: no_provider, disabled_for_account, allowance_exhausted, not_allowed, or no_librarian.",
+            "title": "Reason",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "group",
+          "reason"
+        ],
+        "title": "AgentWithheldToolSchema",
         "type": "object"
       },
       "AiStatusSchema": {
@@ -6178,6 +6253,591 @@
         "title": "FileCopySchema",
         "type": "object"
       },
+      "FileIndexAccountStatusSchema": {
+        "description": "One account's counts for root; never file names or content.",
+        "properties": {
+          "files_done": {
+            "title": "Files Done",
+            "type": "integer"
+          },
+          "files_outdated": {
+            "title": "Files Outdated",
+            "type": "integer"
+          },
+          "files_total": {
+            "title": "Files Total",
+            "type": "integer"
+          },
+          "job_files_total": {
+            "title": "Job Files Total",
+            "type": "integer"
+          },
+          "job_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "queued",
+                  "running",
+                  "paused",
+                  "cancelling",
+                  "cancelled",
+                  "completed",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Status"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "files_total",
+          "files_outdated",
+          "job_status",
+          "files_done",
+          "job_files_total"
+        ],
+        "title": "FileIndexAccountStatusSchema",
+        "type": "object"
+      },
+      "FileIndexEstimateSchema": {
+        "description": "Rough cost of a rebuild; counts and ranges only.",
+        "properties": {
+          "auxiliary_model_configured": {
+            "title": "Auxiliary Model Configured",
+            "type": "boolean"
+          },
+          "context_calls": {
+            "title": "Context Calls",
+            "type": "integer"
+          },
+          "embedding_batches": {
+            "title": "Embedding Batches",
+            "type": "integer"
+          },
+          "est_chunks": {
+            "title": "Est Chunks",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "files_without_context": {
+            "title": "Files Without Context",
+            "type": "integer"
+          },
+          "minutes_high": {
+            "title": "Minutes High",
+            "type": "integer"
+          },
+          "minutes_low": {
+            "title": "Minutes Low",
+            "type": "integer"
+          },
+          "scope": {
+            "enum": [
+              "outdated",
+              "all"
+            ],
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "files",
+          "est_chunks",
+          "context_calls",
+          "files_without_context",
+          "embedding_batches",
+          "minutes_low",
+          "minutes_high",
+          "auxiliary_model_configured"
+        ],
+        "title": "FileIndexEstimateSchema",
+        "type": "object"
+      },
+      "FileIndexLimitsSchema": {
+        "properties": {
+          "char_size_max": {
+            "title": "Char Size Max",
+            "type": "integer"
+          },
+          "char_size_min": {
+            "title": "Char Size Min",
+            "type": "integer"
+          },
+          "token_size_max": {
+            "title": "Token Size Max",
+            "type": "integer"
+          },
+          "token_size_min": {
+            "title": "Token Size Min",
+            "type": "integer"
+          },
+          "top_k_max": {
+            "title": "Top K Max",
+            "type": "integer"
+          },
+          "top_k_min": {
+            "title": "Top K Min",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "token_size_min",
+          "token_size_max",
+          "char_size_min",
+          "char_size_max",
+          "top_k_min",
+          "top_k_max"
+        ],
+        "title": "FileIndexLimitsSchema",
+        "type": "object"
+      },
+      "FileIndexPresetSchema": {
+        "properties": {
+          "chunk_overlap": {
+            "title": "Chunk Overlap",
+            "type": "integer"
+          },
+          "chunk_size": {
+            "title": "Chunk Size",
+            "type": "integer"
+          },
+          "chunk_unit": {
+            "enum": [
+              "tokens",
+              "chars"
+            ],
+            "title": "Chunk Unit",
+            "type": "string"
+          },
+          "file_search_top_k": {
+            "title": "File Search Top K",
+            "type": "integer"
+          },
+          "id": {
+            "enum": [
+              "precise",
+              "balanced",
+              "legacy",
+              "custom"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "profile_key": {
+            "title": "Profile Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "chunk_unit",
+          "chunk_size",
+          "chunk_overlap",
+          "file_search_top_k",
+          "profile_key"
+        ],
+        "title": "FileIndexPresetSchema",
+        "type": "object"
+      },
+      "FileIndexRebuildAllResultSchema": {
+        "properties": {
+          "already_active": {
+            "title": "Already Active",
+            "type": "integer"
+          },
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          },
+          "up_to_date": {
+            "title": "Up To Date",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued",
+          "already_active",
+          "up_to_date"
+        ],
+        "title": "FileIndexRebuildAllResultSchema",
+        "type": "object"
+      },
+      "FileIndexRebuildJobSchema": {
+        "description": "One rebuild job; counters only, never paths or text.",
+        "properties": {
+          "chunks_written": {
+            "title": "Chunks Written",
+            "type": "integer"
+          },
+          "contexts_generated": {
+            "title": "Contexts Generated",
+            "type": "integer"
+          },
+          "contexts_missing": {
+            "title": "Contexts Missing",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "files_done": {
+            "title": "Files Done",
+            "type": "integer"
+          },
+          "files_skipped": {
+            "title": "Files Skipped",
+            "type": "integer"
+          },
+          "files_total": {
+            "title": "Files Total",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "requested_by": {
+            "enum": [
+              "self",
+              "root"
+            ],
+            "title": "Requested By",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "outdated",
+              "all"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "paused",
+              "cancelling",
+              "cancelled",
+              "completed",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target_profile": {
+            "title": "Target Profile",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "scope",
+          "target_profile",
+          "requested_by",
+          "files_total",
+          "files_done",
+          "files_skipped",
+          "chunks_written",
+          "contexts_generated",
+          "contexts_missing",
+          "error_code",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "updated_at"
+        ],
+        "title": "FileIndexRebuildJobSchema",
+        "type": "object"
+      },
+      "FileIndexRebuildRequestSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "default": "outdated",
+            "enum": [
+              "outdated",
+              "all"
+            ],
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "title": "FileIndexRebuildRequestSchema",
+        "type": "object"
+      },
+      "FileIndexSettingsReadSchema": {
+        "description": "The effective profile, the presets, and the editing limits.",
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/FileIndexSettingsValuesSchema"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/FileIndexSettingsValuesSchema"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/FileIndexLimitsSchema"
+          },
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/FileIndexPresetSchema"
+            },
+            "title": "Presets",
+            "type": "array"
+          },
+          "profile_key": {
+            "title": "Profile Key",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "config",
+          "defaults",
+          "presets",
+          "limits",
+          "profile_key",
+          "updated_at"
+        ],
+        "title": "FileIndexSettingsReadSchema",
+        "type": "object"
+      },
+      "FileIndexSettingsUpdateSchema": {
+        "additionalProperties": false,
+        "description": "Replace the whole stored profile.",
+        "properties": {
+          "chunk_overlap": {
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Chunk Overlap",
+            "type": "integer"
+          },
+          "chunk_size": {
+            "maximum": 20000.0,
+            "minimum": 64.0,
+            "title": "Chunk Size",
+            "type": "integer"
+          },
+          "chunk_unit": {
+            "enum": [
+              "tokens",
+              "chars"
+            ],
+            "title": "Chunk Unit",
+            "type": "string"
+          },
+          "file_search_top_k": {
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "File Search Top K",
+            "type": "integer"
+          },
+          "preset": {
+            "enum": [
+              "precise",
+              "balanced",
+              "legacy",
+              "custom"
+            ],
+            "title": "Preset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preset",
+          "chunk_unit",
+          "chunk_size",
+          "chunk_overlap",
+          "file_search_top_k"
+        ],
+        "title": "FileIndexSettingsUpdateSchema",
+        "type": "object"
+      },
+      "FileIndexSettingsValuesSchema": {
+        "additionalProperties": false,
+        "description": "One complete file index profile.\n\nRanges: tokens 64-2048 or characters 1000-20000 for ``chunk_size``;\n``chunk_overlap`` at most half of ``chunk_size``; ``file_search_top_k``\n1-30. A named preset must carry exactly its own values.",
+        "properties": {
+          "chunk_overlap": {
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Chunk Overlap",
+            "type": "integer"
+          },
+          "chunk_size": {
+            "maximum": 20000.0,
+            "minimum": 64.0,
+            "title": "Chunk Size",
+            "type": "integer"
+          },
+          "chunk_unit": {
+            "enum": [
+              "tokens",
+              "chars"
+            ],
+            "title": "Chunk Unit",
+            "type": "string"
+          },
+          "file_search_top_k": {
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "File Search Top K",
+            "type": "integer"
+          },
+          "preset": {
+            "enum": [
+              "precise",
+              "balanced",
+              "legacy",
+              "custom"
+            ],
+            "title": "Preset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preset",
+          "chunk_unit",
+          "chunk_size",
+          "chunk_overlap",
+          "file_search_top_k"
+        ],
+        "title": "FileIndexSettingsValuesSchema",
+        "type": "object"
+      },
+      "FileIndexStatusSchema": {
+        "description": "The signed-in account's own index status.",
+        "properties": {
+          "active_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileIndexRebuildJobSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "auxiliary_model_configured": {
+            "title": "Auxiliary Model Configured",
+            "type": "boolean"
+          },
+          "files_outdated": {
+            "title": "Files Outdated",
+            "type": "integer"
+          },
+          "files_total": {
+            "title": "Files Total",
+            "type": "integer"
+          },
+          "last_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileIndexRebuildJobSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preset": {
+            "enum": [
+              "precise",
+              "balanced",
+              "legacy",
+              "custom"
+            ],
+            "title": "Preset",
+            "type": "string"
+          },
+          "profile_key": {
+            "title": "Profile Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile_key",
+          "preset",
+          "files_total",
+          "files_outdated",
+          "auxiliary_model_configured",
+          "active_job",
+          "last_job"
+        ],
+        "title": "FileIndexStatusSchema",
+        "type": "object"
+      },
       "FileMoveSchema": {
         "additionalProperties": false,
         "description": "Move one current file to another logical path.",
@@ -7254,18 +7914,6 @@
         "additionalProperties": false,
         "description": "Replace the whole stored worker configuration.",
         "properties": {
-          "chunk_overlap_chars": {
-            "maximum": 5000.0,
-            "minimum": 0.0,
-            "title": "Chunk Overlap Chars",
-            "type": "integer"
-          },
-          "chunk_target_chars": {
-            "maximum": 20000.0,
-            "minimum": 1000.0,
-            "title": "Chunk Target Chars",
-            "type": "integer"
-          },
           "embedding_concurrency": {
             "maximum": 32.0,
             "minimum": 1.0,
@@ -7302,8 +7950,6 @@
           "extract_workers",
           "max_inflight_jobs",
           "embedding_concurrency",
-          "chunk_target_chars",
-          "chunk_overlap_chars",
           "vision_description_language"
         ],
         "title": "IngestSettingsUpdateSchema",
@@ -7313,18 +7959,6 @@
         "additionalProperties": false,
         "description": "One complete, validated set of ingestion worker settings.\n\nEvery field is required so ``PUT /api/v1/settings/ingest`` always writes a\nfull snapshot instead of silently resetting omitted fields to defaults.",
         "properties": {
-          "chunk_overlap_chars": {
-            "maximum": 5000.0,
-            "minimum": 0.0,
-            "title": "Chunk Overlap Chars",
-            "type": "integer"
-          },
-          "chunk_target_chars": {
-            "maximum": 20000.0,
-            "minimum": 1000.0,
-            "title": "Chunk Target Chars",
-            "type": "integer"
-          },
           "embedding_concurrency": {
             "maximum": 32.0,
             "minimum": 1.0,
@@ -7361,8 +7995,6 @@
           "extract_workers",
           "max_inflight_jobs",
           "embedding_concurrency",
-          "chunk_target_chars",
-          "chunk_overlap_chars",
           "vision_description_language"
         ],
         "title": "IngestSettingsValuesSchema",
@@ -17695,6 +18327,204 @@
         ]
       }
     },
+    "/api/v1/file-index/rebuild": {
+      "post": {
+        "description": "Queue a rebuild of this archive's file index; the worker runs it.",
+        "operationId": "startFileIndexRebuild",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileIndexRebuildRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileIndexRebuildJobSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start File Index Rebuild",
+        "tags": [
+          "file-index"
+        ]
+      }
+    },
+    "/api/v1/file-index/rebuild/estimate": {
+      "get": {
+        "description": "Estimate how much work a rebuild of this archive would be.",
+        "operationId": "estimateFileIndexRebuild",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "outdated",
+              "enum": [
+                "outdated",
+                "all"
+              ],
+              "title": "Scope",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileIndexEstimateSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Estimate File Index Rebuild",
+        "tags": [
+          "file-index"
+        ]
+      }
+    },
+    "/api/v1/file-index/rebuild/{job_id}/cancel": {
+      "post": {
+        "description": "Stop a rebuild; files already rebuilt keep their new index.",
+        "operationId": "cancelFileIndexRebuild",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileIndexRebuildJobSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel File Index Rebuild",
+        "tags": [
+          "file-index"
+        ]
+      }
+    },
+    "/api/v1/file-index/rebuild/{job_id}/resume": {
+      "post": {
+        "description": "Continue a paused rebuild.",
+        "operationId": "resumeFileIndexRebuild",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileIndexRebuildJobSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume File Index Rebuild",
+        "tags": [
+          "file-index"
+        ]
+      }
+    },
+    "/api/v1/file-index/status": {
+      "get": {
+        "description": "Return this archive's index status and its active or last rebuild.",
+        "operationId": "getFileIndexStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileIndexStatusSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get File Index Status",
+        "tags": [
+          "file-index"
+        ]
+      }
+    },
     "/api/v1/files": {
       "post": {
         "deprecated": true,
@@ -19624,6 +20454,138 @@
         "summary": "Search Knowledge",
         "tags": [
           "search"
+        ]
+      }
+    },
+    "/api/v1/settings/file-index": {
+      "get": {
+        "description": "Return the file chunking profile, its presets, and the editing limits.",
+        "operationId": "getFileIndexSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileIndexSettingsReadSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get File Index Settings",
+        "tags": [
+          "file-index"
+        ]
+      },
+      "put": {
+        "description": "Replace the profile; existing files keep their chunks until rebuilt.",
+        "operationId": "updateFileIndexSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileIndexSettingsUpdateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileIndexSettingsReadSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update File Index Settings",
+        "tags": [
+          "file-index"
+        ]
+      }
+    },
+    "/api/v1/settings/file-index/accounts": {
+      "get": {
+        "description": "Per-account file counts and rebuild status (counts only).",
+        "operationId": "listFileIndexAccountStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FileIndexAccountStatusSchema"
+                  },
+                  "title": "Response Listfileindexaccountstatus",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List File Index Account Status",
+        "tags": [
+          "file-index"
+        ]
+      }
+    },
+    "/api/v1/settings/file-index/rebuild-all": {
+      "post": {
+        "description": "Queue an out-of-date rebuild for every account that needs one.",
+        "operationId": "startFileIndexRebuildAll",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileIndexRebuildAllResultSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Start File Index Rebuild All",
+        "tags": [
+          "file-index"
+        ]
+      }
+    },
+    "/api/v1/settings/file-index/reset": {
+      "post": {
+        "description": "Restore the recommended (precise) preset.",
+        "operationId": "resetFileIndexSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileIndexSettingsReadSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Reset File Index Settings",
+        "tags": [
+          "file-index"
         ]
       }
     },

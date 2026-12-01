@@ -15,20 +15,25 @@ from app.module.agent.domain.agent_domain import (
     AUTO_COMPACTION_ENABLED,
     CHAT_ATTACHMENT_CLEANUP_INTERVAL_SECONDS,
     CHAT_ATTACHMENT_STAGED_TTL_HOURS,
+    COMPACTION_BUDGET_CHARS,
+    COMPACTION_LAST_USER_PERCENT,
     COMPACTION_MAX_OUTPUT_TOKENS,
     COMPACTION_THRESHOLD_TOKENS,
     CONTEXT_WINDOW_TOKENS,
     DEFAULT_COMPACTION_PROMPT,
-    MAX_COMPACTION_LAST_USER_CHARS,
-    MAX_COMPACTION_SUMMARY_CHARS,
+    MAX_COMPACTION_BUDGET_CHARS,
+    MAX_COMPACTION_LAST_USER_PERCENT,
     MAX_PAGE_CONTEXT_CHARS,
     MAX_PARALLEL_TOOLS,
     MAX_PLOT_BYTES,
     MAX_PLOT_NODES,
     MAX_PLOT_POINTS,
     MAX_TOOL_RESULT_CHARS,
+    MIN_COMPACTION_BUDGET_CHARS,
+    MIN_COMPACTION_LAST_USER_PERCENT,
     PARALLEL_TOOLS_ENABLED,
     SAVE_MEMORY_REQUIRES_APPROVAL,
+    split_compaction_budget,
 )
 from app.module.agent.domain.compaction_domain import validate_compaction_template
 
@@ -42,8 +47,8 @@ class AgentRuntimeConfig:
     max_parallel_tools: int = MAX_PARALLEL_TOOLS
     max_tool_result_chars: int = MAX_TOOL_RESULT_CHARS
     max_page_context_chars: int = MAX_PAGE_CONTEXT_CHARS
-    max_compaction_summary_chars: int = MAX_COMPACTION_SUMMARY_CHARS
-    max_compaction_last_user_chars: int = MAX_COMPACTION_LAST_USER_CHARS
+    compaction_budget_chars: int = COMPACTION_BUDGET_CHARS
+    compaction_last_user_percent: int = COMPACTION_LAST_USER_PERCENT
     model_escalation_enabled: bool = True
     compaction_prompt: str = DEFAULT_COMPACTION_PROMPT
     compaction_max_output_tokens: int = COMPACTION_MAX_OUTPUT_TOKENS
@@ -78,16 +83,16 @@ class AgentRuntimeConfig:
             ("max_tool_result_chars", self.max_tool_result_chars, 1_000, 200_000),
             ("max_page_context_chars", self.max_page_context_chars, 500, 50_000),
             (
-                "max_compaction_summary_chars",
-                self.max_compaction_summary_chars,
-                1_000,
-                20_000,
+                "compaction_budget_chars",
+                self.compaction_budget_chars,
+                MIN_COMPACTION_BUDGET_CHARS,
+                MAX_COMPACTION_BUDGET_CHARS,
             ),
             (
-                "max_compaction_last_user_chars",
-                self.max_compaction_last_user_chars,
-                500,
-                10_000,
+                "compaction_last_user_percent",
+                self.compaction_last_user_percent,
+                MIN_COMPACTION_LAST_USER_PERCENT,
+                MAX_COMPACTION_LAST_USER_PERCENT,
             ),
             (
                 "compaction_max_output_tokens",
@@ -138,6 +143,27 @@ class AgentRuntimeConfig:
             )
         if self.max_plot_nodes < self.max_plot_points:
             raise ValueError("max_plot_nodes must be greater than or equal to max_plot_points.")
+
+    @property
+    def max_compaction_last_user_chars(self) -> int:
+        """Characters kept verbatim from the latest user request."""
+        return split_compaction_budget(
+            self.compaction_budget_chars, self.compaction_last_user_percent
+        )[0]
+
+    @property
+    def max_compaction_requests_chars(self) -> int:
+        """Characters for the ``<user_requests>`` log of earlier requests."""
+        return split_compaction_budget(
+            self.compaction_budget_chars, self.compaction_last_user_percent
+        )[1]
+
+    @property
+    def max_compaction_summary_chars(self) -> int:
+        """Characters for the summary of earlier turns."""
+        return split_compaction_budget(
+            self.compaction_budget_chars, self.compaction_last_user_percent
+        )[2]
 
 
 __all__ = ["AgentRuntimeConfig"]

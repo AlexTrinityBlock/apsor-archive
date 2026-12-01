@@ -51,6 +51,7 @@ from app.infrastructure.queue.rabbitmq import RabbitMQJobConsumer, RabbitMQJobNo
 from app.module.auth.repository.auth_repository import UserRepository
 from app.module.auth.schema.auth_schema import UserSchema
 from app.module.auth.service.quota_service import AccountQuotaService
+from app.module.knowledge.domain.file_index_domain import FileIndexProfile
 from app.module.knowledge.domain.ingest_config_domain import (
     IngestRuntimeConfig,
     normalize_vision_description_language,
@@ -81,6 +82,12 @@ from app.module.knowledge.protocol.text_generator_protocol import (
 from app.module.knowledge.protocol.vision_extractor_protocol import VisionExtractorProtocol
 from app.module.knowledge.repository.chunk_lane_repository import ChunkRepositoryLanes
 from app.module.knowledge.repository.chunk_repository import ChunkRepository
+from app.module.knowledge.repository.file_index_repository import (
+    FileIndexConfigRepository,
+    FileIndexJobQueue,
+    FileIndexRepository,
+    load_file_index_profile,
+)
 from app.module.knowledge.repository.file_repository import FileRepository
 from app.module.knowledge.repository.file_share_repository import (
     FileShareRepository,
@@ -108,6 +115,15 @@ from app.module.knowledge.service.chunk_contextualizer import ChunkContextualize
 from app.module.knowledge.service.embedding_backfill import EmbeddingBackfill
 from app.module.knowledge.service.embedding_backfill_status import (
     EmbeddingBackfillStatusService,
+)
+from app.module.knowledge.service.file_index_rebuild_worker import (
+    FileIndexRebuildWorker,
+    RebuildTools,
+)
+from app.module.knowledge.service.file_index_service import (
+    FileIndexAdminService,
+    FileIndexRebuildService,
+    FileIndexSettingsService,
 )
 from app.module.knowledge.service.file_service import CpuRunner, FileService
 from app.module.knowledge.service.file_share_service import (
@@ -287,8 +303,12 @@ async def build_file_service(
     embedding_refresh: Callable[[], Awaitable[EmbedderProtocol]] | None = None,
     progress_tracker: ProgressTracker | None = None,
     context_semaphore: asyncio.Semaphore | None = None,
+    index_profile: FileIndexProfile | None = None,
 ) -> FileService:
     """Compose a file service for one owner, for requests, workers, and tools.
+
+    Chunks follow the global ``file_index_config`` profile, read fresh in the
+    caller's session (the table is read-all) unless ``index_profile`` is given.
 
     ``context_semaphore`` is supplied only by the durable worker (and the
     re-contextualize command). With it, and with
@@ -383,15 +403,8 @@ async def build_file_service(
         vision_description_language=resolved_vision_language,
         vision_image_prompt=resolved_image_prompt,
         vision_document_prompt=resolved_document_prompt,
-        target_chars=(
-            runtime_config.chunk_target_chars
-            if runtime_config is not None
-            else settings.chunk_target_chars
-        ),
-        overlap_chars=(
-            runtime_config.chunk_overlap_chars
-            if runtime_config is not None
-            else settings.chunk_overlap_chars
+        index_profile=(
+            index_profile if index_profile is not None else await load_file_index_profile(session)
         ),
         max_chunks=settings.max_chunks_per_file,
         max_upload_bytes=settings.max_upload_bytes,
@@ -1083,17 +1096,14 @@ def get_provider_notice_service(request: Request) -> ProviderErrorNoticeService:
 def ingest_runtime_defaults(settings: Settings) -> IngestRuntimeConfig:
     """Build the fresh-install defaults from the application environment.
 
-    The chunk sizes intentionally reuse the existing ``chunk_target_chars`` and
-    ``chunk_overlap_chars`` environment names so the synchronous ingestion path
-    and the worker share one default until the database row is edited.
+    File chunk sizes are not part of this snapshot: they are the global
+    ``file_index_config`` profile.
     """
     return IngestRuntimeConfig(
         poll_seconds=settings.ingest_poll_seconds,
         extract_workers=settings.ingest_extract_workers,
         max_inflight_jobs=settings.ingest_max_inflight_jobs,
         embedding_concurrency=settings.ingest_embedding_concurrency,
-        chunk_target_chars=settings.chunk_target_chars,
-        chunk_overlap_chars=settings.chunk_overlap_chars,
         vision_description_language=settings.vision_description_language,
     )
 
@@ -1288,4 +1298,93 @@ async def get_shared_with_me_service(
         directory=AuthAccountDirectory(session),
         file_service=ingest_job_service.file_service,
         ingest_job_service=ingest_job_service,
+    )
+
+
+def get_file_index_settings_service(
+    session: AsyncSession = Depends(get_db_session),
+) -> FileIndexSettingsService:
+    """Read (any account) or write (root, enforced by RLS and the router)."""
+    return FileIndexSettingsService(FileIndexConfigRepository(session))
+
+
+async def get_file_index_rebuild_service(
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+    user: UserSchema = Depends(require_authenticated),
+) -> FileIndexRebuildService:
+    """Build the signed-in account's own index status and rebuild service."""
+    state = request.app.state
+    settings = get_app_settings(request)
+    runtime = cast(AiRuntime, state.ai_runtime)
+    assignment = await load_assignment(session, user.user_id)
+    built = build_user_text_generator(runtime, assignment, slot="auxiliary")
+    generator = _context_generator(state, built.generator)
+    return FileIndexRebuildService(
+        user_id=user.user_id,
+        repository=FileIndexRepository(session, user.user_id),
+        chunk_repository=ChunkRepository(session, user.user_id),
+        profile=await load_file_index_profile(session),
+        auxiliary_model_configured=bool(getattr(generator, "configured", False)),
+        contextual_retrieval_enabled=settings.contextual_retrieval_enabled,
+        context_max_chunks=settings.contextual_retrieval_max_chunks,
+        context_concurrency=settings.contextual_retrieval_concurrency,
+        embedding_batch_size=settings.ingest_embedding_batch_size,
+    )
+
+
+async def get_file_index_admin_service(
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+    _user: UserSchema = Depends(require_root),
+) -> FileIndexAdminService:
+    """Root's cross-account counts and fan-out (each job in its owner's session)."""
+    return FileIndexAdminService(
+        database=cast(Database, request.app.state.db),
+        profile=await load_file_index_profile(session),
+        repository_factory=lambda owner_session, owner_id: FileIndexRepository(
+            owner_session, owner_id
+        ),
+        queue_factory=FileIndexJobQueue,
+    )
+
+
+def build_file_index_rebuild_worker(state: State, database: Database) -> FileIndexRebuildWorker:
+    """Compose the worker-only file-index rebuild loop.
+
+    Every owner's collaborators are built inside that owner's ``user_session``
+    with the account's own auxiliary model and allowances; the context gate
+    is shared by every job in the process.
+    """
+    settings = cast(Settings, state.settings)
+    runtime = cast(AiRuntime, state.ai_runtime)
+    slots = asyncio.Semaphore(max(1, settings.contextual_retrieval_concurrency))
+
+    async def tools(session: AsyncSession, owner_id: int) -> RebuildTools:
+        quota = AccountQuotaService(database, owner_id)
+        chunk_repository, indexer = _build_indexer(state, session, user_id=owner_id)
+        contextualizer = None
+        if settings.contextual_retrieval_enabled:
+            assignment = await load_assignment(session, owner_id)
+            built = build_user_text_generator(runtime, assignment, slot="auxiliary")
+            contextualizer = build_chunk_contextualizer(
+                settings,
+                MeteredTextGenerator(_context_generator(state, built.generator), quota),
+                user_id=owner_id,
+                semaphore=slots,
+            )
+        return RebuildTools(
+            repository=FileIndexRepository(session, owner_id),
+            chunk_repository=chunk_repository,
+            indexer=indexer,
+            contextualizer=contextualizer,
+            embedding_allowed=quota.embedding_allowed,
+        )
+
+    return FileIndexRebuildWorker(
+        database=database,
+        tools=tools,
+        queue=FileIndexJobQueue,
+        cache=cast(CacheProtocol, state.cache),
+        max_chunks_per_file=settings.max_chunks_per_file,
     )
