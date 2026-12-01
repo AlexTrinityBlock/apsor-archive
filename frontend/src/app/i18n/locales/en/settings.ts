@@ -61,7 +61,6 @@ export const settings = {
       maxLength: "Enter {max} characters or fewer.",
       thresholdBelowContext: "Must be lower than the model context window ({context}).",
       plotNodesAtLeastPoints: "Must be at least the data point limit ({points}).",
-      overlapBelowTarget: "Must be lower than target chars ({target}).",
     },
   },
   agent: {
@@ -173,20 +172,18 @@ export const settings = {
     title: "Ingestion runtime",
     lede:
       "The worker reads one snapshot per loop or job. Saving here changes the next claim; a job already running keeps the settings it started with.",
-    badge: "{target} / {overlap} chars",
+    badge: "{threads} threads",
     statusSummary:
       "{poll}s poll · {threads} threads · {inflight} in flight",
     warning:
-      "Worker settings apply to the next loop or job. Changing chunk sizes or the vision description language applies only to future ingests; existing files keep their current extraction and chunk boundaries until they are re-ingested.",
+      "Worker settings apply to the next loop or job. Changing the vision description language applies only to future ingests; existing files keep their current extraction until they are re-ingested.",
+    chunkingMoved:
+      "Passage size, overlap, and results per search now live in Settings → Search index.",
     groupWorkerSlot: "Group 01",
     groupWorkerTitle: "Worker",
     groupWorkerDescription:
       "How often the worker polls, how much CPU work it may fan out, and how many jobs and embedding requests it may hold at once.",
-    groupChunkingSlot: "Group 02",
-    groupChunkingTitle: "Chunking",
-    groupChunkingDescription:
-      "Chunk boundaries decide retrieval granularity. The overlap must stay below the target size.",
-    groupVisionSlot: "Group 03",
+    groupVisionSlot: "Group 02",
     groupVisionTitle: "Vision extraction",
     groupVisionDescription:
       "Standalone images and embedded images are described in the language below; scanned pages keep a brief layout note.",
@@ -205,13 +202,6 @@ export const settings = {
     fieldEmbeddingConcurrencyUnit: "requests",
     fieldEmbeddingConcurrencyHint:
       "Global async embedding limit shared across jobs.",
-    fieldChunkTargetLabel: "Target chars",
-    fieldChunkTargetUnit: "chars",
-    fieldChunkTargetHint: "Preferred size of one indexed chunk.",
-    fieldChunkOverlapLabel: "Overlap chars",
-    fieldChunkOverlapUnit: "chars",
-    fieldChunkOverlapHint:
-      "Text repeated at the start of the next chunk.",
     fieldVisionLanguageLabel: "Description language",
     fieldVisionLanguageHint:
       "OCR stays in its original language. This language is used for the visual description, caption, summary, and tags, and applies to future ingests only. Default: {default} · up to {max} characters.",
@@ -614,5 +604,104 @@ export const settings = {
     activatedToast: "Provider activated.",
     deactivatedToast: "Provider deactivated. The runtime falls back.",
     deletedToast: "Provider deleted.",
+  },
+  fileIndex: {
+    title: "Search index",
+    lede:
+      "How your files are cut into passages for the assistant to search. Smaller passages help it find the exact sentence you need.",
+    statusTitle: "Your file index",
+    upToDate: "Your file index is up to date ({files} files).",
+    noFiles: "No files yet. New uploads always use the current settings.",
+    outdated:
+      "{outdated} of {files} files were indexed with older settings. Rebuild them so the assistant finds things more precisely. Search keeps working while it rebuilds.",
+    rebuildButton: "Rebuild my index",
+    queued: "Waiting for the background worker to start…",
+    running: "Rebuilding…",
+    cancelling: "Stopping…",
+    progressFiles: "{done} of {total} files",
+    progressDetail:
+      "{chunks} passages written · {contexts} with an AI note. You can close this page and come back later.",
+    progressAria: "Index rebuild progress",
+    cancelButton: "Stop rebuilding",
+    paused: "Paused: {reason} Your old index is still in use.",
+    pausedChatAllowance: "your AI chat allowance is used up.",
+    pausedEmbeddingAllowance:
+      "the allowance for preparing passages for search is used up.",
+    pausedOther: "the rebuild could not continue.",
+    resumeButton: "Continue",
+    lastCompleted: "Last rebuild finished: {done} files rebuilt, {skipped} skipped.",
+    lastCancelled:
+      "The last rebuild was stopped. Files already rebuilt keep their new index.",
+    lastFailed: "The last rebuild failed. Your old index is still in use.",
+    presetsTitle: "Passage style",
+    presetsReadOnly: "Set by the administrator for every account.",
+    presetsAria: "Passage style",
+    presetPreciseLabel: "Recommended (precise)",
+    presetPreciseHint:
+      "Small passages, more of them per search. Finds answers most accurately; scored best in the family's 24-question test.",
+    presetBalancedLabel: "Balanced",
+    presetBalancedHint:
+      "The same small passages, fewer per search, so each answer costs less. Switching from Recommended needs no rebuild.",
+    presetLegacyLabel: "Legacy",
+    presetLegacyHint:
+      "Large passages, as the archive used before. Files indexed the old way need no rebuild.",
+    presetCustomLabel: "Custom",
+    presetCustomHint: "Your own numbers from Advanced.",
+    advanced: "Advanced",
+    unitLabel: "Unit",
+    unitTokens: "Tokens",
+    unitChars: "Characters",
+    sizeLabel: "Passage size",
+    sizeHint: "Between {min} and {max}.",
+    overlapLabel: "Overlap",
+    overlapHint: "Text repeated from the previous passage: 0 to {max} (half the size).",
+    topKLabel: "File passages per search",
+    topKHint: "Between {min} and {max}. More passages cost more tokens per answer.",
+    advancedNote:
+      "A new size or overlap applies to new files at once; existing files need a rebuild. Results per search apply at once.",
+    errorRange: "Enter a whole number between {min} and {max}.",
+    save: "Save",
+    reset: "Restore recommended",
+    savedToast: "Search index settings saved.",
+    resetToast: "Search index settings restored to the recommended preset.",
+    confirmEyebrow: "Search index",
+    confirmTitle: "Rebuild your file index?",
+    estimating: "Estimating the work…",
+    confirmFiles: "{files} files → about {chunks} passages",
+    confirmCalls:
+      "About {calls} AI calls to write short passage notes and {batches} batches to prepare passages for search",
+    confirmTime: "About {low}–{high} minutes; it uses your AI allowance",
+    confirmLarge: "{count} very large files will be indexed without AI notes.",
+    confirmNoAux:
+      "No auxiliary model is set up, so passages will have no AI notes. You can still rebuild.",
+    confirmLinks: "Links to a passage in older conversations may open nearby text.",
+    confirmStart: "Start rebuilding",
+    confirmCancel: "Not now",
+    startedToast: "Rebuild queued. It runs in the background.",
+    accountsTitle: "All accounts",
+    accountsLede:
+      "Counts only; file names and contents are never shown here. Each rebuild runs in its own account and uses that account's allowance.",
+    accountsRebuildAll: "Queue rebuilds for all accounts",
+    accountsColAccount: "Account",
+    accountsColOutdated: "Out of date",
+    accountsColStatus: "Status",
+    accountsUpToDate: "Up to date",
+    accountsQueuedToast:
+      "{queued} accounts queued, {active} already rebuilding, {upToDate} up to date.",
+    statusQueued: "Queued",
+    statusRunning: "Rebuilding {done}/{total}",
+    statusPaused: "Paused",
+    statusCancelling: "Stopping",
+    loadReadingAria: "Reading the search index status",
+    shapeChangeNote:
+      "Saving this changes how files are cut into passages. Every account's existing files will show as out of date until that account rebuilds its index.",
+    resetConfirmTitle: "Restore the recommended settings?",
+    resetConfirmBody:
+      "Every account switches to the Recommended passage style. If the passage size changes, each account's existing files will need a rebuild.",
+    accountsConfirmTitle: "Queue rebuilds for every account?",
+    accountsConfirmBody:
+      "Each account with out-of-date files gets its own rebuild. It runs in the background and uses that account's AI allowance. Each account can stop its own rebuild from this tab.",
+    accountsConfirmStart: "Queue rebuilds",
+    loadErrorTitle: "The search index status did not answer.",
   },
 };

@@ -175,8 +175,6 @@ def _config_from_model(row: IngestConfigModel) -> IngestRuntimeConfig:
         extract_workers=row.extract_workers,
         max_inflight_jobs=row.max_inflight_jobs,
         embedding_concurrency=row.embedding_concurrency,
-        chunk_target_chars=row.chunk_target_chars,
-        chunk_overlap_chars=row.chunk_overlap_chars,
         vision_description_language=row.vision_description_language,
         vision_image_prompt=_normalized_prompt_or_default(
             row.vision_image_prompt,
@@ -199,8 +197,6 @@ def _apply_config(
     row.extract_workers = config.extract_workers
     row.max_inflight_jobs = config.max_inflight_jobs
     row.embedding_concurrency = config.embedding_concurrency
-    row.chunk_target_chars = config.chunk_target_chars
-    row.chunk_overlap_chars = config.chunk_overlap_chars
     row.vision_description_language = config.vision_description_language
     row.updated_at = now
 
@@ -223,8 +219,6 @@ def _values_schema(config: IngestRuntimeConfig) -> IngestSettingsValuesSchema:
         extract_workers=config.extract_workers,
         max_inflight_jobs=config.max_inflight_jobs,
         embedding_concurrency=config.embedding_concurrency,
-        chunk_target_chars=config.chunk_target_chars,
-        chunk_overlap_chars=config.chunk_overlap_chars,
         vision_description_language=config.vision_description_language,
     )
 

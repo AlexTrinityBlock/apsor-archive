@@ -112,9 +112,9 @@ on deploy. To fill missing contexts, run the explicit command described in
 **Cost.** Each chunk is one request whose input is roughly the chunk plus up to
 four neighbours (about five times the chunk size, plus about 250 tokens of
 instructions) and whose output is at most 100 tokens. With the default
-4,000-character chunks that is about 5,000–6,000 input tokens per chunk for
-English text and more for CJK text, so a file costs roughly five times its own
-length in input tokens. The worker is slower accordingly; this trade-off is
+256-token passages that is about 1,500 input tokens per chunk, and because
+small passages mean many more calls, a file still costs roughly five times its
+own length in input tokens. The worker is slower accordingly; this trade-off is
 intentional.
 
 ### Do I need an embedding model key?

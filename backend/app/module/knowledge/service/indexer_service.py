@@ -278,6 +278,7 @@ class IndexerService:
         progress: EmbeddingProgress | None = None,
         checkpoint: IndexCheckpoint | None = None,
         contexts: Sequence[str | None] | None = None,
+        rebuild_job_id: int | None = None,
     ) -> int:
         """Index every draft in bounded batches and return the chunk count.
 
@@ -293,10 +294,15 @@ class IndexerService:
         text, while the embedding, n-grams, and BM25 length use
         ``context + "\\n\\n" + content``. A ``None`` entry indexes the plain
         text exactly as before.
+
+        ``rebuild_job_id`` stages the rows for a file-index rebuild: they stay
+        non-current and invisible to every search until the job swaps them in.
         """
         total = len(drafts)
         if total == 0:
             return 0
+        if rebuild_job_id is not None and (is_current or source_kind != SOURCE_FILE):
+            raise ValueError("a rebuild stages non-current file chunks only")
         if contexts is not None:
             if source_kind != SOURCE_FILE:
                 raise ValueError("contextual retrieval applies to file chunks only")
@@ -347,6 +353,7 @@ class IndexerService:
                                 self.embedder.model_name if embedding is not None else None
                             ),
                             is_current=is_current,
+                            rebuild_job_id=rebuild_job_id,
                         )
                         await self.chunk_repository.add(chunk)
                         await self.chunk_repository.add_ngrams(

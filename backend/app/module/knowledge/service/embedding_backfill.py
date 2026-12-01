@@ -209,6 +209,7 @@ class EmbeddingBackfill:
                     FROM chunk
                     WHERE embedding IS NULL
                       AND embedding_failures < :max_failures
+                      AND rebuild_job_id IS NULL
                     ORDER BY user_id
                     """
                 ),

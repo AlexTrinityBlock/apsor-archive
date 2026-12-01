@@ -13,16 +13,17 @@ describe("settings sections", () => {
     expect(personal).toEqual([
       "settings-frequent-prompts",
       "settings-model",
+      "settings-search-index",
       "settings-language",
       "settings-appearance",
     ]);
     const root = selectSettingsSections(true);
-    expect(root).toHaveLength(10);
+    expect(root).toHaveLength(11);
     expect(root.at(-2)?.id).toBe("settings-language");
     expect(root.at(-1)).toEqual({
       id: "settings-appearance",
       labelKey: "core.settingsNav.appearance",
-      index: "10",
+      index: "11",
     });
   });
 
@@ -33,12 +34,22 @@ describe("settings sections", () => {
     expect(parseSettingsSectionHash("#settings-language", false)).toBe("settings-language");
   });
 
+  test("the search index tab is visible to every account", () => {
+    expect(parseSettingsSectionHash("#settings-search-index", false)).toBe(
+      "settings-search-index",
+    );
+    expect(parseSettingsSectionHash("#settings-search-index", true)).toBe(
+      "settings-search-index",
+    );
+  });
+
   test("visible indices stay gap-free for a normal account", () => {
     expect(selectSettingsSections(false).map((section) => section.index)).toEqual([
       "01",
       "02",
       "03",
       "04",
+      "05",
     ]);
   });
 });

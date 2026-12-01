@@ -450,7 +450,7 @@ changed, and only file chunks are affected. See
 | Variable | Default | Meaning |
 |---|---|---|
 | `APSOR_CONTEXTUAL_RETRIEVAL_ENABLED` | `true` | Generate contexts for new durable file ingestions |
-| `APSOR_CONTEXTUAL_RETRIEVAL_MAX_CHUNKS` | `500` | A file with more chunks than this is indexed without context |
+| `APSOR_CONTEXTUAL_RETRIEVAL_MAX_CHUNKS` | `2000` | A file with more chunks than this is indexed without context |
 | `APSOR_CONTEXTUAL_RETRIEVAL_CONCURRENCY` | `4` | Concurrent context requests per worker process, across all jobs |
 | `APSOR_CONTEXTUAL_RETRIEVAL_MAX_ATTEMPTS` | `3` | Attempts per chunk before falling back to the plain chunk |
 | `APSOR_CONTEXTUAL_RETRIEVAL_RETRY_SECONDS` | `1.0` | First retry delay; doubles on each attempt |
@@ -529,18 +529,59 @@ publish step runs in the job owner's row-level-security context.
 | `extract_workers` | 2 | 1–8 |
 | `max_inflight_jobs` | 2 | 1–4 |
 | `embedding_concurrency` | 6 | 1–32 |
-| `chunk_target_chars` | 4,000 | 1,000–20,000 |
-| `chunk_overlap_chars` | 500 | 0–5,000; below target |
 | `vision_description_language` | `English` | 1–80 characters; free text |
 
 The worker reads a fresh database snapshot each loop and job, so saved worker
 changes apply without a restart; a job already running keeps its snapshot.
-Environment values seed a fresh install and remain the fallback. Changing chunk
-sizes affects only future ingests. `vision_description_language` controls only
+Environment values seed a fresh install and remain the fallback. File chunk
+sizes are the Search index profile below. `vision_description_language` controls only
 the visual description, caption, title, summary, and tags; OCR text and table
 cell text stay verbatim in the source language. Changing it applies only to
 future ingests, and existing files keep their current extraction. The backend
 contract is described in `backend/README.md`.
+
+#### Search index (file chunking)
+
+How file text is cut into passages, and how many file passages one agent
+search returns, is one global profile in `file_index_config`. Every account
+reads it; only root changes it, under **Settings → Search index**.
+
+| Method | Path | Operation | Who |
+|---|---|---|---|
+| `GET` | `/api/v1/settings/file-index` | `getFileIndexSettings` | any account |
+| `PUT` | `/api/v1/settings/file-index` | `updateFileIndexSettings` | root |
+| `POST` | `/api/v1/settings/file-index/reset` | `resetFileIndexSettings` | root |
+| `GET` | `/api/v1/settings/file-index/accounts` | `listFileIndexAccountStatus` | root |
+| `POST` | `/api/v1/settings/file-index/rebuild-all` | `startFileIndexRebuildAll` | root |
+| `GET` | `/api/v1/file-index/status` | `getFileIndexStatus` | own archive |
+| `GET` | `/api/v1/file-index/rebuild/estimate` | `estimateFileIndexRebuild` | own archive |
+| `POST` | `/api/v1/file-index/rebuild` | `startFileIndexRebuild` | own archive |
+| `POST` | `/api/v1/file-index/rebuild/{id}/cancel` | `cancelFileIndexRebuild` | own archive |
+| `POST` | `/api/v1/file-index/rebuild/{id}/resume` | `resumeFileIndexRebuild` | own archive |
+
+| Preset | Unit | Size / overlap | File passages per search |
+|---|---|---|---|
+| `precise` (default, "Recommended") | estimated tokens | 256 / 32 | 30 |
+| `balanced` | estimated tokens | 256 / 32 | 8 |
+| `legacy` | characters | 4,000 / 500 | 8 |
+| `custom` | tokens 64–2,048 or characters 1,000–20,000 | overlap 0 to half the size | 1–30 |
+
+Tokens are estimated offline (one CJK character is one token, a Latin or digit
+run is one token per four characters, other symbols one each), so no
+tokenizer is downloaded. A new size or overlap applies to new files at once.
+Each file records the profile its chunks were built with; a file built with
+another profile is "out of date" until its owner rebuilds the index. A rebuild
+is a durable, per-account job run by the worker: it rebuilds each file's text
+from its stored chunks (no re-extraction or vision calls), re-chunks it,
+writes contextual-retrieval notes with the account's auxiliary model, embeds
+the new passages, and swaps them in one file at a time, so search keeps
+working throughout. A spent chat or embedding allowance pauses the job; the
+owner can resume or cancel it. Root can queue a rebuild for every account; each
+job still runs in that account and uses that account's allowance, and root
+sees counts only. `precise` and `balanced` share one chunk shape, so switching
+between them needs no rebuild. The number of file passages per search applies
+to new conversations immediately (`archive-tools-v28`); earlier conversations
+keep 8.
 
 #### Vision prompts
 

@@ -125,11 +125,12 @@ Agent 工具与 `/api/v1/tools/read_timeline` 始终使用稀疏默认值；时�
 持久化档案 agent 暴露十个模型工具：上述六个加上
 `present_resource`、`web_search`、`web_fetch` 和 `history_message`。HTTP 示例使用
 显式参数；HTTP 服务器默认值是 `result_number=2`、`chunk_range=1`、
-`day_range=1`、`path_depth=1` 和 `memory_range=0`。文本按约 4,000
-字符分块，重叠 500 字符；现有文件在重新摄取之前保留其原始分块
-边界。过去的对话消息使用另一种固定窗口：256 字符、32 字符重叠（步幅
-224）。Agent 的工具架构会选择自己的默认值，例如 `result_number=8`
-和 `day_range=7`。`history_message` 接受 `<history_message>` 搜索命中上
+`day_range=1`、`path_depth=1` 和 `memory_range=0`。文件文本按搜索索引
+设置分段（默认为 256 个估算词元、32 个词元重叠；见 `configuration.md`）；
+现有文件在所有者重建索引之前保留其分段边界。过去的对话消息使用另一种固定窗口：256 字符、32 字符重叠（步幅
+224）。Agent 的工具架构会选择自己的默认值，例如 `day_range=7`；自
+`archive-tools-v28` 起，省略 `result_number` 时会取回设置的文件段落数（默认
+30）以及 8 条记忆与摘要，之前的对话则每种来源都保持 8。`history_message` 接受 `<history_message>` 搜索命中上
 显示的 `id`，并返回完整消息以及有界的相邻消息；或者搭配 `grep`，在过去的对话中查找文字（见下文）。对于外部 LLM 调用者，单独的 `/api/v1/tools/*`
 外观会把相同的服务渲染为紧凑 XML；持久化 agent 通过自己的注册表
 直接调用这些服务。
@@ -467,7 +468,7 @@ CJK 字符大约按每个令牌 1.6 个字符计算，ASCII 文本则保持模�
 可见的状态块中的 `context_window_used_estimated_tokens` 是保守估计，而不是与提供商完全一致的令牌数。
 每个结果都会按该单条结果上限独立截断，并附上可见的 `<truncated />` 元素（XML 仍保持格式正确）；不存在
 整轮的结果预算，也没有第二次摘要调用。100,000 字符的上限大约涵盖二十五个
-4,000 字符的分块。这些是运行时设置，不是代码常量；请见上方的
+`legacy` 设置的 4,000 字符分块。这些是运行时设置，不是代码常量；请见上方的
 **Agent 运行时设置**。符合条件的工具调用会同时开始，并在启用并行工具时通过
 `asyncio.gather` 执行。结果持久化和 `tool_end` 的顺序遵循 assistant 调用顺序，
 而不是完成顺序。停用并行工具时，执行按顺序进行，事件会报告 `parallel=false`。

@@ -25,8 +25,6 @@ export interface IngestRuntimeValues {
   readonly extract_workers: number;
   readonly max_inflight_jobs: number;
   readonly embedding_concurrency: number;
-  readonly chunk_target_chars: number;
-  readonly chunk_overlap_chars: number;
   readonly vision_description_language: string;
 }
 
@@ -98,29 +96,6 @@ const WORKER_FIELDS: readonly NumericFieldSpec[] = [
   },
 ];
 
-const CHUNK_FIELDS: readonly NumericFieldSpec[] = [
-  {
-    key: "chunk_target_chars",
-    labelKey: "settings.ingest.fieldChunkTargetLabel",
-    unitKey: "settings.ingest.fieldChunkTargetUnit",
-    min: 1000,
-    max: 20000,
-    step: 500,
-    integer: true,
-    hintKey: "settings.ingest.fieldChunkTargetHint",
-  },
-  {
-    key: "chunk_overlap_chars",
-    labelKey: "settings.ingest.fieldChunkOverlapLabel",
-    unitKey: "settings.ingest.fieldChunkOverlapUnit",
-    min: 0,
-    max: 5000,
-    step: 100,
-    integer: true,
-    hintKey: "settings.ingest.fieldChunkOverlapHint",
-  },
-];
-
 const VISION_LANGUAGE_MAX_CHARS = 80;
 
 /**
@@ -150,18 +125,13 @@ function localizeSpec(
   };
 }
 
-const ALL_FIELD_SPECS: readonly NumericFieldSpec[] = [
-  ...WORKER_FIELDS,
-  ...CHUNK_FIELDS,
-];
+const ALL_FIELD_SPECS: readonly NumericFieldSpec[] = WORKER_FIELDS;
 
 const VALUE_KEYS: readonly ValueField[] = [
   "poll_seconds",
   "extract_workers",
   "max_inflight_jobs",
   "embedding_concurrency",
-  "chunk_target_chars",
-  "chunk_overlap_chars",
   "vision_description_language",
 ];
 
@@ -171,8 +141,6 @@ function toDraft(values: IngestRuntimeValues): DraftValues {
     extract_workers: String(values.extract_workers),
     max_inflight_jobs: String(values.max_inflight_jobs),
     embedding_concurrency: String(values.embedding_concurrency),
-    chunk_target_chars: String(values.chunk_target_chars),
-    chunk_overlap_chars: String(values.chunk_overlap_chars),
     vision_description_language: values.vision_description_language,
   };
 }
@@ -183,8 +151,6 @@ function fromDraft(draft: DraftValues): IngestRuntimeValues {
     extract_workers: Number(draft.extract_workers),
     max_inflight_jobs: Number(draft.max_inflight_jobs),
     embedding_concurrency: Number(draft.embedding_concurrency),
-    chunk_target_chars: Number(draft.chunk_target_chars),
-    chunk_overlap_chars: Number(draft.chunk_overlap_chars),
     vision_description_language: draft.vision_description_language.trim(),
   };
 }
@@ -221,7 +187,6 @@ function validateDraft(
   formatNumber: (value: number) => string,
 ): ValidationResult {
   const fieldErrors: Partial<Record<ValueField, string>> = {};
-  const numbers: Partial<Record<NumericField, number>> = {};
 
   for (const spec of ALL_FIELD_SPECS) {
     const raw = draft[spec.key].trim();
@@ -243,23 +208,7 @@ function validateDraft(
         min: formatNumber(spec.min),
         max: formatNumber(spec.max),
       });
-      continue;
     }
-    numbers[spec.key] = parsed;
-  }
-
-  const overlap = numbers.chunk_overlap_chars;
-  const target = numbers.chunk_target_chars;
-  if (
-    overlap !== undefined &&
-    target !== undefined &&
-    overlap >= target &&
-    fieldErrors.chunk_overlap_chars === undefined
-  ) {
-    fieldErrors.chunk_overlap_chars = t(
-      "settings.runtime.errors.overlapBelowTarget",
-      { target: formatNumber(target) },
-    );
   }
 
   const language = draft.vision_description_language.trim();
@@ -320,7 +269,6 @@ export function IngestRuntimePanel({
   const canSave = isDirty && !isInvalid && !saving;
 
   const workerFields = WORKER_FIELDS.map((spec) => localizeSpec(spec, t));
-  const chunkFields = CHUNK_FIELDS.map((spec) => localizeSpec(spec, t));
 
   const updateField = (field: ValueField, next: string) => {
     setDraft((current) => ({ ...current, [field]: next }));
@@ -354,8 +302,7 @@ export function IngestRuntimePanel({
       action={
         <Badge>
           {t("settings.ingest.badge", {
-            target: formatNumber(values.chunk_target_chars),
-            overlap: formatNumber(values.chunk_overlap_chars),
+            threads: formatNumber(values.extract_workers),
           })}
         </Badge>
       }
@@ -379,6 +326,10 @@ export function IngestRuntimePanel({
         <span>{t("settings.ingest.warning")}</span>
       </div>
 
+      <p className="settings-lede">
+        <a href="#settings-search-index">{t("settings.ingest.chunkingMoved")}</a>
+      </p>
+
       <form
         className="runtime-form"
         onSubmit={handleSubmit}
@@ -392,24 +343,6 @@ export function IngestRuntimePanel({
             description={t("settings.ingest.groupWorkerDescription")}
           >
             {workerFields.map((spec) => (
-              <RuntimeNumberField
-                key={spec.key}
-                spec={spec}
-                value={draft[spec.key]}
-                defaultValue={defaults[spec.key]}
-                disabled={saving}
-                error={validation.fieldErrors[spec.key]}
-                onValueChange={(next) => updateField(spec.key, next)}
-              />
-            ))}
-          </RuntimeGroup>
-
-          <RuntimeGroup
-            slot={t("settings.ingest.groupChunkingSlot")}
-            title={t("settings.ingest.groupChunkingTitle")}
-            description={t("settings.ingest.groupChunkingDescription")}
-          >
-            {chunkFields.map((spec) => (
               <RuntimeNumberField
                 key={spec.key}
                 spec={spec}

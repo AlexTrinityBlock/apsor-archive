@@ -9,6 +9,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Index,
     Integer,
@@ -86,6 +87,24 @@ class ChunkModel(Base):
             "context IS NULL OR source_kind = 'file'",
             name="context_file_only",
         ),
+        # A file-index rebuild stages its new chunks with ``is_current=false``
+        # and the job id; every search path ignores staged rows.
+        Index(
+            "ix_chunk_rebuild_staged",
+            "user_id",
+            "rebuild_job_id",
+            postgresql_where=text("rebuild_job_id IS NOT NULL"),
+        ),
+        ForeignKeyConstraint(
+            ["rebuild_job_id", "user_id"],
+            ["file_index_rebuild_job.id", "file_index_rebuild_job.user_id"],
+            name="fk_chunk_rebuild_job_owner",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "rebuild_job_id IS NULL OR (source_kind = 'file' AND NOT is_current)",
+            name="rebuild_staged_file_only",
+        ),
         CheckConstraint(
             "source_kind IN ('file', 'memory', 'summary', 'history')",
             name="source_kind_valid",
@@ -153,6 +172,8 @@ class ChunkModel(Base):
     is_current: Mapped[bool] = mapped_column(
         nullable=False, default=True, server_default=text("true")
     )
+    # Set only while a file-index rebuild stages this row (never current).
+    rebuild_job_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

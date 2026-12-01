@@ -54,8 +54,10 @@ from app.module.agent.domain.tool_args import (
     WebSearchArgs,
 )
 from app.module.agent.domain.tool_catalog import (
+    DEFAULT_SEARCH_RESULT_NUMBER,
     TOOL_SPECS,
     ToolSpec,
+    file_top_k_configured,
     history_grep_offered,
     read_file_images_offered,
     self_timeline_paged,
@@ -472,7 +474,7 @@ async def _dispatch(
                 return await self_history_grep(args, services)
             return await self_history_message(args, services)
     if name == "search_knowledge" and isinstance(args, SearchKnowledgeArgs):
-        return await _search_knowledge(args, services)
+        return await _search_knowledge(args, services, tools_version)
     if name == "recall_my_memories" and isinstance(args, RecallMyMemoriesArgs):
         return await _recall_my_memories(args, services)
     if name == "read_file" and isinstance(args, ReadFileArgs):
@@ -508,14 +510,36 @@ async def _dispatch(
     raise ValueError(f"No handler is registered for tool {name!r}.")
 
 
+def _search_limits(
+    args: SearchKnowledgeArgs,
+    services: AgentToolServices,
+    tools_version: str | None,
+) -> tuple[int, int]:
+    """Return ``(per-kind limit, file limit)`` for one search_knowledge call.
+
+    An explicit ``result_number`` applies to every kind. Omitted, files use
+    the archive's configured top-k from archive-tools-v28 on; memories and
+    summaries, and every kind in an earlier conversation, use 8.
+    """
+    if args.result_number is not None:
+        return args.result_number, args.result_number
+    file_limit = DEFAULT_SEARCH_RESULT_NUMBER
+    if file_top_k_configured(tools_version) and services.file_search_top_k is not None:
+        file_limit = services.file_search_top_k
+    return DEFAULT_SEARCH_RESULT_NUMBER, file_limit
+
+
 async def _search_knowledge(
     args: SearchKnowledgeArgs,
     services: AgentToolServices,
+    tools_version: str | None = None,
 ) -> tuple[str, dict[str, Any], None]:
+    result_number, file_result_number = _search_limits(args, services, tools_version)
     result = await services.search_service.search(
         args.query,
-        result_number=args.result_number,
+        result_number=result_number,
         include_history=args.include_superseded,
+        file_result_number=file_result_number,
     )
     content: list[str] = [
         _empty(

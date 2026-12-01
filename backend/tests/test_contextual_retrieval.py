@@ -155,11 +155,24 @@ def _draft(index: int, content: str) -> ChunkDraft:
 
 @pytest.fixture
 def settings(settings: Settings) -> Settings:
-    """Small chunks so a short document spans several chunks."""
-    settings.chunk_target_chars = 1_000
-    settings.chunk_overlap_chars = 0
     settings.contextual_retrieval_retry_seconds = 0.0
     return settings
+
+
+@pytest.fixture(autouse=True)
+def _small_chunks(client: TestClient) -> None:
+    """Small chunks so a short document spans several chunks."""
+    response = client.put(
+        "/api/v1/settings/file-index",
+        json={
+            "preset": "custom",
+            "chunk_unit": "chars",
+            "chunk_size": 1_000,
+            "chunk_overlap": 0,
+            "file_search_top_k": 8,
+        },
+    )
+    assert response.status_code == 200, response.text
 
 
 @pytest.fixture

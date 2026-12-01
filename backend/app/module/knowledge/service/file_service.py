@@ -28,7 +28,15 @@ from app.infrastructure.files.storage_errors import (
     StorageRangeNotSatisfiableError,
     StorageUnavailableError,
 )
-from app.module.knowledge.domain.chunking_domain import ChunkDraft, chunk_text
+from app.module.knowledge.domain.chunking_domain import (
+    ChunkDraft,
+    chunk_text,
+    reassemble_chunks,
+)
+from app.module.knowledge.domain.file_index_domain import (
+    FileIndexProfile,
+    parse_profile_key,
+)
 from app.module.knowledge.domain.grep_domain import grep_hit
 from app.module.knowledge.domain.ingest_progress_domain import (
     PHASE_CHUNKING,
@@ -287,8 +295,7 @@ class FileService:
         vision_description_language: str,
         vision_image_prompt: str,
         vision_document_prompt: str,
-        target_chars: int,
-        overlap_chars: int,
+        index_profile: FileIndexProfile,
         max_chunks: int,
         max_upload_bytes: int,
         max_text_bytes: int,
@@ -324,8 +331,7 @@ class FileService:
                 mode="document",
             ),
         }
-        self.target_chars = target_chars
-        self.overlap_chars = overlap_chars
+        self.index_profile = index_profile
         self.max_chunks = max_chunks
         self.max_upload_bytes = max_upload_bytes
         self.max_text_bytes = max_text_bytes
@@ -1017,8 +1023,7 @@ class FileService:
                 1,
                 min(
                     SPREADSHEET_MAX_TEXT_CHARS,
-                    (max(1, self.max_chunks) - 1)
-                    * max(1, self.target_chars - self.overlap_chars),
+                    (max(1, self.max_chunks) - 1) * self.index_profile.approx_chars_per_chunk,
                 ),
             )
             text = await self._run_cpu(
@@ -1306,8 +1311,9 @@ class FileService:
         drafts = await self._run_cpu(
             chunk_text,
             text,
-            target_chars=self.target_chars,
-            overlap_chars=self.overlap_chars,
+            size=self.index_profile.chunk_size,
+            overlap=self.index_profile.chunk_overlap,
+            unit=self.index_profile.chunk_unit,
             on_progress=self._chunk_progress_callback(),
         )
         if not drafts:
@@ -1354,6 +1360,7 @@ class FileService:
                 supersedes_file_id=existing.id if existing is not None else None,
                 is_current=publish,
                 total_chunks=len(drafts),
+                chunk_profile=self.index_profile.profile_key,
                 created_at=timestamp,
                 updated_at=timestamp,
             )
@@ -2118,7 +2125,7 @@ class FileService:
                         SOURCE_FILE,
                         old_file.id,
                     )
-                    text = self._merge_chunk_contents(chunks)
+                    text = self._merge_chunk_contents(chunks, old_file.chunk_profile)
                     if not text:
                         raise EmptyContentError()
                     new_key = self._new_storage_key(old_file.extension)
@@ -2150,6 +2157,7 @@ class FileService:
                         supersedes_file_id=None,
                         is_current=True,
                         total_chunks=0,
+                        chunk_profile=old_file.chunk_profile,
                     )
                 )
                 cloned = await self.chunk_repository.clone_current_source(
@@ -2208,29 +2216,16 @@ class FileService:
             return True
         return await self.file_repository.get_current_by_path(path) is not None
 
-    def _merge_chunk_contents(self, chunks: list[ChunkModel]) -> str:
-        """Rebuild text by removing the known overlap between adjacent chunks."""
+    @staticmethod
+    def _merge_chunk_contents(chunks: list[ChunkModel], chunk_profile: str | None) -> str:
+        """Rebuild text by removing the overlap the chunks were built with."""
         contents = [chunk.content for chunk in chunks if chunk.is_current]
-        if not contents:
-            return ""
-        merged = contents[0]
-        for content in contents[1:]:
-            if not content:
-                continue
-            max_overlap = min(self.overlap_chars, len(merged), len(content))
-            overlap = 0
-            for size in range(max_overlap, 0, -1):
-                if merged.endswith(content[:size]):
-                    overlap = size
-                    break
-            if overlap:
-                merged += content[overlap:]
-                continue
-            separator = (
-                "" if merged.endswith(("\n", " ")) or content.startswith(("\n", " ")) else "\n"
-            )
-            merged = f"{merged}{separator}{content}"
-        return merged
+        parsed = parse_profile_key(chunk_profile)
+        return reassemble_chunks(
+            contents,
+            unit=parsed.unit if parsed is not None else None,
+            overlap=parsed.overlap if parsed is not None else None,
+        )
 
     async def move_file(self, file_id: int, *, path: str) -> FileSchema:
         """Move one current file in place, preserving its identity and chunks."""
@@ -2284,7 +2279,7 @@ class FileService:
             raise TreePathConflictError(target)
 
         chunks = await self.chunk_repository.get_source_chunks(SOURCE_FILE, source.id)
-        text = self._merge_chunk_contents(chunks)
+        text = self._merge_chunk_contents(chunks, source.chunk_profile)
         if not text.strip():
             raise EmptyContentError()
 

@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from app.module.knowledge.router.ai_router import router as ai_router
+from app.module.knowledge.router.file_index_router import router as file_index_router
 from app.module.knowledge.router.file_router import router as file_router
 from app.module.knowledge.router.folder_router import router as folder_router
 from app.module.knowledge.router.ingest_settings_router import (
@@ -34,6 +35,7 @@ router.include_router(model_assignment_router)
 router.include_router(ai_router)
 router.include_router(system_router)
 router.include_router(provider_notice_router)
+router.include_router(file_index_router)
 router.include_router(settings_router)
 router.include_router(ingest_settings_router)
 router.include_router(tool_router)

@@ -73,6 +73,7 @@ class EmbeddingBackfillStatusService:
                               ) AS abandoned_chunks
                             FROM chunk
                             WHERE embedding IS NULL
+                              AND rebuild_job_id IS NULL
                             """
                         ),
                         {"max_failures": self.max_failures},

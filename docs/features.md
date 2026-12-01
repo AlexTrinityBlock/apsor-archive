@@ -153,11 +153,14 @@ The persistent archive agent exposes ten model tools: the six above plus
 `present_resource`, `web_search`, `web_fetch`, and `history_message`. The HTTP
 examples use explicit parameters; the HTTP server defaults are
 `result_number=2`, `chunk_range=1`, `day_range=1`, `path_depth=1`, and
-`memory_range=0`. File text is chunked at about 4,000 characters with a
-500-character overlap; existing files keep their original chunk boundaries until
-re-ingested. Past conversation messages use a separate fixed window: 256
+`memory_range=0`. File text is chunked by the Search index profile (by default
+256 estimated tokens with a 32-token overlap; see `configuration.md`); existing
+files keep their chunk boundaries until their owner rebuilds the index. Past conversation messages use a separate fixed window: 256
 characters with a 32-character overlap (stride 224). The agent's tool schemas
-choose their own defaults, such as `result_number=8` and `day_range=7`.
+choose their own defaults, such as `day_range=7`; from `archive-tools-v28` an
+omitted `result_number` returns the configured number of file passages (30 by
+default) and 8 memories and summaries, while earlier conversations keep 8 for
+every kind.
 `history_message` takes the `id` shown on a `<history_message>` search hit and
 returns the full message plus bounded neighbours, or, with `grep`, finds words
 in past conversations (see below). For external LLM callers, the
@@ -567,7 +570,7 @@ floor. `context_window_used_estimated_tokens` in the provider-only status block 
 conservative, not a provider-exact token count. Each
 result is clipped independently at that per-result cap with a visible
 `<truncated />` element (the XML stays well-formed); there is no turn-wide result budget or second summarization
-call. A 100,000-character cap spans roughly twenty-five 4,000-character chunks.
+call. A 100,000-character cap spans roughly twenty-five chunks of the 4,000-character `legacy` profile.
 These are runtime settings, not code constants; see **Agent runtime settings**
 above. Eligible tool calls start together and execute through `asyncio.gather`
 when parallel tools are enabled. Result persistence and `tool_end` order follow

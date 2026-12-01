@@ -121,12 +121,12 @@ class Settings(BaseSettings):
     max_text_bytes: int = 2 * 1024 * 1024
     # Pasted chat screenshots are downscaled and re-encoded before storage.
     chat_attachment_max_bytes: int = 8 * 1024 * 1024
-    max_chunks_per_file: int = 500
+    # Small (256-token) chunks need a high ceiling: a 2 MiB text file is about
+    # 3,500 chunks. The chunk shape itself is the global ``file_index_config``.
+    max_chunks_per_file: int = 4_000
     vision_max_pages: int = 10
     pdf_text_threshold: int = 80
 
-    chunk_target_chars: int = 4_000
-    chunk_overlap_chars: int = 500
     # Seeds a fresh installation and remains the fallback when the
     # ``ingest_config`` row is absent. The database value applies to future
     # vision ingests.
@@ -166,7 +166,7 @@ class Settings(BaseSettings):
     # are indexed without context. Concurrency is shared by every job in the
     # worker process.
     contextual_retrieval_enabled: bool = True
-    contextual_retrieval_max_chunks: int = Field(default=500, ge=0)
+    contextual_retrieval_max_chunks: int = Field(default=2_000, ge=0)
     contextual_retrieval_concurrency: int = Field(default=4, ge=1, le=32)
     contextual_retrieval_max_attempts: int = Field(default=3, ge=1, le=10)
     contextual_retrieval_retry_seconds: float = Field(default=1.0, ge=0.0, le=60.0)
