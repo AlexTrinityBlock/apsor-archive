@@ -665,11 +665,21 @@ The service appends one `pi.compaction` entry with `head_entry_id` set to its ow
 id. Its provider message is a user-role envelope:
 
 ```xml
-<compaction><last_user_input>...</last_user_input><summary>...</summary></compaction>
+<compaction><user_requests count="2"><request n="1" entry_id="12">...</request>...</user_requests><summary>...</summary><last_user_input label="Latest user request (verbatim)" entry_id="31">...</last_user_input></compaction>
 ```
 
-The summary and last-user text are clipped by the active snapshot's
-`max_compaction_summary_chars` and `max_compaction_last_user_chars`. The same
+The user's requests are carried mechanically, never paraphrased.
+`<user_requests>` lists every earlier user request since the newest reset, in
+order and across earlier compaction boundaries, one whitespace-collapsed line
+each; the per-request cap shrinks from 300 to 60 characters until the list fits
+6,000 characters, and only then are middle requests folded into one counted
+`<omitted_requests>` (the first and newest stay). `<last_user_input>` is the
+latest request copied verbatim (line breaks kept) with the names of attached
+chat images, clipped with `[truncated]` only past
+`max_compaction_last_user_chars`. The summary is clipped by
+`max_compaction_summary_chars`; an earlier compaction contributes only its
+summary text. Entry `data` adds `user_request_entry_ids` and
+`user_request_count`. The same
 transaction writes compaction → page context (if the page is reattached) → user,
 all with one `commit_seq` and `by_run_id`. Older entries remain immutable but
 fall outside the new active context.

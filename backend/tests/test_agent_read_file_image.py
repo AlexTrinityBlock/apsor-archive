@@ -1164,8 +1164,9 @@ def test_prompt_migration_matches_the_code_seed() -> None:
 
     from app.module.agent.domain.system_entry_domain import default_sections
     from app.module.agent.domain.tool_catalog import PROMPT_VERSION
+    from tests.test_prompt_tools_v31 import seed_at_v30
 
-    assert PROMPT_VERSION == "archive-agent-v30"
+    assert PROMPT_VERSION == "archive-agent-v31"
     path = (
         Path(__file__).resolve().parents[1]
         / "alembic/versions/b8e4d2a6c9f1_chat_endpoint_supports_vision.py"
@@ -1174,7 +1175,10 @@ def test_prompt_migration_matches_the_code_seed() -> None:
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    bodies = {section["title"]: section["body"] for section in default_sections()}
+    # archive-agent-v31 rewrote these lines again (a6c2e8f4d1b7); compare with
+    # the seed as it stood before that.
+    assert default_sections()
+    bodies = seed_at_v30()
     for title, old, new in module._REPLACEMENTS:
         assert new in bodies[title]
         assert old not in bodies[title]

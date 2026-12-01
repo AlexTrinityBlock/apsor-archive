@@ -12,14 +12,24 @@ function unescapeXmlText(value: string): string {
     .replaceAll("&amp;", "&");
 }
 
-function tagText(content: string, tag: string): string | null {
-  const open = `<${tag}>`;
+/**
+ * Return the unescaped text of the first `<tag>` or `<tag attr="...">`
+ * element. Newer compactions label the carried request with attributes.
+ */
+export function tagText(content: string, tag: string): string | null {
   const close = `</${tag}>`;
-  const start = content.indexOf(open);
+  let start = content.indexOf(`<${tag}>`);
+  if (start < 0) {
+    start = content.indexOf(`<${tag} `);
+  }
   if (start < 0) {
     return null;
   }
-  const from = start + open.length;
+  const openEnd = content.indexOf(">", start);
+  if (openEnd < 0) {
+    return null;
+  }
+  const from = openEnd + 1;
   const end = content.indexOf(close, from);
   if (end < 0) {
     return null;

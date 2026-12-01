@@ -1198,11 +1198,15 @@ class AgentService:
         earlier = active[:current_user_index]
         if not compactable_context_entries(earlier):
             return None
+        current_user_id = active[current_user_index].id
         draft = self._compaction_draft(
             earlier,
             reason="forced_context_budget",
             auto=True,
             target_tokens=target_tokens,
+            # Earlier requests reach back past older compaction boundaries; the
+            # current request follows the summary in full.
+            request_log=[entry for entry in transcript if entry.id < current_user_id],
         )
         system_entries = [
             entry for entry in transcript if entry.kind == KIND_SYSTEM
@@ -1229,11 +1233,12 @@ class AgentService:
         reason: str,
         auto: bool,
         target_tokens: int | None = None,
+        request_log: Sequence[TranscriptEntry] | None = None,
     ) -> EntryDraft:
         """Build one compaction entry, rendering the prompt only when forced.
 
-        Threshold, manual, and provider-overflow compaction keep the legacy
-        bytes exactly. Overflow-forced compaction additionally renders the
+        Threshold, manual, and provider-overflow compaction render no template.
+        Overflow-forced compaction additionally renders the
         operator's template and states the output cap it derived, because that
         entry is the one created to protect the budget.
         """
@@ -1244,6 +1249,7 @@ class AgentService:
                 auto=auto,
                 max_summary_chars=self.config.max_compaction_summary_chars,
                 max_last_user_chars=self.config.max_compaction_last_user_chars,
+                request_log=request_log,
             )
         chars_per_token = self._chars_per_token()
         draft = build_compaction_draft(
@@ -1254,6 +1260,7 @@ class AgentService:
             max_last_user_chars=self.config.max_compaction_last_user_chars,
             target_tokens=target_tokens,
             chars_per_token=chars_per_token,
+            request_log=request_log,
         )
         rendered = render_compaction_prompt(
             self.config.compaction_prompt,

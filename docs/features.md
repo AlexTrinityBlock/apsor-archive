@@ -640,8 +640,13 @@ instead of failing the provider call:
 
 - The entry sets `head_entry_id` to its own id, so older entries stay immutable
   but fall outside the new active context.
-- Its provider message starts with `<compaction>` and carries
-  `<last_user_input>` (the last user input before compaction) and `<summary>`.
+- Its provider message starts with `<compaction>` and carries, in order,
+  `<user_requests>` (every earlier user request since the last Clear, oldest
+  first, one bounded line each, even those made before an earlier
+  compaction), `<summary>`, and `<last_user_input label="Latest user request
+  (verbatim)">` (the latest user request copied exactly, line breaks kept,
+  with the names of attached images). Both request parts are copied by code,
+  never paraphrased, so a long task survives any number of compactions.
 - The same transaction writes compaction → page context (when the page is
   reattached) → user, so the model sees the summary before the new request.
 
