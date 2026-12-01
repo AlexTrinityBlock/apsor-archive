@@ -1385,20 +1385,6 @@
   letter-spacing: 0.04em;
 }
 
-.chat-tool-status__code {
-  margin: 0;
-  padding: 6px 9px;
-  color: var(--mono-ink);
-  background: var(--mono-paper);
-  border: 0.7px solid var(--mono-grid);
-  border-radius: 4px;
-  font-family: var(--mono-font-mono);
-  font-size: 9px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 /* Plot receipt summary ---------------------------------------------------- */
 
 .plot-summary {
@@ -1744,7 +1730,7 @@
 }
 
 .context-card__last {
-  max-height: 110px;
+  max-height: 220px;
   margin-top: 2px;
   overflow: auto;
   color: var(--mono-ink);
@@ -1757,28 +1743,6 @@
 .context-card__details {
   margin-top: 7px;
   border-top: 0.7px dashed var(--mono-grid);
-}
-
-.context-card__summary-row {
-  display: flex;
-  min-width: 0;
-  align-items: flex-start;
-  gap: 4px;
-  margin-top: 7px;
-  border-top: 0.7px dashed var(--mono-grid);
-}
-
-.context-card__summary-row .context-card__details {
-  min-width: 0;
-  flex: 1;
-  margin-top: 0;
-  border-top: 0;
-}
-
-.context-card__summary-copy {
-  flex: none;
-  margin-top: 1px;
-  white-space: nowrap;
 }
 
 .context-card__details summary {
@@ -1805,18 +1769,46 @@
   transform: rotate(180deg);
 }
 
-.context-card__summary {
-  max-height: 260px;
-  margin-top: 6px;
-  padding: 7px 9px;
-  overflow: auto;
-  color: var(--mono-l2);
-  background: var(--mono-card-bg);
-  border: 0.7px solid var(--mono-grid);
+/* Every part the model receives stays reachable: long parts scroll, nothing
+   is visually clipped. */
+.context-card__truncated {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  color: var(--accent-seal-deep);
+  border: 0.7px solid currentColor;
   border-radius: 3px;
+  font-size: 8px;
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+
+.context-card__requests {
+  max-height: 320px;
+  margin: 6px 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.context-card__requests li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 0;
+  border-bottom: 0.7px dotted var(--mono-grid);
+}
+
+.context-card__request-head {
+  color: var(--mono-muted);
   font-family: var(--mono-font-mono);
-  font-size: 9.5px;
-  line-height: 1.55;
+  font-size: 8.5px;
+}
+
+.context-card__request-text {
+  color: var(--mono-ink);
+  font-size: 10.5px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -1958,10 +1950,15 @@
 }
 
 .chat-result__args dd {
+  min-width: 0;
+  max-height: min(50vh, 28rem);
+  overflow: auto;
+  user-select: text;
   color: var(--mono-l2);
   font-family: var(--mono-font-mono);
   font-size: 9px;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 /* Inline plots ------------------------------------------------------------ */
@@ -2114,6 +2111,13 @@
   cursor: pointer;
 }
 
+.chat-plot__table-scroll {
+  max-height: min(50vh, 28rem);
+  margin-top: 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
 .chat-plot__table {
   width: 100%;
   margin-top: 5px;
@@ -2142,8 +2146,7 @@
   color: var(--mono-l2);
 }
 
-.chat-plot__empty,
-.chat-plot__truncated {
+.chat-plot__empty {
   margin: 4px 0 0;
   color: var(--mono-muted);
   font-size: 9px;
@@ -4046,16 +4049,15 @@ ul.chat-memory-step__ids {
   text-transform: uppercase;
 }
 
+/* Inside the expanded details a URL wraps instead of hiding its tail. */
 .chat-tool-step__url {
   display: block;
   max-width: 100%;
-  overflow: hidden;
   color: var(--mono-muted);
   font-family: var(--mono-font-mono);
   font-size: 8.5px;
   line-height: 1.45;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .chat-tool-step__excerpt {
@@ -4063,6 +4065,7 @@ ul.chat-memory-step__ids {
   font-size: 10.5px;
   line-height: 1.55;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .chat-tool-step__text {
@@ -4138,6 +4141,7 @@ ul.chat-memory-step__ids {
   font-size: 9px;
   line-height: 1.5;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .chat-tool-step__collections {
@@ -4175,6 +4179,13 @@ ul.chat-memory-step__ids {
   border-radius: 3px;
 }
 
+.chat-tool-step__error-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .chat-tool-step__error-detail strong {
   font-family: var(--mono-font-mono);
   font-size: 8px;
@@ -4183,10 +4194,117 @@ ul.chat-memory-step__ids {
 }
 
 .chat-tool-step__error-detail p {
+  max-height: min(50vh, 28rem);
+  overflow: auto;
   color: var(--mono-l2);
   font-size: 10.5px;
   line-height: 1.55;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+/* The complete stored record: lazy, scrollable, never shortened. */
+.chat-full-record {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 0.7px dashed var(--mono-grid);
+  padding-top: 5px;
+}
+
+.chat-full-record__section > summary {
+  display: flex;
+  width: fit-content;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  color: var(--mono-muted);
+  font-family: var(--mono-font-mono);
+  font-size: 8.5px;
+  line-height: 1.5;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.chat-full-record__count {
+  color: var(--mono-faint);
+  text-transform: none;
+}
+
+.chat-full-record__note {
+  margin: 4px 0 0;
+  color: var(--mono-muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+
+.chat-full-record__truncations {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 5px 8px;
+  color: var(--accent-ochre);
+  background: color-mix(in srgb, var(--accent-ochre) 8%, transparent);
+  border-radius: 3px;
+  font-size: 9.5px;
+  line-height: 1.5;
+  list-style: none;
+}
+
+.chat-full-record__truncations code {
+  margin-inline-start: 6px;
+  color: var(--mono-muted);
+  font-family: var(--mono-font-mono);
+  font-size: 8.5px;
+}
+
+.chat-full-record__block {
+  min-width: 0;
+  margin-top: 5px;
+}
+
+/* The copy control sits above the box, so it never covers the text. */
+.chat-full-record__toolbar {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.chat-full-record__copy.copy-button.is-icon-only {
+  flex-shrink: 0;
+}
+
+/*
+ * The box scrolls vertically to the very end and wraps long lines, so the
+ * page never scrolls sideways. Scroll chaining stays on: once the box reaches
+ * its end, the gesture continues into the chat instead of being trapped.
+ */
+.chat-full-record__text {
+  max-height: min(60vh, 36rem);
+  max-height: min(60dvh, 36rem);
+  margin: 2px 0 0;
+  padding: 7px 9px;
+  overflow: auto;
+  overscroll-behavior: auto;
+  -webkit-user-select: text;
+  user-select: text;
+  color: var(--mono-l2);
+  background: var(--mono-card-bg);
+  border: 0.7px solid var(--mono-grid);
+  border-radius: 3px;
+  font-family: var(--mono-font-mono);
+  font-size: 9.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.chat-thinking__truncated {
+  margin-top: 6px;
+  color: var(--accent-ochre);
+  font-style: italic;
 }
 
 @media (max-width: 620px) {
@@ -4341,4 +4459,24 @@ ul.chat-memory-step__ids {
 
 .chat-tool-step__image-label code {
   overflow-wrap: anywhere;
+}
+
+/* On a phone the full-content boxes leave room above and below to keep
+   scrolling the conversation by touch. */
+@media (max-width: 560px) {
+  .chat-full-record__text {
+    max-height: 50vh;
+    max-height: 50dvh;
+  }
+
+  .chat-tool-step__error-detail p,
+  .chat-result__args dd {
+    max-height: 40vh;
+    max-height: 40dvh;
+  }
+}
+
+.chat-full-record__text:focus-visible {
+  outline: 2px solid var(--accent-seal);
+  outline-offset: 1px;
 }

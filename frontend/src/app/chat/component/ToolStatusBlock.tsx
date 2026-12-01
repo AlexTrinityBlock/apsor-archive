@@ -1,6 +1,7 @@
 import type { AgentToolStatusSchema } from "../../generated-apis-types/schemas";
 import { useI18n, type Translate, type TranslationKey } from "../../i18n";
 import { toolStatusLines, type ToolStatusLine } from "../tool-status";
+import { FullTextBlock, LazyDetails } from "./ToolFullRecord";
 
 const GROUP_KEYS: Readonly<Record<string, TranslationKey>> = {
   web_access: "chat.toolStatus.group.web_access",
@@ -35,7 +36,8 @@ function reasonLabel(reason: string, t: Translate): string {
  * Rendered only when something was switched off. Closed, it names the
  * capabilities that were off; open, it explains each in plain language and
  * shows the exact injected element and the whole trailing status message in
- * full, never clipped. Tool names and the injected text are shown verbatim.
+ * full, never clipped, scrollable and copyable. Tool names and the injected
+ * text are shown verbatim. The body mounts only when first opened.
  */
 export function ToolStatusBlock({
   status,
@@ -49,8 +51,11 @@ export function ToolStatusBlock({
   const lines = toolStatusLines(status);
   const capabilities = lines.map((line) => groupLabel(line, t)).join(" · ");
   return (
-    <details className="chat-diagnostics chat-tool-status">
-      <summary>{t("chat.toolStatus.summaryOff", { capabilities })}</summary>
+    <LazyDetails
+      className="chat-diagnostics chat-tool-status"
+      summary={t("chat.toolStatus.summaryOff", { capabilities })}
+    >
+      {() => (
       <div className="chat-tool-status__body">
         <p className="chat-tool-status__hint">{t("chat.toolStatus.hint")}</p>
         <ul className="chat-diagnostics__list">
@@ -77,10 +82,19 @@ export function ToolStatusBlock({
           <p className="chat-tool-status__hint">{t("chat.toolStatus.legacy")}</p>
         ) : null}
         <p className="chat-tool-status__label">{t("chat.toolStatus.injected")}</p>
-        <pre className="chat-tool-status__code">{status.injected}</pre>
+        <FullTextBlock
+          text={status.injected}
+          label={t("chat.toolStatus.injected")}
+          copyLabel={t("chat.toolStatus.copyInjected")}
+        />
         <p className="chat-tool-status__label">{t("chat.toolStatus.fullStatus")}</p>
-        <pre className="chat-tool-status__code">{status.agent_status}</pre>
+        <FullTextBlock
+          text={status.agent_status}
+          label={t("chat.toolStatus.fullStatus")}
+          copyLabel={t("chat.toolStatus.copyFullStatus")}
+        />
       </div>
-    </details>
+      )}
+    </LazyDetails>
   );
 }

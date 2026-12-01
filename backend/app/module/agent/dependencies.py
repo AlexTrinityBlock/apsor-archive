@@ -11,7 +11,7 @@ settings routers; they never carry a ``user_id``.
 """
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -41,6 +41,13 @@ from app.infrastructure.ai.user_models import (
 from app.infrastructure.config.settings import Settings
 from app.infrastructure.database.session import Database, get_db_session
 from app.module.agent.domain.agent_config_domain import AgentRuntimeConfig
+from app.module.agent.domain.compaction_summary_domain import (
+    COMPACTION_SUMMARY_TIMEOUT_SECONDS,
+    FALLBACK_NOT_CONFIGURED,
+    FALLBACK_PROVIDER_ERROR,
+    FALLBACK_QUOTA,
+    CompactionSummaryUnavailableError,
+)
 from app.module.agent.domain.companion_persona_domain import CompanionPersona
 from app.module.agent.domain.user_profile_domain import UserProfile, UserProfileCard
 from app.module.agent.protocol.chat_attachment_service_protocol import (
@@ -50,6 +57,9 @@ from app.module.agent.protocol.chat_attachment_storage_protocol import (
     ChatAttachmentStorageProtocol,
 )
 from app.module.agent.protocol.chat_generator_protocol import ChatGeneratorProtocol
+from app.module.agent.protocol.compaction_summarizer_protocol import (
+    CompactionSummarizerProtocol,
+)
 from app.module.agent.protocol.companion_protocol import (
     CompanionContextContributorProtocol,
     CompanionIdentity,
@@ -122,9 +132,15 @@ from app.module.knowledge.dependencies import (
     build_timeline_service,
 )
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
-from app.module.knowledge.exception.domain_error import FileThumbnailNotFoundError
+from app.module.knowledge.exception.domain_error import (
+    AiNotConfiguredError,
+    AiProviderError,
+    ChatUsageLimitExceededError,
+    FileThumbnailNotFoundError,
+)
 from app.module.knowledge.protocol.text_generator_protocol import TextGeneratorProtocol
 from app.module.knowledge.service.file_service import FileService
+from app.module.knowledge.service.metered_text_generator import MeteredTextGenerator
 from app.module.web_research.dependencies import get_web_research_service
 from app.shared.byte_stream import StreamLimitExceeded
 from app.shared.spooled_file import SpooledFile, spool_stream
@@ -936,6 +952,95 @@ def get_history_message_service(
     )
 
 
+class _AuxCompactionSummarizer:
+    """``CompactionSummarizerProtocol`` on the account's auxiliary endpoint.
+
+    The generator is the auxiliary slot from ``build_user_text_generator``
+    wrapped in ``MeteredTextGenerator``, so the call is refused once the
+    account's chat allowance is used up and its usage is recorded. Expected
+    failures become ``CompactionSummaryUnavailableError`` with a reason; the
+    agent service then keeps the deterministic summary.
+    """
+
+    def __init__(self, generator: MeteredTextGenerator, *, model_name: str) -> None:
+        self._generator = generator
+        self._model_name = model_name
+
+    @property
+    def model_name(self) -> str:
+        return self._model_name
+
+    async def summarize(self, system_prompt: str, user_prompt: str, *, max_tokens: int) -> str:
+        if not self._generator.configured:
+            raise CompactionSummaryUnavailableError(FALLBACK_NOT_CONFIGURED)
+        try:
+            completion = await self._generator.complete_brief(
+                system_prompt,
+                user_prompt,
+                max_tokens=max_tokens,
+            )
+        except ChatUsageLimitExceededError as exc:
+            raise CompactionSummaryUnavailableError(FALLBACK_QUOTA) from exc
+        except AiNotConfiguredError as exc:
+            raise CompactionSummaryUnavailableError(FALLBACK_NOT_CONFIGURED) from exc
+        except AiProviderError as exc:
+            raise CompactionSummaryUnavailableError(FALLBACK_PROVIDER_ERROR) from exc
+        return completion.text
+
+
+class _LazyAuxCompactionSummarizer:
+    """Build the auxiliary summariser only when a compaction needs it.
+
+    Most requests never compact, so the auxiliary generator is not built (and
+    no provider client is created) until the first ``summarize`` call.
+    """
+
+    def __init__(self, factory: Callable[[], _AuxCompactionSummarizer]) -> None:
+        self._factory = factory
+        self._built: _AuxCompactionSummarizer | None = None
+
+    def _summarizer(self) -> _AuxCompactionSummarizer:
+        if self._built is None:
+            self._built = self._factory()
+        return self._built
+
+    @property
+    def model_name(self) -> str:
+        return self._summarizer().model_name
+
+    async def summarize(self, system_prompt: str, user_prompt: str, *, max_tokens: int) -> str:
+        return await self._summarizer().summarize(
+            system_prompt, user_prompt, max_tokens=max_tokens
+        )
+
+
+def _compaction_summarizer(
+    request: Request,
+    assignment: ChatAssignment | None,
+    database: Database,
+    user_id: int,
+) -> CompactionSummarizerProtocol | None:
+    """Bind the compaction summariser to the account's auxiliary endpoint.
+
+    Without an assignment (the conversation-mechanics test seam) only an
+    explicit ``app.state.agent_compaction_summarizer`` override is used, so
+    those tests keep the deterministic summary.
+    """
+    if assignment is None:
+        override = getattr(request.app.state, "agent_compaction_summarizer", None)
+        return cast(CompactionSummarizerProtocol | None, override)
+    runtime = cast(AiRuntime, request.app.state.ai_runtime)
+
+    def build() -> _AuxCompactionSummarizer:
+        built = build_user_text_generator(runtime, assignment, slot="auxiliary")
+        return _AuxCompactionSummarizer(
+            MeteredTextGenerator(built.generator, AccountQuotaService(database, user_id)),
+            model_name=built.model,
+        )
+
+    return _LazyAuxCompactionSummarizer(build)
+
+
 def get_agent_service(
     request: Request,
     user: UserSchema = Depends(require_stateless_authenticated),
@@ -1050,6 +1155,20 @@ def get_agent_service(
             runtime,
             user_generator,
             test_seam=assignment is None,
+        ),
+        compaction_summarizer=_compaction_summarizer(
+            request,
+            assignment,
+            database,
+            user.user_id,
+        ),
+        # Test seam: a short timeout exercises the fallback without waiting.
+        compaction_summary_timeout_seconds=float(
+            getattr(
+                request.app.state,
+                "agent_compaction_summary_timeout_seconds",
+                COMPACTION_SUMMARY_TIMEOUT_SECONDS,
+            )
         ),
     )
 

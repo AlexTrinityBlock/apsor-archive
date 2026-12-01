@@ -662,16 +662,55 @@ instead of failing the provider call:
 
 - The entry sets `head_entry_id` to its own id, so older entries stay immutable
   but fall outside the new active context.
-- Its provider message starts with `<compaction>` and carries
-  `<last_user_input>` (the last user input before compaction) and `<summary>`.
+- Its provider message starts with `<compaction>` and carries, in order,
+  `<user_requests>` (every earlier user request since the last Clear, oldest
+  first, one bounded line each, even those made before an earlier
+  compaction), `<summary>`, and `<last_user_input label="Latest user request
+  (verbatim)">` (the latest user request copied exactly, line breaks kept,
+  with the names of attached images). Both request parts are copied by code,
+  never paraphrased, so a long task survives any number of compactions.
+- One character budget sizes the entry. In Settings → Agent runtime, root
+  drags two sliders: the total size (8,000–40,000 characters, default 25,000)
+  and the share kept word for word for the latest message (10–70%, default
+  40%, so 10,000 characters); the page shows the resulting character counts.
+  Of the rest, one third holds the earlier requests and two thirds the
+  summary, so by default the summary gets 10,000 characters too. A
+  request that had to be shortened is marked `truncated="true"` next to its
+  entry number, and the assistant is told to read the full original from the
+  conversation history when the shortened meaning is unclear. Existing
+  compaction entries are never rewritten; a new budget applies to new
+  compactions only.
 - The same transaction writes compaction → page context (when the page is
   reattached) → user, so the model sees the summary before the new request.
+- The compaction card in the chat shows everything the model receives from
+  that entry, never visually cut (long parts scroll): the latest request, the
+  full list of earlier requests, the full summary, which path wrote the
+  summary (the auxiliary model, or the mechanical summary and why), every
+  part that was shortened with the entry number that holds its full text, and
+  the exact text sent to the model, with a copy button.
 
-Compaction is deterministic: it never calls a provider. The summary is bounded
-by `compaction_max_output_tokens` (2,600 by default) and rendered from the
-root-editable `compaction_prompt`, which must contain `{max_output_tokens}`; the
-legacy character caps still apply. The overflow ladder can also build an
-ephemeral compaction for one outbound request without appending a boundary.
+A stored compaction's `<summary>` is written by the account's auxiliary
+model. It is told to record every intermediate result the remaining work
+needs (findings with exact numbers, ids and names of files, memories,
+conversation entries, and web sources, quotes that matter, decisions and their
+reasons, what was tried and failed or ruled out, open questions, and the next
+steps) in the densest complete form, filling the summary share of the budget
+as fully as possible and keeping everything the previous summary carried
+unless it was superseded. Forgotten intermediate results make the assistant
+repeat work, so more is better. It writes in the language the user mostly
+writes in and keeps ids, names, numbers, and quotes exactly. The summary is
+hard-clipped (and marked) at its share; the request log and the latest request
+are still copied by code. The call is metered against the account's chat
+allowance and no database session is held while it runs. If there is no
+auxiliary model, the allowance is used up, the provider fails, it times out
+(60 seconds), or the answer is empty, the deterministic summary is used
+instead, so compaction never fails; the entry records `summary_source`
+(`auxiliary_model` or `deterministic`) and, on a fallback, `summary_fallback`.
+The deterministic summary is bounded by `compaction_max_output_tokens` (2,600
+by default) and rendered from the root-editable `compaction_prompt`, which
+must contain `{max_output_tokens}`. The overflow ladder can also build an
+ephemeral, deterministic compaction for one outbound request without
+appending a boundary.
 
 This starts a new KV-cache lineage. The system prompt and tool snapshot stay
 frozen, and the old transcript remains readable in `/chat` and the dock.

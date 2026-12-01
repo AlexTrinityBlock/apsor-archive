@@ -11,6 +11,7 @@ import type {
 import { libraryFileUrl, libraryMemoryUrl } from "../../lib/library-url";
 import { getActiveLocale, translate, type Locale } from "../i18n";
 import { readThumbnail, type ThumbnailInfo } from "../viewer/component/thumbnail";
+import { toolResultRawText } from "./tool-raw";
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -55,6 +56,8 @@ export interface AssistantMeta {
   readonly reasoning: string;
   readonly reasoningTokens: number | null;
   readonly reasoningTruncated: boolean;
+  /** Reasoning length before it was cut for storage, when recorded. */
+  readonly reasoningChars: number | null;
   /** Wall-clock thinking time in ms, when the server measured it. */
   readonly reasoningMs: number | null;
   readonly error: { readonly code: string; readonly detail: string } | null;
@@ -76,6 +79,11 @@ export interface ToolResultMeta {
   readonly resource: ResourceMeta | null;
   readonly data: JsonRecord | null;
   readonly detail: string | null;
+  /**
+   * The complete stored tool result as the agent received it. Absent on a
+   * live step until its entry is saved and reloaded.
+   */
+  readonly rawResult?: string | null;
 }
 
 export interface ToolResultInfo {
@@ -275,6 +283,7 @@ export function readAssistantMeta(entry: AgentEntrySchema): AssistantMeta {
     reasoning: stringValue(data?.reasoning) ?? "",
     reasoningTokens: numberValue(data?.reasoning_tokens),
     reasoningTruncated: data?.reasoning_truncated === true,
+    reasoningChars: numberValue(data?.reasoning_chars),
     reasoningMs: numberValue(data?.reasoning_ms),
     error: errorRecord
       ? {
@@ -303,6 +312,7 @@ export function readToolResultMeta(entry: AgentEntrySchema): ToolResultMeta {
     resource: readResource(data?.resource),
     data,
     detail: stringValue(data?.detail),
+    rawResult: toolResultRawText(entry),
   };
 }
 

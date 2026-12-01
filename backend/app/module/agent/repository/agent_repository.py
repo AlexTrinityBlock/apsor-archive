@@ -536,30 +536,11 @@ class AgentRepository:
             if conversation.status != CONVERSATION_ACTIVE:
                 raise AgentConversationArchivedError(conversation_id)
 
-            active = await session.execute(
-                select(AgentRunModel.id)
-                .where(
-                    AgentRunModel.conversation_id == conversation_id,
-                    AgentRunModel.user_id == self.user_id,
-                    AgentRunModel.status.in_(ACTIVE_RUN_STATUSES),
-                )
-                .limit(1)
+            await self._ensure_run_can_begin(
+                session,
+                conversation_id=conversation_id,
+                request_id=request_id,
             )
-            if active.scalar_one_or_none() is not None:
-                raise AgentConversationBusyError(conversation_id)
-
-            if request_id is not None:
-                duplicate = await session.execute(
-                    select(AgentRunModel.id)
-                    .where(
-                        AgentRunModel.conversation_id == conversation_id,
-                        AgentRunModel.user_id == self.user_id,
-                        AgentRunModel.request_id == request_id,
-                    )
-                    .limit(1)
-                )
-                if duplicate.scalar_one_or_none() is not None:
-                    raise AgentRequestDuplicateError(request_id)
 
             commit_seq = await self._next_commit_seq(session)
             compaction_entry: AgentEntryModel | None = None
@@ -1489,6 +1470,56 @@ class AgentRepository:
                 return None
             key = data.get("page_key")
             return key if isinstance(key, str) and key else None
+
+    async def ensure_run_can_begin(
+        self,
+        conversation_id: int,
+        *,
+        request_id: str | None,
+    ) -> None:
+        """Raise the busy or duplicate-request error a new turn would hit.
+
+        A read-only pre-check: ``append_user_and_run`` repeats it under the
+        conversation lock, so this only lets a caller skip expensive work (the
+        auxiliary compaction summary) for a turn that would be refused.
+        """
+        async with self._read() as session:
+            await self._ensure_run_can_begin(
+                session,
+                conversation_id=conversation_id,
+                request_id=request_id,
+            )
+
+    async def _ensure_run_can_begin(
+        self,
+        session: AsyncSession,
+        *,
+        conversation_id: int,
+        request_id: str | None,
+    ) -> None:
+        active = await session.execute(
+            select(AgentRunModel.id)
+            .where(
+                AgentRunModel.conversation_id == conversation_id,
+                AgentRunModel.user_id == self.user_id,
+                AgentRunModel.status.in_(ACTIVE_RUN_STATUSES),
+            )
+            .limit(1)
+        )
+        if active.scalar_one_or_none() is not None:
+            raise AgentConversationBusyError(conversation_id)
+        if request_id is not None:
+            duplicate = await session.execute(
+                select(AgentRunModel.id)
+                .where(
+                    AgentRunModel.conversation_id == conversation_id,
+                    AgentRunModel.user_id == self.user_id,
+                    AgentRunModel.request_id == request_id,
+                )
+                .limit(1)
+            )
+            if duplicate.scalar_one_or_none() is not None:
+                raise AgentRequestDuplicateError(request_id)
 
     async def is_abort_requested(self, conversation_id: int, run_id: int) -> bool:
         async with self._read() as session:

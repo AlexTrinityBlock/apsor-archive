@@ -487,6 +487,7 @@ export const core = {
     copied: "已复制",
     copiedToast: "已复制到剪贴板。",
     failed: "浏览器无法复制这段文字。",
+    failedSelected: "浏览器阻止了复制。完整文字已选中，请按 Ctrl+C 或 ⌘C，或使用设备的“复制”。",
     memoryReference: "复制记忆引用",
     memoryReferenceTitle: "复制 {reference}，粘贴到对话中即可指向这条记忆",
   },

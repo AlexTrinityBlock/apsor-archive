@@ -86,7 +86,14 @@ from app.module.agent.domain.tool_args import (
 # v30 adds the curiosity rule to the seeded Instructions: look things up even
 # when you think you know, go one step further after a find, and treat this
 # archive as a new context instead of relying on assumptions.
-# v31 is reserved for the open "prompt defers to tool descriptions" change.
+# v31 makes the tool descriptions the single source of truth for tool
+# mechanics: the seeded Instructions and Examples no longer name arguments
+# (objective/query, supersedes, show_user_file/show_user_memory, read_image,
+# grep, chunk_range, message_range) or show argument JSON, and keep only the
+# behaviour (show a viewer card, look at the picture itself, read the
+# neighbouring text before answering). The compaction lines describe the new
+# <compaction> layout: every earlier user request in order, the summary, and
+# the latest user request verbatim (migration a6c2e8f4d1b7).
 # v32 replaces the guide's unavailable_tool_names attribute line with the
 # <tool_status> child (one element per capability group with a state, the
 # withheld tools, and a reason code) and tells the model never to claim it
