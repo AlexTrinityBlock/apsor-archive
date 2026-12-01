@@ -568,7 +568,15 @@ floor, and every budget/status decision uses the larger of that floor and the
 character estimate. A compaction boundary clears the floor because the old
 prompt no longer describes the new context. The status block's `context_window_used_estimated_tokens` is
 therefore a conservative estimate rather than a provider-exact count, and a
-reported overshoot cannot be silently repeated on the next step. All of these
+reported overshoot cannot be silently repeated on the next step. A tool the
+account cannot use (no web provider, the web switch off, the web allowance used
+up, or recall without a librarian) is withheld and reported in the same block:
+from `archive-agent-v32` as one compact `<tool_status>` child, e.g.
+`<tool_status><web_access reason="no_provider" state="off" tools="web_fetch,web_search" /></tool_status>`,
+earlier conversations as the `unavailable_tool_names` attribute. The assistant
+entry keeps the exact injected text and status message in the UI-only
+`data.tool_status`, exposed as `tool_status` on entries and never sent to the
+provider. All of these
 come from the immutable `agent_config` snapshot (with the account budget applied
 over it), not from module constants. The loop uses
 `app.state.db.session_factory()` for appends and a short-lived session for each
@@ -713,7 +721,7 @@ kept first within 150,000 characters) plus the previous `<summary>`. The call
 goes through `complete_brief` on the auxiliary slot wrapped in
 `MeteredTextGenerator`, with an output cap sized from the summary share and a
 hard, marked character clip. Missing model, quota, provider error, a
-90-second timeout, or an empty answer fall back to the deterministic summary;
+60-second timeout, or an empty answer fall back to the deterministic summary;
 `data.summary_source` (`auxiliary_model` | `deterministic`),
 `data.summary_fallback`, `data.summary_model`, and `data.summary_truncated`
 record the path. No session is open during the call, the entry is stored once,

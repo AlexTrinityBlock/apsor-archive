@@ -27,6 +27,7 @@ from app.module.agent.domain.agent_domain import (
 from app.module.agent.domain.compaction_domain import build_compaction_draft
 from app.module.agent.domain.compaction_summary_domain import (
     COMPACTION_SUMMARIZER_SYSTEM_PROMPT,
+    COMPACTION_SUMMARY_TIMEOUT_SECONDS,
     CompactionSummaryUnavailableError,
     fit_model_summary,
     summarizer_input,
@@ -185,6 +186,12 @@ def test_a_slow_model_times_out_into_the_fallback(client: TestClient) -> None:
     entry = _compact(client, conversation_id)
     assert entry["data"]["summary_source"] == "deterministic"
     assert entry["data"]["summary_fallback"] == "timeout"
+
+
+def test_summary_timeout_leaves_room_under_the_proxy_request_limit() -> None:
+    """The summariser runs before the stream starts; Cloudflare closes at 100 s."""
+    assert COMPACTION_SUMMARY_TIMEOUT_SECONDS == 60.0
+    assert COMPACTION_SUMMARY_TIMEOUT_SECONDS <= 100 - 30
 
 
 def test_a_stored_compaction_is_never_rewritten(client: TestClient) -> None:

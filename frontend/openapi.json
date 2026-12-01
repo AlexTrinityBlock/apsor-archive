@@ -1113,6 +1113,18 @@
             ],
             "description": "Return the companion stamped on an assistant entry, if any.",
             "readOnly": true
+          },
+          "tool_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentToolStatusSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Return the withheld-tool report an assistant step was sent, if any.",
+            "readOnly": true
           }
         },
         "required": [
@@ -1126,7 +1138,8 @@
           "edits",
           "by_run_id",
           "created_at",
-          "speaker"
+          "speaker",
+          "tool_status"
         ],
         "title": "AgentEntrySchema",
         "type": "object"
@@ -1835,6 +1848,42 @@
         "title": "AgentToolSchema",
         "type": "object"
       },
+      "AgentToolStatusSchema": {
+        "description": "What one model step was told about withheld tools, verbatim.\n\n``injected`` is the exact ``<tool_status>`` element (or, for conversations\ncreated before ``archive-agent-v32``, the ``unavailable_tool_names``\nattribute) inside ``agent_status``, the whole trailing status message that\nstep sent to the provider. Display only; never sent back to the provider.",
+        "properties": {
+          "agent_status": {
+            "title": "Agent Status",
+            "type": "string"
+          },
+          "format": {
+            "enum": [
+              "tool_status",
+              "unavailable_tool_names"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "injected": {
+            "title": "Injected",
+            "type": "string"
+          },
+          "withheld": {
+            "items": {
+              "$ref": "#/components/schemas/AgentWithheldToolSchema"
+            },
+            "title": "Withheld",
+            "type": "array"
+          }
+        },
+        "required": [
+          "format",
+          "injected",
+          "agent_status",
+          "withheld"
+        ],
+        "title": "AgentToolStatusSchema",
+        "type": "object"
+      },
       "AgentTurnResultSchema": {
         "description": "The completed turn returned by the JSON fallback.",
         "properties": {
@@ -1959,6 +2008,32 @@
           "url"
         ],
         "title": "AgentWebSourceSchema",
+        "type": "object"
+      },
+      "AgentWithheldToolSchema": {
+        "description": "One catalog tool withheld from a model step, and why.",
+        "properties": {
+          "group": {
+            "description": "Capability group: web_access, librarian_memory, ...",
+            "title": "Group",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Reason code: no_provider, disabled_for_account, allowance_exhausted, not_allowed, or no_librarian.",
+            "title": "Reason",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "group",
+          "reason"
+        ],
+        "title": "AgentWithheldToolSchema",
         "type": "object"
       },
       "AiStatusSchema": {

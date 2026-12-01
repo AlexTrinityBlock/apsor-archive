@@ -151,6 +151,23 @@ def quota_allows(row: QuotaRow, category: QuotaCategory, units: int = 0) -> bool
     return quota_used(row, category) + max(0, units) <= granted
 
 
+def quota_denial(
+    row: QuotaRow,
+    category: QuotaCategory,
+    units: int = 0,
+) -> Literal["disabled", "exhausted"] | None:
+    """Return why one request of ``units`` would be refused, or ``None`` if it fits.
+
+    ``disabled`` means the explicit switch is off; ``exhausted`` means a finite
+    grant has no room left. It agrees with :func:`quota_allows` by construction.
+    """
+    if not quota_enabled(row, category):
+        return "disabled"
+    if quota_allows(row, category, units):
+        return None
+    return "exhausted"
+
+
 def quota_chat_allowed(row: QuotaRow) -> bool:
     """Return whether another chat step may start.
 
@@ -175,6 +192,7 @@ __all__ = [
     "quota_allows",
     "quota_base",
     "quota_chat_allowed",
+    "quota_denial",
     "quota_enabled",
     "quota_granted",
     "quota_lifetime",

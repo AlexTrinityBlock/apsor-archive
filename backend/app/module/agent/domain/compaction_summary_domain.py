@@ -53,8 +53,10 @@ FALLBACK_REASONS = frozenset(
     }
 )
 
-# A provider call that has not answered by then falls back.
-COMPACTION_SUMMARY_TIMEOUT_SECONDS = 90.0
+# A provider call that has not answered by then falls back. The summariser
+# runs before the response stream starts, so it must finish well inside a
+# reverse proxy's request limit (Cloudflare closes at 100 seconds).
+COMPACTION_SUMMARY_TIMEOUT_SECONDS = 60.0
 # Per-entry and total caps on what the summariser reads. The previous summary
 # is always kept whole; then entries are kept newest-first until the total cap.
 SUMMARIZER_ENTRY_MAX_CHARS = 4_000

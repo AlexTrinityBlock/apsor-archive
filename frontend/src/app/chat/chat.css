@@ -1363,6 +1363,28 @@
   padding-left: 10px;
 }
 
+/* Tool status (withheld tools a step was told about) --------------------- */
+
+.chat-tool-status__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.chat-tool-status__hint,
+.chat-tool-status__label {
+  margin: 0;
+  color: var(--mono-muted);
+  font-size: 9.5px;
+}
+
+.chat-tool-status__label {
+  font-family: var(--mono-font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+}
+
 /* Plot receipt summary ---------------------------------------------------- */
 
 .plot-summary {

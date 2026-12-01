@@ -790,6 +790,33 @@ export const chat = {
     empty:
       "The provider envelope is recorded, but its text could not be decoded in this browser.",
   },
+  toolStatus: {
+    summary: "Tool status",
+    summaryOff: "Tool status · {capabilities}",
+    hint: "What the model was told about switched-off tools for this step, exactly as sent.",
+    line: "{capability}: {reason}",
+    lineTools: "{capability}: {reason} ({tools})",
+    injected: "Injected text",
+    fullStatus: "Full status message sent with this step",
+    copyInjected: "Copy injected text",
+    copyFullStatus: "Copy full status message",
+    legacy:
+      "This conversation predates the compact tool status, so the model was told through the unavailable_tool_names attribute.",
+    group: {
+      web_access: "Web tools off",
+      web_access_partial: "Some web tools off",
+      librarian_memory: "Librarian recall off",
+      other_tools: "Other tools off",
+    },
+    reason: {
+      no_provider: "no web search or fetch service is configured",
+      disabled_for_account: "turned off for this account",
+      allowance_exhausted: "the usage allowance is used up",
+      not_allowed: "not allowed for this account right now",
+      no_librarian: "no librarian is speaking in this conversation",
+      unknown: "reason {code}",
+    },
+  },
   errors: {
     streamUnavailable: "The agent stream could not be opened.",
     network: "The archive could not be reached.",

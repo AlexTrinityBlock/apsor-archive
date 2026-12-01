@@ -16,6 +16,7 @@ import { ReplyAuthor } from "./ReplyAuthor";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { thinkingPinKey } from "../thinking-panel";
 import { ToolCallCard } from "./ToolCallCard";
+import { ToolStatusBlock } from "./ToolStatusBlock";
 import { finishReasonTone } from "./status";
 
 interface AssistantEntryProps {
@@ -154,6 +155,8 @@ export function AssistantEntry({
         truncated={meta.reasoningTruncated}
         originalChars={meta.reasoningChars}
       />
+
+      <ToolStatusBlock status={entry.tool_status} />
 
       {body}
 

@@ -42,13 +42,19 @@ from app.module.agent.domain.agent_domain import (
     parse_edits,
 )
 from app.module.agent.domain.agent_status_domain import (
+    REASON_NO_LIBRARIAN,
+    REASON_NO_PROVIDER,
+    REASON_NOT_ALLOWED,
     AgentStatus,
     RelationshipStatus,
+    WithheldTool,
     relationship_status,
     render_agent_status,
     render_context_overflow_notice,
     render_invalid_arguments_notice,
     render_output_limit_notice,
+    render_tool_status,
+    unavailable_tool_names_attribute,
 )
 from app.module.agent.domain.compaction_domain import (
     active_context_entries,
@@ -103,6 +109,7 @@ from app.module.agent.domain.tool_catalog import (
     PROMPT_VERSION,
     TOOLS_VERSION,
     display_arguments,
+    tool_status_explained,
 )
 from app.module.agent.domain.user_profile_domain import UserProfile
 from app.module.agent.domain.xml_domain import (
@@ -394,11 +401,17 @@ class AgentService:
         # optional so isolated tests that exercise conversation mechanics keep
         # working with no quota policy.
         self.quota = quota
-        # Web tools this account cannot use, resolved once at run start (see
-        # ``_unavailable_tools``). The web-research service still enforces the
-        # account toggles on every call, so a mid-run change is caught there.
-        self._unavailable_tools: dict[int, frozenset[str]] = {}
+        # Web tools this account cannot use and why, resolved once at run start
+        # (see ``_unavailable_tool_reasons``). The web-research service still
+        # enforces the account toggles on every call, so a mid-run change is
+        # caught there.
+        self._unavailable_tools: dict[int, dict[str, str]] = {}
+        # The catalog tools withheld from the current request (sorted, with a
+        # reason each), their names for the legacy status attribute, and the
+        # frozen catalog's tool names before withholding.
+        self._withheld: tuple[WithheldTool, ...] = ()
         self._withheld_tools: tuple[str, ...] = ()
+        self._catalog_tool_names: frozenset[str] = frozenset()
         # Provider calls use the current model, not the conversation's
         # creation-time metadata. Escalation is capped at one swap per run and
         # every generator in the plan comes from the same primary endpoint row.
@@ -1069,48 +1082,72 @@ class AgentService:
             last_compaction_entry_id=last_compaction_entry_id,
         )
 
-    async def _unavailable_tool_names(self, run_id: int) -> frozenset[str]:
-        """Return the web tools this account cannot use, once per run.
+    async def _unavailable_tool_reasons(self, run_id: int) -> dict[str, str]:
+        """Return the web tools this account cannot use and why, once per run.
 
-        A web tool is withheld when no provider is configured for it or the
-        account's web toggle (or allowance) forbids it, so the model is never
-        offered a tool that can only fail.
+        A web tool is withheld when no provider is configured for it
+        (``no_provider``) or the account's web toggle or allowance forbids it.
+        The account quota names which (``disabled_for_account`` or
+        ``allowance_exhausted``) when it can; a quota that only answers yes or
+        no gives ``not_allowed``. The model is never offered a tool that can
+        only fail.
         """
         cached = self._unavailable_tools.get(run_id)
         if cached is not None:
             return cached
-        unavailable: set[str] = set()
+        unavailable: dict[str, str] = {}
         checks = (
             ("web_search", self.web_search_provider, "web_search_allowed"),
             ("web_fetch", self.web_fetch_provider, "web_fetch_allowed"),
         )
         for tool_name, provider, allowed_name in checks:
             if provider == "none":
-                unavailable.add(tool_name)
+                unavailable[tool_name] = REASON_NO_PROVIDER
                 continue
-            allowed = getattr(self.quota, allowed_name, None) if self.quota else None
+            if self.quota is None:
+                continue
+            denial = getattr(self.quota, "web_tool_denial", None)
+            if denial is not None:
+                reason = await denial(tool_name)
+                if reason:
+                    unavailable[tool_name] = str(reason)
+                continue
+            allowed = getattr(self.quota, allowed_name, None)
             if allowed is not None and not await allowed():
-                unavailable.add(tool_name)
-        result = frozenset(unavailable)
-        self._unavailable_tools[run_id] = result
-        return result
+                unavailable[tool_name] = REASON_NOT_ALLOWED
+        self._unavailable_tools[run_id] = unavailable
+        return unavailable
 
     async def _offered_tools_only(
         self,
         context: ProviderContext,
         run_id: int,
     ) -> ProviderContext:
-        """Drop withheld tools from the outbound request; the transcript is unchanged."""
-        unavailable = await self._unavailable_tool_names(run_id)
+        """Drop withheld tools from the outbound request; the transcript is unchanged.
+
+        Only tools the frozen catalog actually describes are reported as
+        withheld, each with its reason, for the trailing status block.
+        """
+        reasons = dict(await self._unavailable_tool_reasons(run_id))
         # A run that never resolved its speaker (or a bare test service) falls
         # back to the frozen persona in the context.
         active = getattr(self, "_companion_active", None)
         has_companion = active if active is not None else _has_companion_persona(context)
         if not has_companion:
             # Only a conversation with a companion has own memories to recall.
-            unavailable = unavailable | {COMPANION_MEMORY_TOOL}
-        self._withheld_tools = tuple(sorted(unavailable))
-        if not unavailable:
+            reasons.setdefault(COMPANION_MEMORY_TOOL, REASON_NO_LIBRARIAN)
+        catalog = frozenset(
+            name for name in (_tool_definition_name(tool) for tool in context.tools) if name
+        )
+        self._catalog_tool_names = catalog
+        self._withheld = tuple(
+            WithheldTool(name=name, reason=reasons[name])
+            for name in sorted(reasons)
+            if name in catalog
+        )
+        self._withheld_tools = tuple(tool.name for tool in self._withheld)
+        unavailable = set(reasons)
+        if not self._withheld:
             return context
         offered = [
             tool for tool in context.tools if _tool_definition_name(tool) not in unavailable
@@ -1666,6 +1703,9 @@ class AgentService:
                             if compacted is not None:
                                 context_overflow_retried = True
                                 context, last_entry_id = compacted
+                                # The rebuilt context carries the full frozen
+                                # catalog; withhold the same tools again.
+                                context = await self._offered_tools_only(context, run_id)
                                 last_compaction_entry_id = last_entry_id
                                 pending_retry_notice = render_context_overflow_notice()
                                 retry_next_step = True
@@ -1874,6 +1914,9 @@ class AgentService:
                     model=self._current_model,
                     reasoning_ms=completion.reasoning_ms,
                 )
+                tool_status_record = self._tool_status_record(context, agent_status)
+                if tool_status_record is not None:
+                    assistant_data["tool_status"] = tool_status_record
                 try:
                     assistant_entry = await self.repository.append_assistant(
                         conversation_id=conversation_id,
@@ -2693,6 +2736,59 @@ class AgentService:
             with suppress(asyncio.CancelledError):
                 await task
 
+    def _tool_status_fields(self, context: ProviderContext) -> dict[str, Any]:
+        """Return how the withheld tools are reported in this conversation's status.
+
+        A conversation whose frozen guide explains ``<tool_status>``
+        (``archive-agent-v32`` on) gets the compact child; an earlier one keeps
+        the legacy ``unavailable_tool_names`` attribute.
+        """
+        withheld = getattr(self, "_withheld", ())
+        if tool_status_explained(context.prompt_version):
+            return {
+                "tool_status": render_tool_status(
+                    withheld,
+                    getattr(self, "_catalog_tool_names", frozenset()),
+                )
+            }
+        return {"unavailable_tool_names": tuple(tool.name for tool in withheld)}
+
+    def _tool_status_record(
+        self,
+        context: ProviderContext,
+        agent_status: str,
+    ) -> dict[str, Any] | None:
+        """Return the UI-only record of the withheld-tool report sent this step.
+
+        It is stored on the assistant entry as ``data.tool_status`` so the person
+        can review exactly what the model was told: the injected element (or
+        legacy attribute) verbatim, the whole trailing status block, and each
+        withheld tool with its group and reason. ``data`` never reaches the
+        provider. ``None`` when nothing was withheld, or when the report is not
+        in the block that was actually sent.
+        """
+        withheld: tuple[WithheldTool, ...] = getattr(self, "_withheld", ())
+        if not withheld:
+            return None
+        fields = self._tool_status_fields(context)
+        if "tool_status" in fields:
+            injected = fields["tool_status"]
+            report_format = "tool_status"
+        else:
+            injected = unavailable_tool_names_attribute(fields["unavailable_tool_names"])
+            report_format = "unavailable_tool_names"
+        if not injected or injected not in agent_status:
+            return None
+        return {
+            "format": report_format,
+            "injected": injected,
+            "agent_status": agent_status,
+            "withheld": [
+                {"tool": tool.name, "group": tool.group, "reason": tool.reason}
+                for tool in withheld
+            ],
+        }
+
     def _agent_status_message(
         self,
         context: ProviderContext,
@@ -2740,7 +2836,7 @@ class AgentService:
                     context_window_remaining_tokens=max(0, limit - used),
                     auto_compaction_threshold_tokens=compaction_at,
                     tokens_until_auto_compaction=max(0, compaction_at - used),
-                    unavailable_tool_names=self._withheld_tools,
+                    **self._tool_status_fields(context),
                     speaker_rule=SPEAKER_RULE if context.labeled_speakers else None,
                     relationship=getattr(self, "_relationship", None),
                 )
@@ -2884,16 +2980,17 @@ class AgentService:
             last_compaction_entry_id=None,
         )
         completion = _CompletionOutcome()
+        agent_status = self._agent_status_message(
+            context,
+            retry_notice=render_invalid_arguments_notice(),
+        )
         async for event in self._completion_events(
             context,
             self._current_model,
             completion,
             run_id=run_id,
             step=step,
-            agent_status=self._agent_status_message(
-                context,
-                retry_notice=render_invalid_arguments_notice(),
-            ),
+            agent_status=agent_status,
             tools=[],
         ):
             yield event
@@ -2944,14 +3041,17 @@ class AgentService:
                 draft=EntryDraft(
                     kind=KIND_ASSISTANT,
                     messages=[_assistant_message(result)],
-                    data=_assistant_data(
-                        result,
-                        turn,
-                        step,
-                        finish_reason,
-                        context.cache_prefix_hash,
-                        model=self._current_model,
-                        reasoning_ms=completion.reasoning_ms,
+                    data=_with_tool_status(
+                        _assistant_data(
+                            result,
+                            turn,
+                            step,
+                            finish_reason,
+                            context.cache_prefix_hash,
+                            model=self._current_model,
+                            reasoning_ms=completion.reasoning_ms,
+                        ),
+                        self._tool_status_record(context, agent_status),
                     ),
                 ),
                 now=utcnow(),
@@ -3523,6 +3623,16 @@ def _arguments_json(call: ChatToolCall) -> str:
         sort_keys=True,
         separators=(",", ":"),
     )
+
+
+def _with_tool_status(
+    data: dict[str, Any],
+    record: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Attach the UI-only withheld-tool record to assistant ``data`` when present."""
+    if record is not None:
+        data["tool_status"] = record
+    return data
 
 
 def _assistant_data(

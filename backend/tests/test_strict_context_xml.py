@@ -28,10 +28,12 @@ from app.module.agent.domain.agent_status_domain import (
     AGENT_STATUS_SECTION_NAME,
     ATTRIBUTE_DESCRIPTIONS,
     AgentStatus,
+    WithheldTool,
     render_agent_status,
     render_context_overflow_notice,
     render_invalid_arguments_notice,
     render_output_limit_notice,
+    render_tool_status,
 )
 from app.module.agent.domain.calculation_domain import (
     MAX_EXPRESSION_CHARS,
@@ -163,16 +165,24 @@ def test_agent_status_without_children_is_self_closing() -> None:
 
 def test_frozen_system_prompt_explains_every_status_attribute_once() -> None:
     data = build_system_data(provider="fake", model="fake-model", sections=[])
-    assert data["prompt_version"] == PROMPT_VERSION == "archive-agent-v31"
+    assert data["prompt_version"] == PROMPT_VERSION == "archive-agent-v32"
     guide = next(s for s in data["sections"] if s["name"] == AGENT_STATUS_SECTION_NAME)
     assert guide["title"] == "The <agent_status> block"
-    full = render_agent_status(
-        _status(unavailable_tool_names=("web_fetch",), reply_output_max_tokens=1)
+    tool_status = render_tool_status(
+        [WithheldTool("web_fetch", "no_provider"), WithheldTool("web_search", "no_provider")],
+        {"web_fetch", "web_search", "search_knowledge"},
     )
+    full = render_agent_status(_status(tool_status=tool_status, reply_output_max_tokens=1))
     names = set(parse(full).attrib)
     assert names == {name for name, _ in ATTRIBUTE_DESCRIPTIONS}
     for name in names:
         assert f"- {name}: " in guide["content"], name
+    # From archive-agent-v32 the guide explains <tool_status>, not the legacy
+    # attribute, which new conversations never receive.
+    assert "unavailable_tool_names" not in guide["content"]
+    assert "A <tool_status> child appears only when" in guide["content"]
+    assert "do not claim to have browsed" in guide["content"]
+    assert parse(full).find("tool_status") is not None
     # The rendered prompt carries the section; the per-request block does not.
     assert "The <agent_status> block" in build_system_model(data)[0]["content"]
     assert "Its attributes are" not in full
