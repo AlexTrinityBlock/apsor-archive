@@ -165,15 +165,27 @@ class SearchService:
         )
 
     @staticmethod
-    def _select_per_kind(candidates: list[Candidate], result_number: int) -> list[Candidate]:
-        """Take the best ``result_number`` chunks from each source kind."""
+    def _select_per_kind(
+        candidates: list[Candidate],
+        result_number: int,
+        file_result_number: int | None = None,
+    ) -> list[Candidate]:
+        """Take the best ``result_number`` chunks from each source kind.
+
+        ``file_result_number`` overrides the limit for file chunks only.
+        """
         grouped: dict[str, list[Candidate]] = defaultdict(list)
         for candidate in candidates:
             grouped[candidate[1]].append(candidate)
         selected: list[Candidate] = []
         for source_kind in SOURCE_ORDER:
             ranked = sorted(grouped[source_kind], key=lambda item: item[2], reverse=True)
-            selected.extend(ranked[:result_number])
+            limit = (
+                file_result_number
+                if source_kind == SOURCE_FILE and file_result_number is not None
+                else result_number
+            )
+            selected.extend(ranked[:limit])
         return selected
 
     async def _history_vector_hits(
@@ -494,7 +506,14 @@ class SearchService:
         *,
         result_number: int,
         include_history: bool,
+        file_result_number: int | None = None,
     ) -> SearchResponseSchema:
+        """Search the archive; ``file_result_number`` caps file results only.
+
+        Without it every kind (files, memories, summaries) returns at most
+        ``result_number`` results.
+        """
+        file_limit = file_result_number if file_result_number is not None else result_number
         cleaned = " ".join(query.split())
         if not cleaned or len(cleaned) > 200:
             raise InvalidQueryError("query must contain between 1 and 200 characters.")
@@ -510,6 +529,7 @@ class SearchService:
             cleaned,
             str(result_number),
             str(include_history),
+            f"files={file_limit}",
         )
         cached = await self.cache.get_json(key)
         if isinstance(cached, dict):
@@ -545,6 +565,7 @@ class SearchService:
                 for candidate in raw_text
             ],
             result_number,
+            file_limit,
         )
         vector_selected = self._select_per_kind(
             [
@@ -552,6 +573,7 @@ class SearchService:
                 for candidate in raw_vector
             ],
             result_number,
+            file_limit,
         )
 
         text_ranking = {
@@ -584,7 +606,7 @@ class SearchService:
                 grouped[chunk.source_kind].append((chunk, score, matched))
 
         file_chunks = sorted(grouped[SOURCE_FILE], key=lambda item: item[1], reverse=True)[
-            :result_number
+            :file_limit
         ]
         memory_chunks = sorted(grouped[SOURCE_MEMORY], key=lambda item: item[1], reverse=True)[
             :result_number

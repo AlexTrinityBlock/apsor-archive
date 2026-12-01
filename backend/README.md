@@ -355,15 +355,13 @@ is a full replacement.
 | `extract_workers` | 2 | 1–8 |
 | `max_inflight_jobs` | 2 | 1–4 |
 | `embedding_concurrency` | 6 | 1–32 |
-| `chunk_target_chars` | 4,000 | 1,000–20,000 |
-| `chunk_overlap_chars` | 500 | 0–5,000; `< chunk_target_chars` |
 | `vision_description_language` | `English` | 1–80 characters after trimming; no control characters |
 
 Environment values seed a fresh installation and remain the fallback when the
-row is absent. Changing chunk sizes applies only to future ingests; existing
-files keep their current boundaries until they are re-ingested. Pydantic,
+row is absent. File chunk sizes are the separate `file_index_config` profile
+(see `docs/configuration.md`, Search index). Pydantic,
 `IngestRuntimeConfig`, and matching PostgreSQL check constraints enforce the
-ranges and the overlap rule; request validation failures map to
+ranges; request validation failures map to
 `400 invalid_request`.
 
 `vision_description_language` is free text with canonical suggestions such as

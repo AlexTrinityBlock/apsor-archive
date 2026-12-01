@@ -42,6 +42,7 @@ class SearchToolServiceProtocol(Protocol):
         *,
         result_number: int,
         include_history: bool,
+        file_result_number: int | None = None,
     ) -> SearchResponseSchema: ...
 
 
@@ -202,6 +203,9 @@ class AgentToolServices:
     web_sources: WebSourceRegistryProtocol | None = None
     # Owner-scoped reader of archive image bytes for read_file on an image.
     image_reader: ToolImageReaderProtocol | None = None
+    # The archive's configured number of file passages per search
+    # (``file_index_config``); ``None`` falls back to the per-kind default.
+    file_search_top_k: int | None = None
 
 
 class ToolServiceScopeProtocol(Protocol):

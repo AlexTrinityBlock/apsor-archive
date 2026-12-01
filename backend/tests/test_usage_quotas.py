@@ -39,6 +39,7 @@ from app.module.auth.service.account_service import AccountService
 from app.module.auth.service.quota_service import AccountQuotaService
 from app.module.knowledge.dependencies import _build_indexer, build_ingest_worker
 from app.module.knowledge.domain.chunking_domain import ChunkDraft
+from app.module.knowledge.domain.file_index_domain import FileIndexProfile
 from app.module.knowledge.domain.vision_prompt_domain import (
     DEFAULT_VISION_DOCUMENT_PROMPT,
     DEFAULT_VISION_IMAGE_PROMPT,
@@ -751,8 +752,13 @@ def _file_service(
         vision_description_language="English",
         vision_image_prompt=DEFAULT_VISION_IMAGE_PROMPT,
         vision_document_prompt=DEFAULT_VISION_DOCUMENT_PROMPT,
-        target_chars=1_000,
-        overlap_chars=100,
+        index_profile=FileIndexProfile(
+            preset="custom",
+            chunk_unit="chars",
+            chunk_size=1_000,
+            chunk_overlap=100,
+            file_search_top_k=8,
+        ),
         max_chunks=100,
         max_upload_bytes=1_000_000,
         max_text_bytes=1_000_000,

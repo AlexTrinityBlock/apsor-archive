@@ -19,6 +19,7 @@ import { LanguagePanel } from "./component/LanguagePanel";
 import { MaintenancePanel } from "./component/MaintenancePanel";
 import { ModelSettingsPanel } from "./component/ModelSettingsPanel";
 import { ProviderVaultPanel } from "./component/ProviderVaultPanel";
+import { SearchIndexSection } from "./component/SearchIndexSection";
 import { AgentRuntimeSettingsPanel } from "./component/RuntimeSettingsPanels";
 import {
   defaultSettingsSection,
@@ -37,6 +38,7 @@ const SECTION_PANELS: Record<SettingsSectionId, ComponentType> = {
   "settings-system-prompt": SystemPromptPanel,
   "settings-frequent-prompts": FrequentlyUsedPromptsPanel,
   "settings-model": ModelSettingsPanel,
+  "settings-search-index": SearchIndexSection,
   "settings-providers": ProviderVaultPanel,
   "settings-diagnostics": DiagnosticsPanel,
   "settings-agent-runtime": AgentRuntimeSettingsPanel,

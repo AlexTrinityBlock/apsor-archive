@@ -106,7 +106,9 @@ def test_slider_values_split_the_whole_budget(
     caps = split_compaction_budget(budget, percent)
     assert caps == expected
     assert sum(caps) == budget
-    config = AgentRuntimeConfig(compaction_budget_chars=budget, compaction_last_user_percent=percent)
+    config = AgentRuntimeConfig(
+        compaction_budget_chars=budget, compaction_last_user_percent=percent
+    )
     assert (
         config.max_compaction_last_user_chars,
         config.max_compaction_requests_chars,

@@ -1,7 +1,7 @@
 """seeded prompt: tool mechanics live in the tool descriptions; compaction layout
 
 Revision ID: a6c2e8f4d1b7
-Revises: f3a7c1d9b2e4
+Revises: d9b4f7a2c6e1
 Create Date: 2026-12-01 12:00:00.000000
 
 ``archive-agent-v31``: the tool descriptions are the single source of truth
@@ -22,8 +22,7 @@ alone; those rows are logged by id and title, never by content. The downgrade
 restores the exact previous text the same way. Existing conversations keep
 their frozen system entry.
 
-Rebase note: if another revision lands on ``f3a7c1d9b2e4`` first, re-point
-``down_revision`` at that revision; this one touches only
+Rebased onto ``d9b4f7a2c6e1``; this revision touches only
 ``system_prompt_section`` and has no schema dependency.
 """
 
@@ -35,7 +34,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "a6c2e8f4d1b7"
-down_revision: str | Sequence[str] | None = "f3a7c1d9b2e4"
+down_revision: str | Sequence[str] | None = "d9b4f7a2c6e1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

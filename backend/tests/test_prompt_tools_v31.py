@@ -69,8 +69,8 @@ def _all_seed_text() -> str:
 
 def test_versions() -> None:
     assert PROMPT_VERSION == "archive-agent-v31"
-    # No tool description changed, so the frozen tool snapshot is unchanged.
-    assert TOOLS_VERSION == "archive-tools-v27"
+    # This change touches no tool description; TOOLS_VERSION is develop's.
+    assert TOOLS_VERSION == "archive-tools-v28"
 
 
 def test_seed_names_no_retired_tool_and_no_argument() -> None:
@@ -125,7 +125,7 @@ def test_migration_maps_the_v30_seed_onto_the_v31_seed_and_back() -> None:
     assert upgraded == current
     assert old != current
     assert "show_user_file=true" in old["Instructions"]
-    assert module.down_revision == "f3a7c1d9b2e4"
+    assert module.down_revision == "d9b4f7a2c6e1"
 
 
 def test_migration_rewrites_exact_text_only_and_downgrades(owner_engine: Engine) -> None:

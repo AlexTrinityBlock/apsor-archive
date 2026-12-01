@@ -51,10 +51,17 @@ class ContextualizeResult:
     generated: int
     failed: int
     skipped: int
+    # Why generation stopped early, if it did: ``allowance`` (the account's
+    # chat allowance is spent) or ``not_configured`` (no auxiliary model).
+    aborted_reason: str | None = None
 
 
 class _Abort(Exception):
     """Stop the remaining calls for this file (allowance spent, no model)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class ChunkContextualizer:
@@ -111,7 +118,9 @@ class ChunkContextualizer:
                 "Contextual retrieval skipped: no auxiliary chat model user_id=%s",
                 self.user_id,
             )
-            return ContextualizeResult(contexts, 0, 0, len(positions))
+            return ContextualizeResult(
+                contexts, 0, 0, len(positions), aborted_reason="not_configured"
+            )
         if total_chunks > self.max_chunks:
             logger.info(
                 "Contextual retrieval skipped: %d chunks exceed the per-file "
@@ -123,6 +132,7 @@ class ChunkContextualizer:
             return ContextualizeResult(contexts, 0, 0, len(positions))
 
         state = {"done": 0, "failed": 0, "consecutive": 0}
+        abort_reasons: list[str] = []
         aborted = asyncio.Event()
         progress_lock = asyncio.Lock()
 
@@ -133,7 +143,8 @@ class ChunkContextualizer:
             system_prompt, user_prompt = build_context_prompt(document_path, window)
             try:
                 context = await self._generate(system_prompt, user_prompt, aborted)
-            except _Abort:
+            except _Abort as abort:
+                abort_reasons.append(abort.reason)
                 aborted.set()
                 context = None
             if context is None and not aborted.is_set():
@@ -175,7 +186,13 @@ class ChunkContextualizer:
                 skipped,
                 self.user_id,
             )
-        return ContextualizeResult(contexts, generated, state["failed"], skipped)
+        return ContextualizeResult(
+            contexts,
+            generated,
+            state["failed"],
+            skipped,
+            aborted_reason=abort_reasons[0] if abort_reasons else None,
+        )
 
     async def _generate(
         self,
@@ -201,7 +218,10 @@ class ChunkContextualizer:
                     type(exc).__name__,
                     self.user_id,
                 )
-                raise _Abort() from exc
+                reason = "not_configured"
+                if isinstance(exc, ChatUsageLimitExceededError):
+                    reason = "allowance"
+                raise _Abort(reason) from exc
             except AiProviderError as exc:
                 # A 2xx with an empty answer (typically reasoning that spent
                 # the 100-token cap) will not improve on retry.
