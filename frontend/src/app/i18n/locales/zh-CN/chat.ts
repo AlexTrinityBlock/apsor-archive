@@ -714,6 +714,31 @@ export const chat = {
       "页面变更时曾加入一次纯文本快照。对话记录会将它保留为仅追加的上下文条目。",
     empty: "供应商信封已记录，但这个浏览器无法解码其中的文字。",
   },
+  toolStatus: {
+    summary: "工具状态",
+    summaryOff: "工具状态 · {capabilities}",
+    hint: "本步骤告诉模型哪些工具已关闭，内容与实际发送的一字不差。",
+    line: "{capability}：{reason}",
+    lineTools: "{capability}：{reason}（{tools}）",
+    injected: "注入的内容",
+    fullStatus: "本步骤发送的完整状态消息",
+    legacy:
+      "此对话创建于精简工具状态之前，因此是以 unavailable_tool_names 属性告知模型。",
+    group: {
+      web_access: "本次网络工具关闭",
+      web_access_partial: "本次部分网络工具关闭",
+      librarian_memory: "馆员回忆工具关闭",
+      other_tools: "其他工具关闭",
+    },
+    reason: {
+      no_provider: "未设置网络搜索或抓取服务",
+      disabled_for_account: "已为此账号停用",
+      allowance_exhausted: "用量额度已用完",
+      not_allowed: "此账号目前不允许使用",
+      no_librarian: "此对话没有馆员发言",
+      unknown: "原因代码 {code}",
+    },
+  },
   errors: {
     streamUnavailable: "无法打开代理流。",
     network: "无法连接到档案馆。",

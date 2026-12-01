@@ -21,9 +21,14 @@ The five optional context-budget values are the only mutable telemetry allowed:
 they tell the model how much of the effective input budget this exact request
 uses, how much remains, and how far away auto-compaction is. Identifiers,
 content, paths, and usage counters stay out. The one tool-name exception is
-``unavailable_tool_names``: the frozen prompt may describe web tools this
-account cannot use right now, and the attribute tells the model they were
-withheld.
+the withheld-tool report: the frozen prompt may describe tools this account
+cannot use right now (web tools without a provider or switched off for the
+account, the librarian's own recall without a librarian), and the block says
+they were withheld. Conversations created from ``archive-agent-v32`` on get the
+compact ``<tool_status>`` child (:func:`render_tool_status`), one element per
+capability group with a reason code, which their frozen guide explains;
+conversations frozen earlier keep the legacy ``unavailable_tool_names``
+attribute their guide (or the self-explanatory name) describes.
 
 The block is strict XML: one ``<agent_status>`` root, escaped attribute values
 and text, and only element children.
@@ -35,6 +40,7 @@ conversations they have had. These numbers change every day, so they are never
 frozen into an appended block; they are recomputed for every request here.
 """
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, tzinfo
 
@@ -49,6 +55,32 @@ CONTEXT_WINDOW_REMAINING_TOKENS = "context_window_remaining_tokens"
 AUTO_COMPACTION_THRESHOLD_TOKENS = "auto_compaction_threshold_tokens"
 TOKENS_UNTIL_AUTO_COMPACTION = "tokens_until_auto_compaction"
 UNAVAILABLE_TOOL_NAMES = "unavailable_tool_names"
+TOOL_STATUS = "tool_status"
+
+# Why a catalog tool was withheld from one request. Stable machine codes: the
+# frozen guide lists them and the UI maps each to a plain-language line.
+REASON_NO_PROVIDER = "no_provider"
+REASON_DISABLED_FOR_ACCOUNT = "disabled_for_account"
+REASON_ALLOWANCE_EXHAUSTED = "allowance_exhausted"
+REASON_NOT_ALLOWED = "not_allowed"
+REASON_NO_LIBRARIAN = "no_librarian"
+TOOL_STATUS_REASONS: tuple[str, ...] = (
+    REASON_NO_PROVIDER,
+    REASON_DISABLED_FOR_ACCOUNT,
+    REASON_ALLOWANCE_EXHAUSTED,
+    REASON_NOT_ALLOWED,
+    REASON_NO_LIBRARIAN,
+)
+# One element per capability group; a tool outside every named group is
+# reported under ``other_tools`` so nothing withheld is ever silent.
+WEB_ACCESS = "web_access"
+LIBRARIAN_MEMORY = "librarian_memory"
+OTHER_TOOLS = "other_tools"
+TOOL_CAPABILITY_GROUPS: dict[str, str] = {
+    "web_search": WEB_ACCESS,
+    "web_fetch": WEB_ACCESS,
+    "recall_my_memories": LIBRARIAN_MEMORY,
+}
 
 # One plain explanation per attribute, in reading order: what it measures, its
 # unit, and what to do when near or over it. Rendered once into the frozen
@@ -97,11 +129,24 @@ ATTRIBUTE_DESCRIPTIONS: tuple[tuple[str, str], ...] = (
         "How many tokens are left before that summary happens. Near zero, finish "
         "the current step; details from early turns may soon be summarized.",
     ),
-    (
-        UNAVAILABLE_TOOL_NAMES,
-        "Comma-separated tools that are switched off for this request even if the "
-        "tool list describes them. Do not call them; say so if the user needs one.",
-    ),
+)
+# The legacy attribute, explained in guides frozen from archive-agent-v24 to
+# v31 (their frozen text is never re-rendered). Conversations created from
+# archive-agent-v32 on get the <tool_status> child instead.
+UNAVAILABLE_TOOL_NAMES_DESCRIPTION = (
+    "Comma-separated tools that are switched off for this request even if the "
+    "tool list describes them. Do not call them; say so if the user needs one."
+)
+# The <tool_status> child, explained once in the frozen guide from v32 on.
+TOOL_STATUS_DESCRIPTION = (
+    "A <tool_status> child appears only when tools the tool list describes are "
+    "switched off for this request. It has one element per capability "
+    "(web_access, librarian_memory, other_tools): state is off (all of its tools) "
+    "or partial, tools lists the switched-off tools, and reason is one code "
+    "(no_provider, disabled_for_account, allowance_exhausted, not_allowed, "
+    "no_librarian) or tool:code pairs when they differ. Never call those tools or "
+    "claim to have used them: with web_access off, do not claim to have browsed; "
+    "answer from the archive and say web lookup is unavailable."
 )
 # The <relationship> child, explained once in the frozen guide.
 RELATIONSHIP_DESCRIPTION = (
@@ -187,6 +232,10 @@ class AgentStatus:
     # Catalog tools withheld from this request (sorted), e.g. web tools the
     # account has disabled or that have no configured provider.
     unavailable_tool_names: tuple[str, ...] = ()
+    # The rendered ``<tool_status>`` child (:func:`render_tool_status`) for
+    # conversations whose frozen guide explains it; ``None`` when nothing is
+    # withheld or the conversation predates it (then the legacy attribute).
+    tool_status: str | None = None
     # The rule that the ``<reply speaker=...>`` wrapper on past replies is
     # metadata. Present on every request whose context replays such a wrapper,
     # so it never fades the way a one-time handoff note does.
@@ -200,7 +249,8 @@ def render_agent_status(status: AgentStatus) -> str:
     """Render the one trailing system message with the current runtime limits.
 
     Sorted, escaped attributes sit on the root; the optional children are the
-    ``<retry_notice>``, ``<speaker_rule>``, and ``<relationship>``. Without
+    ``<retry_notice>``, ``<tool_status>``, ``<speaker_rule>``, and
+    ``<relationship>``. Without
     children the root is self-closing.
     """
     values: dict[str, int | str] = {
@@ -224,6 +274,8 @@ def render_agent_status(status: AgentStatus) -> str:
     children: list[str] = []
     if status.retry_notice:
         children.append(status.retry_notice)
+    if status.tool_status:
+        children.append(status.tool_status)
     if status.speaker_rule:
         children.append(f"<speaker_rule>{xml_text(status.speaker_rule)}</speaker_rule>")
     if status.relationship is not None:
@@ -231,6 +283,69 @@ def render_agent_status(status: AgentStatus) -> str:
     if not children:
         return f"{opening} />"
     return "\n".join([f"{opening}>", *(f"  {child}" for child in children), "</agent_status>"])
+
+
+@dataclass(frozen=True)
+class WithheldTool:
+    """One catalog tool removed from a request, and the reason code why."""
+
+    name: str
+    reason: str
+
+    @property
+    def group(self) -> str:
+        """The capability group this tool is reported under."""
+        return TOOL_CAPABILITY_GROUPS.get(self.name, OTHER_TOOLS)
+
+
+def render_tool_status(
+    withheld: Sequence[WithheldTool],
+    catalog_tool_names: Iterable[str],
+) -> str | None:
+    """Render the compact ``<tool_status>`` child, or ``None`` when nothing is off.
+
+    One self-closing element per capability group, in sorted group order, all on
+    one line. ``state`` is ``off`` when every catalog tool of the group is
+    withheld and ``partial`` when some of them still work (``other_tools`` is
+    always ``off``: it lists exactly the tools that are). ``tools`` is the
+    sorted, comma-separated withheld names. ``reason`` is one code when they
+    share it, else ``tool:code`` pairs in the same order. Attributes are sorted
+    and escaped, so identical inputs produce byte-identical output.
+    """
+    by_name = {tool.name: tool for tool in withheld}
+    if not by_name:
+        return None
+    catalog = set(catalog_tool_names)
+    groups: dict[str, list[WithheldTool]] = {}
+    for name in sorted(by_name):
+        tool = by_name[name]
+        groups.setdefault(tool.group, []).append(tool)
+    elements: list[str] = []
+    for group in sorted(groups):
+        tools = groups[group]
+        names = [tool.name for tool in tools]
+        members = {name for name in catalog if TOOL_CAPABILITY_GROUPS.get(name) == group}
+        partial = group != OTHER_TOOLS and bool(members - set(names))
+        reasons = {tool.reason for tool in tools}
+        reason = (
+            tools[0].reason
+            if len(reasons) == 1
+            else ",".join(f"{tool.name}:{tool.reason}" for tool in tools)
+        )
+        values = {
+            "reason": reason,
+            "state": "partial" if partial else "off",
+            "tools": ",".join(names),
+        }
+        elements.append(f"<{group}{attributes(values, sort_keys=True)} />")
+    return f"<{TOOL_STATUS}>{''.join(elements)}</{TOOL_STATUS}>"
+
+
+def unavailable_tool_names_attribute(names: Sequence[str]) -> str | None:
+    """Return the exact legacy ``unavailable_tool_names="..."`` attribute text."""
+    if not names:
+        return None
+    return attributes({UNAVAILABLE_TOOL_NAMES: ",".join(sorted(names))}).lstrip()
 
 
 def agent_status_guide() -> dict[str, str]:
@@ -247,6 +362,7 @@ def agent_status_guide() -> dict[str, str]:
         "on past replies."
     )
     lines.append(f"- {RELATIONSHIP_DESCRIPTION}")
+    lines.append(f"- {TOOL_STATUS_DESCRIPTION}")
     return {
         "name": AGENT_STATUS_SECTION_NAME,
         "title": AGENT_STATUS_SECTION_TITLE,
@@ -294,14 +410,28 @@ __all__ = [
     "CONTEXT_WINDOW_LIMIT_TOKENS",
     "CONTEXT_WINDOW_REMAINING_TOKENS",
     "CONTEXT_WINDOW_USED_ESTIMATED_TOKENS",
+    "LIBRARIAN_MEMORY",
+    "OTHER_TOOLS",
+    "REASON_ALLOWANCE_EXHAUSTED",
+    "REASON_DISABLED_FOR_ACCOUNT",
+    "REASON_NOT_ALLOWED",
+    "REASON_NO_LIBRARIAN",
+    "REASON_NO_PROVIDER",
     "RELATIONSHIP_DESCRIPTION",
     "REPLY_OUTPUT_MAX_TOKENS",
     "TOKENS_UNTIL_AUTO_COMPACTION",
+    "TOOL_CAPABILITY_GROUPS",
     "TOOL_RESULT_TEXT_MAX_CHARS",
+    "TOOL_STATUS",
+    "TOOL_STATUS_DESCRIPTION",
+    "TOOL_STATUS_REASONS",
     "UNAVAILABLE_TOOL_NAMES",
+    "UNAVAILABLE_TOOL_NAMES_DESCRIPTION",
     "USER_VIEWED_APP_PAGE_TEXT_MAX_CHARS",
+    "WEB_ACCESS",
     "AgentStatus",
     "RelationshipStatus",
+    "WithheldTool",
     "agent_status_guide",
     "relationship_status",
     "render_agent_status",
@@ -309,4 +439,6 @@ __all__ = [
     "render_invalid_arguments_notice",
     "render_output_limit_notice",
     "render_relationship",
+    "render_tool_status",
+    "unavailable_tool_names_attribute",
 ]

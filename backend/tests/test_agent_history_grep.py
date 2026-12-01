@@ -450,7 +450,7 @@ def _migration() -> ModuleType:
 
 
 def test_curiosity_rule_is_seeded_after_the_check_rule() -> None:
-    assert PROMPT_VERSION == "archive-agent-v30"
+    assert PROMPT_VERSION == "archive-agent-v32"
     module = _migration()
     instructions = next(
         section["body"] for section in default_sections() if section["title"] == "Instructions"

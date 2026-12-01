@@ -259,6 +259,25 @@ and never cited; her other memories are found with `search_knowledge`
 schema, and a grep they send is refused. The tool step lists the matching
 messages with their ids and conversation titles.
 
+When a tool cannot be used for a step, the model is told so plainly instead
+of being silently denied. The web tools are withheld when no web search or
+fetch service is configured (`no_provider`), when the account's web switch is
+off (`disabled_for_account`), or when its allowance is used up
+(`allowance_exhausted`); the librarian's own recall is withheld when no
+librarian speaks (`no_librarian`). From `archive-agent-v32` (new conversations
+only) the trailing per-request status message then carries one compact
+element per capability, for example
+`<tool_status><web_access reason="no_provider" state="off" tools="web_fetch,web_search" /></tool_status>`,
+and the frozen system prompt explains it once: with web access off the model
+must not claim to have browsed, answers from the archive, and says web lookup
+is unavailable. Older conversations keep the `unavailable_tool_names`
+attribute their prompt describes. The frozen system prompt is never
+rewritten. In the chat, every step that had a tool switched off shows a
+collapsed **Tool status** line (for example "Web tools off: no web search or
+fetch service is configured"); opening it shows the exact injected element and
+the whole status message that step sent, in full. The record is kept only for
+review and is never sent back to the model.
+
 In the chat inspector, `web_search` opens the query, provider, retrieval time,
 and every result with a clickable URL, excerpt, and score; `web_fetch` opens the
 source metadata and the fetched body. Web result URLs and fetched content have

@@ -86,7 +86,16 @@ from app.module.agent.domain.tool_args import (
 # v30 adds the curiosity rule to the seeded Instructions: look things up even
 # when you think you know, go one step further after a find, and treat this
 # archive as a new context instead of relying on assumptions.
-PROMPT_VERSION = "archive-agent-v30"
+# v31 is reserved for the open "prompt defers to tool descriptions" change.
+# v32 replaces the guide's unavailable_tool_names attribute line with the
+# <tool_status> child (one element per capability group with a state, the
+# withheld tools, and a reason code) and tells the model never to claim it
+# browsed while web_access is off. Conversations frozen earlier keep the legacy
+# attribute in their trailing status block (see tool_status_explained).
+PROMPT_VERSION = "archive-agent-v32"
+# The first prompt version whose frozen guide explains <tool_status>.
+TOOL_STATUS_PROMPT_VERSION = 32
+_PROMPT_VERSION_PREFIX = "archive-agent-v"
 # v6 replaced web_fetch's line-offset pagination with server-defined pages. v7
 # makes ``objective`` a required web_search field in the model-facing schema
 # while keeping it optional on the validation model, so conversations frozen on
@@ -248,6 +257,19 @@ def file_top_k_configured(tools_version: str | None) -> bool:
         return True
     number = _tools_version_number(tools_version)
     return number is not None and number >= FILE_TOP_K_TOOLS_VERSION
+
+
+def tool_status_explained(prompt_version: str | None) -> bool:
+    """Return whether a conversation frozen at ``prompt_version`` gets <tool_status>.
+
+    Its frozen agent_status guide explains the child from archive-agent-v32 on.
+    An unknown, empty, or earlier version keeps the legacy
+    ``unavailable_tool_names`` attribute its guide describes.
+    """
+    if not prompt_version or not prompt_version.startswith(_PROMPT_VERSION_PREFIX):
+        return False
+    number = prompt_version.removeprefix(_PROMPT_VERSION_PREFIX)
+    return number.isdigit() and int(number) >= TOOL_STATUS_PROMPT_VERSION
 
 
 def _tools_version_number(tools_version: str | None) -> int | None:

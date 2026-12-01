@@ -724,6 +724,31 @@ export const chat = {
       "頁面變更時曾加入一次純文字快照。對話紀錄會將它保留為僅附加的上下文條目。",
     empty: "供應商信封已記錄，但這個瀏覽器無法解碼其中的文字。",
   },
+  toolStatus: {
+    summary: "工具狀態",
+    summaryOff: "工具狀態 · {capabilities}",
+    hint: "本步驟告訴模型哪些工具已關閉，內容與實際送出的一字不差。",
+    line: "{capability}：{reason}",
+    lineTools: "{capability}：{reason}（{tools}）",
+    injected: "注入的內容",
+    fullStatus: "本步驟送出的完整狀態訊息",
+    legacy:
+      "此對話建立於精簡工具狀態之前，因此是以 unavailable_tool_names 屬性告知模型。",
+    group: {
+      web_access: "本次網路工具關閉",
+      web_access_partial: "本次部分網路工具關閉",
+      librarian_memory: "館員回憶工具關閉",
+      other_tools: "其他工具關閉",
+    },
+    reason: {
+      no_provider: "未設定網路搜尋或擷取服務",
+      disabled_for_account: "已為此帳號停用",
+      allowance_exhausted: "用量額度已用完",
+      not_allowed: "此帳號目前不允許使用",
+      no_librarian: "此對話沒有館員發言",
+      unknown: "原因代碼 {code}",
+    },
+  },
   errors: {
     streamUnavailable: "無法開啟代理串流。",
     network: "無法連線到檔案館。",

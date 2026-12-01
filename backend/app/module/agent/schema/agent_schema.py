@@ -4,7 +4,15 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, computed_field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    computed_field,
+    field_validator,
+)
 
 from app.module.agent.domain.companion_persona_domain import (
     entry_speaker,
@@ -132,6 +140,38 @@ class AgentSpeakerSchema(BaseModel):
     name: str
 
 
+class AgentWithheldToolSchema(BaseModel):
+    """One catalog tool withheld from a model step, and why."""
+
+    model_config = ConfigDict(frozen=True)
+
+    tool: str
+    group: str = Field(description="Capability group: web_access, librarian_memory, ...")
+    reason: str = Field(
+        description=(
+            "Reason code: no_provider, disabled_for_account, allowance_exhausted, "
+            "not_allowed, or no_librarian."
+        )
+    )
+
+
+class AgentToolStatusSchema(BaseModel):
+    """What one model step was told about withheld tools, verbatim.
+
+    ``injected`` is the exact ``<tool_status>`` element (or, for conversations
+    created before ``archive-agent-v32``, the ``unavailable_tool_names``
+    attribute) inside ``agent_status``, the whole trailing status message that
+    step sent to the provider. Display only; never sent back to the provider.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    format: Literal["tool_status", "unavailable_tool_names"]
+    injected: str
+    agent_status: str
+    withheld: list[AgentWithheldToolSchema]
+
+
 class AgentEntrySchema(BaseModel):
     """One immutable transcript entry as returned by the API.
 
@@ -186,6 +226,20 @@ class AgentEntrySchema(BaseModel):
         if stamped is None:
             return None
         return AgentSpeakerSchema(ref=stamped["ref"], name=stamped["name"])
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def tool_status(self) -> AgentToolStatusSchema | None:
+        """Return the withheld-tool report an assistant step was sent, if any."""
+        if self.kind != "pi.assistant" or not isinstance(self.data, dict):
+            return None
+        record = self.data.get("tool_status")
+        if not isinstance(record, dict):
+            return None
+        try:
+            return AgentToolStatusSchema.model_validate(record)
+        except ValidationError:
+            return None
 
 
 class AgentEntryPageSchema(BaseModel):

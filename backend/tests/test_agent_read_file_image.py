@@ -1165,7 +1165,7 @@ def test_prompt_migration_matches_the_code_seed() -> None:
     from app.module.agent.domain.system_entry_domain import default_sections
     from app.module.agent.domain.tool_catalog import PROMPT_VERSION
 
-    assert PROMPT_VERSION == "archive-agent-v30"
+    assert PROMPT_VERSION == "archive-agent-v32"
     path = (
         Path(__file__).resolve().parents[1]
         / "alembic/versions/b8e4d2a6c9f1_chat_endpoint_supports_vision.py"
