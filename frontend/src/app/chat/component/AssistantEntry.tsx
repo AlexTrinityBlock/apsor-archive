@@ -151,6 +151,8 @@ export function AssistantEntry({
         tokens={meta.reasoningTokens}
         durationMs={meta.reasoningMs}
         pinKey={thinkingPinKey(entry.by_run_id, meta.reasoning)}
+        truncated={meta.reasoningTruncated}
+        originalChars={meta.reasoningChars}
       />
 
       {body}

@@ -11,6 +11,7 @@ import { Icon } from "../../component/Icon";
 import { useI18n, type Translate } from "../../i18n";
 import { reasoningElapsedMs } from "../hook/reasoning-stream";
 import { isNearBottom } from "../scroll-follow";
+import { reasoningOmittedChars } from "../tool-raw";
 import {
   initialThinkingPanel,
   recallThinkingPin,
@@ -33,6 +34,10 @@ interface ThinkingBlockProps {
   readonly thinkingSince?: number | null;
   /** Remembers the reader's manual choice across the live-to-saved swap. */
   readonly pinKey?: string | null;
+  /** The saved text was cut to the storage limit before it was persisted. */
+  readonly truncated?: boolean;
+  /** The reasoning length before that cut, when the server recorded it. */
+  readonly originalChars?: number | null;
 }
 
 /** Pixels from the bottom that still count as following the live reasoning. */
@@ -43,6 +48,22 @@ function formatDuration(ms: number, t: Translate): string {
   return minutes > 0
     ? t("chat.assistant.durationMinutes", { minutes, seconds })
     : t("chat.assistant.durationSeconds", { seconds });
+}
+
+/** An honest line for reasoning that was cut before it was saved. */
+function truncationNote(
+  text: string,
+  originalChars: number | null,
+  t: Translate,
+  formatNumber: (value: number) => string,
+): string {
+  const omitted = reasoningOmittedChars(text, originalChars);
+  return omitted !== null && originalChars !== null
+    ? t("chat.assistant.thinkingTruncated", {
+        omitted: formatNumber(omitted),
+        original: formatNumber(originalChars),
+      })
+    : t("chat.assistant.thinkingTruncatedUnknown");
 }
 
 /** Re-render once a second while `active`, returning the current epoch ms. */
@@ -71,6 +92,8 @@ export function ThinkingBlock({
   durationMs = null,
   thinkingSince = null,
   pinKey = null,
+  truncated = false,
+  originalChars = null,
 }: ThinkingBlockProps) {
   const { t, formatNumber } = useI18n();
   const [panel, dispatch] = useReducer(
@@ -177,6 +200,11 @@ export function ThinkingBlock({
             }}
           >
             {text}
+            {truncated ? (
+              <p className="chat-thinking__truncated" role="note">
+                {truncationNote(text, originalChars, t, formatNumber)}
+              </p>
+            ) : null}
           </div>
         </div>
       </div>

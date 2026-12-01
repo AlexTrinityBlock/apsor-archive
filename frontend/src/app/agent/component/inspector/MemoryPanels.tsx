@@ -6,7 +6,6 @@ import { MemoryReferenceCopy } from "../../../component/memory/MemoryReferenceCo
 import { useReadMemory } from "../../../generated-apis-types/memories/memories";
 import type { MemorySchema } from "../../../generated-apis-types/schemas";
 import { useI18n } from "../../../i18n";
-import { truncate } from "../../../../lib/format";
 import { numberField, recordId, textField } from "../../trace";
 import {
   InspectorMemoryStage,
@@ -54,7 +53,7 @@ function LeafRef({
       <span className="pi-leaf-chain__vein" aria-hidden="true" />
       <div>
         <span className="pi-leaf-chain__role">{role}</span>
-        <p>{truncate(memory.content, 260)}</p>
+        <p>{memory.content}</p>
         <div className="pi-leaf-chain__meta">
           <span className="memory-ref-inline">
             <Link to={libraryMemoryUrl(memory.memory_id)}>
@@ -89,7 +88,7 @@ function LineageSection({
               <Link to={libraryMemoryUrl(memory.memory_id)}>memory:{memory.memory_id}</Link>
               <MemoryReferenceCopy memoryId={memory.memory_id} />
             </span>
-            <span>{truncate(memory.content, 140)}</span>
+            <span>{memory.content}</span>
           </li>
         ))}
       </ul>

@@ -1,5 +1,11 @@
+import { useRef } from "react";
+
 import { Icon } from "../../../component/Icon";
-import { formatArgumentValue } from "../../../chat/format";
+import {
+  TextCopyButton,
+  ToolArgumentsCopy,
+} from "../../../chat/component/ToolFullRecord";
+import { fullValueText } from "../../../chat/tool-raw";
 import { useI18n, type TranslationKey } from "../../../i18n";
 import { textField } from "../../trace";
 import type { PanelProps } from "./common";
@@ -42,6 +48,8 @@ export function ToolErrorPanel({ item }: PanelProps) {
         : "chat.panels.error.detailFallback",
     );
   const argumentEntries = item.arguments ? Object.entries(item.arguments) : [];
+  const detailRef = useRef<HTMLParagraphElement>(null);
+  const argumentsRef = useRef<HTMLDListElement>(null);
 
   return (
     <div className="pi-repair">
@@ -62,9 +70,16 @@ export function ToolErrorPanel({ item }: PanelProps) {
           </p>
           <strong>{code ?? "unstructured_error"}</strong>
         </div>
+        <TextCopyButton
+          value={detail}
+          label={t("chat.fullRecord.copyError")}
+          target={detailRef}
+        />
       </header>
 
-      <p className="pi-repair__detail">{detail}</p>
+      <p ref={detailRef} className="pi-repair__detail">
+        {detail}
+      </p>
 
       <section className="pi-repair__section">
         <p className="eyebrow">{t("chat.panels.error.nextStep")}</p>
@@ -73,12 +88,19 @@ export function ToolErrorPanel({ item }: PanelProps) {
 
       {argumentEntries.length > 0 ? (
         <section className="pi-repair__section">
-          <p className="eyebrow">{t("chat.panels.error.argumentsReceived")}</p>
-          <dl className="pi-repair__args">
+          <div className="pi-repair__section-head">
+            <p className="eyebrow">
+              {t("chat.panels.error.argumentsReceived")}
+            </p>
+            {item.arguments ? (
+              <ToolArgumentsCopy args={item.arguments} target={argumentsRef} />
+            ) : null}
+          </div>
+          <dl ref={argumentsRef} className="pi-repair__args">
             {argumentEntries.map(([key, value]) => (
               <div key={key}>
                 <dt>{key}</dt>
-                <dd>{formatArgumentValue(value)}</dd>
+                <dd>{fullValueText(value)}</dd>
               </div>
             ))}
           </dl>
