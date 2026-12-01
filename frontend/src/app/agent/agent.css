@@ -162,11 +162,18 @@
 
 .pi-inspector__args dd {
   min-width: 0;
+  max-height: min(50vh, 28rem);
+  overflow: auto;
   overflow-wrap: anywhere;
   color: var(--body);
   font-family: var(--font-mono);
   font-size: 8px;
   line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.pi-inspector__full-record {
+  margin-bottom: 12px;
 }
 
 .pi-inspector__assistant {
@@ -853,6 +860,8 @@
   color: var(--body);
   font-size: 9.5px;
   line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .pi-constellation__excerpt.is-muted,
@@ -1109,6 +1118,8 @@
   color: var(--body);
   font-size: 9.5px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .pi-ribbon__event-body p.is-muted {
@@ -1286,6 +1297,8 @@
   color: var(--body);
   font-size: 9px;
   line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .pi-branch__file-meta {
@@ -1417,6 +1430,8 @@
   color: var(--body);
   font-size: 9.5px;
   line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .pi-leaf-chain__meta {
@@ -1463,6 +1478,8 @@
 
 .pi-leaf-chain__section li span {
   color: var(--muted);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .pi-leaf-chain__note {
@@ -1701,10 +1718,13 @@
 }
 
 .pi-repair__args dd {
+  max-height: min(50vh, 28rem);
+  overflow: auto;
   color: var(--body);
   font-family: var(--font-mono);
   font-size: 8px;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .pi-repair__note {

@@ -45,7 +45,7 @@ function FileCard({ record }: { readonly record: Record<string, unknown> }) {
       ? null
       : { type: "file", id, chunk: null, title: basename(path) },
   );
-  const excerpt = excerptOf(record, ["excerpt"], 180);
+  const excerpt = excerptOf(record, ["excerpt"]);
 
   return (
     <li className="pi-branch__file">

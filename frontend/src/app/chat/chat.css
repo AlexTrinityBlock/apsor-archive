@@ -1922,10 +1922,13 @@
 }
 
 .chat-result__args dd {
+  max-height: min(50vh, 28rem);
+  overflow: auto;
   color: var(--mono-l2);
   font-family: var(--mono-font-mono);
   font-size: 9px;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 /* Inline plots ------------------------------------------------------------ */
@@ -2078,6 +2081,13 @@
   cursor: pointer;
 }
 
+.chat-plot__table-scroll {
+  max-height: min(50vh, 28rem);
+  margin-top: 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
 .chat-plot__table {
   width: 100%;
   margin-top: 5px;
@@ -2106,8 +2116,7 @@
   color: var(--mono-l2);
 }
 
-.chat-plot__empty,
-.chat-plot__truncated {
+.chat-plot__empty {
   margin: 4px 0 0;
   color: var(--mono-muted);
   font-size: 9px;
@@ -4010,16 +4019,15 @@ ul.chat-memory-step__ids {
   text-transform: uppercase;
 }
 
+/* Inside the expanded details a URL wraps instead of hiding its tail. */
 .chat-tool-step__url {
   display: block;
   max-width: 100%;
-  overflow: hidden;
   color: var(--mono-muted);
   font-family: var(--mono-font-mono);
   font-size: 8.5px;
   line-height: 1.45;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .chat-tool-step__excerpt {
@@ -4027,6 +4035,7 @@ ul.chat-memory-step__ids {
   font-size: 10.5px;
   line-height: 1.55;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .chat-tool-step__text {
@@ -4102,6 +4111,7 @@ ul.chat-memory-step__ids {
   font-size: 9px;
   line-height: 1.5;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .chat-tool-step__collections {
@@ -4151,6 +4161,86 @@ ul.chat-memory-step__ids {
   font-size: 10.5px;
   line-height: 1.55;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* The complete stored record: lazy, scrollable, never shortened. */
+.chat-full-record {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 0.7px dashed var(--mono-grid);
+  padding-top: 5px;
+}
+
+.chat-full-record__section > summary {
+  display: flex;
+  width: fit-content;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  color: var(--mono-muted);
+  font-family: var(--mono-font-mono);
+  font-size: 8.5px;
+  line-height: 1.5;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.chat-full-record__count {
+  color: var(--mono-faint);
+  text-transform: none;
+}
+
+.chat-full-record__note {
+  margin: 4px 0 0;
+  color: var(--mono-muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+
+.chat-full-record__truncations {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 5px 8px;
+  color: var(--accent-ochre);
+  background: color-mix(in srgb, var(--accent-ochre) 8%, transparent);
+  border-radius: 3px;
+  font-size: 9.5px;
+  line-height: 1.5;
+  list-style: none;
+}
+
+.chat-full-record__truncations code {
+  margin-inline-start: 6px;
+  color: var(--mono-muted);
+  font-family: var(--mono-font-mono);
+  font-size: 8.5px;
+}
+
+.chat-full-record__text {
+  max-height: min(60vh, 36rem);
+  margin: 5px 0 0;
+  padding: 7px 9px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--mono-l2);
+  background: var(--mono-card-bg);
+  border: 0.7px solid var(--mono-grid);
+  border-radius: 3px;
+  font-family: var(--mono-font-mono);
+  font-size: 9.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.chat-thinking__truncated {
+  margin-top: 6px;
+  color: var(--accent-ochre);
+  font-style: italic;
 }
 
 @media (max-width: 620px) {

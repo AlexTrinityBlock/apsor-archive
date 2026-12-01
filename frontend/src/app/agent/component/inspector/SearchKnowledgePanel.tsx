@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Icon } from "../../../component/Icon";
 import { MemoryReferenceCopy } from "../../../component/memory/MemoryReferenceCopy";
 import { useI18n, type Translate } from "../../../i18n";
-import { basename, truncate } from "../../../../lib/format";
+import { basename } from "../../../../lib/format";
 import {
   excerptOf,
   numberField,
@@ -288,7 +288,7 @@ export function SearchKnowledgePanel({ item }: PanelProps) {
   return <ConstellationBody item={item} />;
 }
 
-/** A compact excerpt preview used by the timeline and path panels. */
+/** The complete recorded excerpt for the timeline and path panels. */
 export function traceExcerpt(item: TraceItem, keys: readonly string[]): string {
-  return truncate(excerptOf(item.data, keys), 220);
+  return excerptOf(item.data, keys);
 }

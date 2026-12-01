@@ -5,6 +5,7 @@ import { useI18n, type TranslationKey } from "../../i18n";
 import type { BadgeTone } from "../../type/ui";
 import type { JsonRecord, ToolResultMeta } from "../types";
 import { isRecord, numberValue, stringValue } from "../types";
+import { ToolFullRecord } from "./ToolFullRecord";
 
 const VISIBLE_TEXT_LIMIT = 320;
 
@@ -232,6 +233,7 @@ function MemoryStepDetails({
             <p>{detail}</p>
           </div>
         ) : null}
+        <ToolFullRecord raw={meta.rawResult} data={meta.data} />
       </div>
     </details>
   );
