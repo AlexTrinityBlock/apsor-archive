@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
+import { CopyButton, selectNodeText } from "../../component/CopyButton";
 import { useI18n } from "../../i18n";
 import {
   fullValueText,
@@ -73,9 +74,108 @@ export function StorageTruncationNotes({
   );
 }
 
-/** Full, scrollable plain text; React escapes it, nothing is shortened. */
-export function FullTextBlock({ text }: { readonly text: string }) {
-  return <pre className="chat-full-record__text">{text}</pre>;
+/**
+ * A copy control for one block of long text. It always copies `value`, the
+ * complete source string, never the rendered DOM; when the browser blocks
+ * both clipboard paths it selects the block's own text for a manual copy.
+ */
+export function TextCopyButton({
+  value,
+  label,
+  target,
+}: {
+  readonly value: string;
+  readonly label: string;
+  readonly target: { readonly current: Node | null };
+}) {
+  const { t } = useI18n();
+  return (
+    <CopyButton
+      value={value}
+      label={label}
+      iconOnly
+      className="chat-full-record__copy"
+      failedMessage={t("core.copy.failedSelected")}
+      onFailed={() => {
+        selectNodeText(target.current);
+      }}
+    />
+  );
+}
+
+/**
+ * Full, scrollable, selectable plain text with a copy control; React escapes
+ * it and nothing is shortened. The box is focusable so a keyboard reader can
+ * scroll it, and it never traps the outer chat scroll at its ends.
+ */
+export function FullTextBlock({
+  text,
+  label,
+  copyLabel,
+}: {
+  readonly text: string;
+  readonly label: string;
+  readonly copyLabel: string;
+}) {
+  const ref = useRef<HTMLPreElement>(null);
+  return (
+    <div className="chat-full-record__block">
+      <div className="chat-full-record__toolbar">
+        <TextCopyButton value={text} label={copyLabel} target={ref} />
+      </div>
+      <pre
+        ref={ref}
+        className="chat-full-record__text"
+        tabIndex={0}
+        role="region"
+        aria-label={label}
+      >
+        {text}
+      </pre>
+    </div>
+  );
+}
+
+/** A failed step's error detail: complete, scrollable, and copyable. */
+export function ToolErrorDetail({ detail }: { readonly detail: string }) {
+  const { t } = useI18n();
+  const ref = useRef<HTMLParagraphElement>(null);
+  return (
+    <div className="chat-tool-step__error-detail">
+      <div className="chat-tool-step__error-head">
+        <strong>{t("chat.timeline.errorDetail")}</strong>
+        <TextCopyButton
+          value={detail}
+          label={t("chat.fullRecord.copyError")}
+          target={ref}
+        />
+      </div>
+      <p ref={ref}>{detail}</p>
+    </div>
+  );
+}
+
+/**
+ * Copies every argument of a tool call as pretty JSON, the exact values the
+ * agent sent, whatever the rendered list shows.
+ */
+export function ToolArgumentsCopy({
+  args,
+  target,
+}: {
+  readonly args: JsonRecord;
+  readonly target: { readonly current: Node | null };
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="chat-full-record__toolbar">
+      <TextCopyButton
+        value={fullValueText(args)}
+        label={t("chat.fullRecord.copyArguments")}
+        target={target}
+      />
+    </div>
+  );
 }
 
 /**
@@ -114,7 +214,11 @@ export function ToolFullRecord({
           raw ? (
             <>
               <StorageTruncationNotes truncations={storageTruncations(raw)} />
-              <FullTextBlock text={raw} />
+              <FullTextBlock
+                text={raw}
+                label={t("chat.fullRecord.result")}
+                copyLabel={t("chat.fullRecord.copyResult")}
+              />
             </>
           ) : (
             <p className="chat-full-record__note">
@@ -133,7 +237,11 @@ export function ToolFullRecord({
               <p className="chat-full-record__note">
                 {t("chat.fullRecord.recordNote")}
               </p>
-              <FullTextBlock text={fullValueText(data)} />
+              <FullTextBlock
+                text={fullValueText(data)}
+                label={t("chat.fullRecord.record")}
+                copyLabel={t("chat.fullRecord.copyRecord")}
+              />
             </>
           )}
         </LazyDetails>

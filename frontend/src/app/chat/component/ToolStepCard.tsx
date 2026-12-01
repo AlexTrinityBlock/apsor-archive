@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
 import { Badge } from "../../component/Badge";
 import { Icon } from "../../component/Icon";
@@ -22,7 +22,11 @@ import { MemoryStepCard } from "./MemoryStepCard";
 import { PlotBlock } from "./PlotBlock";
 import { PlotSummary } from "./PlotSummary";
 import { ResourceCard } from "./ResourceCard";
-import { ToolFullRecord } from "./ToolFullRecord";
+import {
+  ToolArgumentsCopy,
+  ToolErrorDetail,
+  ToolFullRecord,
+} from "./ToolFullRecord";
 import { isToolFailure, toolStatusLabel, toolStatusTone } from "./status";
 import { CompanionLoreTrace } from "../../companion/component/CompanionLoreTrace";
 import { FileThumbnail } from "../../viewer/component/FileThumbnail";
@@ -546,6 +550,7 @@ function GenericToolStepCard({
   onOpenResource,
 }: ToolStepCardProps) {
   const { t, formatNumber } = useI18n();
+  const argumentsRef = useRef<HTMLDivElement>(null);
   const toolName = toolStepLabel(
     meta.tool,
     meta.resource?.resourceType ?? null,
@@ -697,15 +702,18 @@ function GenericToolStepCard({
           {argumentsBody ? (
             <details className="chat-result__args">
               <summary>{t("chat.tool.argumentsUsed")}</summary>
-              {argumentsBody}
+              {meta.arguments ? (
+                <ToolArgumentsCopy
+                  args={meta.arguments}
+                  target={argumentsRef}
+                />
+              ) : null}
+              <div ref={argumentsRef}>{argumentsBody}</div>
             </details>
           ) : null}
 
           {failed && meta.detail ? (
-            <div className="chat-tool-step__error-detail">
-              <strong>{t("chat.timeline.errorDetail")}</strong>
-              <p>{meta.detail}</p>
-            </div>
+            <ToolErrorDetail detail={meta.detail} />
           ) : null}
 
           <ToolFullRecord raw={meta.rawResult} data={meta.data} />

@@ -341,6 +341,10 @@ export const chat = {
     truncatedCounted:
       "保存时已截断：{original} 个字符中省略了 {omitted} 个（上限 {limit}）。",
     truncatedUnknown: "保存时已截断：未记录省略的长度。",
+    copyResult: "复制完整结果",
+    copyRecord: "复制 JSON 记录",
+    copyArguments: "复制全部参数",
+    copyError: "复制错误详情",
   },
   tool: {
     noArguments: "没有参数",

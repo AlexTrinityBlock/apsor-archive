@@ -5,7 +5,7 @@ import { useI18n, type TranslationKey } from "../../i18n";
 import type { BadgeTone } from "../../type/ui";
 import type { JsonRecord, ToolResultMeta } from "../types";
 import { isRecord, numberValue, stringValue } from "../types";
-import { ToolFullRecord } from "./ToolFullRecord";
+import { ToolErrorDetail, ToolFullRecord } from "./ToolFullRecord";
 
 const VISIBLE_TEXT_LIMIT = 320;
 
@@ -228,10 +228,7 @@ function MemoryStepDetails({
           ) : null}
         </p>
         {state === "failed" && detail ? (
-          <div className="chat-tool-step__error-detail">
-            <strong>{t("chat.timeline.errorDetail")}</strong>
-            <p>{detail}</p>
-          </div>
+          <ToolErrorDetail detail={detail} />
         ) : null}
         <ToolFullRecord raw={meta.rawResult} data={meta.data} />
       </div>

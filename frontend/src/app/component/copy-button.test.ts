@@ -10,6 +10,7 @@ import {
   CopyButton,
   isolateCopyClick,
   isolateCopyKey,
+  selectNodeText,
   writeClipboard,
 } from "./CopyButton";
 import { MemoryReferenceCopy } from "./memory/MemoryReferenceCopy";
@@ -43,12 +44,20 @@ function setGlobal(key: string, value: unknown): void {
 
 /** A minimal document whose `execCommand("copy")` returns `result`. */
 function fakeDocument(result: boolean) {
-  const state = { appended: 0, removed: 0, commands: [] as string[] };
+  const state = {
+    appended: 0,
+    removed: 0,
+    commands: [] as string[],
+    ranges: [] as [number, number][],
+  };
   const area = {
     value: "",
     style: {} as Record<string, string>,
     setAttribute: () => undefined,
     select: () => undefined,
+    setSelectionRange: (start: number, end: number) => {
+      state.ranges.push([start, end]);
+    },
     remove: () => {
       state.removed += 1;
     },
@@ -106,6 +115,19 @@ describe("writeClipboard", () => {
     expect(state.removed).toBe(1);
   });
 
+  test("falls back when the Clipboard API is missing and copies the whole text", async () => {
+    setGlobal("navigator", {});
+    setGlobal("window", { isSecureContext: true });
+    const { state, area } = fakeDocument(true);
+    const long = "x".repeat(250_000);
+    await writeClipboard(long);
+    // The fallback carries every character and selects the full range (iOS).
+    expect(area.value).toHaveLength(250_000);
+    expect(state.ranges).toEqual([[0, 250_000]]);
+    expect(area.style.fontSize).toBe("16px");
+    expect(state.removed).toBe(1);
+  });
+
   test("falls back outside a secure context and rejects when copy fails", async () => {
     setGlobal("navigator", {});
     setGlobal("window", { isSecureContext: false });
@@ -113,6 +135,32 @@ describe("writeClipboard", () => {
     await expect(writeClipboard("hello")).rejects.toThrow();
     // The helper textarea never lingers, even on failure.
     expect(state.removed).toBe(1);
+  });
+});
+
+describe("selectNodeText", () => {
+  test("selects the whole node for a manual copy", () => {
+    const calls: unknown[] = [];
+    const node = { nodeName: "PRE" } as unknown as Node;
+    const selected = selectNodeText(node, {
+      removeAllRanges: () => calls.push("clear"),
+      selectAllChildren: (target: Node) => calls.push(target),
+    });
+    expect(selected).toBe(true);
+    expect(calls).toEqual(["clear", node]);
+  });
+
+  test("does nothing without a node or a selection", () => {
+    const selection = {
+      removeAllRanges: () => {
+        throw new Error("unexpected");
+      },
+      selectAllChildren: () => {
+        throw new Error("unexpected");
+      },
+    };
+    expect(selectNodeText(null, selection)).toBe(false);
+    expect(selectNodeText({} as Node, null)).toBe(false);
   });
 });
 

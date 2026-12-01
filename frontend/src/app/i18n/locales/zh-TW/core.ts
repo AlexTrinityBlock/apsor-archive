@@ -490,6 +490,7 @@ export const core = {
     copied: "已複製",
     copiedToast: "已複製到剪貼簿。",
     failed: "瀏覽器無法複製這段文字。",
+    failedSelected: "瀏覽器封鎖了複製。完整文字已選取，請按 Ctrl+C 或 ⌘C，或使用裝置的「複製」。",
     memoryReference: "複製記憶引用",
     memoryReferenceTitle: "複製 {reference}，貼到對話中即可指向這則記憶",
   },
