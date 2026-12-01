@@ -75,10 +75,12 @@ COMPACTION_THRESHOLD_TOKENS = 75_000
 # independently, with no turn-wide result budget.
 MAX_TOOL_RESULT_CHARS = 100_000
 # One compaction entry is sized by a single character budget. A share of it is
-# reserved for the latest user request, copied verbatim; the remainder is split
-# evenly between the log of earlier requests and the summary of earlier turns.
+# reserved for the latest user request, copied verbatim; of the remainder one
+# third goes to the log of earlier requests and two thirds to the summary of
+# earlier turns.
 # The defaults give the latest request 10,000 characters (40% of 25,000) and
-# the request log and the summary 7,500 each. Root edits both on the agent
+# the request log 5,000 and the summary 10,000 (the owner's default: 10,000
+# characters of summary output and 10,000 of verbatim latest request). Root edits both on the agent
 # runtime settings; the bounds below match the ``agent_config`` CHECKs.
 COMPACTION_BUDGET_CHARS = 25_000
 MIN_COMPACTION_BUDGET_CHARS = 8_000
@@ -92,12 +94,12 @@ def split_compaction_budget(budget_chars: int, last_user_percent: int) -> tuple[
     """Return ``(latest request, request log, summary)`` character caps.
 
     The latest request gets ``last_user_percent`` of the budget (rounded down);
-    the request log gets half of the remainder and the summary the rest, so the
-    three caps always add up to the budget exactly.
+    the request log gets a third of the remainder (rounded down) and the summary
+    the rest, so the three caps always add up to the budget exactly.
     """
     last_user = budget_chars * last_user_percent // 100
     remainder = budget_chars - last_user
-    requests = remainder // 2
+    requests = remainder // 3
     return last_user, requests, remainder - requests
 
 

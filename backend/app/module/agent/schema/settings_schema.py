@@ -30,8 +30,8 @@ class AgentSettingsValuesSchema(BaseModel):
     max_tool_result_chars: int = Field(ge=1_000, le=200_000)
     max_page_context_chars: int = Field(ge=500, le=50_000)
     # One compaction entry's character budget and the share (percent) of it
-    # kept verbatim for the latest user request; the remainder is split evenly
-    # between the earlier-request log and the summary.
+    # kept verbatim for the latest user request; a third of the remainder goes
+    # to the earlier-request log and two thirds to the summary.
     compaction_budget_chars: int = Field(
         ge=MIN_COMPACTION_BUDGET_CHARS, le=MAX_COMPACTION_BUDGET_CHARS
     )

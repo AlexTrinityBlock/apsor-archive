@@ -654,7 +654,8 @@ instead of failing the provider call:
   drags two sliders: the total size (8,000–40,000 characters, default 25,000)
   and the share kept word for word for the latest message (10–70%, default
   40%, so 10,000 characters); the page shows the resulting character counts.
-  The rest is split evenly between the earlier requests and the summary. A
+  Of the rest, one third holds the earlier requests and two thirds the
+  summary, so by default the summary gets 10,000 characters too. A
   request that had to be shortened is marked `truncated="true"` next to its
   entry number, and the assistant is told to read the full original from the
   conversation history when the shortened meaning is unclear. Existing
@@ -662,6 +663,12 @@ instead of failing the provider call:
   compactions only.
 - The same transaction writes compaction → page context (when the page is
   reattached) → user, so the model sees the summary before the new request.
+- The compaction card in the chat shows everything the model receives from
+  that entry, never visually cut (long parts scroll): the latest request, the
+  full list of earlier requests, the full summary, which path wrote the
+  summary (the auxiliary model, or the mechanical summary and why), every
+  part that was shortened with the entry number that holds its full text, and
+  the exact text sent to the model, with a copy button.
 
 A stored compaction's `<summary>` is written by the account's auxiliary
 model. It is told to record every intermediate result the remaining work

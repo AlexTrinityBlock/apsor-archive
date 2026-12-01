@@ -10,12 +10,13 @@ one character budget for the whole compaction entry
 (``compaction_budget_chars``, 8,000-40,000, default 25,000) and the percent of
 it kept verbatim for the latest user request
 (``compaction_last_user_percent``, 10-70, default 40). The latest request
-therefore defaults to 10,000 characters; the remainder is split evenly between
-the earlier-request log and the summary (7,500 each by default).
+therefore defaults to 10,000 characters; of the remainder one third goes to the
+earlier-request log and two thirds to the summary (5,000 and 10,000 by
+default).
 
 A row still holding the former defaults (6,000 / 4,000) takes the new
 defaults. A row root customised keeps its latest-request cap as closely as the
-new bounds allow: the budget becomes ``last + 2 * summary`` rounded to the
+new bounds allow: the budget becomes ``last + 1.5 * summary`` rounded to the
 nearest 1,000 and clamped, and the share is the latest-request cap's percent of
 that budget, clamped. The downgrade maps back the same way, restoring the
 former defaults for a row at the new defaults. Stored ``pi.compaction``
@@ -56,7 +57,7 @@ def upgrade() -> None:
     )
     op.execute(
         "UPDATE agent_config SET compaction_budget_chars = LEAST(40000, GREATEST(8000, "
-        "ROUND((max_compaction_last_user_chars + 2 * max_compaction_summary_chars) "
+        "ROUND((max_compaction_last_user_chars + 1.5 * max_compaction_summary_chars) "
         "/ 1000.0)::integer * 1000)) "
         "WHERE NOT (max_compaction_summary_chars = 6000 "
         "AND max_compaction_last_user_chars = 4000)"
@@ -108,7 +109,9 @@ def downgrade() -> None:
         "compaction_budget_chars * compaction_last_user_percent / 100)), "
         "max_compaction_summary_chars = LEAST(20000, GREATEST(1000, "
         "(compaction_budget_chars - compaction_budget_chars "
-        "* compaction_last_user_percent / 100 + 1) / 2)) "
+        "* compaction_last_user_percent / 100) "
+        "- (compaction_budget_chars - compaction_budget_chars "
+        "* compaction_last_user_percent / 100) / 3)) "
         "WHERE NOT (compaction_budget_chars = 25000 "
         "AND compaction_last_user_percent = 40)"
     )

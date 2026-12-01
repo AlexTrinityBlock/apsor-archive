@@ -58,7 +58,7 @@ MAX_SUMMARY_ITEMS = 40
 LATEST_USER_REQUEST_LABEL = "Latest user request (verbatim)"
 # Every earlier user request since the last reset is listed in order, one
 # bounded line each, within the runtime request-log share of the compaction
-# budget (default 7,500 characters). The per-request cap shrinks step by step
+# budget (default 5,000 characters). The per-request cap shrinks step by step
 # until the list fits; a clipped request carries ``truncated="true"`` next to
 # its ``entry_id``. Only when even the smallest cap cannot fit are middle
 # requests folded into one counted ``<omitted_requests>`` element naming the

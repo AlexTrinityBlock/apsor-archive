@@ -907,8 +907,9 @@ class AgentService:
         """Append a manual compaction boundary.
 
         The summary is written from the current active context by the
-        auxiliary model, or deterministically when that is unavailable. The new entry points its head at itself, which starts a new context
-        and KV-cache segment without changing any earlier row. An empty active
+        auxiliary model, or deterministically when that is unavailable. The
+        new entry points its head at itself, which starts a new context and
+        KV-cache segment without changing any earlier row. An empty active
         context still yields a small explicit entry instead of an error.
         """
         conversation = await self.repository.get_conversation(conversation_id)

@@ -28,6 +28,7 @@ from app.module.agent.domain.agent_domain import (
     KIND_USER,
     TranscriptEntry,
 )
+from app.module.agent.domain.compaction_domain import CJK_CHARS_PER_ESTIMATED_TOKEN
 from app.module.agent.domain.companion_persona_domain import entry_speaker
 from app.module.agent.domain.xml_domain import attributes, clip, xml_text
 
@@ -60,10 +61,12 @@ SUMMARIZER_ENTRY_MAX_CHARS = 4_000
 SUMMARIZER_TOOL_RESULT_MAX_CHARS = 3_000
 SUMMARIZER_PAGE_CONTEXT_MAX_CHARS = 600
 SUMMARIZER_INPUT_MAX_CHARS = 150_000
-# One output token per this many characters when sizing the provider's output
-# cap; CJK text is close to one character per token, so the cap is generous
-# and the hard character clip is what enforces the target.
-SUMMARIZER_CHARS_PER_OUTPUT_TOKEN = 1.5
+# The provider output cap must let the model reach the character target in any
+# script. The app's estimate charges CJK at 1.6 characters per token (the
+# densest script it models), so the cap is the target at that ratio plus 50%
+# headroom: 10,000 characters -> 9,375 tokens. The hard character clip, not the
+# token cap, is what enforces the target.
+SUMMARIZER_OUTPUT_TOKEN_HEADROOM = 1.5
 SUMMARIZER_MIN_OUTPUT_TOKENS = 512
 SUMMARIZER_MAX_OUTPUT_TOKENS = 32_000
 
@@ -117,7 +120,9 @@ def summarizer_system_prompt(max_chars: int) -> str:
 
 def summarizer_max_tokens(max_chars: int) -> int:
     """Return the provider output cap for a summary of ``max_chars`` characters."""
-    tokens = math.ceil(max_chars / SUMMARIZER_CHARS_PER_OUTPUT_TOKEN)
+    tokens = math.ceil(
+        max_chars / CJK_CHARS_PER_ESTIMATED_TOKEN * SUMMARIZER_OUTPUT_TOKEN_HEADROOM
+    )
     return max(SUMMARIZER_MIN_OUTPUT_TOKENS, min(SUMMARIZER_MAX_OUTPUT_TOKENS, tokens))
 
 

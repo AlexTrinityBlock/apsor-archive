@@ -128,8 +128,8 @@ def test_the_auxiliary_model_writes_the_summary(client: TestClient) -> None:
     assert "summary_fallback" not in entry["data"]
 
     (call,) = summarizer.calls
-    assert "7500 characters" in call["system"]  # the default summary share
-    assert call["max_tokens"] == summarizer_max_tokens(7_500)
+    assert "10000 characters" in call["system"]  # the default summary share
+    assert call["max_tokens"] == summarizer_max_tokens(10_000)
     assert "Find the wrench." in call["user"] and "Answer 0." in call["user"]
     assert "<transcript>" in call["user"]
 
@@ -145,7 +145,7 @@ def test_the_summary_is_hard_clipped_to_its_share(client: TestClient) -> None:
     conversation_id = _conversation(client, "One.", "Two.")
     entry = _compact(client, conversation_id)
     summary, _, latest = _parts(entry)
-    assert len(summary) == 1_200  # 8,000 - 5,600 for the latest, halved
+    assert len(summary) == 1_600  # two thirds of 8,000 - 5,600
     assert summary.endswith(TRUNCATION_MARKER)
     assert entry["data"]["summary_truncated"] is True
     assert latest == "Two."
@@ -251,9 +251,9 @@ def test_summarizer_input_carries_results_and_the_previous_summary() -> None:
 
 
 def test_summarizer_prompt_stresses_dense_intermediate_results() -> None:
-    prompt = summarizer_system_prompt(7_500)
+    prompt = summarizer_system_prompt(10_000)
     assert "{max_chars}" in COMPACTION_SUMMARIZER_SYSTEM_PROMPT
-    assert "7500 characters" in prompt
+    assert "10000 characters" in prompt
     for needle in (
         "intermediate result",
         "densest complete form",
@@ -265,6 +265,8 @@ def test_summarizer_prompt_stresses_dense_intermediate_results() -> None:
         "language the user mostly writes in",
     ):
         assert needle in prompt, needle
+    # 10,000 characters of CJK at 1.6 characters per token, plus 50% headroom.
+    assert summarizer_max_tokens(10_000) == 9_375
     assert fit_model_summary("  ok  ", 10) == ("ok", False)
     clipped, cut = fit_model_summary("z" * 50, 20)
     assert cut and len(clipped) == 20 and clipped.endswith(TRUNCATION_MARKER)

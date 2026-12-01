@@ -2,7 +2,7 @@
 
 Root sets the total character budget of one compaction entry and the percent
 of it kept verbatim for the latest user request; the earlier-request log and
-the summary split the remainder evenly. A clipped request, earlier or latest,
+the summary split the remainder one third to two thirds. A clipped request, earlier or latest,
 is marked ``truncated="true"`` next to the entry id that holds the full text,
 and the seeded prompt tells the model to read that original when the clipped
 meaning is unclear. Offline: pure domain tests, one API round trip, and the
@@ -80,24 +80,25 @@ def _caps(config: AgentRuntimeConfig) -> dict[str, int]:
 
 def test_defaults_keep_ten_thousand_characters_of_the_latest_request() -> None:
     assert (COMPACTION_BUDGET_CHARS, COMPACTION_LAST_USER_PERCENT) == (25_000, 40)
-    assert split_compaction_budget(25_000, 40) == (10_000, 7_500, 7_500)
+    assert split_compaction_budget(25_000, 40) == (10_000, 5_000, 10_000)
     assert MAX_COMPACTION_LAST_USER_CHARS == 10_000
-    assert MAX_COMPACTION_REQUESTS_CHARS == MAX_COMPACTION_SUMMARY_CHARS == 7_500
+    assert MAX_COMPACTION_REQUESTS_CHARS == 5_000
+    assert MAX_COMPACTION_SUMMARY_CHARS == 10_000
     config = AgentRuntimeConfig()
     assert config.max_compaction_last_user_chars == 10_000
-    assert config.max_compaction_requests_chars == 7_500
-    assert config.max_compaction_summary_chars == 7_500
+    assert config.max_compaction_requests_chars == 5_000
+    assert config.max_compaction_summary_chars == 10_000
 
 
 @pytest.mark.parametrize(
     ("budget", "percent", "expected"),
     [
-        (8_000, 10, (800, 3_600, 3_600)),
-        (8_000, 70, (5_600, 1_200, 1_200)),
-        (30_000, 55, (16_500, 6_750, 6_750)),
-        (40_000, 70, (28_000, 6_000, 6_000)),
-        (33_333, 33, (10_999, 11_167, 11_167)),
-        (9_001, 50, (4_500, 2_250, 2_251)),
+        (8_000, 10, (800, 2_400, 4_800)),
+        (8_000, 70, (5_600, 800, 1_600)),
+        (30_000, 55, (16_500, 4_500, 9_000)),
+        (40_000, 70, (28_000, 4_000, 8_000)),
+        (33_333, 33, (10_999, 7_444, 14_890)),
+        (9_001, 50, (4_500, 1_500, 3_001)),
     ],
 )
 def test_slider_values_split_the_whole_budget(
@@ -256,7 +257,7 @@ def test_budget_migration_maps_custom_caps_and_back(owner_engine: Engine) -> Non
                         "FROM agent_config"
                     )
                 ).one()
-                assert tuple(row) == (6_750, 10_000)  # 16,500 clamped to the old 10,000
+                assert tuple(row) == (9_000, 10_000)  # 16,500 clamped to the old 10,000
 
                 connection.execute(
                     text(
@@ -271,7 +272,7 @@ def test_budget_migration_maps_custom_caps_and_back(owner_engine: Engine) -> Non
                         "FROM agent_config"
                     )
                 ).one()
-                assert tuple(row) == (13_000, 23)
+                assert tuple(row) == (11_000, 27)
 
                 module.downgrade()
                 connection.execute(

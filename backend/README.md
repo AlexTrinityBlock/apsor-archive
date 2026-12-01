@@ -613,7 +613,7 @@ replacement rather than a patch.
 | `max_tool_result_chars` | 100,000 | 1,000–200,000 |
 | `max_page_context_chars` | 6,000 | 500–50,000 |
 | `compaction_budget_chars` | 25,000 | 8,000–40,000; total characters of one compaction entry |
-| `compaction_last_user_percent` | 40 | 10–70; share of that budget kept verbatim for the latest user request (10,000 characters by default); the rest is split evenly between the earlier-request log and the summary |
+| `compaction_last_user_percent` | 40 | 10–70; share of that budget kept verbatim for the latest user request (10,000 characters by default); of the rest, one third goes to the earlier-request log and two thirds to the summary (5,000 and 10,000 characters by default) |
 | `compaction_prompt` | built-in template | 1–20,000 characters; must contain `{max_output_tokens}`; only the documented placeholders |
 | `compaction_max_output_tokens` | 2,600 | 256–16,384 |
 | `model_escalation_enabled` | `true` | boolean |
@@ -676,8 +676,11 @@ newest stay). `<last_user_input>` is the latest request copied verbatim (line
 breaks kept) with the names of attached chat images, clipped with
 `[truncated]` only past its share. One budget sizes the whole entry:
 `compaction_last_user_percent` of `compaction_budget_chars` goes to the latest
-request (10,000 of 25,000 characters by default), and the remainder is split
-evenly between the request log and the summary (7,500 each). A clipped
+request (10,000 of 25,000 characters by default); of the remainder one third
+goes to the request log and two thirds to the summary (5,000 and 10,000). The
+auxiliary summariser's output cap is the summary share at the CJK estimate
+(1.6 characters per token) plus 50% headroom: 9,375 tokens for 10,000
+characters. A clipped
 `<request>` or `<last_user_input>` carries `truncated="true"` next to its
 `entry_id`, and the seeded Instructions tell the model to read that entry's
 full text from the conversation history (`history_message` reads any entry of

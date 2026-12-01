@@ -309,7 +309,7 @@ PostgreSQL 中，套用至新的執行且無需重新啟動，並由每個帳號
 | `max_tool_result_chars` | 100,000 | 1,000–200,000 |
 | `max_page_context_chars` | 6,000 | 500–50,000 |
 | `compaction_budget_chars` | 25,000 | 8,000–40,000；一筆壓縮項目的總字元數 |
-| `compaction_last_user_percent` | 40 | 10–70；此預算中逐字保留最新使用者請求的比例（預設 10,000 字元）；其餘由較早請求清單與摘要平分 |
+| `compaction_last_user_percent` | 40 | 10–70；此預算中逐字保留最新使用者請求的比例（預設 10,000 字元）；其餘的三分之一給較早請求清單、三分之二給摘要（預設 5,000 與 10,000 字元） |
 | `compaction_prompt` | 內建範本 | 1–20,000 字元；必須包含 `{max_output_tokens}` |
 | `compaction_max_output_tokens` | 2,600 | 256–16,384 |
 | `model_escalation_enabled` | `true` | 布林值 |

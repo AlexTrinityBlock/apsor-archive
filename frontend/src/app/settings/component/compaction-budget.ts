@@ -4,7 +4,7 @@
  *
  * One compaction entry has a total character budget; a share of it (percent)
  * keeps the latest user request word for word, and the remainder is split
- * evenly between the list of earlier requests and the summary.
+ * one third to the list of earlier requests and two thirds to the summary.
  */
 export const COMPACTION_BUDGET_MIN = 8000;
 export const COMPACTION_BUDGET_MAX = 40000;
@@ -27,6 +27,6 @@ export function splitCompactionBudget(
 ): CompactionBudgetSplit {
   const latest = Math.floor((budget * sharePercent) / 100);
   const remainder = budget - latest;
-  const requests = Math.floor(remainder / 2);
+  const requests = Math.floor(remainder / 3);
   return { latest, requests, summary: remainder - requests };
 }
