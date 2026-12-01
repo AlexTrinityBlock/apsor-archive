@@ -592,6 +592,7 @@ export const core = {
     systemPrompt: "系統提示詞",
     frequentPrompts: "常用提示詞",
     model: "模型",
+    searchIndex: "搜尋索引",
     providers: "供應商登錄",
     diagnostics: "診斷",
     agentRuntime: "代理執行環境",
@@ -700,6 +701,10 @@ export const core = {
       "視覺擷取尚未設定。請在設定中新增支援視覺的供應商。",
     invalid_vision_prompt:
       "視覺提示詞無效。請檢查必要的 JSON 鍵與字元上限。",
+    file_index_rebuild_active: "這個檔案庫已經有正在進行的索引重建。",
+    file_index_up_to_date: "你的檔案索引已經使用目前的設定。",
+    file_index_rebuild_not_found: "找不到這次索引重建。",
+    file_index_rebuild_not_active: "這次索引重建已經無法變更。",
     ingest_job_conflict:
       "這個檔案已經有進行中的擷取工作。請等待完成。",
     ingest_source_stale:

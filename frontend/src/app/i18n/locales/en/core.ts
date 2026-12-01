@@ -621,6 +621,7 @@ export const core = {
     systemPrompt: "System prompt",
     frequentPrompts: "Frequent prompts",
     model: "Model",
+    searchIndex: "Search index",
     providers: "Provider registry",
     diagnostics: "Diagnostics",
     agentRuntime: "Agent runtime",
@@ -740,6 +741,10 @@ export const core = {
       "Vision extraction is not configured. Add a vision-capable provider in Settings.",
     invalid_vision_prompt:
       "The vision prompt is not valid. Check the required JSON keys and character limit.",
+    file_index_rebuild_active: "An index rebuild is already in progress for this archive.",
+    file_index_up_to_date: "Your file index already uses the current settings.",
+    file_index_rebuild_not_found: "That index rebuild was not found.",
+    file_index_rebuild_not_active: "That index rebuild can no longer be changed.",
     ingest_job_conflict:
       "This file already has an active ingestion job. Wait for it to finish.",
     ingest_source_stale:

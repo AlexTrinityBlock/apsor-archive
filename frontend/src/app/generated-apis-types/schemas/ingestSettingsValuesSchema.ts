@@ -13,16 +13,6 @@
  */
 export interface IngestSettingsValuesSchema {
   /**
-     * @minimum 0
-     * @maximum 5000
-     */
-  chunk_overlap_chars: number;
-  /**
-     * @minimum 1000
-     * @maximum 20000
-     */
-  chunk_target_chars: number;
-  /**
      * @minimum 1
      * @maximum 32
      */

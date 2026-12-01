@@ -589,6 +589,7 @@ export const core = {
     systemPrompt: "系统提示词",
     frequentPrompts: "常用提示词",
     model: "模型",
+    searchIndex: "搜索索引",
     providers: "供应商注册表",
     diagnostics: "诊断",
     agentRuntime: "代理运行环境",
@@ -697,6 +698,10 @@ export const core = {
       "视觉提取尚未配置。请在设置中添加支持视觉的供应商。",
     invalid_vision_prompt:
       "视觉提示词无效。请检查必需的 JSON 键与字符上限。",
+    file_index_rebuild_active: "这个档案库已经有正在进行的索引重建。",
+    file_index_up_to_date: "你的文件索引已经使用当前的设置。",
+    file_index_rebuild_not_found: "找不到这次索引重建。",
+    file_index_rebuild_not_active: "这次索引重建已经无法更改。",
     ingest_job_conflict:
       "此文件已经有进行中的摄取作业。请等待完成。",
     ingest_source_stale:
