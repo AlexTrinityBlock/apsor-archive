@@ -4,9 +4,10 @@ import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
-import { formatArgumentValue } from "../../chat/format";
+import { fullValueText } from "../../chat/tool-raw";
 import { MarkdownBody } from "../../chat/component/MarkdownBody";
 import { PlotSummary } from "../../chat/component/PlotSummary";
+import { ToolFullRecord } from "../../chat/component/ToolFullRecord";
 import { toolStatusLabel, toolStatusTone } from "../../chat/component/status";
 import {
   currentTraceIndex,
@@ -150,11 +151,16 @@ function TraceMeta({ item }: { readonly item: TraceItem }) {
             {argumentsList.map(([key, value]) => (
               <div key={key}>
                 <dt>{key}</dt>
-                <dd>{formatArgumentValue(value)}</dd>
+                <dd>{fullValueText(value)}</dd>
               </div>
             ))}
           </dl>
         </details>
+      ) : null}
+      {item.tool !== null ? (
+        <div className="pi-inspector__full-record">
+          <ToolFullRecord raw={item.rawResult} data={item.data} />
+        </div>
       ) : null}
     </>
   );

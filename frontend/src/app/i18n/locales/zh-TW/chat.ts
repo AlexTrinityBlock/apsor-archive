@@ -213,6 +213,8 @@ export const chat = {
     usageReasoning: "推理",
     thinking: "思考",
     thinkingTokens: "{count} 個推理 token",
+    thinkingTruncated: "儲存時已截斷：{original} 個字元中省略了 {omitted} 個。",
+    thinkingTruncatedUnknown: "儲存時已截斷：未記錄省略的長度。",
     thoughtFor: "思考了 {duration}",
     durationSeconds: "{seconds} 秒",
     durationMinutes: "{minutes} 分 {seconds} 秒",
@@ -331,6 +333,16 @@ export const chat = {
     pageCapturedEntry: "已擷取頁面上下文 · 條目 #{id}",
     thinking: "思考中…",
   },
+  fullRecord: {
+    result: "代理收到的完整結果",
+    chars: "{count} 個字元",
+    resultPending: "此步驟儲存後，完整結果會顯示在這裡。",
+    record: "結構化紀錄（JSON）",
+    recordNote: "隨此步驟儲存的介面紀錄，完整呈現。",
+    truncatedCounted:
+      "儲存時已截斷：{original} 個字元中省略了 {omitted} 個（上限 {limit}）。",
+    truncatedUnknown: "儲存時已截斷：未記錄省略的長度。",
+  },
   tool: {
     noArguments: "沒有參數",
     awaitingResult: "等待結果",
@@ -423,7 +435,6 @@ export const chat = {
     download: "下載 PNG",
     dataTable: "圖表資料",
     dataTableEmpty: "這張圖表沒有可顯示的表格資料。",
-    truncated: "顯示前 {shown} 個資料點，共 {total} 個。",
     zoomHint: "捲動以縮放 · 拖曳以旋轉",
     scrollHint: "左右捲動可查看完整圖表",
     summaryTitle: "標題",

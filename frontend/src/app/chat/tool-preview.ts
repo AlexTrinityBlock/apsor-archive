@@ -1,20 +1,18 @@
 /**
- * Bounded, human-readable previews of one structured tool result.
+ * Human-readable previews of one structured tool result.
  *
  * The model-facing XML is never read here. Only the `data` payload that the
- * backend already records for the interface is narrowed into a few small
- * shapes, and every string is clipped. A generic result becomes a short
- * key/value list; arrays and objects are summarized by count and a sample
- * label instead of being serialized as JSON.
+ * backend already records for the interface is narrowed into a few shapes.
+ * Previews render inside the expanded tool details, so no string or list is
+ * shortened here: the card decides what to show first and puts the rest
+ * behind a disclosure. A generic result becomes a key/value list; arrays and
+ * objects are summarized by count and a sample label, and the complete
+ * stored result is available from the card's full-record section.
  */
 import { readThumbnail, type ThumbnailInfo } from "../viewer/component/thumbnail";
 import { readCalculationResult } from "./plot";
 import { isRecord, numberValue, stringValue, type JsonRecord } from "./types";
 
-const DETAIL_TEXT_LIMIT = 2_000;
-const HIT_EXCERPT_LIMIT = 600;
-const FIELD_VALUE_LIMIT = 160;
-const MAX_PREVIEW_ITEMS = 12;
 
 const META_KEYS = new Set([
   "tool",
@@ -152,11 +150,9 @@ function scalarText(value: unknown): string | null {
   return null;
 }
 
-function clip(value: string, limit: number): string {
-  const trimmed = value.trim();
-  return trimmed.length > limit
-    ? `${trimmed.slice(0, limit - 1).trimEnd()}…`
-    : trimmed;
+/** Outer whitespace only; the text itself is never shortened. */
+function clean(value: string): string {
+  return value.trim();
 }
 
 function isTruncated(data: JsonRecord): boolean {
@@ -187,13 +183,11 @@ function sampleLabel(value: unknown): string | null {
 
 function webSearchPreview(data: JsonRecord): ToolPreview {
   const rows = recordList(data.results);
-  const hits: ToolPreviewHit[] = rows
-    .slice(0, MAX_PREVIEW_ITEMS)
-    .map((result) => ({
-      title: stringValue(result.title),
-      url: stringValue(result.url),
-      excerpt: clip(stringValue(result.excerpt) ?? "", HIT_EXCERPT_LIMIT),
-    }));
+  const hits: ToolPreviewHit[] = rows.map((result) => ({
+    title: stringValue(result.title),
+    url: stringValue(result.url),
+    excerpt: clean(stringValue(result.excerpt) ?? ""),
+  }));
   if (hits.length === 0) {
     return { kind: "none" };
   }
@@ -206,7 +200,7 @@ function webSearchPreview(data: JsonRecord): ToolPreview {
 }
 
 function webFetchPreview(data: JsonRecord): ToolPreview {
-  const content = clip(stringValue(data.content) ?? "", DETAIL_TEXT_LIMIT);
+  const content = clean(stringValue(data.content) ?? "");
   if (content.length === 0) {
     return { kind: "none" };
   }
@@ -235,7 +229,7 @@ function memoryPreview(data: JsonRecord): ToolPreview {
   return {
     kind: "text",
     title: stringValue(target?.title),
-    text: clip(content, DETAIL_TEXT_LIMIT),
+    text: clean(content),
     memoryId: positiveId(target?.memory_id) ?? positiveId(data.memory_id),
   };
 }
@@ -262,7 +256,7 @@ function filePreview(data: JsonRecord): ToolPreview {
   return {
     kind: "text",
     title: stringValue(data.file_name) ?? stringValue(data.raw_file_path),
-    text: clip(content, DETAIL_TEXT_LIMIT),
+    text: clean(content),
   };
 }
 
@@ -276,14 +270,14 @@ function grepPreview(data: JsonRecord): ToolPreview {
           {
             label: `#${chunk}`,
             title: null,
-            excerpt: clip(excerpt, HIT_EXCERPT_LIMIT),
+            excerpt: clean(excerpt),
           },
         ]
       : [];
   });
   return {
     kind: "excerpts",
-    items: items.slice(0, MAX_PREVIEW_ITEMS),
+    items,
     total: items.length,
   };
 }
@@ -307,7 +301,7 @@ function imagePreview(data: JsonRecord): ToolPreview {
     title: stringValue(data.file_name) ?? stringValue(data.raw_file_path),
     thumbnail: readThumbnail(data.thumbnail),
     status,
-    text: clip(text, DETAIL_TEXT_LIMIT),
+    text: clean(text),
   };
 }
 
@@ -333,7 +327,7 @@ function knowledgePreview(data: JsonRecord): ToolPreview {
       items.push({
         label,
         title: titleKey ? stringValue(row[titleKey]) : null,
-        excerpt: clip(excerpt, HIT_EXCERPT_LIMIT),
+        excerpt: clean(excerpt),
         memoryId: label === "memory" ? positiveId(row.memory_id) : null,
       });
     }
@@ -347,7 +341,7 @@ function knowledgePreview(data: JsonRecord): ToolPreview {
   }
   return {
     kind: "excerpts",
-    items: items.slice(0, MAX_PREVIEW_ITEMS),
+    items,
     total: items.length,
   };
 }
@@ -366,7 +360,7 @@ function historyPreview(data: JsonRecord): ToolPreview {
       stringValue(data.conversation_title) ??
       stringValue(data.role) ??
       null,
-    text: clip(content, DETAIL_TEXT_LIMIT),
+    text: clean(content),
   };
 }
 
@@ -380,14 +374,14 @@ function historyGrepPreview(data: JsonRecord): ToolPreview {
           {
             label: `#${id}`,
             title: stringValue(match.conversation_title),
-            excerpt: clip(excerpt, HIT_EXCERPT_LIMIT),
+            excerpt: clean(excerpt),
           },
         ]
       : [];
   });
   return {
     kind: "excerpts",
-    items: items.slice(0, MAX_PREVIEW_ITEMS),
+    items,
     total: items.length,
   };
 }
@@ -403,7 +397,7 @@ function timelinePreview(data: JsonRecord): ToolPreview {
         {
           label: stringValue(event.kind) ?? "event",
           title: null,
-          excerpt: clip(excerpt, HIT_EXCERPT_LIMIT),
+          excerpt: clean(excerpt),
           memoryId:
             stringValue(event.kind) === "memory"
               ? positiveId(event.memory_id)
@@ -417,7 +411,7 @@ function timelinePreview(data: JsonRecord): ToolPreview {
   }
   return {
     kind: "excerpts",
-    items: items.slice(0, MAX_PREVIEW_ITEMS),
+    items,
     total: items.length,
   };
 }
@@ -448,7 +442,7 @@ function genericPreview(data: JsonRecord): ToolPreview {
     }
     const scalar = scalarText(value);
     if (scalar !== null) {
-      fields.push({ key, value: clip(scalar, FIELD_VALUE_LIMIT) });
+      fields.push({ key, value: clean(scalar) });
       continue;
     }
     if (Array.isArray(value)) {

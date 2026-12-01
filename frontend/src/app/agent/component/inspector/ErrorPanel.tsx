@@ -1,5 +1,5 @@
 import { Icon } from "../../../component/Icon";
-import { formatArgumentValue } from "../../../chat/format";
+import { fullValueText } from "../../../chat/tool-raw";
 import { useI18n, type TranslationKey } from "../../../i18n";
 import { textField } from "../../trace";
 import type { PanelProps } from "./common";
@@ -78,7 +78,7 @@ export function ToolErrorPanel({ item }: PanelProps) {
             {argumentEntries.map(([key, value]) => (
               <div key={key}>
                 <dt>{key}</dt>
-                <dd>{formatArgumentValue(value)}</dd>
+                <dd>{fullValueText(value)}</dd>
               </div>
             ))}
           </dl>

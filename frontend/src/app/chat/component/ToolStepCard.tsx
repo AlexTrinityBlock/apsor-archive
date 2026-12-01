@@ -6,6 +6,7 @@ import { MemoryReferenceCopy } from "../../component/memory/MemoryReferenceCopy"
 import { useI18n, type Translate } from "../../i18n";
 import { memoryReference } from "../../../lib/memory-reference";
 import { formatArgumentValue } from "../format";
+import { fullValueText } from "../tool-raw";
 import type { ResourceMeta, ToolResultMeta } from "../types";
 import {
   buildToolPreview,
@@ -21,6 +22,7 @@ import { MemoryStepCard } from "./MemoryStepCard";
 import { PlotBlock } from "./PlotBlock";
 import { PlotSummary } from "./PlotSummary";
 import { ResourceCard } from "./ResourceCard";
+import { ToolFullRecord } from "./ToolFullRecord";
 import { isToolFailure, toolStatusLabel, toolStatusTone } from "./status";
 import { CompanionLoreTrace } from "../../companion/component/CompanionLoreTrace";
 import { FileThumbnail } from "../../viewer/component/FileThumbnail";
@@ -99,9 +101,7 @@ function HitList({ hits }: { readonly hits: readonly ToolPreviewHit[] }) {
               </code>
             ) : null}
             {hit.excerpt ? (
-              <p className="chat-tool-step__excerpt">
-                {clipText(hit.excerpt, 200)}
-              </p>
+              <p className="chat-tool-step__excerpt">{hit.excerpt}</p>
             ) : null}
           </li>
         );
@@ -213,9 +213,7 @@ function ExcerptList({
             {item.title ? <span>{item.title}</span> : null}
             {item.memoryId ? <MemoryReferenceCopy memoryId={item.memoryId} /> : null}
           </div>
-          <p className="chat-tool-step__excerpt">
-            {clipText(item.excerpt, 220)}
-          </p>
+          <p className="chat-tool-step__excerpt">{item.excerpt}</p>
         </li>
       ))}
     </ul>
@@ -324,6 +322,12 @@ function ImagePreview({
         </span>
       </p>
       {visible ? <p className="chat-tool-step__text">{visible}</p> : null}
+      {preview.text.trim().length > visible.length ? (
+        <details className="chat-tool-step__more">
+          <summary>{t("chat.timeline.fullPreview")}</summary>
+          <p className="chat-tool-step__text">{preview.text}</p>
+        </details>
+      ) : null}
     </section>
   );
 }
@@ -586,7 +590,7 @@ function GenericToolStepCard({
         {argumentsList.map(([key, value]) => (
           <div key={key}>
             <dt>{key}</dt>
-            <dd>{formatArgumentValue(value)}</dd>
+            <dd>{fullValueText(value)}</dd>
           </div>
         ))}
       </dl>
@@ -700,9 +704,11 @@ function GenericToolStepCard({
           {failed && meta.detail ? (
             <div className="chat-tool-step__error-detail">
               <strong>{t("chat.timeline.errorDetail")}</strong>
-              <p>{clipText(meta.detail, 800)}</p>
+              <p>{meta.detail}</p>
             </div>
           ) : null}
+
+          <ToolFullRecord raw={meta.rawResult} data={meta.data} />
         </div>
       </details>
     </article>

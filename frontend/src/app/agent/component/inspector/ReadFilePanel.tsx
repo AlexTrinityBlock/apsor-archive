@@ -1,4 +1,3 @@
-import { truncate } from "../../../../lib/format";
 import { libraryFileUrl } from "../../../../lib/library-url";
 import { CopyButton } from "../../../component/CopyButton";
 import { useI18n } from "../../../i18n";
@@ -32,7 +31,8 @@ function chunksOf(data: Record<string, unknown> | null): ChunkRecord[] {
       index: numberField(record, "chunk"),
       chars: numberField(record, "char_count"),
       tokens: numberField(record, "token_count"),
-      excerpt: excerpt.length > 520 ? `${truncate(excerpt, 520)}` : excerpt,
+      // The inspector shows the whole recorded chunk text; the panel scrolls.
+      excerpt: content.length > 0 ? content : excerpt,
       content,
     };
   });

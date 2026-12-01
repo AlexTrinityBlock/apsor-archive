@@ -57,6 +57,8 @@ export interface TraceItem {
   readonly text: string | null;
   readonly createdAt: string | null;
   readonly live: boolean;
+  /** The complete stored tool result text; absent until the entry is saved. */
+  readonly rawResult?: string | null;
 }
 
 export interface TerminalTrace {
@@ -231,6 +233,7 @@ function mergeToolResult(item: TraceItem, info: ToolResultInfo): TraceItem {
     detail: meta.detail,
     resource: meta.resource ?? item.resource,
     entryId: item.entryId ?? info.entry.id,
+    rawResult: meta.rawResult ?? null,
   };
 }
 
@@ -295,6 +298,7 @@ function buildPersistedTrace(entries: readonly AgentEntrySchema[]): PersistedTra
       text: null,
       createdAt: entry.created_at,
       live: false,
+      rawResult: info.meta.rawResult ?? null,
     });
   }
 
@@ -611,11 +615,13 @@ export function stringList(value: unknown): string[] {
   });
 }
 
-/** A short text excerpt with a stable fallback. */
+/**
+ * The first present text field, complete. The inspector is an expanded view,
+ * so it never shortens what the result recorded; its panels scroll instead.
+ */
 export function excerptOf(
   record: JsonRecord | null,
   keys: readonly string[],
-  limit = 420,
 ): string {
   if (!record) {
     return "";
@@ -623,7 +629,7 @@ export function excerptOf(
   for (const key of keys) {
     const value = recordText(record, key);
     if (value) {
-      return value.length > limit ? `${value.slice(0, limit - 1).trimEnd()}…` : value;
+      return value;
     }
   }
   return "";

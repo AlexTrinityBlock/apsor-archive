@@ -220,6 +220,10 @@ export const chat = {
     usageReasoning: "reasoning",
     thinking: "Thinking",
     thinkingTokens: "{count} reasoning tokens",
+    thinkingTruncated:
+      "Truncated when saved: {omitted} of {original} characters omitted.",
+    thinkingTruncatedUnknown:
+      "Truncated when saved: the omitted length was not recorded.",
     thoughtFor: "Thought for {duration}",
     durationSeconds: "{seconds}s",
     durationMinutes: "{minutes}m {seconds}s",
@@ -346,6 +350,17 @@ export const chat = {
     pageCapturedEntry: "Page context captured · entry #{id}",
     thinking: "Thinking…",
   },
+  fullRecord: {
+    result: "Full result as the agent received it",
+    chars: "{count} chars",
+    resultPending: "The complete result appears here once this step is saved.",
+    record: "Structured record (JSON)",
+    recordNote: "The interface record saved with this step, in full.",
+    truncatedCounted:
+      "Truncated when saved: {omitted} of {original} characters omitted (limit {limit}).",
+    truncatedUnknown:
+      "Truncated when saved: the omitted length was not recorded.",
+  },
   tool: {
     noArguments: "no arguments",
     awaitingResult: "awaiting result",
@@ -438,7 +453,6 @@ export const chat = {
     download: "Download PNG",
     dataTable: "Chart data",
     dataTableEmpty: "No tabular data is available for this chart.",
-    truncated: "Showing the first {shown} of {total} points.",
     zoomHint: "Scroll to zoom · drag to rotate",
     scrollHint: "Scroll sideways to see the whole chart",
     summaryTitle: "Title",
