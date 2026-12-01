@@ -647,6 +647,16 @@ instead of failing the provider call:
   (verbatim)">` (the latest user request copied exactly, line breaks kept,
   with the names of attached images). Both request parts are copied by code,
   never paraphrased, so a long task survives any number of compactions.
+- One character budget sizes the entry. In Settings → Agent runtime, root
+  drags two sliders: the total size (8,000–40,000 characters, default 25,000)
+  and the share kept word for word for the latest message (10–70%, default
+  40%, so 10,000 characters); the page shows the resulting character counts.
+  The rest is split evenly between the earlier requests and the summary. A
+  request that had to be shortened is marked `truncated="true"` next to its
+  entry number, and the assistant is told to read the full original from the
+  conversation history when the shortened meaning is unclear. Existing
+  compaction entries are never rewritten; a new budget applies to new
+  compactions only.
 - The same transaction writes compaction → page context (when the page is
   reattached) → user, so the model sees the summary before the new request.
 

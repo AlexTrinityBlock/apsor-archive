@@ -307,8 +307,8 @@ Agent 也可以调用只读的 `companion_action` 工具做出明确的手势。
 | `max_parallel_tools` | 6 | 1–24 |
 | `max_tool_result_chars` | 100,000 | 1,000–200,000 |
 | `max_page_context_chars` | 6,000 | 500–50,000 |
-| `max_compaction_summary_chars` | 6,000 | 1,000–20,000 |
-| `max_compaction_last_user_chars` | 4,000 | 500–10,000 |
+| `compaction_budget_chars` | 25,000 | 8,000–40,000；一个压缩条目的总字符数 |
+| `compaction_last_user_percent` | 40 | 10–70；此预算中逐字保留最新用户请求的比例（默认 10,000 字符）；其余由较早请求列表与摘要平分 |
 | `compaction_prompt` | 内置模板 | 1–20,000 个字符；必须包含 `{max_output_tokens}` |
 | `compaction_max_output_tokens` | 2,600 | 256–16,384 |
 | `model_escalation_enabled` | `true` | 布尔值 |

@@ -5,6 +5,13 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.module.agent.domain.agent_domain import (
+    MAX_COMPACTION_BUDGET_CHARS,
+    MAX_COMPACTION_LAST_USER_PERCENT,
+    MIN_COMPACTION_BUDGET_CHARS,
+    MIN_COMPACTION_LAST_USER_PERCENT,
+)
+
 AgentSettingsSource = Literal["database", "default"]
 
 
@@ -22,8 +29,15 @@ class AgentSettingsValuesSchema(BaseModel):
     max_parallel_tools: int = Field(ge=1, le=24)
     max_tool_result_chars: int = Field(ge=1_000, le=200_000)
     max_page_context_chars: int = Field(ge=500, le=50_000)
-    max_compaction_summary_chars: int = Field(ge=1_000, le=20_000)
-    max_compaction_last_user_chars: int = Field(ge=500, le=10_000)
+    # One compaction entry's character budget and the share (percent) of it
+    # kept verbatim for the latest user request; the remainder is split evenly
+    # between the earlier-request log and the summary.
+    compaction_budget_chars: int = Field(
+        ge=MIN_COMPACTION_BUDGET_CHARS, le=MAX_COMPACTION_BUDGET_CHARS
+    )
+    compaction_last_user_percent: int = Field(
+        ge=MIN_COMPACTION_LAST_USER_PERCENT, le=MAX_COMPACTION_LAST_USER_PERCENT
+    )
     # Operator-editable instruction text for the deterministic compaction entry.
     # The placeholder invariant is enforced by AgentRuntimeConfig so a bad
     # template becomes 422 compaction_prompt_invalid instead of a generic

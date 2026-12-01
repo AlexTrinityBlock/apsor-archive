@@ -24,6 +24,7 @@ from app.module.agent.domain.agent_domain import (
     KIND_TOOL_RESULT,
     KIND_USER,
     MAX_COMPACTION_LAST_USER_CHARS,
+    MAX_COMPACTION_REQUESTS_CHARS,
     MAX_COMPACTION_SUMMARY_CHARS,
     EntryDraft,
     ProviderContext,
@@ -50,15 +51,20 @@ MAX_COMPACTION_CARRY_CHARS = 1_200
 MAX_SUMMARY_ITEMS = 40
 # The latest user request is copied verbatim by code (whitespace and line breaks
 # kept) into every compaction, so a long task survives any number of
-# compactions. It is cut only past the runtime ``max_compaction_last_user_chars``
-# (default 4,000, up to 10,000), with an explicit ``[truncated]`` marker.
+# compactions. It is cut only past the runtime latest-request share of the
+# compaction budget (default 10,000 characters), with an explicit
+# ``[truncated]`` marker and ``truncated="true"`` on the element, whose
+# ``entry_id`` names the full original in the conversation history.
 LATEST_USER_REQUEST_LABEL = "Latest user request (verbatim)"
 # Every earlier user request since the last reset is listed in order, one
-# bounded line each. The per-request cap shrinks step by step until the list
-# fits its budget; only when even the smallest cap cannot fit are middle
-# requests folded into one counted ``<omitted_requests>`` element (the first
-# request, which usually states the goal, and the newest ones always stay).
-MAX_USER_REQUESTS_CHARS = 6_000
+# bounded line each, within the runtime request-log share of the compaction
+# budget (default 7,500 characters). The per-request cap shrinks step by step
+# until the list fits; a clipped request carries ``truncated="true"`` next to
+# its ``entry_id``. Only when even the smallest cap cannot fit are middle
+# requests folded into one counted ``<omitted_requests>`` element naming the
+# first and last folded entry ids (the first request, which usually states the
+# goal, and the newest ones always stay).
+MAX_USER_REQUESTS_CHARS = MAX_COMPACTION_REQUESTS_CHARS
 USER_REQUEST_ITEM_CAPS = (300, 200, 120, 60)
 CHARS_PER_ESTIMATED_TOKEN = 3
 # The catalog chars-per-token ratio describes English-heavy text. One CJK code
@@ -88,7 +94,8 @@ _CJK_CODE_RANGES = (
 # remaining characters on the carry line and the summary items.
 _COMPACTION_ENVELOPE_CHARS = len("<compaction><summary></summary></compaction>")
 _LAST_USER_ENVELOPE_CHARS = len(
-    f"<last_user_input{attributes({'label': LATEST_USER_REQUEST_LABEL, 'entry_id': 10**19})}>"
+    "<last_user_input"
+    f"{attributes({'label': LATEST_USER_REQUEST_LABEL, 'entry_id': 10**19, 'truncated': True})}>"
     "</last_user_input>"
 )
 # The operator-editable compaction template is a closed vocabulary. Literal
@@ -376,6 +383,7 @@ def build_compaction_draft(
     auto: bool,
     max_summary_chars: int = MAX_COMPACTION_SUMMARY_CHARS,
     max_last_user_chars: int = MAX_COMPACTION_LAST_USER_CHARS,
+    max_requests_chars: int = MAX_COMPACTION_REQUESTS_CHARS,
     target_tokens: int | None = None,
     chars_per_token: float = CHARS_PER_ESTIMATED_TOKEN,
     request_log: Sequence[TranscriptEntry] | None = None,
@@ -390,8 +398,11 @@ def build_compaction_draft(
     past earlier compaction boundaries, so a request made before an earlier
     compaction is never lost.
 
-    The summary and carried latest-request caps come from the active runtime
-    config snapshot; the defaults keep the pure builder usable in isolation.
+    The summary, request-log, and latest-request caps come from the active
+    runtime config snapshot (one compaction budget split by
+    ``split_compaction_budget``); the defaults keep the pure builder usable in
+    isolation. A clipped request is marked ``truncated="true"`` next to its
+    ``entry_id`` so the model can read the full original from the history.
 
     ``target_tokens`` is the output budget used by the overflow ladder. When it
     is set, whole items are kept newest-first until the rendered entry fits the
@@ -420,16 +431,17 @@ def build_compaction_draft(
         )
         requests_block, listed = _requests_block(
             earlier_requests,
-            MAX_USER_REQUESTS_CHARS,
+            max_requests_chars,
         )
     else:
         _validate_positive_int("target_tokens", target_tokens)
         _validate_chars_per_token(chars_per_token)
         budget_chars = _char_budget(target_tokens, chars_per_token)
         summary_cap = min(max_summary_chars, budget_chars)
+        # The latest request has its own share of the budget and is not tied
+        # to the summary cap.
         carry_cap = min(
             max_last_user_chars,
-            summary_cap,
             max(
                 0,
                 budget_chars
@@ -442,13 +454,17 @@ def build_compaction_draft(
             if last_user_entry is not None
             else ""
         )
-        last_block = _last_user_block(last_user_entry, last_user_text)
+        last_block = _last_user_block(
+            last_user_entry,
+            last_user_text,
+            truncated=_was_clipped(last_user_entry, last_user_text),
+        )
         # The request list may take at most half of what the carried request
         # leaves; the summary items share the rest.
         room = max(0, budget_chars - len(_compaction_content("", last_block, "")))
         requests_block, listed = _requests_block(
             earlier_requests,
-            min(MAX_USER_REQUESTS_CHARS, room // 2),
+            min(max_requests_chars, room // 2),
         )
         selected, summary = _bounded_summary(
             compactable,
@@ -458,7 +474,11 @@ def build_compaction_draft(
             summary_cap=summary_cap,
         )
 
-    last_block = _last_user_block(last_user_entry, last_user_text)
+    last_block = _last_user_block(
+        last_user_entry,
+        last_user_text,
+        truncated=_was_clipped(last_user_entry, last_user_text),
+    )
     return EntryDraft(
         kind=KIND_COMPACTION,
         messages=[
@@ -491,12 +511,28 @@ def _compaction_content(summary: str, last_block: str, requests_block: str) -> s
     )
 
 
-def _last_user_block(entry: TranscriptEntry | None, text: str) -> str:
-    """Render the labelled, verbatim latest user request."""
+def _last_user_block(
+    entry: TranscriptEntry | None,
+    text: str,
+    *,
+    truncated: bool = False,
+) -> str:
+    """Render the labelled, verbatim latest user request.
+
+    A clipped request adds ``truncated="true"``; its ``entry_id`` is where the
+    full original can be read.
+    """
     if entry is None or not text:
         return ""
-    label = attributes({"label": LATEST_USER_REQUEST_LABEL, "entry_id": entry.id})
-    return f"<last_user_input{label}>{xml_text(text)}</last_user_input>"
+    values: dict[str, object] = {"label": LATEST_USER_REQUEST_LABEL, "entry_id": entry.id}
+    if truncated:
+        values["truncated"] = True
+    return f"<last_user_input{attributes(values)}>{xml_text(text)}</last_user_input>"
+
+
+def _was_clipped(entry: TranscriptEntry | None, text: str) -> bool:
+    """Return whether ``text`` is shorter than the request it was copied from."""
+    return entry is not None and bool(text) and text != _request_text(entry)
 
 
 def _user_request_entries(
@@ -570,7 +606,13 @@ def _requests_block(
     smallest = lines[USER_REQUEST_ITEM_CAPS[-1]]
     for keep_newest in range(len(requests) - 2, -1, -1):
         omitted = len(requests) - 1 - keep_newest
-        kept = [smallest[0], f"<omitted_requests{attributes({'count': omitted})} />"]
+        folded = requests[1 : len(requests) - keep_newest]
+        span = {
+            "count": omitted,
+            "first_entry_id": folded[0].id,
+            "last_entry_id": folded[-1].id,
+        }
+        kept = [smallest[0], f"<omitted_requests{attributes(span)} />"]
         kept.extend(smallest[len(smallest) - keep_newest :] if keep_newest else [])
         block = _wrap_requests(len(requests), kept)
         if len(block) <= budget_chars:
@@ -581,8 +623,13 @@ def _requests_block(
 
 
 def _request_line(index: int, entry: TranscriptEntry, cap: int) -> str:
-    text = _clip_inline(_one_line(_request_text(entry)), cap)
-    return f"<request{attributes({'n': index, 'entry_id': entry.id})}>{xml_text(text)}</request>"
+    """Render one earlier request on one line; a clipped one says so."""
+    full = _one_line(_request_text(entry))
+    text = _clip_inline(full, cap)
+    values: dict[str, object] = {"n": index, "entry_id": entry.id}
+    if text != full:
+        values["truncated"] = True
+    return f"<request{attributes(values)}>{xml_text(text)}</request>"
 
 
 def _wrap_requests(count: int, lines: Sequence[str]) -> str:

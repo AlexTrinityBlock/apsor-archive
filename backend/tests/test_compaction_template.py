@@ -682,7 +682,7 @@ def test_build_compaction_draft_target_tokens_caps_the_carry_line() -> None:
         target_tokens=100,
     )
     content = draft.messages[0]["content"]
-    carried = content.split('entry_id="3">', 1)[1].split(
+    carried = content.split('entry_id="3" truncated="true">', 1)[1].split(
         "</last_user_input>",
         1,
     )[0]

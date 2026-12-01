@@ -132,12 +132,16 @@ export const settings = {
     fieldCleanupIntervalUnit: "秒",
     fieldCleanupIntervalHint:
       "Worker 检查过期暂存图片的频率。默认 900 秒。",
-    fieldSummaryCharsLabel: "摘要字符数",
-    fieldSummaryCharsUnit: "字符",
-    fieldSummaryCharsHint: "保留给折叠轮次摘要的大小。",
-    fieldLastUserCharsLabel: "最后用户输入字符数",
-    fieldLastUserCharsUnit: "字符",
-    fieldLastUserCharsHint: "完整保留的最近一条用户消息。",
+    compactionBudgetLabel: "长对话的摘要大小",
+    compactionBudgetValue: "{chars} 个字符",
+    compactionBudgetHint:
+      "长对话被浓缩时，整份摘要最多可占用的空间。{min} 至 {max} 个字符；默认 {default}。",
+    compactionShareLabel: "保留给最新消息的空间",
+    compactionShareValue: "{percent}% · {chars} 个字符",
+    compactionShareHint:
+      "这份空间中，逐字保留最新一条消息的比例。{min}% 至 {max}%；默认 {default}%。",
+    compactionBudgetSummary:
+      "长对话被浓缩时，最新一条消息最多逐字保留 {latest} 个字符。之前的请求可用 {requests} 个字符，对话摘要可用 {summary} 个字符。超出的部分会被截短并加上标记，助手可以查回完整原文。",
     fieldCompactionMaxOutputLabel: "压缩输出上限",
     fieldCompactionMaxOutputUnit: "令牌",
     fieldCompactionMaxOutputHint:

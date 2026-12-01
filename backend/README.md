@@ -614,8 +614,8 @@ replacement rather than a patch.
 | `max_parallel_tools` | 6 | 1–24; `<= max_tool_calls_per_turn` |
 | `max_tool_result_chars` | 100,000 | 1,000–200,000 |
 | `max_page_context_chars` | 6,000 | 500–50,000 |
-| `max_compaction_summary_chars` | 6,000 | 1,000–20,000 |
-| `max_compaction_last_user_chars` | 4,000 | 500–10,000 |
+| `compaction_budget_chars` | 25,000 | 8,000–40,000; total characters of one compaction entry |
+| `compaction_last_user_percent` | 40 | 10–70; share of that budget kept verbatim for the latest user request (10,000 characters by default); the rest is split evenly between the earlier-request log and the summary |
 | `compaction_prompt` | built-in template | 1–20,000 characters; must contain `{max_output_tokens}`; only the documented placeholders |
 | `compaction_max_output_tokens` | 2,600 | 256–16,384 |
 | `model_escalation_enabled` | `true` | boolean |
@@ -672,13 +672,20 @@ The user's requests are carried mechanically, never paraphrased.
 `<user_requests>` lists every earlier user request since the newest reset, in
 order and across earlier compaction boundaries, one whitespace-collapsed line
 each; the per-request cap shrinks from 300 to 60 characters until the list fits
-6,000 characters, and only then are middle requests folded into one counted
-`<omitted_requests>` (the first and newest stay). `<last_user_input>` is the
-latest request copied verbatim (line breaks kept) with the names of attached
-chat images, clipped with `[truncated]` only past
-`max_compaction_last_user_chars`. The summary is clipped by
-`max_compaction_summary_chars`; an earlier compaction contributes only its
-summary text. Entry `data` adds `user_request_entry_ids` and
+its share of the budget, and only then are middle requests folded into one
+counted `<omitted_requests count first_entry_id last_entry_id>` (the first and
+newest stay). `<last_user_input>` is the latest request copied verbatim (line
+breaks kept) with the names of attached chat images, clipped with
+`[truncated]` only past its share. One budget sizes the whole entry:
+`compaction_last_user_percent` of `compaction_budget_chars` goes to the latest
+request (10,000 of 25,000 characters by default), and the remainder is split
+evenly between the request log and the summary (7,500 each). A clipped
+`<request>` or `<last_user_input>` carries `truncated="true"` next to its
+`entry_id`, and the seeded Instructions tell the model to read that entry's
+full text from the conversation history (`history_message` reads any entry of
+the current conversation by id) when the clipped meaning is unclear. Stored
+compaction entries are never rewritten; only new compactions use a changed
+budget. An earlier compaction contributes only its summary text. Entry `data` adds `user_request_entry_ids` and
 `user_request_count`. The same
 transaction writes compaction → page context (if the page is reattached) → user,
 all with one `commit_seq` and `by_run_id`. Older entries remain immutable but

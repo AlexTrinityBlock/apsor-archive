@@ -1249,6 +1249,7 @@ class AgentService:
                 auto=auto,
                 max_summary_chars=self.config.max_compaction_summary_chars,
                 max_last_user_chars=self.config.max_compaction_last_user_chars,
+                max_requests_chars=self.config.max_compaction_requests_chars,
                 request_log=request_log,
             )
         chars_per_token = self._chars_per_token()
@@ -1258,6 +1259,7 @@ class AgentService:
             auto=auto,
             max_summary_chars=self.config.max_compaction_summary_chars,
             max_last_user_chars=self.config.max_compaction_last_user_chars,
+            max_requests_chars=self.config.max_compaction_requests_chars,
             target_tokens=target_tokens,
             chars_per_token=chars_per_token,
             request_log=request_log,

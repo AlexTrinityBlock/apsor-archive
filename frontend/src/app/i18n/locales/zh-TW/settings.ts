@@ -132,12 +132,16 @@ export const settings = {
     fieldCleanupIntervalUnit: "秒",
     fieldCleanupIntervalHint:
       "Worker 檢查過期暫存圖片的頻率。預設 900 秒。",
-    fieldSummaryCharsLabel: "摘要字元數",
-    fieldSummaryCharsUnit: "字元",
-    fieldSummaryCharsHint: "保留給摺疊輪次摘要的大小。",
-    fieldLastUserCharsLabel: "最後使用者輸入字元數",
-    fieldLastUserCharsUnit: "字元",
-    fieldLastUserCharsHint: "完整保留的最近一則使用者訊息。",
+    compactionBudgetLabel: "長對話的摘要大小",
+    compactionBudgetValue: "{chars} 個字元",
+    compactionBudgetHint:
+      "長對話被濃縮時，整份摘要最多可佔用的空間。{min} 至 {max} 個字元；預設 {default}。",
+    compactionShareLabel: "保留給最新訊息的空間",
+    compactionShareValue: "{percent}% · {chars} 個字元",
+    compactionShareHint:
+      "這份空間中，逐字保留最新一則訊息的比例。{min}% 至 {max}%；預設 {default}%。",
+    compactionBudgetSummary:
+      "長對話被濃縮時，最新一則訊息最多逐字保留 {latest} 個字元。先前的請求可用 {requests} 個字元，對話摘要可用 {summary} 個字元。超過的部分會被截短並加上標記，助理可以查回完整原文。",
     fieldCompactionMaxOutputLabel: "壓縮輸出上限",
     fieldCompactionMaxOutputUnit: "token",
     fieldCompactionMaxOutputHint:
