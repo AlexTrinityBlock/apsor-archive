@@ -314,7 +314,6 @@ export const chat = {
     lastUserInputEntry: "最後的使用者輸入 · 條目 {id}",
     summary: "摘要",
     copySummary: "複製摘要",
-    copySummaryTitle: "複製壓縮摘要",
     sourceModel: "摘要由輔助模型撰寫",
     sourceModelNamed: "摘要由輔助模型撰寫（{model}）",
     sourceMechanical: "機械式摘要（由程式產生）",
@@ -334,8 +333,7 @@ export const chat = {
     requestsOmitted: "為了放得下，中間有 {count} 則請求被省略。",
     requestsOmittedRange: "為了放得下，中間有 {count} 則請求（項目 {from}–{to}）被省略。",
     modelSees: "模型實際收到的完整內容（{count} 個字元）",
-    copyModelSees: "複製",
-    copyModelSeesTitle: "複製模型實際收到的完整內容",
+    copyModelSees: "複製模型實際收到的完整內容",
     cleared: "上下文已清除",
     resetLead: "較舊的對話紀錄仍保留在這裡，但不再傳送給模型。",
     resetNote:

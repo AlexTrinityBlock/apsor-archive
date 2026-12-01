@@ -1,10 +1,10 @@
 import { Badge } from "../../component/Badge";
-import { CopyButton } from "../../component/CopyButton";
 import { Icon } from "../../component/Icon";
 import type { AgentEntrySchema } from "../../generated-apis-types/schemas";
 import { useI18n, type Translate } from "../../i18n";
 import { isRecord, numberValue, stringValue, userText } from "../types";
 import { parseCompaction, type CompactionParts } from "./compaction-parts";
+import { FullTextBlock, LazyDetails } from "./ToolFullRecord";
 
 function unescapeXmlText(value: string): string {
   return value
@@ -288,49 +288,55 @@ function CompactionCard({ entry }: { readonly entry: AgentEntrySchema }) {
       ) : null}
 
       {parts.summary !== null ? (
-        <div className="context-card__summary-row">
-          <details className="context-card__details">
-            <summary>
+        <LazyDetails
+          className="context-card__details"
+          summary={
+            <>
               <span>
                 {t("chat.boundary.summary")}
                 {summaryTruncated ? ` · ${t("chat.boundary.truncated")}` : ""}
               </span>
               <Icon name="chevron-down" size={13} />
-            </summary>
-            <p className="context-card__summary">{parts.summary}</p>
-          </details>
-          <CopyButton
-            value={parts.summary}
-            label={t("chat.boundary.copySummary")}
-            title={t("chat.boundary.copySummaryTitle")}
-            className="context-card__summary-copy"
-          />
-        </div>
+            </>
+          }
+        >
+          {() => (
+            <FullTextBlock
+              text={parts.summary ?? ""}
+              label={t("chat.boundary.summary")}
+              copyLabel={t("chat.boundary.copySummary")}
+            />
+          )}
+        </LazyDetails>
       ) : (
         <p className="context-card__fallback">
           {t("chat.boundary.summaryFallback")}
         </p>
       )}
 
-      <div className="context-card__summary-row">
-        <details className="context-card__details">
-          <summary>
+      <LazyDetails
+        className="context-card__details"
+        summary={
+          <>
             <span>
               {t("chat.boundary.modelSees", {
                 count: formatNumber(raw.length),
               })}
             </span>
             <Icon name="chevron-down" size={13} />
-          </summary>
-          <pre className="context-card__raw">{raw}</pre>
-        </details>
-        <CopyButton
-          value={raw}
-          label={t("chat.boundary.copyModelSees")}
-          title={t("chat.boundary.copyModelSeesTitle")}
-          className="context-card__summary-copy"
-        />
-      </div>
+          </>
+        }
+      >
+        {() => (
+          <FullTextBlock
+            text={raw}
+            label={t("chat.boundary.modelSees", {
+              count: formatNumber(raw.length),
+            })}
+            copyLabel={t("chat.boundary.copyModelSees")}
+          />
+        )}
+      </LazyDetails>
     </article>
   );
 }

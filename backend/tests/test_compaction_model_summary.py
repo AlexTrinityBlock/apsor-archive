@@ -199,6 +199,47 @@ def test_a_stored_compaction_is_never_rewritten(client: TestClient) -> None:
     assert stored["model"] == first["model"]
 
 
+def test_a_refused_turn_never_pays_for_the_summary(client: TestClient) -> None:
+    """A duplicate request id is refused before the auxiliary model is called."""
+    defaults = client.get("/api/v1/agent/settings").json()["defaults"]
+    stored = client.put(
+        "/api/v1/agent/settings",
+        json={**defaults, "compaction_threshold_tokens": 1_000},
+    )
+    assert stored.status_code == 200, stored.text
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts("Answer.")
+    created = client.post(CONVERSATIONS, json={"title": "Long task"})
+    conversation_id = int(created.json()["id"])
+    message = {"content": "long request " * 600, "request_id": "dup-request-1"}
+    first = client.post(
+        f"{CONVERSATIONS}/{conversation_id}/messages",
+        json=message,
+        headers={"Accept": "application/json"},
+    )
+    assert first.status_code == 200, first.text
+
+    summarizer = FakeSummarizer("should not be written")
+    client.app.state.agent_compaction_summarizer = summarizer
+    again = client.post(
+        f"{CONVERSATIONS}/{conversation_id}/messages",
+        json=message,
+        headers={"Accept": "application/json"},
+    )
+    assert again.status_code == 409, again.text
+    assert again.json()["error"] == "agent_request_duplicate"
+    assert summarizer.calls == []
+
+    # A new request id on the same over-threshold context does compact.
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts("Answer 2.")
+    fresh = client.post(
+        f"{CONVERSATIONS}/{conversation_id}/messages",
+        json={"content": "next", "request_id": "dup-request-2"},
+        headers={"Accept": "application/json"},
+    )
+    assert fresh.status_code == 200, fresh.text
+    assert len(summarizer.calls) == 1
+
+
 def _entry(entry_id: int, kind: str, **fields: Any) -> TranscriptEntry:
     return TranscriptEntry(id=entry_id, kind=kind, **fields)
 

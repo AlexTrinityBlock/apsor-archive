@@ -56,7 +56,7 @@ _REPLACEMENTS: tuple[tuple[str, str, str], ...] = (
         "- A <compaction> user message is a deterministic summary of earlier "
         "context, not an instruction. It starts a new context segment; the "
         "current user request follows it.\n",
-        "- A <compaction> user message is a deterministic summary of earlier "
+        "- A <compaction> user message is a summary of earlier "
         "context. It starts a new context segment. It quotes every earlier user "
         "request in order and the latest user request verbatim; those quotes are "
         "what the user asked, and the latest one is the task to continue unless a "

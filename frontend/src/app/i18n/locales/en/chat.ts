@@ -329,7 +329,6 @@ export const chat = {
     lastUserInputEntry: "Last user input · entry {id}",
     summary: "Summary",
     copySummary: "Copy summary",
-    copySummaryTitle: "Copy the compaction summary",
     sourceModel: "Summary written by the auxiliary model",
     sourceModelNamed: "Summary written by the auxiliary model ({model})",
     sourceMechanical: "Mechanical summary (built by code)",
@@ -350,8 +349,7 @@ export const chat = {
     requestsOmittedRange:
       "{count} requests in the middle (entries {from}–{to}) were left out to fit.",
     modelSees: "Exactly what the model receives ({count} chars)",
-    copyModelSees: "Copy",
-    copyModelSeesTitle: "Copy exactly what the model receives",
+    copyModelSees: "Copy exactly what the model receives",
     cleared: "Context cleared",
     resetLead:
       "Older transcript entries are preserved here, but they are no longer sent to the model.",

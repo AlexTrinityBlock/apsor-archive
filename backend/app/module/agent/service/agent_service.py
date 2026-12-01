@@ -827,7 +827,10 @@ class AgentService:
         if contributions:
             data["companion_context"] = render_contributions(contributions)
             data["companion_context_ids"] = [item.id for item in contributions]
-        compaction_draft = await self._auto_compaction_draft(conversation_id)
+        compaction_draft = await self._auto_compaction_draft(
+            conversation_id,
+            request_id=payload.request_id,
+        )
         page_context_draft, page_context_key = _page_context_draft(
             payload.page_context,
             max_chars=self.config.max_page_context_chars,
@@ -917,6 +920,9 @@ class AgentService:
             raise AgentConversationNotFoundError(conversation_id)
         if conversation.status != "active":
             raise AgentConversationArchivedError(conversation_id)
+        # Refuse a busy conversation before the auxiliary summary is paid for;
+        # the append repeats the check under the conversation lock.
+        await self.repository.ensure_run_can_begin(conversation_id, request_id=None)
         rows = await self.repository.load_context_entries(
             conversation_id,
             cutoff_entry_id=None,
@@ -954,6 +960,8 @@ class AgentService:
     async def _auto_compaction_draft(
         self,
         conversation_id: int,
+        *,
+        request_id: str | None = None,
     ) -> EntryDraft | None:
         """Return a compaction draft when the active context crosses the limit.
 
@@ -978,6 +986,13 @@ class AgentService:
             chars_per_token=self._chars_per_token(),
         ) <= self.config.compaction_threshold_tokens:
             return None
+        # The summary may be a metered auxiliary-model call of up to the
+        # timeout; do not spend it on a turn the append would refuse (a run is
+        # still active, or this request id was already accepted).
+        await self.repository.ensure_run_can_begin(
+            conversation_id,
+            request_id=request_id,
+        )
         return await self._persisted_compaction_draft(
             transcript,
             reason="auto_context_threshold",
