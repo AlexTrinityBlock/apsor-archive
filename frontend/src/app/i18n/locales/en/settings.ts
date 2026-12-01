@@ -625,7 +625,8 @@ export const settings = {
     cancelButton: "Stop rebuilding",
     paused: "Paused: {reason} Your old index is still in use.",
     pausedChatAllowance: "your AI chat allowance is used up.",
-    pausedEmbeddingAllowance: "your embedding allowance is used up.",
+    pausedEmbeddingAllowance:
+      "the allowance for preparing passages for search is used up.",
     pausedOther: "the rebuild could not continue.",
     resumeButton: "Continue",
     lastCompleted: "Last rebuild finished: {done} files rebuilt, {skipped} skipped.",
@@ -640,7 +641,7 @@ export const settings = {
       "Small passages, more of them per search. Finds answers most accurately; scored best in the family's 24-question test.",
     presetBalancedLabel: "Balanced",
     presetBalancedHint:
-      "The same small passages, fewer per search, so each answer uses fewer tokens. Switching from Recommended needs no rebuild.",
+      "The same small passages, fewer per search, so each answer costs less. Switching from Recommended needs no rebuild.",
     presetLegacyLabel: "Legacy",
     presetLegacyHint:
       "Large passages, as the archive used before. Files indexed the old way need no rebuild.",
@@ -667,7 +668,8 @@ export const settings = {
     confirmTitle: "Rebuild your file index?",
     estimating: "Estimating the work…",
     confirmFiles: "{files} files → about {chunks} passages",
-    confirmCalls: "About {calls} AI calls on your auxiliary model and {batches} embedding batches",
+    confirmCalls:
+      "About {calls} AI calls to write short passage notes and {batches} batches to prepare passages for search",
     confirmTime: "About {low}–{high} minutes; it uses your AI allowance",
     confirmLarge: "{count} very large files will be indexed without AI notes.",
     confirmNoAux:
@@ -691,6 +693,15 @@ export const settings = {
     statusPaused: "Paused",
     statusCancelling: "Stopping",
     loadReadingAria: "Reading the search index status",
+    shapeChangeNote:
+      "Saving this changes how files are cut into passages. Every account's existing files will show as out of date until that account rebuilds its index.",
+    resetConfirmTitle: "Restore the recommended settings?",
+    resetConfirmBody:
+      "Every account switches to the Recommended passage style. If the passage size changes, each account's existing files will need a rebuild.",
+    accountsConfirmTitle: "Queue rebuilds for every account?",
+    accountsConfirmBody:
+      "Each account with out-of-date files gets its own rebuild. It runs in the background and uses that account's AI allowance. Each account can stop its own rebuild from this tab.",
+    accountsConfirmStart: "Queue rebuilds",
     loadErrorTitle: "The search index status did not answer.",
   },
 };

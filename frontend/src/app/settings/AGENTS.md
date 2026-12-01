@@ -51,7 +51,7 @@ Settings does not own backend validation, generated API definitions, or global i
 - `component/SystemPromptPanel.tsx` — sortable prompt sections and their dialogs.
 - `component/FrequentlyUsedPromptsPanel.tsx` — saved prompt CRUD.
 - `component/ModelSettingsPanel.tsx` — read-only assignment view for the signed-in account.
-- `component/SearchIndexSection.tsx` / `component/file-index-utils.ts` — the Search index tab: this account's index status, rebuild confirm with estimate, progress polled every 2 s only while a job moves, pause/resume/cancel; the preset radios with an Advanced `<details>` (root edits, others read); and root's counts-only all-accounts table with rebuild-all.
+- `component/SearchIndexSection.tsx` / `component/file-index-utils.ts` — the Search index tab: this account's index status, rebuild confirm with estimate, progress polled every 2 s only while a job moves, pause/resume/cancel; the preset radios with an Advanced `<details>` (root edits, others read); and root's counts-only all-accounts table with rebuild-all. Restore-recommended and rebuild-all are confirmed actions, a shape change warns that every account's files go out of date, and the Advanced `<details>` keeps its own open state so typing a preset's values never collapses it.
 - `component/DiagnosticsPanel.tsx` — live health, stats, AI, vector, and reindex surfaces.
 - `component/MaintenancePanel.tsx` — access notes, version badge, and colophon.
 - `component/LanguagePanel.tsx` / `LanguagePanel.css` — immediate locale switching and its option grid.

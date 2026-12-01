@@ -3293,3 +3293,12 @@
     transition: none;
   }
 }
+
+.search-index__note--warn {
+  color: var(--accent-seal-deep);
+}
+
+.search-index__table td:nth-child(2) {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

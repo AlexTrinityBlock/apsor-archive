@@ -570,7 +570,7 @@ floor. `context_window_used_estimated_tokens` in the provider-only status block 
 conservative, not a provider-exact token count. Each
 result is clipped independently at that per-result cap with a visible
 `<truncated />` element (the XML stays well-formed); there is no turn-wide result budget or second summarization
-call. A 100,000-character cap spans roughly twenty-five 4,000-character chunks.
+call. A 100,000-character cap spans roughly twenty-five chunks of the 4,000-character `legacy` profile.
 These are runtime settings, not code constants; see **Agent runtime settings**
 above. Eligible tool calls start together and execute through `asyncio.gather`
 when parallel tools are enabled. Result persistence and `tool_end` order follow

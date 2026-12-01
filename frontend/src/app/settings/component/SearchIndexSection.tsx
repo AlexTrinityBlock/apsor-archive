@@ -87,8 +87,7 @@ function useInvalidateFileIndex(): () => Promise<void> {
 
 /** The Search index tab: this archive's status, the profile, and (root) all accounts. */
 export function SearchIndexSection() {
-  const { user } = useAuth();
-  const isRoot = user?.role === "root";
+  const { isRoot } = useAuth();
   return (
     <div className="search-index">
       <FileIndexStatusPanel />
@@ -132,7 +131,11 @@ function FileIndexStatusPanel() {
         toast.success(t("settings.fileIndex.startedToast"));
         await invalidate();
       },
-      onError,
+      onError: async (failure) => {
+        setError(apiErrorMessage(failure));
+        // A conflict means the status shown is stale (a job already exists).
+        await invalidate();
+      },
     },
   });
   const cancel = useCancelFileIndexRebuild({
@@ -160,7 +163,7 @@ function FileIndexStatusPanel() {
       </Panel>
     );
   }
-  if (statusQuery.isError || !status) {
+  if (!status) {
     return (
       <Panel
         title={<PanelTitle titleKey="settings.fileIndex.statusTitle" />}
@@ -204,10 +207,17 @@ function FileIndexStatusPanel() {
           onResume={() => resume.mutate({ jobId: job.id })}
         />
       ) : (
-        <IdleStatus status={status} busy={busy} onRebuild={() => setConfirming(true)} />
+        <IdleStatus
+          status={status}
+          busy={busy}
+          onRebuild={() => {
+            setError(null);
+            setConfirming(true);
+          }}
+        />
       )}
       {!isActiveJob(job) && status.last_job ? <LastJob job={status.last_job} /> : null}
-      {error ? (
+      {error && !confirming ? (
         <p className="settings-inline-error" role="alert">
           <Icon name="info" size={15} />
           <span>{error}</span>
@@ -216,8 +226,17 @@ function FileIndexStatusPanel() {
       {confirming ? (
         <RebuildConfirmDialog
           starting={start.isPending}
-          onClose={() => setConfirming(false)}
-          onConfirm={() => start.mutate({ data: { scope: "outdated" } })}
+          error={error}
+          onClose={() => {
+            setConfirming(false);
+            setError(null);
+          }}
+          onConfirm={() => {
+            if (!start.isPending) {
+              setError(null);
+              start.mutate({ data: { scope: "outdated" } });
+            }
+          }}
         />
       ) : null}
     </Panel>
@@ -314,6 +333,10 @@ function RebuildProgress({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
+        aria-valuetext={t("settings.fileIndex.progressFiles", {
+          done: formatNumber(done),
+          total: formatNumber(job.files_total),
+        })}
       >
         <span style={{ width: `${percent}%` }} />
       </div>
@@ -357,10 +380,12 @@ function LastJob({ job }: { readonly job: FileIndexRebuildJobSchema }) {
 
 function RebuildConfirmDialog({
   starting,
+  error,
   onClose,
   onConfirm,
 }: {
   readonly starting: boolean;
+  readonly error: string | null;
   readonly onClose: () => void;
   readonly onConfirm: () => void;
 }) {
@@ -436,6 +461,12 @@ function RebuildConfirmDialog({
       }
     >
       {body}
+      {error ? (
+        <p className="settings-inline-error" role="alert">
+          <Icon name="info" size={15} />
+          <span>{error}</span>
+        </p>
+      ) : null}
     </ConfirmDialog>
   );
 }
@@ -485,6 +516,10 @@ function PresetForm({
   const formId = useId();
   const [draft, setDraft] = useState<FileIndexDraft>(() => draftFromValues(settings.config));
   const [error, setError] = useState<string | null>(null);
+  // Uncontrolled after mount: typing values that happen to match a preset
+  // must not collapse the section under the user's cursor.
+  const [advancedOpen, setAdvancedOpen] = useState(settings.config.preset === "custom");
+  const [confirmingReset, setConfirmingReset] = useState(false);
 
   const onSaved = (message: TranslationKey) => async (next: FileIndexSettingsReadSchema) => {
     queryClient.setQueryData(getGetFileIndexSettingsQueryKey(), next);
@@ -501,7 +536,10 @@ function PresetForm({
   const reset = useResetFileIndexSettings({
     mutation: {
       onSuccess: onSaved("settings.fileIndex.resetToast"),
-      onError: (failure) => setError(apiErrorMessage(failure)),
+      onError: (failure) => {
+        setConfirmingReset(false);
+        setError(apiErrorMessage(failure));
+      },
     },
   });
 
@@ -511,10 +549,18 @@ function PresetForm({
   const ranges = fieldRanges(draft, settings.limits);
   const dirty = !draftEquals(draft, settings.config);
   const canSave = canEdit && dirty && Object.keys(errors).length === 0 && !saving;
+  const shapeChanged =
+    canEdit &&
+    (draft.chunk_unit !== settings.config.chunk_unit ||
+      draft.chunk_size.trim() !== String(settings.config.chunk_size) ||
+      draft.chunk_overlap.trim() !== String(settings.config.chunk_overlap));
 
   const choosePreset = (id: FileIndexPresetId) => {
     const preset = settings.presets.find((item) => item.id === id);
     setDraft((current) => (preset ? draftFromPreset(preset) : { ...current, preset: "custom" }));
+    if (id === "custom") {
+      setAdvancedOpen(true);
+    }
   };
   const editField = (field: FileIndexField | "chunk_unit", value: string) => {
     setDraft((current) => {
@@ -577,7 +623,11 @@ function PresetForm({
           ))}
         </fieldset>
 
-        <details className="search-index__advanced" open={draft.preset === "custom"}>
+        <details
+          className="search-index__advanced"
+          open={advancedOpen}
+          onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+        >
           <summary>{t("settings.fileIndex.advanced")}</summary>
           <fieldset className="search-index__fields runtime-grid" disabled={disabled}>
             <label className="runtime-field">
@@ -631,6 +681,13 @@ function PresetForm({
           </p>
         </details>
 
+        {shapeChanged && Object.keys(errors).length === 0 ? (
+          <p className="search-index__note search-index__note--warn" role="status">
+            <Icon name="info" size={14} />
+            <span>{t("settings.fileIndex.shapeChangeNote")}</span>
+          </p>
+        ) : null}
+
         {error ? (
           <p className="settings-inline-error" role="alert">
             {error}
@@ -643,7 +700,7 @@ function PresetForm({
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => reset.mutate()}
+              onClick={() => setConfirmingReset(true)}
               disabled={saving}
             >
               {t("settings.fileIndex.reset")}
@@ -654,6 +711,46 @@ function PresetForm({
           </div>
         ) : null}
       </form>
+      {confirmingReset ? (
+        <ConfirmDialog
+          eyebrow={t("settings.fileIndex.confirmEyebrow")}
+          title={t("settings.fileIndex.resetConfirmTitle")}
+          description={t("settings.fileIndex.resetConfirmBody")}
+          onClose={() => {
+            if (!reset.isPending) {
+              setConfirmingReset(false);
+            }
+          }}
+          actions={
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setConfirmingReset(false)}
+                disabled={reset.isPending}
+              >
+                {t("settings.fileIndex.confirmCancel")}
+              </Button>
+              <Button
+                type="button"
+                variant="ink"
+                size="sm"
+                onClick={() => {
+                  if (!reset.isPending) {
+                    reset.mutate();
+                  }
+                }}
+                disabled={reset.isPending}
+              >
+                {t("settings.fileIndex.reset")}
+              </Button>
+            </>
+          }
+        >
+          {null}
+        </ConfirmDialog>
+      ) : null}
     </Panel>
   );
 }
@@ -663,6 +760,7 @@ function FileIndexAccountsPanel() {
   const toast = useToast();
   const invalidate = useInvalidateFileIndex();
   const [error, setError] = useState<string | null>(null);
+  const [confirmingAll, setConfirmingAll] = useState(false);
   const accountsQuery = useListFileIndexAccountStatus({
     query: {
       refetchInterval: (query) =>
@@ -677,6 +775,7 @@ function FileIndexAccountsPanel() {
     mutation: {
       onSuccess: async (result) => {
         setError(null);
+        setConfirmingAll(false);
         toast.success(
           t("settings.fileIndex.accountsQueuedToast", {
             queued: formatNumber(result.queued),
@@ -686,7 +785,10 @@ function FileIndexAccountsPanel() {
         );
         await invalidate();
       },
-      onError: (failure) => setError(apiErrorMessage(failure)),
+      onError: (failure) => {
+        setConfirmingAll(false);
+        setError(apiErrorMessage(failure));
+      },
     },
   });
 
@@ -721,7 +823,10 @@ function FileIndexAccountsPanel() {
           type="button"
           variant="ghost"
           size="sm"
-          onClick={() => rebuildAll.mutate()}
+          onClick={() => {
+            setError(null);
+            setConfirmingAll(true);
+          }}
           disabled={rebuildAll.isPending}
         >
           <Icon name="ring" size={14} />
@@ -736,7 +841,18 @@ function FileIndexAccountsPanel() {
           {error}
         </p>
       ) : null}
-      {accountsQuery.isError ? (
+      {accountsQuery.isPending ? (
+        <div
+          className="runtime-loading"
+          role="status"
+          aria-busy="true"
+          aria-label={t("settings.fileIndex.loadReadingAria")}
+        >
+          <span className="settings-skeleton settings-skeleton--line" />
+          <span className="settings-skeleton settings-skeleton--line is-short" />
+        </div>
+      ) : null}
+      {accountsQuery.isError && !accountsQuery.data ? (
         <p className="settings-inline-error" role="alert">
           {apiErrorMessage(accountsQuery.error)}
         </p>
@@ -764,6 +880,46 @@ function FileIndexAccountsPanel() {
             </tbody>
           </table>
         </div>
+      ) : null}
+      {confirmingAll ? (
+        <ConfirmDialog
+          eyebrow={t("settings.fileIndex.confirmEyebrow")}
+          title={t("settings.fileIndex.accountsConfirmTitle")}
+          description={t("settings.fileIndex.accountsConfirmBody")}
+          onClose={() => {
+            if (!rebuildAll.isPending) {
+              setConfirmingAll(false);
+            }
+          }}
+          actions={
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setConfirmingAll(false)}
+                disabled={rebuildAll.isPending}
+              >
+                {t("settings.fileIndex.confirmCancel")}
+              </Button>
+              <Button
+                type="button"
+                variant="ink"
+                size="sm"
+                onClick={() => {
+                  if (!rebuildAll.isPending) {
+                    rebuildAll.mutate();
+                  }
+                }}
+                disabled={rebuildAll.isPending}
+              >
+                {t("settings.fileIndex.accountsConfirmStart")}
+              </Button>
+            </>
+          }
+        >
+          {null}
+        </ConfirmDialog>
       ) : null}
     </Panel>
   );
