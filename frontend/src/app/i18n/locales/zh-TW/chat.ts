@@ -443,6 +443,12 @@ export const chat = {
     previewError: "無法開啟這個資源",
     openInLibrary: "在知識庫開啟",
     updatedAt: "更新於 {time}",
+    tabsAria: "預覽檢視",
+    fullTextTab: "查看全文",
+    citationsTab: "引用",
+    noCitation: "代理沒有引用這個檔案中的段落。",
+    readExcerpt: "代理讀到的內容",
+    textPreviewAria: "文字預覽",
   },
   markdown: {
     imageOmitted: "對話紀錄中省略了圖片",

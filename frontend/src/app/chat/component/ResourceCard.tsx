@@ -41,6 +41,35 @@ const PRESENTED_LABEL_KEYS = {
 /** Code points kept for a presented memory's preview; CSS clamps it to two lines. */
 const MEMORY_PREVIEW_LIMIT = 160;
 
+/** Code points kept for a shown file's text preview; CSS clamps the sheet. */
+const FILE_TEXT_PREVIEW_LIMIT = 320;
+
+/** Which preview a presented file card paints. */
+export type PreviewMode = "thumbnail" | "image" | "pdf" | "text" | "tile";
+
+/**
+ * The preview order for a presented file: a PDF keeps its live first page
+ * (with the server thumbnail underneath), any other server thumbnail comes
+ * next, then an image's original, then the text read_file showed, and finally
+ * the type tile.
+ */
+export function previewMode(
+  kind: ViewerKind | null,
+  hasThumbnail: boolean,
+  hasText: boolean,
+): PreviewMode {
+  if (kind === "pdf") {
+    return "pdf";
+  }
+  if (hasThumbnail) {
+    return "thumbnail";
+  }
+  if (kind === "image") {
+    return "image";
+  }
+  return hasText ? "text" : "tile";
+}
+
 /**
  * A presented memory's preview text: whitespace collapsed and clipped by code
  * point (so CJK and emoji never split) with an ellipsis. Empty means none.
@@ -207,8 +236,67 @@ function ThumbnailImage({
   );
 }
 
+/**
+ * A paper sheet with the text read_file showed, for a file whose thumbnail is
+ * not ready yet (an older file before the backfill reaches it).
+ */
+function TextPreviewSheet({
+  text,
+  title,
+}: {
+  readonly text: string;
+  readonly title: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <span
+      className="chat-resource__thumb chat-resource__thumb--text"
+      role="img"
+      aria-label={t("chat.resource.textPreviewAria")}
+      title={title}
+    >
+      <span className="chat-resource__text-sheet">{text}</span>
+    </span>
+  );
+}
+
 /** Box ratio for an image card without a thumbnail, before its original loads. */
 const IMAGE_FRAME_RATIO = "4 / 3";
+
+/**
+ * An image without a thumbnail yet (older file or backfill pending): a fixed
+ * 4:3 frame reserves the final box, and the original fades in when decoded.
+ */
+function ImageOriginal({
+  fileId,
+  onFailed,
+}: {
+  readonly fileId: number;
+  readonly onFailed: () => void;
+}) {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <span
+      className="chat-resource__thumb chat-resource__thumb--image"
+      style={{ aspectRatio: IMAGE_FRAME_RATIO }}
+    >
+      {loaded ? null : (
+        <span className="chat-resource__thumb-loading" aria-hidden="true">
+          <Loader size={18} className="chat-resource__thumb-loader" />
+        </span>
+      )}
+      <img
+        className={loaded ? "chat-resource__thumb-full is-loaded" : "chat-resource__thumb-full"}
+        src={fileContentUrl(fileId)}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        onLoad={() => setLoaded(true)}
+        onError={onFailed}
+      />
+    </span>
+  );
+}
 
 /** The reserved A4 sheet a PDF card shows until page 1 is drawn. */
 function PdfPendingSheet() {
@@ -221,7 +309,8 @@ function PdfPendingSheet() {
 
 /**
  * Chooses the preview for one presented resource, in a fixed order:
- * server WebP thumbnail → image original → PDF page 1 → type tile. Every
+ * server WebP thumbnail → image original → PDF page 1 → read text → type
+ * tile. Every
  * branch reserves its final box up front, so loading never shifts the
  * transcript.
  */
@@ -234,16 +323,21 @@ function ResourceThumb({
 }) {
   const { t } = useI18n();
   const [failed, setFailed] = useState(false);
-  const [imageLoaded, setImageLoaded] = useState(false);
   const markFailed = useCallback(() => setFailed(true), []);
   const resourceId = resource.resourceId;
   const isImage = kind === "image" && resourceId !== null;
   const title = resource.title ?? t(RESOURCE_LABEL_KEYS[resource.resourceType]);
   const thumbnail = resource.resourceType === "file" ? resource.thumbnail : null;
+  const text =
+    resource.resourceType === "file"
+      ? memoryPreviewText(resource.excerpt, FILE_TEXT_PREVIEW_LIMIT)
+      : "";
+  const mode = previewMode(kind, thumbnail !== null, text.length > 0);
 
-  // Order: server thumbnail → original image → PDF page 1 → file tile. A
-  // thumbnail fixes the box size up front, so nothing below it can shift.
-  if (thumbnail !== null && resourceId !== null && kind !== "pdf" && !failed) {
+  // Order (see previewMode): PDF page 1 → server thumbnail → original image →
+  // read text → file tile. A thumbnail fixes the box size up front, so
+  // nothing below it can shift.
+  if (mode === "thumbnail" && thumbnail !== null && resourceId !== null && !failed) {
     if (kind === "image") {
       return (
         <ThumbnailImage
@@ -264,33 +358,7 @@ function ResourceThumb({
   }
 
   if (isImage && !failed) {
-    return (
-      // No thumbnail yet (older file or backfill pending): a fixed 4:3 frame
-      // reserves the final box, and the original fades in when decoded.
-      <span
-        className="chat-resource__thumb chat-resource__thumb--image"
-        style={{ aspectRatio: IMAGE_FRAME_RATIO }}
-      >
-        {imageLoaded ? null : (
-          <span className="chat-resource__thumb-loading" aria-hidden="true">
-            <Loader size={18} className="chat-resource__thumb-loader" />
-          </span>
-        )}
-        <img
-          className={
-            imageLoaded
-              ? "chat-resource__thumb-full is-loaded"
-              : "chat-resource__thumb-full"
-          }
-          src={fileContentUrl(resourceId)}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          onLoad={() => setImageLoaded(true)}
-          onError={() => setFailed(true)}
-        />
-      </span>
-    );
+    return <ImageOriginal fileId={resourceId} onFailed={markFailed} />;
   }
 
   let icon: IconName = RESOURCE_ICONS.file;
@@ -303,7 +371,14 @@ function ResourceThumb({
     resource.resourceType === "memory"
       ? t("chat.resource.memoryBadge")
       : thumbnailBadge(kind ?? "unsupported", resource.title);
-  const tile = <FileTile icon={icon} badge={badge} title={title} />;
+  // No picture (or it failed to load): the text read_file showed still tells
+  // the reader what the file is; the type tile is the last resort.
+  const fallback =
+    text.length > 0 ? (
+      <TextPreviewSheet text={text} title={title} />
+    ) : (
+      <FileTile icon={icon} badge={badge} title={title} />
+    );
 
   // A PDF shows its first page instead of a generic file tile. The lazy chunk
   // keeps pdf.js out of the transcript until a PDF is actually presented.
@@ -328,7 +403,7 @@ function ResourceThumb({
       );
     }
     if (failed) {
-      return tile;
+      return fallback;
     }
     // Without a thumbnail the fallback is the reserved A4 sheet, so the card
     // already has its final height while pdf.js loads.
@@ -339,7 +414,7 @@ function ResourceThumb({
     );
   }
 
-  return tile;
+  return fallback;
 }
 
 interface ResourceCardProps {
@@ -351,8 +426,10 @@ interface ResourceCardProps {
 /**
  * A presented file or memory as a compact preview bubble.
  *
- * Images and the first page of a PDF show a real preview; every other kind
- * uses a type tile. The whole bubble is the preview trigger, so the chat
+ * Every file kind shows its server thumbnail (a drawn snapshot for text,
+ * Markdown, and spreadsheets); images and PDFs also render the original. A
+ * file without a thumbnail yet shows the text read_file read, then a type
+ * tile. The whole bubble is the preview trigger, so the chat
  * transcript never needs to send the reader to another page just to recognise
  * what the agent presented.
  */

@@ -198,6 +198,10 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
   the same memory card. `present_resource` is therefore retired: new
   conversations no longer offer it, while conversations frozen on an earlier
   tools version keep it, and their tool steps still render the same card.
+  The card shows the file's thumbnail, or the text the agent just read while
+  no thumbnail is ready. Clicking it opens a preview with two tabs: **Full
+  text** (the default, the whole file) and **Citations** (the passage the
+  agent cited).
 
 An image is sent only when the assigned chat model can see images. The model
 catalog decides for a known model; an unknown model counts as able to see images
