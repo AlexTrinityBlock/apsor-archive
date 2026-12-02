@@ -27,6 +27,7 @@ import { Icon, type IconName } from "./Icon";
 import { RouteFallback } from "./RouteFallback";
 import { routeLabelKey, workspaceSegment } from "./route-title";
 import { useToast } from "./Toast";
+import { UserAvatar } from "./UserAvatar";
 import { BrandMark } from "./BrandMark";
 import { WorkModeFavicon } from "./WorkModeFavicon";
 
@@ -191,6 +192,8 @@ function pageClassName(pathname: string): string {
 }
 
 interface RailAccountIdentityProps {
+  readonly userId: number;
+  readonly avatarVersion: string | null | undefined;
   readonly username: string;
   readonly displayName: string;
   readonly isImpersonating: boolean;
@@ -204,6 +207,8 @@ interface RailAccountIdentityProps {
  * while impersonating, with a small reviewing marker.
  */
 function RailAccountIdentity({
+  userId,
+  avatarVersion,
   username,
   displayName,
   isImpersonating,
@@ -229,9 +234,12 @@ function RailAccountIdentity({
           })}
           title={t("core.impersonation.switchUserTitle")}
         >
-          <span className="rail-account__mark" aria-hidden="true">
-            {displayName.slice(0, 2).toUpperCase()}
-          </span>
+          <UserAvatar
+            className="rail-account__mark"
+            userId={userId}
+            version={avatarVersion}
+            fallback={displayName.slice(0, 2).toUpperCase()}
+          />
           <span className="rail-account__copy">
             <span className="rail-account__username">{username}</span>
             <strong>{displayName}</strong>
@@ -249,9 +257,12 @@ function RailAccountIdentity({
               : displayName
           }
         >
-          <span className="rail-account__mark" aria-hidden="true">
-            {displayName.slice(0, 2).toUpperCase()}
-          </span>
+          <UserAvatar
+            className="rail-account__mark"
+            userId={userId}
+            version={avatarVersion}
+            fallback={displayName.slice(0, 2).toUpperCase()}
+          />
           <span className="rail-account__copy">
             <span className="rail-account__username">{username}</span>
             <strong>{displayName}</strong>
@@ -669,6 +680,8 @@ export function AppShell() {
         <div className="rail-footer">
           {user ? (
             <RailAccountIdentity
+              userId={user.user_id}
+              avatarVersion={user.avatar_version}
               username={user.username}
               displayName={displayName}
               isImpersonating={isImpersonating}

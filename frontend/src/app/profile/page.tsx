@@ -19,6 +19,7 @@ import type {
   UserProfileSchema,
 } from "../generated-apis-types/schemas";
 import { useApiErrorMessage, useI18n } from "../i18n";
+import { ProfileAvatar } from "./component/ProfileAvatar";
 import "./profile.css";
 
 interface DraftCard {
@@ -247,6 +248,7 @@ function ProfileEditor({ profile }: { readonly profile: UserProfileSchema }) {
           </ButtonLink>
         }
       >
+        <ProfileAvatar />
         <label className="field" htmlFor={`${formId}-name`}>
           <span className="field-label">{t("memory.profile.nameLabel")}</span>
           <input

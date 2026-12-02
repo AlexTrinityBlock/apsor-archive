@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
+import { UserAvatar } from "../../component/UserAvatar";
 import type {
   AccountQuotaSchema,
   AccountSchema,
@@ -69,9 +70,12 @@ export function AccountCard({
     >
       <div className="account-card__head">
         <div className="account-card__identity">
-          <span className="account-card__avatar" aria-hidden="true">
-            {initialsFor(displayName)}
-          </span>
+          <UserAvatar
+            className="account-card__avatar"
+            userId={account.user_id}
+            version={account.avatar_version}
+            fallback={initialsFor(displayName)}
+          />
           <div className="account-card__identity-copy">
             <h2 className="account-card__name">{displayName}</h2>
             <span className="account-card__username">

@@ -12,6 +12,7 @@ import { Button } from "../../component/Button";
 import { EmptyState } from "../../component/EmptyState";
 import { Icon } from "../../component/Icon";
 import { Loader } from "../../component/Loader";
+import { UserAvatar } from "../../component/UserAvatar";
 import { useListAccounts } from "../../generated-apis-types";
 import type { AccountSchema } from "../../generated-apis-types/schemas";
 import { useScrollLock } from "../../hook/useScrollLock";
@@ -218,12 +219,12 @@ export function ImpersonateUserDialog({
             <li key={account.user_id} className="impersonate-dialog__row">
               <div className="impersonate-dialog__row-head">
                 <div className="impersonate-dialog__identity">
-                  <span
+                  <UserAvatar
                     className="impersonate-dialog__avatar"
-                    aria-hidden="true"
-                  >
-                    {initialsFor(name)}
-                  </span>
+                    userId={account.user_id}
+                    version={account.avatar_version}
+                    fallback={initialsFor(name)}
+                  />
                   <span className="impersonate-dialog__identity-copy">
                     <strong>{name}</strong>
                     <span>@{account.username}</span>
