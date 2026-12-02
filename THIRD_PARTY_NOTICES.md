@@ -16,7 +16,9 @@ Those paths are generated at image build time and are not tracked in the
 repository. Python packages installed from
 `backend/uv.lock` into the server image are fetched from PyPI at build time and
 carry their own license metadata in the installed distribution, so they are not
-reproduced here. `devDependencies` are build tooling and are not bundled.
+reproduced here. Debian packages installed into the server image (including
+`fonts-droid-fallback`, Apache-2.0, used only to draw file thumbnails) keep
+their copyright files under `/usr/share/doc/` in the image. `devDependencies` are build tooling and are not bundled.
 
 Copyright lines below are copied verbatim from each upstream `LICENSE` file;
 nothing has been added or inferred.

@@ -1,7 +1,9 @@
 """Background backfill for file thumbnails.
 
-Files ingested before thumbnails existed, rows rendered by an older generator,
-and earlier failures below the attempt limit are discovered by id across owners
+Files ingested before thumbnails existed (or before their format had one),
+rows without a picture or ready rows older than ``MIN_READY_GENERATOR_VERSION``
+that an older generator wrote, and earlier failures below the attempt limit
+are discovered by id across owners
 in a maintenance session that returns ids only, never names or content. Each
 file is then processed in its owner's RLS session through ``FileService``.
 
@@ -23,6 +25,7 @@ from app.infrastructure.database.session import Database
 from app.module.knowledge.domain.thumbnail_domain import (
     GENERATOR_VERSION,
     MAX_THUMBNAIL_ATTEMPTS,
+    MIN_READY_GENERATOR_VERSION,
     THUMBNAIL_EXTENSIONS,
 )
 from app.module.knowledge.exception.domain_error import KnowledgeError
@@ -140,7 +143,8 @@ class FileThumbnailBackfill:
               AND (CAST(:user_id AS bigint) IS NULL OR f.user_id = CAST(:user_id AS bigint))
               AND (
                 t.file_id IS NULL
-                OR t.generator_version < :generator_version
+                OR (t.status <> 'ready' AND t.generator_version < :generator_version)
+                OR (t.status = 'ready' AND t.generator_version < :min_ready_version)
                 OR (t.status = 'failed' AND t.attempts < :max_attempts)
                 OR CAST(:regenerate AS boolean)
               )
@@ -152,6 +156,7 @@ class FileThumbnailBackfill:
             "after_id": self._after_id,
             "extensions": sorted(THUMBNAIL_EXTENSIONS),
             "generator_version": GENERATOR_VERSION,
+            "min_ready_version": MIN_READY_GENERATOR_VERSION,
             "max_attempts": MAX_THUMBNAIL_ATTEMPTS,
             "limit": limit,
             "user_id": self.user_id,
