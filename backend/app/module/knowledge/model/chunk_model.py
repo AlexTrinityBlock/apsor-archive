@@ -32,7 +32,20 @@ SOURCE_SUMMARY = "summary"
 # shares this flat table deliberately: it gets the same owner-scoped index,
 # BM25/vector recall, and embedding reindex as every other knowledge source.
 SOURCE_HISTORY = "history"
-SOURCE_KINDS = (SOURCE_FILE, SOURCE_MEMORY, SOURCE_SUMMARY, SOURCE_HISTORY)
+# The agent's own memories (``memory.subject = 'agent'``, owner rows) and the
+# global story memories (``memory.subject = 'story'``, ``user_id IS NULL``).
+# Separate kinds keep every archive search, which lists its kinds and filters
+# its owner, from ever seeing either pool.
+SOURCE_AGENT_MEMORY = "agent_memory"
+SOURCE_STORY_MEMORY = "story_memory"
+SOURCE_KINDS = (
+    SOURCE_FILE,
+    SOURCE_MEMORY,
+    SOURCE_SUMMARY,
+    SOURCE_HISTORY,
+    SOURCE_AGENT_MEMORY,
+    SOURCE_STORY_MEMORY,
+)
 
 
 class ChunkModel(Base):
@@ -79,9 +92,7 @@ class ChunkModel(Base):
             "ix_chunk_file_missing_context",
             "user_id",
             "source_id",
-            postgresql_where=text(
-                "source_kind = 'file' AND is_current AND context IS NULL"
-            ),
+            postgresql_where=text("source_kind = 'file' AND is_current AND context IS NULL"),
         ),
         CheckConstraint(
             "context IS NULL OR source_kind = 'file'",
@@ -106,8 +117,15 @@ class ChunkModel(Base):
             name="rebuild_staged_file_only",
         ),
         CheckConstraint(
-            "source_kind IN ('file', 'memory', 'summary', 'history')",
+            "source_kind IN ('file', 'memory', 'summary', 'history', 'agent_memory', "
+            "'story_memory')",
             name="source_kind_valid",
+        ),
+        CheckConstraint("(source_kind = 'story_memory') = (user_id IS NULL)", name="story_global"),
+        Index(
+            "ix_chunk_story_current",
+            "id",
+            postgresql_where=text("source_kind = 'story_memory' AND is_current"),
         ),
         CheckConstraint("chunk_index >= 1", name="chunk_index_positive"),
         CheckConstraint("char_count >= 0", name="char_count_non_negative"),
@@ -119,14 +137,15 @@ class ChunkModel(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    user_id: Mapped[int] = mapped_column(
+    # NULL only for a global story-memory chunk.
+    user_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey(
             "app_user.id",
             ondelete="RESTRICT",
             name="fk_chunk_user_id_app_user",
         ),
-        nullable=False,
+        nullable=True,
     )
     source_kind: Mapped[str] = mapped_column(String(16), nullable=False)
     source_id: Mapped[int] = mapped_column(BigInteger, nullable=False)

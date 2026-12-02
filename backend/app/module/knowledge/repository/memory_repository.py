@@ -1,43 +1,96 @@
 """SQLAlchemy persistence for memories.
 
-Each repository instance belongs to one owner. Neighbors, supersession lookups,
-and aggregate counts are filtered by ``user_id`` before ordering or limits are
-applied.
+Each repository instance belongs to one owner and one pool:
+
+- ``user``: the person's archive memories (``subject = 'user'`` owner rows);
+- ``agent``: the agent's own memories as the agent sees them: the account's
+  ``subject = 'agent'`` rows plus the global ``subject = 'story'`` rows in the
+  account's ``story_locale``.
+
+Every read, neighbour, supersession lookup, and count applies the pool's
+predicate in SQL before ordering or limits, so the pools never mix. Writes
+always create owner rows of the pool's own subject; story rows are written
+only by :class:`StoryMemoryRepository` (root).
 """
 
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import and_, any_, func, or_, select
+from sqlalchemy import and_, any_, column, func, or_, select, table
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import ColumnElement, Select
 
 from app.module.knowledge.model.memory_model import (
     MEMORY_ACTIVE,
     MEMORY_DEPRECATED,
+    MEMORY_SUBJECT_AGENT,
+    MEMORY_SUBJECT_STORY,
+    MEMORY_SUBJECT_USER,
     MemoryModel,
 )
 from app.module.knowledge.model.summary_model import MemorySummaryModel
 from app.shared.time import utcnow
 
+# ``app_user`` belongs to the auth slice and has no RLS; only its story
+# language is read here, so a lightweight table clause avoids a model import.
+_APP_USER = table("app_user", column("id"), column("story_locale"))
+
+
+def story_locale_of(user_id: int) -> Any:
+    """Return a scalar subquery: the account's story language."""
+    return select(_APP_USER.c.story_locale).where(_APP_USER.c.id == user_id).scalar_subquery()
+
+
+def agent_pool_predicate(user_id: int) -> ColumnElement[bool]:
+    """Rows the agent of ``user_id`` may read: its own and its story memories."""
+    return or_(
+        and_(MemoryModel.subject == MEMORY_SUBJECT_AGENT, MemoryModel.user_id == user_id),
+        and_(
+            MemoryModel.subject == MEMORY_SUBJECT_STORY,
+            MemoryModel.user_id.is_(None),
+            MemoryModel.locale == story_locale_of(user_id),
+        ),
+    )
+
 
 class MemoryRepository:
-    """Queries over one owner's linear memory timeline."""
+    """Queries over one owner's linear memory timeline for one pool."""
 
-    def __init__(self, session: AsyncSession, user_id: int) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        user_id: int,
+        *,
+        subject: str = MEMORY_SUBJECT_USER,
+    ) -> None:
+        if subject not in (MEMORY_SUBJECT_USER, MEMORY_SUBJECT_AGENT):
+            raise ValueError(f"Unsupported memory subject: {subject!r}")
         self.session = session
         self.user_id = user_id
+        self.subject = subject
+
+    def _visible(self) -> ColumnElement[bool]:
+        if self.subject == MEMORY_SUBJECT_AGENT:
+            return agent_pool_predicate(self.user_id)
+        return and_(
+            MemoryModel.user_id == self.user_id,
+            MemoryModel.subject == MEMORY_SUBJECT_USER,
+        )
+
+    async def _many(self, statement: Select[Any]) -> list[MemoryModel]:
+        return list((await self.session.execute(statement)).scalars().all())
 
     async def add(self, memory: MemoryModel) -> MemoryModel:
         memory.user_id = self.user_id
+        memory.subject = self.subject
+        memory.locale = None
         self.session.add(memory)
         await self.session.flush()
         return memory
 
     async def get_by_id(self, memory_id: int) -> MemoryModel | None:
-        statement = select(MemoryModel).where(
-            MemoryModel.id == memory_id,
-            MemoryModel.user_id == self.user_id,
-        )
+        statement = select(MemoryModel).where(MemoryModel.id == memory_id, self._visible())
         return (await self.session.execute(statement)).scalar_one_or_none()
 
     async def save(self, memory: MemoryModel) -> MemoryModel:
@@ -49,11 +102,8 @@ class MemoryRepository:
     async def list_by_ids(self, memory_ids: Sequence[int]) -> list[MemoryModel]:
         if not memory_ids:
             return []
-        statement = select(MemoryModel).where(
-            MemoryModel.user_id == self.user_id,
-            MemoryModel.id.in_(memory_ids),
-        )
-        return list((await self.session.execute(statement)).scalars().all())
+        statement = select(MemoryModel).where(self._visible(), MemoryModel.id.in_(memory_ids))
+        return await self._many(statement)
 
     async def deprecate(
         self,
@@ -86,7 +136,7 @@ class MemoryRepository:
         previous_statement = (
             select(MemoryModel)
             .where(
-                MemoryModel.user_id == self.user_id,
+                self._visible(),
                 MemoryModel.deleted_at.is_(None),
                 or_(
                     MemoryModel.memory_time < target.memory_time,
@@ -102,7 +152,7 @@ class MemoryRepository:
         next_statement = (
             select(MemoryModel)
             .where(
-                MemoryModel.user_id == self.user_id,
+                self._visible(),
                 MemoryModel.deleted_at.is_(None),
                 or_(
                     MemoryModel.memory_time > target.memory_time,
@@ -115,23 +165,27 @@ class MemoryRepository:
             .order_by(MemoryModel.memory_time, MemoryModel.id)
             .limit(after)
         )
-        previous = list((await self.session.execute(previous_statement)).scalars().all())
+        previous = await self._many(previous_statement)
         previous.reverse()
-        following = list((await self.session.execute(next_statement)).scalars().all())
+        following = await self._many(next_statement)
         return previous, following
 
-    async def list_recent(self, *, limit: int, offset: int) -> list[MemoryModel]:
-        statement = (
-            select(MemoryModel)
-            .where(
-                MemoryModel.user_id == self.user_id,
-                MemoryModel.deleted_at.is_(None),
-            )
-            .order_by(MemoryModel.memory_time.desc(), MemoryModel.id.desc())
-            .offset(offset)
-            .limit(limit)
-        )
-        return list((await self.session.execute(statement)).scalars().all())
+    async def list_recent(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        active_only: bool = False,
+        oldest_first: bool = False,
+    ) -> list[MemoryModel]:
+        statement = select(MemoryModel).where(self._visible(), MemoryModel.deleted_at.is_(None))
+        if active_only:
+            statement = statement.where(MemoryModel.status == MEMORY_ACTIVE)
+        if oldest_first:
+            statement = statement.order_by(MemoryModel.memory_time, MemoryModel.id)
+        else:
+            statement = statement.order_by(MemoryModel.memory_time.desc(), MemoryModel.id.desc())
+        return await self._many(statement.offset(offset).limit(limit))
 
     async def list_in_range(
         self,
@@ -141,7 +195,7 @@ class MemoryRepository:
         include_deprecated: bool,
     ) -> list[MemoryModel]:
         statement = select(MemoryModel).where(
-            MemoryModel.user_id == self.user_id,
+            self._visible(),
             MemoryModel.deleted_at.is_(None),
             MemoryModel.memory_time >= start,
             MemoryModel.memory_time < end,
@@ -149,7 +203,7 @@ class MemoryRepository:
         if not include_deprecated:
             statement = statement.where(MemoryModel.status == MEMORY_ACTIVE)
         statement = statement.order_by(MemoryModel.memory_time, MemoryModel.id)
-        return list((await self.session.execute(statement)).scalars().all())
+        return await self._many(statement)
 
     async def list_unsummarized(
         self,
@@ -167,7 +221,7 @@ class MemoryRepository:
         statement = (
             select(MemoryModel)
             .where(
-                MemoryModel.user_id == self.user_id,
+                self._visible(),
                 MemoryModel.deleted_at.is_(None),
                 MemoryModel.status == MEMORY_ACTIVE,
                 MemoryModel.memory_time >= start,
@@ -176,18 +230,15 @@ class MemoryRepository:
             )
             .order_by(MemoryModel.memory_time, MemoryModel.id)
         )
-        return list((await self.session.execute(statement)).scalars().all())
+        return await self._many(statement)
 
     async def list_all_ids(self) -> list[int]:
-        statement = select(MemoryModel.id).where(
-            MemoryModel.user_id == self.user_id,
-            MemoryModel.deleted_at.is_(None),
-        )
+        statement = select(MemoryModel.id).where(self._visible(), MemoryModel.deleted_at.is_(None))
         return [int(row[0]) for row in (await self.session.execute(statement)).all()]
 
     async def count_active(self) -> int:
         statement = select(func.count(MemoryModel.id)).where(
-            MemoryModel.user_id == self.user_id,
+            self._visible(),
             MemoryModel.deleted_at.is_(None),
             MemoryModel.status == MEMORY_ACTIVE,
         )
@@ -195,7 +246,77 @@ class MemoryRepository:
 
     async def count_all(self) -> int:
         statement = select(func.count(MemoryModel.id)).where(
-            MemoryModel.user_id == self.user_id,
+            self._visible(),
             MemoryModel.deleted_at.is_(None),
         )
         return int((await self.session.execute(statement)).scalar_one())
+
+
+class StoryMemoryRepository:
+    """Root's reads and writes of the global story memories of one locale set.
+
+    Story rows have no owner; RLS lets only a root transaction write them
+    (``memory_story_root_write``), and every account reads them.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def list(
+        self,
+        *,
+        locale: str,
+        title_prefix: str | None = None,
+        include_retired: bool = False,
+    ) -> list[MemoryModel]:
+        statement = select(MemoryModel).where(
+            MemoryModel.subject == MEMORY_SUBJECT_STORY,
+            MemoryModel.user_id.is_(None),
+            MemoryModel.locale == locale,
+            MemoryModel.deleted_at.is_(None),
+        )
+        if not include_retired:
+            statement = statement.where(MemoryModel.status == MEMORY_ACTIVE)
+        if title_prefix:
+            statement = statement.where(MemoryModel.title.startswith(title_prefix, autoescape=True))
+        statement = statement.order_by(MemoryModel.memory_time, MemoryModel.id)
+        return list((await self.session.execute(statement)).scalars().all())
+
+    async def get(self, memory_id: int) -> MemoryModel | None:
+        statement = select(MemoryModel).where(
+            MemoryModel.id == memory_id,
+            MemoryModel.subject == MEMORY_SUBJECT_STORY,
+            MemoryModel.user_id.is_(None),
+        )
+        return (await self.session.execute(statement)).scalar_one_or_none()
+
+    async def count(self, locale: str | None = None) -> int:
+        statement = select(func.count(MemoryModel.id)).where(
+            MemoryModel.subject == MEMORY_SUBJECT_STORY,
+            MemoryModel.user_id.is_(None),
+            MemoryModel.deleted_at.is_(None),
+        )
+        if locale is not None:
+            statement = statement.where(MemoryModel.locale == locale)
+        return int((await self.session.execute(statement)).scalar_one())
+
+    async def last_time(self, locale: str) -> datetime | None:
+        statement = select(func.max(MemoryModel.memory_time)).where(
+            MemoryModel.subject == MEMORY_SUBJECT_STORY,
+            MemoryModel.user_id.is_(None),
+            MemoryModel.locale == locale,
+        )
+        return (await self.session.execute(statement)).scalar_one_or_none()
+
+    async def add(self, memory: MemoryModel, *, locale: str) -> MemoryModel:
+        memory.user_id = None
+        memory.subject = MEMORY_SUBJECT_STORY
+        memory.locale = locale
+        self.session.add(memory)
+        await self.session.flush()
+        return memory
+
+    async def save(self, memory: MemoryModel) -> MemoryModel:
+        memory.updated_at = utcnow()
+        await self.session.flush()
+        return memory

@@ -60,9 +60,14 @@ def _visibility(include_history: bool) -> list[ColumnElement[bool]]:
 
 
 class ChunkRepository:
-    """One inverted index and one vector table, scoped to one owner."""
+    """One inverted index and one vector table, scoped to one owner.
 
-    def __init__(self, session: AsyncSession, user_id: int) -> None:
+    ``user_id=None`` scopes the repository to the global story-memory chunks
+    (``user_id IS NULL``; SQLAlchemy renders ``== None`` as ``IS NULL``). Only a
+    root system session may write them; the archive never builds one.
+    """
+
+    def __init__(self, session: AsyncSession, user_id: int | None) -> None:
         self.session = session
         self.user_id = user_id
 
@@ -693,12 +698,8 @@ class ChunkRepository:
                 doc_frequency = document_frequency.get(gram, 0)
                 if doc_frequency == 0:
                     continue
-                idf = math.log(
-                    1.0 + (total_chunks - doc_frequency + 0.5) / (doc_frequency + 0.5)
-                )
-                denominator = term_frequency + k1 * (
-                    1.0 - b + b * document_length / average_length
-                )
+                idf = math.log(1.0 + (total_chunks - doc_frequency + 0.5) / (doc_frequency + 0.5))
+                denominator = term_frequency + k1 * (1.0 - b + b * document_length / average_length)
                 score += idf * (term_frequency * (k1 + 1.0) / denominator)
             if include_zero or score > 0:
                 scored.append(

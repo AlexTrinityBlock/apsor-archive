@@ -140,6 +140,17 @@ class MemoryAlreadyDeprecatedError(KnowledgeError):
         super().__init__(f"Memory {memory_id} is already deprecated.")
 
 
+class StoryMemoryReadOnlyError(KnowledgeError):
+    """A story memory is the librarians' central story: only root changes it."""
+
+    def __init__(self, memory_id: int) -> None:
+        self.memory_id = memory_id
+        super().__init__(
+            f"Memory {memory_id} is a story memory. Story memories are read-only; "
+            "only root edits the central story."
+        )
+
+
 class MemorySupersedeTargetError(KnowledgeError):
     def __init__(self, memory_id: int) -> None:
         super().__init__(f"Memory {memory_id} cannot be superseded.")
@@ -278,9 +289,7 @@ class IngestSourceStaleError(KnowledgeError):
     """The source file changed or moved before re-ingest publication."""
 
     def __init__(self, file_id: int) -> None:
-        super().__init__(
-            f"File {file_id} changed or moved while its re-ingest was running."
-        )
+        super().__init__(f"File {file_id} changed or moved while its re-ingest was running.")
 
 
 class InvalidModelAssignmentError(KnowledgeError):

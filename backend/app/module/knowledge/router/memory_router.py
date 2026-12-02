@@ -3,8 +3,8 @@
 from fastapi import APIRouter, Depends, Query, status
 
 from app.module.knowledge.dependencies import (
-    get_memory_service,
     get_related_memory_service,
+    get_subject_memory_service,
     get_summary_service,
 )
 from app.module.knowledge.schema.memory_schema import (
@@ -34,9 +34,13 @@ router = APIRouter(tags=["memories"])
 )
 async def save_memory(
     payload: MemoryCreateSchema,
-    memory_service: MemoryService = Depends(get_memory_service),
+    memory_service: MemoryService = Depends(get_subject_memory_service),
 ) -> MemorySaveSchema:
-    """Create a memory and deprecate the memories it replaces."""
+    """Create a memory and deprecate the memories it replaces.
+
+    ``subject=agent`` writes one of the agent's own memories. Story memories are
+    read-only (``403 story_memory_read_only``) and cannot be superseded.
+    """
     return await memory_service.save_memory(
         content=payload.content,
         supersedes=payload.supersedes,
@@ -53,9 +57,9 @@ async def save_memory(
 async def update_memory(
     memory_id: int,
     payload: MemoryUpdateSchema,
-    memory_service: MemoryService = Depends(get_memory_service),
+    memory_service: MemoryService = Depends(get_subject_memory_service),
 ) -> MemorySchema:
-    """Edit one memory's text and republish its search chunk."""
+    """Edit one memory's text and republish its search chunk (not a story memory)."""
     return await memory_service.update_memory(memory_id, content=payload.content)
 
 
@@ -67,9 +71,9 @@ async def update_memory(
 async def deprecate_memory(
     memory_id: int,
     payload: MemoryDeprecateSchema | None = None,
-    memory_service: MemoryService = Depends(get_memory_service),
+    memory_service: MemoryService = Depends(get_subject_memory_service),
 ) -> MemorySchema:
-    """Retire one memory without recording a replacement."""
+    """Retire one memory without recording a replacement (not a story memory)."""
     return await memory_service.deprecate_memory(
         memory_id,
         reason=payload.reason if payload is not None else None,
@@ -84,7 +88,7 @@ async def deprecate_memory(
 async def list_memories(
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    memory_service: MemoryService = Depends(get_memory_service),
+    memory_service: MemoryService = Depends(get_subject_memory_service),
 ) -> ListResponseSchema[MemorySchema]:
     resources = await memory_service.list_memories(limit=limit, offset=offset)
     total = await memory_service.count_all()
@@ -138,7 +142,7 @@ async def read_memory(
     memory_id: int,
     memory_range: int = Query(default=0, ge=0, le=10),
     trace_history: bool = True,
-    memory_service: MemoryService = Depends(get_memory_service),
+    memory_service: MemoryService = Depends(get_subject_memory_service),
 ) -> MemoryReadSchema:
     """Read a memory, its neighbors, and its supersession chain."""
     return await memory_service.read_memory(

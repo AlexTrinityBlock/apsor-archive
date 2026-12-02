@@ -2012,7 +2012,7 @@ class AgentService:
                         continue
                     if plot_title is not None:
                         batch_plot_titles.add(plot_title)
-                    if self.tool_registry.requires_confirmation(call.name):
+                    if self.tool_registry.requires_confirmation(call.name, call.arguments):
                         if self.config.save_memory_requires_approval:
                             validated, validation_error = self.tool_registry.validate_arguments(
                                 call.name,

@@ -83,6 +83,7 @@ from app.module.agent.domain.xml_domain import (
 from app.module.agent.exception.domain_error import (
     AgentCompanionUnavailableError,
     AgentError,
+    AgentSelfScopeUnavailableError,
 )
 from app.module.agent.protocol.companion_protocol import (
     ContextContribution,
@@ -91,6 +92,7 @@ from app.module.agent.protocol.companion_protocol import (
 )
 from app.module.agent.protocol.tool_service_protocol import (
     AgentToolServices,
+    MemoryToolServiceProtocol,
     ToolServiceScopeProtocol,
 )
 from app.module.agent.service.self_memory_tools import (
@@ -109,6 +111,7 @@ from app.module.knowledge.exception.domain_error import (
     FileRecordNotFoundError,
     InvalidChunkWindowError,
     KnowledgeError,
+    StoryMemoryReadOnlyError,
 )
 from app.module.knowledge.schema.file_schema import FileSchema
 from app.module.knowledge.schema.memory_schema import MemorySchema
@@ -192,10 +195,16 @@ class AgentToolRegistry:
         return tool_catalog()
 
     @staticmethod
-    def requires_confirmation(name: str) -> bool:
-        """Return whether a tool must be approved by a human before writing."""
+    def requires_confirmation(name: str, arguments: Mapping[str, Any] | None = None) -> bool:
+        """Return whether a tool call must be approved by a human before writing.
+
+        ``save_memory`` with ``subject="agent"`` writes the agent's own memory
+        and never needs approval; every other confirmation tool does.
+        """
         spec = _SPECS.get(name)
-        return bool(spec is not None and spec.requires_confirmation)
+        if spec is None or not spec.requires_confirmation:
+            return False
+        return not _writes_agent_memory(name, arguments)
 
     def validate_arguments(
         self,
@@ -300,7 +309,11 @@ class AgentToolRegistry:
                 HISTORY_GREP_UNAVAILABLE,
                 _elapsed_ms(started),
             )
-        if spec.requires_confirmation and not approved:
+        if (
+            spec.requires_confirmation
+            and not approved
+            and not _writes_agent_memory(name, parsed.model_dump())
+        ):
             return _error(
                 name,
                 "memory_confirmation_required",
@@ -702,9 +715,7 @@ _IMAGE_NOTES = {
         "No picture is attached because the current model cannot see images. "
         "Answer from the text and say that you could not look at the picture itself."
     ),
-    "unavailable": (
-        "The picture could not be loaded, so none is attached. Answer from the text."
-    ),
+    "unavailable": ("The picture could not be loaded, so none is attached. Answer from the text."),
     "not_an_image": (
         "read_image applies only to image files (.jpg, .jpeg, .png, .webp); this "
         "file's text is returned as usual."
@@ -830,8 +841,10 @@ async def _read_file_body(
 
 
 def _image_note(status: str) -> str:
-    return _open("image_note", {"status": status}) + xml_text(_IMAGE_NOTES[status]) + _close(
-        "image_note"
+    return (
+        _open("image_note", {"status": status})
+        + xml_text(_IMAGE_NOTES[status])
+        + _close("image_note")
     )
 
 
@@ -915,8 +928,10 @@ async def _grep_file(
         + _close("match")
         for hit in result.matches
     ]
-    body = "".join(rendered) if rendered else (
-        "<no_matches>No chunk of this file contains that text.</no_matches>"
+    body = (
+        "".join(rendered)
+        if rendered
+        else ("<no_matches>No chunk of this file contains that text.</no_matches>")
     )
     hint = GREP_HINT + (" " + GREP_MORE_HINT if result.has_more else "")
     content = (
@@ -1241,7 +1256,15 @@ async def _recall_my_memories(
     stories: list[OwnMemory] = []
     said: list[HistoryMessage] = []
     if args.scope in {"story", "all"}:
-        stories = await own.search_own(query, limit=limit)
+        # Retired tool: her "story" is now the account's agent memory pool
+        # (its own memories and the story memories) plus her life stories.
+        pool = services.agent_memory_pool
+        if pool is not None and query:
+            stories = [
+                OwnMemory(id=str(item.memory.memory_id), weight=None, text=item.memory.content)
+                for item in await pool.search(query, limit=limit)
+            ]
+        stories.extend((await own.life_stories())[: max(0, limit - len(stories))])
     if args.scope in {"said", "all"}:
         said = await _past_replies(services, query, limit)
         cutoff = await own.said_since()
@@ -1383,8 +1406,10 @@ async def _history_grep(
         + _close("match")
         for hit in result.matches
     ]
-    body = "".join(rendered) if rendered else (
-        "<no_matches>No past conversation message contains that text.</no_matches>"
+    body = (
+        "".join(rendered)
+        if rendered
+        else ("<no_matches>No past conversation message contains that text.</no_matches>")
     )
     hint = HISTORY_GREP_HINT + (" " + HISTORY_GREP_MORE_HINT if result.has_more else "")
     content = (
@@ -1491,10 +1516,21 @@ async def _save_memory(
     args: SaveMemoryArgs,
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], None]:
+    """Write the person's memory (approved) or the agent's own memory (free).
+
+    Both subjects use the same memory service and supersession chain; the agent
+    subject writes only the account's own agent memories, and a story memory
+    refuses every change (``story_memory_read_only``).
+    """
+    memory_service: MemoryToolServiceProtocol = services.memory_service
+    if args.subject == MEMORY_SUBJECT_AGENT:
+        if services.agent_memory_pool is None:
+            raise AgentSelfScopeUnavailableError()
+        memory_service = services.agent_memory_pool.memories
     if args.content is None or not args.content.strip():
         # Deprecation-only: no replacement row is written. The model sees one
         # element per retired memory so it can confirm the exact ids and titles.
-        deprecated = await services.memory_service.deprecate_memories(
+        deprecated = await memory_service.deprecate_memories(
             args.supersedes,
             reason=args.reason,
         )
@@ -1514,13 +1550,14 @@ async def _save_memory(
         )
         data: dict[str, Any] = {
             "mode": "deprecate",
+            "subject": args.subject,
             "memory_ids": [item.memory_id for item in deprecated],
             "deprecated": [_memory_preview(item) for item in deprecated],
             "reason": args.reason,
         }
         return content, data, None
 
-    result = await services.memory_service.save_memory(
+    result = await memory_service.save_memory(
         content=args.content,
         supersedes=args.supersedes,
         occurred_at=args.occurred_at,
@@ -1535,6 +1572,7 @@ async def _save_memory(
         )
     data = {
         "mode": "save",
+        "subject": args.subject,
         "memory_id": result.memory.memory_id,
         "status": result.memory.status,
         "memory": _memory_preview(result.memory),
@@ -1948,10 +1986,7 @@ def _web_fetch_footer(result: WebFetchResponse) -> str:
     unescaped user content into XML.
     """
     if result.page < 1 or result.page > result.total_pages:
-        footer = (
-            f"Page {result.page} is past the end; this URL has "
-            f"{result.total_pages} pages."
-        )
+        footer = f"Page {result.page} is past the end; this URL has {result.total_pages} pages."
     elif result.has_more:
         next_page = result.next_page or result.page + 1
         footer = (
@@ -1959,9 +1994,7 @@ def _web_fetch_footer(result: WebFetchResponse) -> str:
             f"web_fetch again with page={next_page}."
         )
     else:
-        footer = (
-            f"Page {result.page} of {result.total_pages}. End of extracted content."
-        )
+        footer = f"Page {result.page} of {result.total_pages}. End of extracted content."
         if looks_structurally_incomplete(result.content):
             footer += (
                 " A heading has no body before the next heading; the extractor "
@@ -2062,8 +2095,7 @@ def _error(name: str, code: str, detail: str, duration_ms: int) -> ToolOutcome:
     normalized = " ".join(detail.split())
     safe_detail = clip(normalized, ERROR_DETAIL_LIMIT)
     content = (
-        f"<error{attributes({'code': code})}>"
-        f"{clipped_text(normalized, ERROR_DETAIL_LIMIT)}</error>"
+        f"<error{attributes({'code': code})}>{clipped_text(normalized, ERROR_DETAIL_LIMIT)}</error>"
     )
     return ToolOutcome(
         content=content,
@@ -2111,7 +2143,22 @@ def _format_validation(exc: ValidationError, tool_name: str) -> str:
 
 
 def _exception_code(exc: Exception) -> str:
+    if isinstance(exc, StoryMemoryReadOnlyError):
+        return "story_memory_read_only"
     return re.sub(r"(?<!^)(?=[A-Z])", "_", type(exc).__name__).lower()
+
+
+# save_memory's subject for the agent's own memory (no approval).
+MEMORY_SUBJECT_AGENT = "agent"
+
+
+def _writes_agent_memory(name: str, arguments: Mapping[str, Any] | None) -> bool:
+    """Return whether a call writes the agent's own memory (no approval needed)."""
+    return (
+        name == "save_memory"
+        and isinstance(arguments, Mapping)
+        and arguments.get("subject") == MEMORY_SUBJECT_AGENT
+    )
 
 
 _WEB_DEFAULT_CODES = {

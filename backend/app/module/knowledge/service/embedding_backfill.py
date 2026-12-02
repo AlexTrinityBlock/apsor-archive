@@ -60,6 +60,7 @@ def _embedding_text(chunk: ChunkModel) -> str:
     """Embed a file chunk with its retrieval context, as ingestion does."""
     return compose_contextual_text(chunk.context, chunk.content)
 
+
 logger = logging.getLogger(__name__)
 
 EMBEDDING_BACKFILL_BATCH_SIZE = 32
@@ -71,7 +72,7 @@ NUDGE_TTL_SECONDS = 24 * 60 * 60
 
 ROLE_USER = "user"
 
-ChunkRepositoryFactory = Callable[[AsyncSession, int], ChunkRepositoryProtocol]
+ChunkRepositoryFactory = Callable[[AsyncSession, int | None], ChunkRepositoryProtocol]
 QuotaFactory = Callable[[int], EmbeddingQuotaProtocol]
 EmbedderRefresh = Callable[[], Awaitable[EmbedderProtocol]]
 
@@ -199,8 +200,12 @@ class EmbeddingBackfill:
     # Discovery and processing
     # ------------------------------------------------------------------
 
-    async def pending_owner_ids(self) -> list[int]:
-        """Return owners with pending rows; reads ids only, never content."""
+    async def pending_owner_ids(self) -> list[int | None]:
+        """Return owners with pending rows; reads ids only, never content.
+
+        ``None`` stands for the global story memories (``user_id IS NULL``),
+        which are embedded in a root system session and charged to no account.
+        """
         async with self.database.maintenance_session() as session:
             rows = await session.execute(
                 text(
@@ -210,19 +215,41 @@ class EmbeddingBackfill:
                     WHERE embedding IS NULL
                       AND embedding_failures < :max_failures
                       AND rebuild_job_id IS NULL
-                    ORDER BY user_id
+                    ORDER BY user_id NULLS FIRST
                     """
                 ),
                 {"max_failures": self.max_failures},
             )
-            return [int(row[0]) for row in rows.all()]
+            return [int(row[0]) if row[0] is not None else None for row in rows.all()]
 
-    async def _process_owner(
+    async def _process_story(
         self,
-        owner_id: int,
         embedder: EmbedderProtocol,
         batch: EmbeddingBackfillBatch,
     ) -> None:
+        """Embed pending global story-memory chunks (root context, no quota)."""
+        async with self.database.system_session() as session:
+            repository = self.chunk_repository_factory(session, None)
+            chunks = await repository.list_pending_embeddings(
+                after_id=0,
+                limit=self.batch_size,
+                max_failures=self.max_failures,
+            )
+            if not chunks:
+                return
+            embedded, failed = await self._embed_chunks(repository, embedder, chunks)
+        batch.embedded += len(embedded)
+        batch.failed_chunks += failed
+
+    async def _process_owner(
+        self,
+        owner_id: int | None,
+        embedder: EmbedderProtocol,
+        batch: EmbeddingBackfillBatch,
+    ) -> None:
+        if owner_id is None:
+            await self._process_story(embedder, batch)
+            return
         quota = self.quota_factory(owner_id)
         async with self.database.user_session(owner_id, ROLE_USER) as session:
             repository = self.chunk_repository_factory(session, owner_id)
