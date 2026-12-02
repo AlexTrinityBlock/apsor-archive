@@ -285,6 +285,7 @@ export const chat = {
     failedNote:
       "The write failed. The agent was told this memory was not saved.",
     declinedNote: "You declined this memory. Nothing was written.",
+    replaces: "Replaces",
   },
   contextActions: {
     busy:

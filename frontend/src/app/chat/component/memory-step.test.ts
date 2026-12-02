@@ -2,6 +2,8 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 
 import { ToastProvider } from "../../component/Toast";
 import { I18nProvider } from "../../i18n";
@@ -40,6 +42,8 @@ describe("memory step content", () => {
       memoryId: 9,
       text: "stored text",
       retiredIds: [],
+      retiredTitles: {},
+      subject: "user",
     });
 
     const pending = readMemoryStep({ content: "draft text" }, null);
@@ -59,9 +63,25 @@ describe("memory step content", () => {
     expect(done.deprecating).toBe(true);
     expect(done.retiredIds).toEqual([3]);
   });
+
+  test("reads the subject and retired titles from the result", () => {
+    const done = readMemoryStep(
+      { supersedes: [3], subject: "agent" },
+      {
+        mode: "deprecate",
+        subject: "agent",
+        memory_ids: [3],
+        deprecated: [{ memory_id: 3, title: "Old note" }],
+      },
+    );
+    expect(done.subject).toBe("agent");
+    expect(done.retiredTitles).toEqual({ 3: "Old note" });
+    expect(readMemoryStep({ content: "x", subject: "agent" }, null).subject).toBe("agent");
+    expect(readMemoryStep({ content: "x" }, null).subject).toBe("user");
+  });
 });
 
-describe("memory step card reference copy", () => {
+describe("memory step card chips", () => {
   const render = (meta: ToolResultMeta): string => {
     // Bun's navigator reports no language, so pin one for locale detection
     // while rendering and put the runtime's own back afterwards.
@@ -74,11 +94,22 @@ describe("memory step card reference copy", () => {
       });
     pin({ language: "en", languages: ["en"] });
     try {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { enabled: false } },
+      });
       return renderToStaticMarkup(
         createElement(
           I18nProvider,
           null,
-          createElement(ToastProvider, null, createElement(MemoryStepCard, { meta })),
+          createElement(
+            QueryClientProvider,
+            { client: queryClient },
+            createElement(
+              MemoryRouter,
+              null,
+              createElement(ToastProvider, null, createElement(MemoryStepCard, { meta })),
+            ),
+          ),
         ),
       );
     } finally {
@@ -96,7 +127,7 @@ describe("memory step card reference copy", () => {
     detail: null,
   };
 
-  test("a saved memory shows MEMORY #id with its [memory:id] copy control", () => {
+  test("a saved memory is a memory chip to its reader, with its copy control", () => {
     const html = render({
       ...base,
       data: {
@@ -105,9 +136,27 @@ describe("memory step card reference copy", () => {
         memory: { memory_id: 9, title: "Recipe", content: "stored text" },
       },
     });
-    expect(html).toContain("MEMORY #9");
+    expect(html).toContain("citation-chip memory");
+    expect(html).toContain("Memory: Recipe");
+    expect(html).toContain('href="/library/memories/9"');
     expect(html).toContain("memory-ref-copy");
     expect(html).toContain("[memory:9]");
+    expect(html).toContain("User memory");
+  });
+
+  test("an agent memory links to the agent reader and says so", () => {
+    const html = render({
+      ...base,
+      arguments: { content: "draft", subject: "agent" },
+      data: {
+        mode: "save",
+        subject: "agent",
+        memory_id: 12,
+        memory: { memory_id: 12, title: "Note", content: "stored" },
+      },
+    });
+    expect(html).toContain('href="/library/memories/12?subject=agent"');
+    expect(html).toContain("Agent memory");
   });
 
   test("a retirement lists every touched memory with its own copy control", () => {
@@ -119,6 +168,7 @@ describe("memory step card reference copy", () => {
     expect(html).toContain("[memory:3]");
     expect(html).toContain("[memory:4]");
     expect(html.match(/memory-ref-copy/g)?.length).toBe(2);
+    expect(html.match(/citation-chip memory/g)?.length).toBe(2);
   });
 
   test("a write still saving has no id and no copy control yet", () => {

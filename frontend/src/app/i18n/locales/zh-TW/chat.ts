@@ -271,6 +271,7 @@ export const chat = {
     savingNote: "正在寫入，儲存後代理會接著回覆。",
     failedNote: "寫入失敗。已告知代理這則記憶沒有儲存。",
     declinedNote: "你拒絕了這則記憶，沒有寫入任何內容。",
+    replaces: "取代",
   },
   contextActions: {
     busy: "這個對話串仍有執行進行中。請停止或等待完成後再試一次。",
