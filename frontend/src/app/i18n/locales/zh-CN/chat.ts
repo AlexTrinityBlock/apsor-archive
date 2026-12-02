@@ -442,6 +442,12 @@ export const chat = {
     previewError: "无法打开这个资源",
     openInLibrary: "在资料库打开",
     updatedAt: "更新于 {time}",
+    tabsAria: "预览视图",
+    fullTextTab: "查看全文",
+    citationsTab: "引用",
+    noCitation: "代理没有引用这个文件中的段落。",
+    readExcerpt: "代理读到的内容",
+    textPreviewAria: "文本预览",
   },
   markdown: {
     imageOmitted: "对话记录中省略了图片",

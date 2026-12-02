@@ -67,6 +67,9 @@ from app.module.knowledge.domain.thumbnail_domain import (
     GENERATOR_VERSION as THUMBNAIL_GENERATOR_VERSION,
 )
 from app.module.knowledge.domain.thumbnail_domain import (
+    MIN_READY_GENERATOR_VERSION as THUMBNAIL_MIN_READY_VERSION,
+)
+from app.module.knowledge.domain.thumbnail_domain import (
     ThumbnailRenderError,
     is_thumbnail_candidate,
     thumbnail_version,
@@ -1432,7 +1435,7 @@ class FileService:
         reusable = await repository.find_reusable(
             content_hash=file.content_hash,
             extension=file.extension,
-            generator_version=THUMBNAIL_GENERATOR_VERSION,
+            generator_version=THUMBNAIL_MIN_READY_VERSION,
             exclude_file_id=file.id,
         )
         if reusable is not None and await repository.clone(
@@ -1555,7 +1558,7 @@ class FileService:
         reusable = await self.thumbnail_repository.find_reusable(
             content_hash=file.content_hash,
             extension=file.extension,
-            generator_version=THUMBNAIL_GENERATOR_VERSION,
+            generator_version=THUMBNAIL_MIN_READY_VERSION,
             exclude_file_id=file.id,
         )
         if reusable is not None and await self.thumbnail_repository.clone(

@@ -198,6 +198,10 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
   the same memory card. `present_resource` is therefore retired: new
   conversations no longer offer it, while conversations frozen on an earlier
   tools version keep it, and their tool steps still render the same card.
+  The card shows the file's thumbnail, or the text the agent just read while
+  no thumbnail is ready. Clicking it opens a preview with two tabs: **Full
+  text** (the default, the whole file) and **Citations** (the passage the
+  agent cited).
 
 An image is sent only when the assigned chat model can see images. The model
 catalog decides for a known model; an unknown model counts as able to see images
@@ -1013,8 +1017,11 @@ sandboxing CSP, ETag/Last-Modified, and single-range HTTP Range support
 Legacy text-only records have `has_original=false`; the sheet skips the
 `/content` probe entirely and reads indexed chunks.
 
-Every uploaded image, PDF, and Office file with an embedded preview also gets a
-tiny WebP thumbnail during ingestion (`GET /api/v1/files/{file_id}/thumbnail`).
+Every uploaded file also gets a tiny WebP thumbnail during ingestion
+(`GET /api/v1/files/{file_id}/thumbnail`). Images, PDF page 1, and Office files
+with an embedded preview use that picture; Markdown, text, CSV, spreadsheets,
+and Word or PowerPoint files without one get a small drawn snapshot of their
+first lines, cells, or slide (values in `.env` files are masked).
 Library cards, chat resource cards, and preview loading states
 paint it first inside a box sized from its known dimensions, so nothing jumps
 or flickers while the full preview loads. The ingestion worker backfills

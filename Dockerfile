@@ -34,8 +34,10 @@ ENV UV_COMPILE_BYTECODE=1 \
 
 WORKDIR /app/backend
 
+# fonts-droid-fallback (about 4 MB, Apache-2.0) gives the thumbnail renderer
+# one font that draws Latin and CJK text for text and spreadsheet snapshots.
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y ca-certificates \
+    && apt-get install --no-install-recommends -y ca-certificates fonts-droid-fallback \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/pyproject.toml backend/uv.lock backend/README.md ./
