@@ -17,8 +17,13 @@ import re
 from dataclasses import dataclass
 
 # 3: text, Markdown, CSV, spreadsheet, DOCX, and PPTX snapshots.
-GENERATOR_VERSION = 3
+# 4: snapshots draw with WenQuanYi Micro Hei, which covers Latin, digits,
+#    punctuation, and CJK; version 3 snapshots showed boxes for Latin text.
+GENERATOR_VERSION = 4
 MIN_READY_GENERATOR_VERSION = 2
+# Ready snapshot-format rows below this are redrawn; other formats keep
+# ``MIN_READY_GENERATOR_VERSION`` so photos and PDFs are not re-read.
+MIN_READY_SNAPSHOT_VERSION = 4
 THUMBNAIL_MAX_EDGE = 320
 THUMBNAIL_FALLBACK_EDGE = 224
 THUMBNAIL_TARGET_BYTES = 12 * 1024
@@ -68,14 +73,14 @@ SNAPSHOT_TABLE_COLUMNS = 6
 SNAPSHOT_TABLE_CELL_CHARS = 60
 SNAPSHOT_DOCUMENT_PARAGRAPHS = 40
 
-# Fonts tried in order for snapshots; the first readable one wins. The image
-# installs Droid Sans Fallback (Latin plus CJK); a development host may have
-# Noto CJK or WenQuanYi instead. Pillow's bundled font is the last resort and
-# draws Latin text only.
+# Fonts tried in order for snapshots; the first readable one wins. Each must
+# carry Latin, digits, punctuation, and CJK glyphs in one face, because Pillow
+# does not fall back between fonts. The image installs WenQuanYi Micro Hei.
+# Droid Sans Fallback is deliberately absent: it has CJK but no Latin glyphs.
+# Pillow's bundled font is the last resort and draws Latin text only.
 SNAPSHOT_FONT_PATHS = (
-    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
 )
 
@@ -252,3 +257,10 @@ def plain_snapshot_lines(source: str, *, mask_values: bool = False) -> list[Snap
 def has_snapshot_text(lines: list[SnapshotLine]) -> bool:
     """Whether a snapshot would show any visible text at all."""
     return any(line.text.strip() for line in lines)
+
+
+def min_ready_version_for(extension: str) -> int:
+    """The oldest generator whose ready thumbnail is kept for ``extension``."""
+    if extension.lower() in SNAPSHOT_EXTENSIONS:
+        return MIN_READY_SNAPSHOT_VERSION
+    return MIN_READY_GENERATOR_VERSION
