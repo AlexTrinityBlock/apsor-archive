@@ -6,8 +6,15 @@ interface LibrarySelectionBarProps {
   readonly selectedFileCount: number;
   readonly selectedFolderCount: number;
   readonly visibleCount: number;
+  /**
+   * A click-made selection floats the bar at the bottom of the canvas so it
+   * never pushes the cards down between the two clicks of a double-click.
+   */
+  readonly floating?: boolean;
   readonly onSelectAll: () => void;
   readonly onClear: () => void;
+  readonly onCopySelected: () => void;
+  readonly onCutSelected: () => void;
   readonly onMoveSelected: () => void;
   readonly onDeleteSelected: () => void;
   readonly onExit: () => void;
@@ -16,14 +23,19 @@ interface LibrarySelectionBarProps {
 /**
  * Batch actions for the library. It sits outside the board and list so both
  * views, including the narrow-screen list, expose the same file and folder
- * actions. Folders are delete-only, so a folder selection locks batch move.
+ * actions. Copy and Cut put the selection on the in-app clipboard (the touch
+ * path to Paste); the Move dialog is file-only, so a folder selection locks it
+ * and folders move by drag or by Cut and Paste instead.
  */
 export function LibrarySelectionBar({
   selectedFileCount,
   selectedFolderCount,
   visibleCount,
+  floating = false,
   onSelectAll,
   onClear,
+  onCopySelected,
+  onCutSelected,
   onMoveSelected,
   onDeleteSelected,
   onExit,
@@ -36,7 +48,11 @@ export function LibrarySelectionBar({
 
   return (
     <div
-      className="library-selection-bar reveal"
+      className={
+        floating
+          ? "library-selection-bar library-selection-bar--floating"
+          : "library-selection-bar reveal"
+      }
       role="region"
       aria-label={t("library.selection.aria")}
     >
@@ -88,6 +104,24 @@ export function LibrarySelectionBar({
             {t("library.common.clear")}
           </Button>
         ) : null}
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onCopySelected}
+          disabled={selectedCount === 0}
+        >
+          <Icon name="copy" size={14} />
+          {t("library.selection.copySelected")}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onCutSelected}
+          disabled={selectedCount === 0}
+        >
+          <Icon name="scissors" size={14} />
+          {t("library.selection.cutSelected")}
+        </Button>
         <Button
           variant="primary"
           size="sm"

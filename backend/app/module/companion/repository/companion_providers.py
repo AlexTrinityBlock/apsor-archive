@@ -16,7 +16,7 @@ process never serves an empty world.
 """
 
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, cast
 
 from app.infrastructure.database.session import ROLE_USER, Database
@@ -30,11 +30,8 @@ from app.module.companion.domain.story_domain import (
     CanonEntry,
     CompanionRuntimeConfig,
     PresetStory,
-    StoryItem,
     WorldDoc,
     WorldDocKind,
-    normalize_themes,
-    normalize_weight,
 )
 from app.module.companion.protocol.companion_story_protocol import (
     CompanionContentProviderProtocol,
@@ -59,8 +56,6 @@ class _ContentSnapshot:
     version: int
     preset_rows: list[tuple[str, int, bool, bool]] = field(default_factory=list)
     texts: dict[tuple[str, str], tuple[str, str]] = field(default_factory=dict)
-    items: dict[str, list[tuple[int, StoryItem]]] = field(default_factory=dict)
-    item_texts: dict[tuple[int, str], str] = field(default_factory=dict)
     canon: dict[str, dict[str, CanonEntry]] = field(default_factory=dict)
     docs: dict[tuple[str, str], WorldDoc | None] = field(default_factory=dict)
 
@@ -110,25 +105,6 @@ class DbCompanionContentProvider:
             (row.preset_id, row.locale): (row.name, row.persona)
             for row in await repository.list_preset_texts()
         }
-        for item in await repository.list_lore_items():
-            snapshot.items.setdefault(item.preset_id, []).append(
-                (
-                    item.id,
-                    StoryItem(
-                        key=item.fragment_key,
-                        text="",
-                        themes=normalize_themes(_strings(item.themes)),
-                        weight=normalize_weight(item.weight),
-                        refs=_strings(item.refs),
-                        origin="preset",
-                        era=item.era,
-                        years=item.years,
-                    ),
-                )
-            )
-        snapshot.item_texts = {
-            (row.item_id, row.locale): row.text for row in await repository.list_lore_item_texts()
-        }
         return snapshot
 
     @staticmethod
@@ -137,18 +113,12 @@ class DbCompanionContentProvider:
         localized = snapshot.texts.get((preset_id, locale)) or english
         if localized is None or english is None:
             return None
-        fragments: list[StoryItem] = []
-        for item_id, item in snapshot.items.get(preset_id, []):
-            text = snapshot.item_texts.get((item_id, locale)) or snapshot.item_texts.get(
-                (item_id, "en")
-            )
-            if text:
-                fragments.append(replace(item, text=text))
+        # The lore is the global story memories now, never part of a preset.
         return PresetStory(
             preset_id=preset_id,
             name=localized[0] or english[0],
             persona=localized[1] or english[1],
-            fragments=tuple(fragments),
+            fragments=(),
         )
 
     async def presets(self, locale: str) -> list[PresetStory]:

@@ -68,8 +68,6 @@ from app.module.agent.protocol.companion_protocol import (
     ContextContribution,
     ContextSignal,
     OwnMemory,
-    OwnMemoryNeighbourhood,
-    OwnTimelinePage,
     RelationshipFacts,
     SpeakerOverride,
 )
@@ -126,6 +124,7 @@ from app.module.companion.service.companion_context_contributor import (
 )
 from app.module.companion.service.lore_recall import CompanionLoreRecall, RecalledLore
 from app.module.knowledge.dependencies import (
+    build_agent_memory_pool_service,
     build_file_service,
     build_memory_service,
     build_search_service,
@@ -244,9 +243,7 @@ class AgentModelPlan:
 
     def generator_for(self, model: str) -> ChatGeneratorProtocol:
         """Build the escalated client on the same endpoint row."""
-        config = self.endpoint.model_copy(
-            update={"model": model, "reasoning_effort": self.effort}
-        )
+        config = self.endpoint.model_copy(update={"model": model, "reasoning_effort": self.effort})
         return cast(ChatGeneratorProtocol, self.runtime.builder.build_text_generator(config))
 
 
@@ -325,13 +322,8 @@ def with_account_limits(
     snapshot; the assignment read surface reports ``invalid_threshold``.
     """
     window = assignment.context_window_tokens or base.context_window_tokens
-    threshold = (
-        assignment.compaction_threshold_tokens or base.compaction_threshold_tokens
-    )
-    if (
-        window == base.context_window_tokens
-        and threshold == base.compaction_threshold_tokens
-    ):
+    threshold = assignment.compaction_threshold_tokens or base.compaction_threshold_tokens
+    if window == base.context_window_tokens and threshold == base.compaction_threshold_tokens:
         return base, None
     try:
         return (
@@ -422,6 +414,11 @@ class _ToolServiceScope:
                 ),
                 file_service=file_service,
                 memory_service=await build_memory_service(
+                    state,
+                    session,
+                    user_id=self.user_id,
+                ),
+                agent_memory_pool=await build_agent_memory_pool_service(
                     state,
                     session,
                     user_id=self.user_id,
@@ -577,7 +574,7 @@ async def _conversation_contributor(
             user_id=user_id,
             companion_ref=ref,
             locale=normalize_locale(locale),
-            quota=quota,
+            pool=await build_agent_memory_pool_service(state, session, user_id=user_id),
         ),
         owner=name or ref,
     )
@@ -595,65 +592,20 @@ def _own_memory(item: RecalledLore) -> OwnMemory:
 
 
 class _OwnMemoriesAdapter:
-    """Map the companion slice's lore recall onto the agent's own-memories port."""
+    """Map the companion slice's recall onto the agent's own-memories port.
+
+    Only what is the librarian's alone comes through here (her identity, the
+    life stories written for this person, her guidance, and root's cutoff for
+    past replies). Her memories themselves are the account's agent memory pool,
+    which the tools read directly.
+    """
 
     def __init__(self, recall: CompanionLoreRecall, identity: CompanionIdentity) -> None:
         self.recall = recall
         self.identity = identity
 
-    async def search_own(
-        self,
-        query: str,
-        *,
-        limit: int,
-        chronological: bool = False,
-    ) -> list[OwnMemory]:
-        return [
-            _own_memory(item)
-            for item in await self.recall.search_own(
-                query,
-                limit=limit,
-                chronological=chronological,
-            )
-        ]
-
     async def life_stories(self) -> list[OwnMemory]:
         return [_own_memory(item) for item in await self.recall.life_stories_own()]
-
-    async def timeline_own(
-        self,
-        *,
-        limit: int,
-        archive_year_start: int | None = None,
-    ) -> OwnTimelinePage:
-        page = await self.recall.timeline_own(limit=limit, year_start=archive_year_start)
-        return OwnTimelinePage(
-            memories=[_own_memory(item) for item in page.items],
-            total=page.total,
-            next_archive_year_start=page.next_year_start,
-        )
-
-    async def timeline_page(self, *, page: int, size: int) -> OwnTimelinePage:
-        result = await self.recall.timeline_page(page=page, size=size)
-        return OwnTimelinePage(
-            memories=[_own_memory(item) for item in result.items],
-            total=result.total,
-        )
-
-    async def read_own(
-        self,
-        memory_id: str,
-        *,
-        neighbours: int,
-    ) -> OwnMemoryNeighbourhood | None:
-        read = await self.recall.read_own(memory_id, neighbours=neighbours)
-        if read is None:
-            return None
-        return OwnMemoryNeighbourhood(
-            target=_own_memory(read.target),
-            before=[_own_memory(item) for item in read.before],
-            after=[_own_memory(item) for item in read.after],
-        )
 
     async def guidance(self) -> str:
         return await self.recall.guidance()
@@ -684,7 +636,7 @@ async def _conversation_own_memories(
         user_id=user_id,
         companion_ref=ref,
         locale=normalize_locale(locale),
-        quota=quota,
+        pool=await build_agent_memory_pool_service(state, session, user_id=user_id),
     )
     return _OwnMemoriesAdapter(recall, CompanionIdentity(ref=ref, name=name or ref))
 
@@ -711,6 +663,8 @@ class _ContextContributorAdapter:
                 moment=item.moment,
                 guidance=item.guidance,
                 owner=self.owner,
+                title=item.title,
+                story=item.origin == "story",
             )
             for item in recalled
         ]
@@ -782,9 +736,7 @@ class _CompanionHandoff:
 
     async def current(self, conversation_id: int) -> dict[str, str] | None:
         async with self.database.user_session(self.user_id, self.role) as session:
-            return await CompanionContextRepository(session, self.user_id).current(
-                conversation_id
-            )
+            return await CompanionContextRepository(session, self.user_id).current(conversation_id)
 
     async def active(self, locale: str | None) -> CompanionPersona | None:
         return await self.loader(locale)
@@ -1009,9 +961,7 @@ class _LazyAuxCompactionSummarizer:
         return self._summarizer().model_name
 
     async def summarize(self, system_prompt: str, user_prompt: str, *, max_tokens: int) -> str:
-        return await self._summarizer().summarize(
-            system_prompt, user_prompt, max_tokens=max_tokens
-        )
+        return await self._summarizer().summarize(system_prompt, user_prompt, max_tokens=max_tokens)
 
 
 def _compaction_summarizer(
@@ -1046,9 +996,7 @@ def get_agent_service(
     user: UserSchema = Depends(require_stateless_authenticated),
     chat_generator: ChatGeneratorProtocol = Depends(get_agent_chat_generator),
     config: AgentRuntimeConfig = Depends(get_agent_runtime_config),
-    chat_attachments: ChatAttachmentServiceProtocol = Depends(
-        get_chat_attachment_service
-    ),
+    chat_attachments: ChatAttachmentServiceProtocol = Depends(get_chat_attachment_service),
     assignment: ChatAssignment | None = Depends(get_chat_assignment),
     user_generator: UserGenerator = Depends(get_user_generator),
     model_plan: AgentModelPlan | None = Depends(get_agent_model_plan),
@@ -1087,11 +1035,7 @@ def get_agent_service(
             )
         if isinstance(user_generator.generator, NullTextGenerator):
             values = slot_values(assignment, "primary")
-            model_status = (
-                "missing"
-                if values.row_id is None or not values.model
-                else "inactive"
-            )
+            model_status = "missing" if values.row_id is None or not values.model else "inactive"
         else:
             model_status = "assigned"
     database = cast(Database, request.app.state.db)
@@ -1186,11 +1130,7 @@ def _available_web_provider(
     """
     configured = getattr(client, "configured", None) if client is not None else None
     has_credentials = bool(config.api_key) if configured is None else bool(configured)
-    if (
-        config.enabled
-        and has_credentials
-        and config.provider in {"tavily", "exa", "deepseek"}
-    ):
+    if config.enabled and has_credentials and config.provider in {"tavily", "exa", "deepseek"}:
         return config.provider
     return "none"
 
@@ -1212,9 +1152,7 @@ def get_saved_question_service(
     CRUD deliberately does not resolve the chat generator, so questions can be
     captured and edited while the AI provider is not configured.
     """
-    return SavedQuestionService(
-        repository=SavedQuestionRepository(session, user_id=user.user_id)
-    )
+    return SavedQuestionService(repository=SavedQuestionRepository(session, user_id=user.user_id))
 
 
 def get_saved_question_ask_service(

@@ -78,3 +78,20 @@ export function finishReasonTone(reason: string | null): BadgeTone {
   }
   return "neutral";
 }
+
+const FINISH_REASON_KEYS: Readonly<Record<string, TranslationKey>> = {
+  stop: "chat.finishReason.stop",
+  tool_calls: "chat.finishReason.toolCalls",
+  length: "chat.finishReason.length",
+  content_filter: "chat.finishReason.contentFilter",
+  error: "chat.finishReason.error",
+};
+
+/**
+ * Localizes a provider finish reason. Unknown values stay verbatim; callers
+ * keep the raw value in the badge title either way.
+ */
+export function finishReasonLabel(reason: string, t: Translate): string {
+  const key = FINISH_REASON_KEYS[reason.toLowerCase()];
+  return key ? t(key) : reason;
+}

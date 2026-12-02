@@ -312,7 +312,19 @@ Persisted `pi.tool-result` entries also carry UI-only `data`: bounded excerpts,
 dimensions, tags, and viewer URLs for the expanded inspector. This payload never
 enters the provider message; the model still sees only the XML tool result.
 
-`save_memory` is a write action. The `save_memory_requires_approval` runtime
+`save_memory` takes `subject`. The default, `"user"`, writes your archive and
+follows the rules below. `"agent"` writes the agent's **own** memory: the same
+memory table, supersession chain, timeline, and search as yours, private to
+your account and shared by every librarian and the plain assistant. It needs no
+request and no approval (the tool description tells the model so), and the
+agent may supersede or retire only the agent memories it added itself. The
+librarians' **story memories** (the central story every account reads in its
+story language) are read-only to everyone but root: a `save_memory` that
+targets one returns the tool error `story_memory_read_only`. Conversations
+frozen before `archive-tools-v29` keep their schema; a call without `subject`
+always means `"user"`.
+
+A `"user"` save is a write action. The `save_memory_requires_approval` runtime
 setting (default `true`, editable in **Settings → Agent runtime → Tool
 execution**) controls how it is authorized:
 
@@ -337,7 +349,10 @@ resulting receipt after a write.
 
 Additional surfaces: `POST /api/v1/files` (multimodal intake), `POST
 /api/v1/files/text`, `DELETE /api/v1/files/{file_id}`, `GET /api/v1/paths`,
-`GET /api/v1/memories`, `POST /api/v1/memories`,
+`GET /api/v1/memories`, `POST /api/v1/memories` (both, and the edit,
+retire, and read routes below, take `?subject=user|agent`; `agent` lists the
+agent's own memories together with the read-only story memories, each marked
+`subject` and `is_story`),
 `PATCH /api/v1/memories/{memory_id}` (edit text; the title is regenerated),
 `POST /api/v1/memories/{memory_id}/deprecate` (retire directly with an optional
 `reason`), `GET /api/v1/memories/{memory_id}/related` and
@@ -371,9 +386,24 @@ browsing, selected explicitly with `view=list`.
 - **Images are ordinary files.** They appear on the Files board with their
   thumbnails and open in the same preview; there is no separate Media gallery.
   Old `/library/media/...` links redirect to the same Files folder or file.
-- **Move versus copy** is explicit. A normal drag onto a folder moves the file;
-  holding Alt/Option while dropping copies it. Touch and keyboard users get
-  separate **Move** and **Copy** actions instead of drag.
+- **Selecting and opening** works like a desktop file manager. A click selects
+  a file or folder; Ctrl/Cmd+click adds or removes one item, Shift+click
+  selects a range, and Escape or a click on empty space clears the selection.
+  A double-click or Enter opens the item. On a phone or tablet a tap still
+  opens, and **Select** mode turns a tap into a check. While items are
+  selected, a bar offers **Copy**, **Cut**, **Move selected** (files), and
+  **Delete selected**.
+- **Move versus copy** is explicit. A normal drag onto a folder card, a folder
+  row, or a folder in the breadcrumb trail moves the item; holding Alt/Option
+  while dropping copies it. Dragging a selected item carries the whole
+  selection, folders included. An item cannot be dropped into the folder it is
+  already in, and a folder cannot be dropped into itself. Touch and keyboard
+  users get separate **Move** and **Copy** actions instead of drag.
+- **Keyboard shortcuts**: Ctrl/Cmd+C copies the selection, Ctrl/Cmd+X cuts it
+  (cut items are dimmed until pasted), Ctrl/Cmd+V pastes into the open folder,
+  and Ctrl/Cmd+A selects everything in it. The shortcuts do nothing while you
+  type in a field, while a dialog or menu is open, or while page text is
+  selected.
 - A **move** keeps the same file id, version, chunks, embeddings, and original
   bytes. Only `raw_file_path` and the file name change, so existing search,
   timeline, citation, and viewer links remain valid.
@@ -411,17 +441,24 @@ the arrow keys, Home/End, and Enter.
 - **Rename** opens the existing file or folder rename dialog.
 - **Copy** puts a reference to the item on the Library's in-app clipboard. It is
   not the operating-system clipboard, holds ids and paths only, lives in this
-  tab's memory, and belongs to the account that copied it.
+  tab's memory, and belongs to the account that copied it. **Cut** does the
+  same but marks the items to be moved by the next paste. When the item is part
+  of a selection, both act on the whole selection.
 - **Share…** opens the share dialog (below). **Move to…** and **Copy to…** keep
   the path dialogs.
 
 Right-click on empty space in a folder (or long-press it on touch, or press
 Shift+F10 with the folder surface focused) opens **Paste** and **New folder**.
-**Paste** is disabled while the clipboard is empty. It copies each item into the
-open folder with the existing server-side copy (`copyFile`, or `copyFolder`,
-which copies the whole subtree), and a name that is already taken becomes
-`name (copy).ext`, then `name (copy 2).ext`. A folder cannot be pasted into its
-own subtree.
+**Paste** is disabled while the clipboard is empty. After **Copy** it copies each
+item into the open folder with the existing server-side copy (`copyFile`, or
+`copyFolder`, which copies the whole subtree), and a name that is already taken
+becomes `name (copy).ext`, then `name (copy 2).ext`. After **Cut** it moves each
+item with `moveFile` or `moveFolder`, so ids, versions, and chunks stay the
+same; a taken name becomes `name (2).ext`, an item already in the folder stays
+put, and the clipboard empties once everything moved (items that failed stay cut
+for another try). A folder cannot be pasted into its own subtree. When the
+operating-system clipboard holds files that are newer than the Library copy,
+Ctrl/Cmd+V uploads those files instead.
 
 **Sharing** is read-only and per item. The share dialog searches other accounts
 with a debounced, keyboard-accessible picker (`GET /api/v1/users/search`: at

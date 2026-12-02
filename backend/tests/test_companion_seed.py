@@ -76,7 +76,9 @@ def test_bundle_covers_every_live_table_and_template() -> None:
         assert not missing_placeholders(row["template_key"], row["body"])
     config = bundle.rows["companion_config"][0]
     assert set(CONFIG_COLUMNS) <= set(config)
-    locales = {row["locale"] for row in bundle.rows["companion_lore_item_text"]}
+    # The lore is not part of the bundle: it is the global story memories.
+    assert "companion_lore_item" not in bundle.rows
+    locales = {row["locale"] for row in bundle.rows["companion_preset_text"]}
     assert locales == {"en", "zh-TW", "zh-CN"}
     docs = {(row["doc_key"], row["locale"]) for row in bundle.rows["companion_world_doc"]}
     assert ("bible", "en") in docs and ("character:vellum", "en") in docs
@@ -114,10 +116,7 @@ def test_seeder_fills_an_empty_world(owner_engine: Engine) -> None:
             )
         )
     result = _seed()
-    assert result.applied is True and result.inserted > 900
-    assert _scalar(owner_engine, "SELECT count(*) FROM companion_lore_item") == len(
-        load_seed_bundle().rows["companion_lore_item"]
-    )
+    assert result.applied is True and result.inserted > 20
     assert _scalar(owner_engine, "SELECT count(*) FROM companion_prompt_template") == len(
         TEMPLATE_KEYS
     )
@@ -207,37 +206,6 @@ def test_seeder_keeps_admin_edits_and_flags_upstream_changes(owner_engine: Engin
     )
 
 
-def test_seeder_retires_removed_lore_and_restores_it(owner_engine: Engine) -> None:
-    bundle = load_seed_bundle()
-    gone = ("vellum", "vellum-002")
-    items = [
-        row
-        for row in bundle.rows["companion_lore_item"]
-        if (row["preset_id"], row["fragment_key"]) != gone
-    ]
-    item_texts = [
-        row
-        for row in bundle.rows["companion_lore_item_text"]
-        if (row["preset_id"], row["fragment_key"]) != gone
-    ]
-    trimmed = _with_rows(
-        _with_rows(bundle, "companion_lore_item", items), "companion_lore_item_text", item_texts
-    )
-    assert _seed(trimmed).retired == 1
-    assert _scalar(
-        owner_engine,
-        "SELECT retired_at IS NOT NULL FROM companion_lore_item WHERE fragment_key = 'vellum-002'",
-    )
-    # Retired items are never deleted (told progress keeps its meaning) and come
-    # back when the seed ships them again.
-    restored = _with_rows(bundle, "companion_lore_item", bundle.rows["companion_lore_item"])
-    _seed(restored)
-    assert _scalar(
-        owner_engine,
-        "SELECT retired_at IS NULL FROM companion_lore_item WHERE fragment_key = 'vellum-002'",
-    )
-
-
 # --- the providers -------------------------------------------------------------------
 
 
@@ -254,13 +222,6 @@ def _providers() -> tuple[Database, DbCompanionContentProvider, DbCompanionConfi
 
 def test_content_provider_serves_the_live_rows(owner_engine: Engine) -> None:
     with owner_engine.begin() as connection:
-        connection.execute(
-            text(
-                "UPDATE companion_lore_item_text SET text = 'Root rewrote this passage.' "
-                "WHERE locale = 'en' AND item_id = (SELECT id FROM companion_lore_item "
-                "WHERE fragment_key = 'vellum-001')"
-            )
-        )
         connection.execute(text("UPDATE companion_preset SET enabled = false WHERE id = 'quill'"))
         connection.execute(text("UPDATE companion_seed_state SET content_version = 99"))
 
@@ -273,11 +234,10 @@ def test_content_provider_serves_the_live_rows(owner_engine: Engine) -> None:
             assert await content.global_default_preset_id() == "vellum"
             vellum = await content.preset("vellum", "en")
             assert vellum is not None
-            assert vellum.fragments[0].text == "Root rewrote this passage."
+            # The lore is the global story memories, never part of a preset.
+            assert vellum.fragments == ()
             zh = await content.preset("vellum", "zh-TW")
             assert zh is not None and zh.persona != vellum.persona
-            # zh-TW keeps its own translation, while an untranslated item falls back.
-            assert zh.fragments[0].text != "Root rewrote this passage."
             assert (await content.preset("quill", "en")) is not None  # disabled, still resolvable
             canon = await content.canon("zh-TW")
             assert canon["apsor-archive"].summary.startswith("Apsor")
@@ -363,3 +323,15 @@ def test_the_account_cannot_write_root_settings(owner_engine: Engine, client: Te
                 ),
                 {"user_id": user_id},
             )
+
+
+def test_shipped_story_memories_cover_every_locale_and_fall_back_per_item() -> None:
+    """A fresh install imports every shipped fragment once per story language."""
+    from app.module.companion.dependencies import shipped_story_memories
+
+    stories = shipped_story_memories()
+    assert set(stories) == {"en", "zh-TW", "zh-CN"}
+    counts = {len(items) for items in stories.values()}
+    assert len(counts) == 1 and counts.pop() > 100
+    assert any(title.startswith("Vellum — ") for title, _ in stories["en"])
+    assert all(len(title) <= 120 for items in stories.values() for title, _ in items)

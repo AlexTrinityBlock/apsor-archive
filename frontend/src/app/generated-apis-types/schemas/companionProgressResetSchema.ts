@@ -7,7 +7,7 @@
 import type { CompanionProgressResetSchemaScope } from './companionProgressResetSchemaScope';
 
 /**
- * Reset told history, the bond counters, or both.
+ * Reset the bond counters (``told`` is retired and resets nothing).
  */
 export interface CompanionProgressResetSchema {
   scope?: CompanionProgressResetSchemaScope;

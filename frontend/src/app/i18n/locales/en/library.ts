@@ -15,7 +15,6 @@ export const library = {
     archivedToast: "“{name}” archived as version {version}.",
     movedToast: "“{name}” moved to {folder}.",
     copiedToast: "“{name}” copied to {folder} as #{id}.",
-    alreadyThereToast: "“{name}” already lives in {folder}.",
   },
   common: {
     cancel: "Cancel",
@@ -58,6 +57,7 @@ export const library = {
     copyFolder: "Copy folder {name}",
     deleteFolder: "Delete folder {name}",
     actionsForFolder: "Actions for folder {name}",
+    cutItem: "{name} (cut, waiting to be pasted)",
   },
   breadcrumbs: {
     aria: "Breadcrumb",
@@ -90,7 +90,7 @@ export const library = {
     matchStatusOther: "{count} matches for “{query}”",
   },
   board: {
-    dragTitle: "Drag onto a folder to move · hold Alt to copy",
+    dragTitle: "Double-click to open · drag onto a folder to move · hold Alt to copy",
     openPreview: "Open preview",
     moveTo: "Move to…",
     copyTo: "Copy to…",
@@ -101,12 +101,12 @@ export const library = {
     deleteFolder: "Delete folder",
     branchDepth: "Branch · depth {depth}",
     uploadHere: "Upload here",
-    filesHintDefault: "Click a card to preview · drag to a folder to move",
+    filesHintDefault: "Click to select · double-click to open · drag onto a folder to move",
     filesHintQuery: "Paths matching the current search",
-    filesHintSelecting: "Check files to move them together",
+    filesHintSelecting: "Check items to act on them together",
     workspaceAria: "File workspace at {path}",
     foldersHeading: "Folders",
-    foldersHint: "Drop files or drag a file onto a folder",
+    foldersHint: "Double-click to open · drop files or drag items onto a folder",
     filesHeading: "Files",
     matchingFilesHeading: "Matching files",
     footerUpload: "Drop files here to upload · 10 MB each",
@@ -117,6 +117,7 @@ export const library = {
     dropCopy: "Drop to copy here",
     dropMove: "Drop to move here",
     dragBarFile: "“{name}”",
+    dragBarMany: "{count} items",
     incomingFiles: "Incoming files",
     dragBarHint: "Drop to move · Alt-drop to copy",
   },
@@ -145,7 +146,10 @@ export const library = {
     selectAll: "Select all visible",
     moveSelected: "Move selected",
     deleteSelected: "Delete selected",
-    foldersOnlyHint: "Folders can only be deleted. Select files alone to move them.",
+    copySelected: "Copy",
+    cutSelected: "Cut",
+    foldersOnlyHint:
+      "Move selected works on files only. Drag folders onto a folder, or cut and paste them, to move them.",
   },
   empty: {
     searchEyebrow: "Fuzzy path search",
@@ -727,6 +731,7 @@ export const library = {
   contextMenu: {
     label: "Library actions",
     copyItem: "Copy",
+    cutItem: "Cut",
     share: "Share…",
     paste: "Paste",
     pasteCount: "Paste ({count})",
@@ -809,10 +814,29 @@ export const library = {
     successToast: "“{name}” re-ingested as version {version}.",
   },
   clipboard: {
-    copiedToast: "“{name}” copied. Right-click an empty spot in a folder to paste it.",
+    copiedToast:
+      "“{name}” copied. Paste it with Ctrl/⌘+V or by right-clicking an empty spot in a folder.",
+    copiedManyToast:
+      "{count} items copied. Paste them with Ctrl/⌘+V or by right-clicking an empty spot in a folder.",
+    cutToast: "“{name}” cut. Paste it into another folder to move it there.",
+    cutManyToast: "{count} items cut. Paste them into another folder to move them there.",
     pastedToast: "Pasted {count} item(s) into {folder}.",
     queuedToast: "{count} file(s) are being copied into {folder}.",
     intoItself: "“{name}” cannot be pasted inside itself.",
+    alreadyHereOne: "{count} cut item is already in {folder}, so it stayed put.",
+    alreadyHereOther: "{count} cut items are already in {folder}, so they stayed put.",
+  },
+  transfer: {
+    movedOne: "Moved {count} item into {folder}.",
+    movedOther: "Moved {count} items into {folder}.",
+    copiedOne: "Copied {count} item into {folder}.",
+    copiedOther: "Copied {count} items into {folder}.",
+    skippedOne:
+      "{count} item was skipped: it is already in {folder} or would go inside itself.",
+    skippedOther:
+      "{count} items were skipped: they are already in {folder} or would go inside themselves.",
+    moveFailedToast: "{count} items could not be moved. First reason: {detail}",
+    copyFailedToast: "{count} items could not be copied. First reason: {detail}",
   },
   share: {
     eyebrow: "Share",

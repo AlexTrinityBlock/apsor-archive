@@ -20,9 +20,9 @@ from app.module.companion.domain.story_domain import (
     TEMPLATE_MEMORY_AGENCY,
     render_persona_section,
 )
-from app.module.companion.service.preset_lore_catalog import load_presets
 from app.module.companion.service.seed_catalog import seed_runtime_config
 from tests.conftest import UserClient
+from tests.helpers import add_story_memories
 
 CONVERSATIONS = "/api/v1/agent/conversations"
 PREFERENCE = "/api/v1/companions/preference"
@@ -105,7 +105,7 @@ def test_recall_tool_is_retired_from_new_conversations(client: TestClient) -> No
     for companion in (True, False):
         names = {item["function"]["name"] for item in tool_definitions(companion=companion)}
         assert "recall_my_memories" not in names
-    assert TOOLS_VERSION == "archive-tools-v28"
+    assert TOOLS_VERSION == "archive-tools-v29"
 
     generator = FakeChatGenerator([text_result("ok.")])
     client.app.state.agent_chat_generator = generator
@@ -117,29 +117,19 @@ def test_recall_tool_is_retired_from_new_conversations(client: TestClient) -> No
 # --- her own memories ----------------------------------------------------------------
 
 
-def test_recall_story_returns_any_weight_on_the_first_run(
-    client: TestClient,
-    owner_engine: Engine,
-) -> None:
-    """No locks: a heart memory is hers to recall from the very first conversation."""
-    heart = next(item for item in load_presets()["vellum"].fragments if item.weight == "heart")
-    words = " ".join(heart.text.split()[:12])
-    result = _recall(client, query=words, scope="story", limit=5)
+def test_recall_story_reads_the_agent_pool_and_her_life_stories(client: TestClient) -> None:
+    """The retired tool's story scope now reads the agent memory pool."""
+    [story_id] = add_story_memories(
+        client, [("en", "Vellum — The violet", "Herbaria pressed a violet into my book.")]
+    )
+    result = _recall(client, query="pressed violet book", scope="story", limit=5)
     lore = result["data"]["lore"]
-    assert heart.key in {item["id"] for item in lore}
-    assert {item["weight"] for item in lore} <= {"everyday", "past", "heart"}
+    assert str(story_id) in {item["id"] for item in lore}
     content = result["model"][0]["content"]
     assert '<recalled_memories scope="story" companion="Vellum"' in content
-    assert f'id="{heart.key}" weight="heart" owner="Vellum"' in content
     # Relationship counts ride the per-request agent_status, never this block.
     assert "days_known=" not in content and "conversations_together=" not in content
     assert SEED.lore_guidance in content
-    with owner_engine.connect() as connection:
-        source = connection.execute(
-            text("SELECT source FROM companion_lore_told WHERE fragment_key = :key"),
-            {"key": heart.key},
-        ).scalar_one()
-    assert source == "recall"
 
 
 # --- who said what ----------------------------------------------------------------

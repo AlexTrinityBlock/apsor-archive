@@ -240,8 +240,17 @@ agent_entry ──────┘  (source_kind = history)
 - `companion` / `companion_frame` / `companion_preference`：账户的自定义聊天
   伙伴、每个动作经编码的 AVIF（或 WebP）帧及其位置、大小和 SHA-256，以及账户
   的伙伴选择、是否显示、动态程度和位置。
-- `companion_story` / `companion_lore_fragment` / `companion_bond`：账户按语言
-  覆写的伙伴人设与传说、其片段，以及完成的运行与对话次数，和初次相遇的时间。
+- `companion_story` / `companion_bond`：账户按语言覆写的伙伴人设，以及完成的
+  运行与对话次数，和初次相遇的时间。
+- `memory.subject` 把同一张记忆表分成三类：`user`（档案）、`agent`（账户自己的
+  Agent 记忆，由该账户所有图书馆员与普通助手共用），以及 `story`（图书馆员的中央
+  故事：`user_id IS NULL` 并带有 `locale` 的全局行，该故事语言的每个账户都能
+  读取，只有 root 能写入）。它们的分块使用同样的 `chunk` / `chunk_ngram` 表，
+  `source_kind = 'agent_memory'` 或 `'story_memory'`；档案搜索会列出自己的种类并
+  过滤所有者，因此永远看不到这两类。Agent 的 `scope="self"` 查询在每条通道上执行
+  一条 SQL 语句，条件为 `(subject = 'agent' AND user_id = <account>) OR
+  (subject = 'story' AND locale = <account's story_locale>)`，并在应用上限之前
+  过滤。
 - `ingest_config`：一行（`id=1`），带有经过校验的 worker 轮询、
   提取、在途、嵌入和分块大小设置。它不是分块来源；队列引用最终
   发布的文件。

@@ -5,6 +5,9 @@ import {
   legacyMemoryRedirect,
   MEMORIES_HOME_URL,
   libraryMemoryUrl,
+  memoriesHomeUrl,
+  memoryReaderUrl,
+  readMemorySubject,
   clearWriteMemoryRequest,
   legacyLibraryRedirect,
   legacyNewMemoryRedirect,
@@ -19,6 +22,16 @@ import {
 } from "./library-url";
 
 describe("memory URLs", () => {
+  test("carry the agent subject and drop the default", () => {
+    expect(memoryReaderUrl(7, "user")).toBe("/library/memories/7");
+    expect(memoryReaderUrl(7, "agent")).toBe("/library/memories/7?subject=agent");
+    expect(memoriesHomeUrl("user")).toBe("/timeline");
+    expect(memoriesHomeUrl("agent")).toBe("/timeline?subject=agent");
+    expect(readMemorySubject(new URLSearchParams("subject=agent"))).toBe("agent");
+    expect(readMemorySubject(new URLSearchParams("subject=story"))).toBe("user");
+    expect(readMemorySubject(new URLSearchParams())).toBe("user");
+  });
+
   test("round-trip the reader URL", () => {
     expect(libraryMemoryUrl(12)).toBe("/library/memories/12");
     expect(parseLibraryMemoryUrl(libraryMemoryUrl(12))).toEqual({

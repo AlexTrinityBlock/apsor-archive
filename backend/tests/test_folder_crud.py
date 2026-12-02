@@ -1,6 +1,7 @@
 """Folder rename, move, copy, and recursive delete through the public API."""
 
 import base64
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
 from app.module.knowledge.service import file_service
+from tests.conftest import UserClient
 from tests.helpers import create_text
 
 # A 1x1 blue PNG; the upload path must preserve these exact bytes in a copy.
@@ -522,3 +524,77 @@ def test_folder_delete_recurses_soft_deletes_and_retains_originals(
     assert keep_detail.status_code == 200
     assert keep_detail.json()["is_current"] is True
     assert _content(client, keep_id) == keep_content.encode("utf-8")
+
+
+def test_move_and_copy_never_cross_accounts(
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    """The Library's drag, cut, and paste operations stay inside one account.
+
+    Another account can neither move nor copy someone else's file or folder,
+    and a destination path in its own tree never reaches the owner's folder of
+    the same name.
+    """
+    alice = user_client_factory("alice")
+    bob = user_client_factory("bobby")
+    _create_folder(alice.client, "/box/inner")
+    note = create_text(alice.client, "/box/note.md", "Alice keeps this note. " * 40)
+    note_id = int(note["id"])
+    own = create_text(bob.client, "/desk/mine.md", "Bob writes his own note. " * 40)
+    own_id = int(own["id"])
+
+    # Moving or copying a file owned by another account is not found, never done.
+    for operation in ("move", "copy"):
+        response = bob.client.post(
+            f"/api/v1/files/{note_id}/{operation}",
+            json={"path": "/desk/taken.md"},
+        )
+        assert response.status_code == 404, response.text
+
+    # The same holds for a folder subtree addressed by path.
+    for operation in ("move", "copy"):
+        response = bob.client.post(
+            f"/api/v1/folders/{operation}",
+            json={"path": "/box", "target_path": "/desk/box"},
+        )
+        assert response.status_code == 404, response.text
+        assert response.json()["error"] == "path_not_found"
+
+    # Bob's moves and copies into a path named like Alice's folder land in
+    # Bob's own tree; Alice's folder of the same name is untouched.
+    moved = bob.client.post(f"/api/v1/files/{own_id}/move", json={"path": "/box/mine.md"})
+    assert moved.status_code == 200, moved.text
+    assert int(moved.json()["id"]) == own_id
+    copied = bob.client.post(
+        "/api/v1/folders/copy",
+        json={"path": "/box", "target_path": "/desk/box (copy)"},
+    )
+    assert copied.status_code == 201, copied.text
+    folder_move = bob.client.post(
+        "/api/v1/folders/move",
+        json={"path": "/desk", "target_path": "/box/desk"},
+    )
+    assert folder_move.status_code == 200, folder_move.text
+
+    alice_box = _listing(alice.client, "/box")
+    assert _file_ids(alice_box) == {note_id}
+    assert {item["path"] for item in alice_box["directories"]} == {"/box/inner"}
+    bob_box = _listing(bob.client, "/box")
+    assert _file_ids(bob_box) == {own_id}
+    assert {item["path"] for item in bob_box["directories"]} == {"/box/desk"}
+
+    # Alice's file kept its id and path; Bob still cannot read it.
+    detail = alice.client.get(f"/api/v1/files/{note_id}")
+    assert detail.status_code == 200
+    assert detail.json()["raw_file_path"] == "/box/note.md"
+    assert bob.client.get(f"/api/v1/files/{note_id}").status_code == 404
+
+    # Alice can still move her own folder after Bob's attempts, and Bob's
+    # folder of the same name stays where it is.
+    relocated = alice.client.post(
+        "/api/v1/folders/move",
+        json={"path": "/box", "target_path": "/archive/box"},
+    )
+    assert relocated.status_code == 200, relocated.text
+    assert relocated.json()["affected_files"] == 1
+    assert _file_ids(_listing(bob.client, "/box")) == {own_id}

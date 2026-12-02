@@ -101,6 +101,41 @@ class MemoryToolServiceProtocol(Protocol):
     ) -> list[MemorySchema]: ...
 
 
+class ScoredPoolMemoryProtocol(Protocol):
+    """One memory of the agent pool with its fused relevance."""
+
+    @property
+    def memory(self) -> MemorySchema: ...
+
+    @property
+    def score(self) -> float: ...
+
+
+class AgentMemoryPoolToolProtocol(Protocol):
+    """The account's agent memory pool for ``scope="self"`` and ``subject="agent"``.
+
+    The pool is the account's own agent memories plus the read-only story
+    memories of its story language. ``memories`` is the same memory service
+    the person's memories use, bound to the ``agent`` subject (no approval;
+    story memories refuse every write).
+    """
+
+    @property
+    def memories(self) -> MemoryToolServiceProtocol: ...
+
+    async def search(
+        self,
+        query: str,
+        *,
+        limit: int,
+        exclude: frozenset[int] = ...,
+    ) -> Sequence[ScoredPoolMemoryProtocol]: ...
+
+    async def page(self, *, page: int, size: int) -> tuple[list[MemorySchema], int]: ...
+
+    async def read(self, memory_id: int, *, memory_range: int) -> MemoryReadSchema: ...
+
+
 class HistoryToolServiceProtocol(Protocol):
     async def read_message(
         self,
@@ -192,12 +227,16 @@ class AgentToolServices:
     timeline_service: TimelineToolServiceProtocol
     history_service: HistoryToolServiceProtocol
     web_research_service: WebResearchServiceProtocol
+    # The account's agent memory pool (its own memories and its story
+    # memories), for scope "self" and save_memory subject "agent". Every
+    # conversation has it, with or without a librarian.
+    agent_memory_pool: AgentMemoryPoolToolProtocol | None = None
     # Present only when the conversation froze a companion persona: the one
     # contributor through which the companion's own memories reach a result.
     companion_context: CompanionContextContributorProtocol | None = None
     # Present only when the conversation's current speaker is a librarian: her
-    # own memories for the scope "self" of the archive tools (and, in
-    # conversations frozen before archive-tools-v24, recall_my_memories).
+    # identity, the life stories written for this person, her guidance, and
+    # root's cutoff for her past replies.
     companion_memories: CompanionOwnMemoriesProtocol | None = None
     # Present only inside a conversation: stable short ids for web pages.
     web_sources: WebSourceRegistryProtocol | None = None

@@ -55,8 +55,8 @@ SCOPED_TOOLS = ("search_knowledge", "read_timeline", "read_memory", "history_mes
 
 
 def test_versions_were_bumped() -> None:
-    assert PROMPT_VERSION == "archive-agent-v32"
-    assert TOOLS_VERSION == "archive-tools-v28"
+    assert PROMPT_VERSION == "archive-agent-v33"
+    assert TOOLS_VERSION == "archive-tools-v29"
 
 
 @pytest.mark.parametrize("name", sorted(PINNED))
@@ -147,24 +147,20 @@ def test_new_turns_only_append_to_an_existing_conversation(name: str) -> None:
     assert digest(build_context(entries)) == PINNED[name]
 
 
-def test_scope_is_frozen_only_into_conversations_with_a_librarian() -> None:
+def test_scope_is_frozen_into_every_new_conversation() -> None:
+    """From archive-tools-v29 the plain assistant has its own memory too."""
     plain = {tool["function"]["name"]: tool for tool in tool_definitions(companion=False)}
     librarian = {tool["function"]["name"]: tool for tool in tool_definitions(companion=True)}
     assert "recall_my_memories" not in plain and "recall_my_memories" not in librarian
     assert "recall_my_memories" not in {item["name"] for item in tool_catalog()}
     for name in SCOPED_TOOLS:
-        plain_props = plain[name]["function"]["parameters"]["properties"]
+        assert plain[name] == librarian[name]
         scoped = librarian[name]["function"]
-        assert "scope" not in plain_props
         scope = scoped["parameters"]["properties"]["scope"]
         assert scope["enum"] == ["archive", "self"]
         assert scope["default"] == "archive"
         assert '"self"' in scope["description"] and '"archive"' in scope["description"]
         assert "scope" in scoped["description"] and "never" in scoped["description"]
-        assert "scope" not in plain[name]["function"]["description"]
-    assert plain["read_memory"]["function"]["parameters"]["properties"]["memory_id"][
-        "type"
-    ] == "integer"
 
 
 def test_new_system_entries_freeze_the_matching_tool_form() -> None:
@@ -176,7 +172,7 @@ def test_new_system_entries_freeze_the_matching_tool_form() -> None:
     assert with_librarian["tools_version"] == TOOLS_VERSION
     first = with_librarian["tools"][0]["function"]["parameters"]["properties"]
     assert "scope" in first
-    assert "scope" not in without["tools"][0]["function"]["parameters"]["properties"]
+    assert "scope" in without["tools"][0]["function"]["parameters"]["properties"]
 
 
 def test_librarian_memories_name_their_owner_and_carry_no_counts() -> None:

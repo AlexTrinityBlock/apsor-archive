@@ -14,7 +14,11 @@ import {
   PanelLink,
   type PanelProps,
 } from "./common";
-import { libraryMemoryUrl } from "../../../../lib/library-url";
+import { libraryMemoryUrl, memoryReaderUrl } from "../../../../lib/library-url";
+import {
+  memorySubjectParams,
+  toolMemorySubject,
+} from "../../../component/memory/subject";
 
 function idsOf(value: unknown): number[] {
   if (!Array.isArray(value)) {
@@ -232,9 +236,10 @@ export function SaveMemoryPanel({ item }: PanelProps) {
     numberField(receipt, "memory_id") ??
     recordId(data, "memory_id") ??
     recordId(item.arguments, "memory_id");
+  const subject = toolMemorySubject(item.arguments, data);
   const query = useReadMemory(
     memoryId ?? 0,
-    { memory_range: 0, trace_history: true },
+    { memory_range: 0, trace_history: true, ...memorySubjectParams(subject) },
     { query: { enabled: memoryId !== null, retry: false } },
   );
 
@@ -288,7 +293,7 @@ export function SaveMemoryPanel({ item }: PanelProps) {
                 <li key={id ?? title ?? "deprecated"}>
                   {id !== null ? (
                     <span className="memory-ref-inline">
-                      <Link to={libraryMemoryUrl(id)}>
+                      <Link to={memoryReaderUrl(id, subject)}>
                         {t("chat.panels.memory.crystalId", { id })}
                       </Link>
                       <MemoryReferenceCopy memoryId={id} />
@@ -376,7 +381,7 @@ export function SaveMemoryPanel({ item }: PanelProps) {
           </div>
         </dl>
         {memoryId !== null ? (
-          <PanelLink to={libraryMemoryUrl(memoryId)}>
+          <PanelLink to={memoryReaderUrl(memoryId, subject)}>
             {t("chat.panels.memory.openLeaf")}
           </PanelLink>
         ) : null}

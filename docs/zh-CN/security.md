@@ -25,10 +25,17 @@
   转移给目标账户；停止模拟需要 root 密码、删除该会话并签发新的 root
   会话。请把 root 视为最高信任凭据，不要把 RLS 当作针对恶意 root
   的保护。
+- **故事记忆是文件共享之外唯一的共享读取。** 图书馆员的中央故事以全局行
+  存放在 `memory` 表中（`subject = 'story'`、`user_id IS NULL`）。
+  `memory_story_read`、`chunk_story_read` 与 `chunk_ngram_story_read` 让每个
+  已登录的账号都能 SELECT 恰好这些没有所有者的行（以及它们的分块与字符
+  组）；`*_story_root_write` 只允许 root 事务新增、更新或删除它们。任何有所有者
+  的行（`user` 或 `agent` 记忆及其分块）都不会对其他账号可见，档案查询也仍会
+  过滤所有者与种类。用户与 Agent 都无法更改故事记忆（`story_memory_read_only`）。
 - **伙伴管理是明文规定的例外。** 在 `/api/v1/admin/companions` 下，root
   的请求会另外设置事务范围内的 `app.admin_scope = 'companion'`。数据库策略
   因此允许 root 跨账号读取与管理伙伴相关数据：伙伴选择与策略、故事进度
-  （羁绊与已讲过的记忆）、root 的人格与记忆覆盖设置、生活故事任务，以及
+  （羁绊）、root 的人格覆盖设置、生活故事任务，以及
   **生活故事的全文**——这些故事取材自该账号自己的记忆。此范围永远不会触及
   档案馆本身（`file`、`memory`、`chunk`、对话），除 root 之外的角色一律拒绝，
   在模拟会话中也不适用。每次阅读生活故事全文、每次对账号伙伴的更改，

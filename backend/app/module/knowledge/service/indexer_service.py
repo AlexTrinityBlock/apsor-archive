@@ -103,7 +103,7 @@ class IndexerService:
         chunk_repository: ChunkRepositoryProtocol,
         embedder: EmbedderProtocol,
         *,
-        user_id: int,
+        user_id: int | None,
         embedding_batch_size: int = 16,
         embedding_concurrency: int = 6,
         embedding_semaphore: asyncio.Semaphore | None = None,
@@ -131,9 +131,7 @@ class IndexerService:
         self._embedding_refresh_attempted = False
 
     def _embedding_failure(self, exc: EmbeddingProviderError) -> None:
-        if self.fail_on_embedding_error and isinstance(
-            exc, EmbeddingConfigurationChangedError
-        ):
+        if self.fail_on_embedding_error and isinstance(exc, EmbeddingConfigurationChangedError):
             raise exc
         logger.warning(
             "Embedding provider failed; indexing text now and leaving vectors "
@@ -206,10 +204,7 @@ class IndexerService:
                 )
                 return False
         current = self.embedder
-        if (
-            candidate.model_name != current.model_name
-            or candidate.dimension != current.dimension
-        ):
+        if candidate.model_name != current.model_name or candidate.dimension != current.dimension:
             raise EmbeddingConfigurationChangedError(
                 "The embedding provider configuration changed model or dimension "
                 f"during ingestion ({current.model_name}/{current.dimension} -> "
@@ -426,9 +421,7 @@ class IndexerService:
                     token_count=draft.token_count,
                     frequencies=dict(term_frequencies(_index_text(draft))),
                     embedding=embedding,
-                    embedding_model=(
-                        self.embedder.model_name if embedding is not None else None
-                    ),
+                    embedding_model=(self.embedder.model_name if embedding is not None else None),
                 )
                 updated += 1
         return updated
@@ -438,6 +431,7 @@ class IndexerService:
         sources: Sequence[tuple[str, int, Sequence[ChunkDraft]]],
         *,
         is_current: bool = True,
+        defer_embeddings: bool = False,
     ) -> int:
         """Embed windows from several sources in shared batches.
 
@@ -458,7 +452,10 @@ class IndexerService:
         if total == 0:
             return 0
 
-        embeddings_allowed = await self._embeddings_allowed(
+        # ``defer_embeddings`` stores text and n-grams only; the embedding
+        # backfill fills the vectors later (a bulk seed must not block on the
+        # provider).
+        embeddings_allowed = not defer_embeddings and await self._embeddings_allowed(
             [draft for _kind, _id, draft in items]
         )
         batches = [

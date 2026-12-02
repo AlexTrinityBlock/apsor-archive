@@ -94,9 +94,7 @@ class UserRepository:
         )
         total = int(
             (
-                await self.session.execute(
-                    select(func.count(AppUserModel.id)).where(*conditions)
-                )
+                await self.session.execute(select(func.count(AppUserModel.id)).where(*conditions))
             ).scalar_one()
         )
         statement = (
@@ -144,6 +142,7 @@ class UserRepository:
         must_change_password: bool = False,
         chat_provider_config_id: int | None = None,
         chat_model: str | None = None,
+        story_locale: str = "en",
     ) -> AppUserModel:
         user = AppUserModel(
             username=username,
@@ -155,6 +154,7 @@ class UserRepository:
             created_by_user_id=created_by_user_id,
             chat_provider_config_id=chat_provider_config_id,
             chat_model=chat_model,
+            story_locale=story_locale,
         )
         self.session.add(user)
         await self.session.flush()
@@ -376,9 +376,7 @@ class SessionRepository:
     async def delete_impersonations_for_actor(self, actor_user_id: int) -> None:
         """Revoke every impersonation session started by one account."""
         await self.session.execute(
-            delete(UserSessionModel).where(
-                UserSessionModel.impersonator_user_id == actor_user_id
-            )
+            delete(UserSessionModel).where(UserSessionModel.impersonator_user_id == actor_user_id)
         )
 
     async def delete_others_for_user(self, user_id: int, *, keep_token_hash: str) -> None:

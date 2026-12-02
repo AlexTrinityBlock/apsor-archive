@@ -31,11 +31,20 @@
   account; stopping impersonation requires the root password, deletes that
   session, and issues a fresh root session. Treat root as the highest-trust
   credential and do not model RLS as protection against a malicious root.
+- **Story memories are the one shared read besides file shares.** The
+  librarians' central story lives in the `memory` table as global rows
+  (`subject = 'story'`, `user_id IS NULL`). `memory_story_read`,
+  `chunk_story_read`, and `chunk_ngram_story_read` let every signed-in account
+  SELECT exactly those ownerless rows (and their chunks and grams);
+  `*_story_root_write` lets only a root transaction insert, update, or delete
+  them. No owner row (`user` or `agent` memories, their chunks) becomes visible
+  to another account, and archive queries still filter their owner and kinds.
+  Users and the agent cannot change a story memory (`story_memory_read_only`).
 - **Companion administration is a documented exception.** Under
   `/api/v1/admin/companions`, a root request also sets the transaction-local
   `app.admin_scope = 'companion'`. Database policies then let root read and
   manage companion rows across accounts: the companion choice and policy,
-  story progress (bonds and told memories), root's persona and lore overrides,
+  story progress (bonds), root's persona overrides,
   life-story jobs, and the **full text of generated life stories**, which are
   written from an account's own memories. The scope never reaches the archive
   itself (`file`, `memory`, `chunk`, conversations), is refused for any role but

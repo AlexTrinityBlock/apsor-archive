@@ -297,6 +297,39 @@ export function libraryMemoryUrl(
 }
 
 /*
+ * Memory subject. The person's own memories (`user`) are the default; the
+ * agent's memories (`agent`: its own notes plus the read-only story memories
+ * of the account's story language) are read with `?subject=agent`, both on
+ * the Timeline's memory switch and on the reader.
+ */
+
+export type MemorySubjectView = "user" | "agent";
+export const MEMORY_SUBJECT_PARAM = "subject";
+const AGENT_SUBJECT = "agent";
+
+/** Read `?subject=agent`; anything else is the person's own memories. */
+export function readMemorySubject(params: URLSearchParams): MemorySubjectView {
+  return params.get(MEMORY_SUBJECT_PARAM) === AGENT_SUBJECT ? "agent" : "user";
+}
+
+/** The reader URL for one memory of a subject; `user` keeps the plain URL. */
+export function memoryReaderUrl(
+  memoryId: number | string,
+  subject: MemorySubjectView,
+): string {
+  return subject === "agent"
+    ? libraryMemoryUrl(memoryId, { [MEMORY_SUBJECT_PARAM]: AGENT_SUBJECT })
+    : libraryMemoryUrl(memoryId);
+}
+
+/** Where a subject's memories are browsed: the Timeline, or its agent view. */
+export function memoriesHomeUrl(subject: MemorySubjectView): string {
+  return subject === "agent"
+    ? `${MEMORIES_HOME_URL}?${MEMORY_SUBJECT_PARAM}=${AGENT_SUBJECT}`
+    : MEMORIES_HOME_URL;
+}
+
+/*
  * Writing a memory happens in the Write memory dialog on the Timeline.
  * `/timeline?write=memory` opens it; each `supersedes` param pre-fills one id.
  * The retired `/library/memories/new` page redirects here with its query.

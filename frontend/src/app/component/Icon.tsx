@@ -42,6 +42,7 @@ export type IconName =
   | "quote"
   | "copy"
   | "check"
+  | "scissors"
   | "external"
   | "clock"
   | "info"
@@ -275,6 +276,14 @@ const ICONS: Record<IconName, ReactNode> = {
     </>
   ),
   check: <path d="m4.5 12.5 4.7 4.7L19.5 7" />,
+  scissors: (
+    <>
+      <circle cx="6.5" cy="6.5" r="2.5" />
+      <circle cx="6.5" cy="17.5" r="2.5" />
+      <path d="M8.6 8 19.5 18.5" />
+      <path d="M8.6 16 19.5 5.5" />
+    </>
+  ),
   external: (
     <>
       <path d="M13 4.5h6.5V11" />

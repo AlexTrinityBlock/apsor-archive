@@ -63,7 +63,8 @@ def render_contributions(contributions: Sequence[ContextContribution]) -> str:
 
     The block names its ``owner`` (the librarian whose memories they are) and
     carries ``moment`` when every memory shares it, each distinct configured
-    guidance once, and every memory with its id, weight, and moment.
+    guidance once, and every memory with its id (in the account's agent memory
+    pool), title, ``story="true"`` for a read-only story memory, and moment.
     Relationship facts are not frozen into the block: they change every day,
     so the per-request ``<agent_status>`` carries them.
     """
@@ -86,11 +87,14 @@ def render_contributions(contributions: Sequence[ContextContribution]) -> str:
                 f"<guidance{attributes({'moment': item.moment})}>{xml_text(guidance)}</guidance>"
             )
     for item in contributions:
-        values = {
+        values: dict[str, object] = {
             "id": item.id,
+            "title": item.title,
             "weight": item.weight,
+            "story": "true" if item.story else None,
             "moment": item.moment,
         }
+        values = {key: value for key, value in values.items() if value is not None}
         parts.append(
             f"<librarian_memory{attributes(values)}>{xml_text(item.text)}</librarian_memory>"
         )
@@ -98,10 +102,17 @@ def render_contributions(contributions: Sequence[ContextContribution]) -> str:
     return "".join(parts)
 
 
-def contribution_data(contributions: Sequence[ContextContribution]) -> list[dict[str, str]]:
+def contribution_data(contributions: Sequence[ContextContribution]) -> list[dict[str, Any]]:
     """Return the UI copy of offered memories (``data["lore"]`` on a tool result)."""
     return [
-        {"id": item.id, "weight": item.weight, "text": item.text, "moment": item.moment}
+        {
+            "id": item.id,
+            "title": item.title,
+            "weight": item.weight,
+            "story": item.story,
+            "text": item.text,
+            "moment": item.moment,
+        }
         for item in contributions
     ]
 

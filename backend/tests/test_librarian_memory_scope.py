@@ -1,4 +1,9 @@
-"""The librarian's memory as one pool: seed, scope "self", and attribution.
+"""The librarian's memory as one pool: seed files, scope "self", and attribution.
+
+The agent memory pool itself (story and own memories, self search, timeline,
+reads) is covered in ``test_isomorphic_memory.py``; this module keeps the seed
+file rules, the frozen schemas, her past replies, the retired recall tool, the
+switch turn, and the relationship status.
 
 Covers: every lore fragment is the librarian's own (the former shared world
 knowledge copied into each librarian with her own ids, no categories), the
@@ -10,14 +15,12 @@ switch turn coming from the new librarian, and the per-request
 ``<relationship>`` status child.
 """
 
-import re
 from datetime import UTC, datetime
 from typing import Any
 from xml.etree.ElementTree import fromstring as parse
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, text
 
 from app.module.agent.domain.tool_catalog import self_timeline_paged
 from app.module.agent.test.fake_chat_generator import (
@@ -32,7 +35,7 @@ from app.module.companion.domain.story_domain import (
 )
 from app.module.companion.service.preset_lore_catalog import LORE_DIRECTORY, load_presets
 from app.module.companion.service.seed_catalog import load_seed_bundle
-from tests.test_agent_history import index_all
+from tests.helpers import add_story_memories
 
 CONVERSATIONS = "/api/v1/agent/conversations"
 PREFERENCE = "/api/v1/companions/preference"
@@ -85,15 +88,6 @@ def test_every_librarian_owns_the_world_she_knows_in_each_locale() -> None:
     assert len(first_world) == 1
 
 
-def test_seed_rows_have_no_kind_and_keep_era_and_years() -> None:
-    rows = load_seed_bundle().rows["companion_lore_item"]
-    assert all("kind" not in row for row in rows)
-    assert not any(row["fragment_key"].startswith("world-") for row in rows)
-    dated = [row for row in rows if re.search(r"-1\d\d$", row["fragment_key"])]
-    assert len(dated) == 88 * len(PRESETS)
-    assert all(row["years"] and row["era"] for row in dated)
-
-
 def test_personas_name_each_librarian_and_her_pronouns() -> None:
     pronouns = {
         "vellum": ("(she/her)", "她"),
@@ -114,8 +108,13 @@ def test_personas_name_each_librarian_and_her_pronouns() -> None:
 
 def test_vellum_answers_first_and_shares_her_memories() -> None:
     persona = load_presets("en")["vellum"].persona
-    for removed in ("Speak softly", "short sentences", "Ask which letter", "rarely share",
-                    "threads"):
+    for removed in (
+        "Speak softly",
+        "short sentences",
+        "Ask which letter",
+        "rarely share",
+        "threads",
+    ):
         assert removed not in persona
     assert "Look, then answer" in persona and "share freely" in persona
     assert "receive it first and stay with it" in persona
@@ -252,77 +251,14 @@ def test_new_librarian_conversations_offer_scope_and_no_recall_tool(client: Test
     assert "recall_my_memories" not in tools
     assert "scope" in tools["search_knowledge"]["function"]["parameters"]["properties"]
 
+    # From archive-tools-v29 the plain assistant has its own memory too.
     client.patch(PREFERENCE, json={"enabled": False})
     _turn(client, _new_conversation(client), "hello")
     plain = {tool["function"]["name"]: tool for tool in generator.requests[1].tools}
-    assert "scope" not in plain["search_knowledge"]["function"]["parameters"]["properties"]
+    assert "scope" in plain["search_knowledge"]["function"]["parameters"]["properties"]
 
 
 # --- scope "self" -------------------------------------------------------------------
-
-
-def _all_ids(root: Any) -> list[str]:
-    return [str(item.get("id")) for item in root.iter("librarian_memory")]
-
-
-def test_self_search_reads_her_memories_and_own_replies_uncited(client: TestClient) -> None:
-    _reply(client, "Vellum here: the lighthouse keeps its own hours.")
-    client.patch(PREFERENCE, json={"selected": "preset:atlas"})
-    _reply(client, "Atlas here: the lighthouse road bends left at the mill.")
-    client.patch(PREFERENCE, json={"selected": "preset:vellum"})
-    index_all(client)
-    world = next(
-        item for item in load_presets("en")["vellum"].fragments if item.key == "vellum-101"
-    )
-    words = " ".join(world.text.split()[:10])
-
-    result = _tool(client, "search_knowledge", {"query": f"lighthouse {words}", "scope": "self"})
-    root = _inner(result)
-    assert root.tag == "self_memories"
-    assert root.get("owner") == "Vellum" and root.get("scope") == "self"
-    content = _content(result)
-    assert "[file:" not in content and 'kind="file"' not in content
-    assert "memory_kind" not in content and "known_by" not in content
-    memories = root.findall("librarian_memory")
-    assert memories, content
-    assert all(item.get("owner") == "Vellum" and item.get("weight") for item in memories)
-    assert "vellum-101" in _all_ids(root)
-    dated = next(item for item in memories if item.get("id") == "vellum-101")
-    assert dated.get("archive_years") and dated.get("archive_era")
-    replies = root.findall("past_reply")
-    assert replies and all(
-        item.get("said_by") == "Vellum" and item.get("own") == "true" for item in replies
-    )
-    assert "Atlas here" not in content
-    assert root.find("self_scope_note") is not None
-    # Her own look-up draws no further aside.
-    assert "<librarian_memories" not in content
-
-
-@pytest.mark.parametrize(
-    ("question", "expected"),
-    [
-        ("what do you wear", "vellum-051"),
-        ("tell me about the Vesper Engine", None),
-        ("where were you made", None),
-    ],
-)
-def test_typical_questions_about_herself_are_found(
-    client: TestClient,
-    question: str,
-    expected: str | None,
-) -> None:
-    root = _inner(_tool(client, "search_knowledge", {"query": question, "scope": "self"}))
-    memories = root.findall("librarian_memory")
-    assert memories
-    if expected is not None:
-        assert expected in _all_ids(root)
-    elif "Vesper" in question:
-        assert "Vesper Engine" in (memories[0].text or "") or any(
-            "Vesper Engine" in (item.text or "") for item in memories[:3]
-        )
-    else:
-        assert any(re.search(r"\bmade\b", item.text or "") for item in memories)
 
 
 def test_her_reply_is_found_by_its_words_without_the_history_index(client: TestClient) -> None:
@@ -350,96 +286,11 @@ def test_what_she_said_yesterday_is_in_her_timeline_window(client: TestClient) -
             },
         )
     )
-    window = root.find("past_replies")
+    window = root.find("in_window")
     assert window is not None
     replies = window.findall("past_reply")
     assert any("night watch" in (item.text or "") for item in replies)
     assert all(item.get("own") == "true" for item in replies)
-
-
-def test_self_timeline_pages_through_every_memory(client: TestClient) -> None:
-    expected = {item.key for item in load_presets("en")["vellum"].fragments}
-    seen: list[str] = []
-    page: int | None = 1
-    starts: list[int] = []
-    while page is not None:
-        root = _inner(
-            _tool(
-                client,
-                "read_timeline",
-                {"year": 2030, "month": 1, "day": 1, "page": page, "scope": "self"},
-            )
-        )
-        assert root.tag == "self_timeline"
-        memories = root.find("memories")
-        assert memories is not None
-        assert int(memories.get("memory_total") or 0) == len(expected)
-        for item in memories.findall("librarian_memory"):
-            seen.append(str(item.get("id")))
-            start = lore_year_start(item.get("archive_years"))
-            if start is not None:
-                starts.append(start)
-        following = memories.get("next_page")
-        page = int(following) if following else None
-    assert set(seen) == expected and len(seen) == len(expected)
-    # Dated memories come first, by Archive year; the undated follow.
-    assert starts == sorted(starts)
-    assert seen.index("vellum-051") > seen.index("vellum-188")
-
-
-def test_a_v24_conversation_keeps_the_year_paged_timeline(
-    client: TestClient,
-    owner_engine: Engine,
-) -> None:
-    conversation_id = _new_conversation(client)
-    with owner_engine.begin() as connection:
-        # Test fixture only: what a conversation frozen on archive-tools-v24 holds.
-        connection.execute(
-            text(
-                "UPDATE agent_entry SET data = jsonb_set(data, '{tools_version}', "
-                "'\"archive-tools-v24\"') WHERE conversation_id = :id AND kind = 'pi.system'"
-            ),
-            {"id": conversation_id},
-        )
-    root = _inner(
-        _tool(
-            client,
-            "read_timeline",
-            {"year": 2030, "month": 1, "day": 1, "archive_year_start": 0, "scope": "self"},
-            conversation_id,
-        )
-    )
-    lore = root.find("lore_timeline")
-    assert lore is not None and root.find("memories") is None
-    later = [
-        lore_year_start(item.get("archive_years")) for item in lore.findall("librarian_memory")
-    ]
-    assert later and all(start is not None and start >= 0 for start in later)
-
-
-def test_self_read_memory_reads_any_memory_with_neighbours(client: TestClient) -> None:
-    for key in ("vellum-102", "vellum-051"):
-        result = _tool(
-            client, "read_memory", {"memory_id": key, "memory_range": 1, "scope": "self"}
-        )
-        root = _inner(result)
-        assert root.tag == "self_memory" and root.get("focus_id") == key
-        focus = [item for item in root.findall("librarian_memory") if item.get("focus") == "true"]
-        assert len(focus) == 1 and focus[0].get("id") == key
-        relations = [item.get("relation") for item in root.findall("librarian_memory")]
-        assert "before" in relations or "after" in relations
-
-
-def test_any_self_id_opens_through_read_memory_and_history_message(client: TestClient) -> None:
-    _, vellum = _reply(client, "Vellum here: the lighthouse keeps its own hours.")
-    reply = _inner(
-        _tool(client, "read_memory", {"memory_id": str(vellum["id"]), "scope": "self"})
-    )
-    assert reply.tag == "self_exchange"
-    memory = _inner(
-        _tool(client, "history_message", {"message_id": "vellum-051", "scope": "self"})
-    )
-    assert memory.tag == "self_memory" and memory.get("focus_id") == "vellum-051"
 
 
 def test_self_read_memory_rejects_unknown_ids_and_archive_scope_needs_numbers(
@@ -469,14 +320,6 @@ def test_self_history_message_reads_only_her_own_replies(client: TestClient) -> 
     assert other["data"]["error_code"] == "agent_not_own_reply_error"
 
 
-def test_self_scope_without_a_librarian_is_a_clear_error(client: TestClient) -> None:
-    client.patch(PREFERENCE, json={"enabled": False})
-    result = _tool(client, "search_knowledge", {"query": "rain", "scope": "self"})
-    assert result["data"]["error_code"] == "agent_self_scope_unavailable_error"
-    archive = _tool(client, "search_knowledge", {"query": "rain"})
-    assert archive["data"]["status"] == "ok"
-
-
 # --- fix 1: the retired tool labels speakers by name -------------------------------
 
 
@@ -503,12 +346,16 @@ def test_switch_turn_memories_come_from_the_new_librarian(client: TestClient) ->
     )
     conversation_id = _new_conversation(client)
     _turn(client, conversation_id, "hello")
+    [story_id] = add_story_memories(
+        client,
+        [("en", "Atlas — About myself", "Tell me about yourself, the stars used to ask me.")],
+    )
     client.patch(PREFERENCE, json={"selected": "preset:atlas"})
     turn = _turn(client, conversation_id, "Tell me about yourself.")
     user = next(entry for entry in turn["entries"] if entry["kind"] == "pi.user")
     assert user["data"]["companion_switch"]["ref"] == "preset:atlas"
     ids = user["data"].get("companion_context_ids") or []
-    assert ids and all(item.startswith("atlas-") for item in ids)
+    assert ids == [str(story_id)]
     block = parse(user["data"]["companion_context"])
     assert block.get("owner") == "Atlas"
     assert block.get("days_known") is None
@@ -532,57 +379,4 @@ def test_relationship_is_recomputed_in_every_request_status(client: TestClient) 
     assert second.get("first_met_date")
 
 
-
 # --- copy-on-write keeps every memory editable and resettable ------------------------
-
-
-def test_copy_on_write_copies_every_memory_and_reset_restores_it(
-    client: TestClient,
-    owner_engine: Engine,
-) -> None:
-    fragments = {item.key: item for item in load_presets()["vellum"].fragments}
-    dated = fragments["vellum-101"]
-    undated = fragments["vellum-001"]
-    client.app.state.agent_chat_generator = FakeChatGenerator(
-        [
-            tool_call_result(
-                "read_memory",
-                {"memory_id": dated.key, "memory_range": 0, "scope": "self"},
-                call_id="c1",
-            ),
-            text_result("ok."),
-        ]
-    )
-    _turn(client, _new_conversation(client), "remember")
-    edited = client.patch(
-        f"{STORIES}/preset:vellum/lore/{dated.key}",
-        params={"locale": "en"},
-        json={"text": "My own telling of the old world."},
-    )
-    assert edited.status_code == 200, edited.text
-    with owner_engine.connect() as connection:
-        rows = connection.execute(
-            text(
-                "SELECT fragment_key, era, years, edited FROM companion_lore_fragment "
-                "WHERE fragment_key IN (:dated, :undated)"
-            ),
-            {"dated": dated.key, "undated": undated.key},
-        ).all()
-        copied = connection.execute(
-            text("SELECT count(*) FROM companion_lore_fragment")
-        ).scalar_one()
-    by_key = {row.fragment_key: row for row in rows}
-    assert by_key[dated.key].years == dated.years and by_key[dated.key].edited is True
-    assert by_key[undated.key].years is None
-    assert copied == len(fragments)
-
-    reset = client.post(f"{STORIES}/preset:vellum/lore/reset", params={"locale": "en"})
-    assert reset.status_code == 200, reset.text
-    with owner_engine.connect() as connection:
-        remaining = connection.execute(
-            text("SELECT count(*) FROM companion_lore_fragment")
-        ).scalar_one()
-    assert remaining == 0
-    again = _tool(client, "read_memory", {"memory_id": dated.key, "scope": "self"})
-    focus = next(item for item in _inner(again) if item.get("focus") == "true")
-    assert (focus.text or "").startswith(dated.text[:40])

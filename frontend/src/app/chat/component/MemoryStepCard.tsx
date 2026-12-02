@@ -1,10 +1,14 @@
 import { Badge } from "../../component/Badge";
 import { Icon } from "../../component/Icon";
 import { MemoryReferenceCopy } from "../../component/memory/MemoryReferenceCopy";
+import { MemorySubjectBadge } from "../../component/memory/MemorySubjectBadge";
+import { toolMemorySubject } from "../../component/memory/subject";
+import type { MemorySubjectView } from "../../../lib/library-url";
 import { useI18n, type TranslationKey } from "../../i18n";
 import type { BadgeTone } from "../../type/ui";
 import type { JsonRecord, ToolResultMeta } from "../types";
 import { isRecord, numberValue, stringValue } from "../types";
+import { CitationChip } from "./CitationChip";
 import { ToolErrorDetail, ToolFullRecord } from "./ToolFullRecord";
 
 const VISIBLE_TEXT_LIMIT = 320;
@@ -42,6 +46,28 @@ interface MemoryStepContent {
   readonly memoryId: number | null;
   readonly text: string;
   readonly retiredIds: readonly number[];
+  /** Titles the result carried for retired memories, by id. */
+  readonly retiredTitles: Readonly<Record<number, string>>;
+  /** Whose memory the call wrote: the person's or the agent's own. */
+  readonly subject: MemorySubjectView;
+}
+
+function titlesById(value: unknown): Record<number, string> {
+  const titles: Record<number, string> = {};
+  if (!Array.isArray(value)) {
+    return titles;
+  }
+  for (const item of value) {
+    if (!isRecord(item)) {
+      continue;
+    }
+    const id = numberValue(item.memory_id);
+    const title = stringValue(item.title);
+    if (id !== null && title) {
+      titles[id] = title;
+    }
+  }
+  return titles;
 }
 
 /** The memory text and ids, from the saved result or the approved arguments. */
@@ -62,6 +88,8 @@ export function readMemoryStep(
     text: stringValue(memory?.content) ?? argumentText,
     retiredIds:
       retired.length > 0 ? retired : idList(args?.supersedes),
+    retiredTitles: titlesById(data?.deprecated),
+    subject: toolMemorySubject(args, data),
   };
 }
 
@@ -114,6 +142,40 @@ export function MemoryIdList({ ids }: { readonly ids: readonly number[] }) {
   );
 }
 
+/**
+ * Saved or retired memories as memory chips, the same family as the memory
+ * citations in an answer. Each chip opens the reader for the right subject,
+ * and each keeps its `[memory:id]` copy control beside it.
+ */
+export function MemoryChipList({
+  ids,
+  titles = {},
+  subject,
+}: {
+  readonly ids: readonly number[];
+  readonly titles?: Readonly<Record<number, string>>;
+  readonly subject: MemorySubjectView;
+}) {
+  const { t } = useI18n();
+  if (ids.length === 0) {
+    return <p className="chat-memory-step__ids">{t("chat.approval.noMemoryId")}</p>;
+  }
+  return (
+    <ul className="chat-memory-step__chips">
+      {ids.map((id) => (
+        <li key={id} className="memory-ref-inline">
+          <CitationChip
+            token={{ kind: "memory", id, chunk: null }}
+            memoryTitle={titles[id] ?? null}
+            memorySubject={subject}
+          />
+          <MemoryReferenceCopy memoryId={id} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** The memory text, or the ids a retirement touched. */
 function MemoryStepBody({
   state,
@@ -130,19 +192,31 @@ function MemoryStepBody({
   return (
     <>
       {content.deprecating ? (
-        <MemoryIdList ids={content.retiredIds} />
+        <MemoryChipList
+          ids={content.retiredIds}
+          titles={content.retiredTitles}
+          subject={content.subject}
+        />
       ) : (
         <>
-          {state === "saved" && (content.title || content.memoryId !== null) ? (
-            <p className="chat-memory-step__title">
-              {content.title ? <span>{content.title}</span> : null}
-              {content.memoryId !== null ? (
-                <span className="memory-ref-inline">
-                  <code>{t("chat.approval.crystalId", { id: content.memoryId })}</code>
-                  <MemoryReferenceCopy memoryId={content.memoryId} />
-                </span>
-              ) : null}
-            </p>
+          {state === "saved" && content.memoryId !== null ? (
+            <MemoryChipList
+              ids={[content.memoryId]}
+              titles={content.title ? { [content.memoryId]: content.title } : {}}
+              subject={content.subject}
+            />
+          ) : null}
+          {state === "saved" && content.retiredIds.length > 0 ? (
+            <div className="chat-memory-step__replaces">
+              <span className="chat-memory-step__label">
+                {t("chat.memoryStep.replaces")}
+              </span>
+              <MemoryChipList
+                ids={content.retiredIds}
+                titles={content.retiredTitles}
+                subject={content.subject}
+              />
+            </div>
           ) : null}
           {visible.length > 0 ? (
             <p className="chat-memory-step__text">{visible}</p>
@@ -292,6 +366,7 @@ export function MemoryStepCard({
           </h3>
         </div>
         <span className="chat-tool-step__badges">
+          <MemorySubjectBadge origin={content.subject} />
           <Badge tone={BADGE_TONES[state]}>{t(BADGE_KEYS[state])}</Badge>
         </span>
         {callId && onSelect ? (

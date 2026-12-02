@@ -413,10 +413,9 @@ def test_worker_writes_a_story_that_later_surfaces(
         async with database.user_session(root_account.user_id, "root") as session:
             stories = build_companion_story_service(session, user_id=root_account.user_id)
             target = await stories.resolve(VELLUM)
-            items = await stories.fragments(target, "en", include_generated=True)
-            editor = await stories.fragments(target, "en")
-            assert all(item.origin != "generated" for item in editor)
-            return [item.key for item in items if item.origin == "generated"]
+            items = await stories.life_stories(target, "en")
+            assert all(item.origin == "generated" for item in items)
+            return [item.key for item in items]
 
     assert client.portal.call(generated_keys) == [story["fragment_key"]]
 

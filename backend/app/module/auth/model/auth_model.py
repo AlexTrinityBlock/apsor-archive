@@ -37,6 +37,7 @@ class AppUserModel(Base):
             name="display_name_length",
         ),
         CheckConstraint("role IN ('root', 'user')", name="role_valid"),
+        CheckConstraint("story_locale IN ('en', 'zh-TW', 'zh-CN')", name="story_locale_valid"),
         CheckConstraint(
             "(is_active AND disabled_at IS NULL) OR (NOT is_active AND disabled_at IS NOT NULL)",
             name="active_disabled",
@@ -68,8 +69,7 @@ class AppUserModel(Base):
             name="aux_model_length",
         ),
         CheckConstraint(
-            "chat_reasoning_effort IS NULL "
-            "OR char_length(chat_reasoning_effort) BETWEEN 1 AND 32",
+            "chat_reasoning_effort IS NULL OR char_length(chat_reasoning_effort) BETWEEN 1 AND 32",
             name="chat_effort_length",
         ),
         CheckConstraint(
@@ -103,6 +103,14 @@ class AppUserModel(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     display_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # The language of the account's story memories (the central librarian lore
+    # its agent memories reference). Chosen by root when the account is made.
+    story_locale: Mapped[str] = mapped_column(
+        String(8),
+        nullable=False,
+        default="en",
+        server_default=text("'en'"),
+    )
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(
         String(16),
@@ -289,9 +297,7 @@ class AppUserModel(Base):
         nullable=True,
     )
     chat_context_window_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    chat_compaction_threshold_tokens: Mapped[int | None] = mapped_column(
-        Integer, nullable=True
-    )
+    chat_compaction_threshold_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class UserProfileCardModel(Base):

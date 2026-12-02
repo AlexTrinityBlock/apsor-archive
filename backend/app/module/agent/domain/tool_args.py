@@ -100,7 +100,7 @@ class ReadFileArgs(_ToolArgs):
         description=(
             "Text to find inside this file instead of reading a window: literal, "
             "case-insensitive terms (no wildcards or regex). Space-separated terms "
-            'are OR\'d (at most 8); quote a phrase to keep it whole, as in "plum '
+            "are OR'd (at most 8); quote a phrase to keep it whole, as in \"plum "
             'tree". Returns the matching chunk numbers with the terms that hit and '
             f"a short snippet, at most {GREP_MAX_MATCHES}."
         ),
@@ -142,8 +142,7 @@ class ReadTimelineArgs(_SupersededArgs):
         ge=1,
         le=366,
         description=(
-            "Window length in days, ending on and including year-month-day; 1 reads "
-            "that day only."
+            "Window length in days, ending on and including year-month-day; 1 reads that day only."
         ),
     )
     include_superseded: bool = Field(
@@ -249,8 +248,7 @@ class HistoryMessageArgs(_ToolArgs):
     def _one_mode(self) -> "HistoryMessageArgs":
         if (self.message_id is None) == (self.grep is None):
             raise ValueError(
-                "Pass exactly one of message_id (read one message) or grep (find "
-                "messages)."
+                "Pass exactly one of message_id (read one message) or grep (find messages)."
             )
         return self
 
@@ -292,6 +290,17 @@ class SaveMemoryArgs(_ToolArgs):
         description=(
             "Legacy model-supplied hint. It never authorizes a write; the backend "
             "records an explicit human approval before executing save_memory."
+        ),
+    )
+    subject: Literal["user", "agent"] = Field(
+        default="user",
+        description=(
+            'Whose memory: "user" (the default) is the person\'s archive and needs '
+            'their explicit request and approval. "agent" is your own private '
+            "memory, which you may write to freely, without asking: save what you "
+            "learn or decide, and supersede or retire your own memories (their "
+            'numbers come from scope "self" results). Story memories are read-only '
+            "and cannot be changed."
         ),
     )
 
@@ -349,9 +358,7 @@ class RecallMyMemoriesArgs(_ToolArgs):
     query: str = Field(
         default="",
         max_length=200,
-        description=(
-            "What to remember. Leave empty to recall what comes to mind next."
-        ),
+        description=("What to remember. Leave empty to recall what comes to mind next."),
     )
     scope: Literal["story", "said", "all"] = Field(
         default="all",
@@ -372,13 +379,13 @@ class RecallMyMemoriesArgs(_ToolArgs):
 MemoryScope = Literal["archive", "self"]
 SCOPE_DESCRIPTION = (
     'Whose memory to read. "archive" (the default) reads the person\'s own '
-    'archive exactly as without this argument. "self" reads everything that is '
-    "yours as the librarian, all together in one place: your memories of your "
-    "life, your wing, the other librarians, the Archive and the world you have "
-    "read about, the life stories written for this person, and your own past "
-    "replies to them. There is nothing to choose inside it. Self results are "
-    "your memories, never archive evidence: they carry no citation labels and "
-    "must not be cited."
+    'archive exactly as without this argument. "self" reads your own memory '
+    "instead, all together in one place: the story memories (the librarians' "
+    "shared story, read-only), the memories you saved yourself, and, while a "
+    "librarian speaks, the life stories written for this person and her own "
+    "past replies to them. There is nothing to choose inside it. Self results "
+    "are your memories, never archive evidence: they carry no citation labels "
+    "and must not be cited."
 )
 # The Archive's calendar, for the archive-tools-v24 self timeline (the first
 # lamp is Year 0; the present is Year 212; older years are negative).
@@ -441,9 +448,7 @@ class ReadTimelineScopedArgs(ReadTimelineArgs):
 
     @model_validator(mode="after")
     def _self_only_fields(self) -> "ReadTimelineScopedArgs":
-        if self.scope != "self" and (
-            self.archive_year_start is not None or self.page is not None
-        ):
+        if self.scope != "self" and (self.archive_year_start is not None or self.page is not None):
             raise ValueError("page and archive_year_start are only valid with scope self.")
         return self
 
@@ -454,9 +459,8 @@ class ReadMemoryScopedArgs(ReadMemoryArgs):
     memory_id: int | str = Field(  # type: ignore[assignment]
         description=(
             "With scope archive: the memory number, as in [memory:id]. With scope "
-            "self: the id of anything of yours exactly as a self result shows it "
-            "(for example vellum-012 for a memory, or the number of one of your "
-            "past replies)."
+            "self: the number of one of your own memories as a self result shows "
+            "it (or the id of a life story, such as g-12)."
         ),
     )
     scope: MemoryScope = _scope_field()
@@ -487,9 +491,9 @@ class HistoryMessageScopedArgs(HistoryMessageArgs):
         default=None,
         description=(
             "With scope archive: the entry id from a history hit or a grep match, "
-            "as in [history:id]. With scope self: the id of anything of yours "
-            "exactly as a self result shows it (the number of one of your past "
-            "replies, or a memory id such as vellum-012). Omit it when passing grep."
+            "as in [history:id]. With scope self: the number of one of your own "
+            "past replies (or the id of a life story, such as g-12). Omit it when "
+            "passing grep."
         ),
     )
     scope: MemoryScope = _scope_field()
