@@ -1,5 +1,6 @@
 """Account setup, login, password change, session resolution, and throttling."""
 
+import logging
 import threading
 import time
 from datetime import timedelta
@@ -35,6 +36,9 @@ from app.module.auth.protocol.auth_repository_protocol import (
     SessionRepositoryProtocol,
     UserRepositoryProtocol,
 )
+from app.module.auth.protocol.initial_password_protocol import (
+    InitialRootPasswordStoreProtocol,
+)
 from app.module.auth.protocol.security_protocol import (
     PasswordHasherProtocol,
     SessionTokenProtocol,
@@ -49,6 +53,8 @@ from app.module.auth.schema.auth_schema import (
     UserSchema,
 )
 from app.shared.time import utcnow
+
+logger = logging.getLogger(__name__)
 
 # Failed login attempts are process-local. The archive is served by one API
 # process; a multi-process deployment should move the counter to Valkey.
@@ -69,6 +75,7 @@ class AuthService:
         session_ttl_hours: int,
         login_attempt_limit: int,
         login_window_minutes: int,
+        initial_password_store: InitialRootPasswordStoreProtocol | None = None,
     ) -> None:
         self.user_repository = user_repository
         self.session_repository = session_repository
@@ -77,6 +84,7 @@ class AuthService:
         self.session_ttl = timedelta(hours=session_ttl_hours)
         self.login_attempt_limit = login_attempt_limit
         self.login_window_seconds = login_window_minutes * 60
+        self.initial_password_store = initial_password_store
 
     @staticmethod
     def _to_schema(user: AppUserModel) -> UserSchema:
@@ -141,7 +149,12 @@ class AuthService:
         password: str,
         confirm_password: str,
     ) -> tuple[UserSchema, str]:
-        """Create the owner account on the first run and sign it in."""
+        """Create the owner account on the first run and sign it in.
+
+        The root-bootstrap advisory lock serializes this form with the startup
+        auto-initialization, so the two can never both create root.
+        """
+        await self.user_repository.lock_root_bootstrap()
         if await self.user_repository.count() > 0:
             raise SetupAlreadyCompleteError()
         normalized = AuthDomain.normalize_username(username)
@@ -237,6 +250,25 @@ class AuthService:
             )
         else:
             await self.session_repository.delete_by_user_id(user.id)
+        if user.role == "root":
+            await self._discard_initial_password()
+
+    async def _discard_initial_password(self) -> None:
+        """Remove the first-run password file once root has chosen its own.
+
+        A filesystem failure must not undo a successful password change; the
+        stale file no longer opens anything, so it is only reported.
+        """
+        if self.initial_password_store is None:
+            return
+        try:
+            if await self.initial_password_store.discard():
+                logger.info("removed the initial root password file after a password change")
+        except OSError:
+            logger.warning(
+                "could not remove the initial root password file at %s",
+                self.initial_password_store.location,
+            )
 
     @staticmethod
     def _profile_schema(

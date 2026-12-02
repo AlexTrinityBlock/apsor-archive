@@ -769,6 +769,9 @@ def settings(tmp_path: Path) -> Settings:
         ingest_worker_enabled=False,
         # Never let a developer .env point tests at a live broker.
         rabbitmq_enabled=False,
+        # Tests create root through the setup form; the first-run auto-init has
+        # its own tests that opt back in.
+        root_auto_init=False,
     )
 
 

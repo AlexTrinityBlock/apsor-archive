@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import case, delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.auth.domain.quota_domain import QUOTA_FIELDS, QuotaCategory
@@ -13,6 +13,11 @@ from app.module.auth.model.auth_model import (
     UserSessionModel,
 )
 from app.shared.time import utcnow
+
+# Serializes every path that may create the root account (web setup, startup
+# auto-initialization in the API and the worker, ``apsor-archive init-root``).
+# The partial unique index ``uq_app_user_single_root`` remains the final guard.
+ROOT_BOOTSTRAP_LOCK_KEY = 0x41505352_524F4F54  # "APSR" "ROOT"
 
 
 class UserRepository:
@@ -27,6 +32,31 @@ class UserRepository:
     async def count_roots(self) -> int:
         statement = select(func.count(AppUserModel.id)).where(AppUserModel.role == "root")
         return int((await self.session.execute(statement)).scalar_one())
+
+    async def lock_root_bootstrap(self) -> None:
+        """Hold a transaction-scoped advisory lock over root creation."""
+        await self.session.execute(
+            text("SELECT pg_advisory_xact_lock(:key)"),
+            {"key": ROOT_BOOTSTRAP_LOCK_KEY},
+        )
+
+    async def get_root(self) -> AppUserModel | None:
+        """Return the single root account, if one exists."""
+        statement = select(AppUserModel).where(AppUserModel.role == "root")
+        return (await self.session.execute(statement)).scalar_one_or_none()
+
+    async def update_username(
+        self,
+        user: AppUserModel,
+        *,
+        username: str,
+        now: datetime,
+    ) -> AppUserModel:
+        user.username = username
+        user.updated_at = now
+        self.session.add(user)
+        await self.session.flush()
+        return user
 
     async def list_users(self) -> list[AppUserModel]:
         """List accounts with the single root first, then creation order."""
