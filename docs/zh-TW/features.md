@@ -874,6 +874,19 @@ PDF.js 的 CMaps 與標準字型會由 `bun run pdf-assets` 從固定版本的
 代理執行計數，並由資料庫觸發程序彙總，因此卡片仍只是低成本的 root 專用
 清單讀取，而不是跨帳號的對話掃描。
 
+**頭像。** 每個帳號都可以在 **使用者檔案** 上傳、更換或移除自己的頭像。
+伺服器從位元組本身辨識 PNG、JPEG、WebP、GIF（第一格）與 AVIF（不看檔名或
+內容類型），拒絕其他格式或超過 10 MiB 的檔案，套用 EXIF 方向、移除所有
+中繼資料、置中裁成正方形，再重新編碼為約 24 KB 以內的 256 px WebP。位元組
+經由儲存路由器寫入，因此使用 R2 或 S3 的部署會把它放在同一個私有 bucket 的
+`users/{user_id}/avatars/{random}.webp`；`app_user` 只存放物件鍵、後端與
+SHA-256。更換或移除頭像時會刪除前一個物件（盡力而為；刪除失敗會記錄於
+日誌）。`GET /api/v1/users/{user_id}/avatar?v=` 透過 API 串流圖片，帶有強
+ETag，且當 `v` 相符時使用一年的私有快取；不存在公開或預先簽署的 bucket
+網址。只有帳號本人與 root（帳號管理）可以讀取；其他呼叫者一律得到
+`404 avatar_not_found`。側欄底部身分、你的聊天回合、帳號卡片與 root 使用者
+切換器都會顯示頭像，沒有頭像時改用姓名縮寫。
+
 每張卡片也會彙總該帳號的模型指派。root 會在權杖配額旁開啟 **模型**，指派
 主要與輔助端點、其自由文字模型與力度，以及選用的脈絡預算，或重設兩個
 插槽。帳號本身會在 **設定 → 模型** 以唯讀方式看到相同的兩個插槽；只有
@@ -916,6 +929,9 @@ compose 會設定它）。每個帳號都可以在 `/profile` 編輯其顯示名
 | `GET` | `/api/v1/auth/me` | 目前帳號（需要工作階段） |
 | `GET` | `/api/v1/auth/profile` | 顯示名稱加上每張有序的個人檔案卡片 |
 | `PUT` | `/api/v1/auth/profile` | 以原子方式取代顯示名稱與所有卡片 |
+| `PUT` | `/api/v1/auth/profile/avatar` | 上傳或更換目前帳號的頭像（multipart `file`） |
+| `DELETE` | `/api/v1/auth/profile/avatar` | 移除目前帳號的頭像 |
+| `GET` | `/api/v1/users/{user_id}/avatar?v=` | 把頭像串流給本人或 root |
 | `GET` | `/api/v1/accounts` | 列出每個帳號，root 優先（僅限 root） |
 | `POST` | `/api/v1/accounts` | 建立一般帳號並傳回一次性臨時密碼（僅限 root） |
 | `POST` | `/api/v1/accounts/{user_id}/disable` | 停用帳號並撤銷其工作階段（僅限 root） |

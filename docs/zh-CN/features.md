@@ -881,6 +881,19 @@ agent 用量：总令牌、提示词令牌、补全令牌和缓存令牌、API �
 显示可读的零状态。用量按 agent 运行计数，并由数据库触发器汇总，
 因此卡片仍然是一次廉价的 root 专用列表读取，而不是跨账户对话扫描。
 
+**头像。** 每个账户都可以在 **用户资料** 上传、更换或移除自己的头像。
+服务器从字节本身识别 PNG、JPEG、WebP、GIF（第一帧）和 AVIF（不看文件名或
+内容类型），拒绝其他格式或超过 10 MiB 的文件，应用 EXIF 方向、移除所有
+元数据、居中裁成正方形，再重新编码为约 24 KB 以内的 256 px WebP。字节经由
+存储路由器写入，因此使用 R2 或 S3 的部署会把它放在同一个私有 bucket 的
+`users/{user_id}/avatars/{random}.webp`；`app_user` 只保存对象键、后端和
+SHA-256。更换或移除头像时会删除上一个对象（尽力而为；删除失败会写入
+日志）。`GET /api/v1/users/{user_id}/avatar?v=` 通过 API 流式返回图片，带有
+强 ETag，并在 `v` 匹配时使用一年的私有缓存；不存在公开或预签名的 bucket
+地址。只有账户本人和 root（账户管理）可以读取；其他调用方一律得到
+`404 avatar_not_found`。侧栏底部身份、你的聊天回合、账户卡片和 root 用户
+切换器都会显示头像，没有头像时改用姓名缩写。
+
 每张卡片还会汇总该账户的模型分配。root 会在令牌配额旁打开 **模型**，
 分配主端点和辅助端点、其自由文本模型与力度，以及可选的上下文预算，或
 重置两个槽位。账户本身会在 **设置 → 模型** 以只读方式看到同样的两个
@@ -924,6 +937,9 @@ SameSite=Lax，并在 `APSOR_COOKIE_SECURE=true` 时启用 Secure
 | `GET` | `/api/v1/auth/me` | 当前账户（需要会话） |
 | `GET` | `/api/v1/auth/profile` | 显示名称加上每张有序个人资料卡 |
 | `PUT` | `/api/v1/auth/profile` | 原子地替换显示名称和所有卡片 |
+| `PUT` | `/api/v1/auth/profile/avatar` | 上传或更换当前账户的头像（multipart `file`） |
+| `DELETE` | `/api/v1/auth/profile/avatar` | 移除当前账户的头像 |
+| `GET` | `/api/v1/users/{user_id}/avatar?v=` | 把头像流式返回给本人或 root |
 | `GET` | `/api/v1/accounts` | 列出每个账户，root 在前（仅 root） |
 | `POST` | `/api/v1/accounts` | 创建普通账户并返回一次性临时密码（仅 root） |
 | `POST` | `/api/v1/accounts/{user_id}/disable` | 禁用账户并撤销其会话（仅 root） |
