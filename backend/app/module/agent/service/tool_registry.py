@@ -134,6 +134,8 @@ WEB_FETCH_PREVIEW_LIMIT = 6_000
 MAX_LISTED_ENTRIES = 100
 MAX_TIMELINE_EVENTS = 50
 PREVIEW_EXCERPT_LIMIT = 600
+# Text a shown file card can paint when the file has no thumbnail yet.
+FILE_CARD_EXCERPT_LIMIT = 320
 # Per-result content cap. A search result is only a "lead"; when the model really
 # needs the full text it should switch to web_fetch. Capping here keeps 10 results
 # inside a single tool result.
@@ -734,7 +736,7 @@ async def _read_file(
     if file.deleted_at is not None:
         return content + _empty("not_shown_to_user", {"reason": "deleted"}), data, None
     chunk = args.chunk if args.grep is None and args.chunk <= file.total_chunks else None
-    resource = _file_resource(file, chunk)
+    resource = _file_resource(file, chunk, excerpt=_shown_file_excerpt(data))
     return content + _shown_element(resource), {**data, "resource": resource}, resource
 
 
@@ -1543,12 +1545,37 @@ async def _save_memory(
     return content, data, None
 
 
-def _file_resource(file: FileSchema, chunk: int | None) -> dict[str, Any]:
-    """The viewer-card descriptor of one file, as present_resource returned it."""
+def _shown_file_excerpt(data: Mapping[str, Any]) -> str | None:
+    """The text read_file just returned, clipped for the file card.
+
+    A chunk window gives its first chunk; a grep gives its first match snippet.
+    """
+    chunks = data.get("chunks")
+    if isinstance(chunks, list) and chunks and isinstance(chunks[0], dict):
+        text = chunks[0].get("content") or chunks[0].get("excerpt")
+    else:
+        matches = data.get("matches")
+        first = matches[0] if isinstance(matches, list) and matches else None
+        text = first.get("excerpt") if isinstance(first, dict) else None
+    excerpt = _excerpt(text if isinstance(text, str) else None, FILE_CARD_EXCERPT_LIMIT)
+    return excerpt or None
+
+
+def _file_resource(
+    file: FileSchema,
+    chunk: int | None,
+    *,
+    excerpt: str | None = None,
+) -> dict[str, Any]:
+    """The viewer-card descriptor of one file, as present_resource returned it.
+
+    ``excerpt`` (read_file ``show_user_file`` only) is the text that call read,
+    so the card can show preview text when the file has no thumbnail.
+    """
     viewer_url = f"/viewer/file/{file.id}"
     if chunk is not None:
         viewer_url += f"?chunk={chunk}"
-    return {
+    resource: dict[str, Any] = {
         "resource_type": "file",
         "resource_id": file.id,
         "viewer_url": viewer_url,
@@ -1562,6 +1589,10 @@ def _file_resource(file: FileSchema, chunk: int | None) -> dict[str, Any]:
             file.thumbnail.model_dump(mode="json") if file.thumbnail is not None else None
         ),
     }
+    if excerpt is not None:
+        # UI-only as well: the model already has this text in the result body.
+        resource["excerpt"] = excerpt
+    return resource
 
 
 def _memory_resource(memory: MemorySchema) -> dict[str, Any]:
