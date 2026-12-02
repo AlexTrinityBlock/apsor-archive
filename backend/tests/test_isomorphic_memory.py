@@ -10,6 +10,7 @@
 - save_memory with ``subject="agent"`` needs no approval.
 """
 
+import asyncio
 import importlib.util
 from collections.abc import Callable
 from pathlib import Path
@@ -21,13 +22,14 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.module.agent.test.fake_chat_generator import (
     FakeChatGenerator,
     text_result,
     tool_call_result,
 )
+from app.module.knowledge.dependencies import build_story_memory_service
 from tests.conftest import UserClient, rls_connection
 from tests.helpers import add_story_memories, create_memory, use_keyword_embedder
 
@@ -114,6 +116,10 @@ def test_subjects_never_mix_in_the_memory_api_or_archive_search(client: TestClie
     found = client.get("/api/v1/search", params={"query": "tomatoes"}).json()
     ids = {item["memory_id"] for item in found["memory_results"]}
     assert ids == {person["memory"]["memory_id"]}
+    # Archive counts never include the agent's pool.
+    assert found["stats"]["chunks_scanned"] == 1
+    stats = client.get("/api/v1/stats").json()
+    assert stats["chunk_count"] == 1 and stats["memory_count"] == 1
 
 
 def test_story_memories_are_read_only_for_the_user(client: TestClient) -> None:
@@ -407,6 +413,98 @@ def test_root_edits_the_central_story_and_every_account_sees_it(
     assert story["memory_id"] not in {item["memory_id"] for item in active}
 
 
+def _story_chunks(engine: Engine, memory_id: int) -> list[tuple[str, bool]]:
+    with engine.connect() as connection:
+        rows = connection.execute(
+            text(
+                "SELECT content, is_current FROM chunk WHERE source_kind = 'story_memory' "
+                "AND source_id = :id ORDER BY id"
+            ),
+            {"id": memory_id},
+        ).all()
+    return [(row.content, row.is_current) for row in rows]
+
+
+def test_restoring_a_retired_story_memory_indexes_only_its_current_text(
+    client: TestClient,
+    owner_engine: Engine,
+) -> None:
+    story = client.post(
+        STORY_ADMIN, json={"preset_id": "vellum", "content": "The first wording."}
+    ).json()
+    memory_id = story["memory_id"]
+    client.patch(f"{STORY_ADMIN}/{memory_id}", json={"content": "The second wording."})
+    client.post(f"{STORY_ADMIN}/{memory_id}/retire")
+    assert not any(current for _content, current in _story_chunks(owner_engine, memory_id))
+    client.post(f"{STORY_ADMIN}/{memory_id}/retire")
+    chunks = _story_chunks(owner_engine, memory_id)
+    assert [content for content, live in chunks if live] == ["The second wording."]
+    # The newest chunk is revived as is: no re-index, no growing chunk set.
+    assert len(chunks) == 2
+
+
+def test_story_titles_are_unique_per_locale(client: TestClient, owner_engine: Engine) -> None:
+    first = client.post(
+        STORY_ADMIN,
+        json={"preset_id": "vellum", "content": "A lamp.", "title": "Vellum — Lamp"},
+    )
+    assert first.status_code == 201, first.text
+    taken = client.post(
+        STORY_ADMIN,
+        json={"preset_id": "vellum", "content": "Another lamp.", "title": "Vellum — Lamp"},
+    )
+    assert taken.status_code == 409 and taken.json()["error"] == "story_memory_title_taken"
+    other_locale = client.post(
+        STORY_ADMIN,
+        json={
+            "preset_id": "vellum",
+            "locale": "zh-TW",
+            "content": "燈。",
+            "title": "Vellum — Lamp",
+        },
+    )
+    assert other_locale.status_code == 201
+    with pytest.raises(IntegrityError), owner_engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO memory (user_id, title, content, status, supersedes_ids, "
+                "memory_time, source, created_at, updated_at, subject, locale) VALUES "
+                "(NULL, 'Vellum — Lamp', 'x', 'active', '{}', now(), 'manual', now(), "
+                "now(), 'story', 'en')"
+            )
+        )
+
+
+def test_concurrent_seeds_import_the_story_once(client: TestClient, owner_engine: Engine) -> None:
+    """API and worker may start together; the seed lock makes the second a no-op."""
+    stories = {
+        "en": [("Vellum — One", "One."), ("Vellum — Two", "Two."), ("Vellum — One", "One more.")],
+        "zh-TW": [("Vellum — 一", "一。")],
+    }
+    state = client.app.state
+
+    async def seed() -> int:
+        async with state.db.system_session() as session:
+            return await build_story_memory_service(state, session).seed_if_empty(stories)
+
+    async def both() -> list[int]:
+        return list(await asyncio.gather(seed(), seed()))
+
+    results = client.portal.call(both)
+    assert sorted(results) == [0, 4]
+    with owner_engine.connect() as connection:
+        titles = connection.execute(
+            text("SELECT title FROM memory WHERE subject = 'story' AND locale = 'en' ORDER BY id")
+        ).scalars()
+        count = connection.execute(
+            text("SELECT count(*) FROM memory WHERE subject = 'story'")
+        ).scalar_one()
+        # A repeated title gets a suffix instead of dropping the passage.
+        assert list(titles) == ["Vellum — One", "Vellum — Two", "Vellum — One (2)"]
+    assert count == 4
+    assert client.portal.call(seed) == 0
+
+
 # --- migration ----------------------------------------------------------------------
 
 
@@ -479,6 +577,53 @@ def test_migration_imports_story_memories_and_keeps_account_edits(owner_engine: 
                             "pos": position,
                         },
                     )
+                # The same account also customized English (not its story
+                # language): one new text and one it already wrote in zh-TW.
+                en_story = connection.execute(
+                    text(
+                        "INSERT INTO companion_story (user_id, preset_id, locale, "
+                        "lore_customized, updated_at) VALUES (:user, 'vellum', 'en', true, "
+                        "now() - interval '1 day') RETURNING id"
+                    ),
+                    {"user": user_id},
+                ).scalar_one()
+                for position, (key, body) in enumerate(
+                    (
+                        ("vellum-901", "First English."),
+                        ("vellum-902", "I rewrote the second in English."),
+                        ("vellum-903", "我改寫了第二段。"),
+                    )
+                ):
+                    connection.execute(
+                        text(
+                            "INSERT INTO companion_lore_fragment (user_id, story_id, "
+                            "fragment_key, text, weight, position) VALUES "
+                            "(:user, :story, :key, :text, 'everyday', :pos)"
+                        ),
+                        {
+                            "user": user_id,
+                            "story": en_story,
+                            "key": key,
+                            "text": body,
+                            "pos": position,
+                        },
+                    )
+                # Root's per-account layer: a zh-CN replacement (no copy there,
+                # so it was in effect and is kept) and an English one (the
+                # English copy replaced it, so it was never in effect).
+                for override_locale, body in (
+                    ("zh-CN", "管理員改寫的第二段。"),
+                    ("en", "An override the English copy replaced."),
+                ):
+                    connection.execute(
+                        text(
+                            "INSERT INTO companion_admin_lore_override (user_id, "
+                            "companion_ref, locale, fragment_key, action, text, weight) "
+                            "VALUES (:user, 'preset:vellum', :locale, 'vellum-902', "
+                            "'replace', :text, 'everyday')"
+                        ),
+                        {"user": user_id, "locale": override_locale, "text": body},
+                    )
                 module.upgrade()
 
                 locale = connection.execute(
@@ -516,8 +661,10 @@ def test_migration_imports_story_memories_and_keeps_account_edits(owner_engine: 
                     ),
                     {"u": user_id},
                 ).all()
-                assert [row.content for row in own] == ["我改寫了第二段。"]
-                assert " — " in own[0].title
+                assert sorted(row.content for row in own) == sorted(
+                    ["我改寫了第二段。", "I rewrote the second in English.", "管理員改寫的第二段。"]
+                )
+                assert all(" — " in row.title for row in own)
                 chunks = connection.execute(
                     text(
                         "SELECT source_kind, user_id IS NULL AS global FROM chunk "

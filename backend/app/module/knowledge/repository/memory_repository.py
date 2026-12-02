@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import and_, any_, column, func, or_, select, table
+from sqlalchemy import and_, any_, column, func, or_, select, table, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement, Select
 
@@ -31,6 +31,10 @@ from app.module.knowledge.model.memory_model import (
 )
 from app.module.knowledge.model.summary_model import MemorySummaryModel
 from app.shared.time import utcnow
+
+# A fixed 64-bit key for pg_advisory_xact_lock around the story seed
+# ("APSRSTRY"); distinct from the companion seeder's key.
+STORY_SEED_LOCK_KEY = 0x41505352_53545259
 
 # ``app_user`` belongs to the auth slice and has no RLS; only its story
 # language is read here, so a lightweight table clause avoids a model import.
@@ -289,6 +293,24 @@ class StoryMemoryRepository:
             MemoryModel.user_id.is_(None),
         )
         return (await self.session.execute(statement)).scalar_one_or_none()
+
+    async def find_title(self, locale: str, title: str) -> MemoryModel | None:
+        """Return the live story memory with this title in this locale, if any."""
+        statement = select(MemoryModel).where(
+            MemoryModel.subject == MEMORY_SUBJECT_STORY,
+            MemoryModel.user_id.is_(None),
+            MemoryModel.locale == locale,
+            MemoryModel.title == title,
+            MemoryModel.deleted_at.is_(None),
+        )
+        return (await self.session.execute(statement)).scalars().first()
+
+    async def lock_seed(self) -> None:
+        """Serialize the fresh-install story seed across processes (this transaction)."""
+        await self.session.execute(
+            text("SELECT pg_advisory_xact_lock(:key)"),
+            {"key": STORY_SEED_LOCK_KEY},
+        )
 
     async def count(self, locale: str | None = None) -> int:
         statement = select(func.count(MemoryModel.id)).where(

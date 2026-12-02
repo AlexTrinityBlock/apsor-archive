@@ -31,9 +31,12 @@ Migration decisions:
   story memories (a missing locale falls back to the English text so every
   locale has the full set), in reading order. Where an account's effective
   lore differed from the preset (a customized copy, or root's per-account
-  replace/add), that text becomes one of the account's own ``agent``
-  memories, so nothing it had is lost. The per-account lore tables, the told
-  progress, ``companion_story.lore_customized``, and the preset lore tables
+  replace/add) in any locale, that text becomes one of the account's own
+  ``agent`` memories (identical texts once), so nothing it had is lost.
+- Story titles (``"<librarian> — <first words>"``) are unique per locale:
+  ``ux_memory_story_locale_title`` backs the fresh-install seed, which also
+  takes its own advisory lock, against a duplicate import.
+- The per-account lore tables, the told progress, ``companion_story.lore_customized``, and the preset lore tables
   are then dropped: the memory table is the only source of story text.
 - Downgrade recreates the dropped tables empty with their exact DDL,
   policies, and grants (the previous seeder refills the preset lore on the
@@ -182,12 +185,16 @@ def _insert_memory(
 
 def _import_lore(bind: sa.Connection) -> None:
     """Import the preset lore as story memories and keep each account's edits."""
-    presets = bind.execute(
-        sa.text("SELECT id FROM companion_preset ORDER BY position, id")
-    ).scalars().all()
+    presets = (
+        bind.execute(sa.text("SELECT id FROM companion_preset ORDER BY position, id"))
+        .scalars()
+        .all()
+    )
     names = {
         (row.preset_id, row.locale): row.name
-        for row in bind.execute(sa.text("SELECT preset_id, locale, name FROM companion_preset_text"))
+        for row in bind.execute(
+            sa.text("SELECT preset_id, locale, name FROM companion_preset_text")
+        )
     }
     items: dict[str, list[dict[str, Any]]] = {}
     for row in bind.execute(
@@ -201,7 +208,9 @@ def _import_lore(bind: sa.Connection) -> None:
         )
     texts = {
         (row.item_id, row.locale): row.text
-        for row in bind.execute(sa.text("SELECT item_id, locale, text FROM companion_lore_item_text"))
+        for row in bind.execute(
+            sa.text("SELECT item_id, locale, text FROM companion_lore_item_text")
+        )
     }
     now = datetime.now(UTC)
 
@@ -220,20 +229,28 @@ def _import_lore(bind: sa.Connection) -> None:
                 if text:
                     planned.append({**item, "name": name_of(preset_id, locale), "text": text})
         planned.sort(key=_order_key)
+        titles: set[str] = set()
         for index, entry in enumerate(planned):
+            title = _title(entry["name"], entry["text"])
+            suffix = 2
+            while title in titles:
+                tail = f" ({suffix})"
+                title = _title(entry["name"], entry["text"])[: TITLE_LIMIT - len(tail)] + tail
+                suffix += 1
+            titles.add(title)
             _insert_memory(
                 bind,
                 user_id=None,
                 subject="story",
                 locale=locale,
-                title=_title(entry["name"], entry["text"]),
+                title=title,
                 content=entry["text"],
                 when=now + timedelta(milliseconds=index),
                 now=now,
             )
 
     # 2. Each account's own lore edits become its own agent memories.
-    users = bind.execute(sa.text("SELECT id, story_locale FROM app_user ORDER BY id")).all()
+    users = bind.execute(sa.text("SELECT id FROM app_user ORDER BY id")).all()
     stories = bind.execute(
         sa.text(
             "SELECT id, user_id, preset_id, companion_id, locale, lore_customized "
@@ -260,76 +277,71 @@ def _import_lore(bind: sa.Connection) -> None:
         (row.user_id, row.id): row.name
         for row in bind.execute(sa.text("SELECT id, user_id, name FROM companion"))
     }
+    preset_of_ref = {f"preset:{preset_id}": preset_id for preset_id in presets}
     for user in users:
-        locale = user.story_locale if user.story_locale in _LOCALES else "en"
+        # Every locale the account customized counts, not only its story
+        # language; identical texts are kept once.
         own: list[dict[str, Any]] = []
-        for preset_id in presets:
-            name = name_of(preset_id, locale)
-            central = {
-                item["key"]: preset_text(item, locale) for item in items.get(preset_id, [])
-            }
-            story = next(
-                (
-                    row
-                    for row in stories
-                    if row.user_id == user.id
-                    and row.preset_id == preset_id
-                    and row.locale == locale
-                    and row.lore_customized
-                ),
-                None,
-            )
-            if story is not None:
-                for row in fragments.get(story.id, []):
-                    if central.get(row.fragment_key) != row.text:
-                        own.append(
-                            {
-                                "key": row.fragment_key,
-                                "weight": row.weight,
-                                "years": row.years,
-                                "name": name,
-                                "text": row.text,
-                            }
-                        )
+        seen_texts: set[str] = set()
+
+        for story in stories:
+            if story.user_id != user.id or not story.lore_customized:
                 continue
-            for change in overrides.get((user.id, f"preset:{preset_id}", locale), []):
+            if story.preset_id is not None:
+                name = name_of(story.preset_id, story.locale)
+                central = {
+                    item["key"]: preset_text(item, story.locale)
+                    for item in items.get(story.preset_id, [])
+                }
+            else:
+                name = custom_names.get((user.id, story.companion_id), "")
+                central = {}
+            for row in fragments.get(story.id, []):
+                if central.get(row.fragment_key) == row.text:
+                    continue
+                _keep(
+                    own,
+                    seen_texts,
+                    {
+                        "key": row.fragment_key,
+                        "weight": row.weight,
+                        "years": row.years,
+                        "name": name,
+                        "text": row.text,
+                    },
+                )
+        # Root's per-account layer was in effect only where the account had no
+        # customized copy of that preset and locale (the copy replaced it).
+        customized = {
+            (story.preset_id, story.locale)
+            for story in stories
+            if story.user_id == user.id and story.lore_customized and story.preset_id
+        }
+        for (owner_id, ref, override_locale), changes in overrides.items():
+            preset_id = preset_of_ref.get(ref)
+            if owner_id != user.id or preset_id is None:
+                continue
+            if (preset_id, override_locale) in customized:
+                continue
+            name = name_of(preset_id, override_locale)
+            central = {
+                item["key"]: preset_text(item, override_locale) for item in items.get(preset_id, [])
+            }
+            for change in changes:
                 if change.action == "hide" or not change.text:
                     continue
                 if central.get(change.fragment_key) == change.text:
                     continue
-                own.append(
+                _keep(
+                    own,
+                    seen_texts,
                     {
                         "key": change.fragment_key,
                         "weight": change.weight,
                         "years": None,
                         "name": name,
                         "text": change.text,
-                    }
-                )
-        for (owner_id, companion_id), companion_name in custom_names.items():
-            if owner_id != user.id:
-                continue
-            candidates = sorted(
-                (
-                    row
-                    for row in stories
-                    if row.user_id == user.id
-                    and row.companion_id == companion_id
-                    and row.lore_customized
-                ),
-                key=lambda row: (row.locale != locale, row.locale != "en", row.id),
-            )
-            if not candidates:
-                continue
-            for row in fragments.get(candidates[0].id, []):
-                own.append(
-                    {
-                        "key": row.fragment_key,
-                        "weight": row.weight,
-                        "years": row.years,
-                        "name": companion_name,
-                        "text": row.text,
-                    }
+                    },
                 )
         own.sort(key=_order_key)
         for index, entry in enumerate(own):
@@ -343,6 +355,14 @@ def _import_lore(bind: sa.Connection) -> None:
                 when=now + timedelta(milliseconds=index),
                 now=now,
             )
+
+
+def _keep(own: list[dict[str, Any]], seen: set[str], entry: dict[str, Any]) -> None:
+    """Keep one account text once (identical texts from several locales merge)."""
+    text = entry["text"]
+    if text and text not in seen:
+        seen.add(text)
+        own.append(entry)
 
 
 def _story_policies(table: str) -> None:
@@ -384,6 +404,15 @@ def upgrade() -> None:
         ["user_id", "subject", "memory_time"],
         postgresql_where=sa.text("deleted_at IS NULL"),
     )
+    # One live story memory per title and locale: the natural key of the
+    # story, and the backstop against a doubled fresh-install seed.
+    op.create_index(
+        "ux_memory_story_locale_title",
+        "memory",
+        ["locale", "title"],
+        unique=True,
+        postgresql_where=sa.text("subject = 'story' AND deleted_at IS NULL"),
+    )
     op.create_index(
         "ix_memory_story_locale_time",
         "memory",
@@ -396,8 +425,7 @@ def upgrade() -> None:
     op.create_check_constraint(
         op.f("ck_chunk_source_kind_valid"),
         "chunk",
-        "source_kind IN ('file', 'memory', 'summary', 'history', 'agent_memory', "
-        "'story_memory')",
+        "source_kind IN ('file', 'memory', 'summary', 'history', 'agent_memory', 'story_memory')",
     )
     op.alter_column("chunk", "user_id", existing_type=sa.BigInteger(), nullable=True)
     op.create_check_constraint(
@@ -583,7 +611,11 @@ def downgrade() -> None:
             f"USING ({_ROOT}) WITH CHECK ({_ROOT})"
         )
     op.execute(f"GRANT USAGE, SELECT ON SEQUENCE companion_lore_item_id_seq TO {APP_ROLE}")
-    for table in ("companion_admin_lore_override", "companion_lore_fragment", "companion_lore_told"):
+    for table in (
+        "companion_admin_lore_override",
+        "companion_lore_fragment",
+        "companion_lore_told",
+    ):
         _rls_on(table)
         op.execute(
             f"CREATE POLICY {table}_companion_admin ON {table} TO {APP_ROLE} "
@@ -620,6 +652,7 @@ def downgrade() -> None:
     )
     op.execute("UPDATE memory SET superseded_by_id = NULL WHERE subject <> 'user'")
     op.execute("DELETE FROM memory WHERE subject <> 'user'")
+    op.drop_index("ux_memory_story_locale_title", table_name="memory")
     op.drop_index("ix_memory_story_locale_time", table_name="memory")
     op.drop_index("ix_memory_user_subject_time_active", table_name="memory")
     op.drop_constraint(op.f("ck_memory_story_global"), "memory", type_="check")

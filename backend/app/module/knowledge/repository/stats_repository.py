@@ -3,7 +3,7 @@
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.module.knowledge.model.chunk_model import ChunkModel
+from app.module.knowledge.model.chunk_model import AGENT_POOL_SOURCE_KINDS, ChunkModel
 from app.module.knowledge.model.file_model import FileModel
 from app.module.knowledge.model.memory_model import (
     MEMORY_ACTIVE,
@@ -39,6 +39,7 @@ class StatsRepository:
                     select(func.count(ChunkModel.id)).where(
                         ChunkModel.user_id == self.user_id,
                         ChunkModel.is_current.is_(True),
+                        ChunkModel.source_kind.not_in(AGENT_POOL_SOURCE_KINDS),
                     )
                 )
             ).scalar_one()

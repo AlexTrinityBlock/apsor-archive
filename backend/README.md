@@ -1034,7 +1034,10 @@ supersession chain, timeline, chunks and embeddings, hybrid search, and
   as story rows once, in reading order, with chunks; text an account had
   customized, or root had overridden for it, became that account's own `agent`
   memories. A fresh install imports the shipped lore files at the first start
-  when no story row exists (`seed_story_memories`,
+  when no story row exists, under its own transaction advisory lock so an API
+  and a worker starting together import it once; story titles are unique per
+  locale (`ux_memory_story_locale_title`, a `409 story_memory_title_taken` on
+  root's create or rename) as the backstop (`seed_story_memories`,
   `APSOR_STORY_MEMORY_SEED_ENABLED`, default `true`; the test suite turns it off
   and inserts what it needs). Afterwards the memory table is the only source of
   story text. The preset lore tables, per-account lore copies, root's
@@ -1088,7 +1091,9 @@ supersession chain, timeline, chunks and embeddings, hybrid search, and
 
 `MemorySchema` adds `subject` (`user`, `agent`, `story`), `is_story`, and
 `story_locale`. Errors: `companion_not_found`, `memory_not_found`,
-`403 story_memory_read_only`, and `400 invalid_request`. The retired lore
+`403 story_memory_read_only`, `409 story_memory_title_taken`, and
+`400 invalid_request`. Restoring a retired story memory makes only its newest
+chunk current again, never the text an earlier edit replaced. The retired lore
 editor (`listCompanionLore`, `createCompanionLore`, `updateCompanionLore`,
 `deleteCompanionLore`, `resetCompanionLore`), root's global lore item routes
 (`*CompanionLoreAdmin`), and the per-account fragment, progress, and lore
