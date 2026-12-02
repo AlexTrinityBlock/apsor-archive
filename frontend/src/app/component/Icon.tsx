@@ -43,6 +43,8 @@ export type IconName =
   | "copy"
   | "check"
   | "scissors"
+  | "select-all"
+  | "more"
   | "external"
   | "clock"
   | "info"
@@ -276,6 +278,19 @@ const ICONS: Record<IconName, ReactNode> = {
     </>
   ),
   check: <path d="m4.5 12.5 4.7 4.7L19.5 7" />,
+  "select-all": (
+    <>
+      <rect x="4" y="4" width="16" height="16" rx="1.5" strokeDasharray="2.6 2.4" />
+      <path d="m8.5 12.2 2.4 2.4 4.6-4.9" />
+    </>
+  ),
+  more: (
+    <>
+      <circle cx="5.5" cy="12" r="1.2" fill="currentColor" />
+      <circle cx="12" cy="12" r="1.2" fill="currentColor" />
+      <circle cx="18.5" cy="12" r="1.2" fill="currentColor" />
+    </>
+  ),
   scissors: (
     <>
       <circle cx="6.5" cy="6.5" r="2.5" />
