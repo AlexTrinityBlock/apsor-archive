@@ -92,6 +92,21 @@ class AppUserModel(Base):
             "OR chat_compaction_threshold_tokens < chat_context_window_tokens",
             name="chat_context_order",
         ),
+        CheckConstraint(
+            "(avatar_storage_key IS NULL AND avatar_storage_backend IS NULL "
+            "AND avatar_sha256 IS NULL AND avatar_updated_at IS NULL) "
+            "OR (avatar_storage_key IS NOT NULL AND avatar_storage_backend IS NOT NULL "
+            "AND avatar_sha256 IS NOT NULL AND avatar_updated_at IS NOT NULL)",
+            name="avatar_complete",
+        ),
+        CheckConstraint(
+            "avatar_storage_backend IS NULL OR avatar_storage_backend IN ('local', 'r2', 's3')",
+            name="avatar_backend_valid",
+        ),
+        CheckConstraint(
+            "avatar_sha256 IS NULL OR avatar_sha256 ~ '^[0-9a-f]{64}$'",
+            name="avatar_sha256_format",
+        ),
         Index(
             "uq_app_user_single_root",
             "role",
@@ -291,6 +306,16 @@ class AppUserModel(Base):
     chat_context_window_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     chat_compaction_threshold_tokens: Mapped[int | None] = mapped_column(
         Integer, nullable=True
+    )
+    # The account's avatar: one re-encoded square WebP stored through the
+    # storage router (local data dir or the private bucket). Only the object
+    # key, its backend, and the content hash live here; the hash prefix is the
+    # cache-busting version. All four columns are set together or all NULL.
+    avatar_storage_backend: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    avatar_storage_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    avatar_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    avatar_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
 

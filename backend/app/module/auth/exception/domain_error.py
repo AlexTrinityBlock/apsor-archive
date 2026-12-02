@@ -130,3 +130,31 @@ class InvalidDirectoryQueryError(AuthError):
 
     def __init__(self, minimum: int, maximum: int) -> None:
         super().__init__(f"Search for an account with {minimum} to {maximum} characters.")
+
+
+class AvatarUnsupportedError(AuthError):
+    """The upload is not a decodable still image in an accepted format."""
+
+    def __init__(self) -> None:
+        super().__init__("Upload a PNG, JPEG, WebP, GIF, or AVIF image.")
+
+
+class AvatarTooLargeError(AuthError):
+    """The upload exceeds the avatar byte limit."""
+
+    def __init__(self, limit_bytes: int) -> None:
+        super().__init__(f"An avatar upload may be at most {limit_bytes // (1024 * 1024)} MiB.")
+
+
+class AvatarNotFoundError(AuthError):
+    """The account has no avatar, or the caller may not see it."""
+
+    def __init__(self) -> None:
+        super().__init__("Avatar not found.")
+
+
+class AvatarStorageError(AuthError):
+    """The storage backend could not save or read the avatar."""
+
+    def __init__(self) -> None:
+        super().__init__("The avatar storage is unavailable. Try again later.")

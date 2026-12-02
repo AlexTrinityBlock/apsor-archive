@@ -5,6 +5,7 @@ import string
 from typing import cast
 
 from app.module.auth.domain.auth_domain import AuthDomain
+from app.module.auth.domain.avatar_domain import avatar_version
 from app.module.auth.domain.quota_domain import (
     QUOTA_CATEGORIES,
     QuotaCategory,
@@ -100,6 +101,7 @@ class AccountService:
             must_change_password=user.must_change_password,
             created_at=user.created_at,
             last_login_at=user.last_login_at,
+            avatar_version=avatar_version(user.avatar_sha256),
             usage=AccountUsageSchema(
                 prompt_tokens=user.prompt_tokens,
                 completion_tokens=user.completion_tokens,

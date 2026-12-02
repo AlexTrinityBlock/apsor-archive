@@ -56,6 +56,7 @@ class AccountSchema(BaseModel):
     must_change_password: bool
     created_at: datetime
     last_login_at: datetime | None
+    avatar_version: str | None = None
     usage: AccountUsageSchema
     quotas: list[AccountQuotaSchema]
 

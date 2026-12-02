@@ -1567,6 +1567,20 @@ Argon2; sessions are opaque cookies whose SHA-256 hash is stored in
 `user_session`. The cookie is HttpOnly and SameSite=Lax; set
 `APSOR_COOKIE_SECURE=true` behind HTTPS.
 
+`PUT /api/v1/auth/profile/avatar` (`uploadUserAvatar`, multipart `file`) and
+`DELETE /api/v1/auth/profile/avatar` (`deleteUserAvatar`) manage the acting
+account's avatar. The auth slice decodes the upload from its bytes (PNG, JPEG,
+WebP, GIF first frame, AVIF; at most 10 MiB, 40 megapixels), applies the EXIF
+orientation, center-crops a square, and re-encodes a metadata-free 256 px WebP
+(`avatar_image.py`). The object is written through the storage router at
+`users/{user_id}/avatars/{uuid}.webp`; `app_user.avatar_storage_backend`,
+`avatar_storage_key`, `avatar_sha256`, and `avatar_updated_at` are set together
+or all NULL (migration `c5e9a3f7d1b4`). A replaced or removed object is deleted
+best effort after the row update. `GET /api/v1/users/{user_id}/avatar?v=`
+(`getUserAvatar`) streams it to the account itself or root only and returns
+`404 avatar_not_found` to everyone else; `UserSchema.avatar_version` and
+`AccountSchema.avatar_version` carry the 16-character hash prefix for `v`.
+
 Every knowledge, settings, prompt, and agent endpoint requires an authenticated,
 active account. Account and global-settings routes additionally require
 `role='root'` and return `403 forbidden` otherwise. While
