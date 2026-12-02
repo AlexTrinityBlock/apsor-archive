@@ -41,8 +41,14 @@ Apsor Archive 用 Docker Compose 在一台机器上运行。你需要
    docker compose up -d --build
    ```
 
-4. 在浏览器中打开地址并创建 root 账户。之后由 root 账户从 **账户** 添加其他人，
-   并从 **设置** 添加 AI 提供商。
+4. 显示第一个 root 密码，在浏览器中打开地址，并以 `root` 登录。你会立即设置
+   新密码。之后由 root 从 **账户** 添加其他人，并从 **设置** 添加 AI 提供商。
+
+   ```bash
+   docker compose exec api apsor-archive show-initial-root-password
+   ```
+
+   详细说明以及遗失 root 密码时的重置方式，请见 [Root 账户](#root-账户)。
 
 ### 设置向导做了什么
 
@@ -61,7 +67,8 @@ Tunnel 令牌。它会写出非机密的 `.env`，生成 RustFS 与 RabbitMQ 凭
 
 使用 Tunnel 时，把 Cloudflare Tunnel 的公开主机指向 **HTTP `caddy:80`**，然后打开
 `https://$APSOR_PUBLIC_HOST`。请把 `APSOR_PUBLIC_HOST` 放进 `.env`，重启后
-才能保留主机匹配设置。首次访问会要求创建 root 账户。root 随后可以从
+才能保留主机匹配设置。首次启动时会以随机密码创建 `root` 账户（见
+[Root 账户](#root-账户)）。root 随后可以从
 **账户** 创建普通账户；每个新账户会收到一次性临时密码，并必须在首次登录时
 更改。新账户还会继承部署的主要聊天端点与模型，因此聊天和后台 AI 可立即
 使用；如果部署没有活动的聊天端点，账户会保持未分配，root 必须先分配。
@@ -203,6 +210,39 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 然后打开 `http://localhost:8080`（或 `http://<该名称>:8080`）。覆盖文件
 `docker-compose.local.yml` 会关闭 Tunnel 连接器，并让登录 Cookie 在普通 HTTP 下也能工作。
 想更换端口，在 `.env` 中设置 `APSOR_LOCAL_PORT`。凡是会从互联网访问的部署，都请改用 Cloudflare Tunnel。
+
+### Root 账户
+
+首次启动时，如果还没有 root 账户，API 会创建一个名为 `root` 的账户并设置随机
+密码，然后把该密码写入 `./data/initial-root-password`（容器内为
+`/data/initial-root-password`，权限 `0600`）。日志只写出文件位置，绝不写出
+密码。用以下命令显示密码：
+
+```bash
+docker compose exec api apsor-archive show-initial-root-password
+# 或在宿主机上：sudo cat data/initial-root-password
+```
+
+以 `root` 和该密码登录。系统会先要求你设置新密码，其他页面才会打开；root
+一更改密码，该文件就会被删除。`APSOR_ROOT_USERNAME` 可为第一个 root 改用其他
+名称；`APSOR_ROOT_AUTO_INIT=false` 会关闭自动创建，改由浏览器的设置表单要求
+创建 root 账户。`docker compose exec api apsor-archive init-root` 会手动执行
+同样的初始化并只打印一次密码；如果 root 已存在则会拒绝。
+
+如果忘记了 root 密码，从宿主机重置：
+
+```bash
+docker compose exec api apsor-archive reset-root-password
+```
+
+该命令会在标准输出打印一次新的随机密码（状态信息写到标准错误，且不会进入任何
+日志），要求下次登录时更改密码，让 root 在所有浏览器中登出，结束 root 发起的
+所有模拟会话，并在 root 被停用时重新启用。加上 `--username <名称>` 可同时为
+root 改名。若要自行指定密码，请使用 `--password-stdin`（在终端上会询问两次，
+或从管道读取一行）；自定义密码至少需要 10 个字符，且不会被要求更改。运行
+`apsor-archive reset-root-password --help` 可查看完整选项。登录失败次数在 API
+进程的内存中节流；如果 root 已被暂时锁定，等待五分钟的登录时间窗结束或运行
+`docker compose restart api` 即可解除。
 
 ### 更新
 

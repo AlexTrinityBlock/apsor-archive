@@ -10,16 +10,14 @@ statement still filters by ``user_id`` explicitly.
 plain SQL rather than by importing that slice's model.
 """
 
-from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import Select, delete, func, select, text
+from sqlalchemy import Select, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.companion.model.companion_admin_model import (
     CompanionAccountPolicyModel,
     CompanionAdminAccessLogModel,
-    CompanionAdminLoreOverrideModel,
     CompanionAdminStoryOverrideModel,
     CompanionUserConfigModel,
 )
@@ -30,15 +28,11 @@ from app.module.companion.model.companion_life_story_model import (
 from app.module.companion.model.companion_model import CompanionModel, CompanionPreferenceModel
 from app.module.companion.model.companion_story_model import (
     CompanionBondModel,
-    CompanionLoreFragmentModel,
-    CompanionLoreToldModel,
     CompanionStoryModel,
 )
 from app.module.companion.model.companion_world_model import (
     CompanionCanonEntityModel,
     CompanionConfigModel,
-    CompanionLoreItemModel,
-    CompanionLoreItemTextModel,
     CompanionPresetModel,
     CompanionPresetTextModel,
     CompanionPromptTemplateModel,
@@ -54,8 +48,6 @@ from app.module.companion.repository.companion_world_repository import (
 _SEED_TRACKED = (
     CompanionPresetModel,
     CompanionPresetTextModel,
-    CompanionLoreItemModel,
-    CompanionLoreItemTextModel,
     CompanionCanonEntityModel,
     CompanionWorldDocModel,
     CompanionPromptTemplateModel,
@@ -135,42 +127,6 @@ class CompanionAdminRepository:
 
     async def get_preset_text(self, preset_id: str, locale: str) -> CompanionPresetTextModel | None:
         return await self.session.get(CompanionPresetTextModel, (preset_id, locale))
-
-    async def list_lore_items(self, preset_id: str | None = None) -> list[CompanionLoreItemModel]:
-        statement = select(CompanionLoreItemModel)
-        if preset_id is not None:
-            statement = statement.where(CompanionLoreItemModel.preset_id == preset_id)
-        return await self._all(
-            statement.order_by(
-                CompanionLoreItemModel.preset_id,
-                CompanionLoreItemModel.position,
-                CompanionLoreItemModel.fragment_key,
-            )
-        )
-
-    async def get_lore_item(self, item_id: int) -> CompanionLoreItemModel | None:
-        return await self.session.get(CompanionLoreItemModel, item_id)
-
-    async def find_lore_item(
-        self, preset_id: str, fragment_key: str
-    ) -> CompanionLoreItemModel | None:
-        statement = select(CompanionLoreItemModel).where(
-            CompanionLoreItemModel.preset_id == preset_id,
-            CompanionLoreItemModel.fragment_key == fragment_key,
-        )
-        return (await self.session.execute(statement)).scalar_one_or_none()
-
-    async def list_lore_texts(self, item_ids: Sequence[int]) -> list[CompanionLoreItemTextModel]:
-        if not item_ids:
-            return []
-        return await self._all(
-            select(CompanionLoreItemTextModel).where(
-                CompanionLoreItemTextModel.item_id.in_(list(item_ids))
-            )
-        )
-
-    async def get_lore_text(self, item_id: int, locale: str) -> CompanionLoreItemTextModel | None:
-        return await self.session.get(CompanionLoreItemTextModel, (item_id, locale))
 
     async def list_world_docs(self) -> list[CompanionWorldDocModel]:
         return await self._all(
@@ -285,35 +241,6 @@ class CompanionAdminRepository:
     async def get_bond(self, user_id: int, companion_ref: str) -> CompanionBondModel | None:
         return await self.session.get(CompanionBondModel, (user_id, companion_ref))
 
-    async def list_told(
-        self, user_id: int | None = None, companion_ref: str | None = None
-    ) -> list[CompanionLoreToldModel]:
-        statement = select(CompanionLoreToldModel)
-        if user_id is not None:
-            statement = statement.where(CompanionLoreToldModel.user_id == user_id)
-        if companion_ref is not None:
-            statement = statement.where(CompanionLoreToldModel.companion_ref == companion_ref)
-        return await self._all(statement)
-
-    async def delete_told(
-        self, user_id: int, companion_ref: str, fragment_key: str | None = None
-    ) -> None:
-        statement = delete(CompanionLoreToldModel).where(
-            CompanionLoreToldModel.user_id == user_id,
-            CompanionLoreToldModel.companion_ref == companion_ref,
-        )
-        if fragment_key is not None:
-            statement = statement.where(CompanionLoreToldModel.fragment_key == fragment_key)
-        await self.session.execute(statement)
-        await self.session.flush()
-
-    async def get_told(
-        self, user_id: int, companion_ref: str, fragment_key: str
-    ) -> CompanionLoreToldModel | None:
-        return await self.session.get(
-            CompanionLoreToldModel, (user_id, companion_ref, fragment_key)
-        )
-
     async def get_user_story(
         self, user_id: int, *, preset_id: str | None, companion_id: int | None, locale: str
     ) -> CompanionStoryModel | None:
@@ -327,43 +254,11 @@ class CompanionAdminRepository:
             statement = statement.where(CompanionStoryModel.companion_id == companion_id)
         return (await self.session.execute(statement)).scalar_one_or_none()
 
-    async def list_user_fragments(
-        self, user_id: int, story_id: int
-    ) -> list[CompanionLoreFragmentModel]:
-        return await self._all(
-            select(CompanionLoreFragmentModel)
-            .where(
-                CompanionLoreFragmentModel.user_id == user_id,
-                CompanionLoreFragmentModel.story_id == story_id,
-            )
-            .order_by(CompanionLoreFragmentModel.position)
-        )
-
     async def get_persona_override(
         self, user_id: int, companion_ref: str, locale: str
     ) -> CompanionAdminStoryOverrideModel | None:
         return await self.session.get(
             CompanionAdminStoryOverrideModel, (user_id, companion_ref, locale)
-        )
-
-    async def list_lore_overrides(
-        self, user_id: int, companion_ref: str, locale: str
-    ) -> list[CompanionAdminLoreOverrideModel]:
-        return await self._all(
-            select(CompanionAdminLoreOverrideModel)
-            .where(
-                CompanionAdminLoreOverrideModel.user_id == user_id,
-                CompanionAdminLoreOverrideModel.companion_ref == companion_ref,
-                CompanionAdminLoreOverrideModel.locale == locale,
-            )
-            .order_by(CompanionAdminLoreOverrideModel.fragment_key)
-        )
-
-    async def get_lore_override(
-        self, user_id: int, companion_ref: str, locale: str, fragment_key: str
-    ) -> CompanionAdminLoreOverrideModel | None:
-        return await self.session.get(
-            CompanionAdminLoreOverrideModel, (user_id, companion_ref, locale, fragment_key)
         )
 
     async def list_generated(

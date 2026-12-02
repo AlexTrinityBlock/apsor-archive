@@ -13,12 +13,16 @@ from app.module.knowledge.exception.domain_error import (
     InvalidQueryError,
     MemoryAlreadyDeprecatedError,
     MemoryNotFoundError,
+    StoryMemoryReadOnlyError,
 )
-from app.module.knowledge.model.chunk_model import SOURCE_MEMORY
+from app.module.knowledge.model.chunk_model import SOURCE_AGENT_MEMORY, SOURCE_MEMORY
 from app.module.knowledge.model.memory_model import (
     MEMORY_ACTIVE,
     MEMORY_DEPRECATED,
     MEMORY_SOURCE_MANUAL,
+    MEMORY_SUBJECT_AGENT,
+    MEMORY_SUBJECT_STORY,
+    MEMORY_SUBJECT_USER,
     MemoryModel,
 )
 from app.module.knowledge.protocol.cache_protocol import CacheProtocol
@@ -32,6 +36,7 @@ from app.module.knowledge.schema.memory_schema import (
     MemorySchema,
     MemorySource,
     MemoryStatus,
+    MemorySubject,
     SummarySchema,
 )
 from app.module.knowledge.service.cache_keys import user_version_scope
@@ -58,7 +63,15 @@ def _fallback_title(content: str) -> str:
 
 
 class MemoryService:
-    """Coordinate one owner's linear memory timeline and its search index."""
+    """Coordinate one owner's linear memory timeline and its search index.
+
+    ``subject`` selects the pool: ``user`` (the person's archive) or ``agent``
+    (the account's own agent memories, read together with the global story
+    memories of its story language). Writes create rows of the pool's own
+    subject. Story memories are read-only here: every write that targets one
+    raises :class:`StoryMemoryReadOnlyError`; only root's central story editor
+    changes them.
+    """
 
     def __init__(
         self,
@@ -70,8 +83,11 @@ class MemoryService:
         cache: CacheProtocol,
         summary_service: SummaryServiceProtocol,
         text_generator: TextGeneratorProtocol,
+        subject: str = MEMORY_SUBJECT_USER,
     ) -> None:
         self.user_id = user_id
+        self.subject = subject
+        self.source_kind = SOURCE_AGENT_MEMORY if subject == MEMORY_SUBJECT_AGENT else SOURCE_MEMORY
         self.memory_repository = memory_repository
         self.chunk_repository = chunk_repository
         self.indexer = indexer
@@ -94,7 +110,15 @@ class MemoryService:
             source=cast(MemorySource, memory.source),
             created_at=memory.created_at,
             deleted_at=memory.deleted_at,
+            subject=cast(MemorySubject, memory.subject),
+            is_story=memory.subject == MEMORY_SUBJECT_STORY,
+            story_locale=memory.locale,
         )
+
+    @staticmethod
+    def _writable(memory: MemoryModel) -> None:
+        if memory.subject == MEMORY_SUBJECT_STORY:
+            raise StoryMemoryReadOnlyError(memory.id)
 
     async def _generate_title(self, content: str) -> str:
         """Name a memory before its single atomic insert.
@@ -154,6 +178,7 @@ class MemoryService:
                 memory = by_id.get(memory_id)
                 if memory is None or memory.deleted_at is not None:
                     raise MemoryNotFoundError(memory_id)
+                self._writable(memory)
                 if memory.status == MEMORY_DEPRECATED:
                     raise MemoryAlreadyDeprecatedError(memory_id)
                 targets.append(memory)
@@ -176,17 +201,17 @@ class MemoryService:
         )
         for target in targets:
             await self.memory_repository.deprecate(target, memory.id)
-            await self.chunk_repository.mark_source_not_current(SOURCE_MEMORY, target.id)
+            await self.chunk_repository.mark_source_not_current(self.source_kind, target.id)
 
         await self.indexer.index_single(
-            source_kind=SOURCE_MEMORY,
+            source_kind=self.source_kind,
             source_id=memory.id,
             content=memory.content,
         )
         await self.cache.bump_version(user_version_scope(self.user_id))
 
         summary: SummarySchema | None = None
-        if auto_summary:
+        if auto_summary and self.subject == MEMORY_SUBJECT_USER:
             summary = await self.summary_service.maybe_auto_summary()
 
         return MemorySaveSchema(
@@ -208,6 +233,7 @@ class MemoryService:
         memory = await self.memory_repository.get_by_id(memory_id)
         if memory is None or memory.deleted_at is not None:
             raise MemoryNotFoundError(memory_id)
+        self._writable(memory)
         if memory.content == cleaned:
             return self._to_schema(memory)
 
@@ -217,14 +243,14 @@ class MemoryService:
         memory.title = await self._generate_title(cleaned)
         memory.content = cleaned
         await self.memory_repository.save(memory)
-        await self.chunk_repository.mark_source_not_current(SOURCE_MEMORY, memory.id)
+        await self.chunk_repository.mark_source_not_current(self.source_kind, memory.id)
         await self.indexer.index_single(
-            source_kind=SOURCE_MEMORY,
+            source_kind=self.source_kind,
             source_id=memory.id,
             content=memory.content,
         )
         if memory.status == MEMORY_DEPRECATED:
-            await self.chunk_repository.mark_source_not_current(SOURCE_MEMORY, memory.id)
+            await self.chunk_repository.mark_source_not_current(self.source_kind, memory.id)
         await self.cache.bump_version(user_version_scope(self.user_id))
         return self._to_schema(memory)
 
@@ -266,13 +292,14 @@ class MemoryService:
             memory = by_id.get(memory_id)
             if memory is None or memory.deleted_at is not None:
                 raise MemoryNotFoundError(memory_id)
+            self._writable(memory)
             if memory.status == MEMORY_DEPRECATED:
                 raise MemoryAlreadyDeprecatedError(memory_id)
             targets.append(memory)
 
         for target in targets:
             await self.memory_repository.deprecate(target, reason=cleaned_reason)
-            await self.chunk_repository.mark_source_not_current(SOURCE_MEMORY, target.id)
+            await self.chunk_repository.mark_source_not_current(self.source_kind, target.id)
         await self.cache.bump_version(user_version_scope(self.user_id))
         return [self._to_schema(target) for target in targets]
 
@@ -337,8 +364,20 @@ class MemoryService:
             key=lambda memory: (memory.memory_time, memory.id),
         )
 
-    async def list_memories(self, *, limit: int, offset: int) -> list[MemorySchema]:
-        memories = await self.memory_repository.list_recent(limit=limit, offset=offset)
+    async def list_memories(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        active_only: bool = False,
+        oldest_first: bool = False,
+    ) -> list[MemorySchema]:
+        memories = await self.memory_repository.list_recent(
+            limit=limit,
+            offset=offset,
+            active_only=active_only,
+            oldest_first=oldest_first,
+        )
         return [self._to_schema(memory) for memory in memories]
 
     async def count_active(self) -> int:

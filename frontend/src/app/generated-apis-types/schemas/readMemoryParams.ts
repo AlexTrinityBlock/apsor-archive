@@ -4,6 +4,7 @@
  * Apsor Archive
  * OpenAPI spec version: 0.1.0
  */
+import type { ReadMemorySubject } from './readMemorySubject';
 
 export type ReadMemoryParams = {
 /**
@@ -12,4 +13,8 @@ export type ReadMemoryParams = {
  */
 memory_range?: number;
 trace_history?: boolean;
+/**
+ * Which memories: the person's own (user, the default) or the agent's (agent: the agent's own memories plus the read-only story memories of the account's story language).
+ */
+subject?: ReadMemorySubject;
 };

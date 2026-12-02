@@ -117,23 +117,6 @@ class CompanionAdminStoryOverrideModel(_TimestampsMixin, Base):
     persona: Mapped[str] = mapped_column(Text, nullable=False)
 
 
-class CompanionAdminLoreOverrideModel(_TimestampsMixin, Base):
-    """Root's replace / add / hide of one lore fragment for one account."""
-
-    __tablename__ = "companion_admin_lore_override"
-
-    user_id: Mapped[int] = _owner_id()
-    companion_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
-    locale: Mapped[str] = mapped_column(String(8), primary_key=True)
-    fragment_key: Mapped[str] = mapped_column(String(64), primary_key=True)
-    action: Mapped[str] = mapped_column(String(16), nullable=False)
-    text: Mapped[str | None] = mapped_column(Text, nullable=True)
-    weight: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    themes: Mapped[list[Any]] = _jsonb_list()
-    refs: Mapped[list[Any]] = _jsonb_list()
-    position: Mapped[int | None] = mapped_column(Integer, nullable=True)
-
-
 class CompanionAdminAccessLogModel(Base):
     """One root read or change of a user's companion story (append-only)."""
 
@@ -164,7 +147,6 @@ class CompanionAdminAccessLogModel(Base):
 __all__ = [
     "CompanionAccountPolicyModel",
     "CompanionAdminAccessLogModel",
-    "CompanionAdminLoreOverrideModel",
     "CompanionAdminStoryOverrideModel",
     "CompanionUserConfigModel",
 ]

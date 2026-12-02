@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AccountQuotaSchema } from './accountQuotaSchema';
+import type { AccountSchemaStoryLocale } from './accountSchemaStoryLocale';
 import type { AccountUsageSchema } from './accountUsageSchema';
 import type { UserRole } from './userRole';
 
@@ -12,6 +13,7 @@ import type { UserRole } from './userRole';
  * One account row without any credential material.
  */
 export interface AccountSchema {
+  avatar_version?: string | null;
   created_at: string;
   display_name: string | null;
   is_active: boolean;
@@ -19,6 +21,7 @@ export interface AccountSchema {
   must_change_password: boolean;
   quotas: AccountQuotaSchema[];
   role: UserRole;
+  story_locale?: AccountSchemaStoryLocale;
   usage: AccountUsageSchema;
   user_id: number;
   username: string;

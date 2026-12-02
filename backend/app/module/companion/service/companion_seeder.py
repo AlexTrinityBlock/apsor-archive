@@ -10,9 +10,13 @@ Otherwise, row by row:
   changed is updated in place;
 - a row root **has** edited keeps root's version; the new shipped hash is
   recorded in ``upstream_seed_hash`` so the admin UI can offer "review";
-- seeded lore items that disappeared from the bundle are retired (never
-  deleted, so told progress keeps its meaning); seeded presets that
-  disappeared are disabled.
+- seeded presets that disappeared are disabled.
+
+The librarians' lore is not part of the bundle any more: the seed files'
+fragments become the global story memories (``memory.subject = 'story'``)
+once, on a fresh install, through the knowledge slice's story memory service
+(see ``companion.dependencies.seed_companion``); after that the memory table
+is their only source and root edits them there.
 
 Every applied change bumps ``companion_seed_state.content_version`` (and the
 config row's ``version``) so the providers in every process reload.
@@ -20,19 +24,17 @@ config row's ``version``) so the providers in every process reload.
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.database.session import Database
-from app.module.companion.domain.seed_domain import SEED_BUNDLE, SupersededText
+from app.module.companion.domain.seed_domain import SEED_BUNDLE
 from app.module.companion.model.companion_world_model import (
     CompanionCanonEntityModel,
     CompanionConfigModel,
-    CompanionLoreItemModel,
-    CompanionLoreItemTextModel,
     CompanionPresetModel,
     CompanionPresetTextModel,
     CompanionPromptTemplateModel,
@@ -58,8 +60,6 @@ class SeedResult:
     flagged: int = 0
     retired: int = 0
     content_version: int = 0
-    # Seeded lore texts this pass replaced; a purge removes copies of them.
-    superseded: list[SupersededText] = field(default_factory=list)
 
 
 def _payload(row: dict[str, Any], keys: Sequence[str]) -> dict[str, Any]:
@@ -89,11 +89,7 @@ class CompanionSeeder:
         )
         state = await session.get(CompanionSeedStateModel, SEED_BUNDLE)
         result = SeedResult(content_version=state.content_version if state else 0)
-        if (
-            not force
-            and state is not None
-            and state.content_hash == self.bundle.content_hash
-        ):
+        if not force and state is not None and state.content_hash == self.bundle.content_hash:
             return result
         await self._presets(session, result)
         await self._simple(
@@ -103,7 +99,6 @@ class CompanionSeeder:
             ("preset_id", "locale"),
             result,
         )
-        await self._lore(session, result)
         await self._simple(
             session,
             CompanionCanonEntityModel,
@@ -231,64 +226,6 @@ class CompanionSeeder:
                     current.enabled = False
                     current.is_global_default = False
                     result.retired += 1
-        await session.flush()
-
-    async def _lore(self, session: AsyncSession, result: SeedResult) -> None:
-        items = {
-            (item.preset_id, item.fragment_key): item
-            for item in (await session.scalars(select(CompanionLoreItemModel))).all()
-        }
-        shipped: set[tuple[str, str]] = set()
-        for row in self.bundle.rows["companion_lore_item"]:
-            identity = (row["preset_id"], row["fragment_key"])
-            shipped.add(identity)
-            current = items.get(identity)
-            if current is None:
-                current = CompanionLoreItemModel(**row, admin_modified=False)
-                session.add(current)
-                items[identity] = current
-                result.inserted += 1
-            else:
-                if current.retired_at is not None and current.seed_hash is not None:
-                    current.retired_at = None
-                self._reconcile(current, row, ("preset_id", "fragment_key"), result)
-        now = utcnow()
-        for identity, current in items.items():
-            if identity not in shipped and current.seed_hash and current.retired_at is None:
-                current.retired_at = now
-                result.retired += 1
-        await session.flush()
-        texts = {
-            (row.item_id, row.locale): row
-            for row in (await session.scalars(select(CompanionLoreItemTextModel))).all()
-        }
-        for row in self.bundle.rows["companion_lore_item_text"]:
-            item = items[(row["preset_id"], row["fragment_key"])]
-            values = {
-                "item_id": item.id,
-                "locale": row["locale"],
-                "text": row["text"],
-                "seed_hash": row["seed_hash"],
-            }
-            current_text = texts.get((item.id, row["locale"]))
-            if (
-                current_text is not None
-                and not current_text.admin_modified
-                and current_text.seed_hash != row["seed_hash"]
-            ):
-                result.superseded.append(
-                    SupersededText(
-                        preset_id=row["preset_id"],
-                        fragment_key=row["fragment_key"],
-                        locale=row["locale"],
-                        old_text=current_text.text,
-                    )
-                )
-            if current_text is None:
-                session.add(CompanionLoreItemTextModel(**values, admin_modified=False))
-                result.inserted += 1
-            else:
-                self._reconcile(current_text, values, ("item_id", "locale"), result)
         await session.flush()
 
     async def _config(self, session: AsyncSession, result: SeedResult) -> None:

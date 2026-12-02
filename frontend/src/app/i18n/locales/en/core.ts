@@ -180,6 +180,9 @@ export const core = {
     usernameRequired: "Enter a username with at least 3 characters.",
     displayName: "Display name",
     displayNameHint: "How this person appears in the archive, up to 80 characters.",
+    storyLocale: "Librarian story language",
+    storyLocaleHint:
+      "The language of the librarians' story memories this account hears. Story memories are edited centrally by root.",
     displayNameRequired: "Enter a display name.",
     createSubmit: "Create account",
     creating: "Creating account…",
@@ -720,6 +723,10 @@ export const core = {
     login_throttled:
       "Too many sign-in attempts. Wait a moment and try again.",
     rate_limited: "Too many requests. Wait a moment and try again.",
+    avatar_unsupported: "Upload a PNG, JPEG, WebP, GIF, or AVIF image.",
+    avatar_too_large: "The avatar image is too large. Use a file up to 10 MB.",
+    avatar_not_found: "Avatar not found.",
+    avatar_storage_unavailable: "Avatar storage is unavailable right now. Try again later.",
     agent_not_configured:
       "The agent is not configured yet. Add an AI provider in Settings.",
     agent_conversation_busy:
@@ -767,6 +774,8 @@ export const core = {
     forbidden: "You do not have permission to do that.",
     conflict:
       "That action conflicts with the current state. Refresh and try again.",
+    story_memory_read_only:
+      "Story memories are read-only. Only root can change them, centrally for every account.",
     generic: "The archive could not complete that action.",
   },
 };

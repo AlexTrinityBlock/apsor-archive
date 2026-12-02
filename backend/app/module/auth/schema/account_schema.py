@@ -43,6 +43,9 @@ class AccountQuotaSchema(BaseModel):
     remaining: int | None
 
 
+StoryLocale = Literal["en", "zh-TW", "zh-CN"]
+
+
 class AccountSchema(BaseModel):
     """One account row without any credential material."""
 
@@ -56,8 +59,11 @@ class AccountSchema(BaseModel):
     must_change_password: bool
     created_at: datetime
     last_login_at: datetime | None
+    avatar_version: str | None = None
     usage: AccountUsageSchema
     quotas: list[AccountQuotaSchema]
+    # The language of the story memories the account's librarians read.
+    story_locale: StoryLocale = "en"
 
 
 class AccountListSchema(BaseModel):
@@ -75,6 +81,13 @@ class AccountCreateSchema(BaseModel):
 
     username: str = Field(min_length=3, max_length=64)
     display_name: str = Field(min_length=1, max_length=80)
+    story_locale: StoryLocale = Field(
+        default="en",
+        description=(
+            "The language of the librarians' story memories this account reads "
+            "(en, zh-TW, or zh-CN)."
+        ),
+    )
 
 
 class AccountQuotaUpdateSchema(BaseModel):

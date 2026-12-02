@@ -2,7 +2,8 @@
 
 Besides the HTTP dependencies, this module exposes plain builders that the
 agent slice's composition root uses on its own owner-scoped sessions: the
-story service (active persona and bond counting) and the lore recall.
+story service (active persona and bond counting) and the recall of her own
+memories over the account's agent memory pool.
 """
 
 import logging
@@ -32,16 +33,14 @@ from app.module.companion.domain.life_story_domain import (
     LifeStoryGenerationError,
     clip_text,
 )
-from app.module.companion.domain.seed_domain import SupersededText
-from app.module.companion.domain.story_domain import StoryLocale
+from app.module.companion.domain.story_domain import StoryLocale, chronological
 from app.module.companion.protocol.companion_admin_protocol import CompanionSeederProtocol
 from app.module.companion.protocol.companion_protocol import CompanionStorageProtocol
 from app.module.companion.protocol.companion_story_protocol import (
     CompanionContentProviderProtocol,
     CompanionPolicyProviderProtocol,
     CompanionStoryConfigProviderProtocol,
-    LoreEmbedderProtocol,
-    LoreEmbeddingQuotaProtocol,
+    PoolMemory,
 )
 from app.module.companion.protocol.life_story_protocol import (
     LifeStoryGeneration,
@@ -63,10 +62,7 @@ from app.module.companion.repository.companion_repository import CompanionReposi
 from app.module.companion.repository.companion_story_repository import (
     CompanionStoryRepository,
 )
-from app.module.companion.repository.lore_purge_repository import (
-    LorePurgeRepository,
-    LorePurgeResult,
-)
+from app.module.companion.schema.companion_admin_schema import StoryMemoryAdminSchema
 from app.module.companion.service.companion_admin_service import (
     CompanionAdminService,
     CompanionCatalogService,
@@ -80,18 +76,16 @@ from app.module.companion.service.companion_story_service import CompanionStoryS
 from app.module.companion.service.life_story_scheduler import LifeStoryScheduler
 from app.module.companion.service.life_story_worker import LifeStoryWorker
 from app.module.companion.service.lore_recall import CompanionLoreRecall
-from app.module.companion.service.lore_vectors import (
-    LoreVectorCacheProtocol,
-    LoreVectorStore,
-    LoreVectorWarmer,
-)
-from app.module.companion.service.lore_vectors import clear_memory as clear_lore_vector_memory
+from app.module.companion.service.preset_lore_catalog import load_presets
 from app.module.companion.service.story_config import (
     StaticCompanionContentProvider,
     StaticCompanionPolicyProvider,
     StaticStoryConfigProvider,
 )
-from app.module.knowledge.dependencies import build_search_service
+from app.module.knowledge.dependencies import (
+    build_search_service,
+    build_story_memory_service,
+)
 from app.module.knowledge.exception.domain_error import (
     AiNotConfiguredError,
     AiProviderError,
@@ -99,7 +93,16 @@ from app.module.knowledge.exception.domain_error import (
 )
 from app.module.knowledge.protocol.text_generator_protocol import TextGeneratorProtocol
 from app.module.knowledge.repository.memory_repository import MemoryRepository
+from app.module.knowledge.schema.memory_schema import MemorySchema
+from app.module.knowledge.service.agent_memory_pool_service import (
+    AgentMemoryPoolService,
+    ScoredMemory,
+)
 from app.module.knowledge.service.metered_text_generator import MeteredTextGenerator
+from app.module.knowledge.service.story_memory_service import (
+    StoryMemoryService,
+    story_memory_title,
+)
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -126,17 +129,6 @@ def get_companion_story_service(
 ) -> CompanionStoryService:
     """Build the story editor service on the request transaction."""
     return build_companion_story_service(session, user_id=user.user_id, state=request.app.state)
-
-
-def _state_embedder(state: State) -> LoreEmbedderProtocol | None:
-    runtime = getattr(state, "ai_runtime", None)
-    embedder = getattr(runtime, "embedder", None) if runtime is not None else None
-    return cast(LoreEmbedderProtocol | None, embedder)
-
-
-def _state_vectors(state: State) -> LoreVectorStore:
-    cache = getattr(state, "cache", None)
-    return LoreVectorStore(cast(LoreVectorCacheProtocol | None, cache))
 
 
 # --- A: foundation ---------------------------------------------------------
@@ -221,8 +213,7 @@ async def seed_companion(state: State, *, force: bool = False) -> SeedResult:
     if database is None:
         return SeedResult()
     result = await CompanionSeeder().run(database, force=force)
-    if result.applied:
-        await purge_stale_lore(database, result.superseded)
+    await seed_story_memories(state)
     if getattr(state, "companion_seeder", None) is None:
         state.companion_seeder = _StateSeeder(state)
     install_companion_providers(state)
@@ -235,33 +226,51 @@ async def seed_companion(state: State, *, force: bool = False) -> SeedResult:
     return result
 
 
-async def purge_stale_lore(
-    database: Database,
-    superseded: Sequence[SupersededText] = (),
-) -> LorePurgeResult:
-    """Remove what an earlier canon left behind, after a seed changed the lore.
+def shipped_story_memories() -> dict[str, list[tuple[str, str]]]:
+    """Return the shipped lore files as ``{locale: [(title, text), ...]}``.
 
-    Runs on the owner maintenance session because it spans accounts; it deletes
-    only retired seeded items, unedited copies of old seeded text, stale progress
-    and overrides (see :mod:`lore_purge_repository`). Logs counts only. The
-    in-process lore vector cache is cleared; Valkey vectors are keyed by text
-    digest, so vectors of replaced texts are never served and expire on their own.
+    Every locale gets every fragment (a missing translation falls back to the
+    English text), in reading order (dated passages by Archive year first).
     """
-    async with database.maintenance_session() as session:
-        result = await LorePurgeRepository(session).purge(superseded)
-    clear_lore_vector_memory()
-    logger.info(
-        "companion lore purge retired_items=%s told=%s stale_copies=%s refreshed=%s "
-        "reset_stories=%s overrides=%s retired_life_stories=%s",
-        result.retired_items,
-        result.told_rows,
-        result.stale_copies,
-        result.refreshed_copies,
-        result.reset_stories,
-        result.overrides,
-        result.retired_stories,
-    )
-    return result
+    stories: dict[str, list[tuple[str, str]]] = {}
+    for locale in ("en", "zh-TW", "zh-CN"):
+        named: dict[str, str] = {}
+        fragments = []
+        for preset in load_presets(locale).values():
+            for fragment in preset.fragments:
+                named[fragment.key] = preset.name
+                fragments.append(fragment)
+        # Reading order: dated passages by Archive year, then the undated ones.
+        stories[locale] = [
+            (story_memory_title(named[fragment.key], fragment.text), fragment.text)
+            for fragment in chronological(fragments)
+        ]
+    return stories
+
+
+async def seed_story_memories(state: State) -> int:
+    """Import the shipped lore as global story memories on a fresh install.
+
+    A no-op once any story memory exists: the memory table is then the only
+    source of story text, edited by root. Failures are logged, never raised.
+    """
+    database = _state_database(state)
+    if database is None or getattr(state, "ai_runtime", None) is None:
+        return 0
+    settings = getattr(state, "settings", None)
+    if settings is not None and not getattr(settings, "story_memory_seed_enabled", True):
+        return 0
+    try:
+        async with database.system_session() as session:
+            count = await build_story_memory_service(state, session).seed_if_empty(
+                shipped_story_memories()
+            )
+    except Exception:
+        logger.exception("story memory seed failed; the archive keeps running without it")
+        return 0
+    if count:
+        logger.info("story memories seeded rows=%s", count)
+    return count
 
 
 def build_companion_story_service(
@@ -281,15 +290,6 @@ def build_companion_story_service(
     )
 
 
-def build_lore_vector_warmer(state: State) -> LoreVectorWarmer:
-    """Build the worker loop that embeds shipped preset lore ahead of time."""
-    return LoreVectorWarmer(
-        embedder=lambda: _state_embedder(state),
-        vectors=_state_vectors(state),
-        content=lambda: build_content_provider(state),
-    )
-
-
 def build_lore_recall(
     state: State,
     session: AsyncSession,
@@ -297,18 +297,63 @@ def build_lore_recall(
     user_id: int,
     companion_ref: str,
     locale: StoryLocale,
-    quota: LoreEmbeddingQuotaProtocol | None = None,
+    pool: AgentMemoryPoolService,
 ) -> CompanionLoreRecall:
-    """Build the lore recall for one call on the agent's owner session."""
+    """Build the recall of her own memories for one call on the owner session."""
     return CompanionLoreRecall(
         stories=build_companion_story_service(session, user_id=user_id, state=state),
         companion_ref=companion_ref,
         locale=locale,
-        embedder=_state_embedder(state),
-        quota=quota,
-        vectors=_state_vectors(state),
+        pool=AgentMemoryRecall(pool),
         config=build_story_config_provider(state),
     )
+
+
+def _pool_memory(item: ScoredMemory) -> PoolMemory:
+    return PoolMemory(
+        memory_id=item.memory.memory_id,
+        title=item.memory.title,
+        text=item.memory.content,
+        is_story=item.memory.is_story,
+        score=item.score,
+    )
+
+
+class AgentMemoryRecall:
+    """Adapt the knowledge slice's agent memory pool to the companion port."""
+
+    def __init__(self, pool: AgentMemoryPoolService) -> None:
+        self.pool = pool
+
+    async def search(
+        self,
+        query: str,
+        *,
+        limit: int,
+        exclude: frozenset[int] = frozenset(),
+    ) -> list[PoolMemory]:
+        return [
+            _pool_memory(item)
+            for item in await self.pool.search(query, limit=limit, exclude=exclude)
+        ]
+
+    async def similar(
+        self,
+        text: str,
+        *,
+        limit: int,
+        min_similarity: float,
+        exclude: frozenset[int] = frozenset(),
+    ) -> list[PoolMemory]:
+        return [
+            _pool_memory(item)
+            for item in await self.pool.similar(
+                text,
+                limit=limit,
+                min_similarity=min_similarity,
+                exclude=exclude,
+            )
+        ]
 
 
 # --- B: context ---
@@ -321,7 +366,7 @@ def build_companion_context_contributor(
     user_id: int,
     companion_ref: str,
     locale: StoryLocale,
-    quota: LoreEmbeddingQuotaProtocol | None = None,
+    pool: AgentMemoryPoolService,
 ) -> CompanionContextContributor:
     """Build the one context contributor for a conversation's frozen companion."""
     return CompanionContextContributor(
@@ -331,7 +376,7 @@ def build_companion_context_contributor(
             user_id=user_id,
             companion_ref=companion_ref,
             locale=locale,
-            quota=quota,
+            pool=pool,
         ),
         config=build_story_config_provider(state),
         user_id=user_id,
@@ -489,9 +534,9 @@ async def record_companion_run(
     conversation_id: int,
 ) -> None:
     """Count one completed run, then the conversation, and queue a story if due."""
-    await build_companion_story_service(
-        session, user_id=user_id, state=state
-    ).record_completed_run(companion_ref)
+    await build_companion_story_service(session, user_id=user_id, state=state).record_completed_run(
+        companion_ref
+    )
     await build_life_story_scheduler(state, session, user_id=user_id).record_conversation(
         companion_ref,
         locale,
@@ -541,6 +586,8 @@ def build_life_story_worker(state: State) -> LifeStoryWorker:
         repository=LifeStoryRepository,
         queue=LifeStoryJobQueue,
     )
+
+
 # --- D: admin ---------------------------------------------------------------
 
 
@@ -564,7 +611,60 @@ async def get_companion_admin_service(
         seeder=cast(CompanionSeederProtocol | None, seeder),
         clock=utcnow,
         invalidate=lambda user_id: _invalidate_providers(state, user_id),
+        stories=StoryMemoryAdmin(build_story_memory_service(state, session)),
     )
+
+
+def _story_admin_schema(memory: MemorySchema) -> StoryMemoryAdminSchema:
+    return StoryMemoryAdminSchema(
+        memory_id=memory.memory_id,
+        locale=memory.story_locale or "en",  # type: ignore[arg-type]
+        title=memory.title,
+        content=memory.content,
+        status=memory.status,
+        memory_time=memory.update_time,
+    )
+
+
+class StoryMemoryAdmin:
+    """Adapt the knowledge slice's story memory editor to root's admin port."""
+
+    def __init__(self, service: StoryMemoryService) -> None:
+        self.service = service
+
+    async def list(
+        self,
+        *,
+        locale: str,
+        title_prefix: str | None = None,
+        include_retired: bool = False,
+    ) -> list[StoryMemoryAdminSchema]:
+        return [
+            _story_admin_schema(memory)
+            for memory in await self.service.list(
+                locale=locale,
+                title_prefix=title_prefix,
+                include_retired=include_retired,
+            )
+        ]
+
+    async def count(self, *, locale: str, title_prefix: str | None = None) -> int:
+        return await self.service.count(locale=locale, title_prefix=title_prefix)
+
+    async def create(self, *, locale: str, title: str, content: str) -> StoryMemoryAdminSchema:
+        return _story_admin_schema(
+            await self.service.create(locale=locale, title=title, content=content)
+        )
+
+    async def update(
+        self, memory_id: int, *, title: str | None, content: str | None
+    ) -> StoryMemoryAdminSchema:
+        return _story_admin_schema(
+            await self.service.update(memory_id, title=title, content=content)
+        )
+
+    async def toggle_retired(self, memory_id: int) -> StoryMemoryAdminSchema:
+        return _story_admin_schema(await self.service.toggle_retired(memory_id))
 
 
 _CACHED_PROVIDERS = ("companion_story_config", "companion_content", "companion_policy")
@@ -603,7 +703,6 @@ __all__ = [
     "build_life_story_scheduler",
     "build_life_story_worker",
     "build_lore_recall",
-    "build_lore_vector_warmer",
     "build_policy_provider",
     "build_story_config_provider",
     "get_companion_admin_service",
@@ -611,7 +710,8 @@ __all__ = [
     "get_companion_service",
     "get_companion_story_service",
     "install_companion_providers",
-    "purge_stale_lore",
     "record_companion_run",
     "seed_companion",
+    "seed_story_memories",
+    "shipped_story_memories",
 ]

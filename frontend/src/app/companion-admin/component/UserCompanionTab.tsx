@@ -6,33 +6,20 @@ import { Icon } from "../../component/Icon";
 import { Loader } from "../../component/Loader";
 import { useToast } from "../../component/Toast";
 import {
-  useDeleteCompanionUserLoreOverrideAdmin,
   useGetCompanionUserAdmin,
   useListCompanionPresetsAdmin,
-  useListCompanionUserFragmentsAdmin,
   useResetCompanionUserProgressAdmin,
-  useSetCompanionUserFragmentProgressAdmin,
   useUpdateCompanionUserBondAdmin,
-  useUpsertCompanionUserLoreOverrideAdmin,
 } from "../../generated-apis-types";
 import { useApiErrorMessage, useI18n } from "../../i18n";
 import { useAdminRefresh } from "../hook/useAdminRefresh";
-import { ConstellationTimeline } from "./ConstellationTimeline";
-import { FragmentGrid } from "./FragmentGrid";
-import { OverridesEditor } from "./OverridesEditor";
 import { PolicyEditor } from "./PolicyEditor";
 import { StoryReader } from "./StoryReader";
 import "../companion-admin.css";
 
 type Locale = "en" | "zh-TW" | "zh-CN";
-type Section = "sky" | "fragments" | "stories" | "overrides" | "policy";
-const SECTIONS: readonly Section[] = [
-  "sky",
-  "fragments",
-  "stories",
-  "overrides",
-  "policy",
-];
+type Section = "stories" | "policy";
+const SECTIONS: readonly Section[] = ["stories", "policy"];
 
 interface UserCompanionTabProps {
   readonly userId: number;
@@ -59,8 +46,7 @@ export function UserCompanionTab({ userId }: UserCompanionTabProps) {
     query: { retry: false, staleTime: 60_000 },
   });
   const [chosenRef, setChosenRef] = useState<string | null>(null);
-  const [section, setSection] = useState<Section>("sky");
-  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const [section, setSection] = useState<Section>("stories");
   const [runs, setRuns] = useState("");
   const storyLocale: Locale =
     uiLocale === "zh-TW" || uiLocale === "zh-CN" ? uiLocale : "en";
@@ -80,25 +66,9 @@ export function UserCompanionTab({ userId }: UserCompanionTabProps) {
   }, [presets.data, user.data, storyLocale]);
 
   const ref = chosenRef ?? user.data?.policy.active_ref ?? null;
-  const fragments = useListCompanionUserFragmentsAdmin(
-    userId,
-    ref ?? "preset:vellum",
-    { locale: storyLocale },
-    {
-      query: { retry: false, enabled: ref !== null },
-    },
-  );
-  const progress = useSetCompanionUserFragmentProgressAdmin();
-  const upsert = useUpsertCompanionUserLoreOverrideAdmin();
-  const unhide = useDeleteCompanionUserLoreOverrideAdmin();
   const bondUpdate = useUpdateCompanionUserBondAdmin();
   const reset = useResetCompanionUserProgressAdmin();
-  const busy =
-    progress.isPending ||
-    upsert.isPending ||
-    unhide.isPending ||
-    bondUpdate.isPending ||
-    reset.isPending;
+  const busy = bondUpdate.isPending || reset.isPending;
 
   const run = async (action: () => Promise<unknown>) => {
     try {
@@ -147,10 +117,7 @@ export function UserCompanionTab({ userId }: UserCompanionTabProps) {
               role="tab"
               aria-selected={selected}
               className={`ca-picker__item${selected ? " is-selected" : ""}`}
-              onClick={() => {
-                setChosenRef(item.companion_ref);
-                setFocusKey(null);
-              }}
+              onClick={() => setChosenRef(item.companion_ref)}
             >
               {portrait ? (
                 <img
@@ -194,8 +161,8 @@ export function UserCompanionTab({ userId }: UserCompanionTabProps) {
         <div>
           <dt>{t("companionAdmin.companion.stats.told")}</dt>
           <dd>
-            {formatNumber(bond.told_count)} /{" "}
-            {formatNumber(bond.fragment_count)}
+            {formatNumber(bond.told_count ?? 0)} /{" "}
+            {formatNumber(bond.fragment_count ?? 0)}
           </dd>
         </div>
         <div>
@@ -224,6 +191,78 @@ export function UserCompanionTab({ userId }: UserCompanionTabProps) {
         </div>
       </dl>
 
+      <div className="ca-row ca-adjust">
+        <label className="ca-field">
+          <span>{t("companionAdmin.companion.adjustRunsLabel")}</span>
+          <input
+            className="input"
+            type="number"
+            min={0}
+            value={runs}
+            placeholder={String(bond.completed_runs)}
+            onChange={(event) => setRuns(event.target.value)}
+          />
+        </label>
+        <Button
+          type="button"
+          size="sm"
+          disabled={busy || runs === ""}
+          onClick={() =>
+            void run(() =>
+              bondUpdate.mutateAsync({
+                userId,
+                companionRef: ref,
+                data: { completed_runs: Number.parseInt(runs, 10) },
+              }),
+            ).then(() => setRuns(""))
+          }
+        >
+          {t("companionAdmin.companion.adjustSave")}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={() => {
+            if (
+              window.confirm(t("companionAdmin.companion.resetConfirm"))
+            ) {
+              void run(() =>
+                reset.mutateAsync({
+                  userId,
+                  companionRef: ref,
+                  data: { scope: "told" },
+                }),
+              );
+            }
+          }}
+        >
+          {t("companionAdmin.companion.resetTold")}
+        </Button>
+        <Button
+          type="button"
+          variant="danger"
+          size="sm"
+          disabled={busy}
+          onClick={() => {
+            if (
+              window.confirm(t("companionAdmin.companion.resetConfirm"))
+            ) {
+              void run(() =>
+                reset.mutateAsync({
+                  userId,
+                  companionRef: ref,
+                  data: { scope: "all" },
+                }),
+              );
+            }
+          }}
+        >
+          {t("companionAdmin.companion.resetAll")}
+        </Button>
+      </div>
+
       <div
         className="ca-sections"
         role="tablist"
@@ -244,128 +283,6 @@ export function UserCompanionTab({ userId }: UserCompanionTabProps) {
       </div>
 
       <div className="ca-section-body" role="tabpanel">
-        {(section === "sky" || section === "fragments") && !fragments.data ? (
-          <Loader label={t("companionAdmin.world.loading")} />
-        ) : null}
-        {section === "sky" && fragments.data ? (
-          <>
-            <ConstellationTimeline
-              bond={bond}
-              fragments={fragments.data.fragments}
-              portrait={portraitFor(ref)}
-              onSelect={(key) => {
-                setFocusKey(key);
-                setSection("fragments");
-              }}
-            />
-            <div className="ca-row ca-adjust">
-              <label className="ca-field">
-                <span>{t("companionAdmin.companion.adjustRunsLabel")}</span>
-                <input
-                  className="input"
-                  type="number"
-                  min={0}
-                  value={runs}
-                  placeholder={String(bond.completed_runs)}
-                  onChange={(event) => setRuns(event.target.value)}
-                />
-              </label>
-              <Button
-                type="button"
-                size="sm"
-                disabled={busy || runs === ""}
-                onClick={() =>
-                  void run(() =>
-                    bondUpdate.mutateAsync({
-                      userId,
-                      companionRef: ref,
-                      data: { completed_runs: Number.parseInt(runs, 10) },
-                    }),
-                  ).then(() => setRuns(""))
-                }
-              >
-                {t("companionAdmin.companion.adjustSave")}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                onClick={() => {
-                  if (
-                    window.confirm(t("companionAdmin.companion.resetConfirm"))
-                  ) {
-                    void run(() =>
-                      reset.mutateAsync({
-                        userId,
-                        companionRef: ref,
-                        data: { scope: "told" },
-                      }),
-                    );
-                  }
-                }}
-              >
-                {t("companionAdmin.companion.resetTold")}
-              </Button>
-              <Button
-                type="button"
-                variant="danger"
-                size="sm"
-                disabled={busy}
-                onClick={() => {
-                  if (
-                    window.confirm(t("companionAdmin.companion.resetConfirm"))
-                  ) {
-                    void run(() =>
-                      reset.mutateAsync({
-                        userId,
-                        companionRef: ref,
-                        data: { scope: "all" },
-                      }),
-                    );
-                  }
-                }}
-              >
-                {t("companionAdmin.companion.resetAll")}
-              </Button>
-            </div>
-          </>
-        ) : null}
-
-        {section === "fragments" && fragments.data ? (
-          <FragmentGrid
-            fragments={fragments.data.fragments}
-            focusKey={focusKey}
-            busy={busy}
-            onToggleTold={(key, told) =>
-              void run(() =>
-                progress.mutateAsync({
-                  userId,
-                  companionRef: ref,
-                  data: { fragment_key: key, told },
-                }),
-              )
-            }
-            onToggleHidden={(key, hidden) =>
-              void run(() =>
-                hidden
-                  ? upsert.mutateAsync({
-                      userId,
-                      companionRef: ref,
-                      data: { fragment_key: key, action: "hide" },
-                      params: { locale: storyLocale },
-                    })
-                  : unhide.mutateAsync({
-                      userId,
-                      companionRef: ref,
-                      fragmentKey: key,
-                      params: { locale: storyLocale },
-                    }),
-              )
-            }
-          />
-        ) : null}
-
         {section === "stories" ? (
           <StoryReader
             userId={userId}
@@ -373,10 +290,6 @@ export function UserCompanionTab({ userId }: UserCompanionTabProps) {
             locale={storyLocale}
             names={names}
           />
-        ) : null}
-
-        {section === "overrides" ? (
-          <OverridesEditor userId={userId} companionRef={ref} />
         ) : null}
 
         {section === "policy" ? (

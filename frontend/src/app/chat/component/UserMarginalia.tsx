@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { useAuth } from "../../auth/AuthProvider";
+import { UserAvatar } from "../../component/UserAvatar";
 import { useI18n } from "../../i18n";
 import type { ChatAttachmentView } from "../types";
 import { ChatImage } from "./ChatImage";
@@ -31,9 +32,12 @@ export function UserMarginalia({
       className={pending ? "chat-turn chat-turn--user is-pending" : "chat-turn chat-turn--user"}
     >
       <header className="chat-turn__author">
-        <span className="chat-turn__mark" aria-hidden="true">
-          {name.slice(0, 1).toUpperCase()}
-        </span>
+        <UserAvatar
+          className="chat-turn__mark"
+          userId={user?.user_id}
+          version={user?.avatar_version}
+          fallback={name.slice(0, 1).toUpperCase()}
+        />
         <span>
           {pending ? t("chat.user.sending", { name }) : name}
         </span>

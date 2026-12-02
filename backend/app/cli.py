@@ -5,6 +5,10 @@ import sys
 
 import uvicorn
 
+# Host-side root account commands (``app/root_cli.py``). Kept as literals so the
+# API entrypoint does not import the database stack just to parse arguments.
+_ROOT_COMMANDS = ("reset-root-password", "init-root", "show-initial-root-password")
+
 
 def main(argv: list[str] | None = None) -> None:
     raw = list(sys.argv[1:] if argv is None else argv)
@@ -13,15 +17,22 @@ def main(argv: list[str] | None = None) -> None:
 
         recontextualize_main(raw[1:])
         return
+    if raw and raw[0] in _ROOT_COMMANDS:
+        from app.root_cli import main as root_main
+
+        root_main(raw)
+        return
     parser = argparse.ArgumentParser(description="Run Apsor Archive.")
     parser.add_argument(
         "command",
         nargs="?",
-        choices=("api", "worker", "recontextualize"),
+        choices=("api", "worker", "recontextualize", *_ROOT_COMMANDS),
         default="api",
         help=(
             "Run the HTTP API (default), the durable ingestion worker, or the "
-            "one-off contextual-retrieval backfill (recontextualize --help)."
+            "one-off contextual-retrieval backfill (recontextualize --help). "
+            "Root account commands: reset-root-password, init-root, and "
+            "show-initial-root-password (each takes --help)."
         ),
     )
     parser.add_argument("--host", default="127.0.0.1")

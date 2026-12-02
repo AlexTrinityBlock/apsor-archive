@@ -10,13 +10,11 @@
 
 .ca-user,
 .ca-stories,
-.ca-overrides,
 .ca-templates,
 .ca-lore,
 .ca-canon,
 .ca-seed,
-.ca-policy,
-.ca-fragments {
+.ca-policy {
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -271,259 +269,6 @@
 
 /* --- the sky ------------------------------------------------------------- */
 
-.ca-sky {
-  display: grid;
-  grid-template-columns: minmax(0, 360px) minmax(0, 1fr);
-  grid-template-areas:
-    "figure legend"
-    "timeline timeline";
-  gap: 18px 28px;
-  align-items: start;
-}
-
-.ca-sky__figure {
-  position: relative;
-  grid-area: figure;
-  margin: 0;
-  padding: 12px;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle at 50% 45%,
-    var(--paper-soft) 0%,
-    var(--paper-deep) 62%,
-    var(--mono-l6) 100%
-  );
-  aspect-ratio: 1;
-}
-
-.ca-sky__svg {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-.ca-sky__ring {
-  fill: none;
-  stroke: var(--mono-l5);
-  stroke-width: 0.6;
-  stroke-dasharray: 2 4;
-}
-
-.ca-sky__line {
-  stroke: var(--accent-moss);
-  stroke-opacity: 0.35;
-  stroke-width: 0.7;
-}
-
-.ca-star {
-  cursor: pointer;
-  transition:
-    r var(--speed-fast) var(--ease-soft),
-    opacity var(--speed-fast) var(--ease-soft);
-}
-
-.ca-star--everyday {
-  fill: var(--mono-l2);
-}
-
-.ca-star--past {
-  fill: var(--accent-ochre);
-}
-
-.ca-star--heart {
-  fill: var(--vermilion);
-}
-
-.ca-star--untold {
-  opacity: 0.38;
-}
-
-.ca-star--told {
-  opacity: 1;
-  filter: drop-shadow(0 0 2.5px var(--moss-bright));
-}
-
-.ca-star--generated {
-  stroke: var(--vermilion);
-  stroke-width: 0.8;
-}
-
-.ca-star--hidden {
-  opacity: 0.18;
-}
-
-.ca-star.is-hovered,
-.ca-star:focus-visible {
-  outline: none;
-  stroke: var(--mono-ink);
-  stroke-width: 1.2;
-}
-
-.ca-sky__portrait {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 72px;
-  height: 72px;
-  border: 2px solid var(--paper);
-  border-radius: 50%;
-  object-fit: cover;
-  box-shadow: var(--shadow-lift);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-
-.ca-sky__caption {
-  position: absolute;
-  right: -8px;
-  bottom: -8px;
-  left: -8px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 0.7px solid var(--mono-grid);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--mono-card-bg) 92%, transparent);
-  color: var(--mono-l2);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.ca-sky__caption strong {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--mono-ink);
-}
-
-.ca-sky__legend {
-  grid-area: legend;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: 13px;
-  color: var(--mono-l2);
-}
-
-.ca-sky__legend li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.ca-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-}
-
-.ca-dot--told {
-  background: var(--accent-moss);
-}
-
-.ca-dot--untold {
-  background: var(--mono-l5);
-}
-
-.ca-dot--everyday {
-  background: var(--mono-l2);
-}
-
-.ca-dot--past {
-  background: var(--accent-ochre);
-}
-
-.ca-dot--heart {
-  background: var(--vermilion);
-}
-
-.ca-timeline {
-  grid-area: timeline;
-  padding: 26px 6px 34px;
-}
-
-.ca-timeline__track {
-  position: relative;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--mono-l6);
-}
-
-.ca-timeline__fill {
-  height: 100%;
-  border-radius: 2px;
-  background: linear-gradient(90deg, var(--moss-wash), var(--accent-moss));
-}
-
-.ca-timeline__mark {
-  position: absolute;
-  top: 50%;
-  width: 11px;
-  height: 11px;
-  border: 2px solid var(--paper);
-  border-radius: 50%;
-  background: var(--mono-l3);
-  transform: translate(-50%, -50%);
-}
-
-.ca-timeline__mark--now {
-  background: var(--mono-ink);
-}
-
-.ca-timeline__mark--moment {
-  background: var(--accent-ochre);
-}
-
-.ca-timeline__mark--start {
-  background: var(--accent-moss);
-}
-
-.ca-timeline__mark--lastMoment {
-  border-radius: 2px;
-  background: var(--ochre-deep);
-  transform: translate(-50%, -50%) rotate(45deg);
-}
-
-.ca-timeline__label {
-  position: absolute;
-  top: 14px;
-  left: 50%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  white-space: nowrap;
-  color: var(--mono-l2);
-  font-size: 11px;
-  transform: translateX(-50%);
-}
-
-.ca-timeline__mark--lastMoment .ca-timeline__label {
-  transform: translateX(-50%) rotate(-45deg);
-  transform-origin: top center;
-}
-
-.ca-timeline__mark--start .ca-timeline__label {
-  left: 0;
-  transform: none;
-  align-items: flex-start;
-}
-
-.ca-timeline__mark--now .ca-timeline__label,
-.ca-timeline__mark--moment .ca-timeline__label {
-  top: auto;
-  bottom: 14px;
-}
-
-.ca-timeline__label small {
-  color: var(--mono-l3);
-  font-family: var(--font-mono);
-  font-size: 10px;
-}
-
 .ca-adjust {
   padding-top: 6px;
   border-top: 0.7px solid var(--mono-grid);
@@ -543,96 +288,6 @@
   color: var(--mono-l3);
   font-family: var(--font-mono);
   font-size: 11.5px;
-}
-
-.ca-fragment-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.ca-fragment {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px 16px;
-  border: 0.7px solid var(--mono-grid);
-  border-top: 2px solid var(--mono-l5);
-  border-radius: var(--radius-sm);
-  background: var(--mono-card-bg);
-}
-
-.ca-fragment--everyday {
-  border-top-color: var(--mono-l4);
-}
-
-.ca-fragment--past {
-  border-top-color: var(--accent-ochre);
-}
-
-.ca-fragment--heart {
-  border-top-color: var(--vermilion);
-}
-
-.ca-fragment--untold {
-  background: var(--mono-card-warm);
-}
-
-.ca-fragment--told {
-  box-shadow: inset 0 0 0 0.7px var(--moss-wash);
-}
-
-.ca-fragment.is-hidden {
-  opacity: 0.6;
-  border-style: dashed;
-}
-
-.ca-fragment.is-focused {
-  box-shadow: 0 0 0 2px var(--focus);
-}
-
-.ca-fragment__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.ca-fragment__head code {
-  overflow: hidden;
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ca-fragment__meta,
-.ca-fragment__told {
-  margin: 0;
-  color: var(--mono-l3);
-  font-size: 11.5px;
-}
-
-.ca-fragment__text {
-  display: -webkit-box;
-  margin: 0;
-  overflow: hidden;
-  color: var(--mono-l1);
-  font-family: var(--font-display);
-  font-size: 14px;
-  line-height: 1.55;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 6;
-}
-
-.ca-fragment__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: auto;
 }
 
 /* --- stories ------------------------------------------------------------- */
@@ -680,7 +335,6 @@
 
 .ca-story-list,
 .ca-job-list,
-.ca-override-list,
 .ca-lore-list,
 .ca-access {
   display: flex;
@@ -858,47 +512,6 @@
   color: var(--moss-ink);
 }
 
-.ca-persona {
-  width: 100%;
-  font-family: var(--font-display);
-  font-size: 14px;
-  line-height: 1.6;
-}
-
-.ca-inherited {
-  color: var(--mono-l3);
-  font-size: 12.5px;
-}
-
-.ca-inherited p {
-  margin: 8px 0 0;
-  padding: 10px 12px;
-  border-left: 2px solid var(--mono-l5);
-  white-space: pre-wrap;
-}
-
-.ca-override-list li {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  border: 0.7px solid var(--mono-grid);
-  border-radius: var(--radius-sm);
-  font-size: 12.5px;
-}
-
-.ca-override-list__action {
-  color: var(--ochre-ink);
-}
-
-.ca-override-list__text {
-  overflow: hidden;
-  color: var(--mono-l2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .ca-knobs {
   display: flex;
   flex-direction: column;
@@ -1027,27 +640,6 @@
   font-family: var(--font-display);
   font-size: 14px;
   line-height: 1.6;
-}
-
-.ca-lore-item__tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-}
-
-.ca-tag {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--paper-deep);
-  color: var(--mono-l2);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-}
-
-.ca-tag--ref {
-  background: var(--moss-wash);
-  color: var(--moss-ink);
 }
 
 .ca-lore-form {
@@ -1282,18 +874,6 @@
 /* --- small screens ------------------------------------------------------- */
 
 @media (max-width: 760px) {
-  .ca-sky {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      "figure"
-      "legend"
-      "timeline";
-  }
-
-  .ca-sky__figure {
-    max-width: 320px;
-    margin: 0 auto;
-  }
 
   .ca-door,
   .ca-door--wide {
@@ -1313,14 +893,6 @@
     gap: 2px;
   }
 
-  .ca-override-list li {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .ca-override-list__text {
-    grid-column: 1 / -1;
-  }
-
   .ca-preset {
     grid-template-columns: 64px minmax(0, 1fr);
   }
@@ -1332,8 +904,16 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ca-star,
   .ca-picker__item {
     transition: none;
   }
+}
+
+/* Story memories apply to every account at once; say so above the list. */
+.ca-story-intro {
+  max-width: 80ch;
+  padding: 10px 12px;
+  border: 0.7px solid var(--mono-grid);
+  border-left: 3px solid var(--accent-ochre);
+  border-radius: var(--radius-sm);
 }

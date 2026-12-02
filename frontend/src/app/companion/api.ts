@@ -13,8 +13,8 @@
  * - Custom companions come from listCompanions and are edited through the
  *   create/update/delete/upload/reorder endpoints; their ids are `custom-<id>`
  *   and their frames use the server's versioned `url`.
- * - The story (persona and lore) uses the persona and lore endpoints in the
- *   current interface locale.
+ * - The story (persona) uses the persona endpoints in the current interface
+ *   locale.
  */
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -23,29 +23,22 @@ import { useAuth } from "../auth/AuthProvider";
 import { useI18n } from "../i18n";
 import {
   createCompanion,
-  createCompanionLore,
   deleteCompanion,
-  deleteCompanionLore,
   deleteCompanionFrame,
   getGetCompanionPersonaQueryKey,
   getGetCompanionPreferenceQueryKey,
-  getListCompanionLoreQueryKey,
   getListCompanionsQueryKey,
   reorderCompanionFrames,
-  resetCompanionLore,
   resetCompanionPersona,
   updateCompanion,
-  updateCompanionLore,
   updateCompanionPersona,
   updateCompanionPreference,
   uploadCompanionFrames,
   useGetCompanionPersona,
   useGetCompanionPreference,
-  useListCompanionLore,
   useListCompanions,
 } from "../generated-apis-types/companions/companions";
 import type {
-  CompanionLoreSchema,
   CompanionPreferenceSchema,
   CompanionSchema,
 } from "../generated-apis-types/schemas";
@@ -64,13 +57,7 @@ import {
   readSize,
   type CompanionPreference,
 } from "./preference";
-import {
-  parseLoreFragment,
-  tierToWeight,
-  type CompanionPersona,
-  type LoreFragment,
-  type LoreInput,
-} from "./story";
+import type { CompanionPersona } from "./story";
 
 const PRESET_ROOT = "/companions";
 
@@ -366,14 +353,11 @@ export interface CustomCompanionDraft {
   readonly frames: Readonly<Partial<Record<CompanionAction, readonly File[]>>>;
 }
 
-/* Story: persona and lore ------------------------------------------------- */
+/* Story: persona ---------------------------------------------------------- */
 
 /**
- * Persona and lore come from getCompanionPersona / updateCompanionPersona /
- * resetCompanionPersona and listCompanionLore / createCompanionLore /
- * updateCompanionLore / deleteCompanionLore / resetCompanionLore, always in
- * the current interface locale. Account-written fragments have `u-` ids;
- * every other fragment of a preset is authored lore.
+ * The persona comes from getCompanionPersona / updateCompanionPersona /
+ * resetCompanionPersona, always in the current interface locale.
  */
 export const COMPANION_STORY_SUPPORTED = true;
 
@@ -391,39 +375,15 @@ export interface CompanionStory {
   readonly isLoading: boolean;
   readonly isError: boolean;
   readonly persona: CompanionPersona | null;
-  readonly lore: readonly LoreFragment[];
   readonly savePersona: (text: string) => Promise<void>;
   /** Presets only: restore the authored persona. */
   readonly resetPersona: () => Promise<void>;
-  readonly createLore: (input: LoreInput) => Promise<void>;
-  readonly updateLore: (id: string, input: LoreInput) => Promise<void>;
-  readonly deleteLore: (id: string) => Promise<void>;
-  /** Restore the authored lore set (presets) or clear it (custom). */
-  readonly resetLore: () => Promise<void>;
 }
 
 type StoryLocale = "en" | "zh-TW" | "zh-CN";
 
-const ACCOUNT_LORE_PREFIX = "u-";
-
 function storyLocale(locale: string): StoryLocale {
   return locale === "zh-TW" || locale === "zh-CN" ? locale : "en";
-}
-
-/** Map one lore response to fragments; account rows start with `u-`. */
-export function loreFragments(
-  response: Pick<CompanionLoreSchema, "fragments">,
-  ref: CompanionRef,
-): readonly LoreFragment[] {
-  const preset = ref.startsWith("preset:");
-  return response.fragments
-    .map((row) =>
-      parseLoreFragment({
-        ...row,
-        is_default: preset && !row.id.startsWith(ACCOUNT_LORE_PREFIX),
-      }),
-    )
-    .filter((item): item is LoreFragment => item !== null);
 }
 
 export function useCompanionStory(ref: CompanionRef): CompanionStory {
@@ -433,22 +393,15 @@ export function useCompanionStory(ref: CompanionRef): CompanionStory {
   const enabled = COMPANION_STORY_SUPPORTED && ref.length > 0;
   const params = useMemo(() => ({ locale }), [locale]);
   const personaQuery = useGetCompanionPersona(ref, params, { query: { enabled } });
-  const loreQuery = useListCompanionLore(ref, params, { query: { enabled } });
   const persona = personaQuery.data;
-  const lore = loreQuery.data;
   return useMemo(() => {
     const personaKey = getGetCompanionPersonaQueryKey(ref, params);
-    const loreKey = getListCompanionLoreQueryKey(ref, params);
-    const setLore = (next: CompanionLoreSchema) => {
-      queryClient.setQueryData(loreKey, next);
-    };
     return {
       supported: enabled,
-      isLoading: personaQuery.isLoading || loreQuery.isLoading,
-      isError: personaQuery.isError || loreQuery.isError,
+      isLoading: personaQuery.isLoading,
+      isError: personaQuery.isError,
       persona:
         persona === undefined ? null : { text: persona.persona, isDefault: persona.is_default },
-      lore: lore === undefined ? [] : loreFragments(lore, ref),
       savePersona: async (text) => {
         queryClient.setQueryData(
           personaKey,
@@ -458,37 +411,9 @@ export function useCompanionStory(ref: CompanionRef): CompanionStory {
       resetPersona: async () => {
         queryClient.setQueryData(personaKey, await resetCompanionPersona(ref, params));
       },
-      createLore: async (input) => {
-        setLore(
-          await createCompanionLore(
-            ref,
-            { text: input.text, themes: [...input.themes], weight: tierToWeight(input.tier) },
-            params,
-          ),
-        );
-      },
-      updateLore: async (id, input) => {
-        setLore(
-          await updateCompanionLore(
-            ref,
-            id,
-            { text: input.text, themes: [...input.themes], weight: tierToWeight(input.tier) },
-            params,
-          ),
-        );
-      },
-      deleteLore: async (id) => {
-        setLore(await deleteCompanionLore(ref, id, params));
-      },
-      resetLore: async () => {
-        setLore(await resetCompanionLore(ref, params));
-      },
     };
   }, [
     enabled,
-    lore,
-    loreQuery.isError,
-    loreQuery.isLoading,
     params,
     persona,
     personaQuery.isError,

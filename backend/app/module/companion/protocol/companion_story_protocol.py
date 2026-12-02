@@ -1,6 +1,6 @@
 """Ports the companion story service and lore recall depend on."""
 
-from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
@@ -11,9 +11,6 @@ from app.module.companion.domain.story_domain import (
     PresetStory,
     WorldDoc,
 )
-from app.module.companion.model.companion_admin_model import (
-    CompanionAdminLoreOverrideModel,
-)
 from app.module.companion.model.companion_life_story_model import (
     CompanionGeneratedStoryModel,
 )
@@ -23,8 +20,6 @@ from app.module.companion.model.companion_model import (
 )
 from app.module.companion.model.companion_story_model import (
     CompanionBondModel,
-    CompanionLoreFragmentModel,
-    CompanionLoreToldModel,
     CompanionStoryModel,
 )
 
@@ -55,55 +50,15 @@ class CompanionStoryRepositoryProtocol(Protocol):
 
     async def flush(self) -> None: ...
 
-    async def list_fragments(self, story_id: int) -> list[CompanionLoreFragmentModel]: ...
-
-    async def count_fragments(self, story_id: int) -> int: ...
-
-    async def add_fragment(
-        self,
-        *,
-        story_id: int,
-        fragment_key: str,
-        text: str,
-        themes: Sequence[str],
-        weight: str,
-        position: int,
-        edited: bool,
-        now: datetime,
-        era: str | None = None,
-        years: str | None = None,
-        refs: Sequence[str] = (),
-    ) -> CompanionLoreFragmentModel: ...
-
-    async def delete_fragment(self, fragment: CompanionLoreFragmentModel) -> None: ...
-
-    async def delete_fragments(self, story_id: int) -> None: ...
-
     async def get_bond(self, companion_ref: str) -> CompanionBondModel | None: ...
 
     async def increment_bond(self, companion_ref: str, now: datetime) -> CompanionBondModel: ...
 
     async def set_last_story_run(self, companion_ref: str, run: int, now: datetime) -> None: ...
 
-    async def list_told(self, companion_ref: str) -> list[CompanionLoreToldModel]: ...
-
-    async def record_told(
-        self,
-        companion_ref: str,
-        fragment_keys: list[str],
-        source: str,
-        now: datetime,
-    ) -> None: ...
-
     async def clear_companion_ref(self, companion_ref: str) -> None: ...
 
     async def get_admin_persona(self, companion_ref: str, locale: str) -> str | None: ...
-
-    async def list_admin_lore_overrides(
-        self,
-        companion_ref: str,
-        locale: str,
-    ) -> list[CompanionAdminLoreOverrideModel]: ...
 
     async def list_published_generated(
         self,
@@ -159,29 +114,49 @@ class CompanionPolicyProviderProtocol(Protocol):
     async def load(self, user_id: int) -> AccountCompanionPolicy: ...
 
 
-class LoreEmbedderProtocol(Protocol):
-    """Turn text batches into L2-normalized vectors (the account's embedder)."""
+@dataclass(frozen=True)
+class PoolMemory:
+    """One memory of the agent's own pool (its own memory or a story memory)."""
 
-    dimension: int
-    model_name: str
+    memory_id: int
+    title: str
+    text: str
+    is_story: bool
+    score: float = 0.0
 
-    async def embed(self, texts: list[str]) -> list[list[float]]: ...
 
+class AgentMemoryRecallProtocol(Protocol):
+    """Read the account's agent memory pool (provided by the knowledge slice).
 
-class LoreEmbeddingQuotaProtocol(Protocol):
-    """The account's embedding allowance."""
+    The pool is the account's own agent memories plus the story memories of its
+    story language; the archive is never part of it. ``exclude`` lists memory
+    ids already offered in the run.
+    """
 
-    async def embedding_allowed(self, characters: int) -> bool: ...
+    async def search(
+        self,
+        query: str,
+        *,
+        limit: int,
+        exclude: frozenset[int] = frozenset(),
+    ) -> list[PoolMemory]: ...
 
-    async def record_embedding(self, characters: int) -> None: ...
+    async def similar(
+        self,
+        text: str,
+        *,
+        limit: int,
+        min_similarity: float,
+        exclude: frozenset[int] = frozenset(),
+    ) -> list[PoolMemory]: ...
 
 
 __all__ = [
+    "AgentMemoryRecallProtocol",
     "CompanionContentProviderProtocol",
     "CompanionLookupProtocol",
     "CompanionPolicyProviderProtocol",
     "CompanionStoryConfigProviderProtocol",
     "CompanionStoryRepositoryProtocol",
-    "LoreEmbedderProtocol",
-    "LoreEmbeddingQuotaProtocol",
+    "PoolMemory",
 ]

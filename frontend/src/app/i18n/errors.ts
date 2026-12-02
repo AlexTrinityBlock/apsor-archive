@@ -35,6 +35,10 @@ const ERROR_CODE_KEYS = {
   weak_password: "core.errors.weak_password",
   password_mismatch: "core.errors.password_mismatch",
   login_throttled: "core.errors.login_throttled",
+  avatar_unsupported: "core.errors.avatar_unsupported",
+  avatar_too_large: "core.errors.avatar_too_large",
+  avatar_not_found: "core.errors.avatar_not_found",
+  avatar_storage_unavailable: "core.errors.avatar_storage_unavailable",
   storage_unavailable: "core.errors.storage_unavailable",
   agent_not_configured: "core.errors.agent_not_configured",
   agent_conversation_busy: "core.errors.agent_conversation_busy",
@@ -75,6 +79,7 @@ const ERROR_CODE_KEYS = {
   network_error: "core.errors.network_error",
   forbidden: "core.errors.forbidden",
   conflict: "core.errors.conflict",
+  story_memory_read_only: "core.errors.story_memory_read_only",
 } as const satisfies Record<string, TranslationKey>;
 
 const DEFAULT_FALLBACK_KEY: TranslationKey = "core.errors.generic";

@@ -2,13 +2,14 @@ import type { ReactNode } from "react";
 
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
+import { UserAvatar } from "../../component/UserAvatar";
 import type {
   AccountQuotaSchema,
   AccountSchema,
   ModelAssignmentSchema,
 } from "../../generated-apis-types/schemas";
 import type { TranslationKey } from "../../i18n";
-import { useI18n } from "../../i18n";
+import { LOCALE_OPTIONS, useI18n } from "../../i18n";
 import type { AccountAction } from "./ConfirmAccountActionDialog";
 import "../accounts.css";
 
@@ -69,9 +70,12 @@ export function AccountCard({
     >
       <div className="account-card__head">
         <div className="account-card__identity">
-          <span className="account-card__avatar" aria-hidden="true">
-            {initialsFor(displayName)}
-          </span>
+          <UserAvatar
+            className="account-card__avatar"
+            userId={account.user_id}
+            version={account.avatar_version}
+            fallback={initialsFor(displayName)}
+          />
           <div className="account-card__identity-copy">
             <h2 className="account-card__name">{displayName}</h2>
             <span className="account-card__username">
@@ -118,6 +122,15 @@ export function AccountCard({
             )}
           </dd>
         </div>
+        {account.story_locale ? (
+          <div>
+            <dt>{t("core.accounts.storyLocale")}</dt>
+            <dd lang={account.story_locale}>
+              {LOCALE_OPTIONS.find((option) => option.id === account.story_locale)
+                ?.nativeLabel ?? account.story_locale}
+            </dd>
+          </div>
+        ) : null}
       </dl>
 
       <section

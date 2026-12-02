@@ -41,8 +41,14 @@ Apsor Archive 以 Docker Compose 在一台機器上執行。你需要
    docker compose up -d --build
    ```
 
-4. 在瀏覽器開啟網址並建立 root 帳號。之後由 root 帳號從 **帳號** 加入其他人，
-   並從 **設定** 加入 AI 供應商。
+4. 顯示第一組 root 密碼，在瀏覽器開啟網址，並以 `root` 登入。你會立刻設定
+   新密碼。之後由 root 從 **帳號** 加入其他人，並從 **設定** 加入 AI 供應商。
+
+   ```bash
+   docker compose exec api apsor-archive show-initial-root-password
+   ```
+
+   詳細說明與遺失 root 密碼時的重設方式，請見 [Root 帳號](#root-帳號)。
 
 ### 設定精靈做了什麼
 
@@ -61,7 +67,8 @@ RabbitMQ 憑證，把貼上的金鑰存進 `.secrets/*.env` 與 `secrets/*.txt` 
 
 使用 Tunnel 時，將 Cloudflare Tunnel 的公開主機指向 **HTTP `caddy:80`**，再開啟
 `https://$APSOR_PUBLIC_HOST`。請把 `APSOR_PUBLIC_HOST` 放進 `.env`，重啟後
-才能保留主機比對設定。第一次造訪時會要求你建立 root 帳號。root 接著可以從
+才能保留主機比對設定。第一次啟動時會以隨機密碼建立 `root` 帳號（見
+[Root 帳號](#root-帳號)）。root 接著可以從
 **帳號** 建立一般帳號；每個新帳號會收到一組一次性臨時密碼，並且必須在第一次
 登入時變更。新帳號也會繼承部署的主要對話端點與模型，因此對話與背景 AI 可
 立即使用；若部署沒有任何使用中的對話端點，帳號會保持未指派，root 必須先
@@ -201,6 +208,39 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 接著打開 `http://localhost:8080`（或 `http://<那個名稱>:8080`）。覆寫檔
 `docker-compose.local.yml` 會關閉 Tunnel 連接器，並讓登入 Cookie 在一般 HTTP 下也能運作。
 想換埠號，在 `.env` 設定 `APSOR_LOCAL_PORT`。凡是會從網際網路連進來的部署，都請改用 Cloudflare Tunnel。
+
+### Root 帳號
+
+第一次啟動時，若還沒有 root 帳號，API 會建立一個名為 `root` 的帳號並設定隨機
+密碼，然後把這組密碼寫入 `./data/initial-root-password`（容器內為
+`/data/initial-root-password`，權限 `0600`）。記錄檔只會寫出檔案位置，絕不寫出
+密碼。用以下指令顯示密碼：
+
+```bash
+docker compose exec api apsor-archive show-initial-root-password
+# 或在主機上：sudo cat data/initial-root-password
+```
+
+以 `root` 和這組密碼登入。系統會先要求你設定新密碼，其他畫面才會開啟；root
+一變更密碼，這個檔案就會被刪除。`APSOR_ROOT_USERNAME` 可替第一個 root 改用
+其他名稱；`APSOR_ROOT_AUTO_INIT=false` 會關閉自動建立，改由瀏覽器的設定表單
+要求建立 root 帳號。`docker compose exec api apsor-archive init-root` 會手動
+執行同樣的初始化並只印出一次密碼；若 root 已存在則會拒絕。
+
+如果忘了 root 密碼，從主機重設：
+
+```bash
+docker compose exec api apsor-archive reset-root-password
+```
+
+這個指令會在標準輸出印出一次新的隨機密碼（狀態訊息寫到標準錯誤，且不會進入
+任何記錄檔），要求下次登入時變更密碼，讓 root 在所有瀏覽器登出，結束 root
+啟動的所有模擬工作階段，並在 root 被停用時重新啟用。加上 `--username <名稱>`
+可同時替 root 改名。若要自行指定密碼，請使用 `--password-stdin`（在終端機上會
+詢問兩次，或從管線讀取一行）；自訂密碼至少需要 10 個字元，且不會被要求變更。
+執行 `apsor-archive reset-root-password --help` 可查看完整選項。登入失敗次數
+是在 API 行程的記憶體中節流；若 root 已被暫時鎖住，等待五分鐘的登入時間窗
+結束或執行 `docker compose restart api` 即可解除。
 
 ### 更新
 

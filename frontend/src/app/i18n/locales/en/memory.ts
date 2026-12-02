@@ -29,6 +29,33 @@ export const memory = {
     retry: "Retry",
     didNotAnswer: "The archive did not answer.",
   },
+  subject: {
+    switchAria: "Whose memories",
+    user: "Your memories",
+    agent: "Agent memories",
+    userBadge: "User memory",
+    agentBadge: "Agent memory",
+    storyBadge: "Story",
+    storyNote:
+      "A story memory belongs to the librarians' central story. It is read-only here and for the agent; only root can change it, for every account at once.",
+    readerDescription:
+      "One of the agent's memories with its lineage and supersession chain. The agent writes these for itself; you can correct or retire its own notes.",
+  },
+  agentList: {
+    kicker: "Agent memory",
+    kickerMeta: "The agent's own notes · story memories",
+    title: "Agent memories",
+    description:
+      "What the agent remembers for itself: notes it saves without asking, shared by every librarian and the plain assistant, plus the librarians' story memories in your story language. You can edit or retire the agent's own notes; story memories are read-only.",
+    count: "{count} memories",
+    loading: "Reading agent memories",
+    errorTitle: "The agent memories did not answer.",
+    emptyTitle: "No agent memories yet",
+    emptyDescription:
+      "The agent has not saved anything for itself, and no story memory exists in your story language.",
+    loadMore: "Load more",
+    open: "Open MEMORY #{id}",
+  },
   writeDialog: {
     eyebrow: "Memory · new record",
     title: "Write a memory",
@@ -77,6 +104,7 @@ export const memory = {
     editText: "Edit text",
     deprecate: "Deprecate",
     backToTimeline: "Back to timeline",
+    backToAgentMemories: "Back to agent memories",
     skeleton: "Reading the memory trace",
     errorTitle: "The memory trace did not answer.",
     errorDescription:
@@ -177,6 +205,7 @@ export const memory = {
     emptyDescription:
       "Deprecated memories remain readable, so a missing record means it is genuinely absent rather than merely retired. Return to the timeline to browse the surviving memories.",
     browseTimeline: "Browse the timeline",
+    tryAgent: "Look among agent memories",
     pressNew: "Write a new memory",
   },
   related: {
@@ -375,6 +404,14 @@ export const memory = {
       "Saving replaces every card in one transaction and updates the sidebar name.",
     saving: "Saving…",
     savedToast: "User profile saved.",
+    avatarLabel: "Avatar",
+    avatarHelp: "PNG, JPEG, WebP, GIF, or AVIF up to 10 MB. It is cropped to a square, stripped of photo metadata, and stored as a small image.",
+    avatarUpload: "Upload avatar",
+    avatarReplace: "Replace avatar",
+    avatarRemove: "Remove avatar",
+    avatarUploading: "Uploading…",
+    avatarSavedToast: "Avatar updated.",
+    avatarRemovedToast: "Avatar removed.",
     displayNameRequired: "A display name is required.",
     cardFieldsRequired:
       "Every profile card needs both a title and content.",

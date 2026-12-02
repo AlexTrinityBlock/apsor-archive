@@ -431,10 +431,25 @@ table fallback and is only used when selected explicitly.
   queued, uploading, processing, ready, and failed/rejected states. The same
   extension allowlist as `UploadDialog` applies in the browser and on the
   server.
-- **Move** — a normal drop onto a folder moves the file. The board shows an
-  explicit drop target and copy/move intent while dragging and invalidates the
-  source and target paths after success. A move keeps the file id, so open
-  viewers and citations stay valid.
+- **Select and open** — a click selects a file or folder card or list row;
+  Ctrl/Cmd+click toggles, Shift+click selects a range, and Escape or a click on
+  empty canvas clears. A double-click or Enter opens; Space toggles the focused
+  item. On touch a tap still opens, and Select mode turns a tap into a toggle.
+  A click-made selection floats its action bar (Copy, Cut, Move selected,
+  Delete selected) at the bottom of the canvas.
+- **Move** — a normal drop onto a folder card, a folder row, or an ancestor
+  breadcrumb moves the dragged item. Dragging a selected item carries the
+  whole selection, folders included; an item's own folder and a folder's own
+  subtree are refused as targets. The board shows an explicit drop target and
+  copy/move intent while dragging and invalidates the source and target paths
+  after success. A move keeps the file id, so open viewers and citations stay
+  valid.
+- **Keyboard clipboard** — Ctrl/Cmd+C or Ctrl/Cmd+X puts the selection on the
+  in-app clipboard (cut items are dimmed), Ctrl/Cmd+V copies or moves it into
+  the open folder, and Ctrl/Cmd+A selects everything visible. A taken name
+  becomes `name (copy).ext` for a copy and `name (2).ext` for a move. The
+  shortcuts are ignored in text fields, behind dialogs and menus, and over
+  selected page text.
 - **Copy** — Alt/Option-drop or the explicit **Copy** action creates a new file
   id at version 1 with rebuilt chunks. Both records remain current.
 - **Dialogs** — `MoveCopyDialog` is the touch and keyboard path; it accepts a
@@ -446,7 +461,7 @@ table fallback and is only used when selected explicitly.
   sequentially to one destination folder; each file is reported separately.
   Successful moves are kept when another file collides, failed files stay
   selected for a retry, and the page invalidates queries and summarises the
-  result in toasts. Single-file move/copy, drag/drop, and Alt-drop are unchanged.
+  result in toasts. Folders in a selection move by drag or by Cut and Paste.
 - **Conflicts and extensions** — a changed extension is `422 invalid_path`; an
   occupied target is `409 tree_path_conflict`. The board reports both without
   optimistic movement.

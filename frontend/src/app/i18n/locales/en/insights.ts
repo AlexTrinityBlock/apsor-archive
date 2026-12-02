@@ -374,6 +374,9 @@ export const insights = {
       agentPlain: "The helper that answers, and its receipts.",
       agentDetail:
         "The agent calls tools such as search, read, and timeline, then cites file passages, memories, and summaries by stable id. Root assigns each account a chat model (DeepSeek, Anthropic Claude, or an OpenAI-compatible endpoint). If web research is enabled, web results are cited by URL and never treated as archive evidence.",
+      memoryPlain: "One memory table for you, the agent, and the librarians' story.",
+      memoryDetail:
+        "Every memory row has a subject. Yours are the archive the agent searches and cites; the agent keeps its own memories in the same table, saved without asking and shown under Agent memories, where you can correct or retire them. The librarians' story memories are shared rows in each story language: read-only for every account and for the agent, and edited centrally by root.",
       rlsPlain: "The database itself checks whose page it is.",
       rlsDetail:
         "Every private row carries its owner, and PostgreSQL denies access by default, so even a missing filter in the app cannot show one person's archive to another.",

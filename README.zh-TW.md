@@ -103,7 +103,8 @@ cd apsor-archive
 docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 ```
 
-打開 <http://localhost:8080>，建立根帳號，再到**設定**裡加入 AI 供應商，就完成了。
+先用 `docker compose exec api apsor-archive show-initial-root-password` 顯示第一組 root 密碼，
+再打開 <http://localhost:8080>，以 `root` 登入並設定新密碼，然後到**設定**裡加入 AI 供應商，就完成了。
 
 **安全地放上網路：**在設定精靈裡貼上 Cloudflare Tunnel 權杖，然後執行 `docker compose up -d --build`。
 不需要開放任何埠，詳見 [Cloudflare Tunnel 指南](docs/cloudflare-tunnel.md)（英文）。

@@ -249,3 +249,44 @@
     flex-direction: column;
   }
 }
+
+/* Avatar: a square preview beside its upload and remove controls. */
+.profile-avatar {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.profile-avatar__mark {
+  display: grid;
+  width: 64px;
+  height: 64px;
+  flex: none;
+  place-items: center;
+  color: var(--mono-paper);
+  font-family: var(--mono-font-mono);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: var(--mono-ink);
+  border-radius: 6px;
+}
+
+.profile-avatar__body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.profile-avatar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.profile-avatar__error {
+  color: var(--accent-vermilion);
+  font-size: 11px;
+}

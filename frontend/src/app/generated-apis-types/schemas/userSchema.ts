@@ -7,6 +7,7 @@
 import type { UserRole } from './userRole';
 
 export interface UserSchema {
+  avatar_version?: string | null;
   created_at: string;
   display_name: string | null;
   is_active: boolean;

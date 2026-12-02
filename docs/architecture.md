@@ -278,9 +278,20 @@ user context exists; global config tables are read-all/root-write.
   chat companions, their encoded AVIF (or WebP) frames per action with position,
   size, and SHA-256, and the account's companion choice, visibility, motion
   level, and position.
-- `companion_story` / `companion_lore_fragment` / `companion_bond`: an
-  account's per-locale persona and lore overrides for a companion, their
-  fragments, and the run and conversation counts plus when they first met.
+- `companion_story` / `companion_bond`: an account's per-locale persona
+  overrides for a companion, and the run and conversation counts plus when
+  they first met.
+- `memory.subject` splits the one memory table: `user` (the archive),
+  `agent` (the account's own agent memories, shared by all its librarians and
+  the plain assistant), and `story` (the librarians' central story: global
+  rows with `user_id IS NULL` and a `locale`, read by every account of that
+  story language, written only by root). Their chunks use the same `chunk` /
+  `chunk_ngram` tables with `source_kind = 'agent_memory'` or
+  `'story_memory'`; archive search lists its kinds and filters its owner, so
+  it never sees either. The agent's `scope="self"` look-ups run one SQL
+  statement per lane over `(subject = 'agent' AND user_id = <account>) OR
+  (subject = 'story' AND locale = <account's story_locale>)`, filtered before
+  the limit.
 - `ingest_config`: one row (`id=1`) with the validated worker poll, extraction,
   in-flight, embedding, and chunk-size settings. It is not a chunk source; the
   queue references the file that is eventually published.

@@ -19,15 +19,7 @@ import type {
   LibraryDeleteResultSchema,
   PathFileSchema,
 } from "../generated-apis-types/schemas";
-import {
-  copyFile,
-  moveFile,
-} from "../generated-apis-types/files/files";
-import {
-  copyFolder,
-  getDownloadFolderUrl,
-} from "../generated-apis-types/folders/folders";
-import { copySharedItem } from "../generated-apis-types/shares/shares";
+import { getDownloadFolderUrl } from "../generated-apis-types/folders/folders";
 import { useAuth } from "../auth/AuthProvider";
 import { useReadPath } from "../generated-apis-types/tree/tree";
 import { basename, parentPath, pathSegments } from "../../lib/format";
@@ -47,7 +39,7 @@ import { Panel } from "../component/Panel";
 import { QueryState } from "../component/QueryState";
 import { writeClipboard } from "../component/CopyButton";
 import { useToast } from "../component/Toast";
-import { useI18n } from "../i18n";
+import { useI18n, type Translate, type TranslationKey } from "../i18n";
 import { useDebouncedValue } from "../hook/useDebouncedValue";
 import { fileDownloadUrl } from "../viewer/component/viewer-utils";
 import { BatchMoveDialog, type BatchMoveResult } from "./component/BatchMoveDialog";
@@ -62,12 +54,48 @@ import { NewFolderDialog } from "./component/NewFolderDialog";
 import { ReingestDialog } from "./component/ReingestDialog";
 import { ShareDialog, type ShareTarget } from "./component/ShareDialog";
 import {
-  pastesIntoItself,
+  clearLibraryClipboard,
+  cutMarkersFor,
+  groupPastePlan,
   planPaste,
   setLibraryClipboard,
-  useLibraryClipboard,
+  useLibraryClipboardState,
   type ClipboardItem,
+  type ClipboardMode,
 } from "./component/library-clipboard";
+import {
+  dragItemsFrom,
+  fileItemRef,
+  folderItemRef,
+  planDrop,
+  sameItem,
+  type LibraryItemRef,
+} from "./component/library-drag";
+import {
+  libraryShortcutFor,
+  notePointerType,
+  shortcutAllowed,
+  type LibraryShortcut,
+} from "./component/library-interaction";
+import {
+  EMPTY_SELECTION,
+  applySelectionClick,
+  fileKey,
+  folderKey,
+  pruneSelection,
+  selectAllKeys,
+  toggleSelectionKey,
+  withoutKeys,
+  type SelectionKey,
+  type SelectionModifiers,
+  type SelectionState,
+} from "./component/library-selection";
+import {
+  copySharedEntries,
+  runTransfer,
+  type TransferEntry,
+  type TransferFailure,
+} from "./component/library-transfer";
 import { UploadDialog } from "./component/UploadDialog";
 import {
   clipboardFiles,
@@ -82,7 +110,6 @@ import {
   normalizeLibraryPath,
   parsePositiveInt,
   remapArchivePath,
-  sameArchivePath,
   sortListing,
   type FileOperationMode,
   type FileOperationTarget,
@@ -138,6 +165,79 @@ function startsOnItem(target: EventTarget | null): boolean {
   );
 }
 
+/** True when a click landed on bare canvas, which clears the selection. */
+function isEmptySpace(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest(
+      "button, a, input, textarea, select, label, article, tr, [role='button'], " +
+        "[role='option'], [role='region'], [role='menu'], [role='status']",
+    ) === null
+  );
+}
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
+/**
+ * Focus is in a place that types text, so editing keys belong to it. A
+ * checkbox (Select mode) or a button is not one: the shortcuts still apply.
+ */
+function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (target instanceof HTMLInputElement) {
+    return !NON_TEXT_INPUT_TYPES.has(target.type);
+  }
+  return isEditablePasteTarget(target);
+}
+
+/** A modal dialog, the mobile drawer, or a menu owns the keyboard. */
+function overlayIsOpen(): boolean {
+  return document.querySelector("[aria-modal='true'], [role='menu'], dialog[open]") !== null;
+}
+
+function pageTextIsSelected(): boolean {
+  const selection = window.getSelection();
+  return selection !== null && !selection.isCollapsed && selection.toString().trim() !== "";
+}
+
+function itemKey(item: LibraryItemRef): SelectionKey {
+  return item.kind === "file" ? fileKey(item.fileId) : folderKey(item.path);
+}
+
+/** The success toast for a paste: moved, queued shared copies, or pasted copies. */
+function pasteSummary(
+  mode: ClipboardMode,
+  pasted: number,
+  queued: number,
+  folder: string,
+  t: Translate,
+  formatNumber: (value: number) => string,
+): string {
+  if (mode === "cut") {
+    return t(pasted === 1 ? "library.transfer.movedOne" : "library.transfer.movedOther", {
+      count: formatNumber(pasted),
+      folder,
+    });
+  }
+  if (queued > 0) {
+    return t("library.clipboard.queuedToast", { count: formatNumber(queued), folder });
+  }
+  return t("library.clipboard.pastedToast", { count: formatNumber(pasted), folder });
+}
+
+/** How long a Ctrl/Cmd+V waits for the browser's paste event before acting alone. */
+const PASTE_FALLBACK_MS = 80;
+const NO_CLIPBOARD_ITEMS: readonly ClipboardItem[] = [];
+
 /** Start a same-origin browser download without leaving the SPA. */
 function startDownload(url: string, fileName?: string): void {
   const anchor = document.createElement("a");
@@ -157,9 +257,6 @@ interface LibraryContextMenuState {
   readonly target: LibraryContextTarget;
   readonly returnFocus: HTMLElement | null;
 }
-
-const EMPTY_SELECTED_FILE_IDS: ReadonlySet<number> = new Set<number>();
-const EMPTY_SELECTED_FOLDER_PATHS: ReadonlySet<string> = new Set<string>();
 
 function resolveView(rawView: string | null): LibraryView {
   if (rawView === "board" || rawView === "list") {
@@ -197,9 +294,16 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   const toast = useToast();
   const { t, formatNumber } = useI18n();
   const { user } = useAuth();
-  const clipboardItems = useLibraryClipboard(user?.user_id);
+  const clipboardState = useLibraryClipboardState(user?.user_id);
+  const clipboardItems = clipboardState?.items ?? NO_CLIPBOARD_ITEMS;
+  const clipboardMode: ClipboardMode = clipboardState?.mode ?? "copy";
+  const cutMarkers = useMemo(() => cutMarkersFor(clipboardState), [clipboardState]);
   const [shareTarget, setShareTarget] = useState<ShareTarget | null>(null);
-  const [pasting, setPasting] = useState(false);
+  const [transferring, setTransferring] = useState(false);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const pendingPasteRef = useRef<number | null>(null);
+  /** Paths to place on the OS clipboard by the copy/cut event of this keystroke. */
+  const osClipboardTextRef = useRef<string | null>(null);
   const longPressRef = useRef<{
     readonly timer: number;
     readonly x: number;
@@ -232,12 +336,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   const [deleteFolderRequest, setDeleteFolderRequest] =
     useState<DirectorySchema | null>(null);
   const [selecting, setSelecting] = useState(false);
-  const [selectedFileIds, setSelectedFileIds] = useState<ReadonlySet<number>>(
-    () => new Set<number>(),
-  );
-  const [selectedFolderPaths, setSelectedFolderPaths] = useState<
-    ReadonlySet<string>
-  >(() => new Set<string>());
+  const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION);
   const [selectionPath, setSelectionPath] = useState<string | null>(null);
   const [batchMoveFiles, setBatchMoveFiles] = useState<readonly PathFileSchema[] | null>(null);
   const [deleteSelectionRequest, setDeleteSelectionRequest] =
@@ -274,8 +373,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
 
   const resetSelection = useCallback(() => {
     setSelecting(false);
-    setSelectedFileIds(new Set<number>());
-    setSelectedFolderPaths(new Set<string>());
+    setSelection(EMPTY_SELECTION);
     setSelectionPath(null);
   }, []);
 
@@ -491,17 +589,36 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   );
 
 
+  // The latest in-app paste, for the window-level listeners below.
+  const pasteClipboardRef = useRef<() => Promise<void>>(() => Promise.resolve());
+
   // Clipboard files use the same ingest queue as drag/drop. Text paste in
   // inputs, textareas, and contenteditable regions is left to the browser.
   // Pasting is the one intake path that renames a colliding file: clipboard
   // names are often generic (`image.png`), and versioning over the previous
   // paste would silently hide it.
+  //
+  // A Ctrl/Cmd+V in the workspace with in-app items waiting arms
+  // `pendingPasteRef`. The browser's paste event then decides: files on the OS
+  // clipboard are newer than the in-app items (an in-app Copy replaces the OS
+  // clipboard with the item paths), so they upload; otherwise the in-app items
+  // paste. Browsers that fire no paste event fall back to the armed timer.
   useEffect(() => {
     const handlePaste = (event: ClipboardEvent) => {
-      if (isEditablePasteTarget(event.target)) {
+      if (isTextEntryTarget(event.target)) {
         return;
       }
       const files = clipboardFiles(event.clipboardData);
+      const pending = pendingPasteRef.current;
+      if (pending !== null) {
+        window.clearTimeout(pending);
+        pendingPasteRef.current = null;
+        if (files.length === 0) {
+          event.preventDefault();
+          void pasteClipboardRef.current();
+          return;
+        }
+      }
       if (files.length === 0) {
         return;
       }
@@ -556,31 +673,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
       setMoveCopyRequest(null);
     },
     [navigateLibrary, previewFileId, queryClient, requestedChunk, t, toast],
-  );
-
-  const handleDropMoveCopy = useCallback(
-    async (file: FileOperationTarget, targetFolder: string, mode: FileOperationMode) => {
-      if (mode === "move" && sameArchivePath(parentPath(file.raw_file_path), targetFolder)) {
-        toast.info(
-          t("library.page.alreadyThereToast", {
-            name: file.file_name,
-            folder: targetFolder,
-          }),
-        );
-        return;
-      }
-      const targetPath = joinArchivePath(targetFolder, file.file_name);
-      try {
-        const result =
-          mode === "move"
-            ? await moveFile(file.file_id, { path: targetPath })
-            : await copyFile(file.file_id, { path: targetPath });
-        handleOperationDone(result, targetFolder, mode);
-      } catch (error) {
-        toast.error(describeError(error));
-      }
-    },
-    [handleOperationDone, t, toast],
   );
 
   const handleRequestMoveCopy = useCallback(
@@ -720,14 +812,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   const handleDeleted = useCallback(
     (deletedFileId: number) => {
       setDeleteRequest(null);
-      setSelectedFileIds((current) => {
-        if (!current.has(deletedFileId)) {
-          return current;
-        }
-        const next = new Set(current);
-        next.delete(deletedFileId);
-        return next;
-      });
+      setSelection((current) => withoutKeys(current, [fileKey(deletedFileId)]));
       if (previewFileId === deletedFileId) {
         navigateLibrary(
           { kind: "folder", path },
@@ -751,74 +836,94 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   );
   const settling = query !== activeQuery;
 
-  const activeSelectedFileIds =
-    selectionPath === path ? selectedFileIds : EMPTY_SELECTED_FILE_IDS;
-  const activeSelectedFolderPaths =
-    selectionPath === path ? selectedFolderPaths : EMPTY_SELECTED_FOLDER_PATHS;
+  // The on-screen order (folders, then files) drives Shift ranges.
+  const itemOrder = useMemo<readonly SelectionKey[]>(
+    () => [
+      ...visibleFolders.map((folder) => folderKey(folder.path)),
+      ...visibleFiles.map((file) => fileKey(file.file_id)),
+    ],
+    [visibleFiles, visibleFolders],
+  );
+  // A selection belongs to one folder and only ever names visible items.
+  const activeSelection = useMemo(
+    () => (selectionPath === path ? pruneSelection(selection, itemOrder) : EMPTY_SELECTION),
+    [itemOrder, path, selection, selectionPath],
+  );
+  const selectedKeys = activeSelection.keys;
   const selectedFiles = useMemo(
-    () => visibleFiles.filter((file) => activeSelectedFileIds.has(file.file_id)),
-    [activeSelectedFileIds, visibleFiles],
+    () => visibleFiles.filter((file) => selectedKeys.has(fileKey(file.file_id))),
+    [selectedKeys, visibleFiles],
   );
   const selectedFolders = useMemo(
-    () => visibleFolders.filter((folder) => activeSelectedFolderPaths.has(folder.path)),
-    [activeSelectedFolderPaths, visibleFolders],
+    () => visibleFolders.filter((folder) => selectedKeys.has(folderKey(folder.path))),
+    [selectedKeys, visibleFolders],
+  );
+  const selectedItems = useMemo<readonly LibraryItemRef[]>(
+    () => [...selectedFolders.map(folderItemRef), ...selectedFiles.map(fileItemRef)],
+    [selectedFiles, selectedFolders],
   );
 
   const toggleSelecting = useCallback(() => {
-    setSelecting((current) => !current);
-    setSelectedFileIds(new Set<number>());
-    setSelectedFolderPaths(new Set<string>());
+    // Entering Select mode keeps a click-made selection; leaving clears it.
+    if (selecting) {
+      setSelection(EMPTY_SELECTION);
+    }
+    setSelecting(!selecting);
     setSelectionPath(path);
-  }, [path]);
+  }, [path, selecting]);
 
-  const toggleSelected = useCallback(
-    (selectedFileId: number) => {
-      setSelectedFileIds((current) => {
-        const next = new Set(selectionPath === path ? current : []);
-        if (next.has(selectedFileId)) {
-          next.delete(selectedFileId);
-        } else {
-          next.add(selectedFileId);
-        }
-        return next;
-      });
+  const toggleItem = useCallback(
+    (key: SelectionKey) => {
+      setSelection(toggleSelectionKey(activeSelection, key));
       setSelectionPath(path);
     },
-    [path, selectionPath],
+    [activeSelection, path],
   );
 
-  const toggleSelectedFolder = useCallback(
-    (folderPath: string) => {
-      setSelectedFolderPaths((current) => {
-        const next = new Set(selectionPath === path ? current : []);
-        if (next.has(folderPath)) {
-          next.delete(folderPath);
-        } else {
-          next.add(folderPath);
-        }
-        return next;
-      });
+  const selectItem = useCallback(
+    (key: SelectionKey, modifiers: SelectionModifiers) => {
+      setSelection(applySelectionClick(activeSelection, itemOrder, key, modifiers));
       setSelectionPath(path);
     },
-    [path, selectionPath],
+    [activeSelection, itemOrder, path],
+  );
+
+  /** Right-clicking an unselected item selects it, like a desktop file manager. */
+  const selectForMenu = useCallback(
+    (key: SelectionKey) => {
+      if (!activeSelection.keys.has(key)) {
+        setSelection({ keys: new Set([key]), anchor: key });
+        setSelectionPath(path);
+      }
+    },
+    [activeSelection, path],
   );
 
   const selectAllVisible = useCallback(() => {
-    setSelectedFileIds(new Set(visibleFiles.map((file) => file.file_id)));
-    setSelectedFolderPaths(new Set(visibleFolders.map((folder) => folder.path)));
+    setSelection(selectAllKeys(itemOrder));
     setSelectionPath(path);
-  }, [path, visibleFiles, visibleFolders]);
+  }, [itemOrder, path]);
 
   const clearSelection = useCallback(() => {
-    setSelectedFileIds(new Set<number>());
-    setSelectedFolderPaths(new Set<string>());
+    setSelection(EMPTY_SELECTION);
   }, []);
 
   const exitSelection = useCallback(() => {
     setSelecting(false);
-    setSelectedFileIds(new Set<number>());
-    setSelectedFolderPaths(new Set<string>());
+    setSelection(EMPTY_SELECTION);
   }, []);
+
+  /** An action on `origin` covers the whole selection when it is part of it. */
+  const itemsForAction = useCallback(
+    (origin: LibraryItemRef): readonly LibraryItemRef[] =>
+      selectedItems.some((item) => sameItem(item, origin)) ? selectedItems : [origin],
+    [selectedItems],
+  );
+
+  const dragItemsFor = useCallback(
+    (origin: LibraryItemRef) => dragItemsFrom(origin, selectedItems),
+    [selectedItems],
+  );
 
   const requestBatchMove = useCallback(() => {
     if (selectedFiles.length === 0) {
@@ -891,11 +996,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         timeline: true,
         fileIds: result.movedIds,
       });
-      const moved = new Set(result.movedIds);
-      setSelectedFileIds((current) => {
-        const next = new Set([...current].filter((id) => !moved.has(id)));
-        return next.size === current.size ? current : next;
-      });
+      setSelection((current) => withoutKeys(current, result.movedIds.map(fileKey)));
       if (previewFileId !== null && result.movedIds.includes(previewFileId)) {
         const chunk = requestedChunk > 1 ? requestedChunk : null;
         navigateLibrary(
@@ -979,94 +1080,337 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
     startDownload(getDownloadFolderUrl({ path: folder.path }));
   }, []);
 
-  const copyToLibraryClipboard = useCallback(
-    (item: ClipboardItem) => {
-      if (!user) {
+  const putOnClipboard = useCallback(
+    (items: readonly ClipboardItem[], mode: ClipboardMode) => {
+      if (!user || items.length === 0) {
         return;
       }
-      setLibraryClipboard(user.user_id, [item]);
-      toast.success(t("library.clipboard.copiedToast", { name: item.name }));
+      setLibraryClipboard(user.user_id, items, mode);
+      if (items.length === 1) {
+        toast.success(
+          t(mode === "cut" ? "library.clipboard.cutToast" : "library.clipboard.copiedToast", {
+            name: items[0].name,
+          }),
+        );
+      } else {
+        toast.success(
+          t(
+            mode === "cut"
+              ? "library.clipboard.cutManyToast"
+              : "library.clipboard.copiedManyToast",
+            { count: formatNumber(items.length) },
+          ),
+        );
+      }
     },
-    [t, toast, user],
+    [formatNumber, t, toast, user],
   );
 
-  const pasteClipboard = useCallback(async () => {
-    if (clipboardItems.length === 0 || pasting) {
-      return;
-    }
-    const listingNow = pasteListingQuery.data;
-    const existing = [
-      ...(listingNow?.files ?? []).map((file) => file.file_name),
-      ...(listingNow?.directories ?? []).map((folder) => folder.name),
-    ];
-    const plan = planPaste(clipboardItems, path, existing);
-    setPasting(true);
-    let pasted = 0;
-    let queued = 0;
-    try {
-      for (const { item, targetPath } of plan) {
-        if (pastesIntoItself(item, path)) {
-          toast.error(t("library.clipboard.intoItself", { name: item.name }));
-          continue;
-        }
-        try {
-          if (item.source === "own" && item.kind === "file") {
-            await copyFile(item.fileId, { path: targetPath });
-          } else if (item.source === "own") {
-            await copyFolder({ path: item.path, target_path: targetPath });
-          } else if (item.kind === "file") {
-            const result = await copySharedItem(item.shareId, {
-              file_id: item.fileId,
-              target_path: targetPath,
-            });
-            queued += result.job_ids.length;
-          } else {
-            const result = await copySharedItem(item.shareId, {
-              path: item.path,
-              target_path: targetPath,
-            });
-            queued += result.job_ids.length;
-          }
-          pasted += 1;
-        } catch (error) {
-          toast.error(describeError(error));
-        }
+  /** One error toast for a batch: the reason itself, or a count plus the first reason. */
+  const reportTransferFailures = useCallback(
+    (failures: readonly TransferFailure[], mode: FileOperationMode) => {
+      if (failures.length === 0) {
+        return;
       }
-    } finally {
-      setPasting(false);
-    }
-    if (pasted > 0) {
+      const detail = describeError(failures[0].error);
+      if (failures.length === 1) {
+        toast.error(detail);
+        return;
+      }
+      toast.error(
+        t(
+          mode === "move"
+            ? "library.transfer.moveFailedToast"
+            : "library.transfer.copyFailedToast",
+          { count: formatNumber(failures.length), detail },
+        ),
+      );
+    },
+    [formatNumber, t, toast],
+  );
+
+  const invalidateAfterTransfer = useCallback(
+    (fileIds: readonly number[]) => {
       invalidateLibraryQueries(queryClient, {
         paths: true,
         stats: true,
         timeline: true,
         search: true,
+        fileIds: [...fileIds],
       });
-      if (queued > 0) {
-        void queryClient.invalidateQueries({ queryKey: ["/api/v1/files/ingest-jobs"] });
+    },
+    [queryClient],
+  );
+
+  /** Move (or Alt: copy) dropped items into `targetFolder`, keeping their names. */
+  const handleDropItems = useCallback(
+    async (
+      items: readonly LibraryItemRef[],
+      targetFolder: string,
+      mode: FileOperationMode,
+    ) => {
+      if (transferring) {
+        return;
       }
-      toast.success(
-        queued > 0
-          ? t("library.clipboard.queuedToast", {
-              count: formatNumber(queued),
-              folder: path,
-            })
-          : t("library.clipboard.pastedToast", {
-              count: formatNumber(pasted),
-              folder: path,
-            }),
-      );
+      const plan = planDrop(items, targetFolder);
+      if (plan.movable.length === 0) {
+        return;
+      }
+      const entries: TransferEntry[] = plan.movable.map((item) => ({
+        item,
+        targetPath: joinArchivePath(targetFolder, item.name),
+      }));
+      setTransferring(true);
+      try {
+        const result = await runTransfer(entries, mode);
+        if (result.succeeded.length > 0) {
+          invalidateAfterTransfer(result.fileIds);
+          if (mode === "move") {
+            setSelection((current) => withoutKeys(current, result.succeeded.map(itemKey)));
+          }
+          const done = result.succeeded.length;
+          let key: TranslationKey;
+          if (mode === "move") {
+            key = done === 1 ? "library.transfer.movedOne" : "library.transfer.movedOther";
+          } else {
+            key = done === 1 ? "library.transfer.copiedOne" : "library.transfer.copiedOther";
+          }
+          toast.success(t(key, { count: formatNumber(done), folder: targetFolder }));
+        }
+        if (plan.blocked.length > 0) {
+          toast.info(
+            t(
+              plan.blocked.length === 1
+                ? "library.transfer.skippedOne"
+                : "library.transfer.skippedOther",
+              { count: formatNumber(plan.blocked.length), folder: targetFolder },
+            ),
+          );
+        }
+        reportTransferFailures(result.failures, mode);
+      } finally {
+        setTransferring(false);
+      }
+    },
+    [
+      formatNumber,
+      invalidateAfterTransfer,
+      reportTransferFailures,
+      t,
+      toast,
+      transferring,
+    ],
+  );
+
+  const pasteClipboard = useCallback(async () => {
+    if (clipboardItems.length === 0 || transferring) {
+      return;
+    }
+    const mode = clipboardMode;
+    const listingNow = pasteListingQuery.data;
+    const existing = [
+      ...(listingNow?.files ?? []).map((file) => file.file_name),
+      ...(listingNow?.directories ?? []).map((folder) => folder.name),
+    ];
+    const groups = groupPastePlan(planPaste(clipboardItems, path, existing, mode), path);
+    for (const item of groups.intoItself) {
+      toast.error(t("library.clipboard.intoItself", { name: item.name }));
+    }
+    const transferMode: FileOperationMode = mode === "cut" ? "move" : "copy";
+    setTransferring(true);
+    try {
+      const shared = await copySharedEntries(groups.shared);
+      for (const error of shared.errors) {
+        toast.error(describeError(error));
+      }
+      const result = await runTransfer(groups.own, transferMode);
+      const pasted = shared.pasted + result.succeeded.length;
+      if (pasted > 0) {
+        invalidateAfterTransfer(result.fileIds);
+        if (shared.queued > 0) {
+          void queryClient.invalidateQueries({ queryKey: ["/api/v1/files/ingest-jobs"] });
+        }
+        toast.success(
+          pasteSummary(mode, pasted, shared.queued, path, t, formatNumber),
+        );
+      }
+      if (groups.alreadyHere > 0) {
+        toast.info(
+          t(
+            groups.alreadyHere === 1
+              ? "library.clipboard.alreadyHereOne"
+              : "library.clipboard.alreadyHereOther",
+            { count: formatNumber(groups.alreadyHere), folder: path },
+          ),
+        );
+      }
+      reportTransferFailures(result.failures, transferMode);
+      // A cut is spent once its items moved; failed items stay cut for a retry.
+      if (mode === "cut" && user) {
+        const remaining = [
+          ...groups.intoItself,
+          ...result.failures.map((failure) => failure.item),
+        ];
+        if (remaining.length > 0) {
+          setLibraryClipboard(user.user_id, remaining, "cut");
+        } else {
+          clearLibraryClipboard();
+        }
+      }
+    } finally {
+      setTransferring(false);
     }
   }, [
     clipboardItems,
+    clipboardMode,
     formatNumber,
+    invalidateAfterTransfer,
     pasteListingQuery.data,
     path,
-    pasting,
     queryClient,
+    reportTransferFailures,
     t,
     toast,
+    transferring,
+    user,
   ]);
+
+  useEffect(() => {
+    pasteClipboardRef.current = pasteClipboard;
+  }, [pasteClipboard]);
+
+  const runShortcut = useCallback(
+    (shortcut: LibraryShortcut, event: KeyboardEvent) => {
+      switch (shortcut) {
+        case "copy":
+        case "cut": {
+          if (selectedItems.length === 0) {
+            return;
+          }
+          // No preventDefault: the browser's copy/cut event follows and
+          // replaces the OS clipboard with the item paths (see below).
+          osClipboardTextRef.current = selectedItems.map((item) => item.path).join("\n");
+          // A browser that fires no copy event must not hand this text to a
+          // later, unrelated copy.
+          window.setTimeout(() => {
+            osClipboardTextRef.current = null;
+          }, 0);
+          putOnClipboard(selectedItems, shortcut === "cut" ? "cut" : "copy");
+          return;
+        }
+        case "paste": {
+          if (clipboardItems.length === 0 || event.repeat) {
+            return;
+          }
+          if (pendingPasteRef.current !== null) {
+            window.clearTimeout(pendingPasteRef.current);
+          }
+          pendingPasteRef.current = window.setTimeout(() => {
+            pendingPasteRef.current = null;
+            void pasteClipboardRef.current();
+          }, PASTE_FALLBACK_MS);
+          return;
+        }
+        case "selectAll": {
+          if (itemOrder.length === 0) {
+            return;
+          }
+          event.preventDefault();
+          selectAllVisible();
+          return;
+        }
+        case "clearSelection": {
+          if (activeSelection.keys.size > 0) {
+            clearSelection();
+          } else if (clipboardMode === "cut" && clipboardItems.length > 0) {
+            // Escape with nothing selected cancels a pending cut.
+            clearLibraryClipboard();
+          }
+        }
+      }
+    },
+    [
+      activeSelection.keys.size,
+      clearSelection,
+      clipboardItems.length,
+      clipboardMode,
+      itemOrder.length,
+      putOnClipboard,
+      selectAllVisible,
+      selectedItems,
+    ],
+  );
+
+  const runShortcutRef = useRef(runShortcut);
+  useEffect(() => {
+    runShortcutRef.current = runShortcut;
+  }, [runShortcut]);
+
+  // Workspace shortcuts: Ctrl/Cmd+C, X, V, A and Escape. They never act while
+  // focus is in a text field, while a dialog, drawer, or menu is open, or
+  // outside the Files workspace; selected page text keeps the native copy.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) {
+        return;
+      }
+      const shortcut = libraryShortcutFor(event);
+      if (shortcut === null) {
+        return;
+      }
+      const target = event.target;
+      const page = pageRef.current;
+      const allowed = shortcutAllowed(shortcut, {
+        editableTarget: isTextEntryTarget(target),
+        overlayOpen: overlayIsOpen(),
+        insideWorkspace:
+          target === document.body ||
+          (target instanceof Node && page !== null && page.contains(target)),
+        textSelected: pageTextIsSelected(),
+      });
+      if (allowed) {
+        runShortcutRef.current(shortcut, event);
+      }
+    };
+    // The copy/cut event right after an in-app Copy/Cut keystroke puts the
+    // item paths on the OS clipboard, so a later OS file copy is recognisably
+    // newer on paste.
+    const handleClipboardWrite = (event: ClipboardEvent) => {
+      const text = osClipboardTextRef.current;
+      osClipboardTextRef.current = null;
+      if (text === null || isTextEntryTarget(event.target) || !event.clipboardData) {
+        return;
+      }
+      event.preventDefault();
+      event.clipboardData.setData("text/plain", text);
+    };
+    const handlePointerDown = (event: PointerEvent) => {
+      notePointerType(event.pointerType);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("copy", handleClipboardWrite);
+    window.addEventListener("cut", handleClipboardWrite);
+    window.addEventListener("pointerdown", handlePointerDown, true);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("copy", handleClipboardWrite);
+      window.removeEventListener("cut", handleClipboardWrite);
+      window.removeEventListener("pointerdown", handlePointerDown, true);
+      if (pendingPasteRef.current !== null) {
+        window.clearTimeout(pendingPasteRef.current);
+        pendingPasteRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleCanvasClick = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (isEmptySpace(event.target)) {
+        clearSelection();
+      }
+    },
+    [clearSelection],
+  );
 
   const copyArchivePath = useCallback(
     async (archivePath: string) => {
@@ -1084,6 +1428,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
     (event: LibraryContextMenuTrigger, file: PathFileSchema) => {
       event.preventDefault();
       event.stopPropagation();
+      selectForMenu(fileKey(file.file_id));
       const returnFocus =
         event.currentTarget instanceof HTMLElement
           ? event.currentTarget
@@ -1095,13 +1440,14 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         returnFocus,
       });
     },
-    [],
+    [selectForMenu],
   );
 
   const openFolderContextMenu = useCallback(
     (event: LibraryContextMenuTrigger, folder: DirectorySchema) => {
       event.preventDefault();
       event.stopPropagation();
+      selectForMenu(folderKey(folder.path));
       const returnFocus =
         event.currentTarget instanceof HTMLElement
           ? event.currentTarget
@@ -1113,7 +1459,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         returnFocus,
       });
     },
-    [],
+    [selectForMenu],
   );
 
   const closeContextMenu = useCallback(() => {
@@ -1208,7 +1554,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
               ? t("library.contextMenu.pasteCount", { count: formatNumber(count) })
               : t("library.contextMenu.paste"),
           icon: "layers",
-          disabled: count === 0 || pasting,
+          disabled: count === 0 || transferring,
           onSelect: () => void pasteClipboard(),
         },
         {
@@ -1258,14 +1604,13 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
           id: "copyItem",
           label: t("library.contextMenu.copyItem"),
           icon: "copy",
-          onSelect: () =>
-            copyToLibraryClipboard({
-              source: "own",
-              kind: "file",
-              fileId: file.file_id,
-              name: file.file_name,
-              path: file.raw_file_path,
-            }),
+          onSelect: () => putOnClipboard(itemsForAction(fileItemRef(file)), "copy"),
+        },
+        {
+          id: "cutItem",
+          label: t("library.contextMenu.cutItem"),
+          icon: "scissors",
+          onSelect: () => putOnClipboard(itemsForAction(fileItemRef(file)), "cut"),
         },
         {
           id: "share",
@@ -1327,13 +1672,13 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         id: "copyItem",
         label: t("library.contextMenu.copyItem"),
         icon: "copy",
-        onSelect: () =>
-          copyToLibraryClipboard({
-            source: "own",
-            kind: "folder",
-            name: folder.name,
-            path: folder.path,
-          }),
+        onSelect: () => putOnClipboard(itemsForAction(folderItemRef(folder)), "copy"),
+      },
+      {
+        id: "cutItem",
+        label: t("library.contextMenu.cutItem"),
+        icon: "scissors",
+        onSelect: () => putOnClipboard(itemsForAction(folderItemRef(folder)), "cut"),
       },
       {
         id: "share",
@@ -1384,12 +1729,13 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
     clipboardItems.length,
     contextMenu,
     copyArchivePath,
-    copyToLibraryClipboard,
     downloadArchiveFile,
     downloadArchiveFolder,
     formatNumber,
+    itemsForAction,
     pasteClipboard,
-    pasting,
+    putOnClipboard,
+    transferring,
     handleRequestDelete,
     handleRequestDeleteFolder,
     handleRequestMoveCopy,
@@ -1428,6 +1774,20 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
     return suggestions;
   }, [listing?.directories, path]);
 
+  const selectionBarProps = {
+    selecting,
+    selectedFileCount: selectedFiles.length,
+    selectedFolderCount: selectedFolders.length,
+    visibleCount: visibleFiles.length + visibleFolders.length,
+    onSelectAll: selectAllVisible,
+    onClear: clearSelection,
+    onCopySelected: () => putOnClipboard(selectedItems, "copy"),
+    onCutSelected: () => putOnClipboard(selectedItems, "cut"),
+    onMoveSelected: requestBatchMove,
+    onDeleteSelected: requestDeleteSelected,
+    onExit: exitSelection,
+  };
+
   let panelContent: ReactNode = null;
   if (sortedListing) {
     panelContent = (
@@ -1437,10 +1797,14 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         query={activeQuery}
         view={view}
         selecting={selecting}
-        selectedFileIds={activeSelectedFileIds}
-        selectedFolderPaths={activeSelectedFolderPaths}
-        onToggleSelected={toggleSelected}
-        onToggleSelectedFolder={toggleSelectedFolder}
+        selectedKeys={selectedKeys}
+        cutMarkers={cutMarkers}
+        onToggleItem={toggleItem}
+        onSelectItem={selectItem}
+        dragItemsFor={dragItemsFor}
+        onDropItems={(items, targetFolder, mode) => {
+          void handleDropItems(items, targetFolder, mode);
+        }}
         onOpenFolder={openFolder}
         onOpenFile={openPreview}
         onEditFile={openMarkdownEditor}
@@ -1460,9 +1824,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         onOpenRoot={() => openFolder("/")}
         onRequestMove={handleRequestMoveCopy}
         onRequestDelete={handleRequestDelete}
-        onMoveFile={(file, targetFolder, mode) => {
-          void handleDropMoveCopy(file, targetFolder, mode);
-        }}
         onFilesDropped={(files, targetFolder) => {
           void enqueueFiles(files, targetFolder);
         }}
@@ -1471,7 +1832,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   }
 
   return (
-    <div className="library-page">
+    <div className="library-page" ref={pageRef}>
       <h1 className="visually-hidden">{t("library.page.title")}</h1>
 
       <LibraryToolbar
@@ -1497,6 +1858,9 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         onNewFolder={() => setNewFolderOpen(true)}
         onDeleteFolder={requestDeleteCurrentFolder}
         onNewMarkdown={() => openNewMarkdown(path)}
+        onDropItems={(items, targetFolder, mode) => {
+          void handleDropItems(items, targetFolder, mode);
+        }}
       />
 
       <div
@@ -1504,8 +1868,9 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         id="library-panel"
         role="tabpanel"
         aria-labelledby="library-tab-files"
-        aria-keyshortcuts="Shift+F10"
+        aria-keyshortcuts="Shift+F10 Control+C Control+X Control+V Control+A Escape"
         tabIndex={0}
+        onClick={handleCanvasClick}
         onContextMenu={handleCanvasContextMenu}
         onKeyDown={handleCanvasKeyDown}
         onPointerDown={handleCanvasPointerDown}
@@ -1519,17 +1884,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
           onDismiss={dismissUploads}
         />
 
-        <LibrarySelectionBarSlot
-          selecting={selecting}
-          selectedFileCount={selectedFiles.length}
-          selectedFolderCount={selectedFolders.length}
-          visibleCount={visibleFiles.length + visibleFolders.length}
-          onSelectAll={selectAllVisible}
-          onClear={clearSelection}
-          onMoveSelected={requestBatchMove}
-          onDeleteSelected={requestDeleteSelected}
-          onExit={exitSelection}
-        />
+        <LibrarySelectionBarSlot placement="top" {...selectionBarProps} />
 
         {browseQuery.error && isNotFoundError(browseQuery.error) ? (
           <Panel tone="plain" className="library-not-found">
@@ -1555,6 +1910,8 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
             {panelContent}
           </QueryState>
         )}
+
+        <LibrarySelectionBarSlot placement="bottom" {...selectionBarProps} />
       </div>
 
       {uploadOpen ? (

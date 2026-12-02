@@ -299,38 +299,58 @@ order, frame delete, frame image, and `GET/PATCH /api/v1/companions/preference`)
 
 Each companion also has a story: a persona that becomes its voice in new
 conversations (frozen per conversation, in the conversation's language), and
-lore, its own memories. The persona is only a short sketch that tells the
-librarian who she is (her name and pronouns first); her memory is where her
-life is kept, so the persona rules tell her to look herself up whenever the
-conversation touches her (her past, her looks and clothes, her wing, the other
-librarians, the Archive, or the world she has read about) and to trust her
-memory over the sketch. Memories have no categories: each built-in librarian's
-lore is all her own, including what she knows of her world's history,
-economy, science, and international affairs (dated by era and Archive years)
-and how she dresses. Nothing is locked: every memory carries a weight
-(everyday, past, or heart) and the librarian decides whether, when, and how
-much to share. How long she and the person have known each other (first met,
-days known in the person's timezone, conversations together) is recomputed
-for every request rather than written into a memory block. Relevant memories
-may ride beside a message or a tool result in a separate block that names
-whose memories they are, and in conversations with a librarian she can look
-her own memories up herself: the archive tools `search_knowledge`,
-`read_timeline`, `read_memory`, and `history_message` take `scope: "self"`
-(the default `"archive"` searches only the person's archive, as before).
-`"self"` reads everything that is hers at once, with no sub-category to pick:
-her lore, the life stories written for this person (in any language), and her
-own past replies. Search ranks them by shared words and by meaning, the
-timeline pages through all of them, and `read_memory` or `history_message`
-opens any of them by the id a result shows. Each result is labeled with its
-weight, whose memory it is or who said it, and its era and years when known.
-Conversations started before this change keep the tools they were created
-with (`recall_my_memories`, or the year-paged self timeline). Her memories are
-never archive evidence or citations. The persona rules treat the user as an
-equal: the librarian uses their name or a plain "you", never a title such as
-Keeper or master; and she asks only when a request is truly ambiguous,
-otherwise she answers first. Every account can edit the persona and lore of
-any companion per language and reset to the default
-(`/api/v1/companions/stories/...`).
+memories. The persona is only a short sketch that tells the librarian who she
+is (her name and pronouns first); her memory is where her life is kept, so the
+persona rules tell her to look herself up whenever the conversation touches
+her (her past, her looks and clothes, her wing, the other librarians, the
+Archive, or the world she has read about) and to trust her memory over the
+sketch. Every account can edit the persona of any companion per language and
+reset it to the default (`/api/v1/companions/stories/.../persona`).
+
+#### Agent memory: the same memory system as yours
+
+The agent remembers the way you do. Its memories live in the same memory table,
+with the same supersession chain, timeline, search, and `read_memory`, told
+apart by one column, `memory.subject`:
+
+- `user` — your archive memories (unchanged).
+- `agent` — the agent's own memories, private to your account. Every librarian
+  of the account and the plain assistant share this one pool. The agent writes
+  it with `save_memory` and `subject: "agent"`, **without asking**: the tool
+  tells the model that this pool is its own private memory. It may supersede or
+  retire only the memories it added itself.
+- `story` — the librarians' **story memories**: one central text per fragment
+  and language, global rows that every account reads in its own **story
+  language** (`app_user.story_locale`, `en`, `zh-TW`, or `zh-CN`, chosen by
+  root when the account is created). Story memories are read-only for you and
+  for the agent (`403 story_memory_read_only`); only root changes them, under
+  **Companions → Story memories** in administration, and an edit shows in every
+  account at once (it is re-indexed and re-embedded on save). Root may also add
+  or retire fragments.
+
+You can read, add, edit, and retire the agent's own memories on the memory API
+with `?subject=agent` (the default `subject=user` is your archive); story
+memories appear there marked `is_story` and cannot be edited. Archive search,
+the Timeline, summaries, and the default memory list never include agent or
+story memories, and the agent's own look-ups never include your memories.
+
+The archive tools `search_knowledge`, `read_timeline`, `read_memory`, and
+`history_message` take `scope: "self"` in every conversation (with or without a
+librarian): it reads the agent's own memories and the story memories, and,
+while a librarian speaks, the life stories written for you and her own past
+replies. Self results are never archive evidence or citations. A few of those
+memories may also surface on their own beside a message or a tool result while
+a librarian speaks (a question about her, a paced story moment every few runs,
+or something close to what was just read). How long she and the person have
+known each other (first met, days known in the person's timezone,
+conversations together) is recomputed for every request.
+
+The upgrade imported the shipped and root-edited preset lore as story memories
+once; the memory table is now their only source. Lore an account had customized
+(or root had overridden for it) was kept as that account's own agent memories.
+The old lore editor, per-account lore overrides, and told progress are retired.
+A fresh install imports the shipped lore files at first start
+(`APSOR_STORY_MEMORY_SEED_ENABLED`, default `true`).
 
 ### Agent runtime settings
 

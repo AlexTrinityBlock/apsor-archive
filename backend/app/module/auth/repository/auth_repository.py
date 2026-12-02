@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import case, delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.auth.domain.quota_domain import QUOTA_FIELDS, QuotaCategory
@@ -13,6 +13,11 @@ from app.module.auth.model.auth_model import (
     UserSessionModel,
 )
 from app.shared.time import utcnow
+
+# Serializes every path that may create the root account (web setup, startup
+# auto-initialization in the API and the worker, ``apsor-archive init-root``).
+# The partial unique index ``uq_app_user_single_root`` remains the final guard.
+ROOT_BOOTSTRAP_LOCK_KEY = 0x41505352_524F4F54  # "APSR" "ROOT"
 
 
 class UserRepository:
@@ -27,6 +32,31 @@ class UserRepository:
     async def count_roots(self) -> int:
         statement = select(func.count(AppUserModel.id)).where(AppUserModel.role == "root")
         return int((await self.session.execute(statement)).scalar_one())
+
+    async def lock_root_bootstrap(self) -> None:
+        """Hold a transaction-scoped advisory lock over root creation."""
+        await self.session.execute(
+            text("SELECT pg_advisory_xact_lock(:key)"),
+            {"key": ROOT_BOOTSTRAP_LOCK_KEY},
+        )
+
+    async def get_root(self) -> AppUserModel | None:
+        """Return the single root account, if one exists."""
+        statement = select(AppUserModel).where(AppUserModel.role == "root")
+        return (await self.session.execute(statement)).scalar_one_or_none()
+
+    async def update_username(
+        self,
+        user: AppUserModel,
+        *,
+        username: str,
+        now: datetime,
+    ) -> AppUserModel:
+        user.username = username
+        user.updated_at = now
+        self.session.add(user)
+        await self.session.flush()
+        return user
 
     async def list_users(self) -> list[AppUserModel]:
         """List accounts with the single root first, then creation order."""
@@ -64,9 +94,7 @@ class UserRepository:
         )
         total = int(
             (
-                await self.session.execute(
-                    select(func.count(AppUserModel.id)).where(*conditions)
-                )
+                await self.session.execute(select(func.count(AppUserModel.id)).where(*conditions))
             ).scalar_one()
         )
         statement = (
@@ -114,6 +142,7 @@ class UserRepository:
         must_change_password: bool = False,
         chat_provider_config_id: int | None = None,
         chat_model: str | None = None,
+        story_locale: str = "en",
     ) -> AppUserModel:
         user = AppUserModel(
             username=username,
@@ -125,6 +154,7 @@ class UserRepository:
             created_by_user_id=created_by_user_id,
             chat_provider_config_id=chat_provider_config_id,
             chat_model=chat_model,
+            story_locale=story_locale,
         )
         self.session.add(user)
         await self.session.flush()
@@ -175,6 +205,36 @@ class UserRepository:
         now: datetime,
     ) -> AppUserModel:
         user.display_name = display_name
+        user.updated_at = now
+        self.session.add(user)
+        await self.session.flush()
+        return user
+
+    async def lock_by_id(self, user_id: int) -> AppUserModel | None:
+        """Read an account row with ``FOR UPDATE`` so avatar swaps serialize."""
+        return (
+            await self.session.execute(
+                select(AppUserModel)
+                .where(AppUserModel.id == user_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+
+    async def update_avatar(
+        self,
+        user: AppUserModel,
+        *,
+        storage_backend: str | None,
+        storage_key: str | None,
+        sha256: str | None,
+        now: datetime,
+    ) -> AppUserModel:
+        """Point the account at a new avatar object, or clear it with all NULLs."""
+        user.avatar_storage_backend = storage_backend
+        user.avatar_storage_key = storage_key
+        user.avatar_sha256 = sha256
+        user.avatar_updated_at = None if storage_key is None else now
         user.updated_at = now
         self.session.add(user)
         await self.session.flush()
@@ -346,9 +406,7 @@ class SessionRepository:
     async def delete_impersonations_for_actor(self, actor_user_id: int) -> None:
         """Revoke every impersonation session started by one account."""
         await self.session.execute(
-            delete(UserSessionModel).where(
-                UserSessionModel.impersonator_user_id == actor_user_id
-            )
+            delete(UserSessionModel).where(UserSessionModel.impersonator_user_id == actor_user_id)
         )
 
     async def delete_others_for_user(self, user_id: int, *, keep_token_hash: str) -> None:

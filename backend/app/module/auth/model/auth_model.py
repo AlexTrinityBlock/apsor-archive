@@ -37,6 +37,7 @@ class AppUserModel(Base):
             name="display_name_length",
         ),
         CheckConstraint("role IN ('root', 'user')", name="role_valid"),
+        CheckConstraint("story_locale IN ('en', 'zh-TW', 'zh-CN')", name="story_locale_valid"),
         CheckConstraint(
             "(is_active AND disabled_at IS NULL) OR (NOT is_active AND disabled_at IS NOT NULL)",
             name="active_disabled",
@@ -68,8 +69,7 @@ class AppUserModel(Base):
             name="aux_model_length",
         ),
         CheckConstraint(
-            "chat_reasoning_effort IS NULL "
-            "OR char_length(chat_reasoning_effort) BETWEEN 1 AND 32",
+            "chat_reasoning_effort IS NULL OR char_length(chat_reasoning_effort) BETWEEN 1 AND 32",
             name="chat_effort_length",
         ),
         CheckConstraint(
@@ -92,6 +92,21 @@ class AppUserModel(Base):
             "OR chat_compaction_threshold_tokens < chat_context_window_tokens",
             name="chat_context_order",
         ),
+        CheckConstraint(
+            "(avatar_storage_key IS NULL AND avatar_storage_backend IS NULL "
+            "AND avatar_sha256 IS NULL AND avatar_updated_at IS NULL) "
+            "OR (avatar_storage_key IS NOT NULL AND avatar_storage_backend IS NOT NULL "
+            "AND avatar_sha256 IS NOT NULL AND avatar_updated_at IS NOT NULL)",
+            name="avatar_complete",
+        ),
+        CheckConstraint(
+            "avatar_storage_backend IS NULL OR avatar_storage_backend IN ('local', 'r2', 's3')",
+            name="avatar_backend_valid",
+        ),
+        CheckConstraint(
+            "avatar_sha256 IS NULL OR avatar_sha256 ~ '^[0-9a-f]{64}$'",
+            name="avatar_sha256_format",
+        ),
         Index(
             "uq_app_user_single_root",
             "role",
@@ -103,6 +118,14 @@ class AppUserModel(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     display_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # The language of the account's story memories (the central librarian lore
+    # its agent memories reference). Chosen by root when the account is made.
+    story_locale: Mapped[str] = mapped_column(
+        String(8),
+        nullable=False,
+        default="en",
+        server_default=text("'en'"),
+    )
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(
         String(16),
@@ -291,6 +314,16 @@ class AppUserModel(Base):
     chat_context_window_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     chat_compaction_threshold_tokens: Mapped[int | None] = mapped_column(
         Integer, nullable=True
+    )
+    # The account's avatar: one re-encoded square WebP stored through the
+    # storage router (local data dir or the private bucket). Only the object
+    # key, its backend, and the content hash live here; the hash prefix is the
+    # cache-busting version. All four columns are set together or all NULL.
+    avatar_storage_backend: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    avatar_storage_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    avatar_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    avatar_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
 

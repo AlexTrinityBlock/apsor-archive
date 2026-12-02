@@ -17,6 +17,14 @@ class ChunkNgramModel(Base):
             name="fk_chunk_ngram_chunk_user",
             ondelete="CASCADE",
         ),
+        # The owner-safe FK above is not checked for a story chunk's NULL
+        # owner; this one ties every gram to its chunk.
+        ForeignKeyConstraint(
+            ["chunk_id"],
+            ["chunk.id"],
+            name="fk_chunk_ngram_chunk_id",
+            ondelete="CASCADE",
+        ),
         Index("ix_chunk_ngram_gram", "gram"),
         Index("ix_chunk_ngram_chunk_id", "chunk_id"),
         # Covering index: BM25 statistics and candidates are index-only scans.
@@ -29,14 +37,15 @@ class ChunkNgramModel(Base):
     )
 
     chunk_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    user_id: Mapped[int] = mapped_column(
+    # NULL only for a gram of a global story-memory chunk.
+    user_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey(
             "app_user.id",
             ondelete="RESTRICT",
             name="fk_chunk_ngram_user_id_app_user",
         ),
-        nullable=False,
+        nullable=True,
     )
     gram: Mapped[str] = mapped_column(Text, primary_key=True)
     term_frequency: Mapped[int] = mapped_column(Integer, nullable=False)

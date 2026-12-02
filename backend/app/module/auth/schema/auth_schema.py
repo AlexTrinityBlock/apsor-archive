@@ -19,6 +19,17 @@ class UserSchema(BaseModel):
     must_change_password: bool
     created_at: datetime
     last_login_at: datetime | None
+    # Short content-hash prefix of the account's avatar, or null when it has
+    # none. The browser appends it as ``?v=`` to ``getUserAvatar``.
+    avatar_version: str | None = None
+
+
+class UserAvatarSchema(BaseModel):
+    """The signed-in account's avatar version after an upload."""
+
+    model_config = ConfigDict(frozen=True)
+
+    avatar_version: str | None
 
 
 class ImpersonationSchema(BaseModel):

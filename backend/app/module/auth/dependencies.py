@@ -7,13 +7,21 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.config.settings import Settings
-from app.infrastructure.database.session import get_db_session
+from app.infrastructure.database.session import Database, get_db_session
+from app.infrastructure.security.initial_password_file import InitialRootPasswordFile
 from app.infrastructure.security.password_hasher import Argon2PasswordHasher
 from app.infrastructure.security.session_token import SessionTokenGenerator
+from app.module.auth.exception.domain_error import SetupAlreadyCompleteError
 from app.module.auth.repository.auth_repository import SessionRepository, UserRepository
 from app.module.auth.service.account_service import AccountService
 from app.module.auth.service.auth_service import AuthService
+from app.module.auth.service.root_account_service import RootAccountService
 from app.module.knowledge.model.provider_config_model import ChatProviderConfigModel
+
+
+def build_initial_password_store(settings: Settings) -> InitialRootPasswordFile:
+    """The owner-only first-run root password file under the data directory."""
+    return InitialRootPasswordFile(settings.data_dir)
 
 
 def get_auth_settings(request: Request) -> Settings:
@@ -41,7 +49,45 @@ def build_auth_service(session: AsyncSession, settings: Settings) -> AuthService
         session_ttl_hours=settings.session_ttl_hours,
         login_attempt_limit=settings.login_attempt_limit,
         login_window_minutes=settings.login_window_minutes,
+        initial_password_store=build_initial_password_store(settings),
     )
+
+
+def build_root_account_service(session: AsyncSession, settings: Settings) -> RootAccountService:
+    """Build the host-side root initialization and recovery service.
+
+    Auth tables sit outside row-level security, so the caller passes an
+    ordinary ``public_session``; no owner or maintenance privilege is needed.
+    """
+    return RootAccountService(
+        user_repository=UserRepository(session),
+        session_repository=SessionRepository(session),
+        password_hasher=Argon2PasswordHasher(),
+        initial_password_store=build_initial_password_store(settings),
+    )
+
+
+async def auto_initialize_root(database: Database, settings: Settings) -> bool:
+    """Create root on the first start when ``APSOR_ROOT_AUTO_INIT`` allows it.
+
+    Safe to call from every process at startup: the service takes the
+    root-bootstrap advisory lock, so the API and the worker racing each other
+    create root exactly once. Returns whether this call created it.
+    """
+    if not settings.root_auto_init:
+        return False
+    async with database.public_session() as session:
+        repository = UserRepository(session)
+        if await repository.get_root() is not None:
+            return False
+        try:
+            await build_root_account_service(session, settings).initialize_root(
+                settings.root_username,
+                write_password_file=True,
+            )
+        except SetupAlreadyCompleteError:
+            return False
+    return True
 
 
 def get_auth_service(

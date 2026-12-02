@@ -4,7 +4,7 @@ import { ButtonLink } from "../component/Button";
 import { Icon } from "../component/Icon";
 import { PageHeader } from "../component/PageHeader";
 import { useI18n } from "../i18n";
-import { LoreTable } from "./component/LoreTable";
+import { StoryMemoryTable } from "./component/StoryMemoryTable";
 import { TemplateEditor } from "./component/TemplateEditor";
 import { WorldDocEditor } from "./component/WorldDocEditor";
 import {
@@ -74,7 +74,7 @@ export function CompanionWorldPage() {
       </div>
       <div className="ca-section-body" role="tabpanel">
         {tab === "presets" ? <PresetsPanel /> : null}
-        {tab === "lore" ? <LoreTable /> : null}
+        {tab === "lore" ? <StoryMemoryTable /> : null}
         {tab === "docs" ? <WorldDocEditor /> : null}
         {tab === "canon" ? <CanonPanel /> : null}
         {tab === "config" ? <ConfigPanel /> : null}

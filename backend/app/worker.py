@@ -82,14 +82,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                     else 0
                 )
                 life_stories = (
-                    await services.life_stories.drain()
-                    if services.life_stories is not None
-                    else 0
-                )
-                lore_vectors = (
-                    await services.lore_warmer.run_once()
-                    if services.lore_warmer is not None
-                    else 0
+                    await services.life_stories.drain() if services.life_stories is not None else 0
                 )
                 embeddings = (
                     (await services.embedding_backfill.run_once()).embedded
@@ -103,7 +96,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                 )
                 logger.info(
                     "Worker --once finished; rebuild_jobs=%s processed=%s attachments_removed=%s "
-                    "history_examined=%s history_indexed=%s thumbnails=%s lore_vectors=%s "
+                    "history_examined=%s history_indexed=%s thumbnails=%s "
                     "life_stories=%s embeddings_backfilled=%s",
                     rebuilds,
                     processed,
@@ -111,7 +104,6 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                     history_batch.examined,
                     history_batch.indexed,
                     thumbnails,
-                    lore_vectors,
                     life_stories,
                     embeddings,
                 )

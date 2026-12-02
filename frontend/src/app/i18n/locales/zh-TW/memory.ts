@@ -29,6 +29,32 @@ export const memory = {
     retry: "重試",
     didNotAnswer: "檔案館沒有回應。",
   },
+  subject: {
+    switchAria: "誰的記憶",
+    user: "你的記憶",
+    agent: "代理記憶",
+    userBadge: "使用者記憶",
+    agentBadge: "代理記憶",
+    storyBadge: "故事",
+    storyNote:
+      "故事記憶屬於圖書館員們的中央故事。在這裡與對代理而言都是唯讀的；只有 root 能修改，且會同時套用到每個帳號。",
+    readerDescription:
+      "代理的一則記憶，連同其系譜與取代鏈。這些是代理為自己寫下的；你可以更正或淘汰它自己的筆記。",
+  },
+  agentList: {
+    kicker: "代理記憶",
+    kickerMeta: "代理自己的筆記 · 故事記憶",
+    title: "代理記憶",
+    description:
+      "代理為自己記住的事：它不經詢問就儲存的筆記，由每位圖書館員與一般助理共用；再加上你的故事語言中圖書館員們的故事記憶。你可以編輯或淘汰代理自己的筆記；故事記憶為唯讀。",
+    count: "{count} 則記憶",
+    loading: "正在讀取代理記憶",
+    errorTitle: "代理記憶沒有回應。",
+    emptyTitle: "尚無代理記憶",
+    emptyDescription: "代理還沒有為自己儲存任何內容，你的故事語言中也沒有故事記憶。",
+    loadMore: "載入更多",
+    open: "開啟記憶 #{id}",
+  },
   writeDialog: {
     eyebrow: "記憶 · 新紀錄",
     title: "寫下一則記憶",
@@ -75,6 +101,7 @@ export const memory = {
     editText: "編輯文字",
     deprecate: "淘汰",
     backToTimeline: "返回時間軸",
+    backToAgentMemories: "返回代理記憶",
     skeleton: "正在讀取記憶軌跡",
     errorTitle: "記憶軌跡沒有回應。",
     errorDescription:
@@ -169,6 +196,7 @@ export const memory = {
     emptyDescription:
       "已淘汰的記憶仍可閱讀，因此找不到紀錄代表它確實不存在，而不只是被淘汰。請返回時間軸瀏覽仍存續的記憶。",
     browseTimeline: "瀏覽時間軸",
+    tryAgent: "在代理記憶中查找",
     pressNew: "寫下一則新記憶",
   },
   related: {
@@ -351,6 +379,14 @@ export const memory = {
       "儲存會在一次交易中取代所有卡片，並更新側欄名稱。",
     saving: "儲存中…",
     savedToast: "使用者檔案已儲存。",
+    avatarLabel: "頭像",
+    avatarHelp: "支援 PNG、JPEG、WebP、GIF 或 AVIF，上限 10 MB。圖片會裁成正方形、移除相片中繼資料，並存成小圖。",
+    avatarUpload: "上傳頭像",
+    avatarReplace: "更換頭像",
+    avatarRemove: "移除頭像",
+    avatarUploading: "上傳中…",
+    avatarSavedToast: "頭像已更新。",
+    avatarRemovedToast: "頭像已移除。",
     displayNameRequired: "必須填寫顯示名稱。",
     cardFieldsRequired: "每張使用者檔案卡片都需要標題與內容。",
   },
