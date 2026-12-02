@@ -846,8 +846,11 @@ Docker 镜像内从 `frontend/` 编译，因此修改前端后只需重新构建
 附件。旧的纯文本记录具有 `has_original=false`；页面会完全跳过
 `/content` 探测，并读取已索引的分块。
 
-每个上传的图像、PDF，以及内嵌预览图的 Office 文件，也会在摄取时生成一张
-极小的 WebP 缩略图（`GET /api/v1/files/{file_id}/thumbnail`）。文件库卡片、
+每个上传的文件也会在摄取时生成一张极小的 WebP 缩略图
+（`GET /api/v1/files/{file_id}/thumbnail`）。图像、PDF 第 1 页，以及内嵌预览图的
+Office 文件会使用该图片；Markdown、文本、CSV、电子表格，以及没有内嵌预览图的
+Word 或 PowerPoint 文件，则会绘制一张呈现开头几行、单元格或幻灯片的小型快照
+（`.env` 文件中的值会被遮蔽）。文件库卡片、
 聊天资源卡片和预览加载状态，都会先在按已知尺寸预留的框内绘制
 缩略图，因此完整预览加载时不会跳动或闪烁。摄取 worker 会为较早上传的文件
 回填缩略图（`APSOR_THUMBNAIL_BACKFILL_ENABLED`，默认开启）。

@@ -1500,9 +1500,12 @@ box before loading:
 - 404 `thumbnail_not_found` for a file without a visual thumbnail, and
   `file_not_found` for a missing or another account's file.
 
-Thumbnails are rendered during ingestion (images, PDF page 1, embedded
-Office/OpenDocument previews), stored in the private `file_thumbnail` table, and
-reused for byte-identical copies. The dedicated worker backfills older files in
+Thumbnails are rendered during ingestion for every ingestible format: images,
+PDF page 1, and embedded Office/OpenDocument previews are decoded; Markdown,
+plain text, JSON/TOML/INI/log/`.env` (values masked), CSV, spreadsheets, and
+DOCX/PPTX without a usable embedded preview are drawn as a snapshot of their
+first lines, cells, or slide. They are stored in the private `file_thumbnail`
+table and reused for byte-identical copies. The dedicated worker backfills older files in
 the background; `uv run python -m script.backfill_thumbnails --dry-run|--apply`
 finishes the job immediately. On R2 the backfill reads each candidate original
 once.

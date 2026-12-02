@@ -427,4 +427,51 @@ def extract_spreadsheet_text(
     return render_spreadsheet(sheets, max_chars=max_chars)
 
 
-__all__ = ["extract_spreadsheet_text"]
+def extract_spreadsheet_preview(
+    source: BinarySource,
+    suffix: str,
+    *,
+    max_rows: int,
+    max_columns: int,
+) -> list[list[str]]:
+    """Return the top-left cells of the first visible worksheet with content.
+
+    Used for thumbnails: cached values only (no formula fallback), at most
+    ``max_rows`` by ``max_columns`` after empty edges are trimmed. The archive
+    guard runs first, exactly as for text extraction. Returns an empty list for
+    a workbook without visible content.
+    """
+    normalized_suffix = suffix.lower()
+    validate_spreadsheet_archive(source, normalized_suffix)
+    stream = open_binary(source)
+    workbook: CalamineWorkbook | None = None
+    try:
+        try:
+            workbook = CalamineWorkbook.from_filelike(stream)
+        except (CalamineError, OSError, ValueError) as exc:
+            if normalized_suffix != ".ods":
+                raise EmptyContentError() from exc
+            workbook = _open_ods_workbook(source)
+        for metadata in workbook.sheets_metadata:
+            if metadata.typ is not SheetTypeEnum.WorkSheet:
+                continue
+            if metadata.visible is not SheetVisibleEnum.Visible:
+                continue
+            sheet = workbook.get_sheet_by_name(metadata.name)
+            rows: list[list[str]] = []
+            # Scan a little past the window so leading blank rows are skipped.
+            for raw_row in islice(sheet.iter_rows(), max_rows * 4):
+                rows.append([format_spreadsheet_cell(value) for value in raw_row[:max_columns]])
+            trimmed = _trim_empty_edges(rows)[:max_rows]
+            if trimmed:
+                return trimmed
+    except CalamineError as exc:
+        raise EmptyContentError() from exc
+    finally:
+        if workbook is not None:
+            workbook.close()
+        stream.close()
+    return []
+
+
+__all__ = ["extract_spreadsheet_preview", "extract_spreadsheet_text"]

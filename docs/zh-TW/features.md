@@ -840,8 +840,11 @@ ETag/Last-Modified 與單一範圍 HTTP Range 支援（`206`/`416`；
 舊的純文字紀錄的 `has_original=false`；這類頁面會完全略過 `/content` 探查，
 並讀取已索引的分塊。
 
-每個上傳的圖片、PDF，以及內嵌預覽圖的 Office 檔案，也會在匯入時產生一張
-極小的 WebP 縮圖（`GET /api/v1/files/{file_id}/thumbnail`）。檔案庫卡片、
+每個上傳的檔案也會在匯入時產生一張極小的 WebP 縮圖
+（`GET /api/v1/files/{file_id}/thumbnail`）。圖片、PDF 第 1 頁，以及內嵌預覽圖的
+Office 檔案會使用該圖片；Markdown、文字、CSV、試算表，以及沒有內嵌預覽圖的
+Word 或 PowerPoint 檔案，則會繪製一張呈現開頭幾行、儲存格或投影片的小型快照
+（`.env` 檔案中的值會被遮蔽）。檔案庫卡片、
 對話資源卡片與預覽載入狀態，都會先在依已知尺寸預留的方框內畫出
 縮圖，因此完整預覽載入時不會跳動或閃爍。資料匯入 worker 會為較早上傳的檔案
 回填縮圖（`APSOR_THUMBNAIL_BACKFILL_ENABLED`，預設開啟）。
