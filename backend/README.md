@@ -1527,7 +1527,36 @@ PDF.js CMaps and standard fonts are copied into `frontend/public/pdfjs` by
 
 ## Accounts and sessions
 
-The first visit creates the root account through `POST /api/v1/auth/setup`.
+When no root exists, process startup (`app/bootstrap.py`, in both the API and
+the worker) creates one named `APSOR_ROOT_USERNAME` (default `root`) with a
+random 20-character password and `must_change_password=true`, and writes the
+password to the `0600` file `<APSOR_DATA_DIR>/initial-root-password`; only the
+path is logged. A transaction-scoped advisory lock, also taken by
+`POST /api/v1/auth/setup`, serializes every root-creation path, and the partial
+unique root index stays the final guard. The file is deleted when root changes
+its password. With `APSOR_ROOT_AUTO_INIT=false` the first visit creates root
+through `POST /api/v1/auth/setup` instead; the endpoint returns
+`409 setup_already_complete` once any account exists.
+
+Host commands in `app/root_cli.py` (run inside the API container):
+
+- `apsor-archive show-initial-root-password` prints the pending first-run
+  password, or exits 1 once it has been changed.
+- `apsor-archive init-root [--username NAME]` creates root as above but prints
+  the password once on stdout instead of writing the file; exits 1 when root
+  exists.
+- `apsor-archive reset-root-password [--username NAME] [--password-stdin]`
+  replaces root's password, deletes every root session and every impersonation
+  session root started, re-enables root, and removes a stale first-run file. A
+  generated password is printed once on stdout and forces a change; a password
+  read from stdin must pass the login policy and is not forced. Exits 1 when no
+  root exists. Status text goes to stderr and the audit log line never contains
+  the password. The login throttle is process-local, so the command cannot
+  clear it in a running API.
+
+All three use an ordinary `apsor_app` public session: auth tables are outside
+row-level security, so no owner or maintenance session is needed.
+
 `/api/v1/accounts` is the root-only account directory: list, create, disable,
 enable, and reset-password. Each listed account includes a nested `usage`
 rollup: prompt/completion/total/cached tokens, provider API calls (successful

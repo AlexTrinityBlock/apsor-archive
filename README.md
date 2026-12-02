@@ -117,8 +117,10 @@ cd apsor-archive
 docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 ```
 
-Open <http://localhost:8080>, create the root account, and add an AI provider
-in **Settings**. That's it.
+Print the first root password with
+`docker compose exec api apsor-archive show-initial-root-password`, open
+<http://localhost:8080>, sign in as `root`, choose a new password, and add an AI
+provider in **Settings**. That's it.
 
 **Put it on the internet safely:** paste a Cloudflare Tunnel token during setup
 and run `docker compose up -d --build`. No open ports are needed; see the

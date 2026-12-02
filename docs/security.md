@@ -4,9 +4,18 @@
 
 ## Security and privacy
 
-- Complete first-run setup before exposing the service. While no account exists,
-  `/api/v1/auth/setup` is public by design; do not leave a fresh instance
-  reachable through a tunnel before the root account is created.
+- By default the first start creates `root` with a random password, so the
+  public setup form is closed from the beginning. The password is written only
+  to the `0600` file `data/initial-root-password`, never to a log, must be
+  changed at the first sign-in, and the file is deleted when it is. With
+  `APSOR_ROOT_AUTO_INIT=false`, `/api/v1/auth/setup` stays public while no
+  account exists; complete setup before exposing such an instance through a
+  tunnel.
+- Anyone who can run `docker compose exec api apsor-archive reset-root-password`
+  can take over root: the command replaces root's password, signs every root
+  and root-started impersonation session out, and prints the new password once.
+  Host shell access to the containers is therefore root-equivalent, just as
+  access to the database credentials already is.
 - One root plus normal accounts protect the archive. Passwords are hashed with
   Argon2; session tokens are stored only as SHA-256 hashes in `user_session`.
   The cookie is HttpOnly, SameSite=Lax, and Secure when
