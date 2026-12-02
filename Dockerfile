@@ -34,10 +34,12 @@ ENV UV_COMPILE_BYTECODE=1 \
 
 WORKDIR /app/backend
 
-# fonts-droid-fallback (about 4 MB, Apache-2.0) gives the thumbnail renderer
-# one font that draws Latin and CJK text for text and spreadsheet snapshots.
+# fonts-wqy-microhei (about 5 MB, Apache-2.0 or GPLv3 with the font exception)
+# gives the thumbnail renderer one face with Latin, digits, punctuation, and CJK
+# glyphs for text, Markdown, and spreadsheet snapshots. Pillow does not fall
+# back between fonts, so a CJK-only face would draw Latin text as boxes.
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y ca-certificates fonts-droid-fallback \
+    && apt-get install --no-install-recommends -y ca-certificates fonts-wqy-microhei \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/pyproject.toml backend/uv.lock backend/README.md ./

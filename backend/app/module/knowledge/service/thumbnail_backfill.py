@@ -26,6 +26,8 @@ from app.module.knowledge.domain.thumbnail_domain import (
     GENERATOR_VERSION,
     MAX_THUMBNAIL_ATTEMPTS,
     MIN_READY_GENERATOR_VERSION,
+    MIN_READY_SNAPSHOT_VERSION,
+    SNAPSHOT_EXTENSIONS,
     THUMBNAIL_EXTENSIONS,
 )
 from app.module.knowledge.exception.domain_error import KnowledgeError
@@ -145,6 +147,11 @@ class FileThumbnailBackfill:
                 t.file_id IS NULL
                 OR (t.status <> 'ready' AND t.generator_version < :generator_version)
                 OR (t.status = 'ready' AND t.generator_version < :min_ready_version)
+                OR (
+                  t.status = 'ready'
+                  AND t.generator_version < :min_snapshot_version
+                  AND lower(f.extension) = ANY(:snapshot_extensions)
+                )
                 OR (t.status = 'failed' AND t.attempts < :max_attempts)
                 OR CAST(:regenerate AS boolean)
               )
@@ -157,6 +164,8 @@ class FileThumbnailBackfill:
             "extensions": sorted(THUMBNAIL_EXTENSIONS),
             "generator_version": GENERATOR_VERSION,
             "min_ready_version": MIN_READY_GENERATOR_VERSION,
+            "min_snapshot_version": MIN_READY_SNAPSHOT_VERSION,
+            "snapshot_extensions": sorted(SNAPSHOT_EXTENSIONS),
             "max_attempts": MAX_THUMBNAIL_ATTEMPTS,
             "limit": limit,
             "user_id": self.user_id,
