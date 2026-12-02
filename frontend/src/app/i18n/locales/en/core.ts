@@ -767,6 +767,8 @@ export const core = {
     forbidden: "You do not have permission to do that.",
     conflict:
       "That action conflicts with the current state. Refresh and try again.",
+    story_memory_read_only:
+      "Story memories are read-only. Only root can change them, centrally for every account.",
     generic: "The archive could not complete that action.",
   },
 };

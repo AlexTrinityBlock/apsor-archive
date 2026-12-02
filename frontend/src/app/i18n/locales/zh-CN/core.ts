@@ -720,6 +720,7 @@ export const core = {
     network_error: "无法连接到档案馆。请检查网络后重试。",
     forbidden: "你没有执行此操作的权限。",
     conflict: "此操作与当前状态冲突。请刷新后重试。",
+    story_memory_read_only: "故事记忆为只读。只有 root 能集中修改，并应用到每个账号。",
     generic: "档案馆无法完成这个操作。",
   },
 };

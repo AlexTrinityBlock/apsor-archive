@@ -33,8 +33,12 @@ import {
   WRITE_MEMORY_PARAM,
   WRITE_MEMORY_VALUE,
   clearWriteMemoryRequest,
+  readMemorySubject,
   readWriteMemoryRequest,
 } from "../../lib/library-url";
+
+import { AgentMemoryList } from "./component/AgentMemoryList";
+import { MemorySubjectSwitch } from "./component/MemorySubjectSwitch";
 
 import { TimelineControls } from "./component/TimelineControls";
 import { TimelineDensity } from "./component/TimelineDensity";
@@ -283,12 +287,25 @@ function renderTimelineBody({
 }
 
 /**
+ * The memory home. `?subject=agent` switches from the person's chronology to
+ * the agent's own memories and story memories; each view owns its own hooks.
+ */
+export function TimelinePage() {
+  const [searchParams] = useSearchParams();
+  return readMemorySubject(searchParams) === "agent" ? (
+    <AgentMemoryList />
+  ) : (
+    <UserTimeline />
+  );
+}
+
+/**
  * Complete chronology: a real date window, a hairline density strip, and a
  * continuous spine of every event. The URL owns the anchor, range, and history
  * switch. Scrolling to the sentinel requests the previous API window and appends
  * it; the agent tool keeps its sparse sample.
  */
-export function TimelinePage() {
+function UserTimeline() {
   const { t, formatDate, formatNumber } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const [editTarget, setEditTarget] = useState<MemoryActionTarget | null>(null);
@@ -596,6 +613,7 @@ export function TimelinePage() {
 
   return (
     <div className="content-container timeline-page">
+      <MemorySubjectSwitch active="user" />
       <TimelineHeader
         rangeLabel={rangeLabel}
         isFetching={timeline.isFetching || awaitingAnchor}

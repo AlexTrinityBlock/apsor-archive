@@ -15,6 +15,108 @@
 }
 
 /* --------------------------------------------------------------------------
+   Memory subject switch and the agent's memory list
+   -------------------------------------------------------------------------- */
+
+.timeline-subject-switch {
+  align-self: flex-start;
+  margin-bottom: 14px;
+}
+
+.timeline-subject-switch .tab {
+  text-decoration: none;
+}
+
+.agent-memory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-memory {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  background: var(--mono-card-bg);
+  border: 0.7px solid var(--mono-grid);
+  border-left: 2.5px solid var(--mono-ink);
+  border-radius: 4px;
+}
+
+.agent-memory--story {
+  border-left-color: var(--accent-ochre);
+}
+
+.agent-memory.is-deprecated {
+  opacity: 0.72;
+}
+
+.agent-memory__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.agent-memory__id,
+.agent-memory__time {
+  color: var(--mono-muted);
+  font-family: var(--mono-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.agent-memory__time {
+  margin-left: auto;
+}
+
+.agent-memory__title {
+  color: var(--mono-ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.agent-memory__title:hover {
+  text-decoration: underline;
+}
+
+.agent-memory__content {
+  margin: 0;
+  color: var(--mono-l2);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agent-memory__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.agent-memory__note {
+  margin: 0;
+  color: var(--mono-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.agent-memory-list__more {
+  display: flex;
+  justify-content: center;
+  margin-top: 14px;
+}
+
+/* --------------------------------------------------------------------------
    Masthead
    -------------------------------------------------------------------------- */
 

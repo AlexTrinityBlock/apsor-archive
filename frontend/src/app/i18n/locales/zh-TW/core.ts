@@ -723,6 +723,7 @@ export const core = {
     network_error: "無法連線到檔案館。請檢查網路後再試一次。",
     forbidden: "你沒有執行此動作的權限。",
     conflict: "此動作與目前狀態衝突。請重新整理後再試一次。",
+    story_memory_read_only: "故事記憶為唯讀。只有 root 能集中修改，並套用到每個帳號。",
     generic: "檔案館無法完成這個動作。",
   },
 };
