@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import {
   clipboardItemsFor,
   cutMarkersFor,
+  groupPastePlan,
   itemLivesIn,
   pasteName,
   pastesIntoItself,
@@ -106,6 +107,25 @@ describe("cut and paste", () => {
     expect(itemLivesIn(note, "/docs")).toBe(true);
     expect(itemLivesIn(note, "/")).toBe(false);
     expect(itemLivesIn(folder, "/")).toBe(true);
+  });
+
+  test("groupPastePlan sorts a plan into own, shared, here, and inside-itself", () => {
+    const shared: ClipboardItem = {
+      source: "shared",
+      kind: "file",
+      shareId: 3,
+      fileId: 11,
+      name: "gift.md",
+    };
+    const plan = planPaste([note, folder, shared, sibling], "/trip/day1", [], "cut");
+    const groups = groupPastePlan(
+      [{ item: note, targetPath: "/docs/note.md", alreadyHere: true }, ...plan.slice(1)],
+      "/trip/day1",
+    );
+    expect(groups.alreadyHere).toBe(1);
+    expect(groups.intoItself).toEqual([folder]);
+    expect(groups.shared).toEqual([{ item: shared, targetPath: "/trip/day1/gift.md" }]);
+    expect(groups.own).toEqual([{ item: sibling, targetPath: "/trip/day1/plan.md" }]);
   });
 
   test("cut markers only exist for a cut clipboard", () => {

@@ -245,3 +245,36 @@ export function pastesIntoItself(item: ClipboardItem, folder: string): boolean {
   }
   return folder === item.path || folder.startsWith(`${item.path}/`);
 }
+
+export type SharedClipboardItem = Extract<ClipboardItem, { readonly source: "shared" }>;
+
+export interface PasteGroups {
+  /** Own items to copy or move with the generated file/folder operations. */
+  readonly own: readonly { readonly item: OwnClipboardItem; readonly targetPath: string }[];
+  /** Shared items, always copied through the shared-with-me service. */
+  readonly shared: readonly { readonly item: SharedClipboardItem; readonly targetPath: string }[];
+  /** Cut items already in the paste folder. */
+  readonly alreadyHere: number;
+  /** Folders that would land inside themselves. */
+  readonly intoItself: readonly ClipboardItem[];
+}
+
+/** Sort a paste plan into the operations that carry it out. */
+export function groupPastePlan(plan: readonly PastePlanEntry[], folder: string): PasteGroups {
+  const own: { item: OwnClipboardItem; targetPath: string }[] = [];
+  const shared: { item: SharedClipboardItem; targetPath: string }[] = [];
+  const intoItself: ClipboardItem[] = [];
+  let alreadyHere = 0;
+  for (const { item, targetPath, alreadyHere: here } of plan) {
+    if (here) {
+      alreadyHere += 1;
+    } else if (pastesIntoItself(item, folder)) {
+      intoItself.push(item);
+    } else if (item.source === "own") {
+      own.push({ item, targetPath });
+    } else {
+      shared.push({ item, targetPath });
+    }
+  }
+  return { own, shared, alreadyHere, intoItself };
+}

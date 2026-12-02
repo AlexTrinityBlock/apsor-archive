@@ -7,6 +7,9 @@
  * duration of the drag; that lets every target show whether a drop is allowed
  * while the pointer hovers. Items are references, never bytes.
  */
+import type { DragEvent } from "react";
+
+import type { DirectorySchema, PathFileSchema } from "../../generated-apis-types/schemas";
 import { parentPath } from "../../../lib/format";
 import type { OwnClipboardItem } from "./library-clipboard";
 
@@ -16,6 +19,56 @@ export const INTERNAL_DRAG_MIME = "application/x-apsor-archive-items";
 export type LibraryItemRef = OwnClipboardItem;
 
 let currentDrag: readonly LibraryItemRef[] | null = null;
+
+/** An own file as a drag/clipboard reference. */
+export function fileItemRef(file: PathFileSchema): LibraryItemRef {
+  return {
+    source: "own",
+    kind: "file",
+    fileId: file.file_id,
+    name: file.file_name,
+    path: file.raw_file_path,
+  };
+}
+
+/** An own folder as a drag/clipboard reference. */
+export function folderItemRef(folder: DirectorySchema): LibraryItemRef {
+  return { source: "own", kind: "folder", name: folder.name, path: folder.path };
+}
+
+export type DragKind = "items" | "external";
+
+/** Whether a drag carries Library items, desktop files, or neither. */
+export function resolveDragKind(event: DragEvent<HTMLElement>): DragKind | null {
+  const types = Array.from(event.dataTransfer.types);
+  if (currentDrag !== null || types.includes(INTERNAL_DRAG_MIME)) {
+    return "items";
+  }
+  if (types.includes("Files")) {
+    return "external";
+  }
+  return null;
+}
+
+/** Start an internal drag of `items` from a card or row. */
+export function startItemDrag(
+  event: DragEvent<HTMLElement>,
+  items: readonly LibraryItemRef[],
+): void {
+  event.dataTransfer.setData(INTERNAL_DRAG_MIME, encodeDragItems(items));
+  event.dataTransfer.setData("text/plain", items.map((item) => item.path).join("\n"));
+  event.dataTransfer.effectAllowed = "copyMove";
+  beginLibraryDrag(items);
+}
+
+/** The internal items a drop carries, from the live drag or its data. */
+export function droppedItems(event: DragEvent<HTMLElement>): readonly LibraryItemRef[] | null {
+  if (currentDrag !== null) {
+    return currentDrag;
+  }
+  const raw = event.dataTransfer.getData(INTERNAL_DRAG_MIME);
+  return raw ? decodeDragItems(raw) : null;
+}
 
 export function beginLibraryDrag(items: readonly LibraryItemRef[]): void {
   currentDrag = items.length > 0 ? items : null;
