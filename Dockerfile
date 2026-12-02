@@ -55,6 +55,10 @@ RUN groupadd --gid 10001 app \
     && chown -R app:app /app /data
 USER app
 
+# Put the project venv on PATH so host commands such as
+# `docker compose exec api apsor-archive reset-root-password` resolve.
+ENV PATH="/app/backend/.venv/bin:${PATH}"
+
 VOLUME ["/data"]
 EXPOSE 8000
 CMD ["/app/backend/.venv/bin/apsor-archive", "--host", "0.0.0.0", "--port", "8000"]
