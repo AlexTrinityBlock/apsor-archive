@@ -6,6 +6,7 @@
  */
 import type { MemorySchemaSource } from './memorySchemaSource';
 import type { MemorySchemaStatus } from './memorySchemaStatus';
+import type { MemorySchemaSubject } from './memorySchemaSubject';
 
 /**
  * A memory as returned by the API.
@@ -16,9 +17,12 @@ export interface MemorySchema {
   deleted_at: string | null;
   deprecated_at: string | null;
   deprecated_reason: string | null;
+  is_story?: boolean;
   memory_id: number;
   source: MemorySchemaSource;
   status: MemorySchemaStatus;
+  story_locale?: string | null;
+  subject?: MemorySchemaSubject;
   superseded_by_id: number | null;
   supersedes_ids: number[];
   title: string;

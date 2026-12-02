@@ -173,7 +173,7 @@ function PresetTextEditor({ presetId }: { readonly presetId: string }) {
       <div
         className="ca-seg"
         role="group"
-        aria-label={t("companionAdmin.overrides.locale")}
+        aria-label={t("companionAdmin.world.locale")}
       >
         {LOCALES.map((item) => (
           <button
@@ -305,7 +305,7 @@ export function CanonPanel() {
           />
         </label>
         <label className="ca-field">
-          <span>{t("companionAdmin.overrides.locale")}</span>
+          <span>{t("companionAdmin.world.locale")}</span>
           <select
             className="input"
             value={locale}
@@ -359,7 +359,7 @@ export function CanonPanel() {
                     className="text-link"
                     onClick={() => setEditing(row.entity_id)}
                   >
-                    {t("companionAdmin.lore.edit")}
+                    {t("companionAdmin.world.edit")}
                   </button>
                 </dd>
               )}

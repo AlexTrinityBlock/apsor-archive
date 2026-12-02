@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import type {
   MemoryReadSchema,
@@ -27,19 +27,37 @@ import { RelatedMemories } from "./RelatedMemories";
 import { MemoryErrorState, MemorySkeleton } from "./MemoryStates";
 import { MemoryReferenceCopy } from "../../../component/memory/MemoryReferenceCopy";
 import { MemoryStatus } from "../../../component/memory/MemoryStatus";
+import {
+  MemorySubjectBadge,
+  isMemoryEditable,
+  memoryOrigin,
+} from "../../../component/memory/MemorySubjectBadge";
+import { memorySubjectParams } from "../../../component/memory/subject";
 import { parseMemorySaveReceipt } from "./helpers";
 import type { MemorySaveReceipt } from "../../../component/memory/write-memory";
 import {
-  MEMORIES_HOME_URL,
-  libraryMemoryUrl,
+  memoriesHomeUrl,
+  memoryReaderUrl,
+  readMemorySubject,
+  type MemorySubjectView,
 } from "../../../../lib/library-url";
 
 interface MemoryReadViewProps {
   readonly memoryId: number;
 }
 
+/**
+ * Whose memory the reader shows (`?subject=agent` for the agent's pool). Every
+ * link inside the reader keeps it, so lineage and neighbours stay readable.
+ */
+function useReaderSubject(): MemorySubjectView {
+  const [searchParams] = useSearchParams();
+  return readMemorySubject(searchParams);
+}
+
 function MemoryMiniCard({ memory }: { readonly memory: MemorySchema }) {
   const { t, formatDateTime } = useI18n();
+  const subject = useReaderSubject();
 
   return (
     <div className="memory-ref-host">
@@ -48,7 +66,7 @@ function MemoryMiniCard({ memory }: { readonly memory: MemorySchema }) {
           "memory-mini",
           memory.status === "active" ? "is-active" : "is-deprecated",
         ].join(" ")}
-        to={libraryMemoryUrl(memory.memory_id)}
+        to={memoryReaderUrl(memory.memory_id, subject)}
       >
         <span className="memory-mini__head">
           <span className="memory-mini__id">
@@ -145,6 +163,8 @@ function SaveReceipt({ receipt }: { readonly receipt: MemorySaveReceipt }) {
 
 function MemoryRecord({ target }: { readonly target: MemorySchema }) {
   const { t, formatDateTime } = useI18n();
+  const subject = useReaderSubject();
+  const origin = memoryOrigin(target);
 
   return (
     <article className="memory-record">
@@ -155,10 +175,18 @@ function MemoryRecord({ target }: { readonly target: MemorySchema }) {
           </span>
           <MemoryReferenceCopy memoryId={target.memory_id} />
         </span>
+        {subject === "agent" ? <MemorySubjectBadge origin={origin} /> : null}
         <MemoryStatus status={target.status} />
       </header>
 
       <h2 className="memory-record__title">{target.title}</h2>
+
+      {origin === "story" ? (
+        <p className="memory-record__story" role="note">
+          <Icon name="info" size={15} />
+          {t("memory.subject.storyNote")}
+        </p>
+      ) : null}
 
       {target.status === "deprecated" ? (
         <div className="memory-record__deprecated" role="note">
@@ -166,7 +194,7 @@ function MemoryRecord({ target }: { readonly target: MemorySchema }) {
           <p>
             {t("memory.reader.record.deprecatedNote")}{" "}
             {target.superseded_by_id ? (
-              <Link to={libraryMemoryUrl(target.superseded_by_id)}>
+              <Link to={memoryReaderUrl(target.superseded_by_id, subject)}>
                 {t("memory.reader.record.readSuccessor", {
                   id: target.superseded_by_id,
                 })}
@@ -296,6 +324,7 @@ function Neighbours({ data }: { readonly data: MemoryReadSchema }) {
 
 function Chain({ data }: { readonly data: MemoryReadSchema }) {
   const { t, formatDateTime } = useI18n();
+  const subject = useReaderSubject();
 
   return (
     <Panel
@@ -324,7 +353,7 @@ function Chain({ data }: { readonly data: MemoryReadSchema }) {
                     ]
                       .filter(Boolean)
                       .join(" ")}
-                    to={libraryMemoryUrl(memory.memory_id)}
+                    to={memoryReaderUrl(memory.memory_id, subject)}
                     aria-current={memory.memory_id === data.target.memory_id ? "page" : undefined}
                   >
                     <span className="memory-chain__head">
@@ -399,14 +428,18 @@ function ReadBody({
   readonly data: MemoryReadSchema;
   readonly receipt: MemorySaveReceipt | null;
 }) {
+  const subject = useReaderSubject();
   return (
     <div className="memory-reader__layout">
       <div className="memory-reader__main">
         {receipt ? <SaveReceipt receipt={receipt} /> : null}
         <MemoryRecord target={data.target} />
-        <RelatedMemories
-          source={{ kind: "memory", memoryId: data.target.memory_id }}
-        />
+        {/* Related memories rank the person's archive only. */}
+        {subject === "user" ? (
+          <RelatedMemories
+            source={{ kind: "memory", memoryId: data.target.memory_id }}
+          />
+        ) : null}
         <Lineage data={data} />
         <Neighbours data={data} />
       </div>
@@ -422,24 +455,29 @@ export function MemoryReadView({ memoryId }: MemoryReadViewProps) {
   const { t } = useI18n();
   const location = useLocation();
   const receipt = parseMemorySaveReceipt(location.state);
+  const subject = useReaderSubject();
+  const homeUrl = memoriesHomeUrl(subject);
   const query = useReadMemory(
     memoryId,
-    { memory_range: 1, trace_history: true },
+    { memory_range: 1, trace_history: true, ...memorySubjectParams(subject) },
     { query: { retry: false } },
   );
   const [editOpen, setEditOpen] = useState(false);
   const [deprecateOpen, setDeprecateOpen] = useState(false);
 
   if (query.error instanceof ApiError && query.error.status === 404) {
-    return <MemoryMissing memoryId={String(memoryId)} />;
+    return <MemoryMissing memoryId={String(memoryId)} subject={subject} />;
   }
 
   const target = query.data?.target;
+  const editable = target ? isMemoryEditable(target) : false;
+  const homeLabel =
+    subject === "agent" ? t("memory.subject.agent") : t("core.nav.timeline");
 
   return (
     <div className="content-container memory-page memory-reader-page">
       <nav className="memory-breadcrumb" aria-label={t("memory.common.breadcrumbAria")}>
-        <Link to={MEMORIES_HOME_URL}>{t("core.nav.timeline")}</Link>
+        <Link to={homeUrl}>{homeLabel}</Link>
         <span aria-hidden="true">/</span>
         <span className="memory-breadcrumb__current" aria-current="page">
           {t("memory.common.crystal", { id: memoryId })}
@@ -450,7 +488,11 @@ export function MemoryReadView({ memoryId }: MemoryReadViewProps) {
         headingLevel={2}
         eyebrow={t("memory.reader.eyebrow")}
         title={t("memory.common.crystal", { id: memoryId })}
-        description={t("memory.reader.description")}
+        description={
+          subject === "agent"
+            ? t("memory.subject.readerDescription")
+            : t("memory.reader.description")
+        }
         meta={
           target ? (
             <MemoryStatus status={target.status} small />
@@ -469,7 +511,7 @@ export function MemoryReadView({ memoryId }: MemoryReadViewProps) {
                 title={t("memory.common.copyMemoryTitle")}
               />
             ) : null}
-            {target ? (
+            {target && editable ? (
               <Button
                 variant="secondary"
                 size="sm"
@@ -479,7 +521,7 @@ export function MemoryReadView({ memoryId }: MemoryReadViewProps) {
                 {t("memory.reader.editText")}
               </Button>
             ) : null}
-            {target?.status === "active" ? (
+            {target?.status === "active" && editable ? (
               <Button
                 variant="secondary"
                 size="sm"
@@ -489,10 +531,15 @@ export function MemoryReadView({ memoryId }: MemoryReadViewProps) {
                 {t("memory.reader.deprecate")}
               </Button>
             ) : null}
-            {target ? <SupersedeAction target={target} /> : null}
-            <ButtonLink to={MEMORIES_HOME_URL} variant="ghost" size="sm">
+            {/* The Write memory dialog writes the person's own memories. */}
+            {target && subject === "user" ? (
+              <SupersedeAction target={target} />
+            ) : null}
+            <ButtonLink to={homeUrl} variant="ghost" size="sm">
               <Icon name="arrow-right" size={15} className="memory-back-icon" />
-              {t("memory.reader.backToTimeline")}
+              {subject === "agent"
+                ? t("memory.reader.backToAgentMemories")
+                : t("memory.reader.backToTimeline")}
             </ButtonLink>
           </div>
         }
@@ -516,12 +563,14 @@ export function MemoryReadView({ memoryId }: MemoryReadViewProps) {
       {target && editOpen ? (
         <MemoryEditDialog
           memory={target}
+          subject={subject}
           onClose={() => setEditOpen(false)}
         />
       ) : null}
       {target && deprecateOpen ? (
         <MemoryDeprecateDialog
           memory={target}
+          subject={subject}
           onClose={() => setDeprecateOpen(false)}
         />
       ) : null}

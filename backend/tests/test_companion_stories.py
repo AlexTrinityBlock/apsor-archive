@@ -1,4 +1,8 @@
-"""Companion personas, lore editing, recall (no locks: weights), pacing, and isolation."""
+"""Companion personas, recall of her own memories, pacing, and isolation.
+
+Her memories are the account's agent memory pool (story memories plus the
+memories the agent saved itself); the lore editor and told tracking are retired.
+"""
 
 import dataclasses
 import json
@@ -15,27 +19,17 @@ from app.module.agent.test.fake_chat_generator import (
     text_result,
     tool_call_result,
 )
-from app.module.companion.domain.recall_domain import (
-    is_self_query,
-    is_semantic_embedder,
-    next_untold,
-    rank_self_query,
-    rank_topical,
-    story_moment_due,
-)
-from app.module.companion.domain.story_domain import (
-    FRAGMENT_MAX_CHARS,
-    Bond,
-    LoreFragment,
-    ToldRecord,
-    normalize_locale,
-)
-from app.module.companion.service import lore_vectors
+from app.module.companion.domain.recall_domain import is_self_query, story_moment_due
+from app.module.companion.domain.story_domain import Bond, normalize_locale
 from app.module.companion.service.preset_lore_catalog import load_presets
 from app.module.companion.service.seed_catalog import seed_runtime_config
-from app.module.companion.service.story_config import StaticCompanionContentProvider
 from tests.conftest import UserClient, rls_connection
-from tests.helpers import create_memory
+from tests.helpers import (
+    KeywordEmbedder,
+    add_story_memories,
+    create_memory,
+    use_keyword_embedder,
+)
 
 # The live values come from the seed; tests read them instead of constants.
 SEED = seed_runtime_config()
@@ -130,7 +124,7 @@ def test_default_persona_is_frozen_and_disabled_companion_has_none(
     persona = load_presets()["vellum"].persona
     # The persona comes first; the rules that outrank it follow.
     assert section["content"].index(persona) < section["content"].index(PERSONA_RULES)
-    assert system["data"]["prompt_version"] == "archive-agent-v32"
+    assert system["data"]["prompt_version"] == "archive-agent-v33"
 
     zh = _system_entry(client, _new_conversation(client, locale="zh-TW"))
     assert zh["data"]["companion"]["locale"] == "zh-TW"
@@ -188,63 +182,6 @@ def test_persona_override_is_per_locale_and_resettable(client: TestClient) -> No
 # --- lore editing ---------------------------------------------------------------
 
 
-def test_lore_is_copy_on_write_and_resettable(client: TestClient) -> None:
-    """The first edit copies this locale's defaults; reset discards the copy."""
-    initial = client.get(f"{STORIES}/{VELLUM}/lore").json()
-    assert initial["customized"] is False
-    # The account never sees progress or weights; nothing is heard yet.
-    assert "bond" not in initial
-    assert initial["fragments"] == []
-    defaults = load_presets()["vellum"].fragments
-
-    target = defaults[0].key
-    edited = client.patch(
-        f"{STORIES}/{VELLUM}/lore/{target}",
-        json={"text": "A rewritten memory.", "themes": ["Books", "books", "ink"]},
-    )
-    assert edited.status_code == 200, edited.text
-    body = edited.json()
-    assert body["customized"] is True
-    first = next(item for item in body["fragments"] if item["id"] == target)
-    assert first["text"] == "A rewritten memory."
-    assert first["themes"] == ["books", "ink"]
-    assert first["edited"] is True
-    assert "weight" not in first and "tier" not in first and "unlocked" not in first
-    # Unheard, unedited passages stay hidden from the account.
-    assert defaults[1].key not in {item["id"] for item in body["fragments"]}
-
-    created = client.post(
-        f"{STORIES}/{VELLUM}/lore",
-        json={"text": "A memory the user wrote.", "weight": "heart"},
-    )
-    assert created.status_code == 201, created.text
-    added = created.json()["fragments"][-1]
-    assert added["id"].startswith("u-")
-    assert added["own"] is True
-
-    deleted = client.delete(f"{STORIES}/{VELLUM}/lore/{defaults[1].key}")
-    assert deleted.status_code == 200, deleted.text
-    assert defaults[1].key not in {item["id"] for item in deleted.json()["fragments"]}
-
-    # Other locales still read the shipped defaults.
-    other_locale = client.get(f"{STORIES}/{VELLUM}/lore", params={"locale": "zh-CN"}).json()
-    assert other_locale["customized"] is False
-
-    missing = client.patch(f"{STORIES}/{VELLUM}/lore/no-such-key", json={"text": "x"})
-    assert missing.status_code == 404
-    assert missing.json()["error"] == "companion_lore_not_found"
-    too_long = client.post(
-        f"{STORIES}/{VELLUM}/lore",
-        json={"text": "x" * (FRAGMENT_MAX_CHARS + 1)},
-    )
-    assert too_long.status_code == 400
-
-    reset = client.post(f"{STORIES}/{VELLUM}/lore/reset")
-    assert reset.status_code == 200, reset.text
-    assert reset.json()["customized"] is False
-    assert reset.json()["fragments"] == []
-
-
 def test_custom_companion_story_and_cascade(
     client: TestClient,
     owner_engine: Engine,
@@ -258,136 +195,64 @@ def test_custom_companion_story_and_cascade(
     persona = client.get(f"{STORIES}/{ref}/persona").json()
     assert persona["is_default"] is True
     assert "Moth" in persona["persona"]
-    assert client.get(f"{STORIES}/{ref}/lore").json()["fragments"] == []
+    # The lore editor is retired.
+    assert client.get(f"{STORIES}/{ref}/lore").status_code in (404, 405)
 
-    added = client.post(f"{STORIES}/{ref}/lore", json={"text": "I collect lost buttons."})
-    assert added.status_code == 201, added.text
     client.put(f"{STORIES}/{ref}/persona", json={"persona": "You are Moth."})
     # Another locale falls back to what the owner wrote.
-    zh = client.get(f"{STORIES}/{ref}/lore", params={"locale": "zh-TW"}).json()
-    assert [item["text"] for item in zh["fragments"]] == ["I collect lost buttons."]
     assert (
         client.get(f"{STORIES}/{ref}/persona", params={"locale": "zh-TW"}).json()["persona"]
         == "You are Moth."
     )
 
     assert client.delete(f"/api/v1/companions/{companion_id}").status_code == 204
-    assert client.get(f"{STORIES}/{ref}/lore").status_code == 404
+    assert client.get(f"{STORIES}/{ref}/persona").status_code == 404
     with owner_engine.connect() as connection:
-        for table in ("companion_story", "companion_lore_fragment"):
-            count = connection.execute(text(f"SELECT count(*) FROM {table}")).scalar_one()
-            assert count == 0
+        count = connection.execute(text("SELECT count(*) FROM companion_story")).scalar_one()
+        assert count == 0
 
 
 # --- recall in search -----------------------------------------------------------
 
 
-class _KeywordEmbedder:
-    """A deterministic stand-in for a semantic embedder: one axis per keyword."""
-
-    model_name = "fake-semantic"
-    dimension = 5
-    words = ("rain", "clock", "seed", "star")
-
-    def __init__(self) -> None:
-        self.calls = 0
-
-    async def embed(self, texts: list[str]) -> list[list[float]]:
-        self.calls += 1
-        vectors = []
-        for value in texts:
-            lowered = value.lower()
-            vectors.append([1.0 if word in lowered else 0.0 for word in self.words] + [0.05])
-        return vectors
-
-
 @pytest.fixture()
-def semantic_embedder(monkeypatch: pytest.MonkeyPatch) -> _KeywordEmbedder:
-    """Give lore recall a semantic embedder without touching archive search."""
-    from app.module.companion import dependencies as companion_dependencies
-
-    embedder = _KeywordEmbedder()
-    lore_vectors.clear_memory()
-    monkeypatch.setattr(companion_dependencies, "_state_embedder", lambda _state: embedder)
-    return embedder
-
-
-def _complete_runs(client: TestClient, count: int) -> list[dict[str, Any]]:
-    """Finish ``count`` plain runs in one conversation; return each user entry."""
-    client.app.state.agent_chat_generator = FakeChatGenerator(
-        [text_result("ok.") for _ in range(count)]
-    )
-    conversation_id = _new_conversation(client)
-    users: list[dict[str, Any]] = []
-    for index in range(count):
-        turn = _turn(client, conversation_id, f"hello {index}")
-        users.extend(entry for entry in turn["entries"] if entry["kind"] == "pi.user")
-    return users
-
-
-def _progress(owner_engine: Engine) -> dict[str, tuple[int, str]]:
-    with owner_engine.connect() as connection:
-        rows = connection.execute(
-            text("SELECT fragment_key, told_count, source FROM companion_lore_told")
-        ).all()
-    return {row[0]: (row[1], row[2]) for row in rows}
-
-
-def test_self_query_in_the_message_answers_with_untold_story(
-    client: TestClient,
-    owner_engine: Engine,
-) -> None:
-    """Asking the librarian about itself brings its own story with the message."""
-    create_memory(
+def story_pool(client: TestClient) -> tuple[KeywordEmbedder, list[int]]:
+    """A semantic stand-in embedder and three English story memories."""
+    embedder = use_keyword_embedder(client)
+    ids = add_story_memories(
         client,
-        "Grandmother taught me her braised pork recipe: soy sauce goes in last.",
-        "2026-01-20T10:00:00+08:00",
+        [
+            ("en", "Vellum — The rain", "I listen to the rain on the dome every night."),
+            ("en", "Vellum — The seed tin", "Herbaria gave me a seed tin to keep."),
+            ("en", "Vellum — The star chart", "Atlas once showed me a star chart."),
+        ],
     )
-    turn = _search_turn(client, "braised pork", "Vellum, tell me about your past")
+    return embedder, ids
+
+
+def test_self_query_in_the_message_answers_from_the_pool(
+    client: TestClient,
+    story_pool: tuple[KeywordEmbedder, list[int]],
+) -> None:
+    """Asking the librarian about itself brings its own memories with the message."""
+    turn = _search_turn(client, "rain", "Vellum, tell me about the rain at night")
     data = _user_entry(turn)["data"]
     ids = data["companion_context_ids"]
-    assert 1 <= len(ids) <= 2
+    assert ids and ids[0] == str(story_pool[1][0])
     block = data["companion_context"]
     assert block.startswith('<librarian_memories owner="Vellum" moment="self"')
+    assert 'title="Vellum — The rain"' in block and 'story="true"' in block
     assert SEED.lore_guidance in block
-    assert {key: value[1] for key, value in _progress(owner_engine).items()} == {
-        key: "self_query" for key in ids
-    }
-    # The run never repeats a fragment: anything beside the search is new.
+    # The run never repeats a memory: anything beside the search is new.
     result = _search_results(turn)[0]
     assert set(ids).isdisjoint({item["id"] for item in result["data"].get("lore", [])})
 
 
-def test_search_knowledge_never_carries_lore(
+def test_topical_recall_surfaces_a_story_memory_beside_a_read(
     client: TestClient,
-    semantic_embedder: _KeywordEmbedder,
-    owner_engine: Engine,
+    story_pool: tuple[KeywordEmbedder, list[int]],
 ) -> None:
-    """search_knowledge searches only the person's archive, even for a self question."""
-    create_memory(client, "Rain at night on the tin roof.", "2026-01-20T10:00:00+08:00")
-    about_self = _search_once(client, "Vellum, tell me about your past", "Please look it up.")
-    assert "lore" not in about_self["data"]
-    assert "<librarian_memories" not in about_self["model"][0]["content"]
-    topical = _search_once(client, "rain at night", "Please look it up.")
-    assert "lore" not in topical["data"]
-    assert "<librarian_memories" not in topical["model"][0]["content"]
-    assert not any(source == "topical" for _, source in _progress(owner_engine).values())
-
-
-def test_topical_recall_is_semantic_only(client: TestClient) -> None:
-    """The offline hash never gates lore by keywords: topical recall needs meaning."""
-    create_memory(client, "It rained all evening; I stayed in.", "2026-01-20T10:00:00+08:00")
-    plain = _search_once(client, "rained all evening")
-    assert "lore" not in plain["data"]
-    assert plain["data"]["memory_results"], "the archive memory is still found"
-
-
-def test_topical_recall_has_no_locks_and_shows_weights(
-    client: TestClient,
-    semantic_embedder: _KeywordEmbedder,
-    owner_engine: Engine,
-) -> None:
-    """A past (formerly locked) memory can surface on the very first run, with its weight."""
+    """A story memory near what was read surfaces with its number and title."""
     memory = create_memory(client, "Rain at night on the tin roof.", "2026-01-20T10:00:00+08:00")
     client.app.state.agent_chat_generator = FakeChatGenerator(
         [
@@ -406,73 +271,41 @@ def test_topical_recall_has_no_locks_and_shows_weights(
         if entry["kind"] == "pi.tool-result" and entry["data"].get("tool") == "read_memory"
     )
     lore = result["data"]["lore"]
-    assert lore, "a rain memory of hers is near a rain memory of the person's"
-    assert {item["weight"] for item in lore} <= {"everyday", "past", "heart"}
-    assert "past" in {item["weight"] for item in lore}
+    assert [item["id"] for item in lore] == [str(story_pool[1][0])]
     content = result["model"][0]["content"]
-    assert 'weight="past"' in content
+    assert 'title="Vellum — The rain"' in content
     # Relationship counts ride the per-request agent_status, never this block.
     assert "days_known=" not in content and "conversations_together=" not in content
     assert 'owner="Vellum"' in content
-    assert all(_progress(owner_engine)[item["id"]][1] == "topical" for item in lore)
-    assert semantic_embedder.calls >= 1
+    assert story_pool[0].calls >= 1
 
 
-def test_story_moments_pace_the_arc_whatever_the_topic(
+def test_story_moments_offer_the_closest_memory_every_few_runs(
     client: TestClient,
-    owner_engine: Engine,
+    story_pool: tuple[KeywordEmbedder, list[int]],
 ) -> None:
-    """A run may open with the next untold fragment, every few completed runs."""
-    users = _complete_runs(client, 1 + 1 + STORY_MOMENT_EVERY_RUNS)
+    """A run may open with a story moment, every few completed runs."""
+    client.app.state.agent_chat_generator = FakeChatGenerator(
+        [text_result("ok.") for _ in range(2 + STORY_MOMENT_EVERY_RUNS)]
+    )
+    conversation_id = _new_conversation(client)
+    users: list[dict[str, Any]] = []
+    for index in range(2 + STORY_MOMENT_EVERY_RUNS):
+        turn = _turn(client, conversation_id, f"I found a seed packet today ({index}).")
+        users.extend(entry for entry in turn["entries"] if entry["kind"] == "pi.user")
     moments = [(entry["data"].get("companion_context_ids") or [None])[0] for entry in users]
     # Run 1 has no completed run yet; run 2 opens the first moment; the next
     # waits until STORY_MOMENT_EVERY_RUNS more runs have completed.
     assert moments[0] is None
-    assert moments[1] == "vellum-001"
+    assert moments[1] == str(story_pool[1][1])
     assert all(value is None for value in moments[2:-1])
-    assert moments[-1] == "vellum-002"
+    assert moments[-1] == str(story_pool[1][1])
     block = users[1]["data"]["companion_context"]
     assert block.startswith('<librarian_memories owner="Vellum" moment="story"')
     assert "keep it for another time" in block
-    progress = _progress(owner_engine)
-    assert progress["vellum-001"] == (1, "story_moment")
-    assert progress["vellum-002"] == (1, "story_moment")
 
 
-# --- pacing (pure) --------------------------------------------------------------
-
-
-def _arc(count: int) -> list[LoreFragment]:
-    weights = ["everyday"] * (count // 2) + ["heart"] * (count - count // 2)
-    return [
-        LoreFragment(key=f"f-{index:03d}", text=f"memory {index}", themes=(), weight=weight)  # type: ignore[arg-type]
-        for index, weight in enumerate(weights)
-    ]
-
-
-def test_a_narrow_life_still_hears_every_fragment() -> None:
-    """Someone who only ever talks about one thing still hears the whole story."""
-    fragments = _arc(12)
-    told: dict[str, ToldRecord] = {}
-    last_story_run: int | None = None
-    heard: list[str] = []
-    for run in range(200):
-        bond = Bond(completed_runs=run, last_story_run=last_story_run)
-        if story_moment_due(bond, SEED):
-            upcoming = next_untold(fragments, told)
-            if upcoming:
-                key = upcoming[0].key
-                heard.append(key)
-                told[key] = ToldRecord(told_count=told.get(key, ToldRecord()).told_count + 1)
-                last_story_run = run
-        # A single narrow topic with no semantic match never offers lore at all.
-        assert rank_topical(fragments, {}, told, limit=2, config=SEED) == []
-    assert set(heard[: len(fragments)]) == {item.key for item in fragments}
-    first_half = [item.key for item in fragments[: len(fragments) // 2]]
-    assert heard[: len(first_half)] == first_half
-
-
-def test_pacing_and_ranking_rules() -> None:
+def test_pacing_rules() -> None:
     assert not story_moment_due(Bond(completed_runs=0), SEED)
     assert story_moment_due(Bond(completed_runs=1), SEED)
     assert not story_moment_due(Bond(completed_runs=3, last_story_run=1), SEED)
@@ -484,29 +317,32 @@ def test_pacing_and_ranking_rules() -> None:
     never = _config(story_moment_every_runs=0)
     assert not story_moment_due(Bond(completed_runs=8), never)
 
-    fragments = _arc(4)
-    told = {"f-000": ToldRecord(told_count=2)}
-    assert [item.key for item in next_untold(fragments, told, limit=2)] == [
-        "f-001",
-        "f-002",
-    ]
-    everything = {item.key: ToldRecord(told_count=1) for item in fragments}
-    everything["f-003"] = ToldRecord(told_count=3)
-    assert next_untold(fragments, everything)[0].key == "f-000"
 
-    similarity = {"f-000": 0.9, "f-001": 0.85, "f-002": TOPICAL_MIN_SIMILARITY - 0.01}
-    ranked = rank_topical(fragments, similarity, told, limit=2, config=SEED)
-    assert [item.fragment.key for item in ranked] == ["f-001", "f-000"]
-    assert rank_topical(fragments, None, told, limit=2, config=SEED) == []
-    strict = _config(topical_min_similarity=0.95)
-    assert rank_topical(fragments, similarity, told, limit=2, config=strict) == []
+def test_search_knowledge_never_carries_lore(
+    client: TestClient,
+    story_pool: tuple[KeywordEmbedder, list[int]],
+) -> None:
+    """search_knowledge searches only the person's archive, even for a self question."""
+    create_memory(client, "Rain at night on the tin roof.", "2026-01-20T10:00:00+08:00")
+    about_self = _search_once(client, "Vellum, tell me about your past", "Please look it up.")
+    assert "lore" not in about_self["data"]
+    assert "<librarian_memories" not in about_self["model"][0]["content"]
+    topical = _search_once(client, "rain at night", "Please look it up.")
+    assert "lore" not in topical["data"]
+    assert "<librarian_memories" not in topical["model"][0]["content"]
+    # The archive search never returns a story memory as a memory result.
+    assert all(item["memory_id"] not in story_pool[1] for item in topical["data"]["memory_results"])
 
-    chosen = rank_self_query(fragments, told, {"f-002": 0.5}, limit=1, config=SEED)
-    assert [item.fragment.key for item in chosen] == ["f-002"]
 
-    assert is_semantic_embedder("text-embedding-3-small", 1536)
-    assert not is_semantic_embedder("apsor-hash-384", 384)
-    assert not is_semantic_embedder("none", 0)
+def test_topical_recall_is_semantic_only(client: TestClient) -> None:
+    """The offline hash never gates lore by keywords: topical recall needs meaning."""
+    create_memory(client, "It rained all evening; I stayed in.", "2026-01-20T10:00:00+08:00")
+    plain = _search_once(client, "rained all evening")
+    assert "lore" not in plain["data"]
+    assert plain["data"]["memory_results"], "the archive memory is still found"
+
+
+# --- pacing (pure) --------------------------------------------------------------
 
 
 def test_no_lore_without_a_frozen_companion(client: TestClient) -> None:
@@ -525,19 +361,15 @@ def test_stories_and_bonds_are_private_per_account(
     user_client_factory: Callable[..., UserClient],
     owner_engine: Engine,
 ) -> None:
-    """Another account never sees overrides, lore copies, or bonds."""
+    """Another account never sees persona overrides or bonds."""
     client.put(f"{STORIES}/{VELLUM}/persona", json={"persona": "Owner-only voice."})
-    client.post(f"{STORIES}/{VELLUM}/lore", json={"text": "Owner-only memory."})
-    _complete_runs(client, 2)  # the second run opens a story moment
+    client.app.state.agent_chat_generator = FakeChatGenerator([text_result("ok.")])
+    _turn(client, _new_conversation(client), "hello")
     companion = client.post("/api/v1/companions", json={"name": "Private"}).json()
 
     other = user_client_factory().client
     assert other.get(f"{STORIES}/{VELLUM}/persona").json()["is_default"] is True
-    other_lore = other.get(f"{STORIES}/{VELLUM}/lore").json()
-    assert other_lore["customized"] is False
-    assert "bond" not in other_lore
-    assert "Owner-only memory." not in {item["text"] for item in other_lore["fragments"]}
-    foreign = other.get(f"{STORIES}/custom:{companion['id']}/lore")
+    foreign = other.get(f"{STORIES}/custom:{companion['id']}/persona")
     assert foreign.status_code == 404
     assert foreign.json()["error"] == "companion_not_found"
 
@@ -549,12 +381,7 @@ def test_stories_and_bonds_are_private_per_account(
             text("SELECT id FROM app_user WHERE id <> :owner ORDER BY id DESC LIMIT 1"),
             {"owner": owner_id},
         ).scalar_one()
-    for table in (
-        "companion_story",
-        "companion_lore_fragment",
-        "companion_bond",
-        "companion_lore_told",
-    ):
+    for table in ("companion_story", "companion_bond"):
         with rls_connection(owner_engine, user_id=other_id, role="user") as connection:
             assert connection.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 0
         with rls_connection(owner_engine, user_id=owner_id, role="root") as connection:
@@ -675,41 +502,3 @@ def test_shipped_lore_refs_point_at_canon() -> None:
         for fragment in story.fragments:
             assert set(fragment.refs) <= entities
     assert presets["vellum"].fragments[0].refs
-
-
-def test_lore_vector_warmer_is_idempotent_and_semantic_only() -> None:
-    """The worker embeds every shipped fragment once per model, shared via the cache."""
-    import asyncio
-
-    from app.infrastructure.embedding.hashing_embedder import HashingEmbedder
-
-    class _Cache:
-        def __init__(self) -> None:
-            self.values: dict[str, Any] = {}
-
-        async def get_json(self, key: str) -> Any:
-            return self.values.get(key)
-
-        async def set_json(self, key: str, value: Any, ttl_seconds: int) -> None:
-            self.values[key] = value
-
-    cache = _Cache()
-    content = StaticCompanionContentProvider()
-    warmer = lore_vectors.LoreVectorWarmer(
-        embedder=lambda: _KeywordEmbedder(),
-        vectors=lore_vectors.LoreVectorStore(cache),
-        content=lambda: content,
-    )
-    lore_vectors.clear_memory()
-    total = len(asyncio.run(lore_vectors.preset_lore_texts(content)))
-    assert asyncio.run(warmer.run_once()) == total
-    assert len(cache.values) == total
-    lore_vectors.clear_memory()  # another process: empty memory, warm shared cache
-    assert asyncio.run(warmer.run_once()) == 0
-
-    offline = lore_vectors.LoreVectorWarmer(
-        embedder=lambda: HashingEmbedder(),
-        vectors=lore_vectors.LoreVectorStore(_Cache()),
-        content=lambda: content,
-    )
-    assert asyncio.run(offline.run_once()) == 0

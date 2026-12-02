@@ -248,6 +248,20 @@
   text-transform: uppercase;
 }
 
+.memory-record__story {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  color: var(--mono-l2);
+  font-size: 12px;
+  line-height: 1.6;
+  border: 0.7px solid var(--mono-grid);
+  border-left: 3px solid var(--accent-ochre);
+  border-radius: 3px;
+}
+
 .memory-record__deprecated {
   display: flex;
   align-items: flex-start;

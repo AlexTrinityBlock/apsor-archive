@@ -78,51 +78,37 @@ class RelationshipFacts:
 class ContextContribution:
     """One memory the companion offers, with the guidance the model reads.
 
-    ``weight`` (everyday, past, heart) is how much the memory means to her; it
-    is never a lock. ``owner`` names the librarian whose memory it is.
+    ``id`` is the memory's id in the account's agent memory pool. ``title``
+    names it ("Vellum — ..."); ``story`` says it is one of the central story
+    memories (read-only) rather than one the agent wrote itself. ``owner`` names
+    the librarian who is speaking; the pool is shared by every librarian.
+    ``weight`` is kept only for life stories and older callers (``None`` now).
     """
 
     id: str
-    weight: str
+    weight: str | None
     text: str
     moment: ContributionMoment
     guidance: str
     owner: str | None = None
+    title: str | None = None
+    story: bool = False
 
 
 @dataclass(frozen=True)
 class OwnMemory:
-    """One of the librarian's own memories for her own look-ups.
+    """A life story written for this person, for the librarian's own look-ups.
 
-    Every memory is hers; there are no categories. ``era`` and ``years``
-    (Archive years) date lore when known; ``written_at`` dates a life story
-    written for this person (``None`` for every other memory).
+    ``written_at`` dates it. (Her other memories are the account's agent
+    memory pool, read through the memory tools.)
     """
 
     id: str
-    weight: str
+    weight: str | None
     text: str
     era: str | None = None
     years: str | None = None
     written_at: datetime | None = None
-
-
-@dataclass(frozen=True)
-class OwnTimelinePage:
-    """A page of her memories in reading order, and where the next page starts."""
-
-    memories: list[OwnMemory]
-    total: int
-    next_archive_year_start: int | None = None
-
-
-@dataclass(frozen=True)
-class OwnMemoryNeighbourhood:
-    """One of her memories with its neighbours in reading order."""
-
-    target: OwnMemory
-    before: list[OwnMemory]
-    after: list[OwnMemory]
 
 
 @dataclass(frozen=True)
@@ -134,39 +120,12 @@ class CompanionIdentity:
 
 
 class CompanionOwnMemoriesProtocol(Protocol):
-    """The frozen companion's own memories, looked up by the companion herself."""
+    """What only the current librarian has: identity, life stories, guidance."""
 
     identity: CompanionIdentity
 
-    async def search_own(
-        self,
-        query: str,
-        *,
-        limit: int,
-        chronological: bool = False,
-    ) -> list[OwnMemory]:
-        """Return her best matches; ``chronological`` lists them in timeline order."""
-        ...
-
     async def life_stories(self) -> list[OwnMemory]:
         """Return the life stories written for this person, oldest first."""
-        ...
-
-    async def timeline_own(
-        self,
-        *,
-        limit: int,
-        archive_year_start: int | None = None,
-    ) -> OwnTimelinePage:
-        """Return her lore from an Archive year on (archive-tools-v24 timeline)."""
-        ...
-
-    async def timeline_page(self, *, page: int, size: int) -> OwnTimelinePage:
-        """Return one page of every memory that is hers, in reading order."""
-        ...
-
-    async def read_own(self, memory_id: str, *, neighbours: int) -> OwnMemoryNeighbourhood | None:
-        """Return one memory and ``neighbours`` on each side, or ``None`` if unknown."""
         ...
 
     async def guidance(self) -> str: ...
@@ -232,8 +191,6 @@ __all__ = [
     "ContextSite",
     "ContributionMoment",
     "OwnMemory",
-    "OwnMemoryNeighbourhood",
-    "OwnTimelinePage",
     "RelationshipFacts",
     "SpeakerOverride",
 ]

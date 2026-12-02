@@ -22,6 +22,13 @@ export const chat = {
     awaitingResult: "等待結果",
     writing: "撰寫中",
   },
+  finishReason: {
+    stop: "已完成",
+    toolCalls: "呼叫工具",
+    length: "達長度上限",
+    contentFilter: "內容被過濾",
+    error: "錯誤",
+  },
   page: {
     errorFallback: "檔案館沒有回應。",
     invalidEyebrow: "找不到此位址",
@@ -271,6 +278,7 @@ export const chat = {
     savingNote: "正在寫入，儲存後代理會接著回覆。",
     failedNote: "寫入失敗。已告知代理這則記憶沒有儲存。",
     declinedNote: "你拒絕了這則記憶，沒有寫入任何內容。",
+    replaces: "取代",
   },
   contextActions: {
     busy: "這個對話串仍有執行進行中。請停止或等待完成後再試一次。",

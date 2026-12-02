@@ -5,7 +5,6 @@ tunable), not tunable values: the values live in ``lore/seed/config.json`` and,
 once seeded, in the database.
 """
 
-from dataclasses import dataclass
 from typing import Any, cast
 
 from app.module.companion.domain.story_domain import (
@@ -18,16 +17,6 @@ from app.module.companion.domain.story_domain import (
 )
 
 SEED_BUNDLE = "companion"
-
-
-@dataclass(frozen=True)
-class SupersededText:
-    """A seeded lore text that a newer seed just replaced (kept only for a purge)."""
-
-    preset_id: str
-    fragment_key: str
-    locale: str
-    old_text: str
 
 
 # The config singleton's "said" memory cutoff: root edits it, the seed never does.
@@ -141,6 +130,5 @@ __all__ = [
     "TUNABLE_FIELDS",
     "USER_CONFIG_COLUMNS",
     "WORD_LIST_FIELDS",
-    "SupersededText",
     "build_runtime_config",
 ]

@@ -13,8 +13,8 @@ class AgentCompanionUnavailableError(AgentError):
 class AgentSelfScopeUnavailableError(AgentError):
     def __init__(self) -> None:
         super().__init__(
-            'scope "self" reads a librarian\'s own memories, but no librarian is '
-            'speaking in this conversation now. Use scope "archive".'
+            "Your own memories are not available in this conversation right now. "
+            'Use scope "archive".'
         )
 
 
@@ -99,9 +99,7 @@ class ProviderInactiveError(AgentError):
     """The assigned primary endpoint is inactive, disabled, or keyless."""
 
     def __init__(self) -> None:
-        super().__init__(
-            "The assigned chat endpoint is not active or has no usable API key."
-        )
+        super().__init__("The assigned chat endpoint is not active or has no usable API key.")
 
 
 class AgentInvalidCompactionPromptError(AgentError):
@@ -120,9 +118,7 @@ class AgentOutputLimitError(AgentError):
     """The provider completed with finish_reason=length before a tool call closed."""
 
     def __init__(self) -> None:
-        super().__init__(
-            "The model reached its output token limit while generating the response."
-        )
+        super().__init__("The model reached its output token limit while generating the response.")
 
 
 class AgentUsageLimitExceededError(AgentError):
@@ -174,9 +170,7 @@ class AgentChatAttachmentNotFoundError(AgentError):
 
 class AgentChatAttachmentInvalidError(AgentError):
     def __init__(self) -> None:
-        super().__init__(
-            "One or more chat attachments are unavailable, already sent, or deleted."
-        )
+        super().__init__("One or more chat attachments are unavailable, already sent, or deleted.")
 
 
 class AgentChatAttachmentUnsupportedError(AgentError):
@@ -201,9 +195,7 @@ class AgentChatAttachmentStorageError(AgentError):
 
 class AgentHistoryMessageNotFoundError(AgentError):
     def __init__(self, entry_id: int) -> None:
-        super().__init__(
-            f"Conversation message {entry_id} was not found in the active transcript."
-        )
+        super().__init__(f"Conversation message {entry_id} was not found in the active transcript.")
 
 
 class SavedQuestionNotFoundError(AgentError):

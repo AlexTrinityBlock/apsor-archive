@@ -1727,16 +1727,14 @@
   gap: 6px;
 }
 
-.companion-story__title,
-.companion-lore__title {
+.companion-story__title {
   margin: 0;
   color: var(--ink);
   font-size: 15px;
   font-weight: 600;
 }
 
-.companion-story__description,
-.companion-lore__description {
+.companion-story__description {
   max-width: 68ch;
   margin: 0;
   color: var(--body);
@@ -1755,8 +1753,7 @@
   font-weight: 600;
 }
 
-.companion-story__persona-text,
-.companion-lore-form__text {
+.companion-story__persona-text {
   width: 100%;
   min-height: 9em;
   font-family: var(--font-mono);
@@ -1778,9 +1775,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.companion-story__actions,
-.companion-lore__actions,
-.companion-lore-form__actions {
+.companion-story__actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -1788,335 +1783,15 @@
   justify-content: flex-end;
 }
 
-.companion-lore {
-  display: grid;
-  gap: 14px;
-}
-
-.companion-lore__head {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-}
-
 /* A thread spool: the lore motif, distinct from citation chips. */
-.companion-lore__spool,
-.companion-lore-trace__spool {
-  position: relative;
-  flex: none;
-  width: 14px;
-  height: 18px;
-  margin-top: 2px;
-  border-radius: 2px;
-  background:
-    repeating-linear-gradient(
-      0deg,
-      var(--companion-accent, var(--accent-ochre)) 0 1.5px,
-      color-mix(in srgb, var(--companion-accent, var(--accent-ochre)) 55%, var(--mono-card-warm)) 1.5px 3px
-    )
-    center / 10px 12px no-repeat;
-  box-shadow:
-    inset 0 2.5px 0 var(--mono-l2),
-    inset 0 -2.5px 0 var(--mono-l2);
-}
-
-.companion-lore__empty {
-  margin: 0;
-  color: var(--mono-l3);
-  font-size: 13px;
-  font-style: italic;
-}
-
-.companion-lore__tier {
-  display: grid;
-  gap: 8px;
-}
-
-.companion-lore__tier-title {
-  margin: 0;
-  color: var(--mono-l2);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.companion-lore__tier.is-rare .companion-lore__tier-title {
-  color: var(--accent-ochre);
-}
-
-.companion-lore__pages {
-  display: grid;
-  gap: 8px;
-}
-
-.companion-lore__confirm,
-.companion-page__confirm {
-  color: var(--mono-l2);
-  font-size: 12px;
-}
-
-.companion-page {
-  display: grid;
-  gap: 8px;
-  padding: 12px 14px;
-  border: 0.7px solid var(--line);
-  border-left: 3px solid color-mix(in srgb, var(--accent-ochre) 45%, var(--line));
-  border-radius: var(--radius-sm);
-  background: var(--mono-card-warm);
-}
-
-.companion-page.is-new {
-  border-left-color: var(--mono-ink);
-  background: var(--surface);
-}
-
-.companion-page__summary {
-  display: flex;
-  gap: 12px;
-  align-items: baseline;
-  justify-content: space-between;
-  cursor: pointer;
-  list-style: none;
-}
-
-.companion-page__summary::-webkit-details-marker {
-  display: none;
-}
-
-.companion-page__snippet {
-  min-width: 0;
-  color: var(--body);
-  font-family: Georgia, "Noto Serif TC", serif;
-  font-size: 13.5px;
-  font-style: italic;
-  line-height: 1.55;
-}
-
-.companion-page__details[open] .companion-page__snippet {
-  display: none;
-}
-
-.companion-page__read {
-  flex: none;
-  color: var(--mono-l3);
-  font-size: 12px;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.companion-page__details[open] .companion-page__read {
-  margin-left: auto;
-}
-
-.companion-page__text {
-  margin: 0;
-  color: var(--ink);
-  font-family: Georgia, "Noto Serif TC", serif;
-  font-size: 14px;
-  font-style: italic;
-  line-height: 1.7;
-  white-space: pre-wrap;
-}
-
-.companion-page__meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-
-.companion-page__badge {
-  padding: 1px 6px;
-  border: 0.7px solid var(--line-strong);
-  border-radius: 999px;
-  color: var(--mono-l2);
-  font-size: 11px;
-}
-
-.companion-page__tools {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  align-items: center;
-  margin-left: auto;
-}
-
-.companion-chip {
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
-  padding: 1px 4px 1px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent-ochre) 12%, var(--surface));
-  color: var(--mono-l1);
-  font-size: 11px;
-}
-
-.companion-chip.is-static {
-  padding-right: 8px;
-}
-
-.companion-chip button {
-  display: inline-grid;
-  width: 16px;
-  height: 16px;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--mono-l2);
-  cursor: pointer;
-}
-
-.companion-chip button:focus-visible {
-  outline: 2px solid var(--mono-ink);
-}
-
-.companion-lore-form {
-  display: grid;
-  gap: 10px;
-}
-
-.companion-lore-form__field {
-  display: grid;
-  min-width: 0;
-  gap: 4px;
-  color: var(--mono-l2);
-  font-size: 12px;
-}
-
-.companion-lore-form__row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 180px;
-  gap: 12px;
-}
-
-.companion-lore-form__chips {
-  display: flex;
-  min-height: 34px;
-  flex-wrap: wrap;
-  gap: 4px;
-  align-items: center;
-  padding: 4px 6px;
-  border: 0.7px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-}
-
-.companion-lore-form__chips:focus-within {
-  border-color: var(--mono-ink);
-}
-
-.companion-lore-form__theme-input {
-  min-width: 90px;
-  flex: 1;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 13px;
-  outline: none;
-}
-
-.companion-lore-form__hint {
-  color: var(--mono-l3);
-  font-size: 11.5px;
-}
-
-.companion-lore-form__problem {
-  margin: 0;
-  color: var(--accent-seal-deep);
-  font-size: 12px;
-}
 
 /* Tool-step trace: surfaced lore, never a citation. */
-.companion-lore-trace {
-  display: grid;
-  gap: 6px;
-  margin: 0 0 10px;
-  padding: 10px 12px;
-  border: 0.7px dashed color-mix(in srgb, var(--companion-accent, var(--accent-ochre)) 55%, var(--line));
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--companion-accent, var(--accent-ochre)) 6%, var(--mono-card-warm));
-}
-
-.companion-lore-trace__head {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.companion-lore-trace__portrait {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  object-fit: cover;
-  object-position: 50% 10%;
-  background: var(--surface);
-}
 
 /* Work mode: the memory-constellation graph icon in the portrait's place. */
-.companion-lore-trace__work-icon {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  color: var(--mono-ink);
-  border: 0.7px solid var(--mono-grid);
-}
-
-.companion-lore-trace__spool {
-  width: 11px;
-  height: 14px;
-  margin-top: 0;
-  background-size: 8px 9px;
-}
-
-.companion-lore-trace__title {
-  color: var(--mono-l1);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.companion-lore-trace__name {
-  color: var(--mono-l3);
-  font-weight: 400;
-}
-
-.companion-lore-trace__note {
-  margin: 0;
-  color: var(--mono-l3);
-  font-size: 11.5px;
-}
-
-.companion-lore-trace__list {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.companion-lore-trace__item {
-  padding-left: 10px;
-  border-left: 2px solid color-mix(in srgb, var(--companion-accent, var(--accent-ochre)) 50%, transparent);
-  color: var(--body);
-  font-family: Georgia, "Noto Serif TC", serif;
-  font-size: 13px;
-  font-style: italic;
-  line-height: 1.6;
-}
 
 @media (max-width: 760px) {
-  .companion-lore-form__row {
-    grid-template-columns: minmax(0, 1fr);
-  }
 
-  .companion-story__persona-text,
-  .companion-lore-form__text,
-  .companion-lore-form__theme-input {
+  .companion-story__persona-text {
     font-size: 16px;
   }
 }

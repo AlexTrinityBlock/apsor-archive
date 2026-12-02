@@ -14,11 +14,13 @@ export interface CompanionBondAdminSchema {
   completed_runs: number;
   conversations: number;
   first_met_at?: string | null;
-  fragment_count: number;
+  /** Retired; always 0. */
+  fragment_count?: number;
   generated_count: number;
   last_story_run?: number | null;
   name: string;
   next_life_story_in_conversations?: number | null;
   next_story_moment_in_runs?: number | null;
-  told_count: number;
+  /** Retired; always 0. */
+  told_count?: number;
 }

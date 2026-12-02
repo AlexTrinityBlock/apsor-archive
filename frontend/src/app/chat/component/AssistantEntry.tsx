@@ -17,7 +17,7 @@ import { ThinkingBlock } from "./ThinkingBlock";
 import { thinkingPinKey } from "../thinking-panel";
 import { ToolCallCard } from "./ToolCallCard";
 import { ToolStatusBlock } from "./ToolStatusBlock";
-import { finishReasonTone } from "./status";
+import { finishReasonLabel, finishReasonTone } from "./status";
 
 interface AssistantEntryProps {
   readonly entry: AgentEntrySchema;
@@ -126,8 +126,13 @@ export function AssistantEntry({
             {t("chat.timeline.step", { step: meta.step })}
           </span>
         )}
-        <Badge tone={finishReasonTone(meta.finishReason)}>
-          {meta.finishReason ?? t("chat.common.recorded")}
+        <Badge
+          tone={finishReasonTone(meta.finishReason)}
+          title={meta.finishReason ?? undefined}
+        >
+          {meta.finishReason
+            ? finishReasonLabel(meta.finishReason, t)
+            : t("chat.common.recorded")}
         </Badge>
         {action}
       </header>

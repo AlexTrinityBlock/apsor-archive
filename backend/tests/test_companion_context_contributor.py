@@ -1,4 +1,8 @@
-"""The one companion context pipeline: every input site, per-run caps, no repeats."""
+"""The one companion context pipeline: every input site, per-run caps, no repeats.
+
+The memories that surface come from the account's agent memory pool (here, a
+story memory inserted as root would).
+"""
 
 import asyncio
 from collections.abc import Sequence
@@ -31,12 +35,13 @@ from app.module.companion.service.companion_context_contributor import (
 from app.module.companion.service.lore_recall import RecalledLore
 from app.module.companion.service.seed_catalog import seed_runtime_config
 from app.module.companion.service.story_config import StaticStoryConfigProvider
-from tests.helpers import create_text
-from tests.test_chat_attachments import upload_image
-from tests.test_companion_stories import (  # noqa: F401 - imported fixture
-    _KeywordEmbedder,
-    semantic_embedder,
+from tests.helpers import (
+    KeywordEmbedder,
+    add_story_memories,
+    create_text,
+    use_keyword_embedder,
 )
+from tests.test_chat_attachments import upload_image
 
 DEFAULT_RUNTIME_CONFIG = seed_runtime_config()
 PERSONA_RULES = DEFAULT_RUNTIME_CONFIG.template(TEMPLATE_PERSONA_RULES)
@@ -139,8 +144,8 @@ class _FakeRecall:
             : kwargs["limit"]
         ]
 
-    async def story_moment(self, *, exclude: frozenset[str] = frozenset()) -> Any:
-        self.calls.append({"story_moment": True, "exclude": exclude})
+    async def story_moment(self, text: str = "", *, exclude: frozenset[str] = frozenset()) -> Any:
+        self.calls.append({"story_moment": True, "text": text, "exclude": exclude})
         return self.moment if self.moment and self.moment.id not in exclude else None
 
 
@@ -180,9 +185,20 @@ def test_contributor_caps_each_run_and_never_repeats() -> None:
 # --- every input site through the agent ------------------------------------------
 
 
+@pytest.fixture()
+def seeded_story(client: TestClient) -> tuple[KeywordEmbedder, int]:
+    """A semantic stand-in embedder and one English story memory about seeds."""
+    embedder = use_keyword_embedder(client)
+    [seed_id] = add_story_memories(
+        client,
+        [("en", "Vellum — The seed tin", "Herbaria gave me a seed tin to keep by the window.")],
+    )
+    return embedder, seed_id
+
+
 def test_page_context_offers_topical_lore_with_the_message(
     client: TestClient,
-    semantic_embedder: _KeywordEmbedder,  # noqa: F811
+    seeded_story: tuple[KeywordEmbedder, int],
 ) -> None:
     """A document preview the person is reading may surface a matching memory."""
     generator = FakeChatGenerator([text_result("ok.")])
@@ -201,8 +217,8 @@ def test_page_context_offers_topical_lore_with_the_message(
         },
     )
     data = _user(turn)["data"]
-    # Nothing is locked: any seed memory of hers may surface, everyday first.
-    assert data["companion_context_ids"][0] == "vellum-001"
+    # The story memory about seeds surfaces beside the page about seeds.
+    assert data["companion_context_ids"][0] == str(seeded_story[1])
     assert data["companion_context"].startswith(
         '<librarian_memories owner="Vellum" moment="topical"'
     )
@@ -213,7 +229,7 @@ def test_page_context_offers_topical_lore_with_the_message(
 
 def test_attachment_names_offer_topical_lore(
     client: TestClient,
-    semantic_embedder: _KeywordEmbedder,  # noqa: F811
+    seeded_story: tuple[KeywordEmbedder, int],
 ) -> None:
     """Only attachment display names are read (never bytes) to find a memory."""
     attachment = upload_image(client, "seed-packets.png")
@@ -223,12 +239,12 @@ def test_attachment_names_offer_topical_lore(
         _conversation(client),
         {"content": "Look at this.", "attachment_ids": [attachment["id"]]},
     )
-    assert _user(turn)["data"]["companion_context_ids"][0] == "vellum-001"
+    assert _user(turn)["data"]["companion_context_ids"][0] == str(seeded_story[1])
 
 
 def test_tool_results_offer_lore_once_per_run_with_the_trace_shape(
     client: TestClient,
-    semantic_embedder: _KeywordEmbedder,  # noqa: F811
+    seeded_story: tuple[KeywordEmbedder, int],
 ) -> None:
     """read_file and present_resource results carry lore; a run never repeats one."""
     created = create_text(client, "/notes/clock.md", "The old clock and the seed tin.")
@@ -255,8 +271,9 @@ def test_tool_results_offer_lore_once_per_run_with_the_trace_shape(
     first_lore = results[0]["data"]["lore"]
     assert first_lore, "the first read surfaces the companion's own memory"
     for item in first_lore:
-        assert set(item) == {"id", "weight", "text", "moment"}
+        assert set(item) == {"id", "title", "weight", "story", "text", "moment"}
         assert item["moment"] == "topical"
+        assert item["story"] is True
     content = results[0]["model"][0]["content"]
     assert content.index("<librarian_memories") > content.index("clock")
     offered = _offered_ids(turn)
@@ -273,15 +290,15 @@ def test_frozen_persona_carries_configured_rules_and_versions(client: TestClient
     section = system["data"]["sections"][-1]["content"]
     assert section.index(PERSONA_RULES) < section.index(EQUAL_ADDRESS_RULE)
     assert section.endswith(EQUAL_ADDRESS_RULE)
-    assert system["data"]["prompt_version"] == PROMPT_VERSION == "archive-agent-v32"
+    assert system["data"]["prompt_version"] == PROMPT_VERSION == "archive-agent-v33"
     catalog = client.get("/api/v1/agent/tools").json()
-    assert catalog["tools_version"] == TOOLS_VERSION == "archive-tools-v28"
+    assert catalog["tools_version"] == TOOLS_VERSION == "archive-tools-v29"
 
 
 @pytest.mark.parametrize("disabled", [True])
 def test_no_contributions_without_a_frozen_companion(
     client: TestClient,
-    semantic_embedder: _KeywordEmbedder,  # noqa: F811
+    seeded_story: tuple[KeywordEmbedder, int],
     disabled: bool,
 ) -> None:
     """A conversation started with the companion off gets nothing at any site."""
