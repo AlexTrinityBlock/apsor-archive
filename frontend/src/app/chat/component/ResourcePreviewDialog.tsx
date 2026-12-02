@@ -2,13 +2,14 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 
 import { Badge } from "../../component/Badge";
-import { Icon } from "../../component/Icon";
+import { Icon, type IconName } from "../../component/Icon";
 import { MemoryReferenceCopy } from "../../component/memory/MemoryReferenceCopy";
 import { useGetFile } from "../../generated-apis-types/files/files";
 import { useReadMemory } from "../../generated-apis-types/memories/memories";
@@ -16,6 +17,7 @@ import { useI18n } from "../../i18n";
 import { useScrollLock } from "../../hook/useScrollLock";
 import { formatBytes } from "../../../lib/format";
 import { libraryFileUrl, libraryMemoryUrl } from "../../../lib/library-url";
+import { CitedChunk } from "../../viewer/component/CitedChunk";
 import { FileRenderer } from "../../viewer/component/FileViewer";
 import {
   ViewerErrorState,
@@ -27,6 +29,7 @@ import {
   classifyFile,
   kindLabel,
 } from "../../viewer/component/viewer-utils";
+import { handleTabListKeyDown } from "../tab-keys";
 import { type ResourceMeta } from "../types";
 
 const FOCUSABLE =
@@ -148,14 +151,129 @@ function ResourceDialogShell({
   );
 }
 
-function FileResourceBody({
+type FileTab = "full" | "citations";
+const FILE_TABS: readonly FileTab[] = ["full", "citations"];
+
+/**
+ * The Citations tab: the passage the agent cited (`chunk`), otherwise the text
+ * it read (a grep snippet), otherwise a short note.
+ */
+function CitationsPanel({
   fileId,
   chunk,
+  excerpt,
+}: {
+  readonly fileId: number;
+  readonly chunk: number | null;
+  readonly excerpt: string | null;
+}) {
+  const { t } = useI18n();
+  if (chunk !== null) {
+    return <CitedChunk fileId={fileId} chunk={chunk} />;
+  }
+  if (excerpt !== null) {
+    return (
+      <aside className="viewer-citation" aria-label={t("chat.resource.readExcerpt")}>
+        <div className="viewer-citation__head">
+          <span className="eyebrow">
+            <Icon name="quote" size={13} /> {t("chat.resource.readExcerpt")}
+          </span>
+        </div>
+        <pre className="viewer-citation__text">{excerpt}</pre>
+      </aside>
+    );
+  }
+  return <p className="chat-resource-modal__empty">{t("chat.resource.noCitation")}</p>;
+}
+
+/**
+ * A presented file in two tabs: Full text (the default, the whole rendered
+ * file) and Citations (the cited passage). The full renderer stays mounted
+ * while Citations is open, so switching back never reloads the document.
+ */
+function FileResourceTabs({
+  fileId,
+  chunk,
+  excerpt,
   fallbackTitle,
   thumbnail,
 }: {
   readonly fileId: number;
   readonly chunk: number | null;
+  readonly excerpt: string | null;
+  readonly fallbackTitle: string | null;
+  readonly thumbnail: ThumbnailInfo | null;
+}) {
+  const { t } = useI18n();
+  const [tab, setTab] = useState<FileTab>("full");
+  const baseId = useId();
+  const tabId = (value: FileTab) => `${baseId}-tab-${value}`;
+  const panelId = (value: FileTab) => `${baseId}-panel-${value}`;
+  const labels: Record<FileTab, string> = {
+    full: t("chat.resource.fullTextTab"),
+    citations: t("chat.resource.citationsTab"),
+  };
+  const icons: Record<FileTab, IconName> = { full: "file", citations: "quote" };
+
+  return (
+    <>
+      <div
+        className="tabs tabs--light chat-resource-modal__tabs"
+        role="tablist"
+        aria-label={t("chat.resource.tabsAria")}
+        onKeyDown={(event) => handleTabListKeyDown(event, FILE_TABS, tab, setTab, tabId)}
+      >
+        {FILE_TABS.map((value) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            id={tabId(value)}
+            aria-controls={panelId(value)}
+            aria-selected={tab === value}
+            tabIndex={tab === value ? 0 : -1}
+            className={tab === value ? "tab is-active" : "tab"}
+            onClick={() => setTab(value)}
+          >
+            <Icon name={icons[value]} size={12} />
+            {labels[value]}
+          </button>
+        ))}
+      </div>
+      <div
+        role="tabpanel"
+        id={panelId("full")}
+        aria-labelledby={tabId("full")}
+        className="chat-resource-modal__panel"
+        hidden={tab !== "full"}
+      >
+        <FileResourceBody
+          fileId={fileId}
+          fallbackTitle={fallbackTitle}
+          thumbnail={thumbnail}
+        />
+      </div>
+      {tab === "citations" ? (
+        <div
+          role="tabpanel"
+          id={panelId("citations")}
+          aria-labelledby={tabId("citations")}
+          className="chat-resource-modal__panel"
+          tabIndex={0}
+        >
+          <CitationsPanel fileId={fileId} chunk={chunk} excerpt={excerpt} />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function FileResourceBody({
+  fileId,
+  fallbackTitle,
+  thumbnail,
+}: {
+  readonly fileId: number;
   readonly fallbackTitle: string | null;
   readonly thumbnail: ThumbnailInfo | null;
 }) {
@@ -182,7 +300,8 @@ function FileResourceBody({
     );
   }
 
-  return <FileRenderer file={query.data} chunk={chunk} />;
+  // The cited passage lives in its own tab, so the full text starts at the top.
+  return <FileRenderer file={query.data} />;
 }
 
 function MemoryResourceBody({
@@ -322,9 +441,11 @@ export function ResourcePreviewDialog({
       }
       onClose={onClose}
     >
-      <FileResourceBody
+      <FileResourceTabs
+        key={`${resource.resourceId}:${resource.chunk ?? ""}`}
         fileId={resource.resourceId}
         chunk={resource.chunk}
+        excerpt={resource.excerpt}
         fallbackTitle={resource.title}
         thumbnail={resource.thumbnail}
       />

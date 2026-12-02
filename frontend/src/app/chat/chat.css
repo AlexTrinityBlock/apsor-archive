@@ -2242,6 +2242,34 @@
   position: static;
 }
 
+/* The text read_file showed, as a small paper sheet, for a file whose
+   thumbnail is not ready yet. The box is fixed so loading never shifts. */
+.chat-resource__thumb--text {
+  display: block;
+  width: min(420px, 100%);
+  height: 200px;
+  margin-inline: auto;
+  padding: 16px 18px;
+  text-align: start;
+  background: var(--paper);
+  border: 0.7px solid var(--mono-grid);
+  border-radius: 2px;
+  box-shadow: 0 10px 24px -20px rgba(20, 20, 20, 0.65);
+}
+
+.chat-resource__text-sheet {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 9;
+  line-clamp: 9;
+}
+
 /* A fixed-aspect frame: the inline aspect-ratio (4:3, or the thumbnail's own
    ratio) reserves the final size before anything loads. */
 .chat-resource__thumb--image {
@@ -2537,8 +2565,44 @@
 .chat-resource-modal__stage > .viewer-pdf,
 .chat-resource-modal__stage > .viewer-docx,
 .chat-resource-modal__stage > .viewer-image,
-.chat-resource-modal__stage > .viewer-xlsx {
+.chat-resource-modal__stage > .viewer-xlsx,
+.chat-resource-modal__panel > .viewer-text,
+.chat-resource-modal__panel > .viewer-pdf,
+.chat-resource-modal__panel > .viewer-docx,
+.chat-resource-modal__panel > .viewer-image,
+.chat-resource-modal__panel > .viewer-xlsx {
   width: 100%;
+}
+
+/* Full text / Citations: the tab strip sits above the panels. */
+.chat-resource-modal__tabs {
+  align-self: flex-start;
+}
+
+.chat-resource-modal__panel {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.chat-resource-modal__panel[hidden] {
+  display: none;
+}
+
+.chat-resource-modal__panel:focus-visible {
+  outline: 2px solid var(--accent-moss);
+  outline-offset: 3px;
+}
+
+.chat-resource-modal__empty {
+  margin: 0;
+  padding: 18px;
+  color: var(--mono-muted);
+  font-size: 12.5px;
+  background: var(--mono-card-bg);
+  border: 0.7px dashed var(--mono-grid);
+  border-radius: 5px;
 }
 
 .chat-resource-memory {

@@ -9,7 +9,9 @@ from types import SimpleNamespace
 from typing import Any, Literal
 
 import pytest
+from docx import Document
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 from PIL import Image, ImageDraw
 from pypdf import PdfWriter
 from sqlalchemy import Engine, text
@@ -17,13 +19,19 @@ from sqlalchemy import Engine, text
 from app.module.agent.service.tool_registry import AgentToolRegistry
 from app.module.knowledge.dependencies import build_thumbnail_backfill
 from app.module.knowledge.domain.thumbnail_domain import (
+    GENERATOR_VERSION,
+    THUMBNAIL_EXTENSIONS,
     THUMBNAIL_MAX_EDGE,
     RenderedThumbnail,
     ThumbnailRenderError,
+    markdown_snapshot_lines,
+    mask_env_line,
+    plain_snapshot_lines,
     thumbnail_version,
 )
 from app.module.knowledge.protocol.vision_extractor_protocol import VisionDocument
 from app.module.knowledge.schema.file_schema import FileSchema
+from app.module.knowledge.service.file_service import ALLOWED_EXTENSIONS
 from app.module.knowledge.service.thumbnail_renderer import render_thumbnail
 from tests.conftest import UserClient, rls_connection
 from tests.helpers import build_pptx_deck
@@ -212,37 +220,159 @@ def test_office_files_use_their_embedded_preview(
         "height": 192,
     }
 
+    # Without an embedded preview the first slide is drawn as a snapshot.
     without_preview = _upload(
         client,
         "/slides/plain.pptx",
         _office_package(build_pptx_deck(), preview=False),
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     )
-    assert without_preview["thumbnail"] is None
+    snapshot = without_preview["thumbnail"]
+    assert snapshot is not None
+    assert snapshot["width"] == THUMBNAIL_MAX_EDGE
+    assert snapshot["height"] < snapshot["width"]
     rows = _thumbnail_rows(owner_engine)
-    assert rows[int(without_preview["id"])]["status"] == "none"
+    assert rows[int(without_preview["id"])]["status"] == "ready"
+    assert rows[int(without_preview["id"])]["generator_version"] == GENERATOR_VERSION
 
 
-def test_blank_embedded_office_preview_falls_back_to_the_client(
+def test_blank_embedded_office_preview_falls_back_to_a_snapshot(
     client: TestClient,
     owner_engine: Engine,
 ) -> None:
     # python-docx/python-pptx templates and some exporters embed a plain white
-    # placeholder; a blank card is worse than letting the browser render page 1.
+    # placeholder; a blank card is worse than the drawn first slide.
     blank = _upload(
         client,
         "/slides/blank-preview.pptx",
         _office_package(build_pptx_deck(), preview=True, blank=True),
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     )
-    assert blank["thumbnail"] is None
-    assert _thumbnail_rows(owner_engine)[int(blank["id"])]["status"] == "none"
+    assert blank["thumbnail"] is not None
+    assert blank["thumbnail"]["width"] == THUMBNAIL_MAX_EDGE
+    assert _thumbnail_rows(owner_engine)[int(blank["id"])]["status"] == "ready"
 
 
-def test_text_files_have_no_thumbnail(client: TestClient, owner_engine: Engine) -> None:
+def _xlsx() -> bytes:
+    workbook = Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.append(["Month", "Income", "Spend"])
+    for month in range(1, 13):
+        sheet.append([f"2026-{month:02d}", 1000 * month, 400 * month])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def _docx() -> bytes:
+    document = Document()
+    document.add_heading("Trip report", 0)
+    document.add_paragraph("We walked along the river and saw the old houses.")
+    buffer = io.BytesIO()
+    document.save(buffer)
+    # python-docx embeds a blank placeholder preview, so the snapshot is drawn.
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("path", "data", "mime_type", "portrait"),
+    [
+        ("/notes/plain.txt", b"Plain text notes.\nSecond line.", "text/plain", True),
+        (
+            "/notes/recipes.md",
+            "# Recipes 食譜\n\n- flour\n- water\n\n> Knead well.".encode(),
+            "text/markdown",
+            True,
+        ),
+        ("/data/config.json", b'{"name": "apsor", "items": [1, 2]}', "application/json", True),
+        ("/data/table.csv", b"name,age\nAda,36\nAlan,41\n", "text/csv", False),
+        (
+            "/data/budget.xlsx",
+            _xlsx(),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            False,
+        ),
+        (
+            "/docs/trip.docx",
+            _docx(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            True,
+        ),
+    ],
+    ids=["txt", "md", "json", "csv", "xlsx", "docx"],
+)
+def test_text_and_table_formats_get_a_snapshot(
+    client: TestClient,
+    path: str,
+    data: bytes,
+    mime_type: str,
+    portrait: bool,
+) -> None:
+    file = _upload(client, path, data, mime_type)
+    thumbnail = file["thumbnail"]
+    assert thumbnail is not None, path
+    assert max(thumbnail["width"], thumbnail["height"]) == THUMBNAIL_MAX_EDGE
+    assert (thumbnail["height"] > thumbnail["width"]) is portrait
+
+    image = client.get(f"/api/v1/files/{file['id']}/thumbnail")
+    assert image.status_code == 200
+    assert image.headers["content-type"] == "image/webp"
+    assert len(image.content) <= 12 * 1024
+    decoded = Image.open(io.BytesIO(image.content))
+    assert decoded.format == "WEBP"
+    # Something was drawn: a snapshot is never a blank sheet.
+    low, high = decoded.convert("L").getextrema()
+    assert isinstance(low, int) and isinstance(high, int)
+    assert high - low > 60
+
+
+def test_every_ingestible_format_is_a_thumbnail_candidate() -> None:
+    assert ALLOWED_EXTENSIONS <= THUMBNAIL_EXTENSIONS
+
+
+def test_markdown_snapshot_keeps_structure_and_drops_markup() -> None:
+    lines = markdown_snapshot_lines(
+        "---\ntitle: hidden\n---\n# Title\n\n\n\nSee **[docs](http://x)**.\n"
+        "- item\n  - nested\n> quote\n```\ncode()\n```\n---\n|a|b|\n|---|---|\n"
+    )
+    assert [(line.text, line.style, line.indent) for line in lines] == [
+        ("Title", "title", 0),
+        ("", "body", 0),
+        ("See docs.", "body", 0),
+        ("• item", "body", 1),
+        ("• nested", "body", 2),
+        ("quote", "quote", 0),
+        ("code()", "code", 0),
+        ("", "rule", 0),
+        ("a   b", "body", 0),
+    ]
+
+
+def test_env_snapshot_never_shows_values() -> None:
+    assert mask_env_line("API_KEY=sk-secret") == "API_KEY=" + "•" * 6
+    assert mask_env_line("EMPTY=") == "EMPTY="
+    assert mask_env_line("# comment = kept") == "# comment = kept"
+    lines = plain_snapshot_lines("A=1\nB=two\n\n", mask_values=True)
+    assert [line.text for line in lines] == ["A=" + "•" * 6, "B=" + "•" * 6]
+    assert render_thumbnail(b"TOKEN=abc123\n", ".env") is not None
+
+
+def test_binary_text_file_records_a_failure_not_a_picture() -> None:
+    with pytest.raises(ThumbnailRenderError) as raised:
+        render_thumbnail(b"\x00\x01binary", ".txt")
+    assert raised.value.code == "text_binary"
+
+
+def test_missing_thumbnail_is_a_404(client: TestClient, owner_engine: Engine) -> None:
+    def nothing(data: bytes, extension: str) -> RenderedThumbnail | None:
+        del data, extension
+        return None
+
+    client.app.state.thumbnail_renderer = nothing
     file = _upload(client, "/notes/plain.txt", b"Plain text notes.", "text/plain")
     assert file["thumbnail"] is None
-    assert int(file["id"]) not in _thumbnail_rows(owner_engine)
+    assert _thumbnail_rows(owner_engine)[int(file["id"])]["status"] == "none"
 
     missing = client.get(f"/api/v1/files/{file['id']}/thumbnail")
     assert missing.status_code == 404
@@ -334,21 +464,52 @@ def test_backfill_restores_missing_thumbnails_for_every_account(
     member.client.app.state.vision_extractor = _FakeVisionExtractor()
     mine = _upload(client, "/photos/mine.png", _png(400, 300), "image/png")
     theirs = _upload(member.client, "/photos/theirs.png", _png(300, 400), "image/png")
-    notes = _upload(client, "/notes/skip.txt", b"Not visual.", "text/plain")
+    notes = _upload(client, "/notes/now-visual.txt", b"Text gets a snapshot.", "text/plain")
     with owner_engine.begin() as connection:
         connection.execute(text("DELETE FROM file_thumbnail"))
 
     backfill = build_thumbnail_backfill(client.app.state, client.app.state.db)
-    assert client.portal.call(backfill.count_candidates) == 2
-    assert client.portal.call(backfill.drain) == 2
+    assert client.portal.call(backfill.count_candidates) == 3
+    assert client.portal.call(backfill.drain) == 3
     rows = _thumbnail_rows(owner_engine)
     assert rows[int(mine["id"])]["status"] == "ready"
     assert rows[int(theirs["id"])]["status"] == "ready"
-    assert int(notes["id"]) not in rows
+    assert rows[int(notes["id"])]["status"] == "ready"
     assert client.portal.call(backfill.drain) == 0
 
     restored = client.get(f"/api/v1/files/{mine['id']}").json()["thumbnail"]
     assert restored is not None
+
+
+@pytest.mark.usefixtures("vision")
+def test_backfill_renders_older_empty_rows_but_keeps_older_pictures(
+    client: TestClient,
+    owner_engine: Engine,
+) -> None:
+    renderer = _CountingRenderer()
+    client.app.state.thumbnail_renderer = renderer
+    photo = _upload(client, "/photos/kept.png", _png(200, 100), "image/png")
+    sheet = _upload(client, "/data/old.csv", b"a,b\n1,2\n", "text/csv")
+    # Simulate generator 2: the photo was ready, the CSV had no picture.
+    with owner_engine.begin() as connection:
+        connection.execute(text("UPDATE file_thumbnail SET generator_version = 2"))
+        connection.execute(
+            text(
+                "UPDATE file_thumbnail SET status = 'none', data = NULL, sha256 = NULL, "
+                "width = NULL, height = NULL WHERE file_id = :id"
+            ),
+            {"id": int(sheet["id"])},
+        )
+    calls = renderer.calls
+    backfill = build_thumbnail_backfill(client.app.state, client.app.state.db)
+    assert client.portal.call(backfill.count_candidates) == 1
+    assert client.portal.call(backfill.drain) == 1
+    assert renderer.calls == calls + 1
+    rows = _thumbnail_rows(owner_engine)
+    assert rows[int(sheet["id"])]["status"] == "ready"
+    assert rows[int(sheet["id"])]["generator_version"] == GENERATOR_VERSION
+    assert rows[int(photo["id"])]["generator_version"] == 2
+    assert client.portal.call(backfill.count_candidates) == 0
 
 
 @pytest.mark.usefixtures("vision")

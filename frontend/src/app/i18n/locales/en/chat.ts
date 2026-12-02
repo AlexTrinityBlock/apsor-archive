@@ -470,6 +470,12 @@ export const chat = {
     previewError: "The resource could not be opened",
     openInLibrary: "Open in library",
     updatedAt: "updated {time}",
+    tabsAria: "Preview views",
+    fullTextTab: "Full text",
+    citationsTab: "Citations",
+    noCitation: "The agent did not cite a passage of this file.",
+    readExcerpt: "What the agent read",
+    textPreviewAria: "Text preview",
   },
   markdown: {
     imageOmitted: "Image omitted from the transcript",

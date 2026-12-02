@@ -1085,6 +1085,36 @@ def test_show_user_file_emits_the_viewer_card(client: TestClient) -> None:
     assert _tool_entry(plain)["data"].get("resource") is None
 
 
+def test_show_user_file_card_carries_the_text_it_read(client: TestClient) -> None:
+    created = create_text(
+        client,
+        "/notes/plum.md",
+        "# Plum tree\n\nWe planted the plum tree by the gate in March.",
+    )
+    file_id = int(str(created["id"]))
+    fake, body = _view_turn(
+        client, _conversation(client), {"file_id": file_id, "show_user_file": True}
+    )
+    resource = _tool_entry(body)["data"]["resource"]
+    assert resource["excerpt"] == "# Plum tree We planted the plum tree by the gate in March."
+    # Markdown has a drawn snapshot, so the card can paint a picture too.
+    assert resource["thumbnail"] is not None
+    tool = _tool_message(fake.requests[1].messages, "call_img")
+    text = tool["content"][0]["text"] if isinstance(tool["content"], list) else tool["content"]
+    shown = text[text.index("<shown_to_user") :]
+    assert "excerpt" not in shown and "plum tree by the gate" not in shown
+
+    # A grep card previews its first matching snippet.
+    _, grep_body = _view_turn(
+        client,
+        _conversation(client),
+        {"file_id": file_id, "grep": "gate", "show_user_file": True},
+    )
+    grep_resource = _tool_entry(grep_body)["data"]["resource"]
+    assert "gate" in grep_resource["excerpt"]
+    assert grep_resource["chunk"] is None
+
+
 def test_show_user_memory_emits_the_memory_card(client: TestClient) -> None:
     memory = create_memory(client, "We planted the plum tree.", "2025-03-01T10:00:00+00:00")
     memory_id = int(memory["memory"]["memory_id"] if "memory" in memory else memory["memory_id"])
