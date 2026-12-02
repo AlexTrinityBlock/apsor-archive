@@ -723,6 +723,10 @@ export const core = {
     login_throttled:
       "Too many sign-in attempts. Wait a moment and try again.",
     rate_limited: "Too many requests. Wait a moment and try again.",
+    avatar_unsupported: "Upload a PNG, JPEG, WebP, GIF, or AVIF image.",
+    avatar_too_large: "The avatar image is too large. Use a file up to 10 MB.",
+    avatar_not_found: "Avatar not found.",
+    avatar_storage_unavailable: "Avatar storage is unavailable right now. Try again later.",
     agent_not_configured:
       "The agent is not configured yet. Add an AI provider in Settings.",
     agent_conversation_busy:

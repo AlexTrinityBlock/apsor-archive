@@ -7,6 +7,7 @@ from datetime import timedelta
 from typing import cast
 
 from app.module.auth.domain.auth_domain import AuthDomain
+from app.module.auth.domain.avatar_domain import avatar_version
 from app.module.auth.exception.domain_error import (
     AccountDisabledError,
     AccountNotFoundError,
@@ -97,6 +98,7 @@ class AuthService:
             must_change_password=user.must_change_password,
             created_at=user.created_at,
             last_login_at=user.last_login_at,
+            avatar_version=avatar_version(user.avatar_sha256),
         )
 
     @staticmethod

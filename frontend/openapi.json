@@ -184,6 +184,17 @@
       "AccountSchema": {
         "description": "One account row without any credential material.",
         "properties": {
+          "avatar_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Version"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -2309,6 +2320,20 @@
           "file"
         ],
         "title": "Body_uploadFileAsync",
+        "type": "object"
+      },
+      "Body_uploadUserAvatar": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_uploadUserAvatar",
         "type": "object"
       },
       "ChangePasswordSchema": {
@@ -10954,6 +10979,27 @@
         "title": "TimelineSkipSchema",
         "type": "object"
       },
+      "UserAvatarSchema": {
+        "description": "The signed-in account's avatar version after an upload.",
+        "properties": {
+          "avatar_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Version"
+          }
+        },
+        "required": [
+          "avatar_version"
+        ],
+        "title": "UserAvatarSchema",
+        "type": "object"
+      },
       "UserProfileCardInputSchema": {
         "additionalProperties": false,
         "description": "One card in a full profile replacement.",
@@ -11063,6 +11109,17 @@
       },
       "UserSchema": {
         "properties": {
+          "avatar_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Version"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -15999,6 +16056,61 @@
           }
         },
         "summary": "Update Profile",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/profile/avatar": {
+      "delete": {
+        "description": "Remove the signed-in account's avatar; the UI falls back to initials.",
+        "operationId": "deleteUserAvatar",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Delete User Avatar",
+        "tags": [
+          "auth"
+        ]
+      },
+      "put": {
+        "description": "Replace the signed-in account's avatar.\n\nPNG, JPEG, WebP, GIF (first frame), and AVIF are identified from the bytes\nand re-encoded as a metadata-free, center-cropped 256 px square WebP. An\nupload over the limit is ``413 avatar_too_large``; anything that does not\ndecode is ``422 avatar_unsupported``.",
+        "operationId": "uploadUserAvatar",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_uploadUserAvatar"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserAvatarSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload User Avatar",
         "tags": [
           "auth"
         ]
@@ -21202,6 +21314,70 @@
         "summary": "Search Users",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/v1/users/{user_id}/avatar": {
+      "get": {
+        "description": "Stream an avatar to its owner or root with a strong ETag.\n\nA request whose ``v`` matches the current version may be cached for a\nyear, because a new avatar always has a new version; any other request\nrevalidates. Missing and hidden avatars are both ``404 avatar_not_found``.",
+        "operationId": "getUserAvatar",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "V"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The account's avatar as a square WebP."
+          },
+          "304": {
+            "description": "The cached avatar is still current."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get User Avatar",
+        "tags": [
+          "auth"
         ]
       }
     }

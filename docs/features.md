@@ -1096,6 +1096,23 @@ zero state. Usage is counted per agent run and rolled up by a database trigger,
 so the card stays a cheap root-only list read rather than a cross-account
 conversation scan.
 
+**Avatars.** Every account can upload, replace, or remove its own avatar on
+**User profile**. The server identifies PNG, JPEG, WebP, GIF (first frame), and
+AVIF from the bytes (never the file name or content type), rejects anything
+else or anything over 10 MiB, applies the EXIF orientation, strips every
+metadata block, center-crops a square, and re-encodes it as a 256 px WebP of
+roughly 24 KB or less. The bytes go through the storage router, so an R2 or S3
+deployment keeps them in the same private bucket under
+`users/{user_id}/avatars/{random}.webp`; `app_user` stores only the key, the
+backend, and the SHA-256. Replacing or removing an avatar deletes the previous
+object (best effort; a failed delete is logged). `GET
+/api/v1/users/{user_id}/avatar?v=` streams the image through the API with a
+strong ETag and a year-long private cache when `v` matches; there is no public
+or presigned bucket URL. Only the account itself and root (account management)
+may read it; any other caller gets `404 avatar_not_found`. The footer identity,
+your chat turns, the Accounts cards, and the root user switcher show the
+avatar and fall back to initials.
+
 Each card also summarizes the account's model assignment. Root opens **Model**
 next to the token quotas to assign the primary and auxiliary endpoints, their
 free-text model and effort, and the optional context budget, or to reset both
@@ -1148,6 +1165,9 @@ username stays immutable.
 | `GET` | `/api/v1/auth/me` | Current account (requires a session) |
 | `GET` | `/api/v1/auth/profile` | Display name plus every ordered profile card |
 | `PUT` | `/api/v1/auth/profile` | Replace the display name and all cards atomically |
+| `PUT` | `/api/v1/auth/profile/avatar` | Upload or replace the signed-in account's avatar (multipart `file`) |
+| `DELETE` | `/api/v1/auth/profile/avatar` | Remove the signed-in account's avatar |
+| `GET` | `/api/v1/users/{user_id}/avatar?v=` | Stream an avatar to its owner or root |
 | `GET` | `/api/v1/accounts` | List every account, root first (root only) |
 | `POST` | `/api/v1/accounts` | Create a normal account and return a one-time temporary password (root only) |
 | `POST` | `/api/v1/accounts/{user_id}/disable` | Disable an account and revoke its sessions (root only) |

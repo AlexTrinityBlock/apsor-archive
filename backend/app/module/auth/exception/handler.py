@@ -5,6 +5,10 @@ from app.module.auth.exception.domain_error import (
     AccountNotFoundError,
     AccountNotImpersonatableError,
     AuthenticationRequiredError,
+    AvatarNotFoundError,
+    AvatarStorageError,
+    AvatarTooLargeError,
+    AvatarUnsupportedError,
     CannotDisableRootError,
     CannotImpersonateRootError,
     CannotImpersonateSelfError,
@@ -64,3 +68,7 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(PasswordMismatchError, 422, "password_mismatch")
     ExceptionRegistry.register(LoginThrottledError, 429, "login_throttled")
     ExceptionRegistry.register(InvalidDirectoryQueryError, 422, "invalid_directory_query")
+    ExceptionRegistry.register(AvatarUnsupportedError, 422, "avatar_unsupported")
+    ExceptionRegistry.register(AvatarTooLargeError, 413, "avatar_too_large")
+    ExceptionRegistry.register(AvatarNotFoundError, 404, "avatar_not_found")
+    ExceptionRegistry.register(AvatarStorageError, 503, "avatar_storage_unavailable")

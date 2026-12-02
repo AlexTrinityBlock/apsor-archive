@@ -210,6 +210,36 @@ class UserRepository:
         await self.session.flush()
         return user
 
+    async def lock_by_id(self, user_id: int) -> AppUserModel | None:
+        """Read an account row with ``FOR UPDATE`` so avatar swaps serialize."""
+        return (
+            await self.session.execute(
+                select(AppUserModel)
+                .where(AppUserModel.id == user_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+
+    async def update_avatar(
+        self,
+        user: AppUserModel,
+        *,
+        storage_backend: str | None,
+        storage_key: str | None,
+        sha256: str | None,
+        now: datetime,
+    ) -> AppUserModel:
+        """Point the account at a new avatar object, or clear it with all NULLs."""
+        user.avatar_storage_backend = storage_backend
+        user.avatar_storage_key = storage_key
+        user.avatar_sha256 = sha256
+        user.avatar_updated_at = None if storage_key is None else now
+        user.updated_at = now
+        self.session.add(user)
+        await self.session.flush()
+        return user
+
     async def update_quota(
         self,
         user: AppUserModel,

@@ -13,6 +13,7 @@ import type { UserRole } from './userRole';
  * One account row without any credential material.
  */
 export interface AccountSchema {
+  avatar_version?: string | null;
   created_at: string;
   display_name: string | null;
   is_active: boolean;

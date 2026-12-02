@@ -106,6 +106,7 @@ import {
   clearLastChatConversation,
   rememberLastChatConversation,
 } from "./session-storage";
+import { readStoredRailOpen, storeRailOpen } from "./rail-preference";
 import {
   isRecord,
   mergeEntries,
@@ -337,13 +338,23 @@ export function ChatPage() {
     handleKeyDown,
   } = useChatSplit();
 
-  const [drawerPreference, setDrawerPreference] = useState<boolean | null>(null);
-  const drawerOpen = drawerPreference ?? !narrow;
+  // The desktop rail state is remembered per viewer: `/chat` and
+  // `/chat/:id` are separate route elements, so the first send of a new
+  // conversation remounts this page and must not re-open a collapsed rail.
+  // The phone drawer is transient and always starts closed.
+  const [desktopRailOpen, setDesktopRailOpen] = useState(readStoredRailOpen);
+  const [phoneDrawerOpen, setPhoneDrawerOpen] = useState(false);
+  const drawerOpen = narrow ? phoneDrawerOpen : desktopRailOpen;
   const setDrawerOpen = useCallback(
     (value: boolean | ((current: boolean) => boolean)) => {
-      setDrawerPreference((preference) => {
-        const current = preference ?? !narrow;
-        return typeof value === "function" ? value(current) : value;
+      if (narrow) {
+        setPhoneDrawerOpen(value);
+        return;
+      }
+      setDesktopRailOpen((current) => {
+        const next = typeof value === "function" ? value(current) : value;
+        storeRailOpen(next);
+        return next;
       });
     },
     [narrow],

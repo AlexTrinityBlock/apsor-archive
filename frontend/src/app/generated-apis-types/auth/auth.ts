@@ -26,11 +26,14 @@ import type {
 import type {
   AuthResponseSchema,
   AuthStatusSchema,
+  BodyUploadUserAvatar,
   ChangePasswordSchema,
+  GetUserAvatarParams,
   HTTPValidationError,
   LoginSchema,
   SetupSchema,
   StopImpersonationSchema,
+  UserAvatarSchema,
   UserProfileSchema,
   UserProfileUpdateSchema,
   UserSchema
@@ -686,6 +689,161 @@ export const useUpdateUserProfile = <TError = HTTPValidationError,
       > => {
       return useMutation(getUpdateUserProfileMutationOptions(options), queryClient);
     }
+    export const getDeleteUserAvatarUrl = () => {
+
+
+
+
+  return `/api/v1/auth/profile/avatar`
+}
+
+/**
+ * Remove the signed-in account's avatar; the UI falls back to initials.
+ * @summary Delete User Avatar
+ */
+export const deleteUserAvatar = async ( options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getDeleteUserAvatarUrl(),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteUserAvatarMutationKey = () => ['deleteUserAvatar'] as const;
+
+export const getDeleteUserAvatarMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteUserAvatar>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteUserAvatar>>, TError,void, TContext> => {
+
+const mutationKey = getDeleteUserAvatarMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteUserAvatar>>, void> = () => {
+
+
+          return  deleteUserAvatar(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteUserAvatarMutationResult = NonNullable<Awaited<ReturnType<typeof deleteUserAvatar>>>
+
+    export type DeleteUserAvatarMutationError = unknown
+
+
+    /**
+ * @summary Delete User Avatar
+ */
+export const useDeleteUserAvatar = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteUserAvatar>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteUserAvatar>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getDeleteUserAvatarMutationOptions(options), queryClient);
+    }
+    export const getUploadUserAvatarUrl = () => {
+
+
+
+
+  return `/api/v1/auth/profile/avatar`
+}
+
+/**
+ * Replace the signed-in account's avatar.
+ *
+ * PNG, JPEG, WebP, GIF (first frame), and AVIF are identified from the bytes
+ * and re-encoded as a metadata-free, center-cropped 256 px square WebP. An
+ * upload over the limit is ``413 avatar_too_large``; anything that does not
+ * decode is ``422 avatar_unsupported``.
+ * @summary Upload User Avatar
+ */
+export const uploadUserAvatar = async (bodyUploadUserAvatar: BodyUploadUserAvatar, options?: Parameters<typeof apiFetch>[1]): Promise<UserAvatarSchema> => {
+    const formData = new FormData();
+formData.append(`file`, bodyUploadUserAvatar.file);
+
+  return apiFetch<UserAvatarSchema>(getUploadUserAvatarUrl(),
+  {
+    ...options,
+    method: 'PUT'
+    ,
+    body: formData
+  }
+);}
+
+
+
+
+
+export const getUploadUserAvatarMutationKey = () => ['uploadUserAvatar'] as const;
+
+export const getUploadUserAvatarMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadUserAvatar>>, TError,UploadUserAvatarMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof uploadUserAvatar>>, TError,UploadUserAvatarMutationVariables, TContext> => {
+
+const mutationKey = getUploadUserAvatarMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof uploadUserAvatar>>, UploadUserAvatarMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  uploadUserAvatar(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UploadUserAvatarMutationResult = NonNullable<Awaited<ReturnType<typeof uploadUserAvatar>>>
+    export type UploadUserAvatarMutationBody = BodyUploadUserAvatar
+    export type UploadUserAvatarMutationError = HTTPValidationError
+    export type UploadUserAvatarMutationVariables = {data: BodyUploadUserAvatar}
+
+    /**
+ * @summary Upload User Avatar
+ */
+export const useUploadUserAvatar = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadUserAvatar>>, TError,UploadUserAvatarMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof uploadUserAvatar>>,
+        TError,
+        UploadUserAvatarMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUploadUserAvatarMutationOptions(options), queryClient);
+    }
     export const getSetupAccountUrl = () => {
 
 
@@ -864,6 +1022,126 @@ export function useGetAuthStatus<TData = Awaited<ReturnType<typeof getAuthStatus
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetAuthStatusQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getGetUserAvatarUrl = (userId: number,
+    params?: GetUserAvatarParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/users/${userId}/avatar?${stringifiedParams}` : `/api/v1/users/${userId}/avatar`
+}
+
+/**
+ * Stream an avatar to its owner or root with a strong ETag.
+ *
+ * A request whose ``v`` matches the current version may be cached for a
+ * year, because a new avatar always has a new version; any other request
+ * revalidates. Missing and hidden avatars are both ``404 avatar_not_found``.
+ * @summary Get User Avatar
+ */
+export const getUserAvatar = async (userId: number,
+    params?: GetUserAvatarParams, options?: Parameters<typeof apiFetch>[1]): Promise<Blob> => {
+
+  return apiFetch<Blob>(getGetUserAvatarUrl(userId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetUserAvatarQueryKey = (userId: number,
+    params?: GetUserAvatarParams,) => {
+    return [
+    `/api/v1/users/${userId}/avatar`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetUserAvatarQueryOptions = <TData = Awaited<ReturnType<typeof getUserAvatar>>, TError = void | HTTPValidationError>(userId: number,
+    params?: GetUserAvatarParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserAvatar>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetUserAvatarQueryKey(userId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getUserAvatar>>> = ({ signal }) => getUserAvatar(userId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: userId !== null && userId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getUserAvatar>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetUserAvatarQueryResult = NonNullable<Awaited<ReturnType<typeof getUserAvatar>>>
+export type GetUserAvatarQueryError = void | HTTPValidationError
+
+
+export function useGetUserAvatar<TData = Awaited<ReturnType<typeof getUserAvatar>>, TError = void | HTTPValidationError>(
+ userId: number,
+    params: undefined |  GetUserAvatarParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserAvatar>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getUserAvatar>>,
+          TError,
+          Awaited<ReturnType<typeof getUserAvatar>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetUserAvatar<TData = Awaited<ReturnType<typeof getUserAvatar>>, TError = void | HTTPValidationError>(
+ userId: number,
+    params?: GetUserAvatarParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserAvatar>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getUserAvatar>>,
+          TError,
+          Awaited<ReturnType<typeof getUserAvatar>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetUserAvatar<TData = Awaited<ReturnType<typeof getUserAvatar>>, TError = void | HTTPValidationError>(
+ userId: number,
+    params?: GetUserAvatarParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserAvatar>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get User Avatar
+ */
+
+export function useGetUserAvatar<TData = Awaited<ReturnType<typeof getUserAvatar>>, TError = void | HTTPValidationError>(
+ userId: number,
+    params?: GetUserAvatarParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserAvatar>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetUserAvatarQueryOptions(userId,params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
