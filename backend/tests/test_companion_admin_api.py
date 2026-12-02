@@ -89,35 +89,32 @@ def test_global_content_endpoints(client: TestClient) -> None:
     reset = _ok(client.post(f"{ADMIN}/presets/vellum/text/reset", params={"locale": "en"}))
     assert not reset["admin_modified"] and reset["persona"] != changed["persona"]
 
-    lore = _ok(client.get(f"{ADMIN}/lore", params={"preset": "vellum", "weight": "heart"}))
-    assert lore and all(item["weight"] == "heart" for item in lore)
-    key = lore[0]["fragment_key"]
-    edited = _ok(
-        client.patch(
-            f"{ADMIN}/lore/vellum/{key}", json={"text": "A new rare memory.", "locale": "en"}
-        )
-    )
-    assert edited["admin_modified"] and edited["text"] == "A new rare memory." and edited["id"] > 0
-    assert _ok(client.post(f"{ADMIN}/lore/vellum/{key}/retire"))["retired"]
-    restored = _ok(client.post(f"{ADMIN}/lore/vellum/{key}/reset"))
-    assert not restored["retired"] and restored["text"] != "A new rare memory."
+    # The central story: global story memories root edits in place.
     created = _ok(
         client.post(
-            f"{ADMIN}/lore",
-            json={
-                "preset_id": "quill",
-                "fragment_key": "quill-admin-1",
-                "weight": "everyday",
-                "themes": ["ink"],
-                "refs": [],
-                "text": "An admin-written memory.",
-            },
+            f"{ADMIN}/story-memories",
+            json={"preset_id": "quill", "locale": "en", "content": "An admin-written memory."},
         ),
         201,
     )
-    assert created["fragment_key"] == "quill-admin-1"
-    searched = _ok(client.get(f"{ADMIN}/lore", params={"q": "admin-written"}))
-    assert [item["fragment_key"] for item in searched] == ["quill-admin-1"]
+    assert created["title"].startswith("Quill — ") and created["status"] == "active"
+    listed = _ok(client.get(f"{ADMIN}/story-memories", params={"preset": "quill"}))
+    assert [item["memory_id"] for item in listed] == [created["memory_id"]]
+    assert _ok(client.get(f"{ADMIN}/story-memories", params={"preset": "vellum"})) == []
+    edited = _ok(
+        client.patch(
+            f"{ADMIN}/story-memories/{created['memory_id']}",
+            json={"content": "A rewritten memory.", "title": "Quill — Rewritten"},
+        )
+    )
+    assert edited["content"] == "A rewritten memory." and edited["title"] == "Quill — Rewritten"
+    retired = _ok(client.post(f"{ADMIN}/story-memories/{created['memory_id']}/retire"))
+    assert retired["status"] == "deprecated"
+    assert _ok(client.get(f"{ADMIN}/story-memories", params={"preset": "quill"})) == []
+    restored = _ok(client.post(f"{ADMIN}/story-memories/{created['memory_id']}/retire"))
+    assert restored["status"] == "active"
+    # The retired per-preset lore routes are gone.
+    assert client.get(f"{ADMIN}/lore").status_code == 404
 
     docs = _ok(client.get(f"{ADMIN}/world-docs"))
     assert any(doc["doc_key"] == "bible" for doc in docs)
@@ -258,20 +255,9 @@ def test_per_user_policy_progress_and_overrides(
     )
 
     ref = "preset:vellum"
-    fragments = _ok(client.get(f"{ADMIN}/users/{uid}/companions/{ref}/fragments"))
-    # Nothing is locked: every memory is either told or not yet, whatever its weight.
-    assert "unlocked_tiers" not in fragments
-    states = {f["state"] for f in fragments["fragments"]}
-    assert states == {"untold"}
-    assert {f["weight"] for f in fragments["fragments"]} == {"everyday", "past", "heart"}
-    first_key = next(f["key"] for f in fragments["fragments"] if f["weight"] == "everyday")
-    told = _ok(
-        client.put(
-            f"{ADMIN}/users/{uid}/companions/{ref}/progress",
-            json={"fragment_key": first_key, "told": True},
-        )
-    )
-    assert next(f for f in told["fragments"] if f["key"] == first_key)["state"] == "told"
+    # Per-account fragments, told progress, and lore overrides are retired.
+    assert client.get(f"{ADMIN}/users/{uid}/companions/{ref}/fragments").status_code == 404
+    assert client.get(f"{ADMIN}/users/{uid}/companions/{ref}/lore-overrides").status_code == 404
     bond = _ok(
         client.patch(f"{ADMIN}/users/{uid}/companions/{ref}/bond", json={"completed_runs": 25})
     )
@@ -292,32 +278,6 @@ def test_per_user_policy_progress_and_overrides(
     assert (
         _ok(client.post(f"{ADMIN}/users/{uid}/companions/{ref}/persona/reset"))["persona"] is None
     )
-
-    _ok(
-        client.put(
-            f"{ADMIN}/users/{uid}/companions/{ref}/lore-overrides",
-            json={"fragment_key": first_key, "action": "hide"},
-        )
-    )
-    _ok(
-        client.put(
-            f"{ADMIN}/users/{uid}/companions/{ref}/lore-overrides",
-            json={
-                "fragment_key": "admin-extra",
-                "action": "add",
-                "weight": "everyday",
-                "text": "Only for this account.",
-            },
-        )
-    )
-    overrides = _ok(client.get(f"{ADMIN}/users/{uid}/companions/{ref}/lore-overrides"))
-    assert {o["fragment_key"] for o in overrides} == {first_key, "admin-extra"}
-    effective = _ok(client.get(f"{ADMIN}/users/{uid}/companions/{ref}/fragments"))
-    hidden = next(f for f in effective["fragments"] if f["key"] == first_key)
-    assert hidden["hidden_by_admin"]
-    assert any(f["key"] == "admin-extra" and f["origin"] == "admin" for f in effective["fragments"])
-    deleted = client.delete(f"{ADMIN}/users/{uid}/companions/{ref}/lore-overrides/admin-extra")
-    assert deleted.status_code == 204
 
     actions = _access_actions(owner_engine, uid)
     assert {"override", "adjust_progress", "reset_progress"} <= set(actions)

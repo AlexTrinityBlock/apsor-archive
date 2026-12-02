@@ -38,8 +38,6 @@ from app.module.companion.domain.seed_domain import SEED_BUNDLE
 from app.module.companion.model.companion_world_model import (
     CompanionCanonEntityModel,
     CompanionConfigModel,
-    CompanionLoreItemModel,
-    CompanionLoreItemTextModel,
     CompanionPresetModel,
     CompanionPresetTextModel,
     CompanionPromptTemplateModel,
@@ -78,8 +76,6 @@ PRIVATE_TABLES: tuple[str, ...] = (
     "companion",
     "companion_bond",
     "companion_frame",
-    "companion_lore_fragment",
-    "companion_lore_told",
     "companion_preference",
     "companion_story",
     "companion_story_job",
@@ -101,8 +97,6 @@ PRIVATE_TABLES: tuple[str, ...] = (
 COMPANION_ADMIN_TABLES: tuple[str, ...] = (
     "companion_bond",
     "companion_generated_story",
-    "companion_lore_fragment",
-    "companion_lore_told",
     "companion_story",
     "companion_story_job",
 )
@@ -110,7 +104,6 @@ COMPANION_ADMIN_TABLES: tuple[str, ...] = (
 # (``{table}_owner_read`` + ``{table}_companion_admin``).
 ADMIN_MANAGED_PRIVATE_TABLES: tuple[str, ...] = (
     "companion_account_policy",
-    "companion_admin_lore_override",
     "companion_admin_story_override",
     "companion_user_config",
 )
@@ -121,6 +114,11 @@ COMPANION_ADMIN_READ_TABLES: tuple[str, ...] = ("companion", "companion_preferen
 # Archive tables a share recipient may read, SELECT-only, under the
 # ``app.share_scope = 'recipient'`` marker (``{table}_share_read``).
 SHARE_READ_TABLES: tuple[str, ...] = ("file", "folder")
+# The one shared-read exception besides file shares: the global story memories
+# (``memory.subject = 'story'``, ``user_id IS NULL``) and their chunks and grams
+# are readable by every signed-in account (``{table}_story_read``, SELECT only)
+# and writable only by root (``{table}_story_root_write``).
+STORY_TABLES: tuple[str, ...] = ("chunk", "chunk_ngram", "memory")
 # ``file_share`` is owner-managed plus a recipient read of rows addressed to them.
 SHARE_RECIPIENT_TABLES: tuple[str, ...] = ("file_share",)
 GLOBAL_TABLES: tuple[str, ...] = (
@@ -128,8 +126,6 @@ GLOBAL_TABLES: tuple[str, ...] = (
     "chat_provider_config",
     "companion_canon_entity",
     "companion_config",
-    "companion_lore_item",
-    "companion_lore_item_text",
     "companion_preset",
     "companion_preset_text",
     "companion_prompt_template",
@@ -466,6 +462,25 @@ def _verify_policies(connection: Connection) -> None:
                 and "app.user_id" in (read["qual"] or ""),
                 f"{table}_recipient_read must be scoped to the recipient",
             )
+        if table in STORY_TABLES:
+            extra = {f"{table}_story_read", f"{table}_story_root_write"}
+            story_read = policies.get(f"{table}_story_read")
+            _require(story_read is not None, f"{table}_story_read is missing")
+            assert story_read is not None
+            _require(story_read["cmd"] == "SELECT", f"{table}_story_read must be SELECT")
+            _require(
+                "user_id IS NULL" in (story_read["qual"] or "")
+                and "app.user_id" in (story_read["qual"] or ""),
+                f"{table}_story_read must expose only signed-in reads of ownerless rows",
+            )
+            story_write = policies.get(f"{table}_story_root_write")
+            _require(story_write is not None, f"{table}_story_root_write is missing")
+            assert story_write is not None
+            for clause in (story_write["qual"] or "", story_write["with_check"] or ""):
+                _require(
+                    "user_id IS NULL" in clause and "'root'" in clause,
+                    f"{table}_story_root_write must be root-only and ownerless rows only",
+                )
         _require(
             set(policies) == {f"{table}_owner", *extra},
             f"{table} must have exactly the {table}_owner policy"
@@ -649,33 +664,17 @@ _COMPANION_SEED_ROWS: list[tuple[Any, list[dict[str, Any]]]] | None = None
 def _companion_seed_rows() -> list[tuple[Any, list[dict[str, Any]]]]:
     """Return the seed bundle as (table, rows) inserts, computed once per session.
 
-    Lore items get explicit ids (the truncation restarted their identity) so
-    the text rows can reference them without a round trip per row.
+    The librarians' lore is not part of it: story memories live in the memory
+    table and tests insert the few they need.
     """
     global _COMPANION_SEED_ROWS
     if _COMPANION_SEED_ROWS is not None:
         return _COMPANION_SEED_ROWS
     bundle = load_seed_bundle()
     rows = bundle.rows
-    item_ids: dict[tuple[str, str], int] = {}
-    items: list[dict[str, Any]] = []
-    for index, row in enumerate(rows["companion_lore_item"], start=1):
-        item_ids[(row["preset_id"], row["fragment_key"])] = index
-        items.append({**row, "id": index})
-    texts = [
-        {
-            "item_id": item_ids[(row["preset_id"], row["fragment_key"])],
-            "locale": row["locale"],
-            "text": row["text"],
-            "seed_hash": row["seed_hash"],
-        }
-        for row in rows["companion_lore_item_text"]
-    ]
     _COMPANION_SEED_ROWS = [
         (CompanionPresetModel.__table__, rows["companion_preset"]),
         (CompanionPresetTextModel.__table__, rows["companion_preset_text"]),
-        (CompanionLoreItemModel.__table__, items),
-        (CompanionLoreItemTextModel.__table__, texts),
         (CompanionCanonEntityModel.__table__, rows["companion_canon_entity"]),
         (CompanionWorldDocModel.__table__, rows["companion_world_doc"]),
         (CompanionPromptTemplateModel.__table__, rows["companion_prompt_template"]),
@@ -700,12 +699,6 @@ def _seed_companion_world(connection: Connection) -> None:
     for table, table_rows in _companion_seed_rows():
         if table_rows:
             connection.execute(table.insert(), table_rows)
-    connection.execute(
-        text(
-            "SELECT setval(pg_get_serial_sequence('companion_lore_item', 'id'), "
-            "(SELECT max(id) FROM companion_lore_item))"
-        )
-    )
 
 
 def _truncate_application_tables(connection: Connection) -> None:
@@ -769,6 +762,9 @@ def settings(tmp_path: Path) -> Settings:
         ingest_worker_enabled=False,
         # Never let a developer .env point tests at a live broker.
         rabbitmq_enabled=False,
+        # Importing the shipped lore as ~2,500 story memories per app start is
+        # too slow for every test; tests that need story memories insert them.
+        story_memory_seed_enabled=False,
     )
 
 

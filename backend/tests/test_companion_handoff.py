@@ -69,7 +69,7 @@ def test_switch_injects_the_new_persona_once_and_stamps_the_new_speaker(
     # The model sees the handoff on that user message.
     sent = _sent_messages(second)
     user_texts = [m["content"] for m in sent if m.get("role") == "user"]
-    assert any("<companion_handoff kind=\"switch\"" in str(text) for text in user_texts)
+    assert any('<companion_handoff kind="switch"' in str(text) for text in user_texts)
 
     # Not repeated on the next turn; the handoff stays in history only once.
     third = _turn(client, conversation_id, "Thanks.", "You are welcome.")
@@ -124,9 +124,7 @@ def test_a_conversation_without_a_companion_is_not_labeled(client: TestClient) -
     _turn(client, conversation_id, "Hello.", "First words.")
     second = _turn(client, conversation_id, "Again.", "Second words.")
     sent = _sent_messages(second)
-    assert [str(m.get("content")) for m in sent if m.get("role") == "assistant"] == [
-        "First words."
-    ]
+    assert [str(m.get("content")) for m in sent if m.get("role") == "assistant"] == ["First words."]
 
 
 def test_disabling_the_companion_hands_off_to_the_plain_assistant(client: TestClient) -> None:
@@ -182,9 +180,13 @@ def test_current_companion_prefers_the_latest_switch() -> None:
 
 def test_after_a_switch_her_own_memories_belong_to_the_new_companion(client: TestClient) -> None:
     from app.module.agent.test.fake_chat_generator import tool_call_result
+    from tests.helpers import add_story_memories
 
     conversation_id = _conversation(client)
     _turn(client, conversation_id, "Hello.", "Vellum here.")
+    [maps_id] = add_story_memories(
+        client, [("en", "Atlas — Maps", "I keep the maps of every wing.")]
+    )
     client.patch(PREFERENCE, json={"selected": "preset:atlas"})
     generator = FakeChatGenerator(
         [
@@ -208,4 +210,5 @@ def test_after_a_switch_her_own_memories_belong_to_the_new_companion(client: Tes
     )
     story = result["data"].get("lore") or []
     ids = [item["id"] for item in story]
-    assert ids and all(item.startswith("atlas-") for item in ids), result["data"]
+    assert str(maps_id) in ids, result["data"]
+    assert result["data"]["companion"]["name"] == "Atlas"
