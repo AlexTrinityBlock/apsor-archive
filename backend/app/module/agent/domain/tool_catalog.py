@@ -100,7 +100,15 @@ from app.module.agent.domain.tool_args import (
 # memories are read-only; she saves and retires her own memories without
 # asking) and that memories show a number and a title instead of a weight.
 # Conversations frozen earlier get one guidance refresh with the new rules.
-PROMPT_VERSION = "archive-agent-v33"
+# v34 lets every librarian and the plain assistant remember at will: the seeded
+# Instructions line about save_memory now splits by subject (the agent's own
+# memory is saved whenever it wants, with no permission; the person's archive
+# still needs an explicit request and confirmed wording; migration
+# d8f3b6a1c4e7), and the companion persona rules say the approval rule covers
+# only subject "user" and that subject "agent" is accepted even where a frozen
+# save_memory schema does not list it. Librarian conversations frozen earlier
+# get one guidance refresh with the new rules.
+PROMPT_VERSION = "archive-agent-v34"
 # The first prompt version whose frozen guide explains <tool_status>.
 TOOL_STATUS_PROMPT_VERSION = 32
 _PROMPT_VERSION_PREFIX = "archive-agent-v"
