@@ -308,7 +308,19 @@ Persisted `pi.tool-result` entries also carry UI-only `data`: bounded excerpts,
 dimensions, tags, and viewer URLs for the expanded inspector. This payload never
 enters the provider message; the model still sees only the XML tool result.
 
-`save_memory` is a write action. The `save_memory_requires_approval` runtime
+`save_memory` takes `subject`. The default, `"user"`, writes your archive and
+follows the rules below. `"agent"` writes the agent's **own** memory: the same
+memory table, supersession chain, timeline, and search as yours, private to
+your account and shared by every librarian and the plain assistant. It needs no
+request and no approval (the tool description tells the model so), and the
+agent may supersede or retire only the agent memories it added itself. The
+librarians' **story memories** (the central story every account reads in its
+story language) are read-only to everyone but root: a `save_memory` that
+targets one returns the tool error `story_memory_read_only`. Conversations
+frozen before `archive-tools-v29` keep their schema; a call without `subject`
+always means `"user"`.
+
+A `"user"` save is a write action. The `save_memory_requires_approval` runtime
 setting (default `true`, editable in **Settings → Agent runtime → Tool
 execution**) controls how it is authorized:
 
@@ -333,7 +345,10 @@ resulting receipt after a write.
 
 Additional surfaces: `POST /api/v1/files` (multimodal intake), `POST
 /api/v1/files/text`, `DELETE /api/v1/files/{file_id}`, `GET /api/v1/paths`,
-`GET /api/v1/memories`, `POST /api/v1/memories`,
+`GET /api/v1/memories`, `POST /api/v1/memories` (both, and the edit,
+retire, and read routes below, take `?subject=user|agent`; `agent` lists the
+agent's own memories together with the read-only story memories, each marked
+`subject` and `is_story`),
 `PATCH /api/v1/memories/{memory_id}` (edit text; the title is regenerated),
 `POST /api/v1/memories/{memory_id}/deprecate` (retire directly with an optional
 `reason`), `GET /api/v1/memories/{memory_id}/related` and

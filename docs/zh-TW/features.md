@@ -240,7 +240,16 @@ grep 會被拒絕。工具步驟會列出命中的訊息及其 id 與對話標�
 使用、有大小上限的摘錄、維度、標籤與檢視器 URL。此酬載永遠不會進入供應商
 訊息；模型仍然只看到 XML 工具結果。
 
-`save_memory` 是寫入動作。`save_memory_requires_approval` 執行階段設定
+`save_memory` 接受 `subject`。預設的 `"user"` 寫入你的典藏，並遵循下列規則。
+`"agent"` 寫入代理 **自己的** 記憶：和你的記憶相同的記憶表、取代鏈、時間線與
+搜尋，只屬於你的帳號，並由每位圖書館員與一般助理共用。它不需要請求也不需要
+核准（工具說明會告訴模型這一點），且代理只能取代或汰除自己新增的代理記憶。
+圖書館員的 **故事記憶**（每個帳號以自己的故事語言讀取的中央故事）除了 root
+之外對所有人都是唯讀的：以 `save_memory` 指向其中一筆會傳回工具錯誤
+`story_memory_read_only`。在 `archive-tools-v29` 之前凍結的對話保留原本的
+結構描述；未帶 `subject` 的呼叫一律代表 `"user"`。
+
+`"user"` 儲存是寫入動作。`save_memory_requires_approval` 執行階段設定
 （預設 `true`，可在 **設定 → 代理執行階段 → 工具執行** 中編輯）控制其
 授權方式：
 
@@ -262,7 +271,9 @@ grep 會被拒絕。工具步驟會列出命中的訊息及其 id 與對話標�
 
 其他介面：`POST /api/v1/files`（多模態匯入）、`POST
 /api/v1/files/text`、`DELETE /api/v1/files/{file_id}`、`GET /api/v1/paths`、
-`GET /api/v1/memories`、`POST /api/v1/memories`、
+`GET /api/v1/memories`、`POST /api/v1/memories`（這兩者以及下列的編輯、
+汰除與讀取路由都接受 `?subject=user|agent`；`agent` 會列出代理自己的記憶，
+連同唯讀的故事記憶，每筆都標有 `subject` 與 `is_story`）、
 `PATCH /api/v1/memories/{memory_id}`（編輯文字；標題會重新產生）、
 `POST /api/v1/memories/{memory_id}/deprecate`（以可選的 `reason` 直接
 汰除）、`GET /api/v1/memories/{memory_id}/related` 與
