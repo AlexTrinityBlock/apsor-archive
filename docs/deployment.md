@@ -44,9 +44,16 @@ Both start the same way:
    docker compose up -d --build
    ```
 
-4. Open the address in your browser and create the root account. The root
-   account then adds everyone else from **Accounts** and an AI provider from
-   **Settings**.
+4. Print the first root password, open the address in your browser, and sign
+   in as `root`. You choose a new password right away. Root then adds everyone
+   else from **Accounts** and an AI provider from **Settings**.
+
+   ```bash
+   docker compose exec api apsor-archive show-initial-root-password
+   ```
+
+   See [Root account](#root-account) for the details and for resetting a lost
+   root password.
 
 ### What the setup wizard does
 
@@ -67,7 +74,8 @@ with RustFS); add `--dev` for a development `.env`.
 
 With a tunnel, point its public hostname at **HTTP `caddy:80`**, then open
 `https://$APSOR_PUBLIC_HOST`. Put `APSOR_PUBLIC_HOST` in `.env` so restarts keep
-the host matcher. The first visit asks you to create the root account. The root
+the host matcher. The first start creates the `root` account with a random
+password (see [Root account](#root-account)). The root
 can then create normal accounts from **Accounts**; each new account receives a
 one-time temporary password and must change it at first sign-in. A new account
 also inherits the deployment's primary chat endpoint and model, so chat and
@@ -223,6 +231,45 @@ Open `http://localhost:8080` (or `http://<that name>:8080`). The override
 session cookie work over plain HTTP. Set `APSOR_LOCAL_PORT` in `.env` to use a
 different port. Use the Cloudflare Tunnel for anything reachable from the
 internet.
+
+### Root account
+
+On the first start, when no root account exists, the API creates one named
+`root` with a random password and writes that password to
+`./data/initial-root-password` (`/data/initial-root-password` inside the
+container, mode `0600`). The log names only the file, never the password. Print
+it with:
+
+```bash
+docker compose exec api apsor-archive show-initial-root-password
+# or on the host: sudo cat data/initial-root-password
+```
+
+Sign in as `root` with that password. The archive asks for a new password
+before anything else opens, and the file is deleted as soon as root changes
+it. `APSOR_ROOT_USERNAME` picks another name for the first root, and
+`APSOR_ROOT_AUTO_INIT=false` turns the automatic creation off so the browser
+setup form asks for the root account instead. `docker compose exec api
+apsor-archive init-root` does the same initialization by hand and prints the
+password once; it refuses when root already exists.
+
+If the root password is lost, reset it from the host:
+
+```bash
+docker compose exec api apsor-archive reset-root-password
+```
+
+The command prints a new random password once on standard output (status
+messages go to standard error, and nothing reaches a log), forces a change at
+the next sign-in, signs root out of every browser, ends every impersonation
+session root started, and re-enables root if it was disabled. Add
+`--username <name>` to rename root at the same time. To choose the password
+yourself, use `--password-stdin` (it prompts twice on a terminal or reads one
+line from a pipe); a chosen password must have at least 10 characters and is
+not forced to change. Run `apsor-archive reset-root-password --help` for the
+full list. Failed sign-in attempts are throttled in the API process memory; if
+root was throttled, the lock clears after the five-minute login window or with
+`docker compose restart api`.
 
 ### Updating
 

@@ -762,6 +762,9 @@ def settings(tmp_path: Path) -> Settings:
         ingest_worker_enabled=False,
         # Never let a developer .env point tests at a live broker.
         rabbitmq_enabled=False,
+        # Tests create root through the setup form; the first-run auto-init has
+        # its own tests that opt back in.
+        root_auto_init=False,
         # Importing the shipped lore as ~2,500 story memories per app start is
         # too slow for every test; tests that need story memories insert them.
         story_memory_seed_enabled=False,

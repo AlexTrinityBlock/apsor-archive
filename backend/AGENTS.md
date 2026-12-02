@@ -25,6 +25,7 @@ Serve the Apsor Archive API and the committed SPA, process asynchronous ingest j
 
 - `app/main.py` — application factory, lifespan resources, middleware, router mounting, SPA fallback.
 - `app/cli.py` / `app/worker.py` — `apsor-archive` API and worker entrypoints.
+- `app/root_cli.py` — host-side `reset-root-password`, `init-root`, and `show-initial-root-password` commands; first-run root auto-init lives in `module/auth/dependencies.py` and is called from `bootstrap.py`.
 - `app/bootstrap.py` — process state and background loops shared by the API lifespan and the worker.
 - `app/dependency/auth.py` — authenticated, stateless (SSE), and root-only guards used by protected routers.
 - `app/infrastructure/database/session.py` — engine, session factory, RLS helpers (`public_session`, `user_session`, `system_session`, `maintenance_session`, `commit_and_reapply`), and the request transaction boundary.

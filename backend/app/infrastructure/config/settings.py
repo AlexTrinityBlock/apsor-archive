@@ -274,6 +274,13 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     login_attempt_limit: int = 10
     login_window_minutes: int = 5
+    # First-run root initialization. When no root account exists at startup,
+    # the API (or the worker) creates one named ``root_username`` with a random
+    # password, forces a change at first sign-in, and writes the password to
+    # ``<data_dir>/initial-root-password`` (mode 0600). Disable it to keep the
+    # web setup form as the only way to create root.
+    root_auto_init: bool = True
+    root_username: str = "root"
 
     @field_validator("storage_backend", mode="before")
     @classmethod

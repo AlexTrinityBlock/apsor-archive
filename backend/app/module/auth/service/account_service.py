@@ -57,7 +57,7 @@ _TEMPORARY_PASSWORD_GROUPS = (
 _TEMPORARY_PASSWORD_ALPHABET = "".join(_TEMPORARY_PASSWORD_GROUPS)
 
 
-def _generate_temporary_password() -> str:
+def generate_temporary_password() -> str:
     """Build a 20-character password that satisfies the local login policy.
 
     One character from every class is placed first, the remainder is drawn from
@@ -171,7 +171,7 @@ class AccountService:
         if await self.user_repository.get_by_username(username) is not None:
             raise UsernameTakenError(username)
 
-        temporary_password = _generate_temporary_password()
+        temporary_password = generate_temporary_password()
         default_chat = (
             await self.chat_defaults.primary_endpoint() if self.chat_defaults is not None else None
         )
@@ -228,7 +228,7 @@ class AccountService:
         if user.id == actor_user_id:
             raise ForbiddenError("Use the password change endpoint for your own account.")
 
-        temporary_password = _generate_temporary_password()
+        temporary_password = generate_temporary_password()
         now = utcnow()
         user = await self.user_repository.update_password(
             user,

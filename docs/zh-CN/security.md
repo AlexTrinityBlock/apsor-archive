@@ -4,9 +4,15 @@
 
 ## 安全与隐私
 
-- 在暴露服务之前完成首次运行设置。在没有任何账户时，
-  `/api/v1/auth/setup` 按设计是公开的；在创建 root 账户之前，不要
-  让全新实例可通过 tunnel 访问。
+- 默认情况下，首次启动会以随机密码创建 `root`，因此公开的设置表单从一开始就
+  是关闭的。该密码只会写入权限为 `0600` 的文件 `data/initial-root-password`，
+  绝不写入日志；首次登录时必须更改，更改后该文件即被删除。若设置
+  `APSOR_ROOT_AUTO_INIT=false`，在没有任何账户时 `/api/v1/auth/setup` 仍是
+  公开的；请先完成设置，再让此类实例可通过 tunnel 访问。
+- 任何能运行 `docker compose exec api apsor-archive reset-root-password` 的人
+  都能接管 root：该命令会替换 root 的密码，让 root 的所有会话以及 root 发起的
+  模拟会话登出，并只打印一次新密码。因此在宿主机上操作容器的权限等同于 root，
+  就像获取数据库凭据一样。
 - 一个 root 加上普通账户保护档案。密码使用 Argon2 哈希；会话令牌在
   `user_session` 中只存储为 SHA-256 哈希。cookie 是 HttpOnly、
   SameSite=Lax，并在 `APSOR_COOKIE_SECURE=true` 时启用 Secure。

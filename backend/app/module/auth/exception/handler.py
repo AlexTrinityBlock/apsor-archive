@@ -22,6 +22,7 @@ from app.module.auth.exception.domain_error import (
     NotImpersonatingError,
     PasswordChangeRequiredError,
     PasswordMismatchError,
+    RootAccountMissingError,
     SetupAlreadyCompleteError,
     UsernameTakenError,
     WeakPasswordError,
@@ -38,6 +39,7 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(ForbiddenError, 403, "forbidden")
     ExceptionRegistry.register(AccountNotFoundError, 404, "account_not_found")
     ExceptionRegistry.register(SetupAlreadyCompleteError, 409, "setup_already_complete")
+    ExceptionRegistry.register(RootAccountMissingError, 404, "root_account_missing")
     ExceptionRegistry.register(UsernameTakenError, 409, "username_taken")
     ExceptionRegistry.register(CannotDisableRootError, 409, "cannot_disable_root")
     ExceptionRegistry.register(LastRootProtectedError, 409, "last_root_protected")
