@@ -16,7 +16,11 @@ from collections.abc import Mapping, Sequence
 from datetime import timedelta
 
 from app.module.knowledge.domain.chunking_domain import ChunkDraft
-from app.module.knowledge.exception.domain_error import InvalidQueryError, MemoryNotFoundError
+from app.module.knowledge.exception.domain_error import (
+    InvalidQueryError,
+    MemoryNotFoundError,
+    StoryMemoryTitleTakenError,
+)
 from app.module.knowledge.model.chunk_model import SOURCE_STORY_MEMORY
 from app.module.knowledge.model.memory_model import (
     MEMORY_ACTIVE,
@@ -46,6 +50,17 @@ def story_memory_title(name: str, text: str) -> str:
     if len(compact) > room:
         snippet = compact[: max(1, room - 1)].rstrip() + "…"
     return (prefix + snippet)[:STORY_TITLE_LIMIT] or "Untitled memory"
+
+
+def _unique_title(title: str, taken: set[str]) -> str:
+    """Return ``title`` within the limit, suffixed `` (n)`` while it is taken."""
+    candidate = title[:STORY_TITLE_LIMIT]
+    suffix = 2
+    while candidate in taken:
+        tail = f" ({suffix})"
+        candidate = title[: STORY_TITLE_LIMIT - len(tail)] + tail
+        suffix += 1
+    return candidate
 
 
 class StoryMemoryService:
@@ -95,7 +110,19 @@ class StoryMemoryService:
             await self.repository.list(locale=self._locale(locale), title_prefix=title_prefix)
         )
 
+    async def _require_free_title(
+        self,
+        locale: str,
+        title: str,
+        memory_id: int | None = None,
+    ) -> None:
+        existing = await self.repository.find_title(locale, title)
+        if existing is not None and existing.id != memory_id:
+            raise StoryMemoryTitleTakenError(title)
+
     async def create(self, *, locale: str, title: str, content: str) -> MemorySchema:
+        title = title[:STORY_TITLE_LIMIT]
+        await self._require_free_title(self._locale(locale), title)
         last = await self.repository.last_time(self._locale(locale))
         now = utcnow()
         memory = await self.repository.add(
@@ -127,6 +154,8 @@ class StoryMemoryService:
     ) -> MemorySchema:
         memory = await self._require(memory_id)
         if title is not None:
+            assert memory.locale is not None
+            await self._require_free_title(memory.locale, title[:STORY_TITLE_LIMIT], memory.id)
             memory.title = title[:STORY_TITLE_LIMIT]
         if content is not None and content != memory.content:
             memory.content = content
@@ -156,7 +185,9 @@ class StoryMemoryService:
             memory.deprecated_at = None
             memory.deprecated_reason = None
             memory.superseded_by_id = None
-            await self.chunk_repository.mark_source_current(SOURCE_STORY_MEMORY, memory.id)
+            # Only the newest chunk set is the current text; reviving every old
+            # chunk would bring back the texts earlier edits replaced.
+            await self.chunk_repository.mark_latest_source_current(SOURCE_STORY_MEMORY, memory.id)
         await self.repository.save(memory)
         return MemoryService._to_schema(memory)
 
@@ -166,16 +197,24 @@ class StoryMemoryService:
         Rows keep the given order on the timeline. Their text and n-grams are
         indexed now; the embedding backfill fills the vectors.
         """
+        # API and worker may both start at once: the transaction-scoped lock
+        # makes the second one wait, then see the first one's rows.
+        await self.repository.lock_seed()
         if await self.repository.count() > 0:
             return 0
         now = utcnow()
         sources: list[tuple[str, int, list[ChunkDraft]]] = []
         for locale, items in stories.items():
             self._locale(locale)
-            for index, (title, content) in enumerate(items):
+            titles: set[str] = set()
+            for index, (raw_title, content) in enumerate(items):
+                # Titles are unique per locale; a repeat gets a numeric suffix
+                # (as in the migration) so no passage is lost.
+                title = _unique_title(raw_title, titles)
+                titles.add(title)
                 memory = await self.repository.add(
                     MemoryModel(
-                        title=title[:STORY_TITLE_LIMIT],
+                        title=title,
                         content=content,
                         status=MEMORY_ACTIVE,
                         supersedes_ids=[],

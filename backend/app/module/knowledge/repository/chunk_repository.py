@@ -37,7 +37,11 @@ from app.module.knowledge.domain.vector_recall_domain import (
     prepare_query,
     recall_margin,
 )
-from app.module.knowledge.model.chunk_model import SOURCE_FILE, ChunkModel
+from app.module.knowledge.model.chunk_model import (
+    AGENT_POOL_SOURCE_KINDS,
+    SOURCE_FILE,
+    ChunkModel,
+)
 from app.module.knowledge.model.ngram_model import ChunkNgramModel
 from app.module.knowledge.protocol.chunk_repository_protocol import (
     TextCandidate,
@@ -130,6 +134,35 @@ class ChunkRepository:
                 ChunkModel.source_kind == source_kind,
                 ChunkModel.source_id == source_id,
                 ChunkModel.rebuild_job_id.is_(None),
+            )
+            .values(is_current=True, updated_at=func.now())
+        )
+
+    async def mark_latest_source_current(self, source_kind: str, source_id: int) -> None:
+        """Make only the newest chunk of each ordinal of one source current again.
+
+        A restore must not revive the chunks earlier edits replaced: an edit
+        inserts a new chunk set and retires the old one, so the newest row per
+        ``chunk_index`` is the indexed form of the source's current text.
+        """
+        newest = (
+            select(func.max(ChunkModel.id))
+            .where(
+                ChunkModel.user_id == self.user_id,
+                ChunkModel.source_kind == source_kind,
+                ChunkModel.source_id == source_id,
+                ChunkModel.rebuild_job_id.is_(None),
+            )
+            .group_by(ChunkModel.chunk_index)
+        )
+        await self.session.execute(
+            update(ChunkModel)
+            .where(
+                ChunkModel.user_id == self.user_id,
+                ChunkModel.source_kind == source_kind,
+                ChunkModel.source_id == source_id,
+                ChunkModel.is_current.is_(False),
+                ChunkModel.id.in_(newest),
             )
             .values(is_current=True, updated_at=func.now())
         )
@@ -467,9 +500,11 @@ class ChunkRepository:
         return list((await self.session.execute(statement)).scalars().all())
 
     async def count_current(self) -> int:
+        """Count this owner's current archive chunks (never the agent pool)."""
         statement = select(func.count(ChunkModel.id)).where(
             ChunkModel.user_id == self.user_id,
             ChunkModel.is_current.is_(True),
+            ChunkModel.source_kind.not_in(AGENT_POOL_SOURCE_KINDS),
         )
         return int((await self.session.execute(statement)).scalar_one())
 

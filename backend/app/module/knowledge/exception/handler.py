@@ -45,6 +45,7 @@ from app.module.knowledge.exception.domain_error import (
     ShareRecipientInvalidError,
     SpreadsheetArchiveTooLargeError,
     StoryMemoryReadOnlyError,
+    StoryMemoryTitleTakenError,
     SummaryNotEnoughMemoriesError,
     SummaryNotFoundError,
     TooManyChunksError,
@@ -88,6 +89,7 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(MemoryAlreadyDeprecatedError, 409, "memory_already_deprecated")
     ExceptionRegistry.register(MemorySupersedeTargetError, 409, "memory_supersede_target_invalid")
     ExceptionRegistry.register(StoryMemoryReadOnlyError, 403, "story_memory_read_only")
+    ExceptionRegistry.register(StoryMemoryTitleTakenError, 409, "story_memory_title_taken")
     ExceptionRegistry.register(SummaryNotEnoughMemoriesError, 422, "not_enough_memories")
     ExceptionRegistry.register(AiNotConfiguredError, 503, "ai_not_configured")
     ExceptionRegistry.register(AiProviderError, 502, "ai_provider_error")

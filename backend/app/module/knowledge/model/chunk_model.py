@@ -38,6 +38,8 @@ SOURCE_HISTORY = "history"
 # its owner, from ever seeing either pool.
 SOURCE_AGENT_MEMORY = "agent_memory"
 SOURCE_STORY_MEMORY = "story_memory"
+# The agent's own pool; every archive count and search leaves these out.
+AGENT_POOL_SOURCE_KINDS = (SOURCE_AGENT_MEMORY, SOURCE_STORY_MEMORY)
 SOURCE_KINDS = (
     SOURCE_FILE,
     SOURCE_MEMORY,

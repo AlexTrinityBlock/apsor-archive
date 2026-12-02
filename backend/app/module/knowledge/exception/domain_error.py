@@ -151,6 +151,13 @@ class StoryMemoryReadOnlyError(KnowledgeError):
         )
 
 
+class StoryMemoryTitleTakenError(KnowledgeError):
+    """Story memory titles are unique per locale (the seed's natural key)."""
+
+    def __init__(self, title: str) -> None:
+        super().__init__(f"A story memory titled {title!r} already exists in this language.")
+
+
 class MemorySupersedeTargetError(KnowledgeError):
     def __init__(self, memory_id: int) -> None:
         super().__init__(f"Memory {memory_id} cannot be superseded.")

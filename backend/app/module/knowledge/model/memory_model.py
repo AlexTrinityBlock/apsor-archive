@@ -89,6 +89,16 @@ class MemoryModel(Base):
             "memory_time",
             postgresql_where=text("subject = 'story' AND deleted_at IS NULL"),
         ),
+        # Backstop for the story seed: one live story memory per title and
+        # locale (titles are "<librarian> — <first words>", unique per locale
+        # in the shipped lore).
+        Index(
+            "ux_memory_story_locale_title",
+            "locale",
+            "title",
+            unique=True,
+            postgresql_where=text("subject = 'story' AND deleted_at IS NULL"),
+        ),
         Index("ix_memory_superseded_by", "superseded_by_id"),
         Index("ix_memory_supersedes_ids", "supersedes_ids", postgresql_using="gin"),
         CheckConstraint("status IN ('active', 'deprecated')", name="status_valid"),
