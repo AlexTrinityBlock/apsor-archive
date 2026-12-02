@@ -1,28 +1,28 @@
-"""The ``scope="self"`` mode of the archive tools: the librarian's own memories.
+"""The ``scope="self"`` mode of the archive tools: the agent's own memories.
 
 ``search_knowledge``, ``read_timeline``, ``read_memory``, and ``history_message``
-take ``scope``. ``"archive"`` (the default) is the archive exactly as before;
-``"self"`` reads everything that is the current librarian's own, in one pool
-with no categories to choose between:
+take ``scope``. ``"archive"`` (the default) is the person's archive exactly as
+before; ``"self"`` reads the agent's own memory instead, the mirror image of
+the person's memories:
 
-- all of her lore (her life, her wing, the other librarians, the Archive, and
-  the world she has read about),
-- the life stories written for this person (in any locale),
-- her own past replies to this person (the replies stamped with her ref).
+- the account's **agent memory pool**: the memories the agent wrote itself
+  (``save_memory`` with ``subject="agent"``) and the **story memories** of the
+  account's story language (the librarians' central story, read-only). Every
+  librarian of the account and the plain assistant share this one pool. It is
+  the same memory table, supersession chain, timeline, and hybrid search as
+  the person's memories, filtered to the pool in SQL;
+- while a librarian speaks: the life stories written for this person and her
+  own past replies to this person.
 
-Every self tool reaches all of it. ``search_knowledge`` ranks her memories and
-her replies with a lexical lane and a vector lane fused by reciprocal rank.
-``read_timeline`` pages through every memory in timeline order and lists her
-replies in the date window. ``read_memory`` and ``history_message`` both open
-anything of hers by the id a self result shows: a memory id (``vellum-012``) or
-a past reply's number. ``history_message`` ``grep`` finds words in her own past
-replies only.
+``search_knowledge`` ranks the pool (lexical + vector, fused) and her replies.
+``read_timeline`` pages through the pool in timeline order and lists her
+replies in the date window. ``read_memory`` opens a pool memory by its number
+(with neighbours and its supersession chain) or a life story by its id;
+``history_message`` opens one of her past replies (``grep`` finds words in
+them).
 
-Self results never carry citation labels (no ``kind="file"`` sources, no
-``[history:id]``): they are her memories, never archive evidence. Every element
-says whose memory it is (``owner``) or who said it (``said_by`` plus ``own``),
-with its weight and, when known, its Archive era and years; results are ordered
-for a linear read.
+Self results never carry citation labels (no ``[memory:id]``, no
+``[history:id]``): they are the agent's own memories, never archive evidence.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -46,8 +46,12 @@ from app.module.agent.protocol.companion_protocol import (
     CompanionOwnMemoriesProtocol,
     OwnMemory,
 )
-from app.module.agent.protocol.tool_service_protocol import AgentToolServices
+from app.module.agent.protocol.tool_service_protocol import (
+    AgentMemoryPoolToolProtocol,
+    AgentToolServices,
+)
 from app.module.knowledge.exception.domain_error import KnowledgeError
+from app.module.knowledge.schema.memory_schema import MemorySchema
 from app.shared.text.overlap import overlap_scores, rrf_fuse
 from app.shared.text_grep import GREP_MAX_MATCHES
 from app.shared.time import utcnow
@@ -55,14 +59,16 @@ from app.shared.time import utcnow
 SELF_SCOPE = "self"
 # Fixed, content-free note on every self result (deterministic bytes).
 SELF_SCOPE_NOTE = (
-    "These are your own memories as the librarian, all of them together, not "
-    "the person's archive. They carry no citation labels; never cite them as "
-    "sources. If what you need is not here, look again with other words or read "
-    "your timeline before you decide that you do not remember it."
+    "These are your own memories, not the person's archive: the memories you "
+    "saved yourself, the story memories of the librarians (read-only), and, "
+    "while a librarian speaks, the life stories written for this person and her "
+    "own past replies. They carry no citation labels; never cite them as sources. "
+    "If what you need is not here, look again with other words or read your "
+    "timeline before you decide that you do not remember it."
 )
+PLAIN_OWNER = "the archive assistant"
 LIFE_STORY_WRITTEN_FOR = "this person"
 SELF_SEARCH_MAX_RESULTS = 10
-SELF_TIMELINE_MAX_LORE = 50
 SELF_TIMELINE_MAX_REPLIES = 50
 SELF_TIMELINE_PAGE_SIZE = 60
 SELF_TIMELINE_EXCERPT_CHARS = 320
@@ -76,54 +82,74 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def is_self_scope(args: object) -> bool:
-    """Return whether validated tool arguments ask for the librarian's own memories."""
+    """Return whether validated tool arguments ask for the agent's own memories."""
     return getattr(args, "scope", None) == SELF_SCOPE
 
 
-def _memories(services: AgentToolServices) -> CompanionOwnMemoriesProtocol:
-    own = services.companion_memories
-    if own is None:
+def _pool(services: AgentToolServices) -> AgentMemoryPoolToolProtocol:
+    pool = services.agent_memory_pool
+    if pool is None:
         raise AgentSelfScopeUnavailableError()
-    return own
+    return pool
+
+
+def _librarian(services: AgentToolServices) -> CompanionOwnMemoriesProtocol | None:
+    return services.companion_memories
+
+
+def _owner(services: AgentToolServices) -> str:
+    own = _librarian(services)
+    return own.identity.name if own is not None else PLAIN_OWNER
 
 
 def _open(name: str, values: dict[str, object]) -> str:
     return f"<{name}{attributes({k: v for k, v in values.items() if v is not None})}>"
 
 
-def memory_element(
-    memory: OwnMemory,
-    owner: str,
+def agent_memory_element(
+    memory: MemorySchema,
     *,
     limit: int,
     focus: bool = False,
     relation: str | None = None,
 ) -> str:
-    """Render one of her memories with whose it is, its weight, and when it is set."""
+    """Render one memory of the agent pool (its own, or a story memory)."""
     values: dict[str, object] = {
-        "id": memory.id,
-        "weight": memory.weight,
-        "owner": owner,
-        "archive_era": memory.era,
-        "archive_years": memory.years,
+        "id": memory.memory_id,
+        "title": memory.title,
+        "kind": "story" if memory.is_story else "own",
+        "status": memory.status,
+        "time": memory.update_time.isoformat(),
+        "superseded_by": memory.superseded_by_id,
+        "focus": "true" if focus else None,
+        "relation": relation,
     }
-    if memory.written_at is not None:
-        values["written_for"] = LIFE_STORY_WRITTEN_FOR
-        values["written_at"] = memory.written_at.isoformat()
-    if focus:
-        values["focus"] = "true"
-    values["relation"] = relation
-    return (
-        _open("librarian_memory", values)
-        + clipped_text(memory.text, limit)
-        + "</librarian_memory>"
-    )
+    return _open("agent_memory", values) + clipped_text(memory.content, limit) + "</agent_memory>"
+
+
+def life_story_element(
+    story: OwnMemory,
+    owner: str,
+    *,
+    limit: int,
+    focus: bool = False,
+) -> str:
+    """Render one life story written for this person."""
+    values: dict[str, object] = {
+        "id": story.id,
+        "weight": story.weight,
+        "owner": owner,
+        "written_for": LIFE_STORY_WRITTEN_FOR,
+        "written_at": story.written_at.isoformat() if story.written_at else None,
+        "focus": "true" if focus else None,
+    }
+    return _open("life_story", values) + clipped_text(story.text, limit) + "</life_story>"
 
 
 def _said_by(message: HistoryMessage) -> str:
     if message.role == "user":
         return "the person"
-    return message.speaker_name or "the archive assistant"
+    return message.speaker_name or PLAIN_OWNER
 
 
 def reply_element(
@@ -156,14 +182,28 @@ def _preamble(guidance: str) -> str:
     return "".join(parts)
 
 
-def _memory_data(memory: OwnMemory) -> dict[str, Any]:
+async def _guidance(services: AgentToolServices) -> str:
+    own = _librarian(services)
+    return await own.guidance() if own is not None else ""
+
+
+def _memory_data(memory: MemorySchema) -> dict[str, Any]:
     return {
-        "id": memory.id,
-        "weight": memory.weight,
-        "era": memory.era,
-        "years": memory.years,
-        "written_at": memory.written_at.isoformat() if memory.written_at else None,
-        "text": memory.text,
+        "id": memory.memory_id,
+        "title": memory.title,
+        "story": memory.is_story,
+        "status": memory.status,
+        "time": memory.update_time.isoformat(),
+        "text": memory.content,
+    }
+
+
+def _story_data(story: OwnMemory) -> dict[str, Any]:
+    return {
+        "id": story.id,
+        "weight": story.weight,
+        "written_at": story.written_at.isoformat() if story.written_at else None,
+        "text": story.text,
     }
 
 
@@ -176,6 +216,13 @@ def _reply_data(message: HistoryMessage, my_ref: str) -> dict[str, Any]:
         "conversation_id": message.conversation_id,
         "time": message.created_at.isoformat(),
     }
+
+
+def _companion_data(services: AgentToolServices) -> dict[str, Any] | None:
+    own = _librarian(services)
+    if own is None:
+        return None
+    return {"ref": own.identity.ref, "name": own.identity.name}
 
 
 def _aware(value: datetime) -> datetime:
@@ -191,9 +238,7 @@ async def _own_replies_for(
     """Return her own past replies relevant to ``query``, oldest first.
 
     Two lanes are fused by reciprocal rank: the archive's hybrid history lane
-    (lexical and vector over every conversation window, kept to her replies)
-    and a lexical lane over her most recent replies, so her own words are found
-    even when the person's messages fill the history lane.
+    (kept to her replies) and a lexical lane over her most recent replies.
     """
     my_ref = own.identity.ref
     cutoff = await own.said_since()
@@ -237,20 +282,41 @@ async def _own_replies_for(
     return chosen
 
 
+async def _matching_life_stories(
+    own: CompanionOwnMemoriesProtocol,
+    query: str,
+    limit: int,
+) -> list[OwnMemory]:
+    stories = await own.life_stories()
+    if not stories:
+        return []
+    scores = overlap_scores(query, {story.id: story.text for story in stories})
+    chosen = [story for story in stories if scores.get(story.id, 0.0) > 0]
+    chosen.sort(key=lambda story: (-scores[story.id], story.id))
+    return chosen[:limit]
+
+
 async def self_search(
     args: SearchKnowledgeScopedArgs,
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], None]:
-    """Search everything that is hers: memories, life stories, and her own replies."""
-    own = _memories(services)
-    owner = own.identity.name
+    """Search the agent's own memories (and, with a librarian, her life stories and replies)."""
+    pool = _pool(services)
+    own = _librarian(services)
     limit = min(
         args.result_number if args.result_number is not None else DEFAULT_SEARCH_RESULT_NUMBER,
         SELF_SEARCH_MAX_RESULTS,
     )
     query = " ".join(args.query.split())
-    memories = await own.search_own(query, limit=limit, chronological=True)
-    replies = await _own_replies_for(services, own, query, limit)
+    found = await pool.search(query, limit=limit)
+    # A linear read: the best matches, listed in timeline order.
+    memories = sorted(
+        (item.memory for item in found),
+        key=lambda memory: (_aware(memory.update_time), memory.memory_id),
+    )
+    stories = await _matching_life_stories(own, query, limit) if own is not None else []
+    replies = await _own_replies_for(services, own, query, limit) if own is not None else []
+    owner = _owner(services)
     parts = [
         _open(
             "self_memories",
@@ -259,23 +325,29 @@ async def self_search(
                 "owner": owner,
                 "query": query,
                 "memory_count": len(memories),
-                "own_reply_count": len(replies),
+                "life_story_count": len(stories) if own is not None else None,
+                "own_reply_count": len(replies) if own is not None else None,
             },
         ),
-        _preamble(await own.guidance()),
+        _preamble(await _guidance(services)),
     ]
-    parts.extend(memory_element(item, owner, limit=SELF_MEMORY_MAX_CHARS) for item in memories)
-    parts.extend(
-        reply_element(message, own.identity.ref, limit=SELF_REPLY_MAX_CHARS)
-        for message in replies
-    )
+    parts.extend(agent_memory_element(item, limit=SELF_MEMORY_MAX_CHARS) for item in memories)
+    parts.extend(life_story_element(story, owner, limit=SELF_MEMORY_MAX_CHARS) for story in stories)
+    if own is not None:
+        parts.extend(
+            reply_element(message, own.identity.ref, limit=SELF_REPLY_MAX_CHARS)
+            for message in replies
+        )
     parts.append("</self_memories>")
     data = {
         "scope": SELF_SCOPE,
         "query": query,
-        "companion": {"ref": own.identity.ref, "name": owner},
-        "lore": [_memory_data(item) for item in memories],
-        "said": [_reply_data(message, own.identity.ref) for message in replies],
+        "companion": _companion_data(services),
+        "memories": [_memory_data(item) for item in memories],
+        "life_stories": [_story_data(story) for story in stories],
+        "said": [_reply_data(message, own.identity.ref) for message in replies]
+        if own is not None
+        else [],
     }
     return "".join(parts), data, None
 
@@ -291,195 +363,168 @@ async def self_timeline(
     *,
     paged: bool = True,
 ) -> tuple[str, dict[str, Any], None]:
-    """Page through every memory of hers in timeline order, with her replies in the window.
+    """Page through the agent memory pool in timeline order, with replies in the window.
 
-    ``paged`` is the archive-tools-v25 behaviour; conversations frozen on
-    archive-tools-v24 keep :func:`_year_timeline`.
+    ``paged`` is accepted for conversations frozen on archive-tools-v24; every
+    conversation now pages through the pool by ``page``.
     """
-    if not paged:
-        return await _year_timeline(args, services)
-    own = _memories(services)
-    owner = own.identity.name
+    del paged
+    pool = _pool(services)
+    own = _librarian(services)
+    owner = _owner(services)
     start, end = _window(args)
     page_number = args.page or 1
-    page = await own.timeline_page(page=page_number, size=SELF_TIMELINE_PAGE_SIZE)
-    pages = max(1, -(-page.total // SELF_TIMELINE_PAGE_SIZE))
+    memories, total = await pool.page(page=page_number, size=SELF_TIMELINE_PAGE_SIZE)
+    pages = max(1, -(-total // SELF_TIMELINE_PAGE_SIZE))
     first = (page_number - 1) * SELF_TIMELINE_PAGE_SIZE + 1
-    replies = await services.history_service.replies_by(
-        own.identity.ref,
-        start=start,
-        end=end,
-        limit=SELF_TIMELINE_MAX_REPLIES,
-        newest_first=True,
-    )
-    cutoff = await own.said_since()
-    if cutoff is not None:
-        replies = [message for message in replies if _aware(message.created_at) >= _aware(cutoff)]
+    replies: list[HistoryMessage] = []
+    stories: list[OwnMemory] = []
+    if own is not None:
+        replies = await services.history_service.replies_by(
+            own.identity.ref,
+            start=start,
+            end=end,
+            limit=SELF_TIMELINE_MAX_REPLIES,
+            newest_first=True,
+        )
+        cutoff = await own.said_since()
+        if cutoff is not None:
+            replies = [m for m in replies if _aware(m.created_at) >= _aware(cutoff)]
+        stories = [
+            story
+            for story in await own.life_stories()
+            if story.written_at is not None and start <= _aware(story.written_at) < end
+        ]
     memory_attrs: dict[str, object] = {
         "page": page_number,
         "pages": pages,
-        "memory_total": page.total,
-        "listed": len(page.memories),
-        "first_position": first if page.memories else None,
+        "memory_total": total,
+        "listed": len(memories),
+        "first_position": first if memories else None,
         "next_page": page_number + 1 if page_number < pages else None,
     }
-    window_attrs: dict[str, object] = {
-        "window_start": start.isoformat(),
-        "window_end": end.isoformat(),
-        "own_reply_count": len(replies),
-        "replies_truncated": "true" if len(replies) >= SELF_TIMELINE_MAX_REPLIES else "false",
-    }
-    content = (
-        _open("self_timeline", {"scope": SELF_SCOPE, "owner": owner})
-        + _preamble(await own.guidance())
-        + _open("memories", memory_attrs)
-        + "".join(
-            memory_element(item, owner, limit=SELF_TIMELINE_EXCERPT_CHARS)
-            for item in page.memories
+    parts = [
+        _open("self_timeline", {"scope": SELF_SCOPE, "owner": owner}),
+        _preamble(await _guidance(services)),
+        _open("memories", memory_attrs),
+        *(agent_memory_element(item, limit=SELF_TIMELINE_EXCERPT_CHARS) for item in memories),
+        "</memories>",
+    ]
+    if own is not None:
+        window_attrs: dict[str, object] = {
+            "window_start": start.isoformat(),
+            "window_end": end.isoformat(),
+            "life_story_count": len(stories),
+            "own_reply_count": len(replies),
+            "replies_truncated": "true" if len(replies) >= SELF_TIMELINE_MAX_REPLIES else "false",
+        }
+        parts.append(_open("in_window", window_attrs))
+        parts.extend(
+            life_story_element(story, owner, limit=SELF_EXCERPT_CHARS) for story in stories
         )
-        + "</memories>"
-        + _open("past_replies", window_attrs)
-        + "".join(
+        parts.extend(
             reply_element(message, own.identity.ref, limit=SELF_EXCERPT_CHARS)
             for message in replies
         )
-        + "</past_replies>"
-        + "</self_timeline>"
-    )
+        parts.append("</in_window>")
+    parts.append("</self_timeline>")
     data = {
         "scope": SELF_SCOPE,
-        "companion": {"ref": own.identity.ref, "name": owner},
+        "companion": _companion_data(services),
         "range_start": start.isoformat(),
         "range_end": end.isoformat(),
         "page": page_number,
         "pages": pages,
-        "memory_total": page.total,
-        "lore": [_memory_data(item) for item in page.memories],
-        "said": [_reply_data(message, own.identity.ref) for message in replies],
+        "memory_total": total,
+        "memories": [_memory_data(item) for item in memories],
+        "life_stories": [_story_data(story) for story in stories],
+        "said": [_reply_data(message, own.identity.ref) for message in replies]
+        if own is not None
+        else [],
     }
-    return content, data, None
+    return "".join(parts), data, None
 
 
-async def _year_timeline(
-    args: ReadTimelineScopedArgs,
+async def _pool_read(
     services: AgentToolServices,
+    memory_id: int,
+    memory_range: int,
 ) -> tuple[str, dict[str, Any], None]:
-    """The archive-tools-v24 self timeline: lore from an Archive year on, then the window."""
-    own = _memories(services)
-    owner = own.identity.name
-    start, end = _window(args)
-    page = await own.timeline_own(
-        limit=SELF_TIMELINE_MAX_LORE,
-        archive_year_start=args.archive_year_start,
-    )
-    stories = [
-        story
-        for story in await own.life_stories()
-        if story.written_at is not None and start <= _aware(story.written_at) < end
-    ]
-    replies = await services.history_service.replies_by(
-        own.identity.ref,
-        start=start,
-        end=end,
-        limit=SELF_TIMELINE_MAX_REPLIES,
-    )
-    cutoff = await own.said_since()
-    if cutoff is not None:
-        replies = [message for message in replies if message.created_at >= cutoff]
-    dated: list[tuple[datetime, int, str]] = [
-        (_aware(story.written_at or start), 0, memory_element(
-            story, owner, limit=SELF_EXCERPT_CHARS
-        ))
-        for story in stories
-    ]
-    dated.extend(
-        (
-            _aware(message.created_at),
-            message.entry_id,
-            reply_element(message, own.identity.ref, limit=SELF_EXCERPT_CHARS),
-        )
-        for message in replies
-    )
-    dated.sort(key=lambda item: (item[0], item[1]))
-    lore_attrs: dict[str, object] = {
-        "archive_year_start": args.archive_year_start,
-        "lore_total": page.total,
-        "lore_listed": len(page.memories),
-        "lore_truncated": "true" if page.total > len(page.memories) else "false",
-        "next_archive_year_start": page.next_archive_year_start,
-    }
-    window_attrs: dict[str, object] = {
-        "window_start": start.isoformat(),
-        "window_end": end.isoformat(),
-        "dated_memory_count": len(dated),
-    }
+    pool = _pool(services)
+    try:
+        read = await pool.read(memory_id, memory_range=memory_range)
+    except KnowledgeError as exc:
+        raise AgentSelfMemoryNotFoundError(str(memory_id)) from exc
+    chain_ids = [item.memory_id for item in read.chain if item.memory_id != memory_id]
     content = (
-        _open("self_timeline", {"scope": SELF_SCOPE, "owner": owner})
-        + _preamble(await own.guidance())
-        + _open("lore_timeline", lore_attrs)
-        + "".join(
-            memory_element(item, owner, limit=SELF_EXCERPT_CHARS) for item in page.memories
+        _open(
+            "self_memory",
+            {
+                "scope": SELF_SCOPE,
+                "owner": _owner(services),
+                "focus_id": memory_id,
+                "supersedes": ",".join(str(i) for i in read.target.supersedes_ids) or None,
+                "chain": ",".join(str(i) for i in chain_ids) or None,
+            },
         )
-        + "</lore_timeline>"
-        + _open("dated_memories", window_attrs)
-        + "".join(element for _time, _order, element in dated)
-        + "</dated_memories>"
-        + "</self_timeline>"
-    )
-    data = {
-        "scope": SELF_SCOPE,
-        "companion": {"ref": own.identity.ref, "name": owner},
-        "range_start": start.isoformat(),
-        "range_end": end.isoformat(),
-        "lore_total": page.total,
-        "next_archive_year_start": page.next_archive_year_start,
-        "lore": [_memory_data(item) for item in page.memories],
-        "life_stories": [_memory_data(item) for item in stories],
-        "said": [_reply_data(message, own.identity.ref) for message in replies],
-    }
-    return content, data, None
-
-
-async def _memory_read(
-    own: CompanionOwnMemoriesProtocol,
-    memory_id: str,
-    neighbours: int,
-) -> tuple[str, dict[str, Any], None] | None:
-    owner = own.identity.name
-    read = await own.read_own(memory_id, neighbours=neighbours)
-    if read is None:
-        return None
-    content = (
-        _open("self_memory", {"scope": SELF_SCOPE, "owner": owner, "focus_id": memory_id})
-        + _preamble(await own.guidance())
+        + _preamble(await _guidance(services))
         + "".join(
-            memory_element(item, owner, limit=SELF_EXCERPT_CHARS, relation="before")
-            for item in read.before
+            agent_memory_element(item, limit=SELF_EXCERPT_CHARS, relation="before")
+            for item in read.neighbors_before
         )
-        + memory_element(read.target, owner, limit=SELF_MEMORY_MAX_CHARS, focus=True)
+        + agent_memory_element(read.target, limit=SELF_MEMORY_MAX_CHARS, focus=True)
         + "".join(
-            memory_element(item, owner, limit=SELF_EXCERPT_CHARS, relation="after")
-            for item in read.after
+            agent_memory_element(item, limit=SELF_EXCERPT_CHARS, relation="after")
+            for item in read.neighbors_after
         )
         + "</self_memory>"
     )
     data = {
         "scope": SELF_SCOPE,
-        "companion": {"ref": own.identity.ref, "name": owner},
+        "companion": _companion_data(services),
         "memory_id": memory_id,
         "target": _memory_data(read.target),
-        "before_ids": [item.id for item in read.before],
-        "after_ids": [item.id for item in read.after],
+        "before_ids": [item.memory_id for item in read.neighbors_before],
+        "after_ids": [item.memory_id for item in read.neighbors_after],
+        "chain_ids": chain_ids,
+    }
+    return content, data, None
+
+
+async def _life_story_read(
+    services: AgentToolServices,
+    story_id: str,
+) -> tuple[str, dict[str, Any], None]:
+    own = _librarian(services)
+    if own is None:
+        raise AgentSelfMemoryNotFoundError(story_id)
+    story = next((item for item in await own.life_stories() if item.id == story_id), None)
+    if story is None:
+        raise AgentSelfMemoryNotFoundError(story_id)
+    owner = own.identity.name
+    content = (
+        _open("self_memory", {"scope": SELF_SCOPE, "owner": owner, "focus_id": story_id})
+        + _preamble(await own.guidance())
+        + life_story_element(story, owner, limit=SELF_MEMORY_MAX_CHARS, focus=True)
+        + "</self_memory>"
+    )
+    data = {
+        "scope": SELF_SCOPE,
+        "companion": _companion_data(services),
+        "memory_id": story_id,
+        "target": _story_data(story),
     }
     return content, data, None
 
 
 async def _reply_exchange(
     services: AgentToolServices,
-    own: CompanionOwnMemoriesProtocol,
     message_id: int,
     message_range: int,
 ) -> tuple[str, dict[str, Any], None]:
+    own = _librarian(services)
+    if own is None:
+        raise AgentSelfScopeUnavailableError()
     my_ref = own.identity.ref
     result = await services.history_service.read_message(
         message_id,
@@ -517,38 +562,32 @@ async def _reply_exchange(
     return content, data, None
 
 
-async def _read_anything(
-    services: AgentToolServices,
-    identifier: int | str,
-    neighbours: int,
-) -> tuple[str, dict[str, Any], None]:
-    """Open anything of hers by a self-result id: a memory id or a reply number."""
-    own = _memories(services)
-    text = str(identifier)
-    if not isinstance(identifier, int):
-        read = await _memory_read(own, text, neighbours)
-        if read is not None:
-            return read
-    if text.isdigit() and int(text) > 0:
-        return await _reply_exchange(services, own, int(text), min(neighbours, 5))
-    raise AgentSelfMemoryNotFoundError(text)
+def _number(identifier: int | str) -> int | None:
+    text = str(identifier).strip()
+    return int(text) if text.isdigit() and int(text) > 0 else None
 
 
 async def self_read_memory(
     args: ReadMemoryScopedArgs,
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], None]:
-    """Read one of her memories (or one of her replies) with its neighbours."""
-    return await _read_anything(services, str(args.memory_id), args.memory_range)
+    """Read one memory of the agent pool (by number) or a life story (by its id)."""
+    number = _number(args.memory_id)
+    if number is not None:
+        return await _pool_read(services, number, args.memory_range)
+    return await _life_story_read(services, str(args.memory_id))
 
 
 async def self_history_message(
     args: HistoryMessageScopedArgs,
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], None]:
-    """Read one of her own past replies and its exchange, or one of her memories."""
+    """Read one of her own past replies and its exchange (or a life story by id)."""
     assert args.message_id is not None
-    return await _read_anything(services, args.message_id, args.message_range)
+    number = _number(args.message_id)
+    if number is not None:
+        return await _reply_exchange(services, number, min(args.message_range, 5))
+    return await _life_story_read(services, str(args.message_id))
 
 
 SELF_GREP_HINT = (
@@ -558,8 +597,7 @@ SELF_GREP_HINT = (
     "search_knowledge scope self."
 )
 SELF_GREP_MORE_HINT = (
-    "More of your replies match than are listed. Narrow grep with a longer "
-    "phrase or fewer terms."
+    "More of your replies match than are listed. Narrow grep with a longer phrase or fewer terms."
 )
 
 
@@ -567,15 +605,11 @@ async def self_history_grep(
     args: HistoryMessageScopedArgs,
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], None]:
-    """Grep her own past replies to this person (never her lore).
-
-    The same literal, OR'd, newest-first search as the archive grep, kept to
-    the replies stamped with her ref and, like every self read of a reply, to
-    those said on or after ``said_since``. Her lore and life stories are not
-    plain archive rows; they are found with ``search_knowledge`` scope self.
-    """
+    """Grep her own past replies to this person (only while a librarian speaks)."""
     assert args.grep is not None
-    own = _memories(services)
+    own = _librarian(services)
+    if own is None:
+        raise AgentSelfScopeUnavailableError()
     my_ref = own.identity.ref
     cutoff = await own.said_since()
     result = await services.history_service.grep_messages(
@@ -643,8 +677,9 @@ async def self_history_grep(
 __all__ = [
     "SELF_SCOPE",
     "SELF_SCOPE_NOTE",
+    "agent_memory_element",
     "is_self_scope",
-    "memory_element",
+    "life_story_element",
     "reply_element",
     "self_history_grep",
     "self_history_message",

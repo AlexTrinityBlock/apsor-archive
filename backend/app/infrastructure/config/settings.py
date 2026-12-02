@@ -175,6 +175,9 @@ class Settings(BaseSettings):
     # ``file_ingest_job`` remains the authoritative ledger; the broker only
     # reduces the latency between enqueue and a worker claim. When disabled, the
     # worker polls the database exactly as before.
+    # Import the shipped librarian lore as global story memories at startup
+    # when none exist yet (a fresh install). Turned off only by the test suite.
+    story_memory_seed_enabled: bool = True
     rabbitmq_enabled: bool = False
     rabbitmq_url: SecretStr | None = None
     rabbitmq_ingest_exchange: str = "apsor.ingest"

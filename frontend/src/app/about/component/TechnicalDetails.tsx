@@ -42,6 +42,11 @@ const TERMS: readonly { term: string; plain: TranslationKey; detail: Translation
     detail: "insights.about.tech.agentDetail",
   },
   {
+    term: "Memory subjects · story memories",
+    plain: "insights.about.tech.memoryPlain",
+    detail: "insights.about.tech.memoryDetail",
+  },
+  {
     term: "Row-level security (RLS)",
     plain: "insights.about.tech.rlsPlain",
     detail: "insights.about.tech.rlsDetail",

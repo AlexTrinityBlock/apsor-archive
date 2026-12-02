@@ -41,6 +41,7 @@ from app.module.auth.schema.account_schema import (
     AccountSchema,
     AccountTemporaryPasswordSchema,
     AccountUsageSchema,
+    StoryLocale,
 )
 from app.module.auth.schema.auth_schema import UserRole
 from app.shared.time import utcnow
@@ -121,6 +122,7 @@ class AccountService:
                 )
                 for category in QUOTA_CATEGORIES
             ],
+            story_locale=cast(StoryLocale, user.story_locale),
         )
 
     @staticmethod
@@ -140,9 +142,7 @@ class AccountService:
         if amount <= 0:
             raise InvalidUsageQuotaError("The top-up amount must be greater than zero.")
         if amount > _QUOTA_TOP_UP_MAX:
-            raise InvalidUsageQuotaError(
-                f"The top-up amount must be at most {_QUOTA_TOP_UP_MAX}."
-            )
+            raise InvalidUsageQuotaError(f"The top-up amount must be at most {_QUOTA_TOP_UP_MAX}.")
 
     async def _require_account(self, user_id: int) -> AppUserModel:
         user = await self.user_repository.get_by_id(user_id)
@@ -173,9 +173,7 @@ class AccountService:
 
         temporary_password = _generate_temporary_password()
         default_chat = (
-            await self.chat_defaults.primary_endpoint()
-            if self.chat_defaults is not None
-            else None
+            await self.chat_defaults.primary_endpoint() if self.chat_defaults is not None else None
         )
         user = await self.user_repository.create(
             username,
@@ -187,6 +185,7 @@ class AccountService:
             must_change_password=True,
             chat_provider_config_id=default_chat[0] if default_chat else None,
             chat_model=default_chat[1] if default_chat else None,
+            story_locale=payload.story_locale,
         )
         return AccountTemporaryPasswordSchema(
             user=self._to_schema(user),

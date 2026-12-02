@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Any, cast
 
-from fastapi import Depends, Request
+from fastapi import Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.datastructures import State
 
@@ -62,6 +62,8 @@ from app.module.knowledge.domain.vision_prompt_domain import (
     DEFAULT_VISION_DOCUMENT_PROMPT,
     DEFAULT_VISION_IMAGE_PROMPT,
 )
+from app.module.knowledge.exception.domain_error import AiNotConfiguredError
+from app.module.knowledge.model.memory_model import MEMORY_SUBJECT_AGENT, MEMORY_SUBJECT_USER
 from app.module.knowledge.protocol.cache_protocol import CacheProtocol
 from app.module.knowledge.protocol.embedder_protocol import EmbedderProtocol
 from app.module.knowledge.protocol.file_storage_protocol import FileStorageProtocol
@@ -76,10 +78,14 @@ from app.module.knowledge.protocol.progress_bus_protocol import (
 from app.module.knowledge.protocol.provider_tester_protocol import ProviderTesterProtocol
 from app.module.knowledge.protocol.secret_cipher_protocol import SecretCipherProtocol
 from app.module.knowledge.protocol.text_generator_protocol import (
+    AiCompletion,
     BriefTextGeneratorProtocol,
     TextGeneratorProtocol,
 )
 from app.module.knowledge.protocol.vision_extractor_protocol import VisionExtractorProtocol
+from app.module.knowledge.repository.agent_memory_search_repository import (
+    AgentMemorySearchRepository,
+)
 from app.module.knowledge.repository.chunk_lane_repository import ChunkRepositoryLanes
 from app.module.knowledge.repository.chunk_repository import ChunkRepository
 from app.module.knowledge.repository.file_index_repository import (
@@ -101,7 +107,10 @@ from app.module.knowledge.repository.ingest_config_repository import (
     IngestConfigRepository,
 )
 from app.module.knowledge.repository.ingest_job_repository import IngestJobRepository
-from app.module.knowledge.repository.memory_repository import MemoryRepository
+from app.module.knowledge.repository.memory_repository import (
+    MemoryRepository,
+    StoryMemoryRepository,
+)
 from app.module.knowledge.repository.model_assignment_repository import (
     ModelAssignmentRepository,
 )
@@ -110,6 +119,8 @@ from app.module.knowledge.repository.provider_config_repository import (
 )
 from app.module.knowledge.repository.stats_repository import StatsRepository
 from app.module.knowledge.repository.summary_repository import SummaryRepository
+from app.module.knowledge.schema.memory_schema import MemoryPool, SummarySchema
+from app.module.knowledge.service.agent_memory_pool_service import AgentMemoryPoolService
 from app.module.knowledge.service.ai_service import AiService
 from app.module.knowledge.service.chunk_contextualizer import ChunkContextualizer
 from app.module.knowledge.service.embedding_backfill import EmbeddingBackfill
@@ -151,6 +162,7 @@ from app.module.knowledge.service.recontextualize_service import (
 from app.module.knowledge.service.related_memory_service import RelatedMemoryService
 from app.module.knowledge.service.search_service import SearchService
 from app.module.knowledge.service.stats_service import StatsService
+from app.module.knowledge.service.story_memory_service import StoryMemoryService
 from app.module.knowledge.service.summary_service import SummaryService
 from app.module.knowledge.service.thumbnail_backfill import FileThumbnailBackfill
 from app.module.knowledge.service.timeline_service import TimelineService
@@ -546,21 +558,134 @@ async def build_memory_service(
     session: AsyncSession,
     *,
     user_id: int,
+    subject: str = MEMORY_SUBJECT_USER,
 ) -> MemoryService:
-    """Compose an owner-scoped memory service, including its auto-summary hook."""
+    """Compose an owner-scoped memory service, including its auto-summary hook.
+
+    ``subject`` selects the pool: the person's archive (``user``) or the
+    account's agent memories with its story memories (``agent``).
+    """
     runtime = cast(AiRuntime, state.ai_runtime)
-    assignment = await load_assignment(session, user_id)
-    built = build_user_text_generator(runtime, assignment, slot="auxiliary")
     chunk_repository, indexer = _build_indexer(state, session, user_id=user_id)
     quota = AccountQuotaService(cast(Database, state.db), user_id)
+    if subject == MEMORY_SUBJECT_AGENT:
+        # The agent pool is built for every tool call and every message's
+        # recall; its title generator is resolved only when a save needs it,
+        # and agent memories never feed periodic summaries.
+        async def resolve() -> TextGeneratorProtocol:
+            assignment = await load_assignment(session, user_id)
+            built = build_user_text_generator(runtime, assignment, slot="auxiliary")
+            return MeteredTextGenerator(built.generator, quota)
+
+        return MemoryService(
+            user_id=user_id,
+            memory_repository=MemoryRepository(session, user_id, subject=subject),
+            chunk_repository=chunk_repository,
+            indexer=indexer,
+            cache=cast(CacheProtocol, state.cache),
+            summary_service=_NoSummaries(),
+            text_generator=_DeferredTextGenerator(resolve),
+            subject=subject,
+        )
+    assignment = await load_assignment(session, user_id)
+    built = build_user_text_generator(runtime, assignment, slot="auxiliary")
     return MemoryService(
         user_id=user_id,
-        memory_repository=MemoryRepository(session, user_id),
+        memory_repository=MemoryRepository(session, user_id, subject=subject),
         chunk_repository=chunk_repository,
         indexer=indexer,
         cache=cast(CacheProtocol, state.cache),
         summary_service=await build_summary_service(state, session, user_id=user_id),
         text_generator=MeteredTextGenerator(built.generator, quota),
+        subject=subject,
+    )
+
+
+class _NoSummaries:
+    """Agent memories never trigger the person's periodic summaries."""
+
+    async def maybe_auto_summary(self) -> SummarySchema | None:
+        return None
+
+
+class _DeferredTextGenerator:
+    """Resolve the account's auxiliary generator on first use.
+
+    ``configured`` is optimistic; an unconfigured account raises
+    ``AiNotConfiguredError`` on use, which the title path turns into the
+    derived fallback title.
+    """
+
+    def __init__(self, resolve: Callable[[], Awaitable[TextGeneratorProtocol]]) -> None:
+        self._resolve = resolve
+        self._generator: TextGeneratorProtocol | None = None
+
+    async def _get(self) -> TextGeneratorProtocol:
+        if self._generator is None:
+            self._generator = await self._resolve()
+        if not self._generator.configured:
+            raise AiNotConfiguredError()
+        return self._generator
+
+    @property
+    def configured(self) -> bool:
+        return True
+
+    @property
+    def model_name(self) -> str:
+        return self._generator.model_name if self._generator is not None else ""
+
+    async def complete_text(self, system_prompt: str, user_prompt: str) -> AiCompletion:
+        return await (await self._get()).complete_text(system_prompt, user_prompt)
+
+    async def complete_json(self, system_prompt: str, user_prompt: str) -> AiCompletion:
+        return await (await self._get()).complete_json(system_prompt, user_prompt)
+
+
+async def build_agent_memory_pool_service(
+    state: State,
+    session: AsyncSession,
+    *,
+    user_id: int,
+) -> AgentMemoryPoolService:
+    """Compose the agent's own memory pool (its memories and its story memories)."""
+    runtime = cast(AiRuntime, state.ai_runtime)
+    return AgentMemoryPoolService(
+        user_id=user_id,
+        memories=await build_memory_service(
+            state,
+            session,
+            user_id=user_id,
+            subject=MEMORY_SUBJECT_AGENT,
+        ),
+        search=AgentMemorySearchRepository(session, user_id),
+        embedder=runtime.embedder,
+        quota=AccountQuotaService(cast(Database, state.db), user_id),
+    )
+
+
+def build_story_memory_service(state: State, session: AsyncSession) -> StoryMemoryService:
+    """Compose root's editor of the global story memories (no owner, no quota).
+
+    ``session`` must carry ``app.user_role = 'root'`` (a system session or a
+    root request): only root may write the story rows and their chunks.
+    """
+    settings = cast(Settings, state.settings)
+    runtime = cast(AiRuntime, state.ai_runtime)
+    chunk_repository = ChunkRepository(session, None)
+    indexer = IndexerService(
+        chunk_repository,
+        runtime.embedder,
+        user_id=None,
+        embedding_batch_size=settings.ingest_embedding_batch_size,
+        embedding_concurrency=settings.ingest_embedding_concurrency,
+        embedding_max_attempts=settings.ingest_embedding_max_attempts,
+        embedding_retry_seconds=settings.ingest_embedding_retry_seconds,
+    )
+    return StoryMemoryService(
+        repository=StoryMemoryRepository(session),
+        chunk_repository=chunk_repository,
+        indexer=indexer,
     )
 
 
@@ -689,9 +814,7 @@ def _rabbitmq_url(settings: Settings) -> str:
     secret = settings.rabbitmq_url
     url = secret.get_secret_value().strip() if secret is not None else ""
     if not url:
-        raise RuntimeError(
-            "APSOR_RABBITMQ_ENABLED is true but APSOR_RABBITMQ_URL is not set."
-        )
+        raise RuntimeError("APSOR_RABBITMQ_ENABLED is true but APSOR_RABBITMQ_URL is not set.")
     return url
 
 
@@ -965,6 +1088,27 @@ async def get_memory_service(
         request.app.state,
         session,
         user_id=user.user_id,
+    )
+
+
+async def get_subject_memory_service(
+    request: Request,
+    subject: MemoryPool = Query(
+        default="user",
+        description=(
+            "Which memories: the person's own (user, the default) or the agent's "
+            "(agent: the agent's own memories plus the read-only story memories "
+            "of the account's story language)."
+        ),
+    ),
+    session: AsyncSession = Depends(get_db_session),
+    user: UserSchema = Depends(require_authenticated),
+) -> MemoryService:
+    return await build_memory_service(
+        request.app.state,
+        session,
+        user_id=user.user_id,
+        subject=subject,
     )
 
 

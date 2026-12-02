@@ -41,9 +41,7 @@ def build_pptx_deck() -> bytes:
         Inches(2),
     )
     textbox.text_frame.text = "Quarterly review of the workshop budget"
-    first.notes_slide.notes_text_frame.text = (
-        "Mention the bearing replacement timeline."
-    )
+    first.notes_slide.notes_text_frame.text = "Mention the bearing replacement timeline."
 
     second = presentation.slides.add_slide(blank)
     table = second.shapes.add_table(
@@ -88,3 +86,55 @@ def create_memory(
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+def add_story_memories(
+    client: TestClient,
+    items: list[tuple[str, str, str]],
+) -> list[int]:
+    """Insert global story memories ``(locale, title, content)`` as root would.
+
+    Runs in a root system session through the knowledge slice's story memory
+    service, so each row gets its chunk and an embedding from the app's current
+    embedder. Returns the new memory ids in order.
+    """
+    from app.module.knowledge.dependencies import build_story_memory_service
+
+    state = client.app.state
+
+    async def run() -> list[int]:
+        ids: list[int] = []
+        async with state.db.system_session() as session:
+            service = build_story_memory_service(state, session)
+            for locale, title, content in items:
+                created = await service.create(locale=locale, title=title, content=content)
+                ids.append(created.memory_id)
+        return ids
+
+    return client.portal.call(run)
+
+
+class KeywordEmbedder:
+    """A deterministic semantic stand-in: one axis per keyword, plus a constant."""
+
+    model_name = "fake-semantic"
+    dimension = 5
+    words = ("rain", "clock", "seed", "star")
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        self.calls += 1
+        vectors = []
+        for value in texts:
+            lowered = value.lower()
+            vectors.append([1.0 if word in lowered else 0.0 for word in self.words] + [0.05])
+        return vectors
+
+
+def use_keyword_embedder(client: TestClient) -> KeywordEmbedder:
+    """Make the app's runtime embedder the keyword stand-in (archive and pool)."""
+    embedder = KeywordEmbedder()
+    client.app.state.ai_runtime.embedder = embedder
+    return embedder

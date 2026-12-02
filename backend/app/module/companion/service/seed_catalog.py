@@ -264,8 +264,6 @@ def _preset_rows(
     ids = [*order, *sorted(set(english) - set(order))]
     presets: list[dict[str, Any]] = []
     texts: list[dict[str, Any]] = []
-    items: list[dict[str, Any]] = []
-    item_texts: list[dict[str, Any]] = []
     for position, preset_id in enumerate(ids):
         preset = english[preset_id]
         presets.append(
@@ -279,28 +277,6 @@ def _preset_rows(
         texts.append(
             {"preset_id": preset_id, "locale": "en", "name": preset.name, "persona": preset.persona}
         )
-        for index, fragment in enumerate(preset.fragments):
-            items.append(
-                {
-                    "preset_id": preset_id,
-                    "fragment_key": fragment.key,
-                    "weight": fragment.weight,
-                    "themes": list(fragment.themes),
-                    "refs": list(fragment.refs),
-                    "position": index,
-                    "era": fragment.era,
-                    "years": fragment.years,
-                }
-            )
-            item_texts.append(
-                {
-                    "preset_id": preset_id,
-                    "fragment_key": fragment.key,
-                    "locale": "en",
-                    "text": fragment.text,
-                }
-            )
-        keys = {fragment.key for fragment in preset.fragments}
         for locale in STORY_LOCALES:
             if locale == "en":
                 continue
@@ -320,25 +296,9 @@ def _preset_rows(
                         "persona": persona.strip(),
                     }
                 )
-            for item in raw.get("fragments") or []:
-                if not isinstance(item, dict):
-                    continue
-                key = item.get("id")
-                text = item.get("text")
-                if isinstance(key, str) and key in keys and isinstance(text, str) and text.strip():
-                    item_texts.append(
-                        {
-                            "preset_id": preset_id,
-                            "fragment_key": key,
-                            "locale": locale,
-                            "text": text.strip(),
-                        }
-                    )
     rows = {
         "companion_preset": presets,
         "companion_preset_text": texts,
-        "companion_lore_item": items,
-        "companion_lore_item_text": item_texts,
     }
     return rows, ids
 

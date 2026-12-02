@@ -127,7 +127,7 @@ export function StoryReader({
                   {formatDateTime(story.created_at)} ·{" "}
                   {t(`companionAdmin.stories.statuses.${story.status}`)} ·{" "}
                   {t("companionAdmin.stories.toldTimes", {
-                    count: formatNumber(story.told_count),
+                    count: formatNumber(story.told_count ?? 0),
                   })}
                   {story.admin_edited_at
                     ? ` · ${t("companionAdmin.stories.edited")}`

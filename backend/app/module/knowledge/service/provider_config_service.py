@@ -7,6 +7,7 @@ branches are validation rules and the runtime slot used to report readiness.
 import logging
 import time
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlsplit
@@ -66,7 +67,7 @@ REGISTRY_CACHE_TTL_SECONDS = 30
 PROVIDERS_CACHE_SCOPE = "providers"
 REINDEX_BATCH_SIZE = 64
 
-type ChunkRepositoryFactory = Callable[[AsyncSession, int], ChunkRepositoryProtocol]
+type ChunkRepositoryFactory = Callable[[AsyncSession, int | None], ChunkRepositoryProtocol]
 
 
 @dataclass(frozen=True)
@@ -237,10 +238,7 @@ class ProviderConfigService:
                 if primary
                 else (
                     row.provider != "none"
-                    and (
-                        row.provider in spec.keyless_providers
-                        or key_source != "none"
-                    )
+                    and (row.provider in spec.keyless_providers or key_source != "none")
                 )
             ),
             key_hint=hint,
@@ -317,7 +315,7 @@ class ProviderConfigService:
             return True
         for owner_id in owner_ids:
             try:
-                async with self.database.user_session(owner_id, ROLE_USER) as session:
+                async with self._owner_session(owner_id) as session:
                     repository = self.chunk_repository_factory(session, owner_id)
                     counts = await repository.embedding_model_counts(include_history=True)
                     total_chunks = await repository.count_chunks()
@@ -334,7 +332,13 @@ class ProviderConfigService:
                 return True
         return False
 
-    async def _list_chunk_owner_ids(self) -> list[int]:
+    def _owner_session(self, owner_id: int | None) -> AbstractAsyncContextManager[AsyncSession]:
+        """Open the owner's session, or a root system session for story chunks."""
+        if owner_id is None:
+            return self.database.system_session()
+        return self.database.user_session(owner_id, ROLE_USER)
+
+    async def _list_chunk_owner_ids(self) -> list[int | None]:
         """Enumerate every owner with chunks without reading chunk content.
 
         Current and historical rows both count. The maintenance session is used
@@ -342,15 +346,16 @@ class ProviderConfigService:
         follows runs inside that owner's ``user_session``.
         """
         async with self.database.maintenance_session() as session:
-            statement = (
-                select(ChunkModel.user_id)
-                .distinct()
-                .order_by(ChunkModel.user_id)
-            )
-            return [int(row[0]) for row in (await session.execute(statement)).all()]
+            statement = select(ChunkModel.user_id).distinct().order_by(ChunkModel.user_id)
+            return [
+                int(row[0]) if row[0] is not None else None
+                for row in (await session.execute(statement)).all()
+            ]
 
-    async def _bump_owner_index_version(self, owner_id: int) -> None:
+    async def _bump_owner_index_version(self, owner_id: int | None) -> None:
         """Invalidate one owner's private search/timeline/stats cache namespace."""
+        if owner_id is None:
+            return
         try:
             await self.cache.bump_version(user_version_scope(owner_id))
         except Exception:
@@ -470,9 +475,7 @@ class ProviderConfigService:
             raise ProviderNotFoundError(provider_id)
         was_active = row.is_active
         remaining = [
-            item
-            for item in await self.repository.list_active_chain(spec)
-            if item.id != row.id
+            item for item in await self.repository.list_active_chain(spec) if item.id != row.id
         ]
         await self.repository.delete(row)
         if was_active:
@@ -493,17 +496,13 @@ class ProviderConfigService:
         if row is None:
             raise ProviderNotFoundError(provider_id)
         chain = [
-            item
-            for item in await self.repository.list_active_chain(spec)
-            if item.id != row.id
+            item for item in await self.repository.list_active_chain(spec) if item.id != row.id
         ]
         if priority is None:
             target = len(chain)
         else:
             if priority < 0 or priority > len(chain):
-                raise InvalidProviderConfigError(
-                    f"priority must be between 0 and {len(chain)}."
-                )
+                raise InvalidProviderConfigError(f"priority must be between 0 and {len(chain)}.")
             target = priority
         ordered = [*chain[:target], row, *chain[target:]]
         self._validate_embedding_chain(spec, ordered)
@@ -523,9 +522,7 @@ class ProviderConfigService:
             raise ProviderNotFoundError(provider_id)
         if row.is_active:
             remaining = [
-                item
-                for item in await self.repository.list_active_chain(spec)
-                if item.id != row.id
+                item for item in await self.repository.list_active_chain(spec) if item.id != row.id
             ]
             await self.repository.replace_chain(spec, remaining)
         await self._after_write(spec)
@@ -860,7 +857,7 @@ class ProviderConfigService:
 
     async def _reindex_owner_embeddings(
         self,
-        owner_id: int,
+        owner_id: int | None,
         embedder: EmbedderProtocol,
         *,
         batch_size: int,
@@ -873,7 +870,7 @@ class ProviderConfigService:
         updated = 0
         while True:
             try:
-                async with self.database.user_session(owner_id, ROLE_USER) as session:
+                async with self._owner_session(owner_id) as session:
                     repository = self.chunk_repository_factory(session, owner_id)
                     chunks = await repository.list_chunks_after(
                         after_id=after_id,

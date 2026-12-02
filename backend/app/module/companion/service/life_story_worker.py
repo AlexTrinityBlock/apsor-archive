@@ -12,7 +12,7 @@ open across the model call:
    code.
 2. **Write** (no session): one model call with bounded output.
 3. **Save** (owner session): cancel check, judge the output, store the story
-   as a per-account lore item ``g-<id>``, and stamp the bond.
+   as a per-account life story ``g-<id>``, and stamp the bond.
 
 Logs carry ids and codes only; prompt, memories, and story text never reach
 them.
@@ -261,13 +261,9 @@ class LifeStoryWorker:
                 return None
             persona, _ = await stories.persona(target, job.locale)
             used_memories, used_files = await repository.used_source_ids()
-            themes = tuple(
-                dict.fromkeys(
-                    theme
-                    for fragment in await stories.fragments(target, job.locale)
-                    for theme in fragment.themes
-                )
-            )[:4]
+            # Lore themes were seed metadata of the retired lore tables; the
+            # selector now ranks the account's own memories and files alone.
+            themes: tuple[str, ...] = ()
             materials = await self.materials(session, user_id).select(
                 LifeStoryMaterialRequest(
                     limit=max(1, life.memory_limit),

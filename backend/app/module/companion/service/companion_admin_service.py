@@ -16,22 +16,18 @@ from typing import Any
 
 from app.module.companion.domain.companion_policy_domain import (
     AccountCompanionPolicy,
-    AdminLoreOverride,
-    StoryLayers,
     allowed_refs,
     resolve_active_companion,
     resolve_persona,
-    resolve_story_items,
 )
 from app.module.companion.domain.story_domain import (
     TEMPLATE_CUSTOM_PERSONA_DEFAULT,
     TEMPLATE_KEYS,
     TEMPLATE_LIFE_STORY_USER,
     PresetStory,
-    StoryItem,
     custom_persona,
-    normalize_themes,
     normalize_weight,
+    story_title,
 )
 from app.module.companion.exception.domain_error import (
     CompanionInvalidError,
@@ -41,7 +37,6 @@ from app.module.companion.exception.domain_error import (
 )
 from app.module.companion.model.companion_admin_model import (
     CompanionAccountPolicyModel,
-    CompanionAdminLoreOverrideModel,
     CompanionAdminStoryOverrideModel,
     CompanionUserConfigModel,
 )
@@ -51,13 +46,10 @@ from app.module.companion.model.companion_life_story_model import (
 )
 from app.module.companion.model.companion_story_model import (
     CompanionBondModel,
-    CompanionLoreToldModel,
 )
 from app.module.companion.model.companion_world_model import (
     CompanionCanonEntityModel,
     CompanionConfigModel,
-    CompanionLoreItemModel,
-    CompanionLoreItemTextModel,
     CompanionPresetModel,
     CompanionPresetTextModel,
     CompanionPromptTemplateModel,
@@ -68,6 +60,7 @@ from app.module.companion.protocol.companion_admin_protocol import (
     AccountRow,
     CompanionAdminStoreProtocol,
     CompanionSeederProtocol,
+    StoryMemoryAdminProtocol,
 )
 from app.module.companion.schema.companion_admin_schema import (
     CompanionAccessLogSchema,
@@ -78,15 +71,9 @@ from app.module.companion.schema.companion_admin_schema import (
     CompanionConfigAdminSchema,
     CompanionConfigAdminUpdateSchema,
     CompanionConfigKnobSchema,
-    CompanionFragmentProgressUpdateSchema,
     CompanionGeneratedStorySchema,
     CompanionGeneratedStorySummarySchema,
     CompanionGeneratedStoryUpdateSchema,
-    CompanionLoreItemAdminCreateSchema,
-    CompanionLoreItemAdminSchema,
-    CompanionLoreItemAdminUpdateSchema,
-    CompanionLoreOverrideSchema,
-    CompanionLoreOverrideUpsertSchema,
     CompanionPersonaOverrideSchema,
     CompanionPersonaOverrideUpdateSchema,
     CompanionPolicyAdminSchema,
@@ -109,13 +96,14 @@ from app.module.companion.schema.companion_admin_schema import (
     CompanionUserAdminSchema,
     CompanionUserConfigAdminSchema,
     CompanionUserConfigAdminUpdateSchema,
-    CompanionUserFragmentSchema,
-    CompanionUserFragmentsSchema,
     CompanionUserSummarySchema,
     CompanionWorldDocRevisionSchema,
     CompanionWorldDocSchema,
     CompanionWorldDocSummarySchema,
     CompanionWorldDocUpdateSchema,
+    StoryMemoryAdminCreateSchema,
+    StoryMemoryAdminSchema,
+    StoryMemoryAdminUpdateSchema,
 )
 from app.module.companion.service.preset_lore_catalog import load_presets
 from app.module.companion.service.seed_catalog import load_seed_bundle, seed_runtime_config
@@ -324,8 +312,10 @@ class CompanionAdminService:
         seeder: CompanionSeederProtocol | None = None,
         clock: Callable[[], datetime],
         invalidate: Callable[[int | None], None] | None = None,
+        stories: StoryMemoryAdminProtocol | None = None,
     ) -> None:
         self.store = store
+        self.stories = stories
         self.invalidate = invalidate or (lambda _user_id: None)
         self.actor_user_id = actor_user_id
         self.seeder = seeder
@@ -447,11 +437,19 @@ class CompanionAdminService:
     async def list_presets(self) -> list[CompanionPresetAdminSchema]:
         rows = await self.store.list_presets()
         texts = await self.store.list_preset_texts()
-        items = await self.store.list_lore_items()
         counts: dict[str, int] = {}
-        for item in items:
-            if item.retired_at is None:
-                counts[item.preset_id] = counts.get(item.preset_id, 0) + 1
+        if self.stories is not None:
+            for row in rows:
+                english = next(
+                    (
+                        text.name
+                        for text in texts
+                        if text.preset_id == row.id and text.locale == "en"
+                    ),
+                    None,
+                )
+                if english:
+                    counts[row.id] = await self.stories.count(locale="en", title_prefix=english)
         result: list[CompanionPresetAdminSchema] = []
         known = {row.id for row in rows}
         for row in rows:
@@ -463,7 +461,7 @@ class CompanionAdminService:
                     enabled=row.enabled,
                     is_global_default=row.is_global_default,
                     names=names or self._seed_names(row.id),
-                    fragment_count=counts.get(row.id) or self._seed_count(row.id),
+                    fragment_count=counts.get(row.id, 0),
                     admin_modified=row.admin_modified,
                     upstream_changed=_upstream(row),
                     seeded=True,
@@ -594,244 +592,61 @@ class CompanionAdminService:
             await self.store.flush()
         return await self.get_preset_text(preset_id, locale)
 
-    # --- lore ------------------------------------------------------------------------
+    # --- story memories (the librarians' central story) -------------------------------
 
-    async def list_lore(
+    def _stories(self) -> StoryMemoryAdminProtocol:
+        if self.stories is None:
+            raise CompanionInvalidError("Story memories cannot be edited from this process.")
+        return self.stories
+
+    async def _preset_name(self, preset_id: str, locale: str) -> str:
+        texts = await self.store.list_preset_texts()
+        by_locale = {text.locale: text.name for text in texts if text.preset_id == preset_id}
+        name = by_locale.get(locale) or by_locale.get("en")
+        if name:
+            return name
+        seed = _seed_preset(preset_id, locale) or _seed_preset(preset_id, "en")
+        if seed is None:
+            raise CompanionInvalidError(f"Unknown preset {preset_id!r}.")
+        return seed.name
+
+    async def list_story_memories(
         self,
         *,
-        preset_id: str | None,
         locale: str,
-        weight: str | None,
-        theme: str | None,
-        ref: str | None,
-        query: str | None,
-        origin: str | None,
-        upstream_changed: bool | None,
-    ) -> list[CompanionLoreItemAdminSchema]:
-        rows = await self.store.list_lore_items(preset_id)
-        texts = await self.store.list_lore_texts([row.id for row in rows])
-        by_item: dict[int, dict[str, CompanionLoreItemTextModel]] = {}
-        for text in texts:
-            by_item.setdefault(text.item_id, {})[text.locale] = text
-        items: list[CompanionLoreItemAdminSchema] = []
-        seen: set[tuple[str, str]] = set()
-        for row in rows:
-            seen.add((row.preset_id, row.fragment_key))
-            localized = by_item.get(row.id, {})
-            text_row = localized.get(locale) or localized.get("en")
-            items.append(
-                CompanionLoreItemAdminSchema(
-                    id=row.id,
-                    preset_id=row.preset_id,
-                    fragment_key=row.fragment_key,
-                    weight=normalize_weight(row.weight),
-                    themes=list(row.themes),
-                    refs=list(row.refs),
-                    position=row.position,
-                    text=text_row.text if text_row else "",
-                    text_locale=(text_row.locale if text_row else "en"),  # type: ignore[arg-type]
-                    retired=row.retired_at is not None,
-                    admin_modified=row.admin_modified
-                    or any(t.admin_modified for t in localized.values()),
-                    upstream_changed=_upstream(row)
-                    or any(_upstream(t) for t in localized.values()),
-                )
-            )
-        for seed_id, preset in _seed_presets(locale).items():
-            if preset_id is not None and seed_id != preset_id:
-                continue
-            for position, fragment in enumerate(preset.fragments):
-                if (seed_id, fragment.key) in seen:
-                    continue
-                items.append(
-                    CompanionLoreItemAdminSchema(
-                        id=0,
-                        preset_id=seed_id,
-                        fragment_key=fragment.key,
-                        weight=fragment.weight,
-                        themes=list(fragment.themes),
-                        refs=list(fragment.refs),
-                        position=position,
-                        text=fragment.text,
-                        text_locale=locale,  # type: ignore[arg-type]
-                        retired=False,
-                        admin_modified=False,
-                        upstream_changed=False,
-                    )
-                )
-        return [
-            item
-            for item in items
-            if (weight is None or item.weight == weight)
-            and (theme is None or theme in item.themes)
-            and (ref is None or ref in item.refs)
-            and (origin is None or (origin == "admin") == item.admin_modified)
-            and (upstream_changed is None or item.upstream_changed == upstream_changed)
-            and (not query or query.lower() in f"{item.fragment_key} {item.text}".lower())
-        ]
-
-    async def _lore_schema(
-        self, row: CompanionLoreItemModel, locale: str
-    ) -> CompanionLoreItemAdminSchema:
-        found = await self.list_lore(
-            preset_id=row.preset_id,
+        preset_id: str | None,
+        include_retired: bool,
+    ) -> list[StoryMemoryAdminSchema]:
+        prefix = (
+            f"{await self._preset_name(preset_id, locale)} — " if preset_id is not None else None
+        )
+        return await self._stories().list(
             locale=locale,
-            weight=None,
-            theme=None,
-            ref=None,
-            query=None,
-            origin=None,
-            upstream_changed=None,
+            title_prefix=prefix,
+            include_retired=include_retired,
         )
-        return next(item for item in found if item.id == row.id)
 
-    async def _materialize_lore(self, preset_id: str, fragment_key: str) -> CompanionLoreItemModel:
-        row = await self.store.find_lore_item(preset_id, fragment_key)
-        if row is not None:
-            return row
-        seed = _seed_preset(preset_id, "en")
-        fragment = (
-            next((f for f in seed.fragments if f.key == fragment_key), None) if seed else None
-        )
-        if seed is None or fragment is None:
-            raise CompanionLoreNotFoundError(fragment_key)
-        await self._materialize_preset(preset_id)
-        row = CompanionLoreItemModel(
-            preset_id=preset_id,
-            fragment_key=fragment_key,
-            weight=fragment.weight,
-            themes=list(fragment.themes),
-            refs=list(fragment.refs),
-            position=seed.fragments.index(fragment),
-            updated_by_user_id=self.actor_user_id,
-        )
-        await self.store.add(row)
-        for locale in LOCALES:
-            localized = _seed_preset(preset_id, locale)
-            match = (
-                next((f for f in localized.fragments if f.key == fragment_key), None)
-                if localized
-                else None
-            )
-            if match is not None and (locale == "en" or match.text != fragment.text):
-                await self.store.add(
-                    CompanionLoreItemTextModel(item_id=row.id, locale=locale, text=match.text)
-                )
-        return row
+    async def create_story_memory(
+        self, payload: StoryMemoryAdminCreateSchema
+    ) -> StoryMemoryAdminSchema:
+        name = await self._preset_name(payload.preset_id, payload.locale)
+        content = payload.content.strip()
+        if not content:
+            raise CompanionInvalidError("A story memory needs text.")
+        title = (payload.title or "").strip() or story_title(name, content)
+        return await self._stories().create(locale=payload.locale, title=title, content=content)
 
-    async def create_lore(
-        self, payload: CompanionLoreItemAdminCreateSchema
-    ) -> CompanionLoreItemAdminSchema:
-        await self._materialize_preset(payload.preset_id)
-        if await self.store.find_lore_item(payload.preset_id, payload.fragment_key):
-            raise CompanionInvalidError("That fragment key already exists for this preset.")
-        seed = _seed_preset(payload.preset_id, "en")
-        if seed and any(f.key == payload.fragment_key for f in seed.fragments):
-            raise CompanionInvalidError("That fragment key already exists for this preset.")
-        existing = await self.store.list_lore_items(payload.preset_id)
-        row = CompanionLoreItemModel(
-            preset_id=payload.preset_id,
-            fragment_key=payload.fragment_key,
-            weight=payload.weight,
-            themes=list(normalize_themes(payload.themes)),
-            refs=[ref.strip() for ref in payload.refs if ref.strip()],
-            position=max([r.position for r in existing] + [self._seed_count(payload.preset_id)])
-            + 1,
-            admin_modified=True,
-            updated_by_user_id=self.actor_user_id,
-        )
-        await self.store.add(row)
-        await self.store.add(
-            CompanionLoreItemTextModel(
-                item_id=row.id,
-                locale=payload.locale,
-                text=payload.text.strip(),
-                admin_modified=True,
-                updated_by_user_id=self.actor_user_id,
-            )
-        )
-        await self._content_changed()
-        return await self._lore_schema(row, payload.locale)
+    async def update_story_memory(
+        self, memory_id: int, payload: StoryMemoryAdminUpdateSchema
+    ) -> StoryMemoryAdminSchema:
+        content = payload.content.strip() if payload.content is not None else None
+        title = payload.title.strip() if payload.title is not None else None
+        if content == "" or title == "":
+            raise CompanionInvalidError("A story memory needs a title and text.")
+        return await self._stories().update(memory_id, title=title, content=content)
 
-    async def _require_lore(self, item_id: int) -> CompanionLoreItemModel:
-        row = await self.store.get_lore_item(item_id)
-        if row is None:
-            raise CompanionLoreNotFoundError(str(item_id))
-        return row
-
-    async def resolve_lore_id(self, preset_id: str, fragment_key: str) -> int:
-        """Return the database id of a lore item, materializing a seed-only one."""
-        return (await self._materialize_lore(preset_id, fragment_key)).id
-
-    async def update_lore(
-        self, item_id: int, payload: CompanionLoreItemAdminUpdateSchema
-    ) -> CompanionLoreItemAdminSchema:
-        row = await self._require_lore(item_id)
-        if payload.weight is not None:
-            row.weight = payload.weight
-        if payload.themes is not None:
-            row.themes = list(normalize_themes(payload.themes))
-        if payload.refs is not None:
-            row.refs = [ref.strip() for ref in payload.refs if ref.strip()]
-        if payload.position is not None:
-            row.position = payload.position
-        row.admin_modified = True
-        row.updated_by_user_id = self.actor_user_id
-        if payload.text is not None:
-            text = await self.store.get_lore_text(row.id, payload.locale)
-            if text is None:
-                text = CompanionLoreItemTextModel(
-                    item_id=row.id, locale=payload.locale, text=payload.text.strip()
-                )
-                await self.store.add(text)
-            text.text = payload.text.strip()
-            text.admin_modified = True
-            text.updated_by_user_id = self.actor_user_id
-        await self._content_changed()
-        await self.store.flush()
-        return await self._lore_schema(row, payload.locale)
-
-    async def retire_lore(self, item_id: int) -> CompanionLoreItemAdminSchema:
-        row = await self._require_lore(item_id)
-        row.retired_at = None if row.retired_at is not None else self.clock()
-        row.admin_modified = True
-        row.updated_by_user_id = self.actor_user_id
-        await self._content_changed()
-        await self.store.flush()
-        return await self._lore_schema(row, "en")
-
-    async def reset_lore(self, item_id: int) -> CompanionLoreItemAdminSchema:
-        row = await self._require_lore(item_id)
-        seed = _seed_preset(row.preset_id, "en")
-        fragment = (
-            next((f for f in seed.fragments if f.key == row.fragment_key), None) if seed else None
-        )
-        if fragment is None:
-            raise CompanionInvalidError(
-                "Only shipped fragments can be reset; retire this one instead."
-            )
-        row.weight = fragment.weight
-        row.themes = list(fragment.themes)
-        row.refs = list(fragment.refs)
-        row.retired_at = None
-        row.admin_modified = False
-        row.upstream_seed_hash = None
-        for text in await self.store.list_lore_texts([row.id]):
-            localized = _seed_preset(row.preset_id, text.locale)
-            match = (
-                next((f for f in localized.fragments if f.key == row.fragment_key), None)
-                if localized
-                else None
-            )
-            if match is None:
-                await self.store.delete(text)
-            else:
-                text.text = match.text
-                text.admin_modified = False
-                text.upstream_seed_hash = None
-        await self._content_changed()
-        await self.store.flush()
-        return await self._lore_schema(row, "en")
+    async def retire_story_memory(self, memory_id: int) -> StoryMemoryAdminSchema:
+        return await self._stories().toggle_retired(memory_id)
 
     # --- world docs and canon ---------------------------------------------------------
 
@@ -1184,7 +999,9 @@ class CompanionAdminService:
             shipped_presets=len(presets),
             shipped_fragments=sum(len(preset.fragments) for preset in presets.values()),
             database_presets=len(await self.store.list_presets()),
-            database_fragments=len(await self.store.list_lore_items()),
+            database_fragments=(
+                await self.stories.count(locale="en") if self.stories is not None else 0
+            ),
             admin_modified_rows=modified,
             upstream_changed_rows=upstream,
         )
@@ -1200,16 +1017,12 @@ class CompanionAdminService:
     async def list_user_summaries(self) -> list[CompanionUserSummarySchema]:
         accounts = await self.store.list_accounts()
         bonds = await self.store.list_bonds()
-        told = await self.store.list_told()
         generated = await self.store.list_generated()
         preferences = {row.user_id: row for row in await self.store.list_preferences()}
-        now = self.clock()
         result: list[CompanionUserSummarySchema] = []
         for account in accounts:
             own_bonds = [bond for bond in bonds if bond.user_id == account.id]
-            own_told = [row for row in told if row.user_id == account.id]
-            weeks = recent_weeks(now, (row.last_told_at for row in own_told))
-            stamps = [row.last_told_at for row in own_told] + [b.updated_at for b in own_bonds]
+            stamps = [b.updated_at for b in own_bonds]
             preference = preferences.get(account.id)
             result.append(
                 CompanionUserSummarySchema(
@@ -1221,10 +1034,8 @@ class CompanionAdminService:
                     active_ref=preference.selected if preference else None,
                     enabled=preference.enabled if preference else True,
                     completed_runs=sum(bond.completed_runs for bond in own_bonds),
-                    told_count=len(own_told),
                     generated_count=sum(1 for story in generated if story.user_id == account.id),
                     last_activity_at=max(stamps) if stamps else None,
-                    activity=weeks,
                 )
             )
         return result
@@ -1310,7 +1121,6 @@ class CompanionAdminService:
     async def _bond_schema(
         self, user_id: int, bond: CompanionBondModel, config: dict[str, Any]
     ) -> CompanionBondAdminSchema:
-        told = await self.store.list_told(user_id, bond.companion_ref)
         generated = await self.store.list_generated(user_id, bond.companion_ref)
         every = int(config["story_moment_every_runs"])
         next_moment: int | None = None
@@ -1327,7 +1137,6 @@ class CompanionAdminService:
             if config["life_story_enabled"]
             else None
         )
-        fragments = await self.user_fragments(user_id, bond.companion_ref, "en", log=False)
         return CompanionBondAdminSchema(
             companion_ref=bond.companion_ref,
             name=await self._ref_name(bond.companion_ref, user_id),
@@ -1337,8 +1146,6 @@ class CompanionAdminService:
             last_story_run=bond.last_story_run,
             next_story_moment_in_runs=next_moment,
             next_life_story_in_conversations=next_life,
-            told_count=sum(1 for row in told if row.told_count > 0),
-            fragment_count=len(fragments.fragments),
             generated_count=len(generated),
             admin_adjusted_at=bond.admin_adjusted_at,
         )
@@ -1409,144 +1216,6 @@ class CompanionAdminService:
 
     # --- per-account story ---------------------------------------------------------------
 
-    async def _preset_items(self, preset_id: str, locale: str) -> tuple[StoryItem, ...]:
-        rows = [
-            row for row in await self.store.list_lore_items(preset_id) if row.retired_at is None
-        ]
-        db_keys = {row.fragment_key for row in await self.store.list_lore_items(preset_id)}
-        texts: dict[int, dict[str, str]] = {}
-        for text in await self.store.list_lore_texts([row.id for row in rows]):
-            texts.setdefault(text.item_id, {})[text.locale] = text.text
-        items = [
-            StoryItem(
-                key=row.fragment_key,
-                text=texts.get(row.id, {}).get(locale) or texts.get(row.id, {}).get("en", ""),
-                themes=tuple(row.themes),
-                weight=normalize_weight(row.weight),
-                refs=tuple(row.refs),
-                origin="preset",
-            )
-            for row in sorted(rows, key=lambda r: (r.position, r.fragment_key))
-        ]
-        seed = _seed_preset(preset_id, locale)
-        if seed is not None:
-            items += [fragment for fragment in seed.fragments if fragment.key not in db_keys]
-        return tuple(items)
-
-    async def user_fragments(
-        self, user_id: int, companion_ref: str, locale: str, *, log: bool = True
-    ) -> CompanionUserFragmentsSchema:
-        del log
-        preset_id = _ref_preset(companion_ref)
-        custom_id = _ref_custom(companion_ref)
-        if preset_id is None and custom_id is None:
-            raise CompanionRefNotFoundError(companion_ref)
-        preset_items = await self._preset_items(preset_id, locale) if preset_id else ()
-        override_rows = await self.store.list_lore_overrides(user_id, companion_ref, locale)
-        overrides = tuple(
-            AdminLoreOverride(
-                key=row.fragment_key,
-                action=row.action,  # type: ignore[arg-type]
-                item=(
-                    StoryItem(
-                        key=row.fragment_key,
-                        text=row.text or "",
-                        themes=tuple(row.themes),
-                        weight=normalize_weight(row.weight),
-                        refs=tuple(row.refs),
-                        origin="admin",
-                    )
-                    if row.action != "hide"
-                    else None
-                ),
-                position=row.position,
-            )
-            for row in override_rows
-        )
-        story = await self.store.get_user_story(
-            user_id, preset_id=preset_id, companion_id=custom_id, locale=locale
-        )
-        user_items: tuple[StoryItem, ...] | None = None
-        if story is not None and (story.lore_customized or custom_id is not None):
-            user_items = tuple(
-                StoryItem(
-                    key=row.fragment_key,
-                    text=row.text,
-                    themes=tuple(row.themes),
-                    weight=normalize_weight(row.weight),
-                    refs=tuple(row.refs),
-                    edited=row.edited,
-                    origin="user",
-                )
-                for row in await self.store.list_user_fragments(user_id, story.id)
-            )
-        generated_rows = [
-            row
-            for row in await self.store.list_generated(user_id, companion_ref)
-            if row.status == "published"
-        ]
-        generated = tuple(
-            StoryItem(
-                key=row.fragment_key,
-                text=row.text,
-                themes=tuple(row.themes),
-                weight=normalize_weight(row.weight),
-                origin="generated",
-            )
-            for row in generated_rows
-        )
-        effective = resolve_story_items(
-            StoryLayers(
-                preset_items=preset_items,
-                admin_overrides=overrides,
-                user_items=user_items,
-                generated_items=generated,
-            )
-        )
-        hidden = {row.fragment_key for row in override_rows if row.action == "hide"}
-        told = {row.fragment_key: row for row in await self.store.list_told(user_id, companion_ref)}
-        fragments: list[CompanionUserFragmentSchema] = []
-        for item in effective:
-            record = told.get(item.key)
-            state = "told" if record is not None and record.told_count > 0 else "untold"
-            fragments.append(
-                CompanionUserFragmentSchema(
-                    key=item.key,
-                    origin=item.origin,
-                    weight=item.weight,
-                    themes=list(item.themes),
-                    refs=list(item.refs),
-                    text=item.text,
-                    state=state,  # type: ignore[arg-type]
-                    told_count=record.told_count if record else 0,
-                    offered_at=record.offered_at if record else None,
-                    last_told_at=record.last_told_at if record else None,
-                    source=record.source if record else None,  # type: ignore[arg-type]
-                )
-            )
-        for key in sorted(hidden):
-            match = next((item for item in preset_items if item.key == key), None)
-            if match is not None:
-                fragments.append(
-                    CompanionUserFragmentSchema(
-                        key=key,
-                        origin="preset",
-                        weight=match.weight,
-                        themes=list(match.themes),
-                        refs=list(match.refs),
-                        text=match.text,
-                        state="untold",
-                        told_count=0,
-                        hidden_by_admin=True,
-                    )
-                )
-        return CompanionUserFragmentsSchema(
-            user_id=user_id,
-            companion_ref=companion_ref,
-            locale=locale,  # type: ignore[arg-type]
-            fragments=fragments,
-        )
-
     async def update_bond(
         self, user_id: int, companion_ref: str, payload: CompanionBondAdminUpdateSchema
     ) -> CompanionUserAdminSchema:
@@ -1576,40 +1245,10 @@ class CompanionAdminService:
         await self._log(user_id, "adjust_progress", companion_ref=companion_ref)
         return await self.get_user(user_id)
 
-    async def set_fragment_progress(
-        self, user_id: int, companion_ref: str, payload: CompanionFragmentProgressUpdateSchema
-    ) -> CompanionUserFragmentsSchema:
-        await self._account(user_id)
-        if payload.told:
-            record = await self.store.get_told(user_id, companion_ref, payload.fragment_key)
-            now = self.clock()
-            if record is None:
-                await self.store.add(
-                    CompanionLoreToldModel(
-                        user_id=user_id,
-                        companion_ref=companion_ref,
-                        fragment_key=payload.fragment_key,
-                        told_count=1,
-                        source="admin",
-                        offered_at=now,
-                        last_told_at=now,
-                    )
-                )
-            else:
-                record.told_count = max(1, record.told_count)
-                record.last_told_at = now
-                await self.store.flush()
-        else:
-            await self.store.delete_told(user_id, companion_ref, payload.fragment_key)
-        await self._log(user_id, "adjust_progress", companion_ref=companion_ref)
-        return await self.user_fragments(user_id, companion_ref, "en")
-
     async def reset_progress(
         self, user_id: int, companion_ref: str, payload: CompanionProgressResetSchema
     ) -> CompanionUserAdminSchema:
         await self._account(user_id)
-        if payload.scope in ("told", "all"):
-            await self.store.delete_told(user_id, companion_ref)
         if payload.scope in ("bond", "all"):
             bond = await self.store.get_bond(user_id, companion_ref)
             if bond is not None:
@@ -1687,79 +1326,7 @@ class CompanionAdminService:
             await self._log(user_id, "override", companion_ref=companion_ref)
         return await self.get_persona_override(user_id, companion_ref, locale)
 
-    @staticmethod
-    def _override_schema(row: CompanionAdminLoreOverrideModel) -> CompanionLoreOverrideSchema:
-        return CompanionLoreOverrideSchema(
-            fragment_key=row.fragment_key,
-            action=row.action,  # type: ignore[arg-type]
-            text=row.text,
-            weight=normalize_weight(row.weight),
-            themes=list(row.themes),
-            refs=list(row.refs),
-            position=row.position,
-            updated_at=row.updated_at,
-        )
-
-    async def list_lore_overrides(
-        self, user_id: int, companion_ref: str, locale: str
-    ) -> list[CompanionLoreOverrideSchema]:
-        await self._account(user_id)
-        return [
-            self._override_schema(row)
-            for row in await self.store.list_lore_overrides(user_id, companion_ref, locale)
-        ]
-
-    async def upsert_lore_override(
-        self,
-        user_id: int,
-        companion_ref: str,
-        locale: str,
-        payload: CompanionLoreOverrideUpsertSchema,
-    ) -> CompanionLoreOverrideSchema:
-        await self._account(user_id)
-        if payload.action != "hide" and not (payload.text and payload.text.strip()):
-            raise CompanionInvalidError("Replace and add overrides need text.")
-        if payload.action == "add" and payload.weight is None:
-            raise CompanionInvalidError("Added fragments need a weight.")
-        row = await self.store.get_lore_override(
-            user_id, companion_ref, locale, payload.fragment_key
-        )
-        is_new = row is None
-        if row is None:
-            row = CompanionAdminLoreOverrideModel(
-                user_id=user_id,
-                companion_ref=companion_ref,
-                locale=locale,
-                fragment_key=payload.fragment_key,
-            )
-        row.action = payload.action
-        row.text = payload.text.strip() if payload.text else None
-        row.weight = payload.weight
-        row.themes = list(normalize_themes(payload.themes))
-        row.refs = [ref.strip() for ref in payload.refs if ref.strip()]
-        row.position = payload.position
-        if is_new:
-            await self.store.add(row)
-        else:
-            await self.store.flush()
-        await self._log(user_id, "override", companion_ref=companion_ref)
-        return self._override_schema(row)
-
-    async def delete_lore_override(
-        self, user_id: int, companion_ref: str, locale: str, fragment_key: str
-    ) -> None:
-        await self._account(user_id)
-        row = await self.store.get_lore_override(user_id, companion_ref, locale, fragment_key)
-        if row is None:
-            raise CompanionLoreNotFoundError(fragment_key)
-        await self.store.delete(row)
-        await self._log(user_id, "override", companion_ref=companion_ref)
-
     # --- generated stories and jobs ----------------------------------------------------------
-
-    async def _story_told(self, user_id: int, story: CompanionGeneratedStoryModel) -> int:
-        record = await self.store.get_told(user_id, story.companion_ref, story.fragment_key)
-        return record.told_count if record else 0
 
     async def _story_summary(
         self, user_id: int, story: CompanionGeneratedStoryModel
@@ -1774,7 +1341,6 @@ class CompanionAdminService:
             chars=len(story.text),
             model=story.model,
             source_counts=_source_counts(story.source_refs),
-            told_count=await self._story_told(user_id, story),
             admin_edited_at=story.admin_edited_at,
             created_at=story.created_at,
         )
@@ -1832,7 +1398,6 @@ class CompanionAdminService:
     async def delete_story(self, user_id: int, story_id: int) -> None:
         story = await self._require_story(user_id, story_id)
         companion_ref = story.companion_ref
-        await self.store.delete_told(user_id, companion_ref, story.fragment_key)
         await self.store.delete(story)
         await self._log(user_id, "delete", story_id=story_id, companion_ref=companion_ref)
 

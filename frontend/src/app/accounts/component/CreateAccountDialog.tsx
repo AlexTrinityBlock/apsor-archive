@@ -2,8 +2,11 @@ import { useRef, useState, type FormEvent } from "react";
 
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
-import type { AccountCreateSchema } from "../../generated-apis-types/schemas";
-import { useI18n } from "../../i18n";
+import type {
+  AccountCreateSchema,
+  AccountCreateSchemaStoryLocale,
+} from "../../generated-apis-types/schemas";
+import { LOCALE_OPTIONS, useI18n } from "../../i18n";
 import { AccountDialog } from "./AccountDialog";
 import "../accounts.css";
 
@@ -14,15 +17,21 @@ interface CreateAccountDialogProps {
   readonly error: string | null;
 }
 
-/** Collects the two identity fields; the server owns role and password state. */
+/**
+ * Collects the two identity fields and the librarians' story language; the
+ * server owns role and password state. The story language defaults to the
+ * interface language root is using.
+ */
 export function CreateAccountDialog({
   onClose,
   onSubmit,
   submitting,
   error,
 }: CreateAccountDialogProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [username, setUsername] = useState("");
+  const [storyLocale, setStoryLocale] =
+    useState<AccountCreateSchemaStoryLocale>(locale);
   const [displayName, setDisplayName] = useState("");
   const [fieldErrors, setFieldErrors] = useState<{
     readonly username?: string;
@@ -58,6 +67,7 @@ export function CreateAccountDialog({
     onSubmit({
       username: cleanUsername,
       display_name: cleanDisplayName,
+      story_locale: storyLocale,
     });
   };
 
@@ -174,6 +184,32 @@ export function CreateAccountDialog({
               {fieldErrors.displayName}
             </p>
           ) : null}
+        </div>
+
+        <div className="field">
+          <label className="field-label" htmlFor="create-account-story-locale">
+            {t("core.accounts.storyLocale")}
+          </label>
+          <select
+            className="input"
+            id="create-account-story-locale"
+            name="story-locale"
+            value={storyLocale}
+            onChange={(event) =>
+              setStoryLocale(event.target.value as AccountCreateSchemaStoryLocale)
+            }
+            disabled={submitting}
+            aria-describedby="create-account-story-locale-hint"
+          >
+            {LOCALE_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id} lang={option.code}>
+                {option.nativeLabel}
+              </option>
+            ))}
+          </select>
+          <small className="field-help" id="create-account-story-locale-hint">
+            {t("core.accounts.storyLocaleHint")}
+          </small>
         </div>
       </form>
     </AccountDialog>

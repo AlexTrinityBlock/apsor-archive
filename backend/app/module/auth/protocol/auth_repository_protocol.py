@@ -34,6 +34,7 @@ class UserRepositoryProtocol(Protocol):
         must_change_password: bool = False,
         chat_provider_config_id: int | None = None,
         chat_model: str | None = None,
+        story_locale: str = "en",
     ) -> AppUserModel: ...
 
     async def touch_login(self, user: AppUserModel, now: datetime) -> None: ...

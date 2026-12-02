@@ -24,6 +24,7 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  DeprecateMemoryParams,
   HTTPValidationError,
   ListFileRelatedMemoriesParams,
   ListMemoriesParams,
@@ -39,8 +40,10 @@ import type {
   MemoryUpdateSchema,
   ReadMemoryParams,
   RelatedMemoriesSchema,
+  SaveMemoryParams,
   SummaryCreateSchema,
-  SummarySchema
+  SummarySchema,
+  UpdateMemoryParams
 } from '../schemas';
 
 import { apiFetch } from '../../../apis/fetch-client';
@@ -172,19 +175,30 @@ export function useListMemories<TData = Awaited<ReturnType<typeof listMemories>>
 
 
 
-export const getSaveMemoryUrl = () => {
+export const getSaveMemoryUrl = (params?: SaveMemoryParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/v1/memories`
+  return stringifiedParams.length > 0 ? `/api/v1/memories?${stringifiedParams}` : `/api/v1/memories`
 }
 
 /**
  * Create a memory and deprecate the memories it replaces.
+ *
+ * ``subject=agent`` writes one of the agent's own memories. Story memories are
+ * read-only (``403 story_memory_read_only``) and cannot be superseded.
  * @summary Save Memory
  */
-export const saveMemory = async (memoryCreateSchema: MemoryCreateSchema, options?: Parameters<typeof apiFetch>[1]): Promise<MemorySaveSchema> => {
+export const saveMemory = async (memoryCreateSchema: MemoryCreateSchema,
+    params?: SaveMemoryParams, options?: Parameters<typeof apiFetch>[1]): Promise<MemorySaveSchema> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -200,7 +214,7 @@ export const saveMemory = async (memoryCreateSchema: MemoryCreateSchema, options
     }
     return headers;
   };
-return apiFetch<MemorySaveSchema>(getSaveMemoryUrl(),
+return apiFetch<MemorySaveSchema>(getSaveMemoryUrl(params),
   {
     ...options,
     method: 'POST',
@@ -230,9 +244,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveMemory>>, SaveMemoryMutationVariables> = (props) => {
-          const {data} = props ?? {};
+          const {data,params} = props ?? {};
 
-          return  saveMemory(data,requestOptions)
+          return  saveMemory(data,params,requestOptions)
         }
 
 
@@ -245,7 +259,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type SaveMemoryMutationResult = NonNullable<Awaited<ReturnType<typeof saveMemory>>>
     export type SaveMemoryMutationBody = MemoryCreateSchema
     export type SaveMemoryMutationError = HTTPValidationError
-    export type SaveMemoryMutationVariables = {data: MemoryCreateSchema}
+    export type SaveMemoryMutationVariables = {data: MemoryCreateSchema;params?: SaveMemoryParams}
 
     /**
  * @summary Save Memory
@@ -492,20 +506,29 @@ export function useReadMemory<TData = Awaited<ReturnType<typeof readMemory>>, TE
 
 
 
-export const getUpdateMemoryUrl = (memoryId: number,) => {
+export const getUpdateMemoryUrl = (memoryId: number,
+    params?: UpdateMemoryParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/v1/memories/${memoryId}`
+  return stringifiedParams.length > 0 ? `/api/v1/memories/${memoryId}?${stringifiedParams}` : `/api/v1/memories/${memoryId}`
 }
 
 /**
- * Edit one memory's text and republish its search chunk.
+ * Edit one memory's text and republish its search chunk (not a story memory).
  * @summary Update Memory
  */
 export const updateMemory = async (memoryId: number,
-    memoryUpdateSchema: MemoryUpdateSchema, options?: Parameters<typeof apiFetch>[1]): Promise<MemorySchema> => {
+    memoryUpdateSchema: MemoryUpdateSchema,
+    params?: UpdateMemoryParams, options?: Parameters<typeof apiFetch>[1]): Promise<MemorySchema> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -521,7 +544,7 @@ export const updateMemory = async (memoryId: number,
     }
     return headers;
   };
-return apiFetch<MemorySchema>(getUpdateMemoryUrl(memoryId),
+return apiFetch<MemorySchema>(getUpdateMemoryUrl(memoryId,params),
   {
     ...options,
     method: 'PATCH',
@@ -551,9 +574,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateMemory>>, UpdateMemoryMutationVariables> = (props) => {
-          const {memoryId,data} = props ?? {};
+          const {memoryId,data,params} = props ?? {};
 
-          return  updateMemory(memoryId,data,requestOptions)
+          return  updateMemory(memoryId,data,params,requestOptions)
         }
 
 
@@ -566,7 +589,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateMemoryMutationResult = NonNullable<Awaited<ReturnType<typeof updateMemory>>>
     export type UpdateMemoryMutationBody = MemoryUpdateSchema
     export type UpdateMemoryMutationError = HTTPValidationError
-    export type UpdateMemoryMutationVariables = {memoryId: number;data: MemoryUpdateSchema}
+    export type UpdateMemoryMutationVariables = {memoryId: number;data: MemoryUpdateSchema;params?: UpdateMemoryParams}
 
     /**
  * @summary Update Memory
@@ -581,20 +604,29 @@ export const useUpdateMemory = <TError = HTTPValidationError,
       > => {
       return useMutation(getUpdateMemoryMutationOptions(options), queryClient);
     }
-    export const getDeprecateMemoryUrl = (memoryId: number,) => {
+    export const getDeprecateMemoryUrl = (memoryId: number,
+    params?: DeprecateMemoryParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/v1/memories/${memoryId}/deprecate`
+  return stringifiedParams.length > 0 ? `/api/v1/memories/${memoryId}/deprecate?${stringifiedParams}` : `/api/v1/memories/${memoryId}/deprecate`
 }
 
 /**
- * Retire one memory without recording a replacement.
+ * Retire one memory without recording a replacement (not a story memory).
  * @summary Deprecate Memory
  */
 export const deprecateMemory = async (memoryId: number,
-    memoryDeprecateSchemaNull?: MemoryDeprecateSchema | null, options?: Parameters<typeof apiFetch>[1]): Promise<MemorySchema> => {
+    memoryDeprecateSchemaNull?: MemoryDeprecateSchema | null,
+    params?: DeprecateMemoryParams, options?: Parameters<typeof apiFetch>[1]): Promise<MemorySchema> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -610,7 +642,7 @@ export const deprecateMemory = async (memoryId: number,
     }
     return headers;
   };
-return apiFetch<MemorySchema>(getDeprecateMemoryUrl(memoryId),
+return apiFetch<MemorySchema>(getDeprecateMemoryUrl(memoryId,params),
   {
     ...options,
     method: 'POST',
@@ -640,9 +672,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof deprecateMemory>>, DeprecateMemoryMutationVariables> = (props) => {
-          const {memoryId,data} = props ?? {};
+          const {memoryId,data,params} = props ?? {};
 
-          return  deprecateMemory(memoryId,data,requestOptions)
+          return  deprecateMemory(memoryId,data,params,requestOptions)
         }
 
 
@@ -655,7 +687,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DeprecateMemoryMutationResult = NonNullable<Awaited<ReturnType<typeof deprecateMemory>>>
     export type DeprecateMemoryMutationBody = MemoryDeprecateSchema | null | undefined
     export type DeprecateMemoryMutationError = HTTPValidationError
-    export type DeprecateMemoryMutationVariables = {memoryId: number;data?: MemoryDeprecateSchema | null}
+    export type DeprecateMemoryMutationVariables = {memoryId: number;data?: MemoryDeprecateSchema | null;params?: DeprecateMemoryParams}
 
     /**
  * @summary Deprecate Memory

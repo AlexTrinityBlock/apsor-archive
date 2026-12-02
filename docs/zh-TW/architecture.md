@@ -238,8 +238,17 @@ agent_entry ──────┘  (source_kind = history)
 - `companion` / `companion_frame` / `companion_preference`：帳號的自訂對話
   夥伴、每個動作經編碼的 AVIF（或 WebP）影格及其位置、大小與 SHA-256，以及
   帳號的夥伴選擇、是否顯示、動態程度與位置。
-- `companion_story` / `companion_lore_fragment` / `companion_bond`：帳號依語言
-  覆寫的夥伴人設與傳說、其片段，以及完成的執行與對話次數，和初次相遇的時間。
+- `companion_story` / `companion_bond`：帳號依語言覆寫的夥伴人設，以及完成的
+  執行與對話次數，和初次相遇的時間。
+- `memory.subject` 把同一張記憶表分成三類：`user`（典藏）、`agent`（帳號自己的
+  代理記憶，由該帳號所有圖書館員與一般助理共用），以及 `story`（圖書館員的中央
+  故事：`user_id IS NULL` 並帶有 `locale` 的全域資料列，該故事語言的每個帳號都能
+  讀取，只有 root 能寫入）。它們的分塊使用同樣的 `chunk` / `chunk_ngram` 資料表，
+  `source_kind = 'agent_memory'` 或 `'story_memory'`；典藏搜尋會列出自己的種類並
+  篩選擁有者，因此永遠看不到這兩類。代理的 `scope="self"` 查詢在每條通道上執行
+  一個 SQL 陳述式，條件為 `(subject = 'agent' AND user_id = <account>) OR
+  (subject = 'story' AND locale = <account's story_locale>)`，並在套用上限之前
+  篩選。
 - `ingest_config`：一列（`id=1`），帶有經驗證的 worker 輪詢、擷取、
   進行中工作、嵌入與分塊大小設定。它不是分塊來源；佇列會參照最終發佈
   的檔案。

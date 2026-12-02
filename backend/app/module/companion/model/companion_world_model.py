@@ -24,7 +24,6 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
-    UniqueConstraint,
 )
 from sqlalchemy import (
     text as sql_text,
@@ -94,49 +93,6 @@ class CompanionPresetTextModel(_SeedTrackedMixin, Base):
     locale: Mapped[str] = mapped_column(String(8), primary_key=True)
     name: Mapped[str] = mapped_column(String(40), nullable=False)
     persona: Mapped[str] = mapped_column(Text, nullable=False)
-
-
-class CompanionLoreItemModel(_SeedTrackedMixin, Base):
-    """One preset lore fragment (locale-independent metadata)."""
-
-    __tablename__ = "companion_lore_item"
-    __table_args__ = (
-        UniqueConstraint(
-            "preset_id",
-            "fragment_key",
-            name="uq_companion_lore_item_preset_id_fragment_key",
-        ),
-    )
-
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    preset_id: Mapped[str] = mapped_column(
-        String(48),
-        ForeignKey("companion_preset.id", ondelete="CASCADE"),
-        nullable=False,
-    )
-    fragment_key: Mapped[str] = mapped_column(String(64), nullable=False)
-    weight: Mapped[str] = mapped_column(String(16), nullable=False)
-    themes: Mapped[list[Any]] = _jsonb_list()
-    refs: Mapped[list[Any]] = _jsonb_list()
-    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    # The era and Archive years the passage is set in, when it is dated.
-    era: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    years: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-
-
-class CompanionLoreItemTextModel(_SeedTrackedMixin, Base):
-    """One preset lore fragment's text in one locale."""
-
-    __tablename__ = "companion_lore_item_text"
-
-    item_id: Mapped[int] = mapped_column(
-        BigInteger,
-        ForeignKey("companion_lore_item.id", ondelete="CASCADE"),
-        primary_key=True,
-    )
-    locale: Mapped[str] = mapped_column(String(8), primary_key=True)
-    text: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 class CompanionCanonEntityModel(_SeedTrackedMixin, Base):
@@ -274,8 +230,6 @@ class CompanionSeedStateModel(Base):
 __all__ = [
     "CompanionCanonEntityModel",
     "CompanionConfigModel",
-    "CompanionLoreItemModel",
-    "CompanionLoreItemTextModel",
     "CompanionPresetModel",
     "CompanionPresetTextModel",
     "CompanionPromptTemplateModel",

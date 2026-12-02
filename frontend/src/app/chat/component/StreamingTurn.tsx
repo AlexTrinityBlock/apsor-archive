@@ -19,7 +19,7 @@ import { ThinkingBlock } from "./ThinkingBlock";
 import { thinkingPinKey } from "../thinking-panel";
 import { ToolStepCard } from "./ToolStepCard";
 import { UserMarginalia } from "./UserMarginalia";
-import { finishReasonTone } from "./status";
+import { finishReasonLabel, finishReasonTone } from "./status";
 
 interface StreamingTurnProps {
   readonly stream: ChatStreamView;
@@ -176,8 +176,11 @@ export const StreamingTurn = memo(function StreamingTurn({
               : t("chat.streaming.run", { id: stream.runId })}
           </span>
           {stream.finishReason ? (
-            <Badge tone={finishReasonTone(stream.finishReason)}>
-              {stream.finishReason}
+            <Badge
+              tone={finishReasonTone(stream.finishReason)}
+              title={stream.finishReason}
+            >
+              {finishReasonLabel(stream.finishReason, t)}
             </Badge>
           ) : null}
         </header>

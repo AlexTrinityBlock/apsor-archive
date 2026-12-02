@@ -68,9 +68,9 @@ def _all_seed_text() -> str:
 
 
 def test_versions() -> None:
-    assert PROMPT_VERSION == "archive-agent-v32"
+    assert PROMPT_VERSION == "archive-agent-v33"
     # This change touches no tool description; TOOLS_VERSION is develop's.
-    assert TOOLS_VERSION == "archive-tools-v28"
+    assert TOOLS_VERSION == "archive-tools-v29"
 
 
 def test_seed_names_no_retired_tool_and_no_argument() -> None:
@@ -186,7 +186,7 @@ def test_new_conversation_freezes_v31_and_an_old_one_keeps_its_bytes(
     conversation_id = created.json()["id"]
     detail = client.get(f"{CONVERSATIONS}/{conversation_id}").json()
     system = next(entry for entry in detail["entries"] if entry["kind"] == "pi.system")
-    assert system["data"]["prompt_version"] == "archive-agent-v32"
+    assert system["data"]["prompt_version"] == "archive-agent-v33"
     prompt = system["model"][0]["content"]
     assert "show_user_file=true" not in prompt and "chunk_range (for example" not in prompt
 

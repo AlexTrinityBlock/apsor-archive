@@ -240,7 +240,16 @@ Agent 工具与 `/api/v1/tools/read_timeline` 始终使用稀疏默认值；时�
 维度、标签以及用于展开检查器的查看器 URL。这个负载永远不会进入
 提供商消息；模型仍然只看到 XML 工具结果。
 
-`save_memory` 是一个写入操作。`save_memory_requires_approval` 运行时
+`save_memory` 接受 `subject`。默认的 `"user"` 写入你的档案，并遵循下列规则。
+`"agent"` 写入 Agent **自己的** 记忆：和你的记忆相同的记忆表、取代链、时间线与
+搜索，只属于你的账户，并由每位图书馆员与普通助手共用。它不需要请求也不需要
+审批（工具说明会告诉模型这一点），且 Agent 只能取代或弃用自己新增的 Agent 记忆。
+图书馆员的 **故事记忆**（每个账户以自己的故事语言读取的中央故事）除了 root
+之外对所有人都是只读的：以 `save_memory` 指向其中一条会返回工具错误
+`story_memory_read_only`。在 `archive-tools-v29` 之前冻结的对话保留原本的
+schema；未带 `subject` 的调用一律表示 `"user"`。
+
+`"user"` 保存是一个写入操作。`save_memory_requires_approval` 运行时
 设置（默认 `true`，可在 **设置 → Agent 运行时 → 工具执行** 中编辑）
 控制它如何被授权：
 
@@ -263,7 +272,10 @@ Agent 工具与 `/api/v1/tools/read_timeline` 始终使用稀疏默认值；时�
 其他接口：`POST /api/v1/files`（多模态摄取）、`POST
 /api/v1/files/text`、`DELETE /api/v1/files/{file_id}`、
 `GET /api/v1/paths`、`GET /api/v1/memories`、
-`POST /api/v1/memories`、`PATCH /api/v1/memories/{memory_id}`
+`POST /api/v1/memories`（这两者以及下列的编辑、弃用与读取路由都接受
+`?subject=user|agent`；`agent` 会列出 Agent 自己的记忆，连同只读的故事
+记忆，每条都标有 `subject` 与 `is_story`）、
+`PATCH /api/v1/memories/{memory_id}`
 （编辑文本；标题会重新生成）、
 `POST /api/v1/memories/{memory_id}/deprecate`（直接停用，可选
 `reason`）、`GET /api/v1/memories/{memory_id}/related` 和

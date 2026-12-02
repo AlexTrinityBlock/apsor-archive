@@ -30,6 +30,17 @@ MEMORY_SOURCE_AI = "ai"
 MEMORY_SOURCE_IMPORT = "import"
 MEMORY_SOURCES = (MEMORY_SOURCE_MANUAL, MEMORY_SOURCE_AI, MEMORY_SOURCE_IMPORT)
 
+# Whose memory a row is. ``user``: the person's archive. ``agent``: the
+# account's own agent memories (every librarian and the plain assistant of the
+# account share them). ``story``: the librarians' central story, a global row
+# (``user_id IS NULL``) in one ``locale`` that every account of that story
+# language reads and only root writes.
+MEMORY_SUBJECT_USER = "user"
+MEMORY_SUBJECT_AGENT = "agent"
+MEMORY_SUBJECT_STORY = "story"
+MEMORY_SUBJECTS = (MEMORY_SUBJECT_USER, MEMORY_SUBJECT_AGENT, MEMORY_SUBJECT_STORY)
+STORY_LOCALES = ("en", "zh-TW", "zh-CN")
+
 
 class MemoryModel(Base):
     """One memory on the timeline.
@@ -38,6 +49,11 @@ class MemoryModel(Base):
     because a successor replaced it (``superseded_by_id``) or because the user
     retired it directly (``deprecated_at`` with no successor). Only its search
     chunk is marked non-current; ``read_memory`` can still walk the whole chain.
+
+    ``subject`` separates the person's memories, the agent's own memories, and
+    the global story memories (see ``MEMORY_SUBJECTS``). A story row has no
+    owner (``user_id IS NULL``) and a ``locale``; every other row has an owner
+    and no locale.
     """
 
     __tablename__ = "memory"
@@ -60,6 +76,29 @@ class MemoryModel(Base):
             "memory_time",
             postgresql_where=text("deleted_at IS NULL"),
         ),
+        Index(
+            "ix_memory_user_subject_time_active",
+            "user_id",
+            "subject",
+            "memory_time",
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_memory_story_locale_time",
+            "locale",
+            "memory_time",
+            postgresql_where=text("subject = 'story' AND deleted_at IS NULL"),
+        ),
+        # Backstop for the story seed: one live story memory per title and
+        # locale (titles are "<librarian> — <first words>", unique per locale
+        # in the shipped lore).
+        Index(
+            "ux_memory_story_locale_title",
+            "locale",
+            "title",
+            unique=True,
+            postgresql_where=text("subject = 'story' AND deleted_at IS NULL"),
+        ),
         Index("ix_memory_superseded_by", "superseded_by_id"),
         Index("ix_memory_supersedes_ids", "supersedes_ids", postgresql_using="gin"),
         CheckConstraint("status IN ('active', 'deprecated')", name="status_valid"),
@@ -73,17 +112,25 @@ class MemoryModel(Base):
             name="deprecated_reason_length",
         ),
         CheckConstraint("char_length(title) BETWEEN 1 AND 120", name="title_length"),
+        CheckConstraint("subject IN ('user', 'agent', 'story')", name="subject_valid"),
+        CheckConstraint(
+            "(subject = 'story') = (locale IS NOT NULL) "
+            "AND (locale IS NULL OR locale IN ('en', 'zh-TW', 'zh-CN'))",
+            name="story_locale",
+        ),
+        CheckConstraint("(subject = 'story') = (user_id IS NULL)", name="story_global"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    user_id: Mapped[int] = mapped_column(
+    # NULL only for a global story memory.
+    user_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey(
             "app_user.id",
             ondelete="RESTRICT",
             name="fk_memory_user_id_app_user",
         ),
-        nullable=False,
+        nullable=True,
     )
     title: Mapped[str] = mapped_column(String(120), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
@@ -105,3 +152,11 @@ class MemoryModel(Base):
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    subject: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=MEMORY_SUBJECT_USER,
+        server_default=text("'user'"),
+    )
+    # The story language of a story memory; NULL for every other row.
+    locale: Mapped[str | None] = mapped_column(String(8), nullable=True)

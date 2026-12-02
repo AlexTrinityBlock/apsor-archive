@@ -7,6 +7,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 MemoryStatus = Literal["active", "deprecated"]
 MemorySource = Literal["manual", "ai", "import"]
+# ``user``: the person's archive. ``agent``: the account's own agent memories.
+# ``story``: a global, read-only story memory of the librarians.
+MemorySubject = Literal["user", "agent", "story"]
+# The pools the memory API reads and writes; ``agent`` lists the agent's own
+# memories together with the story memories of the account's story language.
+MemoryPool = Literal["user", "agent"]
 SummaryGenerator = Literal["deepseek", "extractive"]
 
 
@@ -27,6 +33,11 @@ class MemorySchema(BaseModel):
     source: MemorySource
     created_at: datetime
     deleted_at: datetime | None
+    subject: MemorySubject = "user"
+    # A story memory is read-only for everyone but root's central story editor;
+    # the UI hides edit and retire controls for it.
+    is_story: bool = False
+    story_locale: str | None = None
 
 
 class MemoryCreateSchema(BaseModel):

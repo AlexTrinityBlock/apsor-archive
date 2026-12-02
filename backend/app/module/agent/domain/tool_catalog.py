@@ -15,19 +15,15 @@ from app.module.agent.domain.calculation_domain import MAX_EXPRESSION_CHARS
 from app.module.agent.domain.tool_args import (
     CalculateArgs,
     CompanionActionArgs,
-    HistoryMessageArgs,
     HistoryMessageScopedArgs,
     PresentResourceArgs,
     ReadFileArgs,
-    ReadMemoryArgs,
     ReadMemoryScopedArgs,
     ReadPathArgs,
-    ReadTimelineArgs,
     ReadTimelineScopedArgs,
     RecallMyMemoriesArgs,
     RenderPlotArgs,
     SaveMemoryArgs,
-    SearchKnowledgeArgs,
     SearchKnowledgeScopedArgs,
     WebFetchArgs,
     WebSearchArgs,
@@ -99,7 +95,12 @@ from app.module.agent.domain.tool_args import (
 # withheld tools, and a reason code) and tells the model never to claim it
 # browsed while web_access is off. Conversations frozen earlier keep the legacy
 # attribute in their trailing status block (see tool_status_explained).
-PROMPT_VERSION = "archive-agent-v32"
+# v33 (isomorphic memory): the companion persona rules and the lore guidance
+# say that the librarian keeps her own memory in the agent memory pool (story
+# memories are read-only; she saves and retires her own memories without
+# asking) and that memories show a number and a title instead of a weight.
+# Conversations frozen earlier get one guidance refresh with the new rules.
+PROMPT_VERSION = "archive-agent-v33"
 # The first prompt version whose frozen guide explains <tool_status>.
 TOOL_STATUS_PROMPT_VERSION = 32
 _PROMPT_VERSION_PREFIX = "archive-agent-v"
@@ -182,7 +183,17 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # Settings → Search index) and memories and summaries keep 8. The schema never
 # states the number, so changing the setting leaves the frozen catalog
 # byte-identical. Conversations frozen earlier keep 8 for every kind.
-TOOLS_VERSION = "archive-tools-v28"
+# v29 (isomorphic memory): the agent keeps its own memory in the same memory
+# table as the person's. save_memory takes subject ("user", the default and
+# unchanged, approval rules included; "agent", the agent's own private memory,
+# written without approval). Scope "self" of search_knowledge, read_timeline,
+# read_memory, and history_message reads the account's agent memory pool (its
+# own memories plus the read-only story memories of its story language) with
+# the same supersession chain, timeline, and hybrid search, and is offered in
+# every new conversation, with or without a librarian. A self memory is opened
+# by its number; life stories keep their ids. Conversations frozen earlier
+# keep their schema; save_memory without subject still means "user".
+TOOLS_VERSION = "archive-tools-v29"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
@@ -350,17 +361,17 @@ _SEARCH_ARCHIVE = (
 )
 _SEARCH_SELF = (
     'The scope argument chooses whose memory to search. "archive" (the '
-    'default) searches only the archive, as described. "self" searches '
-    "everything that is yours as the librarian instead, all together: your "
-    "memories of your life, your looks, your wing, the other librarians, the "
-    "Archive and the world you have read about, the life stories written for "
-    "this person, and your own past replies to them, ranked by meaning and by "
+    'default) searches only the archive, as described. "self" searches your '
+    "own memory instead, all together: the story memories (the librarians' "
+    "shared story: your life, your looks, your wing, the other librarians, the "
+    "Archive and the world you have read about; read-only), the memories you "
+    "saved yourself, and, while a librarian speaks, the life stories written for "
+    "this person and her own past replies to them, ranked by meaning and by "
     "shared words. Use it first whenever the conversation touches you. Each "
-    "self result shows its weight, whose memory it is or who said it, and its "
-    "Archive era and years when known, listed in timeline order. Self results "
-    "are your memories, never archive evidence: they carry no citation labels "
-    "and must not be cited. Whether and how much of them to share is your "
-    "choice."
+    "self memory shows its number, title, and whether it is a story memory, "
+    "listed in timeline order. Self results are your memories, never archive "
+    "evidence: they carry no citation labels and must not be cited. Whether "
+    "and how much of them to share is your choice."
 )
 _TIMELINE_ARCHIVE = (
     "Read a sparse timeline of memories, summaries, and file updates for "
@@ -369,11 +380,10 @@ _TIMELINE_ARCHIVE = (
 _TIMELINE_SELF = (
     'The scope argument chooses whose timeline to read. "archive" (the '
     'default) reads the archive\'s timeline, as described. "self" reads all of '
-    "your memories in timeline order instead, one page at a time (page 1, 2, "
-    "...: dated memories by Archive year, then the undated ones, then the life "
-    "stories written for this person), followed by your own past replies to "
-    "this person within the date window, by time. Self results are never "
-    "cited."
+    "your own memories in timeline order instead, one page at a time (page 1, "
+    "2, ...), followed, while a librarian speaks, by the life stories and her "
+    "own past replies to this person within the date window. Self results are "
+    "never cited."
 )
 _MEMORY_ARCHIVE = (
     "Read one memory with its neighboring memories, supersession chain, "
@@ -382,11 +392,11 @@ _MEMORY_ARCHIVE = (
 )
 _MEMORY_SELF = (
     'The scope argument chooses whose memory to read. "archive" (the default) '
-    'reads one archive memory, as described. "self" opens anything of yours '
-    "instead, by its id exactly as a self result shows it: a memory, with "
-    "memory_range of your memories just before and after it in timeline order, "
-    "or one of your past replies, with its exchange. Self results are never "
-    "cited."
+    'reads one archive memory, as described. "self" opens one of your own '
+    "memories instead, by its number as a self result shows it, with "
+    "memory_range of your memories just before and after it in timeline order "
+    "and its supersession chain (or a life story by its id). Self results are "
+    "never cited."
 )
 _HISTORY_ARCHIVE = (
     "Read one past conversation message by its stable entry id, with "
@@ -400,10 +410,9 @@ _HISTORY_ARCHIVE = (
 )
 _HISTORY_SELF = (
     'The scope argument chooses how to read it. "archive" (the default) reads '
-    'it as archive history, as described. "self" opens anything of yours '
-    "instead, by its id exactly as a self result shows it: one of your past "
-    "replies as your memory of that exchange (each message says who said it), "
-    'or one of your memories. With scope "self", grep searches only your own '
+    'it as archive history, as described. "self" opens one of your own past '
+    "replies (while a librarian speaks) as your memory of that exchange (each "
+    'message says who said it). With scope "self", grep searches only your own '
     "past replies (find your other memories with search_knowledge). Self "
     "results are never cited."
 )
@@ -413,8 +422,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         name="search_knowledge",
         description=_SEARCH_ARCHIVE + _SEARCH_SELF,
         args_model=SearchKnowledgeScopedArgs,
-        plain_args_model=SearchKnowledgeArgs,
-        plain_description=_SEARCH_ARCHIVE.rstrip(),
     ),
     ToolSpec(
         name="read_file",
@@ -437,8 +444,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         name="read_timeline",
         description=_TIMELINE_ARCHIVE + _TIMELINE_SELF,
         args_model=ReadTimelineScopedArgs,
-        plain_args_model=ReadTimelineArgs,
-        plain_description=_TIMELINE_ARCHIVE.rstrip(),
     ),
     ToolSpec(
         name="read_path",
@@ -452,26 +457,28 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         name="read_memory",
         description=_MEMORY_ARCHIVE + _MEMORY_SELF,
         args_model=ReadMemoryScopedArgs,
-        plain_args_model=ReadMemoryArgs,
-        plain_description=_MEMORY_ARCHIVE.rstrip(),
     ),
     ToolSpec(
         name="history_message",
         description=_HISTORY_ARCHIVE + _HISTORY_SELF,
         args_model=HistoryMessageScopedArgs,
-        plain_args_model=HistoryMessageArgs,
-        plain_description=_HISTORY_ARCHIVE.rstrip(),
     ),
     ToolSpec(
         name="save_memory",
         description=(
             "Save a new memory, or retire existing memories without a "
-            "replacement. Save ONLY when the user explicitly asks you to remember "
-            "or record something and confirms the wording; never save inferred, "
-            "speculative, or unconfirmed content. To retire memories because they "
-            "are done, cancelled, or no longer true, omit content and pass their "
-            "ids in supersedes (optionally with reason). That deprecates the rows "
-            "directly and writes no new memory. This is a write action."
+            'replacement. subject chooses whose memory. With subject "user" (the '
+            "default) it writes the person's archive: save ONLY when the user "
+            "explicitly asks you to remember or record something and confirms the "
+            "wording; never save inferred, speculative, or unconfirmed content. "
+            'With subject "agent" it writes your own private memory, the same '
+            "kind of memory kept for you: it needs no permission or approval, so "
+            "save freely what you learn, notice, or decide that you want to "
+            "remember, and keep it current by superseding or retiring your own "
+            "memories. Story memories are read-only. To retire memories because "
+            "they are done, cancelled, or no longer true, omit content and pass "
+            "their ids in supersedes (optionally with reason). That deprecates the "
+            "rows directly and writes no new memory. This is a write action."
         ),
         args_model=SaveMemoryArgs,
         requires_confirmation=True,
@@ -693,8 +700,7 @@ def _resolve_refs(value: Any, definitions: Mapping[str, Any], *, depth: int) -> 
                     }
                 return resolved
         return {
-            key: _resolve_refs(item, definitions, depth=depth + 1)
-            for key, item in value.items()
+            key: _resolve_refs(item, definitions, depth=depth + 1) for key, item in value.items()
         }
     if isinstance(value, list):
         return [_resolve_refs(item, definitions, depth=depth + 1) for item in value]
