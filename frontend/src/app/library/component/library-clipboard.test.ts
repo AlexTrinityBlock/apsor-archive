@@ -3,6 +3,8 @@ import { describe, expect, test } from "bun:test";
 
 import {
   clipboardItemsFor,
+  cutMarkersFor,
+  itemLivesIn,
   pasteName,
   pastesIntoItself,
   planPaste,
@@ -53,7 +55,7 @@ describe("planPaste", () => {
 
 describe("clipboard ownership", () => {
   test("only the account that copied sees the items", () => {
-    const state = { ownerUserId: 3, items: [note] };
+    const state = { ownerUserId: 3, items: [note], mode: "copy" as const };
     expect(clipboardItemsFor(state, 3)).toEqual([note]);
     expect(clipboardItemsFor(state, 4)).toEqual([]);
     expect(clipboardItemsFor(state, null)).toEqual([]);
@@ -65,5 +67,53 @@ describe("clipboard ownership", () => {
     expect(pastesIntoItself(folder, "/trip/day1")).toBe(true);
     expect(pastesIntoItself(folder, "/trip-2")).toBe(false);
     expect(pastesIntoItself(note, "/docs")).toBe(false);
+  });
+});
+
+describe("cut and paste", () => {
+  const sibling: ClipboardItem = {
+    source: "own",
+    kind: "file",
+    fileId: 9,
+    name: "plan.md",
+    path: "/docs/plan.md",
+  };
+
+  test("a moved item that collides gets a numbered name, not (copy)", () => {
+    expect(pasteName("note.md", "file", new Set(["note.md"]), "cut")).toBe("note (2).md");
+    expect(
+      pasteName("note.md", "file", new Set(["note.md", "note (2).md"]), "cut"),
+    ).toBe("note (3).md");
+    expect(pasteName("trip", "folder", new Set(["trip"]), "cut")).toBe("trip (2)");
+  });
+
+  test("a cut item already in the paste folder is left where it is", () => {
+    const plan = planPaste([note, folder], "/docs", ["note.md", "plan.md"], "cut");
+    expect(plan[0]).toEqual({ item: note, targetPath: "/docs/note.md", alreadyHere: true });
+    expect(plan[1]).toEqual({ item: folder, targetPath: "/docs/trip", alreadyHere: false });
+  });
+
+  test("a cut item moved elsewhere reserves its numbered name", () => {
+    const plan = planPaste([note, sibling], "/archive", ["note.md"], "cut");
+    expect(plan.map((entry) => entry.targetPath)).toEqual([
+      "/archive/note (2).md",
+      "/archive/plan.md",
+    ]);
+    expect(plan.every((entry) => !entry.alreadyHere)).toBe(true);
+  });
+
+  test("itemLivesIn compares the direct parent", () => {
+    expect(itemLivesIn(note, "/docs")).toBe(true);
+    expect(itemLivesIn(note, "/")).toBe(false);
+    expect(itemLivesIn(folder, "/")).toBe(true);
+  });
+
+  test("cut markers only exist for a cut clipboard", () => {
+    const cut = { ownerUserId: 1, items: [note, folder], mode: "cut" as const };
+    const markers = cutMarkersFor(cut);
+    expect([...markers.fileIds]).toEqual([7]);
+    expect([...markers.folderPaths]).toEqual(["/trip"]);
+    expect(cutMarkersFor({ ...cut, mode: "copy" }).fileIds.size).toBe(0);
+    expect(cutMarkersFor(null).folderPaths.size).toBe(0);
   });
 });
