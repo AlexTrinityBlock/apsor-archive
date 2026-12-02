@@ -5,6 +5,7 @@ import zipfile
 import zlib
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
 
@@ -12,7 +13,7 @@ import pytest
 from docx import Document
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 from pypdf import PdfWriter
 from sqlalchemy import Engine, text
 
@@ -20,12 +21,16 @@ from app.module.agent.service.tool_registry import AgentToolRegistry
 from app.module.knowledge.dependencies import build_thumbnail_backfill
 from app.module.knowledge.domain.thumbnail_domain import (
     GENERATOR_VERSION,
+    MIN_READY_GENERATOR_VERSION,
+    MIN_READY_SNAPSHOT_VERSION,
+    SNAPSHOT_FONT_PATHS,
     THUMBNAIL_EXTENSIONS,
     THUMBNAIL_MAX_EDGE,
     RenderedThumbnail,
     ThumbnailRenderError,
     markdown_snapshot_lines,
     mask_env_line,
+    min_ready_version_for,
     plain_snapshot_lines,
     thumbnail_version,
 )
@@ -510,6 +515,55 @@ def test_backfill_renders_older_empty_rows_but_keeps_older_pictures(
     assert rows[int(sheet["id"])]["generator_version"] == GENERATOR_VERSION
     assert rows[int(photo["id"])]["generator_version"] == 2
     assert client.portal.call(backfill.count_candidates) == 0
+
+
+@pytest.mark.usefixtures("vision")
+def test_backfill_redraws_older_ready_snapshots_but_keeps_older_photos(
+    client: TestClient,
+    owner_engine: Engine,
+) -> None:
+    renderer = _CountingRenderer()
+    client.app.state.thumbnail_renderer = renderer
+    photo = _upload(client, "/photos/kept.png", _png(200, 100), "image/png")
+    notes = _upload(client, "/notes/mixed.txt", "Latin 123 與中文".encode(), "text/plain")
+    # Generator 3 snapshots drew Latin text as boxes; its photos are fine.
+    with owner_engine.begin() as connection:
+        connection.execute(text("UPDATE file_thumbnail SET generator_version = 3"))
+    calls = renderer.calls
+    backfill = build_thumbnail_backfill(client.app.state, client.app.state.db)
+    assert client.portal.call(backfill.count_candidates) == 1
+    assert client.portal.call(backfill.drain) == 1
+    assert renderer.calls == calls + 1
+    rows = _thumbnail_rows(owner_engine)
+    assert rows[int(notes["id"])]["status"] == "ready"
+    assert rows[int(notes["id"])]["generator_version"] == GENERATOR_VERSION
+    assert rows[int(photo["id"])]["generator_version"] == 3
+    assert client.portal.call(backfill.count_candidates) == 0
+
+
+def test_min_ready_version_is_stricter_for_snapshot_formats() -> None:
+    assert min_ready_version_for(".MD") == MIN_READY_SNAPSHOT_VERSION
+    assert min_ready_version_for(".xlsx") == MIN_READY_SNAPSHOT_VERSION
+    assert min_ready_version_for(".png") == MIN_READY_GENERATOR_VERSION
+    assert MIN_READY_SNAPSHOT_VERSION <= GENERATOR_VERSION
+
+
+def test_installed_snapshot_font_draws_latin_punctuation_and_cjk() -> None:
+    path = next((p for p in SNAPSHOT_FONT_PATHS if Path(p).is_file()), None)
+    if path is None:
+        pytest.skip("no snapshot font installed on this host")
+    font = ImageFont.truetype(path, 24)
+
+    def glyph(char: str) -> bytes:
+        canvas = Image.new("L", (40, 40))
+        ImageDraw.Draw(canvas).text((4, 4), char, font=font, fill=255)
+        return canvas.tobytes()
+
+    # A missing glyph renders as the font's .notdef box; every sample must
+    # differ from it, so no character of a mixed line is drawn as a box.
+    notdef = glyph("\U0010fffd")
+    for sample in ("A", "z", "7", "•", "—", "中", "简", "體", "，"):
+        assert glyph(sample) != notdef, sample
 
 
 @pytest.mark.usefixtures("vision")
