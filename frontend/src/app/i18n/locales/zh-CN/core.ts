@@ -177,6 +177,8 @@ export const core = {
     usernameRequired: "请输入至少 3 个字符的用户名。",
     displayName: "显示名称",
     displayNameHint: "这个人在档案馆中显示的名称，最多 80 个字符。",
+    storyLocale: "馆员故事语言",
+    storyLocaleHint: "这个账号听到的馆员故事记忆所使用的语言。故事记忆由 root 集中编辑。",
     displayNameRequired: "请输入显示名称。",
     createSubmit: "创建账号",
     creating: "正在创建账号…",

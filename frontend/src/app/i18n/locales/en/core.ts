@@ -180,6 +180,9 @@ export const core = {
     usernameRequired: "Enter a username with at least 3 characters.",
     displayName: "Display name",
     displayNameHint: "How this person appears in the archive, up to 80 characters.",
+    storyLocale: "Librarian story language",
+    storyLocaleHint:
+      "The language of the librarians' story memories this account hears. Story memories are edited centrally by root.",
     displayNameRequired: "Enter a display name.",
     createSubmit: "Create account",
     creating: "Creating account…",
