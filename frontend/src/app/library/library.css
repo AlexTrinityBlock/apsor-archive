@@ -728,6 +728,51 @@ button.library-crumb:hover {
   line-height: 1.45;
 }
 
+/* A click-made selection floats its bar at the canvas bottom. It is the last
+   child of the canvas, so appearing never pushes the cards down between the
+   two clicks of a double-click. */
+.library-selection-bar--floating {
+  position: sticky;
+  bottom: 8px;
+  z-index: 20;
+  margin-top: auto;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+}
+
+/* Interaction states shared by cards, rows, and crumbs ---------------------- */
+
+/* Cut items wait for a paste that moves them: dimmed with a dashed edge. */
+.library-file-card.is-cut,
+.library-folder-card.is-cut {
+  border-style: dashed;
+  opacity: 0.55;
+}
+
+.library-row.is-cut,
+.library-row.is-dragging,
+.library-folder-card.is-dragging {
+  opacity: 0.45;
+}
+
+.library-row.is-drop-target {
+  background: rgba(46, 75, 62, 0.1);
+  box-shadow: inset 3px 0 0 var(--accent-moss);
+}
+
+.library-row.is-drop-blocked {
+  box-shadow: inset 3px 0 0 var(--accent-ochre);
+}
+
+.library-crumb.is-drop-target {
+  color: var(--accent-moss);
+  background: rgba(46, 75, 62, 0.1);
+  outline: 1px dashed var(--accent-moss);
+}
+
+.library-crumb.is-drop-blocked {
+  outline: 1px dashed var(--accent-ochre);
+}
+
 .library-selection-bar__delete {
   color: #ffffff;
   background: var(--accent-seal);

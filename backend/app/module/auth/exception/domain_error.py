@@ -20,6 +20,11 @@ class SetupAlreadyCompleteError(AuthError):
         super().__init__("The owner account has already been created.")
 
 
+class RootAccountMissingError(AuthError):
+    def __init__(self) -> None:
+        super().__init__("No root account exists yet.")
+
+
 class InvalidUsernameError(AuthError):
     def __init__(self) -> None:
         super().__init__(

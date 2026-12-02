@@ -177,6 +177,8 @@ export const core = {
     usernameRequired: "请输入至少 3 个字符的用户名。",
     displayName: "显示名称",
     displayNameHint: "这个人在档案馆中显示的名称，最多 80 个字符。",
+    storyLocale: "图书馆员故事语言",
+    storyLocaleHint: "这个账号听到的图书馆员故事记忆所使用的语言。故事记忆由 root 集中编辑。",
     displayNameRequired: "请输入显示名称。",
     createSubmit: "创建账号",
     creating: "正在创建账号…",
@@ -724,6 +726,7 @@ export const core = {
     network_error: "无法连接到档案馆。请检查网络后重试。",
     forbidden: "你没有执行此操作的权限。",
     conflict: "此操作与当前状态冲突。请刷新后重试。",
+    story_memory_read_only: "故事记忆为只读。只有 root 能集中修改，并应用到每个账号。",
     generic: "档案馆无法完成这个操作。",
   },
 };

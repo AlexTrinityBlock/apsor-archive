@@ -4,6 +4,7 @@
  * Apsor Archive
  * OpenAPI spec version: 0.1.0
  */
+import type { ListMemoriesSubject } from './listMemoriesSubject';
 
 export type ListMemoriesParams = {
 /**
@@ -15,4 +16,8 @@ limit?: number;
  * @minimum 0
  */
 offset?: number;
+/**
+ * Which memories: the person's own (user, the default) or the agent's (agent: the agent's own memories plus the read-only story memories of the account's story language).
+ */
+subject?: ListMemoriesSubject;
 };

@@ -79,6 +79,7 @@ const ERROR_CODE_KEYS = {
   network_error: "core.errors.network_error",
   forbidden: "core.errors.forbidden",
   conflict: "core.errors.conflict",
+  story_memory_read_only: "core.errors.story_memory_read_only",
 } as const satisfies Record<string, TranslationKey>;
 
 const DEFAULT_FALLBACK_KEY: TranslationKey = "core.errors.generic";

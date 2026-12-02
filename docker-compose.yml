@@ -135,6 +135,11 @@ services:
       # the app over HTTPS. Keep the session cookie Secure.
       APSOR_COOKIE_SECURE: "true"
       APSOR_SESSION_TTL_HOURS: ${APSOR_SESSION_TTL_HOURS:-720}
+      # First start only: create root with a random password in
+      # /data/initial-root-password. The worker shares the setting and the
+      # data volume; an advisory lock lets only one of them create root.
+      APSOR_ROOT_AUTO_INIT: ${APSOR_ROOT_AUTO_INIT:-true}
+      APSOR_ROOT_USERNAME: ${APSOR_ROOT_USERNAME:-root}
       <<: *storage-env
       # The dedicated worker service owns ingestion; keep the API lifespan
       # fallback off so only one process drains the queue.
@@ -185,6 +190,8 @@ services:
       APSOR_CACHE_URL: redis://cache:6379/0
       APSOR_DATA_DIR: /data
       APSOR_TIMEZONE: Asia/Taipei
+      APSOR_ROOT_AUTO_INIT: ${APSOR_ROOT_AUTO_INIT:-true}
+      APSOR_ROOT_USERNAME: ${APSOR_ROOT_USERNAME:-root}
       <<: *storage-env
       # The dedicated worker owns the consumer. PostgreSQL remains the ledger,
       # so a broker outage only delays dispatch until polling catches up.

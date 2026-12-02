@@ -6,21 +6,20 @@ Every input site of a run reaches the companion through
 
 - **The user's message** — a question about the librarian itself ("tell me
   about yourself", a librarian's name, "your past") is answered first with the
-  next untold fragments; otherwise a paced story moment is offered when one is
-  due; otherwise nothing. The message never draws topical asides, so ordinary
+  best matches of the agent memory pool; otherwise a paced story moment (the
+  pool memory closest to the message) is offered when one is due; otherwise
+  nothing. The message never draws topical asides, so ordinary
   questions are not decorated with lore before any evidence is read.
 - **Page context and attachment names** — semantic, topical recall against the
   page the person is viewing or the names of what they attached.
 - **Tool results** — semantic, topical recall against the result (never for
   ``search_knowledge``, which searches only the person's archive).
 
-Nothing is locked: each memory carries a weight the librarian judges for
-herself, and the block tells her how long the two of them have known each
-other.
+The pool is one per account: the account's own agent memories and the
+central story memories of its story language, shared by every librarian.
 
-Every offer is capped per run (``max_contributions_per_run``), never repeats a
-fragment already offered in the run, and is recorded in the progress table by
-the recall service. Thresholds, cadence, and guidance come from the config
+Every offer is capped per run (``max_contributions_per_run``) and never repeats
+a memory already offered in the run. Thresholds, cadence, and guidance come from the config
 provider; this module holds no story wording.
 """
 
@@ -86,7 +85,7 @@ class CompanionContextContributor:
             )
             if answered:
                 return answered
-            moment = await self.recall.story_moment(exclude=offered)
+            moment = await self.recall.story_moment(query or text, exclude=offered)
             return [moment] if moment is not None else []
         return await self.recall.recall(
             query or "",

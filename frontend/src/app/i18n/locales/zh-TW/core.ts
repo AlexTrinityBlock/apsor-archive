@@ -179,6 +179,8 @@ export const core = {
     usernameRequired: "請輸入至少 3 個字元的使用者名稱。",
     displayName: "顯示名稱",
     displayNameHint: "這個人在檔案館中顯示的名稱，最多 80 個字元。",
+    storyLocale: "圖書館員故事語言",
+    storyLocaleHint: "這個帳號聽到的圖書館員故事記憶所使用的語言。故事記憶由 root 集中編輯。",
     displayNameRequired: "請輸入顯示名稱。",
     createSubmit: "建立帳號",
     creating: "正在建立帳號…",
@@ -727,6 +729,7 @@ export const core = {
     network_error: "無法連線到檔案館。請檢查網路後再試一次。",
     forbidden: "你沒有執行此動作的權限。",
     conflict: "此動作與目前狀態衝突。請重新整理後再試一次。",
+    story_memory_read_only: "故事記憶為唯讀。只有 root 能集中修改，並套用到每個帳號。",
     generic: "檔案館無法完成這個動作。",
   },
 };

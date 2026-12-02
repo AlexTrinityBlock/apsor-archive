@@ -10,7 +10,6 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.module.companion.domain.story_domain import (
-    FRAGMENT_MAX_CHARS,
     PERSONA_MAX_CHARS,
 )
 from app.module.companion.schema.companion_story_schema import (
@@ -18,8 +17,6 @@ from app.module.companion.schema.companion_story_schema import (
     StoryLocaleField,
 )
 
-OriginField = Literal["preset", "admin", "user", "generated"]
-OverrideActionField = Literal["replace", "add", "hide"]
 StoryStatusField = Literal["draft", "published", "retired"]
 JobStatusField = Literal[
     "queued",
@@ -31,8 +28,7 @@ JobStatusField = Literal[
     "cancelled",
 ]
 # Nothing is locked: a fragment has been told to the account, or not yet.
-FragmentStateField = Literal["untold", "told"]
-ToldSourceField = Literal["topical", "story_moment", "self_query", "admin", "recall"]
+
 WorldDocKindField = Literal["bible", "glossary", "world", "terms", "character"]
 ProgressResetScope = Literal["told", "bond", "all"]
 
@@ -89,44 +85,35 @@ class CompanionPresetTextAdminUpdateSchema(_Forbid):
     persona: str | None = Field(default=None, min_length=1, max_length=PERSONA_MAX_CHARS)
 
 
-class CompanionLoreItemAdminSchema(BaseModel):
-    """One global lore item with its text in the requested locale."""
+class StoryMemoryAdminSchema(BaseModel):
+    """One global story memory (``memory.subject = 'story'``) as root edits it."""
 
-    id: int
-    preset_id: str
-    fragment_key: str
-    weight: LoreWeightField
-    themes: list[str]
-    refs: list[str]
-    position: int
-    text: str
-    text_locale: StoryLocaleField
-    retired: bool
-    admin_modified: bool
-    upstream_changed: bool
+    memory_id: int
+    locale: StoryLocaleField
+    title: str
+    content: str
+    status: Literal["active", "deprecated"]
+    memory_time: datetime
 
 
-class CompanionLoreItemAdminCreateSchema(_Forbid):
-    """Add a lore item to a preset."""
+class StoryMemoryAdminCreateSchema(_Forbid):
+    """Add one story memory to one librarian in one language."""
 
     preset_id: str = Field(min_length=1, max_length=48)
-    fragment_key: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]*$")
-    weight: LoreWeightField
-    themes: list[str] = Field(default_factory=list, max_length=12)
-    refs: list[str] = Field(default_factory=list, max_length=12)
-    text: str = Field(min_length=1, max_length=FRAGMENT_MAX_CHARS)
     locale: StoryLocaleField = "en"
+    content: str = Field(min_length=1, max_length=8000)
+    title: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Omit to derive '<librarian> — <first words>'.",
+    )
 
 
-class CompanionLoreItemAdminUpdateSchema(_Forbid):
-    """Edit a lore item's metadata or its text in one locale."""
+class StoryMemoryAdminUpdateSchema(_Forbid):
+    """Edit a story memory in place (every account sees the change at once)."""
 
-    weight: LoreWeightField | None = None
-    themes: list[str] | None = Field(default=None, max_length=12)
-    refs: list[str] | None = Field(default=None, max_length=12)
-    position: int | None = Field(default=None, ge=0, le=9999)
-    text: str | None = Field(default=None, min_length=1, max_length=FRAGMENT_MAX_CHARS)
-    locale: StoryLocaleField = "en"
+    content: str | None = Field(default=None, min_length=1, max_length=8000)
+    title: str | None = Field(default=None, min_length=1, max_length=120)
 
 
 class CompanionWorldDocSummarySchema(BaseModel):
@@ -282,8 +269,8 @@ class CompanionBondAdminSchema(BaseModel):
     last_story_run: int | None = None
     next_story_moment_in_runs: int | None = None
     next_life_story_in_conversations: int | None = None
-    told_count: int
-    fragment_count: int
+    told_count: int = Field(default=0, description="Retired; always 0.")
+    fragment_count: int = Field(default=0, description="Retired; always 0.")
     generated_count: int
     admin_adjusted_at: datetime | None = None
 
@@ -299,10 +286,13 @@ class CompanionUserSummarySchema(BaseModel):
     active_ref: str | None = None
     enabled: bool
     completed_runs: int
-    told_count: int
+    told_count: int = Field(default=0, description="Retired; always 0.")
     generated_count: int
     last_activity_at: datetime | None = None
-    activity: list[int] = Field(description="Told fragments per week, oldest first (8 weeks).")
+    activity: list[int] = Field(
+        default_factory=list,
+        description="Retired (told tracking is gone); always empty.",
+    )
 
 
 class CompanionPolicyAdminSchema(BaseModel):
@@ -357,32 +347,6 @@ class CompanionUserConfigAdminUpdateSchema(_Forbid):
     values: dict[str, float | int | bool | str | None] = Field(min_length=1)
 
 
-class CompanionUserFragmentSchema(BaseModel):
-    """One effective story item for an account, with its progress."""
-
-    key: str
-    origin: OriginField
-    weight: LoreWeightField
-    themes: list[str]
-    refs: list[str]
-    text: str
-    state: FragmentStateField
-    told_count: int
-    offered_at: datetime | None = None
-    last_told_at: datetime | None = None
-    source: ToldSourceField | None = None
-    hidden_by_admin: bool = False
-
-
-class CompanionUserFragmentsSchema(BaseModel):
-    """An account's effective story items for one companion and locale."""
-
-    user_id: int
-    companion_ref: str
-    locale: StoryLocaleField
-    fragments: list[CompanionUserFragmentSchema]
-
-
 class CompanionBondAdminUpdateSchema(_Forbid):
     """Adjust an account's bond (e.g. grant progress)."""
 
@@ -390,15 +354,8 @@ class CompanionBondAdminUpdateSchema(_Forbid):
     conversations: int | None = Field(default=None, ge=0, le=1_000_000)
 
 
-class CompanionFragmentProgressUpdateSchema(_Forbid):
-    """Mark a fragment told (or untold) for an account."""
-
-    fragment_key: str = Field(min_length=1, max_length=64)
-    told: bool
-
-
 class CompanionProgressResetSchema(_Forbid):
-    """Reset told history, the bond counters, or both."""
+    """Reset the bond counters (``told`` is retired and resets nothing)."""
 
     scope: ProgressResetScope = "told"
 
@@ -420,31 +377,6 @@ class CompanionPersonaOverrideUpdateSchema(_Forbid):
     persona: str = Field(min_length=1, max_length=PERSONA_MAX_CHARS)
 
 
-class CompanionLoreOverrideSchema(BaseModel):
-    """Root's replace / add / hide of one fragment for one account."""
-
-    fragment_key: str
-    action: OverrideActionField
-    text: str | None = None
-    weight: LoreWeightField | None = None
-    themes: list[str]
-    refs: list[str]
-    position: int | None = None
-    updated_at: datetime | None = None
-
-
-class CompanionLoreOverrideUpsertSchema(_Forbid):
-    """Create or replace an override for one fragment key."""
-
-    fragment_key: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]*$")
-    action: OverrideActionField
-    text: str | None = Field(default=None, max_length=FRAGMENT_MAX_CHARS)
-    weight: LoreWeightField | None = None
-    themes: list[str] = Field(default_factory=list, max_length=12)
-    refs: list[str] = Field(default_factory=list, max_length=12)
-    position: int | None = Field(default=None, ge=0, le=9999)
-
-
 class CompanionGeneratedStorySummarySchema(BaseModel):
     """A generated life story without its text (listing never logs a view)."""
 
@@ -457,7 +389,7 @@ class CompanionGeneratedStorySummarySchema(BaseModel):
     chars: int
     model: str | None = None
     source_counts: dict[str, int]
-    told_count: int
+    told_count: int = Field(default=0, description="Retired; always 0.")
     admin_edited_at: datetime | None = None
     created_at: datetime
 

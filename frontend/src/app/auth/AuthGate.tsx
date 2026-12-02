@@ -6,6 +6,7 @@ import { TreeMark } from "../component/TreeMark";
 import { TreeRings } from "../component/TreeRings";
 import { useI18n } from "../i18n";
 import { useAuth } from "./AuthProvider";
+import { resolveAuthGateView } from "./auth-gate-view";
 import { ChangePasswordScreen } from "./component/ChangePasswordScreen";
 import { LoginScreen } from "./component/LoginScreen";
 import { SetupScreen } from "./component/SetupScreen";
@@ -62,29 +63,20 @@ function AuthLoadError({
  * session cannot reach any content surface until it chooses a new password.
  */
 export function AuthGate() {
-  const {
-    isLoading,
-    loadError,
-    retry,
-    requiresSetup,
-    isAuthenticated,
-    mustChangePassword,
-  } = useAuth();
+  const auth = useAuth();
 
-  if (isLoading) {
-    return <AuthLoading />;
+  switch (resolveAuthGateView(auth)) {
+    case "loading":
+      return <AuthLoading />;
+    case "error":
+      return <AuthLoadError message={auth.loadError ?? ""} onRetry={auth.retry} />;
+    case "setup":
+      return <SetupScreen />;
+    case "login":
+      return <LoginScreen />;
+    case "change-password":
+      return <ChangePasswordScreen />;
+    case "app":
+      return <Outlet />;
   }
-  if (loadError) {
-    return <AuthLoadError message={loadError} onRetry={retry} />;
-  }
-  if (requiresSetup) {
-    return <SetupScreen />;
-  }
-  if (!isAuthenticated) {
-    return <LoginScreen />;
-  }
-  if (mustChangePassword) {
-    return <ChangePasswordScreen />;
-  }
-  return <Outlet />;
 }

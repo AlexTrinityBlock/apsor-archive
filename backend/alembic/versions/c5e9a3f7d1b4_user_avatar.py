@@ -1,7 +1,7 @@
 """user avatar: object key, backend, and content hash on app_user
 
 Revision ID: c5e9a3f7d1b4
-Revises: b7d3f9a2c5e8
+Revises: c6e2a9f4b8d1
 Create Date: 2026-12-02 00:00:00.000000
 
 Each account may keep one avatar: a square WebP re-encoded on upload and
@@ -24,7 +24,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c5e9a3f7d1b4"
-down_revision: str | Sequence[str] | None = "b7d3f9a2c5e8"
+down_revision: str | Sequence[str] | None = "c6e2a9f4b8d1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

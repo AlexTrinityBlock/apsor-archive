@@ -5,8 +5,10 @@ import { Icon } from "../../component/Icon";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { LibraryBreadcrumbs } from "./LibraryBreadcrumbs";
 import { LibraryTabStrip, type LibraryCollection } from "./LibraryTabStrip";
+import type { LibraryItemRef } from "./library-drag";
 import {
   LIBRARY_SORT_OPTIONS,
+  type FileOperationMode,
   type LibrarySort,
   type LibraryView,
 } from "./library-utils";
@@ -34,6 +36,12 @@ interface LibraryToolbarProps {
   readonly onNewFolder: () => void;
   readonly onDeleteFolder: () => void;
   readonly onNewMarkdown: () => void;
+  /** Accept dragged Library items on the ancestor breadcrumbs. */
+  readonly onDropItems?: (
+    items: readonly LibraryItemRef[],
+    targetFolder: string,
+    mode: FileOperationMode,
+  ) => void;
 }
 
 const SORT_LABEL_KEYS: Record<LibrarySort, TranslationKey> = {
@@ -340,6 +348,7 @@ export function LibraryToolbar({
   onNewFolder,
   onDeleteFolder,
   onNewMarkdown,
+  onDropItems,
 }: LibraryToolbarProps) {
   return (
     <LibraryHeader
@@ -349,7 +358,9 @@ export function LibraryToolbar({
           onOpenShared();
         }
       }}
-      lead={<LibraryBreadcrumbs path={path} onNavigate={onNavigate} />}
+      lead={
+        <LibraryBreadcrumbs path={path} onNavigate={onNavigate} onDropItems={onDropItems} />
+      }
       tools={
         <HeaderTools
           readOnly={false}

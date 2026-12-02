@@ -11,6 +11,17 @@
             "title": "Display Name",
             "type": "string"
           },
+          "story_locale": {
+            "default": "en",
+            "description": "The language of the librarians' story memories this account reads (en, zh-TW, or zh-CN).",
+            "enum": [
+              "en",
+              "zh-TW",
+              "zh-CN"
+            ],
+            "title": "Story Locale",
+            "type": "string"
+          },
           "username": {
             "maxLength": 64,
             "minLength": 3,
@@ -229,6 +240,16 @@
           },
           "role": {
             "$ref": "#/components/schemas/UserRole"
+          },
+          "story_locale": {
+            "default": "en",
+            "enum": [
+              "en",
+              "zh-TW",
+              "zh-CN"
+            ],
+            "title": "Story Locale",
+            "type": "string"
           },
           "usage": {
             "$ref": "#/components/schemas/AccountUsageSchema"
@@ -2662,6 +2683,8 @@
             "title": "First Met At"
           },
           "fragment_count": {
+            "default": 0,
+            "description": "Retired; always 0.",
             "title": "Fragment Count",
             "type": "integer"
           },
@@ -2707,6 +2730,8 @@
             "title": "Next Story Moment In Runs"
           },
           "told_count": {
+            "default": 0,
+            "description": "Retired; always 0.",
             "title": "Told Count",
             "type": "integer"
           }
@@ -2716,8 +2741,6 @@
           "name",
           "completed_runs",
           "conversations",
-          "told_count",
-          "fragment_count",
           "generated_count"
         ],
         "title": "CompanionBondAdminSchema",
@@ -3051,28 +3074,6 @@
         "title": "CompanionCreateSchema",
         "type": "object"
       },
-      "CompanionFragmentProgressUpdateSchema": {
-        "additionalProperties": false,
-        "description": "Mark a fragment told (or untold) for an account.",
-        "properties": {
-          "fragment_key": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Fragment Key",
-            "type": "string"
-          },
-          "told": {
-            "title": "Told",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "fragment_key",
-          "told"
-        ],
-        "title": "CompanionFragmentProgressUpdateSchema",
-        "type": "object"
-      },
       "CompanionFrameOrderSchema": {
         "additionalProperties": false,
         "description": "The complete new order of one action's frames.",
@@ -3309,6 +3310,8 @@
             "type": "string"
           },
           "told_count": {
+            "default": 0,
+            "description": "Retired; always 0.",
             "title": "Told Count",
             "type": "integer"
           },
@@ -3331,7 +3334,6 @@
           "weight",
           "chars",
           "source_counts",
-          "told_count",
           "created_at",
           "text",
           "themes"
@@ -3412,6 +3414,8 @@
             "type": "string"
           },
           "told_count": {
+            "default": 0,
+            "description": "Retired; always 0.",
             "title": "Told Count",
             "type": "integer"
           },
@@ -3434,7 +3438,6 @@
           "weight",
           "chars",
           "source_counts",
-          "told_count",
           "created_at"
         ],
         "title": "CompanionGeneratedStorySummarySchema",
@@ -3504,614 +3507,6 @@
           }
         },
         "title": "CompanionGeneratedStoryUpdateSchema",
-        "type": "object"
-      },
-      "CompanionLoreCreateSchema": {
-        "additionalProperties": false,
-        "description": "Add one fragment to this account's copy of the lore.",
-        "properties": {
-          "text": {
-            "maxLength": 2000,
-            "minLength": 1,
-            "title": "Text",
-            "type": "string"
-          },
-          "themes": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Themes",
-            "type": "array"
-          },
-          "weight": {
-            "default": "everyday",
-            "enum": [
-              "everyday",
-              "past",
-              "heart"
-            ],
-            "title": "Weight",
-            "type": "string"
-          }
-        },
-        "required": [
-          "text"
-        ],
-        "title": "CompanionLoreCreateSchema",
-        "type": "object"
-      },
-      "CompanionLoreFragmentSchema": {
-        "description": "One lore fragment the account may see in its story editor.\n\nThe account sees only its own fragments and the ones it has already heard;\nweights and progress stay hidden (root sees them in administration).",
-        "properties": {
-          "edited": {
-            "title": "Edited",
-            "type": "boolean"
-          },
-          "heard": {
-            "description": "Already surfaced to the account at least once.",
-            "title": "Heard",
-            "type": "boolean"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "own": {
-            "description": "Written by the account (its own memory of the companion).",
-            "title": "Own",
-            "type": "boolean"
-          },
-          "position": {
-            "title": "Position",
-            "type": "integer"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          },
-          "themes": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Themes",
-            "type": "array"
-          }
-        },
-        "required": [
-          "id",
-          "themes",
-          "text",
-          "edited",
-          "own",
-          "heard",
-          "position"
-        ],
-        "title": "CompanionLoreFragmentSchema",
-        "type": "object"
-      },
-      "CompanionLoreItemAdminCreateSchema": {
-        "additionalProperties": false,
-        "description": "Add a lore item to a preset.",
-        "properties": {
-          "fragment_key": {
-            "maxLength": 64,
-            "minLength": 1,
-            "pattern": "^[a-z0-9][a-z0-9-]*$",
-            "title": "Fragment Key",
-            "type": "string"
-          },
-          "locale": {
-            "default": "en",
-            "enum": [
-              "en",
-              "zh-TW",
-              "zh-CN"
-            ],
-            "title": "Locale",
-            "type": "string"
-          },
-          "preset_id": {
-            "maxLength": 48,
-            "minLength": 1,
-            "title": "Preset Id",
-            "type": "string"
-          },
-          "refs": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 12,
-            "title": "Refs",
-            "type": "array"
-          },
-          "text": {
-            "maxLength": 2000,
-            "minLength": 1,
-            "title": "Text",
-            "type": "string"
-          },
-          "themes": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 12,
-            "title": "Themes",
-            "type": "array"
-          },
-          "weight": {
-            "enum": [
-              "everyday",
-              "past",
-              "heart"
-            ],
-            "title": "Weight",
-            "type": "string"
-          }
-        },
-        "required": [
-          "preset_id",
-          "fragment_key",
-          "weight",
-          "text"
-        ],
-        "title": "CompanionLoreItemAdminCreateSchema",
-        "type": "object"
-      },
-      "CompanionLoreItemAdminSchema": {
-        "description": "One global lore item with its text in the requested locale.",
-        "properties": {
-          "admin_modified": {
-            "title": "Admin Modified",
-            "type": "boolean"
-          },
-          "fragment_key": {
-            "title": "Fragment Key",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "integer"
-          },
-          "position": {
-            "title": "Position",
-            "type": "integer"
-          },
-          "preset_id": {
-            "title": "Preset Id",
-            "type": "string"
-          },
-          "refs": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Refs",
-            "type": "array"
-          },
-          "retired": {
-            "title": "Retired",
-            "type": "boolean"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          },
-          "text_locale": {
-            "enum": [
-              "en",
-              "zh-TW",
-              "zh-CN"
-            ],
-            "title": "Text Locale",
-            "type": "string"
-          },
-          "themes": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Themes",
-            "type": "array"
-          },
-          "upstream_changed": {
-            "title": "Upstream Changed",
-            "type": "boolean"
-          },
-          "weight": {
-            "enum": [
-              "everyday",
-              "past",
-              "heart"
-            ],
-            "title": "Weight",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "preset_id",
-          "fragment_key",
-          "weight",
-          "themes",
-          "refs",
-          "position",
-          "text",
-          "text_locale",
-          "retired",
-          "admin_modified",
-          "upstream_changed"
-        ],
-        "title": "CompanionLoreItemAdminSchema",
-        "type": "object"
-      },
-      "CompanionLoreItemAdminUpdateSchema": {
-        "additionalProperties": false,
-        "description": "Edit a lore item's metadata or its text in one locale.",
-        "properties": {
-          "locale": {
-            "default": "en",
-            "enum": [
-              "en",
-              "zh-TW",
-              "zh-CN"
-            ],
-            "title": "Locale",
-            "type": "string"
-          },
-          "position": {
-            "anyOf": [
-              {
-                "maximum": 9999.0,
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Position"
-          },
-          "refs": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 12,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Refs"
-          },
-          "text": {
-            "anyOf": [
-              {
-                "maxLength": 2000,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Text"
-          },
-          "themes": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 12,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Themes"
-          },
-          "weight": {
-            "anyOf": [
-              {
-                "enum": [
-                  "everyday",
-                  "past",
-                  "heart"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Weight"
-          }
-        },
-        "title": "CompanionLoreItemAdminUpdateSchema",
-        "type": "object"
-      },
-      "CompanionLoreOverrideSchema": {
-        "description": "Root's replace / add / hide of one fragment for one account.",
-        "properties": {
-          "action": {
-            "enum": [
-              "replace",
-              "add",
-              "hide"
-            ],
-            "title": "Action",
-            "type": "string"
-          },
-          "fragment_key": {
-            "title": "Fragment Key",
-            "type": "string"
-          },
-          "position": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Position"
-          },
-          "refs": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Refs",
-            "type": "array"
-          },
-          "text": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Text"
-          },
-          "themes": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Themes",
-            "type": "array"
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          },
-          "weight": {
-            "anyOf": [
-              {
-                "enum": [
-                  "everyday",
-                  "past",
-                  "heart"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Weight"
-          }
-        },
-        "required": [
-          "fragment_key",
-          "action",
-          "themes",
-          "refs"
-        ],
-        "title": "CompanionLoreOverrideSchema",
-        "type": "object"
-      },
-      "CompanionLoreOverrideUpsertSchema": {
-        "additionalProperties": false,
-        "description": "Create or replace an override for one fragment key.",
-        "properties": {
-          "action": {
-            "enum": [
-              "replace",
-              "add",
-              "hide"
-            ],
-            "title": "Action",
-            "type": "string"
-          },
-          "fragment_key": {
-            "maxLength": 64,
-            "minLength": 1,
-            "pattern": "^[a-z0-9][a-z0-9-]*$",
-            "title": "Fragment Key",
-            "type": "string"
-          },
-          "position": {
-            "anyOf": [
-              {
-                "maximum": 9999.0,
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Position"
-          },
-          "refs": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 12,
-            "title": "Refs",
-            "type": "array"
-          },
-          "text": {
-            "anyOf": [
-              {
-                "maxLength": 2000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Text"
-          },
-          "themes": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 12,
-            "title": "Themes",
-            "type": "array"
-          },
-          "weight": {
-            "anyOf": [
-              {
-                "enum": [
-                  "everyday",
-                  "past",
-                  "heart"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Weight"
-          }
-        },
-        "required": [
-          "fragment_key",
-          "action"
-        ],
-        "title": "CompanionLoreOverrideUpsertSchema",
-        "type": "object"
-      },
-      "CompanionLoreSchema": {
-        "description": "A companion's visible lore in one locale, for the story editor.",
-        "properties": {
-          "companion_ref": {
-            "title": "Companion Ref",
-            "type": "string"
-          },
-          "customized": {
-            "description": "True when this locale's lore is an account copy.",
-            "title": "Customized",
-            "type": "boolean"
-          },
-          "fragments": {
-            "items": {
-              "$ref": "#/components/schemas/CompanionLoreFragmentSchema"
-            },
-            "title": "Fragments",
-            "type": "array"
-          },
-          "locale": {
-            "enum": [
-              "en",
-              "zh-TW",
-              "zh-CN"
-            ],
-            "title": "Locale",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "companion_ref",
-          "locale",
-          "name",
-          "customized",
-          "fragments"
-        ],
-        "title": "CompanionLoreSchema",
-        "type": "object"
-      },
-      "CompanionLoreUpdateSchema": {
-        "additionalProperties": false,
-        "description": "Edit one fragment; omitted fields keep their values.",
-        "properties": {
-          "position": {
-            "anyOf": [
-              {
-                "maximum": 10000.0,
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Position"
-          },
-          "text": {
-            "anyOf": [
-              {
-                "maxLength": 2000,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Text"
-          },
-          "themes": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Themes"
-          },
-          "weight": {
-            "anyOf": [
-              {
-                "enum": [
-                  "everyday",
-                  "past",
-                  "heart"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Weight"
-          }
-        },
-        "title": "CompanionLoreUpdateSchema",
         "type": "object"
       },
       "CompanionPersonaOverrideSchema": {
@@ -4919,7 +4314,7 @@
       },
       "CompanionProgressResetSchema": {
         "additionalProperties": false,
-        "description": "Reset told history, the bond counters, or both.",
+        "description": "Reset the bond counters (``told`` is retired and resets nothing).",
         "properties": {
           "scope": {
             "default": "told",
@@ -5547,160 +4942,6 @@
         "title": "CompanionUserConfigAdminUpdateSchema",
         "type": "object"
       },
-      "CompanionUserFragmentSchema": {
-        "description": "One effective story item for an account, with its progress.",
-        "properties": {
-          "hidden_by_admin": {
-            "default": false,
-            "title": "Hidden By Admin",
-            "type": "boolean"
-          },
-          "key": {
-            "title": "Key",
-            "type": "string"
-          },
-          "last_told_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Told At"
-          },
-          "offered_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Offered At"
-          },
-          "origin": {
-            "enum": [
-              "preset",
-              "admin",
-              "user",
-              "generated"
-            ],
-            "title": "Origin",
-            "type": "string"
-          },
-          "refs": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Refs",
-            "type": "array"
-          },
-          "source": {
-            "anyOf": [
-              {
-                "enum": [
-                  "topical",
-                  "story_moment",
-                  "self_query",
-                  "admin",
-                  "recall"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source"
-          },
-          "state": {
-            "enum": [
-              "untold",
-              "told"
-            ],
-            "title": "State",
-            "type": "string"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          },
-          "themes": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Themes",
-            "type": "array"
-          },
-          "told_count": {
-            "title": "Told Count",
-            "type": "integer"
-          },
-          "weight": {
-            "enum": [
-              "everyday",
-              "past",
-              "heart"
-            ],
-            "title": "Weight",
-            "type": "string"
-          }
-        },
-        "required": [
-          "key",
-          "origin",
-          "weight",
-          "themes",
-          "refs",
-          "text",
-          "state",
-          "told_count"
-        ],
-        "title": "CompanionUserFragmentSchema",
-        "type": "object"
-      },
-      "CompanionUserFragmentsSchema": {
-        "description": "An account's effective story items for one companion and locale.",
-        "properties": {
-          "companion_ref": {
-            "title": "Companion Ref",
-            "type": "string"
-          },
-          "fragments": {
-            "items": {
-              "$ref": "#/components/schemas/CompanionUserFragmentSchema"
-            },
-            "title": "Fragments",
-            "type": "array"
-          },
-          "locale": {
-            "enum": [
-              "en",
-              "zh-TW",
-              "zh-CN"
-            ],
-            "title": "Locale",
-            "type": "string"
-          },
-          "user_id": {
-            "title": "User Id",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "user_id",
-          "companion_ref",
-          "locale",
-          "fragments"
-        ],
-        "title": "CompanionUserFragmentsSchema",
-        "type": "object"
-      },
       "CompanionUserSummarySchema": {
         "description": "One account in the companion directory.",
         "properties": {
@@ -5716,7 +4957,7 @@
             "title": "Active Ref"
           },
           "activity": {
-            "description": "Told fragments per week, oldest first (8 weeks).",
+            "description": "Retired (told tracking is gone); always empty.",
             "items": {
               "type": "integer"
             },
@@ -5767,6 +5008,8 @@
             "type": "string"
           },
           "told_count": {
+            "default": 0,
+            "description": "Retired; always 0.",
             "title": "Told Count",
             "type": "integer"
           },
@@ -5786,9 +5029,7 @@
           "is_active",
           "enabled",
           "completed_runs",
-          "told_count",
-          "generated_count",
-          "activity"
+          "generated_count"
         ],
         "title": "CompanionUserSummarySchema",
         "type": "object"
@@ -8557,6 +7798,11 @@
             ],
             "title": "Deprecated Reason"
           },
+          "is_story": {
+            "default": false,
+            "title": "Is Story",
+            "type": "boolean"
+          },
           "memory_id": {
             "title": "Memory Id",
             "type": "integer"
@@ -8576,6 +7822,27 @@
               "deprecated"
             ],
             "title": "Status",
+            "type": "string"
+          },
+          "story_locale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Story Locale"
+          },
+          "subject": {
+            "default": "user",
+            "enum": [
+              "user",
+              "agent",
+              "story"
+            ],
+            "title": "Subject",
             "type": "string"
           },
           "superseded_by_id": {
@@ -10953,6 +10220,136 @@
         "title": "StopImpersonationSchema",
         "type": "object"
       },
+      "StoryMemoryAdminCreateSchema": {
+        "additionalProperties": false,
+        "description": "Add one story memory to one librarian in one language.",
+        "properties": {
+          "content": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "locale": {
+            "default": "en",
+            "enum": [
+              "en",
+              "zh-TW",
+              "zh-CN"
+            ],
+            "title": "Locale",
+            "type": "string"
+          },
+          "preset_id": {
+            "maxLength": 48,
+            "minLength": 1,
+            "title": "Preset Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to derive '<librarian> \u2014 <first words>'.",
+            "title": "Title"
+          }
+        },
+        "required": [
+          "preset_id",
+          "content"
+        ],
+        "title": "StoryMemoryAdminCreateSchema",
+        "type": "object"
+      },
+      "StoryMemoryAdminSchema": {
+        "description": "One global story memory (``memory.subject = 'story'``) as root edits it.",
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "locale": {
+            "enum": [
+              "en",
+              "zh-TW",
+              "zh-CN"
+            ],
+            "title": "Locale",
+            "type": "string"
+          },
+          "memory_id": {
+            "title": "Memory Id",
+            "type": "integer"
+          },
+          "memory_time": {
+            "format": "date-time",
+            "title": "Memory Time",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "deprecated"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "memory_id",
+          "locale",
+          "title",
+          "content",
+          "status",
+          "memory_time"
+        ],
+        "title": "StoryMemoryAdminSchema",
+        "type": "object"
+      },
+      "StoryMemoryAdminUpdateSchema": {
+        "additionalProperties": false,
+        "description": "Edit a story memory in place (every account sees the change at once).",
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "maxLength": 8000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "StoryMemoryAdminUpdateSchema",
+        "type": "object"
+      },
       "SummaryCreateSchema": {
         "additionalProperties": false,
         "description": "Create a summary for an explicit set of memories or a period.",
@@ -12541,400 +11938,6 @@
         ]
       }
     },
-    "/api/v1/admin/companions/lore": {
-      "get": {
-        "description": "Search the global lore; seed-only items have id 0 until first edited.",
-        "operationId": "listCompanionLoreAdmin",
-        "parameters": [
-          {
-            "description": "Content language.",
-            "in": "query",
-            "name": "locale",
-            "required": false,
-            "schema": {
-              "default": "en",
-              "description": "Content language.",
-              "enum": [
-                "en",
-                "zh-TW",
-                "zh-CN"
-              ],
-              "title": "Locale",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "preset",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 48,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Preset"
-            }
-          },
-          {
-            "in": "query",
-            "name": "weight",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "everyday",
-                    "past",
-                    "heart"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Weight"
-            }
-          },
-          {
-            "in": "query",
-            "name": "theme",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 40,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Theme"
-            }
-          },
-          {
-            "in": "query",
-            "name": "ref",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 64,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Ref"
-            }
-          },
-          {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 200,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Q"
-            }
-          },
-          {
-            "in": "query",
-            "name": "origin",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "preset",
-                    "admin",
-                    "user",
-                    "generated"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Origin"
-            }
-          },
-          {
-            "in": "query",
-            "name": "upstream_changed",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Upstream Changed"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/CompanionLoreItemAdminSchema"
-                  },
-                  "title": "Response Listcompanionloreadmin",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Lore",
-        "tags": [
-          "companion-admin"
-        ]
-      },
-      "post": {
-        "description": "Add a lore item to a preset.",
-        "operationId": "createCompanionLoreAdmin",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CompanionLoreItemAdminCreateSchema"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CompanionLoreItemAdminSchema"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Create Lore",
-        "tags": [
-          "companion-admin"
-        ]
-      }
-    },
-    "/api/v1/admin/companions/lore/{preset_id}/{fragment_key}": {
-      "patch": {
-        "description": "Edit a lore item (a seed-only item is copied into the database first).",
-        "operationId": "updateCompanionLoreAdmin",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "preset_id",
-            "required": true,
-            "schema": {
-              "maxLength": 48,
-              "title": "Preset Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "fragment_key",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "title": "Fragment Key",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CompanionLoreItemAdminUpdateSchema"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CompanionLoreItemAdminSchema"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Lore",
-        "tags": [
-          "companion-admin"
-        ]
-      }
-    },
-    "/api/v1/admin/companions/lore/{preset_id}/{fragment_key}/reset": {
-      "post": {
-        "description": "Restore a shipped lore item's text and metadata.",
-        "operationId": "resetCompanionLoreAdmin",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "preset_id",
-            "required": true,
-            "schema": {
-              "maxLength": 48,
-              "title": "Preset Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "fragment_key",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "title": "Fragment Key",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CompanionLoreItemAdminSchema"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Reset Lore",
-        "tags": [
-          "companion-admin"
-        ]
-      }
-    },
-    "/api/v1/admin/companions/lore/{preset_id}/{fragment_key}/retire": {
-      "post": {
-        "description": "Retire a lore item, or bring a retired one back.",
-        "operationId": "retireCompanionLoreAdmin",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "preset_id",
-            "required": true,
-            "schema": {
-              "maxLength": 48,
-              "title": "Preset Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "fragment_key",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "title": "Fragment Key",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CompanionLoreItemAdminSchema"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Retire Lore",
-        "tags": [
-          "companion-admin"
-        ]
-      }
-    },
     "/api/v1/admin/companions/presets": {
       "get": {
         "description": "List every preset librarian, including ones only in the seed files.",
@@ -13265,6 +12268,228 @@
           }
         },
         "summary": "Apply Seed",
+        "tags": [
+          "companion-admin"
+        ]
+      }
+    },
+    "/api/v1/admin/companions/story-memories": {
+      "get": {
+        "description": "List the global story memories of one language in timeline order.",
+        "operationId": "listCompanionStoryMemoriesAdmin",
+        "parameters": [
+          {
+            "description": "Content language.",
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "default": "en",
+              "description": "Content language.",
+              "enum": [
+                "en",
+                "zh-TW",
+                "zh-CN"
+              ],
+              "title": "Locale",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this librarian.",
+            "in": "query",
+            "name": "preset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 48,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this librarian.",
+              "title": "Preset"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_retired",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Retired",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StoryMemoryAdminSchema"
+                  },
+                  "title": "Response Listcompanionstorymemoriesadmin",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Story Memories",
+        "tags": [
+          "companion-admin"
+        ]
+      },
+      "post": {
+        "description": "Add a story memory; every account of that language sees it at once.",
+        "operationId": "createCompanionStoryMemoryAdmin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoryMemoryAdminCreateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoryMemoryAdminSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Story Memory",
+        "tags": [
+          "companion-admin"
+        ]
+      }
+    },
+    "/api/v1/admin/companions/story-memories/{memory_id}": {
+      "patch": {
+        "description": "Edit a story memory's text or title in place and re-index it.",
+        "operationId": "updateCompanionStoryMemoryAdmin",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "memory_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Memory Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoryMemoryAdminUpdateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoryMemoryAdminSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Story Memory",
+        "tags": [
+          "companion-admin"
+        ]
+      }
+    },
+    "/api/v1/admin/companions/story-memories/{memory_id}/retire": {
+      "post": {
+        "description": "Retire a story memory, or bring a retired one back.",
+        "operationId": "retireCompanionStoryMemoryAdmin",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "memory_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Memory Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoryMemoryAdminSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retire Story Memory",
         "tags": [
           "companion-admin"
         ]
@@ -13654,313 +12879,6 @@
         ]
       }
     },
-    "/api/v1/admin/companions/users/{user_id}/companions/{companion_ref}/fragments": {
-      "get": {
-        "description": "The account's effective story items and their progress.",
-        "operationId": "listCompanionUserFragmentsAdmin",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "user_id",
-            "required": true,
-            "schema": {
-              "minimum": 1,
-              "title": "User Id",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "preset:<id> or custom:<id>",
-            "in": "path",
-            "name": "companion_ref",
-            "required": true,
-            "schema": {
-              "description": "preset:<id> or custom:<id>",
-              "maxLength": 64,
-              "title": "Companion Ref",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Content language.",
-            "in": "query",
-            "name": "locale",
-            "required": false,
-            "schema": {
-              "default": "en",
-              "description": "Content language.",
-              "enum": [
-                "en",
-                "zh-TW",
-                "zh-CN"
-              ],
-              "title": "Locale",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CompanionUserFragmentsSchema"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List User Fragments",
-        "tags": [
-          "companion-admin"
-        ]
-      }
-    },
-    "/api/v1/admin/companions/users/{user_id}/companions/{companion_ref}/lore-overrides": {
-      "get": {
-        "description": "Root's replace / add / hide changes for this account.",
-        "operationId": "listCompanionUserLoreOverridesAdmin",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "user_id",
-            "required": true,
-            "schema": {
-              "minimum": 1,
-              "title": "User Id",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "preset:<id> or custom:<id>",
-            "in": "path",
-            "name": "companion_ref",
-            "required": true,
-            "schema": {
-              "description": "preset:<id> or custom:<id>",
-              "maxLength": 64,
-              "title": "Companion Ref",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Content language.",
-            "in": "query",
-            "name": "locale",
-            "required": false,
-            "schema": {
-              "default": "en",
-              "description": "Content language.",
-              "enum": [
-                "en",
-                "zh-TW",
-                "zh-CN"
-              ],
-              "title": "Locale",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/CompanionLoreOverrideSchema"
-                  },
-                  "title": "Response Listcompanionuserloreoverridesadmin",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Lore Overrides",
-        "tags": [
-          "companion-admin"
-        ]
-      },
-      "put": {
-        "description": "Create or replace one lore override for this account.",
-        "operationId": "upsertCompanionUserLoreOverrideAdmin",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "user_id",
-            "required": true,
-            "schema": {
-              "minimum": 1,
-              "title": "User Id",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "preset:<id> or custom:<id>",
-            "in": "path",
-            "name": "companion_ref",
-            "required": true,
-            "schema": {
-              "description": "preset:<id> or custom:<id>",
-              "maxLength": 64,
-              "title": "Companion Ref",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Content language.",
-            "in": "query",
-            "name": "locale",
-            "required": false,
-            "schema": {
-              "default": "en",
-              "description": "Content language.",
-              "enum": [
-                "en",
-                "zh-TW",
-                "zh-CN"
-              ],
-              "title": "Locale",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CompanionLoreOverrideUpsertSchema"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CompanionLoreOverrideSchema"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Upsert Lore Override",
-        "tags": [
-          "companion-admin"
-        ]
-      }
-    },
-    "/api/v1/admin/companions/users/{user_id}/companions/{companion_ref}/lore-overrides/{fragment_key}": {
-      "delete": {
-        "description": "Remove one lore override.",
-        "operationId": "deleteCompanionUserLoreOverrideAdmin",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "user_id",
-            "required": true,
-            "schema": {
-              "minimum": 1,
-              "title": "User Id",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "preset:<id> or custom:<id>",
-            "in": "path",
-            "name": "companion_ref",
-            "required": true,
-            "schema": {
-              "description": "preset:<id> or custom:<id>",
-              "maxLength": 64,
-              "title": "Companion Ref",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "fragment_key",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "title": "Fragment Key",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Content language.",
-            "in": "query",
-            "name": "locale",
-            "required": false,
-            "schema": {
-              "default": "en",
-              "description": "Content language.",
-              "enum": [
-                "en",
-                "zh-TW",
-                "zh-CN"
-              ],
-              "title": "Locale",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete Lore Override",
-        "tags": [
-          "companion-admin"
-        ]
-      }
-    },
     "/api/v1/admin/companions/users/{user_id}/companions/{companion_ref}/persona": {
       "get": {
         "description": "Root's persona override for the account, and what it would inherit.",
@@ -14188,75 +13106,9 @@
         ]
       }
     },
-    "/api/v1/admin/companions/users/{user_id}/companions/{companion_ref}/progress": {
-      "put": {
-        "description": "Mark one fragment told or untold for the account.",
-        "operationId": "setCompanionUserFragmentProgressAdmin",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "user_id",
-            "required": true,
-            "schema": {
-              "minimum": 1,
-              "title": "User Id",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "preset:<id> or custom:<id>",
-            "in": "path",
-            "name": "companion_ref",
-            "required": true,
-            "schema": {
-              "description": "preset:<id> or custom:<id>",
-              "maxLength": 64,
-              "title": "Companion Ref",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CompanionFragmentProgressUpdateSchema"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CompanionUserFragmentsSchema"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set Fragment Progress",
-        "tags": [
-          "companion-admin"
-        ]
-      }
-    },
     "/api/v1/admin/companions/users/{user_id}/companions/{companion_ref}/progress/reset": {
       "post": {
-        "description": "Reset told history, bond counters, or both.",
+        "description": "Reset the bond counters (``told`` is retired and resets nothing).",
         "operationId": "resetCompanionUserProgressAdmin",
         "parameters": [
           {
@@ -14760,7 +13612,7 @@
     },
     "/api/v1/admin/companions/users/{user_id}/stories/{story_id}": {
       "delete": {
-        "description": "Delete a generated story and its told history.",
+        "description": "Delete a generated story.",
         "operationId": "deleteCompanionGeneratedStoryAdmin",
         "parameters": [
           {
@@ -17576,357 +16428,6 @@
         ]
       }
     },
-    "/api/v1/companions/stories/{companion_ref}/lore": {
-      "get": {
-        "description": "Return the lore the account may see (its own and what it has heard).",
-        "operationId": "listCompanionLore",
-        "parameters": [
-          {
-            "description": "preset:<id> or custom:<id>",
-            "in": "path",
-            "name": "companion_ref",
-            "required": true,
-            "schema": {
-              "description": "preset:<id> or custom:<id>",
-              "maxLength": 64,
-              "title": "Companion Ref",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Story language to read or edit.",
-            "in": "query",
-            "name": "locale",
-            "required": false,
-            "schema": {
-              "default": "en",
-              "description": "Story language to read or edit.",
-              "enum": [
-                "en",
-                "zh-TW",
-                "zh-CN"
-              ],
-              "title": "Locale",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CompanionLoreSchema"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Companion Lore",
-        "tags": [
-          "companions"
-        ]
-      },
-      "post": {
-        "description": "Add a fragment (copying this locale's defaults on the first edit).",
-        "operationId": "createCompanionLore",
-        "parameters": [
-          {
-            "description": "preset:<id> or custom:<id>",
-            "in": "path",
-            "name": "companion_ref",
-            "required": true,
-            "schema": {
-              "description": "preset:<id> or custom:<id>",
-              "maxLength": 64,
-              "title": "Companion Ref",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Story language to read or edit.",
-            "in": "query",
-            "name": "locale",
-            "required": false,
-            "schema": {
-              "default": "en",
-              "description": "Story language to read or edit.",
-              "enum": [
-                "en",
-                "zh-TW",
-                "zh-CN"
-              ],
-              "title": "Locale",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CompanionLoreCreateSchema"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CompanionLoreSchema"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Create Companion Lore",
-        "tags": [
-          "companions"
-        ]
-      }
-    },
-    "/api/v1/companions/stories/{companion_ref}/lore/reset": {
-      "post": {
-        "description": "Discard this locale's lore copy and return the default fragments.",
-        "operationId": "resetCompanionLore",
-        "parameters": [
-          {
-            "description": "preset:<id> or custom:<id>",
-            "in": "path",
-            "name": "companion_ref",
-            "required": true,
-            "schema": {
-              "description": "preset:<id> or custom:<id>",
-              "maxLength": 64,
-              "title": "Companion Ref",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Story language to read or edit.",
-            "in": "query",
-            "name": "locale",
-            "required": false,
-            "schema": {
-              "default": "en",
-              "description": "Story language to read or edit.",
-              "enum": [
-                "en",
-                "zh-TW",
-                "zh-CN"
-              ],
-              "title": "Locale",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CompanionLoreSchema"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Reset Companion Lore",
-        "tags": [
-          "companions"
-        ]
-      }
-    },
-    "/api/v1/companions/stories/{companion_ref}/lore/{fragment_id}": {
-      "delete": {
-        "description": "Remove one fragment from this account's copy.",
-        "operationId": "deleteCompanionLore",
-        "parameters": [
-          {
-            "description": "preset:<id> or custom:<id>",
-            "in": "path",
-            "name": "companion_ref",
-            "required": true,
-            "schema": {
-              "description": "preset:<id> or custom:<id>",
-              "maxLength": 64,
-              "title": "Companion Ref",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "fragment_id",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "title": "Fragment Id",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Story language to read or edit.",
-            "in": "query",
-            "name": "locale",
-            "required": false,
-            "schema": {
-              "default": "en",
-              "description": "Story language to read or edit.",
-              "enum": [
-                "en",
-                "zh-TW",
-                "zh-CN"
-              ],
-              "title": "Locale",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CompanionLoreSchema"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete Companion Lore",
-        "tags": [
-          "companions"
-        ]
-      },
-      "patch": {
-        "description": "Edit one fragment's text, themes, weight, or position.",
-        "operationId": "updateCompanionLore",
-        "parameters": [
-          {
-            "description": "preset:<id> or custom:<id>",
-            "in": "path",
-            "name": "companion_ref",
-            "required": true,
-            "schema": {
-              "description": "preset:<id> or custom:<id>",
-              "maxLength": 64,
-              "title": "Companion Ref",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "fragment_id",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "title": "Fragment Id",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Story language to read or edit.",
-            "in": "query",
-            "name": "locale",
-            "required": false,
-            "schema": {
-              "default": "en",
-              "description": "Story language to read or edit.",
-              "enum": [
-                "en",
-                "zh-TW",
-                "zh-CN"
-              ],
-              "title": "Locale",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CompanionLoreUpdateSchema"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CompanionLoreSchema"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Companion Lore",
-        "tags": [
-          "companions"
-        ]
-      }
-    },
     "/api/v1/companions/stories/{companion_ref}/persona": {
       "delete": {
         "description": "Drop this locale's persona override and return the default.",
@@ -19901,6 +18402,22 @@
               "title": "Offset",
               "type": "integer"
             }
+          },
+          {
+            "description": "Which memories: the person's own (user, the default) or the agent's (agent: the agent's own memories plus the read-only story memories of the account's story language).",
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "default": "user",
+              "description": "Which memories: the person's own (user, the default) or the agent's (agent: the agent's own memories plus the read-only story memories of the account's story language).",
+              "enum": [
+                "user",
+                "agent"
+              ],
+              "title": "Subject",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -19931,8 +18448,26 @@
         ]
       },
       "post": {
-        "description": "Create a memory and deprecate the memories it replaces.",
+        "description": "Create a memory and deprecate the memories it replaces.\n\n``subject=agent`` writes one of the agent's own memories. Story memories are\nread-only (``403 story_memory_read_only``) and cannot be superseded.",
         "operationId": "saveMemory",
+        "parameters": [
+          {
+            "description": "Which memories: the person's own (user, the default) or the agent's (agent: the agent's own memories plus the read-only story memories of the account's story language).",
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "default": "user",
+              "description": "Which memories: the person's own (user, the default) or the agent's (agent: the agent's own memories plus the read-only story memories of the account's story language).",
+              "enum": [
+                "user",
+                "agent"
+              ],
+              "title": "Subject",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -20061,6 +18596,22 @@
               "title": "Trace History",
               "type": "boolean"
             }
+          },
+          {
+            "description": "Which memories: the person's own (user, the default) or the agent's (agent: the agent's own memories plus the read-only story memories of the account's story language).",
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "default": "user",
+              "description": "Which memories: the person's own (user, the default) or the agent's (agent: the agent's own memories plus the read-only story memories of the account's story language).",
+              "enum": [
+                "user",
+                "agent"
+              ],
+              "title": "Subject",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -20091,7 +18642,7 @@
         ]
       },
       "patch": {
-        "description": "Edit one memory's text and republish its search chunk.",
+        "description": "Edit one memory's text and republish its search chunk (not a story memory).",
         "operationId": "updateMemory",
         "parameters": [
           {
@@ -20101,6 +18652,22 @@
             "schema": {
               "title": "Memory Id",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Which memories: the person's own (user, the default) or the agent's (agent: the agent's own memories plus the read-only story memories of the account's story language).",
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "default": "user",
+              "description": "Which memories: the person's own (user, the default) or the agent's (agent: the agent's own memories plus the read-only story memories of the account's story language).",
+              "enum": [
+                "user",
+                "agent"
+              ],
+              "title": "Subject",
+              "type": "string"
             }
           }
         ],
@@ -20144,7 +18711,7 @@
     },
     "/api/v1/memories/{memory_id}/deprecate": {
       "post": {
-        "description": "Retire one memory without recording a replacement.",
+        "description": "Retire one memory without recording a replacement (not a story memory).",
         "operationId": "deprecateMemory",
         "parameters": [
           {
@@ -20154,6 +18721,22 @@
             "schema": {
               "title": "Memory Id",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Which memories: the person's own (user, the default) or the agent's (agent: the agent's own memories plus the read-only story memories of the account's story language).",
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "default": "user",
+              "description": "Which memories: the person's own (user, the default) or the agent's (agent: the agent's own memories plus the read-only story memories of the account's story language).",
+              "enum": [
+                "user",
+                "agent"
+              ],
+              "title": "Subject",
+              "type": "string"
             }
           }
         ],

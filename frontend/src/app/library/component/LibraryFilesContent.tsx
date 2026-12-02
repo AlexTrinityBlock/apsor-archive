@@ -6,22 +6,18 @@ import type {
 import { LibraryBoard } from "./LibraryBoard";
 import { LibraryEmptyState } from "./LibraryEmptyState";
 import { LibraryResults } from "./LibraryResults";
+import type { LibraryItemInteractionProps } from "./library-item-props";
 import type {
   FileOperationMode,
   LibraryContextMenuTrigger,
   LibraryView,
 } from "./library-utils";
 
-interface LibraryFilesContentProps {
+interface LibraryFilesContentProps extends LibraryItemInteractionProps {
   readonly listing: PathListingSchema;
   readonly path: string;
   readonly query: string;
   readonly view: LibraryView;
-  readonly selecting: boolean;
-  readonly selectedFileIds: ReadonlySet<number>;
-  readonly selectedFolderPaths: ReadonlySet<string>;
-  readonly onToggleSelected: (fileId: number) => void;
-  readonly onToggleSelectedFolder: (path: string) => void;
   readonly onOpenFolder: (path: string) => void;
   readonly onOpenFile: (fileId: number) => void;
   readonly onEditFile: (fileId: number) => void;
@@ -48,11 +44,6 @@ interface LibraryFilesContentProps {
   readonly onOpenRoot: () => void;
   readonly onRequestMove: (file: PathFileSchema, mode: FileOperationMode) => void;
   readonly onRequestDelete: (file: PathFileSchema) => void;
-  readonly onMoveFile: (
-    file: PathFileSchema,
-    targetFolder: string,
-    mode: FileOperationMode,
-  ) => void;
   readonly onFilesDropped: (files: readonly File[], targetFolder: string) => void;
 }
 
@@ -62,60 +53,36 @@ export function LibraryFilesContent({
   path,
   query,
   view,
-  selecting,
-  selectedFileIds,
-  selectedFolderPaths,
-  onToggleSelected,
-  onToggleSelectedFolder,
-  onOpenFolder,
-  onOpenFile,
-  onEditFile,
-  onFileContextMenu,
-  onFolderContextMenu,
   onUpload,
-  onUploadHere,
-  onNewMarkdownHere,
-  onCopyPath,
-  onRequestRenameFolder,
-  onRequestMoveCopyFolder,
-  onRequestDeleteFolder,
   onNewFolder,
   onClearSearch,
   onOpenRoot,
-  onRequestMove,
-  onRequestDelete,
-  onMoveFile,
+  onEditFile,
+  onUploadHere,
+  onNewMarkdownHere,
+  onCopyPath,
   onFilesDropped,
+  ...shared
 }: LibraryFilesContentProps) {
   const entryCount = listing.directories.length + listing.files.length;
 
-  if (entryCount === 0) {
-    return (
-      <LibraryBoard
-        listing={listing}
-        path={path}
-        query={query}
-        selecting={selecting}
-        selectedFileIds={selectedFileIds}
-        selectedFolderPaths={selectedFolderPaths}
-        onToggleSelected={onToggleSelected}
-        onToggleSelectedFolder={onToggleSelectedFolder}
-        onOpenFolder={onOpenFolder}
-        onOpenFile={onOpenFile}
-        onEditFile={onEditFile}
-        onFileContextMenu={onFileContextMenu}
-        onFolderContextMenu={onFolderContextMenu}
-        onUploadHere={onUploadHere}
-        onNewMarkdownHere={onNewMarkdownHere}
-        onCopyPath={onCopyPath}
-        onRequestRenameFolder={onRequestRenameFolder}
-        onRequestMoveCopyFolder={onRequestMoveCopyFolder}
-        onRequestDeleteFolder={onRequestDeleteFolder}
-        onRequestMove={onRequestMove}
-        onRequestDelete={onRequestDelete}
-        onMoveFile={onMoveFile}
-        onFilesDropped={onFilesDropped}
-        emptyState={
+  if (view === "list" && entryCount > 0) {
+    return <LibraryResults listing={listing} query={query} {...shared} />;
+  }
+
+  return (
+    <LibraryBoard
+      listing={listing}
+      path={path}
+      query={query}
+      onEditFile={onEditFile}
+      onUploadHere={onUploadHere}
+      onNewMarkdownHere={onNewMarkdownHere}
+      onCopyPath={onCopyPath}
+      onFilesDropped={onFilesDropped}
+      {...shared}
+      emptyState={
+        entryCount === 0 ? (
           <LibraryEmptyState
             path={path}
             query={query}
@@ -124,59 +91,8 @@ export function LibraryFilesContent({
             onClearSearch={onClearSearch}
             onOpenRoot={onOpenRoot}
           />
-        }
-      />
-    );
-  }
-
-  if (view === "list") {
-    return (
-      <LibraryResults
-        listing={listing}
-        query={query}
-        selecting={selecting}
-        selectedFileIds={selectedFileIds}
-        selectedFolderPaths={selectedFolderPaths}
-        onToggleSelected={onToggleSelected}
-        onToggleSelectedFolder={onToggleSelectedFolder}
-        onOpenFolder={onOpenFolder}
-        onOpenFile={onOpenFile}
-        onFileContextMenu={onFileContextMenu}
-        onFolderContextMenu={onFolderContextMenu}
-        onRequestMove={onRequestMove}
-        onRequestDelete={onRequestDelete}
-        onRequestRenameFolder={onRequestRenameFolder}
-        onRequestMoveCopyFolder={onRequestMoveCopyFolder}
-        onRequestDeleteFolder={onRequestDeleteFolder}
-      />
-    );
-  }
-
-  return (
-    <LibraryBoard
-      listing={listing}
-      path={path}
-      query={query}
-      selecting={selecting}
-      selectedFileIds={selectedFileIds}
-      selectedFolderPaths={selectedFolderPaths}
-      onToggleSelected={onToggleSelected}
-      onToggleSelectedFolder={onToggleSelectedFolder}
-      onOpenFolder={onOpenFolder}
-      onOpenFile={onOpenFile}
-      onEditFile={onEditFile}
-      onFileContextMenu={onFileContextMenu}
-      onFolderContextMenu={onFolderContextMenu}
-      onUploadHere={onUploadHere}
-      onNewMarkdownHere={onNewMarkdownHere}
-      onCopyPath={onCopyPath}
-      onRequestRenameFolder={onRequestRenameFolder}
-      onRequestMoveCopyFolder={onRequestMoveCopyFolder}
-      onRequestDeleteFolder={onRequestDeleteFolder}
-      onRequestMove={onRequestMove}
-      onRequestDelete={onRequestDelete}
-      onMoveFile={onMoveFile}
-      onFilesDropped={onFilesDropped}
+        ) : null
+      }
     />
   );
 }

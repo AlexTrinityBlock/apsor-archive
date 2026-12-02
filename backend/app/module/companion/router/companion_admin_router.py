@@ -17,15 +17,9 @@ from app.module.companion.schema.companion_admin_schema import (
     CompanionCanonEntityUpsertSchema,
     CompanionConfigAdminSchema,
     CompanionConfigAdminUpdateSchema,
-    CompanionFragmentProgressUpdateSchema,
     CompanionGeneratedStorySchema,
     CompanionGeneratedStorySummarySchema,
     CompanionGeneratedStoryUpdateSchema,
-    CompanionLoreItemAdminCreateSchema,
-    CompanionLoreItemAdminSchema,
-    CompanionLoreItemAdminUpdateSchema,
-    CompanionLoreOverrideSchema,
-    CompanionLoreOverrideUpsertSchema,
     CompanionPersonaOverrideSchema,
     CompanionPersonaOverrideUpdateSchema,
     CompanionPolicyAdminSchema,
@@ -46,15 +40,15 @@ from app.module.companion.schema.companion_admin_schema import (
     CompanionUserAdminSchema,
     CompanionUserConfigAdminSchema,
     CompanionUserConfigAdminUpdateSchema,
-    CompanionUserFragmentsSchema,
     CompanionUserSummarySchema,
     CompanionWorldDocRevisionSchema,
     CompanionWorldDocSchema,
     CompanionWorldDocSummarySchema,
     CompanionWorldDocUpdateSchema,
-    LoreWeightField,
-    OriginField,
     StoryLocaleField,
+    StoryMemoryAdminCreateSchema,
+    StoryMemoryAdminSchema,
+    StoryMemoryAdminUpdateSchema,
 )
 from app.module.companion.service.companion_admin_service import CompanionAdminService
 
@@ -67,7 +61,6 @@ UserId = Annotated[int, Path(ge=1)]
 CompanionRef = Annotated[str, Path(max_length=64, description="preset:<id> or custom:<id>")]
 DocKey = Annotated[str, Path(max_length=64)]
 TemplateKey = Annotated[str, Path(max_length=48)]
-FragmentKey = Annotated[str, Path(max_length=64)]
 
 
 # --- presets -----------------------------------------------------------------------
@@ -134,91 +127,65 @@ async def reset_preset_text(
     return await service.reset_preset_text(preset_id, locale)
 
 
-# --- lore ---------------------------------------------------------------------------
+# --- story memories (the librarians' central story) ---------------------------------
 
 
 @router.get(
-    "/lore",
-    response_model=list[CompanionLoreItemAdminSchema],
-    operation_id="listCompanionLoreAdmin",
+    "/story-memories",
+    response_model=list[StoryMemoryAdminSchema],
+    operation_id="listCompanionStoryMemoriesAdmin",
 )
-async def list_lore(
+async def list_story_memories(
     service: Service,
     locale: Locale = "en",
-    preset: Annotated[str | None, Query(max_length=48)] = None,
-    weight: LoreWeightField | None = None,
-    theme: Annotated[str | None, Query(max_length=40)] = None,
-    ref: Annotated[str | None, Query(max_length=64)] = None,
-    q: Annotated[str | None, Query(max_length=200)] = None,
-    origin: OriginField | None = None,
-    upstream_changed: bool | None = None,
-) -> list[CompanionLoreItemAdminSchema]:
-    """Search the global lore; seed-only items have id 0 until first edited."""
-    return await service.list_lore(
-        preset_id=preset,
+    preset: Annotated[str | None, Query(max_length=48, description="Only this librarian.")] = None,
+    include_retired: bool = False,
+) -> list[StoryMemoryAdminSchema]:
+    """List the global story memories of one language in timeline order."""
+    return await service.list_story_memories(
         locale=locale,
-        weight=weight,
-        theme=theme,
-        ref=ref,
-        query=q,
-        origin=origin,
-        upstream_changed=upstream_changed,
+        preset_id=preset,
+        include_retired=include_retired,
     )
 
 
 @router.post(
-    "/lore",
-    response_model=CompanionLoreItemAdminSchema,
+    "/story-memories",
+    response_model=StoryMemoryAdminSchema,
     status_code=status.HTTP_201_CREATED,
-    operation_id="createCompanionLoreAdmin",
+    operation_id="createCompanionStoryMemoryAdmin",
 )
-async def create_lore(
-    payload: CompanionLoreItemAdminCreateSchema, service: Service
-) -> CompanionLoreItemAdminSchema:
-    """Add a lore item to a preset."""
-    return await service.create_lore(payload)
+async def create_story_memory(
+    payload: StoryMemoryAdminCreateSchema, service: Service
+) -> StoryMemoryAdminSchema:
+    """Add a story memory; every account of that language sees it at once."""
+    return await service.create_story_memory(payload)
 
 
 @router.patch(
-    "/lore/{preset_id}/{fragment_key}",
-    response_model=CompanionLoreItemAdminSchema,
-    operation_id="updateCompanionLoreAdmin",
+    "/story-memories/{memory_id}",
+    response_model=StoryMemoryAdminSchema,
+    operation_id="updateCompanionStoryMemoryAdmin",
 )
-async def update_lore(
-    preset_id: PresetId,
-    fragment_key: FragmentKey,
-    payload: CompanionLoreItemAdminUpdateSchema,
+async def update_story_memory(
+    memory_id: Annotated[int, Path(ge=1)],
+    payload: StoryMemoryAdminUpdateSchema,
     service: Service,
-) -> CompanionLoreItemAdminSchema:
-    """Edit a lore item (a seed-only item is copied into the database first)."""
-    item_id = await service.resolve_lore_id(preset_id, fragment_key)
-    return await service.update_lore(item_id, payload)
+) -> StoryMemoryAdminSchema:
+    """Edit a story memory's text or title in place and re-index it."""
+    return await service.update_story_memory(memory_id, payload)
 
 
 @router.post(
-    "/lore/{preset_id}/{fragment_key}/retire",
-    response_model=CompanionLoreItemAdminSchema,
-    operation_id="retireCompanionLoreAdmin",
+    "/story-memories/{memory_id}/retire",
+    response_model=StoryMemoryAdminSchema,
+    operation_id="retireCompanionStoryMemoryAdmin",
 )
-async def retire_lore(
-    preset_id: PresetId, fragment_key: FragmentKey, service: Service
-) -> CompanionLoreItemAdminSchema:
-    """Retire a lore item, or bring a retired one back."""
-    item_id = await service.resolve_lore_id(preset_id, fragment_key)
-    return await service.retire_lore(item_id)
-
-
-@router.post(
-    "/lore/{preset_id}/{fragment_key}/reset",
-    response_model=CompanionLoreItemAdminSchema,
-    operation_id="resetCompanionLoreAdmin",
-)
-async def reset_lore(
-    preset_id: PresetId, fragment_key: FragmentKey, service: Service
-) -> CompanionLoreItemAdminSchema:
-    """Restore a shipped lore item's text and metadata."""
-    item_id = await service.resolve_lore_id(preset_id, fragment_key)
-    return await service.reset_lore(item_id)
+async def retire_story_memory(
+    memory_id: Annotated[int, Path(ge=1)], service: Service
+) -> StoryMemoryAdminSchema:
+    """Retire a story memory, or bring a retired one back."""
+    return await service.retire_story_memory(memory_id)
 
 
 # --- world documents and canon ---------------------------------------------------------
@@ -492,18 +459,6 @@ async def reset_user_config(user_id: UserId, service: Service) -> CompanionUserC
     return await service.reset_user_config(user_id)
 
 
-@router.get(
-    "/users/{user_id}/companions/{companion_ref}/fragments",
-    response_model=CompanionUserFragmentsSchema,
-    operation_id="listCompanionUserFragmentsAdmin",
-)
-async def list_user_fragments(
-    user_id: UserId, companion_ref: CompanionRef, service: Service, locale: Locale = "en"
-) -> CompanionUserFragmentsSchema:
-    """The account's effective story items and their progress."""
-    return await service.user_fragments(user_id, companion_ref, locale)
-
-
 @router.patch(
     "/users/{user_id}/companions/{companion_ref}/bond",
     response_model=CompanionUserAdminSchema,
@@ -519,21 +474,6 @@ async def update_bond(
     return await service.update_bond(user_id, companion_ref, payload)
 
 
-@router.put(
-    "/users/{user_id}/companions/{companion_ref}/progress",
-    response_model=CompanionUserFragmentsSchema,
-    operation_id="setCompanionUserFragmentProgressAdmin",
-)
-async def set_fragment_progress(
-    user_id: UserId,
-    companion_ref: CompanionRef,
-    payload: CompanionFragmentProgressUpdateSchema,
-    service: Service,
-) -> CompanionUserFragmentsSchema:
-    """Mark one fragment told or untold for the account."""
-    return await service.set_fragment_progress(user_id, companion_ref, payload)
-
-
 @router.post(
     "/users/{user_id}/companions/{companion_ref}/progress/reset",
     response_model=CompanionUserAdminSchema,
@@ -545,7 +485,7 @@ async def reset_progress(
     payload: CompanionProgressResetSchema,
     service: Service,
 ) -> CompanionUserAdminSchema:
-    """Reset told history, bond counters, or both."""
+    """Reset the bond counters (``told`` is retired and resets nothing)."""
     return await service.reset_progress(user_id, companion_ref, payload)
 
 
@@ -587,51 +527,6 @@ async def reset_persona_override(
 ) -> CompanionPersonaOverrideSchema:
     """Remove root's persona override."""
     return await service.reset_persona_override(user_id, companion_ref, locale)
-
-
-@router.get(
-    "/users/{user_id}/companions/{companion_ref}/lore-overrides",
-    response_model=list[CompanionLoreOverrideSchema],
-    operation_id="listCompanionUserLoreOverridesAdmin",
-)
-async def list_lore_overrides(
-    user_id: UserId, companion_ref: CompanionRef, service: Service, locale: Locale = "en"
-) -> list[CompanionLoreOverrideSchema]:
-    """Root's replace / add / hide changes for this account."""
-    return await service.list_lore_overrides(user_id, companion_ref, locale)
-
-
-@router.put(
-    "/users/{user_id}/companions/{companion_ref}/lore-overrides",
-    response_model=CompanionLoreOverrideSchema,
-    operation_id="upsertCompanionUserLoreOverrideAdmin",
-)
-async def upsert_lore_override(
-    user_id: UserId,
-    companion_ref: CompanionRef,
-    payload: CompanionLoreOverrideUpsertSchema,
-    service: Service,
-    locale: Locale = "en",
-) -> CompanionLoreOverrideSchema:
-    """Create or replace one lore override for this account."""
-    return await service.upsert_lore_override(user_id, companion_ref, locale, payload)
-
-
-@router.delete(
-    "/users/{user_id}/companions/{companion_ref}/lore-overrides/{fragment_key}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    operation_id="deleteCompanionUserLoreOverrideAdmin",
-)
-async def delete_lore_override(
-    user_id: UserId,
-    companion_ref: CompanionRef,
-    fragment_key: FragmentKey,
-    service: Service,
-    locale: Locale = "en",
-) -> Response:
-    """Remove one lore override."""
-    await service.delete_lore_override(user_id, companion_ref, locale, fragment_key)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(
@@ -681,7 +576,7 @@ async def update_story(
 async def delete_story(
     user_id: UserId, story_id: Annotated[int, Path(ge=1)], service: Service
 ) -> Response:
-    """Delete a generated story and its told history."""
+    """Delete a generated story."""
     await service.delete_story(user_id, story_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

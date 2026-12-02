@@ -322,6 +322,20 @@ def chronological(items: Iterable[StoryItem]) -> list[StoryItem]:
     return sorted(items, key=key)
 
 
+STORY_TITLE_LIMIT = 120
+
+
+def story_title(name: str, text: str) -> str:
+    """Return a story memory title: ``"<librarian> — <first words>"`` (≤ 120)."""
+    compact = " ".join(text.split())
+    prefix = f"{name} — " if name else ""
+    room = max(1, STORY_TITLE_LIMIT - len(prefix))
+    snippet = compact
+    if len(compact) > room:
+        snippet = compact[: max(1, room - 1)].rstrip() + "…"
+    return (prefix + snippet)[:STORY_TITLE_LIMIT] or "Untitled memory"
+
+
 def normalize_weight(value: object) -> LoreWeight:
     """Map a weight (or a legacy tier) to a weight; unknown values are everyday."""
     if isinstance(value, str):
@@ -459,4 +473,5 @@ __all__ = [
     "relationship",
     "render_persona_section",
     "render_template",
+    "story_title",
 ]

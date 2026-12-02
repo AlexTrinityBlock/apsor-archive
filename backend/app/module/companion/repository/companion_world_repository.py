@@ -19,8 +19,6 @@ from app.module.companion.model.companion_admin_model import (
 from app.module.companion.model.companion_world_model import (
     CompanionCanonEntityModel,
     CompanionConfigModel,
-    CompanionLoreItemModel,
-    CompanionLoreItemTextModel,
     CompanionPresetModel,
     CompanionPresetTextModel,
     CompanionPromptTemplateModel,
@@ -76,24 +74,6 @@ class CompanionWorldRepository:
 
     async def list_preset_texts(self) -> list[CompanionPresetTextModel]:
         return list((await self.session.scalars(select(CompanionPresetTextModel))).all())
-
-    async def list_lore_items(self) -> list[CompanionLoreItemModel]:
-        return list(
-            (
-                await self.session.scalars(
-                    select(CompanionLoreItemModel)
-                    .where(CompanionLoreItemModel.retired_at.is_(None))
-                    .order_by(
-                        CompanionLoreItemModel.preset_id,
-                        CompanionLoreItemModel.position,
-                        CompanionLoreItemModel.id,
-                    )
-                )
-            ).all()
-        )
-
-    async def list_lore_item_texts(self) -> list[CompanionLoreItemTextModel]:
-        return list((await self.session.scalars(select(CompanionLoreItemTextModel))).all())
 
     async def list_canon(self, locales: tuple[str, ...]) -> list[CompanionCanonEntityModel]:
         return list(

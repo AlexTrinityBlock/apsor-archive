@@ -23,6 +23,7 @@ export interface CompanionGeneratedStorySummarySchema {
   source_counts: CompanionGeneratedStorySummarySchemaSourceCounts;
   status: CompanionGeneratedStorySummarySchemaStatus;
   title: string;
-  told_count: number;
+  /** Retired; always 0. */
+  told_count?: number;
   weight: CompanionGeneratedStorySummarySchemaWeight;
 }

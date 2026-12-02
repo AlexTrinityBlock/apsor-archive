@@ -1,57 +1,43 @@
-"""Companion stories: persona and lore editing, the active persona, and bonds.
+"""Companion stories: persona editing, the active persona, life stories, and bonds.
 
-Preset stories, the configuration, and root's per-account policy come from
+Preset personas, the configuration, and root's per-account policy come from
 providers over the live, root-editable tables (the seed files are only seed
-data). Story layers resolve per item, lowest to highest precedence: the preset
-text (locale, then English) < root's per-account override < the account's own
-copy-on-write edit; published generated life stories are appended.
+data). An account edits one locale of a preset persona copy-on-write; reset
+deletes the copy. A custom companion has no shipped default; its rows are the
+story, falling back from the requested locale to English and then to any
+locale the owner wrote.
 
-An account edits one locale of a preset copy-on-write: the first lore edit
-copies that locale's effective lore (preset plus root's layer) into owner
-rows, and reset deletes the copy. A custom companion has no shipped default;
-its rows are the story, falling back from the requested locale to English and
-then to any locale the owner wrote.
-
-The account sees its own lore and the lore it has already heard; weights,
-and progress stay hidden (root sees them in administration).
+The librarians' lore is not here: the central story is the global story
+memories (``memory.subject = 'story'``) and each account's own memories are
+its agent memories (``memory.subject = 'agent'``), both in the memory table.
+Life stories written for an account stay in the companion slice and are read
+through :meth:`CompanionStoryService.life_stories`.
 """
 
-from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, cast
-from uuid import uuid4
+from typing import Any
 
 from app.module.companion.domain.companion_domain import parse_selection
 from app.module.companion.domain.companion_policy_domain import (
-    AdminLoreOverride,
-    StoryLayers,
     resolve_active_companion,
     resolve_persona,
-    resolve_story_items,
 )
 from app.module.companion.domain.story_domain import (
-    MAX_FRAGMENTS_PER_COMPANION,
     Bond,
     CompanionRuntimeConfig,
-    LoreFragment,
     LoreWeight,
     StoryItem,
     StoryLocale,
-    ToldRecord,
     custom_persona,
     normalize_themes,
     normalize_weight,
 )
 from app.module.companion.exception.domain_error import (
-    CompanionLoreLimitError,
-    CompanionLoreNotFoundError,
     CompanionRefNotFoundError,
 )
-from app.module.companion.model.companion_admin_model import CompanionAdminLoreOverrideModel
 from app.module.companion.model.companion_life_story_model import CompanionGeneratedStoryModel
 from app.module.companion.model.companion_story_model import (
     CompanionBondModel,
-    CompanionLoreFragmentModel,
     CompanionStoryModel,
 )
 from app.module.companion.protocol.companion_story_protocol import (
@@ -62,10 +48,6 @@ from app.module.companion.protocol.companion_story_protocol import (
     CompanionStoryRepositoryProtocol,
 )
 from app.module.companion.schema.companion_story_schema import (
-    CompanionLoreCreateSchema,
-    CompanionLoreFragmentSchema,
-    CompanionLoreSchema,
-    CompanionLoreUpdateSchema,
     CompanionPersonaSchema,
     CompanionPersonaUpdateSchema,
 )
@@ -94,39 +76,6 @@ class ActiveCompanion:
 
 def _strings(value: Any) -> list[str]:
     return [str(item) for item in value] if isinstance(value, list) else []
-
-
-def _fragment_from_row(row: CompanionLoreFragmentModel) -> LoreFragment:
-    return LoreFragment(
-        key=row.fragment_key,
-        text=row.text,
-        themes=normalize_themes(_strings(row.themes)),
-        weight=normalize_weight(row.weight),
-        edited=row.edited,
-        refs=tuple(_strings(getattr(row, "refs", None))),
-        origin="user",
-        era=getattr(row, "era", None),
-        years=getattr(row, "years", None),
-    )
-
-
-def _admin_override(row: CompanionAdminLoreOverrideModel) -> AdminLoreOverride:
-    item = None
-    if row.action != "hide" and row.text:
-        item = StoryItem(
-            key=row.fragment_key,
-            text=row.text,
-            themes=normalize_themes(_strings(row.themes)),
-            weight=normalize_weight(row.weight or "everyday"),
-            refs=tuple(_strings(row.refs)),
-            origin="admin",
-        )
-    return AdminLoreOverride(
-        key=row.fragment_key,
-        action=cast(Any, row.action),
-        item=item,
-        position=row.position,
-    )
 
 
 def _generated_item(row: CompanionGeneratedStoryModel) -> StoryItem:
@@ -254,66 +203,24 @@ class CompanionStoryService:
                 return row.persona
         return custom_persona(await self.config(), target.name)
 
-    async def default_fragments(
+    async def life_stories(
         self,
         target: StoryTarget,
-        locale: str,
-    ) -> tuple[LoreFragment, ...]:
-        """Return the lore this locale falls back to without an account copy.
+        locale: str | None = None,
+    ) -> tuple[StoryItem, ...]:
+        """Return the published life stories written for this account, oldest first.
 
-        For a preset this is the preset lore with root's per-account layer
-        applied; for a custom companion, the owner's other-locale rows.
+        ``locale`` keeps only the stories written in that language; ``None``
+        returns every language (her own look-ups: a story written while the
+        person used another language is still hers).
         """
-        if target.preset_id is not None:
-            preset = await self.content.preset(target.preset_id, locale)
-            items = preset.fragments if preset is not None else ()
-            overrides = tuple(
-                _admin_override(row)
-                for row in await self.repository.list_admin_lore_overrides(target.ref, locale)
-            )
-            return resolve_story_items(StoryLayers(preset_items=items, admin_overrides=overrides))
-        for row in await self._custom_fallback_stories(target, locale):
-            if row.lore_customized:
-                return tuple(
-                    _fragment_from_row(item)
-                    for item in await self.repository.list_fragments(row.id)
-                )
-        return ()
-
-    async def fragments(
-        self,
-        target: StoryTarget,
-        locale: str,
-        *,
-        include_generated: bool = False,
-        generated_any_locale: bool = False,
-    ) -> tuple[LoreFragment, ...]:
-        """Return the lore in effect for this account and locale.
-
-        ``include_generated`` appends the account's published life stories for
-        this companion and locale, so recall and pacing treat them like any
-        other lore item. Editing surfaces leave it off. ``generated_any_locale``
-        appends the life stories written in every locale (her own look-ups:
-        a story written while the person used another language is still hers).
-        """
-        story = await self._story(target, locale)
-        user_items: tuple[StoryItem, ...] | None = None
-        if story is not None and story.lore_customized:
-            user_items = tuple(
-                _fragment_from_row(row) for row in await self.repository.list_fragments(story.id)
-            )
-        base = user_items if user_items is not None else await self.default_fragments(
-            target, locale
+        rows = await self.repository.list_published_generated(target.ref)
+        return tuple(
+            _generated_item(row)
+            for row in rows
+            if (locale is None or row.locale == locale)
+            and not row.fragment_key.startswith("g-pending-")
         )
-        generated: tuple[StoryItem, ...] = ()
-        if include_generated:
-            generated = tuple(
-                _generated_item(row)
-                for row in await self.repository.list_published_generated(target.ref)
-                if (generated_any_locale or row.locale == locale)
-                and not row.fragment_key.startswith("g-pending-")
-            )
-        return resolve_story_items(StoryLayers(user_items=base, generated_items=generated))
 
     async def persona(self, target: StoryTarget, locale: str) -> tuple[str, bool]:
         """Return the persona in effect and whether it is the default."""
@@ -363,23 +270,6 @@ class CompanionStoryService:
     async def bond(self, companion_ref: str) -> Bond:
         """Return the account's bond with one companion reference."""
         return _bond(await self.repository.get_bond(companion_ref))
-
-    async def told(self, companion_ref: str) -> dict[str, ToldRecord]:
-        """Return which fragments of one companion this account has been told."""
-        return {
-            row.fragment_key: ToldRecord(told_count=row.told_count, last_told_at=row.last_told_at)
-            for row in await self.repository.list_told(companion_ref)
-        }
-
-    async def record_told(
-        self,
-        companion_ref: str,
-        fragment_keys: Sequence[str],
-        source: str,
-    ) -> None:
-        """Count one offer of each fragment (topical, story_moment, or self_query)."""
-        if fragment_keys:
-            await self.repository.record_told(companion_ref, list(fragment_keys), source, utcnow())
 
     async def mark_story_moment(self, companion_ref: str, completed_runs: int) -> None:
         """Remember that a story moment was offered at ``completed_runs``."""
@@ -437,117 +327,6 @@ class CompanionStoryService:
             await self._drop_if_empty(story)
         return await self.get_persona(target.ref, locale)
 
-    # --- lore editing -------------------------------------------------------
-
-    async def list_lore(self, companion_ref: str, locale: StoryLocale) -> CompanionLoreSchema:
-        """Return what the account may see: its own lore and the lore it has heard.
-
-        Weights and progress are never shown to the account.
-        """
-        target = await self.resolve(companion_ref)
-        story = await self._story(target, locale)
-        customized = story is not None and story.lore_customized
-        fragments = await self.fragments(target, locale)
-        told = await self.told(target.ref)
-        visible: list[CompanionLoreFragmentSchema] = []
-        for index, fragment in enumerate(fragments):
-            own = fragment.key.startswith("u-") or (
-                target.companion_id is not None and fragment.origin == "user"
-            )
-            heard = told.get(fragment.key, ToldRecord()).told_count > 0
-            if not (own or heard or fragment.edited):
-                continue
-            visible.append(
-                CompanionLoreFragmentSchema(
-                    id=fragment.key,
-                    themes=list(fragment.themes),
-                    text=fragment.text,
-                    edited=fragment.edited,
-                    own=own,
-                    heard=heard,
-                    position=index,
-                )
-            )
-        return CompanionLoreSchema(
-            companion_ref=target.ref,
-            locale=locale,
-            name=await self._display_name(target, locale),
-            customized=customized,
-            fragments=visible,
-        )
-
-    async def create_lore(
-        self,
-        companion_ref: str,
-        locale: StoryLocale,
-        payload: CompanionLoreCreateSchema,
-    ) -> CompanionLoreSchema:
-        target = await self.resolve(companion_ref)
-        story, rows = await self._ensure_lore_copy(target, locale)
-        if len(rows) >= MAX_FRAGMENTS_PER_COMPANION:
-            raise CompanionLoreLimitError(MAX_FRAGMENTS_PER_COMPANION)
-        await self.repository.add_fragment(
-            story_id=story.id,
-            fragment_key=f"u-{uuid4().hex[:16]}",
-            text=payload.text.strip(),
-            themes=normalize_themes(payload.themes),
-            weight=payload.weight,
-            position=(max((row.position for row in rows), default=-1) + 1),
-            edited=True,
-            now=utcnow(),
-        )
-        return await self.list_lore(target.ref, locale)
-
-    async def update_lore(
-        self,
-        companion_ref: str,
-        locale: StoryLocale,
-        fragment_id: str,
-        payload: CompanionLoreUpdateSchema,
-    ) -> CompanionLoreSchema:
-        target = await self.resolve(companion_ref)
-        _story, rows = await self._ensure_lore_copy(target, locale)
-        row = next((item for item in rows if item.fragment_key == fragment_id), None)
-        if row is None:
-            raise CompanionLoreNotFoundError(fragment_id)
-        fields = payload.model_fields_set
-        if "text" in fields and payload.text is not None:
-            row.text = payload.text.strip()
-        if "themes" in fields and payload.themes is not None:
-            row.themes = list(normalize_themes(payload.themes))
-        if "weight" in fields and payload.weight is not None:
-            row.weight = payload.weight
-        if "position" in fields and payload.position is not None:
-            row.position = payload.position
-        row.edited = True
-        row.updated_at = utcnow()
-        await self.repository.flush()
-        return await self.list_lore(target.ref, locale)
-
-    async def delete_lore(
-        self,
-        companion_ref: str,
-        locale: StoryLocale,
-        fragment_id: str,
-    ) -> CompanionLoreSchema:
-        target = await self.resolve(companion_ref)
-        _story, rows = await self._ensure_lore_copy(target, locale)
-        row = next((item for item in rows if item.fragment_key == fragment_id), None)
-        if row is None:
-            raise CompanionLoreNotFoundError(fragment_id)
-        await self.repository.delete_fragment(row)
-        return await self.list_lore(target.ref, locale)
-
-    async def reset_lore(self, companion_ref: str, locale: StoryLocale) -> CompanionLoreSchema:
-        target = await self.resolve(companion_ref)
-        story = await self._story(target, locale)
-        if story is not None and story.lore_customized:
-            await self.repository.delete_fragments(story.id)
-            story.lore_customized = False
-            story.updated_at = utcnow()
-            await self._drop_if_empty(story)
-        return await self.list_lore(target.ref, locale)
-
     # --- helpers -----------------------------------------------------------
 
     async def _ensure_story(self, target: StoryTarget, locale: str) -> CompanionStoryModel:
@@ -561,49 +340,8 @@ class CompanionStoryService:
             )
         return story
 
-    async def _ensure_lore_copy(
-        self,
-        target: StoryTarget,
-        locale: str,
-    ) -> tuple[CompanionStoryModel, list[CompanionLoreFragmentModel]]:
-        """Copy this locale's effective default lore into owner rows on the first edit."""
-        story = await self._ensure_story(target, locale)
-        if not story.lore_customized:
-            defaults: Sequence[LoreFragment] = await self.default_fragments(target, locale)
-            now = utcnow()
-            await self._copy_fragments(story.id, defaults, start=0, now=now)
-            story.lore_customized = True
-            story.updated_at = now
-            await self.repository.flush()
-            return story, await self.repository.list_fragments(story.id)
-        rows = await self.repository.list_fragments(story.id)
-        return story, rows
-
-    async def _copy_fragments(
-        self,
-        story_id: int,
-        fragments: Sequence[LoreFragment],
-        *,
-        start: int,
-        now: Any,
-    ) -> None:
-        for offset, fragment in enumerate(fragments):
-            await self.repository.add_fragment(
-                story_id=story_id,
-                fragment_key=fragment.key,
-                text=fragment.text,
-                themes=fragment.themes,
-                weight=fragment.weight,
-                position=start + offset,
-                edited=fragment.edited,
-                now=now,
-                era=fragment.era,
-                years=fragment.years,
-                refs=fragment.refs,
-            )
-
     async def _drop_if_empty(self, story: CompanionStoryModel) -> None:
-        if story.persona is None and not story.lore_customized:
+        if story.persona is None:
             await self.repository.delete_story(story)
         else:
             await self.repository.flush()

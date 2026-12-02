@@ -965,15 +965,13 @@ The agent tool `companion_action` (`{action, note?}`) is read-only and needs no
 approval. It returns `{ok, action, note}` in the tool-result data so the browser
 can play the gesture; it touches no archive data.
 
-### Companion stories: persona and lore
+### Companion stories: persona and memories
 
-Each companion has a story in two layers. The **persona** is its voice; the
-**lore** is its own memories. Presets ship them as files under
-`app/module/companion/lore/`: `<id>.json` is the canonical English story (it
-owns fragment ids, weights, and themes; older files saying `tier` are read as weights), `zh-TW/<id>.json` and `zh-CN/<id>.json`
-may override `name`, `persona`, and each fragment's `text` with the same ids,
-falling back to English per item. The files are seed data; themes are editor
-metadata only and never gate recall.
+Each companion has a **persona** (its voice) and **memories**. Presets ship
+their seed under `app/module/companion/lore/`: `<id>.json` is the canonical
+English story; `zh-TW/<id>.json` and `zh-CN/<id>.json` translate `name`,
+`persona`, and each fragment's `text` with the same ids, falling back to
+English per item.
 
 - **Persona.** When a conversation is created, the account's enabled companion
   (the selection, or the flagship `preset:vellum`) is frozen into `pi.system` as
@@ -982,172 +980,128 @@ metadata only and never gate recall.
   dropping the voice on request). `data.companion` records `{ref, name, locale}`.
   `POST /api/v1/agent/conversations` takes an optional `locale`
   (`en`, `zh-TW`, `zh-CN`). A disabled companion adds nothing. Saved-question
-  answers never carry a persona.
-- **One context pipeline.** The companion's own memories reach a run through a
-  single context contributor. Every input site builds one signal: the user's
-  message, the page-context text of a document preview, attachment display names
-  (never bytes), and the successful results of `read_file`, `read_memory`,
-  `read_timeline`, `present_resource`, and `web_fetch` (never `search_knowledge`,
-  which searches only the person's archive). Offers
-  are rendered as one `<librarian_memories owner="<name>">` block (with `moment`,
-  the configured guidance, and each memory's id, weight, and moment) after
-  every archive source; tool data carries them as
-  `lore: [{id, weight, text, moment}]`. They are never in the source lists or
-  the citation vocabulary. A run offers at most `max_contributions_per_run`
-  fragments across all sites and never repeats one. On a librarian switch turn
-  the message's memories come from the **new** speaker (the switch record is
-  passed to the contributor as a `SpeakerOverride`, because it is saved
-  together with the user entry). Relationship facts are not written into the
-  block (older stored blocks keep `days_known`/`conversations_together`/
-  `first_met` and replay unchanged); see **Relationship** below.
-- **Topical recall.** Page context, attachment names, and tool results use
-  **semantic** relevance only: cosine similarity between the fragment and the
-  input, using the account's embedder, must reach 0.30. There is no keyword
-  list; the offline hashing embedder offers no topical lore. Untold fragments
-  get a small bonus and each earlier telling a small penalty. Fragment vectors
-  are cached per embedder model in process and in Valkey; the dedicated worker
-  warms every shipped preset fragment, so only the input is embedded (which
-  counts against the embedding allowance). The user's message itself never
-  draws topical asides.
-- **Self queries.** An explicit question about the librarian in the user's
-  message ("tell me about yourself", "your past", a
-  librarian's name, "your Vespers"; bare words such as "archive" or "curator"
-  do not count) returns the next untold fragments of its arc, the most relevant
-  of a small window first.
-- **Story moments.** When the user's message is not a self query, and at least
-  one run has completed and then every 3 completed runs, the next untold
-  fragment of the arc (everyday, past, heart; then id) is offered with the
-  message (`moment="story"`) with guidance to tell it only if the moment is calm
-  and fits. Offers made with a message are stored on the user entry
-  (`data.companion_context`, `data.companion_context_ids`) so the transcript and
-  prompt cache stay stable. Whatever a person talks about, every fragment
-  surfaces in time; a moment is only a suggestion she may keep.
-- **Progress.** `companion_lore_told` records, per account and companion, each
-  offered fragment's `told_count`, `offered_at`, `last_told_at`, and latest
-  `source` (`topical`, `story_moment`, `self_query`, `recall`, `admin`); `companion_bond` keeps
-  `last_story_run`. Users never see this progress; it is the source of truth
-  for root's view. How a memory is woven in is left to the model.
-- **Configuration and content live in the database.** Nothing about stories is
-  hardcoded: cadence, thresholds, bonuses, word lists (self-query
-  phrases, canon terms, banned address terms), life-story knobs, guidance and
-  prompt templates (`companion_config`, `companion_prompt_template`), presets
-  and personas (`companion_preset`, `companion_preset_text`), lore
-  (`companion_lore_item`, `companion_lore_item_text`), canon, and world documents
-  (`companion_canon_entity`, `companion_world_doc`) are global, root-editable
-  rows. The files under `companion/lore/` (with `lore/seed/config.json` and
-  `lore/seed/templates/<key>.<locale>.md`) are **seed data only**: at process
-  start (API and worker, `app/bootstrap.py`) the seeder compares the bundle's
-  content hash with `companion_seed_state` and, under an advisory lock,
-  inserts missing rows, updates rows root has not edited, keeps root's edits
-  while recording `upstream_seed_hash` for review, and retires removed lore
-  items (never deletes them). Database-backed providers
-  (`repository/companion_providers.py`) serve the live values with short
-  in-process caches keyed by `content_version` / TTL; root administration bumps
-  the version after an edit. Root's per-account overrides
-  (`companion_user_config`) and policy (`companion_account_policy`: default,
-  allowed set, optional pin) are owner-readable, root-written rows.
-- **Weights, not locks.** Every memory has a `weight`: `everyday`, `past`, or
-  `heart`. Nothing is gated by it; the librarian sees it and decides, with the
-  seeded `memory_agency` note in her persona section ("Your memories are all
-  yours ..."). `companion_bond` counts completed runs and conversations per
-  companion reference and records `first_met_at`.
-- **No memory categories.** Every lore fragment of a built-in librarian is her
-  own, in her own file (`lore/<id>.json` and its translations): her life, her
-  wing, how she dresses (`<id>-051`, Atlas `atlas-054`), and what she knows of
-  her world's history, economy, science, and international affairs
-  (`<id>-101` .. `<id>-188`, the same text for each librarian). A fragment may
-  carry `era` and `years` (Archive years, free text such as `-900-0` or
-  `about -460`), stored on `companion_lore_item` and the private copy-on-write
-  `companion_lore_fragment`; `weight` (everyday, past, heart) is the only
-  other per-memory attribute. Migration `a9d3f1c7e5b2` dropped the former
-  `kind` column, renamed the former shared `world-NNN` keys to each preset's
-  `<id>-<100+NNN>` in every table that stores a fragment key (items, account
-  copies, told progress, root overrides), and materialized those items into
-  customized copies taken before they existed. Story moments, self queries,
-  topical recall, and her own look-ups all draw on the same pool.
-- **Her own look-ups: `scope="self"`.** From `archive-tools-v24`,
-  conversations created with a librarian freeze `search_knowledge`,
-  `read_timeline`, `read_memory`, and `history_message` with a `scope`
-  argument: `"archive"` (default) behaves exactly as before; `"self"` reads
-  everything that is the current librarian's own at once, with no
-  sub-category: all of her lore, the life stories written for this person (any
-  locale), and her own past replies (stamped with her ref, after
-  `said_memory_since`). Self results (`service/self_memory_tools.py`) carry no
-  citation labels and say whose memory each item is (`owner`) or who said it
-  (`said_by="<name>"` plus `own`), with `weight`, `archive_era`,
-  `archive_years`, and for a life story `written_for` / `written_at`.
-  `search_knowledge` ranks her memories by reciprocal-rank fusion of a lexical
-  lane (IDF-weighted shared words, light stemming, CJK bigrams;
-  `app/shared/text/overlap.py`) and a vector lane (cosine, when a semantic
-  embedder is configured), and her replies by fusing the archive's hybrid
-  history lane with a lexical lane over her most recent replies; results are
-  listed in timeline order. From `archive-tools-v25` `read_timeline` pages
-  through every memory with `page` (dated by Archive year, then undated, then
-  life stories; 60 per page with `next_page`) and lists her replies inside the
-  date window; conversations frozen on v24 keep the `archive_year_start`
-  timeline (hidden from new schemas). `read_memory` and `history_message` both
-  open anything of hers by the id a self result shows (a memory id such as
-  `vellum-131`, or a reply number); a reply must be her own. A self call draws
-  no `<librarian_memories>` aside. Without a librarian speaking now,
-  `scope="self"` returns `agent_self_scope_unavailable_error`. Conversations
-  without a librarian freeze the schemas without `scope`.
-- **`recall_my_memories` (retired).** No longer offered to new conversations
-  (archive-tools-v24) but still validated and executed for conversations frozen
-  on earlier tools versions: `scope=story` returns her lore and the life
-  stories written for this person, any weight (told with source `recall`);
-  `scope=said` returns past assistant replies by **any** librarian in this
-  person's conversations, each labeled `said_by="<name>"` and `own` (`true` for
-  her own words), her own first; `scope=all` returns both. The
-  `<recalled_memories>` block is never archive evidence and no longer carries
-  relationship counts.
+  answers never carry a persona. Accounts edit a persona per locale,
+  copy-on-write, and reset it; a custom companion's persona falls back from the
+  requested locale to English and then to any locale the owner wrote.
+
+#### Isomorphic memory: the agent's memory is the same system as the person's
+
+The agent keeps its memory in the **same `memory` table**, with the same
+supersession chain, timeline, chunks and embeddings, hybrid search, and
+`read_memory`. One column, `memory.subject`, tells the pools apart:
+
+| `subject` | Rows | Read by | Written by |
+|---|---|---|---|
+| `user` | the person's archive (owner rows) | the owner | the owner; the agent only through an approved `save_memory` |
+| `agent` | the agent's own memories (owner rows) | the owner and the owner's agent | the agent (`save_memory` `subject="agent"`, **no approval**) and the owner (memory API `?subject=agent`) |
+| `story` | the librarians' central story: global rows, `user_id IS NULL`, one `locale` | every signed-in account whose `app_user.story_locale` matches | root only (companion admin) |
+
+- **One pool per account.** Every librarian of an account and the plain
+  assistant share one agent memory pool: the account's `agent` rows plus the
+  `story` rows of its story language. There is no per-librarian partition;
+  titles say whose memory a passage is (`"Vellum — …"`).
+- **Story memories are immutable to users and the agent.** Any update,
+  supersede, retire, or delete through the memory API or `save_memory` that
+  targets a story row fails with `403 story_memory_read_only` (the tool returns
+  the error code `story_memory_read_only`). Root edits them in place under
+  `/api/v1/admin/companions/story-memories`; an edit re-indexes and re-embeds the
+  row and every account of that language sees it at once. Root may add and
+  retire (or restore) fragments.
+- **Chunks.** `agent` rows index as `chunk.source_kind = 'agent_memory'`
+  (owner rows); `story` rows as `'story_memory'` with `chunk.user_id IS NULL`
+  and `chunk_ngram.user_id IS NULL` (`fk_chunk_ngram_chunk_id` ties each gram
+  to its chunk). Archive search lists its kinds (`file`, `memory`, `summary`,
+  `history`) and filters its owner, so neither pool reaches it. The embedding
+  backfill embeds pending story chunks in a root system session, charged to no
+  account; a provider change reindexes them with everything else.
+- **Self look-ups in SQL.** `AgentMemorySearchRepository` runs one statement per
+  lane (BM25-style n-gram lane, exact float32 cosine lane) with the pool
+  predicate `(subject='agent' AND user_id=<account>) OR (subject='story' AND
+  locale=<account's story_locale>)`, active rows and current chunks only,
+  before the limit; `AgentMemoryPoolService` fuses the lanes by reciprocal rank.
+  Neighbours, timeline pages, and reads use the same predicate
+  (`MemoryRepository(subject="agent")`).
+- **RLS.** Owner policies are unchanged. `memory_story_read`,
+  `chunk_story_read`, and `chunk_ngram_story_read` (SELECT, any signed-in
+  account) expose only ownerless story rows; `*_story_root_write` lets only a
+  root transaction write them. This is the one shared read besides file shares;
+  no owner row becomes visible to another account.
+- **Story language.** `app_user.story_locale` (`en`, `zh-TW`, `zh-CN`; root
+  sets it with `story_locale` on `createAccount`, default `en`) selects which
+  story rows the account reads.
+- **Seeding.** Migration `c6e2a9f4b8d1` imported the preset lore
+  (`companion_lore_item` / `_text`, a missing locale falling back to English)
+  as story rows once, in reading order, with chunks; text an account had
+  customized, or root had overridden for it, became that account's own `agent`
+  memories. A fresh install imports the shipped lore files at the first start
+  when no story row exists, under its own transaction advisory lock so an API
+  and a worker starting together import it once; story titles are unique per
+  locale (`ux_memory_story_locale_title`, a `409 story_memory_title_taken` on
+  root's create or rename) as the backstop (`seed_story_memories`,
+  `APSOR_STORY_MEMORY_SEED_ENABLED`, default `true`; the test suite turns it off
+  and inserts what it needs). Afterwards the memory table is the only source of
+  story text. The preset lore tables, per-account lore copies, root's
+  per-account lore overrides, and told progress were dropped.
+
+#### Self scope and the tools
+
+- `save_memory` takes `subject` (`"user"` default, unchanged, approval rules
+  included; `"agent"`, the agent's own memory, never asks for approval). Its
+  description tells the model that the agent pool is its own private memory to
+  write freely. The agent supersedes or retires only its own `agent` rows.
+- `search_knowledge`, `read_timeline`, `read_memory`, and `history_message` take
+  `scope` in **every** conversation from `archive-tools-v29` (the plain
+  assistant has its own memory too). `scope="self"` reads the agent pool
+  (`<agent_memory id title kind="story|own" status time>`), and while a
+  librarian speaks also the life stories written for this person and her own
+  past replies. `read_memory` scope self opens a pool memory by its number with
+  neighbours and its supersession chain (a life story by its `g-<id>`);
+  `history_message` scope self opens her own past replies. Self results carry
+  no citation labels and are never archive evidence.
+- **Involuntary recall.** While a librarian speaks, the context contributor may
+  offer pool memories in one `<librarian_memories owner="<name>">` block (each
+  `<librarian_memory id title story moment>`): a self query in the user's
+  words (lexical + vector), a paced story moment every
+  `story_moment_every_runs` completed runs (the pool memory closest to the
+  message), and topical recall beside a page context, attachment names, or a
+  `read_file` / `read_memory` / `read_timeline` / `web_fetch` result (vector lane
+  only, above `topical_min_similarity`). At most `max_contributions_per_run`
+  per run, never repeated. Tool data carries them as
+  `lore: [{id, title, weight, story, text, moment}]`. There is no told progress;
+  a story moment advances only the bond.
+- The retired `recall_my_memories` (conversations frozen before
+  `archive-tools-v24`) reads the same pool plus her life stories for
+  `scope=story`.
 - **Relationship.** Each run reads the current librarian's `companion_bond`
   once and every provider request renders it inside the trailing
   `<agent_status>` as `<relationship of="<name>" first_met_date="YYYY-MM-DD"
-  days_known="N" conversation_count="N" />`. Days are counted between local
-  dates in the person's timezone (the browser zone or offset stored on the user
-  entry, else the server zone), so meeting yesterday evening is one day this
-  morning. `first_met_date` and `days_known` are omitted before the first
-  completed run. Because the block is per request, no stale count is ever
-  frozen into the transcript.
-- **Who said it.** Every assistant entry records `data.speaker = {ref, name}`
-  from the conversation's frozen companion (migration `d6a1f3c8e2b7` backfilled
-  older replies). The entry API exposes `speaker`; history windows and
-  `history_message` show `role` and `speaker`.
-- **Layers and the account's view.** A story resolves per item: preset text
-  (locale, then English) < root's per-account override < the account's own
-  copy-on-write edit; published generated life stories are appended. The
-  account's lore view (`listCompanionLore`) shows only its own fragments and
-  the ones it has already heard; weights and progress stay hidden.
-- **Editing.** Accounts edit per locale, copy-on-write: the first lore edit
-  copies that locale's effective defaults into `companion_lore_fragment` rows;
-  reset deletes the copy. A custom companion's story is its rows, falling back from
-  the requested locale to English and then to any locale the owner wrote; it is
-  deleted with the companion. Persona ≤ 4000 characters, fragment ≤ 2000,
-  ≤ 200 fragments per companion.
+  days_known="N" conversation_count="N" />`, counted in the person's timezone.
+- **Who said it.** Every assistant entry records `data.speaker = {ref, name}`;
+  history windows and `history_message` show `role` and `speaker`.
 
-| Method | Path (`?locale=en\|zh-TW\|zh-CN`) | Operation id |
+| Method | Path | Operation id |
 |---|---|---|
-| GET/PUT/DELETE | `/api/v1/companions/stories/{companion_ref}/persona` | `getCompanionPersona` / `updateCompanionPersona` / `resetCompanionPersona` |
-| GET/POST | `/api/v1/companions/stories/{companion_ref}/lore` | `listCompanionLore` / `createCompanionLore` |
-| PATCH/DELETE | `/api/v1/companions/stories/{companion_ref}/lore/{fragment_id}` | `updateCompanionLore` / `deleteCompanionLore` |
-| POST | `/api/v1/companions/stories/{companion_ref}/lore/reset` | `resetCompanionLore` |
+| GET/PUT/DELETE | `/api/v1/companions/stories/{companion_ref}/persona?locale=` | `getCompanionPersona` / `updateCompanionPersona` / `resetCompanionPersona` |
+| GET/POST | `/api/v1/memories?subject=user\|agent` | `listMemories` / `saveMemory` |
+| GET/PATCH | `/api/v1/memories/{memory_id}?subject=` | `readMemory` / `updateMemory` |
+| POST | `/api/v1/memories/{memory_id}/deprecate?subject=` | `deprecateMemory` |
+| GET/POST | `/api/v1/admin/companions/story-memories` (`locale`, `preset`, `include_retired`) | `listCompanionStoryMemoriesAdmin` / `createCompanionStoryMemoryAdmin` |
+| PATCH | `/api/v1/admin/companions/story-memories/{memory_id}` | `updateCompanionStoryMemoryAdmin` |
+| POST | `/api/v1/admin/companions/story-memories/{memory_id}/retire` | `retireCompanionStoryMemoryAdmin` (toggles) |
 
-Errors: `companion_not_found` (unknown or foreign reference),
-`companion_lore_not_found`, `companion_lore_limit`, and `400 invalid_request`.
-
-### Old-canon cleanup
-
-When the seed bundle changes, the seeder records the seeded lore texts it
-replaced, and a purge on the owner maintenance session (`purge_stale_lore`,
-`repository/lore_purge_repository.py`) removes what the earlier canon left
-behind across accounts: retired seeded lore items, unedited copy-on-write
-copies of fragments that no longer exist (or refreshes their text), stories left
-with no edited or own fragment, told-progress rows and root overrides of removed
-fragments, root `replace` overrides equal to a replaced seeded text, and life
-stories that retell the old canon (marked `retired`, never deleted). Anything a
-person wrote or edited is kept. Migration `f2c8d4a6b9e1` runs the same purge
-once and sets `companion_config.said_memory_since`, the cutoff before which
-past replies are no longer offered back as a librarian's "said" memories.
+`MemorySchema` adds `subject` (`user`, `agent`, `story`), `is_story`, and
+`story_locale`. Errors: `companion_not_found`, `memory_not_found`,
+`403 story_memory_read_only`, `409 story_memory_title_taken`, and
+`400 invalid_request`. Restoring a retired story memory makes only its newest
+chunk current again, never the text an earlier edit replaced. The retired lore
+editor (`listCompanionLore`, `createCompanionLore`, `updateCompanionLore`,
+`deleteCompanionLore`, `resetCompanionLore`), root's global lore item routes
+(`*CompanionLoreAdmin`), and the per-account fragment, progress, and lore
+override routes (`listCompanionUserFragmentsAdmin`,
+`setCompanionUserFragmentProgressAdmin`, `*CompanionUserLoreOverride*Admin`) are
+gone. `told_count`, `fragment_count`, and `activity` on the admin schemas are
+retired and always zero or empty; `resetCompanionUserProgressAdmin` resets the
+bond only.
 
 ### Life stories
 
@@ -1171,8 +1125,7 @@ this.
   transaction is open during the model call:
   1. *Prepare*: cancel and idempotency checks; the companion's persona; up to
      `memory_limit` of the owner's own active memories and current files
-     (recent ones plus one search seeded by the companion's lore themes,
-     excluding items earlier stories used), clipped to `memory_chars`; a canon
+     (recent ones, excluding items earlier stories used), clipped to `memory_chars`; a canon
      digest (`character:<preset>`, `world`, `glossary`) clipped to
      `canon_chars`; the account's own auxiliary model with no global fallback;
      the chat allowance.
@@ -1181,7 +1134,7 @@ this.
   3. *Save*: cancel check; the output is judged (title line, citation markup
      stripped, length clipped to `max_chars`, banned forms of address such as
      Keeper or 館主 rejected) and stored in `companion_generated_story` as
-     lore item `g-<id>` (`draft` when `require_review`, else `published`), with
+     life story `g-<id>` (`draft` when `require_review`, else `published`), with
      tier, locale, model, token counts, and `source_refs` holding ids and counts
      only. The bond's `last_life_story_conversations` is stamped.
 - **Outcomes.** `skipped` with `disabled`, `companion_not_found`,
@@ -1191,9 +1144,9 @@ this.
   provider errors and judging failures requeue with exponential backoff
   (60 s doubling, capped at one hour). Logs carry ids and codes, never prompt,
   memory, or story text.
-- **Surfacing.** Published stories join the companion's lore for that locale in
-  recall and story moments (`fragments(..., include_generated=True)`); editing
-  surfaces do not list them.
+- **Surfacing.** Published stories are part of the librarian's `scope="self"`
+  look-ups (`life_story` elements, any locale) and are opened by their
+  `g-<id>`; they are not part of the agent memory pool.
 - **Configuration.** All knobs live in `LifeStoryConfig` on the runtime config
   (enabled, every_conversations, weight, max_per_30d, memory_limit,
   memory_chars, canon_chars, max_output_tokens, max_chars, require_review,
@@ -1527,7 +1480,36 @@ PDF.js CMaps and standard fonts are copied into `frontend/public/pdfjs` by
 
 ## Accounts and sessions
 
-The first visit creates the root account through `POST /api/v1/auth/setup`.
+When no root exists, process startup (`app/bootstrap.py`, in both the API and
+the worker) creates one named `APSOR_ROOT_USERNAME` (default `root`) with a
+random 20-character password and `must_change_password=true`, and writes the
+password to the `0600` file `<APSOR_DATA_DIR>/initial-root-password`; only the
+path is logged. A transaction-scoped advisory lock, also taken by
+`POST /api/v1/auth/setup`, serializes every root-creation path, and the partial
+unique root index stays the final guard. The file is deleted when root changes
+its password. With `APSOR_ROOT_AUTO_INIT=false` the first visit creates root
+through `POST /api/v1/auth/setup` instead; the endpoint returns
+`409 setup_already_complete` once any account exists.
+
+Host commands in `app/root_cli.py` (run inside the API container):
+
+- `apsor-archive show-initial-root-password` prints the pending first-run
+  password, or exits 1 once it has been changed.
+- `apsor-archive init-root [--username NAME]` creates root as above but prints
+  the password once on stdout instead of writing the file; exits 1 when root
+  exists.
+- `apsor-archive reset-root-password [--username NAME] [--password-stdin]`
+  replaces root's password, deletes every root session and every impersonation
+  session root started, re-enables root, and removes a stale first-run file. A
+  generated password is printed once on stdout and forces a change; a password
+  read from stdin must pass the login policy and is not forced. Exits 1 when no
+  root exists. Status text goes to stderr and the audit log line never contains
+  the password. The login throttle is process-local, so the command cannot
+  clear it in a running API.
+
+All three use an ordinary `apsor_app` public session: auth tables are outside
+row-level security, so no owner or maintenance session is needed.
+
 `/api/v1/accounts` is the root-only account directory: list, create, disable,
 enable, and reset-password. Each listed account includes a nested `usage`
 rollup: prompt/completion/total/cached tokens, provider API calls (successful
@@ -1786,12 +1768,22 @@ and seeds row `id=1` with the defaults. Later migrations in order:
 - `e7b2d5a9c4f1` adds `chunk.embedding_failures`, a partial
   pending-embedding index, and converts JSON `null` embeddings to SQL NULL so
   the worker can backfill vectors after a provider or allowance outage.
-- `d6a1f3c8e2b7` (current head) replaces lore tiers with weights (`first` →
+- `d6a1f3c8e2b7` replaces lore tiers with weights (`first` →
   `everyday`, `familiar` → `past`, `rare` → `heart`) on every lore table, drops
   the unlock counters and unlock timestamps, adds `companion_bond.first_met_at`,
   lets `companion_lore_told.source` record `recall`, and stamps every past
   assistant entry with `data.speaker = {ref, name}` from its conversation's
   frozen companion.
+- `c6e2a9f4b8d1` (isomorphic memory; later revisions follow it in
+  `alembic/versions/`) adds `memory.subject` (`user`, `agent`, `story`),
+  `memory.locale`, global story rows (`user_id IS NULL`), the
+  `agent_memory` / `story_memory` chunk kinds with ownerless story chunks and
+  grams, the story read and root-write policies, and `app_user.story_locale`;
+  imports the preset lore as story memories and each account's lore edits as
+  its agent memories; and drops `companion_lore_item`, `_text`,
+  `companion_lore_fragment`, `companion_lore_told`,
+  `companion_admin_lore_override`, and `companion_story.lore_customized`. The
+  downgrade recreates those tables empty and deletes agent and story memories.
 
 The page-context migration names both existing constraints through `op.f(...)`.
 That matters on a real database: the constraint names must be the exact

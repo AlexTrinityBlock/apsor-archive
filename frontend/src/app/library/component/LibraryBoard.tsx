@@ -15,52 +15,46 @@ import type {
   PathFileSchema,
   PathListingSchema,
 } from "../../generated-apis-types/schemas";
-import { formatBytes, parentPath } from "../../../lib/format";
+import { formatBytes } from "../../../lib/format";
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { useI18n, type Translate } from "../../i18n";
 import {
+  handleItemClick,
+  handleItemDoubleClick,
+  handleItemSpace,
+  preventShiftTextSelection,
+  suppressSpaceActivation,
+  type ItemSelectionHandlers,
+} from "./item-events";
+import {
+  canDropAny,
+  currentLibraryDrag,
+  droppedItems,
+  endLibraryDrag,
+  fileItemRef,
+  folderItemRef,
+  resolveDragKind,
+  startItemDrag,
+  type DragKind,
+  type LibraryItemRef,
+} from "./library-drag";
+import {
+  fileKey,
+  folderKey,
+  type SelectionKey,
+  type SelectionModifiers,
+} from "./library-selection";
+import {
   contextMenuTriggerFromKeyboard,
   isContextMenuKey,
   isMarkdownFile,
-  sameArchivePath,
   type FileOperationMode,
   type LibraryContextMenuTrigger,
 } from "./library-utils";
+import type { LibraryItemInteractionProps } from "./library-item-props";
 import { FileThumb } from "./thumbnail/FileThumb";
-
-const INTERNAL_DRAG_MIME = "application/x-apsor-archive-file";
-
-type DragKind = "file" | "external";
-
-function resolveDragKind(
-  event: DragEvent<HTMLElement>,
-  hasInternalDrag: boolean,
-): DragKind | null {
-  const types = Array.from(event.dataTransfer.types);
-  if (hasInternalDrag || types.includes(INTERNAL_DRAG_MIME)) {
-    return "file";
-  }
-  if (types.includes("Files")) {
-    return "external";
-  }
-  return null;
-}
-
-function canDropInto(
-  kind: DragKind,
-  dragFile: PathFileSchema | null,
-  targetPath: string,
-): boolean {
-  if (kind === "external") {
-    return true;
-  }
-  if (dragFile === null) {
-    return false;
-  }
-  return !sameArchivePath(parentPath(dragFile.raw_file_path), targetPath);
-}
 
 function dropEffectFor(
   kind: DragKind,
@@ -102,13 +96,18 @@ interface DropHandlers {
   readonly onDrop: (event: DragEvent<HTMLElement>, targetPath: string) => void;
 }
 
-interface FileCardProps {
+interface ItemSelectionProps {
+  readonly selecting: boolean;
+  readonly selected: boolean;
+  readonly cut: boolean;
+  readonly onToggleItem: (key: SelectionKey) => void;
+  readonly onSelectItem: (key: SelectionKey, modifiers: SelectionModifiers) => void;
+}
+
+interface FileCardProps extends ItemSelectionProps {
   readonly file: PathFileSchema;
   readonly dragging: boolean;
   readonly menuOpen: boolean;
-  readonly selecting: boolean;
-  readonly selected: boolean;
-  readonly onToggleSelected: (fileId: number) => void;
   readonly onOpen: (fileId: number) => void;
   readonly onEditFile: (fileId: number) => void;
   readonly onFileContextMenu: (
@@ -118,7 +117,7 @@ interface FileCardProps {
   readonly onToggleMenu: (fileId: number | null) => void;
   readonly onRequestMove: (file: PathFileSchema, mode: FileOperationMode) => void;
   readonly onRequestDelete: (file: PathFileSchema) => void;
-  readonly onDragStart: (event: DragEvent<HTMLElement>, file: PathFileSchema) => void;
+  readonly onDragStart: (event: DragEvent<HTMLElement>, origin: LibraryItemRef) => void;
   readonly onDragEnd: () => void;
 }
 
@@ -179,7 +178,9 @@ function FileCard({
   menuOpen,
   selecting,
   selected,
-  onToggleSelected,
+  cut,
+  onToggleItem,
+  onSelectItem,
   onOpen,
   onEditFile,
   onFileContextMenu,
@@ -193,11 +194,17 @@ function FileCard({
   const menuId = useId();
   const closeMenu = useCallback(() => onToggleMenu(null), [onToggleMenu]);
   const { triggerRef, menuRef } = useCardMenu(menuOpen, closeMenu);
+  const key = fileKey(file.file_id);
+  const openFile = () => onOpen(file.file_id);
+  const selection: ItemSelectionHandlers = {
+    selecting,
+    onOpen: openFile,
+    onToggleItem,
+    onSelectItem,
+  };
 
-  const handleContextMenuKeyDown = (
-    event: ReactKeyboardEvent<HTMLButtonElement>,
-  ) => {
-    if (!isContextMenuKey(event)) {
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (handleItemSpace(event, key, onToggleItem) || !isContextMenuKey(event)) {
       return;
     }
     event.preventDefault();
@@ -211,6 +218,7 @@ function FileCard({
     menuOpen ? "has-open-menu" : null,
     selected ? "is-selected" : null,
     selecting ? "is-selecting" : null,
+    cut ? "is-cut" : null,
   ]
     .filter(Boolean)
     .join(" ");
@@ -220,7 +228,7 @@ function FileCard({
       className={classes}
       draggable
       data-library-file-id={file.file_id}
-      onDragStart={(event) => onDragStart(event, file)}
+      onDragStart={(event) => onDragStart(event, fileItemRef(file))}
       onDragEnd={onDragEnd}
       onContextMenu={(event) => onFileContextMenu(event, file)}
       tabIndex={-1}
@@ -231,7 +239,7 @@ function FileCard({
           <input
             type="checkbox"
             checked={selected}
-            onChange={() => onToggleSelected(file.file_id)}
+            onChange={() => onToggleItem(key)}
             aria-label={t("library.a11y.selectFile", { name: file.file_name })}
           />
           <span className="library-checkbox__box" aria-hidden="true">
@@ -242,10 +250,17 @@ function FileCard({
 
       <button
         type="button"
+        role="option"
+        aria-selected={selected}
         className="library-file-card__open"
-        onClick={() => onOpen(file.file_id)}
-        onKeyDown={handleContextMenuKeyDown}
-        aria-label={t("library.a11y.openPreviewOf", { name: file.file_name })}
+        onClick={(event) => handleItemClick(event, key, selection)}
+        onDoubleClick={(event) => handleItemDoubleClick(event, openFile)}
+        onMouseDown={preventShiftTextSelection}
+        onKeyDown={handleKeyDown}
+        onKeyUp={suppressSpaceActivation}
+        aria-label={
+          cut ? t("library.a11y.cutItem", { name: file.file_name }) : file.file_name
+        }
       >
         <FileThumb file={file} variant="card" />
         <span className="library-file-card__body">
@@ -357,14 +372,14 @@ function FileCard({
   );
 }
 
-interface FolderCardProps extends DropHandlers {
+interface FolderCardProps extends DropHandlers, ItemSelectionProps {
   readonly folder: DirectorySchema;
   readonly dropLabel: string | null;
   readonly dropAllowed: boolean;
-  readonly selecting: boolean;
-  readonly selected: boolean;
+  readonly dragging: boolean;
   readonly menuOpen: boolean;
-  readonly onToggleSelected: (path: string) => void;
+  readonly onDragStart: (event: DragEvent<HTMLElement>, origin: LibraryItemRef) => void;
+  readonly onDragEnd: () => void;
   readonly onToggleMenu: (path: string | null) => void;
   readonly onOpenFolder: (path: string) => void;
   readonly onUploadHere: (path: string) => void;
@@ -386,10 +401,15 @@ function FolderCard({
   folder,
   dropLabel,
   dropAllowed,
+  dragging,
   selecting,
   selected,
+  cut,
   menuOpen,
-  onToggleSelected,
+  onToggleItem,
+  onSelectItem,
+  onDragStart,
+  onDragEnd,
   onToggleMenu,
   onDragOver,
   onDragLeave,
@@ -407,6 +427,14 @@ function FolderCard({
   const menuId = useId();
   const closeMenu = useCallback(() => onToggleMenu(null), [onToggleMenu]);
   const { triggerRef, menuRef } = useCardMenu(menuOpen, closeMenu);
+  const key = folderKey(folder.path);
+  const openThisFolder = () => onOpenFolder(folder.path);
+  const selection: ItemSelectionHandlers = {
+    selecting,
+    onOpen: openThisFolder,
+    onToggleItem,
+    onSelectItem,
+  };
   const classes = [
     "library-folder-card",
     dropLabel ? "is-drop-target" : null,
@@ -414,6 +442,8 @@ function FolderCard({
     menuOpen ? "has-open-menu" : null,
     selected ? "is-selected" : null,
     selecting ? "is-selecting" : null,
+    dragging ? "is-dragging" : null,
+    cut ? "is-cut" : null,
   ]
     .filter(Boolean)
     .join(" ");
@@ -426,6 +456,9 @@ function FolderCard({
   return (
     <article
       className={classes}
+      draggable
+      onDragStart={(event) => onDragStart(event, folderItemRef(folder))}
+      onDragEnd={onDragEnd}
       onDragOver={(event) => onDragOver(event, folder.path)}
       onDragLeave={(event) => onDragLeave(event, folder.path)}
       onDrop={(event) => onDrop(event, folder.path)}
@@ -437,7 +470,7 @@ function FolderCard({
           <input
             type="checkbox"
             checked={selected}
-            onChange={() => onToggleSelected(folder.path)}
+            onChange={() => onToggleItem(key)}
             aria-label={t("library.a11y.selectFolder", { name: folder.name })}
           />
           <span className="library-checkbox__box" aria-hidden="true">
@@ -448,10 +481,16 @@ function FolderCard({
 
       <button
         type="button"
+        role="option"
+        aria-selected={selected}
+        aria-label={cut ? t("library.a11y.cutItem", { name: folder.name }) : folder.name}
         className="library-folder-card__open"
-        onClick={() => onOpenFolder(folder.path)}
+        onClick={(event) => handleItemClick(event, key, selection)}
+        onDoubleClick={(event) => handleItemDoubleClick(event, openThisFolder)}
+        onMouseDown={preventShiftTextSelection}
+        onKeyUp={suppressSpaceActivation}
         onKeyDown={(event) => {
-          if (!isContextMenuKey(event)) {
+          if (handleItemSpace(event, key, onToggleItem) || !isContextMenuKey(event)) {
             return;
           }
           event.preventDefault();
@@ -584,15 +623,10 @@ function FolderCard({
   );
 }
 
-interface LibraryBoardProps {
+interface LibraryBoardProps extends LibraryItemInteractionProps {
   readonly listing: PathListingSchema;
   readonly path: string;
   readonly query: string;
-  readonly selecting: boolean;
-  readonly selectedFileIds: ReadonlySet<number>;
-  readonly selectedFolderPaths: ReadonlySet<string>;
-  readonly onToggleSelected: (fileId: number) => void;
-  readonly onToggleSelectedFolder: (path: string) => void;
   readonly onOpenFolder: (path: string) => void;
   readonly onOpenFile: (fileId: number) => void;
   readonly onEditFile: (fileId: number) => void;
@@ -615,29 +649,28 @@ interface LibraryBoardProps {
   readonly onRequestDeleteFolder: (folder: DirectorySchema) => void;
   readonly onRequestMove: (file: PathFileSchema, mode: FileOperationMode) => void;
   readonly onRequestDelete: (file: PathFileSchema) => void;
-  readonly onMoveFile: (
-    file: PathFileSchema,
-    targetFolder: string,
-    mode: FileOperationMode,
-  ) => void;
   readonly onFilesDropped: (files: readonly File[], targetFolder: string) => void;
   readonly emptyState?: ReactNode;
 }
 
 /**
- * The folder-first board. Folder cards are drop targets, the board itself
- * accepts drops into the current folder, and every drag action has a menu path
- * for touch and keyboard users.
+ * The folder-first board. A click selects a card and a double-click (or
+ * Enter) opens it. Cards drag alone or with the whole selection; folder cards
+ * are drop targets, the board itself accepts desktop file drops into the
+ * current folder, and every drag action has a menu path for touch and
+ * keyboard users.
  */
 export function LibraryBoard({
   listing,
   path,
   query,
   selecting,
-  selectedFileIds,
-  selectedFolderPaths,
-  onToggleSelected,
-  onToggleSelectedFolder,
+  selectedKeys,
+  cutMarkers,
+  onToggleItem,
+  onSelectItem,
+  dragItemsFor,
+  onDropItems,
   onOpenFolder,
   onOpenFile,
   onEditFile,
@@ -651,12 +684,11 @@ export function LibraryBoard({
   onRequestDeleteFolder,
   onRequestMove,
   onRequestDelete,
-  onMoveFile,
   onFilesDropped,
   emptyState = null,
 }: LibraryBoardProps) {
   const { t, formatNumber } = useI18n();
-  const [dragFile, setDragFile] = useState<PathFileSchema | null>(null);
+  const [dragItems, setDragItems] = useState<readonly LibraryItemRef[] | null>(null);
   const [externalDrag, setExternalDrag] = useState(false);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [dropAllowed, setDropAllowed] = useState(true);
@@ -667,22 +699,33 @@ export function LibraryBoard({
   const folders = query ? [] : listing.directories;
   const hasEntries = folders.length > 0 || listing.files.length > 0;
 
+  const draggingKeys = new Set<SelectionKey>(
+    (dragItems ?? []).map((item) =>
+      item.kind === "file" ? fileKey(item.fileId) : folderKey(item.path),
+    ),
+  );
+
   const resetDrag = useCallback(() => {
-    setDragFile(null);
+    setDragItems(null);
     setExternalDrag(false);
     setDropTarget(null);
     setDropAllowed(true);
     setCopyIntent(false);
   }, []);
 
+  const finishDrag = useCallback(() => {
+    endLibraryDrag();
+    resetDrag();
+  }, [resetDrag]);
+
   useEffect(() => {
-    window.addEventListener("dragend", resetDrag);
+    window.addEventListener("dragend", finishDrag);
     window.addEventListener("blur", resetDrag);
     return () => {
-      window.removeEventListener("dragend", resetDrag);
+      window.removeEventListener("dragend", finishDrag);
       window.removeEventListener("blur", resetDrag);
     };
-  }, [resetDrag]);
+  }, [finishDrag, resetDrag]);
 
   useEffect(() => {
     if (menuFileId === null && menuFolderPath === null) {
@@ -732,37 +775,34 @@ export function LibraryBoard({
     setMenuFolderPath(folderPath);
   }, []);
 
-  const handleFileDragStart = useCallback(
-    (event: DragEvent<HTMLElement>, file: PathFileSchema) => {
-      event.dataTransfer.setData(
-        INTERNAL_DRAG_MIME,
-        JSON.stringify({ fileId: file.file_id, rawPath: file.raw_file_path }),
-      );
-      event.dataTransfer.setData("text/plain", file.raw_file_path);
-      event.dataTransfer.effectAllowed = "copyMove";
-      setDragFile(file);
+  const handleItemDragStart = useCallback(
+    (event: DragEvent<HTMLElement>, origin: LibraryItemRef) => {
+      const items = dragItemsFor(origin);
+      startItemDrag(event, items);
+      setDragItems(items);
       setMenuFileId(null);
       setMenuFolderPath(null);
     },
-    [],
+    [dragItemsFor],
   );
 
   const handleDragOver = useCallback(
     (event: DragEvent<HTMLElement>, targetPath: string) => {
-      const kind = resolveDragKind(event, dragFile !== null);
+      const kind = resolveDragKind(event);
       if (kind === null) {
         return;
       }
       event.preventDefault();
       event.stopPropagation();
-      const allowed = canDropInto(kind, dragFile, targetPath);
+      const items = currentLibraryDrag();
+      const allowed = kind === "external" || (items !== null && canDropAny(items, targetPath));
       event.dataTransfer.dropEffect = dropEffectFor(kind, allowed, event.altKey);
       setExternalDrag(kind === "external");
       setDropTarget(targetPath);
       setDropAllowed(allowed);
-      setCopyIntent(kind === "file" && allowed && event.altKey);
+      setCopyIntent(kind === "items" && allowed && event.altKey);
     },
-    [dragFile],
+    [],
   );
 
   const handleDragLeave = useCallback(
@@ -781,22 +821,21 @@ export function LibraryBoard({
       event.preventDefault();
       event.stopPropagation();
       const droppedFiles = Array.from(event.dataTransfer.files);
-      const source = dragFile;
+      const items = droppedItems(event);
       const copy = event.altKey;
-      resetDrag();
+      finishDrag();
 
-      if (source) {
-        if (sameArchivePath(parentPath(source.raw_file_path), targetPath)) {
-          return;
+      if (items !== null) {
+        if (canDropAny(items, targetPath)) {
+          onDropItems(items, targetPath, copy ? "copy" : "move");
         }
-        onMoveFile(source, targetPath, copy ? "copy" : "move");
         return;
       }
       if (droppedFiles.length > 0) {
         onFilesDropped(droppedFiles, targetPath);
       }
     },
-    [dragFile, onFilesDropped, onMoveFile, resetDrag],
+    [finishDrag, onDropItems, onFilesDropped],
   );
 
   const dropHandlers: DropHandlers = {
@@ -833,7 +872,7 @@ export function LibraryBoard({
         onDrop={(event) => handleDrop(event, path)}
       >
         <BoardDragBar
-          dragFile={dragFile}
+          dragItems={dragItems}
           externalDrag={externalDrag}
           dropTarget={dropTarget}
           dropAllowed={dropAllowed}
@@ -858,17 +897,27 @@ export function LibraryBoard({
                     {t("library.board.foldersHint")}
                   </span>
                 </div>
-                <div className="library-folder-grid">
+                <div
+                  className="library-folder-grid"
+                  role="listbox"
+                  aria-multiselectable="true"
+                  aria-labelledby="library-folders-heading"
+                >
                   {folders.map((folder) => (
                     <FolderCard
                       key={folder.path}
                       folder={folder}
                       dropLabel={dropLabelFor(folder.path)}
                       dropAllowed={dropAllowed}
+                      dragging={draggingKeys.has(folderKey(folder.path))}
                       selecting={selecting}
-                      selected={selectedFolderPaths.has(folder.path)}
+                      selected={selectedKeys.has(folderKey(folder.path))}
+                      cut={cutMarkers.folderPaths.has(folder.path)}
                       menuOpen={menuFolderPath === folder.path}
-                      onToggleSelected={onToggleSelectedFolder}
+                      onToggleItem={onToggleItem}
+                      onSelectItem={onSelectItem}
+                      onDragStart={handleItemDragStart}
+                      onDragEnd={finishDrag}
                       onToggleMenu={handleToggleFolderMenu}
                       onOpenFolder={onOpenFolder}
                       onUploadHere={onUploadHere}
@@ -903,24 +952,31 @@ export function LibraryBoard({
                   </Badge>
                   <span className="library-section__hint">{filesHint}</span>
                 </div>
-                <div className="library-file-grid">
+                <div
+                  className="library-file-grid"
+                  role="listbox"
+                  aria-multiselectable="true"
+                  aria-labelledby="library-files-heading"
+                >
                   {listing.files.map((file) => (
                     <FileCard
                       key={file.file_id}
                       file={file}
-                      dragging={dragFile?.file_id === file.file_id}
+                      dragging={draggingKeys.has(fileKey(file.file_id))}
                       menuOpen={menuFileId === file.file_id}
                       selecting={selecting}
-                      selected={selectedFileIds.has(file.file_id)}
-                      onToggleSelected={onToggleSelected}
+                      selected={selectedKeys.has(fileKey(file.file_id))}
+                      cut={cutMarkers.fileIds.has(file.file_id)}
+                      onToggleItem={onToggleItem}
+                      onSelectItem={onSelectItem}
                       onOpen={onOpenFile}
                       onEditFile={onEditFile}
                       onFileContextMenu={onFileContextMenu}
                       onToggleMenu={handleToggleFileMenu}
                       onRequestMove={onRequestMove}
                       onRequestDelete={onRequestDelete}
-                      onDragStart={handleFileDragStart}
-                      onDragEnd={resetDrag}
+                      onDragStart={handleItemDragStart}
+                      onDragEnd={finishDrag}
                     />
                   ))}
                 </div>
@@ -948,22 +1004,36 @@ export function LibraryBoard({
 }
 
 interface BoardDragBarProps {
-  readonly dragFile: PathFileSchema | null;
+  readonly dragItems: readonly LibraryItemRef[] | null;
   readonly externalDrag: boolean;
   readonly dropTarget: string | null;
   readonly dropAllowed: boolean;
   readonly dropLabelFor: (targetPath: string) => string | null;
 }
 
+function dragBarLabel(
+  dragItems: readonly LibraryItemRef[] | null,
+  t: Translate,
+  formatNumber: (value: number) => string,
+): string {
+  if (dragItems === null) {
+    return t("library.board.incomingFiles");
+  }
+  if (dragItems.length === 1) {
+    return t("library.board.dragBarFile", { name: dragItems[0].name });
+  }
+  return t("library.board.dragBarMany", { count: formatNumber(dragItems.length) });
+}
+
 function BoardDragBar({
-  dragFile,
+  dragItems,
   externalDrag,
   dropTarget,
   dropAllowed,
   dropLabelFor,
 }: BoardDragBarProps) {
-  const { t } = useI18n();
-  if (!dragFile && !externalDrag) {
+  const { t, formatNumber } = useI18n();
+  if (!dragItems && !externalDrag) {
     return null;
   }
   const hint =
@@ -976,11 +1046,9 @@ function BoardDragBar({
       role="status"
       aria-live="polite"
     >
-      <Icon name={dragFile ? "leaf" : "arrow-down"} size={15} />
+      <Icon name={dragItems ? "leaf" : "arrow-down"} size={15} />
       <span className="library-dragbar__label">
-        {dragFile
-          ? t("library.board.dragBarFile", { name: dragFile.file_name })
-          : t("library.board.incomingFiles")}
+        {dragBarLabel(dragItems, t, formatNumber)}
       </span>
       <span className="library-dragbar__hint">{hint}</span>
     </div>

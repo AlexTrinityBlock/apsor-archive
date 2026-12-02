@@ -8,7 +8,6 @@ from typing import Protocol
 from app.module.companion.model.companion_admin_model import (
     CompanionAccountPolicyModel,
     CompanionAdminAccessLogModel,
-    CompanionAdminLoreOverrideModel,
     CompanionAdminStoryOverrideModel,
     CompanionUserConfigModel,
 )
@@ -19,15 +18,11 @@ from app.module.companion.model.companion_life_story_model import (
 from app.module.companion.model.companion_model import CompanionModel, CompanionPreferenceModel
 from app.module.companion.model.companion_story_model import (
     CompanionBondModel,
-    CompanionLoreFragmentModel,
-    CompanionLoreToldModel,
     CompanionStoryModel,
 )
 from app.module.companion.model.companion_world_model import (
     CompanionCanonEntityModel,
     CompanionConfigModel,
-    CompanionLoreItemModel,
-    CompanionLoreItemTextModel,
     CompanionPresetModel,
     CompanionPresetTextModel,
     CompanionPromptTemplateModel,
@@ -35,6 +30,7 @@ from app.module.companion.model.companion_world_model import (
     CompanionWorldDocModel,
     CompanionWorldDocRevisionModel,
 )
+from app.module.companion.schema.companion_admin_schema import StoryMemoryAdminSchema
 
 
 @dataclass(frozen=True)
@@ -75,24 +71,6 @@ class CompanionAdminStoreProtocol(Protocol):
         self, preset_id: str, locale: str
     ) -> CompanionPresetTextModel | None: ...
 
-    async def list_lore_items(
-        self, preset_id: str | None = None
-    ) -> list[CompanionLoreItemModel]: ...
-
-    async def get_lore_item(self, item_id: int) -> CompanionLoreItemModel | None: ...
-
-    async def find_lore_item(
-        self, preset_id: str, fragment_key: str
-    ) -> CompanionLoreItemModel | None: ...
-
-    async def list_lore_texts(
-        self, item_ids: Sequence[int]
-    ) -> list[CompanionLoreItemTextModel]: ...
-
-    async def get_lore_text(
-        self, item_id: int, locale: str
-    ) -> CompanionLoreItemTextModel | None: ...
-
     async def list_world_docs(self) -> list[CompanionWorldDocModel]: ...
 
     async def get_world_doc(self, doc_key: str, locale: str) -> CompanionWorldDocModel | None: ...
@@ -131,37 +109,13 @@ class CompanionAdminStoreProtocol(Protocol):
 
     async def get_bond(self, user_id: int, companion_ref: str) -> CompanionBondModel | None: ...
 
-    async def list_told(
-        self, user_id: int | None = None, companion_ref: str | None = None
-    ) -> list[CompanionLoreToldModel]: ...
-
-    async def delete_told(
-        self, user_id: int, companion_ref: str, fragment_key: str | None = None
-    ) -> None: ...
-
-    async def get_told(
-        self, user_id: int, companion_ref: str, fragment_key: str
-    ) -> CompanionLoreToldModel | None: ...
-
     async def get_user_story(
         self, user_id: int, *, preset_id: str | None, companion_id: int | None, locale: str
     ) -> CompanionStoryModel | None: ...
 
-    async def list_user_fragments(
-        self, user_id: int, story_id: int
-    ) -> list[CompanionLoreFragmentModel]: ...
-
     async def get_persona_override(
         self, user_id: int, companion_ref: str, locale: str
     ) -> CompanionAdminStoryOverrideModel | None: ...
-
-    async def list_lore_overrides(
-        self, user_id: int, companion_ref: str, locale: str
-    ) -> list[CompanionAdminLoreOverrideModel]: ...
-
-    async def get_lore_override(
-        self, user_id: int, companion_ref: str, locale: str, fragment_key: str
-    ) -> CompanionAdminLoreOverrideModel | None: ...
 
     async def list_generated(
         self, user_id: int | None = None, companion_ref: str | None = None
@@ -201,4 +155,35 @@ class CompanionSeederProtocol(Protocol):
     async def apply(self, *, force_keys: Sequence[str] = ()) -> None: ...
 
 
-__all__ = ["AccountRow", "CompanionAdminStoreProtocol", "CompanionSeederProtocol"]
+class StoryMemoryAdminProtocol(Protocol):
+    """Root's editor of the global story memories (``memory.subject = 'story'``).
+
+    Implemented over the knowledge slice's memory table in the composition
+    root; every write re-indexes the row so each account's look-ups see it.
+    """
+
+    async def list(
+        self,
+        *,
+        locale: str,
+        title_prefix: str | None = None,
+        include_retired: bool = False,
+    ) -> list[StoryMemoryAdminSchema]: ...
+
+    async def count(self, *, locale: str, title_prefix: str | None = None) -> int: ...
+
+    async def create(self, *, locale: str, title: str, content: str) -> StoryMemoryAdminSchema: ...
+
+    async def update(
+        self, memory_id: int, *, title: str | None, content: str | None
+    ) -> StoryMemoryAdminSchema: ...
+
+    async def toggle_retired(self, memory_id: int) -> StoryMemoryAdminSchema: ...
+
+
+__all__ = [
+    "AccountRow",
+    "CompanionAdminStoreProtocol",
+    "CompanionSeederProtocol",
+    "StoryMemoryAdminProtocol",
+]

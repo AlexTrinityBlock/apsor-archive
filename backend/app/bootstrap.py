@@ -35,13 +35,12 @@ from app.infrastructure.security.secret_cipher import SecretCipher
 from app.module.agent.dependencies import load_agent_runtime_config
 from app.module.agent.service.chat_attachment_cleanup import ChatAttachmentCleanup
 from app.module.agent.service.history_indexer import AgentHistoryIndexer
+from app.module.auth.dependencies import auto_initialize_root
 from app.module.companion.dependencies import (
     build_life_story_worker,
-    build_lore_vector_warmer,
     seed_companion,
 )
 from app.module.companion.service.life_story_worker import LifeStoryWorker
-from app.module.companion.service.lore_vectors import LoreVectorWarmer
 from app.module.knowledge.dependencies import (
     build_embedding_backfill,
     build_file_index_rebuild_worker,
@@ -76,6 +75,7 @@ async def open_process_state(state: State, settings: Settings) -> None:
     state.cache = build_cache(settings.cache_url)
     state.progress_bus = build_progress_bus(settings.cache_url)
     state.storage = build_file_storage(settings)
+    await _initialize_root_account(state, settings)
     cipher = SecretCipher.from_settings(settings)
     notice_service = ProviderErrorNoticeService(state.db.session_factory)
     runtime = AiRuntime(
@@ -89,6 +89,19 @@ async def open_process_state(state: State, settings: Settings) -> None:
     state.ai_runtime = runtime
     state.provider_notice_service = notice_service
     await _seed_companion_world(state)
+
+
+async def _initialize_root_account(state: State, settings: Settings) -> None:
+    """Create root with a random password on the very first start.
+
+    The API and the worker both reach this; the auth slice serializes them with
+    an advisory lock. A failure is logged and the web setup form stays
+    available, exactly as with ``APSOR_ROOT_AUTO_INIT=false``.
+    """
+    try:
+        await auto_initialize_root(state.db, settings)
+    except Exception:
+        logger.exception("root auto-initialization failed; the web setup form stays available")
 
 
 async def _seed_companion_world(state: State) -> None:
@@ -160,7 +173,6 @@ class BackgroundServices:
     worker: IngestWorker
     cleanup: ChatAttachmentCleanup
     history_indexer: AgentHistoryIndexer
-    lore_warmer: LoreVectorWarmer | None = None
     consumer: RabbitMQJobConsumer | None = None
     # Only the dedicated worker process starts the backfills (see worker.py).
     thumbnail_backfill: FileThumbnailBackfill | None = None
@@ -183,8 +195,6 @@ class BackgroundServices:
             self.history_indexer.run_forever(stop_event),
             "conversation-history-indexer",
         )
-        if self.lore_warmer is not None:
-            self._spawn(self.lore_warmer.run_forever(stop_event), "companion-lore-vector-warmer")
 
     def start_thumbnail_backfill(self, stop_event: asyncio.Event | None) -> None:
         """Start the WebP thumbnail backfill loop (dedicated worker only)."""
@@ -255,7 +265,6 @@ async def build_background_services(state: State, settings: Settings) -> Backgro
         worker=worker,
         cleanup=cleanup,
         history_indexer=history_indexer,
-        lore_warmer=build_lore_vector_warmer(state),
         life_stories=build_life_story_worker(state),
         thumbnail_backfill=(
             build_thumbnail_backfill(state, database)

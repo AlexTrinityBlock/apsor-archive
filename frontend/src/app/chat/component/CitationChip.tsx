@@ -7,6 +7,11 @@ import { useGetAgentHistoryMessage } from "../../generated-apis-types/agent/agen
 import { useGetFile } from "../../generated-apis-types/files/files";
 import { useReadMemory } from "../../generated-apis-types/memories/memories";
 import { useI18n, type Translate } from "../../i18n";
+import { memorySubjectParams } from "../../component/memory/subject";
+import {
+  memoryReaderUrl,
+  type MemorySubjectView,
+} from "../../../lib/library-url";
 import {
   citationHref,
   citationLabel,
@@ -96,6 +101,11 @@ interface CitationChipProps {
   readonly fileTitle?: string | null;
   /** The memory's auto-generated name, shown after the numeric citation. */
   readonly memoryTitle?: string | null;
+  /**
+   * Whose memory a memory chip points at. The agent's own memories are read
+   * with `subject=agent`; prose citations default to the person's.
+   */
+  readonly memorySubject?: MemorySubjectView;
   /** When present, the chip opens an in-app surface instead of navigating. */
   readonly onOpen?: (token: CitationToken) => void;
   /**
@@ -170,6 +180,7 @@ function ArchiveCitationChip({
   label,
   fileTitle,
   memoryTitle,
+  memorySubject = "user",
   onOpen,
   leading,
 }: CitationChipProps) {
@@ -177,7 +188,11 @@ function ArchiveCitationChip({
   const needsMemoryTitle = token.kind === "memory" && !memoryTitle;
   const memoryQuery = useReadMemory(
     token.id,
-    { memory_range: 0, trace_history: false },
+    {
+      memory_range: 0,
+      trace_history: false,
+      ...memorySubjectParams(memorySubject),
+    },
     {
       query: {
         enabled: needsMemoryTitle,
@@ -246,10 +261,12 @@ function ArchiveCitationChip({
     );
   }
 
-  const href =
-    token.kind === "history" && historyMessage
-      ? `/chat/${historyMessage.conversation_id}#entry-${historyMessage.entry_id}`
-      : citationHref(token);
+  let href = citationHref(token);
+  if (token.kind === "history" && historyMessage) {
+    href = `/chat/${historyMessage.conversation_id}#entry-${historyMessage.entry_id}`;
+  } else if (token.kind === "memory") {
+    href = memoryReaderUrl(token.id, memorySubject);
+  }
   if (href) {
     return (
       <Link

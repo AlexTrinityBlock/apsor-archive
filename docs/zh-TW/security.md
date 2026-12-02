@@ -4,9 +4,16 @@
 
 ## 安全性與隱私
 
-- 在對外暴露服務之前，請先完成首次執行設定。當沒有任何帳號存在時，
-  `/api/v1/auth/setup` 依設計是公開的；請勿在 root 帳號建立之前，讓全新
-  的執行個體透過 tunnel 對外可達。
+- 預設情況下，第一次啟動會以隨機密碼建立 `root`，因此公開的設定表單從一開始
+  就是關閉的。這組密碼只會寫入權限為 `0600` 的檔案
+  `data/initial-root-password`，絕不寫入記錄檔；第一次登入時必須變更，變更後
+  該檔案即被刪除。若設定 `APSOR_ROOT_AUTO_INIT=false`，在沒有任何帳號時
+  `/api/v1/auth/setup` 仍是公開的；請先完成設定，再讓這類執行個體透過 tunnel
+  對外可達。
+- 任何能執行 `docker compose exec api apsor-archive reset-root-password` 的人
+  都能接管 root：這個指令會取代 root 的密碼，讓 root 的所有工作階段以及 root
+  啟動的模擬工作階段登出，並只印出一次新密碼。因此能在主機上操作容器的權限
+  等同於 root，就像取得資料庫憑證一樣。
 - 一個 root 加上一般帳號可保護典藏。密碼會以 Argon2 雜湊；工作階段權杖
   只會以 SHA-256 雜湊存放於 `user_session`。cookie 為 HttpOnly、
   SameSite=Lax，並在 `APSOR_COOKIE_SECURE=true` 時為 Secure。臨時密碼
@@ -19,10 +26,17 @@
   將登入存取權轉移給目標帳號；停止模擬需要 root 密碼、會刪除該
   工作階段，並發出全新的 root 工作階段。請將 root 視為最高信任憑證，且不要
   把 RLS 當成防禦惡意 root 的機制。
+- **故事記憶是檔案共用之外唯一的共用讀取。** 圖書館員的中央故事以全域資料列
+  存放在 `memory` 資料表中（`subject = 'story'`、`user_id IS NULL`）。
+  `memory_story_read`、`chunk_story_read` 與 `chunk_ngram_story_read` 讓每個
+  已登入的帳號都能 SELECT 恰好這些沒有擁有者的資料列（以及它們的分塊與字元
+  組）；`*_story_root_write` 只允許 root 交易新增、更新或刪除它們。任何有擁有者
+  的資料列（`user` 或 `agent` 記憶及其分塊）都不會對其他帳號可見，典藏查詢也仍會
+  篩選擁有者與種類。使用者與代理都無法變更故事記憶（`story_memory_read_only`）。
 - **夥伴管理是明文規定的例外。** 在 `/api/v1/admin/companions` 底下，root
   的請求會另外設定交易範圍內的 `app.admin_scope = 'companion'`。資料庫政策
   因此允許 root 跨帳號讀取與管理夥伴相關資料：夥伴選擇與政策、故事進度
-  （羈絆與已說過的記憶）、root 的人格與記憶覆寫、生活故事工作，以及
+  （羈絆）、root 的人格覆寫、生活故事工作，以及
   **生活故事的全文**——這些故事取材自該帳號自己的記憶。此範圍永遠不會觸及
   典藏本身（`file`、`memory`、`chunk`、對話），除 root 之外的角色一律拒絕，
   在模擬工作階段中也不適用。每次閱讀生活故事全文、每次對帳號夥伴的變更，

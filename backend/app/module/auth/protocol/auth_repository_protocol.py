@@ -16,6 +16,18 @@ class UserRepositoryProtocol(Protocol):
 
     async def count_roots(self) -> int: ...
 
+    async def lock_root_bootstrap(self) -> None: ...
+
+    async def get_root(self) -> AppUserModel | None: ...
+
+    async def update_username(
+        self,
+        user: AppUserModel,
+        *,
+        username: str,
+        now: datetime,
+    ) -> AppUserModel: ...
+
     async def list_users(self) -> list[AppUserModel]: ...
 
     async def get_by_username(self, username: str) -> AppUserModel | None: ...
@@ -34,6 +46,7 @@ class UserRepositoryProtocol(Protocol):
         must_change_password: bool = False,
         chat_provider_config_id: int | None = None,
         chat_model: str | None = None,
+        story_locale: str = "en",
     ) -> AppUserModel: ...
 
     async def touch_login(self, user: AppUserModel, now: datetime) -> None: ...

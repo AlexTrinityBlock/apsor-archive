@@ -9,7 +9,7 @@ import type {
   ModelAssignmentSchema,
 } from "../../generated-apis-types/schemas";
 import type { TranslationKey } from "../../i18n";
-import { useI18n } from "../../i18n";
+import { LOCALE_OPTIONS, useI18n } from "../../i18n";
 import type { AccountAction } from "./ConfirmAccountActionDialog";
 import "../accounts.css";
 
@@ -122,6 +122,15 @@ export function AccountCard({
             )}
           </dd>
         </div>
+        {account.story_locale ? (
+          <div>
+            <dt>{t("core.accounts.storyLocale")}</dt>
+            <dd lang={account.story_locale}>
+              {LOCALE_OPTIONS.find((option) => option.id === account.story_locale)
+                ?.nativeLabel ?? account.story_locale}
+            </dd>
+          </div>
+        ) : null}
       </dl>
 
       <section

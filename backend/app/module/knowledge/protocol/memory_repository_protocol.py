@@ -32,7 +32,14 @@ class MemoryRepositoryProtocol(Protocol):
         after: int,
     ) -> tuple[list[MemoryModel], list[MemoryModel]]: ...
 
-    async def list_recent(self, *, limit: int, offset: int) -> list[MemoryModel]: ...
+    async def list_recent(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        active_only: bool = False,
+        oldest_first: bool = False,
+    ) -> list[MemoryModel]: ...
 
     async def list_in_range(
         self,

@@ -4,9 +4,18 @@
 
 ## Security and privacy
 
-- Complete first-run setup before exposing the service. While no account exists,
-  `/api/v1/auth/setup` is public by design; do not leave a fresh instance
-  reachable through a tunnel before the root account is created.
+- By default the first start creates `root` with a random password, so the
+  public setup form is closed from the beginning. The password is written only
+  to the `0600` file `data/initial-root-password`, never to a log, must be
+  changed at the first sign-in, and the file is deleted when it is. With
+  `APSOR_ROOT_AUTO_INIT=false`, `/api/v1/auth/setup` stays public while no
+  account exists; complete setup before exposing such an instance through a
+  tunnel.
+- Anyone who can run `docker compose exec api apsor-archive reset-root-password`
+  can take over root: the command replaces root's password, signs every root
+  and root-started impersonation session out, and prints the new password once.
+  Host shell access to the containers is therefore root-equivalent, just as
+  access to the database credentials already is.
 - One root plus normal accounts protect the archive. Passwords are hashed with
   Argon2; session tokens are stored only as SHA-256 hashes in `user_session`.
   The cookie is HttpOnly, SameSite=Lax, and Secure when
@@ -22,11 +31,20 @@
   account; stopping impersonation requires the root password, deletes that
   session, and issues a fresh root session. Treat root as the highest-trust
   credential and do not model RLS as protection against a malicious root.
+- **Story memories are the one shared read besides file shares.** The
+  librarians' central story lives in the `memory` table as global rows
+  (`subject = 'story'`, `user_id IS NULL`). `memory_story_read`,
+  `chunk_story_read`, and `chunk_ngram_story_read` let every signed-in account
+  SELECT exactly those ownerless rows (and their chunks and grams);
+  `*_story_root_write` lets only a root transaction insert, update, or delete
+  them. No owner row (`user` or `agent` memories, their chunks) becomes visible
+  to another account, and archive queries still filter their owner and kinds.
+  Users and the agent cannot change a story memory (`story_memory_read_only`).
 - **Companion administration is a documented exception.** Under
   `/api/v1/admin/companions`, a root request also sets the transaction-local
   `app.admin_scope = 'companion'`. Database policies then let root read and
   manage companion rows across accounts: the companion choice and policy,
-  story progress (bonds and told memories), root's persona and lore overrides,
+  story progress (bonds), root's persona overrides,
   life-story jobs, and the **full text of generated life stories**, which are
   written from an account's own memories. The scope never reaches the archive
   itself (`file`, `memory`, `chunk`, conversations), is refused for any role but

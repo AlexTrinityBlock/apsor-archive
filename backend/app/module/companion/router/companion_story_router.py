@@ -1,4 +1,8 @@
-"""HTTP adapters for companion personas and lore (the story editor).
+"""HTTP adapters for companion personas (the story editor).
+
+The lore editor is retired: the librarians' story is the global story
+memories that only root edits, and each account's own agent memories are read
+and edited through the memory API (``subject=agent``).
 
 ``companion_ref`` is ``preset:<id>`` or ``custom:<id>``. Every route takes a
 ``locale`` query (``en``, ``zh-TW``, ``zh-CN``); edits are copy-on-write per
@@ -13,9 +17,6 @@ from fastapi import APIRouter, Depends, Path, Query
 
 from app.module.companion.dependencies import get_companion_story_service
 from app.module.companion.schema.companion_story_schema import (
-    CompanionLoreCreateSchema,
-    CompanionLoreSchema,
-    CompanionLoreUpdateSchema,
     CompanionPersonaSchema,
     CompanionPersonaUpdateSchema,
     StoryLocaleField,
@@ -30,7 +31,6 @@ CompanionRef = Annotated[
     str,
     Path(max_length=64, description="preset:<id> or custom:<id>"),
 ]
-FragmentId = Annotated[str, Path(max_length=64)]
 
 
 @router.get(
@@ -74,81 +74,6 @@ async def reset_companion_persona(
 ) -> CompanionPersonaSchema:
     """Drop this locale's persona override and return the default."""
     return await service.reset_persona(companion_ref, locale)
-
-
-@router.get(
-    "/{companion_ref}/lore",
-    response_model=CompanionLoreSchema,
-    operation_id="listCompanionLore",
-)
-async def list_companion_lore(
-    companion_ref: CompanionRef,
-    service: Service,
-    locale: Locale = "en",
-) -> CompanionLoreSchema:
-    """Return the lore the account may see (its own and what it has heard)."""
-    return await service.list_lore(companion_ref, locale)
-
-
-@router.post(
-    "/{companion_ref}/lore",
-    response_model=CompanionLoreSchema,
-    status_code=201,
-    operation_id="createCompanionLore",
-)
-async def create_companion_lore(
-    companion_ref: CompanionRef,
-    payload: CompanionLoreCreateSchema,
-    service: Service,
-    locale: Locale = "en",
-) -> CompanionLoreSchema:
-    """Add a fragment (copying this locale's defaults on the first edit)."""
-    return await service.create_lore(companion_ref, locale, payload)
-
-
-@router.post(
-    "/{companion_ref}/lore/reset",
-    response_model=CompanionLoreSchema,
-    operation_id="resetCompanionLore",
-)
-async def reset_companion_lore(
-    companion_ref: CompanionRef,
-    service: Service,
-    locale: Locale = "en",
-) -> CompanionLoreSchema:
-    """Discard this locale's lore copy and return the default fragments."""
-    return await service.reset_lore(companion_ref, locale)
-
-
-@router.patch(
-    "/{companion_ref}/lore/{fragment_id}",
-    response_model=CompanionLoreSchema,
-    operation_id="updateCompanionLore",
-)
-async def update_companion_lore(
-    companion_ref: CompanionRef,
-    fragment_id: FragmentId,
-    payload: CompanionLoreUpdateSchema,
-    service: Service,
-    locale: Locale = "en",
-) -> CompanionLoreSchema:
-    """Edit one fragment's text, themes, weight, or position."""
-    return await service.update_lore(companion_ref, locale, fragment_id, payload)
-
-
-@router.delete(
-    "/{companion_ref}/lore/{fragment_id}",
-    response_model=CompanionLoreSchema,
-    operation_id="deleteCompanionLore",
-)
-async def delete_companion_lore(
-    companion_ref: CompanionRef,
-    fragment_id: FragmentId,
-    service: Service,
-    locale: Locale = "en",
-) -> CompanionLoreSchema:
-    """Remove one fragment from this account's copy."""
-    return await service.delete_lore(companion_ref, locale, fragment_id)
 
 
 __all__ = ["router"]

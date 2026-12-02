@@ -30,15 +30,9 @@ import type {
   CompanionCanonEntityUpsertSchema,
   CompanionConfigAdminSchema,
   CompanionConfigAdminUpdateSchema,
-  CompanionFragmentProgressUpdateSchema,
   CompanionGeneratedStorySchema,
   CompanionGeneratedStorySummarySchema,
   CompanionGeneratedStoryUpdateSchema,
-  CompanionLoreItemAdminCreateSchema,
-  CompanionLoreItemAdminSchema,
-  CompanionLoreItemAdminUpdateSchema,
-  CompanionLoreOverrideSchema,
-  CompanionLoreOverrideUpsertSchema,
   CompanionPersonaOverrideSchema,
   CompanionPersonaOverrideUpdateSchema,
   CompanionPolicyAdminSchema,
@@ -59,31 +53,29 @@ import type {
   CompanionUserAdminSchema,
   CompanionUserConfigAdminSchema,
   CompanionUserConfigAdminUpdateSchema,
-  CompanionUserFragmentsSchema,
   CompanionUserSummarySchema,
   CompanionWorldDocRevisionSchema,
   CompanionWorldDocSchema,
   CompanionWorldDocSummarySchema,
   CompanionWorldDocUpdateSchema,
-  DeleteCompanionUserLoreOverrideAdminParams,
   GetCompanionPresetTextAdminParams,
   GetCompanionUserPersonaOverrideAdminParams,
   GetCompanionWorldDocAdminParams,
   HTTPValidationError,
   ListCompanionCanonAdminParams,
-  ListCompanionLoreAdminParams,
-  ListCompanionUserFragmentsAdminParams,
-  ListCompanionUserLoreOverridesAdminParams,
+  ListCompanionStoryMemoriesAdminParams,
   ListCompanionWorldDocRevisionsAdminParams,
   ResetCompanionPresetTextAdminParams,
   ResetCompanionTemplateAdminParams,
   ResetCompanionUserPersonaOverrideAdminParams,
   ResetCompanionWorldDocAdminParams,
+  StoryMemoryAdminCreateSchema,
+  StoryMemoryAdminSchema,
+  StoryMemoryAdminUpdateSchema,
   UpdateCompanionPresetTextAdminParams,
   UpdateCompanionTemplateAdminParams,
   UpdateCompanionUserPersonaOverrideAdminParams,
-  UpdateCompanionWorldDocAdminParams,
-  UpsertCompanionUserLoreOverrideAdminParams
+  UpdateCompanionWorldDocAdminParams
 } from '../schemas';
 
 import { apiFetch } from '../../../apis/fetch-client';
@@ -566,445 +558,6 @@ export const useResetCompanionConfigAdmin = <TError = unknown,
         TContext
       > => {
       return useMutation(getResetCompanionConfigAdminMutationOptions(options), queryClient);
-    }
-    export const getListCompanionLoreAdminUrl = (params?: ListCompanionLoreAdminParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/v1/admin/companions/lore?${stringifiedParams}` : `/api/v1/admin/companions/lore`
-}
-
-/**
- * Search the global lore; seed-only items have id 0 until first edited.
- * @summary List Lore
- */
-export const listCompanionLoreAdmin = async (params?: ListCompanionLoreAdminParams, options?: Parameters<typeof apiFetch>[1]): Promise<CompanionLoreItemAdminSchema[]> => {
-
-  return apiFetch<CompanionLoreItemAdminSchema[]>(getListCompanionLoreAdminUrl(params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getListCompanionLoreAdminQueryKey = (params?: ListCompanionLoreAdminParams,) => {
-    return [
-    `/api/v1/admin/companions/lore`, ...(params ? [params] : [])
-    ] as const;
-    }
-
-
-export const getListCompanionLoreAdminQueryOptions = <TData = Awaited<ReturnType<typeof listCompanionLoreAdmin>>, TError = HTTPValidationError>(params?: ListCompanionLoreAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionLoreAdmin>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getListCompanionLoreAdminQueryKey(params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listCompanionLoreAdmin>>> = ({ signal }) => listCompanionLoreAdmin(params, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCompanionLoreAdmin>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type ListCompanionLoreAdminQueryResult = NonNullable<Awaited<ReturnType<typeof listCompanionLoreAdmin>>>
-export type ListCompanionLoreAdminQueryError = HTTPValidationError
-
-
-export function useListCompanionLoreAdmin<TData = Awaited<ReturnType<typeof listCompanionLoreAdmin>>, TError = HTTPValidationError>(
- params: undefined |  ListCompanionLoreAdminParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionLoreAdmin>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listCompanionLoreAdmin>>,
-          TError,
-          Awaited<ReturnType<typeof listCompanionLoreAdmin>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListCompanionLoreAdmin<TData = Awaited<ReturnType<typeof listCompanionLoreAdmin>>, TError = HTTPValidationError>(
- params?: ListCompanionLoreAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionLoreAdmin>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listCompanionLoreAdmin>>,
-          TError,
-          Awaited<ReturnType<typeof listCompanionLoreAdmin>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListCompanionLoreAdmin<TData = Awaited<ReturnType<typeof listCompanionLoreAdmin>>, TError = HTTPValidationError>(
- params?: ListCompanionLoreAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionLoreAdmin>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary List Lore
- */
-
-export function useListCompanionLoreAdmin<TData = Awaited<ReturnType<typeof listCompanionLoreAdmin>>, TError = HTTPValidationError>(
- params?: ListCompanionLoreAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionLoreAdmin>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getListCompanionLoreAdminQueryOptions(params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-export const getCreateCompanionLoreAdminUrl = () => {
-
-
-
-
-  return `/api/v1/admin/companions/lore`
-}
-
-/**
- * Add a lore item to a preset.
- * @summary Create Lore
- */
-export const createCompanionLoreAdmin = async (companionLoreItemAdminCreateSchema: CompanionLoreItemAdminCreateSchema, options?: Parameters<typeof apiFetch>[1]): Promise<CompanionLoreItemAdminSchema> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return apiFetch<CompanionLoreItemAdminSchema>(getCreateCompanionLoreAdminUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(companionLoreItemAdminCreateSchema)
-  }
-);}
-
-
-
-
-
-export const getCreateCompanionLoreAdminMutationKey = () => ['createCompanionLoreAdmin'] as const;
-
-export const getCreateCompanionLoreAdminMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createCompanionLoreAdmin>>, TError,CreateCompanionLoreAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof createCompanionLoreAdmin>>, TError,CreateCompanionLoreAdminMutationVariables, TContext> => {
-
-const mutationKey = getCreateCompanionLoreAdminMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createCompanionLoreAdmin>>, CreateCompanionLoreAdminMutationVariables> = (props) => {
-          const {data} = props ?? {};
-
-          return  createCompanionLoreAdmin(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type CreateCompanionLoreAdminMutationResult = NonNullable<Awaited<ReturnType<typeof createCompanionLoreAdmin>>>
-    export type CreateCompanionLoreAdminMutationBody = CompanionLoreItemAdminCreateSchema
-    export type CreateCompanionLoreAdminMutationError = HTTPValidationError
-    export type CreateCompanionLoreAdminMutationVariables = {data: CompanionLoreItemAdminCreateSchema}
-
-    /**
- * @summary Create Lore
- */
-export const useCreateCompanionLoreAdmin = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createCompanionLoreAdmin>>, TError,CreateCompanionLoreAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof createCompanionLoreAdmin>>,
-        TError,
-        CreateCompanionLoreAdminMutationVariables,
-        TContext
-      > => {
-      return useMutation(getCreateCompanionLoreAdminMutationOptions(options), queryClient);
-    }
-    export const getUpdateCompanionLoreAdminUrl = (presetId: string,
-    fragmentKey: string,) => {
-
-
-
-
-  return `/api/v1/admin/companions/lore/${presetId}/${fragmentKey}`
-}
-
-/**
- * Edit a lore item (a seed-only item is copied into the database first).
- * @summary Update Lore
- */
-export const updateCompanionLoreAdmin = async (presetId: string,
-    fragmentKey: string,
-    companionLoreItemAdminUpdateSchema: CompanionLoreItemAdminUpdateSchema, options?: Parameters<typeof apiFetch>[1]): Promise<CompanionLoreItemAdminSchema> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return apiFetch<CompanionLoreItemAdminSchema>(getUpdateCompanionLoreAdminUrl(presetId,fragmentKey),
-  {
-    ...options,
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(companionLoreItemAdminUpdateSchema)
-  }
-);}
-
-
-
-
-
-export const getUpdateCompanionLoreAdminMutationKey = () => ['updateCompanionLoreAdmin'] as const;
-
-export const getUpdateCompanionLoreAdminMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateCompanionLoreAdmin>>, TError,UpdateCompanionLoreAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof updateCompanionLoreAdmin>>, TError,UpdateCompanionLoreAdminMutationVariables, TContext> => {
-
-const mutationKey = getUpdateCompanionLoreAdminMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateCompanionLoreAdmin>>, UpdateCompanionLoreAdminMutationVariables> = (props) => {
-          const {presetId,fragmentKey,data} = props ?? {};
-
-          return  updateCompanionLoreAdmin(presetId,fragmentKey,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type UpdateCompanionLoreAdminMutationResult = NonNullable<Awaited<ReturnType<typeof updateCompanionLoreAdmin>>>
-    export type UpdateCompanionLoreAdminMutationBody = CompanionLoreItemAdminUpdateSchema
-    export type UpdateCompanionLoreAdminMutationError = HTTPValidationError
-    export type UpdateCompanionLoreAdminMutationVariables = {presetId: string;fragmentKey: string;data: CompanionLoreItemAdminUpdateSchema}
-
-    /**
- * @summary Update Lore
- */
-export const useUpdateCompanionLoreAdmin = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateCompanionLoreAdmin>>, TError,UpdateCompanionLoreAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof updateCompanionLoreAdmin>>,
-        TError,
-        UpdateCompanionLoreAdminMutationVariables,
-        TContext
-      > => {
-      return useMutation(getUpdateCompanionLoreAdminMutationOptions(options), queryClient);
-    }
-    export const getResetCompanionLoreAdminUrl = (presetId: string,
-    fragmentKey: string,) => {
-
-
-
-
-  return `/api/v1/admin/companions/lore/${presetId}/${fragmentKey}/reset`
-}
-
-/**
- * Restore a shipped lore item's text and metadata.
- * @summary Reset Lore
- */
-export const resetCompanionLoreAdmin = async (presetId: string,
-    fragmentKey: string, options?: Parameters<typeof apiFetch>[1]): Promise<CompanionLoreItemAdminSchema> => {
-
-  return apiFetch<CompanionLoreItemAdminSchema>(getResetCompanionLoreAdminUrl(presetId,fragmentKey),
-  {
-    ...options,
-    method: 'POST'
-
-
-  }
-);}
-
-
-
-
-
-export const getResetCompanionLoreAdminMutationKey = () => ['resetCompanionLoreAdmin'] as const;
-
-export const getResetCompanionLoreAdminMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetCompanionLoreAdmin>>, TError,ResetCompanionLoreAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof resetCompanionLoreAdmin>>, TError,ResetCompanionLoreAdminMutationVariables, TContext> => {
-
-const mutationKey = getResetCompanionLoreAdminMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resetCompanionLoreAdmin>>, ResetCompanionLoreAdminMutationVariables> = (props) => {
-          const {presetId,fragmentKey} = props ?? {};
-
-          return  resetCompanionLoreAdmin(presetId,fragmentKey,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ResetCompanionLoreAdminMutationResult = NonNullable<Awaited<ReturnType<typeof resetCompanionLoreAdmin>>>
-
-    export type ResetCompanionLoreAdminMutationError = HTTPValidationError
-    export type ResetCompanionLoreAdminMutationVariables = {presetId: string;fragmentKey: string}
-
-    /**
- * @summary Reset Lore
- */
-export const useResetCompanionLoreAdmin = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetCompanionLoreAdmin>>, TError,ResetCompanionLoreAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof resetCompanionLoreAdmin>>,
-        TError,
-        ResetCompanionLoreAdminMutationVariables,
-        TContext
-      > => {
-      return useMutation(getResetCompanionLoreAdminMutationOptions(options), queryClient);
-    }
-    export const getRetireCompanionLoreAdminUrl = (presetId: string,
-    fragmentKey: string,) => {
-
-
-
-
-  return `/api/v1/admin/companions/lore/${presetId}/${fragmentKey}/retire`
-}
-
-/**
- * Retire a lore item, or bring a retired one back.
- * @summary Retire Lore
- */
-export const retireCompanionLoreAdmin = async (presetId: string,
-    fragmentKey: string, options?: Parameters<typeof apiFetch>[1]): Promise<CompanionLoreItemAdminSchema> => {
-
-  return apiFetch<CompanionLoreItemAdminSchema>(getRetireCompanionLoreAdminUrl(presetId,fragmentKey),
-  {
-    ...options,
-    method: 'POST'
-
-
-  }
-);}
-
-
-
-
-
-export const getRetireCompanionLoreAdminMutationKey = () => ['retireCompanionLoreAdmin'] as const;
-
-export const getRetireCompanionLoreAdminMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retireCompanionLoreAdmin>>, TError,RetireCompanionLoreAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof retireCompanionLoreAdmin>>, TError,RetireCompanionLoreAdminMutationVariables, TContext> => {
-
-const mutationKey = getRetireCompanionLoreAdminMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof retireCompanionLoreAdmin>>, RetireCompanionLoreAdminMutationVariables> = (props) => {
-          const {presetId,fragmentKey} = props ?? {};
-
-          return  retireCompanionLoreAdmin(presetId,fragmentKey,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type RetireCompanionLoreAdminMutationResult = NonNullable<Awaited<ReturnType<typeof retireCompanionLoreAdmin>>>
-
-    export type RetireCompanionLoreAdminMutationError = HTTPValidationError
-    export type RetireCompanionLoreAdminMutationVariables = {presetId: string;fragmentKey: string}
-
-    /**
- * @summary Retire Lore
- */
-export const useRetireCompanionLoreAdmin = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retireCompanionLoreAdmin>>, TError,RetireCompanionLoreAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof retireCompanionLoreAdmin>>,
-        TError,
-        RetireCompanionLoreAdminMutationVariables,
-        TContext
-      > => {
-      return useMutation(getRetireCompanionLoreAdminMutationOptions(options), queryClient);
     }
     export const getListCompanionPresetsAdminUrl = () => {
 
@@ -1681,6 +1234,365 @@ export const useApplyCompanionSeedAdmin = <TError = HTTPValidationError,
         TContext
       > => {
       return useMutation(getApplyCompanionSeedAdminMutationOptions(options), queryClient);
+    }
+    export const getListCompanionStoryMemoriesAdminUrl = (params?: ListCompanionStoryMemoriesAdminParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/admin/companions/story-memories?${stringifiedParams}` : `/api/v1/admin/companions/story-memories`
+}
+
+/**
+ * List the global story memories of one language in timeline order.
+ * @summary List Story Memories
+ */
+export const listCompanionStoryMemoriesAdmin = async (params?: ListCompanionStoryMemoriesAdminParams, options?: Parameters<typeof apiFetch>[1]): Promise<StoryMemoryAdminSchema[]> => {
+
+  return apiFetch<StoryMemoryAdminSchema[]>(getListCompanionStoryMemoriesAdminUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListCompanionStoryMemoriesAdminQueryKey = (params?: ListCompanionStoryMemoriesAdminParams,) => {
+    return [
+    `/api/v1/admin/companions/story-memories`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListCompanionStoryMemoriesAdminQueryOptions = <TData = Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>, TError = HTTPValidationError>(params?: ListCompanionStoryMemoriesAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListCompanionStoryMemoriesAdminQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>> = ({ signal }) => listCompanionStoryMemoriesAdmin(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListCompanionStoryMemoriesAdminQueryResult = NonNullable<Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>>
+export type ListCompanionStoryMemoriesAdminQueryError = HTTPValidationError
+
+
+export function useListCompanionStoryMemoriesAdmin<TData = Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>, TError = HTTPValidationError>(
+ params: undefined |  ListCompanionStoryMemoriesAdminParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>,
+          TError,
+          Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListCompanionStoryMemoriesAdmin<TData = Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>, TError = HTTPValidationError>(
+ params?: ListCompanionStoryMemoriesAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>,
+          TError,
+          Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListCompanionStoryMemoriesAdmin<TData = Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>, TError = HTTPValidationError>(
+ params?: ListCompanionStoryMemoriesAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Story Memories
+ */
+
+export function useListCompanionStoryMemoriesAdmin<TData = Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>, TError = HTTPValidationError>(
+ params?: ListCompanionStoryMemoriesAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionStoryMemoriesAdmin>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListCompanionStoryMemoriesAdminQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getCreateCompanionStoryMemoryAdminUrl = () => {
+
+
+
+
+  return `/api/v1/admin/companions/story-memories`
+}
+
+/**
+ * Add a story memory; every account of that language sees it at once.
+ * @summary Create Story Memory
+ */
+export const createCompanionStoryMemoryAdmin = async (storyMemoryAdminCreateSchema: StoryMemoryAdminCreateSchema, options?: Parameters<typeof apiFetch>[1]): Promise<StoryMemoryAdminSchema> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return apiFetch<StoryMemoryAdminSchema>(getCreateCompanionStoryMemoryAdminUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(storyMemoryAdminCreateSchema)
+  }
+);}
+
+
+
+
+
+export const getCreateCompanionStoryMemoryAdminMutationKey = () => ['createCompanionStoryMemoryAdmin'] as const;
+
+export const getCreateCompanionStoryMemoryAdminMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createCompanionStoryMemoryAdmin>>, TError,CreateCompanionStoryMemoryAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createCompanionStoryMemoryAdmin>>, TError,CreateCompanionStoryMemoryAdminMutationVariables, TContext> => {
+
+const mutationKey = getCreateCompanionStoryMemoryAdminMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createCompanionStoryMemoryAdmin>>, CreateCompanionStoryMemoryAdminMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createCompanionStoryMemoryAdmin(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateCompanionStoryMemoryAdminMutationResult = NonNullable<Awaited<ReturnType<typeof createCompanionStoryMemoryAdmin>>>
+    export type CreateCompanionStoryMemoryAdminMutationBody = StoryMemoryAdminCreateSchema
+    export type CreateCompanionStoryMemoryAdminMutationError = HTTPValidationError
+    export type CreateCompanionStoryMemoryAdminMutationVariables = {data: StoryMemoryAdminCreateSchema}
+
+    /**
+ * @summary Create Story Memory
+ */
+export const useCreateCompanionStoryMemoryAdmin = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createCompanionStoryMemoryAdmin>>, TError,CreateCompanionStoryMemoryAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createCompanionStoryMemoryAdmin>>,
+        TError,
+        CreateCompanionStoryMemoryAdminMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateCompanionStoryMemoryAdminMutationOptions(options), queryClient);
+    }
+    export const getUpdateCompanionStoryMemoryAdminUrl = (memoryId: number,) => {
+
+
+
+
+  return `/api/v1/admin/companions/story-memories/${memoryId}`
+}
+
+/**
+ * Edit a story memory's text or title in place and re-index it.
+ * @summary Update Story Memory
+ */
+export const updateCompanionStoryMemoryAdmin = async (memoryId: number,
+    storyMemoryAdminUpdateSchema: StoryMemoryAdminUpdateSchema, options?: Parameters<typeof apiFetch>[1]): Promise<StoryMemoryAdminSchema> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return apiFetch<StoryMemoryAdminSchema>(getUpdateCompanionStoryMemoryAdminUrl(memoryId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(storyMemoryAdminUpdateSchema)
+  }
+);}
+
+
+
+
+
+export const getUpdateCompanionStoryMemoryAdminMutationKey = () => ['updateCompanionStoryMemoryAdmin'] as const;
+
+export const getUpdateCompanionStoryMemoryAdminMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateCompanionStoryMemoryAdmin>>, TError,UpdateCompanionStoryMemoryAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateCompanionStoryMemoryAdmin>>, TError,UpdateCompanionStoryMemoryAdminMutationVariables, TContext> => {
+
+const mutationKey = getUpdateCompanionStoryMemoryAdminMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateCompanionStoryMemoryAdmin>>, UpdateCompanionStoryMemoryAdminMutationVariables> = (props) => {
+          const {memoryId,data} = props ?? {};
+
+          return  updateCompanionStoryMemoryAdmin(memoryId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateCompanionStoryMemoryAdminMutationResult = NonNullable<Awaited<ReturnType<typeof updateCompanionStoryMemoryAdmin>>>
+    export type UpdateCompanionStoryMemoryAdminMutationBody = StoryMemoryAdminUpdateSchema
+    export type UpdateCompanionStoryMemoryAdminMutationError = HTTPValidationError
+    export type UpdateCompanionStoryMemoryAdminMutationVariables = {memoryId: number;data: StoryMemoryAdminUpdateSchema}
+
+    /**
+ * @summary Update Story Memory
+ */
+export const useUpdateCompanionStoryMemoryAdmin = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateCompanionStoryMemoryAdmin>>, TError,UpdateCompanionStoryMemoryAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateCompanionStoryMemoryAdmin>>,
+        TError,
+        UpdateCompanionStoryMemoryAdminMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateCompanionStoryMemoryAdminMutationOptions(options), queryClient);
+    }
+    export const getRetireCompanionStoryMemoryAdminUrl = (memoryId: number,) => {
+
+
+
+
+  return `/api/v1/admin/companions/story-memories/${memoryId}/retire`
+}
+
+/**
+ * Retire a story memory, or bring a retired one back.
+ * @summary Retire Story Memory
+ */
+export const retireCompanionStoryMemoryAdmin = async (memoryId: number, options?: Parameters<typeof apiFetch>[1]): Promise<StoryMemoryAdminSchema> => {
+
+  return apiFetch<StoryMemoryAdminSchema>(getRetireCompanionStoryMemoryAdminUrl(memoryId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRetireCompanionStoryMemoryAdminMutationKey = () => ['retireCompanionStoryMemoryAdmin'] as const;
+
+export const getRetireCompanionStoryMemoryAdminMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retireCompanionStoryMemoryAdmin>>, TError,RetireCompanionStoryMemoryAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof retireCompanionStoryMemoryAdmin>>, TError,RetireCompanionStoryMemoryAdminMutationVariables, TContext> => {
+
+const mutationKey = getRetireCompanionStoryMemoryAdminMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof retireCompanionStoryMemoryAdmin>>, RetireCompanionStoryMemoryAdminMutationVariables> = (props) => {
+          const {memoryId} = props ?? {};
+
+          return  retireCompanionStoryMemoryAdmin(memoryId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RetireCompanionStoryMemoryAdminMutationResult = NonNullable<Awaited<ReturnType<typeof retireCompanionStoryMemoryAdmin>>>
+
+    export type RetireCompanionStoryMemoryAdminMutationError = HTTPValidationError
+    export type RetireCompanionStoryMemoryAdminMutationVariables = {memoryId: number}
+
+    /**
+ * @summary Retire Story Memory
+ */
+export const useRetireCompanionStoryMemoryAdmin = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retireCompanionStoryMemoryAdmin>>, TError,RetireCompanionStoryMemoryAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof retireCompanionStoryMemoryAdmin>>,
+        TError,
+        RetireCompanionStoryMemoryAdminMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRetireCompanionStoryMemoryAdminMutationOptions(options), queryClient);
     }
     export const getListCompanionTemplatesAdminUrl = () => {
 
@@ -2446,441 +2358,6 @@ export const useUpdateCompanionUserBondAdmin = <TError = HTTPValidationError,
       > => {
       return useMutation(getUpdateCompanionUserBondAdminMutationOptions(options), queryClient);
     }
-    export const getListCompanionUserFragmentsAdminUrl = (userId: number,
-    companionRef: string,
-    params?: ListCompanionUserFragmentsAdminParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/v1/admin/companions/users/${userId}/companions/${companionRef}/fragments?${stringifiedParams}` : `/api/v1/admin/companions/users/${userId}/companions/${companionRef}/fragments`
-}
-
-/**
- * The account's effective story items and their progress.
- * @summary List User Fragments
- */
-export const listCompanionUserFragmentsAdmin = async (userId: number,
-    companionRef: string,
-    params?: ListCompanionUserFragmentsAdminParams, options?: Parameters<typeof apiFetch>[1]): Promise<CompanionUserFragmentsSchema> => {
-
-  return apiFetch<CompanionUserFragmentsSchema>(getListCompanionUserFragmentsAdminUrl(userId,companionRef,params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getListCompanionUserFragmentsAdminQueryKey = (userId: number,
-    companionRef: string,
-    params?: ListCompanionUserFragmentsAdminParams,) => {
-    return [
-    `/api/v1/admin/companions/users/${userId}/companions/${companionRef}/fragments`, ...(params ? [params] : [])
-    ] as const;
-    }
-
-
-export const getListCompanionUserFragmentsAdminQueryOptions = <TData = Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>, TError = HTTPValidationError>(userId: number,
-    companionRef: string,
-    params?: ListCompanionUserFragmentsAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getListCompanionUserFragmentsAdminQueryKey(userId,companionRef,params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>> = ({ signal }) => listCompanionUserFragmentsAdmin(userId,companionRef,params, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: userId !== null && userId !== undefined && companionRef !== null && companionRef !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type ListCompanionUserFragmentsAdminQueryResult = NonNullable<Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>>
-export type ListCompanionUserFragmentsAdminQueryError = HTTPValidationError
-
-
-export function useListCompanionUserFragmentsAdmin<TData = Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>, TError = HTTPValidationError>(
- userId: number,
-    companionRef: string,
-    params: undefined |  ListCompanionUserFragmentsAdminParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>,
-          TError,
-          Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListCompanionUserFragmentsAdmin<TData = Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>, TError = HTTPValidationError>(
- userId: number,
-    companionRef: string,
-    params?: ListCompanionUserFragmentsAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>,
-          TError,
-          Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListCompanionUserFragmentsAdmin<TData = Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>, TError = HTTPValidationError>(
- userId: number,
-    companionRef: string,
-    params?: ListCompanionUserFragmentsAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary List User Fragments
- */
-
-export function useListCompanionUserFragmentsAdmin<TData = Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>, TError = HTTPValidationError>(
- userId: number,
-    companionRef: string,
-    params?: ListCompanionUserFragmentsAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionUserFragmentsAdmin>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getListCompanionUserFragmentsAdminQueryOptions(userId,companionRef,params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-export const getListCompanionUserLoreOverridesAdminUrl = (userId: number,
-    companionRef: string,
-    params?: ListCompanionUserLoreOverridesAdminParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/v1/admin/companions/users/${userId}/companions/${companionRef}/lore-overrides?${stringifiedParams}` : `/api/v1/admin/companions/users/${userId}/companions/${companionRef}/lore-overrides`
-}
-
-/**
- * Root's replace / add / hide changes for this account.
- * @summary List Lore Overrides
- */
-export const listCompanionUserLoreOverridesAdmin = async (userId: number,
-    companionRef: string,
-    params?: ListCompanionUserLoreOverridesAdminParams, options?: Parameters<typeof apiFetch>[1]): Promise<CompanionLoreOverrideSchema[]> => {
-
-  return apiFetch<CompanionLoreOverrideSchema[]>(getListCompanionUserLoreOverridesAdminUrl(userId,companionRef,params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getListCompanionUserLoreOverridesAdminQueryKey = (userId: number,
-    companionRef: string,
-    params?: ListCompanionUserLoreOverridesAdminParams,) => {
-    return [
-    `/api/v1/admin/companions/users/${userId}/companions/${companionRef}/lore-overrides`, ...(params ? [params] : [])
-    ] as const;
-    }
-
-
-export const getListCompanionUserLoreOverridesAdminQueryOptions = <TData = Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>, TError = HTTPValidationError>(userId: number,
-    companionRef: string,
-    params?: ListCompanionUserLoreOverridesAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getListCompanionUserLoreOverridesAdminQueryKey(userId,companionRef,params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>> = ({ signal }) => listCompanionUserLoreOverridesAdmin(userId,companionRef,params, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: userId !== null && userId !== undefined && companionRef !== null && companionRef !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type ListCompanionUserLoreOverridesAdminQueryResult = NonNullable<Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>>
-export type ListCompanionUserLoreOverridesAdminQueryError = HTTPValidationError
-
-
-export function useListCompanionUserLoreOverridesAdmin<TData = Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>, TError = HTTPValidationError>(
- userId: number,
-    companionRef: string,
-    params: undefined |  ListCompanionUserLoreOverridesAdminParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>,
-          TError,
-          Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListCompanionUserLoreOverridesAdmin<TData = Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>, TError = HTTPValidationError>(
- userId: number,
-    companionRef: string,
-    params?: ListCompanionUserLoreOverridesAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>,
-          TError,
-          Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListCompanionUserLoreOverridesAdmin<TData = Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>, TError = HTTPValidationError>(
- userId: number,
-    companionRef: string,
-    params?: ListCompanionUserLoreOverridesAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary List Lore Overrides
- */
-
-export function useListCompanionUserLoreOverridesAdmin<TData = Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>, TError = HTTPValidationError>(
- userId: number,
-    companionRef: string,
-    params?: ListCompanionUserLoreOverridesAdminParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCompanionUserLoreOverridesAdmin>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getListCompanionUserLoreOverridesAdminQueryOptions(userId,companionRef,params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-export const getUpsertCompanionUserLoreOverrideAdminUrl = (userId: number,
-    companionRef: string,
-    params?: UpsertCompanionUserLoreOverrideAdminParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/v1/admin/companions/users/${userId}/companions/${companionRef}/lore-overrides?${stringifiedParams}` : `/api/v1/admin/companions/users/${userId}/companions/${companionRef}/lore-overrides`
-}
-
-/**
- * Create or replace one lore override for this account.
- * @summary Upsert Lore Override
- */
-export const upsertCompanionUserLoreOverrideAdmin = async (userId: number,
-    companionRef: string,
-    companionLoreOverrideUpsertSchema: CompanionLoreOverrideUpsertSchema,
-    params?: UpsertCompanionUserLoreOverrideAdminParams, options?: Parameters<typeof apiFetch>[1]): Promise<CompanionLoreOverrideSchema> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return apiFetch<CompanionLoreOverrideSchema>(getUpsertCompanionUserLoreOverrideAdminUrl(userId,companionRef,params),
-  {
-    ...options,
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(companionLoreOverrideUpsertSchema)
-  }
-);}
-
-
-
-
-
-export const getUpsertCompanionUserLoreOverrideAdminMutationKey = () => ['upsertCompanionUserLoreOverrideAdmin'] as const;
-
-export const getUpsertCompanionUserLoreOverrideAdminMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof upsertCompanionUserLoreOverrideAdmin>>, TError,UpsertCompanionUserLoreOverrideAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof upsertCompanionUserLoreOverrideAdmin>>, TError,UpsertCompanionUserLoreOverrideAdminMutationVariables, TContext> => {
-
-const mutationKey = getUpsertCompanionUserLoreOverrideAdminMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof upsertCompanionUserLoreOverrideAdmin>>, UpsertCompanionUserLoreOverrideAdminMutationVariables> = (props) => {
-          const {userId,companionRef,data,params} = props ?? {};
-
-          return  upsertCompanionUserLoreOverrideAdmin(userId,companionRef,data,params,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type UpsertCompanionUserLoreOverrideAdminMutationResult = NonNullable<Awaited<ReturnType<typeof upsertCompanionUserLoreOverrideAdmin>>>
-    export type UpsertCompanionUserLoreOverrideAdminMutationBody = CompanionLoreOverrideUpsertSchema
-    export type UpsertCompanionUserLoreOverrideAdminMutationError = HTTPValidationError
-    export type UpsertCompanionUserLoreOverrideAdminMutationVariables = {userId: number;companionRef: string;data: CompanionLoreOverrideUpsertSchema;params?: UpsertCompanionUserLoreOverrideAdminParams}
-
-    /**
- * @summary Upsert Lore Override
- */
-export const useUpsertCompanionUserLoreOverrideAdmin = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof upsertCompanionUserLoreOverrideAdmin>>, TError,UpsertCompanionUserLoreOverrideAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof upsertCompanionUserLoreOverrideAdmin>>,
-        TError,
-        UpsertCompanionUserLoreOverrideAdminMutationVariables,
-        TContext
-      > => {
-      return useMutation(getUpsertCompanionUserLoreOverrideAdminMutationOptions(options), queryClient);
-    }
-    export const getDeleteCompanionUserLoreOverrideAdminUrl = (userId: number,
-    companionRef: string,
-    fragmentKey: string,
-    params?: DeleteCompanionUserLoreOverrideAdminParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/v1/admin/companions/users/${userId}/companions/${companionRef}/lore-overrides/${fragmentKey}?${stringifiedParams}` : `/api/v1/admin/companions/users/${userId}/companions/${companionRef}/lore-overrides/${fragmentKey}`
-}
-
-/**
- * Remove one lore override.
- * @summary Delete Lore Override
- */
-export const deleteCompanionUserLoreOverrideAdmin = async (userId: number,
-    companionRef: string,
-    fragmentKey: string,
-    params?: DeleteCompanionUserLoreOverrideAdminParams, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
-
-  return apiFetch<void>(getDeleteCompanionUserLoreOverrideAdminUrl(userId,companionRef,fragmentKey,params),
-  {
-    ...options,
-    method: 'DELETE'
-
-
-  }
-);}
-
-
-
-
-
-export const getDeleteCompanionUserLoreOverrideAdminMutationKey = () => ['deleteCompanionUserLoreOverrideAdmin'] as const;
-
-export const getDeleteCompanionUserLoreOverrideAdminMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteCompanionUserLoreOverrideAdmin>>, TError,DeleteCompanionUserLoreOverrideAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof deleteCompanionUserLoreOverrideAdmin>>, TError,DeleteCompanionUserLoreOverrideAdminMutationVariables, TContext> => {
-
-const mutationKey = getDeleteCompanionUserLoreOverrideAdminMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteCompanionUserLoreOverrideAdmin>>, DeleteCompanionUserLoreOverrideAdminMutationVariables> = (props) => {
-          const {userId,companionRef,fragmentKey,params} = props ?? {};
-
-          return  deleteCompanionUserLoreOverrideAdmin(userId,companionRef,fragmentKey,params,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type DeleteCompanionUserLoreOverrideAdminMutationResult = NonNullable<Awaited<ReturnType<typeof deleteCompanionUserLoreOverrideAdmin>>>
-
-    export type DeleteCompanionUserLoreOverrideAdminMutationError = HTTPValidationError
-    export type DeleteCompanionUserLoreOverrideAdminMutationVariables = {userId: number;companionRef: string;fragmentKey: string;params?: DeleteCompanionUserLoreOverrideAdminParams}
-
-    /**
- * @summary Delete Lore Override
- */
-export const useDeleteCompanionUserLoreOverrideAdmin = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteCompanionUserLoreOverrideAdmin>>, TError,DeleteCompanionUserLoreOverrideAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof deleteCompanionUserLoreOverrideAdmin>>,
-        TError,
-        DeleteCompanionUserLoreOverrideAdminMutationVariables,
-        TContext
-      > => {
-      return useMutation(getDeleteCompanionUserLoreOverrideAdminMutationOptions(options), queryClient);
-    }
     export const getGetCompanionUserPersonaOverrideAdminUrl = (userId: number,
     companionRef: string,
     params?: GetCompanionUserPersonaOverrideAdminParams,) => {
@@ -3190,97 +2667,6 @@ export const useResetCompanionUserPersonaOverrideAdmin = <TError = HTTPValidatio
       > => {
       return useMutation(getResetCompanionUserPersonaOverrideAdminMutationOptions(options), queryClient);
     }
-    export const getSetCompanionUserFragmentProgressAdminUrl = (userId: number,
-    companionRef: string,) => {
-
-
-
-
-  return `/api/v1/admin/companions/users/${userId}/companions/${companionRef}/progress`
-}
-
-/**
- * Mark one fragment told or untold for the account.
- * @summary Set Fragment Progress
- */
-export const setCompanionUserFragmentProgressAdmin = async (userId: number,
-    companionRef: string,
-    companionFragmentProgressUpdateSchema: CompanionFragmentProgressUpdateSchema, options?: Parameters<typeof apiFetch>[1]): Promise<CompanionUserFragmentsSchema> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return apiFetch<CompanionUserFragmentsSchema>(getSetCompanionUserFragmentProgressAdminUrl(userId,companionRef),
-  {
-    ...options,
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(companionFragmentProgressUpdateSchema)
-  }
-);}
-
-
-
-
-
-export const getSetCompanionUserFragmentProgressAdminMutationKey = () => ['setCompanionUserFragmentProgressAdmin'] as const;
-
-export const getSetCompanionUserFragmentProgressAdminMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setCompanionUserFragmentProgressAdmin>>, TError,SetCompanionUserFragmentProgressAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof setCompanionUserFragmentProgressAdmin>>, TError,SetCompanionUserFragmentProgressAdminMutationVariables, TContext> => {
-
-const mutationKey = getSetCompanionUserFragmentProgressAdminMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setCompanionUserFragmentProgressAdmin>>, SetCompanionUserFragmentProgressAdminMutationVariables> = (props) => {
-          const {userId,companionRef,data} = props ?? {};
-
-          return  setCompanionUserFragmentProgressAdmin(userId,companionRef,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type SetCompanionUserFragmentProgressAdminMutationResult = NonNullable<Awaited<ReturnType<typeof setCompanionUserFragmentProgressAdmin>>>
-    export type SetCompanionUserFragmentProgressAdminMutationBody = CompanionFragmentProgressUpdateSchema
-    export type SetCompanionUserFragmentProgressAdminMutationError = HTTPValidationError
-    export type SetCompanionUserFragmentProgressAdminMutationVariables = {userId: number;companionRef: string;data: CompanionFragmentProgressUpdateSchema}
-
-    /**
- * @summary Set Fragment Progress
- */
-export const useSetCompanionUserFragmentProgressAdmin = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setCompanionUserFragmentProgressAdmin>>, TError,SetCompanionUserFragmentProgressAdminMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof setCompanionUserFragmentProgressAdmin>>,
-        TError,
-        SetCompanionUserFragmentProgressAdminMutationVariables,
-        TContext
-      > => {
-      return useMutation(getSetCompanionUserFragmentProgressAdminMutationOptions(options), queryClient);
-    }
     export const getResetCompanionUserProgressAdminUrl = (userId: number,
     companionRef: string,) => {
 
@@ -3291,7 +2677,7 @@ export const useSetCompanionUserFragmentProgressAdmin = <TError = HTTPValidation
 }
 
 /**
- * Reset told history, bond counters, or both.
+ * Reset the bond counters (``told`` is retired and resets nothing).
  * @summary Reset Progress
  */
 export const resetCompanionUserProgressAdmin = async (userId: number,
@@ -4203,7 +3589,7 @@ export const useGenerateCompanionStoryAdmin = <TError = HTTPValidationError,
 }
 
 /**
- * Delete a generated story and its told history.
+ * Delete a generated story.
  * @summary Delete Story
  */
 export const deleteCompanionGeneratedStoryAdmin = async (userId: number,

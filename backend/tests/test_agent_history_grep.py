@@ -86,7 +86,7 @@ def test_scoped_arguments_keep_self_ids_and_take_grep() -> None:
 
 
 def test_new_schemas_offer_grep_in_both_forms() -> None:
-    assert TOOLS_VERSION == "archive-tools-v28"
+    assert TOOLS_VERSION == "archive-tools-v29"
     for companion in (False, True):
         function = next(
             item["function"]
@@ -96,11 +96,12 @@ def test_new_schemas_offer_grep_in_both_forms() -> None:
         properties = function["parameters"]["properties"]
         assert "grep" in properties and '"maxLength": 200' in json.dumps(properties["grep"])
         assert "required" not in function["parameters"]
-        assert ("scope" in properties) is companion
+        # From archive-tools-v29 every conversation offers scope "self".
+        assert "scope" in properties
         description = function["description"]
         assert "Pass grep instead of message_id" in description
         assert "OR'd" in description and "message_range" in description
-        assert ("only your own past replies" in description) is companion
+        assert "only your own past replies" in description
 
 
 def test_history_grep_is_offered_from_v27_only() -> None:
@@ -451,7 +452,7 @@ def _migration() -> ModuleType:
 
 
 def test_curiosity_rule_is_seeded_after_the_check_rule() -> None:
-    assert PROMPT_VERSION == "archive-agent-v32"
+    assert PROMPT_VERSION == "archive-agent-v33"
     module = _migration()
     # archive-agent-v31 rewrote the check rule (a6c2e8f4d1b7); compare with the
     # seed as it stood at v30.
