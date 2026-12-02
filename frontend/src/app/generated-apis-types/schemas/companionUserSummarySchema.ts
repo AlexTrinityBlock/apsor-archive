@@ -10,8 +10,8 @@
  */
 export interface CompanionUserSummarySchema {
   active_ref?: string | null;
-  /** Told fragments per week, oldest first (8 weeks). */
-  activity: number[];
+  /** Retired (told tracking is gone); always empty. */
+  activity?: number[];
   completed_runs: number;
   display_name?: string | null;
   enabled: boolean;
@@ -19,7 +19,8 @@ export interface CompanionUserSummarySchema {
   is_active: boolean;
   last_activity_at?: string | null;
   role: string;
-  told_count: number;
+  /** Retired; always 0. */
+  told_count?: number;
   user_id: number;
   username: string;
 }

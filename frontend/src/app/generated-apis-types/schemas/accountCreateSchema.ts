@@ -4,6 +4,7 @@
  * Apsor Archive
  * OpenAPI spec version: 0.1.0
  */
+import type { AccountCreateSchemaStoryLocale } from './accountCreateSchemaStoryLocale';
 
 /**
  * The root submits an initial identity; the server sets role and state.
@@ -14,6 +15,8 @@ export interface AccountCreateSchema {
      * @maxLength 80
      */
   display_name: string;
+  /** The language of the librarians' story memories this account reads (en, zh-TW, or zh-CN). */
+  story_locale?: AccountCreateSchemaStoryLocale;
   /**
      * @minLength 3
      * @maxLength 64

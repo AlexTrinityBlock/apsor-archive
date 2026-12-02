@@ -28,6 +28,7 @@ export interface CompanionGeneratedStorySchema {
   text: string;
   themes: string[];
   title: string;
-  told_count: number;
+  /** Retired; always 0. */
+  told_count?: number;
   weight: CompanionGeneratedStorySchemaWeight;
 }
