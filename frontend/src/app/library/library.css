@@ -668,64 +668,127 @@ button.library-crumb:hover {
    Selection bar
    -------------------------------------------------------------------------- */
 
+/* One thin command row in the style of a desktop file manager. The bar is
+   its own size container: below 640px the labels collapse to icons, and
+   below 460px Move and Select all move into the "more" menu, so the row
+   never wraps and never scrolls sideways. */
 .library-selection-bar {
   display: flex;
   flex: none;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  padding: 8px 12px;
+  gap: 8px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 4px 4px 4px 10px;
   background: var(--mono-card-bg);
   border: 0.7px solid var(--mono-grid);
   border-left: 2.5px solid var(--accent-moss);
   border-radius: 4px;
+  container-type: inline-size;
+  container-name: selection-bar;
 }
 
-.library-selection-bar__count {
+.library-selection-bar__status {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
   color: var(--mono-ink);
   font-family: var(--mono-font-mono);
-  font-size: 11px;
+  font-size: 11.5px;
+  white-space: nowrap;
 }
 
-.library-selection-bar__count svg {
-  align-self: center;
+.library-selection-bar__status svg {
+  flex: none;
   color: var(--accent-moss);
 }
 
-.library-selection-bar__count strong {
+.library-selection-bar__status strong {
+  flex: none;
   color: var(--accent-moss);
-  font-size: 14px;
+  font-weight: 600;
 }
 
-.library-selection-bar__hint {
-  margin-left: 4px;
+.library-selection-bar__kinds {
+  min-width: 0;
+  overflow: hidden;
   color: var(--mono-muted);
-  font-size: 10px;
-}
-
-.library-selection-bar__breakdown {
-  color: var(--mono-muted);
-  font-size: 10px;
+  text-overflow: ellipsis;
 }
 
 .library-selection-bar__actions {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: center;
-  gap: 5px;
+  gap: 2px;
 }
 
-.library-selection-bar__note {
-  flex: 1 1 100%;
-  color: var(--mono-muted);
-  font-family: var(--mono-font-mono);
-  font-size: 10px;
-  line-height: 1.45;
+.library-selection-bar__action.btn {
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+}
+
+.library-selection-bar__action--icon.btn {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
+}
+
+.library-selection-bar__action--danger.btn {
+  color: var(--accent-seal);
+}
+
+.library-selection-bar__action--danger.btn:hover:not(:disabled) {
+  color: #ffffff;
+  background: var(--accent-seal);
+}
+
+/* A disabled button ignores the pointer, so its tooltip lives on this wrapper. */
+.library-selection-bar__hint-wrap {
+  display: inline-flex;
+}
+
+.library-selection-bar__divider {
+  width: 0.7px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--mono-grid);
+}
+
+.library-selection-bar__more.btn {
+  display: none;
+}
+
+@container selection-bar (max-width: 640px) {
+  .library-selection-bar__label {
+    display: none;
+  }
+
+  .library-selection-bar__action.btn {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .library-selection-bar__divider {
+    margin: 0 2px;
+  }
+}
+
+@container selection-bar (max-width: 460px) {
+  .library-selection-bar__action--overflow,
+  .library-selection-bar__action--overflow.btn {
+    display: none;
+  }
+
+  .library-selection-bar__more.btn {
+    display: inline-flex;
+  }
 }
 
 /* A click-made selection floats its bar at the canvas bottom. It is the last
@@ -771,18 +834,6 @@ button.library-crumb:hover {
 
 .library-crumb.is-drop-blocked {
   outline: 1px dashed var(--accent-ochre);
-}
-
-.library-selection-bar__delete {
-  color: #ffffff;
-  background: var(--accent-seal);
-  border-color: var(--accent-seal);
-}
-
-.library-selection-bar__delete:hover:not(:disabled) {
-  color: #ffffff;
-  background: var(--accent-seal-deep);
-  border-color: var(--accent-seal-deep);
 }
 
 /* --------------------------------------------------------------------------
@@ -3317,15 +3368,6 @@ button.library-crumb:hover {
 
   .library-form__actions .btn {
     flex: 1;
-  }
-
-  .library-selection-bar {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .library-selection-bar__actions {
-    width: 100%;
   }
 
   .library-batch-delete__warning-list {
