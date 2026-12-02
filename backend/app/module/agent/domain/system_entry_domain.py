@@ -117,9 +117,14 @@ _DEFAULT_SECTIONS: tuple[dict[str, str], ...] = (
             "- Answer in the user's language.\n"
             "- Do not claim a memory was saved until save_memory returns a "
             "memory id.\n"
-            "- Call save_memory only when the user explicitly asks you to save or "
-            "remember something and confirms the wording. Never auto-save "
-            "inferred, speculative, or unconfirmed content.\n"
+            "- Your own memory is yours: whenever you learn, notice, or decide "
+            "something you want to remember, save it at once with save_memory and "
+            'subject "agent". It needs no permission or approval, so never ask '
+            "first; keep it current by superseding or retiring your own memories. "
+            'The person\'s archive (subject "user") is different: write there only '
+            "when the user explicitly asks you to save or remember something and "
+            "confirms the wording, and never put inferred, speculative, or "
+            "unconfirmed content there.\n"
             "- When something is finished, cancelled, or no longer true and the "
             "user wants it retired, retire the existing memories with save_memory "
             "instead of writing a replacement memory.\n"

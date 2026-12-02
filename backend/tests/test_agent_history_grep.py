@@ -452,7 +452,7 @@ def _migration() -> ModuleType:
 
 
 def test_curiosity_rule_is_seeded_after_the_check_rule() -> None:
-    assert PROMPT_VERSION == "archive-agent-v33"
+    assert PROMPT_VERSION == "archive-agent-v34"
     module = _migration()
     # archive-agent-v31 rewrote the check rule (a6c2e8f4d1b7); compare with the
     # seed as it stood at v30.
