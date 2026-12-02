@@ -84,7 +84,7 @@ READ_USAGE = {
     "prompt_cache_hit_tokens": 22,
     "prompt_cache_miss_tokens": 7,
 }
-PROMPT_VERSION = "archive-agent-v33"
+PROMPT_VERSION = "archive-agent-v34"
 TOOLS_VERSION = "archive-tools-v29"
 PAGE_KEY = "/library"
 PAGE_PATH = "/library"
