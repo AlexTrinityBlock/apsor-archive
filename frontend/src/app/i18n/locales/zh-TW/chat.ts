@@ -22,6 +22,13 @@ export const chat = {
     awaitingResult: "等待結果",
     writing: "撰寫中",
   },
+  finishReason: {
+    stop: "已完成",
+    toolCalls: "呼叫工具",
+    length: "達長度上限",
+    contentFilter: "內容被過濾",
+    error: "錯誤",
+  },
   page: {
     errorFallback: "檔案館沒有回應。",
     invalidEyebrow: "找不到此位址",

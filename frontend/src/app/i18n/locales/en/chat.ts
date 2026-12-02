@@ -23,6 +23,13 @@ export const chat = {
     awaitingResult: "awaiting result",
     writing: "writing",
   },
+  finishReason: {
+    stop: "Completed",
+    toolCalls: "Tool calls",
+    length: "Length limit",
+    contentFilter: "Filtered",
+    error: "Error",
+  },
   page: {
     errorFallback: "The archive could not answer.",
     invalidEyebrow: "Address not found",
