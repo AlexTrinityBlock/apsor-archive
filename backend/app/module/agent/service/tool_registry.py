@@ -59,6 +59,7 @@ from app.module.agent.domain.tool_catalog import (
     ToolSpec,
     file_top_k_configured,
     history_grep_offered,
+    page_arg_offered,
     page_numbers_offered,
     read_file_images_offered,
     self_timeline_paged,
@@ -114,7 +115,11 @@ from app.module.knowledge.exception.domain_error import (
     KnowledgeError,
     StoryMemoryReadOnlyError,
 )
-from app.module.knowledge.schema.file_schema import FileCardPreviewSchema, FileSchema
+from app.module.knowledge.schema.file_schema import (
+    FileCardPreviewSchema,
+    FilePageLocationSchema,
+    FileSchema,
+)
 from app.module.knowledge.schema.memory_schema import MemorySchema
 from app.module.knowledge.schema.timeline_schema import TimelineEventSchema
 from app.module.web_research.domain.fetch_quality_domain import looks_structurally_incomplete
@@ -310,6 +315,17 @@ class AgentToolRegistry:
                 name,
                 "invalid_tool_arguments",
                 HISTORY_GREP_UNAVAILABLE,
+                _elapsed_ms(started),
+            )
+        if (
+            isinstance(parsed, ReadFileArgs)
+            and parsed.page is not None
+            and not page_arg_offered(tools_version)
+        ):
+            return _error(
+                name,
+                "invalid_tool_arguments",
+                READ_FILE_PAGE_UNAVAILABLE,
                 _elapsed_ms(started),
             )
         if (
@@ -753,14 +769,21 @@ async def _read_file(
     content, data, file = await _read_file_body(args, services, images, pages=pages)
     if not args.show_user_file:
         return content, data, None
+    if "page_status" in data:
+        return content + _empty("not_shown_to_user", {"reason": data["page_status"]}), data, None
     if file is None:
         file = await services.file_service.get_file(args.file_id)
     if file.deleted_at is not None:
         return content + _empty("not_shown_to_user", {"reason": "deleted"}), data, None
-    chunk = args.chunk if args.grep is None and args.chunk <= file.total_chunks else None
+    if args.page is not None:
+        # The page's first chunk, which the window opened on.
+        chunk: int | None = int(data["chunk_start"])
+    else:
+        chunk = args.chunk if args.grep is None and args.chunk <= file.total_chunks else None
     resource = _file_resource(
         file,
         chunk,
+        page=args.page,
         excerpt=_shown_file_excerpt(data),
         preview=await _card_preview(services, file.id),
         live_preview=True,
@@ -795,11 +818,22 @@ async def _read_file_body(
     if args.grep is not None:
         grep_content, grep_data = await _grep_file(args, services, pages=pages)
         return grep_content, grep_data, None
-    result = await services.file_service.read_chunks(
-        args.file_id,
-        chunk=args.chunk,
-        chunk_range=args.chunk_range,
-    )
+    if args.page is not None:
+        location = await services.file_service.locate_page(args.file_id, args.page)
+        if location.chunk is None:
+            return await _page_missing(args.page, location, services)
+        result = await services.file_service.read_chunks(
+            args.file_id,
+            chunk=location.chunk,
+            chunk_range=args.chunk_range,
+            from_chunk=True,
+        )
+    else:
+        result = await services.file_service.read_chunks(
+            args.file_id,
+            chunk=args.chunk,
+            chunk_range=args.chunk_range,
+        )
     chunks = [
         _open(
             "chunk",
@@ -824,6 +858,8 @@ async def _read_file_body(
                 "total_chunks": result.total_chunks,
                 "chunk_start": result.chunk_start,
                 "chunk_end": result.chunk_end,
+                # Only a page read (archive-tools-v31) renders it.
+                "page": args.page,
             },
         )
         + "".join(chunks)
@@ -836,7 +872,8 @@ async def _read_file_body(
         "total_chunks": result.total_chunks,
         "chunk_start": result.chunk_start,
         "chunk_end": result.chunk_end,
-        "viewer_url": _file_viewer_url(result.file_id, result.chunk_start),
+        "page": args.page,
+        "viewer_url": _file_viewer_url(result.file_id, result.chunk_start, args.page),
         "chunks": [
             {
                 "chunk": item.chunk,
@@ -873,6 +910,49 @@ async def _read_file_body(
     )
     if ref is not None:
         data[TOOL_IMAGE_DATA_KEY] = ref.to_data()
+    return content, data, file
+
+
+async def _page_missing(
+    page: int,
+    location: FilePageLocationSchema,
+    services: AgentToolServices,
+) -> tuple[str, dict[str, Any], FileSchema]:
+    """A page read that found no chunk: say why and which pages exist."""
+    file = await services.file_service.get_file(location.file_id)
+    reason = "no_pages" if location.first_page is None else "page_not_found"
+    content = (
+        _open(
+            "file",
+            {
+                "id": file.id,
+                "path": file.raw_file_path,
+                "name": file.file_name,
+                "total_chunks": file.total_chunks,
+                "page": page,
+            },
+        )
+        + _empty(
+            "empty",
+            {
+                "reason": reason,
+                "first_page": location.first_page,
+                "last_page": location.last_page,
+            },
+        )
+        + _close("file")
+    )
+    data: dict[str, Any] = {
+        "file_id": file.id,
+        "raw_file_path": file.raw_file_path,
+        "file_name": file.file_name,
+        "total_chunks": file.total_chunks,
+        "page": page,
+        "page_status": reason,
+        "first_page": location.first_page,
+        "last_page": location.last_page,
+        "chunks": [],
+    }
     return content, data, file
 
 
@@ -1408,6 +1488,10 @@ async def _past_replies(
     return replies
 
 
+READ_FILE_PAGE_UNAVAILABLE = (
+    "page is not available for read_file in this conversation; pass chunk, or "
+    "find the passage with grep or search_knowledge."
+)
 HISTORY_GREP_UNAVAILABLE = (
     "grep is not available for history_message in this conversation; pass "
     "message_id, or find past messages with search_knowledge."
@@ -1648,6 +1732,7 @@ def _file_resource(
     file: FileSchema,
     chunk: int | None,
     *,
+    page: int | None = None,
     excerpt: str | None = None,
     preview: FileCardPreviewSchema | None = None,
     live_preview: bool = False,
@@ -1660,18 +1745,19 @@ def _file_resource(
     (``preview_text``) or top-left cells (``preview_table``) the card paints
     instead of the drawn snapshot of a text or tabular file, and
     ``live_preview`` marks a card whose text files never fall back to it.
+    ``page`` (read_file ``page``, archive-tools-v31) is the page of the
+    original document the viewer opens at; ``chunk`` is then that page's
+    first chunk.
     """
-    viewer_url = f"/viewer/file/{file.id}"
-    if chunk is not None:
-        viewer_url += f"?chunk={chunk}"
     resource: dict[str, Any] = {
         "resource_type": "file",
         "resource_id": file.id,
-        "viewer_url": viewer_url,
+        "viewer_url": _file_viewer_url(file.id, chunk, page),
         "title": file.file_name,
         "mime_type": file.mime_type,
         "raw_file_path": file.raw_file_path,
         "chunk": chunk,
+        "page": page,
         # UI-only: lets the chat card reserve its box and paint the tiny
         # WebP immediately. The model-facing XML never includes it.
         "thumbnail": (
@@ -1721,8 +1807,15 @@ def _resource_attributes(resource: Mapping[str, Any]) -> dict[str, object]:
 
 
 def _shown_element(resource: Mapping[str, Any]) -> str:
-    """Tell the model the card is on screen (read_file / read_memory flags)."""
-    return _empty("shown_to_user", _resource_attributes(resource))
+    """Tell the model the card is on screen (read_file / read_memory flags).
+
+    A card opened at a page (archive-tools-v31) also names the page; every
+    other card renders the bytes it always did.
+    """
+    return _empty(
+        "shown_to_user",
+        {**_resource_attributes(resource), "page": resource.get("page")},
+    )
 
 
 async def _present_resource(
@@ -2139,11 +2232,12 @@ def _excerpt(value: str | None, limit: int = PREVIEW_EXCERPT_LIMIT) -> str:
     return clip(" ".join(value.split()), limit)
 
 
-def _file_viewer_url(file_id: int, chunk: int | None = None) -> str:
+def _file_viewer_url(file_id: int, chunk: int | None = None, page: int | None = None) -> str:
+    query = [
+        f"{key}={value}" for key, value in (("chunk", chunk), ("page", page)) if value is not None
+    ]
     url = f"/viewer/file/{file_id}"
-    if chunk is not None:
-        url += f"?chunk={chunk}"
-    return url
+    return url + ("?" + "&".join(query) if query else "")
 
 
 def page_attributes(page_start: int | None, page_end: int | None) -> dict[str, object]:

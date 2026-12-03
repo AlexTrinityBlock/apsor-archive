@@ -195,12 +195,14 @@ function CitationsPanel({
 function FileResourceTabs({
   fileId,
   chunk,
+  page,
   excerpt,
   fallbackTitle,
   thumbnail,
 }: {
   readonly fileId: number;
   readonly chunk: number | null;
+  readonly page: number | null;
   readonly excerpt: string | null;
   readonly fallbackTitle: string | null;
   readonly thumbnail: ThumbnailInfo | null;
@@ -251,6 +253,7 @@ function FileResourceTabs({
         <FileResourceBody
           fileId={fileId}
           chunk={chunk}
+          page={page}
           fallbackTitle={fallbackTitle}
           thumbnail={thumbnail}
         />
@@ -273,11 +276,13 @@ function FileResourceTabs({
 function FileResourceBody({
   fileId,
   chunk,
+  page,
   fallbackTitle,
   thumbnail,
 }: {
   readonly fileId: number;
   readonly chunk: number | null;
+  readonly page: number | null;
   readonly fallbackTitle: string | null;
   readonly thumbnail: ThumbnailInfo | null;
 }) {
@@ -305,8 +310,9 @@ function FileResourceBody({
   }
 
   // The cited passage lives in its own tab, so no passage card is shown here;
-  // a PDF, PPTX, or DOCX still opens at the cited chunk's page when it has one.
-  return <FileRenderer file={query.data} jumpChunk={chunk} />;
+  // a PDF, PPTX, or DOCX still opens at the shown page, else at the cited
+  // chunk's page when it has one.
+  return <FileRenderer file={query.data} jumpChunk={chunk} page={page} />;
 }
 
 function MemoryResourceBody({
@@ -395,6 +401,9 @@ export function ResourcePreviewDialog({
   if (resource === null || resource.resourceId === null) {
     return null;
   }
+  // A card's explicit page wins over the cited chunk's pages.
+  const shownPage =
+    resource.page !== null ? { start: resource.page, end: resource.page } : pages;
 
   if (resource.resourceType === "memory") {
     return (
@@ -425,7 +434,7 @@ export function ResourcePreviewDialog({
     resource.chunk === null
       ? null
       : t("chat.common.chunk", { chunk: resource.chunk }),
-    pages === null ? null : formatPageLabel(pages, t),
+    shownPage !== null ? formatPageLabel(shownPage, t) : null,
     file?.raw_file_path,
   ].filter((item): item is string => item !== null && item !== undefined && item.length > 0);
 
@@ -443,6 +452,7 @@ export function ResourcePreviewDialog({
           className="btn btn--ghost btn--sm"
           to={libraryFileUrl(resource.resourceId, "files", {
             chunk: resource.chunk,
+            page: resource.page,
           })}
         >
           {t("chat.resource.openInLibrary")}
@@ -452,9 +462,10 @@ export function ResourcePreviewDialog({
       onClose={onClose}
     >
       <FileResourceTabs
-        key={`${resource.resourceId}:${resource.chunk ?? ""}`}
+        key={`${resource.resourceId}:${resource.chunk ?? ""}:${resource.page ?? ""}`}
         fileId={resource.resourceId}
         chunk={resource.chunk}
+        page={resource.page}
         excerpt={resource.excerpt}
         fallbackTitle={resource.title}
         thumbnail={resource.thumbnail}

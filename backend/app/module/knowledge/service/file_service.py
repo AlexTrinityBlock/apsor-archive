@@ -150,6 +150,7 @@ from app.module.knowledge.schema.file_schema import (
     FileCardPreviewSchema,
     FileChunksSchema,
     FileGrepSchema,
+    FilePageLocationSchema,
     FilePreviewTextSchema,
     FileSchema,
     FileTablePreviewSchema,
@@ -2462,7 +2463,14 @@ class FileService:
         *,
         chunk: int,
         chunk_range: int,
+        from_chunk: bool = False,
     ) -> FileChunksSchema:
+        """Read a window of one file's chunks.
+
+        The window is ``chunk`` with ``chunk_range`` chunks on each side, or,
+        with ``from_chunk`` (a page read), ``chunk`` and the ``chunk_range``
+        chunks after it, so the window opens on that chunk.
+        """
         if chunk < 1:
             raise InvalidChunkWindowError("chunk must be at least 1.")
         if chunk_range < 0 or chunk_range > 25:
@@ -2476,7 +2484,7 @@ class FileService:
             raise InvalidChunkWindowError(
                 f"chunk {chunk} exceeds the file's {file.total_chunks} chunks."
             )
-        start = max(1, chunk - chunk_range)
+        start = chunk if from_chunk else max(1, chunk - chunk_range)
         end = min(file.total_chunks, chunk + chunk_range)
         chunks = await self.chunk_repository.get_chunk_window(
             SOURCE_FILE,
@@ -2504,6 +2512,26 @@ class FileService:
                 )
                 for item in chunks
             ],
+        )
+
+    async def locate_page(self, file_id: int, page: int) -> FilePageLocationSchema:
+        """Find the first chunk of one owned file that covers ``page``.
+
+        ``page`` is 1-based in the original document (PDF page, PPTX slide,
+        DOCX page as Word last laid it out).
+        """
+        if page < 1:
+            raise InvalidChunkWindowError("page must be at least 1.")
+        file = await self.file_repository.get_by_id(file_id)
+        if file is None:
+            raise FileRecordNotFoundError(file_id)
+        location = await self.chunk_repository.locate_page(SOURCE_FILE, file_id, page)
+        return FilePageLocationSchema(
+            file_id=file.id,
+            page=page,
+            chunk=location.chunk_index,
+            first_page=location.first_page,
+            last_page=location.last_page,
         )
 
     async def grep_chunks(

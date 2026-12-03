@@ -21,7 +21,8 @@ import {
 import { FileThumbnail } from "../../viewer/component/FileThumbnail";
 import type { ThumbnailInfo } from "../../viewer/component/thumbnail";
 import { resourceHref, type ResourceMeta } from "../types";
-import { livePreviewFor, type LivePreview } from "../card-preview";
+import { livePreviewFor, pageExcerptPreview, type LivePreview } from "../card-preview";
+import { formatPageLabel } from "../../viewer/hook/useChunkPages";
 import { CardLivePreview } from "./CardLivePreview";
 import { framedThumbnailStyle } from "./resource-frame";
 
@@ -364,7 +365,7 @@ function PdfPendingSheet() {
 
 /**
  * Chooses the preview for one presented resource, in a fixed order:
- * PDF page 1 → live text or table (text and tabular files) → server WebP
+ * the shown page's text (a card with `page`) → PDF page 1 → live text or table (text and tabular files) → server WebP
  * thumbnail → image original → read text → type tile. Every
  * branch reserves its final box up front, so loading never shifts the
  * transcript.
@@ -384,6 +385,13 @@ function ResourceThumb({
   const title = resource.title ?? t(RESOURCE_LABEL_KEYS[resource.resourceType]);
   const { thumbnail, text, live } = previewInputs(resource, kind);
   const mode = previewMode(kind, thumbnail !== null, text.length > 0, live !== null);
+  const pagePreview =
+    resource.resourceType === "file" ? pageExcerptPreview(resource.page, resource.excerpt) : null;
+
+  // A card that shows one page paints that page's text, whatever the kind.
+  if (pagePreview !== null) {
+    return <CardLivePreview preview={pagePreview} title={title} />;
+  }
 
   if (mode === "live" && live !== null && live.type !== "tile") {
     return <CardLivePreview preview={live} title={title} />;
@@ -514,6 +522,9 @@ export const ResourceCard = memo(function ResourceCard({
     resource.chunk === null
       ? null
       : t("chat.common.chunk", { chunk: resource.chunk }),
+    resource.page === null
+      ? null
+      : formatPageLabel({ start: resource.page, end: resource.page }, t),
   ].filter(
     (item): item is string => item !== null && item.length > 0,
   );

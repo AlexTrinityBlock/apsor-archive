@@ -12,6 +12,7 @@ const RESOURCE: ResourceMeta = {
   mimeType: "application/pdf",
   rawFilePath: "uploads/report.pdf",
   chunk: null,
+  page: null,
   thumbnail: null,
   excerpt: null,
   previewText: null,

@@ -18,6 +18,7 @@ import { AppShell } from "./component/AppShell";
 import { RouteError } from "./component/RouteError";
 import { RouteFallback } from "./component/RouteFallback";
 import { NotFoundPage } from "./not-found/page";
+import { readPageNumber } from "./viewer/component/page-target";
 
 const DashboardPage = lazy(() =>
   import("./dashboard/page").then((module) => ({ default: module.DashboardPage })),
@@ -142,6 +143,7 @@ function ViewerFileRedirect() {
     <Navigate
       to={libraryFileUrl(id, "files", {
         chunk: params.get("chunk"),
+        page: readPageNumber(params.get("page")),
         mode: params.get("mode"),
       })}
       replace
@@ -176,6 +178,7 @@ function ViewerMediaRedirect() {
     <Navigate
       to={libraryFileUrl(id, "files", {
         chunk: params.get("chunk"),
+        page: readPageNumber(params.get("page")),
         mode: params.get("mode"),
       })}
       replace

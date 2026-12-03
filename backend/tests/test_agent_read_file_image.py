@@ -211,7 +211,7 @@ def test_read_file_new_arguments_validate() -> None:
 
 
 def test_read_file_schema_is_extended_only_in_the_new_tools_version() -> None:
-    assert TOOLS_VERSION == "archive-tools-v30"
+    assert TOOLS_VERSION == "archive-tools-v31"
     names = [item["function"]["name"] for item in tool_definitions()]
     assert "view_image" not in names
     function = next(
@@ -1058,6 +1058,7 @@ def test_present_resource_is_retired_but_still_runs_for_frozen_conversations() -
         "chunk_range",
         "file_id",
         "grep",
+        "page",
         "read_image",
         "show_user_file",
     ]

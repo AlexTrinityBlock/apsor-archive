@@ -8,8 +8,12 @@ import {
   DOCX_VIEWER_OPTIONS,
   fitDocxPages,
   hardenFrame,
-  scrollToDocxPage,
 } from "./docx-config";
+import {
+  clearDocxHighlight,
+  DOCX_ANCHOR_HIGHLIGHT_MS,
+  jumpToDocxAnchor,
+} from "./docx-anchor";
 import { restoreNativeFileReader } from "../../../lib/native-file-reader";
 import { ViewerErrorState, ViewerLoading } from "./ViewerStates";
 import { fetchViewerBinary, fileDownloadUrl } from "./viewer-utils";
@@ -25,6 +29,13 @@ interface DocxViewProps {
    * layout Word last rendered, so this is best effort.
    */
   readonly initialPage?: number | null;
+  /** `initialPage` is the page a card showed, not the cited chunk's page. */
+  readonly explicitPage?: boolean;
+  /**
+   * The cited chunk's indexed text. The viewer scrolls to the paragraph it
+   * starts in and briefly highlights it, falling back to `initialPage`.
+   */
+  readonly anchorText?: string | null;
 }
 
 /**
@@ -39,6 +50,8 @@ export function DocxView({
   fileName,
   totalChunks,
   initialPage = null,
+  explicitPage = false,
+  anchorText = null,
 }: DocxViewProps) {
   const { t } = useI18n();
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -125,23 +138,42 @@ export function DocxView({
     };
   }, [binaryQuery.data, frameReady, t]);
 
-  // Scroll to the cited page after layout. The frame is sized to its content,
-  // so only the surrounding dialog or panel body scrolls to the page.
+  // Scroll to the cited paragraph (else its page) after layout. The frame is
+  // sized to its content, so only the surrounding dialog or panel body
+  // scrolls; the paragraph mark fades through CSS and is removed here.
   useEffect(() => {
-    if (!layoutReady || initialPage === null) {
+    if (!layoutReady || (initialPage === null && anchorText === null)) {
       return;
     }
     const frame = iframeRef.current;
     if (!frame) {
       return;
     }
+    let timer: number | null = null;
     let handle = window.requestAnimationFrame(() => {
       handle = window.requestAnimationFrame(() => {
-        scrollToDocxPage(frame, initialPage);
+        const result = jumpToDocxAnchor(frame, {
+          page: initialPage,
+          explicitPage,
+          chunkText: anchorText,
+        });
+        if (result === "paragraph") {
+          timer = window.setTimeout(() => {
+            const frameDocument = frame.contentDocument;
+            if (frameDocument) {
+              clearDocxHighlight(frameDocument);
+            }
+          }, DOCX_ANCHOR_HIGHLIGHT_MS);
+        }
       });
     });
-    return () => window.cancelAnimationFrame(handle);
-  }, [layoutReady, initialPage]);
+    return () => {
+      window.cancelAnimationFrame(handle);
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+    };
+  }, [layoutReady, initialPage, explicitPage, anchorText]);
 
   if (binaryQuery.isLoading) {
     return <ViewerLoading label={t("library.viewer.loading.docxOriginal")} />;

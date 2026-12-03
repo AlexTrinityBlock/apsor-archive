@@ -44,6 +44,7 @@ from app.module.knowledge.model.chunk_model import (
 )
 from app.module.knowledge.model.ngram_model import ChunkNgramModel
 from app.module.knowledge.protocol.chunk_repository_protocol import (
+    PageLocation,
     TextCandidate,
     VectorCandidate,
 )
@@ -444,6 +445,36 @@ class ChunkRepository:
             .order_by(ChunkModel.chunk_index)
         )
         return list((await self.session.execute(statement)).scalars().all())
+
+    async def locate_page(
+        self,
+        source_kind: str,
+        source_id: int,
+        page: int,
+    ) -> PageLocation:
+        """Find the first chunk of one source that covers ``page``.
+
+        One aggregate over the same rows a chunk window reads (this owner,
+        never a staged rebuild row) returns the lowest covering chunk index and
+        the source's known page span, so a miss can say which pages exist.
+        """
+        covers = and_(ChunkModel.page_start <= page, ChunkModel.page_end >= page)
+        statement = select(
+            func.min(ChunkModel.chunk_index).filter(covers),
+            func.min(ChunkModel.page_start),
+            func.max(ChunkModel.page_end),
+        ).where(
+            ChunkModel.user_id == self.user_id,
+            ChunkModel.source_kind == source_kind,
+            ChunkModel.source_id == source_id,
+            ChunkModel.rebuild_job_id.is_(None),
+        )
+        chunk_index, first_page, last_page = (await self.session.execute(statement)).one()
+        return PageLocation(
+            chunk_index=chunk_index,
+            first_page=first_page,
+            last_page=last_page,
+        )
 
     async def grep_source(
         self,

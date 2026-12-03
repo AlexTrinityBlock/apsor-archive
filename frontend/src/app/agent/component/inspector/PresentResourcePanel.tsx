@@ -89,7 +89,11 @@ export function PresentResourcePanel({ item }: PanelProps) {
 
       <div className="pi-presentation__stage">
         {target.type === "file" ? (
-          <InspectorFileStage fileId={target.id} chunk={target.chunk} />
+          <InspectorFileStage
+            fileId={target.id}
+            chunk={target.chunk}
+            page={item.resource?.resourceType === "file" ? item.resource.page : null}
+          />
         ) : null}
         {target.type === "memory" ? (
           <InspectorMemoryStage memoryId={target.id} />

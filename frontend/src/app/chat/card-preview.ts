@@ -131,6 +131,28 @@ export function livePreviewFor(input: LivePreviewInput): LivePreview | null {
   return input.livePreview ? { type: "tile" } : null;
 }
 
+/**
+ * The preview of a card that shows one page of a document: the text of that
+ * page (the card's `excerpt`) as light Markdown, instead of the file's first
+ * lines or its thumbnail. `null` for a card without a page or page text, so
+ * whole-file and older cards keep their usual preview.
+ */
+export function pageExcerptPreview(
+  page: number | null,
+  excerpt: string | null,
+): Extract<LivePreview, { type: "markdown" | "text" }> | null {
+  if (page === null || excerpt === null || excerpt.trim().length === 0) {
+    return null;
+  }
+  const points = Array.from(excerpt.trim());
+  const truncated = points.length > PREVIEW_TEXT_MAX_CHARS;
+  return {
+    type: "markdown",
+    text: truncated ? points.slice(0, PREVIEW_TEXT_MAX_CHARS).join("") : points.join(""),
+    truncated,
+  };
+}
+
 const CURRENCY_SIGNS = "$€£¥";
 
 /** Whether a table cell reads as a number, so the card right-aligns it. */

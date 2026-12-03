@@ -367,6 +367,23 @@ class FileChunksSchema(BaseModel):
     chunks: list[ChunkSchema]
 
 
+class FilePageLocationSchema(BaseModel):
+    """Where one page of the original document starts among a file's chunks.
+
+    ``chunk`` is the lowest chunk whose page range covers ``page`` (``None``
+    when none does); ``first_page`` / ``last_page`` are the file's known page
+    span, both ``None`` when the file records no pages.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    file_id: int
+    page: int
+    chunk: int | None
+    first_page: int | None
+    last_page: int | None
+
+
 class PathFileSchema(BaseModel):
     """One file in a path listing."""
 

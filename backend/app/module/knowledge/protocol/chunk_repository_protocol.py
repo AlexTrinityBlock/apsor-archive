@@ -28,6 +28,21 @@ class VectorCandidate(BaseModel):
     score: float
 
 
+class PageLocation(BaseModel):
+    """Where one page of a source starts among its chunks.
+
+    ``chunk_index`` is the lowest chunk whose page range covers the page, or
+    ``None``; ``first_page`` / ``last_page`` are the source's known page span,
+    both ``None`` when no chunk records a page.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    chunk_index: int | None
+    first_page: int | None
+    last_page: int | None
+
+
 class ChunkRepositoryProtocol(Protocol):
     async def add(self, chunk: ChunkModel) -> ChunkModel: ...
 
@@ -101,6 +116,13 @@ class ChunkRepositoryProtocol(Protocol):
         start_index: int,
         end_index: int,
     ) -> list[ChunkModel]: ...
+
+    async def locate_page(
+        self,
+        source_kind: str,
+        source_id: int,
+        page: int,
+    ) -> PageLocation: ...
 
     async def grep_source(
         self,
