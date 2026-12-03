@@ -17,6 +17,11 @@ def main(argv: list[str] | None = None) -> None:
 
         recontextualize_main(raw[1:])
         return
+    if raw and raw[0] == "reindex-pages":
+        from app.worker import reindex_pages_main
+
+        reindex_pages_main(raw[1:])
+        return
     if raw and raw[0] in _ROOT_COMMANDS:
         from app.root_cli import main as root_main
 
@@ -26,11 +31,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "command",
         nargs="?",
-        choices=("api", "worker", "recontextualize", *_ROOT_COMMANDS),
+        choices=("api", "worker", "recontextualize", "reindex-pages", *_ROOT_COMMANDS),
         default="api",
         help=(
             "Run the HTTP API (default), the durable ingestion worker, or the "
-            "one-off contextual-retrieval backfill (recontextualize --help). "
+            "one-off contextual-retrieval backfill (recontextualize --help), or "
+            "the one-off page-number re-index (reindex-pages --help). "
             "Root account commands: reset-root-password, init-root, and "
             "show-initial-root-password (each takes --help)."
         ),

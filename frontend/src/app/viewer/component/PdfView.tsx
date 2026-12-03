@@ -19,6 +19,7 @@ import { Loader } from "../../component/Loader";
 import { useScrollLock } from "../../hook/useScrollLock";
 import { useI18n } from "../../i18n";
 import { ViewerErrorState } from "./ViewerStates";
+import { clampPage } from "./page-target";
 import { useElementWidth } from "./useElementWidth";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -33,6 +34,12 @@ interface PdfViewProps {
    * measured; falls back to A4.
    */
   readonly initialPageAspect?: number | null;
+  /**
+   * The 1-based page to open at (a cited chunk's page). It may arrive after
+   * the document loads; each new value scrolls there once, and the reader's
+   * own scrolling takes over afterwards.
+   */
+  readonly initialPage?: number | null;
 }
 
 // PDF.js 6 no longer exposes the eval flag in its public type and has dropped
@@ -179,6 +186,7 @@ export function PdfView({
   fileName,
   downloadUrl,
   initialPageAspect = null,
+  initialPage = null,
 }: PdfViewProps) {
   const { t, formatNumber } = useI18n();
   const [numPages, setNumPages] = useState(0);
@@ -208,6 +216,8 @@ export function PdfView({
   // Fullscreen changes the scroll owner and the fitted page width, so the
   // reading position is re-anchored until the user touches the document.
   const anchorPageRef = useRef<number | null>(null);
+  // The initial page already applied to the loaded document.
+  const appliedPageRef = useRef<number | null>(null);
   const [setMeasuredElement, containerWidth] = useElementWidth<HTMLDivElement>();
 
   const setScrollElement = useCallback(
@@ -438,6 +448,7 @@ export function PdfView({
       setPageAspects(new Map<number, number>());
       setDocumentError(null);
       anchorPageRef.current = null;
+      appliedPageRef.current = null;
       const owner = findScrollOwner(scrollRef.current);
       if (owner) {
         owner.scrollTop = 0;
@@ -530,6 +541,23 @@ export function PdfView({
     const shellTop = shell.getBoundingClientRect().top;
     owner.scrollTop += shellTop - ownerTop - toolbarHeight;
   }, []);
+
+  // Open at the cited page. Arming the anchor lets the re-anchor effect below
+  // keep that page in place while page widths settle; the first interaction
+  // with the document clears it like any other anchor.
+  useEffect(() => {
+    if (initialPage === null || numPages === 0) {
+      return;
+    }
+    if (appliedPageRef.current === initialPage) {
+      return;
+    }
+    appliedPageRef.current = initialPage;
+    const page = clampPage(initialPage, numPages);
+    anchorPageRef.current = page;
+    updateCurrentPage(page);
+    scrollPageToReadingOffset(page);
+  }, [initialPage, numPages, scrollPageToReadingOffset, updateCurrentPage]);
 
   // Re-anchor after fullscreen's first paint and again when the fitted width
   // has settled. The anchor follows the reading position for later width

@@ -430,6 +430,32 @@ docker compose exec worker apsor-archive recontextualize
 并只重新嵌入这些片段。可以随时中断再重跑：已完成的片段会被跳过。运行期间嵌入
 失败的片段会保持待补状态，之后由嵌入补齐流程连同上下文一起嵌入。
 
+#### 页码重新索引
+
+新导入的 PDF、DOCX 和 PPTX 会记录每个片段的页码（参见
+[文件片段的页码](./architecture.md#文件片段的页码)）。在此之前导入的文件没有页码。
+部署时不会自动更改它们；请在你决定时排入重新导入：
+
+```bash
+# 统计会被排入的文件数
+docker compose exec worker apsor-archive reindex-pages --dry-run
+# 单个账户，最多 20 个文件
+docker compose exec worker apsor-archive reindex-pages --user 2 --limit 20
+# 所有账户
+docker compose exec worker apsor-archive reindex-pages
+```
+
+这个命令只会为片段早于页码功能的当前 PDF、DOCX 和 PPTX 文件写入普通的可持久化
+重新导入任务（`reingest_mode = 'pages'`）；其他格式永远不会被排入。之后 worker
+会在各文件所有者的账户中，像全新上传已存储的原始文件一样处理每个任务：提取文字、
+只在普通上传也会使用视觉时才使用视觉（扫描 PDF）、带页码切片、上下文检索和嵌入。
+通常的聊天、视觉和嵌入额度都适用，因此一个大型档案库的成本大约等同重新上传一次。
+每个任务都会创建新的文件版本；在新版本发布之前，旧版本及其片段保持当前且可搜索。
+失败的任务（例如视觉不可用时的扫描 PDF）会保留旧版本，并在所有者的导入任务中
+显示为失败，可以在那里重试。已经有过页码重新索引任务的文件永远不会再被排入，
+因此可以安全地重跑这个命令。进度会显示在各账户的导入任务列表中（阶段为
+“Queued page re-index”）。
+
 #### RabbitMQ 派发
 
 Compose 栈还会运行 `rabbitmq:4-management-alpine`，作为持久化摄取的可选

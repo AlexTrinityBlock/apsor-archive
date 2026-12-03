@@ -32,6 +32,16 @@ INGEST_SOURCE_TEXT = "text"
 INGEST_SOURCE_REINGEST = "reingest"
 INGEST_SOURCES = (INGEST_SOURCE_UPLOAD, INGEST_SOURCE_TEXT, INGEST_SOURCE_REINGEST)
 
+# Why a re-ingest job re-extracts its source. ``vision`` is the owner's
+# explicit re-ingest: the vision pass is forced with the current prompt.
+# ``pages`` is the page-number re-index (``apsor-archive reindex-pages``): the
+# file is extracted exactly like a fresh upload (vision only when the normal
+# rules ask for it), so its chunks gain page numbers. A re-ingest job written
+# before the mode existed has NULL, which means ``vision``.
+REINGEST_MODE_VISION = "vision"
+REINGEST_MODE_PAGES = "pages"
+REINGEST_MODES = (REINGEST_MODE_VISION, REINGEST_MODE_PAGES)
+
 INGEST_STATUS_QUEUED = "queued"
 INGEST_STATUS_PARSING = "parsing"
 INGEST_STATUS_CHUNKING = "chunking"
@@ -143,6 +153,14 @@ class FileIngestJobModel(Base):
             name="reingest_source",
         ),
         CheckConstraint(
+            "reingest_mode IS NULL OR source_kind = 'reingest'",
+            name="reingest_mode_reingest_only",
+        ),
+        CheckConstraint(
+            "reingest_mode IS NULL OR reingest_mode IN ('vision', 'pages')",
+            name="reingest_mode_valid",
+        ),
+        CheckConstraint(
             "status IN ('queued', 'parsing', 'chunking', 'embedding', "
             "'summarizing', 'ready', 'failed')",
             name="status_valid",
@@ -193,6 +211,8 @@ class FileIngestJobModel(Base):
     file_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     source_file_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     source_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Set only on re-ingest jobs (see ``REINGEST_MODES``).
+    reingest_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
     path: Mapped[str] = mapped_column(Text, nullable=False)
     storage_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     storage_backend: Mapped[str | None] = mapped_column(String(16), nullable=True)

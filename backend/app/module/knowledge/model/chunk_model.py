@@ -130,6 +130,13 @@ class ChunkModel(Base):
             postgresql_where=text("source_kind = 'story_memory' AND is_current"),
         ),
         CheckConstraint("chunk_index >= 1", name="chunk_index_positive"),
+        # Pages are a pair: both NULL (no pages) or a 1-based inclusive range.
+        CheckConstraint(
+            "(page_start IS NULL AND page_end IS NULL) OR "
+            "(page_start IS NOT NULL AND page_end IS NOT NULL "
+            "AND page_start >= 1 AND page_start <= page_end)",
+            name="page_range_valid",
+        ),
         CheckConstraint("char_count >= 0", name="char_count_non_negative"),
         CheckConstraint("token_count >= 0", name="token_count_non_negative"),
         CheckConstraint(
@@ -160,6 +167,11 @@ class ChunkModel(Base):
     # failed); ``apsor-archive recontextualize`` fills current file chunks.
     context: Mapped[str | None] = mapped_column(Text, nullable=True)
     char_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    # The 1-based pages (PDF page, PPTX slide, DOCX page as last rendered by
+    # Word) this chunk's text came from, inclusive. NULL for formats without
+    # pages and for chunks whose position could not be located.
+    page_start: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    page_end: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # BM25 document length: the index terms of the lexical representation
     # (context plus content when a context exists).
     token_count: Mapped[int] = mapped_column(Integer, nullable=False)

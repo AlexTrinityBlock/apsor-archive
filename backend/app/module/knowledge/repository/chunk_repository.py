@@ -324,6 +324,8 @@ class ChunkRepository:
                     context=chunk.context,
                     char_count=chunk.char_count,
                     token_count=chunk.token_count,
+                    page_start=chunk.page_start,
+                    page_end=chunk.page_end,
                     embedding=list(chunk.embedding) if chunk.embedding is not None else None,
                     embedding_model=chunk.embedding_model,
                     is_current=True,

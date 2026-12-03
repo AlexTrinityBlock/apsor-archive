@@ -4,6 +4,8 @@ import { libraryFileUrl } from "../../../lib/library-url";
 import { useReadFile } from "../../generated-apis-types/files/files";
 import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
+import { formatPageLabel } from "../hook/useChunkPages";
+import { chunkPageRange } from "./page-target";
 
 interface CitedChunkProps {
   readonly fileId: number;
@@ -14,6 +16,7 @@ interface CitedChunkProps {
 export function CitedChunk({ fileId, chunk }: CitedChunkProps) {
   const { t, formatNumber } = useI18n();
   const query = useReadFile(fileId, chunk, { chunk_range: 0 }, { query: { retry: false } });
+  const pages = chunkPageRange(query.data?.chunks[0]);
 
   return (
     <aside
@@ -24,6 +27,9 @@ export function CitedChunk({ fileId, chunk }: CitedChunkProps) {
         <span className="eyebrow">
           <Icon name="quote" size={13} />{" "}
           {t("library.viewer.citation.eyebrow", { chunk })}
+          {pages ? (
+            <span className="viewer-citation__page"> · {formatPageLabel(pages, t)}</span>
+          ) : null}
         </span>
         <Link to={libraryFileUrl(fileId)} className="viewer-citation__clear">
           {t("library.viewer.citation.openInLibrary")}

@@ -19,6 +19,7 @@ import { formatBytes } from "../../../lib/format";
 import { libraryFileUrl, libraryMemoryUrl } from "../../../lib/library-url";
 import { CitedChunk } from "../../viewer/component/CitedChunk";
 import { FileRenderer } from "../../viewer/component/FileViewer";
+import { formatPageLabel, useChunkPages } from "../../viewer/hook/useChunkPages";
 import {
   ViewerErrorState,
   ViewerLoading,
@@ -249,6 +250,7 @@ function FileResourceTabs({
       >
         <FileResourceBody
           fileId={fileId}
+          chunk={chunk}
           fallbackTitle={fallbackTitle}
           thumbnail={thumbnail}
         />
@@ -270,10 +272,12 @@ function FileResourceTabs({
 
 function FileResourceBody({
   fileId,
+  chunk,
   fallbackTitle,
   thumbnail,
 }: {
   readonly fileId: number;
+  readonly chunk: number | null;
   readonly fallbackTitle: string | null;
   readonly thumbnail: ThumbnailInfo | null;
 }) {
@@ -300,8 +304,9 @@ function FileResourceBody({
     );
   }
 
-  // The cited passage lives in its own tab, so the full text starts at the top.
-  return <FileRenderer file={query.data} />;
+  // The cited passage lives in its own tab, so no passage card is shown here;
+  // a PDF, PPTX, or DOCX still opens at the cited chunk's page when it has one.
+  return <FileRenderer file={query.data} jumpChunk={chunk} />;
 }
 
 function MemoryResourceBody({
@@ -382,6 +387,10 @@ export function ResourcePreviewDialog({
   });
   const memoryTitle =
     resource?.resourceType === "memory" ? resource.title : null;
+  const pages = useChunkPages(
+    resource?.resourceType === "file" ? (resource.resourceId ?? 0) : 0,
+    resource?.resourceType === "file" ? resource.chunk : null,
+  );
 
   if (resource === null || resource.resourceId === null) {
     return null;
@@ -416,6 +425,7 @@ export function ResourcePreviewDialog({
     resource.chunk === null
       ? null
       : t("chat.common.chunk", { chunk: resource.chunk }),
+    pages === null ? null : formatPageLabel(pages, t),
     file?.raw_file_path,
   ].filter((item): item is string => item !== null && item !== undefined && item.length > 0);
 

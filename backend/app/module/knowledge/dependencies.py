@@ -151,6 +151,10 @@ from app.module.knowledge.service.metered_text_generator import MeteredTextGener
 from app.module.knowledge.service.model_assignment_service import (
     ModelAssignmentService,
 )
+from app.module.knowledge.service.page_reindex_service import (
+    PageReindexer,
+    PageReindexService,
+)
 from app.module.knowledge.service.provider_config_service import ProviderConfigService
 from app.module.knowledge.service.provider_error_notice_service import (
     ProviderErrorNoticeService,
@@ -494,6 +498,33 @@ def build_recontextualizer(
         )
 
     return Recontextualizer(
+        database=database,
+        service_factory=service_factory,
+        user_id=user_id,
+        limit=limit,
+    )
+
+
+def build_page_reindexer(
+    database: Database,
+    *,
+    user_id: int | None = None,
+    limit: int | None = None,
+) -> PageReindexer:
+    """Compose the explicit ``apsor-archive reindex-pages`` runner.
+
+    Each owner's service is built inside that owner's ``user_session``; the
+    jobs it writes are drained by the worker's ordinary ingest loop (the
+    database poll picks them up, so no wake-up publisher is needed here).
+    """
+
+    async def service_factory(session: AsyncSession, owner_id: int) -> PageReindexService:
+        return PageReindexService(
+            user_id=owner_id,
+            repository=IngestJobRepository(session, owner_id),
+        )
+
+    return PageReindexer(
         database=database,
         service_factory=service_factory,
         user_id=user_id,

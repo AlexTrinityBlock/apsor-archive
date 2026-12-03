@@ -38,7 +38,8 @@ from app.bootstrap import build_background_services, close_process_state, open_p
 from app.infrastructure.config.settings import Settings, get_settings
 from app.infrastructure.database.migrations import upgrade_to_head
 from app.infrastructure.logger.logging import configure_logging
-from app.module.knowledge.dependencies import build_recontextualizer
+from app.module.knowledge.dependencies import build_page_reindexer, build_recontextualizer
+from app.module.knowledge.service.page_reindex_service import PageReindexSummary
 from app.module.knowledge.service.recontextualize_service import RecontextualizeSummary
 
 logger = logging.getLogger(__name__)
@@ -189,6 +190,69 @@ def recontextualize_main(argv: Sequence[str] | None = None) -> None:
         f"chunks_updated={outcome.chunks_updated} "
         f"chunks_without_context={outcome.chunks_without_context}"
     )
+
+
+async def run_reindex_pages(
+    settings: Settings,
+    *,
+    user_id: int | None = None,
+    limit: int | None = None,
+    dry_run: bool = False,
+) -> PageReindexSummary | int:
+    """Enqueue page re-index jobs for current PDF, DOCX, and PPTX files.
+
+    Explicit and operator-run only. It only writes durable re-ingest jobs;
+    the worker re-extracts, re-chunks with pages, and re-embeds each file under
+    the account's usual allowances. Returns the candidate count for a dry run.
+    """
+    configure_logging(debug=settings.debug)
+    state = State()
+    try:
+        await open_process_state(state, settings)
+        runner = build_page_reindexer(state.db, user_id=user_id, limit=limit)
+        if dry_run:
+            return await runner.count_files()
+        return await runner.run()
+    finally:
+        await close_process_state(state)
+
+
+def reindex_pages_main(argv: Sequence[str] | None = None) -> None:
+    """``apsor-archive reindex-pages [--user ID] [--limit N] [--dry-run]``."""
+    parser = argparse.ArgumentParser(
+        prog="apsor-archive reindex-pages",
+        description=(
+            "Queue a re-ingest of every current PDF, DOCX, and PPTX file whose "
+            "chunks have no page numbers yet. The worker re-extracts, re-chunks, "
+            "and re-embeds each one (vision and embedding usage apply). Files "
+            "that already had a page re-index job are never queued again."
+        ),
+    )
+    parser.add_argument("--user", type=int, default=None, help="Limit to one account id.")
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Queue at most N files in this run.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Count the files that would be queued, then exit.",
+    )
+    arguments = parser.parse_args(argv)
+    outcome = asyncio.run(
+        run_reindex_pages(
+            get_settings(),
+            user_id=arguments.user,
+            limit=arguments.limit,
+            dry_run=bool(arguments.dry_run),
+        )
+    )
+    if isinstance(outcome, int):
+        print(f"reindex_pages_candidate_files={outcome}")
+        return
+    print(f"reindex_pages owners={outcome.owners} jobs_enqueued={outcome.jobs_enqueued}")
 
 
 def main(argv: Sequence[str] | None = None) -> None:

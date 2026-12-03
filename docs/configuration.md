@@ -498,6 +498,37 @@ It is safe to stop and re-run: finished chunks are skipped. A chunk whose
 embedding fails during the run is left pending, and the embedding backfill
 embeds it with its context later.
 
+#### Page re-index
+
+New PDF, DOCX, and PPTX ingests record the page of every chunk (see
+[Page numbers for file chunks](./architecture.md#page-numbers-for-file-chunks)).
+Files ingested before that have no pages. Nothing changes them on deploy; queue
+a re-ingest when you choose to:
+
+```bash
+# count the files that would be queued
+docker compose exec worker apsor-archive reindex-pages --dry-run
+# one account, at most 20 files
+docker compose exec worker apsor-archive reindex-pages --user 2 --limit 20
+# every account
+docker compose exec worker apsor-archive reindex-pages
+```
+
+The command only writes ordinary durable re-ingest jobs (`reingest_mode =
+'pages'`) for current PDF, DOCX, and PPTX files whose chunks predate page
+numbers; other formats are never queued. The worker then processes each job
+in its owner's account like a fresh upload of the stored original: text
+extraction, vision only where a normal upload would use it (a scanned PDF),
+chunking with pages, contextual retrieval, and embedding. The usual chat,
+vision, and embedding allowances apply, so a large archive costs about what
+uploading it again would. Each job creates a new file version; the old version
+and its chunks stay current and searchable until the new one is published. A
+job that fails (for example a scanned PDF while vision is unavailable) leaves
+the old version in place and shows as failed in the owner's ingest jobs, where
+it can be retried. A file that already had a page re-index job is never queued
+again, so the command is safe to re-run. Progress appears in each account's
+ingest job list (stage "Queued page re-index").
+
 #### RabbitMQ dispatch
 
 The Compose stacks also run `rabbitmq:4-management-alpine` as an optional

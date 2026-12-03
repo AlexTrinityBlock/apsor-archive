@@ -13,5 +13,7 @@ export interface ChunkSchema {
   chunk: number;
   content: string;
   is_current: boolean;
+  page_end?: number | null;
+  page_start?: number | null;
   token_count: number;
 }

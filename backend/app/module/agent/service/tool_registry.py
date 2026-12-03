@@ -59,6 +59,7 @@ from app.module.agent.domain.tool_catalog import (
     ToolSpec,
     file_top_k_configured,
     history_grep_offered,
+    page_numbers_offered,
     read_file_images_offered,
     self_timeline_paged,
     tool_catalog,
@@ -497,6 +498,7 @@ async def _dispatch(
             args,
             services,
             images if read_file_images_offered(tools_version) else None,
+            pages=page_numbers_offered(tools_version),
         )
     if name == "read_timeline" and isinstance(args, ReadTimelineArgs):
         return await _read_timeline(args, services)
@@ -567,18 +569,19 @@ async def _search_knowledge(
             },
         )
     ]
+    pages = page_numbers_offered(tools_version)
     for file_result in result.file_results:
+        source_attrs: dict[str, object] = {
+            "kind": "file",
+            "id": file_result.file_id,
+            "chunk": file_result.chunk,
+            "path": file_result.raw_file_path,
+            "updated": file_result.update_time.isoformat(),
+        }
+        if pages:
+            source_attrs.update(page_attributes(file_result.page_start, file_result.page_end))
         content.append(
-            _open(
-                "source",
-                {
-                    "kind": "file",
-                    "id": file_result.file_id,
-                    "chunk": file_result.chunk,
-                    "path": file_result.raw_file_path,
-                    "updated": file_result.update_time.isoformat(),
-                },
-            )
+            _open("source", source_attrs)
             + clipped_text(file_result.content, SOURCE_EXCERPT_LIMIT)
             + _close("source")
         )
@@ -652,6 +655,8 @@ async def _search_knowledge(
                 "score": item.score,
                 "excerpt": _excerpt(item.content),
                 "viewer_url": _file_viewer_url(item.file_id, item.chunk),
+                "page_start": item.page_start,
+                "page_end": item.page_end,
             }
             for item in result.file_results
         ],
@@ -737,9 +742,15 @@ async def _read_file(
     args: ReadFileArgs,
     services: AgentToolServices,
     images: _ImageContext | None = None,
+    *,
+    pages: bool = True,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
-    """Read or grep one file and, with ``show_user_file``, show its card."""
-    content, data, file = await _read_file_body(args, services, images)
+    """Read or grep one file and, with ``show_user_file``, show its card.
+
+    ``pages`` is false for a conversation frozen before archive-tools-v30:
+    its chunks and matches keep the attributes they always had.
+    """
+    content, data, file = await _read_file_body(args, services, images, pages=pages)
     if not args.show_user_file:
         return content, data, None
     if file is None:
@@ -773,6 +784,8 @@ async def _read_file_body(
     args: ReadFileArgs,
     services: AgentToolServices,
     images: _ImageContext | None = None,
+    *,
+    pages: bool = True,
 ) -> tuple[str, dict[str, Any], FileSchema | None]:
     """Read a chunk window, grep one file, or show an image file.
 
@@ -780,7 +793,7 @@ async def _read_file_body(
     its image results stay the exact text-only window they always were.
     """
     if args.grep is not None:
-        grep_content, grep_data = await _grep_file(args, services)
+        grep_content, grep_data = await _grep_file(args, services, pages=pages)
         return grep_content, grep_data, None
     result = await services.file_service.read_chunks(
         args.file_id,
@@ -794,6 +807,7 @@ async def _read_file_body(
                 "index": item.chunk,
                 "chars": item.char_count,
                 "tokens": item.token_count,
+                **(page_attributes(item.page_start, item.page_end) if pages else {}),
             },
         )
         + clipped_text(item.content, FILE_CHUNK_LIMIT)
@@ -830,6 +844,8 @@ async def _read_file_body(
                 "token_count": item.token_count,
                 "excerpt": _excerpt(item.content),
                 "content": clip(item.content, FILE_CHUNK_LIMIT),
+                "page_start": item.page_start,
+                "page_end": item.page_end,
             }
             for item in result.chunks
         ],
@@ -931,6 +947,8 @@ async def _image_rendition(
 async def _grep_file(
     args: ReadFileArgs,
     services: AgentToolServices,
+    *,
+    pages: bool = True,
 ) -> tuple[str, dict[str, Any]]:
     """List the chunks of one owned file that contain ``args.grep`` literally."""
     assert args.grep is not None
@@ -940,7 +958,14 @@ async def _grep_file(
         limit=GREP_MAX_MATCHES,
     )
     rendered = [
-        _open("match", {"chunk": hit.chunk, "count": hit.match_count})
+        _open(
+            "match",
+            {
+                "chunk": hit.chunk,
+                "count": hit.match_count,
+                **(page_attributes(hit.page_start, hit.page_end) if pages else {}),
+            },
+        )
         + "".join(_open("term") + xml_text(term) + _close("term") for term in hit.terms)
         + _open("snippet")
         + xml_text(hit.snippet)
@@ -990,6 +1015,8 @@ async def _grep_file(
                 "terms": hit.terms,
                 "excerpt": _excerpt(hit.snippet),
                 "viewer_url": _file_viewer_url(result.file_id, hit.chunk),
+                "page_start": hit.page_start,
+                "page_end": hit.page_end,
             }
             for hit in result.matches
         ],
@@ -2117,6 +2144,15 @@ def _file_viewer_url(file_id: int, chunk: int | None = None) -> str:
     if chunk is not None:
         url += f"?chunk={chunk}"
     return url
+
+
+def page_attributes(page_start: int | None, page_end: int | None) -> dict[str, object]:
+    """The page attribute of a file result: ``page="N"``, ``pages="N-M"``, or none."""
+    if page_start is None or page_end is None:
+        return {}
+    if page_start == page_end:
+        return {"page": page_start}
+    return {"pages": f"{page_start}-{page_end}"}
 
 
 def _memory_viewer_url(memory_id: int) -> str:

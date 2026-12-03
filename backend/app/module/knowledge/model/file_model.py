@@ -11,6 +11,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -82,6 +83,10 @@ class FileModel(Base):
             "OR char_length(btrim(vision_description_language)) BETWEEN 1 AND 80",
             name="vision_description_language_length",
         ),
+        CheckConstraint(
+            "page_index_version IS NULL OR page_index_version >= 1",
+            name="page_index_version_positive",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -126,6 +131,11 @@ class FileModel(Base):
     # A key different from the global ``file_index_config`` marks the file's
     # index out of date until its owner rebuilds it.
     chunk_profile: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    # The page mapper version (``page_span_domain.PAGE_INDEX_VERSION``) this
+    # version's chunks were cut with. NULL means the chunks predate page
+    # numbers; ``apsor-archive reindex-pages`` re-ingests such PDF, DOCX, and
+    # PPTX files so their chunks gain pages.
+    page_index_version: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
