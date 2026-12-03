@@ -15,6 +15,7 @@ from app.shared.file_grep import (
     GREP_MIN_CHARS,
     parse_grep_terms,
 )
+from app.shared.text_edit_limits import TEXT_EDIT_ARG_MAX_CHARS
 
 
 class _ToolArgs(BaseModel):
@@ -352,6 +353,34 @@ class PresentResourceArgs(_ToolArgs):
         default=None,
         ge=1,
         description="For a file: the 1-based chunk the viewer opens at.",
+    )
+
+
+class TextEditArgs(_ToolArgs):
+    """Arguments for creating or editing one plain-text File Library file."""
+
+    path: str = Field(
+        min_length=2,
+        max_length=1024,
+        description=(
+            "File Library path of the file: folders and file name, starting with '/', "
+            "for example /Notes/plan.md."
+        ),
+    )
+    old_str: str = Field(
+        default="",
+        max_length=TEXT_EDIT_ARG_MAX_CHARS,
+        description=(
+            "The exact text to replace; it must occur exactly once in the current "
+            "file. Empty only to create a new file."
+        ),
+    )
+    new_str: str = Field(
+        max_length=TEXT_EDIT_ARG_MAX_CHARS,
+        description=(
+            "The replacement text, or the whole content of a new file. May be empty "
+            "to delete old_str."
+        ),
     )
 
 

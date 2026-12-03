@@ -390,7 +390,8 @@ browsing, selected explicitly with `view=list`.
   the current folder surface. The upload uses the same intake path, extension
   allowlist, and server limits as the upload dialog: 10 MB per uploaded file
   and `.md`, `.markdown`, `.txt`, `.csv`, `.json`, `.jsonl`, `.toml`, `.ini`,
-  `.env`, `.log`, `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.xls`, `.xlsm`, `.ods`,
+  `.env`, `.log`, `.html`, `.htm`, `.svg`, `.xml`, `.css`, `.js`, `.yaml`,
+  `.yml`, `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.xls`, `.xlsm`, `.ods`,
   `.jpg`, `.jpeg`, `.png`, or `.webp`. The dialog also supports a 2 MB
   plain-text creation. Dropped files are never opened or executed.
 - **Clipboard paste** uploads files through the same intake path. When the
@@ -713,6 +714,38 @@ with **Load more entries**. It also returns `last_page_context_key`, read from t
 entry log rather than from browser storage, so a reloaded conversation still
 knows which page snapshot was attached last.
 
+#### Writing text files (`text_edit`)
+
+From `archive-tools-v32` the agent can write plain-text files in your archive
+with `text_edit(path, old_str, new_str)`; the tool description is the single
+source of truth for its arguments. It runs without an approval step, because
+every write is a new, revertible file version (the earlier one stays in the
+version history) and the card shows the result immediately.
+
+- A missing file with an empty `old_str` is created with `new_str`; missing
+  folders are created with it.
+- A missing file with a non-empty `old_str` fails with "file not found" and
+  lists up to five similar paths.
+- An existing file with a non-empty `old_str` replaces it once. The text must
+  occur exactly once; the error says whether it matched zero times (quoting
+  the nearest current text verbatim) or N times.
+- An existing file with an empty `old_str` is refused, so a file is never
+  blindly overwritten.
+
+Only `.md`, `.markdown`, `.txt`, `.csv`, `.json`, `.jsonl`, `.toml`, `.ini`,
+`.log`, `.html`, `.htm`, `.svg`, `.xml`, `.css`, `.js`, `.yaml`, and `.yml`
+files are writable (never `.env`), the current original must be strict UTF-8
+without NUL bytes, and the result is capped at 512 KiB. The write goes through
+the same durable ingestion job as `POST /api/v1/files/text`, so the bytes land
+in the configured storage backend, the file is re-chunked and re-embedded, and
+every step runs under the caller's RLS context. Writes to one path are
+serialized: a transaction-scoped advisory lock plus the one-active-job-per-path
+rule make a second edit wait for the first. The tool waits up to 60 seconds for
+the job and returns the file id, path, size, and a viewer card like
+`read_file show_user_file=true`; if indexing takes longer it returns
+`status="indexing"` without a card. Conversations frozen on an earlier tools
+version never see or run the tool.
+
 #### Compaction and clearing
 
 When `auto_compaction_enabled` is true and the estimated active context exceeds
@@ -954,7 +987,8 @@ model's active context.
 
 The UI uses the generated Orval hooks for conversation metadata and lifecycle,
 and a small `agent-stream.ts` client for `text/event-stream` because generated
-hooks resolve normal JSON responses. Markdown is rendered with `skipHtml`;
+hooks resolve normal JSON responses. Markdown is rendered with `skipHtml` and
+KaTeX math (see the viewer section);
 citations resolve to File Library previews or memory readers. Saved questions
 remain available at `/questions` for later agent turns.
 
@@ -1029,6 +1063,7 @@ File Library and Memory reader rather than adding a second rendering path.
 | `read_path` | Folder branch map that opens a folder or file directly |
 | `read_memory` | Pressed-leaf memory chain with supersession neighbours |
 | `save_memory` | Wax-seal receipt with status, memory id, and superseded ids |
+| `text_edit` | Created or edited file with size, version, the replaced and new text, and the embedded viewer; an error shows the exact current text |
 | `present_resource` | Display stand that embeds the file or memory viewer |
 
 Every panel provides loading, empty, error, and success states. Tool result
@@ -1065,13 +1100,29 @@ Timeline dialog and keeps any `supersedes` ids.
 | PPTX | `pptxviewjs` Canvas renderer with slide navigation and keyboard arrows |
 | Spreadsheet (XLSX/XLS/XLSM/ODS) | lazy SheetJS grid with sheet tabs, hidden-sheet markers, sticky headers and a bounded 500 × 50 preview |
 | Image | native image with the standard file content endpoint |
-| Text / JSON / Markdown / CSV | archive sheet with wrap/copy/download, pretty JSON, GFM Markdown |
+| Text / JSON / Markdown / CSV | archive sheet with wrap/copy/download, pretty JSON, GFM Markdown with KaTeX math and a rendered/source toggle |
+| HTML / SVG | sandboxed, network-less `srcdoc` frame with a rendered/source toggle (see `security.md`) |
 | Memory | pressed-record memory leaf with lineage and trace link |
 
 A cited PDF, PPTX, or DOCX opens at the cited chunk's page or slide (DOCX pages
 follow Word's last layout, so the jump is best effort); a file citation chip
 and the Citations tab label the passage "p. N" or "pp. N–M". A chunk without a
 page opens the viewer where it always did.
+
+Markdown in the file viewer, the Markdown editor preview, chat answers, and the
+agent inspector renders TeX math with KaTeX: inline `$…$` or `\(…\)`, and
+display `$$…$$` or `\[…\]` (a `math` code fence works too). A single `$`
+counts as math only under Pandoc's rule (a non-space after the opening `$`, a
+non-space before the closing `$`, and no digit right after it), so prices such
+as "$5 and $10" stay text; write `\$` for a literal dollar. Code spans and
+fenced code are never touched, and a `\[` inside running text stays an
+escaped bracket. KaTeX runs without trusted commands (`\href`, `\url`,
+`\htmlClass`, and similar are refused), with bounded sizes and macro
+expansion, and a formula it cannot parse (including one still streaming)
+shows its source in a muted color instead of breaking the message. KaTeX, its
+stylesheet, and its fonts are bundled and load on demand the first time a
+document contains math. File Library and chat-card thumbnails keep math as
+plain text.
 
 `GET /api/v1/files/{file_id}/content` serves originals inline with `nosniff`, a
 sandboxing CSP, ETag/Last-Modified, and single-range HTTP Range support

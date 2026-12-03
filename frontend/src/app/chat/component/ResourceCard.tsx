@@ -184,6 +184,11 @@ const TEXT_BADGES: Readonly<Record<string, string>> = {
   ".ini": "INI",
   ".env": "ENV",
   ".log": "LOG",
+  ".xml": "XML",
+  ".css": "CSS",
+  ".js": "JS",
+  ".yaml": "YAML",
+  ".yml": "YML",
 };
 
 /**

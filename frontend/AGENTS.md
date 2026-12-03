@@ -45,6 +45,7 @@ It does not own backend behavior, database migrations, API schemas, or deploymen
 - `src/app/accounts/page.tsx` — root-only account directory, usage cards, impersonation action, and one-time temporary-password dialogs.
 - `src/app/settings/component/settings-sections.ts` — role-filtered Settings tab registry.
 - `src/app/viewer/component/viewer-utils.ts` — deliberate text/binary viewer fetch exception; URLs still come from generated helpers.
+- `src/app/component/markdown/useMarkdownMath.ts` — the one math setup for every `ReactMarkdown` renderer: normalizes delimiters with `src/lib/markdown-math.ts` and lazy-loads `remark-math`, `rehype-katex`, and the KaTeX stylesheet/fonts (`math-plugins.ts`) only when a document contains math. Options live in `math-config.ts` (`singleDollarTextMath: false`, `trust: false`, bounded `maxSize`/`maxExpand`).
 - `scripts/check-i18n.ts` — locale key-parity check against English.
 - `scripts/check-boundaries.ts` — cross-workspace import check for `src/app/`.
 - `scripts/copy-pdfjs-assets.mjs` — copies the PDF.js CMaps and standard fonts into `public/pdfjs/`.
@@ -61,6 +62,8 @@ It does not own backend behavior, database migrations, API schemas, or deploymen
 - All interface copy goes through `src/app/i18n`; add keys to English and both Chinese locales. Never hardcode user-facing labels, ARIA text, toasts, or errors.
 - Every workspace owns its `page.tsx`, `component/`, `hook/`, and page CSS. Only reusable primitives belong in `src/app/component/`.
 - Prefer the design tokens and shared primitives in `src/styles/` and `src/app/component/`. Do not add a second styling system.
+- HTML and SVG files render only through `viewer/component/SandboxedFrame.tsx`: `sandbox="allow-scripts"` alone, a `srcdoc` built by `buildSandboxedSrcdoc` whose first head element is the fetch-blocking CSP meta, and `readFrameHeight` as the only accepted message (frame's own `source`, exact `{type: "apsor-frame-height", height}` shape, clamped). Never add `allow-same-origin`, `allow-popups`, `allow-forms`, or `allow-top-navigation` to it, never load an original into an `<img>`/`<object>`/frame `src`, and never frame indexed chunks; cards and thumbnails show these files as text. The server sends `frame-src 'self'` on the app document so the frame cannot navigate away.
+- A new `ReactMarkdown` surface keeps `skipHtml`, passes a module-level `remarkPlugins` array through `useMarkdownMath`, and never imports `katex`, `remark-math`, or `rehype-katex` directly, so KaTeX stays out of the main bundle.
 - Keep TypeScript strict: no `any`, use type-only imports, and preserve the security and sanitization lint rules.
 - Never hand-edit `dist/`; the Docker build rebuilds it from source. Run `bun run build` only when you need a local preview.
 - Unit tests are colocated `*.test.ts` files that import `bun:test` behind the standard `// @ts-expect-error` header; run them with `bun run test`. Do not add a separate `tests/` tree.

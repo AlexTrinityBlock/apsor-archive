@@ -173,6 +173,7 @@ from app.module.knowledge.service.search_service import SearchService
 from app.module.knowledge.service.stats_service import StatsService
 from app.module.knowledge.service.story_memory_service import StoryMemoryService
 from app.module.knowledge.service.summary_service import SummaryService
+from app.module.knowledge.service.text_edit_service import TextEditService, TextEditTools
 from app.module.knowledge.service.thumbnail_backfill import FileThumbnailBackfill
 from app.module.knowledge.service.timeline_service import TimelineService
 
@@ -945,6 +946,34 @@ async def build_ingest_job_service(
         file_service=await build_file_service(state, session, user_id=user_id),
         max_attempts=settings.ingest_job_max_attempts,
         notifier=get_job_notifier(state),
+    )
+
+
+def build_text_edit_service(
+    state: State,
+    database: Database,
+    *,
+    user_id: int,
+    role: str,
+) -> TextEditService:
+    """Compose the agent's ``text_edit`` writer for one owner.
+
+    It opens its own short ``user_session`` transactions (the enqueue must be
+    committed before the worker can publish it), and in each builds the same
+    file and ingestion-queue services a text upload uses.
+    """
+
+    async def tools(session: AsyncSession) -> TextEditTools:
+        jobs = await build_ingest_job_service(state, session, user_id=user_id)
+        return TextEditTools(files=jobs.file_service, jobs=jobs)
+
+    # Test seam: ``app.state.text_edit_sleep`` replaces the poll sleep, so a
+    # test can drain the ingestion worker while the tool waits.
+    sleep = getattr(state, "text_edit_sleep", None) or asyncio.sleep
+    return TextEditService(
+        session_scope=lambda: database.user_session(user_id, role),
+        tools=tools,
+        sleep=sleep,
     )
 
 

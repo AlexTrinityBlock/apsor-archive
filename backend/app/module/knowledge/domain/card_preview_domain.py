@@ -24,7 +24,26 @@ from app.module.knowledge.domain.spreadsheet_domain import SPREADSHEET_EXTENSION
 # Text files shown as live text. ``.env`` values are masked exactly like its
 # snapshot thumbnail, so a preview never shows a secret.
 CARD_TEXT_EXTENSIONS = frozenset(
-    {".md", ".markdown", ".txt", ".json", ".jsonl", ".toml", ".ini", ".log", ".env"}
+    {
+        ".md",
+        ".markdown",
+        ".txt",
+        ".json",
+        ".jsonl",
+        ".toml",
+        ".ini",
+        ".log",
+        ".env",
+        # Markup and source files preview as their source text, never rendered.
+        ".html",
+        ".htm",
+        ".svg",
+        ".xml",
+        ".css",
+        ".js",
+        ".yaml",
+        ".yml",
+    }
 )
 CARD_MARKDOWN_EXTENSIONS = frozenset({".md", ".markdown"})
 CARD_DELIMITED_EXTENSIONS: dict[str, str] = {".csv": ",", ".tsv": "\t"}

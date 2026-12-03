@@ -28,6 +28,7 @@
     "chart.js": "^4",
     "docx-preview": "0.4.1",
     "jszip": "^3.10.1",
+    "katex": "0.19.1",
     "lucide-react": "^1.61.0",
     "pdfjs-dist": "6.3.289",
     "plotly.js-dist-min": "^4.3.0",
@@ -38,14 +39,17 @@
     "react-pdf": "11.0.0",
     "react-router-dom": "^7.18.4",
     "react-zoom-pan-pinch": "4.2.0",
+    "rehype-katex": "7.0.1",
     "remark-breaks": "^4.0.0",
     "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "overrides": {
     "fast-uri": "^3.1.9",
     "undici": "^7.30.1",
-    "minimatch": "^11.0.1"
+    "minimatch": "^11.0.1",
+    "katex": "0.19.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

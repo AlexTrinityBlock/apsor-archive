@@ -399,6 +399,15 @@ class IngestJobService:
             raise IngestJobNotFoundError(job_id)
         return _to_schema(job)
 
+    async def active_job_for_path(self, path: str) -> IngestJobSchema | None:
+        """This owner's queued or running job for a normalized path, if any."""
+        job = await self.repository.active_for_path(path)
+        return _to_schema(job) if job is not None else None
+
+    async def lock_path(self, path: str) -> None:
+        """Serialize writers of one normalized path until the transaction ends."""
+        await self.repository.lock_path(path)
+
     async def enqueue_reingest(
         self,
         file_id: int,

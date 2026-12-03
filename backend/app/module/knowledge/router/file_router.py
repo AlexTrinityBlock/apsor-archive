@@ -553,6 +553,10 @@ async def download_file(
         headers={
             "Content-Disposition": content_disposition("attachment", original.file_name),
             "X-Content-Type-Options": "nosniff",
+            # Defense in depth for HTML/SVG originals: if a browser ever renders
+            # the attachment instead of saving it, it runs in an opaque,
+            # script-less sandbox and loads nothing.
+            "Content-Security-Policy": "default-src 'none'; sandbox",
         },
     )
 

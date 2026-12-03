@@ -2348,3 +2348,21 @@
   align-items: center;
   gap: 4px;
 }
+
+/* text_edit: the replaced and new text, then the written file. */
+.pi-text-edit {
+  display: grid;
+  gap: 12px;
+}
+
+.pi-text-edit__change {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pi-text-edit__change .viewer-pre {
+  max-height: 240px;
+  margin: 0;
+  overflow: auto;
+}

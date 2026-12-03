@@ -683,6 +683,19 @@ export const chat = {
       nothing: "nothing",
       openLeaf: "Open the pressed leaf",
     },
+    textEdit: {
+      liveDetail: "Writing the file and waiting for it to be indexed.",
+      created: "File created",
+      edited: "File edited",
+      size: "Size",
+      version: "Version",
+      oldStr: "Replaced text",
+      newStr: "New text",
+      currentText: "Exact current text",
+      indexingTitle: "Still indexing",
+      indexingDetail:
+        "The new content is saved and queued; the file appears in the library when indexing finishes.",
+    },
     present: {
       liveDetail:
         "Carrying the resource to the presentation stage.",

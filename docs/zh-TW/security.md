@@ -71,6 +71,31 @@
   `skipHtml`；DOCX 預覽會在停用指令碼的沙箱中執行，PPTX 投影片則繪製到本機
 canvas。UI 永遠不會使用
   `dangerouslySetInnerHTML`。
+- **HTML 與 SVG 預覽**會執行檔案本身的標記（包括指令碼），並以各自獨立的
+  多層防護隔離：
+  1. iframe 只有 `sandbox="allow-scripts"`，因此頁面具有不透明來源：它無法
+     讀取應用程式的 cookie、儲存空間、DOM 或 API，也無法提交表單、開啟彈出
+     視窗或導覽頂層視窗；
+  2. `srcdoc` 文件的第一個 `<head>` 元素是政策
+     `default-src 'none'; script-src 'unsafe-inline'; style-src
+     'unsafe-inline'; img-src data: blob:`（再加上 `data:` 字型與媒體），因此
+     它無法從網路載入任何東西。檔案稍後加入的政策只能增加限制，因為請求必須
+     通過每一條政策；
+  3. 只有一個訊息通道：應用程式只接受來自該框架自身視窗的
+     `{type: "apsor-frame-height", height: number}`，高度限制在 80–20,000 px，
+     其他一律忽略；
+  4. 應用程式文件附帶 `Content-Security-Policy: frame-src 'self'`，因此框架
+     無法（透過指令碼、連結或 meta refresh）把自己導覽到其他網站並在 URL 中
+     夾帶資料。
+  殘餘風險：沙盒中的指令碼仍可消耗 CPU，且並非每個瀏覽器的 WebRTC 都受 CSP
+  管制，因此惡意頁面可能嘗試藉此向外傳訊；它能洩漏的只有檔案本身的內容。
+  未來可選擇從獨立的使用者內容網域（例如 `usercontent.archive.example.com`）
+  提供預覽，讓即使沙盒被突破也只會落在另一個來源。HTML 檔案的索引分塊永遠
+  不會被放進框架，檔案庫卡片、縮圖與聊天卡片只以文字顯示 HTML 與 SVG。
+- 原始檔永遠不會在應用程式來源上執行。`/content` 會送出 `nosniff`，並對 PDF
+  以外的所有類型送出 `default-src 'none'; img-src data:; style-src
+  'unsafe-inline'; sandbox`；`/download` 會送出附件 disposition、`nosniff` 與
+  `default-src 'none'; sandbox`，因此直接開啟的 HTML 或 SVG 原始檔不會有作用。
 - DeepSeek 金鑰位於 `.secrets/deepseek.env` 或環境中。它永遠不會被
   記錄、傳回或提交。從設定頁儲存的金鑰會在 PostgreSQL 中加密，且只會
   以四字元提示傳回。

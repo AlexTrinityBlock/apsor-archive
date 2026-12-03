@@ -215,6 +215,18 @@ TEXT_EXTENSIONS = {
     ".ini",
     ".env",
     ".log",
+    # Markup, style, script, and config sources are stored and indexed as
+    # plain text. HTML and SVG are never rendered same-origin: the inline
+    # content endpoint sends a sandbox CSP and the viewer uses a sandboxed,
+    # network-less srcdoc frame (docs/security.md).
+    ".html",
+    ".htm",
+    ".svg",
+    ".xml",
+    ".css",
+    ".js",
+    ".yaml",
+    ".yml",
 }
 ALLOWED_EXTENSIONS = TEXT_EXTENSIONS | DOCUMENT_EXTENSIONS | IMAGE_EXTENSIONS
 
@@ -2703,6 +2715,30 @@ class FileService:
     async def is_path_occupied(self, path: str) -> bool:
         """Whether a folder or a current file already sits at ``path``."""
         return await self._target_is_occupied(path)
+
+    async def current_file_at(self, path: str) -> FileSchema | None:
+        """The owner's current, non-deleted file at a normalized path, if any."""
+        file = await self.file_repository.get_current_by_path(path)
+        return await self._file_schema(file) if file is not None else None
+
+    async def is_folder(self, path: str) -> bool:
+        """Whether the owner has a folder at a normalized path."""
+        return await self.folder_repository.get_by_path(path) is not None
+
+    async def similar_file_paths(self, path: str, *, limit: int) -> list[str]:
+        """Current file paths that look like ``path`` (by its file name), best first."""
+        query = file_name(path)[:120]
+        files = await self.file_repository.search_paths("/", query, limit)
+        return [file.raw_file_path for file in files]
+
+    async def read_original_head(self, file_id: int, limit: int) -> tuple[bytes, bool]:
+        """The first ``limit`` bytes of an owned file's original and whether more follow.
+
+        Raises ``file_content_unavailable`` for a legacy row without a stored
+        original.
+        """
+        original = await self.get_original(file_id)
+        return await self._original_head(original, limit)
 
     async def open_stored_original(self, file: FileModel) -> ByteStream:
         """Open the stored original of a row the caller has already authorized.

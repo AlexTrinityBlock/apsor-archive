@@ -657,6 +657,18 @@ export const chat = {
       nothing: "無",
       openLeaf: "開啟壓葉",
     },
+    textEdit: {
+      liveDetail: "正在寫入檔案並等待索引完成。",
+      created: "已建立檔案",
+      edited: "已編輯檔案",
+      size: "大小",
+      version: "版本",
+      oldStr: "被取代的文字",
+      newStr: "新文字",
+      currentText: "目前的確切文字",
+      indexingTitle: "仍在建立索引",
+      indexingDetail: "新內容已儲存並排入佇列；索引完成後，檔案就會出現在檔案庫中。",
+    },
     present: {
       liveDetail: "正在把資源帶到展示臺。",
       errorTitle: "無法展示這個資源",

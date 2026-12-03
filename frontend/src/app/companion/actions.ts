@@ -93,6 +93,7 @@ const TOOL_ACTIONS: Readonly<Record<string, CompanionAction>> = {
   read_timeline: "reading",
   history_message: "reading",
   save_memory: "writing",
+  text_edit: "writing",
   calculate: "calculating",
   render_plot: "calculating",
   web_search: "browsing",

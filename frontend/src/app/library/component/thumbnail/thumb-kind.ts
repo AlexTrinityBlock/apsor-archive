@@ -30,6 +30,15 @@ const TEXT_EXTENSIONS = new Set([
   ".toml",
   ".ini",
   ".env",
+  // Markup and source files show their first lines as text, never rendered.
+  ".html",
+  ".htm",
+  ".svg",
+  ".xml",
+  ".css",
+  ".js",
+  ".yaml",
+  ".yml",
 ]);
 
 /**
