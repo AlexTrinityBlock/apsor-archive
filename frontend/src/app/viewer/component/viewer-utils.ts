@@ -19,6 +19,8 @@ export type ViewerKind =
   | "pptx"
   | "image"
   | "markdown"
+  | "html"
+  | "svg"
   | "json"
   | "csv"
   | "spreadsheet"
@@ -133,6 +135,19 @@ export function classifyFile(
   ) {
     return "pptx";
   }
+  // SVG is markup that can carry scripts: it gets the sandboxed frame, never
+  // an <img> of the same-origin original or the image viewer.
+  if (extension === ".svg" || mime === "image/svg+xml") {
+    return "svg";
+  }
+  if (
+    extension === ".html" ||
+    extension === ".htm" ||
+    mime === "text/html" ||
+    mime === "application/xhtml+xml"
+  ) {
+    return "html";
+  }
   if (
     mime.startsWith("image/") ||
     [".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"].includes(extension)
@@ -159,7 +174,19 @@ export function classifyFile(
   }
   if (
     mime.startsWith("text/") ||
-    [".txt", ".log", ".jsonl", ".toml", ".ini", ".env"].includes(extension)
+    [
+      ".txt",
+      ".log",
+      ".jsonl",
+      ".toml",
+      ".ini",
+      ".env",
+      ".xml",
+      ".css",
+      ".js",
+      ".yaml",
+      ".yml",
+    ].includes(extension)
   ) {
     return "text";
   }
@@ -179,6 +206,10 @@ export function kindLabel(kind: ViewerKind, t: Translate): string {
       return t("library.viewer.kind.image");
     case "markdown":
       return t("library.viewer.kind.markdown");
+    case "html":
+      return t("library.viewer.kind.html");
+    case "svg":
+      return t("library.viewer.kind.svg");
     case "json":
       return t("library.viewer.kind.json");
     case "csv":
@@ -192,12 +223,25 @@ export function kindLabel(kind: ViewerKind, t: Translate): string {
   }
 }
 
+export type TextMode = "markdown" | "html" | "svg" | "json" | "csv" | "text";
+
 /** Which text sheet mode a file needs. */
-export function textMode(kind: ViewerKind): "markdown" | "json" | "csv" | "text" {
-  if (kind === "markdown" || kind === "json" || kind === "csv") {
+export function textMode(kind: ViewerKind): TextMode {
+  if (
+    kind === "markdown" ||
+    kind === "html" ||
+    kind === "svg" ||
+    kind === "json" ||
+    kind === "csv"
+  ) {
     return kind;
   }
   return "text";
+}
+
+/** Modes with a rendered view beside the plain source. */
+export function hasRenderedView(mode: TextMode): mode is "markdown" | "html" | "svg" {
+  return mode === "markdown" || mode === "html" || mode === "svg";
 }
 
 /** Parse a route id without accepting zero, negatives, or suffixes. */

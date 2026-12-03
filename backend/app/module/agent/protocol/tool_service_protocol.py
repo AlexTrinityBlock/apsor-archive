@@ -23,6 +23,7 @@ from app.module.knowledge.schema.file_schema import (
     FilePageLocationSchema,
     FileSchema,
     PathListingSchema,
+    TextEditResultSchema,
 )
 from app.module.knowledge.schema.memory_schema import (
     MemoryReadSchema,
@@ -81,6 +82,17 @@ class FileToolServiceProtocol(Protocol):
         path_depth: int,
         fuzzy_search: str | None,
     ) -> PathListingSchema: ...
+
+
+class TextEditToolServiceProtocol(Protocol):
+    """Create or edit one plain-text file of the owner's File Library.
+
+    The implementation stores the content through the storage router, queues
+    the ordinary durable text ingestion job, and waits a bounded time for the
+    worker to publish it, all in the owner's RLS-scoped sessions.
+    """
+
+    async def edit(self, path: str, old_str: str, new_str: str) -> TextEditResultSchema: ...
 
 
 class MemoryToolServiceProtocol(Protocol):
@@ -251,6 +263,10 @@ class AgentToolServices:
     web_sources: WebSourceRegistryProtocol | None = None
     # Owner-scoped reader of archive image bytes for read_file on an image.
     image_reader: ToolImageReaderProtocol | None = None
+    # The owner's text_edit writer (archive-tools-v32); it opens its own short
+    # owner-scoped sessions because the queued job must commit before the
+    # worker can publish it.
+    text_edit: TextEditToolServiceProtocol | None = None
     # The archive's configured number of file passages per search
     # (``file_index_config``); ``None`` falls back to the per-kind default.
     file_search_top_k: int | None = None

@@ -6,6 +6,7 @@ import { ReadFilePanel } from "./ReadFilePanel";
 import { ReadPathPanel } from "./ReadPathPanel";
 import { ReadTimelinePanel } from "./ReadTimelinePanel";
 import { SearchKnowledgePanel } from "./SearchKnowledgePanel";
+import { TextEditPanel } from "./TextEditPanel";
 import { WebFetchPanel, WebSearchPanel } from "./WebPanels";
 import { useI18n } from "../../../i18n";
 import type { PanelProps } from "./common";
@@ -29,6 +30,10 @@ function UnknownToolPanel({ item }: PanelProps) {
  * than pretending it has a manuscript window.
  */
 export function InspectorPanel({ item }: PanelProps) {
+  if (item.tool === "text_edit" && item.kind !== "error") {
+    // Its error view adds the exact current text the tool quoted.
+    return <TextEditPanel item={item} />;
+  }
   if (item.status.toLowerCase() === "error" || item.kind === "error") {
     return <ToolErrorPanel item={item} />;
   }

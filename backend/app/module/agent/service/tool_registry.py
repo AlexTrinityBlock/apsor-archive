@@ -50,6 +50,7 @@ from app.module.agent.domain.tool_args import (
     SaveMemoryArgs,
     SearchKnowledgeArgs,
     SearchKnowledgeScopedArgs,
+    TextEditArgs,
     WebFetchArgs,
     WebSearchArgs,
 )
@@ -63,6 +64,7 @@ from app.module.agent.domain.tool_catalog import (
     page_numbers_offered,
     read_file_images_offered,
     self_timeline_paged,
+    text_edit_offered,
     tool_catalog,
 )
 from app.module.agent.domain.tool_image_domain import (
@@ -86,6 +88,7 @@ from app.module.agent.exception.domain_error import (
     AgentCompanionUnavailableError,
     AgentError,
     AgentSelfScopeUnavailableError,
+    AgentTextEditUnavailableError,
 )
 from app.module.agent.protocol.companion_protocol import (
     ContextContribution,
@@ -114,11 +117,13 @@ from app.module.knowledge.exception.domain_error import (
     InvalidChunkWindowError,
     KnowledgeError,
     StoryMemoryReadOnlyError,
+    TextEditNoMatchError,
 )
 from app.module.knowledge.schema.file_schema import (
     FileCardPreviewSchema,
     FilePageLocationSchema,
     FileSchema,
+    TextEditResultSchema,
 )
 from app.module.knowledge.schema.memory_schema import MemorySchema
 from app.module.knowledge.schema.timeline_schema import TimelineEventSchema
@@ -179,6 +184,13 @@ COMPANION_SIGNAL_TOOLS = frozenset(
 # The companion block may use at most this share of a tool result's budget; the
 # archive content keeps the rest, so lore can never crowd evidence out.
 COMPANION_BLOCK_SHARE = 0.4
+TEXT_EDIT_TOOL_NAME = "text_edit"
+# Verbatim current text quoted beside a text_edit "not found" error.
+TEXT_EDIT_NEAREST_LIMIT = 3_000
+TEXT_EDIT_INDEXING_NOTE = (
+    "The content is saved and queued; the File Library shows it as soon as "
+    "indexing finishes. A later text_edit of this file waits for it."
+)
 COMPRESSED_VIEW = "compressed"
 
 _SPECS: dict[str, ToolSpec] = {spec.name: spec for spec in TOOL_SPECS}
@@ -328,6 +340,13 @@ class AgentToolRegistry:
                 READ_FILE_PAGE_UNAVAILABLE,
                 _elapsed_ms(started),
             )
+        if name == TEXT_EDIT_TOOL_NAME and not text_edit_offered(tools_version):
+            return _error(
+                name,
+                "tool_unavailable",
+                f"Tool {name!r} is not available in this conversation.",
+                _elapsed_ms(started),
+            )
         if (
             spec.requires_confirmation
             and not approved
@@ -369,6 +388,8 @@ class AgentToolRegistry:
                 str(exc),
                 _elapsed_ms(started),
             )
+        except TextEditNoMatchError as exc:
+            return _text_edit_no_match(name, exc, _elapsed_ms(started))
         except (KnowledgeError, AgentError) as exc:
             return _error(
                 name,
@@ -528,6 +549,8 @@ async def _dispatch(
         return await _history_message(args, services)
     if name == "save_memory" and isinstance(args, SaveMemoryArgs):
         return await _save_memory(args, services)
+    if name == TEXT_EDIT_TOOL_NAME and isinstance(args, TextEditArgs):
+        return await _text_edit(args, services)
     if name == "present_resource" and isinstance(args, PresentResourceArgs):
         return await _present_resource(args, services)
     if name == "calculate" and isinstance(args, CalculateArgs):
@@ -1710,6 +1733,80 @@ async def _save_memory(
         "supersedes": [item.memory_id for item in result.deprecated],
     }
     return content, data, None
+
+
+async def _text_edit(
+    args: TextEditArgs,
+    services: AgentToolServices,
+) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
+    """Create or edit one plain-text file and show the new version as a card.
+
+    The writer stores the content, queues the ordinary durable text ingestion
+    job, and waits a bounded time for it; every step runs in the owner's own
+    RLS-scoped sessions, so another account's files are never visible.
+    """
+    if services.text_edit is None:
+        raise AgentTextEditUnavailableError()
+    result = await services.text_edit.edit(args.path, args.old_str, args.new_str)
+    return _text_edit_result(result)
+
+
+def _text_edit_result(
+    result: TextEditResultSchema,
+) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
+    file = result.file
+    values = {
+        "action": result.action,
+        "status": result.status,
+        "path": result.path,
+        "file_id": file.id if file is not None else None,
+        "version": file.version if file is not None else None,
+        "previous_file_id": result.previous_file_id,
+        "size_bytes": result.size_bytes,
+        "job_id": result.job_id,
+    }
+    data: dict[str, Any] = {key: value for key, value in values.items() if value is not None}
+    if result.status != "ready" or file is None:
+        content = (
+            _empty("text_edit", values)
+            + _open("indexing")
+            + xml_text(TEXT_EDIT_INDEXING_NOTE)
+            + _close("indexing")
+        )
+        return content, data, None
+    resource = _file_resource(
+        file,
+        None,
+        preview=result.preview,
+        live_preview=True,
+    )
+    content = _empty("text_edit", values) + _shown_element(resource)
+    if result.snippet is not None:
+        content += _open("edited_lines") + clipped_text(result.snippet, TEXT_EDIT_NEAREST_LIMIT)
+        content += _close("edited_lines")
+        data["snippet"] = clip(result.snippet, TEXT_EDIT_NEAREST_LIMIT)
+    data["viewer_url"] = resource["viewer_url"]
+    data["resource"] = resource
+    return content, data, resource
+
+
+def _text_edit_no_match(name: str, exc: TextEditNoMatchError, duration_ms: int) -> ToolOutcome:
+    """The ordinary error plus the verbatim current text old_str probably meant."""
+    outcome = _error(name, _exception_code(exc), str(exc), duration_ms)
+    if exc.nearest is None:
+        return outcome
+    match = "whitespace_insensitive" if exc.whitespace_only else "similar_lines"
+    quoted = (
+        _open("current_text", {"match": match})
+        + clipped_text(exc.nearest, TEXT_EDIT_NEAREST_LIMIT)
+        + _close("current_text")
+    )
+    return ToolOutcome(
+        content=outcome.content + quoted,
+        data={**outcome.data, "current_text": clip(exc.nearest, TEXT_EDIT_NEAREST_LIMIT)},
+        status=outcome.status,
+        error_code=outcome.error_code,
+    )
 
 
 def _shown_file_excerpt(data: Mapping[str, Any]) -> str | None:

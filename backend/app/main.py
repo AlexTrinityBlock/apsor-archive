@@ -252,6 +252,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
+# The app document's only policy. The viewer shows HTML and SVG files in
+# sandboxed ``srcdoc`` frames whose own meta policy blocks every fetch, but a
+# sandboxed frame may still navigate itself (a script, a link, or a meta
+# refresh) and carry data off in the URL. ``frame-src`` is enforced against the
+# embedding document for every navigation of its frames, so nested frames may
+# only load this origin. ``about:srcdoc`` documents are not fetched and stay
+# allowed (the DOCX viewer and thumbnails use them too).
+SPA_CONTENT_SECURITY_POLICY = "frame-src 'self'"
+
 _REVALIDATED_ICONS = frozenset(
     {"favicon.ico", "icon-192.png", "icon-512.png", "apple-touch-icon.png", "site.webmanifest"}
 )
@@ -290,6 +299,7 @@ def _mount_spa(app: FastAPI, directory: Path) -> None:
             headers={
                 "Cache-Control": "no-cache, must-revalidate",
                 "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": SPA_CONTENT_SECURITY_POLICY,
             },
         )
 

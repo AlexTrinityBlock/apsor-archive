@@ -417,3 +417,27 @@ class FileListSchema(BaseModel):
 
     total_results: int
     files: list[PathFileSchema]
+
+
+class TextEditResultSchema(BaseModel):
+    """The outcome of one agent ``text_edit`` call (internal; not an HTTP contract).
+
+    ``status`` is ``ready`` when the durable ingestion job published the new
+    version within the tool's wait (``file`` is then that version and
+    ``preview`` its chat-card preview), or ``indexing`` when the job is still
+    running: the content is stored and queued, and the File Library shows it
+    once the worker publishes it.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    action: Literal["created", "edited"]
+    status: Literal["ready", "indexing"]
+    path: str
+    size_bytes: int
+    job_id: int
+    previous_file_id: int | None = None
+    # The edited lines with a little context, verbatim (``None`` when created).
+    snippet: str | None = None
+    file: FileSchema | None = None
+    preview: FileCardPreviewSchema | None = None

@@ -163,6 +163,8 @@ function rendererFor(file: FileSchema, target: RendererTarget): ReactNode {
         />
       );
     case "markdown":
+    case "html":
+    case "svg":
     case "json":
     case "csv":
     case "text":

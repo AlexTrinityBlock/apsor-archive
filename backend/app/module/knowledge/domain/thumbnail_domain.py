@@ -39,9 +39,27 @@ IMAGE_THUMBNAIL_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
 PDF_THUMBNAIL_EXTENSIONS = frozenset({".pdf"})
 OFFICE_THUMBNAIL_EXTENSIONS = frozenset({".pptx", ".docx", ".xlsx", ".xlsm"})
 OPENDOCUMENT_THUMBNAIL_EXTENSIONS = frozenset({".ods"})
-# Formats rendered as a snapshot (after any embedded preview is tried).
+# Formats rendered as a snapshot (after any embedded preview is tried). Markup
+# and source files (HTML, SVG, XML, CSS, JS, YAML) are drawn as their first
+# lines of text, never rendered.
 TEXT_SNAPSHOT_EXTENSIONS = frozenset(
-    {".txt", ".json", ".jsonl", ".toml", ".ini", ".env", ".log"}
+    {
+        ".txt",
+        ".json",
+        ".jsonl",
+        ".toml",
+        ".ini",
+        ".env",
+        ".log",
+        ".html",
+        ".htm",
+        ".svg",
+        ".xml",
+        ".css",
+        ".js",
+        ".yaml",
+        ".yml",
+    }
 )
 MARKDOWN_SNAPSHOT_EXTENSIONS = frozenset({".md", ".markdown"})
 CSV_SNAPSHOT_EXTENSIONS = frozenset({".csv"})

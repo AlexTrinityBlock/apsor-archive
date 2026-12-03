@@ -18,6 +18,11 @@ class AgentSelfScopeUnavailableError(AgentError):
         )
 
 
+class AgentTextEditUnavailableError(AgentError):
+    def __init__(self) -> None:
+        super().__init__("Writing files is not available in this conversation right now.")
+
+
 class AgentSelfMemoryNotFoundError(AgentError):
     def __init__(self, memory_id: str) -> None:
         super().__init__(

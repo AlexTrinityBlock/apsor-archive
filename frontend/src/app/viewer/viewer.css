@@ -185,6 +185,23 @@
   border-radius: 4px;
 }
 
+.viewer-sheet--framed {
+  display: grid;
+  gap: 12px;
+}
+
+/* An HTML or SVG file in its sandboxed, network-less srcdoc frame. The
+   framed page reports its height; the inline style applies it. */
+.viewer-frame {
+  display: block;
+  width: 100%;
+  min-height: 80px;
+  background: #fff;
+  border: 0;
+  border-radius: 3px;
+  box-shadow: 0 0 0 0.7px rgba(28, 28, 26, 0.14);
+}
+
 .viewer-sheet--table {
   padding: 0;
   overflow: hidden;

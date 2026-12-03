@@ -70,6 +70,31 @@
   使用 `skipHtml`；DOCX 预览在禁用脚本的沙箱中运行，PPTX 幻灯片则绘制到本地
 canvas。UI 从不使用
   `dangerouslySetInnerHTML`。
+- **HTML 与 SVG 预览**会运行文件本身的标记（包括脚本），并以各自独立的
+  多层防护隔离：
+  1. iframe 只有 `sandbox="allow-scripts"`，因此页面具有不透明源：它无法
+     读取应用的 cookie、存储、DOM 或 API，也无法提交表单、打开弹出窗口或
+     导航顶层窗口；
+  2. `srcdoc` 文档的第一个 `<head>` 元素是策略
+     `default-src 'none'; script-src 'unsafe-inline'; style-src
+     'unsafe-inline'; img-src data: blob:`（再加上 `data:` 字体与媒体），因此
+     它无法从网络加载任何东西。文件之后添加的策略只能增加限制，因为请求必须
+     通过每一条策略；
+  3. 只有一个消息通道：应用只接受来自该框架自身窗口的
+     `{type: "apsor-frame-height", height: number}`，高度限制在 80–20,000 px，
+     其他一律忽略；
+  4. 应用文档附带 `Content-Security-Policy: frame-src 'self'`，因此框架
+     无法（通过脚本、链接或 meta refresh）把自己导航到其他网站并在 URL 中
+     携带数据。
+  残余风险：沙盒中的脚本仍可占用 CPU，且并非每个浏览器的 WebRTC 都受 CSP
+  管控，因此恶意页面可能尝试借此向外传递信息；它能泄露的只有文件本身的内容。
+  将来可选择从独立的用户内容域名（例如 `usercontent.archive.example.com`）
+  提供预览，使即使沙盒被突破也只会落在另一个源上。HTML 文件的索引分块永远
+  不会被放进框架，文件库卡片、缩略图和聊天卡片只以文本显示 HTML 与 SVG。
+- 原始文件永远不会在应用源上执行。`/content` 会发送 `nosniff`，并对 PDF
+  以外的所有类型发送 `default-src 'none'; img-src data:; style-src
+  'unsafe-inline'; sandbox`；`/download` 会发送附件 disposition、`nosniff` 和
+  `default-src 'none'; sandbox`，因此直接打开的 HTML 或 SVG 原始文件不会起作用。
 - DeepSeek 密钥位于 `.secrets/deepseek.env` 或环境中。它永远不会被
   记录、返回或提交。从设置页面保存的密钥在 PostgreSQL 中加密，并且
   只作为四字符提示返回。

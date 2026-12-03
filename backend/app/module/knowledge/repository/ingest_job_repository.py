@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TypeVar
 
-from sqlalchemy import Select, and_, exists, func, select, update
+from sqlalchemy import Select, and_, exists, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.knowledge.model.file_model import FileModel
@@ -29,6 +29,8 @@ from app.module.knowledge.model.ingest_job_model import (
 from app.shared.time import utcnow
 
 _Row = TypeVar("_Row")
+# Namespace of the per-path writer lock (``lock_path``).
+_PATH_LOCK_SCOPE = "apsor.file_path_write"
 
 
 @dataclass(frozen=True)
@@ -77,6 +79,32 @@ class IngestJobRepository:
     async def count(self) -> int:
         statement = self._scoped(select(func.count(FileIngestJobModel.id)))
         return int((await self.session.execute(statement)).scalar_one())
+
+    async def active_for_path(self, path: str) -> FileIngestJobModel | None:
+        """This owner's queued or running job for ``path``, if any (at most one)."""
+        if self.user_id is None:
+            raise ValueError("the active job of a path is owner-scoped")
+        statement = self._scoped(
+            select(FileIngestJobModel).where(
+                FileIngestJobModel.path == path,
+                FileIngestJobModel.status.in_(INGEST_ACTIVE_STATUSES),
+            )
+        ).limit(1)
+        return (await self.session.execute(statement)).scalar_one_or_none()
+
+    async def lock_path(self, path: str) -> None:
+        """Serialize writers of one owner's path until this transaction ends.
+
+        A transaction-level advisory lock keyed by owner and path: two
+        concurrent ``text_edit`` calls on the same file read, decide, and
+        enqueue one after the other instead of both editing the same version.
+        """
+        if self.user_id is None:
+            raise ValueError("a path lock is owner-scoped")
+        await self.session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:scope), hashtext(:key))"),
+            {"scope": _PATH_LOCK_SCOPE, "key": f"{self.user_id}:{path}"},
+        )
 
     async def page_reindex_candidates(
         self,

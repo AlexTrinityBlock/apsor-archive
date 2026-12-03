@@ -87,6 +87,7 @@ const TOOL_PHASES: Readonly<Record<string, WorkPhase>> = {
   read_memory: "comparing",
   history_message: "reading",
   save_memory: "saving",
+  text_edit: "saving",
   present_resource: "composing",
 };
 

@@ -414,7 +414,7 @@ export async function waitForIngestedFile(
 }
 
 export const ACCEPTED_FILE_TYPES =
-  ".md,.markdown,.txt,.csv,.json,.jsonl,.toml,.ini,.env,.log,.pdf,.docx,.pptx,.xlsx,.xls,.xlsm,.ods,.jpg,.jpeg,.png,.webp";
+  ".md,.markdown,.txt,.csv,.json,.jsonl,.toml,.ini,.env,.log,.html,.htm,.svg,.xml,.css,.js,.yaml,.yml,.pdf,.docx,.pptx,.xlsx,.xls,.xlsm,.ods,.jpg,.jpeg,.png,.webp";
 
 const ALLOWED_EXTENSIONS = [
   ".md",
@@ -427,6 +427,14 @@ const ALLOWED_EXTENSIONS = [
   ".ini",
   ".env",
   ".log",
+  ".html",
+  ".htm",
+  ".svg",
+  ".xml",
+  ".css",
+  ".js",
+  ".yaml",
+  ".yml",
   ".pdf",
   ".docx",
   ".pptx",
@@ -670,7 +678,7 @@ export function remapArchivePath(
 
 /** The allowed-type hint shared by the intake dialog and the drag-and-drop tray. */
 export const ACCEPTED_FILE_HINT =
-  ".md, .markdown, .txt, .csv, .json, .jsonl, .toml, .ini, .env, .log, .pdf, .docx, .pptx, .xlsx, .xls, .xlsm, .ods, .jpg, .jpeg, .png, .webp";
+  ".md, .markdown, .txt, .csv, .json, .jsonl, .toml, .ini, .env, .log, .html, .htm, .svg, .xml, .css, .js, .yaml, .yml, .pdf, .docx, .pptx, .xlsx, .xls, .xlsm, .ods, .jpg, .jpeg, .png, .webp";
 
 /** The compact type pill shown on file cards. */
 export function fileKindLabel(rawPath: string): string {
