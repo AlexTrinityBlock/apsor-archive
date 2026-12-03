@@ -30,7 +30,8 @@ Every table stores a zero-based `priority` and a partial unique index on
 chain row is the primary and the rest are backups; a request advances to the
 next row only on a provider or transport failure, and the operation fails only
 after every row fails. Chat is different: each account is assigned one exact
-chat row, and an agent turn never fails over to another chat row. Embedding
+chat row per slot, and a call fails over only to that slot's explicit backup
+endpoint, never to another row of the chain. Embedding
 backups must share the primary's model and dimension, since mixing vector
 spaces would corrupt the per-owner index. Deleting a row does not reuse its
 identity id.
@@ -120,7 +121,8 @@ depending on the model. The probe is the validation.
 The endpoint row owns the Fernet-encrypted key. Multiple accounts may share one
 endpoint, and rotating or clearing its key affects every account assigned to it.
 There is no per-user key and no global or environment chat fallback: a missing,
-inactive, disabled, or keyless endpoint fails closed. The auxiliary slot
+inactive, disabled, or keyless endpoint fails closed, and the only fallback is
+the slot's explicit backup endpoint (below). The auxiliary slot
 inherits the primary endpoint and model only when both auxiliary fields are
 `NULL` (the upgrade backfill shape); that inherited work uses the auxiliary
 effort, `low` by default. A stored auxiliary row without a model, or a model
@@ -132,6 +134,57 @@ Saves are probe-gated. The server tests each slot whose connection fingerprint
 browser already pressed **Test**. A budget-only change skips the probe. If a
 probe fails, the request returns `422 model_probe_failed` and writes nothing.
 Deleting an assignment clears both slots and leaves the account unassigned.
+
+#### Backup endpoint per slot
+
+Each slot may also name one optional **backup**: another saved chat endpoint
+(or the same endpoint with a different model) with its own free-text model and
+effort. Root sets it under **Accounts → Model** next to the slot; a set backup
+whose connection changed needs its own **Test**, and the save gate probes it
+exactly like the slot itself (a failure names `primary_backup` or
+`auxiliary_backup` in `422 model_probe_failed`). A backup must name both an
+endpoint and a model, or neither (`422 invalid_model_assignment`). `PUT` is a
+full replacement, so omitting a backup clears it; resetting the assignment
+clears both backups.
+
+The switch is immediate and happens inside the same call. When the slot's
+endpoint fails, the backup runs next without first retrying the failed
+endpoint. "Normal" is exactly a 2xx response with a well-formed body or stream.
+We observed both supported APIs answering a success with HTTP 200 only:
+DeepSeek `/chat/completions` returns `application/json` (non-streaming) or
+`text/event-stream` (streaming), and rejects a bad model with 400 and a bad key
+with 401; Anthropic `/v1/messages` returns the same two content types, and
+rejects a bad model with 404 and a bad key with 401. Everything else switches:
+
+- a timeout: connect, read, or the total deadline of a non-streaming call
+  (five times the provider timeout, 300 s for DeepSeek and 600 s for
+  Anthropic by default), and a stream that sends only keep-alives or pings for
+  longer than the provider timeout;
+- a transport error (connection refused or reset, DNS, TLS, protocol error);
+- any non-2xx status, including 3xx, 400, 401, 403, 404, 408, 409, 429, and
+  every 5xx;
+- a malformed, empty, or truncated response.
+
+Two exceptions are deliberate. A context-window or output-limit error never
+switches, because the agent compacts or retries those itself. And once any
+streamed text or reasoning has reached the reader, a later failure is not
+switched either: a second endpoint would repeat visible output, so the turn
+fails and stays retryable. Whole-call retries (the agent's short provider retry
+and the contextual-retrieval attempts) wrap the pair, so each retry starts at
+the slot's endpoint again. Agent escalation keeps the backup behind the
+escalated model, and auxiliary vision extraction uses the same pair.
+
+Each switch logs one `provider fallback` line with the account id, slot, failed
+endpoint row id, status code, and error class, never the key, prompt, or
+response body. A provider notice for root is recorded only when the backup also
+failed, with the same rules as the global provider chain. If the slot's own
+endpoint becomes unusable (inactive, disabled, deleted, or keyless) while the
+backup stays usable, the backup serves the slot alone. An unusable backup is
+skipped and reported with the `backup_unusable` warning; it never degrades the
+assignment. While the auxiliary slot inherits the primary (both auxiliary fields
+`NULL`) and has no backup of its own, it also inherits the primary backup, with
+the auxiliary effort. A backup is never implicit: no other endpoint row, no
+global chain, and no environment key is ever tried.
 
 The context window and compaction threshold are optional per-account overrides;
 a blank value inherits the deployment default from `agent_config`. The context
@@ -164,8 +217,8 @@ An unknown model has no tier, so it never escalates.
 |---|---|---|
 | `GET` | `/api/v1/model-assignments` | Every account's stored, effective, and warning fields (root only) |
 | `GET` | `/api/v1/model-assignments/me` | The caller's own assignment (every authenticated account) |
-| `PUT` | `/api/v1/model-assignments/{user_id}` | Probe changed slots and save both assignments (root only) |
-| `DELETE` | `/api/v1/model-assignments/{user_id}` | Clear both assignments (root only) |
+| `PUT` | `/api/v1/model-assignments/{user_id}` | Probe changed slots and backups, then save both assignments (root only) |
+| `DELETE` | `/api/v1/model-assignments/{user_id}` | Clear both assignments and both backups (root only) |
 | `GET` | `/api/v1/chat-endpoints` | Saved chat endpoints, host name only, never a key or full URL |
 | `POST` | `/api/v1/chat-endpoints/{provider_config_id}/probe` | Test one candidate model/effort; writes nothing |
 | `GET` | `/api/v1/model-catalog` | Advisory catalog in escalation order; other model strings stay legal |
@@ -176,8 +229,8 @@ Stable assignment errors:
 |---|---|---|
 | `409` | `model_not_assigned` | The account has no primary endpoint/model |
 | `409` | `provider_inactive` | The assigned endpoint is inactive, disabled, or keyless |
-| `422` | `invalid_model_assignment` | An endpoint is unusable, or the budget pair is invalid |
-| `422` | `model_probe_failed` | A changed slot failed its probe; nothing was written |
+| `422` | `invalid_model_assignment` | An endpoint is unusable, a backup names only an endpoint or only a model, or the budget pair is invalid |
+| `422` | `model_probe_failed` | A changed slot or backup failed its probe; nothing was written |
 | `422` | `compaction_prompt_invalid` | The compaction template omits `{max_output_tokens}` or has an unknown placeholder |
 
 Catalog prices are informational; the existing per-account token quotas remain

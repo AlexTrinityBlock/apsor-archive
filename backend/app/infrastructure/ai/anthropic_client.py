@@ -11,6 +11,7 @@ The client is intentionally stateless between calls and creates its
 logs a key, a prompt, or a response body.
 """
 
+import asyncio
 import json
 import logging
 import time
@@ -19,6 +20,12 @@ from uuid import uuid4
 
 import httpx
 
+from app.infrastructure.ai.http_deadline import (
+    StreamIdleWatch,
+    deadline_timeout,
+    is_success_status,
+    non_stream_deadline,
+)
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatResult,
     ChatToolCall,
@@ -316,15 +323,18 @@ class AnthropicClient:
         )
 
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            async with (
+                asyncio.timeout(non_stream_deadline(self.timeout_seconds)),
+                httpx.AsyncClient(timeout=self.timeout_seconds) as client,
+            ):
                 response = await client.post(
                     _messages_url(self.base_url),
                     headers=self._headers,
                     json=payload,
                 )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, TimeoutError) as exc:
             raise _network_error(
-                exc,
+                exc if isinstance(exc, httpx.HTTPError) else deadline_timeout(),
                 operation=operation,
                 call_id=call_id,
                 model=request_model,
@@ -333,7 +343,7 @@ class AnthropicClient:
             ) from exc
 
         request_id = _response_request_id(response)
-        if response.status_code >= 400:
+        if not is_success_status(response.status_code):
             raise _http_error(
                 operation=operation,
                 call_id=call_id,
@@ -447,15 +457,18 @@ class AnthropicClient:
             timeout_seconds=self.timeout_seconds,
         )
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            async with (
+                asyncio.timeout(non_stream_deadline(self.timeout_seconds)),
+                httpx.AsyncClient(timeout=self.timeout_seconds) as client,
+            ):
                 response = await client.post(
                     _messages_url(self.base_url),
                     headers=self._headers,
                     json=payload,
                 )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, TimeoutError) as exc:
             raise _network_error(
-                exc,
+                exc if isinstance(exc, httpx.HTTPError) else deadline_timeout(),
                 operation=operation,
                 call_id=call_id,
                 model=request_model,
@@ -464,7 +477,7 @@ class AnthropicClient:
             ) from exc
 
         request_id = _response_request_id(response)
-        if response.status_code >= 400:
+        if not is_success_status(response.status_code):
             raise _http_error(
                 operation=operation,
                 call_id=call_id,
@@ -569,6 +582,7 @@ class AnthropicClient:
         response_request_id: str | None = None
         first_chunk_ms: int | None = None
         state = _AnthropicStreamState()
+        idle = StreamIdleWatch(self.timeout_seconds)
         _log_request_started(
             operation=operation,
             call_id=call_id,
@@ -590,7 +604,7 @@ class AnthropicClient:
                 ) as response:
                     response_status = response.status_code
                     response_request_id = _response_request_id(response)
-                    if response.status_code >= 400:
+                    if not is_success_status(response.status_code):
                         body = await response.aread()
                         raise _http_error(
                             operation=operation,
@@ -610,6 +624,8 @@ class AnthropicClient:
                             if data_lines:
                                 if first_chunk_ms is None:
                                     first_chunk_ms = _elapsed_ms(started)
+                                if event_name != "ping":
+                                    idle.progress()
                                 await _dispatch_event(
                                     event_name,
                                     data_lines,
@@ -620,8 +636,12 @@ class AnthropicClient:
                                 )
                                 data_lines = []
                             event_name = ""
+                            # A ping or comment keeps the socket alive but is
+                            # not progress; a stalled stream still fails over.
+                            idle.check()
                             continue
                         if line.startswith(":"):
+                            idle.check()
                             continue
                         if line.startswith("event:"):
                             event_name = line[6:].strip()

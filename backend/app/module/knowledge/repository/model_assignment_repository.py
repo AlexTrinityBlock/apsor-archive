@@ -9,8 +9,8 @@ the service.
 ``lock_account`` takes ``SELECT ... FOR UPDATE`` on the account row so two
 concurrent assignment saves for the same account cannot interleave. The
 endpoint rows they reference are loaded and validated in the same transaction.
-``write_assignment`` then writes all eight columns in one statement; the caller
-owns the transaction.
+``write_assignment`` then writes every assignment column (both slots, both
+backups, and the budgets) in one statement; the caller owns the transaction.
 """
 
 from collections.abc import Iterable
@@ -27,7 +27,7 @@ from app.shared.time import utcnow
 
 @dataclass(frozen=True)
 class AccountAssignment:
-    """One account row plus its eight stored assignment columns."""
+    """One account row plus its stored assignment columns."""
 
     user_id: int
     username: str
@@ -40,6 +40,12 @@ class AccountAssignment:
     aux_reasoning_effort: str | None
     chat_context_window_tokens: int | None
     chat_compaction_threshold_tokens: int | None
+    chat_backup_provider_config_id: int | None = None
+    chat_backup_model: str | None = None
+    chat_backup_reasoning_effort: str | None = None
+    aux_backup_provider_config_id: int | None = None
+    aux_backup_model: str | None = None
+    aux_backup_reasoning_effort: str | None = None
 
 
 class ModelAssignmentRepository:
@@ -66,6 +72,12 @@ class ModelAssignmentRepository:
             AppUserModel.aux_reasoning_effort,
             AppUserModel.chat_context_window_tokens,
             AppUserModel.chat_compaction_threshold_tokens,
+            AppUserModel.chat_backup_provider_config_id,
+            AppUserModel.chat_backup_model,
+            AppUserModel.chat_backup_reasoning_effort,
+            AppUserModel.aux_backup_provider_config_id,
+            AppUserModel.aux_backup_model,
+            AppUserModel.aux_backup_reasoning_effort,
         ).order_by(AppUserModel.id)
         rows = (await self.session.execute(statement)).all()
         return [
@@ -81,6 +93,12 @@ class ModelAssignmentRepository:
                 aux_reasoning_effort=row[8],
                 chat_context_window_tokens=row[9],
                 chat_compaction_threshold_tokens=row[10],
+                chat_backup_provider_config_id=row[11],
+                chat_backup_model=row[12],
+                chat_backup_reasoning_effort=row[13],
+                aux_backup_provider_config_id=row[14],
+                aux_backup_model=row[15],
+                aux_backup_reasoning_effort=row[16],
             )
             for row in rows
         ]
@@ -115,8 +133,17 @@ class ModelAssignmentRepository:
         aux_reasoning_effort: str | None,
         chat_context_window_tokens: int | None,
         chat_compaction_threshold_tokens: int | None,
+        chat_backup_provider_config_id: int | None = None,
+        chat_backup_model: str | None = None,
+        chat_backup_reasoning_effort: str | None = None,
+        aux_backup_provider_config_id: int | None = None,
+        aux_backup_model: str | None = None,
+        aux_backup_reasoning_effort: str | None = None,
     ) -> None:
-        """Write all eight assignment columns in one UPDATE.
+        """Write every assignment column in one UPDATE.
+
+        The backup columns default to NULL: a write that names no backup clears
+        any stored one, because ``PUT`` is a full replacement.
 
         The row is already locked by :meth:`lock_account`. ``updated_at`` is
         stamped here because a Core UPDATE does not run the ORM ``onupdate``.
@@ -133,6 +160,12 @@ class ModelAssignmentRepository:
                 aux_reasoning_effort=aux_reasoning_effort,
                 chat_context_window_tokens=chat_context_window_tokens,
                 chat_compaction_threshold_tokens=chat_compaction_threshold_tokens,
+                chat_backup_provider_config_id=chat_backup_provider_config_id,
+                chat_backup_model=chat_backup_model,
+                chat_backup_reasoning_effort=chat_backup_reasoning_effort,
+                aux_backup_provider_config_id=aux_backup_provider_config_id,
+                aux_backup_model=aux_backup_model,
+                aux_backup_reasoning_effort=aux_backup_reasoning_effort,
                 updated_at=utcnow(),
             )
         )

@@ -8053,6 +8053,50 @@
       "ModelAssignmentSchema": {
         "description": "One account assignment: stored values, effective resolution, warnings.",
         "properties": {
+          "aux_backup_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aux Backup Model"
+          },
+          "aux_backup_provider_config_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aux Backup Provider Config Id"
+          },
+          "aux_backup_provider_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aux Backup Provider Label"
+          },
+          "aux_backup_reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aux Backup Reasoning Effort"
+          },
           "aux_model": {
             "anyOf": [
               {
@@ -8117,6 +8161,50 @@
               }
             ],
             "title": "Aux Tier"
+          },
+          "chat_backup_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Backup Model"
+          },
+          "chat_backup_provider_config_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Backup Provider Config Id"
+          },
+          "chat_backup_provider_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Backup Provider Label"
+          },
+          "chat_backup_reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Backup Reasoning Effort"
           },
           "chat_compaction_threshold_tokens": {
             "anyOf": [
@@ -8216,6 +8304,39 @@
             ],
             "title": "Degraded Reason"
           },
+          "effective_aux_backup_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Aux Backup Effort"
+          },
+          "effective_aux_backup_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Aux Backup Model"
+          },
+          "effective_aux_backup_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Aux Backup Provider"
+          },
           "effective_aux_effort": {
             "anyOf": [
               {
@@ -8241,6 +8362,39 @@
           "effective_aux_provider": {
             "title": "Effective Aux Provider",
             "type": "string"
+          },
+          "effective_chat_backup_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Chat Backup Effort"
+          },
+          "effective_chat_backup_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Chat Backup Model"
+          },
+          "effective_chat_backup_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Chat Backup Provider"
           },
           "effective_chat_effort": {
             "anyOf": [
@@ -8330,8 +8484,22 @@
           "aux_reasoning_effort",
           "chat_context_window_tokens",
           "chat_compaction_threshold_tokens",
+          "chat_backup_provider_config_id",
+          "chat_backup_model",
+          "chat_backup_reasoning_effort",
+          "aux_backup_provider_config_id",
+          "aux_backup_model",
+          "aux_backup_reasoning_effort",
           "chat_provider_label",
           "aux_provider_label",
+          "chat_backup_provider_label",
+          "aux_backup_provider_label",
+          "effective_chat_backup_model",
+          "effective_chat_backup_provider",
+          "effective_chat_backup_effort",
+          "effective_aux_backup_model",
+          "effective_aux_backup_provider",
+          "effective_aux_backup_effort",
           "effective_chat_model",
           "effective_chat_provider",
           "effective_chat_effort",
@@ -8354,8 +8522,44 @@
       },
       "ModelAssignmentUpdateSchema": {
         "additionalProperties": false,
-        "description": "Full replacement of one account's two endpoint assignments.\n\n``PUT`` requires both slots. The primary effort may be empty (the provider\ndefault applies); the auxiliary effort is required and defaults to ``low``.\nBudget ranges match the database CHECKs. The cross-field rule\n``compaction_threshold_tokens < context_window_tokens`` is enforced by the\nservice so a violation keeps the documented ``422\ninvalid_model_assignment`` code instead of the request-validation ``400``.",
+        "description": "Full replacement of one account's two endpoint assignments.\n\n``PUT`` requires both slots. Efforts may be empty (the provider default\napplies). Each slot may name one optional backup endpoint (row id plus\nmodel, both set or both omitted; the service enforces the pair with\n``422 invalid_model_assignment``). Omitting a backup clears a stored one.\nBudget ranges match the database CHECKs. The cross-field rule\n``compaction_threshold_tokens < context_window_tokens`` is enforced by the\nservice so a violation keeps the documented ``422\ninvalid_model_assignment`` code instead of the request-validation ``400``.",
         "properties": {
+          "aux_backup_model": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aux Backup Model"
+          },
+          "aux_backup_provider_config_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aux Backup Provider Config Id"
+          },
+          "aux_backup_reasoning_effort": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aux Backup Reasoning Effort"
+          },
           "aux_model": {
             "maxLength": 128,
             "minLength": 1,
@@ -8378,6 +8582,42 @@
               }
             ],
             "title": "Aux Reasoning Effort"
+          },
+          "chat_backup_model": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Backup Model"
+          },
+          "chat_backup_provider_config_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Backup Provider Config Id"
+          },
+          "chat_backup_reasoning_effort": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Backup Reasoning Effort"
           },
           "chat_model": {
             "maxLength": 128,

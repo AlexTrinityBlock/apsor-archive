@@ -1,10 +1,11 @@
 """Assignment reads, writes, probe gating, and endpoint/catalog discovery.
 
 The service is the only place that decides whether an assignment may be saved.
-It validates both endpoint rows on every ``PUT`` (active, non-``none``, keyed),
-compares a connection fingerprint per slot, probes only the slots whose
-fingerprint changed, and writes all eight columns once after every changed slot
-succeeds. A failed probe rejects the whole write with nothing persisted.
+It validates every named endpoint row on every ``PUT`` (both slots and any
+backup: active, non-``none``, keyed), compares a connection fingerprint per
+slot and per backup, probes only the connections whose fingerprint changed, and
+writes every assignment column once after every changed connection succeeds. A
+failed probe rejects the whole write with nothing persisted.
 
 Reads are advisory: an inactive or deleted endpoint is reported as
 ``degraded_reason`` rather than an error, and warnings never block a write. The
@@ -32,6 +33,7 @@ from app.infrastructure.ai.user_models import (
     ChatAssignment,
     SlotValues,
     assignment_fingerprint,
+    backup_values,
     resolve_endpoint,
     slot_values,
 )
@@ -98,6 +100,8 @@ class ModelAssignmentService:
             for row_id in (
                 account.chat_provider_config_id,
                 account.aux_provider_config_id,
+                account.chat_backup_provider_config_id,
+                account.aux_backup_provider_config_id,
             )
             if row_id is not None
         }
@@ -136,80 +140,93 @@ class ModelAssignmentService:
         user_id: int,
         payload: ModelAssignmentUpdateSchema,
     ) -> ModelAssignmentSchema:
-        """Validate, probe changed slots, then write all eight columns once."""
+        """Validate, probe changed connections, then write every column once.
+
+        A connection is one slot's primary or one slot's backup. Each backup is
+        optional; when named, its row is validated and, if its fingerprint
+        changed, probed exactly like a primary. The backup row may equal the
+        slot's primary row (a different model on the same endpoint).
+        """
         account = await self.repository.lock_account(user_id)
         if account is None:
             raise AccountNotFoundError(user_id)
         self._validate_budget_pair(payload)
+        self._validate_backup_pair(
+            payload.chat_backup_provider_config_id,
+            payload.chat_backup_model,
+            "primary_backup",
+        )
+        self._validate_backup_pair(
+            payload.aux_backup_provider_config_id,
+            payload.aux_backup_model,
+            "auxiliary_backup",
+        )
 
         stored = self._assignment_from_account_model(account)
-        stored_ids = {
-            values.row_id
-            for values in (
-                slot_values(stored, "primary"),
-                slot_values(stored, "auxiliary"),
-            )
-            if values.row_id is not None
+        stored_connections: dict[str, SlotValues | None] = {
+            "primary": slot_values(stored, "primary"),
+            "auxiliary": slot_values(stored, "auxiliary"),
+            "primary_backup": backup_values(stored, "primary"),
+            "auxiliary_backup": backup_values(stored, "auxiliary"),
         }
-        chat_rows = await self.repository.get_chat_rows(
-            stored_ids
-            | {payload.chat_provider_config_id, payload.aux_provider_config_id}
-        )
-        primary_row = self._require_usable_row(
-            chat_rows,
-            payload.chat_provider_config_id,
-            "primary",
-        )
-        auxiliary_row = self._require_usable_row(
-            chat_rows,
-            payload.aux_provider_config_id,
-            "auxiliary",
-        )
-        self._require_keyed_row(primary_row, "primary")
-        self._require_keyed_row(auxiliary_row, "auxiliary")
-
-        stored_primary = self._stored_fingerprint(
-            slot_values(stored, "primary"),
-            chat_rows,
-        )
-        stored_auxiliary = self._stored_fingerprint(
-            slot_values(stored, "auxiliary"),
-            chat_rows,
-        )
-        primary_fingerprint = self._fingerprint(
-            primary_row,
-            payload.chat_model,
-            payload.chat_reasoning_effort,
-        )
-        auxiliary_fingerprint = self._fingerprint(
-            auxiliary_row,
-            payload.aux_model,
-            payload.aux_reasoning_effort,
-        )
-
-        changed_slots = (
+        requested: list[tuple[str, int | None, str | None, str | None]] = [
             (
                 "primary",
-                primary_row,
+                payload.chat_provider_config_id,
                 payload.chat_model,
                 payload.chat_reasoning_effort,
-                primary_fingerprint != stored_primary,
             ),
             (
                 "auxiliary",
-                auxiliary_row,
+                payload.aux_provider_config_id,
                 payload.aux_model,
                 payload.aux_reasoning_effort,
-                auxiliary_fingerprint != stored_auxiliary,
             ),
+            (
+                "primary_backup",
+                payload.chat_backup_provider_config_id,
+                payload.chat_backup_model,
+                payload.chat_backup_reasoning_effort,
+            ),
+            (
+                "auxiliary_backup",
+                payload.aux_backup_provider_config_id,
+                payload.aux_backup_model,
+                payload.aux_backup_reasoning_effort,
+            ),
+        ]
+        stored_ids = {
+            values.row_id
+            for values in stored_connections.values()
+            if values is not None and values.row_id is not None
+        }
+        chat_rows = await self.repository.get_chat_rows(
+            stored_ids | {row_id for _slot, row_id, _m, _e in requested if row_id is not None}
         )
+
+        # (slot, row, model, effort, changed) for every named connection.
+        connections: list[tuple[str, ChatProviderConfigModel, str, str | None, bool]] = []
+        for slot, row_id, model, effort in requested:
+            if row_id is None or model is None:
+                continue
+            row = self._require_usable_row(chat_rows, row_id, slot)
+            self._require_keyed_row(row, slot)
+            stored_values = stored_connections[slot]
+            stored_fingerprint = (
+                self._stored_fingerprint(stored_values, chat_rows)
+                if stored_values is not None
+                else None
+            )
+            changed = self._fingerprint(row, model, effort) != stored_fingerprint
+            connections.append((slot, row, model, effort, changed))
+
         # A shared endpoint with the same model and effort is one connection,
-        # so it is tested once even when both slots changed.
+        # so it is tested once even when several slots changed.
         probed: dict[tuple[int, str, str | None], ProbeOutcome] = {}
-        # A slot whose model rejected ``reasoning_effort`` during the probe is
-        # stored without it, so the assignment never fails on that parameter.
+        # A connection whose model rejected ``reasoning_effort`` during the
+        # probe is stored without it, so it never fails on that parameter.
         dropped_effort: set[str] = set()
-        for slot, row, model, effort, changed in changed_slots:
+        for slot, row, model, effort, changed in connections:
             if not changed:
                 continue
             probe_key = (row.id, model, effort)
@@ -230,25 +247,38 @@ class ModelAssignmentService:
             if effort and effort_unsupported(resolved.base_url or "", model):
                 dropped_effort.add(slot)
 
+        def effort_for(slot: str, effort: str | None) -> str | None:
+            return None if slot in dropped_effort else effort
+
         await self.repository.write_assignment(
             user_id,
             chat_provider_config_id=payload.chat_provider_config_id,
             chat_model=payload.chat_model,
-            chat_reasoning_effort=(
-                None if "primary" in dropped_effort else payload.chat_reasoning_effort
-            ),
+            chat_reasoning_effort=effort_for("primary", payload.chat_reasoning_effort),
             aux_provider_config_id=payload.aux_provider_config_id,
             aux_model=payload.aux_model,
-            aux_reasoning_effort=(
-                None if "auxiliary" in dropped_effort else payload.aux_reasoning_effort
-            ),
+            aux_reasoning_effort=effort_for("auxiliary", payload.aux_reasoning_effort),
             chat_context_window_tokens=payload.context_window_tokens,
             chat_compaction_threshold_tokens=payload.compaction_threshold_tokens,
+            chat_backup_provider_config_id=payload.chat_backup_provider_config_id,
+            chat_backup_model=payload.chat_backup_model,
+            chat_backup_reasoning_effort=(
+                effort_for("primary_backup", payload.chat_backup_reasoning_effort)
+                if payload.chat_backup_provider_config_id is not None
+                else None
+            ),
+            aux_backup_provider_config_id=payload.aux_backup_provider_config_id,
+            aux_backup_model=payload.aux_backup_model,
+            aux_backup_reasoning_effort=(
+                effort_for("auxiliary_backup", payload.aux_backup_reasoning_effort)
+                if payload.aux_backup_provider_config_id is not None
+                else None
+            ),
         )
         return await self.get_assignment(user_id)
 
     async def reset_assignment(self, user_id: int) -> ModelAssignmentSchema:
-        """Clear both assignments, keeping the NOT NULL auxiliary effort."""
+        """Clear both assignments and both backups."""
         account = await self.repository.lock_account(user_id)
         if account is None:
             raise AccountNotFoundError(user_id)
@@ -382,6 +412,14 @@ class ModelAssignmentService:
             )
 
     @staticmethod
+    def _validate_backup_pair(row_id: int | None, model: str | None, slot: str) -> None:
+        """A backup names both an endpoint row and a model, or neither."""
+        if (row_id is None) != (model is None):
+            raise InvalidModelAssignmentError(
+                f"{slot}: a backup needs both an endpoint and a model."
+            )
+
+    @staticmethod
     def _require_usable_row(
         chat_rows: dict[int, ChatProviderConfigModel],
         row_id: int,
@@ -509,7 +547,12 @@ class ModelAssignmentService:
         assignment = self._assignment_from_account_model(account)
         chat_rows = await self.repository.get_chat_rows(
             row_id
-            for row_id in (assignment.provider_config_id, assignment.aux_provider_config_id)
+            for row_id in (
+                assignment.provider_config_id,
+                assignment.aux_provider_config_id,
+                assignment.backup_provider_config_id,
+                assignment.aux_backup_provider_config_id,
+            )
             if row_id is not None
         )
         return self._read(
@@ -580,6 +623,26 @@ class ModelAssignmentService:
         if auxiliary_values.inherited and has_primary:
             warn("aux_inherited_from_primary")
 
+        primary_backup_values = backup_values(assignment, "primary")
+        auxiliary_backup_values = backup_values(assignment, "auxiliary")
+        primary_backup = (
+            self._slot_view(primary_backup_values, chat_rows, chain)
+            if primary_backup_values is not None
+            else None
+        )
+        auxiliary_backup = (
+            self._slot_view(auxiliary_backup_values, chat_rows, chain)
+            if auxiliary_backup_values is not None
+            else None
+        )
+        # A backup never degrades the assignment (the primary still serves),
+        # but an unusable one is reported so root can fix it.
+        for backup_view in (primary_backup, auxiliary_backup):
+            if backup_view is not None and (
+                not backup_view.pair_valid or not backup_view.usable
+            ):
+                warn("backup_unusable")
+
         return ModelAssignmentSchema(
             user_id=assignment.user_id,
             username=username,
@@ -591,8 +654,38 @@ class ModelAssignmentService:
             aux_reasoning_effort=assignment.aux_reasoning_effort,
             chat_context_window_tokens=assignment.context_window_tokens,
             chat_compaction_threshold_tokens=assignment.compaction_threshold_tokens,
+            chat_backup_provider_config_id=assignment.backup_provider_config_id,
+            chat_backup_model=assignment.backup_model,
+            chat_backup_reasoning_effort=assignment.backup_reasoning_effort,
+            aux_backup_provider_config_id=assignment.aux_backup_provider_config_id,
+            aux_backup_model=assignment.aux_backup_model,
+            aux_backup_reasoning_effort=assignment.aux_backup_reasoning_effort,
             chat_provider_label=primary.label,
             aux_provider_label=auxiliary.label,
+            chat_backup_provider_label=(
+                primary_backup.label if primary_backup is not None else None
+            ),
+            aux_backup_provider_label=(
+                auxiliary_backup.label if auxiliary_backup is not None else None
+            ),
+            effective_chat_backup_model=(
+                primary_backup.model if primary_backup is not None else None
+            ),
+            effective_chat_backup_provider=(
+                primary_backup.provider if primary_backup is not None else None
+            ),
+            effective_chat_backup_effort=(
+                primary_backup.effort if primary_backup is not None else None
+            ),
+            effective_aux_backup_model=(
+                auxiliary_backup.model if auxiliary_backup is not None else None
+            ),
+            effective_aux_backup_provider=(
+                auxiliary_backup.provider if auxiliary_backup is not None else None
+            ),
+            effective_aux_backup_effort=(
+                auxiliary_backup.effort if auxiliary_backup is not None else None
+            ),
             effective_chat_model=primary.model,
             effective_chat_provider=primary.provider,
             effective_chat_effort=primary.effort,
@@ -684,6 +777,12 @@ class ModelAssignmentService:
             ),
             context_window_tokens=account.chat_context_window_tokens,
             compaction_threshold_tokens=account.chat_compaction_threshold_tokens,
+            backup_provider_config_id=account.chat_backup_provider_config_id,
+            backup_model=account.chat_backup_model,
+            backup_reasoning_effort=account.chat_backup_reasoning_effort,
+            aux_backup_provider_config_id=account.aux_backup_provider_config_id,
+            aux_backup_model=account.aux_backup_model,
+            aux_backup_reasoning_effort=account.aux_backup_reasoning_effort,
         )
 
     @staticmethod
@@ -700,6 +799,12 @@ class ModelAssignmentService:
             ),
             context_window_tokens=row.chat_context_window_tokens,
             compaction_threshold_tokens=row.chat_compaction_threshold_tokens,
+            backup_provider_config_id=row.chat_backup_provider_config_id,
+            backup_model=row.chat_backup_model,
+            backup_reasoning_effort=row.chat_backup_reasoning_effort,
+            aux_backup_provider_config_id=row.aux_backup_provider_config_id,
+            aux_backup_model=row.aux_backup_model,
+            aux_backup_reasoning_effort=row.aux_backup_reasoning_effort,
         )
 
     @staticmethod

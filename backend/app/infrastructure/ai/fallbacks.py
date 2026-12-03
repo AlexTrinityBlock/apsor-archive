@@ -15,10 +15,20 @@ The rules are intentionally conservative:
   compaction and the bounded output retry.
 * The notice reporter is invoked once, only after the entire chain failed, and
   its own failure can never mask the provider exception.
+* A switch is immediate: a failed entry is not retried before the next entry
+  runs. Whole-call retries (the agent's short provider retry, the contextual
+  retrieval attempts) wrap the complete chain, so every retry starts at the
+  primary again.
+
+The same class serves two chains: the global ``chat_provider_config`` priority
+chain on ``AiRuntime.text_generator`` and one account slot's explicit
+primary/backup pair built by ``user_models.build_user_text_generator``. The
+latter passes ``log_context`` so each failover log line names the account,
+slot, and endpoint row without any key, prompt, or response body.
 """
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal, cast
 
 from app.module.agent.protocol.chat_generator_protocol import (
@@ -30,7 +40,9 @@ from app.module.knowledge.domain.provider_config_domain import ProviderCapabilit
 from app.module.knowledge.exception.domain_error import (
     AiContextWindowError,
     AiNotConfiguredError,
+    AiProviderError,
     EmbeddingProviderError,
+    VisionExtractionError,
 )
 from app.module.knowledge.protocol.embedder_protocol import EmbedderProtocol
 from app.module.knowledge.protocol.provider_builder_protocol import WebClientProtocol
@@ -41,7 +53,12 @@ from app.module.knowledge.protocol.provider_notice_protocol import (
 )
 from app.module.knowledge.protocol.text_generator_protocol import (
     AiCompletion,
+    BriefTextGeneratorProtocol,
     TextGeneratorProtocol,
+)
+from app.module.knowledge.protocol.vision_extractor_protocol import (
+    VisionDocument,
+    VisionExtractorProtocol,
 )
 from app.module.web_research.exception.domain_error import (
     WebProviderAuthenticationError,
@@ -169,13 +186,23 @@ def _log_failover(
     operation: str,
     failed: str,
     code: str,
+    exc: BaseException | None = None,
+    context: Mapping[str, object] | None = None,
 ) -> None:
+    """Log one switch to the next entry; never the key, prompt, or body."""
+    status = _status_code(exc) if exc is not None else None
+    error_class = type(exc).__name__ if exc is not None else "-"
+    extra = " ".join(f"{key}={value}" for key, value in (context or {}).items())
     logger.warning(
-        "provider fallback capability=%s operation=%s failed_provider=%s error_code=%s",
+        "provider fallback capability=%s operation=%s failed_provider=%s error_code=%s "
+        "status=%s error_class=%s%s",
         capability,
         operation,
         failed,
         code,
+        status if status is not None else "-",
+        error_class,
+        f" {extra}" if extra else "",
     )
 
 
@@ -187,9 +214,11 @@ class FallbackTextGenerator:
         entries: Sequence[tuple[str, TextGeneratorProtocol]],
         *,
         reporter: ProviderFailureReporter | None = None,
+        log_context: Mapping[str, object] | None = None,
     ) -> None:
         self._entries = tuple(entries)
         self._reporter = reporter
+        self._log_context = dict(log_context or {})
 
     def _usable(self) -> list[tuple[str, TextGeneratorProtocol]]:
         return _configured_clients(self._entries)
@@ -227,21 +256,62 @@ class FallbackTextGenerator:
             json_mode=True,
         )
 
+    async def complete_brief(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: int,
+    ) -> AiCompletion:
+        """Run a capped completion over every entry that supports the cap.
+
+        An entry without ``complete_brief`` cannot honour the output cap, so it
+        is skipped rather than sent an uncapped request; with no such entry the
+        call fails like :class:`MeteredTextGenerator` does for a plain client.
+        """
+        if not self._usable():
+            raise AiNotConfiguredError()
+        if not any(
+            getattr(client, "complete_brief", None) is not None
+            for _name, client in self._usable()
+        ):
+            raise AiProviderError("generator does not support capped completions")
+        return await self._complete_textual(
+            "brief",
+            system_prompt,
+            user_prompt,
+            json_mode=False,
+            max_tokens=max_tokens,
+        )
+
     async def _complete_textual(
         self,
-        operation: Literal["text", "json"],
+        operation: Literal["text", "json", "brief"],
         system_prompt: str,
         user_prompt: str,
         *,
         json_mode: bool,
+        max_tokens: int | None = None,
     ) -> AiCompletion:
         entries = self._usable()
+        if operation == "brief":
+            entries = [
+                (name, client)
+                for name, client in entries
+                if getattr(client, "complete_brief", None) is not None
+            ]
         if not entries:
             raise AiNotConfiguredError()
         attempts: list[ProviderAttempt] = []
         last_error: BaseException | None = None
         for name, client in entries:
             try:
+                if operation == "brief":
+                    return await cast(BriefTextGeneratorProtocol, client).complete_brief(
+                        system_prompt,
+                        user_prompt,
+                        max_tokens=max_tokens or 1,
+                    )
                 if json_mode:
                     return await client.complete_json(system_prompt, user_prompt)
                 return await client.complete_text(system_prompt, user_prompt)
@@ -255,6 +325,8 @@ class FallbackTextGenerator:
                     operation=operation,
                     failed=name,
                     code=_error_code(exc),
+                    exc=exc,
+                    context=self._log_context,
                 )
         if last_error is None:  # pragma: no cover - entries is non-empty.
             raise AiNotConfiguredError()
@@ -335,6 +407,8 @@ class FallbackTextGenerator:
                     operation="chat",
                     failed=name,
                     code=_error_code(exc),
+                    exc=exc,
+                    context=self._log_context,
                 )
         if last_error is None:  # pragma: no cover - entries is non-empty.
             raise AiNotConfiguredError()
@@ -342,6 +416,78 @@ class FallbackTextGenerator:
             self._reporter,
             capability="chat",
             operation="chat",
+            exc=last_error,
+            attempts=attempts,
+        )
+        raise last_error
+
+
+class FallbackVisionExtractor:
+    """Try an account slot's vision extractors in order (primary, then backup).
+
+    A vision call is a single non-streaming request, so any extraction failure
+    before a result moves to the next extractor immediately. The reporter is
+    called once, only after every extractor failed.
+    """
+
+    def __init__(
+        self,
+        entries: Sequence[tuple[str, VisionExtractorProtocol]],
+        *,
+        reporter: ProviderFailureReporter | None = None,
+        log_context: Mapping[str, object] | None = None,
+    ) -> None:
+        self._entries = tuple(entries)
+        self._reporter = reporter
+        self._log_context = dict(log_context or {})
+        usable = self._usable()
+        # Plain attributes, as the vision protocol declares them.
+        self.configured: bool = bool(usable)
+        self.model_name: str = str(usable[0][1].model_name) if usable else "unconfigured"
+
+    def _usable(self) -> list[tuple[str, VisionExtractorProtocol]]:
+        return _configured_clients(self._entries)
+
+    async def extract(
+        self,
+        data: bytes,
+        mime_type: str,
+        *,
+        system_prompt: str,
+        mode: Literal["image", "document"] = "image",
+    ) -> VisionDocument:
+        entries = self._usable()
+        if not entries:
+            raise VisionExtractionError(
+                "A vision-capable chat provider is required for this document."
+            )
+        attempts: list[ProviderAttempt] = []
+        last_error: BaseException | None = None
+        for name, extractor in entries:
+            try:
+                return await extractor.extract(
+                    data,
+                    mime_type,
+                    system_prompt=system_prompt,
+                    mode=mode,
+                )
+            except Exception as exc:
+                attempts.append(_attempt(name, exc))
+                last_error = exc
+                _log_failover(
+                    capability="chat",
+                    operation="vision",
+                    failed=name,
+                    code=_error_code(exc),
+                    exc=exc,
+                    context=self._log_context,
+                )
+        if last_error is None:  # pragma: no cover - entries is non-empty.
+            raise VisionExtractionError("vision extraction failed")
+        await _report(
+            self._reporter,
+            capability="chat",
+            operation="vision",
             exc=last_error,
             attempts=attempts,
         )
@@ -529,5 +675,6 @@ class FallbackWebClient:
 __all__ = [
     "FallbackEmbedder",
     "FallbackTextGenerator",
+    "FallbackVisionExtractor",
     "FallbackWebClient",
 ]

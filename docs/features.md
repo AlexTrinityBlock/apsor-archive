@@ -1147,8 +1147,13 @@ avatar and fall back to initials.
 Each card also summarizes the account's model assignment. Root opens **Model**
 next to the token quotas to assign the primary and auxiliary endpoints, their
 free-text model and effort, and the optional context budget, or to reset both
-slots. The account itself sees the same two slots read-only under **Settings →
-Model**; only root can change them.
+slots. Each slot may also get an optional backup endpoint, model, and effort:
+when the slot's endpoint times out, cannot connect, answers with any non-2xx
+status, or returns an unusable response before output reached the reader, the
+same call switches to the backup at once (see **Per-account model assignment**
+in the configuration guide). The card lists a backup when one is set. The
+account itself sees the same two slots and their backups read-only under
+**Settings → Model**; only root can change them.
 
 Root can start an impersonation session from the footer user switcher or from a
 normal active account card. The dialog searches the root-only account list

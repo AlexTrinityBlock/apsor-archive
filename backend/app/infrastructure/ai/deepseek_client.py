@@ -6,6 +6,7 @@ accumulated by index and only parsed after the stream completes; partial JSON is
 never persisted.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -15,6 +16,12 @@ from uuid import uuid4
 
 import httpx
 
+from app.infrastructure.ai.http_deadline import (
+    StreamIdleWatch,
+    deadline_timeout,
+    is_success_status,
+    non_stream_deadline,
+)
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatResult,
     ChatToolCall,
@@ -244,7 +251,10 @@ class DeepSeekClient:
         )
 
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            async with (
+                asyncio.timeout(non_stream_deadline(self.timeout_seconds)),
+                httpx.AsyncClient(timeout=self.timeout_seconds) as client,
+            ):
                 response = await client.post(
                     f"{self.base_url}/chat/completions",
                     headers=self._headers,
@@ -257,9 +267,9 @@ class DeepSeekClient:
                         headers=self._headers,
                         json=payload,
                     )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, TimeoutError) as exc:
             raise _network_error(
-                exc,
+                exc if isinstance(exc, httpx.HTTPError) else deadline_timeout(),
                 operation=operation,
                 call_id=call_id,
                 model=request_model,
@@ -268,7 +278,7 @@ class DeepSeekClient:
             ) from exc
 
         request_id = _response_request_id(response)
-        if response.status_code >= 400:
+        if not is_success_status(response.status_code):
             # The raw body is never logged. A bounded provider error code and
             # message are logged so an operator can classify the failure.
             raise _http_error(
@@ -443,7 +453,10 @@ class DeepSeekClient:
         )
         fallback_used = False
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            async with (
+                asyncio.timeout(non_stream_deadline(self.timeout_seconds)),
+                httpx.AsyncClient(timeout=self.timeout_seconds) as client,
+            ):
                 response = await client.post(
                     f"{self.base_url}/chat/completions",
                     headers=self._headers,
@@ -469,9 +482,9 @@ class DeepSeekClient:
                         headers=self._headers,
                         json=payload,
                     )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, TimeoutError) as exc:
             raise _network_error(
-                exc,
+                exc if isinstance(exc, httpx.HTTPError) else deadline_timeout(),
                 operation=operation,
                 call_id=call_id,
                 model=model,
@@ -479,7 +492,7 @@ class DeepSeekClient:
                 started=started,
             ) from exc
         request_id = _response_request_id(response)
-        if response.status_code >= 400:
+        if not is_success_status(response.status_code):
             raise _http_error(
                 operation=operation,
                 call_id=call_id,
@@ -629,6 +642,8 @@ class DeepSeekClient:
         )
 
         fallback_used = False
+        saw_done = False
+        idle = StreamIdleWatch(self.timeout_seconds)
         try:
             async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
                 while True:
@@ -641,7 +656,7 @@ class DeepSeekClient:
                         response_status = response.status_code
                         response_request_id = _response_request_id(response)
                         response_content_type = response.headers.get("content-type")
-                        if response.status_code >= 400:
+                        if not is_success_status(response.status_code):
                             body = await response.aread()
                             if self._effort_rejection(
                                 payload,
@@ -672,11 +687,17 @@ class DeepSeekClient:
                         async for raw_line in response.aiter_lines():
                             line = raw_line.strip()
                             if not line or line.startswith(":"):
+                                # A keep-alive is not progress: a queued
+                                # request must still fail over in time.
+                                idle.check()
                                 continue
                             if not line.startswith("data:"):
+                                idle.check()
                                 continue
+                            idle.progress()
                             data = line[5:].strip()
                             if data == "[DONE]":
+                                saw_done = True
                                 break
                             try:
                                 chunk = json.loads(data)
@@ -732,6 +753,34 @@ class DeepSeekClient:
             self._chat_cap_rejected = True
 
         text = "".join(content_parts)
+        if (
+            call_slots
+            and not saw_done
+            and not finish_reason
+            and not content_parts
+            and not reasoning_parts
+        ):
+            # The connection closed before the provider finished and before any
+            # output reached the caller: partial tool-call arguments are not a
+            # normal answer, so the call fails (and may switch to a backup).
+            logger.warning(
+                "provider response invalid provider=deepseek operation=%s "
+                "call_id=%s model=%s stream=true status=%s duration_ms=%d "
+                "request_id=%s chunks=%d reason=truncated_stream retryable=true",
+                operation,
+                call_id,
+                request_model,
+                response_status,
+                _elapsed_ms(started),
+                response_request_id or "-",
+                chunk_count,
+            )
+            raise AiProviderError(
+                "truncated stream",
+                status_code=response_status,
+                retryable=True,
+                provider_request_id=response_request_id,
+            )
         tool_calls = _build_streamed_tool_calls(call_slots)
         if not text.strip() and not tool_calls:
             logger.warning(
