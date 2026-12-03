@@ -593,7 +593,7 @@ def test_slot_values_inherits_only_the_q1_shape() -> None:
     )
 
 
-def test_build_user_text_generator_has_no_fallback() -> None:
+def test_build_user_text_generator_has_no_implicit_fallback() -> None:
     builder = _RecordingBuilder()
     assignment = ChatAssignment(
         user_id=1,

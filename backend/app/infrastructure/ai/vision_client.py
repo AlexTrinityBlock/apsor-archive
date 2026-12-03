@@ -1,11 +1,14 @@
 """OpenAI-compatible vision requests used by document extraction."""
 
+import asyncio
 import base64
 import json
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
+
+from app.infrastructure.ai.http_deadline import is_success_status, non_stream_deadline
 
 
 class VisionProviderError(Exception):
@@ -85,7 +88,10 @@ class DeepSeekVisionClient:
             "Content-Type": "application/json",
         }
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            async with (
+                asyncio.timeout(non_stream_deadline(self.timeout_seconds)),
+                httpx.AsyncClient(timeout=self.timeout_seconds) as client,
+            ):
                 response = await client.post(
                     f"{self.base_url}/chat/completions",
                     headers=headers,
@@ -93,7 +99,9 @@ class DeepSeekVisionClient:
                 )
         except httpx.HTTPError as exc:
             raise VisionProviderError(f"network error: {exc}") from exc
-        if response.status_code >= 400:
+        except TimeoutError as exc:
+            raise VisionProviderError("network error: total request deadline exceeded") from exc
+        if not is_success_status(response.status_code):
             raise VisionProviderError(f"HTTP {response.status_code}")
         try:
             body = response.json()

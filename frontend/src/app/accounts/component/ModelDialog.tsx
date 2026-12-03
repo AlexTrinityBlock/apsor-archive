@@ -20,6 +20,7 @@ import { AccountDialog } from "./AccountDialog";
 import "../accounts.css";
 
 type Slot = "primary" | "auxiliary";
+type Connection = Slot | "primaryBackup" | "auxiliaryBackup";
 
 const CONTEXT_WINDOW_MIN = 8_000;
 const CONTEXT_WINDOW_MAX = 2_000_000;
@@ -52,6 +53,7 @@ const WARNING_KEYS: Readonly<Record<string, TranslationKey>> = {
   window_above_catalog: "core.accounts.modelWarningWindowAboveCatalog",
   long_prompt_step: "core.accounts.modelWarningLongPromptStep",
   aux_inherited_from_primary: "core.accounts.modelWarningAuxInherited",
+  backup_unusable: "core.accounts.modelWarningBackupUnusable",
 };
 
 const DEGRADED_KEYS: Readonly<Record<string, TranslationKey>> = {
@@ -95,6 +97,39 @@ interface InitialForm {
   readonly thresholdText: string;
   readonly initialPrimaryFingerprint: string;
   readonly initialAuxFingerprint: string;
+  readonly inheritedAuxBackup: boolean;
+  readonly primaryBackup: BackupFields;
+  readonly auxBackup: BackupFields;
+  readonly initialPrimaryBackupFingerprint: string;
+  readonly initialAuxBackupFingerprint: string;
+}
+
+/** One optional backup connection; all three empty means "no backup". */
+interface BackupFields {
+  readonly endpointId: string;
+  readonly model: string;
+  readonly effort: string;
+}
+
+const EMPTY_BACKUP: BackupFields = { endpointId: "", model: "", effort: "" };
+
+/** Whether any backup field is filled; an empty effort alone does not count. */
+function backupSet(backup: BackupFields): boolean {
+  return backup.endpointId.length > 0 || backup.model.trim().length > 0;
+}
+
+/** A backup is valid when it is fully empty or names an endpoint and a model. */
+function backupIncomplete(backup: BackupFields): boolean {
+  return (
+    backupSet(backup) &&
+    (backup.endpointId.length === 0 || backup.model.trim().length === 0)
+  );
+}
+
+function backupFingerprint(backup: BackupFields): string {
+  return backupSet(backup)
+    ? fingerprint(backup.endpointId, backup.model, backup.effort)
+    : "";
 }
 
 function parseInteger(
@@ -157,6 +192,25 @@ function createInitialForm(assignment: ModelAssignmentSchema): InitialForm {
   const auxModel = assignment.effective_aux_model ?? "";
   const auxEffort =
     assignment.effective_aux_effort ?? assignment.aux_reasoning_effort ?? "";
+  const primaryBackup: BackupFields = {
+    endpointId: numericText(assignment.chat_backup_provider_config_id),
+    model: assignment.effective_chat_backup_model ?? "",
+    effort: assignment.effective_chat_backup_effort ?? "",
+  };
+  // While the auxiliary slot inherits the primary, the auxiliary backup may
+  // inherit the primary backup too: the server reports it only as effective
+  // values, so the endpoint comes from the primary backup row.
+  const inheritedAuxBackup =
+    assignment.aux_backup_provider_config_id === null &&
+    assignment.aux_backup_model === null &&
+    assignment.effective_aux_backup_model !== null;
+  const auxBackup: BackupFields = {
+    endpointId: inheritedAuxBackup
+      ? primaryBackup.endpointId
+      : numericText(assignment.aux_backup_provider_config_id),
+    model: assignment.effective_aux_backup_model ?? "",
+    effort: assignment.effective_aux_backup_effort ?? "",
+  };
   return {
     inheritedAux,
     primaryEndpointId,
@@ -180,6 +234,15 @@ function createInitialForm(assignment: ModelAssignmentSchema): InitialForm {
     initialAuxFingerprint: inheritedAux
       ? ""
       : fingerprint(auxEndpointId, auxModel, auxEffort),
+    inheritedAuxBackup,
+    primaryBackup,
+    auxBackup,
+    initialPrimaryBackupFingerprint: backupFingerprint(primaryBackup),
+    // Like the inherited auxiliary pair, an inherited backup is tested before
+    // the first save that makes it explicit.
+    initialAuxBackupFingerprint: inheritedAuxBackup
+      ? "inherited"
+      : backupFingerprint(auxBackup),
   };
 }
 
@@ -227,6 +290,8 @@ interface CanSaveInput {
   readonly primaryTested: boolean;
   readonly auxChanged: boolean;
   readonly auxTested: boolean;
+  readonly backupIncomplete: boolean;
+  readonly backupNeedsTest: boolean;
 }
 
 function canSave(input: CanSaveInput): boolean {
@@ -245,6 +310,9 @@ function canSave(input: CanSaveInput): boolean {
   if (input.auxChanged && !input.auxTested) {
     return false;
   }
+  if (input.backupIncomplete || input.backupNeedsTest) {
+    return false;
+  }
   return true;
 }
 
@@ -255,6 +323,8 @@ interface SaveBlockInput {
   readonly budgetError: BudgetParse["error"];
   readonly primaryNeedsTest: boolean;
   readonly auxNeedsTest: boolean;
+  readonly backupIncomplete: boolean;
+  readonly backupNeedsTest: boolean;
   readonly probing: boolean;
 }
 
@@ -284,6 +354,12 @@ function resolveSaveBlock(input: SaveBlockInput): SaveBlockReason | null {
   if (input.auxNeedsTest) {
     return { key: "core.accounts.modelSaveNeedsAuxTest" };
   }
+  if (input.backupIncomplete) {
+    return { key: "core.accounts.modelSaveNeedsBackupFields" };
+  }
+  if (input.backupNeedsTest) {
+    return { key: "core.accounts.modelSaveNeedsBackupTest" };
+  }
   if (input.probing) {
     return { key: "core.accounts.modelSaveWaitingForTest" };
   }
@@ -297,7 +373,14 @@ interface BuildPayloadInput {
   readonly auxEndpointId: string;
   readonly auxModel: string;
   readonly auxEffort: string;
+  readonly primaryBackup: BackupFields;
+  readonly auxBackup: BackupFields;
   readonly budget: BudgetParse;
+}
+
+function trimmedOrNull(value: string): string | null {
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
 }
 
 interface BuildPayloadResult {
@@ -326,6 +409,24 @@ function buildPayload(input: BuildPayloadInput): BuildPayloadResult {
         input.auxEffort.trim().length > 0 ? input.auxEffort.trim() : null,
       context_window_tokens: input.budget.window,
       compaction_threshold_tokens: input.budget.threshold,
+      chat_backup_provider_config_id: backupSet(input.primaryBackup)
+        ? Number(input.primaryBackup.endpointId)
+        : null,
+      chat_backup_model: backupSet(input.primaryBackup)
+        ? trimmedOrNull(input.primaryBackup.model)
+        : null,
+      chat_backup_reasoning_effort: backupSet(input.primaryBackup)
+        ? trimmedOrNull(input.primaryBackup.effort)
+        : null,
+      aux_backup_provider_config_id: backupSet(input.auxBackup)
+        ? Number(input.auxBackup.endpointId)
+        : null,
+      aux_backup_model: backupSet(input.auxBackup)
+        ? trimmedOrNull(input.auxBackup.model)
+        : null,
+      aux_backup_reasoning_effort: backupSet(input.auxBackup)
+        ? trimmedOrNull(input.auxBackup.effort)
+        : null,
     },
     errorKey: null,
   };
@@ -373,6 +474,36 @@ function SlotTestLine({ test }: SlotTestLineProps) {
   return null;
 }
 
+/** The heading and description of one slot or its backup. */
+function slotHeading(
+  slot: Slot,
+  backup: boolean,
+  t: (key: TranslationKey) => string,
+): { readonly title: string; readonly description: string } {
+  if (backup) {
+    return {
+      title: t(
+        slot === "primary"
+          ? "core.accounts.modelBackupTitlePrimary"
+          : "core.accounts.modelBackupTitleAuxiliary",
+      ),
+      description: t("core.accounts.modelBackupDescription"),
+    };
+  }
+  return {
+    title: t(
+      slot === "primary"
+        ? "core.accounts.modelSlotPrimaryTitle"
+        : "core.accounts.modelSlotAuxiliaryTitle",
+    ),
+    description: t(
+      slot === "primary"
+        ? "core.accounts.modelSlotPrimaryDescription"
+        : "core.accounts.modelSlotAuxiliaryDescription",
+    ),
+  };
+}
+
 interface SlotFieldsProps {
   readonly idPrefix: string;
   readonly slot: Slot;
@@ -391,6 +522,36 @@ interface SlotFieldsProps {
   readonly onModelChange: (value: string) => void;
   readonly onEffortChange: (value: string) => void;
   readonly onTest: () => void;
+  /** Render the optional backup connection of ``slot`` instead of the slot. */
+  readonly backup?: boolean;
+  readonly onClear?: () => void;
+}
+
+/** Remove one backup connection; shown only while a backup field is filled. */
+function BackupClearButton({
+  visible,
+  disabled,
+  onClear,
+}: {
+  readonly visible: boolean;
+  readonly disabled: boolean;
+  readonly onClear: (() => void) | undefined;
+}) {
+  const { t } = useI18n();
+  if (!visible || onClear === undefined) {
+    return null;
+  }
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      onClick={onClear}
+      disabled={disabled}
+    >
+      {t("core.accounts.modelBackupClear")}
+    </Button>
+  );
 }
 
 /**
@@ -415,6 +576,8 @@ function SlotFields({
   onModelChange,
   onEffortChange,
   onTest,
+  backup = false,
+  onClear,
 }: SlotFieldsProps) {
   const { t } = useI18n();
   const endpoint = endpoints.find((item) => String(item.id) === endpointId);
@@ -430,23 +593,24 @@ function SlotFields({
     provider !== "none" &&
     provider !== "openai-compatible" &&
     spec.provider !== provider;
-  const endpointFieldId = `${idPrefix}-${slot}-endpoint`;
-  const modelFieldId = `${idPrefix}-${slot}-model`;
-  const effortFieldId = `${idPrefix}-${slot}-effort`;
-  const modelListId = `${idPrefix}-${slot}-models`;
-  const effortListId = `${idPrefix}-${slot}-efforts`;
-  const title =
-    slot === "primary"
-      ? t("core.accounts.modelSlotPrimaryTitle")
-      : t("core.accounts.modelSlotAuxiliaryTitle");
-  const description =
-    slot === "primary"
-      ? t("core.accounts.modelSlotPrimaryDescription")
-      : t("core.accounts.modelSlotAuxiliaryDescription");
+  const fieldKey = backup ? `${slot}-backup` : slot;
+  const endpointFieldId = `${idPrefix}-${fieldKey}-endpoint`;
+  const modelFieldId = `${idPrefix}-${fieldKey}-model`;
+  const effortFieldId = `${idPrefix}-${fieldKey}-effort`;
+  const modelListId = `${idPrefix}-${fieldKey}-models`;
+  const effortListId = `${idPrefix}-${fieldKey}-efforts`;
+  const { title, description } = slotHeading(slot, backup, t);
+  const hasValue = endpointId.length > 0 || trimmedModel.length > 0;
   const unavailableLabel = endpointLabelOverride ?? endpointId;
 
   return (
-    <fieldset className="accounts-model__slot">
+    <fieldset
+      className={
+        backup
+          ? "accounts-model__slot accounts-model__slot--backup"
+          : "accounts-model__slot"
+      }
+    >
       <legend className="accounts-model__slot-title">{title}</legend>
       <p className="accounts-model__slot-description">{description}</p>
 
@@ -458,9 +622,13 @@ function SlotFields({
           value={endpointId}
           onChange={(event) => onEndpointChange(event.target.value)}
           disabled={disabled || endpoints.length === 0}
-          data-autofocus={slot === "primary" ? true : undefined}
+          data-autofocus={slot === "primary" && !backup ? true : undefined}
         >
-          <option value="">{t("core.accounts.modelEndpointPlaceholder")}</option>
+          <option value="">
+            {backup
+              ? t("core.accounts.modelBackupNone")
+              : t("core.accounts.modelEndpointPlaceholder")}
+          </option>
           {endpoints.map((item) => (
             <option key={item.id} value={String(item.id)}>
               {endpointLabel(item)}
@@ -537,7 +705,7 @@ function SlotFields({
         </datalist>
         <small className="field-help">{t(effortHintKey(provider))}</small>
         <small className="field-help">
-          {slot === "primary"
+          {slot === "primary" || backup
             ? t("core.accounts.modelPrimaryEffortEmpty")
             : t("core.accounts.modelEffortHint")}
         </small>
@@ -571,6 +739,11 @@ function SlotFields({
             ? t("core.accounts.modelTestRequired")
             : t("core.accounts.modelTestHint")}
         </span>
+        <BackupClearButton
+          visible={backup && hasValue}
+          disabled={disabled}
+          onClear={onClear}
+        />
       </div>
       <SlotTestLine test={visibleTest} />
     </fieldset>
@@ -856,9 +1029,10 @@ interface ModelDialogProps {
 }
 
 /**
- * Root editor for one account's two model endpoints.
+ * Root editor for one account's two model endpoints and their optional backups.
  *
- * Save stays disabled until every changed slot has a successful probe for its
+ * Save stays disabled until every changed slot (and every set, changed backup)
+ * has a successful probe for its
  * current endpoint/model/effort fingerprint. Budget-only edits need no probe,
  * because the fingerprint excludes the context window and threshold. The
  * server re-probes changed slots by its own fingerprint, so this check is UX
@@ -891,6 +1065,13 @@ export function ModelDialog({
   const [thresholdText, setThresholdText] = useState(initial.thresholdText);
   const [primaryTest, setPrimaryTest] = useState<SlotTestState>(IDLE_TEST);
   const [auxTest, setAuxTest] = useState<SlotTestState>(IDLE_TEST);
+  const [primaryBackup, setPrimaryBackup] = useState<BackupFields>(
+    initial.primaryBackup,
+  );
+  const [auxBackup, setAuxBackup] = useState<BackupFields>(initial.auxBackup);
+  const [primaryBackupTest, setPrimaryBackupTest] =
+    useState<SlotTestState>(IDLE_TEST);
+  const [auxBackupTest, setAuxBackupTest] = useState<SlotTestState>(IDLE_TEST);
   const [localError, setLocalError] = useState<string | null>(null);
   const [confirmingReset, setConfirmingReset] = useState(false);
 
@@ -951,6 +1132,33 @@ export function ModelDialog({
   const auxComplete =
     auxEndpointValue.length > 0 &&
     auxModelValue.trim().length > 0;
+  // A cleared backup needs no test; a set, changed one needs a passing test
+  // for its current fingerprint.
+  const backupNeedsTestFor = (
+    fields: BackupFields,
+    initialFingerprint: string,
+    test: SlotTestState,
+  ): boolean => {
+    const current = backupFingerprint(fields);
+    if (current === "" || current === initialFingerprint) {
+      return false;
+    }
+    return !(test.status === "ok" && test.fingerprint === current);
+  };
+  const primaryBackupNeedsTest = backupNeedsTestFor(
+    primaryBackup,
+    initial.initialPrimaryBackupFingerprint,
+    primaryBackupTest,
+  );
+  const auxBackupNeedsTest = backupNeedsTestFor(
+    auxBackup,
+    initial.initialAuxBackupFingerprint,
+    auxBackupTest,
+  );
+  const anyBackupIncomplete =
+    backupIncomplete(primaryBackup) || backupIncomplete(auxBackup);
+  const anyBackupNeedsTest =
+    !anyBackupIncomplete && (primaryBackupNeedsTest || auxBackupNeedsTest);
   const saveAllowed = canSave({
     submitting,
     probing: probe.isPending,
@@ -962,6 +1170,8 @@ export function ModelDialog({
     primaryTested,
     auxChanged,
     auxTested,
+    backupIncomplete: anyBackupIncomplete,
+    backupNeedsTest: anyBackupNeedsTest,
   });
   const primaryNeedsTest = primaryChanged && !primaryTested;
   const auxNeedsTest = auxChanged && !auxTested;
@@ -972,26 +1182,51 @@ export function ModelDialog({
     budgetError: budget.error,
     primaryNeedsTest,
     auxNeedsTest,
+    backupIncomplete: anyBackupIncomplete,
+    backupNeedsTest: anyBackupNeedsTest,
     probing: probe.isPending,
   });
   const saveReasonId = `${idPrefix}-save-reason`;
 
-  const setSlotTest = (slot: Slot, next: SlotTestState) => {
-    if (slot === "primary") {
+  const setConnectionTest = (connection: Connection, next: SlotTestState) => {
+    if (connection === "primary") {
       setPrimaryTest(next);
-    } else {
+    } else if (connection === "auxiliary") {
       setAuxTest(next);
+    } else if (connection === "primaryBackup") {
+      setPrimaryBackupTest(next);
+    } else {
+      setAuxBackupTest(next);
     }
   };
 
-  const runTest = async (slot: Slot) => {
-    const endpointId =
-      slot === "primary" ? primaryEndpointValue : auxEndpointValue;
-    const model = slot === "primary" ? primaryModelValue : auxModelValue;
-    const effort = slot === "primary" ? primaryEffort : auxEffort;
+  const connectionValues = (connection: Connection): BackupFields => {
+    if (connection === "primary") {
+      return {
+        endpointId: primaryEndpointValue,
+        model: primaryModelValue,
+        effort: primaryEffort,
+      };
+    }
+    if (connection === "auxiliary") {
+      return {
+        endpointId: auxEndpointValue,
+        model: auxModelValue,
+        effort: auxEffort,
+      };
+    }
+    return connection === "primaryBackup" ? primaryBackup : auxBackup;
+  };
+
+  const runTest = async (connection: Connection) => {
+    const { endpointId, model, effort } = connectionValues(connection);
+    const purpose: Slot =
+      connection === "primary" || connection === "primaryBackup"
+        ? "primary"
+        : "auxiliary";
     const slotFingerprint = fingerprint(endpointId, model, effort);
     setLocalError(null);
-    setSlotTest(slot, {
+    setConnectionTest(connection, {
       status: "testing",
       fingerprint: slotFingerprint,
       latencyMs: null,
@@ -1004,10 +1239,10 @@ export function ModelDialog({
         data: {
           model: model.trim(),
           reasoning_effort: effort.trim().length > 0 ? effort.trim() : null,
-          purpose: slot,
+          purpose,
         },
       });
-      setSlotTest(slot, {
+      setConnectionTest(connection, {
         status: result.ok ? "ok" : "error",
         fingerprint: slotFingerprint,
         latencyMs: result.latency_ms,
@@ -1015,7 +1250,7 @@ export function ModelDialog({
         detail: result.detail,
       });
     } catch (caught) {
-      setSlotTest(slot, {
+      setConnectionTest(connection, {
         status: "error",
         fingerprint: slotFingerprint,
         latencyMs: null,
@@ -1034,6 +1269,8 @@ export function ModelDialog({
       auxEndpointId: auxEndpointValue,
       auxModel: auxModelValue,
       auxEffort,
+      primaryBackup,
+      auxBackup,
       budget,
     });
     if (built.payload === null || built.errorKey !== null) {
@@ -1144,6 +1381,40 @@ export function ModelDialog({
 
         <SlotFields
           idPrefix={idPrefix}
+          slot="primary"
+          backup
+          endpoints={endpoints}
+          catalog={catalog}
+          endpointId={primaryBackup.endpointId}
+          model={primaryBackup.model}
+          effort={primaryBackup.effort}
+          endpointLabelOverride={assignment.chat_backup_provider_label}
+          test={primaryBackupTest}
+          disabled={submitting}
+          testing={probe.isPending}
+          effortRequired={false}
+          needsTest={primaryBackupNeedsTest}
+          onEndpointChange={(value) => {
+            setPrimaryBackup((current) => ({ ...current, endpointId: value }));
+            setLocalError(null);
+          }}
+          onModelChange={(value) => {
+            setPrimaryBackup((current) => ({ ...current, model: value }));
+            setLocalError(null);
+          }}
+          onEffortChange={(value) => {
+            setPrimaryBackup((current) => ({ ...current, effort: value }));
+            setLocalError(null);
+          }}
+          onTest={() => void runTest("primaryBackup")}
+          onClear={() => {
+            setPrimaryBackup(EMPTY_BACKUP);
+            setLocalError(null);
+          }}
+        />
+
+        <SlotFields
+          idPrefix={idPrefix}
           slot="auxiliary"
           endpoints={endpoints}
           catalog={catalog}
@@ -1174,11 +1445,50 @@ export function ModelDialog({
           }}
           onTest={() => void runTest("auxiliary")}
         />
+
+        <SlotFields
+          idPrefix={idPrefix}
+          slot="auxiliary"
+          backup
+          endpoints={endpoints}
+          catalog={catalog}
+          endpointId={auxBackup.endpointId}
+          model={auxBackup.model}
+          effort={auxBackup.effort}
+          endpointLabelOverride={assignment.aux_backup_provider_label}
+          test={auxBackupTest}
+          disabled={submitting}
+          testing={probe.isPending}
+          effortRequired={false}
+          needsTest={auxBackupNeedsTest}
+          onEndpointChange={(value) => {
+            setAuxBackup((current) => ({ ...current, endpointId: value }));
+            setLocalError(null);
+          }}
+          onModelChange={(value) => {
+            setAuxBackup((current) => ({ ...current, model: value }));
+            setLocalError(null);
+          }}
+          onEffortChange={(value) => {
+            setAuxBackup((current) => ({ ...current, effort: value }));
+            setLocalError(null);
+          }}
+          onTest={() => void runTest("auxiliaryBackup")}
+          onClear={() => {
+            setAuxBackup(EMPTY_BACKUP);
+            setLocalError(null);
+          }}
+        />
       </div>
 
       {initial.inheritedAux ? (
         <p className="accounts-model__advisory">
           {t("core.accounts.modelAuxInherited")}
+        </p>
+      ) : null}
+      {initial.inheritedAuxBackup ? (
+        <p className="accounts-model__advisory">
+          {t("core.accounts.modelBackupAuxInherited")}
         </p>
       ) : null}
 

@@ -1,23 +1,36 @@
 """Per-account chat endpoint resolution.
 
 Every account owns two endpoint assignments: a primary for agent chat and an
-auxiliary for summaries, memory, ingest extraction, and vision. This module is
-the only resolver. It reads the assignment from ``app_user`` (an auth table
-outside row-level security), maps a slot to one exact ``chat_provider_config``
-row by id, and builds a generator from that row alone.
+auxiliary for summaries, memory, ingest extraction, and vision. Each slot may
+also name one explicit **backup** endpoint. This module is the only resolver.
+It reads the assignment from ``app_user`` (an auth table outside row-level
+security), maps a slot to exact ``chat_provider_config`` rows by id, and builds
+a generator from those rows alone.
 
-Two rules are deliberate:
+Three rules are deliberate:
 
-* There is **no fallback**. A missing, inactive, disabled, or keyless endpoint
-  yields :class:`NullTextGenerator`; ``runtime.chat_config`` and the deployment
-  environment key are never consulted to rescue a user call.
+* There is **no implicit fallback**; the only fallback is the account's
+  explicit backup for that slot. A missing, inactive, disabled, or keyless
+  endpoint is unusable; ``runtime.chat_config``, the global priority chain, and
+  the deployment environment key are never consulted to rescue a user call.
+  With no usable endpoint the slot yields :class:`NullTextGenerator`.
+* With a usable primary and a usable backup, the slot is a
+  :class:`FallbackTextGenerator` over ``[primary, backup]``: a primary
+  timeout, transport error, non-2xx status, or malformed/empty response
+  switches to the backup immediately, but only before any streamed output
+  reached the caller, and never for context-window or output-limit errors
+  (the agent compacts or retries those itself). With only one usable endpoint
+  the slot is served by that endpoint alone, so an unusable primary with a
+  usable backup is served by the backup.
 * The auxiliary slot inherits the primary row id and model **only** when both
   auxiliary assignment fields are NULL. That is the Q1 backfill shape, not a
   provider fallback: the row is still the primary endpoint, and the auxiliary
-  effort (``low`` by default) keeps background work cheap.
+  effort keeps background work cheap. While the slot inherits, and both
+  auxiliary backup fields are NULL, it also inherits the primary backup.
 """
 
 import hashlib
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -26,10 +39,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.ai.deepseek_client import NullTextGenerator
+from app.infrastructure.ai.fallbacks import FallbackTextGenerator
 from app.infrastructure.ai.runtime import AiRuntime
 from app.module.auth.model.auth_model import AppUserModel
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
 from app.module.knowledge.protocol.text_generator_protocol import TextGeneratorProtocol
+
+logger = logging.getLogger(__name__)
 
 AssignmentSlot = Literal["primary", "auxiliary"]
 
@@ -40,7 +56,11 @@ DEFAULT_AUXILIARY_EFFORT: str | None = None
 
 @dataclass(frozen=True)
 class ChatAssignment:
-    """The eight stored assignment columns for one account."""
+    """The stored assignment columns for one account.
+
+    The six backup fields default to NULL so an assignment without a backup
+    (every account before the backup columns existed) keeps its behaviour.
+    """
 
     user_id: int
     provider_config_id: int | None
@@ -51,6 +71,12 @@ class ChatAssignment:
     aux_reasoning_effort: str | None
     context_window_tokens: int | None
     compaction_threshold_tokens: int | None
+    backup_provider_config_id: int | None = None
+    backup_model: str | None = None
+    backup_reasoning_effort: str | None = None
+    aux_backup_provider_config_id: int | None = None
+    aux_backup_model: str | None = None
+    aux_backup_reasoning_effort: str | None = None
 
 
 @dataclass(frozen=True)
@@ -82,10 +108,16 @@ class UserGenerator:
     provider: str
     effort: str | None
     provider_config_id: int | None
+    backup_model: str | None = None
+    backup_provider: str | None = None
+    backup_provider_config_id: int | None = None
+    # The generator of the backup endpoint alone, so a caller that derives a
+    # new primary client (agent escalation) can keep the same backup behind it.
+    backup_generator: TextGeneratorProtocol | None = None
 
 
 async def load_assignment(session: AsyncSession, user_id: int) -> ChatAssignment:
-    """Load both slots in one SELECT over the eight ``app_user`` columns.
+    """Load both slots and their backups in one SELECT over ``app_user``.
 
     ``app_user`` has no row-level security, so this read works from the agent's
     system session and from the owner session the knowledge builders already
@@ -105,6 +137,12 @@ async def load_assignment(session: AsyncSession, user_id: int) -> ChatAssignment
                 AppUserModel.aux_reasoning_effort,
                 AppUserModel.chat_context_window_tokens,
                 AppUserModel.chat_compaction_threshold_tokens,
+                AppUserModel.chat_backup_provider_config_id,
+                AppUserModel.chat_backup_model,
+                AppUserModel.chat_backup_reasoning_effort,
+                AppUserModel.aux_backup_provider_config_id,
+                AppUserModel.aux_backup_model,
+                AppUserModel.aux_backup_reasoning_effort,
             ).where(AppUserModel.id == user_id)
         )
     ).one_or_none()
@@ -129,6 +167,12 @@ async def load_assignment(session: AsyncSession, user_id: int) -> ChatAssignment
         aux_reasoning_effort,
         context_window_tokens,
         compaction_threshold_tokens,
+        backup_provider_config_id,
+        backup_model,
+        backup_reasoning_effort,
+        aux_backup_provider_config_id,
+        aux_backup_model,
+        aux_backup_reasoning_effort,
     ) = row
     return ChatAssignment(
         user_id=user_id,
@@ -140,6 +184,12 @@ async def load_assignment(session: AsyncSession, user_id: int) -> ChatAssignment
         aux_reasoning_effort=aux_reasoning_effort or None,
         context_window_tokens=context_window_tokens,
         compaction_threshold_tokens=compaction_threshold_tokens,
+        backup_provider_config_id=backup_provider_config_id,
+        backup_model=backup_model,
+        backup_reasoning_effort=backup_reasoning_effort or None,
+        aux_backup_provider_config_id=aux_backup_provider_config_id,
+        aux_backup_model=aux_backup_model,
+        aux_backup_reasoning_effort=aux_backup_reasoning_effort or None,
     )
 
 
@@ -186,33 +236,53 @@ def slot_values(assignment: ChatAssignment, slot: AssignmentSlot) -> SlotValues:
     )
 
 
-def build_user_text_generator(
-    runtime: AiRuntime,
-    assignment: ChatAssignment,
-    *,
-    slot: AssignmentSlot,
-) -> UserGenerator:
-    """Build the generator for one slot, or a null generator.
+def backup_values(assignment: ChatAssignment, slot: AssignmentSlot) -> SlotValues | None:
+    """Return one slot's explicit backup after inheritance, or ``None``.
 
-    The endpoint is resolved strictly by row id from the runtime chain. Missing,
-    inactive (not in the chain), ``provider == "none"``, and keyless endpoints
-    all yield :class:`NullTextGenerator`. The code never retries another row and
-    never falls back to ``runtime.chat_config``.
-
-    A successful build derives a frozen copy with the assigned model and effort;
-    the shared endpoint row itself never stores either value.
+    The primary slot's backup is the ``chat_backup_*`` triple. The auxiliary
+    slot uses its own ``aux_backup_*`` triple, except that an auxiliary slot
+    that inherits the primary (both auxiliary fields NULL) and has no backup of
+    its own (both auxiliary backup fields NULL) inherits the primary backup
+    row and model. An inherited backup keeps the auxiliary backup effort when
+    one is stored and otherwise uses the auxiliary effort, exactly like the
+    inherited primary. ``None`` means the slot has no backup; a backup whose
+    row was deleted (row NULL, model set) is returned so it is reported as
+    broken, and resolution then ignores it.
     """
-    values = slot_values(assignment, slot)
-    model = values.model
-    effort = values.effort
-    if values.row_id is None or not model:
-        return UserGenerator(
-            generator=NullTextGenerator(),
-            model=model or "",
-            provider="none",
-            effort=effort,
-            provider_config_id=None,
+    if slot == "primary":
+        row_id = assignment.backup_provider_config_id
+        model = assignment.backup_model
+        effort = assignment.backup_reasoning_effort or None
+        if row_id is None and model is None:
+            return None
+        return SlotValues(row_id=row_id, model=model, effort=effort)
+    aux_row = assignment.aux_backup_provider_config_id
+    aux_model = assignment.aux_backup_model
+    aux_effort = assignment.aux_backup_reasoning_effort or None
+    if aux_row is None and aux_model is None:
+        if not slot_values(assignment, "auxiliary").inherited:
+            return None
+        if assignment.backup_provider_config_id is None and assignment.backup_model is None:
+            return None
+        return SlotValues(
+            row_id=assignment.backup_provider_config_id,
+            model=assignment.backup_model,
+            effort=aux_effort or assignment.aux_reasoning_effort or None,
+            inherited=True,
         )
+    return SlotValues(row_id=aux_row, model=aux_model, effort=aux_effort)
+
+
+def usable_endpoint(runtime: AiRuntime, values: SlotValues | None) -> ProviderConfig | None:
+    """Return the slot's endpoint with its model and effort, or ``None``.
+
+    Usable means: a row id and a model are assigned, the row is in the runtime
+    chain (active), enabled, not ``none``, and has a resolved key. The result
+    is a frozen copy carrying the assigned model and effort; the shared row is
+    never modified.
+    """
+    if values is None or values.row_id is None or not values.model:
+        return None
     resolved = resolve_endpoint(runtime.chat_chain, values.row_id)
     if (
         resolved is None
@@ -220,20 +290,101 @@ def build_user_text_generator(
         or resolved.provider == "none"
         or not resolved.api_key
     ):
+        return None
+    return resolved.model_copy(update={"model": values.model, "reasoning_effort": values.effort})
+
+
+def slot_endpoints(
+    runtime: AiRuntime,
+    assignment: ChatAssignment,
+    *,
+    slot: AssignmentSlot,
+) -> list[ProviderConfig]:
+    """Return the slot's usable endpoints in failover order (primary, backup)."""
+    endpoints = [
+        usable_endpoint(runtime, slot_values(assignment, slot)),
+        usable_endpoint(runtime, backup_values(assignment, slot)),
+    ]
+    return [endpoint for endpoint in endpoints if endpoint is not None]
+
+
+def endpoint_label(slot: AssignmentSlot, role: str, config: ProviderConfig) -> str:
+    """Name one chain entry for logs and notices: slot, role, row, provider."""
+    return f"{slot}_{role}:row={config.row_id}:{config.provider}"
+
+
+def build_user_text_generator(
+    runtime: AiRuntime,
+    assignment: ChatAssignment,
+    *,
+    slot: AssignmentSlot,
+) -> UserGenerator:
+    """Build the generator for one slot, its backup chain, or a null generator.
+
+    Endpoints are resolved strictly by row id from the runtime chain. With a
+    usable primary and a usable backup the result is a
+    :class:`FallbackTextGenerator` that reports the primary's model, provider,
+    and row id; with exactly one usable endpoint it is that endpoint's client;
+    with none it is :class:`NullTextGenerator`. The code never tries a row the
+    account did not name and never falls back to ``runtime.chat_config``.
+    """
+    values = slot_values(assignment, slot)
+    backup = backup_values(assignment, slot)
+    primary_config = usable_endpoint(runtime, values)
+    backup_config = usable_endpoint(runtime, backup)
+    if primary_config is None and backup_config is None:
         return UserGenerator(
             generator=NullTextGenerator(),
-            model=model,
+            model=values.model or "",
             provider="none",
-            effort=effort,
+            effort=values.effort,
+            provider_config_id=values.row_id if values.model else None,
+        )
+    if primary_config is None:
+        assert backup_config is not None and backup is not None
+        logger.warning(
+            "account primary endpoint unusable; serving the backup user_id=%s "
+            "slot=%s primary_row=%s backup_row=%s",
+            assignment.user_id,
+            slot,
+            values.row_id if values.row_id is not None else "-",
+            backup_config.row_id,
+        )
+        return UserGenerator(
+            generator=runtime.builder.build_text_generator(backup_config),
+            model=backup_config.model or "",
+            provider=backup_config.provider,
+            effort=backup.effort,
+            provider_config_id=backup_config.row_id,
+        )
+    primary_generator = runtime.builder.build_text_generator(primary_config)
+    if backup_config is None:
+        return UserGenerator(
+            generator=primary_generator,
+            model=primary_config.model or "",
+            provider=primary_config.provider,
+            effort=values.effort,
             provider_config_id=values.row_id,
         )
-    config = resolved.model_copy(update={"model": model, "reasoning_effort": effort})
+    backup_generator = runtime.builder.build_text_generator(backup_config)
+    chain = FallbackTextGenerator(
+        [
+            (endpoint_label(slot, "primary", primary_config), primary_generator),
+            (endpoint_label(slot, "backup", backup_config), backup_generator),
+        ],
+        reporter=getattr(runtime, "reporter", None),
+        log_context={"user_id": assignment.user_id, "slot": slot},
+    )
     return UserGenerator(
-        generator=runtime.builder.build_text_generator(config),
-        model=model,
-        provider=config.provider,
-        effort=effort,
+        generator=chain,
+        model=primary_config.model or "",
+        provider=primary_config.provider,
+        effort=values.effort,
         provider_config_id=values.row_id,
+        backup_model=backup_config.model,
+        backup_provider=backup_config.provider,
+        backup_provider_config_id=backup_config.row_id,
+        backup_generator=backup_generator,
     )
 
 
@@ -281,8 +432,12 @@ __all__ = [
     "SlotValues",
     "UserGenerator",
     "assignment_fingerprint",
+    "backup_values",
     "build_user_text_generator",
+    "endpoint_label",
     "load_assignment",
     "resolve_endpoint",
+    "slot_endpoints",
     "slot_values",
+    "usable_endpoint",
 ]
