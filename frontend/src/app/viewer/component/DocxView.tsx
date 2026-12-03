@@ -126,18 +126,20 @@ export function DocxView({
   }, [binaryQuery.data, frameReady, t]);
 
   // Scroll to the cited page after layout. The frame is sized to its content,
-  // so the page element scrolls the surrounding dialog or page into view.
+  // so only the surrounding dialog or panel body scrolls to the page.
   useEffect(() => {
     if (!layoutReady || initialPage === null) {
       return;
     }
-    const frameDocument = iframeRef.current?.contentDocument;
-    if (!frameDocument) {
+    const frame = iframeRef.current;
+    if (!frame) {
       return;
     }
-    const handle = window.requestAnimationFrame(() =>
-      window.requestAnimationFrame(() => scrollToDocxPage(frameDocument, initialPage)),
-    );
+    let handle = window.requestAnimationFrame(() => {
+      handle = window.requestAnimationFrame(() => {
+        scrollToDocxPage(frame, initialPage);
+      });
+    });
     return () => window.cancelAnimationFrame(handle);
   }, [layoutReady, initialPage]);
 

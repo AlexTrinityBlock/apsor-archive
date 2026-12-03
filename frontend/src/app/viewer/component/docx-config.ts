@@ -58,16 +58,63 @@ export function docxPageElements(frameDocument: Document): HTMLElement[] {
   );
 }
 
+/** The computed vertical overflow of an element (injectable for tests). */
+export type OverflowYOf = (element: Element) => string;
+
+const computedOverflowY: OverflowYOf = (element) => getComputedStyle(element).overflowY;
+
 /**
- * Scroll the `page`-th rendered page (1-based, clamped) into view. Returns
- * false when the frame has no page elements (nothing is scrolled).
+ * The nearest ancestor of `element` (inclusive) that the reader can scroll
+ * vertically: `overflow-y` is `auto` or `scroll` and its content overflows.
+ * An `overflow: hidden` layout container is never returned, so scrolling it
+ * cannot shift the surrounding page out of reach.
  */
-export function scrollToDocxPage(frameDocument: Document, page: number): boolean {
+export function findVerticalScrollOwner(
+  element: Element | null,
+  overflowYOf: OverflowYOf = computedOverflowY,
+): HTMLElement | null {
+  let node = element;
+  while (node) {
+    const overflowY = overflowYOf(node);
+    if (
+      (overflowY === "auto" || overflowY === "scroll") &&
+      node.scrollHeight > node.clientHeight
+    ) {
+      return node as HTMLElement;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
+/**
+ * Scroll the `page`-th rendered page (1-based, clamped) of a DOCX frame to the
+ * top of the frame's scroll owner. The frame is sized to its content, so the
+ * owner is the surrounding dialog or panel body. Only that owner moves:
+ * `scrollIntoView` would also scroll every `overflow: hidden` ancestor, such as
+ * the chat layout, and leave the page shifted with no way to scroll it back.
+ * Returns false when nothing was scrolled (no pages or no scroll owner).
+ */
+export function scrollToDocxPage(
+  frame: HTMLIFrameElement,
+  page: number,
+  overflowYOf: OverflowYOf = computedOverflowY,
+): boolean {
+  const frameDocument = frame.contentDocument;
+  if (!frameDocument) {
+    return false;
+  }
   const pages = docxPageElements(frameDocument);
   if (pages.length === 0) {
     return false;
   }
-  pages[clampPage(page, pages.length) - 1].scrollIntoView({ block: "start" });
+  const owner = findVerticalScrollOwner(frame.parentElement, overflowYOf);
+  if (!owner) {
+    return false;
+  }
+  const target = pages[clampPage(page, pages.length) - 1];
+  const targetTop = frame.getBoundingClientRect().top + target.getBoundingClientRect().top;
+  owner.scrollTop += targetTop - owner.getBoundingClientRect().top;
   return true;
 }
 
