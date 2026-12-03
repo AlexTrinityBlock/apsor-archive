@@ -201,7 +201,16 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # every new conversation, with or without a librarian. A self memory is opened
 # by its number; life stories keep their ids. Conversations frozen earlier
 # keep their schema; save_memory without subject still means "user".
-TOOLS_VERSION = "archive-tools-v29"
+# v30 (page numbers): file chunks record the pages of the original document
+# they came from (PDF page, PPTX slide, DOCX page as Word last laid it out).
+# A file <source> in search_knowledge, a read_file <chunk>, and a read_file
+# grep <match> carry page="N" (or pages="N-M" across a page break) when the
+# page is known, and the search_knowledge and read_file descriptions say the
+# page may be mentioned beside the unchanged [file:id#chunk] label. Results are
+# rendered at write time and stored, so replay never changes; the attribute is
+# gated by page_numbers_offered so a conversation frozen earlier keeps getting
+# the exact result format its frozen descriptions promise.
+TOOLS_VERSION = "archive-tools-v30"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
@@ -214,6 +223,8 @@ READ_FILE_IMAGES_TOOLS_VERSION = 26
 HISTORY_GREP_TOOLS_VERSION = 27
 # The first tools version whose search_knowledge uses the configured file top-k.
 FILE_TOP_K_TOOLS_VERSION = 28
+# The first tools version whose file results carry page numbers.
+PAGE_NUMBERS_TOOLS_VERSION = 30
 # search_knowledge's per-kind default before archive-tools-v28, and still the
 # default for memories and summaries.
 DEFAULT_SEARCH_RESULT_NUMBER = 8
@@ -283,6 +294,19 @@ def file_top_k_configured(tools_version: str | None) -> bool:
         return True
     number = _tools_version_number(tools_version)
     return number is not None and number >= FILE_TOP_K_TOOLS_VERSION
+
+
+def page_numbers_offered(tools_version: str | None) -> bool:
+    """Return whether file results carry page attributes at ``tools_version``.
+
+    Conversations frozen before archive-tools-v30 keep the exact file
+    ``<source>``, ``<chunk>``, and ``<match>`` attributes they always got.
+    ``None`` or an empty version (a direct call) is the current behaviour.
+    """
+    if not tools_version:
+        return True
+    number = _tools_version_number(tools_version)
+    return number is not None and number >= PAGE_NUMBERS_TOOLS_VERSION
 
 
 def tool_status_explained(prompt_version: str | None) -> bool:
@@ -366,6 +390,11 @@ _SEARCH_ARCHIVE = (
     "Results carry source labels such as [file:10#2], [memory:7], and "
     "[history:123]. A history hit is a raw 256-character window; use "
     "history_message with its id when the excerpt is not enough. "
+    'A file hit from a PDF, DOCX, or PPTX carries page="N" (or pages="N-M" '
+    "when the passage crosses a page break) when the page is known: a PDF "
+    "page, a PPTX slide, or a DOCX page as Word last laid it out (approximate). "
+    'You may mention the page in your answer, for example "(p. 12)", beside '
+    "the unchanged [file:id#chunk] label; never put the page inside the label. "
 )
 _SEARCH_SELF = (
     'The scope argument chooses whose memory to search. "archive" (the '
@@ -444,7 +473,11 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "also attaches the picture itself, "
             "and the default adds a small thumbnail. If the current model cannot "
             "see images, you get the text with a note instead. Pass "
-            "show_user_file=true to also show the file to the user as a viewer card."
+            "show_user_file=true to also show the file to the user as a viewer card. "
+            'Each chunk and grep match of a PDF, DOCX, or PPTX carries page="N" '
+            '(or pages="N-M") when the page is known; you may mention the page in '
+            'your answer (for example "p. 12") beside the unchanged '
+            "[file:id#chunk] label."
         ),
         args_model=ReadFileArgs,
     ),

@@ -41,6 +41,11 @@ class ChunkDraft(BaseModel):
     content: str
     char_count: int
     token_count: int
+    # The 1-based pages (or slides) of the original document this chunk's text
+    # came from; both NULL when the format has no pages or the chunk could not
+    # be located (see ``page_span_domain``).
+    page_start: int | None = None
+    page_end: int | None = None
 
 
 @dataclass(frozen=True)

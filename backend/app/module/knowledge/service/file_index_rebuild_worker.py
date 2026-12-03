@@ -35,10 +35,10 @@ from app.infrastructure.database.session import Database, commit_and_reapply
 from app.module.knowledge.domain.chunking_domain import (
     ChunkDraft,
     ChunkUnit,
-    chunk_text,
     reassemble_chunks,
 )
 from app.module.knowledge.domain.file_index_domain import parse_profile_key, profile_key
+from app.module.knowledge.domain.page_span_domain import chunk_with_pages, spans_from_chunks
 from app.module.knowledge.model.chunk_model import SOURCE_FILE
 from app.module.knowledge.model.file_index_model import (
     REBUILD_CANCELLED,
@@ -94,6 +94,8 @@ class _FilePlan:
     file_id: int
     path: str
     contents: tuple[str, ...]
+    # Each old chunk's ``(page_start, page_end)``, aligned with ``contents``.
+    pages: tuple[tuple[int | None, int | None], ...]
     source_unit: ChunkUnit | None
     source_overlap: int | None
     target_key: str
@@ -110,7 +112,16 @@ def _rechunk(plan: _FilePlan) -> list[ChunkDraft]:
     text = reassemble_chunks(plan.contents, unit=plan.source_unit, overlap=plan.source_overlap)
     if not text:
         return []
-    return chunk_text(text, size=plan.size, overlap=plan.overlap, unit=plan.unit)
+    # Carry the old chunks' pages over: locate them in the reassembled text
+    # and give every new chunk the pages of the old chunks it overlaps.
+    spans = spans_from_chunks(
+        text,
+        [
+            (content, first, last)
+            for content, (first, last) in zip(plan.contents, plan.pages, strict=True)
+        ],
+    )
+    return chunk_with_pages(text, spans, size=plan.size, overlap=plan.overlap, unit=plan.unit)
 
 
 class FileIndexRebuildWorker:
@@ -286,6 +297,7 @@ class FileIndexRebuildWorker:
                 file_id=file.id,
                 path=file.raw_file_path,
                 contents=tuple(chunk.content for chunk in chunks),
+                pages=tuple((chunk.page_start, chunk.page_end) for chunk in chunks),
                 source_unit=source.unit if source is not None else None,
                 source_overlap=source.overlap if source is not None else None,
                 target_key=job.target_profile,

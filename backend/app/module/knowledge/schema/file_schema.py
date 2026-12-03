@@ -316,6 +316,10 @@ class ChunkSchema(BaseModel):
     char_count: int
     token_count: int
     is_current: bool
+    # The 1-based pages (PDF page, PPTX slide, DOCX page as last laid out by
+    # Word) the chunk's text came from; NULL when unknown.
+    page_start: int | None = None
+    page_end: int | None = None
 
 
 class ChunkGrepHitSchema(BaseModel):
@@ -327,6 +331,10 @@ class ChunkGrepHitSchema(BaseModel):
     snippet: str
     match_count: int
     terms: list[str]
+    # The 1-based pages (PDF page, PPTX slide, DOCX page as last laid out by
+    # Word) the chunk's text came from; NULL when unknown.
+    page_start: int | None = None
+    page_end: int | None = None
 
 
 class FileGrepSchema(BaseModel):

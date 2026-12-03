@@ -14,6 +14,7 @@ import { ChunkFallback } from "./ChunkFallback";
 import { ViewerErrorState, ViewerLoading } from "./ViewerStates";
 import { fetchViewerBinary, fileDownloadUrl } from "./viewer-utils";
 import { useElementWidth } from "./useElementWidth";
+import { clampPage } from "./page-target";
 import { importPptxViewer, restoreNativeFileReader } from "../../../lib/native-file-reader";
 
 interface PptxViewProps {
@@ -21,6 +22,8 @@ interface PptxViewProps {
   readonly fileUrl: string;
   readonly fileName: string;
   readonly totalChunks: number;
+  /** The 1-based slide to open at (a cited chunk's slide); `null` keeps slide 1. */
+  readonly initialSlide?: number | null;
 }
 
 /** Presentation size in EMU, read from the loaded package when available. */
@@ -58,7 +61,13 @@ function errorReason(error: unknown): string {
  * after the viewer unmounts or the deck is replaced. If loading or rendering
  * fails, the indexed chunks remain readable through `ChunkFallback`.
  */
-export function PptxView({ fileId, fileUrl, fileName, totalChunks }: PptxViewProps) {
+export function PptxView({
+  fileId,
+  fileUrl,
+  fileName,
+  totalChunks,
+  initialSlide = null,
+}: PptxViewProps) {
   const { t, formatNumber } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewerRef = useRef<PptxViewerInstance | null>(null);
@@ -69,6 +78,8 @@ export function PptxView({ fileId, fileUrl, fileName, totalChunks }: PptxViewPro
   const [rendering, setRendering] = useState(false);
   const [hasRendered, setHasRendered] = useState(false);
   const [failureReason, setFailureReason] = useState<string | null>(null);
+  // The initial slide already applied to the loaded deck.
+  const appliedSlideRef = useRef<number | null>(null);
 
   const binaryQuery = useQuery({
     queryKey: ["viewer", "file-binary", fileId],
@@ -117,6 +128,7 @@ export function PptxView({ fileId, fileUrl, fileName, totalChunks }: PptxViewPro
         }
         setSlideCount(count);
         setSlideIndex(0);
+        appliedSlideRef.current = null;
         setDeckReady(true);
       })
       .catch((error: unknown) => {
@@ -176,6 +188,19 @@ export function PptxView({ fileId, fileUrl, fileName, totalChunks }: PptxViewPro
       cancelled = true;
     };
   }, [canvasWidth, deckReady, slideIndex]);
+
+  // Open at the cited slide once the deck is ready, and again only when the
+  // requested slide changes; the arrows stay the reader's.
+  useEffect(() => {
+    if (!deckReady || initialSlide === null || slideCount <= 0) {
+      return;
+    }
+    if (appliedSlideRef.current === initialSlide) {
+      return;
+    }
+    appliedSlideRef.current = initialSlide;
+    setSlideIndex(clampPage(initialSlide, slideCount) - 1);
+  }, [deckReady, initialSlide, slideCount]);
 
   const showPrevious = useCallback(() => {
     setSlideIndex((current) => Math.max(0, current - 1));

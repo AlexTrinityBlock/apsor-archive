@@ -12,9 +12,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TypeVar
 
-from sqlalchemy import Select, func, select, update
+from sqlalchemy import Select, and_, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.module.knowledge.model.file_model import FileModel
 from app.module.knowledge.model.ingest_job_model import (
     INGEST_ACTIVE_STATUSES,
     INGEST_PROCESSING_STATUSES,
@@ -22,6 +23,7 @@ from app.module.knowledge.model.ingest_job_model import (
     INGEST_STATUS_FAILED,
     INGEST_STATUS_PARSING,
     INGEST_STATUS_QUEUED,
+    REINGEST_MODE_PAGES,
     FileIngestJobModel,
 )
 from app.shared.time import utcnow
@@ -75,6 +77,54 @@ class IngestJobRepository:
     async def count(self) -> int:
         statement = self._scoped(select(func.count(FileIngestJobModel.id)))
         return int((await self.session.execute(statement)).scalar_one())
+
+    async def page_reindex_candidates(
+        self,
+        *,
+        extensions: tuple[str, ...],
+        after_file_id: int,
+        limit: int,
+    ) -> list[FileModel]:
+        """Current files of this owner that still need the page re-index.
+
+        A candidate is a current, stored, non-deleted file version with a
+        page-based extension whose chunks predate page numbers
+        (``page_index_version IS NULL``), that never had a page re-index job
+        (whatever its outcome, so a second run enqueues nothing twice), and
+        whose path has no active job right now. Owner-scoped only.
+        """
+        if self.user_id is None:
+            raise ValueError("page re-index candidates are owner-scoped")
+        job = FileIngestJobModel
+        statement = (
+            select(FileModel)
+            .where(
+                FileModel.user_id == self.user_id,
+                FileModel.is_current.is_(True),
+                FileModel.deleted_at.is_(None),
+                FileModel.storage_key.is_not(None),
+                FileModel.page_index_version.is_(None),
+                FileModel.extension.in_(extensions),
+                FileModel.id > after_file_id,
+                ~exists().where(
+                    and_(
+                        job.user_id == FileModel.user_id,
+                        job.source_file_id == FileModel.id,
+                        job.reingest_mode == REINGEST_MODE_PAGES,
+                    )
+                ),
+                ~exists().where(
+                    and_(
+                        job.user_id == FileModel.user_id,
+                        job.path == FileModel.raw_file_path,
+                        job.status.in_(INGEST_ACTIVE_STATUSES),
+                    )
+                ),
+            )
+            .order_by(FileModel.id)
+            .limit(limit)
+        )
+        return list((await self.session.execute(statement)).scalars().all())
 
     async def _claim(
         self,

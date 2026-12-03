@@ -14,6 +14,8 @@ export interface FileSearchResultSchema {
   file_name: string;
   is_current: boolean;
   matched_by: FileSearchResultSchemaMatchedByItem[];
+  page_end?: number | null;
+  page_start?: number | null;
   raw_file_path: string;
   score: number;
   update_time: string;

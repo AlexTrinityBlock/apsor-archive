@@ -5,7 +5,9 @@ import type { FileSchema } from "../../generated-apis-types/schemas";
 import { formatBytes } from "../../../lib/format";
 import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
+import { useChunkPages } from "../hook/useChunkPages";
 import { CitedChunk } from "./CitedChunk";
+import { pageJumpTarget } from "./page-target";
 import { TextSheet } from "./TextSheet";
 import { ViewerBoundary } from "./ViewerBoundary";
 import { ViewerLoading, ViewerThumbnailLoading } from "./ViewerStates";
@@ -88,7 +90,7 @@ function UnsupportedViewer({ file }: { readonly file: FileSchema }) {
   );
 }
 
-function rendererFor(file: FileSchema): ReactNode {
+function rendererFor(file: FileSchema, initialPage: number | null): ReactNode {
   const kind: ViewerKind = classifyFile(file);
   const contentUrl = fileContentUrl(file.id);
   const thumbnail = readThumbnail(file.thumbnail);
@@ -101,6 +103,7 @@ function rendererFor(file: FileSchema): ReactNode {
           fileName={file.file_name}
           downloadUrl={fileDownloadUrl(file.id)}
           initialPageAspect={thumbnail ? thumbnailPageRatio(thumbnail) : null}
+          initialPage={initialPage}
         />
       );
     case "docx":
@@ -110,6 +113,7 @@ function rendererFor(file: FileSchema): ReactNode {
           fileUrl={contentUrl}
           fileName={file.file_name}
           totalChunks={file.total_chunks}
+          initialPage={initialPage}
         />
       );
     case "pptx":
@@ -120,6 +124,7 @@ function rendererFor(file: FileSchema): ReactNode {
           fileUrl={contentUrl}
           fileName={file.file_name}
           totalChunks={file.total_chunks}
+          initialSlide={initialPage}
         />
       );
     case "image":
@@ -157,16 +162,27 @@ function rendererFor(file: FileSchema): ReactNode {
 
 interface FileRendererProps {
   readonly file: FileSchema;
+  /** Shows the cited-passage card above the document and jumps to its page. */
   readonly chunk?: number | null;
+  /**
+   * Jumps to this chunk's page without the cited-passage card (the chat
+   * dialog shows the passage in its own tab). Defaults to `chunk`.
+   */
+  readonly jumpChunk?: number | null;
 }
 
 /**
  * The reusable body of a file preview: cited chunk plus the actual renderer.
  * Both the Library preview modal and the Chat inspector use this component, so
- * PDF/DOCX/PPTX/spreadsheet/image/text behavior has one implementation.
+ * PDF/DOCX/PPTX/spreadsheet/image/text behavior has one implementation. When
+ * the cited chunk records its page, a PDF, PPTX, or DOCX opens at that page;
+ * otherwise the viewer starts where it always did.
  */
-export function FileRenderer({ file, chunk = null }: FileRendererProps) {
+export function FileRenderer({ file, chunk = null, jumpChunk }: FileRendererProps) {
   const { t } = useI18n();
+  const target = jumpChunk === undefined ? chunk : jumpChunk;
+  const pages = useChunkPages(file.id, target);
+  const initialPage = pageJumpTarget(classifyFile(file), pages);
   const thumbnail = readThumbnail(file.thumbnail);
   const label = t("library.viewer.loading.rendering");
   return (
@@ -186,7 +202,7 @@ export function FileRenderer({ file, chunk = null }: FileRendererProps) {
             )
           }
         >
-          {rendererFor(file)}
+          {rendererFor(file, initialPage)}
         </Suspense>
       </ViewerBoundary>
     </>

@@ -6,6 +6,8 @@
  * live here instead of being duplicated. The frame never allows scripts.
  */
 
+import { clampPage } from "./page-target";
+
 /** A blank, script-free document used as the `srcDoc` of a DOCX frame. */
 export const DOCX_FRAME = `<!doctype html>
 <html>
@@ -38,6 +40,36 @@ export const DOCX_OPTIONS = {
   renderAltChunks: false,
   hideWrapperOnPrint: true,
 } as const;
+
+/**
+ * The viewer's options: the shared ones plus Word's last rendered page breaks,
+ * so the viewer paginates like the archive counts DOCX pages and a citation
+ * can scroll to the page it came from. Thumbnails keep the shared options.
+ */
+export const DOCX_VIEWER_OPTIONS = {
+  ...DOCX_OPTIONS,
+  ignoreLastRenderedPageBreak: false,
+} as const;
+
+/** The rendered page elements of a DOCX frame, in document order. */
+export function docxPageElements(frameDocument: Document): HTMLElement[] {
+  return Array.from(
+    frameDocument.querySelectorAll<HTMLElement>("section.docx, .docx-wrapper > section"),
+  );
+}
+
+/**
+ * Scroll the `page`-th rendered page (1-based, clamped) into view. Returns
+ * false when the frame has no page elements (nothing is scrolled).
+ */
+export function scrollToDocxPage(frameDocument: Document, page: number): boolean {
+  const pages = docxPageElements(frameDocument);
+  if (pages.length === 0) {
+    return false;
+  }
+  pages[clampPage(page, pages.length) - 1].scrollIntoView({ block: "start" });
+  return true;
+}
 
 /**
  * Remove every active element and event handler `docx-preview` may have copied
@@ -90,7 +122,7 @@ export function fitDocxPages(frameDocument: Document, frameWidth: number): numbe
   const body = frameDocument.body;
   body.style.zoom = "1";
   let pageWidth = 0;
-  frameDocument.querySelectorAll<HTMLElement>("section.docx, .docx-wrapper > section").forEach((page) => {
+  docxPageElements(frameDocument).forEach((page) => {
     pageWidth = Math.max(pageWidth, page.offsetWidth);
   });
   const scale = docxFitScale(frameWidth, pageWidth);

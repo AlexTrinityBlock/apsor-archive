@@ -667,6 +667,9 @@ export const library = {
       outside: "Chunk {chunk} is outside this file's readable window.",
       empty: "The cited chunk is empty.",
       meta: "{chars} chars · window {start}–{end} of {total}",
+      pageSingle: "p. {page}",
+      pageRange: "pp. {start}–{end}",
+      opensAtPage: "Opens at page {page}",
     },
   },
   editor: {

@@ -138,3 +138,50 @@ def use_keyword_embedder(client: TestClient) -> KeywordEmbedder:
     embedder = KeywordEmbedder()
     client.app.state.ai_runtime.embedder = embedder
     return embedder
+
+
+def build_text_pdf(pages: list[list[str]]) -> bytes:
+    """A minimal text PDF: one page per entry, one Helvetica line per string.
+
+    Written by hand (no PDF writer dependency) so pypdf's text layer is exact.
+    An empty list makes a page without text.
+    """
+    objects: list[bytes] = []
+    page_count = len(pages)
+    kids = " ".join(f"{3 + index * 2} 0 R" for index in range(page_count))
+    font_id = 3 + page_count * 2
+    objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+    objects.append(f"<< /Type /Pages /Kids [{kids}] /Count {page_count} >>".encode())
+    for index, lines in enumerate(pages):
+        content_id = 4 + index * 2
+        objects.append(
+            (
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                f"/Resources << /Font << /F1 {font_id} 0 R >> >> "
+                f"/Contents {content_id} 0 R >>"
+            ).encode()
+        )
+        commands = ["BT", "/F1 12 Tf", "14 TL", "72 720 Td"]
+        for line in lines:
+            escaped = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            commands.append(f"({escaped}) Tj T*")
+        commands.append("ET")
+        stream = "\n".join(commands).encode("latin-1")
+        objects.append(
+            b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream"
+        )
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    output = io.BytesIO()
+    output.write(b"%PDF-1.4\n")
+    offsets: list[int] = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(output.tell())
+        output.write(f"{number} 0 obj\n".encode() + body + b"\nendobj\n")
+    xref = output.tell()
+    output.write(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode())
+    for offset in offsets:
+        output.write(f"{offset:010d} 00000 n \n".encode())
+    output.write(
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    )
+    return output.getvalue()

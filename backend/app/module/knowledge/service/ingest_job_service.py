@@ -91,6 +91,8 @@ from app.module.knowledge.model.ingest_job_model import (
     INGEST_STATUS_QUEUED,
     INGEST_STATUS_READY,
     INGEST_STATUS_SUMMARIZING,
+    REINGEST_MODE_PAGES,
+    REINGEST_MODE_VISION,
     FileIngestJobModel,
 )
 from app.module.knowledge.protocol.embedder_protocol import EmbedderProtocol
@@ -414,6 +416,7 @@ class IngestJobService:
         job = FileIngestJobModel(
             user_id=self.user_id,
             source_kind=INGEST_SOURCE_REINGEST,
+            reingest_mode=REINGEST_MODE_VISION,
             source_file_id=source.file_id,
             path=source.path,
             storage_key=None,
@@ -1138,9 +1141,14 @@ class IngestWorker:
                         runtime.embedding_semaphore,
                         tracker,
                     )
+                    # A page re-index extracts like a fresh upload: vision
+                    # only when the normal rules ask for it, so it neither
+                    # needs nor forces a vision provider.
+                    pages_only = job.reingest_mode == REINGEST_MODE_PAGES
                     source = await source_service.get_reingest_source_by_file_id(
                         job.source_file_id,
                         expected_path=job.path,
+                        require_vision=not pages_only,
                     )
                 # The source original is shared with the current file version;
                 # spool it to a temporary file after the locking transaction
@@ -1151,7 +1159,7 @@ class IngestWorker:
                 storage_key = source.storage_key
                 storage_backend = source.storage_backend
                 occurred_at = source.created_at
-                force_vision = True
+                force_vision = not pages_only
             else:
                 spooled = await spools.enter_async_context(
                     self._spool_payload(

@@ -654,6 +654,9 @@ export const library = {
       outside: "分段 {chunk} 超出這個檔案的可閱讀範圍。",
       empty: "引用的分段是空的。",
       meta: "{chars} 個字元 · 視窗 {start}–{end} / {total}",
+      pageSingle: "第 {page} 頁",
+      pageRange: "第 {start}–{end} 頁",
+      opensAtPage: "開啟於第 {page} 頁",
     },
   },
   editor: {

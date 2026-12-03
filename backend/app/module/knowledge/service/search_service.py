@@ -651,6 +651,8 @@ class SearchService:
                     is_current=file.is_current,
                     score=round(score, 6),
                     matched_by=self._matched(matched),
+                    page_start=chunk.page_start,
+                    page_end=chunk.page_end,
                 )
             )
 

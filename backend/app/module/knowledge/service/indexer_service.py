@@ -50,6 +50,8 @@ def _contextual_draft(draft: ChunkDraft, context: str | None) -> ChunkDraft:
         content=draft.content,
         char_count=draft.char_count,
         token_count=count_terms(compose_contextual_text(cleaned, draft.content)),
+        page_start=draft.page_start,
+        page_end=draft.page_end,
         context=cleaned,
     )
 
@@ -343,6 +345,8 @@ class IndexerService:
                             context=_draft_context(draft),
                             char_count=draft.char_count,
                             token_count=draft.token_count,
+                            page_start=draft.page_start,
+                            page_end=draft.page_end,
                             embedding=embedding,
                             embedding_model=(
                                 self.embedder.model_name if embedding is not None else None

@@ -3,7 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 import { renderAsync } from "docx-preview";
 
 import { ChunkFallback } from "./ChunkFallback";
-import { DOCX_FRAME, DOCX_OPTIONS, fitDocxPages, hardenFrame } from "./docx-config";
+import {
+  DOCX_FRAME,
+  DOCX_VIEWER_OPTIONS,
+  fitDocxPages,
+  hardenFrame,
+  scrollToDocxPage,
+} from "./docx-config";
 import { restoreNativeFileReader } from "../../../lib/native-file-reader";
 import { ViewerErrorState, ViewerLoading } from "./ViewerStates";
 import { fetchViewerBinary, fileDownloadUrl } from "./viewer-utils";
@@ -14,6 +20,11 @@ interface DocxViewProps {
   readonly fileUrl: string;
   readonly fileName: string;
   readonly totalChunks: number;
+  /**
+   * The 1-based page to scroll to (a cited chunk's page). DOCX pages are the
+   * layout Word last rendered, so this is best effort.
+   */
+  readonly initialPage?: number | null;
 }
 
 /**
@@ -22,12 +33,19 @@ interface DocxViewProps {
  * active elements, and fit the frame height; no innerHTML is written by this
  * component. If layout fails, the indexed chunks remain readable.
  */
-export function DocxView({ fileId, fileUrl, fileName, totalChunks }: DocxViewProps) {
+export function DocxView({
+  fileId,
+  fileUrl,
+  fileName,
+  totalChunks,
+  initialPage = null,
+}: DocxViewProps) {
   const { t } = useI18n();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [frameReady, setFrameReady] = useState(false);
   const [rendering, setRendering] = useState(true);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [layoutReady, setLayoutReady] = useState(false);
 
   const binaryQuery = useQuery({
     queryKey: ["viewer", "file-binary", fileId],
@@ -52,6 +70,7 @@ export function DocxView({ fileId, fileUrl, fileName, totalChunks }: DocxViewPro
     const head = frameDocument.head;
     let cancelled = false;
     setRendering(true);
+    setLayoutReady(false);
     setRenderError(null);
     body.replaceChildren();
     head.querySelectorAll("style").forEach((style) => style.remove());
@@ -77,7 +96,7 @@ export function DocxView({ fileId, fileUrl, fileName, totalChunks }: DocxViewPro
 
     const source = binaryQuery.data.slice(0);
     restoreNativeFileReader();
-    void renderAsync(source, body, head, { ...DOCX_OPTIONS })
+    void renderAsync(source, body, head, { ...DOCX_VIEWER_OPTIONS })
       .then(() => {
         if (cancelled) {
           return;
@@ -85,6 +104,7 @@ export function DocxView({ fileId, fileUrl, fileName, totalChunks }: DocxViewPro
         hardenFrame(frameDocument);
         rendered = true;
         setRendering(false);
+        setLayoutReady(true);
         window.requestAnimationFrame(resize);
       })
       .catch((error: unknown) => {
@@ -104,6 +124,22 @@ export function DocxView({ fileId, fileUrl, fileName, totalChunks }: DocxViewPro
       observer.disconnect();
     };
   }, [binaryQuery.data, frameReady, t]);
+
+  // Scroll to the cited page after layout. The frame is sized to its content,
+  // so the page element scrolls the surrounding dialog or page into view.
+  useEffect(() => {
+    if (!layoutReady || initialPage === null) {
+      return;
+    }
+    const frameDocument = iframeRef.current?.contentDocument;
+    if (!frameDocument) {
+      return;
+    }
+    const handle = window.requestAnimationFrame(() =>
+      window.requestAnimationFrame(() => scrollToDocxPage(frameDocument, initialPage)),
+    );
+    return () => window.cancelAnimationFrame(handle);
+  }, [layoutReady, initialPage]);
 
   if (binaryQuery.isLoading) {
     return <ViewerLoading label={t("library.viewer.loading.docxOriginal")} />;

@@ -38,6 +38,10 @@ class FileSearchResultSchema(BaseModel):
     is_current: bool
     score: float
     matched_by: list[MatchSource]
+    # The 1-based pages (PDF page, PPTX slide, DOCX page as last laid out by
+    # Word) the chunk's text came from; NULL when unknown.
+    page_start: int | None = None
+    page_end: int | None = None
 
 
 class MemorySearchResultSchema(BaseModel):
