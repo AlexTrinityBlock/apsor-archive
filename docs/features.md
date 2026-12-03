@@ -198,8 +198,16 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
   the same memory card. `present_resource` is therefore retired: new
   conversations no longer offer it, while conversations frozen on an earlier
   tools version keep it, and their tool steps still render the same card.
-  The card shows the file's thumbnail, or the text the agent just read while
-  no thumbnail is ready. Clicking it opens a preview with two tabs: **Full
+  For a Markdown or plain-text file (TXT, JSON, logs, TOML, INI, and `.env`
+  with its values masked) the card shows the file's first lines as live,
+  selectable text, never a picture: Markdown is lightly rendered (headings,
+  lists, emphasis, and inline code; images and raw HTML are dropped and links
+  keep only their text), the excerpt is cut on a line boundary, and a bottom
+  fade plus a small "… more" mark appear only when the file continues. A text
+  file whose excerpt is unavailable shows its file-type tile. A CSV file or
+  spreadsheet shows a small table of its top-left cells with the sheet name.
+  DOCX, PPTX, PDF, and images show their thumbnail; cards saved before this
+  preview existed keep the thumbnail they always had. Clicking it opens a preview with two tabs: **Full
   text** (the default, the whole file) and **Citations** (the passage the
   agent cited).
 
@@ -1059,8 +1067,14 @@ Every uploaded file also gets a tiny WebP thumbnail during ingestion
 with an embedded preview use that picture; Markdown, text, CSV, spreadsheets,
 and Word or PowerPoint files without one get a small drawn snapshot of their
 first lines, cells, or slide (values in `.env` files are masked).
-Library cards, chat resource cards, and preview loading states
-paint it first inside a box sized from its known dimensions, so nothing jumps
+Markdown and plain-text files are the exception in the File Library grid and
+in chat cards: their tile shows the file's first lines as a miniature page of
+live text (the same light Markdown renderer, a smaller font, a bottom fade,
+and "… more" when the file continues) fetched lazily per visible card from
+`GET /api/v1/files/{file_id}/preview-text`; a text skeleton holds the tile
+while it loads, and the file-type tile replaces it when no excerpt exists.
+Other library cards, chat resource cards, and preview loading states
+paint the thumbnail first inside a box sized from its known dimensions, so nothing jumps
 or flickers while the full preview loads. The ingestion worker backfills
 thumbnails for files uploaded earlier (`APSOR_THUMBNAIL_BACKFILL_ENABLED`, on
 by default).

@@ -16,6 +16,11 @@ export const core = {
     close: "Close",
     notAvailable: "—",
   },
+  textPreview: {
+    continues: "… more",
+    continuesAria: "The file continues past this preview",
+    loading: "Loading the preview",
+  },
   nav: {
     ariaPrimary: "Primary",
     ariaArchive: "Archive navigation",

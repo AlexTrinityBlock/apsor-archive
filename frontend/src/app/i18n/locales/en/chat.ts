@@ -476,6 +476,10 @@ export const chat = {
     noCitation: "The agent did not cite a passage of this file.",
     readExcerpt: "What the agent read",
     textPreviewAria: "Text preview",
+    tablePreviewAria: "Table preview",
+    tableSheet: "Sheet: {sheet}",
+    tableMoreRows: "More rows",
+    tableMoreColumns: "More columns",
   },
   markdown: {
     imageOmitted: "Image omitted from the transcript",

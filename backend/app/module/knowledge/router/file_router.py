@@ -34,6 +34,7 @@ from app.module.knowledge.schema.file_schema import (
     FileChunksSchema,
     FileCopySchema,
     FileMoveSchema,
+    FilePreviewTextSchema,
     FileReingestSchema,
     FileRenameSchema,
     FileSchema,
@@ -496,6 +497,27 @@ async def get_file_thumbnail(
     if if_none_match and _etag_matches(if_none_match, thumbnail.sha256):
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
     return Response(content=thumbnail.data, media_type="image/webp", headers=headers)
+
+
+@router.get(
+    "/{file_id}/preview-text",
+    response_model=FilePreviewTextSchema,
+    operation_id="getFilePreviewText",
+)
+async def get_file_preview_text(
+    file_id: int,
+    response: Response,
+    file_service: FileService = Depends(get_file_service),
+) -> FilePreviewTextSchema:
+    """The first lines of one owned text or Markdown file for its library tile.
+
+    Bounded (24 lines, 600 characters, cut on a line boundary) with a
+    ``truncated`` flag. Other formats return ``text: null``. Only the caller's
+    own files resolve; any other id is ``404 file_record_not_found``.
+    """
+    response.headers["Cache-Control"] = "private, no-cache"
+    response.headers["Vary"] = "Cookie"
+    return await file_service.preview_text(file_id)
 
 
 @router.put(

@@ -1341,6 +1341,64 @@ button.library-crumb:hover {
   pointer-events: none;
 }
 
+/* Text-first tiles: a Markdown or plain-text file shows its excerpt as a
+   miniature page (smaller than the chat card) instead of the snapshot image.
+   Fixed to the tile box, faded at the bottom, coloured by tokens. */
+.library-text-thumb {
+  position: absolute;
+  inset: 8px 10% 0;
+  display: block;
+  padding: 9px 10px 0;
+  overflow: hidden;
+  font-size: 7.5px;
+  text-align: start;
+  background: var(--paper);
+  border: 0.7px solid var(--line);
+  border-bottom: 0;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+
+.library-text-thumb::after {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 34%;
+  pointer-events: none;
+  content: "";
+  background: linear-gradient(to bottom, transparent, var(--paper));
+}
+
+.library-text-thumb .light-md__continues {
+  right: 6px;
+  bottom: 4px;
+  font-size: 9px;
+}
+
+.library-text-thumb--skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.library-text-thumb__bar {
+  display: block;
+  width: 92%;
+  height: 4px;
+  background: var(--paper-soft);
+  border-radius: var(--radius-xs);
+  animation: library-thumb-pulse 1.6s ease-in-out infinite;
+}
+
+.library-text-thumb__bar--title {
+  width: 60%;
+  height: 7px;
+}
+
+.library-text-thumb__bar--short {
+  width: 48%;
+}
+
 .library-thumb__paper--static {
   animation: none;
   opacity: 0.9;
@@ -1491,7 +1549,8 @@ button.library-crumb:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .library-thumb__paper {
+  .library-thumb__paper,
+  .library-text-thumb__bar {
     animation: none;
     opacity: 0.8;
   }

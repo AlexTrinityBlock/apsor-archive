@@ -10,7 +10,6 @@ code. Re-encoding through Pillow also drops EXIF and other metadata.
 """
 
 import csv
-import json
 import warnings
 import zipfile
 from collections.abc import Callable, Iterable
@@ -56,6 +55,7 @@ from app.module.knowledge.domain.thumbnail_domain import (
     has_snapshot_text,
     markdown_snapshot_lines,
     plain_snapshot_lines,
+    pretty_json_text,
 )
 from app.module.knowledge.exception.domain_error import KnowledgeError
 from app.module.knowledge.service.pdfium_lock import PDFIUM_RENDER_LOCK
@@ -97,11 +97,11 @@ def render_thumbnail(source: BinarySource, extension: str) -> RenderedThumbnail 
 def _render_snapshot(source: BinarySource, ext: str) -> Image.Image | None:
     """Draw a text, table, document, or slide snapshot, or ``None``."""
     if ext in MARKDOWN_SNAPSHOT_EXTENSIONS:
-        return _page_or_none(markdown_snapshot_lines(_text_head(source)))
+        return _page_or_none(markdown_snapshot_lines(text_head(source)))
     if ext in TEXT_SNAPSHOT_EXTENSIONS:
-        return _page_or_none(_structured_text_lines(_text_head(source), ext), code=True)
+        return _page_or_none(_structured_text_lines(text_head(source), ext), code=True)
     if ext in CSV_SNAPSHOT_EXTENSIONS:
-        return _table_or_none(_csv_rows(_text_head(source)))
+        return _table_or_none(_csv_rows(text_head(source)))
     if ext in SPREADSHEET_SNAPSHOT_EXTENSIONS:
         return _table_or_none(_spreadsheet_rows(source, ext))
     if ext in DOCX_SNAPSHOT_EXTENSIONS:
@@ -121,7 +121,7 @@ def _table_or_none(rows: list[list[str]]) -> Image.Image | None:
     return draw_table(rows)
 
 
-def _text_head(source: BinarySource) -> str:
+def text_head(source: BinarySource) -> str:
     """Decode the first bytes of a text original, like text extraction does."""
     try:
         with open_binary(source) as stream:
@@ -153,12 +153,7 @@ def _text_head(source: BinarySource) -> str:
 def _structured_text_lines(text: str, ext: str) -> list[SnapshotLine]:
     """Pretty-print a small JSON document; mask ``.env`` values."""
     if ext == ".json":
-        try:
-            parsed = json.loads(text)
-        except ValueError:
-            parsed = None
-        if isinstance(parsed, dict | list):
-            text = json.dumps(parsed, indent=2, ensure_ascii=False)
+        text = pretty_json_text(text)
     return plain_snapshot_lines(text, mask_values=ext == ".env")
 
 

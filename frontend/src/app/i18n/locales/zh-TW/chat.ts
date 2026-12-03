@@ -457,6 +457,10 @@ export const chat = {
     noCitation: "代理沒有引用這個檔案中的段落。",
     readExcerpt: "代理讀到的內容",
     textPreviewAria: "文字預覽",
+    tablePreviewAria: "表格預覽",
+    tableSheet: "工作表：{sheet}",
+    tableMoreRows: "還有更多列",
+    tableMoreColumns: "還有更多欄",
   },
   markdown: {
     imageOmitted: "對話紀錄中省略了圖片",

@@ -6,12 +6,13 @@ import json
 import logging
 import mimetypes
 import zipfile
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import AbstractAsyncContextManager, aclosing, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from io import BytesIO
+from pathlib import PurePosixPath
 from typing import Any, Literal, TypeVar, cast
 from uuid import uuid4
 
@@ -27,6 +28,13 @@ from app.infrastructure.files.storage_errors import (
     StorageObjectMissingError,
     StorageRangeNotSatisfiableError,
     StorageUnavailableError,
+)
+from app.module.knowledge.domain.card_preview_domain import (
+    CARD_SPREADSHEET_MAX_BYTES,
+    LIBRARY_TEXT_MAX_CHARS,
+    LIBRARY_TEXT_MAX_LINES,
+    TablePreview,
+    card_preview_kind,
 )
 from app.module.knowledge.domain.chunking_domain import (
     ChunkDraft,
@@ -67,6 +75,7 @@ from app.module.knowledge.domain.thumbnail_domain import (
     GENERATOR_VERSION as THUMBNAIL_GENERATOR_VERSION,
 )
 from app.module.knowledge.domain.thumbnail_domain import (
+    SNAPSHOT_TEXT_HEAD_BYTES,
     ThumbnailRenderError,
     is_thumbnail_candidate,
     min_ready_version_for,
@@ -132,9 +141,12 @@ from app.module.knowledge.schema.file_schema import (
     ChunkGrepHitSchema,
     ChunkSchema,
     DirectorySchema,
+    FileCardPreviewSchema,
     FileChunksSchema,
     FileGrepSchema,
+    FilePreviewTextSchema,
     FileSchema,
+    FileTablePreviewSchema,
     FileThumbnailSchema,
     FolderMutationSchema,
     LibraryDeleteResultSchema,
@@ -142,6 +154,11 @@ from app.module.knowledge.schema.file_schema import (
     PathListingSchema,
 )
 from app.module.knowledge.service.cache_keys import user_version_scope
+from app.module.knowledge.service.card_preview import (
+    delimited_card_preview,
+    spreadsheet_card_preview,
+    text_card_preview,
+)
 from app.module.knowledge.service.chunk_contextualizer import ChunkContextualizer
 from app.module.knowledge.service.indexer_service import IndexerService
 from app.module.knowledge.service.pdfium_lock import PDFIUM_RENDER_LOCK
@@ -406,7 +423,7 @@ class FileService:
             raise FileStorageUnavailableError() from exc
 
     @staticmethod
-    async def _mapped_chunks(stream: ByteStream, file_id: int) -> AsyncIterator[bytes]:
+    async def _mapped_chunks(stream: ByteStream, file_id: int) -> AsyncGenerator[bytes]:
         """Re-raise a failure in the middle of a stored stream as a domain error."""
         try:
             async for chunk in stream:
@@ -2691,3 +2708,112 @@ class FileService:
             start=start,
             end=end,
         )
+
+    async def card_preview(self, file_id: int) -> FileCardPreviewSchema | None:
+        """Live preview data for a chat file card, or ``None`` for an image card.
+
+        Text files give their first lines and CSV/TSV files and workbooks their
+        top-left cells (``card_preview_domain`` holds the bounds). Text and CSV
+        read only the first ``SNAPSHOT_TEXT_HEAD_BYTES`` of the original; a
+        workbook up to ``CARD_SPREADSHEET_MAX_BYTES`` is spooled and parsed on
+        the executor. A missing original, a larger workbook, or a file that
+        does not decode returns ``None``, so the card keeps its thumbnail.
+        """
+        original = await self.get_original(file_id)
+        extension = PurePosixPath(original.file_name).suffix.lower()
+        kind = card_preview_kind(extension)
+        if kind is None:
+            return None
+        if kind == "spreadsheet":
+            table = await self._spreadsheet_card_table(original, extension)
+            return None if table is None else FileCardPreviewSchema(table=_table_schema(table))
+        head, truncated = await self._original_head(original, SNAPSHOT_TEXT_HEAD_BYTES + 1)
+        if kind == "text":
+            text = await self._run_cpu(text_card_preview, head, extension, more=truncated)
+            if text is None:
+                return None
+            return FileCardPreviewSchema(text=text.text, text_truncated=text.truncated)
+        table = await self._run_cpu(delimited_card_preview, head, extension, truncated=truncated)
+        return None if table is None else FileCardPreviewSchema(table=_table_schema(table))
+
+    async def preview_text(self, file_id: int) -> FilePreviewTextSchema:
+        """The first lines of one owned text or Markdown file for its library tile.
+
+        The file resolves through the owner-scoped repository, so another
+        account's file (including one shared with this account) is
+        ``file_record_not_found``. Other formats, ``.env``, a file without a
+        stored original, and a file that does not decode return ``text=None``;
+        the tile then keeps its image thumbnail. Only the first
+        ``SNAPSHOT_TEXT_HEAD_BYTES`` of the original are read.
+        """
+        original = await self.get_original_or_none(file_id)
+        if original is None:
+            return FilePreviewTextSchema(file_id=file_id)
+        extension = PurePosixPath(original.file_name).suffix.lower()
+        if card_preview_kind(extension) != "text":
+            return FilePreviewTextSchema(file_id=file_id)
+        head, more = await self._original_head(original, SNAPSHOT_TEXT_HEAD_BYTES + 1)
+        preview = await self._run_cpu(
+            text_card_preview,
+            head,
+            extension,
+            more=more,
+            max_chars=LIBRARY_TEXT_MAX_CHARS,
+            max_lines=LIBRARY_TEXT_MAX_LINES,
+        )
+        if preview is None:
+            return FilePreviewTextSchema(file_id=file_id)
+        return FilePreviewTextSchema(
+            file_id=file_id,
+            text=preview.text,
+            truncated=preview.truncated,
+        )
+
+    async def get_original_or_none(self, file_id: int) -> FileOriginal | None:
+        """``get_original`` without the stored-original requirement."""
+        try:
+            return await self.get_original(file_id)
+        except FileContentUnavailableError:
+            return None
+
+    async def _original_head(self, original: FileOriginal, limit: int) -> tuple[bytes, bool]:
+        """The first ``limit`` bytes of an original and whether more follow."""
+        stream = await self.open_original(original)
+        buffer = bytearray()
+        try:
+            async with aclosing(self._mapped_chunks(stream, original.file_id)) as chunks:
+                async for chunk in chunks:
+                    buffer.extend(chunk)
+                    if len(buffer) >= limit:
+                        break
+        finally:
+            await stream.aclose()
+        return bytes(buffer[:limit]), len(buffer) >= limit
+
+    async def _spreadsheet_card_table(
+        self,
+        original: FileOriginal,
+        extension: str,
+    ) -> TablePreview | None:
+        stream = await self.open_original(original)
+        if stream.total_size > CARD_SPREADSHEET_MAX_BYTES:
+            await stream.aclose()
+            return None
+        try:
+            async with spool_stream(
+                self._mapped_chunks(stream, original.file_id),
+                suffix=extension,
+                limit=CARD_SPREADSHEET_MAX_BYTES,
+            ) as spooled:
+                return await self._run_cpu(spreadsheet_card_preview, spooled.path, extension)
+        except StreamLimitExceeded:
+            return None
+
+
+def _table_schema(table: TablePreview) -> FileTablePreviewSchema:
+    return FileTablePreviewSchema(
+        sheet=table.sheet,
+        rows=[list(row) for row in table.rows],
+        truncated_rows=table.truncated_rows,
+        truncated_cols=table.truncated_cols,
+    )

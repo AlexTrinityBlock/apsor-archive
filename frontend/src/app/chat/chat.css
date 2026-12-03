@@ -2270,6 +2270,95 @@
   line-clamp: 9;
 }
 
+/* Live previews of text and tabular files (read_file show_user_file). The
+   page and the table use theme tokens, are fixed-height so the transcript never
+   shifts, fade out at the bottom, and keep their text selectable. Everything
+   is a span because the card itself is a button. */
+.chat-live-page,
+.chat-live-table {
+  display: block;
+  width: min(420px, 100%);
+  height: 200px;
+  margin-inline: auto;
+  text-align: start;
+  color: var(--ink);
+  background: var(--paper);
+  border: 0.7px solid var(--line);
+  border-radius: var(--radius-xs);
+  box-shadow: 0 10px 24px -20px rgba(20, 20, 20, 0.65);
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.chat-live-page {
+  padding: 12px 16px 0;
+  font-size: 11px;
+}
+
+.chat-live-page::after,
+.chat-live-table::after {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 42px;
+  pointer-events: none;
+  content: "";
+  background: linear-gradient(to bottom, transparent, var(--paper));
+}
+
+.chat-live-table {
+  padding: 10px 12px 0;
+  font-size: 11.5px;
+}
+
+.chat-live-table__sheet {
+  display: block;
+  margin-bottom: 6px;
+  overflow: hidden;
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.chat-live-table__grid {
+  display: grid;
+  border-top: 0.7px solid var(--line);
+  border-left: 0.7px solid var(--line);
+}
+
+.chat-live-table__cell {
+  display: block;
+  min-width: 0;
+  padding: 4px 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-right: 0.7px solid var(--line);
+  border-bottom: 0.7px solid var(--line);
+}
+
+.chat-live-table__cell.is-numeric {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.chat-live-table__cell--head {
+  font-weight: 650;
+  background: var(--paper-soft);
+}
+
+.chat-live-table__more {
+  position: absolute;
+  right: 12px;
+  bottom: 6px;
+  z-index: 1;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
 /* A fixed-aspect frame: the inline aspect-ratio (4:3, or the thumbnail's own
    ratio) reserves the final size before anything loads. */
 .chat-resource__thumb--image {
