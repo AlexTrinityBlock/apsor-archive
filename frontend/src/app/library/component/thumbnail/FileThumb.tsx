@@ -8,6 +8,8 @@ import { fileKindLabel } from "../library-utils";
 import { fileThumbnailUrl } from "../../../viewer/component/thumbnail";
 import { schedule } from "./render-queue";
 import { serverThumbnailClass, serverThumbnailFor } from "./server-thumb";
+import { usesLiveText } from "./text-thumb";
+import { TextThumb } from "./TextThumb";
 import {
   getThumb,
   setThumbFailed,
@@ -60,9 +62,11 @@ function PaperSkeleton({ busy = false }: { readonly busy?: boolean }) {
  * Images use the stored original through the browser cache. PDF, PPTX, and
  * XLSX first pages are rendered lazily into the session cache; XLSX parsing
  * happens in a worker. DOCX renders a real first page inside a sandboxed iframe
- * on cards only. Markdown renders a scaled page of real typography, also on
- * cards only; a 32px list row gets a paper tile instead because the result is
- * unreadable and the fetch would be wasted.
+ * on cards only. Markdown and plain-text files (not CSV) are text-first: the
+ * card paints the bounded excerpt from `getFilePreviewText` through the shared
+ * light renderer (`TextThumb`), never the snapshot image; a 32px list row gets
+ * a paper tile instead because the result is unreadable and the fetch would be
+ * wasted. CSV keeps its snapshot, or the client renderer without one.
  */
 export function FileThumb({ file, variant }: FileThumbProps) {
   // A replacement version keeps the file id but changes the cache key, so the
@@ -217,7 +221,10 @@ function FileThumbContent({ file, variant }: FileThumbProps) {
   const [hostRef, inView] = useInView<HTMLSpanElement>();
   // A server WebP thumbnail replaces every client renderer: no original is
   // downloaded and no pdf.js, PPTX, or spreadsheet work runs for the card.
-  const serverThumbnail = serverThumbnailFor(file, serverBroken);
+  // Markdown and plain-text files are text-first: their excerpt, never the
+  // snapshot image (TextThumb on cards, a static paper on list rows).
+  const liveText = usesLiveText(file.raw_file_path);
+  const serverThumbnail = liveText ? null : serverThumbnailFor(file, serverBroken);
   const usesServer = serverThumbnail !== null;
 
   useEffect(() => {
@@ -270,50 +277,62 @@ function FileThumbContent({ file, variant }: FileThumbProps) {
     };
   }, [entry, file.file_id, file.has_original, inView, key, kind, usesServer, variant]);
 
-  const content = serverThumbnail ? (
-    <img
-      className={serverThumbnailClass(kind)}
-      src={fileThumbnailUrl(file.file_id, serverThumbnail.version)}
-      width={serverThumbnail.width}
-      height={serverThumbnail.height}
-      alt=""
-      loading="lazy"
-      decoding="async"
-      draggable={false}
-      onError={() => setServerBroken(true)}
-    />
-  ) : thumbContent({
-    file,
-    variant,
-    kind,
-    entry,
-    inView,
-    imageLoaded,
-    imageBroken,
-    docxBroken,
-    markdownBroken,
-    cacheKey: key,
-    onDocxFailure: () => setDocxBroken(true),
-    onMarkdownFailure: () => {
-      setMarkdownBroken(true);
-      setThumbFailed(key);
-      setEntry({ kind: "failed" });
-    },
-    onImageLoad: () => setImageLoaded(true),
-    // A cached image can finish before the load event is observed. Checking
-    // `complete` in the callback ref keeps an already-decoded image from
-    // flashing the spinner for one frame.
-    onImageRef: (image) => {
-      if (image !== null && image.complete && image.naturalWidth > 0) {
-        setImageLoaded(true);
-      }
-    },
-    onImageFailure: () => setImageBroken(true),
-    onDocumentFailure: () => {
-      setThumbFailed(key);
-      setEntry({ kind: "failed" });
-    },
-  });
+  let content: ReactNode;
+  if (liveText) {
+    content =
+      variant === "card" ? (
+        <TextThumb file={file} inView={inView} />
+      ) : (
+        <span className="library-thumb__paper library-thumb__paper--static" />
+      );
+  } else if (serverThumbnail) {
+    content = (
+      <img
+        className={serverThumbnailClass(kind)}
+        src={fileThumbnailUrl(file.file_id, serverThumbnail.version)}
+        width={serverThumbnail.width}
+        height={serverThumbnail.height}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        onError={() => setServerBroken(true)}
+      />
+    );
+  } else {
+    content = thumbContent({
+      file,
+      variant,
+      kind,
+      entry,
+      inView,
+      imageLoaded,
+      imageBroken,
+      docxBroken,
+      markdownBroken,
+      cacheKey: key,
+      onDocxFailure: () => setDocxBroken(true),
+      onMarkdownFailure: () => {
+        setMarkdownBroken(true);
+        setThumbFailed(key);
+        setEntry({ kind: "failed" });
+      },
+      onImageLoad: () => setImageLoaded(true),
+      // A cached image can finish before the load event is observed. Checking
+      // `complete` in the callback ref keeps an already-decoded image from
+      // flashing the spinner for one frame.
+      onImageRef: (image) => {
+        if (image !== null && image.complete && image.naturalWidth > 0) {
+          setImageLoaded(true);
+        }
+      },
+      onImageFailure: () => setImageBroken(true),
+      onDocumentFailure: () => {
+        setThumbFailed(key);
+        setEntry({ kind: "failed" });
+      },
+    });
+  }
 
   return (
     <span

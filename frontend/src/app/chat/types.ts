@@ -11,6 +11,7 @@ import type {
 import { libraryFileUrl, libraryMemoryUrl } from "../../lib/library-url";
 import { getActiveLocale, translate, type Locale } from "../i18n";
 import { readThumbnail, type ThumbnailInfo } from "../viewer/component/thumbnail";
+import { readPreviewTable, readPreviewText, type PreviewTable } from "./card-preview";
 import { toolResultRawText } from "./tool-raw";
 
 export type JsonRecord = Record<string, unknown>;
@@ -47,6 +48,17 @@ export interface ResourceMeta {
    * read for a shown file. Absent on present_resource files and older transcripts.
    */
   readonly excerpt: string | null;
+  /**
+   * UI-only live preview of a shown text file: its first lines. Absent on
+   * older transcripts, which keep their image thumbnail.
+   */
+  readonly previewText: string | null;
+  /** The backend reported that the file continues past `previewText`. */
+  readonly previewTextTruncated: boolean;
+  /** The card comes from a backend that sends live previews (text never falls back to the image). */
+  readonly livePreview: boolean;
+  /** UI-only top-left cells of a shown CSV/TSV file or worksheet. */
+  readonly previewTable: PreviewTable | null;
 }
 
 export interface AssistantMeta {
@@ -540,6 +552,10 @@ export function readResource(value: unknown): ResourceMeta | null {
     chunk: numberValue(record.chunk),
     thumbnail: readThumbnail(record.thumbnail),
     excerpt: stringValue(record.excerpt),
+    previewText: readPreviewText(record.preview_text),
+    previewTextTruncated: record.preview_text_truncated === true,
+    livePreview: record.live_preview === true,
+    previewTable: readPreviewTable(record.preview_table),
   };
 }
 

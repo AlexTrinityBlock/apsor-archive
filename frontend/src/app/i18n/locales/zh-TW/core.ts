@@ -17,6 +17,11 @@ export const core = {
     close: "關閉",
     notAvailable: "—",
   },
+  textPreview: {
+    continues: "…更多",
+    continuesAria: "檔案在此預覽之後還有內容",
+    loading: "正在載入預覽",
+  },
   nav: {
     ariaPrimary: "主要導覽",
     ariaArchive: "檔案館導覽",

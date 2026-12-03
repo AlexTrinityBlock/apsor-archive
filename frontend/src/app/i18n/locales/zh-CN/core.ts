@@ -17,6 +17,11 @@ export const core = {
     close: "关闭",
     notAvailable: "—",
   },
+  textPreview: {
+    continues: "…更多",
+    continuesAria: "文件在此预览之后还有内容",
+    loading: "正在加载预览",
+  },
   nav: {
     ariaPrimary: "主导航",
     ariaArchive: "档案馆导航",

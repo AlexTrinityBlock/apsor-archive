@@ -31,6 +31,50 @@ class FileThumbnailSchema(BaseModel):
     height: int
 
 
+class FileTablePreviewSchema(BaseModel):
+    """The top-left cells of a CSV or worksheet for a chat file card (UI only)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    sheet: str | None = None
+    rows: list[list[str]]
+    truncated_rows: bool
+    truncated_cols: bool
+
+
+class FileCardPreviewSchema(BaseModel):
+    """Live preview data for a chat file card: text lines or a small table.
+
+    Agent tool results store it as UI-only card data; it never enters the
+    model context or a public API response.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    text: str | None = None
+    text_truncated: bool = False
+    table: FileTablePreviewSchema | None = None
+
+
+class FilePreviewTextSchema(BaseModel):
+    """The first lines of a text or Markdown file for its File Library tile."""
+
+    model_config = ConfigDict(frozen=True)
+
+    file_id: int
+    text: str | None = Field(
+        default=None,
+        description=(
+            "The file's first lines (at most 24 lines and 600 characters, cut on a "
+            "line boundary), or null when the file has no live text preview."
+        ),
+    )
+    truncated: bool = Field(
+        default=False,
+        description="Whether the file continues past the returned text.",
+    )
+
+
 class FileSchema(BaseModel):
     """File metadata returned by the API."""
 
