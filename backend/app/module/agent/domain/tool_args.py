@@ -2,7 +2,7 @@
 
 import re
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
@@ -113,6 +113,16 @@ class ReadFileArgs(_ToolArgs):
             "text with a small thumbnail. Ignored for other files."
         ),
     )
+    page: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "1-based page of the original document (PDF page, PPTX slide, DOCX "
+            "page) to open instead of chunk: the window starts at that page's "
+            "first chunk and reads chunk_range chunks after it. With "
+            "show_user_file=true the user's viewer opens at that page. Not with grep."
+        ),
+    )
     show_user_file: bool = Field(
         default=False,
         description=(
@@ -120,6 +130,12 @@ class ReadFileArgs(_ToolArgs):
             "so they can open it."
         ),
     )
+
+    @model_validator(mode="after")
+    def _page_or_grep(self) -> Self:
+        if self.page is not None and self.grep is not None:
+            raise ValueError("Pass page or grep, not both.")
+        return self
 
     @field_validator("grep")
     @classmethod

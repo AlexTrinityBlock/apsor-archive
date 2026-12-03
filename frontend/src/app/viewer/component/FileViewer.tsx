@@ -5,9 +5,9 @@ import type { FileSchema } from "../../generated-apis-types/schemas";
 import { formatBytes } from "../../../lib/format";
 import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
-import { useChunkPages } from "../hook/useChunkPages";
+import { useCitedChunkTarget } from "../hook/useChunkPages";
 import { CitedChunk } from "./CitedChunk";
-import { pageJumpTarget } from "./page-target";
+import { readPageNumber, resolveJumpPage } from "./page-target";
 import { TextSheet } from "./TextSheet";
 import { ViewerBoundary } from "./ViewerBoundary";
 import { ViewerLoading, ViewerThumbnailLoading } from "./ViewerStates";
@@ -90,7 +90,17 @@ function UnsupportedViewer({ file }: { readonly file: FileSchema }) {
   );
 }
 
-function rendererFor(file: FileSchema, initialPage: number | null): ReactNode {
+interface RendererTarget {
+  /** The page a paged viewer opens at, or `null`. */
+  readonly initialPage: number | null;
+  /** `initialPage` came from the caller, not from the cited chunk. */
+  readonly explicitPage: boolean;
+  /** The cited chunk's text, for the DOCX paragraph highlight. */
+  readonly anchorText: string | null;
+}
+
+function rendererFor(file: FileSchema, target: RendererTarget): ReactNode {
+  const { initialPage } = target;
   const kind: ViewerKind = classifyFile(file);
   const contentUrl = fileContentUrl(file.id);
   const thumbnail = readThumbnail(file.thumbnail);
@@ -114,6 +124,8 @@ function rendererFor(file: FileSchema, initialPage: number | null): ReactNode {
           fileName={file.file_name}
           totalChunks={file.total_chunks}
           initialPage={initialPage}
+          explicitPage={target.explicitPage}
+          anchorText={target.anchorText}
         />
       );
     case "pptx":
@@ -169,6 +181,11 @@ interface FileRendererProps {
    * dialog shows the passage in its own tab). Defaults to `chunk`.
    */
   readonly jumpChunk?: number | null;
+  /**
+   * An explicit 1-based page to open at (a shown card's page). It wins over
+   * the chunk's page; PDF, PPTX, and DOCX viewers clamp it to the document.
+   */
+  readonly page?: number | null;
 }
 
 /**
@@ -176,13 +193,21 @@ interface FileRendererProps {
  * Both the Library preview modal and the Chat inspector use this component, so
  * PDF/DOCX/PPTX/spreadsheet/image/text behavior has one implementation. When
  * the cited chunk records its page, a PDF, PPTX, or DOCX opens at that page;
- * otherwise the viewer starts where it always did.
+ * otherwise the viewer starts where it always did. An explicit `page` opens
+ * there instead, and a DOCX scrolls to the cited chunk's paragraph.
  */
-export function FileRenderer({ file, chunk = null, jumpChunk }: FileRendererProps) {
+export function FileRenderer({ file, chunk = null, jumpChunk, page = null }: FileRendererProps) {
   const { t } = useI18n();
-  const target = jumpChunk === undefined ? chunk : jumpChunk;
-  const pages = useChunkPages(file.id, target);
-  const initialPage = pageJumpTarget(classifyFile(file), pages);
+  const jumpTo = jumpChunk === undefined ? chunk : jumpChunk;
+  const cited = useCitedChunkTarget(file.id, jumpTo);
+  const kind = classifyFile(file);
+  const explicitPage = readPageNumber(page);
+  const initialPage = resolveJumpPage(kind, explicitPage, cited.pages);
+  const rendererTarget: RendererTarget = {
+    initialPage,
+    explicitPage: explicitPage !== null && initialPage === explicitPage,
+    anchorText: kind === "docx" ? cited.text : null,
+  };
   const thumbnail = readThumbnail(file.thumbnail);
   const label = t("library.viewer.loading.rendering");
   return (
@@ -202,7 +227,7 @@ export function FileRenderer({ file, chunk = null, jumpChunk }: FileRendererProp
             )
           }
         >
-          {rendererFor(file, initialPage)}
+          {rendererFor(file, rendererTarget)}
         </Suspense>
       </ViewerBoundary>
     </>

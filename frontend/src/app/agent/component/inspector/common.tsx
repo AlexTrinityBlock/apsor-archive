@@ -108,9 +108,12 @@ export function PanelMeta({
 export function InspectorFileStage({
   fileId,
   chunk,
+  page = null,
 }: {
   readonly fileId: number;
   readonly chunk?: number | null;
+  /** A shown card's explicit page; the viewer opens there. */
+  readonly page?: number | null;
 }) {
   const { t } = useI18n();
   const query = useGetFile(fileId, { query: { retry: false } });
@@ -128,7 +131,7 @@ export function InspectorFileStage({
     );
   }
 
-  const viewerPath = libraryFileUrl(fileId, "files", { chunk });
+  const viewerPath = libraryFileUrl(fileId, "files", { chunk, page });
 
   return (
     <div className="pi-file-stage">
@@ -147,7 +150,7 @@ export function InspectorFileStage({
         </PanelLink>
       </div>
       <div className="pi-file-stage__body">
-        <FileRenderer file={query.data} chunk={chunk ?? null} />
+        <FileRenderer file={query.data} chunk={chunk ?? null} page={page} />
       </div>
     </div>
   );

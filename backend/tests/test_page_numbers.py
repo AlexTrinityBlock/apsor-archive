@@ -548,7 +548,7 @@ def _agent_outcome(tools_version: str | None, arguments: dict[str, Any]) -> Any:
 
 
 def test_read_file_pages_only_from_the_new_tools_version() -> None:
-    assert TOOLS_VERSION == "archive-tools-v30"
+    assert TOOLS_VERSION == "archive-tools-v31"
     assert page_numbers_offered(TOOLS_VERSION) and page_numbers_offered(None)
     assert not page_numbers_offered("archive-tools-v29")
 

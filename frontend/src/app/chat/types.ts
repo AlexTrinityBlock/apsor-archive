@@ -10,6 +10,7 @@ import type {
 } from "../generated-apis-types/schemas";
 import { libraryFileUrl, libraryMemoryUrl } from "../../lib/library-url";
 import { getActiveLocale, translate, type Locale } from "../i18n";
+import { readPageNumber, viewerUrlPage } from "../viewer/component/page-target";
 import { readThumbnail, type ThumbnailInfo } from "../viewer/component/thumbnail";
 import { readPreviewTable, readPreviewText, type PreviewTable } from "./card-preview";
 import { toolResultRawText } from "./tool-raw";
@@ -41,6 +42,12 @@ export interface ResourceMeta {
   readonly mimeType: string | null;
   readonly rawFilePath: string | null;
   readonly chunk: number | null;
+  /**
+   * The 1-based page of the original document a shown file card shows (PDF
+   * page, PPTX slide, DOCX page), from `page` or the viewer URL's `?page=`.
+   * Absent on older cards and on whole-file cards.
+   */
+  readonly page: number | null;
   /** Server WebP thumbnail; absent on older transcripts and non-visual files. */
   readonly thumbnail: ThumbnailInfo | null;
   /**
@@ -542,14 +549,16 @@ export function readResource(value: unknown): ResourceMeta | null {
   if (resourceType !== "file" && resourceType !== "memory") {
     return null;
   }
+  const viewerUrl = safeViewerPath(record.viewer_url);
   return {
     resourceType,
     resourceId: numberValue(record.resource_id),
-    viewerUrl: safeViewerPath(record.viewer_url),
+    viewerUrl,
     title: stringValue(record.title),
     mimeType: stringValue(record.mime_type),
     rawFilePath: stringValue(record.raw_file_path),
     chunk: numberValue(record.chunk),
+    page: resourceType === "file" ? (readPageNumber(record.page) ?? viewerUrlPage(viewerUrl)) : null,
     thumbnail: readThumbnail(record.thumbnail),
     excerpt: stringValue(record.excerpt),
     previewText: readPreviewText(record.preview_text),
@@ -653,6 +662,7 @@ export function resourceHref(resource: ResourceMeta): string | null {
   if (resource.resourceType === "file") {
     return libraryFileUrl(resource.resourceId, "files", {
       chunk: resource.chunk,
+      page: resource.page,
     });
   }
   return libraryMemoryUrl(resource.resourceId);

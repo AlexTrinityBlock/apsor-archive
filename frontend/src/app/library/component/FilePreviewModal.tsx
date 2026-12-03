@@ -44,9 +44,19 @@ import { RelatedMemories } from "../memory/component/RelatedMemories";
 
 type PreviewTab = "page" | "chunk" | "meta";
 
+/**
+ * A `?page=N` deep link (a chat card that shows one page): the Page tab opens
+ * at that page, and a DOCX highlights the paragraph of `chunk` when given.
+ */
+export interface PreviewPageTarget {
+  readonly page: number;
+  readonly chunk: number | null;
+}
+
 interface FilePreviewModalProps {
   readonly fileId: number;
   readonly requestedChunk: number;
+  readonly pageTarget?: PreviewPageTarget | null;
   readonly startInEdit?: boolean;
   readonly onClose: () => void;
   readonly onChunkChange: (chunk: number) => void;
@@ -66,6 +76,7 @@ interface PreviewBodyProps {
   readonly file: FileSchema | undefined;
   readonly activeTab: PreviewTab;
   readonly requestedChunk: number;
+  readonly pageTarget: PreviewPageTarget | null;
   readonly effectiveChunk: number;
   readonly chunkQuery: UseQueryResult<FileChunksSchema, HTTPValidationError>;
   readonly onChunkChange: (chunk: number) => void;
@@ -297,15 +308,21 @@ function ChunkInspection({
 function PagePreview({
   file,
   isImage,
+  pageTarget,
 }: {
   readonly file: FileSchema;
   readonly isImage: boolean;
+  readonly pageTarget: PreviewPageTarget | null;
 }) {
   const { t } = useI18n();
   return (
     <div className="library-preview__stage">
       <FileStateNotice file={file} />
-      <FileRenderer file={file} />
+      {pageTarget === null ? (
+        <FileRenderer file={file} />
+      ) : (
+        <FileRenderer file={file} jumpChunk={pageTarget.chunk} page={pageTarget.page} />
+      )}
       {isImage && (file.ai_summary || file.ai_tags.length > 0) ? (
         <div className="library-preview__caption">
           {file.ai_summary ? (
@@ -430,6 +447,7 @@ function PreviewBody({
   file,
   activeTab,
   requestedChunk,
+  pageTarget,
   effectiveChunk,
   chunkQuery,
   onChunkChange,
@@ -489,7 +507,13 @@ function PreviewBody({
       </>
     );
   }
-  return <PagePreview file={file} isImage={classifyFile(file) === "image"} />;
+  return (
+    <PagePreview
+      file={file}
+      isImage={classifyFile(file) === "image"}
+      pageTarget={pageTarget}
+    />
+  );
 }
 
 function PreviewActions({
@@ -586,6 +610,7 @@ function PreviewActions({
 export function FilePreviewModal({
   fileId,
   requestedChunk,
+  pageTarget = null,
   startInEdit = false,
   onClose,
   onChunkChange,
@@ -606,7 +631,7 @@ export function FilePreviewModal({
   const startInEditAppliedRef = useRef(false);
   const keepEditingAfterSaveRef = useRef(false);
   const [activeTab, setActiveTab] = useState<PreviewTab>(
-    requestedChunk > 1 ? "chunk" : "page",
+    pageTarget === null && requestedChunk > 1 ? "chunk" : "page",
   );
   const [editing, setEditing] = useState(false);
   const [editingFile, setEditingFile] = useState<FileSchema | null>(null);
@@ -857,6 +882,7 @@ export function FilePreviewModal({
               file={file}
               activeTab={activeTab}
               requestedChunk={requestedChunk}
+              pageTarget={pageTarget}
               effectiveChunk={effectiveChunk}
               chunkQuery={chunkQuery}
               onChunkChange={onChunkChange}

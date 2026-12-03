@@ -20,6 +20,7 @@ from app.module.knowledge.schema.file_schema import (
     FileCardPreviewSchema,
     FileChunksSchema,
     FileGrepSchema,
+    FilePageLocationSchema,
     FileSchema,
     PathListingSchema,
 )
@@ -60,7 +61,10 @@ class FileToolServiceProtocol(Protocol):
         *,
         chunk: int,
         chunk_range: int,
+        from_chunk: bool = False,
     ) -> FileChunksSchema: ...
+
+    async def locate_page(self, file_id: int, page: int) -> FilePageLocationSchema: ...
 
     async def grep_chunks(
         self,

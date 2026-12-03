@@ -210,7 +210,17 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # rendered at write time and stored, so replay never changes; the attribute is
 # gated by page_numbers_offered so a conversation frozen earlier keeps getting
 # the exact result format its frozen descriptions promise.
-TOOLS_VERSION = "archive-tools-v30"
+# v31 (show a page): read_file takes page, the 1-based page of the original
+# document (PDF page, PPTX slide, DOCX page) to open instead of chunk. The
+# window starts at the first chunk whose page range covers it and reads
+# chunk_range chunks after it; a page no chunk covers returns
+# <empty reason="page_not_found" first_page=".." last_page=".."/> and a file
+# without page numbers <empty reason="no_pages"/>. With show_user_file the
+# card opens the viewer at that page (resource "page", viewer_url "&page=N").
+# page and grep are mutually exclusive, and chunk is ignored when page is
+# given. Conversations frozen earlier keep their schema, and a page they send
+# is refused (page_arg_offered).
+TOOLS_VERSION = "archive-tools-v31"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
@@ -225,6 +235,8 @@ HISTORY_GREP_TOOLS_VERSION = 27
 FILE_TOP_K_TOOLS_VERSION = 28
 # The first tools version whose file results carry page numbers.
 PAGE_NUMBERS_TOOLS_VERSION = 30
+# The first tools version whose read_file takes page.
+PAGE_ARG_TOOLS_VERSION = 31
 # search_knowledge's per-kind default before archive-tools-v28, and still the
 # default for memories and summaries.
 DEFAULT_SEARCH_RESULT_NUMBER = 8
@@ -307,6 +319,19 @@ def page_numbers_offered(tools_version: str | None) -> bool:
         return True
     number = _tools_version_number(tools_version)
     return number is not None and number >= PAGE_NUMBERS_TOOLS_VERSION
+
+
+def page_arg_offered(tools_version: str | None) -> bool:
+    """Return whether read_file takes page in a conversation at ``tools_version``.
+
+    A conversation frozen earlier never saw page in its schema, so a page it
+    sends is refused instead of silently changing the tool's contract.
+    ``None`` or an empty version (a direct call) is the current behaviour.
+    """
+    if not tools_version:
+        return True
+    number = _tools_version_number(tools_version)
+    return number is not None and number >= PAGE_ARG_TOOLS_VERSION
 
 
 def tool_status_explained(prompt_version: str | None) -> bool:
