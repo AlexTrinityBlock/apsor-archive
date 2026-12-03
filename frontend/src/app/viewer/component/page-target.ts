@@ -69,3 +69,49 @@ export function pageLabelParts(
     values: { start: range.start, end: range.end },
   };
 }
+
+/**
+ * Read an explicit 1-based page (a shown card's `page`, or a `?page=N` query
+ * value). Accepts a positive safe integer or its plain decimal string; any
+ * other value (zero, negative, fractional, huge, `"1e3"`, blank) is no page.
+ */
+export function readPageNumber(value: unknown): number | null {
+  if (typeof value === "number") {
+    return validPage(value) ? value : null;
+  }
+  if (typeof value !== "string" || !/^[1-9]\d{0,15}$/.test(value.trim())) {
+    return null;
+  }
+  const parsed = Number(value.trim());
+  return validPage(parsed) ? parsed : null;
+}
+
+/** The validated `page` query value of a same-origin viewer path, if any. */
+export function viewerUrlPage(path: string | null | undefined): number | null {
+  if (!path) {
+    return null;
+  }
+  const query = path.indexOf("?");
+  if (query < 0) {
+    return null;
+  }
+  const hash = path.indexOf("#", query);
+  const search = path.slice(query + 1, hash < 0 ? undefined : hash);
+  return readPageNumber(new URLSearchParams(search).get("page"));
+}
+
+/**
+ * The page a viewer opens at: an explicit page (a card that shows one page)
+ * wins over the cited chunk's first page. Both apply only to page-based
+ * viewers; the viewers clamp it to the rendered document.
+ */
+export function resolveJumpPage(
+  kind: ViewerKind,
+  explicitPage: number | null,
+  chunkRange: PageRange | null,
+): number | null {
+  if (!PAGED_KINDS.has(kind)) {
+    return null;
+  }
+  return validPage(explicitPage) ? explicitPage : pageJumpTarget(kind, chunkRange);
+}

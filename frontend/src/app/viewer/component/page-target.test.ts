@@ -1,7 +1,15 @@
 // @ts-expect-error -- `bun:test` is provided by the Bun runtime; the frontend tsconfig does not load @types/bun.
 import { describe, expect, test } from "bun:test";
 
-import { chunkPageRange, clampPage, pageJumpTarget, pageLabelParts } from "./page-target";
+import {
+  chunkPageRange,
+  clampPage,
+  pageJumpTarget,
+  pageLabelParts,
+  readPageNumber,
+  resolveJumpPage,
+  viewerUrlPage,
+} from "./page-target";
 
 describe("chunkPageRange", () => {
   test("reads a single page and a range", () => {
@@ -57,5 +65,53 @@ describe("pageLabelParts", () => {
       key: "library.viewer.citation.pageRange",
       values: { start: 3, end: 4 },
     });
+  });
+});
+
+describe("readPageNumber", () => {
+  test("accepts positive safe integers and their decimal strings", () => {
+    expect(readPageNumber(5)).toBe(5);
+    expect(readPageNumber("12")).toBe(12);
+    expect(readPageNumber(" 3 ")).toBe(3);
+  });
+
+  test("rejects everything else", () => {
+    for (const value of [0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 2, "0", "-2", "1e3", "2.0", "", "x", null, undefined, {}, "99999999999999999"]) {
+      expect(readPageNumber(value)).toBeNull();
+    }
+  });
+});
+
+describe("viewerUrlPage", () => {
+  test("reads a validated page from the viewer query", () => {
+    expect(viewerUrlPage("/viewer/file/7?chunk=3&page=4")).toBe(4);
+    expect(viewerUrlPage("/viewer/file/7?page=2#top")).toBe(2);
+  });
+
+  test("is null without a valid page", () => {
+    expect(viewerUrlPage(null)).toBeNull();
+    expect(viewerUrlPage("/viewer/file/7")).toBeNull();
+    expect(viewerUrlPage("/viewer/file/7?chunk=3")).toBeNull();
+    expect(viewerUrlPage("/viewer/file/7?page=0")).toBeNull();
+    expect(viewerUrlPage("/viewer/file/7?page=abc")).toBeNull();
+    expect(viewerUrlPage("/viewer/file/7#page=3")).toBeNull();
+  });
+});
+
+describe("resolveJumpPage", () => {
+  test("an explicit page wins over the chunk's page", () => {
+    expect(resolveJumpPage("pdf", 9, { start: 2, end: 3 })).toBe(9);
+    expect(resolveJumpPage("pptx", 4, null)).toBe(4);
+    expect(resolveJumpPage("docx", 6, { start: 1, end: 1 })).toBe(6);
+  });
+
+  test("falls back to the chunk's first page", () => {
+    expect(resolveJumpPage("pdf", null, { start: 2, end: 3 })).toBe(2);
+    expect(resolveJumpPage("pdf", null, null)).toBeNull();
+  });
+
+  test("ignores pages for non-paged viewers", () => {
+    expect(resolveJumpPage("markdown", 3, { start: 3, end: 3 })).toBeNull();
+    expect(resolveJumpPage("image", 1, null)).toBeNull();
   });
 });

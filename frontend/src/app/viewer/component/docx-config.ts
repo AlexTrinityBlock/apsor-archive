@@ -88,12 +88,32 @@ export function findVerticalScrollOwner(
 }
 
 /**
- * Scroll the `page`-th rendered page (1-based, clamped) of a DOCX frame to the
- * top of the frame's scroll owner. The frame is sized to its content, so the
- * owner is the surrounding dialog or panel body. Only that owner moves:
+ * Scroll `target` (an element inside a DOCX frame) to `offset` pixels below
+ * the top of the frame's scroll owner. The frame is sized to its content, so
+ * the owner is the surrounding dialog or panel body. Only that owner moves:
  * `scrollIntoView` would also scroll every `overflow: hidden` ancestor, such as
  * the chat layout, and leave the page shifted with no way to scroll it back.
- * Returns false when nothing was scrolled (no pages or no scroll owner).
+ * Returns false when there is no scroll owner.
+ */
+export function scrollFrameTarget(
+  frame: HTMLIFrameElement,
+  target: Element,
+  overflowYOf: OverflowYOf = computedOverflowY,
+  offset = 0,
+): boolean {
+  const owner = findVerticalScrollOwner(frame.parentElement, overflowYOf);
+  if (!owner) {
+    return false;
+  }
+  const targetTop = frame.getBoundingClientRect().top + target.getBoundingClientRect().top;
+  owner.scrollTop += targetTop - owner.getBoundingClientRect().top - offset;
+  return true;
+}
+
+/**
+ * Scroll the `page`-th rendered page (1-based, clamped) of a DOCX frame to the
+ * top of the frame's scroll owner (see `scrollFrameTarget`). Returns false when
+ * nothing was scrolled (no pages or no scroll owner).
  */
 export function scrollToDocxPage(
   frame: HTMLIFrameElement,
@@ -108,14 +128,7 @@ export function scrollToDocxPage(
   if (pages.length === 0) {
     return false;
   }
-  const owner = findVerticalScrollOwner(frame.parentElement, overflowYOf);
-  if (!owner) {
-    return false;
-  }
-  const target = pages[clampPage(page, pages.length) - 1];
-  const targetTop = frame.getBoundingClientRect().top + target.getBoundingClientRect().top;
-  owner.scrollTop += targetTop - owner.getBoundingClientRect().top;
-  return true;
+  return scrollFrameTarget(frame, pages[clampPage(page, pages.length) - 1], overflowYOf);
 }
 
 /**

@@ -8,6 +8,7 @@ import {
   PREVIEW_TEXT_MAX_CHARS,
   isNumericCell,
   livePreviewFor,
+  pageExcerptPreview,
   readPreviewTable,
   readPreviewText,
 } from "./card-preview";
@@ -187,5 +188,47 @@ describe("isNumericCell", () => {
     for (const value of ["2026-01", "abc", "", "1.2.3", "12a"]) {
       expect(isNumericCell(value)).toBe(false);
     }
+  });
+});
+
+describe("pageExcerptPreview", () => {
+  test("paints the shown page's text as light Markdown", () => {
+    expect(pageExcerptPreview(4, "  # Page four\nBody  ")).toEqual({
+      type: "markdown",
+      text: "# Page four\nBody",
+      truncated: false,
+    });
+  });
+
+  test("bounds long page text and marks it as continuing", () => {
+    const preview = pageExcerptPreview(1, "家".repeat(PREVIEW_TEXT_MAX_CHARS + 10));
+    expect(Array.from(preview?.text ?? "")).toHaveLength(PREVIEW_TEXT_MAX_CHARS);
+    expect(preview?.truncated).toBe(true);
+  });
+
+  test("keeps the usual preview without a page or page text", () => {
+    expect(pageExcerptPreview(null, "text")).toBeNull();
+    expect(pageExcerptPreview(2, null)).toBeNull();
+    expect(pageExcerptPreview(2, "   ")).toBeNull();
+  });
+});
+
+describe("readResource page", () => {
+  const file = { resource_type: "file", resource_id: 7, title: "deck.pptx" };
+
+  test("reads the explicit page, else the viewer URL's page", () => {
+    expect(readResource({ ...file, page: 3 })?.page).toBe(3);
+    expect(readResource({ ...file, viewer_url: "/viewer/file/7?chunk=2&page=5" })?.page).toBe(5);
+    expect(
+      readResource({ ...file, page: 2, viewer_url: "/viewer/file/7?chunk=2&page=5" })?.page,
+    ).toBe(2);
+  });
+
+  test("older cards and invalid pages have no page", () => {
+    expect(readResource({ ...file, viewer_url: "/viewer/file/7?chunk=2" })?.page).toBeNull();
+    expect(readResource({ ...file, page: 0 })?.page).toBeNull();
+    expect(readResource({ ...file, page: 1.5 })?.page).toBeNull();
+    expect(readResource({ ...file, page: "x" })?.page).toBeNull();
+    expect(readResource({ resource_type: "memory", resource_id: 1, page: 3 })?.page).toBeNull();
   });
 });

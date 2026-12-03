@@ -164,7 +164,11 @@ export function ReadFilePanel({ item }: PanelProps) {
       <ChunkWindow chunks={chunks} />
 
       {fileId !== null ? (
-        <InspectorFileStage fileId={fileId} chunk={start} />
+        <InspectorFileStage
+          fileId={fileId}
+          chunk={start}
+          page={item.resource?.resourceType === "file" ? item.resource.page : null}
+        />
       ) : (
         <PanelEmpty
           icon="layers"

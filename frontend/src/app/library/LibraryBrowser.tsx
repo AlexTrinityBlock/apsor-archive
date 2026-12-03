@@ -44,7 +44,8 @@ import { useDebouncedValue } from "../hook/useDebouncedValue";
 import { fileDownloadUrl } from "../viewer/component/viewer-utils";
 import { BatchMoveDialog, type BatchMoveResult } from "./component/BatchMoveDialog";
 import { DeleteFileDialog } from "./component/DeleteFileDialog";
-import { FilePreviewModal } from "./component/FilePreviewModal";
+import { FilePreviewModal, type PreviewPageTarget } from "./component/FilePreviewModal";
+import { readPageNumber } from "../viewer/component/page-target";
 import { LibraryFilesContent } from "./component/LibraryFilesContent";
 import { LibraryToolbar } from "./component/LibraryToolbar";
 import { LibraryUploadTray } from "./component/LibraryUploadTray";
@@ -347,6 +348,15 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   const { previewFolderPath, path, resolvingPath } = usePreviewRoute(route);
 
   const requestedChunk = parsePositiveInt(searchParams.get("chunk")) ?? 1;
+  const requestedPage = readPageNumber(searchParams.get("page"));
+  const rawChunkParam = searchParams.get("chunk");
+  const pageTarget = useMemo<PreviewPageTarget | null>(
+    () =>
+      requestedPage === null
+        ? null
+        : { page: requestedPage, chunk: parsePositiveInt(rawChunkParam) },
+    [requestedPage, rawChunkParam],
+  );
   const rawQuery = searchParams.get("q") ?? "";
   const query = rawQuery.trim();
   const debouncedQuery = useDebouncedValue(query, 300);
@@ -407,8 +417,9 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
     ) => {
       const next = new URLSearchParams(location.search);
       // Legacy keys never belong in a canonical resource URL. Clearing them
-      // here also covers a redirect followed by an immediate action.
-      for (const key of ["tab", "path", "file", "media"]) {
+      // here also covers a redirect followed by an immediate action. `page`
+      // is a one-shot deep link into one file, so it never follows navigation.
+      for (const key of ["tab", "path", "file", "media", "page"]) {
         next.delete(key);
       }
       for (const [key, value] of Object.entries(updates ?? {})) {
@@ -523,7 +534,8 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         return;
       }
       const chunk = Math.max(1, nextChunk);
-      updateParams({ chunk }, { replace: true });
+      // Browsing chunks ends a `?page=` deep link, so the page view stays put.
+      updateParams({ chunk, page: null }, { replace: true });
     },
     [previewFileId, updateParams],
   );
@@ -2003,6 +2015,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         <FilePreviewModal
           fileId={previewFileId}
           requestedChunk={requestedChunk}
+          pageTarget={pageTarget}
           startInEdit={startInEdit}
           onClose={closePreview}
           onChunkChange={handleChunkChange}
