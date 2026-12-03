@@ -1,0 +1,96 @@
+/* The shared light renderer for text-file excerpts (chat file cards and File
+   Library tiles). Sizes are relative to the host's font size, so each surface
+   sets one font-size and the page scales with it. Colours come from tokens. */
+.light-md {
+  display: block;
+  color: var(--ink);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.light-md__heading,
+.light-md__para,
+.light-md__item,
+.light-md__quote,
+.light-md__pre {
+  display: block;
+}
+
+.light-md__heading {
+  margin: 0.35em 0 0.2em;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--ink-strong);
+}
+
+.light-md__heading:first-child {
+  margin-top: 0;
+}
+
+.light-md__heading--1 {
+  font-size: 1.3em;
+}
+
+.light-md__heading--2 {
+  font-size: 1.15em;
+}
+
+.light-md__heading--3 {
+  font-size: 1.05em;
+}
+
+.light-md__para {
+  margin-bottom: 0.45em;
+}
+
+.light-md__item {
+  position: relative;
+}
+
+.light-md__marker {
+  display: inline-block;
+  min-width: 1.2em;
+  margin-inline-start: -1.2em;
+  color: var(--muted);
+}
+
+.light-md__quote {
+  margin: 0.2em 0;
+  padding-inline-start: 0.7em;
+  color: var(--muted);
+  border-inline-start: 2px solid var(--line-strong);
+}
+
+.light-md__pre {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  white-space: pre-wrap;
+}
+
+.light-md__code {
+  padding: 0 0.25em;
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  background: var(--paper-soft);
+  border-radius: var(--radius-xs);
+}
+
+.light-md__rule {
+  display: block;
+  margin: 0.5em 0;
+  border-top: 0.7px solid var(--line);
+}
+
+/* "… more": sits above the bottom fade of a truncated excerpt. */
+.light-md__continues {
+  position: absolute;
+  right: 10px;
+  bottom: 5px;
+  z-index: 1;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--muted);
+  background: var(--paper);
+  border-radius: var(--radius-xs);
+}

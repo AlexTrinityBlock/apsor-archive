@@ -212,6 +212,7 @@ export * from './fileIndexSettingsValuesSchemaPreset';
 export * from './fileIndexStatusSchema';
 export * from './fileIndexStatusSchemaPreset';
 export * from './fileMoveSchema';
+export * from './filePreviewTextSchema';
 export * from './fileReingestSchema';
 export * from './fileRenameSchema';
 export * from './fileSchema';

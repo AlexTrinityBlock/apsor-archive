@@ -113,7 +113,7 @@ from app.module.knowledge.exception.domain_error import (
     KnowledgeError,
     StoryMemoryReadOnlyError,
 )
-from app.module.knowledge.schema.file_schema import FileSchema
+from app.module.knowledge.schema.file_schema import FileCardPreviewSchema, FileSchema
 from app.module.knowledge.schema.memory_schema import MemorySchema
 from app.module.knowledge.schema.timeline_schema import TimelineEventSchema
 from app.module.web_research.domain.fetch_quality_domain import looks_structurally_incomplete
@@ -747,8 +747,26 @@ async def _read_file(
     if file.deleted_at is not None:
         return content + _empty("not_shown_to_user", {"reason": "deleted"}), data, None
     chunk = args.chunk if args.grep is None and args.chunk <= file.total_chunks else None
-    resource = _file_resource(file, chunk, excerpt=_shown_file_excerpt(data))
+    resource = _file_resource(
+        file,
+        chunk,
+        excerpt=_shown_file_excerpt(data),
+        preview=await _card_preview(services, file.id),
+        live_preview=True,
+    )
     return content + _shown_element(resource), {**data, "resource": resource}, resource
+
+
+async def _card_preview(
+    services: AgentToolServices,
+    file_id: int,
+) -> FileCardPreviewSchema | None:
+    """The shown card's live text or table; a failure keeps the thumbnail card."""
+    try:
+        return await services.file_service.card_preview(file_id)
+    except Exception as exc:  # the card is UI-only; never fail the tool for it
+        logger.warning("Chat card preview unavailable (%s)", type(exc).__name__)
+        return None
 
 
 async def _read_file_body(
@@ -1604,11 +1622,17 @@ def _file_resource(
     chunk: int | None,
     *,
     excerpt: str | None = None,
+    preview: FileCardPreviewSchema | None = None,
+    live_preview: bool = False,
 ) -> dict[str, Any]:
     """The viewer-card descriptor of one file, as present_resource returned it.
 
     ``excerpt`` (read_file ``show_user_file`` only) is the text that call read,
     so the card can show preview text when the file has no thumbnail.
+    ``preview`` (``show_user_file`` only) is the live first lines
+    (``preview_text``) or top-left cells (``preview_table``) the card paints
+    instead of the drawn snapshot of a text or tabular file, and
+    ``live_preview`` marks a card whose text files never fall back to it.
     """
     viewer_url = f"/viewer/file/{file.id}"
     if chunk is not None:
@@ -1630,6 +1654,18 @@ def _file_resource(
     if excerpt is not None:
         # UI-only as well: the model already has this text in the result body.
         resource["excerpt"] = excerpt
+    if live_preview:
+        # UI-only marker: this card comes from a backend that sends live
+        # previews, so a text file without ``preview_text`` shows its type
+        # tile, never the snapshot image (older cards keep the thumbnail).
+        resource["live_preview"] = True
+    if preview is not None:
+        # UI-only: the model-facing XML never includes the card preview.
+        if preview.text is not None:
+            resource["preview_text"] = preview.text
+            resource["preview_text_truncated"] = preview.text_truncated
+        if preview.table is not None:
+            resource["preview_table"] = preview.table.model_dump(mode="json")
     return resource
 
 

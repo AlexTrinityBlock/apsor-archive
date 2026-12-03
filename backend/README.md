@@ -1168,7 +1168,7 @@ entries, 50 timeline events).
 |---|---|
 | `search_knowledge` | `file_results[].excerpt/viewer_url`, `memory_results[].title/excerpt/viewer_url`, `summary_results[].excerpt`, `history_results[].entry_id/chunk/excerpt` |
 | `read_file` | `viewer_url`, `chunks[].excerpt` |
-| `read_file` (v26 image file / grep / `show_user_file`) | adds `read_image`, `image_attached`, `image_status` (`attached`, `thumbnail_attached`, `thumbnail_fallback`, `no_vision`, `unavailable`, `not_an_image`), `thumbnail`, and `image_ref` (the rendition pointer re-materialized at provider-call time; never image bytes); a grep returns `grep`, `has_more`, `matches[].chunk/match_count/excerpt/viewer_url`; `show_user_file` (and `read_memory` `show_user_memory`) adds the same `resource` descriptor `present_resource` returned; a `show_user_file` file resource also carries a UI-only `excerpt` (at most 320 characters of the first chunk read or the first grep snippet) so the chat card can show preview text when no thumbnail is ready |
+| `read_file` (v26 image file / grep / `show_user_file`) | adds `read_image`, `image_attached`, `image_status` (`attached`, `thumbnail_attached`, `thumbnail_fallback`, `no_vision`, `unavailable`, `not_an_image`), `thumbnail`, and `image_ref` (the rendition pointer re-materialized at provider-call time; never image bytes); a grep returns `grep`, `has_more`, `matches[].chunk/match_count/excerpt/viewer_url`; `show_user_file` (and `read_memory` `show_user_memory`) adds the same `resource` descriptor `present_resource` returned; a `show_user_file` file resource also carries a UI-only `excerpt` (at most 320 characters of the first chunk read or the first grep snippet) so the chat card can show preview text when no thumbnail is ready; every such card carries the UI-only marker `live_preview: true`; for text and Markdown files it also carries a UI-only `preview_text` (the file's first lines, at most 40 lines and 1,600 characters, cut on a line boundary, `.env` values masked) with `preview_text_truncated` (the file continues), and for CSV/TSV files and workbooks a UI-only `preview_table` (`sheet`, `rows` of at most 6 × 5 cells of at most 40 characters, `truncated_rows`, `truncated_cols`), which the card paints as live text or a mini table instead of the drawn snapshot |
 | `read_timeline` | `events[].content`, `events[].summary_id`, nullable `events[].viewer_url` |
 | `read_path` | `directories[]`, `files[].viewer_url` |
 | `read_memory` | `target` preview, `neighbors[]` previews, plus the id lists |
@@ -1440,6 +1440,16 @@ distinct from `/download`:
 - `Accept-Ranges: bytes`, single-range `206`/`416`, `ETag` and `304`;
 - `Cache-Control: private, max-age=0, must-revalidate`;
 - 404 `file_content_unavailable` when a legacy text-only record has no original.
+
+`GET /api/v1/files/{file_id}/preview-text` (`getFilePreviewText`) returns
+`{file_id, text, truncated}` for the File Library's text-first tiles: the first
+lines of an owned Markdown or plain-text file (at most 24 lines and 600
+characters, cut on a line boundary, `.env` values masked), read from the first
+16 KiB of the original. `truncated` is true only when the file continues. Any
+other format, a file without a stored original, or a file that does not decode
+returns `text: null`. Another account's file, including one shared with the
+caller, is `404 file_not_found`. `Cache-Control: private, no-cache`,
+`Vary: Cookie`.
 
 `GET /api/v1/files/{file_id}/thumbnail` (`getFileThumbnail`) returns the
 file's tiny WebP thumbnail. `FileSchema.thumbnail` and `PathFileSchema.thumbnail`

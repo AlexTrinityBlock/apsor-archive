@@ -21,6 +21,8 @@ import {
 import { FileThumbnail } from "../../viewer/component/FileThumbnail";
 import type { ThumbnailInfo } from "../../viewer/component/thumbnail";
 import { resourceHref, type ResourceMeta } from "../types";
+import { livePreviewFor, type LivePreview } from "../card-preview";
+import { CardLivePreview } from "./CardLivePreview";
 import { framedThumbnailStyle } from "./resource-frame";
 
 const RESOURCE_ICONS: Record<ResourceMeta["resourceType"], IconName> = {
@@ -45,21 +47,26 @@ const MEMORY_PREVIEW_LIMIT = 160;
 const FILE_TEXT_PREVIEW_LIMIT = 320;
 
 /** Which preview a presented file card paints. */
-export type PreviewMode = "thumbnail" | "image" | "pdf" | "text" | "tile";
+export type PreviewMode = "thumbnail" | "image" | "pdf" | "live" | "text" | "tile";
 
 /**
  * The preview order for a presented file: a PDF keeps its live first page
- * (with the server thumbnail underneath), any other server thumbnail comes
- * next, then an image's original, then the text read_file showed, and finally
- * the type tile.
+ * (with the server thumbnail underneath), a text or tabular file with live
+ * preview data paints it as text or a mini table, any other server thumbnail
+ * comes next, then an image's original, then the text read_file showed, and
+ * finally the type tile.
  */
 export function previewMode(
   kind: ViewerKind | null,
   hasThumbnail: boolean,
   hasText: boolean,
+  hasLive: boolean = false,
 ): PreviewMode {
   if (kind === "pdf") {
     return "pdf";
+  }
+  if (hasLive) {
+    return "live";
   }
   if (hasThumbnail) {
     return "thumbnail";
@@ -84,6 +91,54 @@ export function memoryPreviewText(
     return text;
   }
   return `${points.slice(0, limit - 1).join("").trimEnd()}…`;
+}
+
+/** The live text or table a shown text or tabular file card paints, if any. */
+function fileLivePreview(resource: ResourceMeta, kind: ViewerKind | null): LivePreview | null {
+  if (resource.resourceType !== "file") {
+    return null;
+  }
+  return livePreviewFor({
+    kind,
+    extension: extensionOf(resource.title),
+    previewText: resource.previewText,
+    previewTextTruncated: resource.previewTextTruncated,
+    previewTable: resource.previewTable,
+    livePreview: resource.livePreview,
+  });
+}
+
+/**
+ * What a card can paint: its live preview, its server thumbnail, and the read
+ * excerpt. A current card for a text file without an excerpt (`tile`) drops
+ * the thumbnail and the excerpt, so it shows the type tile, never the image.
+ */
+function previewInputs(
+  resource: ResourceMeta,
+  kind: ViewerKind | null,
+): { thumbnail: ThumbnailInfo | null; text: string; live: LivePreview | null } {
+  if (resource.resourceType !== "file") {
+    return { thumbnail: null, text: "", live: null };
+  }
+  const live = fileLivePreview(resource, kind);
+  if (live?.type === "tile") {
+    return { thumbnail: null, text: "", live };
+  }
+  return {
+    thumbnail: resource.thumbnail,
+    text: memoryPreviewText(resource.excerpt, FILE_TEXT_PREVIEW_LIMIT),
+    live,
+  };
+}
+
+/** Whether the reader has a non-empty text selection inside `element`. */
+function hasSelectionWithin(element: HTMLElement): boolean {
+  const selection = window.getSelection();
+  if (selection === null || selection.isCollapsed || selection.toString().trim() === "") {
+    return false;
+  }
+  const anchor = selection.anchorNode;
+  return anchor !== null && element.contains(anchor);
 }
 
 const ResourcePdfThumb = lazyRetry(() =>
@@ -309,8 +364,8 @@ function PdfPendingSheet() {
 
 /**
  * Chooses the preview for one presented resource, in a fixed order:
- * server WebP thumbnail → image original → PDF page 1 → read text → type
- * tile. Every
+ * PDF page 1 → live text or table (text and tabular files) → server WebP
+ * thumbnail → image original → read text → type tile. Every
  * branch reserves its final box up front, so loading never shifts the
  * transcript.
  */
@@ -327,14 +382,14 @@ function ResourceThumb({
   const resourceId = resource.resourceId;
   const isImage = kind === "image" && resourceId !== null;
   const title = resource.title ?? t(RESOURCE_LABEL_KEYS[resource.resourceType]);
-  const thumbnail = resource.resourceType === "file" ? resource.thumbnail : null;
-  const text =
-    resource.resourceType === "file"
-      ? memoryPreviewText(resource.excerpt, FILE_TEXT_PREVIEW_LIMIT)
-      : "";
-  const mode = previewMode(kind, thumbnail !== null, text.length > 0);
+  const { thumbnail, text, live } = previewInputs(resource, kind);
+  const mode = previewMode(kind, thumbnail !== null, text.length > 0, live !== null);
 
-  // Order (see previewMode): PDF page 1 → server thumbnail → original image →
+  if (mode === "live" && live !== null && live.type !== "tile") {
+    return <CardLivePreview preview={live} title={title} />;
+  }
+
+  // Order (see previewMode): PDF page 1 → live text/table → server thumbnail → original image →
   // read text → file tile. A thumbnail fixes the box size up front, so
   // nothing below it can shift.
   if (mode === "thumbnail" && thumbnail !== null && resourceId !== null && !failed) {
@@ -426,10 +481,11 @@ interface ResourceCardProps {
 /**
  * A presented file or memory as a compact preview bubble.
  *
- * Every file kind shows its server thumbnail (a drawn snapshot for text,
- * Markdown, and spreadsheets); images and PDFs also render the original. A
- * file without a thumbnail yet shows the text read_file read, then a type
- * tile. The whole bubble is the preview trigger, so the chat
+ * Text and Markdown files paint their first lines as live, selectable text
+ * and CSV/TSV files and workbooks a mini table, when the card carries that
+ * preview data; every other kind (and an older card without it) shows its
+ * server thumbnail, and images and PDFs also render the original. A file
+ * without a thumbnail yet shows the text read_file read, then a type tile. The whole bubble is the preview trigger, so the chat
  * transcript never needs to send the reader to another page just to recognise
  * what the agent presented.
  */
@@ -508,7 +564,12 @@ export const ResourceCard = memo(function ResourceCard({
       <button
         type="button"
         className="chat-resource"
-        onClick={() => onOpen(resource)}
+        onClick={(event) => {
+          // Selecting live preview text must not open the dialog.
+          if (!hasSelectionWithin(event.currentTarget)) {
+            onOpen(resource);
+          }
+        }}
         aria-label={t("chat.resource.previewAria", { title })}
         title={t("chat.resource.preview")}
       >

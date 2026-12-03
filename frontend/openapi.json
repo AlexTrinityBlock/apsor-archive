@@ -6120,6 +6120,38 @@
         "title": "FileMoveSchema",
         "type": "object"
       },
+      "FilePreviewTextSchema": {
+        "description": "The first lines of a text or Markdown file for its File Library tile.",
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The file's first lines (at most 24 lines and 600 characters, cut on a line boundary), or null when the file has no live text preview.",
+            "title": "Text"
+          },
+          "truncated": {
+            "default": false,
+            "description": "Whether the file continues past the returned text.",
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "file_id"
+        ],
+        "title": "FilePreviewTextSchema",
+        "type": "object"
+      },
       "FileReingestSchema": {
         "additionalProperties": false,
         "description": "Re-extract a current vision-capable file as a new version.",
@@ -17943,6 +17975,49 @@
           }
         },
         "summary": "Move File",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/files/{file_id}/preview-text": {
+      "get": {
+        "description": "The first lines of one owned text or Markdown file for its library tile.\n\nBounded (24 lines, 600 characters, cut on a line boundary) with a\n``truncated`` flag. Other formats return ``text: null``. Only the caller's\nown files resolve; any other id is ``404 file_record_not_found``.",
+        "operationId": "getFilePreviewText",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilePreviewTextSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get File Preview Text",
         "tags": [
           "files"
         ]

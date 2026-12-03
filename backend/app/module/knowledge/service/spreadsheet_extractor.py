@@ -441,6 +441,26 @@ def extract_spreadsheet_preview(
     guard runs first, exactly as for text extraction. Returns an empty list for
     a workbook without visible content.
     """
+    preview = extract_spreadsheet_sheet_preview(
+        source,
+        suffix,
+        max_rows=max_rows,
+        max_columns=max_columns,
+    )
+    return [] if preview is None else preview[1]
+
+
+def extract_spreadsheet_sheet_preview(
+    source: BinarySource,
+    suffix: str,
+    *,
+    max_rows: int,
+    max_columns: int,
+) -> tuple[str, list[list[str]]] | None:
+    """Like ``extract_spreadsheet_preview``, plus the worksheet's name.
+
+    Returns ``None`` for a workbook without visible content.
+    """
     normalized_suffix = suffix.lower()
     validate_spreadsheet_archive(source, normalized_suffix)
     stream = open_binary(source)
@@ -464,14 +484,18 @@ def extract_spreadsheet_preview(
                 rows.append([format_spreadsheet_cell(value) for value in raw_row[:max_columns]])
             trimmed = _trim_empty_edges(rows)[:max_rows]
             if trimmed:
-                return trimmed
+                return metadata.name, trimmed
     except CalamineError as exc:
         raise EmptyContentError() from exc
     finally:
         if workbook is not None:
             workbook.close()
         stream.close()
-    return []
+    return None
 
 
-__all__ = ["extract_spreadsheet_preview", "extract_spreadsheet_text"]
+__all__ = [
+    "extract_spreadsheet_preview",
+    "extract_spreadsheet_sheet_preview",
+    "extract_spreadsheet_text",
+]

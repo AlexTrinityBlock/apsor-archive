@@ -13,6 +13,7 @@ leave ``MIN_READY_GENERATOR_VERSION`` alone: ready rows at or above it are kept
 and only ``none``/``failed`` rows from older generators are rendered again.
 """
 
+import json
 import re
 from dataclasses import dataclass
 
@@ -252,6 +253,17 @@ def plain_snapshot_lines(source: str, *, mask_values: bool = False) -> list[Snap
     while lines and not lines[-1].text.strip():
         lines.pop()
     return lines
+
+
+def pretty_json_text(text: str) -> str:
+    """Indent a small JSON document; anything that does not parse stays as is."""
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return text
+    if isinstance(parsed, dict | list):
+        return json.dumps(parsed, indent=2, ensure_ascii=False)
+    return text
 
 
 def has_snapshot_text(lines: list[SnapshotLine]) -> bool:

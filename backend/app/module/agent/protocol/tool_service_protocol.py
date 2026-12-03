@@ -17,6 +17,7 @@ from app.module.agent.protocol.companion_protocol import (
 )
 from app.module.agent.protocol.tool_image_protocol import ToolImageReaderProtocol
 from app.module.knowledge.schema.file_schema import (
+    FileCardPreviewSchema,
     FileChunksSchema,
     FileGrepSchema,
     FileSchema,
@@ -48,6 +49,10 @@ class SearchToolServiceProtocol(Protocol):
 
 class FileToolServiceProtocol(Protocol):
     async def get_file(self, file_id: int) -> FileSchema: ...
+
+    async def card_preview(self, file_id: int) -> FileCardPreviewSchema | None:
+        """UI-only live text or table for a shown file's chat card."""
+        ...
 
     async def read_chunks(
         self,

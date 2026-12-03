@@ -29,6 +29,7 @@ import type {
   FileChunksSchema,
   FileCopySchema,
   FileMoveSchema,
+  FilePreviewTextSchema,
   FileReingestSchema,
   FileRenameSchema,
   FileSchema,
@@ -1653,7 +1654,112 @@ export const useMoveFile = <TError = HTTPValidationError,
       > => {
       return useMutation(getMoveFileMutationOptions(options), queryClient);
     }
-    export const getReingestFileUrl = (fileId: number,) => {
+    export const getGetFilePreviewTextUrl = (fileId: number,) => {
+
+
+
+
+  return `/api/v1/files/${fileId}/preview-text`
+}
+
+/**
+ * The first lines of one owned text or Markdown file for its library tile.
+ *
+ * Bounded (24 lines, 600 characters, cut on a line boundary) with a
+ * ``truncated`` flag. Other formats return ``text: null``. Only the caller's
+ * own files resolve; any other id is ``404 file_record_not_found``.
+ * @summary Get File Preview Text
+ */
+export const getFilePreviewText = async (fileId: number, options?: Parameters<typeof apiFetch>[1]): Promise<FilePreviewTextSchema> => {
+
+  return apiFetch<FilePreviewTextSchema>(getGetFilePreviewTextUrl(fileId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetFilePreviewTextQueryKey = (fileId: number,) => {
+    return [
+    `/api/v1/files/${fileId}/preview-text`
+    ] as const;
+    }
+
+
+export const getGetFilePreviewTextQueryOptions = <TData = Awaited<ReturnType<typeof getFilePreviewText>>, TError = HTTPValidationError>(fileId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFilePreviewText>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetFilePreviewTextQueryKey(fileId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getFilePreviewText>>> = ({ signal }) => getFilePreviewText(fileId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: fileId !== null && fileId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getFilePreviewText>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetFilePreviewTextQueryResult = NonNullable<Awaited<ReturnType<typeof getFilePreviewText>>>
+export type GetFilePreviewTextQueryError = HTTPValidationError
+
+
+export function useGetFilePreviewText<TData = Awaited<ReturnType<typeof getFilePreviewText>>, TError = HTTPValidationError>(
+ fileId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFilePreviewText>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getFilePreviewText>>,
+          TError,
+          Awaited<ReturnType<typeof getFilePreviewText>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetFilePreviewText<TData = Awaited<ReturnType<typeof getFilePreviewText>>, TError = HTTPValidationError>(
+ fileId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFilePreviewText>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getFilePreviewText>>,
+          TError,
+          Awaited<ReturnType<typeof getFilePreviewText>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetFilePreviewText<TData = Awaited<ReturnType<typeof getFilePreviewText>>, TError = HTTPValidationError>(
+ fileId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFilePreviewText>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get File Preview Text
+ */
+
+export function useGetFilePreviewText<TData = Awaited<ReturnType<typeof getFilePreviewText>>, TError = HTTPValidationError>(
+ fileId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFilePreviewText>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetFilePreviewTextQueryOptions(fileId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getReingestFileUrl = (fileId: number,) => {
 
 
 
