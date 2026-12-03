@@ -375,6 +375,16 @@ button.library-crumb:hover {
    Scrollable canvas
    -------------------------------------------------------------------------- */
 
+/* Rubber-band selection drawn while dragging on bare canvas. */
+.library-marquee {
+  position: fixed;
+  z-index: 30;
+  border: 1px solid var(--accent-moss);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent-moss) 14%, transparent);
+  pointer-events: none;
+}
+
 .library-canvas {
   display: flex;
   min-height: 0;

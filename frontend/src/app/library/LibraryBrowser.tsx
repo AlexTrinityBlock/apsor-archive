@@ -80,13 +80,17 @@ import {
 } from "./component/library-interaction";
 import {
   EMPTY_SELECTION,
+  applyFocusMove,
   applySelectionClick,
   fileKey,
   folderKey,
+  nextFocusKey,
   pruneSelection,
   selectAllKeys,
+  selectionModifiers,
   toggleSelectionKey,
   withoutKeys,
+  type FocusDirection,
   type SelectionKey,
   type SelectionModifiers,
   type SelectionState,
@@ -130,6 +134,7 @@ import {
   type FolderMoveCopyRequest,
 } from "./component/LibraryDialogSlots";
 import { usePreviewRoute } from "./hook/usePreviewRoute";
+import { itemRects, useLibraryMarquee } from "./component/useLibraryMarquee";
 
 interface ParamUpdates {
   readonly [key: string]: string | number | null;
@@ -208,6 +213,33 @@ function overlayIsOpen(): boolean {
 function pageTextIsSelected(): boolean {
   const selection = window.getSelection();
   return selection !== null && !selection.isCollapsed && selection.toString().trim() !== "";
+}
+
+/** A pointerdown on bare canvas may start a marquee; one on an item or control may not. */
+function isBareCanvas(target: EventTarget | null): boolean {
+  return isEmptySpace(target) && !startsOnItem(target);
+}
+
+const FOCUS_KEYS: Readonly<Record<string, FocusDirection>> = {
+  ArrowLeft: "left",
+  ArrowRight: "right",
+  ArrowUp: "up",
+  ArrowDown: "down",
+  Home: "home",
+  End: "end",
+};
+
+/** Move keyboard focus to the item `key` inside `canvas` and keep it in view. */
+function focusItem(canvas: HTMLElement, key: SelectionKey): void {
+  const root = canvas.querySelector<HTMLElement>(
+    `[data-selection-key="${CSS.escape(key)}"]`,
+  );
+  if (root === null) {
+    return;
+  }
+  const target = root.querySelector<HTMLElement>("[data-selection-focus]") ?? root;
+  target.focus({ preventScroll: true });
+  root.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 function itemKey(item: LibraryItemRef): SelectionKey {
@@ -925,6 +957,62 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
     setSelection(EMPTY_SELECTION);
   }, []);
 
+  const selectFromMarquee = useCallback(
+    (next: SelectionState) => {
+      setSelection(next);
+      setSelectionPath(path);
+    },
+    [path],
+  );
+  const marquee = useLibraryMarquee({
+    selection: activeSelection,
+    isBareCanvas,
+    onSelect: selectFromMarquee,
+  });
+  const { consumeClick: consumeMarqueeClick, onPointerDown: startMarquee } = marquee;
+
+  /**
+   * Arrow keys, Home, and End move the focus between items: a plain move
+   * selects only the new item, Shift extends the range from the anchor, and
+   * Ctrl/Cmd (or Select mode) moves the focus without changing the selection.
+   */
+  const handleFocusKey = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>): boolean => {
+      const direction = FOCUS_KEYS[event.key];
+      if (direction === undefined || event.altKey || isTextEntryTarget(event.target)) {
+        return false;
+      }
+      const canvas = event.currentTarget;
+      const owner =
+        event.target instanceof Element
+          ? event.target.closest<HTMLElement>("[data-selection-key]")
+          : null;
+      if (owner === null && event.target !== canvas) {
+        return false;
+      }
+      // With no item focused (after a marquee, say) the move starts at the anchor.
+      const current =
+        (owner?.dataset.selectionKey as SelectionKey | undefined) ?? activeSelection.anchor;
+      const target = nextFocusKey(itemOrder, itemRects(canvas), current, direction);
+      if (target === null) {
+        return false;
+      }
+      event.preventDefault();
+      const modifiers = selectionModifiers(event);
+      const focusOnly = selecting && !modifiers.range;
+      setSelection(
+        applyFocusMove(activeSelection, itemOrder, target, {
+          toggle: modifiers.toggle || focusOnly,
+          range: modifiers.range,
+        }),
+      );
+      setSelectionPath(path);
+      focusItem(canvas, target);
+      return true;
+    },
+    [activeSelection, itemOrder, path, selecting],
+  );
+
   /** An action on `origin` covers the whole selection when it is part of it. */
   const itemsForAction = useCallback(
     (origin: LibraryItemRef): readonly LibraryItemRef[] =>
@@ -1417,11 +1505,17 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
 
   const handleCanvasClick = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
-      if (isEmptySpace(event.target)) {
+      // The click that ends a marquee drag keeps what the band selected; a
+      // Shift or Ctrl/Cmd click on bare canvas keeps the selection too.
+      if (consumeMarqueeClick()) {
+        return;
+      }
+      const modified = event.shiftKey || event.ctrlKey || event.metaKey;
+      if (!modified && isEmptySpace(event.target)) {
         clearSelection();
       }
     },
-    [clearSelection],
+    [clearSelection, consumeMarqueeClick],
   );
 
   const copyArchivePath = useCallback(
@@ -1500,6 +1594,9 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
 
   const handleCanvasKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (handleFocusKey(event)) {
+        return;
+      }
       if (event.target !== event.currentTarget || !isMenuKey(event)) {
         return;
       }
@@ -1507,7 +1604,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
       const rect = event.currentTarget.getBoundingClientRect();
       openEmptyContextMenu(rect.left + 24, rect.top + 24, event.currentTarget);
     },
-    [openEmptyContextMenu],
+    [handleFocusKey, openEmptyContextMenu],
   );
 
   const cancelLongPress = useCallback(() => {
@@ -1521,6 +1618,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   // empty-space menu from a long press. Item cards keep their own menus.
   const handleCanvasPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
+      startMarquee(event);
       if (event.pointerType !== "touch" || startsOnItem(event.target)) {
         return;
       }
@@ -1533,7 +1631,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
       }, LONG_PRESS_MS);
       longPressRef.current = { timer, x: clientX, y: clientY };
     },
-    [cancelLongPress, openEmptyContextMenu],
+    [cancelLongPress, openEmptyContextMenu, startMarquee],
   );
 
   const handleCanvasPointerMove = useCallback(
@@ -1880,7 +1978,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         id="library-panel"
         role="tabpanel"
         aria-labelledby="library-tab-files"
-        aria-keyshortcuts="Shift+F10 Control+C Control+X Control+V Control+A Escape"
+        aria-keyshortcuts="Shift+F10 Control+C Control+X Control+V Control+A Escape ArrowUp ArrowDown ArrowLeft ArrowRight Shift+ArrowUp Shift+ArrowDown Home End"
         tabIndex={0}
         onClick={handleCanvasClick}
         onContextMenu={handleCanvasContextMenu}
@@ -1924,6 +2022,19 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         )}
 
         <LibrarySelectionBarSlot placement="bottom" {...selectionBarProps} />
+
+        {marquee.band ? (
+          <div
+            className="library-marquee"
+            aria-hidden="true"
+            style={{
+              left: marquee.band.left,
+              top: marquee.band.top,
+              width: marquee.band.right - marquee.band.left,
+              height: marquee.band.bottom - marquee.band.top,
+            }}
+          />
+        ) : null}
       </div>
 
       {uploadOpen ? (
