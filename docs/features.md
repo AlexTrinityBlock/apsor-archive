@@ -987,7 +987,8 @@ model's active context.
 
 The UI uses the generated Orval hooks for conversation metadata and lifecycle,
 and a small `agent-stream.ts` client for `text/event-stream` because generated
-hooks resolve normal JSON responses. Markdown is rendered with `skipHtml`;
+hooks resolve normal JSON responses. Markdown is rendered with `skipHtml` and
+KaTeX math (see the viewer section);
 citations resolve to File Library previews or memory readers. Saved questions
 remain available at `/questions` for later agent turns.
 
@@ -1099,7 +1100,7 @@ Timeline dialog and keeps any `supersedes` ids.
 | PPTX | `pptxviewjs` Canvas renderer with slide navigation and keyboard arrows |
 | Spreadsheet (XLSX/XLS/XLSM/ODS) | lazy SheetJS grid with sheet tabs, hidden-sheet markers, sticky headers and a bounded 500 × 50 preview |
 | Image | native image with the standard file content endpoint |
-| Text / JSON / Markdown / CSV | archive sheet with wrap/copy/download, pretty JSON, GFM Markdown with a rendered/source toggle |
+| Text / JSON / Markdown / CSV | archive sheet with wrap/copy/download, pretty JSON, GFM Markdown with KaTeX math and a rendered/source toggle |
 | HTML / SVG | sandboxed, network-less `srcdoc` frame with a rendered/source toggle (see `security.md`) |
 | Memory | pressed-record memory leaf with lineage and trace link |
 
@@ -1107,6 +1108,21 @@ A cited PDF, PPTX, or DOCX opens at the cited chunk's page or slide (DOCX pages
 follow Word's last layout, so the jump is best effort); a file citation chip
 and the Citations tab label the passage "p. N" or "pp. N–M". A chunk without a
 page opens the viewer where it always did.
+
+Markdown in the file viewer, the Markdown editor preview, chat answers, and the
+agent inspector renders TeX math with KaTeX: inline `$…$` or `\(…\)`, and
+display `$$…$$` or `\[…\]` (a `math` code fence works too). A single `$`
+counts as math only under Pandoc's rule (a non-space after the opening `$`, a
+non-space before the closing `$`, and no digit right after it), so prices such
+as "$5 and $10" stay text; write `\$` for a literal dollar. Code spans and
+fenced code are never touched, and a `\[` inside running text stays an
+escaped bracket. KaTeX runs without trusted commands (`\href`, `\url`,
+`\htmlClass`, and similar are refused), with bounded sizes and macro
+expansion, and a formula it cannot parse (including one still streaming)
+shows its source in a muted color instead of breaking the message. KaTeX, its
+stylesheet, and its fonts are bundled and load on demand the first time a
+document contains math. File Library and chat-card thumbnails keep math as
+plain text.
 
 `GET /api/v1/files/{file_id}/content` serves originals inline with `nosniff`, a
 sandboxing CSP, ETag/Last-Modified, and single-range HTTP Range support

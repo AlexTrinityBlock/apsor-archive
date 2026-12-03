@@ -821,7 +821,7 @@ id 及其最新答案。
 
 UI 使用生成的 Orval hooks 处理对话元数据和生命周期，并使用一个小的
 `agent-stream.ts` 客户端处理 `text/event-stream`，因为生成的 hooks
-解析普通 JSON 响应。Markdown 使用 `skipHtml` 渲染；引用会解析到
+解析普通 JSON 响应。Markdown 使用 `skipHtml` 和 KaTeX 数学公式（见查看器一节）渲染；引用会解析到
 文件库预览或记忆阅读器。已保存的问题仍可在 `/questions` 用于后续
 agent 轮次。
 
@@ -911,13 +911,24 @@ Docker 镜像内从 `frontend/` 编译，因此修改前端后只需重新构建
 | PPTX | `pptxviewjs` Canvas 渲染器，支持幻灯片导航和键盘方向键 |
 | 电子表格（XLSX/XLS/XLSM/ODS） | 延迟加载的 SheetJS 网格、工作表标签、隐藏标记、冻结表头，以及 500 × 50 的受限预览 |
 | 图像 | 使用标准文件内容端点的原生图像 |
-| 文本 / JSON / Markdown / CSV | 带换行/复制/下载的档案页，美化 JSON，GFM Markdown，可切换渲染/源代码 |
+| 文本 / JSON / Markdown / CSV | 带换行/复制/下载的档案页，美化 JSON，带 KaTeX 数学公式的 GFM Markdown，可切换渲染/源代码 |
 | HTML / SVG | 沙盒化、无网络的 `srcdoc` 框架，可切换渲染/源代码（见 `security.md`） |
 | 记忆 | 带有谱系和追溯链接的压制记录式记忆叶 |
 
 被引用的 PDF、PPTX 或 DOCX 会在被引用片段的页面或幻灯片打开（DOCX 的页面依循
 Word 上一次的排版，因此跳页是尽力而为）；文件引用标签和“引用”分页会把段落标注为
 “第 N 页”或“第 N–M 页”。没有页码的片段会照旧打开查看器。
+
+文件查看器、Markdown 编辑器预览、聊天回答和 agent 检视器中的 Markdown 会用 KaTeX
+渲染 TeX 数学公式：行内为 `$…$` 或 `\(…\)`，独立块为 `$$…$$` 或 `\[…\]`
+（`math` 代码围栏也可以）。单个 `$` 只有符合 Pandoc 规则时才算数学公式（开头的
+`$` 后面不是空白、结尾的 `$` 前面不是空白，且结尾后面不紧跟数字），因此
+“$5 and $10”这类价格会保持为文本；要写出字面上的美元符号请用 `\$`。行内代码和
+代码围栏一律不会被改动，行文中的 `\[` 仍是转义的方括号。KaTeX 不启用受信任
+命令（`\href`、`\url`、`\htmlClass` 等都会被拒绝），尺寸和宏展开都有上限；
+无法解析的公式（包括仍在流式输出中的）会以淡色显示源码，而不会让消息出错。
+KaTeX、其样式表和字体都随应用打包，只在文档第一次出现数学公式时才按需加载。
+文件库和聊天卡片的缩略图会把数学公式保留为纯文本。
 
 `GET /api/v1/files/{file_id}/content` 以内联方式提供原始文件，带有
 `nosniff`、沙箱 CSP、ETag/Last-Modified，以及单范围 HTTP Range 支持
