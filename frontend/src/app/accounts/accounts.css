@@ -939,6 +939,12 @@
   border-radius: 4px;
 }
 
+/* A backup sits beside its slot; the dashed edge marks it optional. */
+.accounts-model__slot--backup {
+  background: transparent;
+  border-style: dashed;
+}
+
 .accounts-model__slot-title {
   padding: 0 4px;
   color: var(--mono-muted);

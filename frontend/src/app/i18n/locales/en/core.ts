@@ -309,6 +309,8 @@ export const core = {
     modelUnavailable: "The model assignment could not be read.",
     modelPrimary: "Primary",
     modelAuxiliary: "Auxiliary",
+    modelPrimaryBackup: "Primary backup",
+    modelAuxiliaryBackup: "Auxiliary backup",
     modelUnassigned: "Unassigned",
     modelBudgetShort: "{tokens} ctx",
     modelCompactionShort: "{tokens} compact",
@@ -427,6 +429,20 @@ export const core = {
       "The context window or compaction threshold is outside the allowed range.",
     modelSaveNeedsBudgetOrder:
       "The compaction threshold must be lower than the context window.",
+    modelBackupTitlePrimary: "Primary backup (optional)",
+    modelBackupTitleAuxiliary: "Auxiliary backup (optional)",
+    modelBackupDescription:
+      "Used at once when the slot's endpoint times out, cannot connect, answers with any non-2xx status, or returns an unusable response before any output reached the reader. Leave the endpoint empty for no backup.",
+    modelBackupNone: "No backup",
+    modelBackupClear: "Remove backup",
+    modelBackupAuxInherited:
+      "The auxiliary backup currently inherits the primary backup. Saving writes it explicitly, which needs its own test.",
+    modelSaveNeedsBackupFields:
+      "A backup needs both an endpoint and a model, or neither.",
+    modelSaveNeedsBackupTest:
+      "A backup endpoint changed. Run Test on it before saving.",
+    modelWarningBackupUnusable:
+      "A backup endpoint is inactive, deleted, or has no usable key; it is skipped until it is fixed.",
     modelSaveNeedsEndpoints: "Loading chat endpoints…",
     modelSaveWaitingForTest: "Waiting for the connection test to finish…",
     modelClose: "Close",
@@ -660,6 +676,11 @@ export const core = {
       pricingUnpriced: "unpriced",
       tierUnpriced: "unpriced",
       noEndpoint: "No endpoint",
+      backupEndpoint: "Backup endpoint",
+      backupModel: "Backup model",
+      backupNone: "No backup",
+      warningBackupUnusable:
+        "A backup endpoint is inactive, deleted, or has no usable key; it is skipped until it is fixed.",
       budgetTitle: "Context budget",
       budgetContext: "Context window",
       budgetThreshold: "Compaction threshold",

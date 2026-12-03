@@ -28,12 +28,14 @@ from app.dependency.auth import (
     require_stateless_authenticated,
 )
 from app.infrastructure.ai.deepseek_client import NullTextGenerator
+from app.infrastructure.ai.fallbacks import FallbackTextGenerator
 from app.infrastructure.ai.model_catalog import MODEL_CATALOG, TIER_ORDER, spec_for
 from app.infrastructure.ai.runtime import AiRuntime
 from app.infrastructure.ai.user_models import (
     ChatAssignment,
     UserGenerator,
     build_user_text_generator,
+    endpoint_label,
     load_assignment,
     resolve_endpoint,
     slot_values,
@@ -234,6 +236,12 @@ class AgentModelPlan:
     effort: str | None
     primary_model: str
     escalation_model: str
+    # The account's explicit backup for the primary slot, if any. An escalated
+    # client keeps it behind the new model so a failing escalation still
+    # switches to the backup (which keeps its own configured model).
+    backup: TextGeneratorProtocol | None = None
+    backup_label: str = "primary_backup"
+    user_id: int | None = None
 
     def next_model(self, current_model: str) -> str | None:
         """Return the one allowed target, or ``None`` once already escalated."""
@@ -242,9 +250,22 @@ class AgentModelPlan:
         return self.escalation_model
 
     def generator_for(self, model: str) -> ChatGeneratorProtocol:
-        """Build the escalated client on the same endpoint row."""
+        """Build the escalated client on the same endpoint row (plus backup)."""
         config = self.endpoint.model_copy(update={"model": model, "reasoning_effort": self.effort})
-        return cast(ChatGeneratorProtocol, self.runtime.builder.build_text_generator(config))
+        escalated = self.runtime.builder.build_text_generator(config)
+        if self.backup is None:
+            return cast(ChatGeneratorProtocol, escalated)
+        return cast(
+            ChatGeneratorProtocol,
+            FallbackTextGenerator(
+                [
+                    (endpoint_label("primary", "primary", config), escalated),
+                    (self.backup_label, self.backup),
+                ],
+                reporter=getattr(self.runtime, "reporter", None),
+                log_context={"user_id": self.user_id, "slot": "primary"},
+            ),
+        )
 
 
 def _next_escalation_model(primary_model: str, provider: str) -> str | None:
@@ -304,9 +325,14 @@ def get_agent_model_plan(
     return AgentModelPlan(
         runtime=runtime,
         endpoint=resolved,
-        effort=slot_values(assignment, "primary").effort,
+        effort=generator.effort,
         primary_model=generator.model,
         escalation_model=escalation_model,
+        backup=generator.backup_generator,
+        backup_label=(
+            f"primary_backup:row={generator.backup_provider_config_id}:{generator.backup_provider}"
+        ),
+        user_id=assignment.user_id,
     )
 
 

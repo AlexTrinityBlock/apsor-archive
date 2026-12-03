@@ -77,6 +77,24 @@ class AppUserModel(Base):
             name="aux_effort_length",
         ),
         CheckConstraint(
+            "chat_backup_model IS NULL OR char_length(chat_backup_model) BETWEEN 1 AND 128",
+            name="chat_backup_model_length",
+        ),
+        CheckConstraint(
+            "aux_backup_model IS NULL OR char_length(aux_backup_model) BETWEEN 1 AND 128",
+            name="aux_backup_model_length",
+        ),
+        CheckConstraint(
+            "chat_backup_reasoning_effort IS NULL "
+            "OR char_length(chat_backup_reasoning_effort) BETWEEN 1 AND 32",
+            name="chat_backup_effort_length",
+        ),
+        CheckConstraint(
+            "aux_backup_reasoning_effort IS NULL "
+            "OR char_length(aux_backup_reasoning_effort) BETWEEN 1 AND 32",
+            name="aux_backup_effort_length",
+        ),
+        CheckConstraint(
             "chat_context_window_tokens IS NULL "
             "OR chat_context_window_tokens BETWEEN 8000 AND 2000000",
             name="chat_context_window",
@@ -310,6 +328,37 @@ class AppUserModel(Base):
     aux_reasoning_effort: Mapped[str | None] = mapped_column(
         String(32),
         nullable=True,
+    )
+    # One optional, explicit backup endpoint per slot. When the slot's primary
+    # endpoint times out, fails, or answers with a non-2xx status before any
+    # output reached the user, the call switches to this row immediately. All
+    # NULL means "no backup"; the auxiliary backup inherits the primary backup
+    # only while the whole auxiliary slot (both pairs) inherits the primary.
+    chat_backup_provider_config_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey(
+            "chat_provider_config.id",
+            ondelete="SET NULL",
+            name="fk_app_user_chat_backup_provider_config_id_chat_provider_config",
+        ),
+        nullable=True,
+    )
+    chat_backup_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    chat_backup_reasoning_effort: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )
+    aux_backup_provider_config_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey(
+            "chat_provider_config.id",
+            ondelete="SET NULL",
+            name="fk_app_user_aux_backup_provider_config_id_chat_provider_config",
+        ),
+        nullable=True,
+    )
+    aux_backup_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    aux_backup_reasoning_effort: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
     )
     chat_context_window_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     chat_compaction_threshold_tokens: Mapped[int | None] = mapped_column(

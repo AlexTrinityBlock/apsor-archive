@@ -27,15 +27,19 @@ from app.dependency.auth import (
     require_stateless_authenticated,
 )
 from app.infrastructure.ai.anthropic_vision import AnthropicVisionExtractor
+from app.infrastructure.ai.fallbacks import FallbackVisionExtractor
 from app.infrastructure.ai.probe import ProviderProbe
 from app.infrastructure.ai.provider_factory import ProviderClientTester, ProviderFactory
 from app.infrastructure.ai.runtime import AiRuntime
 from app.infrastructure.ai.user_models import (
     ChatAssignment,
+    backup_values,
     build_user_text_generator,
+    endpoint_label,
     load_assignment,
     resolve_endpoint,
     slot_values,
+    usable_endpoint,
 )
 from app.infrastructure.ai.vision_extractor import (
     DeepSeekVisionExtractor,
@@ -57,6 +61,7 @@ from app.module.knowledge.domain.ingest_config_domain import (
     normalize_vision_description_language,
 )
 from app.module.knowledge.domain.ingest_progress_domain import ProgressTracker
+from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
 from app.module.knowledge.domain.share_domain import AccountRef
 from app.module.knowledge.domain.vision_prompt_domain import (
     DEFAULT_VISION_DOCUMENT_PROMPT,
@@ -204,52 +209,82 @@ def _vision_extractor_for_state(
     state: State,
     assignment: ChatAssignment,
 ) -> VisionExtractorProtocol:
-    """Select vision extraction from the account's auxiliary endpoint.
+    """Select vision extraction from the account's auxiliary endpoint(s).
 
     Selection follows the resolved auxiliary row, exactly like background text
     generation: the assigned row id is looked up in the runtime chain, and only
     that row's provider family decides between the Anthropic and DeepSeek
-    extractors. There is no scan for "some usable provider" and no fallback to
-    ``runtime.chat_config``: an account with no auxiliary assignment, or one
-    whose row is inactive or keyless, gets :class:`NullVisionExtractor` and the
-    existing ``ai_not_configured`` behaviour. The ``app.state.vision_extractor``
-    test seam still wins before any of this.
+    extractors. When the auxiliary slot also has a usable explicit backup, the
+    extractor is a :class:`FallbackVisionExtractor` that switches to it on any
+    primary failure. There is no scan for "some usable provider" and no
+    fallback to ``runtime.chat_config``: an account with no usable auxiliary
+    endpoint gets :class:`NullVisionExtractor` and the existing
+    ``ai_not_configured`` behaviour. The ``app.state.vision_extractor`` test
+    seam still wins before any of this.
     """
     override = getattr(state, "vision_extractor", None)
     if override is not None:
         return cast(VisionExtractorProtocol, override)
     settings = cast(Settings, state.settings)
     runtime = cast(AiRuntime, state.ai_runtime)
+    entries: list[tuple[str, VisionExtractorProtocol]] = []
     values = slot_values(assignment, "auxiliary")
-    if values.row_id is None:
+    if values.row_id is not None:
+        resolved = resolve_endpoint(runtime.chat_chain, values.row_id)
+        if (
+            resolved is not None
+            and resolved.enabled
+            and resolved.provider != "none"
+            and resolved.api_key
+        ):
+            primary_config = resolved.model_copy(
+                update={
+                    "model": values.model or resolved.model,
+                    "reasoning_effort": values.effort,
+                }
+            )
+            primary = _vision_extractor_for_config(settings, primary_config)
+            if primary is not None:
+                entries.append((endpoint_label("auxiliary", "primary", primary_config), primary))
+    backup_config = usable_endpoint(runtime, backup_values(assignment, "auxiliary"))
+    if backup_config is not None:
+        backup = _vision_extractor_for_config(settings, backup_config)
+        if backup is not None:
+            entries.append((endpoint_label("auxiliary", "backup", backup_config), backup))
+    if not entries:
         return NullVisionExtractor()
-    resolved = resolve_endpoint(runtime.chat_chain, values.row_id)
-    if (
-        resolved is None
-        or not resolved.enabled
-        or resolved.provider == "none"
-        or not resolved.api_key
-    ):
-        return NullVisionExtractor()
-    model = values.model or resolved.model
-    if not model:
-        return NullVisionExtractor()
-    if resolved.provider == "anthropic":
+    if len(entries) == 1:
+        return entries[0][1]
+    return FallbackVisionExtractor(
+        entries,
+        reporter=getattr(runtime, "reporter", None),
+        log_context={"user_id": assignment.user_id, "slot": "auxiliary"},
+    )
+
+
+def _vision_extractor_for_config(
+    settings: Settings,
+    config: ProviderConfig,
+) -> VisionExtractorProtocol | None:
+    """Build the provider-family extractor for one resolved endpoint."""
+    if not config.model or not config.api_key:
+        return None
+    if config.provider == "anthropic":
         return AnthropicVisionExtractor(
-            api_key=resolved.api_key,
-            base_url=resolved.base_url or settings.anthropic_base_url,
-            model=model,
+            api_key=config.api_key,
+            base_url=config.base_url or settings.anthropic_base_url,
+            model=config.model,
             timeout_seconds=settings.anthropic_timeout_seconds,
-            reasoning_effort=values.effort,
+            reasoning_effort=config.reasoning_effort,
         )
-    if resolved.provider == "deepseek":
+    if config.provider == "deepseek":
         return DeepSeekVisionExtractor(
-            api_key=resolved.api_key,
-            base_url=resolved.base_url or settings.deepseek_base_url,
-            model=model,
+            api_key=config.api_key,
+            base_url=config.base_url or settings.deepseek_base_url,
+            model=config.model,
             timeout_seconds=settings.deepseek_timeout_seconds,
         )
-    return NullVisionExtractor()
+    return None
 
 
 def _make_cpu_runner(

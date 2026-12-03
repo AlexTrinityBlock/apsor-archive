@@ -11,12 +11,20 @@ import type { ModelPricingSchema } from './modelPricingSchema';
  * One account assignment: stored values, effective resolution, warnings.
  */
 export interface ModelAssignmentSchema {
+  aux_backup_model: string | null;
+  aux_backup_provider_config_id: number | null;
+  aux_backup_provider_label: string | null;
+  aux_backup_reasoning_effort: string | null;
   aux_model: string | null;
   aux_pricing: ModelPricingSchema | null;
   aux_provider_config_id: number | null;
   aux_provider_label: string | null;
   aux_reasoning_effort: string | null;
   aux_tier: string | null;
+  chat_backup_model: string | null;
+  chat_backup_provider_config_id: number | null;
+  chat_backup_provider_label: string | null;
+  chat_backup_reasoning_effort: string | null;
   chat_compaction_threshold_tokens: number | null;
   chat_context_window_tokens: number | null;
   chat_model: string | null;
@@ -26,9 +34,15 @@ export interface ModelAssignmentSchema {
   chat_reasoning_effort: string | null;
   chat_tier: string | null;
   degraded_reason: string | null;
+  effective_aux_backup_effort: string | null;
+  effective_aux_backup_model: string | null;
+  effective_aux_backup_provider: string | null;
   effective_aux_effort: string | null;
   effective_aux_model: string | null;
   effective_aux_provider: string;
+  effective_chat_backup_effort: string | null;
+  effective_chat_backup_model: string | null;
+  effective_chat_backup_provider: string | null;
   effective_chat_effort: string | null;
   effective_chat_model: string | null;
   effective_chat_provider: string;

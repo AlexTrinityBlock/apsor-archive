@@ -362,6 +362,29 @@ function AccountModelSection({
     if (assignment.effective_aux_effort) {
       auxParts.push(assignment.effective_aux_effort);
     }
+    const backupSummary = (
+      model: string | null,
+      effort: string | null,
+      label: string | null,
+    ): string | null => {
+      if (model === null) {
+        return null;
+      }
+      return [model, effort, label]
+        .filter((part): part is string => Boolean(part))
+        .join(" · ");
+    };
+    const primaryBackup = backupSummary(
+      assignment.effective_chat_backup_model,
+      assignment.effective_chat_backup_effort,
+      assignment.chat_backup_provider_label,
+    );
+    const auxBackup = backupSummary(
+      assignment.effective_aux_backup_model,
+      assignment.effective_aux_backup_effort,
+      assignment.aux_backup_provider_label ??
+        assignment.chat_backup_provider_label,
+    );
     content = (
       <dl className="account-card__model-grid">
         <div>
@@ -372,6 +395,18 @@ function AccountModelSection({
           <dt>{t("core.accounts.modelAuxiliary")}</dt>
           <dd>{auxParts.join(" · ")}</dd>
         </div>
+        {primaryBackup === null ? null : (
+          <div>
+            <dt>{t("core.accounts.modelPrimaryBackup")}</dt>
+            <dd>{primaryBackup}</dd>
+          </div>
+        )}
+        {auxBackup === null ? null : (
+          <div>
+            <dt>{t("core.accounts.modelAuxiliaryBackup")}</dt>
+            <dd>{auxBackup}</dd>
+          </div>
+        )}
       </dl>
     );
   }

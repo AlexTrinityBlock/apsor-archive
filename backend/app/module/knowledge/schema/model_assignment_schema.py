@@ -30,8 +30,10 @@ class ModelPricingSchema(BaseModel):
 class ModelAssignmentUpdateSchema(BaseModel):
     """Full replacement of one account's two endpoint assignments.
 
-    ``PUT`` requires both slots. The primary effort may be empty (the provider
-    default applies); the auxiliary effort is required and defaults to ``low``.
+    ``PUT`` requires both slots. Efforts may be empty (the provider default
+    applies). Each slot may name one optional backup endpoint (row id plus
+    model, both set or both omitted; the service enforces the pair with
+    ``422 invalid_model_assignment``). Omitting a backup clears a stored one.
     Budget ranges match the database CHECKs. The cross-field rule
     ``compaction_threshold_tokens < context_window_tokens`` is enforced by the
     service so a violation keeps the documented ``422
@@ -52,6 +54,29 @@ class ModelAssignmentUpdateSchema(BaseModel):
         ge=1_000,
         le=1_000_000,
     )
+    chat_backup_provider_config_id: int | None = Field(default=None, gt=0)
+    chat_backup_model: str | None = Field(default=None, max_length=128)
+    chat_backup_reasoning_effort: str | None = Field(default=None, max_length=32)
+    aux_backup_provider_config_id: int | None = Field(default=None, gt=0)
+    aux_backup_model: str | None = Field(default=None, max_length=128)
+    aux_backup_reasoning_effort: str | None = Field(default=None, max_length=32)
+
+    @field_validator("chat_backup_model", "aux_backup_model")
+    @classmethod
+    def _normalize_backup_model(cls, value: str | None) -> str | None:
+        """A blank backup model means "no backup model"; others stay verbatim."""
+        if value is None or not value.strip():
+            return None
+        return value
+
+    @field_validator("chat_backup_reasoning_effort", "aux_backup_reasoning_effort")
+    @classmethod
+    def _normalize_backup_effort(cls, value: str | None) -> str | None:
+        """Trim a backup effort; empty means "omit the field"."""
+        if value is None:
+            return None
+        trimmed = value.strip()
+        return trimmed or None
 
     @field_validator("chat_model", "aux_model")
     @classmethod
@@ -103,8 +128,22 @@ class ModelAssignmentSchema(BaseModel):
     aux_reasoning_effort: str | None
     chat_context_window_tokens: int | None
     chat_compaction_threshold_tokens: int | None
+    chat_backup_provider_config_id: int | None
+    chat_backup_model: str | None
+    chat_backup_reasoning_effort: str | None
+    aux_backup_provider_config_id: int | None
+    aux_backup_model: str | None
+    aux_backup_reasoning_effort: str | None
     chat_provider_label: str | None
     aux_provider_label: str | None
+    chat_backup_provider_label: str | None
+    aux_backup_provider_label: str | None
+    effective_chat_backup_model: str | None
+    effective_chat_backup_provider: str | None
+    effective_chat_backup_effort: str | None
+    effective_aux_backup_model: str | None
+    effective_aux_backup_provider: str | None
+    effective_aux_backup_effort: str | None
     effective_chat_model: str | None
     effective_chat_provider: str
     effective_chat_effort: str | None

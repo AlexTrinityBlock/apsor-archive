@@ -19,6 +19,7 @@ const WARNING_KEYS: Readonly<Record<string, TranslationKey>> = {
   window_above_catalog: "core.settings.model.warningWindowAboveCatalog",
   long_prompt_step: "core.settings.model.warningLongPromptStep",
   aux_inherited_from_primary: "core.settings.model.warningAuxInherited",
+  backup_unusable: "core.settings.model.warningBackupUnusable",
 };
 
 const DEGRADED_KEYS: Readonly<Record<string, TranslationKey>> = {
@@ -71,6 +72,13 @@ function AssignmentSlot({ slot, assignment }: AssignmentSlotProps) {
     : assignment.effective_aux_effort;
   const tier = primary ? assignment.chat_tier : assignment.aux_tier;
   const pricing = primary ? assignment.chat_pricing : assignment.aux_pricing;
+  const backupModel = primary
+    ? assignment.effective_chat_backup_model
+    : assignment.effective_aux_backup_model;
+  const backupLabel = primary
+    ? assignment.chat_backup_provider_label
+    : (assignment.aux_backup_provider_label ??
+      assignment.chat_backup_provider_label);
 
   return (
     <section className="model-settings__slot">
@@ -116,6 +124,22 @@ function AssignmentSlot({ slot, assignment }: AssignmentSlotProps) {
           <dt className="meta-key">{t("core.settings.model.price")}</dt>
           <dd className="meta-value">{pricingLabel(pricing, t)}</dd>
         </div>
+        <div className="meta-item">
+          <dt className="meta-key">{t("core.settings.model.backupEndpoint")}</dt>
+          <dd className="meta-value">
+            {backupModel === null
+              ? t("core.settings.model.backupNone")
+              : (backupLabel ?? t("core.settings.model.noEndpoint"))}
+          </dd>
+        </div>
+        {backupModel === null ? null : (
+          <div className="meta-item">
+            <dt className="meta-key">{t("core.settings.model.backupModel")}</dt>
+            <dd className="meta-value">
+              <code>{backupModel}</code>
+            </dd>
+          </div>
+        )}
       </dl>
     </section>
   );

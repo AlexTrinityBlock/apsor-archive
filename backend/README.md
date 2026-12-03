@@ -68,7 +68,7 @@ explicit `base_url` on an `anthropic` row; it is never a provider default.
 
 ### Account model assignments
 
-`app_user` carries eight assignment columns:
+`app_user` carries fourteen assignment columns:
 
 | Column | Rule |
 |---|---|
@@ -80,12 +80,24 @@ explicit `base_url` on an `anthropic` row; it is never a provider default.
 | `aux_reasoning_effort` | `NOT NULL DEFAULT 'low'`; 1–32 characters |
 | `chat_context_window_tokens` | Nullable; 8,000–2,000,000 |
 | `chat_compaction_threshold_tokens` | Nullable; 1,000–1,000,000; below the window when both are set |
+| `chat_backup_provider_config_id` / `aux_backup_provider_config_id` | Nullable FK to `chat_provider_config`, `ON DELETE SET NULL`; the slot's optional backup |
+| `chat_backup_model` / `aux_backup_model` | Nullable; 1–128 characters when set; set together with the backup row |
+| `chat_backup_reasoning_effort` / `aux_backup_reasoning_effort` | Nullable; 1–32 characters when set; blank means omit the field |
 
 Resolution follows one rule: look up the assigned `chat_provider_config` row id
 in `AiRuntime.chat_chain` and build a generator from that row alone. Environment
 and default entries keep `row_id=None`, so the lookup can never match one. A
 missing, inactive, disabled, or keyless row yields `NullTextGenerator`; there is
-no retry against another row and no fallback to `runtime.chat_config`. The
+no retry against another row and no fallback to `runtime.chat_config`. The only
+failover is the slot's explicit backup: with a usable primary and a usable
+backup the slot is a `FallbackTextGenerator([primary, backup])` that switches
+immediately on a timeout, transport error, any non-2xx status, or a malformed,
+empty, or truncated response, but never after streamed output reached the
+caller and never on a context-window or output-limit error. An unusable primary
+with a usable backup is served by the backup alone. Non-streaming calls also
+have a total deadline of five times the provider timeout, and a stream that
+sends only keep-alives or pings for longer than the provider timeout fails
+(`app/infrastructure/ai/http_deadline.py`). The
 auxiliary slot inherits the primary row id and model **only** when both
 `aux_provider_config_id` and `aux_model` are `NULL`; inherited work uses the
 auxiliary effort (`low` by default). A `NULL` row with a non-`NULL` model, or the
