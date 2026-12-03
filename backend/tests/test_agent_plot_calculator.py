@@ -1031,14 +1031,14 @@ def test_plot_and_calculation_tools_are_in_catalog(client: TestClient) -> None:
     assert response.status_code == 200, response.text
     catalog = response.json()
     assert catalog["prompt_version"] == "archive-agent-v34"
-    assert catalog["tools_version"] == "archive-tools-v31"
+    assert catalog["tools_version"] == "archive-tools-v32"
 
     tools = {tool["name"]: tool for tool in catalog["tools"]}
     names = [tool["name"] for tool in catalog["tools"]]
     assert "present_resource" not in names
     save_index = names.index("save_memory")
-    assert names[save_index + 1 : save_index + 3] == ["calculate", "render_plot"]
-    assert names[save_index + 3] == "web_search"
+    assert names[save_index + 1 : save_index + 4] == ["text_edit", "calculate", "render_plot"]
+    assert names[save_index + 4] == "web_search"
 
     calculate = tools["calculate"]
     assert calculate["requires_confirmation"] is False

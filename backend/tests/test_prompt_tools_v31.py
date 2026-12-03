@@ -69,8 +69,8 @@ def _all_seed_text() -> str:
 
 def test_versions() -> None:
     assert PROMPT_VERSION == "archive-agent-v34"
-    # TOOLS_VERSION is develop's (read_file page arrived in archive-tools-v31).
-    assert TOOLS_VERSION == "archive-tools-v31"
+    # TOOLS_VERSION moved on to archive-tools-v32 (text_edit); no prompt change.
+    assert TOOLS_VERSION == "archive-tools-v32"
 
 
 def test_seed_names_no_retired_tool_and_no_argument() -> None:

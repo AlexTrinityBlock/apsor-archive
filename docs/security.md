@@ -89,6 +89,34 @@
 - HTML from files and memories is rendered as text through React. Agent Markdown
   uses `skipHtml`; DOCX previews run in a script-disabled sandbox and PPTX slides
   render to a local canvas. The UI never uses `dangerouslySetInnerHTML`.
+- **HTML and SVG previews** run the file's own markup, scripts included, in
+  layers that each stand alone:
+  1. an iframe with `sandbox="allow-scripts"` and nothing else, so the page has
+     an opaque origin: it cannot read the app's cookies, storage, DOM, or API,
+     submit forms, open pop-ups, or navigate the top window;
+  2. a `srcdoc` document whose first `<head>` element is the policy
+     `default-src 'none'; script-src 'unsafe-inline'; style-src
+     'unsafe-inline'; img-src data: blob:` (plus `data:` fonts and media), so
+     it can load nothing from the network. A policy the file adds later can
+     only add restrictions, because a request must pass every policy;
+  3. one message channel: the app accepts only
+     `{type: "apsor-frame-height", height: number}` from that frame's own
+     window, clamped to 80–20,000 px, and ignores everything else;
+  4. the app document is served with `Content-Security-Policy: frame-src
+     'self'`, so the frame cannot navigate itself (by script, link, or meta
+     refresh) to another site and carry data in the URL.
+  Residual risk: a sandboxed script can still use the CPU, and WebRTC is not
+  governed by CSP in every browser, so a hostile page could try to signal out
+  through it; it can only reveal what is in the file itself. A future option is
+  to serve previews from a separate user-content domain (for example
+  `usercontent.archive.example.com`) so even a sandbox escape would land on
+  another origin. Indexed chunks of an HTML file are never framed, and
+  library cards, thumbnails, and chat cards show HTML and SVG only as text.
+- Originals are never executable on the app origin. `/content` sends `nosniff`
+  and, for every type but PDF, `default-src 'none'; img-src data:; style-src
+  'unsafe-inline'; sandbox`, and `/download` sends an attachment disposition, `nosniff`, and
+  `default-src 'none'; sandbox`, so an HTML or SVG original opened directly is
+  inert.
 - The DeepSeek key lives in `.secrets/deepseek.env` or the environment. It is
   never logged, returned, or committed. Keys saved from the Settings page are
   encrypted in PostgreSQL and returned only as a four-character hint.

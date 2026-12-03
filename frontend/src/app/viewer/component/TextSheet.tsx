@@ -8,6 +8,7 @@ import { CopyButton } from "../../component/CopyButton";
 import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
 import { CsvSheet } from "./CsvSheet";
+import { SandboxedFrame } from "./SandboxedFrame";
 import { ViewerBoundary } from "./ViewerBoundary";
 import { ViewerErrorState, ViewerLoading } from "./ViewerStates";
 import { useChunkedText } from "./useChunkedText";
@@ -17,9 +18,11 @@ import {
   fetchViewerText,
   fileContentUrl,
   fileDownloadUrl,
+  hasRenderedView,
   kindLabel,
   prettyJson,
   textMode,
+  type TextMode,
   ViewerResourceError,
 } from "./viewer-utils";
 const MarkdownSheet = lazyRetry(() =>
@@ -38,6 +41,9 @@ interface TextToolbarProps {
   readonly wrap: boolean;
   readonly usingChunks: boolean;
   readonly onToggleWrap: () => void;
+  /** Rendered or source view; `null` when the format has only one view. */
+  readonly showSource: boolean | null;
+  readonly onToggleSource: () => void;
 }
 
 function TextToolbar({
@@ -48,6 +54,8 @@ function TextToolbar({
   wrap,
   usingChunks,
   onToggleWrap,
+  showSource,
+  onToggleSource,
 }: TextToolbarProps) {
   const { t, formatNumber } = useI18n();
   return (
@@ -62,6 +70,11 @@ function TextToolbar({
         ) : null}
       </div>
       <div className="viewer-toolbar__actions">
+        {showSource === null ? null : (
+          <Button variant="ghost" size="sm" onClick={onToggleSource} aria-pressed={showSource}>
+            {showSource ? t("library.viewer.text.showRendered") : t("library.viewer.text.showSource")}
+          </Button>
+        )}
         <Button variant="ghost" size="sm" onClick={onToggleWrap} aria-pressed={wrap}>
           {wrap ? t("library.viewer.text.noWrap") : t("library.viewer.text.wrap")}
         </Button>
@@ -98,13 +111,38 @@ function JsonSheet({ content, wrap }: { readonly content: string; readonly wrap:
 }
 
 interface TextBodyProps {
-  readonly mode: "markdown" | "json" | "csv" | "text";
+  readonly mode: TextMode;
   readonly content: string;
   readonly wrap: boolean;
+  readonly fileName: string;
 }
 
-function TextBody({ mode, content, wrap }: TextBodyProps) {
+function FramedBody({
+  mode,
+  content,
+  fileName,
+}: {
+  readonly mode: "html" | "svg";
+  readonly content: string;
+  readonly fileName: string;
+}) {
   const { t } = useI18n();
+  return (
+    <div className="viewer-sheet viewer-sheet--framed">
+      <div className="viewer-notice" role="note">
+        <Icon name="info" size={16} />
+        <p>{t("library.viewer.frame.notice")}</p>
+      </div>
+      <SandboxedFrame content={content} kind={mode} fileName={fileName} />
+    </div>
+  );
+}
+
+function TextBody({ mode, content, wrap, fileName }: TextBodyProps) {
+  const { t } = useI18n();
+  if (mode === "html" || mode === "svg") {
+    return <FramedBody mode={mode} content={content} fileName={fileName} />;
+  }
   if (mode === "markdown") {
     return (
       <div className="viewer-sheet">
@@ -177,6 +215,7 @@ export function TextSheet({ file }: TextSheetProps) {
   const kind = classifyFile(file);
   const mode = textMode(kind);
   const [wrap, setWrap] = useState(mode !== "json" && mode !== "csv");
+  const [showSource, setShowSource] = useState(false);
 
   const hasStoredOriginal = file.has_original;
   const contentQuery = useQuery({
@@ -199,6 +238,10 @@ export function TextSheet({ file }: TextSheetProps) {
     (hasStoredOriginal && contentQuery.isLoading) ||
     (unavailable && chunksQuery.isLoading);
   const lineCount = countLines(content);
+  // Indexed chunks are not the stored original: never frame them as a page.
+  const framedFromChunks = (mode === "html" || mode === "svg") && usingChunks;
+  const renderable = hasRenderedView(mode) && !framedFromChunks;
+  const bodyMode: TextMode = framedFromChunks || (renderable && showSource) ? "text" : mode;
 
   if (loading) {
     return <ViewerLoading label={t("library.viewer.loading.storedText")} />;
@@ -251,13 +294,20 @@ export function TextSheet({ file }: TextSheetProps) {
         wrap={wrap}
         usingChunks={usingChunks}
         onToggleWrap={() => setWrap((current) => !current)}
+        showSource={renderable ? showSource : null}
+        onToggleSource={() => setShowSource((current) => !current)}
       />
 
       {usingChunks ? (
         <SourceNotice chunkCount={chunksQuery.data?.chunkCount ?? 0} />
       ) : null}
 
-      <TextBody mode={mode} content={content} wrap={wrap} />
+      <TextBody
+        mode={bodyMode}
+        content={content}
+        wrap={wrap}
+        fileName={file.file_name}
+      />
     </div>
   );
 }

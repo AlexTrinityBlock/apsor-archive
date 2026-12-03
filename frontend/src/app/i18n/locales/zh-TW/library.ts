@@ -190,7 +190,7 @@ export const library = {
     queueNote: "關閉這個對話框後，上傳會繼續在收錄佇列中進行。",
     fileLabel: "檔案",
     fileHint:
-      "一次可選多個檔案 · 每個上限 10 MB · .md、.txt、.csv、.json、.jsonl、.toml、.ini、.env、.log、.pdf、.docx、.pptx、.xlsx、.xls、.xlsm、.ods、.jpg、.jpeg、.png、.webp",
+      "一次可選多個檔案 · 每個上限 10 MB · .md、.txt、.csv、.json、.jsonl、.toml、.ini、.env、.log、.html、.htm、.svg、.xml、.css、.js、.yaml、.yml、.pdf、.docx、.pptx、.xlsx、.xls、.xlsm、.ods、.jpg、.jpeg、.png、.webp",
     selectedAria: "已選檔案",
     removeFile: "移除 {name}",
     textFileNameLabel: "檔名",
@@ -517,6 +517,8 @@ export const library = {
       pptx: "PowerPoint 簡報",
       image: "圖片",
       markdown: "Markdown",
+      html: "HTML 網頁",
+      svg: "SVG 圖形",
       json: "JSON",
       csv: "CSV 工作表",
       spreadsheet: "試算表",
@@ -577,6 +579,11 @@ export const library = {
       hint: "滾輪或雙指縮放 · 拖曳以平移",
       fit: "符合畫面",
     },
+    frame: {
+      title: "{name} 的沙盒預覽",
+      notice:
+        "在沙盒中顯示：其中的指令碼無法連上網路，也無法存取你的封存或此應用程式。外部圖片、樣式、字型與連結都不會載入。",
+    },
     markdown: {
       untitled: "未命名",
       imagePlaceholder: "[圖片：{alt}]",
@@ -606,6 +613,8 @@ export const library = {
       indexedChunks: "已索引分段",
       noWrap: "不換行",
       wrap: "換行",
+      showSource: "顯示原始碼",
+      showRendered: "顯示呈現結果",
       jsonNotice: "這個檔案標示為 JSON，但不是有效的 JSON；目前顯示原始文字。",
       sourceNoticeOne:
         "這筆記錄沒有儲存原始位元組。工作表由 {count} 個已索引分段重建；重疊處可能會在視窗邊界多出換行。",

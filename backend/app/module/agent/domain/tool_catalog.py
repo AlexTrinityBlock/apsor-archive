@@ -25,9 +25,11 @@ from app.module.agent.domain.tool_args import (
     RenderPlotArgs,
     SaveMemoryArgs,
     SearchKnowledgeScopedArgs,
+    TextEditArgs,
     WebFetchArgs,
     WebSearchArgs,
 )
+from app.shared.text_edit_limits import TEXT_EDIT_EXTENSIONS, TEXT_EDIT_MAX_BYTES
 
 # v12 unifies custom sections and the four seeded defaults into one ordered
 # collection: every row uses ``system_prompt:<id>`` and there is no read-time
@@ -220,7 +222,16 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # page and grep are mutually exclusive, and chunk is ignored when page is
 # given. Conversations frozen earlier keep their schema, and a page they send
 # is refused (page_arg_offered).
-TOOLS_VERSION = "archive-tools-v31"
+# v32 (text_edit): the agent may create or edit one plain-text file of the
+# owner's File Library (Markdown, HTML, SVG, and the other text formats in
+# app.shared.text_edit_limits) with text_edit(path, old_str, new_str): empty
+# old_str creates a missing file, a non-empty old_str replaces its one exact
+# occurrence, and a whole-file overwrite needs the whole old text. The write is
+# an ordinary durable text ingestion job; the result names the new version and
+# shows it as a viewer card. No approval is needed (it never leaves the
+# owner's account). Conversations frozen earlier never list it, and a call
+# they send anyway is refused (text_edit_offered).
+TOOLS_VERSION = "archive-tools-v32"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
@@ -237,6 +248,8 @@ FILE_TOP_K_TOOLS_VERSION = 28
 PAGE_NUMBERS_TOOLS_VERSION = 30
 # The first tools version whose read_file takes page.
 PAGE_ARG_TOOLS_VERSION = 31
+# The first tools version that offers text_edit.
+TEXT_EDIT_TOOLS_VERSION = 32
 # search_knowledge's per-kind default before archive-tools-v28, and still the
 # default for memories and summaries.
 DEFAULT_SEARCH_RESULT_NUMBER = 8
@@ -332,6 +345,19 @@ def page_arg_offered(tools_version: str | None) -> bool:
         return True
     number = _tools_version_number(tools_version)
     return number is not None and number >= PAGE_ARG_TOOLS_VERSION
+
+
+def text_edit_offered(tools_version: str | None) -> bool:
+    """Return whether text_edit may run in a conversation at ``tools_version``.
+
+    A conversation frozen earlier never listed the write tool, so a call it
+    sends anyway is refused. ``None`` or an empty version (a direct call) is
+    the current behaviour.
+    """
+    if not tools_version:
+        return True
+    number = _tools_version_number(tools_version)
+    return number is not None and number >= TEXT_EDIT_TOOLS_VERSION
 
 
 def tool_status_explained(prompt_version: str | None) -> bool:
@@ -548,6 +574,39 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
         args_model=SaveMemoryArgs,
         requires_confirmation=True,
+    ),
+    ToolSpec(
+        name="text_edit",
+        description=(
+            "Create or edit one plain-text file in the owner's File Library: "
+            "Markdown, HTML, SVG, and other text formats ("
+            + ", ".join(TEXT_EDIT_EXTENSIONS)
+            + "). path is the folder path plus the file name, for example "
+            "/Notes/plan.md; missing folders are created. To create a new file, "
+            "pass an empty old_str and the whole content as new_str. To edit, "
+            "pass the exact current text to replace as old_str and its "
+            "replacement as new_str (an empty new_str deletes it). old_str must "
+            "occur exactly once: copy it character for character, including "
+            "indentation and line breaks, and add neighbouring lines when it is "
+            "not unique. An empty old_str on an existing file is refused so a "
+            "file is never overwritten by accident; to rewrite a whole file, "
+            "pass its whole current content as old_str. A non-empty old_str on "
+            "a missing file is refused and lists similar existing paths. "
+            "read_file shows indexed text whose spacing and line breaks may "
+            "differ from the stored file; when old_str is not found, the error "
+            "quotes the exact current text, so copy from it. A file may be at "
+            f"most {TEXT_EDIT_MAX_BYTES:,} bytes (UTF-8); binary files such as "
+            "PDF, DOCX, and images cannot be edited. Each successful call saves "
+            "a new version (the previous one is kept), indexes it for search, "
+            "and shows the file to the user as a viewer card; the result gives "
+            "the file id, path, and size, and quotes the edited lines. If "
+            'indexing is still running, the result says status="indexing": the '
+            "content is saved and appears in the library shortly. HTML and SVG "
+            "are shown in a sandbox without network access, so inline every "
+            "style, script, and image (data: URLs); external resources will "
+            "not load. Write only what the user asked for or clearly wants."
+        ),
+        args_model=TextEditArgs,
     ),
     ToolSpec(
         name="present_resource",

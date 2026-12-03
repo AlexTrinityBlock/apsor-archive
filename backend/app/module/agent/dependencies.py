@@ -130,6 +130,7 @@ from app.module.knowledge.dependencies import (
     build_file_service,
     build_memory_service,
     build_search_service,
+    build_text_edit_service,
     build_timeline_service,
 )
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
@@ -477,6 +478,12 @@ class _ToolServiceScope:
                     else None
                 ),
                 image_reader=_FileImageReader(file_service),
+                text_edit=build_text_edit_service(
+                    state,
+                    self.database,
+                    user_id=self.user_id,
+                    role=self.role,
+                ),
             )
             yield services
 

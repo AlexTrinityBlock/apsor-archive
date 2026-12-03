@@ -378,3 +378,121 @@ class FileIndexRebuildNotActiveError(KnowledgeError):
 
     def __init__(self, job_id: int) -> None:
         super().__init__(f"Index rebuild {job_id} cannot be changed in its current state.")
+
+
+# --- text_edit (the agent's plain-text write tool) ------------------------------------
+# The messages are read by the model as tool errors, so each says what to do next.
+
+
+class TextEditUnsupportedTypeError(KnowledgeError):
+    def __init__(self, extension: str, allowed: list[str]) -> None:
+        super().__init__(
+            f"text_edit writes plain-text files only; {extension or '(no extension)'} "
+            f"is not one. Use one of: {', '.join(allowed)}."
+        )
+
+
+class TextEditNotTextError(KnowledgeError):
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            f"{path} is not a UTF-8 text file (it is binary or uses another encoding), "
+            "so text_edit cannot change it."
+        )
+
+
+class TextEditFileNotFoundError(KnowledgeError):
+    def __init__(self, path: str, similar: tuple[str, ...] = ()) -> None:
+        hint = (
+            f" Similar existing files: {', '.join(similar)}."
+            if similar
+            else " No file with a similar name exists."
+        )
+        super().__init__(
+            f"File {path} was not found, so old_str cannot be replaced in it.{hint} "
+            "Check the path, or pass an empty old_str to create a new file."
+        )
+        self.similar = similar
+
+
+class TextEditOverwriteRefusedError(KnowledgeError):
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            f"File {path} already exists and old_str is empty. text_edit never overwrites "
+            "a whole file blindly: pass the exact text to replace as old_str (the whole "
+            "current content to rewrite the file)."
+        )
+
+
+class TextEditNoMatchError(KnowledgeError):
+    """``nearest`` is verbatim current text the tool quotes beside the error."""
+
+    def __init__(
+        self,
+        path: str,
+        nearest: str | None = None,
+        *,
+        whitespace_only: bool = False,
+    ) -> None:
+        if whitespace_only:
+            hint = (
+                " It matches once when whitespace and line breaks are ignored; copy "
+                "the exact current text quoted below as old_str."
+            )
+        elif nearest is not None:
+            hint = " The most similar current text is quoted below."
+        else:
+            hint = " Nothing similar was found."
+        super().__init__(
+            f"old_str was found 0 times in {path}. It must match the current file "
+            f"exactly once, including whitespace and line breaks.{hint}"
+        )
+        self.nearest = nearest
+        self.whitespace_only = whitespace_only
+
+
+class TextEditAmbiguousMatchError(KnowledgeError):
+    def __init__(self, path: str, count: int) -> None:
+        super().__init__(
+            f"old_str was found {count} times in {path}. It must match exactly once; "
+            "include more of the surrounding text so it is unique."
+        )
+        self.count = count
+
+
+class TextEditNoChangeError(KnowledgeError):
+    def __init__(self, path: str) -> None:
+        super().__init__(f"old_str and new_str are identical, so {path} would not change.")
+
+
+class TextEditEmptyResultError(KnowledgeError):
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            f"The edit would leave {path} empty or whitespace only; the File Library "
+            "does not store empty files."
+        )
+
+
+class TextEditTooLargeError(KnowledgeError):
+    def __init__(self, size: int, limit: int) -> None:
+        super().__init__(
+            f"The file would be {size} bytes; text_edit files may be at most {limit} "
+            "bytes (UTF-8). Split the content into several files."
+        )
+
+
+class TextEditBusyError(KnowledgeError):
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            f"{path} is still being indexed after an earlier write or upload. Wait a "
+            "moment and call text_edit again."
+        )
+
+
+class TextEditIngestFailedError(KnowledgeError):
+    def __init__(self, path: str, error_code: str | None) -> None:
+        super().__init__(
+            f"The new content of {path} was stored but could not be indexed "
+            f"({error_code or 'ingest_failed'}); the File Library still shows the "
+            "previous version."
+        )
+        self.error_code = error_code

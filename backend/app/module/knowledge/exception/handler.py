@@ -48,6 +48,17 @@ from app.module.knowledge.exception.domain_error import (
     StoryMemoryTitleTakenError,
     SummaryNotEnoughMemoriesError,
     SummaryNotFoundError,
+    TextEditAmbiguousMatchError,
+    TextEditBusyError,
+    TextEditEmptyResultError,
+    TextEditFileNotFoundError,
+    TextEditIngestFailedError,
+    TextEditNoChangeError,
+    TextEditNoMatchError,
+    TextEditNotTextError,
+    TextEditOverwriteRefusedError,
+    TextEditTooLargeError,
+    TextEditUnsupportedTypeError,
     TooManyChunksError,
     TreePathConflictError,
     UnsupportedFileTypeError,
@@ -126,4 +137,15 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(ShareLimitReachedError, 422, "share_limit_reached")
     ExceptionRegistry.register(FolderDownloadTooLargeError, 422, "folder_download_too_large")
     ExceptionRegistry.register(SharedCopyTooLargeError, 422, "shared_copy_too_large")
+    ExceptionRegistry.register(TextEditUnsupportedTypeError, 422, "text_edit_unsupported_type")
+    ExceptionRegistry.register(TextEditNotTextError, 422, "text_edit_not_text")
+    ExceptionRegistry.register(TextEditFileNotFoundError, 404, "text_edit_file_not_found")
+    ExceptionRegistry.register(TextEditOverwriteRefusedError, 409, "text_edit_overwrite_refused")
+    ExceptionRegistry.register(TextEditNoMatchError, 409, "text_edit_no_match")
+    ExceptionRegistry.register(TextEditAmbiguousMatchError, 409, "text_edit_ambiguous_match")
+    ExceptionRegistry.register(TextEditNoChangeError, 422, "text_edit_no_change")
+    ExceptionRegistry.register(TextEditEmptyResultError, 422, "text_edit_empty_result")
+    ExceptionRegistry.register(TextEditTooLargeError, 413, "text_edit_too_large")
+    ExceptionRegistry.register(TextEditBusyError, 409, "text_edit_busy")
+    ExceptionRegistry.register(TextEditIngestFailedError, 502, "text_edit_ingest_failed")
     ExceptionRegistry.register(KnowledgeError, 500, "knowledge_error")

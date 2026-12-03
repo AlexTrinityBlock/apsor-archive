@@ -193,7 +193,7 @@ export const library = {
     queueNote: "Uploads continue in the intake queue after this dialog closes.",
     fileLabel: "Files",
     fileHint:
-      "One or more files · up to 10 MB each · .md, .txt, .csv, .json, .jsonl, .toml, .ini, .env, .log, .pdf, .docx, .pptx, .xlsx, .xls, .xlsm, .ods, .jpg, .jpeg, .png, .webp",
+      "One or more files · up to 10 MB each · .md, .txt, .csv, .json, .jsonl, .toml, .ini, .env, .log, .html, .htm, .svg, .xml, .css, .js, .yaml, .yml, .pdf, .docx, .pptx, .xlsx, .xls, .xlsm, .ods, .jpg, .jpeg, .png, .webp",
     selectedAria: "Selected files",
     removeFile: "Remove {name}",
     textFileNameLabel: "File name",
@@ -528,6 +528,8 @@ export const library = {
       pptx: "PowerPoint presentation",
       image: "Image",
       markdown: "Markdown",
+      html: "HTML page",
+      svg: "SVG drawing",
       json: "JSON",
       csv: "CSV sheet",
       spreadsheet: "Spreadsheet",
@@ -589,6 +591,11 @@ export const library = {
       hint: "Wheel or pinch to zoom · drag to pan",
       fit: "Fit",
     },
+    frame: {
+      title: "Sandboxed preview of {name}",
+      notice:
+        "Shown in a sandbox: its scripts run without network access and cannot reach your archive or this app. External images, styles, fonts, and links do not load.",
+    },
     markdown: {
       untitled: "untitled",
       imagePlaceholder: "[image: {alt}]",
@@ -618,6 +625,8 @@ export const library = {
       indexedChunks: "Indexed chunks",
       noWrap: "No wrap",
       wrap: "Wrap",
+      showSource: "Show source",
+      showRendered: "Show rendered",
       jsonNotice: "This file is labelled JSON but is not valid JSON; showing the raw text.",
       sourceNoticeOne:
         "The original bytes are not stored for this record. The sheet was rebuilt from {count} indexed chunk; overlaps can add a line break at window boundaries.",

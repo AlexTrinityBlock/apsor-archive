@@ -89,7 +89,9 @@ export function readPreviewTable(value: unknown): PreviewTable | null {
   };
 }
 
-const TEXT_KINDS: ReadonlySet<ViewerKind> = new Set(["markdown", "text", "json"]);
+// HTML and SVG cards show their source text; they are only ever rendered in
+// the viewer's sandboxed frame.
+const TEXT_KINDS: ReadonlySet<ViewerKind> = new Set(["markdown", "text", "json", "html", "svg"]);
 const TABLE_KINDS: ReadonlySet<ViewerKind> = new Set(["csv", "spreadsheet"]);
 
 export interface LivePreviewInput {
