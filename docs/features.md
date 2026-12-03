@@ -404,6 +404,11 @@ browsing, selected explicitly with `view=list`.
 - **Selecting and opening** works like a desktop file manager. A click selects
   a file or folder; Ctrl/Cmd+click adds or removes one item, Shift+click
   selects a range, and Escape or a click on empty space clears the selection.
+  Dragging with the mouse from empty space draws a selection box: every item
+  it touches is selected, and items it leaves again drop out; hold Shift or
+  Ctrl/Cmd while dragging to add to the current selection. The arrow keys,
+  Home, and End move between items (Shift+arrow extends the range from where
+  it started, Ctrl/Cmd+arrow moves without changing the selection).
   A double-click or Enter opens the item. On a phone or tablet a tap still
   opens, and **Select** mode turns a tap into a check. While items are
   selected, a bar offers **Copy**, **Cut**, **Move selected** (files), and

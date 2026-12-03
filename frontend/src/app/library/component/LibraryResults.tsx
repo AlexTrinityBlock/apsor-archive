@@ -262,6 +262,7 @@ export function LibraryResults({
                 )}
                 key={folder.path}
                 aria-selected={selected}
+                data-selection-key={key}
                 draggable
                 onDragStart={(event) => startDrag(event, folderItemRef(folder))}
                 onDragEnd={finishDrag}
@@ -285,6 +286,7 @@ export function LibraryResults({
                   <button
                     type="button"
                     className="library-row__open"
+                    data-selection-focus
                     aria-label={
                       cut ? t("library.a11y.cutItem", { name: folder.name }) : folder.name
                     }
@@ -397,6 +399,7 @@ export function LibraryResults({
                 className={rowClasses("file", selected, cut, dragKeys.has(key), null)}
                 key={file.file_id}
                 aria-selected={selected}
+                data-selection-key={key}
                 draggable
                 onDragStart={(event) => startDrag(event, fileItemRef(file))}
                 onDragEnd={finishDrag}
@@ -417,6 +420,7 @@ export function LibraryResults({
                   <button
                     type="button"
                     className="library-row__open"
+                    data-selection-focus
                     aria-label={
                       cut ? t("library.a11y.cutItem", { name: file.file_name }) : file.file_name
                     }

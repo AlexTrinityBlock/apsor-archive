@@ -228,6 +228,7 @@ function FileCard({
       className={classes}
       draggable
       data-library-file-id={file.file_id}
+      data-selection-key={key}
       onDragStart={(event) => onDragStart(event, fileItemRef(file))}
       onDragEnd={onDragEnd}
       onContextMenu={(event) => onFileContextMenu(event, file)}
@@ -251,6 +252,7 @@ function FileCard({
       <button
         type="button"
         role="option"
+        data-selection-focus
         aria-selected={selected}
         className="library-file-card__open"
         onClick={(event) => handleItemClick(event, key, selection)}
@@ -463,6 +465,7 @@ function FolderCard({
       onDragLeave={(event) => onDragLeave(event, folder.path)}
       onDrop={(event) => onDrop(event, folder.path)}
       onContextMenu={(event) => onFolderContextMenu(event, folder)}
+      data-selection-key={key}
       tabIndex={-1}
     >
       {selecting ? (
@@ -482,6 +485,7 @@ function FolderCard({
       <button
         type="button"
         role="option"
+        data-selection-focus
         aria-selected={selected}
         aria-label={cut ? t("library.a11y.cutItem", { name: folder.name }) : folder.name}
         className="library-folder-card__open"
