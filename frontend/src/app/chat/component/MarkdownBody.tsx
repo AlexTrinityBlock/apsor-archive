@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import { CitationChip } from "./CitationChip";
 import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
 import { remarkCitations } from "./remarkCitations";
+import { useMarkdownMath } from "../../component/markdown/useMarkdownMath";
 import { useI18n, type Translate } from "../../i18n";
 import type { CitationToken } from "../types";
 
@@ -191,8 +192,9 @@ const NO_MEMORY_TITLES: ReadonlyMap<number, string> = new Map();
 const REMARK_PLUGINS = [remarkGfm, remarkCitations];
 
 /**
- * Renders model prose with GFM and safe citation links. Raw HTML is skipped,
- * remote images are not loaded, and only same-origin or http(s) links survive.
+ * Renders model prose with GFM, KaTeX math, and safe citation links. Raw HTML
+ * is skipped, remote images are not loaded, and only same-origin or http(s)
+ * links survive.
  */
 export const MarkdownBody = memo(function MarkdownBody({
   markdown,
@@ -204,15 +206,17 @@ export const MarkdownBody = memo(function MarkdownBody({
     () => buildComponents(onOpenCitation, memoryTitles, t),
     [memoryTitles, onOpenCitation, t],
   );
+  const math = useMarkdownMath(markdown, REMARK_PLUGINS);
 
   return (
     <div className="chat-markdown">
       <ReactMarkdown
-        remarkPlugins={REMARK_PLUGINS}
+        remarkPlugins={math.remarkPlugins}
+        rehypePlugins={math.rehypePlugins}
         components={components}
         skipHtml
       >
-        {markdown}
+        {math.markdown}
       </ReactMarkdown>
     </div>
   );
