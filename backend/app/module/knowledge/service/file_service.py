@@ -17,7 +17,6 @@ from typing import Any, Literal, TypeVar, cast
 from uuid import uuid4
 
 import pypdfium2 as pdfium
-from docx import Document
 from pptx import Presentation
 from pptx.shapes.group import GroupShape
 from pypdf import PdfReader
@@ -38,7 +37,6 @@ from app.module.knowledge.domain.card_preview_domain import (
 )
 from app.module.knowledge.domain.chunking_domain import (
     ChunkDraft,
-    chunk_text,
     reassemble_chunks,
 )
 from app.module.knowledge.domain.file_index_domain import (
@@ -50,6 +48,14 @@ from app.module.knowledge.domain.ingest_progress_domain import (
     PHASE_CHUNKING,
     PHASE_PARSING,
     ProgressTracker,
+)
+from app.module.knowledge.domain.page_span_domain import (
+    PAGE_INDEX_VERSION,
+    PageSpan,
+    chunk_with_pages,
+    spans_from_chunks,
+    spans_from_pieces,
+    strip_spans,
 )
 from app.module.knowledge.domain.path_domain import (
     MAX_PATH_LENGTH,
@@ -160,6 +166,7 @@ from app.module.knowledge.service.card_preview import (
     text_card_preview,
 )
 from app.module.knowledge.service.chunk_contextualizer import ChunkContextualizer
+from app.module.knowledge.service.docx_pages import docx_paged_text
 from app.module.knowledge.service.indexer_service import IndexerService
 from app.module.knowledge.service.pdfium_lock import PDFIUM_RENDER_LOCK
 from app.module.knowledge.service.spreadsheet_extractor import extract_spreadsheet_text
@@ -244,6 +251,9 @@ class ExtractedDocument:
     vision_prompt_sha256: str | None = None
     vision_prompt_mode: str | None = None
     vision_description_language: str | None = None
+    # Character ranges of ``text`` and the page or slide they came from
+    # (PDF, scanned PDF, PPTX, DOCX); empty for formats without pages.
+    page_spans: tuple[PageSpan, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -281,14 +291,15 @@ class FileOriginal:
 
 
 def _grep_hit_schema(
-    chunk: int,
-    content: str,
+    row: ChunkModel,
     terms: list[str],
     snippet_chars: int,
 ) -> ChunkGrepHitSchema:
-    snippet, count, hit_terms = grep_hit(content, terms, snippet_chars)
+    snippet, count, hit_terms = grep_hit(row.content, terms, snippet_chars)
     return ChunkGrepHitSchema(
-        chunk=chunk,
+        chunk=row.chunk_index,
+        page_start=row.page_start,
+        page_end=row.page_end,
         snippet=snippet,
         match_count=count,
         terms=hit_terms,
@@ -574,11 +585,20 @@ class FileService:
 
     @staticmethod
     def _pdf_text(source: BinarySource, tracker: ProgressTracker | None = None) -> str:
-        """Extract PDF text synchronously; callers run this in a thread.
+        """Extract PDF text synchronously; callers run this in a thread."""
+        return FileService._pdf_paged_text(source, tracker)[0]
+
+    @staticmethod
+    def _pdf_paged_text(
+        source: BinarySource,
+        tracker: ProgressTracker | None = None,
+    ) -> tuple[str, list[PageSpan]]:
+        """Extract PDF text and each page's character range; runs in a thread.
 
         One page is one progress unit. The tracker is advanced only after a
         page's text has been read, so the reporter never reports a page that is
-        still being decoded.
+        still being decoded. Pages without text are left out of the text but
+        keep their number, so spans name the real page.
         """
         try:
             # pypdf reads pages lazily from the open file, so it stays open
@@ -593,9 +613,20 @@ class FileService:
                     pages.append(page.extract_text() or "")
                     if tracker is not None:
                         tracker.advance()
-            return "\n\n".join(page for page in pages if page.strip())
         except Exception:
-            return ""
+            return "", []
+        parts: list[str] = []
+        spans: list[PageSpan] = []
+        offset = 0
+        for number, page_text in enumerate(pages, start=1):
+            if not page_text.strip():
+                continue
+            if parts:
+                offset += 2
+            spans.append(PageSpan(offset, offset + len(page_text), number, number))
+            parts.append(page_text)
+            offset += len(page_text)
+        return "\n\n".join(parts), spans
 
     @staticmethod
     def _decode_source(source: BinarySource) -> str:
@@ -748,10 +779,28 @@ class FileService:
         source: BinarySource,
     ) -> tuple[str, str | None, list[str], str, RenderedVisionPrompt]:
         """Render up to N PDF pages and extract text, tables, and a layout note."""
+        text, summary, tags, document_type, rendered, _pieces = await self._vision_pdf_pages(
+            source
+        )
+        return text, summary, tags, document_type, rendered
+
+    async def _vision_pdf_pages(
+        self,
+        source: BinarySource,
+    ) -> tuple[str, str | None, list[str], str, RenderedVisionPrompt, list[tuple[str, int]]]:
+        """``_vision_pdf`` plus the per-page pieces in composition order.
+
+        The pieces (every page's text, then its tables, then its layout note,
+        each list in page order) let the caller locate each rendered page in
+        the composed text.
+        """
         rendered = self._vision_prompts["document"]
         texts: list[str] = []
         tables: list[str] = []
         descriptions: list[str] = []
+        text_pieces: list[tuple[str, int]] = []
+        table_pieces: list[tuple[str, int]] = []
+        description_pieces: list[tuple[str, int]] = []
         captions: list[str] = []
         summary: str | None = None
         tags: list[str] = []
@@ -765,7 +814,7 @@ class FileService:
             # Rendering stays coarse; one rendered page is one vision unit.
             if self.progress_tracker is not None:
                 self.progress_tracker.begin(PHASE_PARSING, len(pages), "page")
-            for page in pages:
+            for number, page in enumerate(pages, start=1):
                 if not await self._vision_allowed():
                     logger.warning(
                         "Vision extraction stopped: chat usage allowance exhausted"
@@ -782,9 +831,13 @@ class FileService:
                     self.progress_tracker.advance()
                 if vision.text.strip():
                     texts.append(vision.text.strip())
-                tables.extend(table for table in vision.tables if table.strip())
+                    text_pieces.append((vision.text, number))
+                page_tables = [table for table in vision.tables if table.strip()]
+                tables.extend(page_tables)
+                table_pieces.extend((table, number) for table in page_tables)
                 if vision.description.strip():
                     descriptions.append(vision.description.strip())
+                    description_pieces.append((vision.description, number))
                 if vision.caption.strip():
                     captions.append(vision.caption.strip())
                 summary = summary or vision.summary or None
@@ -805,39 +858,26 @@ class FileService:
             list(dict.fromkeys(tags))[:8],
             document_type,
             rendered,
+            [*text_pieces, *table_pieces, *description_pieces] if composed else [],
         )
 
     @staticmethod
     def _docx_text(source: BinarySource, tracker: ProgressTracker | None = None) -> str:
-        """Read paragraphs and table rows, one progress unit per rendered line.
+        """Read paragraphs and table rows, one progress unit per rendered line."""
+        return docx_paged_text(source, tracker)[0]
+
+    @staticmethod
+    def _docx_paged_text(
+        source: BinarySource,
+        tracker: ProgressTracker | None = None,
+    ) -> tuple[str, list[PageSpan]]:
+        """DOCX text plus approximate page spans (``docx_pages``).
 
         DOCX is text-only when vision is unnecessary; the paragraph/row count is
         known after the document parses, so the render stays coarse while the
         per-unit advances are exact.
         """
-        with open_binary(source) as stream:
-            document = Document(stream)
-        paragraphs = [
-            paragraph.text for paragraph in document.paragraphs if paragraph.text.strip()
-        ]
-        rows: list[str] = []
-        for table in document.tables:
-            for row in table.rows:
-                cells = [cell.text.strip() for cell in row.cells]
-                if any(cells):
-                    rows.append(" | ".join(cells))
-        if tracker is not None:
-            tracker.begin(PHASE_PARSING, len(paragraphs) + len(rows), "paragraph")
-        parts: list[str] = []
-        for paragraph in paragraphs:
-            parts.append(paragraph)
-            if tracker is not None:
-                tracker.advance()
-        for row in rows:
-            parts.append(row)
-            if tracker is not None:
-                tracker.advance()
-        return "\n".join(parts)
+        return docx_paged_text(source, tracker)
 
     @staticmethod
     def _docx_images(source: BinarySource) -> list[tuple[bytes, str]]:
@@ -905,12 +945,21 @@ class FileService:
 
     @staticmethod
     def _pptx_text(source: BinarySource, tracker: ProgressTracker | None = None) -> str:
-        """Read slide text frames, tables, grouped shapes, and speaker notes.
+        """Read slide text frames, tables, grouped shapes, and speaker notes."""
+        return FileService._pptx_paged_text(source, tracker)[0]
+
+    @staticmethod
+    def _pptx_paged_text(
+        source: BinarySource,
+        tracker: ProgressTracker | None = None,
+    ) -> tuple[str, list[PageSpan]]:
+        """Read the deck's text and each slide's character range.
 
         One slide is one progress unit. The slide count is known once the
         presentation parses; every slide advances the tracker even when it
         contributes no text, and a slide's ``[Slide N]`` marker is emitted only
-        when that slide produced content.
+        when that slide produced content. A slide's span covers its marker and
+        its lines, so a chunk that starts mid-slide still knows its slide.
         """
         with open_binary(source) as stream:
             presentation = Presentation(stream)
@@ -918,17 +967,24 @@ class FileService:
         if tracker is not None:
             tracker.begin(PHASE_PARSING, len(slides), "slide")
         parts: list[str] = []
+        spans: list[PageSpan] = []
+        offset = 0
         for index, slide in enumerate(slides, start=1):
             lines: list[str] = []
             for shape in slide.shapes:
                 lines.extend(FileService._pptx_shape_lines(shape))
             lines.extend(FileService._pptx_notes_lines(slide))
             if lines:
-                parts.append(f"[Slide {index}]")
-                parts.extend(lines)
+                block = [f"[Slide {index}]", *lines]
+                if parts:
+                    offset += 1
+                length = len("\n".join(block))
+                spans.append(PageSpan(offset, offset + length, index, index))
+                parts.extend(block)
+                offset += length
             if tracker is not None:
                 tracker.advance()
-        return "\n".join(parts)
+        return "\n".join(parts), spans
 
     @staticmethod
     def _pptx_images(source: BinarySource) -> list[tuple[bytes, str]]:
@@ -1065,7 +1121,9 @@ class FileService:
                 ai_tags=analysis.tags,
             )
         if suffix == ".pdf":
-            text = await self._run_cpu(self._pdf_text, source, self.progress_tracker)
+            text, text_spans = await self._run_cpu(
+                self._pdf_paged_text, source, self.progress_tracker
+            )
             analysis = await self._analyze_text(
                 text,
                 file_name_value=file_name_value,
@@ -1084,12 +1142,19 @@ class FileService:
                     tags,
                     document_type,
                     rendered,
-                ) = await self._vision_pdf(source)
-                combined = "\n\n".join(part for part in (text.strip(), vision_text) if part)
+                    pieces,
+                ) = await self._vision_pdf_pages(source)
+                stripped, stripped_spans = strip_spans(text, text_spans)
+                combined = "\n\n".join(part for part in (stripped, vision_text) if part)
                 if not combined:
                     raise EmptyContentError()
+                vision_start = len(stripped) + 2 if stripped else 0
                 return ExtractedDocument(
                     text=combined,
+                    page_spans=(
+                        *stripped_spans,
+                        *spans_from_pieces(combined, pieces, start=vision_start),
+                    ),
                     document_type=document_type or "scanned_pdf",
                     extraction_method="mixed" if text.strip() else "vision",
                     ai_summary=summary or analysis.summary or None,
@@ -1102,6 +1167,7 @@ class FileService:
                 raise EmptyContentError()
             return ExtractedDocument(
                 text=text,
+                page_spans=tuple(text_spans),
                 document_type=analysis.document_type,
                 extraction_method="text",
                 ai_summary=analysis.summary or None,
@@ -1109,7 +1175,9 @@ class FileService:
             )
         if suffix == ".docx":
             try:
-                text = await self._run_cpu(self._docx_text, source, self.progress_tracker)
+                text, text_spans = await self._run_cpu(
+                    self._docx_paged_text, source, self.progress_tracker
+                )
             except Exception as exc:
                 raise EmptyContentError() from exc
             analysis = await self._analyze_text(
@@ -1130,10 +1198,12 @@ class FileService:
                         document_type,
                         rendered,
                     ) = await self._vision_images(images)
-                    combined = "\n\n".join(part for part in (text.strip(), vision_text) if part)
+                    stripped, stripped_spans = strip_spans(text, text_spans)
+                    combined = "\n\n".join(part for part in (stripped, vision_text) if part)
                     if combined:
                         return ExtractedDocument(
                             text=combined,
+                            page_spans=tuple(stripped_spans),
                             document_type=document_type or "docx",
                             extraction_method="mixed" if text.strip() else "vision",
                             ai_summary=summary or analysis.summary or None,
@@ -1146,6 +1216,7 @@ class FileService:
                 raise EmptyContentError()
             return ExtractedDocument(
                 text=text,
+                page_spans=tuple(text_spans),
                 document_type=analysis.document_type,
                 extraction_method="text",
                 ai_summary=analysis.summary or None,
@@ -1153,7 +1224,9 @@ class FileService:
             )
         if suffix == ".pptx":
             try:
-                text = await self._run_cpu(self._pptx_text, source, self.progress_tracker)
+                text, text_spans = await self._run_cpu(
+                    self._pptx_paged_text, source, self.progress_tracker
+                )
             except Exception as exc:
                 raise EmptyContentError() from exc
             analysis = await self._analyze_text(
@@ -1177,10 +1250,12 @@ class FileService:
                         images,
                         default_document_type="pptx",
                     )
-                    combined = "\n\n".join(part for part in (text.strip(), vision_text) if part)
+                    stripped, stripped_spans = strip_spans(text, text_spans)
+                    combined = "\n\n".join(part for part in (stripped, vision_text) if part)
                     if combined:
                         return ExtractedDocument(
                             text=combined,
+                            page_spans=tuple(stripped_spans),
                             document_type=document_type or "pptx",
                             extraction_method="mixed" if text.strip() else "vision",
                             ai_summary=summary or analysis.summary or None,
@@ -1193,6 +1268,7 @@ class FileService:
                 raise EmptyContentError()
             return ExtractedDocument(
                 text=text,
+                page_spans=tuple(text_spans),
                 document_type=analysis.document_type,
                 extraction_method="text",
                 ai_summary=analysis.summary or None,
@@ -1312,6 +1388,8 @@ class FileService:
         publish: bool = True,
         progress: IngestProgressProtocol | None = None,
         checkpoint: IngestCheckpoint | None = None,
+        page_spans: Sequence[PageSpan] = (),
+        page_index_version: int | None = PAGE_INDEX_VERSION,
     ) -> FileSchema:
         """Chunk, stage or publish a file version, and index its chunks.
 
@@ -1327,8 +1405,9 @@ class FileService:
         the job succeeds.
         """
         drafts = await self._run_cpu(
-            chunk_text,
+            chunk_with_pages,
             text,
+            page_spans,
             size=self.index_profile.chunk_size,
             overlap=self.index_profile.chunk_overlap,
             unit=self.index_profile.chunk_unit,
@@ -1379,6 +1458,7 @@ class FileService:
                 is_current=publish,
                 total_chunks=len(drafts),
                 chunk_profile=self.index_profile.profile_key,
+                page_index_version=page_index_version,
                 created_at=timestamp,
                 updated_at=timestamp,
             )
@@ -1631,6 +1711,7 @@ class FileService:
             publish=publish,
             progress=progress,
             checkpoint=checkpoint,
+            page_spans=extracted.page_spans,
         )
 
     async def publish_pending(
@@ -1731,8 +1812,13 @@ class FileService:
         file_id: int,
         *,
         expected_path: str | None = None,
+        require_vision: bool = True,
     ) -> ReingestSource:
-        """Re-validate a re-ingest source when the worker processes the job."""
+        """Re-validate a re-ingest source when the worker processes the job.
+
+        ``require_vision=False`` is the page re-index: it extracts like a fresh
+        upload, so a missing vision provider is not an error by itself.
+        """
         file = await self.file_repository.get_current_for_update(file_id)
         if (
             file is None
@@ -1743,7 +1829,7 @@ class FileService:
             or vision_mode_for_extension(file.raw_file_path) is None
         ):
             raise IngestSourceStaleError(file_id)
-        if not self.vision_extractor.configured:
+        if require_vision and not self.vision_extractor.configured:
             raise AiNotConfiguredError()
         return self._reingest_source(file)
 
@@ -1945,6 +2031,7 @@ class FileService:
                 vision_prompt_sha256=extracted.vision_prompt_sha256,
                 vision_prompt_mode=extracted.vision_prompt_mode,
                 vision_description_language=extracted.vision_description_language,
+                page_spans=extracted.page_spans,
             )
         except Exception:
             await self._storage_delete_quietly(
@@ -2176,6 +2263,7 @@ class FileService:
                         is_current=True,
                         total_chunks=0,
                         chunk_profile=old_file.chunk_profile,
+                        page_index_version=old_file.page_index_version,
                     )
                 )
                 cloned = await self.chunk_repository.clone_current_source(
@@ -2300,6 +2388,16 @@ class FileService:
         text = self._merge_chunk_contents(chunks, source.chunk_profile)
         if not text.strip():
             raise EmptyContentError()
+        # The copy is re-chunked from the merged text, so its pages come from
+        # the source chunks' pages located in that text.
+        page_spans = spans_from_chunks(
+            text,
+            [
+                (chunk.content, chunk.page_start, chunk.page_end)
+                for chunk in chunks
+                if chunk.is_current
+            ],
+        )
 
         storage_key = self._new_storage_key(source.extension)
         storage_backend = self.storage.default_backend
@@ -2340,6 +2438,10 @@ class FileService:
                 vision_prompt_sha256=source.vision_prompt_sha256,
                 vision_prompt_mode=source.vision_prompt_mode,
                 vision_description_language=source.vision_description_language,
+                page_spans=page_spans,
+                # A copy has exactly the source's page knowledge: a source
+                # still waiting for the page re-index leaves its copy waiting.
+                page_index_version=source.page_index_version,
             )
         except Exception:
             await self._storage_delete_quietly(
@@ -2397,6 +2499,8 @@ class FileService:
                     char_count=item.char_count,
                     token_count=item.token_count,
                     is_current=item.is_current,
+                    page_start=item.page_start,
+                    page_end=item.page_end,
                 )
                 for item in chunks
             ],
@@ -2432,7 +2536,7 @@ class FileService:
             limit=limit + 1,
         )
         hits = [
-            _grep_hit_schema(row.chunk_index, row.content, terms, snippet_chars)
+            _grep_hit_schema(row, terms, snippet_chars)
             for row in rows[:limit]
         ]
         return FileGrepSchema(

@@ -117,6 +117,42 @@ small passages mean many more calls, a file still costs roughly five times its
 own length in input tokens. The worker is slower accordingly; this trade-off is
 intentional.
 
+### Page numbers for file chunks
+
+Every file chunk can record the pages of the original document its text came
+from, as `chunk.page_start` / `chunk.page_end` (1-based, inclusive):
+
+| Format | What a "page" is |
+|---|---|
+| PDF (text layer) | the PDF page; pages without text keep their number |
+| Scanned PDF (vision) | the rendered page the vision text, tables, or layout note came from |
+| PPTX | the slide number |
+| DOCX | the page as Word last laid it out (`w:lastRenderedPageBreak`), or the author's explicit page breaks when the file has no rendered breaks; approximate, because another renderer may paginate differently |
+| Everything else | no pages (`NULL`) |
+
+Extraction returns the text plus character ranges per page; it never changes
+the extracted text, so chunk boundaries and embeddings are what they were
+before. After chunking, each chunk is located in that text in order, ignoring
+whitespace (the chunker re-joins sentences), and gets the pages its characters
+overlap; a chunk that crosses a page break records the range. A chunk that
+cannot be located keeps `NULL`. A DOCX file with neither kind of page break
+also keeps `NULL`. A file-index rebuild and a file copy re-chunk from the
+stored chunks, so they carry the old chunks' pages over to the new ones.
+
+Agent results show the page: a file `<source>` of `search_knowledge`, a
+`read_file` `<chunk>`, and a `read_file` grep `<match>` carry `page="12"` or
+`pages="3-4"` from `archive-tools-v30` on (conversations frozen earlier keep
+their exact result format). The citation label stays `[file:id#chunk]`; the
+agent may mention the page beside it. In the chat, a file citation chip and the
+Citations tab show "p. 12" / "pp. 3–4", and opening a cited PDF, PPTX, or DOCX
+starts the viewer at that page (DOCX scrolls to the page as laid out by the
+viewer, best effort). Without a page the viewer opens as before.
+
+`file.page_index_version` stamps every file version ingested with page
+awareness. Files ingested earlier have no pages until they are re-ingested;
+the explicit `apsor-archive reindex-pages` command queues that re-ingest (see
+[Configuration](./configuration.md#page-re-index)).
+
 ### Do I need an embedding model key?
 
 No. The default signed feature-hashing embedder runs offline and gives real

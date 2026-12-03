@@ -65,6 +65,13 @@ result carries its source, chunk number, and time.
   chunk text you read, cite, and grep never changes. Memories, summaries, and
   past conversations are indexed as before. See
   [Contextual retrieval](./architecture.md#contextual-retrieval-for-file-chunks).
+- **Citations know their page.** Every chunk of a PDF, PPTX, or DOCX records
+  the page (slide, or Word page) it came from. The agent sees `page="12"` in
+  search results and when it reads a file, and may mention the page beside the
+  `[file:id#chunk]` label. Citation chips and the Citations tab show "p. 12",
+  and opening a cited PDF, presentation, or Word document starts at that page.
+  Files ingested before this are re-indexed with `apsor-archive reindex-pages`.
+  See [Page numbers](./architecture.md#page-numbers-for-file-chunks).
 - **Time is sampled honestly.** The agent's timeline tool returns up to five
   anchors per event kind and reports exactly how many events were skipped. The
   human Timeline page requests the complete selected window (`complete=true`)
@@ -1055,6 +1062,11 @@ Timeline dialog and keeps any `supersedes` ids.
 | Image | native image with the standard file content endpoint |
 | Text / JSON / Markdown / CSV | archive sheet with wrap/copy/download, pretty JSON, GFM Markdown |
 | Memory | pressed-record memory leaf with lineage and trace link |
+
+A cited PDF, PPTX, or DOCX opens at the cited chunk's page or slide (DOCX pages
+follow Word's last layout, so the jump is best effort); a file citation chip
+and the Citations tab label the passage "p. N" or "pp. N–M". A chunk without a
+page opens the viewer where it always did.
 
 `GET /api/v1/files/{file_id}/content` serves originals inline with `nosniff`, a
 sandboxing CSP, ETag/Last-Modified, and single-range HTTP Range support

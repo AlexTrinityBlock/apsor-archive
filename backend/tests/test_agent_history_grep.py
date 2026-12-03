@@ -86,7 +86,7 @@ def test_scoped_arguments_keep_self_ids_and_take_grep() -> None:
 
 
 def test_new_schemas_offer_grep_in_both_forms() -> None:
-    assert TOOLS_VERSION == "archive-tools-v29"
+    assert TOOLS_VERSION == "archive-tools-v30"
     for companion in (False, True):
         function = next(
             item["function"]

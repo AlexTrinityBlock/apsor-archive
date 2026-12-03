@@ -2576,6 +2576,28 @@
             "title": "Is Current",
             "type": "boolean"
           },
+          "page_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page End"
+          },
+          "page_start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Start"
+          },
           "token_count": {
             "title": "Token Count",
             "type": "integer"
@@ -6397,6 +6419,28 @@
             },
             "title": "Matched By",
             "type": "array"
+          },
+          "page_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page End"
+          },
+          "page_start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Start"
           },
           "raw_file_path": {
             "title": "Raw File Path",

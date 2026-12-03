@@ -211,7 +211,7 @@ def test_read_file_new_arguments_validate() -> None:
 
 
 def test_read_file_schema_is_extended_only_in_the_new_tools_version() -> None:
-    assert TOOLS_VERSION == "archive-tools-v29"
+    assert TOOLS_VERSION == "archive-tools-v30"
     names = [item["function"]["name"] for item in tool_definitions()]
     assert "view_image" not in names
     function = next(

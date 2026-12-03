@@ -17,6 +17,7 @@ import {
   citationLabel,
   type CitationToken,
 } from "../types";
+import { formatPageLabel, useChunkPages } from "../../viewer/hook/useChunkPages";
 import { useWebSources, webDomainLabel, type WebSource } from "../web-sources";
 
 const CITATION_ICONS: Record<CitationToken["kind"], IconName> = {
@@ -208,6 +209,11 @@ function ArchiveCitationChip({
       staleTime: 60_000,
     },
   });
+  // A file chunk citation shows the page it came from ("p. 12") when known.
+  const pages = useChunkPages(
+    token.kind === "file" ? token.id : 0,
+    token.kind === "file" ? token.chunk : null,
+  );
   const historyQuery = useGetAgentHistoryMessage(token.id, {
     query: {
       enabled: token.kind === "history",
@@ -245,6 +251,9 @@ function ArchiveCitationChip({
       <span className="citation-chip__label" title={chipTitle}>
         {text}
       </span>
+      {pages ? (
+        <span className="citation-chip__page">{formatPageLabel(pages, t)}</span>
+      ) : null}
     </>
   );
 

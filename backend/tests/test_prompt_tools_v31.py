@@ -70,7 +70,7 @@ def _all_seed_text() -> str:
 def test_versions() -> None:
     assert PROMPT_VERSION == "archive-agent-v34"
     # This change touches no tool description; TOOLS_VERSION is develop's.
-    assert TOOLS_VERSION == "archive-tools-v29"
+    assert TOOLS_VERSION == "archive-tools-v30"
 
 
 def test_seed_names_no_retired_tool_and_no_argument() -> None:

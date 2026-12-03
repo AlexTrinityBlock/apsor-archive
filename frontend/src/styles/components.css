@@ -1293,6 +1293,14 @@
   white-space: nowrap;
 }
 
+/* The page a file chunk came from ("p. 12"); never truncated. */
+.citation-chip__page {
+  flex: none;
+  color: var(--mono-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 .citation-chip.memory .citation-chip__label,
 .citation-chip.history .citation-chip__label {
   font-weight: 500;

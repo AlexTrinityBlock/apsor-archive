@@ -40,6 +40,7 @@ The application layer does not define backend behavior. API shapes come from `ge
 - `accounts/page.tsx` / `accounts/component/AccountCard.tsx` — root-only account directory with identity, dates, rolled-up token/API/turn usage, safe actions, and the impersonation confirmation.
 - `generated-apis-types/` — committed Orval hooks, URLs, query keys, and schemas. Never edit by hand.
 - `viewer/component/viewer-utils.ts` — the approved non-JSON fetch path for viewer content.
+- `viewer/component/page-target.ts` / `viewer/hook/useChunkPages.ts` — a cited chunk's pages (`page_start` / `page_end` from `readFile`), the "p. N" / "pp. N–M" label, and the page a PDF (`initialPage`), PPTX (`initialSlide`), or DOCX (`initialPage`, best effort over `docx-preview`'s rendered pages with Word's last page breaks) opens at. `FileRenderer` jumps for `chunk` (with the cited-passage card) or `jumpChunk` (the chat dialog's Full text tab); without pages every viewer opens as before.
 - `library/AGENTS.md`, `settings/AGENTS.md`, `i18n/AGENTS.md`, `companion/AGENTS.md` — focused guides for the largest application areas.
 
 ## Conventions
