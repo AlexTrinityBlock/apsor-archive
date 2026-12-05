@@ -721,8 +721,18 @@ MCP_TOOL_PATTERN = r"^[A-Za-z0-9_.-]{1,128}$"
 MCP_ARGUMENTS_MAX_CHARS = 32_000
 
 
+def _bounded_mcp_arguments(value: dict[str, Any]) -> dict[str, Any]:
+    size = len(json.dumps(value, ensure_ascii=False, default=str))
+    if size > MCP_ARGUMENTS_MAX_CHARS:
+        raise ValueError(
+            f"arguments are {size} characters as JSON; the maximum is {MCP_ARGUMENTS_MAX_CHARS}"
+        )
+    return value
+
+
 class McpToolsArgs(_ToolArgs):
-    """Arguments for listing the owner's MCP tools (archive-tools-v33)."""
+    """Arguments for listing the owner's MCP tools (archive-tools-v33 and v34;
+    from v35 the single ``mcp`` tool replaces it)."""
 
     server: str | None = Field(
         default=None,
@@ -746,7 +756,8 @@ class McpToolsArgs(_ToolArgs):
 
 
 class McpCallArgs(_ToolArgs):
-    """Arguments for running one MCP tool (archive-tools-v33)."""
+    """Arguments for running one MCP tool (archive-tools-v33 and v34; from v35
+    the single ``mcp`` tool replaces it)."""
 
     server: str = Field(
         pattern=MCP_SERVER_PATTERN,
@@ -764,10 +775,69 @@ class McpCallArgs(_ToolArgs):
     @field_validator("arguments")
     @classmethod
     def _bounded(cls, value: dict[str, Any]) -> dict[str, Any]:
-        size = len(json.dumps(value, ensure_ascii=False, default=str))
-        if size > MCP_ARGUMENTS_MAX_CHARS:
+        return _bounded_mcp_arguments(value)
+
+
+class McpArgs(_ToolArgs):
+    """Arguments for the single MCP tool (archive-tools-v35).
+
+    ``list_tools=true`` lists (optionally one server); otherwise ``server``
+    and ``tool`` name the tool to run with ``arguments``. A combination that
+    mixes the two is a validation error the model can act on.
+    """
+
+    list_tools: bool = Field(
+        default=False,
+        description=(
+            "true lists the enabled MCP servers and their usable tools instead of "
+            "running a tool; give server too to read each of its tools' full "
+            "description and input_schema."
+        ),
+    )
+    server: str | None = Field(
+        default=None,
+        pattern=MCP_SERVER_PATTERN,
+        description=(
+            "Short id of the MCP server, exactly as the listing shows it. Required "
+            "to run a tool; optional when listing."
+        ),
+    )
+    tool: str | None = Field(
+        default=None,
+        pattern=MCP_TOOL_PATTERN,
+        description=(
+            "Name of the tool to run on that server, exactly as the listing shows "
+            "it. Leave it out when listing."
+        ),
+    )
+    arguments: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "The tool's arguments as one JSON object that matches its input_schema. "
+            "Leave it out when listing."
+        ),
+    )
+
+    @field_validator("arguments")
+    @classmethod
+    def _bounded(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        return None if value is None else _bounded_mcp_arguments(value)
+
+    @model_validator(mode="after")
+    def _one_mode(self) -> Self:
+        if self.list_tools:
+            if self.tool is not None or self.arguments:
+                raise ValueError(
+                    "list_tools=true only lists tools; leave out tool and arguments, or set "
+                    "list_tools to false to run a tool"
+                )
+            return self
+        missing = [name for name in ("server", "tool") if getattr(self, name) is None]
+        if missing:
             raise ValueError(
-                f"arguments are {size} characters as JSON; the maximum is {MCP_ARGUMENTS_MAX_CHARS}"
+                "to run a tool pass both server and tool (missing: "
+                + ", ".join(missing)
+                + "); to see the servers and tools, pass list_tools=true"
             )
         return value
 

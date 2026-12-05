@@ -1,4 +1,4 @@
-"""What the agent's two MCP meta-tools see.
+"""What the agent's MCP tools see.
 
 Only enabled servers and approved (``active``) tools that are not ``off``
 appear here; definitions are the approved ones. Server ``instructions`` are
@@ -28,6 +28,14 @@ class McpAgentServer:
     tools: tuple[McpAgentTool, ...]
     # Tools the person still has to review; the model cannot use them.
     pending_count: int = 0
+    # The server's row id, for the interface's link to its MCP Library page.
+    server_id: int = 0
+    # The names (never the definitions) of the tools waiting for review.
+    pending_tools: tuple[str, ...] = ()
+    # Whether this listing re-listed the tools from the server first: "stored"
+    # (still fresh, or not asked), "refreshed", or "failed" (listed from the
+    # stored catalog because the server did not answer in time).
+    refresh: Literal["stored", "refreshed", "failed"] = "stored"
 
 
 @dataclass(frozen=True)
@@ -47,6 +55,7 @@ class McpAgentCallResult:
     is_error: bool
     parts: tuple[McpAgentContentPart, ...] = field(default_factory=tuple)
     structured_content: Any = None
+    server_id: int = 0
 
 
 __all__ = ["McpAgentCallResult", "McpAgentContentPart", "McpAgentServer", "McpAgentTool"]

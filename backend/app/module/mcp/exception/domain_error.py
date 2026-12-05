@@ -260,11 +260,31 @@ class McpServerDisabledError(McpError):
 class McpToolPendingError(McpError):
     code = "mcp_tool_pending"
 
+    def __init__(
+        self,
+        detail: str | None = None,
+        *,
+        server_id: int | None = None,
+        server_slug: str | None = None,
+        tool: str | None = None,
+    ) -> None:
+        if detail is None and server_slug is not None and tool is not None:
+            detail = (
+                f"Tool {tool!r} on server {server_slug!r} is new or its definition changed, "
+                "so it is waiting for the person's approval. Ask the person to approve it "
+                "in the MCP Library; you cannot use it until then."
+            )
+        super().__init__(detail)
+        self.server_id = server_id
+        self.server_slug = server_slug
+        self.tool = tool
+
     @classmethod
     def default_detail(cls) -> str:
         return (
-            "This tool is new or its definition changed; the user must review it in the "
-            "MCP Library before it can be used."
+            "This tool is new or its definition changed, so it is waiting for the "
+            "person's approval. Ask the person to approve it in the MCP Library; you "
+            "cannot use it until then."
         )
 
 

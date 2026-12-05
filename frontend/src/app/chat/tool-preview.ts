@@ -10,6 +10,12 @@
  * stored result is available from the card's full-record section.
  */
 import { readThumbnail, type ThumbnailInfo } from "../viewer/component/thumbnail";
+import {
+  buildMcpPreview,
+  MCP_TOOL_NAMES,
+  type McpCallPreview,
+  type McpListPreview,
+} from "./mcp-preview";
 import { readCalculationResult } from "./plot";
 import { isRecord, numberValue, stringValue, type JsonRecord } from "./types";
 
@@ -106,6 +112,8 @@ export type ToolPreview =
       readonly fields: readonly ToolPreviewField[];
       readonly collections: readonly ToolPreviewCollection[];
     }
+  | McpListPreview
+  | McpCallPreview
   | { readonly kind: "none" };
 
 export type ToolImageStatus =
@@ -484,6 +492,9 @@ export function buildToolPreview(
 ): ToolPreview {
   if (!data) {
     return { kind: "none" };
+  }
+  if (tool !== null && MCP_TOOL_NAMES.has(tool)) {
+    return buildMcpPreview(data) ?? genericPreview(data);
   }
   switch (tool) {
     case "web_search":

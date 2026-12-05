@@ -1,10 +1,13 @@
-"""The agent's MCP meta-tools (archive-tools-v33) through full fake turns.
+"""The agent's MCP tool (archive-tools-v35) through full fake turns.
 
-mcp_tools lists only approved, visible tools; mcp_call runs an Allow tool at
-once and pauses an Ask tool for the person's approval; Off and pending tools
-are invisible; results are wrapped as untrusted data with binary parts
-dropped; both tools are withheld while no server is usable; and conversations
-frozen before v33 never run them.
+mcp(list_tools=true) lists only approved, visible tools; mcp(server, tool,
+arguments) runs an Allow tool at once and pauses an Ask tool for the person's
+approval; Off and pending tools are not usable; results are wrapped as
+untrusted data with binary parts dropped; the tool is withheld while no server
+is usable. Conversations frozen on v33 or v34 keep the retired mcp_tools and
+mcp_call, and conversations frozen before v33 never run either. The tests of
+the listing refresh, the pending hint, and the argument rules are in
+test_mcp_single_tool.py.
 """
 
 import json
@@ -66,19 +69,31 @@ def result_text(entry: dict[str, Any]) -> str:
     return str(entry["model"][0]["content"])
 
 
+def call(slug: str, name: str, arguments: dict[str, Any], call_id: str) -> Any:
+    return tool_call_result(
+        "mcp", {"server": slug, "tool": name, "arguments": arguments}, call_id=call_id
+    )
+
+
 def test_catalog_descriptions_are_fixed_and_name_no_server() -> None:
     specs = {spec.name: spec for spec in TOOL_SPECS}
+    assert specs["mcp"].parameters().get("required") is None
+    assert "home" not in specs["mcp"].description.lower()
+    assert specs["mcp_tools"].retired and specs["mcp_call"].retired
     assert set(specs["mcp_call"].parameters()["required"]) == {"server", "tool", "arguments"}
-    assert "home" not in specs["mcp_tools"].description.lower()
-    assert mcp_offered("archive-tools-v33") and mcp_offered(None)
-    assert not mcp_offered("archive-tools-v32")
+    assert mcp_offered("archive-tools-v35") and mcp_offered(None)
+    assert not mcp_offered("archive-tools-v34") and not mcp_offered("archive-tools-v32")
+    for legacy in ("mcp_tools", "mcp_call"):
+        assert mcp_offered("archive-tools-v33", legacy) and mcp_offered("archive-tools-v34", legacy)
+        assert not mcp_offered("archive-tools-v32", legacy)
+        assert not mcp_offered("archive-tools-v35", legacy) and not mcp_offered(None, legacy)
 
 
 def test_tools_are_withheld_without_a_server(client: TestClient) -> None:
     body, generator, _ = turn(client, [text_result("No tools needed.")])
     assert body["run"]["status"] == "completed"
     names = offered(generator.requests[0])
-    assert "mcp_tools" not in names and "mcp_call" not in names
+    assert not {"mcp", "mcp_tools", "mcp_call"} & names
     status = generator.requests[0].messages[-1]["content"]
     assert "no_mcp_server" in status
 
@@ -90,17 +105,14 @@ def test_list_and_auto_run_a_read_only_tool(client: TestClient) -> None:
     body, generator, _ = turn(
         client,
         [
-            tool_call_result("mcp_tools", {}, call_id="call_list"),
-            tool_call_result(
-                "mcp_call",
-                {"server": slug, "tool": "get_state", "arguments": {"entity": "light.<k>"}},
-                call_id="call_state",
-            ),
+            tool_call_result("mcp", {"list_tools": True}, call_id="call_list"),
+            call(slug, "get_state", {"entity": "light.<k>"}, "call_state"),
             text_result("The kitchen light is on."),
         ],
     )
     assert body["run"]["status"] == "completed", body
-    assert {"mcp_tools", "mcp_call"} <= offered(generator.requests[0])
+    names = offered(generator.requests[0])
+    assert "mcp" in names and not {"mcp_tools", "mcp_call"} & names
     listing, called = tool_results(body)
     listing_text = result_text(listing)
     assert f'id="{slug}"' in listing_text
@@ -115,6 +127,9 @@ def test_list_and_auto_run_a_read_only_tool(client: TestClient) -> None:
     assert 'uri="https://example.com/doc"' in call_text
     assert "AAAA" not in call_text
     assert called["data"]["mcp_server"] == slug
+    assert called["data"]["mcp_mode"] == "call"
+    assert listing["data"]["mcp_mode"] == "list"
+    assert listing["data"]["mcp_servers"][0]["server_id"] == created["id"]
     assert server.calls[0]["params"]["arguments"] == {"entity": "light.<k>"}
     # The bearer token reached the server and never the transcript.
     assert server.calls[0]["headers"]["authorization"] == f"Bearer {TOKEN}"
@@ -128,19 +143,16 @@ def test_ask_tool_waits_for_approval_then_runs(client: TestClient) -> None:
     body, _, conversation = turn(
         client,
         [
-            tool_call_result(
-                "mcp_call",
-                {"server": slug, "tool": "call_service", "arguments": arguments},
-                call_id="call_service_1",
-            ),
+            call(slug, "call_service", arguments, "call_service_1"),
             text_result("The heater is switched."),
         ],
     )
     assert body["run"]["status"] == "waiting"
     assert server.calls == []
     approval = body["pending_approvals"][0]
-    assert approval["tool_name"] == "mcp_call"
+    assert approval["tool_name"] == "mcp"
     preview = approval["preview"]
+    assert preview["tool"] == "mcp"
     assert preview["mode"] == "mcp_call"
     assert preview["server"] == slug and preview["mcp_tool"] == "call_service"
     assert json.loads(preview["arguments_json"]) == arguments
@@ -162,11 +174,7 @@ def test_rejected_call_sends_nothing(client: TestClient) -> None:
     body, _, _ = turn(
         client,
         [
-            tool_call_result(
-                "mcp_call",
-                {"server": slug, "tool": "call_service", "arguments": {"entity": "x"}},
-                call_id="call_reject",
-            ),
+            call(slug, "call_service", {"entity": "x"}, "call_reject"),
             text_result("Understood, I did not run it."),
         ],
     )
@@ -176,9 +184,7 @@ def test_rejected_call_sends_nothing(client: TestClient) -> None:
         headers={"Accept": "application/json"},
     )
     assert rejected.status_code == 200, rejected.text
-    results = [
-        entry for entry in rejected.json()["tool_results"] if entry["data"]["tool"] == "mcp_call"
-    ]
+    results = [entry for entry in rejected.json()["tool_results"] if entry["data"]["tool"] == "mcp"]
     assert results[0]["data"]["error_code"] == "mcp_call_rejected"
     assert server.calls == []
 
@@ -196,11 +202,7 @@ def test_ask_before_changes_forces_approval_even_for_allow(client: TestClient) -
     body, _, _ = turn(
         client,
         [
-            tool_call_result(
-                "mcp_call",
-                {"server": created["slug"], "tool": "call_service", "arguments": {"entity": "x"}},
-                call_id="call_forced",
-            ),
+            call(created["slug"], "call_service", {"entity": "x"}, "call_forced"),
             text_result("Waiting."),
         ],
     )
@@ -223,26 +225,27 @@ def test_off_and_pending_tools_are_invisible(client: TestClient) -> None:
     body, generator, _ = turn(
         client,
         [
-            tool_call_result("mcp_tools", {}, call_id="call_list"),
-            tool_call_result(
-                "mcp_call",
-                {"server": slug, "tool": "get_state", "arguments": {"entity": "x"}},
-                call_id="call_off",
-            ),
-            tool_call_result(
-                "mcp_call",
-                {"server": slug, "tool": "call_service", "arguments": {"entity": "x"}},
-                call_id="call_pending",
-            ),
+            tool_call_result("mcp", {"list_tools": True}, call_id="call_list"),
+            call(slug, "get_state", {"entity": "x"}, "call_off"),
+            call(slug, "call_service", {"entity": "x"}, "call_pending"),
             text_result("Nothing usable."),
         ],
     )
-    # No tool is usable, so the meta-tools are withheld for this run.
-    assert "mcp_call" not in offered(generator.requests[0])
+    # No tool is usable, so the MCP tool is withheld for this run.
+    assert "mcp" not in offered(generator.requests[0])
     listing, off_call, pending_call = tool_results(body)
-    assert "get_state" not in result_text(listing)
+    listing_text = result_text(listing)
+    assert 'name="get_state"' not in listing_text
+    # The pending tool is named in the hint, never described.
+    assert "waiting for the person's approval" in listing_text
+    assert "call_service" in listing_text
     assert off_call["data"]["status"] == "error"
+    assert off_call["data"]["error_code"] == "mcp_tool_off"
     assert pending_call["data"]["status"] == "error"
+    assert pending_call["data"]["error_code"] == "mcp_tool_pending"
+    assert "approve it in the MCP Library" in result_text(pending_call)
+    assert pending_call["data"]["mcp_pending"] is True
+    assert pending_call["data"]["mcp_server_id"] == created["id"]
     assert "deletes everything" not in json.dumps(body)
     assert server.calls == []
 
@@ -253,11 +256,7 @@ def test_invalid_arguments_quote_the_schema(client: TestClient) -> None:
     body, _, _ = turn(
         client,
         [
-            tool_call_result(
-                "mcp_call",
-                {"server": slug, "tool": "get_state", "arguments": {"wrong": 1}},
-                call_id="call_bad",
-            ),
+            call(slug, "get_state", {"wrong": 1}, "call_bad"),
             text_result("Fixed."),
         ],
     )
@@ -273,11 +272,7 @@ def test_unknown_server_is_a_tool_error(client: TestClient) -> None:
     body, _, _ = turn(
         client,
         [
-            tool_call_result(
-                "mcp_call",
-                {"server": "nope", "tool": "get_state", "arguments": {}},
-                call_id="call_unknown",
-            ),
+            call("nope", "get_state", {}, "call_unknown"),
             text_result("No such server."),
         ],
     )
@@ -295,11 +290,7 @@ def test_accounts_see_only_their_own_servers(
     install(other, server)
     other.app.state.agent_chat_generator = FakeChatGenerator(  # type: ignore[attr-defined]
         [
-            tool_call_result(
-                "mcp_call",
-                {"server": slug, "tool": "get_state", "arguments": {"entity": "x"}},
-                call_id="call_cross",
-            ),
+            call(slug, "get_state", {"entity": "x"}, "call_cross"),
             text_result("Not mine."),
         ]
     )

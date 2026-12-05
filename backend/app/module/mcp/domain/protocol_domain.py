@@ -35,6 +35,9 @@ INSTRUCTIONS_MAX_CHARS = 4_000
 TOOL_REFRESH_MIN_SECONDS = 300
 TOOL_REFRESH_DEFAULT_SECONDS = 600
 TOOL_REFRESH_MAX_SECONDS = 3_600
+# Listing re-lists every stale server concurrently within this overall budget;
+# a server that does not answer in time is listed from its stored catalog.
+LIST_REFRESH_TIMEOUT_SECONDS = 8.0
 CALLS_PER_MINUTE = 30
 MAX_SERVERS_PER_ACCOUNT = 20
 
@@ -106,6 +109,7 @@ __all__ = [
     "CONNECT_TIMEOUT_SECONDS",
     "INSTRUCTIONS_MAX_CHARS",
     "LEGACY_PROTOCOL_VERSIONS",
+    "LIST_REFRESH_TIMEOUT_SECONDS",
     "MAX_RESPONSE_BYTES",
     "MAX_SERVERS_PER_ACCOUNT",
     "MODERN_PROTOCOL_VERSION",

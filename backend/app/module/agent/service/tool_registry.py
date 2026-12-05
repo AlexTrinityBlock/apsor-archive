@@ -38,6 +38,7 @@ from app.module.agent.domain.tool_args import (
     CompanionActionArgs,
     HistoryMessageArgs,
     HistoryMessageScopedArgs,
+    McpArgs,
     McpCallArgs,
     McpToolsArgs,
     PresentResourceArgs,
@@ -107,7 +108,7 @@ from app.module.agent.protocol.tool_service_protocol import (
     MemoryToolServiceProtocol,
     ToolServiceScopeProtocol,
 )
-from app.module.agent.service.mcp_tools import mcp_call, mcp_tools
+from app.module.agent.service.mcp_tools import mcp_call, mcp_run, mcp_tools
 from app.module.agent.service.self_memory_tools import (
     is_self_scope,
     self_history_grep,
@@ -136,7 +137,11 @@ from app.module.knowledge.schema.file_schema import (
 )
 from app.module.knowledge.schema.memory_schema import MemorySchema
 from app.module.knowledge.schema.timeline_schema import TimelineEventSchema
-from app.module.mcp.exception.domain_error import McpError, McpInvalidArgumentsError
+from app.module.mcp.exception.domain_error import (
+    McpError,
+    McpInvalidArgumentsError,
+    McpToolPendingError,
+)
 from app.module.web_research.domain.fetch_quality_domain import looks_structurally_incomplete
 from app.module.web_research.exception.domain_error import (
     WebFetchNotConfiguredError,
@@ -196,6 +201,7 @@ COMPANION_SIGNAL_TOOLS = frozenset(
 COMPANION_BLOCK_SHARE = 0.4
 TEXT_EDIT_TOOL_NAME = "text_edit"
 MCP_CALL_TOOL_NAME = "mcp_call"
+MCP_SINGLE_TOOL_NAME = "mcp"
 # Verbatim current text quoted beside a text_edit "not found" error.
 TEXT_EDIT_NEAREST_LIMIT = 3_000
 TEXT_EDIT_INDEXING_NOTE = (
@@ -245,13 +251,16 @@ class AgentToolRegistry:
     async def call_needs_approval(self, name: str, arguments: Mapping[str, Any]) -> bool:
         """Return whether this call must wait for a human decision.
 
-        ``mcp_call`` asks the MCP Library: a tool the owner set to Allow runs
-        at once; every other usable tool waits for approval (the per-server
-        "ask before tools that change things" switch forces it). An unknown,
-        pending, or switched-off tool needs no card: running it returns a clear
-        tool error instead. Every other tool keeps the static rule.
+        A call of ``mcp`` (not a listing) or ``mcp_call`` asks the MCP
+        Library: a tool the owner set to Allow runs at once; every other usable
+        tool waits for approval (the per-server "ask before tools that change
+        things" switch forces it). An unknown, pending, or switched-off tool
+        needs no card: running it returns a clear tool error instead. Every
+        other tool keeps the static rule.
         """
-        if name == MCP_CALL_TOOL_NAME:
+        if name == MCP_SINGLE_TOOL_NAME and arguments.get("list_tools") is True:
+            return False
+        if name in {MCP_CALL_TOOL_NAME, MCP_SINGLE_TOOL_NAME}:
             if self.mcp is None:
                 return False
             server = arguments.get("server")
@@ -397,7 +406,7 @@ class AgentToolRegistry:
                 _elapsed_ms(started),
             )
         if name in MCP_TOOL_NAMES:
-            if self.mcp is None or not mcp_offered(tools_version):
+            if self.mcp is None or not mcp_offered(tools_version, name):
                 return _error(
                     name,
                     "tool_unavailable",
@@ -499,10 +508,12 @@ class AgentToolRegistry:
         approved: bool,
         started: float,
     ) -> ToolOutcome:
-        """Run mcp_tools or mcp_call outside the session-bound service scope."""
+        """Run mcp (or the retired mcp_tools / mcp_call) outside the service scope."""
         assert self.mcp is not None
         try:
-            if isinstance(parsed, McpCallArgs):
+            if isinstance(parsed, McpArgs):
+                content, data = await mcp_run(parsed, self.mcp, approved=approved)
+            elif isinstance(parsed, McpCallArgs):
                 content, data = await mcp_call(parsed, self.mcp, approved=approved)
             elif isinstance(parsed, McpToolsArgs):
                 content, data = await mcp_tools(parsed, self.mcp)
@@ -510,6 +521,8 @@ class AgentToolRegistry:
                 raise ValueError(f"No handler is registered for tool {name!r}.")
         except McpInvalidArgumentsError as exc:
             return _mcp_invalid_arguments(name, exc, _elapsed_ms(started))
+        except McpToolPendingError as exc:
+            return _mcp_pending(name, exc, _elapsed_ms(started))
         except McpError as exc:
             return _error(name, exc.code, str(exc), _elapsed_ms(started))
         except Exception:
@@ -531,6 +544,24 @@ class AgentToolRegistry:
                 "truncated": len(content) > max_chars,
             },
         )
+
+
+def _mcp_pending(name: str, exc: McpToolPendingError, duration_ms: int) -> ToolOutcome:
+    """A pending tool's refusal; the UI data lets the card link to the server page."""
+    outcome = _error(name, exc.code, str(exc), duration_ms)
+    extra: dict[str, Any] = {"mcp_pending": True}
+    if exc.server_slug is not None:
+        extra["mcp_server"] = exc.server_slug
+    if exc.server_id is not None:
+        extra["mcp_server_id"] = exc.server_id
+    if exc.tool is not None:
+        extra["mcp_tool"] = exc.tool
+    return ToolOutcome(
+        content=outcome.content,
+        data={**outcome.data, **extra},
+        status=outcome.status,
+        error_code=outcome.error_code,
+    )
 
 
 def _mcp_invalid_arguments(
