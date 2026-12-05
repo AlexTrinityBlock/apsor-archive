@@ -184,7 +184,7 @@ function McpApprovalCard({
     >
       <header className="chat-result__head chat-tool-step__head">
         <span className="chat-result__mark" aria-hidden="true">
-          <Icon name="plug" size={15} />
+          <Icon name="workshopDoor" size={15} />
         </span>
         <div className="chat-result__heading">
           <p className="eyebrow">{t("chat.approval.mcp.eyebrow")}</p>

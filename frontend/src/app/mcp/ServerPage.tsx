@@ -49,7 +49,7 @@ export function McpServerPage() {
 
   const back = (
     <ButtonLink to="/mcp" variant="ghost" size="sm">
-      <Icon name="plug" size={14} />
+      <Icon name="workshopDoor" size={14} />
       {t("mcp.detail.back")}
     </ButtonLink>
   );
@@ -57,7 +57,7 @@ export function McpServerPage() {
   if (!valid || (query.isError && !query.data)) {
     return (
       <div className="content-container mcp-page">
-        <EmptyState icon="plug" eyebrow={t("mcp.page.eyebrow")} title={t("mcp.detail.notFound")} description="" />
+        <EmptyState icon="workshopDoor" eyebrow={t("mcp.page.eyebrow")} title={t("mcp.detail.notFound")} description="" />
         {back}
       </div>
     );
