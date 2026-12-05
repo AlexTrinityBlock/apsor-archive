@@ -1560,3 +1560,27 @@
   padding-top: 12px;
   border-top: 0.7px solid var(--mono-grid);
 }
+
+/* "Use the endpoint's defaults" switch of one connection. */
+.accounts-model__defaults {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 7px;
+  color: var(--mono-ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.accounts-model__defaults input {
+  flex: none;
+  margin-top: 1px;
+  accent-color: var(--accent-moss);
+}
+
+.accounts-model__defaults:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.6;
+}

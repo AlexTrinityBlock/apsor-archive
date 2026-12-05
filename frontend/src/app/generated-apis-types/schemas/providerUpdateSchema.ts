@@ -24,10 +24,12 @@ export interface ProviderUpdateSchema {
   label?: string;
   max_output_tokens?: number | null;
   model?: string | null;
+  model_version?: string | null;
   /**
      * @minLength 1
      * @maxLength 32
      */
   provider: string;
+  reasoning_effort?: string | null;
   supports_vision?: boolean | null;
 }

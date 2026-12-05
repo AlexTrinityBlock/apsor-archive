@@ -661,7 +661,9 @@ def test_backup_round_trip_probe_and_clear(
     body = response.json()
     assert body["chat_backup_provider_config_id"] == backup_id
     assert body["chat_backup_model"] == "deepseek-pro"
-    assert body["chat_backup_reasoning_effort"] is None
+    # A blank effort is the explicit "omit", stored as the empty string.
+    assert body["chat_backup_reasoning_effort"] == ""
+    assert body["effective_chat_backup_effort"] is None
     assert body["chat_backup_provider_label"] == "backup"
     assert body["effective_chat_backup_model"] == "deepseek-pro"
     assert body["effective_aux_backup_model"] == "deepseek-flash"
@@ -672,7 +674,7 @@ def test_backup_round_trip_probe_and_clear(
     assert _backup_columns(owner_engine, target.user_id) == (
         backup_id,
         "deepseek-pro",
-        None,
+        "",
         backup_id,
         "deepseek-flash",
         "low",
@@ -734,9 +736,10 @@ def test_half_backup_pair_and_unusable_backup_are_rejected(
     inactive_id = _create_chat_row(client, label="inactive", activate=False)
     target: UserClient = user_client_factory()
 
+    # A backup model needs an endpoint; an endpoint alone uses its own model.
     half = client.put(
         f"/api/v1/model-assignments/{target.user_id}",
-        json={**_payload(primary_id, primary_id), "chat_backup_provider_config_id": primary_id},
+        json={**_payload(primary_id, primary_id), "chat_backup_model": "deepseek-pro"},
     )
     assert half.status_code == 422, half.text
     assert half.json()["error"] == "invalid_model_assignment"

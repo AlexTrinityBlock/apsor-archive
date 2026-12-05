@@ -9,9 +9,15 @@ account can edit the global registry. It writes to four independent capability
 tables, so one capability can never overwrite another:
 
 - **Chat** — `chat_provider_config`: DeepSeek, Anthropic Claude, or any
-  OpenAI-compatible chat endpoint. A chat row is an **endpoint** that accounts
-  are assigned to; it has an optional `max_output_tokens` cap (256–131,072)
-  and an optional `supports_vision` override (**Image input**: automatic,
+  OpenAI-compatible chat endpoint. A chat row is an **AI endpoint** that
+  accounts are assigned to. Its `label` is the required **AI endpoint name**
+  shown everywhere the endpoint is chosen or reported (the provider kind is
+  secondary detail; a blank label falls back to the provider id). Besides its
+  default **model**, it stores a default **reasoning effort** (free text, up to
+  32 characters; empty omits the field) and an optional **model version** note
+  (up to 64 characters, such as a dated snapshot or release name) that is shown
+  to root and never sent to a provider. It has an optional `max_output_tokens`
+  cap (256–131,072) and an optional `supports_vision` override (**Image input**: automatic,
   supported, or not supported). Automatic (`null`) lets the model catalog decide
   for a known model and treats an unknown model as able to see images only on an
   Anthropic endpoint; the agent's `read_file` attaches images only when
@@ -103,10 +109,36 @@ resolve all:
 Every account has two chat slots. The **primary** slot serves agent chat. The
 **auxiliary** slot serves summaries, memory consolidation, ingest titles, tags
 and document analysis, extraction, and vision. Root assigns both from
-**Accounts → Model**: choose a saved chat endpoint, type the model name and
-reasoning effort, set the optional context budget, then press **Test** on each
-slot whose connection changed. A normal account reads the same two slots from
-**Settings → Model**; that view is read-only.
+**Accounts → Model**: choose a saved AI endpoint, keep **Use this AI
+endpoint's model and reasoning effort** on or type an override, set the optional
+context budget, then press **Test** on each slot whose connection changed. A
+normal account reads the same two slots from **Settings → Model**; that view is
+read-only.
+
+#### Endpoint defaults
+
+An account slot (and each backup) either follows its endpoint's defaults or
+overrides them. The meaning is keyed on the stored row id, so it never collides
+with the auxiliary inheritance below:
+
+| Stored row id | Stored model | Meaning |
+| --- | --- | --- |
+| `NULL` | `NULL` | Unassigned. The auxiliary slot inherits the primary; a backup is absent. |
+| set | `NULL` | Use the endpoint's model. |
+| set | set | Use this model. |
+| `NULL` | set | The endpoint was deleted; the slot is degraded. |
+
+A stored effort of `NULL` uses the endpoint's default effort, an explicit value
+overrides it, and the empty string omits the field even when the endpoint has a
+default. Defaults are applied at call time, so when root changes an endpoint's
+model or effort every account that follows it uses the new values on the next
+call without a new probe; the endpoint's own **Test** button sends exactly its
+default model and effort. A new account is created on the deployment's primary
+endpoint with both fields `NULL`. Deleting an endpoint first copies its model
+into every slot that follows it, so the deletion leaves the documented
+"endpoint deleted" shape rather than an unassigned or inheriting slot. In the
+dialog, choosing an endpoint pre-fills its model and effort; turning the switch
+off keeps those values as an editable override.
 
 Model names and effort strings are free text, up to 128 and 32 characters. The
 model catalog is advisory, never an allow-list. A known model may add prices, a
@@ -125,11 +157,13 @@ inactive, disabled, or keyless endpoint fails closed, and the only fallback is
 the slot's explicit backup endpoint (below). The auxiliary slot
 inherits the primary endpoint and model only when both auxiliary fields are
 `NULL` (the upgrade backfill shape); that inherited work uses the auxiliary
-effort, `low` by default. A stored auxiliary row without a model, or a model
-without a row, is reported as degraded instead of silently falling back.
+effort, or the endpoint's default effort when the auxiliary effort is `NULL`. A
+stored auxiliary model without a row is reported as degraded instead of silently
+falling back.
 
 Saves are probe-gated. The server tests each slot whose connection fingerprint
-(endpoint row, base URL, key ciphertext, model, and effort) changed with one real
+(endpoint row, base URL, key ciphertext, and the model and effort after endpoint
+defaults) changed with one real
 16-token generation, and `PUT` re-checks that gate server-side even when the
 browser already pressed **Test**. A budget-only change skips the probe. If a
 probe fails, the request returns `422 model_probe_failed` and writes nothing.

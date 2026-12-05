@@ -186,7 +186,9 @@ class AccountService:
             is_active=True,
             must_change_password=True,
             chat_provider_config_id=default_chat[0] if default_chat else None,
-            chat_model=default_chat[1] if default_chat else None,
+            # A NULL model follows the endpoint's default model (and effort),
+            # so a new account picks up later endpoint changes.
+            chat_model=None,
             story_locale=payload.story_locale,
         )
         return AccountTemporaryPasswordSchema(

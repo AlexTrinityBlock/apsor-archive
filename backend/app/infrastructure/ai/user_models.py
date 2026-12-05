@@ -27,6 +27,20 @@ Three rules are deliberate:
   provider fallback: the row is still the primary endpoint, and the auxiliary
   effort keeps background work cheap. While the slot inherits, and both
   auxiliary backup fields are NULL, it also inherits the primary backup.
+
+Endpoint defaults fill a slot's blanks at call time, keyed on the row id so the
+meanings never collide:
+
+* row id NULL and model NULL: unassigned (the auxiliary slot inherits the
+  primary, a backup is absent);
+* row id set and model NULL: the endpoint row's ``model``;
+* row id NULL and model set: the endpoint was deleted, so the slot is broken;
+* effort NULL: the endpoint row's default ``reasoning_effort``; the empty
+  string omits the field explicitly even when the endpoint has a default.
+
+Deleting an endpoint copies its model into every account slot that inherits
+it before the foreign key sets the row id NULL, so a deleted endpoint never
+turns an endpoint-default slot into an inheriting or absent one.
 """
 
 import hashlib
@@ -81,8 +95,10 @@ class ChatAssignment:
 
 @dataclass(frozen=True)
 class SlotValues:
-    """One slot after inheritance, before endpoint resolution.
+    """One slot after inheritance, before endpoint defaults are applied.
 
+    ``model`` NULL with a row id means "the endpoint's model"; ``effort`` NULL
+    means "the endpoint's default effort" and the empty string means "omit".
     ``inherited`` is true only for the Q1 shape where both auxiliary fields are
     NULL and the primary pair stands in. It is reported so the assignment read
     surface can emit the ``aux_inherited_from_primary`` warning.
@@ -92,6 +108,33 @@ class SlotValues:
     model: str | None
     effort: str | None
     inherited: bool = False
+
+    @property
+    def assigned(self) -> bool:
+        """Whether the slot names anything (an endpoint or an orphaned model)."""
+        return self.row_id is not None or self.model is not None
+
+    @property
+    def pair_valid(self) -> bool:
+        """False only for a model whose endpoint row was deleted."""
+        return self.row_id is not None or self.model is None
+
+
+def apply_endpoint_defaults(
+    values: SlotValues,
+    endpoint_model: str | None,
+    endpoint_effort: str | None,
+) -> tuple[str | None, str | None]:
+    """Return the ``(model, effort)`` a slot sends after endpoint defaults.
+
+    The account's explicit model wins, else the endpoint's model. The account's
+    explicit effort wins (the empty string meaning "omit"), else the endpoint's
+    default effort. The returned effort is ``None`` whenever the field must be
+    omitted, so the empty-string marker never reaches a provider client.
+    """
+    model = values.model if values.model is not None else endpoint_model
+    effort = values.effort if values.effort is not None else endpoint_effort
+    return (model or None), (effort.strip() if effort and effort.strip() else None)
 
 
 @dataclass(frozen=True)
@@ -181,15 +224,15 @@ async def load_assignment(session: AsyncSession, user_id: int) -> ChatAssignment
         reasoning_effort=reasoning_effort,
         aux_provider_config_id=aux_provider_config_id,
         aux_model=aux_model,
-        aux_reasoning_effort=aux_reasoning_effort or None,
+        aux_reasoning_effort=aux_reasoning_effort,
         context_window_tokens=context_window_tokens,
         compaction_threshold_tokens=compaction_threshold_tokens,
         backup_provider_config_id=backup_provider_config_id,
         backup_model=backup_model,
-        backup_reasoning_effort=backup_reasoning_effort or None,
+        backup_reasoning_effort=backup_reasoning_effort,
         aux_backup_provider_config_id=aux_backup_provider_config_id,
         aux_backup_model=aux_backup_model,
-        aux_backup_reasoning_effort=aux_backup_reasoning_effort or None,
+        aux_backup_reasoning_effort=aux_backup_reasoning_effort,
     )
 
 
@@ -213,7 +256,8 @@ def slot_values(assignment: ChatAssignment, slot: AssignmentSlot) -> SlotValues:
     The primary slot never inherits. The auxiliary slot inherits the primary row
     id and model only when both ``aux_provider_config_id`` and ``aux_model`` are
     NULL; a NULL row with a non-NULL model means the endpoint row was deleted,
-    and the slot is broken rather than inherited.
+    and the slot is broken rather than inherited. Endpoint defaults are not
+    applied here; see :func:`apply_endpoint_defaults`.
     """
     if slot == "primary":
         return SlotValues(
@@ -221,7 +265,7 @@ def slot_values(assignment: ChatAssignment, slot: AssignmentSlot) -> SlotValues:
             model=assignment.model,
             effort=assignment.reasoning_effort,
         )
-    effort = assignment.aux_reasoning_effort or None
+    effort = assignment.aux_reasoning_effort
     if assignment.aux_provider_config_id is None and assignment.aux_model is None:
         return SlotValues(
             row_id=assignment.provider_config_id,
@@ -247,18 +291,19 @@ def backup_values(assignment: ChatAssignment, slot: AssignmentSlot) -> SlotValue
     one is stored and otherwise uses the auxiliary effort, exactly like the
     inherited primary. ``None`` means the slot has no backup; a backup whose
     row was deleted (row NULL, model set) is returned so it is reported as
-    broken, and resolution then ignores it.
+    broken, and resolution then ignores it. A backup with a row id and a NULL
+    model uses the endpoint's model.
     """
     if slot == "primary":
         row_id = assignment.backup_provider_config_id
         model = assignment.backup_model
-        effort = assignment.backup_reasoning_effort or None
+        effort = assignment.backup_reasoning_effort
         if row_id is None and model is None:
             return None
         return SlotValues(row_id=row_id, model=model, effort=effort)
     aux_row = assignment.aux_backup_provider_config_id
     aux_model = assignment.aux_backup_model
-    aux_effort = assignment.aux_backup_reasoning_effort or None
+    aux_effort = assignment.aux_backup_reasoning_effort
     if aux_row is None and aux_model is None:
         if not slot_values(assignment, "auxiliary").inherited:
             return None
@@ -267,7 +312,7 @@ def backup_values(assignment: ChatAssignment, slot: AssignmentSlot) -> SlotValue
         return SlotValues(
             row_id=assignment.backup_provider_config_id,
             model=assignment.backup_model,
-            effort=aux_effort or assignment.aux_reasoning_effort or None,
+            effort=aux_effort if aux_effort is not None else assignment.aux_reasoning_effort,
             inherited=True,
         )
     return SlotValues(row_id=aux_row, model=aux_model, effort=aux_effort)
@@ -276,12 +321,13 @@ def backup_values(assignment: ChatAssignment, slot: AssignmentSlot) -> SlotValue
 def usable_endpoint(runtime: AiRuntime, values: SlotValues | None) -> ProviderConfig | None:
     """Return the slot's endpoint with its model and effort, or ``None``.
 
-    Usable means: a row id and a model are assigned, the row is in the runtime
-    chain (active), enabled, not ``none``, and has a resolved key. The result
-    is a frozen copy carrying the assigned model and effort; the shared row is
-    never modified.
+    Usable means: a row id is assigned, the row is in the runtime chain
+    (active), enabled, not ``none``, has a resolved key, and the slot resolves
+    to a model (its own or the endpoint's). The result is a frozen copy
+    carrying the resolved model and effort after endpoint defaults; the shared
+    row is never modified.
     """
-    if values is None or values.row_id is None or not values.model:
+    if values is None or values.row_id is None:
         return None
     resolved = resolve_endpoint(runtime.chat_chain, values.row_id)
     if (
@@ -291,7 +337,12 @@ def usable_endpoint(runtime: AiRuntime, values: SlotValues | None) -> ProviderCo
         or not resolved.api_key
     ):
         return None
-    return resolved.model_copy(update={"model": values.model, "reasoning_effort": values.effort})
+    model, effort = apply_endpoint_defaults(
+        values, resolved.model, resolved.default_reasoning_effort
+    )
+    if not model:
+        return None
+    return resolved.model_copy(update={"model": model, "reasoning_effort": effort})
 
 
 def slot_endpoints(
@@ -337,8 +388,8 @@ def build_user_text_generator(
             generator=NullTextGenerator(),
             model=values.model or "",
             provider="none",
-            effort=values.effort,
-            provider_config_id=values.row_id if values.model else None,
+            effort=values.effort or None,
+            provider_config_id=values.row_id,
         )
     if primary_config is None:
         assert backup_config is not None and backup is not None
@@ -354,7 +405,7 @@ def build_user_text_generator(
             generator=runtime.builder.build_text_generator(backup_config),
             model=backup_config.model or "",
             provider=backup_config.provider,
-            effort=backup.effort,
+            effort=backup_config.reasoning_effort,
             provider_config_id=backup_config.row_id,
         )
     primary_generator = runtime.builder.build_text_generator(primary_config)
@@ -363,7 +414,7 @@ def build_user_text_generator(
             generator=primary_generator,
             model=primary_config.model or "",
             provider=primary_config.provider,
-            effort=values.effort,
+            effort=primary_config.reasoning_effort,
             provider_config_id=values.row_id,
         )
     backup_generator = runtime.builder.build_text_generator(backup_config)
@@ -379,7 +430,7 @@ def build_user_text_generator(
         generator=chain,
         model=primary_config.model or "",
         provider=primary_config.provider,
-        effort=values.effort,
+        effort=primary_config.reasoning_effort,
         provider_config_id=values.row_id,
         backup_model=backup_config.model,
         backup_provider=backup_config.provider,
@@ -431,6 +482,7 @@ __all__ = [
     "ChatAssignment",
     "SlotValues",
     "UserGenerator",
+    "apply_endpoint_defaults",
     "assignment_fingerprint",
     "backup_values",
     "build_user_text_generator",

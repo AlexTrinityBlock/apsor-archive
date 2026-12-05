@@ -23,8 +23,10 @@ export interface ProviderReadSchema {
   label: string;
   max_output_tokens?: number | null;
   model: string | null;
+  model_version?: string | null;
   priority: number;
   provider: string;
+  reasoning_effort?: string | null;
   source: ProviderReadSchemaSource;
   supports_vision?: boolean | null;
   updated_at: string | null;

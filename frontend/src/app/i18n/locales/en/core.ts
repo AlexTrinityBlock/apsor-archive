@@ -318,16 +318,18 @@ export const core = {
     modelWarningCountOne: "{count} warning",
     modelDegradedBadge: "Degraded",
     modelDialogTitle: "Model assignment",
-    modelDialogDescription:
-      "Choose the two provider endpoints {name} uses. Every changed connection is tested before it is saved.",
+    modelDialogDescription: "Choose the two AI endpoints {name} uses. Every changed connection is tested before it is saved.",
     modelDialogHelp:
       "Model names and effort values are free text. The catalog is advisory; the connection test is the only validation.",
-    modelEndpoint: "Endpoint",
-    modelEndpointPlaceholder: "Select an endpoint",
+    modelEndpoint: "AI endpoint",
+    modelEndpointPlaceholder: "Select an AI endpoint",
     modelEndpointUnavailable: "{label} (unavailable)",
-    modelEndpointError: "The endpoint list did not answer.",
-    modelEndpointEmpty:
-      "No active, keyed chat endpoint is available. Add one in Settings → Provider registry.",
+    modelEndpointVersion: "Model version: {version}",
+    modelUseEndpointDefaults: "Use this AI endpoint's model and reasoning effort",
+    modelDefaultsHint: "Follows the AI endpoint: when root changes its model or effort, this account uses the new values.",
+    modelEffortOmitted: "Omitted (provider default)",
+    modelEndpointError: "The AI endpoint list did not answer.",
+    modelEndpointEmpty: "No active, keyed AI endpoint is available. Add one in Settings → Provider registry → Chat.",
     modelName: "Model",
     modelNameHint:
       "Free text, up to 128 characters. Known names are suggestions, not a closed list.",
@@ -339,8 +341,7 @@ export const core = {
     modelEffort: "Reasoning effort",
     modelEffortHint:
       "Anything is accepted here. Test is the only validation.",
-    modelPrimaryEffortEmpty:
-      "Leave blank to use the provider default.",
+    modelPrimaryEffortEmpty: "Leave blank to omit the field (the provider default).",
     modelEffortHintsAnthropic:
       "Anthropic accepts low · medium · high · xhigh · max.",
     modelEffortHintsDeepSeek:
@@ -421,10 +422,8 @@ export const core = {
       "The auxiliary endpoint changed. Run Test on it before saving.",
     modelSaveNeedsBothTests:
       "Both endpoints changed. Run Test on each before saving.",
-    modelSaveNeedsPrimaryFields:
-      "Choose a primary endpoint and enter a model.",
-    modelSaveNeedsAuxFields:
-      "Choose an auxiliary endpoint, model, and reasoning effort.",
+    modelSaveNeedsPrimaryFields: "Choose a primary AI endpoint and a model.",
+    modelSaveNeedsAuxFields: "Choose an auxiliary AI endpoint and a model.",
     modelSaveNeedsBudgetRange:
       "The context window or compaction threshold is outside the allowed range.",
     modelSaveNeedsBudgetOrder:
@@ -437,13 +436,12 @@ export const core = {
     modelBackupClear: "Remove backup",
     modelBackupAuxInherited:
       "The auxiliary backup currently inherits the primary backup. Saving writes it explicitly, which needs its own test.",
-    modelSaveNeedsBackupFields:
-      "A backup needs both an endpoint and a model, or neither.",
+    modelSaveNeedsBackupFields: "A backup AI endpoint has no model. Enter one or use the endpoint's defaults.",
     modelSaveNeedsBackupTest:
       "A backup endpoint changed. Run Test on it before saving.",
     modelWarningBackupUnusable:
       "A backup endpoint is inactive, deleted, or has no usable key; it is skipped until it is fixed.",
-    modelSaveNeedsEndpoints: "Loading chat endpoints…",
+    modelSaveNeedsEndpoints: "Loading AI endpoints…",
     modelSaveWaitingForTest: "Waiting for the connection test to finish…",
     modelClose: "Close",
     modelSaveSuccess: "Model assignment saved.",
@@ -666,7 +664,7 @@ export const core = {
       primary: "Primary",
       auxiliary: "Auxiliary",
       inherited: "Inherited",
-      endpoint: "Endpoint",
+      endpoint: "AI endpoint",
       provider: "Provider",
       model: "Model",
       effort: "Effort",
@@ -675,7 +673,7 @@ export const core = {
       pricing: "${input} in · ${output} out per MTok",
       pricingUnpriced: "unpriced",
       tierUnpriced: "unpriced",
-      noEndpoint: "No endpoint",
+      noEndpoint: "No AI endpoint",
       backupEndpoint: "Backup endpoint",
       backupModel: "Backup model",
       backupNone: "No backup",

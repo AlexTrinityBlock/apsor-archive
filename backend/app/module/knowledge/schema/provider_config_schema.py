@@ -32,6 +32,11 @@ class ProviderReadSchema(BaseModel):
     # Chat only: whether the endpoint's models accept image input. ``None``
     # means automatic (model catalog, then provider kind).
     supports_vision: bool | None = None
+    # Chat only: the default effort an account slot uses when its own effort
+    # is unset (``None`` omits the field), and a free-text model-version note
+    # that is never sent to a provider.
+    reasoning_effort: str | None = None
+    model_version: str | None = None
     is_active: bool
     priority: int
     configured: bool
@@ -70,7 +75,12 @@ class ProviderRegistryReadSchema(BaseModel):
 
 
 class ProviderCreateSchema(BaseModel):
-    """Create one provider row; add it to the chain immediately by default."""
+    """Create one provider row; add it to the chain immediately by default.
+
+    ``label`` is the endpoint's display name; a blank label falls back to the
+    provider id so the stored name is never empty. ``reasoning_effort`` and
+    ``model_version`` are chat-only; blank means "none".
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -81,6 +91,8 @@ class ProviderCreateSchema(BaseModel):
     dimension: int | None = Field(default=None, ge=16, le=4096)
     max_output_tokens: int | None = Field(default=None, ge=256, le=131072)
     supports_vision: bool | None = None
+    reasoning_effort: str | None = Field(default=None, max_length=32)
+    model_version: str | None = Field(default=None, max_length=64)
     api_key: str | None = Field(default=None, max_length=500)
     activate: bool = True
 
@@ -104,6 +116,8 @@ class ProviderUpdateSchema(BaseModel):
     dimension: int | None = Field(default=None, ge=16, le=4096)
     max_output_tokens: int | None = Field(default=None, ge=256, le=131072)
     supports_vision: bool | None = None
+    reasoning_effort: str | None = Field(default=None, max_length=32)
+    model_version: str | None = Field(default=None, max_length=64)
     api_key: str | None = Field(default=None, max_length=500)
     clear_api_key: bool = False
     activate: bool = False

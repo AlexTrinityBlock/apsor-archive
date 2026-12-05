@@ -27,6 +27,7 @@ import type {
   ProviderUpdateSchema,
 } from "../../generated-apis-types/schemas";
 import { useI18n, type Translate } from "../../i18n";
+import { effortSuggestions } from "../../../lib/reasoning-effort";
 import {
   apiErrorMessage,
   isProviderKeyless,
@@ -79,6 +80,8 @@ interface ProviderEditorDraft {
   readonly dimension: number | null;
   readonly max_output_tokens: number | null;
   readonly supports_vision: boolean | null;
+  readonly reasoning_effort: string | null;
+  readonly model_version: string | null;
   readonly api_key: string | null;
   readonly clear_api_key: boolean;
   readonly activate: boolean;
@@ -286,6 +289,16 @@ function providerSummaryParts(
   if (supportsModel && config.model) {
     parts.push(config.model);
   }
+  if (config.reasoning_effort) {
+    parts.push(
+      t("settings.providers.endpoint.effortSummary", {
+        effort: config.reasoning_effort,
+      }),
+    );
+  }
+  if (config.model_version) {
+    parts.push(config.model_version);
+  }
   if (config.base_url) {
     parts.push(config.base_url);
   }
@@ -373,6 +386,171 @@ function embeddingChainWouldMismatch(
   );
 }
 
+function editorSubmitLabel(
+  isEndpoint: boolean,
+  editing: boolean,
+  t: Translate,
+): string {
+  if (isEndpoint) {
+    return editing
+      ? t("settings.providers.endpoint.submitSave")
+      : t("settings.providers.endpoint.submitAdd");
+  }
+  return editing
+    ? t("settings.providers.submitSave")
+    : t("settings.providers.submitAdd");
+}
+
+/** Chat rows are AI endpoints with a required name and a "default model". */
+function editorLabelCopy(
+  isEndpoint: boolean,
+  provider: string,
+  t: Translate,
+): {
+  readonly label: string;
+  readonly placeholder: string;
+  readonly help: string;
+  readonly model: string;
+} {
+  if (isEndpoint) {
+    return {
+      label: t("settings.providers.endpoint.fieldName"),
+      placeholder: t("settings.providers.endpoint.namePlaceholder"),
+      help: t("settings.providers.endpoint.nameHelp"),
+      model: t("settings.providers.endpoint.fieldModel"),
+    };
+  }
+  return {
+    label: t("settings.providers.fieldLabel"),
+    placeholder: providerDisplayName(provider),
+    help: t("settings.providers.labelHelp"),
+    model: t("settings.providers.fieldModel"),
+  };
+}
+
+/** Validate the name, default effort, and version note of an editor draft. */
+function endpointTextError(
+  values: {
+    readonly isEndpoint: boolean;
+    readonly label: string;
+    readonly effort: string;
+    readonly version: string;
+  },
+  t: Translate,
+): string | null {
+  if (values.isEndpoint && values.label.length === 0) {
+    return t("settings.providers.endpoint.nameRequired");
+  }
+  if (values.label.length > 80) {
+    return t("settings.providers.errors.labelMax");
+  }
+  if (values.effort.trim().length > 32) {
+    return t("settings.providers.endpoint.effortMax");
+  }
+  if (values.version.trim().length > 64) {
+    return t("settings.providers.endpoint.versionMax");
+  }
+  return null;
+}
+
+/** A chat-only optional text value; blank or not applicable is `null`. */
+function endpointTextValue(applies: boolean, value: string): string | null {
+  const trimmed = value.trim();
+  return applies && trimmed.length > 0 ? trimmed : null;
+}
+
+function deleteActionLabel(capability: Capability, t: Translate): string {
+  return capability === "chat"
+    ? t("settings.providers.endpoint.deleteAction")
+    : t("settings.providers.deleteProvider");
+}
+
+/** The AI endpoint's default reasoning effort and model-version note. */
+function EndpointDefaultFields({
+  fieldId,
+  provider,
+  effort,
+  version,
+  disabled,
+  onEffortChange,
+  onVersionChange,
+}: {
+  readonly fieldId: string;
+  readonly provider: string;
+  readonly effort: string;
+  readonly version: string;
+  readonly disabled: boolean;
+  readonly onEffortChange: (value: string) => void;
+  readonly onVersionChange: (value: string) => void;
+}) {
+  const { t } = useI18n();
+  const effortFieldId = `${fieldId}-effort`;
+  const effortListId = `${fieldId}-efforts`;
+  const versionFieldId = `${fieldId}-version`;
+  return (
+    <>
+      <label className="field" htmlFor={effortFieldId}>
+        <span className="field-label">
+          {t("settings.providers.endpoint.fieldEffort")}
+        </span>
+        <input
+          id={effortFieldId}
+          className="input registry-input"
+          type="text"
+          value={effort}
+          list={effortListId}
+          onChange={(event) => onEffortChange(event.target.value)}
+          maxLength={32}
+          spellCheck={false}
+          autoCapitalize="none"
+          autoComplete="off"
+          disabled={disabled}
+          placeholder={t("settings.providers.endpoint.effortPlaceholder")}
+        />
+        <datalist id={effortListId}>
+          {effortSuggestions(provider).map((suggestion) => (
+            <option key={suggestion} value={suggestion} />
+          ))}
+        </datalist>
+        <span className="field-help">
+          {t("settings.providers.endpoint.effortHelp")}
+        </span>
+      </label>
+      <label className="field" htmlFor={versionFieldId}>
+        <span className="field-label">
+          {t("settings.providers.endpoint.fieldVersion")}
+        </span>
+        <input
+          id={versionFieldId}
+          className="input registry-input"
+          type="text"
+          value={version}
+          onChange={(event) => onVersionChange(event.target.value)}
+          maxLength={64}
+          spellCheck={false}
+          autoComplete="off"
+          disabled={disabled}
+          placeholder={t("settings.providers.endpoint.versionPlaceholder")}
+        />
+        <span className="field-help">
+          {t("settings.providers.endpoint.versionHelp")}
+        </span>
+      </label>
+    </>
+  );
+}
+
+function editorTitle(isEndpoint: boolean, editing: boolean, t: Translate): string {
+  if (isEndpoint) {
+    return editing
+      ? t("settings.providers.endpoint.editTitle")
+      : t("settings.providers.endpoint.addTitle");
+  }
+  return editing
+    ? t("settings.providers.editTitle")
+    : t("settings.providers.addTitle");
+}
+
 function createPayload(draft: ProviderEditorDraft): ProviderCreateSchema {
   return {
     provider: draft.provider,
@@ -382,6 +560,8 @@ function createPayload(draft: ProviderEditorDraft): ProviderCreateSchema {
     dimension: draft.dimension,
     max_output_tokens: draft.max_output_tokens,
     supports_vision: draft.supports_vision,
+    reasoning_effort: draft.reasoning_effort,
+    model_version: draft.model_version,
     api_key: draft.api_key,
     activate: draft.activate,
   };
@@ -396,6 +576,8 @@ function updatePayload(draft: ProviderEditorDraft): ProviderUpdateSchema {
     dimension: draft.dimension,
     max_output_tokens: draft.max_output_tokens,
     supports_vision: draft.supports_vision,
+    reasoning_effort: draft.reasoning_effort,
+    model_version: draft.model_version,
     api_key: draft.api_key,
     clear_api_key: draft.clear_api_key,
     activate: draft.activate,
@@ -538,6 +720,10 @@ function ProviderEditorDialog({
   const [vision, setVision] = useState<VisionChoice>(
     visionChoice(initial?.supports_vision),
   );
+  const [effort, setEffort] = useState(initial?.reasoning_effort ?? "");
+  const [modelVersion, setModelVersion] = useState(
+    initial?.model_version ?? "",
+  );
   const [apiKey, setApiKey] = useState("");
   const [clearKey, setClearKey] = useState(false);
   const [activate, setActivate] = useState(
@@ -546,10 +732,14 @@ function ProviderEditorDialog({
   const [formError, setFormError] = useState<string | null>(null);
 
   const supportsMaxOutput = group.capability === "chat";
+  // Chat rows are AI endpoints: a required name plus the defaults an account
+  // assignment inherits (model, reasoning effort) and a model-version note.
+  const isEndpoint = group.capability === "chat";
   const defaultBaseUrl = providerDefaultBaseUrl(group, provider);
 
   const keyless = group.keyless_providers.includes(provider);
   const isNone = provider === "none";
+  const storesEndpointText = isEndpoint && !isNone;
   const activeLocked = initial?.is_active === true;
   const canClearKey =
     initial !== undefined &&
@@ -567,12 +757,10 @@ function ProviderEditorDialog({
   const maxOutputFieldId = `${fieldId}-max-output`;
   const visionFieldId = `${fieldId}-vision`;
   const keyFieldId = `${fieldId}-key`;
-  let submitLabel = initial
-    ? t("settings.providers.submitSave")
-    : t("settings.providers.submitAdd");
-  if (saving) {
-    submitLabel = t("settings.providers.saving");
-  }
+  const submitLabel = saving
+    ? t("settings.providers.saving")
+    : editorSubmitLabel(isEndpoint, initial !== undefined, t);
+  const labelCopy = editorLabelCopy(isEndpoint, provider, t);
 
   const handleProviderChange = (next: string) => {
     setFormError(null);
@@ -584,6 +772,8 @@ function ProviderEditorDialog({
       setDimension("");
       setMaxOutput("");
       setVision("auto");
+      setEffort("");
+      setModelVersion("");
       setApiKey("");
       setActivate(false);
       return;
@@ -602,8 +792,12 @@ function ProviderEditorDialog({
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmedLabel = label.trim();
-    if (trimmedLabel.length > 80) {
-      setFormError(t("settings.providers.errors.labelMax"));
+    const textError = endpointTextError(
+      { isEndpoint, label: trimmedLabel, effort, version: modelVersion },
+      t,
+    );
+    if (textError) {
+      setFormError(textError);
       return;
     }
     const trimmedModel = model.trim();
@@ -680,6 +874,8 @@ function ProviderEditorDialog({
       max_output_tokens:
         supportsMaxOutput && !isNone ? parsedMaxOutput.value : null,
       supports_vision: visionPayload(group.capability, provider, vision),
+      reasoning_effort: endpointTextValue(storesEndpointText, effort),
+      model_version: endpointTextValue(storesEndpointText, modelVersion),
       api_key: trimmedKey.length > 0 ? trimmedKey : null,
       clear_api_key: clearKey,
       activate: isNone ? false : activate,
@@ -691,11 +887,7 @@ function ProviderEditorDialog({
       eyebrow={t("settings.providers.editorEyebrow", {
         capability: capabilityLabel(group.capability, t),
       })}
-      title={
-        initial
-          ? t("settings.providers.editTitle")
-          : t("settings.providers.addTitle")
-      }
+      title={editorTitle(isEndpoint, initial !== undefined, t)}
       description={group.description}
       onClose={onClose}
       actions={
@@ -753,9 +945,7 @@ function ProviderEditorDialog({
           </label>
 
           <label className="field" htmlFor={labelFieldId}>
-            <span className="field-label">
-              {t("settings.providers.fieldLabel")}
-            </span>
+            <span className="field-label">{labelCopy.label}</span>
             <input
               id={labelFieldId}
               className="input"
@@ -766,19 +956,17 @@ function ProviderEditorDialog({
                 setFormError(null);
               }}
               maxLength={80}
-              placeholder={providerDisplayName(provider)}
+              required={isEndpoint}
+              aria-required={isEndpoint ? true : undefined}
+              placeholder={labelCopy.placeholder}
               disabled={saving}
             />
-            <span className="field-help">
-              {t("settings.providers.labelHelp")}
-            </span>
+            <span className="field-help">{labelCopy.help}</span>
           </label>
 
           {group.supports_model ? (
             <label className="field" htmlFor={modelFieldId}>
-              <span className="field-label">
-                {t("settings.providers.fieldModel")}
-              </span>
+              <span className="field-label">{labelCopy.model}</span>
               <input
                 id={modelFieldId}
                 className="input registry-input"
@@ -801,9 +989,27 @@ function ProviderEditorDialog({
               <span className="field-help">
                 {group.capability === "embedding"
                   ? t("settings.providers.modelHelpEmbedding")
-                  : t("settings.providers.modelHelp")}
+                  : t("settings.providers.endpoint.modelHelp")}
               </span>
             </label>
+          ) : null}
+
+          {isEndpoint ? (
+            <EndpointDefaultFields
+              fieldId={fieldId}
+              provider={provider}
+              effort={effort}
+              version={modelVersion}
+              disabled={saving || isNone}
+              onEffortChange={(value) => {
+                setEffort(value);
+                setFormError(null);
+              }}
+              onVersionChange={(value) => {
+                setModelVersion(value);
+                setFormError(null);
+              }}
+            />
           ) : null}
 
           <label className="field" htmlFor={baseUrlFieldId}>
@@ -1067,6 +1273,25 @@ function ProviderChainCard({
           <div className="meta-item">
             <dt className="meta-key">{t("settings.providers.metaModel")}</dt>
             <dd className="meta-value">{provider.model ?? "—"}</dd>
+          </div>
+        ) : null}
+        {group.capability === "chat" ? (
+          <div className="meta-item">
+            <dt className="meta-key">
+              {t("settings.providers.endpoint.metaEffort")}
+            </dt>
+            <dd className="meta-value">
+              {provider.reasoning_effort ??
+                t("settings.providers.endpoint.effortOmitted")}
+            </dd>
+          </div>
+        ) : null}
+        {group.capability === "chat" ? (
+          <div className="meta-item">
+            <dt className="meta-key">
+              {t("settings.providers.endpoint.metaVersion")}
+            </dt>
+            <dd className="meta-value">{provider.model_version ?? "—"}</dd>
           </div>
         ) : null}
         {group.capability === "chat" ? (
@@ -1377,7 +1602,11 @@ function RegistrySection({
         })}
       >
         <div className="registry-chain__head">
-          <p className="mono-label">{t("settings.providers.chainTitle")}</p>
+          <p className="mono-label">
+            {group.capability === "chat"
+              ? t("settings.providers.endpoint.chainTitle")
+              : t("settings.providers.chainTitle")}
+          </p>
           <span className="registry-list__count">
             {t("settings.providers.chainCount", {
               count: formatNumber(group.chain.length),
@@ -1445,7 +1674,9 @@ function RegistrySection({
             disabled={busy}
           >
             <Icon name="plus" size={13} />
-            {t("settings.providers.add")}
+            {group.capability === "chat"
+              ? t("settings.providers.endpoint.add")
+              : t("settings.providers.add")}
           </Button>
         </div>
       </div>
@@ -1454,7 +1685,11 @@ function RegistrySection({
 
       <div className="registry-list">
         <div className="registry-list__head">
-          <p className="mono-label">{t("settings.providers.savedProviders")}</p>
+          <p className="mono-label">
+            {group.capability === "chat"
+              ? t("settings.providers.endpoint.savedTitle")
+              : t("settings.providers.savedProviders")}
+          </p>
           <span className="registry-list__count">
             {t("settings.providers.savedCount", {
               count: formatNumber(group.providers.length),
@@ -1634,7 +1869,11 @@ function ProviderDialogs({
       {deleteTarget ? (
         <ConfirmDialog
           eyebrow={t("settings.providers.deleteDialogEyebrow")}
-          title={t("settings.providers.deleteDialogTitle")}
+          title={
+            deleteTarget.capability === "chat"
+              ? t("settings.providers.endpoint.deleteTitle")
+              : t("settings.providers.deleteDialogTitle")
+          }
           description={t("settings.providers.deleteDialogDescription", {
             name:
               deleteTarget.label ||
@@ -1670,7 +1909,7 @@ function ProviderDialogs({
               >
                 {deletePending
                   ? t("settings.providers.deleting")
-                  : t("settings.providers.deleteProvider")}
+                  : deleteActionLabel(deleteTarget.capability, t)}
               </Button>
             </>
           }
@@ -1680,6 +1919,11 @@ function ProviderDialogs({
               ? t("settings.providers.deleteActiveNote")
               : t("settings.providers.deleteInactiveNote")}
           </p>
+          {deleteTarget.capability === "chat" ? (
+            <p className="settings-lede">
+              {t("settings.providers.endpoint.deleteAssignedNote")}
+            </p>
+          ) : null}
         </ConfirmDialog>
       ) : null}
 

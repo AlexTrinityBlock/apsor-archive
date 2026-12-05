@@ -9,6 +9,11 @@ import type { ModelPricingSchema } from './modelPricingSchema';
 
 /**
  * One account assignment: stored values, effective resolution, warnings.
+ *
+ * Stored ``*_model`` / ``*_reasoning_effort`` are ``None`` when the slot uses
+ * the endpoint's default; ``""`` is an explicit "omit the effort". The
+ * ``effective_*`` fields are the values actually sent after inheritance and
+ * endpoint defaults (an omitted effort is ``None``).
  */
 export interface ModelAssignmentSchema {
   aux_backup_model: string | null;

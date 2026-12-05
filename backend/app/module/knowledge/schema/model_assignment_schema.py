@@ -7,9 +7,9 @@ stored columns, their effective resolution, and advisory warnings.
 """
 
 from datetime import datetime
-from typing import Literal, Self
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 ModelAssignmentSource = Literal["account", "unassigned"]
 EndpointKeySource = Literal["database", "environment", "none"]
@@ -30,11 +30,14 @@ class ModelPricingSchema(BaseModel):
 class ModelAssignmentUpdateSchema(BaseModel):
     """Full replacement of one account's two endpoint assignments.
 
-    ``PUT`` requires both slots. Efforts may be empty (the provider default
-    applies). Each slot may name one optional backup endpoint (row id plus
-    model, both set or both omitted; the service enforces the pair with
-    ``422 invalid_model_assignment``). Omitting a backup clears a stored one.
-    Budget ranges match the database CHECKs. The cross-field rule
+    ``PUT`` requires both slots' endpoint rows. A model or effort that is
+    omitted (``null``) uses the endpoint's default, so an account follows the
+    endpoint when root changes it; an explicit value overrides it. An effort of
+    ``""`` omits the field explicitly even when the endpoint has a default.
+    Each slot may name one optional backup endpoint (row id plus optional
+    model; a backup model without an endpoint is ``422
+    invalid_model_assignment``). Omitting a backup clears a stored one. Budget
+    ranges match the database CHECKs. The cross-field rule
     ``compaction_threshold_tokens < context_window_tokens`` is enforced by the
     service so a violation keeps the documented ``422
     invalid_model_assignment`` code instead of the request-validation ``400``.
@@ -43,10 +46,10 @@ class ModelAssignmentUpdateSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     chat_provider_config_id: int = Field(gt=0)
-    chat_model: str = Field(min_length=1, max_length=128)
+    chat_model: str | None = Field(default=None, max_length=128)
     chat_reasoning_effort: str | None = Field(default=None, max_length=32)
     aux_provider_config_id: int = Field(gt=0)
-    aux_model: str = Field(min_length=1, max_length=128)
+    aux_model: str | None = Field(default=None, max_length=128)
     aux_reasoning_effort: str | None = Field(default=None, max_length=32)
     context_window_tokens: int | None = Field(default=None, ge=8_000, le=2_000_000)
     compaction_threshold_tokens: int | None = Field(
@@ -61,60 +64,36 @@ class ModelAssignmentUpdateSchema(BaseModel):
     aux_backup_model: str | None = Field(default=None, max_length=128)
     aux_backup_reasoning_effort: str | None = Field(default=None, max_length=32)
 
-    @field_validator("chat_backup_model", "aux_backup_model")
+    @field_validator("chat_model", "aux_model", "chat_backup_model", "aux_backup_model")
     @classmethod
-    def _normalize_backup_model(cls, value: str | None) -> str | None:
-        """A blank backup model means "no backup model"; others stay verbatim."""
+    def _normalize_model(cls, value: str | None) -> str | None:
+        """A blank model means "use the endpoint's model"; others stay verbatim."""
         if value is None or not value.strip():
             return None
         return value
 
-    @field_validator("chat_backup_reasoning_effort", "aux_backup_reasoning_effort")
+    @field_validator(
+        "chat_reasoning_effort",
+        "aux_reasoning_effort",
+        "chat_backup_reasoning_effort",
+        "aux_backup_reasoning_effort",
+    )
     @classmethod
-    def _normalize_backup_effort(cls, value: str | None) -> str | None:
-        """Trim a backup effort; empty means "omit the field"."""
+    def _normalize_effort(cls, value: str | None) -> str | None:
+        """Trim an effort; ``null`` uses the endpoint default, ``""`` omits it."""
         if value is None:
             return None
-        trimmed = value.strip()
-        return trimmed or None
-
-    @field_validator("chat_model", "aux_model")
-    @classmethod
-    def _model_not_blank(cls, value: str) -> str:
-        """Accept any non-blank string verbatim; the catalog never validates it."""
-        if not value.strip():
-            raise ValueError("model must contain at least one non-whitespace character.")
-        return value
-
-    @field_validator("chat_reasoning_effort")
-    @classmethod
-    def _normalize_primary_effort(cls, value: str | None) -> str | None:
-        """Trim the primary effort and treat an empty value as "omit the field"."""
-        if value is None:
-            return None
-        trimmed = value.strip()
-        if not trimmed:
-            return None
-        if len(trimmed) > 32:
-            raise ValueError("chat_reasoning_effort must be at most 32 characters.")
-        return trimmed
-
-    @field_validator("aux_reasoning_effort")
-    @classmethod
-    def _normalize_auxiliary_effort(cls, value: str | None) -> str | None:
-        """Trim the auxiliary effort; empty means "omit the field" like the primary."""
-        if value is None:
-            return None
-        trimmed = value.strip()
-        if not trimmed:
-            return None
-        if len(trimmed) > 32:
-            raise ValueError("aux_reasoning_effort must be at most 32 characters.")
-        return trimmed
+        return value.strip()
 
 
 class ModelAssignmentSchema(BaseModel):
-    """One account assignment: stored values, effective resolution, warnings."""
+    """One account assignment: stored values, effective resolution, warnings.
+
+    Stored ``*_model`` / ``*_reasoning_effort`` are ``None`` when the slot uses
+    the endpoint's default; ``""`` is an explicit "omit the effort". The
+    ``effective_*`` fields are the values actually sent after inheritance and
+    endpoint defaults (an omitted effort is ``None``).
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -183,6 +162,11 @@ class ChatEndpointSchema(BaseModel):
     is_active: bool
     priority: int
     max_output_tokens: int | None
+    # The defaults an account slot uses when its own model or effort is unset.
+    # ``model`` above is the default model; ``reasoning_effort`` ``None`` omits
+    # the field. ``model_version`` is a note for the operator only.
+    reasoning_effort: str | None = None
+    model_version: str | None = None
 
 
 class ChatEndpointListSchema(BaseModel):
@@ -243,13 +227,6 @@ class ChatEndpointProbeSchema(BaseModel):
         if len(trimmed) > 32:
             raise ValueError("reasoning_effort must be at most 32 characters.")
         return trimmed
-
-    @model_validator(mode="after")
-    def _auxiliary_requires_effort(self) -> Self:
-        """An auxiliary call always sends an effort; empty is primary-only."""
-        if self.purpose == "auxiliary" and not self.reasoning_effort:
-            raise ValueError("reasoning_effort is required for an auxiliary probe.")
-        return self
 
 
 class ChatEndpointProbeResultSchema(BaseModel):

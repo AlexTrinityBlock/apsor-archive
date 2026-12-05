@@ -248,12 +248,14 @@ def test_probe_of_an_unknown_row_is_404(client: TestClient) -> None:
     assert response.json()["error"] == "provider_not_found"
 
 
-def test_auxiliary_probe_requires_an_effort(client: TestClient) -> None:
+def test_auxiliary_probe_may_omit_the_effort(client: TestClient) -> None:
+    # An auxiliary slot may omit the effort (an endpoint with no default, or
+    # an explicit ""), so its probe accepts a missing effort like the primary.
     row_id = _create_chat_row(client, label="probe row")
     _install_probe(client, _SuccessGenerator())
     response = client.post(
         f"/api/v1/chat-endpoints/{row_id}/probe",
         json={"model": "deepseek-flash", "purpose": "auxiliary"},
     )
-    assert response.status_code == 400, response.text
-    assert response.json()["error"] == "invalid_request"
+    assert response.status_code == 200, response.text
+    assert response.json()["ok"] is True

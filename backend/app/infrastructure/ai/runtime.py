@@ -185,10 +185,11 @@ class AiRuntime:
             enabled=row.is_active,
             source="database",
             row_id=row.id,
-            # Reasoning effort is per-account, not per-row: the shared endpoint
-            # row has no effort column. The per-user resolver fills it with
-            # ``model_copy(update={"reasoning_effort": ...})``.
+            # The effort sent is resolved per account. The row's default is
+            # carried separately so the per-user resolver can apply it to a slot
+            # whose stored effort is NULL.
             reasoning_effort=None,
+            default_reasoning_effort=getattr(row, "reasoning_effort", None),
             max_output_tokens=getattr(row, "max_output_tokens", None),
             supports_vision=getattr(row, "supports_vision", None),
         )
