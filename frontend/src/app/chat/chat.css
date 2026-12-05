@@ -5033,6 +5033,35 @@ ul.chat-memory-step__ids {
   line-height: 1.5;
 }
 
+/* Who gains or loses read access when files move through a shared folder. */
+.chat-file-approval__access {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--mono-l1);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.chat-file-approval__access li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-file-approval__access li > svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.chat-file-approval__account {
+  font-weight: 600;
+}
+
 .chat-file-approval {
   min-width: 0;
 }

@@ -15,10 +15,24 @@ all of it or nothing.
 ``preview`` runs the same checks without changing anything, for the approval
 card. Rows are locked in the File Library's order (files, then folders), so a
 move cannot deadlock against a concurrent delete, rename, or copy.
+
+A move never races the ingestion queue: it takes the owner's file-tree lock
+first (every enqueue holds it shared) and refuses with ``move_busy`` while a
+queued or running job writes the moved file, anything under a moved folder,
+or the destination. A job queued before is fenced at publication too (see
+``FileService.publish_pending``).
+
+A plan also says whose access changes: a folder share covers everything under
+its folder, so a move into or out of a shared folder gives or takes away read
+access. The agent always asks the person before such a move.
 """
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+import hashlib
+import json
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
+
+from sqlalchemy.exc import IntegrityError
 
 from app.module.knowledge.domain.path_domain import (
     InvalidPathValueError,
@@ -33,9 +47,13 @@ from app.module.knowledge.domain.trash_domain import is_under
 from app.module.knowledge.exception.domain_error import (
     FileMoveRefusedError,
     InvalidPathError,
+    MoveBusyError,
+    TreePathConflictError,
 )
 from app.module.knowledge.model.file_model import FileModel
+from app.module.knowledge.model.file_share_model import FileShareModel
 from app.module.knowledge.model.folder_model import FolderModel
+from app.module.knowledge.protocol.account_directory_protocol import AccountDirectoryProtocol
 from app.module.knowledge.protocol.file_share_repository_protocol import (
     FileShareRepositoryProtocol,
 )
@@ -62,6 +80,9 @@ class _Plan:
     merge_into: str | None
     target_folders: dict[str, FolderModel]
     folders_to_create: list[str]
+    access_gained: tuple[str, ...] = ()
+    access_lost: tuple[str, ...] = ()
+    fingerprint: str = ""
 
 
 class FileMoveService:
@@ -72,40 +93,78 @@ class FileMoveService:
         *,
         files: FileService,
         shares: FileShareRepositoryProtocol,
+        directory: AccountDirectoryProtocol | None = None,
         max_files: int | None = None,
     ) -> None:
         self.files = files
         self.file_repository = files.file_repository
         self.folder_repository = files.folder_repository
         self.shares = shares
+        self.directory = directory
         self.max_files = max_files if max_files is not None else MOVE_MAX_FILES
 
     async def preview(self, from_path: str, to_path: str) -> FileMoveResultSchema:
         """What :meth:`move` would do, or the refusal it would raise; changes nothing."""
-        plan = await self._plan(from_path, to_path)
+        plan = await self._plan(from_path, to_path, lock=False)
         return self._result(plan, created=plan.folders_to_create)
 
     async def move(self, from_path: str, to_path: str) -> FileMoveResultSchema:
         """Move a file or a whole folder; refusals raise :class:`FileMoveRefusedError`."""
-        plan = await self._plan(from_path, to_path)
-        if plan.kind == "file":
-            assert plan.file is not None
-            await self.files.move_file(plan.file.id, path=plan.target)
-        elif plan.merge_into is None:
-            await self.files.move_folder(plan.source, target_path=plan.target)
-        else:
-            await self._merge(plan)
+        plan = await self._plan(from_path, to_path, lock=True)
+        try:
+            if plan.kind == "file":
+                assert plan.file is not None
+                await self.files.move_file(plan.file.id, path=plan.target)
+            elif plan.merge_into is None:
+                await self.files.move_folder(plan.source, target_path=plan.target)
+            else:
+                await self._merge(plan)
+        except (IntegrityError, TreePathConflictError) as exc:
+            # A name taken between the checks and the write (a concurrent
+            # upload or restore): the unique index refused it, nothing moved.
+            raise FileMoveRefusedError(
+                "move_name_taken",
+                f"A name in {plan.target} was taken while the move ran; files are never "
+                "overwritten, so nothing was moved.",
+                paths=(plan.target,),
+            ) from exc
+        except MoveBusyError as exc:  # pragma: no cover - checked under the same lock
+            raise _busy(exc) from exc
         return self._result(plan, created=plan.folders_to_create)
 
     # ------------------------------------------------------------------ plan
 
-    async def _plan(self, from_path: str, to_path: str) -> _Plan:
+    async def _plan(self, from_path: str, to_path: str, *, lock: bool) -> _Plan:
         source = _directory(from_path, "from_path")
         target = _directory(to_path, "to_path")
         if source == "/":
             raise FileMoveRefusedError(
                 "move_root", "The top of the File Library ('/') cannot be moved."
             )
+        if lock:
+            # Before any row lock: no job can be queued while the move decides.
+            await self.files.lock_tree_for_move()
+        plan = await self._plan_item(source, target)
+        try:
+            if plan.kind == "file":
+                await self.files.refuse_busy_move(
+                    files=[plan.source, plan.target, *plan.folders_to_create], lock=False
+                )
+            else:
+                await self.files.refuse_busy_move(
+                    files=plan.folders_to_create, folders=[plan.source, plan.target], lock=False
+                )
+        except MoveBusyError as exc:
+            raise _busy(exc) from exc
+        gained, lost = await self._access_changes(plan)
+        return replace(
+            plan,
+            access_gained=await self._names(gained),
+            access_lost=await self._names(lost),
+            fingerprint=_fingerprint(plan, gained, lost),
+        )
+
+    async def _plan_item(self, source: str, target: str) -> _Plan:
         folder = await self.folder_repository.get_by_path(source)
         if folder is not None:
             return await self._plan_folder(folder, target)
@@ -195,6 +254,15 @@ class FileMoveService:
                 paths=(target,),
             )
         existing = await self.folder_repository.get_by_path(target)
+        # Count before locking: a folder above the limit is refused without
+        # locking thousands of rows first.
+        counted = await self.file_repository.count_current_under(source)
+        if counted > self.max_files:
+            raise FileMoveRefusedError(
+                "move_too_large",
+                f"{source} holds {counted} files; one move carries at most "
+                f"{self.max_files}. Move its subfolders one at a time.",
+            )
         locked_paths = [source] if existing is None else [source, target]
         # Files first, then folders: the File Library's lock order.
         locked_files = await self.file_repository.list_current_for_update(
@@ -303,6 +371,46 @@ class FileMoveService:
             missing.append(path)
         return missing
 
+    # ------------------------------------------------------------------ access
+
+    async def _access_changes(self, plan: _Plan) -> tuple[set[int], set[int]]:
+        """Recipients who can read a moved item only after, and only before, the move.
+
+        A folder share covers its folder and everything inside it. A share of
+        a folder that moves along keeps covering the same items (its path
+        follows the folder), and a file share follows the file by id, so only
+        shares of folders around the source or the destination change access.
+        """
+        shares = await self.shares.list_folder_shares()
+        if not shares:
+            return set(), set()
+        moving = {folder.id: new_path for folder, new_path in plan.folders}
+        items: list[tuple[str, str]] = [(_old_path(file, plan), new) for file, new in plan.files]
+        items.extend((folder.path, new) for folder, new in plan.folders)
+        gained: set[int] = set()
+        lost: set[int] = set()
+        for old, new in items:
+            before = _covering(shares, old, {})
+            after = _covering(shares, new, moving)
+            gained |= after - before
+            lost |= before - after
+        return gained, lost
+
+    async def _names(self, user_ids: Iterable[int]) -> tuple[str, ...]:
+        """Display names (never emails) of the active accounts among ``user_ids``."""
+        ids = sorted(set(user_ids))
+        if not ids:
+            return ()
+        if self.directory is None:
+            return tuple(f"account {user_id}" for user_id in ids)
+        accounts = await self.directory.get_many(ids)
+        return tuple(
+            sorted(
+                (ref.display_name or ref.username for ref in accounts.values()),
+                key=str.casefold,
+            )
+        )
+
     # ------------------------------------------------------------------ merge
 
     async def _merge(self, plan: _Plan) -> None:
@@ -330,6 +438,8 @@ class FileMoveService:
             # shares, and the stored original stay attached to the same row.
             file.raw_file_path = new_path
             file.updated_at = now
+        # A unique-index refusal here (a name taken since the checks) reaches
+        # ``move`` as IntegrityError and becomes ``move_name_taken``.
         await self.file_repository.flush()
         await self.folder_repository.delete_many(merged_away)
         await self.files.bump_index_version()
@@ -352,7 +462,43 @@ class FileMoveService:
                 for file, new in listed
             ],
             files_truncated=len(plan.files) > len(listed),
+            access_gained=list(plan.access_gained),
+            access_lost=list(plan.access_lost),
+            fingerprint=plan.fingerprint,
         )
+
+
+def _busy(exc: MoveBusyError) -> FileMoveRefusedError:
+    return FileMoveRefusedError("move_busy", str(exc), paths=exc.paths)
+
+
+def _covering(shares: Sequence[FileShareModel], path: str, moved: dict[int, str]) -> set[int]:
+    """Recipients of the folder shares that cover ``path`` (``moved``: new folder paths)."""
+    recipients: set[int] = set()
+    for share in shares:
+        root = moved.get(share.folder_id or 0, share.folder_path)
+        if root is not None and (path == root or is_under(path, root)):
+            recipients.add(share.recipient_user_id)
+    return recipients
+
+
+def _fingerprint(plan: _Plan, gained: set[int], lost: set[int]) -> str:
+    """A digest of the rows a move covers, their newest change, and the access changes."""
+    stamps = [file.updated_at for file, _new in plan.files]
+    stamps.extend(folder.updated_at for folder, _new in plan.folders)
+    payload = {
+        "kind": plan.kind,
+        "source": plan.source,
+        "target": plan.target,
+        "merge_into": plan.merge_into,
+        "files": sorted(file.id for file, _new in plan.files),
+        "folders": sorted(folder.id for folder, _new in plan.folders),
+        "newest": max(stamps).isoformat() if stamps else None,
+        "gained": sorted(gained),
+        "lost": sorted(lost),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()[:32]
 
 
 def _old_path(file: FileModel, plan: _Plan) -> str:

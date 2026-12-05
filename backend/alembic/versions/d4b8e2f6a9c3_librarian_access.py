@@ -1,7 +1,7 @@
 """librarian access: per-account "ask before" switches for library changes
 
 Revision ID: d4b8e2f6a9c3
-Revises: c3f7a9d2e5b8
+Revises: a3d7e1c9b5f2
 Create Date: 2026-12-05 18:00:00.000000
 
 Migration decisions:
@@ -16,8 +16,16 @@ Migration decisions:
   are personal settings, not global configuration.
 - ``user_id`` is the primary key and cascades with the account, like the other
   personal profile rows.
-- Downgrade drops the table; the switches are lost and every change is
-  automatic again, which is the pre-upgrade behaviour.
+- ``file_ingest_job`` gains the publish fence of moves: ``base_file_id``
+  (the current file at the job's path when it was enqueued, NULL when the
+  path was free) and ``base_known`` (``false`` by default, so jobs written
+  before this revision are not checked). A worker publishes an upload or a
+  text job only while that is still the current file at the path; otherwise
+  the job fails with ``ingest_target_changed`` instead of hiding a file that
+  was moved onto or away from the path. No foreign key: the fence compares
+  ids and must not stop a later purge of that version.
+- Downgrade drops the table and the two job columns; the switches are lost
+  and every change is automatic again, which is the pre-upgrade behaviour.
 """
 
 from collections.abc import Sequence
@@ -27,7 +35,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "d4b8e2f6a9c3"
-down_revision: str | Sequence[str] | None = "c3f7a9d2e5b8"
+down_revision: str | Sequence[str] | None = "a3d7e1c9b5f2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -60,6 +68,11 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("user_id", name=op.f("pk_librarian_access")),
     )
+    op.add_column("file_ingest_job", sa.Column("base_file_id", sa.BigInteger(), nullable=True))
+    op.add_column(
+        "file_ingest_job",
+        sa.Column("base_known", sa.Boolean(), server_default=sa.text("false"), nullable=False),
+    )
     op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON librarian_access TO {APP_ROLE}")
     op.execute("ALTER TABLE librarian_access ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE librarian_access FORCE ROW LEVEL SECURITY")
@@ -72,3 +85,5 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("DROP POLICY IF EXISTS librarian_access_owner ON librarian_access")
     op.drop_table("librarian_access")
+    op.drop_column("file_ingest_job", "base_known")
+    op.drop_column("file_ingest_job", "base_file_id")

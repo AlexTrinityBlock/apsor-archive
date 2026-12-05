@@ -15,8 +15,10 @@ from app.module.agent.protocol.tool_service_protocol import AgentToolServices
 from app.module.knowledge.schema.file_schema import FileMoveResultSchema
 
 MOVE_NOTE = (
-    "Only paths changed: file ids, versions, citations, and shares are the same, so "
-    "keep using these ids."
+    "Only paths changed: the file ids stay the same, so keep using them; citations, "
+    "links, and shares follow the ids. Older versions of a file keep the path they "
+    "had. Items already in the paper basket keep their old paths: restoring one puts "
+    "it back there and recreates the folders it needs."
 )
 # Moved files the chat card keeps (the model sees every listed line).
 CARD_FILES = 20
@@ -49,6 +51,10 @@ def move_result(result: FileMoveResultSchema) -> tuple[str, dict[str, Any], None
         values["created_folders"] = len(result.created_folders)
     if result.files_truncated:
         values["files_listed"] = len(result.files)
+    if result.access_gained:
+        values["access_gained"] = ", ".join(result.access_gained)
+    if result.access_lost:
+        values["access_lost"] = ", ".join(result.access_lost)
     lines = "\n".join(f"file:{item.file_id} {item.to_path}" for item in result.files)
     content = f"<move{attributes(values)}>"
     if lines:
@@ -69,6 +75,8 @@ def move_result(result: FileMoveResultSchema) -> tuple[str, dict[str, Any], None
         "merge_into": result.merge_into,
         "created_folders": result.created_folders[:CARD_CREATED],
         "created_folder_count": len(result.created_folders),
+        "access_gained": result.access_gained,
+        "access_lost": result.access_lost,
         "files": [
             {"file_id": item.file_id, "from_path": item.from_path, "to_path": item.to_path}
             for item in result.files[:CARD_FILES]

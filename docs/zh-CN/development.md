@@ -336,12 +336,16 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
   提示词、`compaction_max_output_tokens` 2,600、`agent_max_output_tokens`
   64,000）和检查恢复每一列，并在需要时把已存储的阈值降到 999,000，让恢复的
   “阈值低于窗口”检查成立。
-- `d4b8e2f6a9c3`（当前 head，“馆员权限”）创建私有的 `librarian_access`
+- `d4b8e2f6a9c3`（当前 head，“馆员权限”；它接在分块字符范围
+  `a3d7e1c9b5f2` 之后）创建私有的 `librarian_access`
   表：每个账号最多一行（`user_id` 为主键，随账号一并删除），包含
   `ask_before_write`、`ask_before_move` 和 `ask_before_trash`（默认均为
   `false`）以及 `updated_at`。它受强制 RLS 保护、仅所有者可见
   （`librarian_access_owner`），并授权给 `apsor_app`；不回填任何行，因为
-  没有行就代表每个开关都关闭。降级会删除该表，恢复自动执行的行为。
+  没有行就代表每个开关都关闭。它也为 `file_ingest_job` 加上移动的发布防护：
+  `base_file_id`（任务排入时该路径上的当前文件，路径空着时为 NULL；没有外键）和
+  `base_known`（默认 `false`，因此较旧的任务不受检查）。降级会删除该表和这两个
+  列，恢复自动执行的行为。
 
 更早的时候，`e7a1c4b9d2f6` 创建了单例 `agent_config` 表并预置了
 第 `1` 行。集成测试套件在一次性 PostgreSQL 数据库上运行迁移链，

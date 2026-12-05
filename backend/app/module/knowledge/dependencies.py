@@ -1530,6 +1530,7 @@ def build_file_move_service(
     return FileMoveService(
         files=file_service,
         shares=FileShareRepository(session, user_id),
+        directory=AuthAccountDirectory(session),
     )
 
 

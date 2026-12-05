@@ -99,7 +99,23 @@ describe("file approval previews", () => {
       folders: 3,
       mergeInto: "/Photos/2024/Trip",
       foldersToCreate: ["/Photos/2024"],
+      accessGained: [],
+      accessLost: [],
     });
+  });
+
+  test("reads who gains and loses access through a shared folder", () => {
+    const preview = readMovePreview(
+      approval("move_file_directory", {
+        kind: "file",
+        from_path: "/Inbox/a.md",
+        to_path: "/Shared/a.md",
+        access_gained: ["Bob Lee", 7],
+        access_lost: ["Ada"],
+      }),
+    );
+    expect(preview.accessGained).toEqual(["Bob Lee"]);
+    expect(preview.accessLost).toEqual(["Ada"]);
   });
 
   test("reads a basket delete and a restore", () => {

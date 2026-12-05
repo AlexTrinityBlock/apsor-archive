@@ -1075,7 +1075,27 @@ depth.
   its share (`move_shared_folder_merge`), and a tree of more than 10,000 files
   (`move_too_large`: move its subfolders one at a time).
 - One move is one transaction, locked in the File library's order (files, then
-  folders), so it never leaves a partial tree behind.
+  folders), so it never leaves a partial tree behind. A unique-name race at
+  write time is reported as `move_name_taken` too.
+- A move never races the ingestion queue. While an upload, a `text_edit`, or a
+  re-ingest is queued or running for the moved file, for anything inside a
+  moved folder, or for the destination, the move is refused with `move_busy`
+  (naming the paths); try again when the job is done. The File library's own
+  move and rename refuse the same way (`409 move_busy`). Every enqueue holds a
+  per-account file-tree lock shared and every move holds it exclusive, and an
+  upload or text job records the file that was current at its path when it was
+  queued: if a different file is current there when the job publishes (one was
+  moved onto the path, or the file moved away), the job fails with
+  `ingest_target_changed` and the moved file stays where it is.
+- A move into or out of a shared folder changes who can see the files. Such a
+  move always waits for your approval, whatever **Ask before moving files**
+  says, and the card names the accounts (display names) that will be able to
+  see them and those that will no longer see them. A share of the moved file
+  or folder itself follows it and changes nothing.
+- Only paths change: file ids stay the same, and older versions of a moved file
+  keep the path they had. Items already in the paper basket keep their
+  original paths, so restoring one from a folder that has since moved puts it
+  back at the old path and recreates the folders it needs.
 
 The result gives the counts and lists the moved files as `file:<id> <new path>`
 lines (capped at 50; the counts always cover every file). The chat shows a Move
@@ -1113,6 +1133,14 @@ continues. The switches are read when each call is about to run, so a change
 applies to the next file change even in a reply already under way; an approval
 already waiting keeps waiting. A call that reaches execution unapproved while
 its switch is on is refused with `approval_required`, naming the setting.
+
+Each card also carries a fingerprint of what it covers: the file ids, the
+counts, and the newest change for a move or a basket change, and for a write
+whether it creates or edits and which version. When you approve, the call
+recomputes it first; if anything changed in between, it is refused with
+`approval_stale` and nothing changes. A `text_edit` whose path still has an
+earlier job queued or running fails with its busy error before asking, and a
+move that changes who can see files asks even with its switch off.
 
 | Method | Path | Purpose |
 |---|---|---|

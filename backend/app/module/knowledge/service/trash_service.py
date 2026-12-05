@@ -22,6 +22,8 @@ nobody references any more; ``TrashPurgeService`` deletes those bytes after the
 transaction commits.
 """
 
+import hashlib
+import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
@@ -67,6 +69,7 @@ from app.module.knowledge.exception.domain_error import (
 )
 from app.module.knowledge.model.chunk_model import SOURCE_FILE
 from app.module.knowledge.model.file_model import FileModel
+from app.module.knowledge.model.folder_model import FolderModel
 from app.module.knowledge.model.trash_entry_model import (
     DELETED_BY_AGENT,
     TRASH_KIND_FILE,
@@ -117,6 +120,9 @@ class TrashMoveOutcome:
     deleted_file_ids: list[int]
     deleted_folder_paths: list[str]
     deleted_folders: int
+    # A digest of the rows the move covered and their newest change before it
+    # (an approval compares it before the approved change runs).
+    fingerprint: str = ""
 
 
 @dataclass(frozen=True)
@@ -169,8 +175,13 @@ class TrashService:
         self.folders = folder_repository
         self.chunks = chunk_repository
         self.cache = cache
+        # True inside :meth:`dry_run`: the change is rolled back, so the
+        # search cache keeps its version.
+        self._dry_run = False
 
     async def _bump_index_version(self) -> None:
+        if self._dry_run:
+            return
         await self.cache.bump_version(user_version_scope(self.user_id))
 
     @staticmethod
@@ -230,6 +241,7 @@ class TrashService:
             if path not in found_paths:
                 raise PathNotFoundError(path)
 
+        fingerprint = _move_fingerprint(files, folders, unique_file_ids, top_level)
         now = utcnow()
         created: list[TrashEntryModel] = []
         claimed: set[int] = set()
@@ -294,6 +306,7 @@ class TrashService:
             deleted_file_ids=deleted_file_ids,
             deleted_folder_paths=top_level,
             deleted_folders=len(folders),
+            fingerprint=fingerprint,
         )
 
     @staticmethod
@@ -353,9 +366,13 @@ class TrashService:
         computed by the same code that will run it, and nothing is kept. A
         change that would fail raises the same error it raises for real.
         """
-        async with self.trash.savepoint() as savepoint:
-            result = await operation()
-            await savepoint.rollback()
+        self._dry_run = True
+        try:
+            async with self.trash.savepoint() as savepoint:
+                result = await operation()
+                await savepoint.rollback()
+        finally:
+            self._dry_run = False
         return result
 
     # ------------------------------------------------------------------ read
@@ -940,3 +957,24 @@ class TrashPurgeService:
             deleted_files=plan.deleted_files,
             remaining_entries=plan.remaining_entries,
         )
+
+
+def _move_fingerprint(
+    files: Sequence[FileModel],
+    folders: Sequence[FolderModel],
+    file_ids: Sequence[int],
+    folder_paths: Sequence[str],
+) -> str:
+    """A digest of what one move to the basket covers: ids, counts, newest change."""
+    stamps = [file.updated_at for file in files]
+    stamps.extend(folder.updated_at for folder in folders)
+    payload = {
+        "selected_files": sorted(file_ids),
+        "selected_folders": sorted(folder_paths),
+        "files": sorted(file.id for file in files),
+        "folders": len(folders),
+        "max_folder_id": max((folder.id for folder in folders), default=None),
+        "newest": max(stamps).isoformat() if stamps else None,
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()[:32]

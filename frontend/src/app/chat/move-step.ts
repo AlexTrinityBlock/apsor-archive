@@ -27,6 +27,8 @@ const REFUSAL_LINES: Readonly<Record<string, TranslationKey>> = {
   move_extension_change: "chat.moveStep.extensionChange",
   move_shared_folder_merge: "chat.moveStep.sharedMerge",
   move_too_large: "chat.moveStep.tooLarge",
+  move_busy: "chat.moveStep.busy",
+  approval_stale: "chat.moveStep.stale",
 };
 
 const NAME_TAKEN = "move_name_taken";
@@ -61,6 +63,9 @@ export interface MoveStepContent {
   readonly collisions: readonly string[];
   /** Every taken name; `collisions` lists the first ones. */
   readonly collisionCount: number;
+  /** Accounts that can see the files now, or no longer, through a shared folder. */
+  readonly accessGained: readonly string[];
+  readonly accessLost: readonly string[];
 }
 
 function strings(value: unknown): string[] {
@@ -85,6 +90,8 @@ export function readMoveStep(args: JsonRecord | null, data: JsonRecord | null): 
     createdFolderCount: Math.max(numberValue(data?.created_folder_count) ?? 0, created.length),
     collisions,
     collisionCount: Math.max(numberValue(data?.collision_count) ?? 0, collisions.length),
+    accessGained: strings(data?.access_gained),
+    accessLost: strings(data?.access_lost),
   };
 }
 

@@ -6,7 +6,10 @@ collision refusal, the refusals, shares following moved rows), ``trash``
 delete by ``file_id`` or ``path``, the per-account Librarian access switches
 (API, owner-only RLS), the approval flow they drive (dry-run previews, doomed
 calls that never ask, approve, decline), and ``text_edit`` creating every
-missing folder of a deep path end to end.
+missing folder of a deep path end to end. Also: moves against the ingestion
+queue (``move_busy``, the ``ingest_target_changed`` publish fence, a parallel
+edit and move), moves that change who can see files (always asked, accounts
+named), and stale approvals (``approval_stale``).
 """
 
 import asyncio
@@ -37,6 +40,7 @@ from app.module.agent.test.fake_chat_generator import (
     FakeChatGenerator,
     text_result,
     tool_call_result,
+    tool_calls_result,
 )
 from tests.conftest import UserClient, rls_connection
 from tests.helpers import create_text
@@ -526,3 +530,365 @@ def test_text_edit_creates_every_missing_folder_of_a_deep_path(client: TestClien
     [result] = _results(body, "text_edit")
     assert result["status"] == "ok" and result["action"] == "created", result
     assert {"/A", "/A/B", "/A/B/C", "/A/B/C/D", "/A/B/C/D/note.md"} <= _paths(client)
+
+
+# --- moves and the ingestion queue ------------------------------------------------------------
+
+
+def _queue_text(client: TestClient, path: str, content: str = "queued text") -> int:
+    queued = client.post("/api/v1/files/text/async", json={"path": path, "content": content})
+    assert queued.status_code == 202, queued.text
+    return int(queued.json()["id"])
+
+
+def _job(client: TestClient, job_id: int) -> dict[str, Any]:
+    response = client.get(f"/api/v1/files/ingest-jobs/{job_id}")
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def _drain(client: TestClient) -> None:
+    while client.portal.call(client.app.state.ingest_worker.run_once):  # type: ignore[attr-defined]
+        pass
+
+
+def test_a_move_onto_a_queued_path_is_busy_for_the_librarian_and_the_library(
+    client: TestClient,
+) -> None:
+    file_id = _text(client, "/Old/b.md")
+    job_id = _queue_text(client, "/New/b.md")
+    before = _paths(client)
+    result = _move(client, "/Old/b.md", "/New/b.md")
+    assert result["status"] == "error" and result["error_code"] == "move_busy", result
+    assert "/New/b.md" in result["detail"]
+    # The File Library's own move refuses the same way.
+    moved = client.post(f"/api/v1/files/{file_id}/move", json={"path": "/New/b.md"})
+    assert moved.status_code == 409 and moved.json()["error"] == "move_busy"
+    renamed = client.post(f"/api/v1/files/{file_id}/rename", json={"file_name": "b.md"})
+    assert renamed.status_code == 200  # same path: nothing to refuse
+    assert _paths(client) == before
+    _drain(client)
+    assert _job(client, job_id)["status"] == "ready"
+    assert client.get(f"/api/v1/files/{file_id}").json()["raw_file_path"] == "/Old/b.md"
+
+
+def test_a_folder_with_a_queued_edit_inside_cannot_move_away(client: TestClient) -> None:
+    _text(client, "/Proj/a.md")
+    job_id = _queue_text(client, "/Proj/a.md", "a newer text")
+    before = _paths(client)
+    result = _move(client, "/Proj", "/Done/Proj")
+    assert result["error_code"] == "move_busy" and result["paths"] == ["/Proj/a.md"], result
+    folder = client.post("/api/v1/folders/move", json={"path": "/Proj", "target_path": "/Done"})
+    assert folder.status_code == 409 and folder.json()["error"] == "move_busy"
+    renamed = client.post("/api/v1/folders/rename", json={"path": "/Proj", "new_name": "Other"})
+    assert renamed.status_code == 409 and renamed.json()["error"] == "move_busy"
+    assert _paths(client) == before
+    _drain(client)
+    assert _job(client, job_id)["status"] == "ready"
+    # Once the job is done the folder moves.
+    assert _move(client, "/Proj", "/Done/Proj")["status"] == "ok"
+
+
+def test_a_job_never_publishes_over_a_moved_file(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The publish fence, with the move check switched off to stage the race."""
+    from app.module.knowledge.service.file_service import FileService
+
+    async def no_check(self: FileService, **_kwargs: Any) -> None:
+        return None
+
+    edited = _text(client, "/Proj/a.md")
+    moved_onto = _text(client, "/Old/b.md")
+    edit_job = _queue_text(client, "/Proj/a.md", "an edit of the old place")
+    onto_job = _queue_text(client, "/New/b.md", "a new file at a free path")
+    monkeypatch.setattr(FileService, "refuse_busy_move", no_check)
+    assert _move(client, "/Proj", "/Done/Proj")["status"] == "ok"
+    assert _move(client, "/Old/b.md", "/New/b.md")["status"] == "ok"
+    _drain(client)
+    for job_id in (edit_job, onto_job):
+        job = _job(client, job_id)
+        assert job["status"] == "failed" and job["error_code"] == "ingest_target_changed", job
+    # Both moved files are still current at their new paths, and nothing
+    # appeared at the old one.
+    assert client.get(f"/api/v1/files/{edited}").json()["raw_file_path"] == "/Done/Proj/a.md"
+    assert client.get(f"/api/v1/files/{edited}").json()["is_current"] is True
+    assert client.get(f"/api/v1/files/{moved_onto}").json()["raw_file_path"] == "/New/b.md"
+    assert client.get(f"/api/v1/files/{moved_onto}").json()["is_current"] is True
+    assert "/Proj/a.md" not in _paths(client)
+
+
+def test_parallel_text_edit_and_move_never_lose_the_edit(client: TestClient) -> None:
+    state = client.app.state
+
+    async def drain(_seconds: float) -> None:
+        await state.ingest_worker.run_once()
+
+    state.text_edit_sleep = drain
+    file_id = _text(client, "/P/a.md", "original")
+    body = _turn(
+        client,
+        [
+            # One assistant message: the two calls run at the same time.
+            tool_calls_result(
+                [
+                    (
+                        "text_edit",
+                        {"path": "/P/a.md", "old_str": "original", "new_str": "EDITED"},
+                    ),
+                    ("move_file_directory", {"from_path": "/P", "to_path": "/Q"}),
+                ],
+                call_ids=["c-edit", "c-move"],
+            ),
+            text_result("Done."),
+        ],
+    )
+    [edit] = _results(body, "text_edit")
+    [move] = _results(body, "move_file_directory")
+    _drain(client)
+    assert move["status"] == "ok" or move["error_code"] == "move_busy", move
+    paths = _paths(client)
+    assert ("/P/a.md" in paths) != ("/Q/a.md" in paths)
+    folder = "/Q" if "/Q/a.md" in paths else "/P"
+    listing = client.get("/api/v1/paths", params={"path": folder}).json()["files"]
+    current_id = next(item["file_id"] for item in listing if item["file_name"] == "a.md")
+    current = client.get(f"/api/v1/files/{current_id}").json()
+    if edit["status"] == "ok":
+        # The edit was published as a new version wherever the file is now.
+        assert current["version"] == 2 and current["id"] != file_id
+    else:
+        # The move came first: the edit found no file at the old path.
+        assert move["status"] == "ok" and current["id"] == file_id, edit
+        assert edit["error_code"] == "text_edit_file_not_found_error", edit
+    failed = client.get("/api/v1/files/ingest-jobs", params={"limit": 20}).json()["jobs"]
+    assert all(job["status"] == "ready" for job in failed), failed
+
+
+def test_a_merge_that_loses_a_name_race_is_name_taken(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    from app.module.knowledge.service.file_move_service import FileMoveService
+
+    async def raced(self: FileMoveService, _plan: Any) -> None:
+        raise IntegrityError("UPDATE file", {}, Exception("uq_file_current_path"))
+
+    monkeypatch.setattr(FileMoveService, "_merge", raced)
+    _text(client, "/New/a.md")
+    _text(client, "/Old/keep.md")
+    result = _move(client, "/New", "/Old")
+    assert result["status"] == "error" and result["error_code"] == "move_name_taken"
+
+
+def test_a_too_large_tree_is_counted_before_any_row_is_locked(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.module.knowledge.repository.file_repository import FileRepository
+    from app.module.knowledge.service import file_move_service
+
+    async def no_locks(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("rows were locked before counting")
+
+    _text(client, "/Big/a.md")
+    _text(client, "/Big/b.md")
+    monkeypatch.setattr(file_move_service, "MOVE_MAX_FILES", 1)
+    monkeypatch.setattr(FileRepository, "list_current_for_update", no_locks)
+    assert _move(client, "/Big", "/Huge")["error_code"] == "move_too_large"
+
+
+# --- moves that change who can see files -----------------------------------------------------
+
+
+def test_a_move_that_changes_access_always_asks_and_names_the_accounts(
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    alice = user_client_factory("alice")
+    bob = user_client_factory("bob", display_name="Bob Lee")
+    _text(alice.client, "/Shared/inside.md")
+    _text(alice.client, "/Inbox/a.md")
+    _text(alice.client, "/Trip/day.md")
+    for folder in ("/Shared", "/Trip"):
+        shared = alice.client.post(
+            "/api/v1/shares", json={"folder_path": folder, "recipient_user_id": bob.user_id}
+        )
+        assert shared.status_code == 201, shared.text
+    # Every switch is off, yet a move into a shared folder asks.
+    body = _turn(
+        alice.client,
+        [
+            tool_call_result(
+                "move_file_directory", {"from_path": "/Inbox/a.md", "to_path": "/Shared/a.md"}
+            ),
+            text_result("Waiting."),
+        ],
+    )
+    [approval] = body["pending_approvals"]
+    preview = approval["preview"]
+    assert preview["changes_access"] is True and preview["access_gained"] == ["Bob Lee"]
+    assert preview["access_lost"] == [] and "who can see" in preview["risk"]
+    assert "bob@" not in str(preview)
+    assert "/Inbox/a.md" in _paths(alice.client)
+    approved = alice.client.post(
+        f"{APPROVALS}/{approval['id']}/approve", headers={"Accept": "application/json"}
+    )
+    result = approved.json()["tool_results"][0]["data"]
+    assert result["status"] == "ok" and result["access_gained"] == ["Bob Lee"]
+    # Moving out of the shared folder asks too, naming who loses access.
+    body = _turn(
+        alice.client,
+        [
+            tool_call_result(
+                "move_file_directory", {"from_path": "/Shared/inside.md", "to_path": "/Mine/x.md"}
+            ),
+            text_result("Waiting."),
+        ],
+    )
+    [approval] = body["pending_approvals"]
+    assert approval["preview"]["access_lost"] == ["Bob Lee"]
+    # A shared folder that moves whole keeps its share: no question.
+    moved = _move(alice.client, "/Trip", "/Travel/Trip")
+    assert moved["status"] == "ok" and moved["access_gained"] == [] == moved["access_lost"]
+
+
+def test_an_unapproved_move_that_changes_access_is_refused() -> None:
+    planned = SimpleNamespace(access_gained=["Bob"], access_lost=[], fingerprint="x")
+    calls: list[str] = []
+
+    class _Mover:
+        async def preview(self, from_path: str, to_path: str) -> Any:
+            return planned
+
+        async def move(self, from_path: str, to_path: str) -> Any:
+            calls.append(from_path)
+            raise AssertionError("must not run")
+
+    @asynccontextmanager
+    async def scope() -> Any:
+        yield SimpleNamespace(mover=_Mover())
+
+    registry = AgentToolRegistry(scope)
+    arguments = {"from_path": "/a.md", "to_path": "/Shared/a.md"}
+    assert asyncio.run(registry.call_needs_approval("move_file_directory", arguments)) is True
+    outcome = asyncio.run(
+        registry.execute("move_file_directory", arguments, call_id="c", max_chars=12_000)
+    )
+    assert outcome.error_code == "approval_required" and calls == []
+
+
+# --- stale approvals --------------------------------------------------------------------------
+
+
+def _approve(client: TestClient, approval_id: int) -> dict[str, Any]:
+    response = client.post(
+        f"{APPROVALS}/{approval_id}/approve", headers={"Accept": "application/json"}
+    )
+    assert response.status_code == 200, response.text
+    data: dict[str, Any] = response.json()["tool_results"][0]["data"]
+    return data
+
+
+def test_an_approval_is_stale_when_the_moved_folder_changed(client: TestClient) -> None:
+    _text(client, "/Inbox/a.md")
+    _ask(client, ask_before_move=True)
+    body = _turn(
+        client,
+        [
+            tool_call_result("move_file_directory", {"from_path": "/Inbox", "to_path": "/Box"}),
+            text_result("Waiting."),
+        ],
+    )
+    [approval] = body["pending_approvals"]
+    assert approval["preview"]["fingerprint"]
+    _text(client, "/Inbox/late.md")
+    result = _approve(client, approval["id"])
+    assert result["status"] == "error" and result["error_code"] == "approval_stale", result
+    assert {"/Inbox/a.md", "/Inbox/late.md"} <= _paths(client)
+    assert "/Box" not in _paths(client)
+
+
+def test_a_write_approval_is_stale_when_the_file_got_a_new_version(client: TestClient) -> None:
+    file_id = _text(client, "/Notes/plan.md", "alpha")
+    _ask(client, ask_before_write=True)
+    body = _turn(
+        client,
+        [
+            tool_call_result(
+                "text_edit", {"path": "/Notes/plan.md", "old_str": "alpha", "new_str": "beta"}
+            ),
+            text_result("Waiting."),
+        ],
+    )
+    [approval] = body["pending_approvals"]
+    newer = client.put(
+        f"/api/v1/files/{file_id}/content",
+        json={"content": "alpha, edited by hand. A note kept.", "expected_version": 1},
+    )
+    assert newer.status_code == 200, newer.text
+    result = _approve(client, approval["id"])
+    assert result["error_code"] == "approval_stale", result
+
+
+def test_a_basket_approval_is_stale_when_the_folder_changed(client: TestClient) -> None:
+    _text(client, "/Desk/a.md")
+    _ask(client, ask_before_trash=True)
+    body = _turn(
+        client,
+        [
+            tool_call_result("trash", {"action": "delete", "path": "/Desk"}),
+            text_result("Waiting."),
+        ],
+    )
+    [approval] = body["pending_approvals"]
+    _text(client, "/Desk/b.md")
+    result = _approve(client, approval["id"])
+    assert result["error_code"] == "approval_stale", result
+    assert {"/Desk/a.md", "/Desk/b.md"} <= _paths(client)
+    assert client.get("/api/v1/trash").json()["entries"] == []
+
+
+# --- previews that would fail fail first --------------------------------------------------------
+
+
+def test_a_busy_write_fails_before_asking(client: TestClient) -> None:
+    _text(client, "/Notes/plan.md", "alpha")
+    _queue_text(client, "/Notes/plan.md", "alpha, queued")
+    _ask(client, ask_before_write=True)
+    body = _turn(
+        client,
+        [
+            tool_call_result(
+                "text_edit", {"path": "/Notes/plan.md", "old_str": "alpha", "new_str": "beta"}
+            ),
+            text_result("Busy."),
+        ],
+    )
+    assert body.get("pending_approvals", []) == []
+    [result] = _results(body, "text_edit")
+    assert result["status"] == "error" and "busy" in result["error_code"], result
+
+
+def test_a_basket_dry_run_keeps_the_search_cache(
+    client: TestClient,
+    root_account: UserClient,
+) -> None:
+    from app.module.knowledge.service.cache_keys import user_version_scope
+
+    _text(client, "/Desk/a.md")
+    _ask(client, ask_before_trash=True)
+    cache = client.app.state.cache  # type: ignore[attr-defined]
+    scope = user_version_scope(root_account.user_id)
+    before = client.portal.call(cache.get_version, scope)
+    body = _turn(
+        client,
+        [
+            tool_call_result("trash", {"action": "delete", "path": "/Desk"}),
+            text_result("Waiting."),
+        ],
+    )
+    assert len(body["pending_approvals"]) == 1
+    assert client.portal.call(cache.get_version, scope) == before

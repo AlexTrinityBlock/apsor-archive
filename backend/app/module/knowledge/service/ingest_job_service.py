@@ -72,6 +72,7 @@ from app.module.knowledge.exception.domain_error import (
     IngestJobNotRetryableError,
     IngestLeaseLostError,
     IngestSourceStaleError,
+    IngestTargetChangedError,
     InvalidPathError,
     KnowledgeError,
     ReservedFileAlreadyPublishedError,
@@ -116,6 +117,7 @@ from app.module.knowledge.schema.file_schema import (
 from app.module.knowledge.service.file_service import (
     ALLOWED_EXTENSIONS,
     FileService,
+    PublishBase,
     ReingestSource,
 )
 from app.shared.byte_stream import (
@@ -150,6 +152,7 @@ _ERROR_CODES: tuple[tuple[type[BaseException], str], ...] = (
     (EmbeddingUsageLimitExceededError, "embedding_usage_limit_exceeded"),
     (FileStorageUnavailableError, "storage_unavailable"),
     (IngestSourceStaleError, "ingest_source_stale"),
+    (IngestTargetChangedError, "ingest_target_changed"),
     (FileContentUnavailableError, "file_content_unavailable"),
     (FileVersionConflictError, "file_version_conflict"),
     (FileNotFoundError, "ingest_payload_missing"),
@@ -323,9 +326,16 @@ class IngestJobService:
         storage_key = self.file_service.new_storage_key(self.user_id, suffix)
         storage_backend = self.file_service.storage_backend
         saved = await self._store_payload_stream(storage_key, chunks, storage_backend)
+        try:
+            base_file_id = await self._enqueue_base(normalized)
+        except Exception:
+            await self._discard_storage(storage_key, storage_backend)
+            raise
         job = FileIngestJobModel(
             user_id=self.user_id,
             source_kind=INGEST_SOURCE_UPLOAD,
+            base_file_id=base_file_id,
+            base_known=True,
             path=normalized,
             storage_key=storage_key,
             storage_backend=storage_backend,
@@ -370,9 +380,16 @@ class IngestJobService:
         )
         storage_backend = self.file_service.storage_backend
         await self._store_payload(storage_key, encoded, storage_backend)
+        try:
+            base_file_id = await self._enqueue_base(normalized)
+        except Exception:
+            await self._discard_storage(storage_key, storage_backend)
+            raise
         job = FileIngestJobModel(
             user_id=self.user_id,
             source_kind=INGEST_SOURCE_TEXT,
+            base_file_id=base_file_id,
+            base_known=True,
             target_file_id=await self.repository.reserve_file_id(),
             chunk_profile=self.file_service.index_profile.profile_key,
             path=normalized,
@@ -410,8 +427,23 @@ class IngestJobService:
         return _to_schema(job) if job is not None else None
 
     async def lock_path(self, path: str) -> None:
-        """Serialize writers of one normalized path until the transaction ends."""
+        """Serialize writers of one normalized path until the transaction ends.
+
+        The owner's file-tree lock is taken shared first, so a move cannot
+        change the path between this writer's read and its enqueue.
+        """
+        await self.repository.lock_tree(exclusive=False)
         await self.repository.lock_path(path)
+
+    async def _enqueue_base(self, path: str) -> int | None:
+        """Hold the tree lock shared and return the current file id at ``path``.
+
+        The id is the job's publish fence (``base_file_id``): the worker
+        publishes only while it is still the current file there.
+        """
+        await self.repository.lock_tree(exclusive=False)
+        current = await self.file_service.file_repository.get_current_by_path(path)
+        return current.id if current is not None else None
 
     async def enqueue_reingest(
         self,
@@ -420,6 +452,9 @@ class IngestJobService:
         expected_version: int,
     ) -> IngestJobSchema:
         """Queue a vision re-extraction that creates a new file version."""
+        # Before the source row is read and locked: a move takes this lock
+        # first and the row locks after it, so the order is the same.
+        await self.repository.lock_tree(exclusive=False)
         source = await self.file_service.get_reingest_source(
             file_id,
             expected_version=expected_version,
@@ -1306,6 +1341,11 @@ class IngestWorker:
                     file_schema.id,
                     expected_current_file_id=expected_current_file_id,
                     staging_token=attempt_token,
+                    expected_base=(
+                        PublishBase(job.base_file_id)
+                        if job.base_known and source is None
+                        else None
+                    ),
                 )
                 ready_job = await IngestJobRepository(session, user_id).get(job_id)
                 if ready_job is not None:

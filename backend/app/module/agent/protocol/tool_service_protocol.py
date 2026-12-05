@@ -102,8 +102,18 @@ class TextEditToolServiceProtocol(Protocol):
 
     async def edit(self, path: str, old_str: str, new_str: str) -> TextEditResultSchema: ...
 
-    async def preview(self, path: str, old_str: str, new_str: str) -> TextEditPreviewSchema:
-        """Decide the call without writing; a doomed call raises its usual error."""
+    async def preview(
+        self,
+        path: str,
+        old_str: str,
+        new_str: str,
+        *,
+        busy_check: bool = True,
+    ) -> TextEditPreviewSchema:
+        """Decide the call without writing; a doomed call raises its usual error.
+
+        With ``busy_check`` a path whose earlier job is still active fails too.
+        """
         ...
 
 

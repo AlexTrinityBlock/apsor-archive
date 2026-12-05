@@ -567,6 +567,29 @@ class IngestSourceStaleError(KnowledgeError):
         super().__init__(f"File {file_id} changed or moved while its re-ingest was running.")
 
 
+class IngestTargetChangedError(KnowledgeError):
+    """Another file became current at a job's path, or the expected one left it."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            f"The file at {path} changed (a file was moved onto or away from this path) "
+            "while this job was queued, so its version was not published. Nothing was "
+            "replaced; upload or edit it again."
+        )
+
+
+class MoveBusyError(KnowledgeError):
+    """A move touches a path that an ingestion job is still writing."""
+
+    def __init__(self, paths: tuple[str, ...]) -> None:
+        self.paths = paths
+        super().__init__(
+            "A file is still being saved or indexed at "
+            + ", ".join(paths)
+            + ", so nothing was moved. Try again when it is ready."
+        )
+
+
 class InvalidModelAssignmentError(KnowledgeError):
     """A submitted endpoint assignment cannot be saved as requested.
 

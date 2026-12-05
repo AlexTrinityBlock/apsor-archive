@@ -333,12 +333,16 @@ PUT／重設、驗證、後續執行使用的執行階段快照、自動與手�
   提示詞、`compaction_max_output_tokens` 2,600、`agent_max_output_tokens`
   64,000）與檢查還原每個欄位，並在需要時把已儲存的門檻降到 999,000，讓還原的
   「門檻低於視窗」檢查成立。
-- `d4b8e2f6a9c3`（目前 head，「館員權限」）建立私有的 `librarian_access`
+- `d4b8e2f6a9c3`（目前 head，「館員權限」；它接在分塊字元範圍
+  `a3d7e1c9b5f2` 之後）建立私有的 `librarian_access`
   資料表：每個帳號最多一列（`user_id` 為主鍵，隨帳號一併刪除），包含
   `ask_before_write`、`ask_before_move` 與 `ask_before_trash`（預設皆為
   `false`）以及 `updated_at`。它受強制 RLS 保護、僅擁有者可見
   （`librarian_access_owner`），並授權給 `apsor_app`；不回填任何資料列，因為
-  沒有資料列就代表每個開關都關閉。降級會移除該資料表，恢復自動執行的行為。
+  沒有資料列就代表每個開關都關閉。它也替 `file_ingest_job` 加上移動的發布防護：
+  `base_file_id`（工作排入時該路徑上的目前檔案，路徑空著時為 NULL；沒有外鍵）與
+  `base_known`（預設 `false`，因此較舊的工作不受檢查）。降級會移除該資料表與這兩個
+  欄位，恢復自動執行的行為。
 
 更早之前，`e7a1c4b9d2f6` 建立了單例 `agent_config` 資料表並植入資料列
 `1`。整合測試套件會在可拋棄的 PostgreSQL 資料庫上執行移轉鏈，因此會

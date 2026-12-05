@@ -20,6 +20,7 @@ import {
 } from "../move-step";
 import type { ToolResultMeta } from "../types";
 import { stringValue } from "../types";
+import { AccessChange } from "./AccessChange";
 import { PathList, PathText, WithSlot } from "./FilePathText";
 import { ToolErrorDetail, ToolFullRecord } from "./ToolFullRecord";
 
@@ -108,6 +109,12 @@ function MovedBody({ content }: { readonly content: MoveStepContent }) {
         </p>
       ) : null}
       <CreatedFolders content={content} />
+      <AccessChange
+        gained={content.accessGained}
+        lost={content.accessLost}
+        gainedKey="chat.moveStep.accessGained"
+        lostKey="chat.moveStep.accessLost"
+      />
       <p className="chat-trash-step__line">
         <Link to={target} className="chat-trash-step__link">
           {t("chat.moveStep.openLibrary")}

@@ -106,6 +106,9 @@ export interface MovePreview {
   readonly folders: number;
   readonly mergeInto: string | null;
   readonly foldersToCreate: readonly string[];
+  /** Accounts (display names) that can see the files only after, or only before, the move. */
+  readonly accessGained: readonly string[];
+  readonly accessLost: readonly string[];
 }
 
 export function readMovePreview(approval: AgentApprovalSchema): MovePreview {
@@ -120,6 +123,8 @@ export function readMovePreview(approval: AgentApprovalSchema): MovePreview {
     folders: numberValue(preview.folders) ?? 0,
     mergeInto: stringValue(preview.merge_into),
     foldersToCreate: strings(preview.folders_to_create),
+    accessGained: strings(preview.access_gained),
+    accessLost: strings(preview.access_lost),
   };
 }
 

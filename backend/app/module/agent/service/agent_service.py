@@ -3151,6 +3151,12 @@ class AgentService:
             # The approved call runs under the conversation's frozen tools
             # version, exactly as it would have in the loop.
             tools_version = await self.repository.frozen_tools_version(approval.conversation_id)
+            # A library change runs only if it still covers what its card
+            # showed (the fingerprint the dry run stored in the preview).
+            fingerprint = _approved_fingerprint(claimed.tool_name, claimed.preview)
+            extra: dict[str, Any] = (
+                {"expected_fingerprint": fingerprint} if fingerprint is not None else {}
+            )
             outcome = await self.tool_registry.execute(
                 call.name,
                 call.arguments,
@@ -3163,6 +3169,7 @@ class AgentService:
                     conversation_id=approval.conversation_id,
                     run_id=run.id,
                 ),
+                **extra,
             )
         else:
             outcome = _rejection_outcome(call.name, approval_id)
@@ -5161,6 +5168,14 @@ def _rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:
         status="error",
         error_code="memory_rejected",
     )
+
+
+def _approved_fingerprint(tool_name: str, preview: object) -> str | None:
+    """The fingerprint an approved library change's card carried, if any."""
+    if tool_name not in FILE_CHANGE_TOOLS or not isinstance(preview, dict):
+        return None
+    value = preview.get("fingerprint")
+    return value if isinstance(value, str) and value else None
 
 
 def _file_change_rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:

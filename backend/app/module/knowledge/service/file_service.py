@@ -119,9 +119,11 @@ from app.module.knowledge.exception.domain_error import (
     FolderCopyTooLargeError,
     FolderDownloadTooLargeError,
     IngestSourceStaleError,
+    IngestTargetChangedError,
     InvalidChunkWindowError,
     InvalidPathError,
     KnowledgeError,
+    MoveBusyError,
     PathNotFoundError,
     ReservedFileAlreadyPublishedError,
     ReservedFileWriteFailedError,
@@ -270,6 +272,17 @@ DOCUMENT_ANALYSIS_PROMPT = (
     "recover it. For plain text files and spreadsheets use_vision must be false. "
     "Do not invent content."
 )
+
+
+@dataclass(frozen=True)
+class PublishBase:
+    """The current file id a job expects at its path when it publishes (``None``: free)."""
+
+    file_id: int | None
+
+
+# Busy paths a move refusal names.
+MOVE_BUSY_PATHS_LIMIT = 20
 
 
 @dataclass(frozen=True)
@@ -1867,8 +1880,17 @@ class FileService:
         *,
         expected_current_file_id: int | None = None,
         staging_token: str | None = None,
+        expected_base: PublishBase | None = None,
     ) -> FileSchema:
         """Make a staged file version and its chunks current at once.
+
+        ``expected_base`` is the move fence of an upload or text job: the
+        current file at the path when the job was enqueued (``None`` inside
+        it when the path was free). If another file is current there now (one
+        was moved onto the path) or the expected one is gone (it was moved
+        away), publication fails with ``ingest_target_changed``: the job's
+        version never hides a moved file, and a moved file never silently
+        loses its edit.
 
         ``expected_current_file_id`` is the re-ingest race guard: if a newer
         upload became current while the job was running, publication fails with
@@ -1891,6 +1913,10 @@ class FileService:
             existing is None or existing.id != expected_current_file_id
         ):
             raise IngestSourceStaleError(expected_current_file_id)
+        if expected_base is not None and (
+            existing.id if existing is not None else None
+        ) != expected_base.file_id:
+            raise IngestTargetChangedError(file.raw_file_path)
         if existing is not None and existing.id != file.id:
             await self.file_repository.mark_not_current(existing)
             await self.chunk_repository.mark_source_not_current(SOURCE_FILE, existing.id)
@@ -2246,6 +2272,43 @@ class FileService:
         target_path = self._normalized_directory(target)
         return await self._relocate_folder(source_path, target_path)
 
+    async def lock_tree_for_move(self) -> None:
+        """Hold the owner's file-tree lock exclusive until the transaction ends.
+
+        A move takes it before any row lock; see :meth:`refuse_busy_move`.
+        """
+        if self.ingest_job_repository is not None:
+            await self.ingest_job_repository.lock_tree(exclusive=True)
+
+    async def refuse_busy_move(
+        self,
+        *,
+        files: Sequence[str] = (),
+        folders: Sequence[str] = (),
+        lock: bool = True,
+    ) -> None:
+        """Refuse a move while an ingestion job is queued or running for its paths.
+
+        ``files`` are exact paths (a moved file's old and new path); ``folders``
+        cover a folder and everything inside it. With ``lock`` the owner's
+        file-tree lock is taken exclusive first and held until the transaction
+        ends: every enqueue holds it shared, so no job can be queued for these
+        paths while the move runs, and the check sees every job queued before.
+        Take it before any row lock (the enqueue paths take it first too).
+        """
+        jobs = self.ingest_job_repository
+        if jobs is None:
+            return
+        if lock:
+            await jobs.lock_tree(exclusive=True)
+        busy = await jobs.active_paths(
+            exact=list(files),
+            under=list(folders),
+            limit=MOVE_BUSY_PATHS_LIMIT,
+        )
+        if busy:
+            raise MoveBusyError(tuple(busy))
+
     async def move_folder(self, path: str, *, target_path: str) -> FolderMutationSchema:
         """Move one folder subtree to a complete destination path."""
         source_path = self._normalized_directory(path)
@@ -2284,6 +2347,8 @@ class FileService:
             raise InvalidPathError("A folder cannot be moved into itself or its own subtree.")
         if await self._target_is_occupied(target_path):
             raise TreePathConflictError(target_path)
+        # Before the row locks: no job may write inside either subtree.
+        await self.refuse_busy_move(folders=[source_path, target_path])
 
         # Files lock first, then folders. Delete, rename, move, and copy all use
         # this order so concurrent subtree operations cannot form a lock cycle.
@@ -2511,6 +2576,7 @@ class FileService:
 
     async def move_file(self, file_id: int, *, path: str) -> FileSchema:
         """Move one current file in place, preserving its identity and chunks."""
+        await self._refuse_busy_file_move(file_id, path)
         file = await self._require_current_file_for_update(file_id)
         target = self._target_file_path(file, path)
         if target == file.raw_file_path:
@@ -2527,8 +2593,26 @@ class FileService:
         await self._bump_index_version()
         return await self._file_schema(file)
 
+    async def _refuse_busy_file_move(self, file_id: int, raw_target: str) -> None:
+        """Take the tree lock, then refuse a file move whose old or new path is busy."""
+        if self.ingest_job_repository is None:
+            return
+        await self.ingest_job_repository.lock_tree(exclusive=True)
+        current = await self.file_repository.get_by_id(file_id)
+        if current is None or not current.is_current or current.deleted_at is not None:
+            return  # the row lock that follows reports it
+        try:
+            target = self._target_file_path(current, raw_target)
+        except KnowledgeError:
+            return  # the move itself reports the invalid path
+        if target != current.raw_file_path:
+            await self.refuse_busy_move(files=[current.raw_file_path, target], lock=False)
+
     async def rename_file(self, file_id: int, *, file_name_value: str) -> FileSchema:
         """Rename one current file without changing its parent folder or extension."""
+        # The tree lock comes before the row lock, as in every move.
+        if self.ingest_job_repository is not None:
+            await self.ingest_job_repository.lock_tree(exclusive=True)
         file = await self._require_current_file_for_update(file_id)
         name = file_name_value.strip()
         # Reject a slash first, otherwise the target would be normalized into a
@@ -2542,6 +2626,7 @@ class FileService:
         target = self._target_file_path(file, target)
         if target == file.raw_file_path:
             return await self._file_schema(file)
+        await self.refuse_busy_move(files=[file.raw_file_path, target], lock=False)
         if await self._target_is_occupied(target):
             raise TreePathConflictError(target)
 

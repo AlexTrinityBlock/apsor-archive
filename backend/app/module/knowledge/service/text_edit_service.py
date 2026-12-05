@@ -172,17 +172,28 @@ class TextEditService:
                 previous_file_id=current.id if current is not None else None,
             )
 
-    async def preview(self, path: str, old_str: str, new_str: str) -> TextEditPreviewSchema:
+    async def preview(
+        self,
+        path: str,
+        old_str: str,
+        new_str: str,
+        *,
+        busy_check: bool = True,
+    ) -> TextEditPreviewSchema:
         """Decide one ``text_edit`` call without writing anything (the approval card).
 
         The same rules as :meth:`edit` run on the current file in one short
         read-only transaction, so a call that would fail raises the same
         knowledge error here and never reaches the person as an approval.
+        With ``busy_check`` a path whose earlier job is still queued or
+        running fails at once (``text_edit_busy``) instead of asking.
         """
         normalized = FileService.normalize_path(path)
         require_text_edit_extension(extension(normalized))
         async with self.session_scope() as session:
             tools = await self.tools(session)
+            if busy_check and await tools.jobs.active_job_for_path(normalized) is not None:
+                raise TextEditBusyError(normalized)
             current, change = await _decide(tools, normalized, old_str, new_str)
             missing: list[str] = []
             if current is None:

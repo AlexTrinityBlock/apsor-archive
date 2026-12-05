@@ -28,6 +28,18 @@ class AgentTrashUnavailableError(AgentError):
         super().__init__("The paper basket is not available in this conversation right now.")
 
 
+class AgentApprovalStaleError(AgentError):
+    """What an approved library change covers changed after the person saw the card."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The files changed after the person approved this, so nothing was changed: "
+            "the approval covered what the card showed then. Look again (read_path or "
+            "read_file) and make the call again if it is still wanted; it will ask again "
+            "when it needs to."
+        )
+
+
 class AgentFileMoveUnavailableError(AgentError):
     def __init__(self) -> None:
         super().__init__("Moving files is not available in this conversation right now.")

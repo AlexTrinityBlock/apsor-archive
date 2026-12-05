@@ -280,6 +280,16 @@ class FileMoveResultSchema(BaseModel):
     created_folders: list[str] = Field(default_factory=list)
     files: list[MovedFileSchema] = Field(default_factory=list)
     files_truncated: bool = False
+    # Accounts (display names) that can see the moved items only after, or
+    # only before, the move: a folder share covers the destination but not
+    # the source, or the other way round. Shares of a file or of a folder that
+    # moves along stay with it and never appear here.
+    access_gained: list[str] = Field(default_factory=list)
+    access_lost: list[str] = Field(default_factory=list)
+    # A digest of exactly what the move covers (rows, newest change, access
+    # changes): an approval carries it, and the approved call refuses with
+    # ``approval_stale`` when it no longer matches.
+    fingerprint: str = ""
 
 
 class FileMoveSchema(BaseModel):

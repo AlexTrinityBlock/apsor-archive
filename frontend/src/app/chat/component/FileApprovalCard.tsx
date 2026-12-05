@@ -20,6 +20,7 @@ import {
   type TrashDeletePreview,
   type TrashRestorePreview,
 } from "../file-approval";
+import { AccessChange } from "./AccessChange";
 import { PathList, PathText, WithSlot } from "./FilePathText";
 
 interface FileApprovalCardProps {
@@ -279,13 +280,17 @@ function MoveApprovalCard(props: FileApprovalCardProps) {
   const counts = useCountLabels();
   const preview = readMovePreview(props.approval);
   const folder = preview.kind === "folder";
+  // A move that changes who can see the files always asks and says so.
+  const changesAccess = preview.accessGained.length > 0 || preview.accessLost.length > 0;
   return (
     <FileApprovalShell
       {...props}
       icon="move"
       eyebrow={t("chat.approval.files.move.eyebrow")}
       title={t(folder ? "chat.approval.files.move.folderTitle" : "chat.approval.files.move.fileTitle")}
-      risk={t("chat.approval.files.move.risk")}
+      risk={t(
+        changesAccess ? "chat.approval.files.move.riskAccess" : "chat.approval.files.move.risk",
+      )}
       approveLabel={t("chat.approval.files.move.approve")}
       approveIcon="move"
     >
@@ -325,6 +330,12 @@ function MoveApprovalCard(props: FileApprovalCardProps) {
           />
         </p>
       ) : null}
+      <AccessChange
+        gained={preview.accessGained}
+        lost={preview.accessLost}
+        gainedKey="chat.approval.files.move.gainsAccess"
+        lostKey="chat.approval.files.move.losesAccess"
+      />
     </FileApprovalShell>
   );
 }

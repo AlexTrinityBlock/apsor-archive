@@ -11,6 +11,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -235,6 +236,20 @@ class FileIngestJobModel(Base):
     # to still carry its own token, so a worker that lost its lease to a
     # recovery and a second claim can no longer change the job or its file.
     attempt_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # The publish fence of an upload or text job: the current file at ``path``
+    # when the job was enqueued (``base_file_id``, NULL when the path was
+    # free), recorded only when ``base_known``. The worker publishes only if
+    # that is still the current file there, so a file moved onto the path, or
+    # moved away from it, is never hidden behind the job's new version.
+    # Older jobs (``base_known`` false) and re-ingest jobs, which have their
+    # own ``ingest_source_stale`` fence, are not checked.
+    base_file_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    base_known: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
     source_file_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     source_kind: Mapped[str] = mapped_column(String(16), nullable=False)
     # Set only on re-ingest jobs (see ``REINGEST_MODES``).

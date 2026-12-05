@@ -27,6 +27,7 @@ from app.module.knowledge.exception.domain_error import (
     IngestJobNotFoundError,
     IngestJobNotRetryableError,
     IngestSourceStaleError,
+    IngestTargetChangedError,
     InvalidChunkWindowError,
     InvalidModelAssignmentError,
     InvalidPathError,
@@ -41,6 +42,7 @@ from app.module.knowledge.exception.domain_error import (
     MemoryNotFoundError,
     MemorySupersedeTargetError,
     ModelProbeFailedError,
+    MoveBusyError,
     PathNotFoundError,
     ProviderNotFoundError,
     ProviderNoticeNotFoundError,
@@ -158,6 +160,8 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(IngestJobConflictError, 409, "ingest_job_conflict")
     ExceptionRegistry.register(IngestJobNotRetryableError, 409, "ingest_job_not_retryable")
     ExceptionRegistry.register(IngestSourceStaleError, 409, "ingest_source_stale")
+    ExceptionRegistry.register(IngestTargetChangedError, 409, "ingest_target_changed")
+    ExceptionRegistry.register(MoveBusyError, 409, "move_busy")
     ExceptionRegistry.register(InvalidVisionPromptError, 422, "invalid_vision_prompt")
     ExceptionRegistry.register(FileIndexRebuildActiveError, 409, "file_index_rebuild_active")
     ExceptionRegistry.register(FileIndexUpToDateError, 409, "file_index_up_to_date")

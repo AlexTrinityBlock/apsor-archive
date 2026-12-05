@@ -538,6 +538,7 @@ def _move_result(outcome: TrashMoveOutcome) -> TrashMoveResultSchema:
         entries=outcome.entries,
         deleted_files=len(outcome.deleted_file_ids),
         deleted_folders=outcome.deleted_folders,
+        fingerprint=outcome.fingerprint,
     )
 
 

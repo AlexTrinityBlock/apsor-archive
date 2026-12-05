@@ -370,14 +370,18 @@ this branch are:
   `compaction_max_output_tokens` 2,600, `agent_max_output_tokens` 64,000) and
   check, and lowers a stored threshold to 999,000 when needed so the restored
   threshold-below-window check holds.
-- `d4b8e2f6a9c3` (current head, "librarian access") creates the private
+- `d4b8e2f6a9c3` (current head, "librarian access"; it follows the chunk
+  character ranges, `a3d7e1c9b5f2`) creates the private
   `librarian_access` table: one optional row per account (`user_id` primary
   key, cascading with the account) with `ask_before_write`, `ask_before_move`,
   and `ask_before_trash`, each defaulting to `false`, plus `updated_at`. It is
   owner-only under forced RLS (`librarian_access_owner`) with grants for
   `apsor_app`; no row is backfilled, because a missing row means every switch
-  is off. The downgrade drops the table, which restores the automatic
-  behaviour.
+  is off. It also adds the move fence to `file_ingest_job`: `base_file_id`
+  (the current file at the job's path when it was queued, NULL when the path
+  was free; no foreign key) and `base_known` (default `false`, so older jobs
+  are not checked). The downgrade drops the table and the two columns, which
+  restores the automatic behaviour.
 
 Earlier, `e7a1c4b9d2f6` created the singleton `agent_config` table and seeded
 row `1`. The integration suite runs the migration chain on a disposable

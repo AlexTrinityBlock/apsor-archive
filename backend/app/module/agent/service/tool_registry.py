@@ -30,6 +30,7 @@ from app.module.agent.domain.history_domain import (
     HistoryMessageRead,
 )
 from app.module.agent.domain.librarian_access_domain import (
+    FILE_CHANGE_TOOLS,
     Capability,
     LibrarianAccess,
     file_change_capability,
@@ -100,6 +101,7 @@ from app.module.agent.domain.xml_domain import (
     xml_text,
 )
 from app.module.agent.exception.domain_error import (
+    AgentApprovalStaleError,
     AgentCompanionUnavailableError,
     AgentError,
     AgentSelfScopeUnavailableError,
@@ -118,6 +120,9 @@ from app.module.agent.protocol.tool_service_protocol import (
     ToolServiceScopeProtocol,
 )
 from app.module.agent.service.file_approval import (
+    STALE_CODE,
+    current_fingerprint,
+    move_changes_access,
     move_preview,
     text_edit_preview,
     trash_preview,
@@ -371,7 +376,26 @@ class AgentToolRegistry:
                 return False
         if await self._asks_before(name, arguments) is not None:
             return True
+        if name == MOVE_TOOL_NAME and await self._move_changes_access(arguments):
+            # A move that changes who can see files always asks, whatever
+            # the Librarian access switch says.
+            return True
         return self.requires_confirmation(name, arguments)
+
+    async def _move_changes_access(self, arguments: Mapping[str, Any]) -> bool:
+        """Dry-run a move: does it give or take away another account's access?
+
+        A call that cannot be planned returns false; running it reports why.
+        """
+        try:
+            parsed = MoveFileDirectoryArgs.model_validate(dict(arguments))
+            async with self.service_scope() as services:
+                if services.mover is None:
+                    return False
+                planned = await services.mover.preview(parsed.from_path, parsed.to_path)
+        except Exception:
+            return False
+        return move_changes_access(planned)
 
     async def mcp_available(self) -> bool:
         """Whether the account has an enabled MCP server with a usable tool."""
@@ -435,8 +459,13 @@ class AgentToolRegistry:
         companion: CompanionTurnContext | None = None,
         tools_version: str | None = None,
         vision_enabled: bool = False,
+        expected_fingerprint: str | None = None,
     ) -> ToolOutcome:
         """Execute one tool call and never raise for an expected failure.
+
+        ``expected_fingerprint`` comes from an approved library change's card:
+        the call recomputes it first and refuses with ``approval_stale`` when
+        what it covers changed since the person saw the card.
 
         ``approved`` is set only by the backend after a human resolves a durable
         approval. Model-supplied ``user_confirmed`` never authorizes a write.
@@ -509,6 +538,13 @@ class AgentToolRegistry:
                     _APPROVAL_REQUIRED[capability],
                     _elapsed_ms(started),
                 )
+            if name == MOVE_TOOL_NAME and await self._move_changes_access(parsed.model_dump()):
+                return _error(
+                    name,
+                    "approval_required",
+                    MOVE_ACCESS_APPROVAL_REQUIRED,
+                    _elapsed_ms(started),
+                )
         if name in MCP_TOOL_NAMES:
             if self.mcp is None:
                 return _error(
@@ -532,6 +568,10 @@ class AgentToolRegistry:
 
         try:
             async with self.service_scope() as services:
+                if expected_fingerprint is not None and name in FILE_CHANGE_TOOLS:
+                    current = await current_fingerprint(parsed, services)
+                    if current is not None and current != expected_fingerprint:
+                        raise AgentApprovalStaleError()
                 content, data, resource = await _dispatch(
                     name,
                     parsed,
@@ -2290,6 +2330,9 @@ def _move_refused(name: str, exc: FileMoveRefusedError, duration_ms: int) -> Too
         content=outcome.content,
         data={
             **outcome.data,
+            # The paths the refusal is about (busy paths, similar paths);
+            # ``collisions`` keeps the name the move card reads for taken names.
+            "paths": list(exc.paths),
             "collisions": list(exc.paths),
             "collision_count": exc.total,
         },
@@ -2298,6 +2341,11 @@ def _move_refused(name: str, exc: FileMoveRefusedError, duration_ms: int) -> Too
     )
 
 
+# Why an unapproved move that changes who can see files was refused.
+MOVE_ACCESS_APPROVAL_REQUIRED = (
+    "This move changes which other accounts can see these files through a shared "
+    "folder, so it always needs the person's approval in the chat. Nothing was moved."
+)
 # Why an unapproved library change was refused, naming the person's setting.
 _APPROVAL_REQUIRED: dict[Capability, str] = {
     "write": (
@@ -2981,6 +3029,8 @@ def _format_validation(exc: ValidationError, tool_name: str) -> str:
 def _exception_code(exc: Exception) -> str:
     if isinstance(exc, StoryMemoryReadOnlyError):
         return "story_memory_read_only"
+    if isinstance(exc, AgentApprovalStaleError):
+        return STALE_CODE
     return re.sub(r"(?<!^)(?=[A-Z])", "_", type(exc).__name__).lower()
 
 

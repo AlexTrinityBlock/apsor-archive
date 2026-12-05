@@ -64,6 +64,10 @@ describe("move step", () => {
     expect(refused.fromPath).toBe("/A");
     expect(refused.toPath).toBe("/B");
     expect(refused.collisions).toEqual(["/B/x.txt", "/B/y.txt"]);
+    expect(refused.accessGained).toEqual([]);
+    const shared = readMoveStep(null, { kind: "file", access_gained: ["Bob"], access_lost: ["Ada"] });
+    expect(shared.accessGained).toEqual(["Bob"]);
+    expect(shared.accessLost).toEqual(["Ada"]);
     expect(isNameTaken("move_name_taken")).toBe(true);
     expect(moveStepTitle(refused, "refused")).toBe("chat.moveStep.notMoved");
     expect(moveStepBadge("refused").tone).toBe("ochre");
@@ -73,6 +77,10 @@ describe("move step", () => {
   test("explains known refusals in one line", () => {
     expect(moveRefusalLine("move_destination_is_folder")).toBe("chat.moveStep.destinationIsFolder");
     expect(moveRefusalLine("move_root")).toBe("chat.moveStep.root");
+    expect(moveRefusalLine("move_busy")).toBe("chat.moveStep.busy");
+    expect(moveRefusalLine("approval_stale")).toBe("chat.moveStep.stale");
+    expect(moveStepState("error", "move_busy")).toBe("refused");
+    expect(moveStepState("error", "approval_stale")).toBe("refused");
     expect(moveRefusalLine("something_else")).toBeNull();
     expect(moveRefusalLine(null)).toBeNull();
   });
