@@ -11,4 +11,5 @@ export type AgentHistoryMessageSchemaRole = typeof AgentHistoryMessageSchemaRole
 export const AgentHistoryMessageSchemaRole = {
   user: 'user',
   assistant: 'assistant',
+  compaction: 'compaction',
 } as const;

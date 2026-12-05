@@ -32,10 +32,13 @@ class ProviderConfig(BaseModel):
     # one exact endpoint. Environment and default fallbacks keep ``None`` so a
     # row-id lookup can never match them.
     row_id: int | None = None
-    # Reasoning effort belongs to the account assignment, not to the shared
-    # endpoint row. It is filled with ``model_copy(update=...)`` by the per-user
-    # resolver and stays ``None`` on every runtime/registry read.
+    # The effort actually sent. It is filled with ``model_copy(update=...)`` by
+    # the per-user resolver and stays ``None`` on every runtime/registry read,
+    # so the global chain never starts sending an effort on its own.
     reasoning_effort: str | None = None
+    # The chat endpoint row's default effort. The per-user resolver uses it for
+    # an account slot whose stored effort is NULL; ``None`` means "omit".
+    default_reasoning_effort: str | None = None
     # Per-row output cap for a chat endpoint. ``None`` means the deployment
     # default; only chat rows persist this column.
     max_output_tokens: int | None = None

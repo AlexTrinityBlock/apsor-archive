@@ -18,6 +18,8 @@ export interface ChatEndpointSchema {
   label: string;
   max_output_tokens: number | null;
   model: string | null;
+  model_version?: string | null;
   priority: number;
   provider: string;
+  reasoning_effort?: string | null;
 }

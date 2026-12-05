@@ -1,9 +1,10 @@
 """Owner-scoped reads over immutable conversation entries.
 
 The history indexer and the ``history_message`` tool both need the same narrow
-view of a transcript: a user or assistant message, its conversation metadata,
-and a few adjacent messages. Entries and conversations stay in the agent slice;
-only the search windows live in the shared knowledge chunk table.
+view of a transcript: a user or assistant message (or a compaction summary),
+its conversation metadata, and a few adjacent user/assistant messages.
+Entries and conversations stay in the agent slice; only the search windows live
+in the shared knowledge chunk table.
 """
 
 from collections.abc import Sequence
@@ -13,8 +14,12 @@ from sqlalchemy import and_, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.module.agent.domain.agent_domain import KIND_ASSISTANT
-from app.module.agent.domain.history_domain import HISTORY_INDEXED_KINDS
+from app.module.agent.domain.agent_domain import KIND_ASSISTANT, KIND_COMPACTION
+from app.module.agent.domain.compaction_summary_domain import SUMMARY_SOURCE_MODEL
+from app.module.agent.domain.history_domain import (
+    HISTORY_INDEXED_KINDS,
+    HISTORY_MESSAGE_KINDS,
+)
 from app.module.agent.model.agent_model import AgentConversationModel, AgentEntryModel
 from app.shared.text_grep import LIKE_ESCAPE, like_pattern
 
@@ -191,7 +196,11 @@ class AgentHistoryRepository:
         before: int,
         after: int,
     ) -> tuple[list[AgentEntryModel], list[AgentEntryModel]]:
-        """Return adjacent user/assistant messages in chronological order."""
+        """Return adjacent user/assistant messages in chronological order.
+
+        Compaction summaries are never neighbours: they restate the messages
+        around them.
+        """
         before_rows: list[AgentEntryModel] = []
         if before > 0:
             statement = (
@@ -199,7 +208,7 @@ class AgentHistoryRepository:
                 .where(
                     AgentEntryModel.user_id == self.user_id,
                     AgentEntryModel.conversation_id == conversation_id,
-                    AgentEntryModel.kind.in_(HISTORY_INDEXED_KINDS),
+                    AgentEntryModel.kind.in_(HISTORY_MESSAGE_KINDS),
                     AgentEntryModel.id < entry_id,
                 )
                 .order_by(AgentEntryModel.id.desc())
@@ -215,7 +224,7 @@ class AgentHistoryRepository:
                 .where(
                     AgentEntryModel.user_id == self.user_id,
                     AgentEntryModel.conversation_id == conversation_id,
-                    AgentEntryModel.kind.in_(HISTORY_INDEXED_KINDS),
+                    AgentEntryModel.kind.in_(HISTORY_MESSAGE_KINDS),
                     AgentEntryModel.id > entry_id,
                 )
                 .order_by(AgentEntryModel.id.asc())
@@ -240,10 +249,13 @@ class AgentHistoryRepository:
         parameter of one ``ILIKE ... OR ILIKE ...`` predicate over the message
         text extracted from the immutable ``model`` JSON, so a model can
         neither inject SQL nor turn a term into a wildcard. Only user and
-        assistant entries of non-deleted conversations are searched (the rows
-        ``history_message`` reads); ``exclude_conversation_id`` leaves out the
-        conversation that is asking. ``speaker_ref`` keeps only the replies one
-        librarian said, from ``since`` on. RLS still applies. At most
+        assistant entries and model-written compaction summaries of
+        non-deleted conversations are searched (the rows ``history_message``
+        reads; a compaction can match on its copied request log, which the
+        service drops because its summary text does not contain the term);
+        ``exclude_conversation_id`` leaves out the conversation that is
+        asking. ``speaker_ref`` keeps only the replies one librarian said,
+        from ``since`` on. RLS still applies. At most
         ``limit`` rows come back, newest first.
         """
         if not needles or limit <= 0:
@@ -267,6 +279,12 @@ class AgentHistoryRepository:
             AgentEntryModel.kind.in_(HISTORY_INDEXED_KINDS),
             AgentEntryModel.model.is_not(None),
             AgentConversationModel.deleted_at.is_(None),
+            # A compaction is searchable only when the auxiliary model wrote
+            # its summary (the rows the history indexer windows).
+            or_(
+                AgentEntryModel.kind != KIND_COMPACTION,
+                AgentEntryModel.data["summary_source"].astext == SUMMARY_SOURCE_MODEL,
+            ),
             select(literal(1)).select_from(texts).where(matches).exists(),
         ]
         if exclude_conversation_id is not None:

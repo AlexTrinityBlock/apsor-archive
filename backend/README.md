@@ -46,9 +46,15 @@ vision. Without a usable primary assignment, agent messages fail with
 assignment, summaries fall back to the deterministic extractive generator, image
 uploads use the filename caption, and extraction degrades.
 
-A `chat_provider_config` row is an **endpoint**, not an account default. It
-admits `anthropic`, `deepseek`, `openai-compatible`, and `none`, and stores an
-optional `max_output_tokens` (256–131,072). The Anthropic adapter speaks the
+A `chat_provider_config` row is an **AI endpoint** that accounts are assigned
+to. It admits `anthropic`, `deepseek`, `openai-compatible`, and `none`, and
+stores an optional `max_output_tokens` (256–131,072). Its `label` is the
+required endpoint name (a CHECK keeps it non-blank; a blank request falls back
+to the provider id). Its `model` is the default model, `reasoning_effort`
+(nullable, 1–32 characters) the default effort, and `model_version` (nullable,
+1–64 characters) a free-text note that is never sent to a provider. The
+provider tester (`POST /settings/providers/chat/{id}/test`) sends the default
+model and effort. The Anthropic adapter speaks the
 native Messages API; DeepSeek and OpenAI-compatible rows use chat completions.
 An endpoint row owns the Fernet-encrypted key. When the row has no key, the
 provider-scoped environment key (`APSOR_DEEPSEEK_API_KEY`, or
@@ -73,16 +79,29 @@ explicit `base_url` on an `anthropic` row; it is never a provider default.
 | Column | Rule |
 |---|---|
 | `chat_provider_config_id` | Nullable FK to `chat_provider_config`, `ON DELETE SET NULL` |
-| `chat_model` | Nullable; 1–128 characters when set |
-| `chat_reasoning_effort` | Nullable; 1–32 characters when set; blank means omit the field |
+| `chat_model` | Nullable; 1–128 characters when set; `NULL` with a row id uses the endpoint's model |
+| `chat_reasoning_effort` | Nullable; 0–32 characters; `NULL` uses the endpoint's default effort, `''` omits the field |
 | `aux_provider_config_id` | Nullable FK to `chat_provider_config`, `ON DELETE SET NULL` |
-| `aux_model` | Nullable; 1–128 characters when set |
-| `aux_reasoning_effort` | `NOT NULL DEFAULT 'low'`; 1–32 characters |
+| `aux_model` | Nullable; 1–128 characters when set; `NULL` with a row id uses the endpoint's model |
+| `aux_reasoning_effort` | Nullable; 0–32 characters; `NULL` uses the endpoint's default effort, `''` omits the field |
 | `chat_context_window_tokens` | Nullable; 8,000–2,000,000 |
 | `chat_compaction_threshold_tokens` | Nullable; 1,000–1,000,000; below the window when both are set |
 | `chat_backup_provider_config_id` / `aux_backup_provider_config_id` | Nullable FK to `chat_provider_config`, `ON DELETE SET NULL`; the slot's optional backup |
-| `chat_backup_model` / `aux_backup_model` | Nullable; 1–128 characters when set; set together with the backup row |
-| `chat_backup_reasoning_effort` / `aux_backup_reasoning_effort` | Nullable; 1–32 characters when set; blank means omit the field |
+| `chat_backup_model` / `aux_backup_model` | Nullable; 1–128 characters when set; needs the backup row; `NULL` with a row uses the endpoint's model |
+| `chat_backup_reasoning_effort` / `aux_backup_reasoning_effort` | Nullable; 0–32 characters; `NULL` uses the endpoint's default effort, `''` omits the field |
+
+Endpoint defaults are keyed on the row id so they never collide with
+inheritance: row and model both `NULL` is unassigned (the auxiliary slot then
+inherits the primary, a backup is absent); a row with a `NULL` model uses the
+endpoint's model; a model with a `NULL` row means the endpoint was deleted.
+`apply_endpoint_defaults` in `app/infrastructure/ai/user_models.py` applies the
+defaults at call time, and the save gate fingerprints and probes the resolved
+values. Deleting a chat endpoint first copies its model into every slot that
+names it with a `NULL` model (`pin_chat_assignment_model`), so `ON DELETE SET
+NULL` leaves the "endpoint deleted" shape. Migration `ab899b4b0a17` adds the two
+endpoint columns, backfills blank labels, and relaxes the four effort CHECKs to
+admit `''`; its downgrade copies endpoint defaults back into the accounts and
+turns `''` into `NULL`.
 
 Resolution follows one rule: look up the assigned `chat_provider_config` row id
 in `AiRuntime.chat_chain` and build a generator from that row alone. Environment
@@ -137,7 +156,7 @@ probes each slot whose connection fingerprint changed: endpoint row id, provider
 base URL, SHA-256 of the stored ciphertext, model, and effort. The probe performs
 one real 16-token non-streaming generation. A budget-only change skips the probe.
 A failed probe rejects the whole write with `422 model_probe_failed` and persists
-nothing. `DELETE` clears both slots and leaves `aux_reasoning_effort='low'`.
+nothing. `DELETE` clears both slots and both backups.
 
 The account's context window and compaction threshold override the deployment
 defaults in `agent_config` when set; a blank value inherits the default. The

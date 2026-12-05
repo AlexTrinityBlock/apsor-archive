@@ -69,11 +69,11 @@ class AppUserModel(Base):
             name="aux_model_length",
         ),
         CheckConstraint(
-            "chat_reasoning_effort IS NULL OR char_length(chat_reasoning_effort) BETWEEN 1 AND 32",
+            "chat_reasoning_effort IS NULL OR char_length(chat_reasoning_effort) BETWEEN 0 AND 32",
             name="chat_effort_length",
         ),
         CheckConstraint(
-            "aux_reasoning_effort IS NULL OR char_length(aux_reasoning_effort) BETWEEN 1 AND 32",
+            "aux_reasoning_effort IS NULL OR char_length(aux_reasoning_effort) BETWEEN 0 AND 32",
             name="aux_effort_length",
         ),
         CheckConstraint(
@@ -86,12 +86,12 @@ class AppUserModel(Base):
         ),
         CheckConstraint(
             "chat_backup_reasoning_effort IS NULL "
-            "OR char_length(chat_backup_reasoning_effort) BETWEEN 1 AND 32",
+            "OR char_length(chat_backup_reasoning_effort) BETWEEN 0 AND 32",
             name="chat_backup_effort_length",
         ),
         CheckConstraint(
             "aux_backup_reasoning_effort IS NULL "
-            "OR char_length(aux_backup_reasoning_effort) BETWEEN 1 AND 32",
+            "OR char_length(aux_backup_reasoning_effort) BETWEEN 0 AND 32",
             name="aux_backup_effort_length",
         ),
         CheckConstraint(
@@ -297,9 +297,14 @@ class AppUserModel(Base):
         server_default=text("0"),
     )
     # Two chat endpoints per account: ``chat_*`` serves the agent loop and
-    # ``aux_*`` serves summaries, memory, ingest extraction, and vision. The
-    # row id and the model are a pair: both NULL means unassigned, a row id with
-    # no model means the endpoint was deleted. The foreign key is the only
+    # ``aux_*`` serves summaries, memory, ingest extraction, and vision. Both
+    # the row id and the model NULL means unassigned (the auxiliary slot then
+    # inherits the primary); a row id with a NULL model uses the endpoint's
+    # model; a model with a NULL row id means the endpoint was deleted. A NULL
+    # effort uses the endpoint's default effort and the empty string omits the
+    # field explicitly. Deleting an endpoint first copies its model into every
+    # account that inherits it, so a deletion can never turn an endpoint-default
+    # slot into an inheriting one. The foreign key is the only
     # cross-slice schema edge (auth -> knowledge) and is intentional, because
     # the assignment must point at the row whose URL and key serve the model.
     # app_user stays outside RLS, so these columns use the same root-read/write

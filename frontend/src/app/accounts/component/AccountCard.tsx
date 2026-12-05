@@ -338,7 +338,11 @@ function AccountModelSection({
       </div>
     );
   } else {
-    const primaryParts = [assignment.effective_chat_model ?? "—"];
+    // The AI endpoint name leads each line; the model and effort follow.
+    const primaryParts = [
+      assignment.chat_provider_label,
+      assignment.effective_chat_model ?? "—",
+    ].filter((part): part is string => Boolean(part));
     if (assignment.effective_chat_effort) {
       primaryParts.push(assignment.effective_chat_effort);
     }
@@ -358,7 +362,10 @@ function AccountModelSection({
         }),
       );
     }
-    const auxParts = [assignment.effective_aux_model ?? "—"];
+    const auxParts = [
+      assignment.aux_provider_label ?? assignment.chat_provider_label,
+      assignment.effective_aux_model ?? "—",
+    ].filter((part): part is string => Boolean(part));
     if (assignment.effective_aux_effort) {
       auxParts.push(assignment.effective_aux_effort);
     }
@@ -370,7 +377,7 @@ function AccountModelSection({
       if (model === null) {
         return null;
       }
-      return [model, effort, label]
+      return [label, model, effort]
         .filter((part): part is string => Boolean(part))
         .join(" · ");
     };

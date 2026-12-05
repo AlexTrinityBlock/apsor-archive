@@ -33,7 +33,8 @@ AgentEntryKind = Literal[
 ]
 AgentRunStatus = Literal["running", "waiting", "completed", "failed", "cancelled"]
 AgentApprovalStatus = Literal["pending", "approved", "rejected", "expired"]
-AgentHistoryRole = Literal["user", "assistant"]
+# ``compaction``: the model-written summary of a compacted conversation segment.
+AgentHistoryRole = Literal["user", "assistant", "compaction"]
 
 
 class AgentConversationCreateSchema(BaseModel):

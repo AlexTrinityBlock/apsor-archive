@@ -37,7 +37,6 @@ from app.infrastructure.ai.user_models import (
     build_user_text_generator,
     endpoint_label,
     load_assignment,
-    resolve_endpoint,
     slot_values,
     usable_endpoint,
 )
@@ -229,24 +228,12 @@ def _vision_extractor_for_state(
     settings = cast(Settings, state.settings)
     runtime = cast(AiRuntime, state.ai_runtime)
     entries: list[tuple[str, VisionExtractorProtocol]] = []
-    values = slot_values(assignment, "auxiliary")
-    if values.row_id is not None:
-        resolved = resolve_endpoint(runtime.chat_chain, values.row_id)
-        if (
-            resolved is not None
-            and resolved.enabled
-            and resolved.provider != "none"
-            and resolved.api_key
-        ):
-            primary_config = resolved.model_copy(
-                update={
-                    "model": values.model or resolved.model,
-                    "reasoning_effort": values.effort,
-                }
-            )
-            primary = _vision_extractor_for_config(settings, primary_config)
-            if primary is not None:
-                entries.append((endpoint_label("auxiliary", "primary", primary_config), primary))
+    # Endpoint defaults (model and effort) apply exactly as for text calls.
+    primary_config = usable_endpoint(runtime, slot_values(assignment, "auxiliary"))
+    if primary_config is not None:
+        primary = _vision_extractor_for_config(settings, primary_config)
+        if primary is not None:
+            entries.append((endpoint_label("auxiliary", "primary", primary_config), primary))
     backup_config = usable_endpoint(runtime, backup_values(assignment, "auxiliary"))
     if backup_config is not None:
         backup = _vision_extractor_for_config(settings, backup_config)

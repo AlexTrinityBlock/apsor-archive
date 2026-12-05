@@ -12,7 +12,7 @@ rows keep a saved configuration and any old priority value.
 
 from collections.abc import Sequence
 
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.knowledge.domain.provider_config_domain import (
@@ -21,6 +21,19 @@ from app.module.knowledge.domain.provider_config_domain import (
 )
 from app.module.knowledge.model.provider_config_model import ProviderConfigMixin
 from app.shared.time import utcnow
+
+# One literal statement per account slot on ``app_user``: copy the endpoint's
+# model into each slot that names the endpoint with a NULL model.
+_PIN_ASSIGNMENT_MODEL_STATEMENTS: tuple[str, ...] = (
+    "UPDATE app_user SET chat_model = :model "
+    "WHERE chat_provider_config_id = :row_id AND chat_model IS NULL",
+    "UPDATE app_user SET aux_model = :model "
+    "WHERE aux_provider_config_id = :row_id AND aux_model IS NULL",
+    "UPDATE app_user SET chat_backup_model = :model "
+    "WHERE chat_backup_provider_config_id = :row_id AND chat_backup_model IS NULL",
+    "UPDATE app_user SET aux_backup_model = :model "
+    "WHERE aux_backup_provider_config_id = :row_id AND aux_backup_model IS NULL",
+)
 
 
 class ProviderConfigRepository:
@@ -88,6 +101,17 @@ class ProviderConfigRepository:
 
     async def delete(self, row: ProviderConfigMixin) -> None:
         await self.session.delete(row)
+        await self.session.flush()
+
+    async def pin_chat_assignment_model(self, row_id: int, model: str) -> None:
+        """Copy a chat endpoint's model into every account slot that inherits it.
+
+        Only slots that name ``row_id`` with a NULL model change. The statement
+        is plain SQL over ``app_user`` (an auth table outside row-level
+        security) so this repository does not import the auth slice's model.
+        """
+        for statement in _PIN_ASSIGNMENT_MODEL_STATEMENTS:
+            await self.session.execute(text(statement), {"model": model, "row_id": row_id})
         await self.session.flush()
 
     async def deactivate_all(self, spec: ProviderTableSpec) -> None:

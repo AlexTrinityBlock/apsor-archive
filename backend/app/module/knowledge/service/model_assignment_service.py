@@ -11,6 +11,11 @@ Reads are advisory: an inactive or deleted endpoint is reported as
 ``degraded_reason`` rather than an error, and warnings never block a write. The
 budget columns are returned as stored; ``None`` means "inherit the agent
 runtime default".
+
+A slot's model and effort may be NULL, meaning "use the endpoint's default".
+Fingerprints, probes, and the ``effective_*`` read fields always use the
+resolved values (see :func:`apply_endpoint_defaults`), so switching a slot from
+an explicit model to the identical endpoint default is not a change.
 """
 
 from dataclasses import dataclass
@@ -32,6 +37,7 @@ from app.infrastructure.ai.user_models import (
     DEFAULT_AUXILIARY_EFFORT,
     ChatAssignment,
     SlotValues,
+    apply_endpoint_defaults,
     assignment_fingerprint,
     backup_values,
     resolve_endpoint,
@@ -204,13 +210,22 @@ class ModelAssignmentService:
             stored_ids | {row_id for _slot, row_id, _m, _e in requested if row_id is not None}
         )
 
-        # (slot, row, model, effort, changed) for every named connection.
+        # (slot, row, model, effort, changed) for every named connection, with
+        # the endpoint's defaults applied to an unset model or effort.
         connections: list[tuple[str, ChatProviderConfigModel, str, str | None, bool]] = []
-        for slot, row_id, model, effort in requested:
-            if row_id is None or model is None:
+        for slot, row_id, requested_model, requested_effort in requested:
+            if row_id is None:
                 continue
             row = self._require_usable_row(chat_rows, row_id, slot)
             self._require_keyed_row(row, slot)
+            model, effort = self._resolve_values(
+                SlotValues(row_id=row_id, model=requested_model, effort=requested_effort),
+                row,
+            )
+            if model is None:
+                raise InvalidModelAssignmentError(
+                    f"{slot}: the selected endpoint has no default model; name one."
+                )
             stored_values = stored_connections[slot]
             stored_fingerprint = (
                 self._stored_fingerprint(stored_values, chat_rows)
@@ -248,7 +263,9 @@ class ModelAssignmentService:
                 dropped_effort.add(slot)
 
         def effort_for(slot: str, effort: str | None) -> str | None:
-            return None if slot in dropped_effort else effort
+            # The empty string is the explicit "omit", so a dropped effort is
+            # not replaced by the endpoint's default (the rejected value).
+            return "" if slot in dropped_effort else effort
 
         await self.repository.write_assignment(
             user_id,
@@ -317,6 +334,8 @@ class ModelAssignmentService:
             is_active=row.is_active,
             priority=row.priority,
             max_output_tokens=row.max_output_tokens,
+            reasoning_effort=row.reasoning_effort,
+            model_version=row.model_version,
         )
 
     async def list_chat_models(self) -> ModelCatalogListSchema:
@@ -413,10 +432,10 @@ class ModelAssignmentService:
 
     @staticmethod
     def _validate_backup_pair(row_id: int | None, model: str | None, slot: str) -> None:
-        """A backup names both an endpoint row and a model, or neither."""
-        if (row_id is None) != (model is None):
+        """A backup model needs an endpoint; an endpoint alone uses its model."""
+        if row_id is None and model is not None:
             raise InvalidModelAssignmentError(
-                f"{slot}: a backup needs both an endpoint and a model."
+                f"{slot}: a backup model needs an endpoint."
             )
 
     @staticmethod
@@ -516,12 +535,23 @@ class ModelAssignmentService:
         chat_rows: dict[int, ChatProviderConfigModel],
     ) -> str | None:
         """Return the stored slot fingerprint, or ``None`` when it cannot exist."""
-        if values.row_id is None or not values.model:
+        if values.row_id is None:
             return None
         row = chat_rows.get(values.row_id)
         if row is None:
             return None
-        return self._fingerprint(row, values.model, values.effort)
+        model, effort = self._resolve_values(values, row)
+        if model is None:
+            return None
+        return self._fingerprint(row, model, effort)
+
+    @staticmethod
+    def _resolve_values(
+        values: SlotValues,
+        row: ChatProviderConfigModel,
+    ) -> tuple[str | None, str | None]:
+        """Apply one endpoint row's default model and effort to a slot."""
+        return apply_endpoint_defaults(values, row.model, row.reasoning_effort)
 
     @staticmethod
     def _fingerprint_config(row: ChatProviderConfigModel) -> ProviderConfig:
@@ -577,8 +607,8 @@ class ModelAssignmentService:
         auxiliary_values = slot_values(assignment, "auxiliary")
         primary = self._slot_view(primary_values, chat_rows, chain)
         auxiliary = self._slot_view(auxiliary_values, chat_rows, chain)
-        has_primary = primary.row_id is not None or primary.model is not None
-        has_auxiliary = auxiliary.row_id is not None or auxiliary.model is not None
+        has_primary = primary_values.assigned
+        has_auxiliary = auxiliary_values.assigned
 
         degraded_reason: str | None = None
         if not primary.pair_valid:
@@ -720,7 +750,11 @@ class ModelAssignmentService:
             else (config.provider if config is not None else "none")
         )
         label = (row.label or row.provider) if row is not None else None
-        spec = spec_for(values.model) if values.model is not None else None
+        if row is not None:
+            model, effort = ModelAssignmentService._resolve_values(values, row)
+        else:
+            model, effort = apply_endpoint_defaults(values, None, None)
+        spec = spec_for(model) if model is not None else None
         usable = (
             config is not None
             and config.enabled
@@ -729,8 +763,8 @@ class ModelAssignmentService:
         )
         return _SlotView(
             row_id=values.row_id,
-            model=values.model,
-            effort=values.effort,
+            model=model,
+            effort=effort,
             provider=provider,
             label=label,
             tier=spec.tier if spec is not None else None,
@@ -738,7 +772,7 @@ class ModelAssignmentService:
                 spec.prices if spec is not None else None
             ),
             usable=usable,
-            pair_valid=(values.row_id is None) == (values.model is None),
+            pair_valid=values.pair_valid,
         )
 
     @staticmethod
@@ -772,9 +806,7 @@ class ModelAssignmentService:
             reasoning_effort=account.chat_reasoning_effort,
             aux_provider_config_id=account.aux_provider_config_id,
             aux_model=account.aux_model,
-            aux_reasoning_effort=(
-                account.aux_reasoning_effort or DEFAULT_AUXILIARY_EFFORT
-            ),
+            aux_reasoning_effort=account.aux_reasoning_effort,
             context_window_tokens=account.chat_context_window_tokens,
             compaction_threshold_tokens=account.chat_compaction_threshold_tokens,
             backup_provider_config_id=account.chat_backup_provider_config_id,
@@ -794,9 +826,7 @@ class ModelAssignmentService:
             reasoning_effort=row.chat_reasoning_effort,
             aux_provider_config_id=row.aux_provider_config_id,
             aux_model=row.aux_model,
-            aux_reasoning_effort=(
-                row.aux_reasoning_effort or DEFAULT_AUXILIARY_EFFORT
-            ),
+            aux_reasoning_effort=row.aux_reasoning_effort,
             context_window_tokens=row.chat_context_window_tokens,
             compaction_threshold_tokens=row.chat_compaction_threshold_tokens,
             backup_provider_config_id=row.chat_backup_provider_config_id,

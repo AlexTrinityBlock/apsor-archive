@@ -1919,7 +1919,7 @@ export const getGetAgentHistoryMessageUrl = (entryId: number,) => {
 }
 
 /**
- * Return one user/assistant message for a ``[history:id]`` citation.
+ * Return one message or compaction summary for a ``[history:id]`` citation.
  *
  * Missing, deleted, and another account's entries all use the same 404
  * contract, and the endpoint deliberately returns no neighbouring messages.

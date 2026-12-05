@@ -157,6 +157,17 @@ class ChatProviderConfigModel(Base, ProviderConfigMixin):
             "max_output_tokens IS NULL OR max_output_tokens BETWEEN 256 AND 131072",
             name="max_output_tokens_range",
         ),
+        CheckConstraint(
+            "reasoning_effort IS NULL OR char_length(reasoning_effort) BETWEEN 1 AND 32",
+            name="reasoning_effort_length",
+        ),
+        CheckConstraint(
+            "model_version IS NULL OR char_length(model_version) BETWEEN 1 AND 64",
+            name="model_version_length",
+        ),
+        # The label is the endpoint's display name everywhere an endpoint is
+        # chosen or reported, so a chat row always has one.
+        CheckConstraint("char_length(btrim(label)) >= 1", name="label_required"),
     )
 
     # Per-row output cap for one chat endpoint. NULL means the deployment
@@ -167,6 +178,12 @@ class ChatProviderConfigModel(Base, ProviderConfigMixin):
     # the model catalog decides for a known model, then the provider kind
     # (Anthropic yes, OpenAI-compatible and DeepSeek no).
     supports_vision: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # The endpoint's default reasoning effort. An account slot whose effort is
+    # NULL uses it; NULL here means "omit the field" (the provider default).
+    reasoning_effort: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # A free-text note recording the model's version (a dated snapshot or a
+    # vendor release name) for the operator. It is never sent to a provider.
+    model_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class EmbeddingProviderConfigModel(Base, ProviderConfigMixin):

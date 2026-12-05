@@ -7,6 +7,10 @@
 
 /**
  * Create one provider row; add it to the chain immediately by default.
+ *
+ * ``label`` is the endpoint's display name; a blank label falls back to the
+ * provider id so the stored name is never empty. ``reasoning_effort`` and
+ * ``model_version`` are chat-only; blank means "none".
  */
 export interface ProviderCreateSchema {
   activate?: boolean;
@@ -17,10 +21,12 @@ export interface ProviderCreateSchema {
   label?: string;
   max_output_tokens?: number | null;
   model?: string | null;
+  model_version?: string | null;
   /**
      * @minLength 1
      * @maxLength 32
      */
   provider: string;
+  reasoning_effort?: string | null;
   supports_vision?: boolean | null;
 }
