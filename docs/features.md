@@ -42,12 +42,15 @@ result carries its source, chunk number, and time.
   locally instead of failing the turn.
 - **Chat models are assigned per account.** Root links each account to a saved
   AI endpoint for agent chat and a second one for summaries, memory, ingestion,
-  and vision. Each AI endpoint has a required name and stores its default model,
-  default reasoning effort, and a model-version note, so an account can simply
-  follow the endpoint's defaults (and pick up later changes) or override the
-  model and effort. A changed connection must pass a real provider probe before
-  it can be saved. Endpoint rows hold the encrypted key, so rotating a key
-  affects every account assigned to that endpoint.
+  and vision, with an optional backup endpoint for each. An account stores
+  endpoints only. Each AI endpoint has a required name and stores the model,
+  the reasoning effort, and a model-version note, and every account assigned to
+  it uses them, so editing an endpoint changes all of its accounts. For a model
+  it recognises, the endpoint editor offers the documented reasoning-effort
+  values as a dropdown; any other model takes free text. Saving an endpoint
+  runs a real provider test first, and a failed test saves nothing. Endpoint
+  rows hold the encrypted key, so rotating a key affects every account assigned
+  to that endpoint.
 - **Long threads can be folded or cleared.** Compaction writes a summary
   boundary; clear starts an empty active context. The full transcript remains
   readable in both cases.
@@ -1284,8 +1287,8 @@ default password and no email recovery. The root can then create normal
 accounts from **Accounts**; a new account is created with a generated
 20-character temporary password that is shown once, and it must choose a new
 password before any archive content loads. A new account also follows the
-deployment's primary AI endpoint and its default model and effort, so chat and
-background AI work
+deployment's primary AI endpoint (its auxiliary slot is the same as primary),
+so chat and background AI work
 immediately; if the deployment has no active chat endpoint, the account starts
 unassigned and root must assign one before AI features respond. Root can
 disable, enable, reset, and
@@ -1321,11 +1324,13 @@ your chat turns, the Accounts cards, and the root user switcher show the
 avatar and fall back to initials.
 
 Each card also summarizes the account's model assignment. Root opens **Model**
-next to the token quotas to assign the primary and auxiliary AI endpoints
-(listed by name), either following each endpoint's default model and effort or
-overriding them with free text, and the optional context budget, or to reset
-both slots. Each slot may also get an optional backup endpoint, model, and effort:
-when the slot's endpoint times out, cannot connect, answers with any non-2xx
+next to the token quotas to pick the primary and auxiliary AI endpoints (listed
+by name) and the optional context budget, or to reset the assignment. The
+dialog has only endpoint pickers: it shows each chosen endpoint's model and
+reasoning effort read-only, and changing either means editing the endpoint,
+which every account assigned to it follows. The auxiliary slot may stay **Same
+as primary**. Each slot may also get an optional backup endpoint: when the
+slot's endpoint times out, cannot connect, answers with any non-2xx
 status, or returns an unusable response before output reached the reader, the
 same call switches to the backup at once (see **Per-account model assignment**
 in the configuration guide). The card lists a backup when one is set. The

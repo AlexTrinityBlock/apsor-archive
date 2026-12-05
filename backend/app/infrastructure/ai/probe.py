@@ -34,6 +34,10 @@ class ProbeOutcome:
     resolved_model: str | None = None
     usage: dict[str, int] = field(default_factory=dict)
     detail: str | None = None
+    # The failure's exception class name and, for an HTTP failure, the
+    # provider's status code. Both are safe to show; neither carries a key.
+    error_type: str | None = None
+    status_code: int | None = None
 
 
 class ProviderProbe:
@@ -95,7 +99,9 @@ class ProviderProbe:
                 detail=None,
             )
         except TimeoutError:
-            return self._failure(started, config, "probe timed out")
+            return self._failure(
+                started, config, "probe timed out", error_type="TimeoutError"
+            )
         except Exception as exc:
             # The error text may contain provider metadata, so it is clipped and
             # the key is redacted before it reaches the response or a log line.
@@ -106,13 +112,23 @@ class ProviderProbe:
                 model or "-",
                 type(exc).__name__,
             )
-            return self._failure(started, config, _safe_detail(exc, config))
+            status_code = getattr(exc, "status_code", None)
+            return self._failure(
+                started,
+                config,
+                _safe_detail(exc, config),
+                error_type=type(exc).__name__,
+                status_code=status_code if isinstance(status_code, int) else None,
+            )
 
     @staticmethod
     def _failure(
         started: float,
         config: ProviderConfig,
         detail: str,
+        *,
+        error_type: str | None = None,
+        status_code: int | None = None,
     ) -> ProbeOutcome:
         return ProbeOutcome(
             ok=False,
@@ -120,6 +136,8 @@ class ProviderProbe:
             resolved_model=None,
             usage={},
             detail=_clip(detail, config),
+            error_type=error_type,
+            status_code=status_code,
         )
 
 

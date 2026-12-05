@@ -178,12 +178,19 @@ class ChatProviderConfigModel(Base, ProviderConfigMixin):
     # the model catalog decides for a known model, then the provider kind
     # (Anthropic yes, OpenAI-compatible and DeepSeek no).
     supports_vision: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    # The endpoint's default reasoning effort. An account slot whose effort is
-    # NULL uses it; NULL here means "omit the field" (the provider default).
+    # The endpoint's reasoning effort, sent by every account slot that names
+    # this endpoint; NULL means "omit the field" (the provider default, or
+    # thinking disabled on a ``deepseek`` endpoint).
     reasoning_effort: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # A free-text note recording the model's version (a dated snapshot or a
     # vendor release name) for the operator. It is never sent to a provider.
     model_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # When the endpoint last passed the connection test that every save runs
+    # (or the one-time test an assignment runs for a row saved before that
+    # gate existed). NULL means "never verified".
+    verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class EmbeddingProviderConfigModel(Base, ProviderConfigMixin):

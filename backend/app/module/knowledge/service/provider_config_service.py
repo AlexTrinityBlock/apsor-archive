@@ -2,6 +2,14 @@
 
 One service instance drives all four capabilities.  The only capability-specific
 branches are validation rules and the runtime slot used to report readiness.
+
+A chat row is an AI endpoint, and saving one is gated: create and update run
+the endpoint probe with the row's own model, effort, and key (a blank key on
+edit keeps the stored one; a row without a stored key uses its provider-scoped
+environment key) and persist only when it succeeds. A failure raises
+``endpoint_test_failed`` and nothing is written. Activation, deactivation, and
+deletion are never tested. A known model's effort must be one of the values
+its preset documents (``app.module.knowledge.domain.effort_preset_domain``).
 """
 
 import logging
@@ -20,6 +28,7 @@ from app.infrastructure.security.secret_cipher import SecretCipherError
 from app.module.knowledge.domain.contextual_retrieval_domain import (
     compose_contextual_text,
 )
+from app.module.knowledge.domain.effort_preset_domain import effort_preset_for
 from app.module.knowledge.domain.provider_config_domain import (
     CAPABILITY_CHAT,
     CAPABILITY_EMBEDDING,
@@ -33,6 +42,7 @@ from app.module.knowledge.domain.provider_config_domain import (
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig, ProviderDefaults
 from app.module.knowledge.exception.domain_error import (
     EmbeddingProviderError,
+    EndpointTestFailedError,
     InvalidProviderConfigError,
     KnowledgeError,
     ProviderNotFoundError,
@@ -45,6 +55,7 @@ from app.module.knowledge.protocol.embedder_protocol import EmbedderProtocol
 from app.module.knowledge.protocol.provider_config_repository_protocol import (
     ProviderConfigRepositoryProtocol,
 )
+from app.module.knowledge.protocol.provider_probe_protocol import ProviderProbeProtocol
 from app.module.knowledge.protocol.provider_runtime_protocol import ProviderRuntimeProtocol
 from app.module.knowledge.protocol.provider_tester_protocol import ProviderTesterProtocol
 from app.module.knowledge.protocol.secret_cipher_protocol import SecretCipherProtocol
@@ -106,6 +117,7 @@ class ProviderConfigService:
         chunk_repository_factory: ChunkRepositoryFactory,
         cache: CacheProtocol,
         tester: ProviderTesterProtocol,
+        probe: ProviderProbeProtocol | None = None,
         registry_ttl_seconds: int = REGISTRY_CACHE_TTL_SECONDS,
     ) -> None:
         self.user_id = user_id
@@ -117,6 +129,7 @@ class ProviderConfigService:
         self.chunk_repository_factory = chunk_repository_factory
         self.cache = cache
         self.tester = tester
+        self.probe = probe
         self.registry_ttl_seconds = registry_ttl_seconds
 
     # ------------------------------------------------------------------
@@ -190,6 +203,7 @@ class ProviderConfigService:
             supports_vision=getattr(row, "supports_vision", None),
             reasoning_effort=getattr(row, "reasoning_effort", None),
             model_version=getattr(row, "model_version", None),
+            verified_at=getattr(row, "verified_at", None),
             is_active=row.is_active,
             priority=row.priority,
             configured=self._row_configured(spec, row),
@@ -237,6 +251,7 @@ class ProviderConfigService:
             supports_vision=getattr(row, "supports_vision", None),
             reasoning_effort=getattr(row, "reasoning_effort", None),
             model_version=getattr(row, "model_version", None),
+            verified_at=getattr(row, "verified_at", None),
             is_active=True,
             priority=row.priority,
             configured=(
@@ -426,6 +441,8 @@ class ProviderConfigService:
             payload=payload,
             keyless=normalized.provider in spec.keyless_providers,
         )
+        # An AI endpoint is tested before it is written at all.
+        await self._require_endpoint_test(spec, row)
         # Save first to obtain the identity id. Inactive rows never participate
         # in the partial unique index, so the insert cannot conflict.
         await self.repository.save(row)
@@ -462,6 +479,9 @@ class ProviderConfigService:
             payload=payload,
             keyless=normalized.provider in spec.keyless_providers,
         )
+        # The edited endpoint is tested before anything is flushed; a failure
+        # raises and the request transaction discards the in-memory changes.
+        await self._require_endpoint_test(spec, row)
         # Editing an inactive row only appends when activation is explicit.
         # Editing an active row keeps its position; activation is never a way to
         # reorder the chain.
@@ -487,12 +507,9 @@ class ProviderConfigService:
         remaining = [
             item for item in await self.repository.list_active_chain(spec) if item.id != row.id
         ]
-        if spec.capability == CAPABILITY_CHAT and row.model:
-            # An account slot with a NULL model uses this endpoint's model. The
-            # foreign key sets the row id NULL on delete; copy the model first so
-            # the slot reads as "endpoint deleted" instead of "unassigned" (an
-            # auxiliary slot would otherwise start inheriting the primary).
-            await self.repository.pin_chat_assignment_model(row.id, row.model)
+        # Deleting a chat endpoint is never tested. The foreign keys on
+        # ``app_user`` set every slot that named it to NULL: a primary becomes
+        # unassigned, an auxiliary inherits the primary, a backup disappears.
         await self.repository.delete(row)
         if was_active:
             # Close the priority gap so the next row becomes the primary.
@@ -617,6 +634,52 @@ class ProviderConfigService:
         if spec.capability == CAPABILITY_EMBEDDING:
             await self._invalidate_owner_index_caches()
 
+    async def _require_endpoint_test(
+        self,
+        spec: ProviderTableSpec,
+        row: ProviderConfigMixin,
+    ) -> None:
+        """Probe a chat row with its own model, effort, and key, or refuse it.
+
+        The row may be unsaved (create) or carry unflushed edits (update). Its
+        key is resolved exactly as the runtime will: the stored ciphertext, or
+        the provider-scoped environment key when none is stored. A disabled
+        (``none``) row is not tested. Only a success stamps ``verified_at``;
+        no client-supplied flag can stand in for the test.
+        """
+        if spec.capability != CAPABILITY_CHAT or row.provider == "none":
+            return
+        if self.probe is None:
+            raise EndpointTestFailedError("no endpoint probe is configured.")
+        config = self._config_from_row(spec, row, force_enabled=True)
+        if not config.api_key:
+            raise EndpointTestFailedError(
+                "the endpoint has no API key (none was entered and the provider "
+                "has no deployment key)."
+            )
+        model = row.model or ""
+        effort = getattr(row, "reasoning_effort", None)
+        outcome = await self.probe.probe(
+            config,
+            model=model,
+            reasoning_effort=effort or None,
+        )
+        if not outcome.ok:
+            logger.warning(
+                "AI endpoint save refused: test failed provider=%s model=%s "
+                "status=%s error_type=%s",
+                row.provider,
+                model or "-",
+                outcome.status_code if outcome.status_code is not None else "-",
+                outcome.error_type or "-",
+            )
+            raise EndpointTestFailedError(
+                outcome.detail or "the provider request failed.",
+                status_code=outcome.status_code,
+                error_type=outcome.error_type,
+            )
+        cast(Any, row).verified_at = utcnow()
+
     # ------------------------------------------------------------------
     # Validation
     # ------------------------------------------------------------------
@@ -701,6 +764,8 @@ class ProviderConfigService:
         model_version = self._chat_only_text(
             spec, provider, payload.model_version, "model_version", 64
         )
+        if spec.capability == CAPABILITY_CHAT and provider != "none":
+            self._validate_effort_preset(provider, model, reasoning_effort)
 
         return _NormalizedProvider(
             provider=provider,
@@ -712,6 +777,29 @@ class ProviderConfigService:
             supports_vision=supports_vision,
             reasoning_effort=reasoning_effort,
             model_version=model_version,
+        )
+
+    @staticmethod
+    def _validate_effort_preset(
+        provider: str,
+        model: str | None,
+        effort: str | None,
+    ) -> None:
+        """Refuse an effort a known model does not document.
+
+        An unknown model keeps the free-text effort. A known model accepts one
+        of its documented values or no effort at all (the field is omitted).
+        """
+        preset = effort_preset_for(provider, model)
+        if preset is None or effort is None or effort in preset.efforts:
+            return
+        if not preset.efforts:
+            raise InvalidProviderConfigError(
+                f"{preset.family} accepts no reasoning effort; leave it empty."
+            )
+        raise InvalidProviderConfigError(
+            f"reasoning_effort must be one of {list(preset.efforts)} for "
+            f"{preset.family}, or empty to omit it."
         )
 
     @staticmethod

@@ -1069,7 +1069,7 @@ def get_agent_service(
             )
         if isinstance(user_generator.generator, NullTextGenerator):
             values = slot_values(assignment, "primary")
-            model_status = "missing" if values.row_id is None or not values.model else "inactive"
+            model_status = "missing" if values.row_id is None else "inactive"
         else:
             model_status = "assigned"
     database = cast(Database, request.app.state.db)

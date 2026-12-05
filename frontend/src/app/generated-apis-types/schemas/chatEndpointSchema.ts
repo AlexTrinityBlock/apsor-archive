@@ -22,4 +22,5 @@ export interface ChatEndpointSchema {
   priority: number;
   provider: string;
   reasoning_effort?: string | null;
+  verified_at?: string | null;
 }

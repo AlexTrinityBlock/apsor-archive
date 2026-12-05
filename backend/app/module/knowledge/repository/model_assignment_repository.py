@@ -27,25 +27,17 @@ from app.shared.time import utcnow
 
 @dataclass(frozen=True)
 class AccountAssignment:
-    """One account row plus its stored assignment columns."""
+    """One account row plus its stored endpoint ids and budgets."""
 
     user_id: int
     username: str
     updated_at: datetime
     chat_provider_config_id: int | None
-    chat_model: str | None
-    chat_reasoning_effort: str | None
     aux_provider_config_id: int | None
-    aux_model: str | None
-    aux_reasoning_effort: str | None
     chat_context_window_tokens: int | None
     chat_compaction_threshold_tokens: int | None
     chat_backup_provider_config_id: int | None = None
-    chat_backup_model: str | None = None
-    chat_backup_reasoning_effort: str | None = None
     aux_backup_provider_config_id: int | None = None
-    aux_backup_model: str | None = None
-    aux_backup_reasoning_effort: str | None = None
 
 
 class ModelAssignmentRepository:
@@ -65,19 +57,11 @@ class ModelAssignmentRepository:
             AppUserModel.username,
             AppUserModel.updated_at,
             AppUserModel.chat_provider_config_id,
-            AppUserModel.chat_model,
-            AppUserModel.chat_reasoning_effort,
             AppUserModel.aux_provider_config_id,
-            AppUserModel.aux_model,
-            AppUserModel.aux_reasoning_effort,
             AppUserModel.chat_context_window_tokens,
             AppUserModel.chat_compaction_threshold_tokens,
             AppUserModel.chat_backup_provider_config_id,
-            AppUserModel.chat_backup_model,
-            AppUserModel.chat_backup_reasoning_effort,
             AppUserModel.aux_backup_provider_config_id,
-            AppUserModel.aux_backup_model,
-            AppUserModel.aux_backup_reasoning_effort,
         ).order_by(AppUserModel.id)
         rows = (await self.session.execute(statement)).all()
         return [
@@ -86,19 +70,11 @@ class ModelAssignmentRepository:
                 username=row[1],
                 updated_at=row[2],
                 chat_provider_config_id=row[3],
-                chat_model=row[4],
-                chat_reasoning_effort=row[5],
-                aux_provider_config_id=row[6],
-                aux_model=row[7],
-                aux_reasoning_effort=row[8],
-                chat_context_window_tokens=row[9],
-                chat_compaction_threshold_tokens=row[10],
-                chat_backup_provider_config_id=row[11],
-                chat_backup_model=row[12],
-                chat_backup_reasoning_effort=row[13],
-                aux_backup_provider_config_id=row[14],
-                aux_backup_model=row[15],
-                aux_backup_reasoning_effort=row[16],
+                aux_provider_config_id=row[4],
+                chat_context_window_tokens=row[5],
+                chat_compaction_threshold_tokens=row[6],
+                chat_backup_provider_config_id=row[7],
+                aux_backup_provider_config_id=row[8],
             )
             for row in rows
         ]
@@ -126,19 +102,11 @@ class ModelAssignmentRepository:
         user_id: int,
         *,
         chat_provider_config_id: int | None,
-        chat_model: str | None,
-        chat_reasoning_effort: str | None,
         aux_provider_config_id: int | None,
-        aux_model: str | None,
-        aux_reasoning_effort: str | None,
         chat_context_window_tokens: int | None,
         chat_compaction_threshold_tokens: int | None,
         chat_backup_provider_config_id: int | None = None,
-        chat_backup_model: str | None = None,
-        chat_backup_reasoning_effort: str | None = None,
         aux_backup_provider_config_id: int | None = None,
-        aux_backup_model: str | None = None,
-        aux_backup_reasoning_effort: str | None = None,
     ) -> None:
         """Write every assignment column in one UPDATE.
 
@@ -153,22 +121,19 @@ class ModelAssignmentRepository:
             .where(AppUserModel.id == user_id)
             .values(
                 chat_provider_config_id=chat_provider_config_id,
-                chat_model=chat_model,
-                chat_reasoning_effort=chat_reasoning_effort,
                 aux_provider_config_id=aux_provider_config_id,
-                aux_model=aux_model,
-                aux_reasoning_effort=aux_reasoning_effort,
                 chat_context_window_tokens=chat_context_window_tokens,
                 chat_compaction_threshold_tokens=chat_compaction_threshold_tokens,
                 chat_backup_provider_config_id=chat_backup_provider_config_id,
-                chat_backup_model=chat_backup_model,
-                chat_backup_reasoning_effort=chat_backup_reasoning_effort,
                 aux_backup_provider_config_id=aux_backup_provider_config_id,
-                aux_backup_model=aux_backup_model,
-                aux_backup_reasoning_effort=aux_backup_reasoning_effort,
                 updated_at=utcnow(),
             )
         )
+
+    async def mark_verified(self, row: ChatProviderConfigModel) -> None:
+        """Record that an endpoint passed its one-time assignment probe."""
+        row.verified_at = utcnow()
+        await self.session.flush()
 
     async def get_chat_rows(
         self,

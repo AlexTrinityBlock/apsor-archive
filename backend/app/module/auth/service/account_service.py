@@ -185,10 +185,9 @@ class AccountService:
             created_by_user_id=actor_user_id,
             is_active=True,
             must_change_password=True,
+            # A new account names the first active endpoint by priority and
+            # nothing else: the model and effort are always the endpoint's.
             chat_provider_config_id=default_chat[0] if default_chat else None,
-            # A NULL model follows the endpoint's default model (and effort),
-            # so a new account picks up later endpoint changes.
-            chat_model=None,
             story_locale=payload.story_locale,
         )
         return AccountTemporaryPasswordSchema(

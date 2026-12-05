@@ -30,4 +30,5 @@ export interface ProviderReadSchema {
   source: ProviderReadSchemaSource;
   supports_vision?: boolean | null;
   updated_at: string | null;
+  verified_at?: string | null;
 }

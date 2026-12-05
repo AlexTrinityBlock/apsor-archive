@@ -1,0 +1,376 @@
+"""Reasoning-effort presets for the chat models an AI endpoint commonly names.
+
+An AI endpoint stores one default ``reasoning_effort``. The provider clients
+send it verbatim: the Anthropic client as ``output_config.effort`` and the
+OpenAI-compatible client (provider kinds ``deepseek`` and
+``openai-compatible``) as the Chat Completions ``reasoning_effort`` field. An
+empty value omits the field; on a ``deepseek`` endpoint the client then sends
+``thinking: {"type": "disabled"}`` instead, so "omit" means "thinking off"
+there and "the provider's default" everywhere else.
+
+This table lists, per provider kind and model-id pattern, the effort values
+the vendor documents for that model, in increasing order, plus the vendor's
+own default when the field is omitted and the value the endpoint editor
+preselects. It is the single source of truth: the endpoint save path validates
+against it and the API exposes it so the editor can offer a dropdown. A model
+no preset matches keeps today's free-text effort (1..32 characters).
+
+Patterns are JavaScript-compatible regular expressions matched in full against
+the normalized model id (see :func:`normalize_model_id`). The first matching
+preset wins, so more specific patterns come first.
+
+Sources (checked 2026-12-05):
+
+* Anthropic: https://platform.claude.com/docs/en/build-with-claude/effort and
+  https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking
+* OpenAI: https://developers.openai.com/api/docs/guides/reasoning and the
+  per-model pages under https://developers.openai.com/api/docs/models
+* Google Gemini (OpenAI compatibility): https://aistudio.google.com/docs/openai
+* xAI Grok: https://docs.grok.com/docs/guides/reasoning
+* DeepSeek: https://api-docs.deepseek.com/guides/thinking_mode
+"""
+
+import re
+from dataclasses import dataclass
+from functools import cache
+
+ANTHROPIC = ("anthropic",)
+# The OpenAI-compatible client serves both provider kinds; ``deepseek`` is also
+# used for other OpenAI-compatible base URLs.
+OPENAI_WIRE = ("deepseek", "openai-compatible")
+
+# Provider kinds whose client turns an omitted effort into "thinking disabled"
+# rather than the provider's own default.
+OMIT_DISABLES_THINKING_PROVIDERS: tuple[str, ...] = ("deepseek",)
+
+_DATE_SUFFIX = r"(?:[-@]\d{8})?"
+
+ANTHROPIC_SOURCE = "https://platform.claude.com/docs/en/build-with-claude/effort"
+OPENAI_SOURCE = "https://developers.openai.com/api/docs/guides/reasoning"
+GEMINI_SOURCE = "https://aistudio.google.com/docs/openai"
+GROK_SOURCE = "https://docs.grok.com/docs/guides/reasoning"
+DEEPSEEK_SOURCE = "https://api-docs.deepseek.com/guides/thinking_mode"
+
+_CLAUDE_ALL = ("low", "medium", "high", "xhigh", "max")
+_CLAUDE_46 = ("low", "medium", "high", "max")
+_CLAUDE_45 = ("low", "medium", "high")
+
+
+@dataclass(frozen=True)
+class EffortPreset:
+    """The documented effort values of one model family on one wire format.
+
+    ``efforts`` is empty for a known model that accepts no effort at all: the
+    only valid choice is then to omit the field. ``provider_default`` is what
+    the vendor applies when the field is omitted (``None`` when undocumented),
+    and ``recommended`` is the editor's preselection.
+    """
+
+    key: str
+    family: str
+    providers: tuple[str, ...]
+    pattern: str
+    efforts: tuple[str, ...]
+    provider_default: str | None
+    recommended: str | None
+    source_url: str
+
+
+EFFORT_PRESETS: tuple[EffortPreset, ...] = (
+    # --- Anthropic Messages API (output_config.effort) ---------------------
+    EffortPreset(
+        key="claude-fable-5",
+        family="Claude Fable 5.x / Mythos 5.x",
+        providers=ANTHROPIC,
+        pattern=r"claude-(?:fable|mythos)-5(?:-\d+)?" + _DATE_SUFFIX,
+        efforts=_CLAUDE_ALL,
+        provider_default="high",
+        recommended="high",
+        source_url=ANTHROPIC_SOURCE,
+    ),
+    EffortPreset(
+        key="claude-opus-5-5",
+        family="Claude Opus 5.5",
+        providers=ANTHROPIC,
+        pattern=r"claude-opus-5-5" + _DATE_SUFFIX,
+        efforts=_CLAUDE_ALL,
+        provider_default="medium",
+        recommended="medium",
+        source_url=ANTHROPIC_SOURCE,
+    ),
+    EffortPreset(
+        key="claude-sonnet-5-5",
+        family="Claude Sonnet 5.5",
+        providers=ANTHROPIC,
+        pattern=r"claude-sonnet-5-5" + _DATE_SUFFIX,
+        efforts=_CLAUDE_ALL,
+        provider_default="high",
+        recommended="medium",
+        source_url=ANTHROPIC_SOURCE,
+    ),
+    EffortPreset(
+        key="claude-haiku-5-5",
+        family="Claude Haiku 5.5",
+        providers=ANTHROPIC,
+        pattern=r"claude-haiku-5-5" + _DATE_SUFFIX,
+        efforts=_CLAUDE_ALL,
+        provider_default="medium",
+        recommended="medium",
+        source_url=ANTHROPIC_SOURCE,
+    ),
+    EffortPreset(
+        key="claude-5",
+        family="Claude Opus 5 / Sonnet 5",
+        providers=ANTHROPIC,
+        pattern=r"claude-(?:opus|sonnet)-5" + _DATE_SUFFIX,
+        efforts=_CLAUDE_ALL,
+        provider_default="high",
+        recommended="high",
+        source_url=ANTHROPIC_SOURCE,
+    ),
+    EffortPreset(
+        key="claude-opus-4-7",
+        family="Claude Opus 4.7 / 4.8",
+        providers=ANTHROPIC,
+        pattern=r"claude-opus-4-[78]" + _DATE_SUFFIX,
+        efforts=_CLAUDE_ALL,
+        provider_default="high",
+        recommended="high",
+        source_url=ANTHROPIC_SOURCE,
+    ),
+    EffortPreset(
+        key="claude-4-6",
+        family="Claude Opus 4.6 / Sonnet 4.6",
+        providers=ANTHROPIC,
+        pattern=r"claude-(?:opus|sonnet)-4-6" + _DATE_SUFFIX,
+        efforts=_CLAUDE_46,
+        provider_default="high",
+        recommended="high",
+        source_url=ANTHROPIC_SOURCE,
+    ),
+    EffortPreset(
+        key="claude-opus-4-5",
+        family="Claude Opus 4.5",
+        providers=ANTHROPIC,
+        pattern=r"claude-opus-4-5" + _DATE_SUFFIX,
+        efforts=_CLAUDE_45,
+        provider_default="high",
+        recommended="high",
+        source_url=ANTHROPIC_SOURCE,
+    ),
+    EffortPreset(
+        # Effort errors on these models; the field must be omitted.
+        key="claude-no-effort",
+        family="Claude Sonnet 4.5 / Haiku 4.5 and older",
+        providers=ANTHROPIC,
+        pattern=r"claude-(?:sonnet-4-5|haiku-4-5|opus-4-1|opus-4|sonnet-4|3-\S+)"
+        + _DATE_SUFFIX,
+        efforts=(),
+        provider_default=None,
+        recommended=None,
+        source_url=ANTHROPIC_SOURCE,
+    ),
+    # --- DeepSeek (OpenAI format: reasoning_effort) ------------------------
+    EffortPreset(
+        key="deepseek-v4",
+        family="DeepSeek Flash / V4",
+        providers=OPENAI_WIRE,
+        pattern=r"deepseek-(?:flash|v4-pro|v4-flash)",
+        efforts=("low", "high", "max"),
+        provider_default="high",
+        recommended="high",
+        source_url=DEEPSEEK_SOURCE,
+    ),
+    # --- OpenAI (reasoning_effort) ------------------------------------------
+    EffortPreset(
+        key="gpt-6-none",
+        family="GPT-6 Luna / GPT-6.1 Terra",
+        providers=OPENAI_WIRE,
+        pattern=r"gpt-(?:6-luna|6\.1-terra)(?:-[\w.-]+)?",
+        efforts=("none", "low", "medium", "high", "xhigh", "max"),
+        provider_default="medium",
+        recommended="medium",
+        source_url=OPENAI_SOURCE,
+    ),
+    EffortPreset(
+        key="gpt-6",
+        family="GPT-6.x (Astra, Sol)",
+        providers=OPENAI_WIRE,
+        pattern=r"gpt-6(?:\.\d+)?(?:-[\w.-]+)?",
+        efforts=("low", "medium", "high", "xhigh", "max"),
+        provider_default="medium",
+        recommended="medium",
+        source_url=OPENAI_SOURCE,
+    ),
+    EffortPreset(
+        key="gpt-5-5",
+        family="GPT-5.5",
+        providers=OPENAI_WIRE,
+        pattern=r"gpt-5\.5(?:-[\w.-]+)?",
+        efforts=("none", "low", "medium", "high", "xhigh"),
+        provider_default="medium",
+        recommended="medium",
+        source_url="https://developers.openai.com/api/docs/models/gpt-5.5",
+    ),
+    EffortPreset(
+        key="gpt-5-2",
+        family="GPT-5.2 / GPT-5.4",
+        providers=OPENAI_WIRE,
+        pattern=r"gpt-5\.[24](?:-[\w.-]+)?",
+        efforts=("none", "low", "medium", "high", "xhigh"),
+        provider_default="none",
+        recommended="medium",
+        source_url="https://developers.openai.com/api/docs/models/gpt-5.4",
+    ),
+    EffortPreset(
+        key="gpt-5-1",
+        family="GPT-5.1",
+        providers=OPENAI_WIRE,
+        pattern=r"gpt-5\.1(?:-[\w.-]+)?",
+        efforts=("none", "low", "medium", "high"),
+        provider_default="none",
+        recommended="medium",
+        source_url="https://developers.openai.com/api/docs/models/gpt-5.1",
+    ),
+    EffortPreset(
+        key="gpt-5",
+        family="GPT-5 (mini, nano)",
+        providers=OPENAI_WIRE,
+        pattern=r"gpt-5(?:-(?:mini|nano))?" + _DATE_SUFFIX,
+        efforts=("minimal", "low", "medium", "high"),
+        provider_default="medium",
+        recommended="medium",
+        source_url="https://developers.openai.com/api/docs/models/gpt-5",
+    ),
+    EffortPreset(
+        key="openai-o-series",
+        family="OpenAI o1 / o3 / o4-mini",
+        providers=OPENAI_WIRE,
+        pattern=r"o(?:1|3|4)(?:-(?:mini|pro))?" + _DATE_SUFFIX,
+        efforts=("low", "medium", "high"),
+        provider_default="medium",
+        recommended="medium",
+        source_url=OPENAI_SOURCE,
+    ),
+    # --- Google Gemini (OpenAI compatibility) -------------------------------
+    EffortPreset(
+        key="gemini-4-xhigh",
+        family="Gemini 4 Neon / Hydrogen",
+        providers=OPENAI_WIRE,
+        pattern=r"gemini-4-(?:neon|hydrogen)(?:-[\w.-]+)?",
+        efforts=("low", "medium", "high", "xhigh"),
+        provider_default=None,
+        recommended="medium",
+        source_url=GEMINI_SOURCE,
+    ),
+    EffortPreset(
+        key="gemini-4",
+        family="Gemini 4",
+        providers=OPENAI_WIRE,
+        pattern=r"gemini-4(?:\.\d+)?-[\w.-]+",
+        efforts=("low", "medium", "high"),
+        provider_default=None,
+        recommended="medium",
+        source_url=GEMINI_SOURCE,
+    ),
+    EffortPreset(
+        key="gemini-3-flash",
+        family="Gemini 3 Flash / 3.1 Flash-Lite",
+        providers=OPENAI_WIRE,
+        pattern=r"gemini-3(?:\.1)?-flash(?:-lite)?(?:-[\w.-]+)?",
+        efforts=("minimal", "low", "medium", "high"),
+        provider_default=None,
+        recommended="medium",
+        source_url=GEMINI_SOURCE,
+    ),
+    EffortPreset(
+        key="gemini-2-5",
+        family="Gemini 2.5",
+        providers=OPENAI_WIRE,
+        pattern=r"gemini-2\.5-[\w.-]+",
+        efforts=("none", "minimal", "low", "medium", "high"),
+        provider_default=None,
+        recommended="medium",
+        source_url=GEMINI_SOURCE,
+    ),
+    # --- xAI Grok -----------------------------------------------------------
+    EffortPreset(
+        key="grok-4-6",
+        family="Grok 4.6 / 4.7",
+        providers=OPENAI_WIRE,
+        pattern=r"grok-4\.[67](?:-[\w.-]+)?",
+        efforts=("low", "medium", "high", "xhigh"),
+        provider_default="high",
+        recommended="high",
+        source_url=GROK_SOURCE,
+    ),
+    EffortPreset(
+        key="grok-4-5",
+        family="Grok 4.5",
+        providers=OPENAI_WIRE,
+        pattern=r"grok-4\.5(?:-[\w.-]+)?",
+        efforts=("low", "medium", "high"),
+        provider_default="high",
+        recommended="high",
+        source_url=GROK_SOURCE,
+    ),
+    EffortPreset(
+        key="grok-4-3",
+        family="Grok 4.3",
+        providers=OPENAI_WIRE,
+        pattern=r"grok-4\.3(?:-[\w.-]+)?",
+        efforts=("none", "low", "medium"),
+        provider_default="low",
+        recommended="low",
+        source_url=GROK_SOURCE,
+    ),
+)
+
+
+def normalize_model_id(provider: str, model: str) -> str:
+    """Return the id a preset pattern is matched against.
+
+    The id is trimmed and lower-cased. A gateway vendor prefix such as
+    ``openai/`` or ``anthropic/`` is dropped (the last ``/`` segment is kept),
+    and on an Anthropic endpoint anything before ``claude-`` (a Bedrock
+    ``us.anthropic.`` prefix, say) is dropped too. The frontend mirrors this
+    function exactly.
+    """
+    name = model.strip().lower()
+    name = name.rsplit("/", 1)[-1]
+    if provider == "anthropic":
+        start = name.find("claude-")
+        if start > 0:
+            name = name[start:]
+    return name
+
+
+@cache
+def _compiled(pattern: str) -> re.Pattern[str]:
+    return re.compile(pattern)
+
+
+def effort_preset_for(provider: str, model: str | None) -> EffortPreset | None:
+    """Return the first preset matching ``provider`` and ``model``, or ``None``."""
+    if not model or not model.strip():
+        return None
+    name = normalize_model_id(provider, model)
+    for preset in EFFORT_PRESETS:
+        if provider in preset.providers and _compiled(preset.pattern).fullmatch(name):
+            return preset
+    return None
+
+
+def omit_disables_thinking(provider: str) -> bool:
+    """Whether an omitted effort turns thinking off on this provider kind."""
+    return provider in OMIT_DISABLES_THINKING_PROVIDERS
+
+
+__all__ = [
+    "EFFORT_PRESETS",
+    "OMIT_DISABLES_THINKING_PROVIDERS",
+    "EffortPreset",
+    "effort_preset_for",
+    "normalize_model_id",
+    "omit_disables_thinking",
+]

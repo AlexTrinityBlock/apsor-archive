@@ -49,10 +49,12 @@ class RecordingBuilder:
     def __init__(self, generators: dict[str, FakeChatGenerator]) -> None:
         self.generators = generators
         self.built_models: list[str] = []
+        self.configs: list[ProviderConfig] = []
 
     def build_text_generator(self, config: ProviderConfig) -> ChatGeneratorProtocol:
         model = config.model or ""
         self.built_models.append(model)
+        self.configs.append(config)
         generator = self.generators.get(model)
         if generator is None:
             generator = FakeChatGenerator.from_texts(f"No generator for {model}.")
@@ -67,6 +69,7 @@ def _create_chat_row(
     model: str,
     provider: str,
     base_url: str,
+    effort: str | None = None,
     api_key: str = "sk-routing-key-1234",
 ) -> int:
     response = client.post(
@@ -75,6 +78,7 @@ def _create_chat_row(
             "provider": provider,
             "label": label,
             "model": model,
+            "reasoning_effort": effort,
             "base_url": base_url,
             "api_key": api_key,
             "activate": True,
@@ -94,8 +98,6 @@ def _assign(
     user_id: int,
     row_id: int,
     *,
-    chat_model: str,
-    effort: str | None = "low",
     window: int | None = None,
     threshold: int | None = None,
 ) -> None:
@@ -103,11 +105,7 @@ def _assign(
         f"/api/v1/model-assignments/{user_id}",
         json={
             "chat_provider_config_id": row_id,
-            "chat_model": chat_model,
-            "chat_reasoning_effort": effort,
             "aux_provider_config_id": row_id,
-            "aux_model": chat_model,
-            "aux_reasoning_effort": "low",
             "context_window_tokens": window,
             "compaction_threshold_tokens": threshold,
         },
@@ -143,22 +141,24 @@ def test_primary_assignment_is_used_instead_of_the_runtime_default(
     client: TestClient,
     root_account: UserClient,
 ) -> None:
-    """The assigned primary supplies the model, not ``runtime.chat_config``."""
+    """The assigned endpoint supplies the model, not ``runtime.chat_config``."""
     client.app.state.provider_probe = FakeProviderProbe()
-    row_id = _create_chat_row(
+    _create_chat_row(
         client,
-        label="primary",
-        model="row-placeholder",
+        label="deployment default",
+        model="deepseek-flash",
         provider="deepseek",
         base_url="https://api.deepseek.com",
     )
-    _assign(
+    row_id = _create_chat_row(
         client,
-        root_account.user_id,
-        row_id,
-        chat_model="claude-haiku-5-5",
+        label="primary",
+        model="claude-haiku-5-5",
+        provider="deepseek",
+        base_url="https://api.deepseek.com",
         effort="high",
     )
+    _assign(client, root_account.user_id, row_id)
     runtime = client.app.state.ai_runtime
     assert runtime.chat_config.model != "claude-haiku-5-5"
 
@@ -178,6 +178,7 @@ def test_primary_assignment_is_used_instead_of_the_runtime_default(
     assert body["answer"] == "Assigned answer."
     assert builder.built_models == ["claude-haiku-5-5"]
     assert haiku.requests[0].model == "claude-haiku-5-5"
+    assert builder.configs[-1].reasoning_effort == "high"
     assert not _notices(body)
 
 
@@ -190,16 +191,11 @@ def test_unknown_model_is_pinned_without_escalation(
     row_id = _create_chat_row(
         client,
         label="primary",
-        model="claude-haiku-5-5",
+        model="totally-unknown-model",
         provider="anthropic",
         base_url="https://api.anthropic.com",
     )
-    _assign(
-        client,
-        root_account.user_id,
-        row_id,
-        chat_model="totally-unknown-model",
-    )
+    _assign(client, root_account.user_id, row_id)
     pinned = FakeChatGenerator(
         [text_result("Pinned refusal.", finish_reason="refusal")]
     )
@@ -231,12 +227,7 @@ def test_refusal_escalates_once_to_the_next_catalog_tier(
         provider="anthropic",
         base_url="https://api.anthropic.com",
     )
-    _assign(
-        client,
-        root_account.user_id,
-        row_id,
-        chat_model="claude-haiku-5-5",
-    )
+    _assign(client, root_account.user_id, row_id)
     haiku = FakeChatGenerator(
         [text_result("I cannot help with that.", finish_reason="refusal")]
     )
@@ -278,12 +269,7 @@ def test_top_tier_primary_has_no_escalation_target(
         provider="anthropic",
         base_url="https://api.anthropic.com",
     )
-    _assign(
-        client,
-        root_account.user_id,
-        row_id,
-        chat_model="claude-fable-5-2",
-    )
+    _assign(client, root_account.user_id, row_id)
     fable = FakeChatGenerator(
         [text_result("Frontier refusal.", finish_reason="refusal")]
     )
@@ -319,7 +305,6 @@ def test_account_context_window_overrides_the_global_budget(
         client,
         root_account.user_id,
         row_id,
-        chat_model="claude-haiku-5-5",
         window=8_000,
         threshold=1_000,
     )
@@ -373,12 +358,7 @@ def test_inactive_endpoint_is_a_provider_configuration_error(
         provider="anthropic",
         base_url="https://api.anthropic.com",
     )
-    _assign(
-        client,
-        root_account.user_id,
-        row_id,
-        chat_model="claude-haiku-5-5",
-    )
+    _assign(client, root_account.user_id, row_id)
     deactivated = client.post(
         f"/api/v1/settings/providers/chat/{row_id}/deactivate"
     )

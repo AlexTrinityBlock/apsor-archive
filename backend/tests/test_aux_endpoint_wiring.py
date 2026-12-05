@@ -179,7 +179,8 @@ def _create_chat_row(
     *,
     label: str,
     model: str = "deepseek-chat",
-    api_key: str | None = "sk-aux-wiring-1234",
+    effort: str | None = None,
+    api_key: str = "sk-aux-wiring-1234",
     provider: str = "deepseek",
     base_url: str = "https://api.deepseek.com",
     activate: bool = True,
@@ -188,11 +189,11 @@ def _create_chat_row(
         "provider": provider,
         "label": label,
         "model": model,
+        "reasoning_effort": effort,
         "base_url": base_url,
         "activate": activate,
+        "api_key": api_key,
     }
-    if api_key is not None:
-        body["api_key"] = api_key
     response = client.post("/api/v1/settings/providers/chat", json=body)
     assert response.status_code == 200, response.text
     chat = next(
@@ -203,27 +204,35 @@ def _create_chat_row(
     return int(next(item["id"] for item in chat["providers"] if item["label"] == label))
 
 
+def _insert_keyless_row(engine: Engine, *, label: str, model: str) -> int:
+    """A keyless active row can no longer be saved through the API; insert it."""
+    with engine.begin() as connection:
+        connection.execute(text("SELECT set_config('app.user_role', 'root', true)"))
+        return int(
+            connection.execute(
+                text(
+                    "INSERT INTO chat_provider_config "
+                    "(provider, label, model, base_url, is_active, priority) "
+                    "VALUES ('openai-compatible', :label, :model, "
+                    "'https://gateway.example.com', true, 90) RETURNING id"
+                ),
+                {"label": label, "model": model},
+            ).scalar_one()
+        )
+
+
 def _assign(
     client: TestClient,
     user_id: int,
     primary_id: int,
-    auxiliary_id: int,
-    *,
-    chat_model: str = "primary-assigned",
-    auxiliary_model: str = "aux-assigned",
-    chat_effort: str = "high",
-    auxiliary_effort: str = "low",
+    auxiliary_id: int | None,
 ) -> None:
     client.app.state.provider_probe = _OkProbe()
     response = client.put(
         f"/api/v1/model-assignments/{user_id}",
         json={
             "chat_provider_config_id": primary_id,
-            "chat_model": chat_model,
-            "chat_reasoning_effort": chat_effort,
             "aux_provider_config_id": auxiliary_id,
-            "aux_model": auxiliary_model,
-            "aux_reasoning_effort": auxiliary_effort,
             "context_window_tokens": None,
             "compaction_threshold_tokens": None,
         },
@@ -236,32 +245,20 @@ def _store_assignment(
     user_id: int,
     *,
     primary_id: int | None,
-    primary_model: str | None,
-    primary_effort: str | None,
     auxiliary_id: int | None,
-    auxiliary_model: str | None,
-    auxiliary_effort: str = "low",
 ) -> None:
-    """Write the raw columns so Q1 and broken-slot shapes are reproducible."""
+    """Write the raw columns so broken-slot shapes are reproducible."""
     with engine.begin() as connection:
         connection.execute(
             text(
                 "UPDATE app_user SET "
                 "chat_provider_config_id = :primary_id, "
-                "chat_model = :primary_model, "
-                "chat_reasoning_effort = :primary_effort, "
-                "aux_provider_config_id = :auxiliary_id, "
-                "aux_model = :auxiliary_model, "
-                "aux_reasoning_effort = :auxiliary_effort "
+                "aux_provider_config_id = :auxiliary_id "
                 "WHERE id = :user_id"
             ),
             {
                 "primary_id": primary_id,
-                "primary_model": primary_model,
-                "primary_effort": primary_effort,
                 "auxiliary_id": auxiliary_id,
-                "auxiliary_model": auxiliary_model,
-                "auxiliary_effort": auxiliary_effort,
                 "user_id": user_id,
             },
         )
@@ -279,8 +276,12 @@ def test_knowledge_builders_use_the_auxiliary_endpoint(
     root_account: UserClient,
 ) -> None:
     """Summary, memory, and file services all resolve the auxiliary slot."""
-    primary_id = _create_chat_row(client, label="primary", model="primary-row-model")
-    auxiliary_id = _create_chat_row(client, label="auxiliary", model="aux-row-model")
+    primary_id = _create_chat_row(
+        client, label="primary", model="primary-row-model", effort="high"
+    )
+    auxiliary_id = _create_chat_row(
+        client, label="auxiliary", model="aux-row-model", effort="low"
+    )
     _assign(client, root_account.user_id, primary_id, auxiliary_id)
 
     expectations = (
@@ -296,13 +297,13 @@ def test_knowledge_builders_use_the_auxiliary_endpoint(
         )
         assert isinstance(service, service_type)
         assert configs
-        assert _shapes(configs) == [(auxiliary_id, "aux-assigned", "low")] * len(configs)
+        assert _shapes(configs) == [(auxiliary_id, "aux-row-model", "low")] * len(configs)
         assert all(config.provider == "deepseek" for config in configs)
         assert all(config.api_key == "sk-aux-wiring-1234" for config in configs)
         # The runtime-global generator is never wrapped; the recorded one is.
         assert isinstance(service.text_generator, MeteredTextGenerator)
         assert service.text_generator.configured is True
-        assert service.text_generator.model_name == "aux-assigned"
+        assert service.text_generator.model_name == "aux-row-model"
 
 
 def test_changing_the_primary_assignment_does_not_change_auxiliary_paths(
@@ -311,53 +312,48 @@ def test_changing_the_primary_assignment_does_not_change_auxiliary_paths(
 ) -> None:
     """The auxiliary slot is independent of the agent's primary selection."""
     primary_a = _create_chat_row(client, label="primary-a", model="primary-a-row")
-    primary_b = _create_chat_row(client, label="primary-b", model="primary-b-row")
-    auxiliary_id = _create_chat_row(client, label="auxiliary", model="aux-row-model")
+    primary_b = _create_chat_row(
+        client, label="primary-b", model="primary-b-row", effort="max"
+    )
+    auxiliary_id = _create_chat_row(
+        client, label="auxiliary", model="aux-row-model", effort="low"
+    )
     _assign(client, root_account.user_id, primary_a, auxiliary_id)
 
     _, before = _build(client, build_file_service, user_id=root_account.user_id)
-    assert _shapes(before) == [(auxiliary_id, "aux-assigned", "low")]
+    assert _shapes(before) == [(auxiliary_id, "aux-row-model", "low")]
 
-    _assign(
-        client,
-        root_account.user_id,
-        primary_b,
-        auxiliary_id,
-        chat_model="primary-b-assigned",
-        chat_effort="max",
-    )
+    _assign(client, root_account.user_id, primary_b, auxiliary_id)
     me = client.get("/api/v1/model-assignments/me")
     assert me.status_code == 200, me.text
     assert me.json()["chat_provider_config_id"] == primary_b
-    assert me.json()["chat_model"] == "primary-b-assigned"
+    assert me.json()["effective_chat_model"] == "primary-b-row"
 
     _, after = _build(client, build_file_service, user_id=root_account.user_id)
     assert _shapes(after) == _shapes(before)
     assert {config.row_id for config in after} == {auxiliary_id}
 
 
-def test_null_auxiliary_inherits_the_primary_with_low_effort(
+def test_null_auxiliary_inherits_the_primary_endpoint(
     client: TestClient,
     root_account: UserClient,
     owner_engine: Engine,
 ) -> None:
-    """The Q1 shape reuses the primary row and model but keeps auxiliary effort."""
-    primary_id = _create_chat_row(client, label="primary", model="inherited-row-model")
+    """A NULL auxiliary reuses the primary row with its own model and effort."""
+    primary_id = _create_chat_row(
+        client, label="primary", model="inherited-row-model", effort="high"
+    )
     _store_assignment(
         owner_engine,
         root_account.user_id,
         primary_id=primary_id,
-        primary_model="inherited-assigned",
-        primary_effort="high",
         auxiliary_id=None,
-        auxiliary_model=None,
-        auxiliary_effort="low",
     )
 
     service, configs = _build(client, build_file_service, user_id=root_account.user_id)
-    assert _shapes(configs) == [(primary_id, "inherited-assigned", "low")]
+    assert _shapes(configs) == [(primary_id, "inherited-row-model", "high")]
     assert isinstance(service.vision_extractor, DeepSeekVisionExtractor)
-    assert service.vision_extractor.model_name == "inherited-assigned"
+    assert service.vision_extractor.model_name == "inherited-row-model"
     assert service.vision_extractor._client.api_key == "sk-aux-wiring-1234"
 
 
@@ -378,11 +374,7 @@ def test_broken_auxiliary_rows_yield_null_generator_and_ai_not_configured(
         owner_engine,
         root_account.user_id,
         primary_id=primary_id,
-        primary_model="primary-assigned",
-        primary_effort="high",
         auxiliary_id=inactive_id,
-        auxiliary_model="stale-aux-model",
-        auxiliary_effort="low",
     )
 
     service, configs = _build(client, build_file_service, user_id=root_account.user_id)
@@ -415,21 +407,14 @@ def test_broken_auxiliary_rows_yield_null_generator_and_ai_not_configured(
     assert reingest.json()["error"] == "ai_not_configured"
 
     # A keyless active row is in the chain but cannot serve a call.
-    keyless_id = _create_chat_row(
-        client,
-        label="auxiliary-keyless",
-        model="keyless-row-model",
-        api_key=None,
+    keyless_id = _insert_keyless_row(
+        owner_engine, label="auxiliary-keyless", model="keyless-row-model"
     )
     _store_assignment(
         owner_engine,
         root_account.user_id,
         primary_id=primary_id,
-        primary_model="primary-assigned",
-        primary_effort="high",
         auxiliary_id=keyless_id,
-        auxiliary_model="keyless-aux-model",
-        auxiliary_effort="low",
     )
     keyless_service, keyless_configs = _build(
         client,
@@ -446,17 +431,14 @@ def test_worker_resolves_the_auxiliary_assignment_for_the_job_owner(
     user_client_factory: Any,
 ) -> None:
     """``build_ingest_worker`` reaches ``build_file_service`` in the job's session."""
-    primary_id = _create_chat_row(client, label="primary", model="primary-row-model")
-    auxiliary_id = _create_chat_row(client, label="auxiliary", model="aux-row-model")
-    member: UserClient = user_client_factory()
-    _assign(
-        client,
-        member.user_id,
-        primary_id,
-        auxiliary_id,
-        auxiliary_model="worker-aux-model",
-        chat_model="member-primary-model",
+    primary_id = _create_chat_row(
+        client, label="primary", model="primary-row-model", effort="high"
     )
+    auxiliary_id = _create_chat_row(
+        client, label="auxiliary", model="worker-aux-model", effort="low"
+    )
+    member: UserClient = user_client_factory()
+    _assign(client, member.user_id, primary_id, auxiliary_id)
 
     worker = client.app.state.ingest_worker
     with _recording_runtime(client) as builder:
@@ -487,6 +469,7 @@ def _row_config(
     provider: str,
     *,
     model: str = "row-model",
+    effort: str | None = None,
     base_url: str | None = "https://provider.example/v1",
     api_key: str = "row-key",
 ) -> ProviderConfig:
@@ -501,23 +484,15 @@ def _row_config(
         enabled=True,
         source="database",
         row_id=row_id,
+        default_reasoning_effort=effort,
     )
 
 
-def _auxiliary_assignment(
-    row_id: int | None,
-    model: str | None,
-    *,
-    effort: str = "low",
-) -> ChatAssignment:
+def _auxiliary_assignment(row_id: int | None) -> ChatAssignment:
     return ChatAssignment(
         user_id=1,
         provider_config_id=None,
-        model=None,
-        reasoning_effort=None,
         aux_provider_config_id=row_id,
-        aux_model=model,
-        aux_reasoning_effort=effort,
         context_window_tokens=None,
         compaction_threshold_tokens=None,
     )
@@ -525,8 +500,17 @@ def _auxiliary_assignment(
 
 def test_vision_selection_uses_only_the_resolved_auxiliary_row() -> None:
     """Vision never scans the chain for "the first active provider"."""
-    deepseek = _row_config(1, "deepseek", base_url="https://api.deepseek.com")
-    anthropic = _row_config(2, "anthropic", base_url=None, api_key="anthropic-key")
+    deepseek = _row_config(
+        1, "deepseek", model="aux-deepseek", base_url="https://api.deepseek.com"
+    )
+    anthropic = _row_config(
+        2,
+        "anthropic",
+        model="aux-anthropic",
+        effort="high",
+        base_url=None,
+        api_key="anthropic-key",
+    )
     other = _row_config(3, "openai-compatible", base_url="https://gateway.example/v1")
     state = State()
     state.settings = SimpleNamespace(
@@ -539,7 +523,7 @@ def test_vision_selection_uses_only_the_resolved_auxiliary_row() -> None:
 
     anthropic_extractor = _vision_extractor_for_state(
         state,
-        _auxiliary_assignment(2, "aux-anthropic", effort="high"),
+        _auxiliary_assignment(2),
     )
     assert isinstance(anthropic_extractor, AnthropicVisionExtractor)
     assert anthropic_extractor.model_name == "aux-anthropic"
@@ -549,7 +533,7 @@ def test_vision_selection_uses_only_the_resolved_auxiliary_row() -> None:
 
     deepseek_extractor = _vision_extractor_for_state(
         state,
-        _auxiliary_assignment(1, "aux-deepseek"),
+        _auxiliary_assignment(1),
     )
     assert isinstance(deepseek_extractor, DeepSeekVisionExtractor)
     assert deepseek_extractor.model_name == "aux-deepseek"
@@ -558,16 +542,16 @@ def test_vision_selection_uses_only_the_resolved_auxiliary_row() -> None:
     # An assigned OpenAI-compatible row stays null even with a DeepSeek row
     # active in the chain; the old code would have picked DeepSeek.
     assert isinstance(
-        _vision_extractor_for_state(state, _auxiliary_assignment(3, "aux-gateway")),
+        _vision_extractor_for_state(state, _auxiliary_assignment(3)),
         NullVisionExtractor,
     )
     # An unassigned auxiliary slot is not vision, even with active rows.
     assert isinstance(
-        _vision_extractor_for_state(state, _auxiliary_assignment(None, None)),
+        _vision_extractor_for_state(state, _auxiliary_assignment(None)),
         NullVisionExtractor,
     )
     # A deleted row id is absent from the chain and stays null.
     assert isinstance(
-        _vision_extractor_for_state(state, _auxiliary_assignment(99, "gone")),
+        _vision_extractor_for_state(state, _auxiliary_assignment(99)),
         NullVisionExtractor,
     )

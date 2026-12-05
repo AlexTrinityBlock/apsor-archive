@@ -765,11 +765,7 @@ def test_endpoint_vision_override_is_saved_and_read_back(
         f"/api/v1/model-assignments/{root_account.user_id}",
         json={
             "chat_provider_config_id": row["id"],
-            "chat_model": "my-vision-model",
-            "chat_reasoning_effort": None,
             "aux_provider_config_id": row["id"],
-            "aux_model": "my-vision-model",
-            "aux_reasoning_effort": None,
             "context_window_tokens": None,
             "compaction_threshold_tokens": None,
         },
