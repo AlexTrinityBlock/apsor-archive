@@ -16,7 +16,11 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from app.module.agent.domain.tool_catalog import TOOL_SPECS, mcp_offered
+from app.module.agent.domain.tool_catalog import (
+    TOOL_SPECS,
+    latest_tool_definitions,
+    tool_definitions,
+)
 from app.module.agent.test.fake_chat_generator import (
     FakeChatGenerator,
     text_result,
@@ -81,12 +85,31 @@ def test_catalog_descriptions_are_fixed_and_name_no_server() -> None:
     assert "home" not in specs["mcp"].description.lower()
     assert specs["mcp_tools"].retired and specs["mcp_call"].retired
     assert set(specs["mcp_call"].parameters()["required"]) == {"server", "tool", "arguments"}
-    assert mcp_offered("archive-tools-v35") and mcp_offered(None)
-    assert not mcp_offered("archive-tools-v34") and not mcp_offered("archive-tools-v32")
-    for legacy in ("mcp_tools", "mcp_call"):
-        assert mcp_offered("archive-tools-v33", legacy) and mcp_offered("archive-tools-v34", legacy)
-        assert not mcp_offered("archive-tools-v32", legacy)
-        assert not mcp_offered("archive-tools-v35", legacy) and not mcp_offered(None, legacy)
+
+
+def test_every_frozen_catalog_gets_the_latest_mcp_tool() -> None:
+    specs = {spec.name: spec for spec in TOOL_SPECS}
+    current = tool_definitions()
+    assert latest_tool_definitions(current) == current
+    names = [tool["function"]["name"] for tool in current]
+    without = [tool for tool in current if tool["function"]["name"] != "mcp"]
+    # v33/v34: mcp takes the place of mcp_tools; mcp_call is dropped.
+    legacy = [
+        *without[:3],
+        specs["mcp_tools"].definition(),
+        *without[3:],
+        specs["mcp_call"].definition(),
+    ]
+    upgraded = latest_tool_definitions(legacy)
+    upgraded_names = [tool["function"]["name"] for tool in upgraded]
+    assert upgraded_names.count("mcp") == 1 and upgraded_names[3] == "mcp"
+    assert "mcp_tools" not in upgraded_names and "mcp_call" not in upgraded_names
+    assert upgraded[:3] == without[:3]
+    # Before v33: mcp is appended and every other definition keeps its bytes.
+    old = latest_tool_definitions(without)
+    assert old[:-1] == without and old[-1]["function"]["name"] == "mcp"
+    assert sorted(names) == sorted(tool["function"]["name"] for tool in old)
+    assert latest_tool_definitions([]) == []
 
 
 def test_tools_are_withheld_without_a_server(client: TestClient) -> None:

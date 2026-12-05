@@ -1124,6 +1124,10 @@ export const useRefreshMcpServer = <TError = HTTPValidationError,
 
 /**
  * Approve new or changed tool definitions so the assistant may use them.
+ *
+ * Each item names a tool and the definition hash the person reviewed; if any
+ * is no longer the current pending definition, nothing is approved (409
+ * ``mcp_tool_changed``).
  * @summary Approve Mcp Tools
  */
 export const approveMcpTools = async (serverId: number,

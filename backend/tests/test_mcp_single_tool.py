@@ -1,12 +1,12 @@
 """The single mcp tool (archive-tools-v35): listing refresh, pending hints,
-argument rules, and conversations frozen with the retired mcp_tools/mcp_call.
+argument rules, and the retired mcp_tools/mcp_call as its aliases.
 
 Listing re-lists only the servers whose tool list is older than their refresh
 interval; a server that fails or does not answer in time is listed from its
 stored catalog with a note; new or changed tools become pending and are named
-(never described) in one hint per server. Conversations frozen on v33 keep
-mcp_tools and mcp_call, run them, and continue; they never get mcp, and a
-v35 conversation never runs the old names.
+(never described) in one hint per server. The MCP tool is always the latest:
+a conversation frozen on v33 is offered mcp instead of mcp_tools and mcp_call,
+and the old names, in any conversation, run as the equivalent mcp call.
 """
 
 import json
@@ -133,12 +133,14 @@ def test_listing_refreshes_only_stale_servers(client: TestClient, owner_engine: 
     assert servers[fresh["slug"]]["refresh"] == "stored"
     content = result_text(result)
     assert 'name="get_state"' in content and "<note>" not in content
-    # The compact listing never carries schemas; one server's listing does.
+    # Listings never carry schemas; one tool's definition does.
     assert "<input_schema>" not in content
-    detailed = listing(client, {"list_tools": True, "server": fresh["slug"]})
+    one_server = result_text(listing(client, {"list_tools": True, "server": fresh["slug"]}))
+    assert "<input_schema>" not in one_server and stale["slug"] not in one_server
+    detailed = listing(client, {"list_tools": True, "server": fresh["slug"], "tool": "get_state"})
     detailed_text = result_text(detailed)
     assert "<input_schema>" in detailed_text and '"entity"' in detailed_text
-    assert stale["slug"] not in detailed_text
+    assert "Read the current state of an entity." in detailed_text
     # The refreshed server is fresh again, so a second listing asks nobody.
     listing(client, {"list_tools": True})
     assert tool_lists(fake, "/kitchen") == 2 and tool_lists(fake, "/garden") == 1
@@ -234,7 +236,6 @@ def test_pending_hint_names_new_and_changed_tools_without_definitions(
 @pytest.mark.parametrize(
     ("arguments", "fragment"),
     [
-        ({"list_tools": True, "tool": "get_state"}, "list_tools=true only lists tools"),
         ({"list_tools": True, "arguments": {"entity": "x"}}, "list_tools=true only lists tools"),
         ({}, "missing: server, tool"),
         ({"server": "kitchen"}, "missing: tool"),
@@ -302,7 +303,7 @@ def _freeze_v33(owner_engine: Engine, conversation_id: int) -> None:
         )
 
 
-def test_old_conversation_keeps_and_continues_with_the_retired_tools(
+def test_old_conversation_gets_mcp_and_still_runs_the_old_names(
     client: TestClient, owner_engine: Engine
 ) -> None:
     fake = FakeMcpServer(token=TOKEN)
@@ -317,25 +318,28 @@ def test_old_conversation_keeps_and_continues_with_the_retired_tools(
         conversation_id,
         [
             tool_call_result("mcp_tools", {}, call_id="old_list"),
+            tool_call_result("mcp_tools", {"server": slug, "tool": "get_state"}, call_id="old_one"),
             tool_call_result(
                 "mcp_call",
                 {"server": slug, "tool": "get_state", "arguments": {"entity": "light.k"}},
                 call_id="old_call",
             ),
-            tool_call_result("mcp", {"list_tools": True}, call_id="new_name"),
+            tool_call_result("mcp", {"list_tools": True}, call_id="new_list"),
             text_result("The light is on."),
         ],
     )
     assert body["run"]["status"] == "completed", body
     names = offered(generator)
-    assert {"mcp_tools", "mcp_call"} <= names and "mcp" not in names
-    listed, called, refused = tool_results(body)
+    assert "mcp" in names and not {"mcp_tools", "mcp_call"} & names
+    listed, one, called, new_listed = tool_results(body)
     assert listed["data"]["status"] == "ok" and 'name="get_state"' in result_text(listed)
-    assert called["data"]["status"] == "ok"
+    assert listed["data"]["mcp_mode"] == "list"
+    assert "<input_schema>" in result_text(one) and one["data"]["mcp_tool"] == "get_state"
+    assert called["data"]["status"] == "ok" and called["data"]["mcp_mode"] == "call"
     assert "<mcp_result" in result_text(called)
-    assert refused["data"]["error_code"] == "tool_unavailable"
+    assert new_listed["data"]["status"] == "ok"
 
-    # The approval flow still runs the retired mcp_call.
+    # A pending approval of the old name runs after approval.
     waiting, _ = send(
         client,
         conversation_id,
@@ -357,14 +361,21 @@ def test_old_conversation_keeps_and_continues_with_the_retired_tools(
     )
     assert approved.status_code == 200, approved.text
     assert approved.json()["run"]["status"] == "completed"
+    entries = client.get(f"{CONVERSATIONS}/{conversation_id}/entries", params={"limit": 200})
+    assert entries.status_code == 200, entries.text
+    (approved_result,) = [
+        entry
+        for entry in entries.json()["entries"]
+        if entry["kind"] == "pi.tool-result" and entry["model"][0].get("tool_call_id") == "old_ask"
+    ]
+    assert approved_result["data"]["status"] == "ok", approved_result
+    assert [call["params"]["name"] for call in fake.calls] == ["get_state", "call_service"]
 
     # The conversation continues with its whole MCP history replayed.
     later, later_generator = send(client, conversation_id, [text_result("Still here.")])
     assert later["run"]["status"] == "completed"
     replayed = json.dumps(later_generator.requests[0].messages)
     assert "old_list" in replayed and "old_call" in replayed and "old_ask" in replayed
-    entries = client.get(f"{CONVERSATIONS}/{conversation_id}/entries", params={"limit": 100})
-    assert entries.status_code == 200, entries.text
     tools = {
         entry["data"].get("tool")
         for entry in entries.json()["entries"]
@@ -373,10 +384,10 @@ def test_old_conversation_keeps_and_continues_with_the_retired_tools(
     assert {"mcp_tools", "mcp_call", "mcp"} <= tools
 
 
-def test_new_conversation_refuses_the_retired_names(client: TestClient) -> None:
+def test_a_new_conversation_runs_the_old_names_as_aliases(client: TestClient) -> None:
     fake = FakeMcpServer(token=TOKEN)
     created = connect(client, fake, "Kitchen", "/kitchen")
-    body, _ = send(
+    body, generator = send(
         client,
         conversation(client),
         [
@@ -390,8 +401,6 @@ def test_new_conversation_refuses_the_retired_names(client: TestClient) -> None:
         ],
     )
     assert body["run"]["status"] == "completed"
-    assert [entry["data"]["error_code"] for entry in tool_results(body)] == [
-        "tool_unavailable",
-        "tool_unavailable",
-    ]
-    assert fake.calls == []
+    assert not {"mcp_tools", "mcp_call"} & offered(generator)
+    assert [entry["data"]["status"] for entry in tool_results(body)] == ["ok", "ok"]
+    assert len(fake.calls) == 1

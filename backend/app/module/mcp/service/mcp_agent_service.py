@@ -45,6 +45,7 @@ from app.module.mcp.exception.domain_error import (
     McpError,
     McpInvalidArgumentsError,
     McpRateLimitedError,
+    McpServerChangedError,
     McpServerDisabledError,
     McpServerNotFoundError,
     McpToolNotFoundError,
@@ -107,6 +108,8 @@ class _CallPlan:
 
 @dataclass(frozen=True)
 class _RefreshTarget:
+    """The server configuration a refresh probed; its write applies only to it."""
+
     server_id: int
     url: str
     headers: dict[str, str]
@@ -124,8 +127,37 @@ def _is_stale(server: McpServerModel) -> bool:
     return refreshed is None or utcnow() - refreshed > timedelta(seconds=_refresh_seconds(server))
 
 
+def _cooling_down(server: McpServerModel) -> bool:
+    """A listing does not ask a server again soon after a failed refresh.
+
+    A failure or a timeout records ``last_test_status="error"``; for
+    ``TOOL_REFRESH_MIN_SECONDS`` after it, listings use the stored catalog
+    (with the failure note) instead of waiting on the server again.
+    """
+    tested = server.last_tested_at
+    return (
+        server.last_test_status == "error"
+        and tested is not None
+        and utcnow() - tested < timedelta(seconds=TOOL_REFRESH_MIN_SECONDS)
+    )
+
+
+def _unchanged(server: McpServerModel, target: _RefreshTarget) -> bool:
+    """Whether the server is still enabled with the configuration that was probed."""
+    return server.enabled and server.url == target.url and server.updated_at == target.updated_at
+
+
+def _approved_current(tool: McpServerToolModel) -> bool:
+    """The tool is approved at exactly its current definition."""
+    return (
+        tool.state == "active"
+        and tool.approved_hash is not None
+        and tool.approved_hash == tool.definition_hash
+    )
+
+
 def _visible(tool: McpServerToolModel, server: McpServerModel) -> bool:
-    return tool.state == "active" and _permission(tool, server) != "off"
+    return _approved_current(tool) and _permission(tool, server) != "off"
 
 
 def _permission(tool: McpServerToolModel, server: McpServerModel) -> str:
@@ -177,16 +209,15 @@ class McpAgentService:
                     for tool in own
                     if _visible(tool, server)
                 )
+                waiting = sorted(tool.name for tool in own if not _approved_current(tool))
                 result.append(
                     McpAgentServer(
                         slug=server.slug,
                         name=server.display_name,
                         tools=visible,
-                        pending_count=sum(1 for tool in own if tool.state == "pending"),
+                        pending_count=len(waiting),
                         server_id=server.id,
-                        pending_tools=tuple(
-                            sorted(tool.name for tool in own if tool.state == "pending")
-                        ),
+                        pending_tools=tuple(waiting),
                     )
                 )
             return result
@@ -201,28 +232,24 @@ class McpAgentService:
 
         Stale servers are probed concurrently within ``timeout_seconds`` in
         all (``LIST_REFRESH_TIMEOUT_SECONDS`` by default); new or changed tools
-        become pending as on every refresh. A server that fails or does not
-        answer in time keeps its stored catalog and is marked
-        ``refresh="failed"``. Sessions are opened only between the
-        network calls.
+        become pending as on every refresh. Each probe counts against the
+        account's per-minute MCP budget. A server that fails, does not answer
+        in time, is over budget, or failed within the last
+        ``TOOL_REFRESH_MIN_SECONDS`` keeps its stored catalog and is marked
+        ``refresh="failed"``; a failure or timeout is recorded so the next
+        listings do not wait on it again. Sessions are opened only between
+        the network calls.
         """
-        targets = await self._stale_targets(server_slug)
-        outcome: dict[int, Literal["refreshed", "failed"]] = {}
-        if targets:
-            patterns = await self._lan_patterns()
-            tasks = {
-                target.server_id: asyncio.create_task(self._refresh_listed(target, patterns))
-                for target in targets
-            }
-            budget = LIST_REFRESH_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
-            done, pending = await asyncio.wait(tasks.values(), timeout=budget)
-            for task in pending:
-                task.cancel()
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
-            for server_id, task in tasks.items():
-                ok = task in done and not task.cancelled() and task.exception() is None
-                outcome[server_id] = "refreshed" if ok else "failed"
+        due, cooling = await self._refresh_targets(server_slug)
+        outcome: dict[int, Literal["refreshed", "failed"]] = dict.fromkeys(cooling, "failed")
+        allowed: list[_RefreshTarget] = []
+        for target in due:
+            if self.rate_limiter.acquire(self.user_id):
+                allowed.append(target)
+            else:
+                outcome[target.server_id] = "failed"
+        if allowed:
+            outcome.update(await self._refresh_concurrently(allowed, timeout_seconds))
         servers = await self.catalog()
         if server_slug is not None:
             servers = [server for server in servers if server.slug == server_slug]
@@ -233,10 +260,80 @@ class McpAgentService:
             for server in servers
         ]
 
-    async def _stale_targets(self, server_slug: str | None) -> list[_RefreshTarget]:
+    async def _refresh_concurrently(
+        self,
+        targets: list[_RefreshTarget],
+        timeout_seconds: float | None,
+    ) -> dict[int, Literal["refreshed", "failed"]]:
+        started = utcnow()
+        patterns = await self._lan_patterns()
+        tasks = {
+            target.server_id: asyncio.create_task(self._refresh_listed(target, patterns))
+            for target in targets
+        }
+        budget = LIST_REFRESH_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+        done, late = await asyncio.wait(tasks.values(), timeout=budget)
+        for task in late:
+            task.cancel()
+        if late:
+            await asyncio.gather(*late, return_exceptions=True)
+        outcome: dict[int, Literal["refreshed", "failed"]] = {}
+        timed_out: list[_RefreshTarget] = []
+        for target in targets:
+            task = tasks[target.server_id]
+            if task in done and not task.cancelled() and task.exception() is None:
+                outcome[target.server_id] = "refreshed"
+            elif task in done:
+                outcome[target.server_id] = "failed"
+            else:
+                timed_out.append(target)
+        if timed_out:
+            outcome.update(await self._record_timeouts(timed_out, started))
+        return outcome
+
+    async def _record_timeouts(
+        self,
+        targets: list[_RefreshTarget],
+        started: datetime,
+    ) -> dict[int, Literal["refreshed", "failed"]]:
+        """Re-read servers whose refresh was cancelled; record the timeout.
+
+        A refresh that committed just before its cancellation is reported as
+        refreshed. Otherwise the timeout is recorded (when the server still
+        has the probed configuration) so the cooldown applies.
+        """
+        now = utcnow()
+        outcome: dict[int, Literal["refreshed", "failed"]] = {}
         async with self.store() as repo:
-            servers = [server for server in await repo.list_servers() if server.enabled]
-            return [
+            for target in targets:
+                server = await repo.lock_server(target.server_id)
+                refreshed = server.tools_refreshed_at if server is not None else None
+                if refreshed is not None and refreshed >= started:
+                    outcome[target.server_id] = "refreshed"
+                    continue
+                outcome[target.server_id] = "failed"
+                if server is not None and _unchanged(server, target):
+                    await repo.touch(
+                        server,
+                        last_tested_at=now,
+                        last_test_status="error",
+                        last_error_code="mcp_timeout",
+                    )
+        return outcome
+
+    async def _refresh_targets(
+        self, server_slug: str | None
+    ) -> tuple[list[_RefreshTarget], list[int]]:
+        """Stale servers to probe, and stale servers still cooling down after a failure."""
+        async with self.store() as repo:
+            servers = [
+                server
+                for server in await repo.list_servers()
+                if server.enabled
+                and (server_slug is None or server.slug == server_slug)
+                and _is_stale(server)
+            ]
+            due = [
                 _RefreshTarget(
                     server_id=server.id,
                     url=server.url,
@@ -244,8 +341,10 @@ class McpAgentService:
                     updated_at=server.updated_at,
                 )
                 for server in servers
-                if (server_slug is None or server.slug == server_slug) and _is_stale(server)
+                if not _cooling_down(server)
             ]
+            cooling = [server.id for server in servers if _cooling_down(server)]
+            return due, cooling
 
     async def _refresh_listed(
         self, target: _RefreshTarget, patterns: tuple[LanPattern, ...]
@@ -257,7 +356,7 @@ class McpAgentService:
             session_key=f"{self.user_id}:{target.server_id}:{target.updated_at.isoformat()}",
         )
         try:
-            await self._refresh_server(target.server_id, endpoint)
+            await self._refresh_server(target, endpoint)
         except McpError as exc:
             logger.info("mcp listing refresh failed for server %s: %s", target.server_id, exc.code)
             raise
@@ -338,7 +437,7 @@ class McpAgentService:
                 raise McpToolNotFoundError(
                     f"Server {server_slug!r} has no tool {tool_name!r}; list its tools first."
                 )
-            if tool.state == "pending" or tool.approved_hash is None:
+            if not _approved_current(tool) or tool.approved_hash is None:
                 raise McpToolPendingError(
                     server_id=server.id, server_slug=server.slug, tool=tool.name
                 )
@@ -353,7 +452,6 @@ class McpAgentService:
                     "The arguments do not match the tool's input schema: " + "; ".join(errors),
                     schema_json=canonical_json(tool.input_schema),
                 )
-            stale = _is_stale(server)
             return _CallPlan(
                 server_id=server.id,
                 slug=server.slug,
@@ -364,43 +462,61 @@ class McpAgentService:
                 era=server.protocol_era,  # type: ignore[arg-type]
                 version=server.protocol_version,
                 updated_at=server.updated_at,
-                stale=stale,
+                stale=_is_stale(server),
                 approved_hash=tool.approved_hash,
                 input_schema=dict(tool.input_schema),
             )
 
     async def _refresh(self, plan: _CallPlan, endpoint: McpEndpoint) -> None:
         """List the tools again; refuse the call if this tool changed or vanished."""
-        await self._refresh_server(plan.server_id, endpoint)
+        target = _RefreshTarget(
+            server_id=plan.server_id,
+            url=plan.url,
+            headers=plan.headers,
+            updated_at=plan.updated_at,
+        )
+        await self._refresh_server(target, endpoint)
         async with self.store() as repo:
             tool = await repo.get_tool(plan.server_id, plan.tool)
         if tool is None:
             raise McpToolNotFoundError()
-        if tool.definition_hash != plan.approved_hash:
+        if not _approved_current(tool) or tool.definition_hash != plan.approved_hash:
             raise McpToolPendingError(
                 server_id=plan.server_id, server_slug=plan.slug, tool=plan.tool
             )
 
-    async def _refresh_server(self, server_id: int, endpoint: McpEndpoint) -> None:
-        """Probe one server and store its tool list; new or changed tools become pending."""
-        now = utcnow()
+    async def _refresh_server(self, target: _RefreshTarget, endpoint: McpEndpoint) -> None:
+        """Probe one server and store its tool list; new or changed tools become pending.
+
+        The write locks the server row (the per-server mutex) and applies only
+        while the server is still enabled with the probed URL and settings
+        (``mcp_server_changed`` otherwise). A refresh that another listing
+        committed after this probe began is kept as it is.
+        """
+        started = utcnow()
         try:
             probe = await self.connector.probe(endpoint)
         except McpError as exc:
             async with self.store() as repo:
-                server = await repo.get_server(server_id)
-                if server is not None:
+                server = await repo.lock_server(target.server_id)
+                if server is not None and _unchanged(server, target):
                     await repo.touch(
                         server,
-                        last_tested_at=now,
+                        last_tested_at=utcnow(),
                         last_test_status="error",
                         last_error_code=exc.code,
                     )
             raise
         async with self.store() as repo:
-            server = await repo.get_server(server_id)
+            server = await repo.lock_server(target.server_id)
             if server is None:
                 raise McpServerNotFoundError()
+            if not _unchanged(server, target):
+                raise McpServerChangedError()
+            refreshed = server.tools_refreshed_at
+            if refreshed is not None and refreshed >= started:
+                return
+            now = utcnow()
             await repo.touch(
                 server,
                 tools_refreshed_at=now,

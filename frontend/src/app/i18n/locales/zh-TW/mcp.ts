@@ -272,6 +272,14 @@ export const mcp = {
       title: "已經允許",
       hint: "這個主機或網段已在清單中。",
     },
+    mcp_tool_changed: {
+      title: "工具在你審閱時有變更",
+      hint: "它的定義已經不同，或已經被核准。請檢視目前的清單後再核准一次。",
+    },
+    mcp_server_changed: {
+      title: "伺服器在檢查期間有變更",
+      hint: "檢查工具時它的設定被修改了。請再試一次。",
+    },
   },
   lan: {
     eyebrow: "MCP · 家用網路",

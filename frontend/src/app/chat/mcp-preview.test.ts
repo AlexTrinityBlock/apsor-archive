@@ -62,6 +62,31 @@ describe("MCP tool previews", () => {
     }
   });
 
+  test("reads an old mcp_tools(tool=X) result as a one-tool listing", () => {
+    const preview = buildToolPreview("mcp_tools", {
+      mcp_server: "home",
+      mcp_tool: "get_state",
+      tool: "mcp_tools",
+      status: "ok",
+    });
+    expect(preview).toEqual({
+      kind: "mcpList",
+      toolCount: 1,
+      pendingCount: 0,
+      servers: [
+        {
+          slug: "home",
+          serverId: null,
+          name: "home",
+          tools: ["get_state"],
+          pending: [],
+          pendingCount: 0,
+          refresh: "stored",
+        },
+      ],
+    });
+  });
+
   test("reads a call from mcp and from the retired mcp_call", () => {
     const data = {
       mcp_server: "home",

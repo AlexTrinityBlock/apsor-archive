@@ -304,6 +304,34 @@ class McpInvalidArgumentsError(McpError):
         self.schema_json = schema_json
 
 
+class McpToolChangedError(McpError):
+    """An approval named a definition that is no longer the current one."""
+
+    code = "mcp_tool_changed"
+    status = 409
+
+    @classmethod
+    def default_detail(cls) -> str:
+        return (
+            "A tool's definition changed since it was shown, or it is no longer waiting "
+            "for review. Review the current definition and approve again."
+        )
+
+
+class McpServerChangedError(McpError):
+    """The server was edited, disabled, or removed while it was being checked."""
+
+    code = "mcp_server_changed"
+    status = 409
+
+    @classmethod
+    def default_detail(cls) -> str:
+        return (
+            "The server's settings changed while its tools were being checked; "
+            "nothing was run. Try again."
+        )
+
+
 class McpRateLimitedError(McpError):
     code = "mcp_rate_limited"
     status = 429
@@ -354,6 +382,8 @@ ALL_ERRORS: tuple[type[McpError], ...] = (
     McpInvalidArgumentsError,
     McpRateLimitedError,
     McpConfirmationRequiredError,
+    McpToolChangedError,
+    McpServerChangedError,
 )
 
 

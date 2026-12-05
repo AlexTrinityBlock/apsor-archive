@@ -8747,25 +8747,44 @@
         "title": "McpTestToolSchema",
         "type": "object"
       },
+      "McpToolApprovalItemSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "definition_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Definition Hash",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "definition_hash"
+        ],
+        "title": "McpToolApprovalItemSchema",
+        "type": "object"
+      },
       "McpToolApprovalSchema": {
         "additionalProperties": false,
         "properties": {
-          "names": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 200,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Names"
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/McpToolApprovalItemSchema"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Tools",
+            "type": "array"
           }
         },
+        "required": [
+          "tools"
+        ],
         "title": "McpToolApprovalSchema",
         "type": "object"
       },
@@ -8798,6 +8817,10 @@
             "additionalProperties": true,
             "title": "Annotations",
             "type": "object"
+          },
+          "definition_hash": {
+            "title": "Definition Hash",
+            "type": "string"
           },
           "description": {
             "title": "Description",
@@ -8869,7 +8892,8 @@
           "permission",
           "effective_permission",
           "allow_available",
-          "state"
+          "state",
+          "definition_hash"
         ],
         "title": "McpToolSchema",
         "type": "object"
@@ -20966,7 +20990,7 @@
     },
     "/api/v1/mcp/servers/{server_id}/tools/approve": {
       "post": {
-        "description": "Approve new or changed tool definitions so the assistant may use them.",
+        "description": "Approve new or changed tool definitions so the assistant may use them.\n\nEach item names a tool and the definition hash the person reviewed; if any\nis no longer the current pending definition, nothing is approved (409\n``mcp_tool_changed``).",
         "operationId": "approveMcpTools",
         "parameters": [
           {

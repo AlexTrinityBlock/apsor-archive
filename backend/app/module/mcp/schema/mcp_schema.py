@@ -59,9 +59,15 @@ class McpToolPermissionSchema(_Closed):
     permission: PermissionLiteral
 
 
+class McpToolApprovalItemSchema(_Closed):
+    name: str = Field(min_length=1, max_length=128)
+    # The definition the person reviewed; the approval applies only while it
+    # is still the tool's current definition.
+    definition_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class McpToolApprovalSchema(_Closed):
-    # Omitted approves every pending tool of the server.
-    names: list[str] | None = Field(default=None, max_length=200)
+    tools: list[McpToolApprovalItemSchema] = Field(min_length=1, max_length=200)
 
 
 class McpConfigParseRequestSchema(_Closed):
@@ -93,6 +99,8 @@ class McpToolSchema(BaseModel):
     effective_permission: PermissionLiteral
     allow_available: bool
     state: Literal["active", "pending"]
+    # SHA-256 of the current definition; an approval sends it back.
+    definition_hash: str
 
 
 class McpServerSchema(BaseModel):

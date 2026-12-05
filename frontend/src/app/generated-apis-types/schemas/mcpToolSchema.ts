@@ -13,6 +13,7 @@ import type { McpToolSchemaState } from './mcpToolSchemaState';
 export interface McpToolSchema {
   allow_available: boolean;
   annotations: McpToolSchemaAnnotations;
+  definition_hash: string;
   description: string;
   destructive: boolean;
   effective_permission: McpToolSchemaEffectivePermission;

@@ -922,24 +922,30 @@ and WebSocket servers.
   (on by default) forces Ask on every other tool; turn it off to allow them as
   well. Read-only, changes-things, and destructive badges are what the server
   claims, not guarantees.
-- **The agent's tool.** From `archive-tools-v35` the agent has one fixed tool,
-  `mcp`. `mcp(list_tools=true)` lists your enabled servers by a short id with
-  each usable tool; adding `server` lists only that server with each tool's
-  full description and input schema. Before listing, every listed server
-  whose tool list is older than its refresh interval is asked for its tools
-  again, all at once within a few seconds; a server that does not answer is
-  listed from the stored list with a short note. A new or changed tool found
-  this way waits as **Needs review**, and the listing ends with one line per
-  server that names those tools (never their definitions), so the assistant
-  can tell you to approve them in the MCP Library. `mcp(server, tool,
-  arguments)` runs one tool. The tool's description never changes when you
-  connect, approve, or remove a server, so the frozen tool catalog and the
-  provider cache stay intact; the tool list is read when the agent asks. It is
-  withheld through `<tool_status>` (`other_tools`, reason `no_mcp_server`)
-  while you have no enabled server with a usable tool. Conversations frozen on
-  `archive-tools-v33` or `v34` keep the two earlier tools, `mcp_tools` (list)
-  and `mcp_call` (run), which still work there and still show in the chat;
-  conversations frozen earlier never see or run any MCP tool.
+- **The agent's tool.** The agent has one fixed tool, `mcp`.
+  `mcp(list_tools=true)` lists your enabled servers by a short id with each
+  usable tool's name and a one-line description; adding `server` lists only
+  that server, and adding `tool` as well returns that one tool's full
+  description and input schema (a schema too large to show whole is reported
+  as omitted, never cut). Before listing, every listed server whose tool list
+  is older than its refresh interval is asked for its tools again, all at once
+  within a few seconds; these checks count toward the per-minute call limit. A
+  server that does not answer is listed from the stored list with a short note
+  and is not asked again for a while. A new or changed tool found this way
+  waits as **Needs review**, and the listing starts with one line per server
+  that names those tools (never their definitions), so the assistant can tell
+  you to approve them in the MCP Library. `mcp(server, tool, arguments)` runs
+  one tool. The tool's description never changes when you connect, approve, or
+  remove a server; the tool list is read when the agent asks. It is withheld
+  through `<tool_status>` (`other_tools`, reason `no_mcp_server`) while you
+  have no enabled server with a usable tool. The MCP tool is always the latest
+  in every conversation: older conversations are offered `mcp` too, and the
+  two earlier tools, `mcp_tools` (list) and `mcp_call` (run), still work as
+  aliases of `mcp`, so old chats, waiting approvals, and their cards keep
+  working.
+- **Approving what you saw.** The approve button sends the exact definitions on
+  your screen. If a tool changed again before you pressed it, nothing is
+  approved and the page shows the current list to review.
 - **Calls.** A call to a tool that waits for review is refused with a note to
   ask you to approve it in the MCP Library, and the chat card links to the
   server's page. A call to an Ask tool shows an approval card with the server, the

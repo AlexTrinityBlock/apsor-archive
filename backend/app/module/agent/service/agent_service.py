@@ -116,6 +116,7 @@ from app.module.agent.domain.tool_catalog import (
     PROMPT_VERSION,
     TOOLS_VERSION,
     display_arguments,
+    latest_tool_definitions,
     tool_status_explained,
 )
 from app.module.agent.domain.user_profile_domain import UserProfile
@@ -1162,8 +1163,18 @@ class AgentService:
         """Drop withheld tools from the outbound request; the transcript is unchanged.
 
         Only tools the frozen catalog actually describes are reported as
-        withheld, each with its reason, for the trailing status block.
+        withheld, each with its reason, for the trailing status block. The MCP
+        tool is always the latest: the frozen ``mcp_tools`` / ``mcp_call``
+        definitions are sent as ``mcp`` (or ``mcp`` is added), while the stored
+        snapshot and the replayed history stay verbatim.
         """
+        latest = latest_tool_definitions(context.tools)
+        if latest != context.tools:
+            context = replace(
+                context,
+                tools=latest,
+                cache_prefix_hash=prefix_hash(context.system_message, latest),
+            )
         reasons = dict(await self._unavailable_tool_reasons(run_id))
         reasons.update(await self._unavailable_mcp_reasons(run_id))
         # A run that never resolved its speaker (or a bare test service) falls
@@ -2440,6 +2451,9 @@ class AgentService:
             ),
         )
         if approved:
+            # The approved call runs under the conversation's frozen tools
+            # version, exactly as it would have in the loop.
+            tools_version = await self.repository.frozen_tools_version(approval.conversation_id)
             outcome = await self.tool_registry.execute(
                 call.name,
                 call.arguments,
@@ -2447,6 +2461,7 @@ class AgentService:
                 max_chars=self.config.max_tool_result_chars,
                 approved=True,
                 plot_limits=self._plot_limits(),
+                tools_version=tools_version,
                 companion=CompanionTurnContext(
                     conversation_id=approval.conversation_id,
                     run_id=run.id,
@@ -3561,7 +3576,7 @@ COMPANION_MEMORY_TOOL = "recall_my_memories"
 MCP_CALL_TOOL = "mcp_call"
 MCP_TOOL = "mcp"
 # Tools whose approval card previews a remote MCP call: the single mcp tool
-# (archive-tools-v35) and the retired mcp_call of conversations frozen earlier.
+# and mcp_call, its alias for old history and models that still emit it.
 MCP_CALL_TOOLS = frozenset({MCP_TOOL, MCP_CALL_TOOL})
 # The approval card shows the whole call; a larger argument object is cut here.
 MCP_PREVIEW_ARGUMENT_CHARS = 16_000

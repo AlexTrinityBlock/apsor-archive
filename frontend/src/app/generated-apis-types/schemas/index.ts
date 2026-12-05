@@ -322,6 +322,7 @@ export * from './mcpTestResultSchema';
 export * from './mcpTestResultSchemaProtocolEra';
 export * from './mcpTestResultSchemaServerInfo';
 export * from './mcpTestToolSchema';
+export * from './mcpToolApprovalItemSchema';
 export * from './mcpToolApprovalSchema';
 export * from './mcpToolPermissionSchema';
 export * from './mcpToolPermissionSchemaPermission';

@@ -781,17 +781,18 @@ class McpCallArgs(_ToolArgs):
 class McpArgs(_ToolArgs):
     """Arguments for the single MCP tool (archive-tools-v35).
 
-    ``list_tools=true`` lists (optionally one server); otherwise ``server``
-    and ``tool`` name the tool to run with ``arguments``. A combination that
-    mixes the two is a validation error the model can act on.
+    ``list_tools=true`` lists (optionally one server, or one tool's full
+    definition); otherwise ``server`` and ``tool`` name the tool to run with
+    ``arguments``. Listing with arguments, or running without server and
+    tool, is a validation error the model can act on.
     """
 
     list_tools: bool = Field(
         default=False,
         description=(
             "true lists the enabled MCP servers and their usable tools instead of "
-            "running a tool; give server too to read each of its tools' full "
-            "description and input_schema."
+            "running a tool; give server to list one server, and tool too to read "
+            "that tool's full description and input_schema."
         ),
     )
     server: str | None = Field(
@@ -806,8 +807,9 @@ class McpArgs(_ToolArgs):
         default=None,
         pattern=MCP_TOOL_PATTERN,
         description=(
-            "Name of the tool to run on that server, exactly as the listing shows "
-            "it. Leave it out when listing."
+            "Name of the tool on that server, exactly as the listing shows it: the "
+            "tool to run, or, with list_tools=true, the tool whose full definition "
+            "to read."
         ),
     )
     arguments: dict[str, Any] | None = Field(
@@ -826,9 +828,9 @@ class McpArgs(_ToolArgs):
     @model_validator(mode="after")
     def _one_mode(self) -> Self:
         if self.list_tools:
-            if self.tool is not None or self.arguments:
+            if self.arguments:
                 raise ValueError(
-                    "list_tools=true only lists tools; leave out tool and arguments, or set "
+                    "list_tools=true only lists tools; leave out arguments, or set "
                     "list_tools to false to run a tool"
                 )
             return self

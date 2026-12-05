@@ -114,6 +114,32 @@ export function buildMcpPreview(
     return null;
   }
   const pending = data.mcp_pending === true;
+  const tool = stringValue(data.mcp_tool);
+  // An old `mcp_tools(tool=X)` result read one tool's definition: it carries
+  // the server and tool but no call outcome, so it is a one-tool listing.
+  if (
+    !pending &&
+    data.mcp_mode !== "call" &&
+    typeof data.mcp_is_error !== "boolean" &&
+    tool
+  ) {
+    return {
+      kind: "mcpList",
+      servers: [
+        {
+          slug: server,
+          serverId: positiveInteger(data.mcp_server_id),
+          name: stringValue(data.mcp_server_name) ?? server,
+          tools: [tool],
+          pending: [],
+          pendingCount: 0,
+          refresh: "stored",
+        },
+      ],
+      toolCount: 1,
+      pendingCount: 0,
+    };
+  }
   return {
     kind: "mcpCall",
     server,

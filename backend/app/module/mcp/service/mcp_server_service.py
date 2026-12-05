@@ -32,6 +32,7 @@ from app.module.mcp.exception.domain_error import (
     McpError,
     McpPermissionInvalidError,
     McpServerNotFoundError,
+    McpToolChangedError,
     McpToolNotFoundError,
     McpTooManyServersError,
 )
@@ -278,19 +279,31 @@ class McpServerService:
     async def approve_tools(
         self,
         server_id: int,
-        names: Sequence[str] | None,
+        tools: Sequence[tuple[str, str]],
     ) -> McpServerDetailSchema:
-        """Approve the current definition of pending tools (all when ``names`` is None)."""
+        """Approve pending tools at the definitions the person reviewed.
+
+        ``tools`` pairs each tool name with the ``definition_hash`` shown to
+        the person. The server and tool rows are locked, so a refresh cannot
+        change a definition between the check and the write; if any named
+        tool is no longer pending at that exact definition, nothing is
+        approved (``mcp_tool_changed``).
+        """
         async with self.store() as repo:
-            server = await repo.get_server(server_id)
+            server = await repo.lock_server(server_id)
             if server is None:
                 raise McpServerNotFoundError()
-            tools = await repo.list_tools([server.id])
-            wanted = None if names is None else set(names)
+            current = {tool.name: tool for tool in await repo.lock_tools(server.id)}
             now = utcnow()
-            for tool in tools:
-                if tool.state != "pending" or (wanted is not None and tool.name not in wanted):
-                    continue
+            chosen = []
+            for name, definition_hash in tools:
+                tool = current.get(name)
+                if tool is None:
+                    raise McpToolNotFoundError()
+                if tool.state != "pending" or tool.definition_hash != definition_hash:
+                    raise McpToolChangedError()
+                chosen.append(tool)
+            for tool in chosen:
                 tool.approved_hash = tool.definition_hash
                 tool.state = "active"
                 tool.updated_at = now
@@ -401,6 +414,7 @@ def _tool_schema(tool: McpServerToolModel, server: McpServerModel) -> McpToolSch
         ),
         allow_available=allow_permitted(read_only, server.ask_before_changes),
         state=tool.state,  # type: ignore[arg-type]
+        definition_hash=tool.definition_hash,
     )
 
 

@@ -243,9 +243,7 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # The descriptions are fixed, so connecting, approving, or removing a server
 # never changes the frozen catalog; the per-account tool list is read at call
 # time. Both are withheld (<tool_status> reason no_mcp_server) while the
-# account has no enabled server with a usable tool. Conversations frozen
-# earlier never list them, and a call they send anyway is refused
-# (mcp_offered).
+# account has no enabled server with a usable tool.
 # v34 (paper basket): trash(action, path?, query?, id?) moves a File Library
 # file or a whole folder to the paper basket (delete), browses the basket by
 # original location one level at a time (list), finds deleted names (search),
@@ -255,18 +253,21 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # latest for every conversation, so trash is offered whatever tools version a
 # conversation was frozen on; v34 is a label for this tool set.
 # v35 (one MCP tool): mcp_tools and mcp_call merge into one tool, mcp.
-# mcp(list_tools=true, server?) lists the enabled servers and their usable
-# tools (with server, each tool's full description and input_schema). Before
-# listing, every listed server whose tool list is older than its refresh
-# interval is listed again from the server (concurrently, within a short
-# overall budget; a server that fails is listed from its stored catalog with a
-# note). New or changed tools become pending, and the listing ends with one
-# hint per server naming them (names only, never their definitions): the
-# person must approve them in the MCP Library first. mcp(server, tool,
-# arguments) runs one tool exactly as mcp_call did. mcp_tools and mcp_call are
-# retired: conversations frozen on v33 or v34 keep them, and they keep running
-# there; a conversation frozen earlier than v35 is refused mcp, and one frozen
-# on v35 or later is refused the old names (mcp_offered).
+# mcp(list_tools=true, server?, tool?) lists the enabled servers and their
+# usable tools compactly, or (with tool) one tool's full description and
+# input_schema. Before listing, every listed server whose tool list is older
+# than its refresh interval is listed again from the server (concurrently,
+# within a short overall budget; a server that fails is listed from its stored
+# catalog with a note and is not asked again during a cooldown). New or changed
+# tools become pending, and the listing starts with one hint per server naming
+# them (names only, never their definitions): the person must approve them in
+# the MCP Library first. mcp(server, tool, arguments) runs one tool exactly as
+# mcp_call did. The MCP tool is always the latest: every conversation, whatever
+# its frozen version, is offered mcp in place of mcp_tools and mcp_call
+# (latest_tool_definitions on the outbound request; the stored snapshot and
+# its replay stay verbatim), and the old names stay aliases that run as the
+# equivalent mcp call, so old history, pending approvals, and a model that
+# still emits them keep working.
 TOOLS_VERSION = "archive-tools-v35"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
@@ -286,10 +287,6 @@ PAGE_NUMBERS_TOOLS_VERSION = 30
 PAGE_ARG_TOOLS_VERSION = 31
 # The first tools version that offers text_edit.
 TEXT_EDIT_TOOLS_VERSION = 32
-# The first tools version that offers mcp_tools and mcp_call.
-MCP_TOOLS_VERSION = 33
-# The first tools version that offers the single mcp tool instead of them.
-MCP_SINGLE_TOOL_VERSION = 35
 MCP_TOOL_NAME = "mcp"
 LEGACY_MCP_TOOL_NAMES = frozenset({"mcp_tools", "mcp_call"})
 MCP_TOOL_NAMES = frozenset({MCP_TOOL_NAME, *LEGACY_MCP_TOOL_NAMES})
@@ -403,23 +400,6 @@ def text_edit_offered(tools_version: str | None) -> bool:
         return True
     number = _tools_version_number(tools_version)
     return number is not None and number >= TEXT_EDIT_TOOLS_VERSION
-
-
-def mcp_offered(tools_version: str | None, name: str = MCP_TOOL_NAME) -> bool:
-    """Return whether the MCP tool ``name`` may run at ``tools_version``.
-
-    ``mcp`` runs from archive-tools-v35 on; the retired ``mcp_tools`` and
-    ``mcp_call`` run only in conversations frozen on v33 or v34. A
-    conversation never listed the other kind, so a call it sends anyway is
-    refused. ``None`` or an empty version (a direct call) is the current
-    behaviour.
-    """
-    number = _tools_version_number(tools_version) if tools_version else None
-    if name in LEGACY_MCP_TOOL_NAMES:
-        return number is not None and MCP_TOOLS_VERSION <= number < MCP_SINGLE_TOOL_VERSION
-    if not tools_version:
-        return True
-    return number is not None and number >= MCP_SINGLE_TOOL_VERSION
 
 
 def tool_status_explained(prompt_version: str | None) -> bool:
@@ -831,8 +811,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "to you. Read-only."
         ),
         args_model=McpToolsArgs,
-        # From archive-tools-v35 the single mcp tool replaces it; conversations
-        # frozen on v33 or v34 keep it.
+        # From archive-tools-v35 every conversation is offered mcp instead; a
+        # call of this name runs as mcp(list_tools=true, server, tool).
         retired=True,
     ),
     ToolSpec(
@@ -855,8 +835,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
         args_model=McpCallArgs,
         required_fields=("server", "tool", "arguments"),
-        # From archive-tools-v35 the single mcp tool replaces it; conversations
-        # frozen on v33 or v34 keep it.
+        # From archive-tools-v35 every conversation is offered mcp instead; a
+        # call of this name runs as mcp(server, tool, arguments).
         retired=True,
     ),
     ToolSpec(
@@ -867,8 +847,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "each usable tool's name, a one-line description, and hints: "
             "read_only and destructive are what the server claims, and runs says "
             "whether a call runs automatically or waits for the owner's approval. "
-            "Add server to list only that server, with each tool's complete "
-            "description and input_schema; read it before a tool's first call. "
+            "Add server to list only that server, and tool as well to read that "
+            "tool's complete description and input_schema; read it before a "
+            "tool's first call. "
             "Listing first refreshes tool lists that are out of date. Tools that "
             "are new or changed wait for the owner's approval in the MCP Library: "
             "the listing names them at the end, you cannot use them until they "
@@ -901,6 +882,42 @@ def tool_definitions(*, companion: bool = False) -> list[dict[str, Any]]:
     never offered.
     """
     return [spec.definition(companion=companion) for spec in TOOL_SPECS if not spec.retired]
+
+
+def latest_tool_definitions(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return a frozen tool list with the latest MCP tool in it.
+
+    The MCP tool is always the latest, whatever version a conversation froze:
+    ``mcp`` takes the place of the first ``mcp_tools`` or ``mcp_call``
+    definition (both are dropped), or is appended when the list has neither.
+    Every other definition keeps its frozen bytes. An empty list (no system
+    entry) stays empty.
+    """
+    if not tools:
+        return tools
+    current = next(spec for spec in TOOL_SPECS if spec.name == MCP_TOOL_NAME).definition()
+    result: list[dict[str, Any]] = []
+    placed = False
+    for tool in tools:
+        name = _definition_name(tool)
+        if name in MCP_TOOL_NAMES:
+            if not placed:
+                result.append(current)
+                placed = True
+            continue
+        result.append(tool)
+    if not placed:
+        result.append(current)
+    return result
+
+
+def _definition_name(tool: dict[str, Any]) -> str | None:
+    function = tool.get("function")
+    if isinstance(function, dict):
+        name = function.get("name")
+        return name if isinstance(name, str) else None
+    name = tool.get("name")
+    return name if isinstance(name, str) else None
 
 
 def tool_catalog() -> list[dict[str, Any]]:

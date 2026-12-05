@@ -4,7 +4,12 @@
  * Apsor Archive
  * OpenAPI spec version: 0.1.0
  */
+import type { McpToolApprovalItemSchema } from './mcpToolApprovalItemSchema';
 
 export interface McpToolApprovalSchema {
-  names?: string[] | null;
+  /**
+     * @minItems 1
+     * @maxItems 200
+     */
+  tools: McpToolApprovalItemSchema[];
 }
