@@ -70,6 +70,14 @@ export interface ChatStreamCompaction {
   readonly entryId: number | null;
 }
 
+/** A failed attempt of the current step that the server is retrying. */
+export interface ChatStreamRetry {
+  readonly reason: string;
+  readonly retry: number;
+  readonly maxRetries: number;
+  readonly provider: Record<string, unknown> | null;
+}
+
 /** Why the live view was opened: an answer, or only a compaction turn. */
 export type ChatStreamPurpose = "message" | "compaction";
 
@@ -85,7 +93,13 @@ export interface ChatStreamView {
   readonly toolCalls: readonly ChatStreamTool[];
   readonly usage: Readonly<Record<string, number>>;
   readonly finishReason: string | null;
-  readonly error: { readonly code: string; readonly detail: string } | null;
+  readonly error: {
+    readonly code: string;
+    readonly detail: string;
+    readonly provider?: Record<string, unknown> | null;
+  } | null;
+  /** Set while the server retries a failed attempt; cleared by new output. */
+  readonly retrying?: ChatStreamRetry | null;
   readonly runId: number | null;
   readonly pageContextEntryId: number | null;
   readonly pageContextAttached: boolean;
@@ -122,6 +136,10 @@ function compactionEndStatus(status: string): ChatStreamCompactionStatus {
     return "ended";
   }
   return "failed";
+}
+
+function clearRetry(state: ChatStreamView): ChatStreamView {
+  return state.retrying ? { ...state, retrying: null } : state;
 }
 
 /** The compaction turn still streaming, if any. */
@@ -287,20 +305,43 @@ export function applyStreamEventAt(
             : (state.purpose ?? "message"),
       };
     case "message_start":
-      return startAssistantSegment(state, now);
+      return startAssistantSegment(clearRetry(state), now);
     case "message_delta": {
       const segments = updateLastSegment(state.segments, (segment) => {
         const closed =
           event.data.delta.length > 0 ? closeReasoning(segment, now) : segment;
         return { ...closed, text: closed.text + event.data.delta };
       });
-      return withSegments(state, segments);
+      return withSegments(clearRetry(state), segments);
     }
     case "reasoning_delta":
       return withSegments(
-        state,
+        clearRetry(state),
         appendReasoningDelta(state.segments, event.data.delta, now),
       );
+    case "step_retry": {
+      // The failed attempt's partial output was never stored: drop it from
+      // the step so the retried attempt does not repeat it on screen.
+      const segments = event.data.discarded
+        ? updateLastSegment(state.segments, (segment) => ({
+            ...segment,
+            text: "",
+            reasoning: "",
+            reasoningTokens: 0,
+            reasoningMs: 0,
+            reasoningSince: null,
+          }))
+        : state.segments;
+      return {
+        ...withSegments(state, segments),
+        retrying: {
+          reason: event.data.reason,
+          retry: event.data.retry,
+          maxRetries: event.data.max_retries,
+          provider: event.data.provider,
+        },
+      };
+    }
     case "message_end": {
       const ended = endThinking(state, now);
       const reasoningTokens = event.data.usage.reasoning_tokens ?? 0;
@@ -399,11 +440,15 @@ export function applyStreamEventAt(
         state,
         status === "cancelled" ? "stopped" : "ended",
       );
-      return { ...endThinking(state, now), status: mapped, compactions };
+      return {
+        ...endThinking(clearRetry(state), now),
+        status: mapped,
+        compactions,
+      };
     }
     case "error":
       return {
-        ...endThinking(state, now),
+        ...endThinking(clearRetry(state), now),
         error: event.data,
         status: "failed",
         compactions: settleCompactions(state, "ended"),

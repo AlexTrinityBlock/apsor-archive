@@ -157,7 +157,6 @@ class ModelAssignmentService:
         account = await self.repository.lock_account(user_id)
         if account is None:
             raise AccountNotFoundError(user_id)
-        self._validate_budget_pair(payload)
         requested: list[tuple[str, int | None]] = [
             ("primary", payload.chat_provider_config_id),
             ("auxiliary", payload.aux_provider_config_id),
@@ -197,7 +196,6 @@ class ModelAssignmentService:
             user_id,
             chat_provider_config_id=payload.chat_provider_config_id,
             aux_provider_config_id=payload.aux_provider_config_id,
-            chat_context_window_tokens=payload.context_window_tokens,
             chat_compaction_threshold_tokens=payload.compaction_threshold_tokens,
             chat_backup_provider_config_id=payload.chat_backup_provider_config_id,
             aux_backup_provider_config_id=payload.aux_backup_provider_config_id,
@@ -213,7 +211,6 @@ class ModelAssignmentService:
             user_id,
             chat_provider_config_id=None,
             aux_provider_config_id=None,
-            chat_context_window_tokens=None,
             chat_compaction_threshold_tokens=None,
         )
         return await self.get_assignment(user_id)
@@ -297,22 +294,6 @@ class ModelAssignmentService:
     # ------------------------------------------------------------------
     # Validation helpers
     # ------------------------------------------------------------------
-
-    @staticmethod
-    def _validate_budget_pair(payload: ModelAssignmentUpdateSchema) -> None:
-        """Enforce ``threshold < window`` when both are explicit.
-
-        When only the threshold is stored, the comparison is against the
-        inherited global window, which lives in the agent slice; the agent
-        runtime reports that combination as ``invalid_threshold`` instead of
-        rewriting the operator's value here.
-        """
-        threshold = payload.compaction_threshold_tokens
-        window = payload.context_window_tokens
-        if threshold is not None and window is not None and threshold >= window:
-            raise InvalidModelAssignmentError(
-                "compaction_threshold_tokens must be less than context_window_tokens."
-            )
 
     @staticmethod
     def _require_usable_row(
@@ -454,11 +435,14 @@ class ModelAssignmentService:
             ):
                 warn("provider_family_mismatch")
         primary_spec = spec_for(primary.model) if primary.model is not None else None
-        if primary_spec is not None and assignment.context_window_tokens is not None:
-            if assignment.context_window_tokens > primary_spec.context_window_tokens:
-                warn("window_above_catalog")
-            threshold = primary_spec.long_prompt_threshold_tokens
-            if threshold is not None and assignment.context_window_tokens > threshold:
+        threshold = assignment.compaction_threshold_tokens
+        if primary_spec is not None and threshold is not None:
+            # The threshold is the account's one total-context limit, so it is
+            # compared with the model's real window from the catalog.
+            if threshold >= primary_spec.context_window_tokens:
+                warn("threshold_above_window")
+            long_prompt = primary_spec.long_prompt_threshold_tokens
+            if long_prompt is not None and threshold > long_prompt:
                 warn("long_prompt_step")
         if auxiliary_values.inherited and has_primary:
             warn("aux_inherited_from_primary")
@@ -492,7 +476,6 @@ class ModelAssignmentService:
             aux_backup_inherited=(
                 auxiliary_backup_values is not None and auxiliary_backup_values.inherited
             ),
-            chat_context_window_tokens=assignment.context_window_tokens,
             chat_compaction_threshold_tokens=assignment.compaction_threshold_tokens,
             chat_provider_label=primary.label,
             aux_provider_label=auxiliary.label,
@@ -526,7 +509,6 @@ class ModelAssignmentService:
             effective_aux_model=auxiliary.model,
             effective_aux_provider=auxiliary.provider,
             effective_aux_effort=auxiliary.effort,
-            effective_context_window_tokens=assignment.context_window_tokens,
             effective_compaction_threshold_tokens=(
                 assignment.compaction_threshold_tokens
             ),
@@ -604,7 +586,6 @@ class ModelAssignmentService:
             user_id=account.id,
             provider_config_id=account.chat_provider_config_id,
             aux_provider_config_id=account.aux_provider_config_id,
-            context_window_tokens=account.chat_context_window_tokens,
             compaction_threshold_tokens=account.chat_compaction_threshold_tokens,
             backup_provider_config_id=account.chat_backup_provider_config_id,
             aux_backup_provider_config_id=account.aux_backup_provider_config_id,
@@ -616,7 +597,6 @@ class ModelAssignmentService:
             user_id=row.user_id,
             provider_config_id=row.chat_provider_config_id,
             aux_provider_config_id=row.aux_provider_config_id,
-            context_window_tokens=row.chat_context_window_tokens,
             compaction_threshold_tokens=row.chat_compaction_threshold_tokens,
             backup_provider_config_id=row.chat_backup_provider_config_id,
             aux_backup_provider_config_id=row.aux_backup_provider_config_id,

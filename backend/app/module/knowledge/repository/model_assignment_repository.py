@@ -27,14 +27,13 @@ from app.shared.time import utcnow
 
 @dataclass(frozen=True)
 class AccountAssignment:
-    """One account row plus its stored endpoint ids and budgets."""
+    """One account row plus its stored endpoint ids and compaction threshold."""
 
     user_id: int
     username: str
     updated_at: datetime
     chat_provider_config_id: int | None
     aux_provider_config_id: int | None
-    chat_context_window_tokens: int | None
     chat_compaction_threshold_tokens: int | None
     chat_backup_provider_config_id: int | None = None
     aux_backup_provider_config_id: int | None = None
@@ -58,7 +57,6 @@ class ModelAssignmentRepository:
             AppUserModel.updated_at,
             AppUserModel.chat_provider_config_id,
             AppUserModel.aux_provider_config_id,
-            AppUserModel.chat_context_window_tokens,
             AppUserModel.chat_compaction_threshold_tokens,
             AppUserModel.chat_backup_provider_config_id,
             AppUserModel.aux_backup_provider_config_id,
@@ -71,10 +69,9 @@ class ModelAssignmentRepository:
                 updated_at=row[2],
                 chat_provider_config_id=row[3],
                 aux_provider_config_id=row[4],
-                chat_context_window_tokens=row[5],
-                chat_compaction_threshold_tokens=row[6],
-                chat_backup_provider_config_id=row[7],
-                aux_backup_provider_config_id=row[8],
+                chat_compaction_threshold_tokens=row[5],
+                chat_backup_provider_config_id=row[6],
+                aux_backup_provider_config_id=row[7],
             )
             for row in rows
         ]
@@ -103,7 +100,6 @@ class ModelAssignmentRepository:
         *,
         chat_provider_config_id: int | None,
         aux_provider_config_id: int | None,
-        chat_context_window_tokens: int | None,
         chat_compaction_threshold_tokens: int | None,
         chat_backup_provider_config_id: int | None = None,
         aux_backup_provider_config_id: int | None = None,
@@ -122,7 +118,6 @@ class ModelAssignmentRepository:
             .values(
                 chat_provider_config_id=chat_provider_config_id,
                 aux_provider_config_id=aux_provider_config_id,
-                chat_context_window_tokens=chat_context_window_tokens,
                 chat_compaction_threshold_tokens=chat_compaction_threshold_tokens,
                 chat_backup_provider_config_id=chat_backup_provider_config_id,
                 aux_backup_provider_config_id=aux_backup_provider_config_id,

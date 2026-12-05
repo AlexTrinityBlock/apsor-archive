@@ -12,6 +12,8 @@ import {
   type ToolResultInfo,
 } from "../types";
 import { MarkdownBody } from "./MarkdownBody";
+import { FailureHeadline, ProviderErrorBlock } from "./ProviderErrorBlock";
+import { isFailureCategory } from "../provider-error";
 import { ReplyAuthor } from "./ReplyAuthor";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { thinkingPinKey } from "../thinking-panel";
@@ -173,8 +175,29 @@ export function AssistantEntry({
         <div className="chat-turn__error" role="status">
           <Icon name="info" size={15} />
           <div>
-            <strong>{meta.error.code}</strong>
-            <p>{meta.error.detail}</p>
+            {isFailureCategory(meta.error.code) ? (
+              <FailureHeadline code={meta.error.code} fallbackTitle={null} />
+            ) : (
+              <>
+                <strong>{meta.error.code}</strong>
+                <p>{meta.error.detail}</p>
+              </>
+            )}
+            {meta.error.recovery ? (
+              <p className="chat-turn__recovered">
+                {t(
+                  meta.error.recovery === "compaction"
+                    ? "chat.failure.recovered"
+                    : "chat.failure.retried",
+                )}
+              </p>
+            ) : null}
+            <ProviderErrorBlock
+              details={meta.error.provider}
+              serverDetail={
+                isFailureCategory(meta.error.code) ? meta.error.detail : null
+              }
+            />
           </div>
         </div>
       ) : null}

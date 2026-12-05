@@ -205,19 +205,17 @@ class Settings(BaseSettings):
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_model: str = "deepseek-flash"
     deepseek_timeout_seconds: float = 60.0
-    # Small extraction/summary completions keep a tight cap. Agent turns can
-    # legitimately emit large tool arguments (for example a long memory), so
-    # they use a separate, larger output budget. Zero disables the chat cap:
-    # the chat payload omits max_tokens and the provider applies its own limit.
+    # Small extraction/summary completions keep a tight cap. Agent chat has no
+    # deployment cap: a call sends the endpoint's explicit cap, else the model
+    # catalog's maximum output, else (unknown model) omits max_tokens.
     deepseek_max_tokens: int = 1800
-    deepseek_chat_max_tokens: int = 20_000
     deepseek_temperature: float = 0.2
 
     # Anthropic Messages API. The key can live in ``.secrets/anthropic.env`` as
     # ``ANTHROPIC_API_KEY`` (or the prefixed name); a key stored on an active
     # provider row wins. ``anthropic_max_tokens`` is the shared background
-    # text/JSON cap; agent chat uses ``chat_agent_max_output_tokens`` unless the
-    # chat row sets its own ``max_output_tokens``.
+    # text/JSON cap; agent chat sends the chat row's ``max_output_tokens``, else
+    # the model catalog's maximum output, else 128,000 for an unknown model.
     anthropic_api_key: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices("ANTHROPIC_API_KEY", "APSOR_ANTHROPIC_API_KEY"),
@@ -227,7 +225,6 @@ class Settings(BaseSettings):
     anthropic_timeout_seconds: float = 120.0
     anthropic_max_tokens: int = 2000
     anthropic_version: str = "2026-10-21"
-    chat_agent_max_output_tokens: int = 64_000
     # Connection probes are interactive, so they use their own short timeout
     # instead of the regular chat timeout.
     chat_probe_timeout_seconds: float = 20.0

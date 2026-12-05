@@ -51,7 +51,6 @@ from app.module.agent.domain.tool_image_domain import (
     apply_tool_images,
     image_data_url,
 )
-from app.module.agent.service.agent_service import _fit_provider_context
 from app.module.agent.service.tool_image_service import (
     SHARED_TOOL_IMAGE_CACHE,
     render_tool_image,
@@ -300,39 +299,6 @@ def test_image_tokens_follow_area_not_base64_length() -> None:
     assert stripped < 3_000
     assert stripped >= estimate_image_tokens(1568, 1176)
     assert estimate_provider_context_tokens(context) > 100_000
-
-
-def test_budget_ladder_drops_tool_images_before_the_user_message() -> None:
-    image = image_data_url(
-        "image/jpeg", render_tool_image(_image_bytes(1500, 1500), RENDITIONS["full"]).data
-    )
-    tool_text = '<tool_result name="read_file" call_id="c1"><file id="1"/></tool_result>'
-    context = ProviderContext(
-        system_message={"role": "system", "content": ""},
-        tools=[],
-        messages=[
-            {"role": "user", "content": "first"},
-            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1"}]},
-            {
-                "role": "tool",
-                "tool_call_id": "c1",
-                "content": [
-                    {"type": "text", "text": tool_text},
-                    {"type": "image_url", "image_url": {"url": image}},
-                ],
-            },
-            {"role": "user", "content": "what colour is it?"},
-        ],
-        source_entry_ids=[],
-        cache_prefix_hash="",
-    )
-    fitted, stats = _fit_provider_context(context, budget_tokens=500, chars_per_token=2.3)
-    assert stats.truncated_attachments == 1
-    assert stats.truncated_user_chars == 0
-    tool = fitted.messages[2]["content"]
-    assert tool[0]["text"] == tool_text
-    assert tool[1] == {"type": "text", "text": "[image omitted: context budget]"}
-    assert fitted.messages[3]["content"] == "what colour is it?"
 
 
 # ---------------------------------------------------------------------------
@@ -766,7 +732,6 @@ def test_endpoint_vision_override_is_saved_and_read_back(
         json={
             "chat_provider_config_id": row["id"],
             "aux_provider_config_id": row["id"],
-            "context_window_tokens": None,
             "compaction_threshold_tokens": None,
         },
     )

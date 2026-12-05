@@ -244,10 +244,10 @@ agent_entry ──────┘  (source_kind = history)
   使用中的資料列。`web_search` 與 `web_fetch` 是獨立的憑證。
 - `app_user`：每個帳號一列。`role` 為 `root` 或 `user`；`is_active`、
   `must_change_password`、`disabled_at`、`created_by_user_id` 與密碼稽核
-  時間戳記描述帳號生命週期。六個指派欄位是 AI 端點資料列 ID
+  時間戳記描述帳號生命週期。五個指派欄位是 AI 端點資料列 ID
   `chat_provider_config_id`、`aux_provider_config_id`、
   `chat_backup_provider_config_id` 與 `aux_backup_provider_config_id`，
-  加上 `chat_context_window_tokens` 與 `chat_compaction_threshold_tokens`；
+  加上選用的 `chat_compaction_threshold_tokens`（帳號唯一的脈絡上限）；
   模型與推理強度一律來自端點資料列。部分
   唯一索引會強制恰好一個 root，且使用者名稱會維持全域唯一且不可變。
 - `user_profile_card`：描述帳號的有序標題／內容卡片；整組卡片會作為
@@ -269,8 +269,10 @@ agent_entry ──────┘  (source_kind = history)
   （`active` 或 `pending`），並透過複合鍵 `(server_id, user_id)` 參照所屬伺服器。
   兩者在 RLS 下都只有擁有者可見。`mcp_lan_host` 是全域、由 root 寫入的家用網路
   允許清單。
-- `agent_config`：一列（`id=1`），帶有代理迴圈與設定 API 使用的經驗證
-  執行階段限制，包含壓縮範本與輸出上限，以及升級開關。
+- `agent_config`：一列（`id=1`），帶有代理迴圈與設定 API 使用的十六個
+  經驗證執行階段限制，包含壓縮門檻（唯一的脈絡上限）與升級開關。它不保存
+  脈絡視窗、輸出上限或壓縮範本：模型的視窗與最大輸出來自模型目錄或端點
+  資料列。
 - `saved_question`：帳號的問答庫。`question` 由使用者撰寫；`answer`、
   `citations`、`conversation_id` 與執行狀態／錯誤欄位只會由提問寫入。
   `conversation_id` 使用 `ON DELETE SET NULL`，而 `last_asked_at` 會記錄

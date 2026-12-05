@@ -5,9 +5,13 @@ from typing import Any
 
 from cryptography.fernet import Fernet
 
-from app.infrastructure.ai.anthropic_client import AnthropicClient
+from app.infrastructure.ai.anthropic_client import (
+    ANTHROPIC_UNKNOWN_MODEL_OUTPUT_TOKENS,
+    AnthropicClient,
+)
 from app.infrastructure.ai.deepseek_client import DeepSeekClient, NullTextGenerator
 from app.infrastructure.ai.fallbacks import FallbackEmbedder, FallbackTextGenerator
+from app.infrastructure.ai.model_catalog import chat_output_cap
 from app.infrastructure.ai.provider_factory import (
     ProviderFactory,
     provider_defaults_from_settings,
@@ -279,5 +283,63 @@ def test_factory_passes_effort_and_row_output_cap_to_the_clients() -> None:
     deepseek = factory.build_text_generator(deepseek_config)
     assert isinstance(deepseek, DeepSeekClient)
     assert deepseek.reasoning_effort == "max"
-    # DeepSeek keeps its deployment caps; the row cap is Anthropic-only.
-    assert deepseek.chat_max_tokens == settings.deepseek_chat_max_tokens
+    # The endpoint's own output cap applies to every provider.
+    assert deepseek.chat_max_tokens == 32_000
+
+
+def test_factory_sends_the_catalog_maximum_without_an_endpoint_cap() -> None:
+    """No per-call archive limit: the endpoint cap, else the model maximum."""
+    settings = Settings(anthropic_api_key="an-key", deepseek_api_key="ds-key")
+    factory = ProviderFactory(settings)
+    base = ProviderConfig(
+        capability="chat",
+        provider="deepseek",
+        label="flash",
+        model="deepseek-flash",
+        base_url="https://api.deepseek.com",
+        api_key="ds-key",
+        dimension=None,
+        enabled=True,
+        source="database",
+    )
+    deepseek = factory.build_text_generator(base)
+    assert isinstance(deepseek, DeepSeekClient)
+    catalog_max = chat_output_cap("deepseek-flash")
+    assert catalog_max is not None and catalog_max > 20_000
+    assert deepseek.chat_max_tokens == catalog_max
+    assert deepseek._base_payload(None, chat=True)["max_tokens"] == catalog_max
+
+    # An unknown OpenAI-compatible model omits max_tokens entirely.
+    unknown = factory.build_text_generator(
+        base.model_copy(update={"provider": "openai-compatible", "model": "my-local-model"})
+    )
+    assert isinstance(unknown, DeepSeekClient)
+    assert chat_output_cap("my-local-model") is None
+    assert "max_tokens" not in unknown._base_payload(None, chat=True)
+
+    # Anthropic requires max_tokens: the catalog maximum, else a documented
+    # large fallback for an unknown model.
+    claude = factory.build_text_generator(
+        base.model_copy(
+            update={
+                "provider": "anthropic",
+                "model": "claude-haiku-5-5",
+                "base_url": "https://api.anthropic.com",
+                "api_key": "an-key",
+            }
+        )
+    )
+    assert isinstance(claude, AnthropicClient)
+    assert claude.max_output_tokens == chat_output_cap("claude-haiku-5-5")
+    unknown_claude = factory.build_text_generator(
+        base.model_copy(
+            update={
+                "provider": "anthropic",
+                "model": "claude-unknown-x",
+                "base_url": "https://api.anthropic.com",
+                "api_key": "an-key",
+            }
+        )
+    )
+    assert isinstance(unknown_claude, AnthropicClient)
+    assert unknown_claude.max_output_tokens == ANTHROPIC_UNKNOWN_MODEL_OUTPUT_TOKENS

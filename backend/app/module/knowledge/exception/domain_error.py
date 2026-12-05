@@ -173,6 +173,112 @@ class AiNotConfiguredError(KnowledgeError):
         super().__init__("No DeepSeek API key is configured for this instance.")
 
 
+# Stable failure categories of one provider call. The agent shows a headline
+# per category, retries only the transient ones, and the backup chain and the
+# root notice read the same classification.
+CATEGORY_OUTPUT_LIMIT = "output_limit"
+CATEGORY_CONTEXT_TOO_LONG = "context_too_long"
+CATEGORY_INSUFFICIENT_BALANCE = "provider_insufficient_balance"
+CATEGORY_AUTH_FAILED = "provider_auth_failed"
+CATEGORY_PERMISSION_DENIED = "provider_permission_denied"
+CATEGORY_MODEL_NOT_FOUND = "provider_model_not_found"
+CATEGORY_INVALID_REQUEST = "provider_invalid_request"
+CATEGORY_RATE_LIMITED = "provider_rate_limited"
+CATEGORY_OVERLOADED = "provider_overloaded"
+CATEGORY_SERVER_ERROR = "provider_server_error"
+CATEGORY_TIMEOUT = "provider_timeout"
+CATEGORY_NETWORK_ERROR = "provider_network_error"
+CATEGORY_PROVIDER_ERROR = "provider_error"
+
+# Categories a later attempt can fix on its own. The rest (balance, key,
+# permission, model, request shape) need a person to change something.
+TRANSIENT_CATEGORIES = frozenset(
+    {
+        CATEGORY_RATE_LIMITED,
+        CATEGORY_OVERLOADED,
+        CATEGORY_SERVER_ERROR,
+        CATEGORY_TIMEOUT,
+        CATEGORY_NETWORK_ERROR,
+    }
+)
+# Categories the root account fixes on the endpoint itself (top up, key,
+# permission, model name).
+ENDPOINT_CATEGORIES = frozenset(
+    {
+        CATEGORY_INSUFFICIENT_BALANCE,
+        CATEGORY_AUTH_FAILED,
+        CATEGORY_PERMISSION_DENIED,
+        CATEGORY_MODEL_NOT_FOUND,
+    }
+)
+
+_BALANCE_MARKERS = (
+    "insufficient balance",
+    "insufficient_balance",
+    "insufficient_quota",
+    "credit balance",
+    "billing",
+    "payment required",
+)
+_AUTH_MARKERS = ("authentication", "invalid_api_key", "invalid api key", "unauthorized")
+_PERMISSION_MARKERS = ("permission_error", "permission denied", "forbidden")
+_MODEL_MARKERS = ("model_not_found", "model not found", "not_found_error", "does not exist")
+_RATE_MARKERS = ("rate_limit", "rate limit", "too many requests")
+_OVERLOAD_MARKERS = ("overloaded", "server overloaded", "server is busy")
+_SERVER_MARKERS = ("api_error", "server_error", "internal server error")
+_INVALID_MARKERS = ("invalid_request", "invalid_parameter", "invalid request", "invalid param")
+_TIMEOUT_TYPES = ("timeout", "deadline")
+_NETWORK_TYPES = ("connect", "network", "remoteprotocol", "readerror", "writeerror")
+
+
+def provider_error_category(
+    *,
+    status_code: int | None,
+    error_type: str | None = None,
+    error_code: str | None = None,
+    message: str | None = None,
+    retryable: bool = False,
+) -> str:
+    """Classify one failed provider call by HTTP status and the provider's words.
+
+    The provider's own type, code, and message win over the bare status, so an
+    Anthropic ``400 invalid_request_error`` that says "credit balance is too
+    low" is a balance problem, and a ``429 insufficient_quota`` is not a rate
+    limit. Transport failures carry the httpx class name as their type.
+    """
+    words = " ".join(filter(None, (error_type, error_code, message))).lower()
+    kind = " ".join(filter(None, (error_type, error_code))).lower()
+
+    def said(markers: tuple[str, ...]) -> bool:
+        return any(marker in words for marker in markers)
+
+    if status_code == 402 or said(_BALANCE_MARKERS):
+        return CATEGORY_INSUFFICIENT_BALANCE
+    if status_code == 401 or said(_AUTH_MARKERS):
+        return CATEGORY_AUTH_FAILED
+    if status_code == 403 or said(_PERMISSION_MARKERS):
+        return CATEGORY_PERMISSION_DENIED
+    if status_code == 404 or said(_MODEL_MARKERS):
+        return CATEGORY_MODEL_NOT_FOUND
+    if status_code == 429 or said(_RATE_MARKERS):
+        return CATEGORY_RATE_LIMITED
+    if status_code in {503, 529} or said(_OVERLOAD_MARKERS):
+        return CATEGORY_OVERLOADED
+    if status_code == 408 or (
+        status_code is None and any(marker in kind for marker in _TIMEOUT_TYPES)
+    ):
+        return CATEGORY_TIMEOUT
+    if status_code is None and (
+        any(marker in kind for marker in _NETWORK_TYPES) or "network error" in words
+    ):
+        return CATEGORY_NETWORK_ERROR
+    if (status_code is not None and status_code >= 500) or said(_SERVER_MARKERS):
+        return CATEGORY_SERVER_ERROR
+    if status_code in {400, 413, 422} or said(_INVALID_MARKERS):
+        return CATEGORY_INVALID_REQUEST
+    return CATEGORY_PROVIDER_ERROR
+
+
 class AiProviderError(KnowledgeError):
     """A chat or extraction provider call that did not produce a usable result.
 
@@ -192,6 +298,7 @@ class AiProviderError(KnowledgeError):
         provider_error_code: str | None = None,
         provider_error_type: str | None = None,
         provider_error_message: str | None = None,
+        retry_after_seconds: float | None = None,
     ) -> None:
         super().__init__(f"The AI provider failed: {detail}")
         self.status_code = status_code
@@ -200,13 +307,74 @@ class AiProviderError(KnowledgeError):
         self.provider_error_code = provider_error_code
         self.provider_error_type = provider_error_type
         self.provider_error_message = provider_error_message
+        # The provider's ``Retry-After`` hint, in seconds, when it sent one.
+        self.retry_after_seconds = retry_after_seconds
+
+    @property
+    def category(self) -> str:
+        """The stable failure category (see ``provider_error_category``)."""
+        return provider_error_category(
+            status_code=self.status_code,
+            error_type=self.provider_error_type,
+            error_code=self.provider_error_code,
+            message=self.provider_error_message or str(self),
+            retryable=self.retryable,
+        )
+
+    @property
+    def transient(self) -> bool:
+        """Whether a later attempt can succeed without anyone changing anything."""
+        category = self.category
+        if category == CATEGORY_PROVIDER_ERROR:
+            return self.retryable
+        return category in TRANSIENT_CATEGORIES
 
 
 class AiContextWindowError(AiProviderError):
     """The provider rejected a request because its context was too long."""
 
-    def __init__(self) -> None:
-        super().__init__("context window exceeded")
+    @property
+    def category(self) -> str:
+        return CATEGORY_CONTEXT_TOO_LONG
+
+    def __init__(
+        self,
+        detail: str = "context window exceeded",
+        *,
+        status_code: int | None = None,
+        provider_request_id: str | None = None,
+        provider_error_code: str | None = None,
+        provider_error_type: str | None = None,
+        provider_error_message: str | None = None,
+    ) -> None:
+        # The provider's own error is kept, so the recovery can show it.
+        super().__init__(
+            detail,
+            status_code=status_code,
+            provider_request_id=provider_request_id,
+            provider_error_code=provider_error_code,
+            provider_error_type=provider_error_type,
+            provider_error_message=provider_error_message,
+        )
+
+
+class AiOutputLimitError(AiProviderError):
+    """The model spent its whole output budget and wrote no answer.
+
+    The provider finished normally with ``finish_reason=length`` (or reasoning
+    but no content), so this is not an outage: retrying the same request at the
+    same cap usually repeats it. It is never retryable and never fails over to
+    a backup endpoint.
+    """
+
+    def __init__(self, *, reasoning_chars: int = 0, max_tokens: int | None = None) -> None:
+        super().__init__("output limit reached before an answer", retryable=False)
+        self.reasoning_chars = reasoning_chars
+        self.max_tokens = max_tokens
+
+    @property
+    def category(self) -> str:
+        return CATEGORY_OUTPUT_LIMIT
 
 
 class EmbeddingProviderError(KnowledgeError):

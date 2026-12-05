@@ -18,6 +18,11 @@ import type {
 } from "../types";
 import { useLiveSpeaker } from "../hook/useLiveSpeaker";
 import { MarkdownBody } from "./MarkdownBody";
+import { FailureHeadline, ProviderErrorBlock } from "./ProviderErrorBlock";
+import {
+  isFailureCategory,
+  readProviderErrorDetails,
+} from "../provider-error";
 import { ReplyAuthor } from "./ReplyAuthor";
 import { ThinkingBlock } from "./ThinkingBlock";
 import {
@@ -274,13 +279,49 @@ function StreamError({ stream }: { readonly stream: ChatStreamView }) {
   if (!stream.error) {
     return null;
   }
+  const known = isFailureCategory(stream.error.code);
   return (
     <div className="chat-turn__error" role="status">
       <Icon name="info" size={15} />
       <div>
-        <strong>{stream.error.code}</strong>
-        <p>{stream.error.detail}</p>
+        {known ? (
+          <FailureHeadline code={stream.error.code} fallbackTitle={null} />
+        ) : (
+          <>
+            <strong>{stream.error.code}</strong>
+            <p>{stream.error.detail}</p>
+          </>
+        )}
+        <ProviderErrorBlock
+          details={readProviderErrorDetails(stream.error.provider)}
+          serverDetail={known ? stream.error.detail : null}
+        />
       </div>
+    </div>
+  );
+}
+
+/**
+ * The server is retrying a failed attempt of this step. The failed attempt's
+ * partial output was already cleared; the details show the provider's error.
+ */
+function StreamRetry({ stream }: { readonly stream: ChatStreamView }) {
+  const { t } = useI18n();
+  const retrying = stream.retrying;
+  if (!retrying || stream.status !== "running") {
+    return null;
+  }
+  const label =
+    retrying.reason === "output_limit"
+      ? t("chat.streaming.retryingOutputLimit")
+      : t("chat.streaming.retrying", {
+          retry: retrying.retry,
+          max: retrying.maxRetries,
+        });
+  return (
+    <div className="chat-turn__retrying" role="status">
+      <WaitingLine key={`retry-${retrying.retry}`} label={label} />
+      <ProviderErrorBlock details={readProviderErrorDetails(retrying.provider)} />
     </div>
   );
 }
@@ -538,6 +579,8 @@ function AnswerTurn({
             {pageContextLabel(stream, t)}
           </p>
         ) : null}
+
+        <StreamRetry stream={stream} />
 
         <StreamError stream={stream} />
 

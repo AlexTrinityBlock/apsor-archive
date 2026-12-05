@@ -107,6 +107,22 @@ export interface AgentCompactionEndData {
 export interface AgentErrorData {
   readonly code: string;
   readonly detail: string;
+  /** The provider's own, redacted error, when a model call failed. */
+  readonly provider?: Record<string, unknown> | null;
+}
+
+/**
+ * A failed attempt of the current step is being retried. Its partial output
+ * was discarded server-side and is never stored, so the client clears it.
+ */
+export interface AgentStepRetryData {
+  /** The failure category of the attempt that failed. */
+  readonly reason: string;
+  readonly retry: number;
+  readonly max_retries: number;
+  readonly delay_s: number;
+  readonly discarded: boolean;
+  readonly provider: Record<string, unknown> | null;
 }
 
 /** One normalized event from the server-sent turn stream. */
@@ -125,6 +141,7 @@ export type AgentStreamEvent =
   | { readonly type: "run_end"; readonly data: AgentRunEndData }
   | { readonly type: "compaction_start"; readonly data: AgentCompactionStartData }
   | { readonly type: "compaction_end"; readonly data: AgentCompactionEndData }
+  | { readonly type: "step_retry"; readonly data: AgentStepRetryData }
   | { readonly type: "error"; readonly data: AgentErrorData };
 
 export interface StreamAgentMessageOptions {
@@ -486,19 +503,42 @@ function toStreamEvent(frame: SseFrame): AgentStreamEvent | null {
     };
   }
 
-  if (frame.event === "error") {
-    return {
-      type: "error",
-      data: {
-        code: stringValue(parsed.code) ?? "agent_error",
-        detail:
-          stringValue(parsed.detail) ??
-          translate(getActiveLocale(), "chat.errors.runFailed"),
-      },
-    };
+  if (frame.event === "step_retry" || frame.event === "error") {
+    return toFailureEvent(frame.event, parsed);
   }
 
   return null;
+}
+
+/** A retried attempt of a step, or the run's final error, with provider details. */
+function toFailureEvent(
+  event: "step_retry" | "error",
+  parsed: Record<string, unknown>,
+): AgentStreamEvent {
+  const provider = isRecord(parsed.provider) ? parsed.provider : null;
+  if (event === "step_retry") {
+    return {
+      type: "step_retry",
+      data: {
+        reason: stringValue(parsed.reason) ?? "provider_error",
+        retry: numberValue(parsed.retry) ?? 1,
+        max_retries: numberValue(parsed.max_retries) ?? 1,
+        delay_s: numberValue(parsed.delay_s) ?? 0,
+        discarded: parsed.discarded === true,
+        provider,
+      },
+    };
+  }
+  return {
+    type: "error",
+    data: {
+      code: stringValue(parsed.code) ?? "agent_error",
+      detail:
+        stringValue(parsed.detail) ??
+        translate(getActiveLocale(), "chat.errors.runFailed"),
+      provider,
+    },
+  };
 }
 
 interface AgentStreamRequest {

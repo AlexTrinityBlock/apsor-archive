@@ -18,11 +18,8 @@ from app.module.agent.domain.agent_domain import (
     COMPACTION_BUDGET_CHARS,
     COMPACTION_DISPLAY_SUMMARY_CHARS,
     COMPACTION_LAST_USER_PERCENT,
-    COMPACTION_MAX_OUTPUT_TOKENS,
     COMPACTION_THRESHOLD_TOKENS,
     COMPACTION_TRIGGER_PERCENT,
-    CONTEXT_WINDOW_TOKENS,
-    DEFAULT_COMPACTION_PROMPT,
     MAX_COMPACTION_BUDGET_CHARS,
     MAX_COMPACTION_DISPLAY_SUMMARY_CHARS,
     MAX_COMPACTION_LAST_USER_PERCENT,
@@ -32,16 +29,16 @@ from app.module.agent.domain.agent_domain import (
     MAX_PLOT_BYTES,
     MAX_PLOT_NODES,
     MAX_PLOT_POINTS,
-    MAX_TOOL_RESULT_CHARS,
     MIN_COMPACTION_BUDGET_CHARS,
     MIN_COMPACTION_DISPLAY_SUMMARY_CHARS,
     MIN_COMPACTION_LAST_USER_PERCENT,
     MIN_COMPACTION_TRIGGER_PERCENT,
+    MIN_TOOL_RESULT_CHARS,
     PARALLEL_TOOLS_ENABLED,
     SAVE_MEMORY_REQUIRES_APPROVAL,
+    TOOL_RESULT_SHARE_OF_THRESHOLD,
     split_compaction_budget,
 )
-from app.module.agent.domain.compaction_domain import validate_compaction_template
 
 
 @dataclass(frozen=True)
@@ -49,18 +46,13 @@ class AgentRuntimeConfig:
     """One validated, immutable snapshot of the agent runtime limits."""
 
     compaction_threshold_tokens: int = COMPACTION_THRESHOLD_TOKENS
-    context_window_tokens: int = CONTEXT_WINDOW_TOKENS
     max_parallel_tools: int = MAX_PARALLEL_TOOLS
-    max_tool_result_chars: int = MAX_TOOL_RESULT_CHARS
     max_page_context_chars: int = MAX_PAGE_CONTEXT_CHARS
     compaction_budget_chars: int = COMPACTION_BUDGET_CHARS
     compaction_last_user_percent: int = COMPACTION_LAST_USER_PERCENT
     compaction_display_summary_chars: int = COMPACTION_DISPLAY_SUMMARY_CHARS
     compaction_trigger_percent: int = COMPACTION_TRIGGER_PERCENT
     model_escalation_enabled: bool = True
-    compaction_prompt: str = DEFAULT_COMPACTION_PROMPT
-    compaction_max_output_tokens: int = COMPACTION_MAX_OUTPUT_TOKENS
-    agent_max_output_tokens: int = 64_000
     auto_compaction_enabled: bool = AUTO_COMPACTION_ENABLED
     parallel_tools_enabled: bool = PARALLEL_TOOLS_ENABLED
     save_memory_requires_approval: bool = SAVE_MEMORY_REQUIRES_APPROVAL
@@ -81,14 +73,7 @@ class AgentRuntimeConfig:
                 1_000,
                 1_000_000,
             ),
-            (
-                "context_window_tokens",
-                self.context_window_tokens,
-                8_000,
-                2_000_000,
-            ),
             ("max_parallel_tools", self.max_parallel_tools, 1, 24),
-            ("max_tool_result_chars", self.max_tool_result_chars, 1_000, 200_000),
             ("max_page_context_chars", self.max_page_context_chars, 500, 50_000),
             (
                 "compaction_budget_chars",
@@ -115,18 +100,6 @@ class AgentRuntimeConfig:
                 MAX_COMPACTION_TRIGGER_PERCENT,
             ),
             (
-                "compaction_max_output_tokens",
-                self.compaction_max_output_tokens,
-                256,
-                16_384,
-            ),
-            (
-                "agent_max_output_tokens",
-                self.agent_max_output_tokens,
-                256,
-                131_072,
-            ),
-            (
                 "chat_attachment_staged_ttl_hours",
                 self.chat_attachment_staged_ttl_hours,
                 1,
@@ -147,20 +120,6 @@ class AgentRuntimeConfig:
                 raise ValueError(f"{name} must be an integer.")
             if value < minimum or value > maximum:
                 raise ValueError(f"{name} must be between {minimum} and {maximum}.")
-        if not isinstance(self.compaction_prompt, str):
-            raise ValueError("compaction_prompt must be a string.")
-        if not 1 <= len(self.compaction_prompt) <= 20_000:
-            raise ValueError(
-                "compaction_prompt must be between 1 and 20000 characters."
-            )
-        try:
-            validate_compaction_template(self.compaction_prompt)
-        except ValueError as exc:
-            raise ValueError(f"compaction_prompt is invalid: {exc}") from exc
-        if self.compaction_threshold_tokens >= self.context_window_tokens:
-            raise ValueError(
-                "compaction_threshold_tokens must be less than context_window_tokens."
-            )
         if self.max_plot_nodes < self.max_plot_points:
             raise ValueError("max_plot_nodes must be greater than or equal to max_plot_points.")
 
@@ -173,6 +132,17 @@ class AgentRuntimeConfig:
         its tool results and the note before the threshold itself.
         """
         return max(1, self.compaction_threshold_tokens * self.compaction_trigger_percent // 100)
+
+    def tool_result_max_chars(self, chars_per_token: float) -> int:
+        """The most characters one tool result may put into the context.
+
+        It is not a separate setting: one result may use at most
+        ``TOOL_RESULT_SHARE_OF_THRESHOLD`` of the compaction threshold,
+        converted with the model's characters per token, so a single result
+        can never fill the context the compaction trigger watches.
+        """
+        share = self.compaction_threshold_tokens * TOOL_RESULT_SHARE_OF_THRESHOLD
+        return max(MIN_TOOL_RESULT_CHARS, int(share * max(chars_per_token, 0.5)))
 
     @property
     def max_compaction_last_user_chars(self) -> int:

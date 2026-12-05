@@ -30,9 +30,8 @@ from app.module.agent.domain.agent_status_domain import (
     AgentStatus,
     WithheldTool,
     render_agent_status,
-    render_context_overflow_notice,
     render_invalid_arguments_notice,
-    render_output_limit_notice,
+    render_recovery_notice,
     render_tool_status,
 )
 from app.module.agent.domain.calculation_domain import (
@@ -69,7 +68,6 @@ from app.module.agent.domain.xml_domain import clip_markup, clipped_text
 from app.module.agent.protocol.companion_protocol import ContextContribution
 from app.module.agent.schema.agent_schema import AgentPageContextSchema
 from app.module.agent.service.agent_service import (
-    _clip_tool_result_content,
     _duplicate_plot_outcome,
     _page_context_draft,
 )
@@ -117,8 +115,8 @@ def _status(**overrides: Any) -> AgentStatus:
     "notice",
     [
         None,
-        render_output_limit_notice(),
-        render_context_overflow_notice(),
+        render_recovery_notice("output_limit"),
+        render_recovery_notice("context_too_long"),
         render_invalid_arguments_notice(),
     ],
 )
@@ -420,12 +418,6 @@ def test_clip_markup_is_a_no_op_within_the_limit_and_falls_back_on_bad_input() -
     assert clip_markup(body, len(body)) == body
     legacy = '<source kind="fi\n[truncated]'
     assert clip_markup(legacy * 10, 50).endswith("[truncated]")
-
-
-def test_the_context_ladder_clips_inside_the_envelope_well_formed() -> None:
-    content = render_tool_result("c1", "search_knowledge", _nested_result())
-    for cap in (8_000, 2_000, 500):
-        parse(_clip_tool_result_content(content, cap))
 
 
 # --- reply wrapper and replay ----------------------------------------------------

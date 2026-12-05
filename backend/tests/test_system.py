@@ -81,7 +81,7 @@ def test_anthropic_settings_defaults_and_aliases(
     assert defaults.anthropic_timeout_seconds == 120.0
     assert defaults.anthropic_max_tokens == 2000
     assert defaults.anthropic_version == "2026-10-21"
-    assert defaults.chat_agent_max_output_tokens == 64_000
+    assert not hasattr(defaults, "chat_agent_max_output_tokens")
     assert defaults.chat_probe_timeout_seconds == 20.0
     assert ".secrets/anthropic.env" in defaults.model_config["env_file"]
 

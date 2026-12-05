@@ -346,13 +346,6 @@ function AccountModelSection({
     if (assignment.effective_chat_effort) {
       primaryParts.push(assignment.effective_chat_effort);
     }
-    if (assignment.effective_context_window_tokens !== null) {
-      primaryParts.push(
-        t("core.accounts.modelBudgetShort", {
-          tokens: formatNumber(assignment.effective_context_window_tokens),
-        }),
-      );
-    }
     if (assignment.effective_compaction_threshold_tokens !== null) {
       primaryParts.push(
         t("core.accounts.modelCompactionShort", {

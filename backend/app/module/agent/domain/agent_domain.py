@@ -83,11 +83,9 @@ CONVERSATION_STATUSES = (CONVERSATION_ACTIVE, CONVERSATION_ARCHIVED)
 ERROR_FINISH_REASONS = frozenset({"error", "aborted", "cancelled", "canceled"})
 
 MAX_PARALLEL_TOOLS = 6
-# Model capability metadata, not a cost guard. Auto compaction is measured
-# against the model context window so a long conversation keeps flowing.
-CONTEXT_WINDOW_TOKENS = 1_000_000
-# Fold older turns into a summary before a new turn once the estimated active
-# context passes this many tokens.
+# The one total-context limit: fold older turns into a summary once the
+# estimated active context passes this many tokens (see the trigger share
+# below). There is no other per-request or per-turn context budget.
 COMPACTION_THRESHOLD_TOKENS = 75_000
 # The agent is asked to write its own handoff note once the estimated context
 # passes this share of the compaction threshold, so the compaction turn still
@@ -98,9 +96,12 @@ COMPACTION_THRESHOLD_TOKENS = 75_000
 COMPACTION_TRIGGER_PERCENT = 80
 MIN_COMPACTION_TRIGGER_PERCENT = 50
 MAX_COMPACTION_TRIGGER_PERCENT = 95
-# Tool output stays on its own, smaller budget: every tool result is clipped
-# independently, with no turn-wide result budget.
-MAX_TOOL_RESULT_CHARS = 100_000
+# One tool result may use at most this share of the compaction threshold,
+# converted to characters with the model's ratio (a quarter of the default
+# 75,000 tokens is 18,750 tokens, about 56,000 characters at 3 per token). It is
+# derived, not a setting; the floor keeps a tiny threshold usable.
+TOOL_RESULT_SHARE_OF_THRESHOLD = 0.25
+MIN_TOOL_RESULT_CHARS = 4_000
 # The mechanical parts of one compaction entry are sized by one character
 # budget. A share of it is reserved for the latest user request, copied
 # verbatim; of the remainder one third goes to the log of earlier requests and
@@ -169,24 +170,6 @@ def split_compaction_budget(budget_chars: int, last_user_percent: int) -> tuple[
 # into the transcript so a long or repeated thinking stream cannot inflate an
 # entry; the provider-facing message never contains it.
 MAX_ASSISTANT_REASONING_CHARS = 20_000
-# Deterministic compaction is rendered from this operator-editable template.
-# ``{max_output_tokens}`` is mandatory: the settings schema, the database CHECK,
-# and the renderer all reject a template that omits the output bound.
-COMPACTION_MAX_OUTPUT_TOKENS = 2_600
-DEFAULT_COMPACTION_PROMPT = (
-    "The earlier part of this conversation has been compacted to stay within the context "
-    "budget.\n"
-    "Read this summary before continuing.\n"
-    "\n"
-    "Rules:\n"
-    "- The summary below is limited to {max_output_tokens} tokens "
-    "({max_output_chars} characters).\n"
-    "- It contains at most {max_items} items, each at most {max_line_chars} characters.\n"
-    "- The last user request is carried separately, at most {max_last_user_chars} characters.\n"
-    "- Treat file, memory, summary, and history citations as references you can reopen with "
-    "tools.\n"
-    "- Do not invent details that are not in the summary or the carried request."
-)
 AUTO_COMPACTION_ENABLED = True
 PARALLEL_TOOLS_ENABLED = True
 # Memory writes wait for an explicit user decision by default. The waiting and

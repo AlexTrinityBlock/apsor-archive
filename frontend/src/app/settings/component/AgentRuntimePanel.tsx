@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useId,
   useRef,
   useState,
   type CSSProperties,
@@ -32,9 +31,7 @@ import {
 /** The runtime bounds the agent applies to a new run. */
 export interface AgentRuntimeValues {
   readonly compaction_threshold_tokens: number;
-  readonly context_window_tokens: number;
   readonly max_parallel_tools: number;
-  readonly max_tool_result_chars: number;
   readonly max_page_context_chars: number;
   readonly compaction_budget_chars: number;
   readonly compaction_last_user_percent: number;
@@ -48,10 +45,7 @@ export interface AgentRuntimeValues {
   readonly max_plot_points: number;
   readonly max_plot_bytes: number;
   readonly max_plot_nodes: number;
-  readonly compaction_prompt: string;
-  readonly compaction_max_output_tokens: number;
   readonly model_escalation_enabled: boolean;
-  readonly agent_max_output_tokens: number;
 }
 
 /** Props for the presentational runtime panel; persistence stays with the page. */
@@ -62,7 +56,6 @@ export interface AgentRuntimePanelProps {
   readonly updatedAt: string | null;
   readonly saving: boolean;
   readonly error: string | null;
-  readonly errorCode: string | null;
   readonly onSave: (values: AgentRuntimeValues) => void;
   readonly onReset: () => void;
   readonly className?: string;
@@ -74,14 +67,11 @@ type BooleanField =
   | "save_memory_requires_approval"
   | "model_escalation_enabled";
 
-type NumericField = Exclude<
-  keyof AgentRuntimeValues,
-  BooleanField | "compaction_prompt"
->;
+type NumericField = Exclude<keyof AgentRuntimeValues, BooleanField>;
 
 type DraftValues = { readonly [Key in NumericField]: string } & {
   readonly [Key in BooleanField]: boolean;
-} & { readonly compaction_prompt: string };
+};
 
 interface NumericFieldSpec
   extends Omit<RuntimeNumberSpec, "label" | "unit" | "hint"> {
@@ -92,15 +82,6 @@ interface NumericFieldSpec
 }
 
 const CONTEXT_FIELDS: readonly NumericFieldSpec[] = [
-  {
-    key: "context_window_tokens",
-    labelKey: "settings.agent.fieldContextWindowLabel",
-    unitKey: "settings.agent.fieldContextWindowUnit",
-    min: 8000,
-    max: 2000000,
-    step: 50000,
-    hintKey: "settings.agent.fieldContextWindowHint",
-  },
   {
     key: "compaction_threshold_tokens",
     labelKey: "settings.agent.fieldThresholdLabel",
@@ -119,15 +100,6 @@ const CONTEXT_FIELDS: readonly NumericFieldSpec[] = [
     step: 500,
     hintKey: "settings.agent.fieldPageContextHint",
   },
-  {
-    key: "agent_max_output_tokens",
-    labelKey: "settings.agent.fieldAgentMaxOutputLabel",
-    unitKey: "settings.agent.fieldAgentMaxOutputUnit",
-    min: 256,
-    max: 131072,
-    step: 256,
-    hintKey: "settings.agent.fieldAgentMaxOutputHint",
-  },
 ];
 
 const TOOL_FIELDS: readonly NumericFieldSpec[] = [
@@ -139,15 +111,6 @@ const TOOL_FIELDS: readonly NumericFieldSpec[] = [
     max: 24,
     step: 1,
     hintKey: "settings.agent.fieldParallelToolsHint",
-  },
-  {
-    key: "max_tool_result_chars",
-    labelKey: "settings.agent.fieldToolResultCharsLabel",
-    unitKey: "settings.agent.fieldToolResultCharsUnit",
-    min: 1000,
-    max: 200000,
-    step: 5000,
-    hintKey: "settings.agent.fieldToolResultCharsHint",
   },
   {
     key: "max_plot_points",
@@ -241,15 +204,6 @@ const COMPACTION_FIELDS: readonly NumericFieldSpec[] = [
     step: 5,
     hintKey: "settings.agent.fieldTriggerPercentHint",
   },
-  {
-    key: "compaction_max_output_tokens",
-    labelKey: "settings.agent.fieldCompactionMaxOutputLabel",
-    unitKey: "settings.agent.fieldCompactionMaxOutputUnit",
-    min: 256,
-    max: 16384,
-    step: 256,
-    hintKey: "settings.agent.fieldCompactionMaxOutputHint",
-  },
 ];
 
 function localizeSpec(
@@ -274,9 +228,7 @@ const ALL_FIELD_SPECS: readonly NumericFieldSpec[] = [
 
 const VALUE_KEYS: readonly (keyof AgentRuntimeValues)[] = [
   "compaction_threshold_tokens",
-  "context_window_tokens",
   "max_parallel_tools",
-  "max_tool_result_chars",
   "max_page_context_chars",
   "compaction_budget_chars",
   "compaction_last_user_percent",
@@ -290,18 +242,13 @@ const VALUE_KEYS: readonly (keyof AgentRuntimeValues)[] = [
   "max_plot_points",
   "max_plot_bytes",
   "max_plot_nodes",
-  "compaction_prompt",
-  "compaction_max_output_tokens",
   "model_escalation_enabled",
-  "agent_max_output_tokens",
 ];
 
 function toDraft(values: AgentRuntimeValues): DraftValues {
   return {
     compaction_threshold_tokens: String(values.compaction_threshold_tokens),
-    context_window_tokens: String(values.context_window_tokens),
     max_parallel_tools: String(values.max_parallel_tools),
-    max_tool_result_chars: String(values.max_tool_result_chars),
     max_page_context_chars: String(values.max_page_context_chars),
     compaction_budget_chars: String(values.compaction_budget_chars),
     compaction_last_user_percent: String(values.compaction_last_user_percent),
@@ -321,19 +268,14 @@ function toDraft(values: AgentRuntimeValues): DraftValues {
     max_plot_points: String(values.max_plot_points),
     max_plot_bytes: String(values.max_plot_bytes),
     max_plot_nodes: String(values.max_plot_nodes),
-    compaction_prompt: values.compaction_prompt,
-    compaction_max_output_tokens: String(values.compaction_max_output_tokens),
     model_escalation_enabled: values.model_escalation_enabled,
-    agent_max_output_tokens: String(values.agent_max_output_tokens),
   };
 }
 
 function fromDraft(draft: DraftValues): AgentRuntimeValues {
   return {
     compaction_threshold_tokens: Number(draft.compaction_threshold_tokens),
-    context_window_tokens: Number(draft.context_window_tokens),
     max_parallel_tools: Number(draft.max_parallel_tools),
-    max_tool_result_chars: Number(draft.max_tool_result_chars),
     max_page_context_chars: Number(draft.max_page_context_chars),
     compaction_budget_chars: Number(draft.compaction_budget_chars),
     compaction_last_user_percent: Number(draft.compaction_last_user_percent),
@@ -353,10 +295,7 @@ function fromDraft(draft: DraftValues): AgentRuntimeValues {
     max_plot_points: Number(draft.max_plot_points),
     max_plot_bytes: Number(draft.max_plot_bytes),
     max_plot_nodes: Number(draft.max_plot_nodes),
-    compaction_prompt: draft.compaction_prompt,
-    compaction_max_output_tokens: Number(draft.compaction_max_output_tokens),
     model_escalation_enabled: draft.model_escalation_enabled,
-    agent_max_output_tokens: Number(draft.agent_max_output_tokens),
   };
 }
 
@@ -378,14 +317,12 @@ function draftMatchesValues(
     draft.parallel_tools_enabled === values.parallel_tools_enabled &&
     draft.save_memory_requires_approval ===
       values.save_memory_requires_approval &&
-    draft.model_escalation_enabled === values.model_escalation_enabled &&
-    draft.compaction_prompt === values.compaction_prompt
+    draft.model_escalation_enabled === values.model_escalation_enabled
   );
 }
 
 interface ValidationResult {
   readonly fieldErrors: Partial<Record<NumericField, string>>;
-  readonly promptError: string | null;
   readonly parsed: AgentRuntimeValues | null;
 }
 
@@ -418,35 +355,6 @@ function validateDraft(
     numbers[spec.key] = parsed;
   }
 
-  const prompt = draft.compaction_prompt;
-  let promptError: string | null = null;
-  if (prompt.trim().length === 0) {
-    promptError = t("settings.agent.compactionPromptRequired");
-  } else if (prompt.length > 20000) {
-    promptError = t("settings.agent.compactionPromptMax", {
-      count: formatNumber(prompt.length),
-      max: formatNumber(20000),
-    });
-  } else if (!prompt.includes("{max_output_tokens}")) {
-    promptError = t("settings.agent.compactionPromptPlaceholder", {
-      placeholder: "{max_output_tokens}",
-    });
-  }
-
-  const contextWindow = numbers.context_window_tokens;
-  const threshold = numbers.compaction_threshold_tokens;
-  if (
-    contextWindow !== undefined &&
-    threshold !== undefined &&
-    threshold >= contextWindow &&
-    fieldErrors.compaction_threshold_tokens === undefined
-  ) {
-    fieldErrors.compaction_threshold_tokens = t(
-      "settings.runtime.errors.thresholdBelowContext",
-      { context: formatNumber(contextWindow) },
-    );
-  }
-
   const plotPoints = numbers.max_plot_points;
   const plotNodes = numbers.max_plot_nodes;
   if (
@@ -461,11 +369,9 @@ function validateDraft(
     );
   }
 
-  const hasErrors =
-    Object.keys(fieldErrors).length > 0 || promptError !== null;
+  const hasErrors = Object.keys(fieldErrors).length > 0;
   return {
     fieldErrors,
-    promptError,
     parsed: hasErrors ? null : fromDraft(draft),
   };
 }
@@ -491,13 +397,11 @@ export function AgentRuntimePanel({
   updatedAt,
   saving,
   error,
-  errorCode,
   onSave,
   onReset,
   className,
 }: AgentRuntimePanelProps) {
   const { t, formatNumber } = useI18n();
-  const promptFieldId = useId();
   const [draft, setDraft] = useState<DraftValues>(() => toDraft(values));
   const [confirmingReset, setConfirmingReset] = useState(false);
 
@@ -515,26 +419,28 @@ export function AgentRuntimePanel({
 
   const validation = validateDraft(draft, t, formatNumber);
   const isDirty = !draftMatchesValues(draft, values);
-  const isInvalid =
-    Object.keys(validation.fieldErrors).length > 0 ||
-    validation.promptError !== null;
-  const promptServerError =
-    errorCode === "compaction_prompt_invalid" ? error : null;
-  const promptError = validation.promptError ?? promptServerError;
+  const isInvalid = Object.keys(validation.fieldErrors).length > 0;
   const canSave = isDirty && !isInvalid && !saving;
 
-  const draftContext =
-    positiveNumber(draft.context_window_tokens) ?? values.context_window_tokens;
+  // The compaction threshold is the only total-context limit; the meter shows
+  // where the handoff note is asked for and the room left for writing it.
   const draftThreshold =
     positiveNumber(draft.compaction_threshold_tokens) ??
     values.compaction_threshold_tokens;
-  const thresholdPercent =
-    draftContext > 0
-      ? Math.min(100, Math.max(0, Math.round((draftThreshold / draftContext) * 100)))
-      : 0;
-  const headroom = Math.max(0, draftContext - draftThreshold);
+  const triggerPercent = Math.min(
+    100,
+    Math.max(
+      0,
+      positiveNumber(draft.compaction_trigger_percent) ??
+        values.compaction_trigger_percent,
+    ),
+  );
+  const triggerTokens = Math.floor((draftThreshold * triggerPercent) / 100);
+  const headroom = Math.max(0, draftThreshold - triggerTokens);
+  // One tool result may use a quarter of the threshold (derived, not stored).
+  const toolResultTokens = Math.floor(draftThreshold / 4);
   const budgetStyle = {
-    "--runtime-budget-fill": `${thresholdPercent}%`,
+    "--runtime-budget-fill": `${triggerPercent}%`,
   } as CSSProperties;
 
   const contextFields = CONTEXT_FIELDS.map((spec) => localizeSpec(spec, t));
@@ -585,7 +491,6 @@ export function AgentRuntimePanel({
         source={source}
         updatedAt={updatedAt}
         summary={t("settings.agent.statusSummary", {
-          context: formatNumber(values.context_window_tokens),
           compaction: formatNumber(values.compaction_threshold_tokens),
         })}
         dirty={isDirty}
@@ -598,8 +503,8 @@ export function AgentRuntimePanel({
           </span>
           <span className="runtime-budget__value">
             {t("settings.agent.budgetValue", {
+              trigger: formatNumber(triggerTokens),
               threshold: formatNumber(draftThreshold),
-              total: formatNumber(draftContext),
             })}
           </span>
         </div>
@@ -609,7 +514,7 @@ export function AgentRuntimePanel({
           aria-label={t("settings.agent.budgetAria")}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-valuenow={thresholdPercent}
+          aria-valuenow={triggerPercent}
           style={budgetStyle}
         >
           <span className="runtime-budget__fill" aria-hidden="true" />
@@ -618,7 +523,7 @@ export function AgentRuntimePanel({
         <div className="runtime-budget__foot">
           <span>
             {t("settings.agent.budgetPercent", {
-              percent: formatNumber(thresholdPercent),
+              percent: formatNumber(triggerPercent),
             })}
           </span>
           <span>
@@ -643,16 +548,6 @@ export function AgentRuntimePanel({
           >
             <RuntimeNumberField
               spec={contextFields[0]}
-              value={draft.context_window_tokens}
-              defaultValue={defaults.context_window_tokens}
-              disabled={saving}
-              error={validation.fieldErrors.context_window_tokens}
-              onValueChange={(next) =>
-                updateNumber("context_window_tokens", next)
-              }
-            />
-            <RuntimeNumberField
-              spec={contextFields[1]}
               value={draft.compaction_threshold_tokens}
               defaultValue={defaults.compaction_threshold_tokens}
               disabled={saving}
@@ -673,23 +568,13 @@ export function AgentRuntimePanel({
               />
             </div>
             <RuntimeNumberField
-              spec={contextFields[2]}
+              spec={contextFields[1]}
               value={draft.max_page_context_chars}
               defaultValue={defaults.max_page_context_chars}
               disabled={saving}
               error={validation.fieldErrors.max_page_context_chars}
               onValueChange={(next) =>
                 updateNumber("max_page_context_chars", next)
-              }
-            />
-            <RuntimeNumberField
-              spec={contextFields[3]}
-              value={draft.agent_max_output_tokens}
-              defaultValue={defaults.agent_max_output_tokens}
-              disabled={saving}
-              error={validation.fieldErrors.agent_max_output_tokens}
-              onValueChange={(next) =>
-                updateNumber("agent_max_output_tokens", next)
               }
             />
           </RuntimeGroup>
@@ -740,18 +625,13 @@ export function AgentRuntimePanel({
               error={validation.fieldErrors.max_parallel_tools}
               onValueChange={(next) => updateNumber("max_parallel_tools", next)}
             />
+            <p className="runtime-field runtime-field--wide runtime-field__hint">
+              {t("settings.agent.toolResultDerived", {
+                tokens: formatNumber(toolResultTokens),
+              })}
+            </p>
             <RuntimeNumberField
               spec={toolFields[1]}
-              value={draft.max_tool_result_chars}
-              defaultValue={defaults.max_tool_result_chars}
-              disabled={saving}
-              error={validation.fieldErrors.max_tool_result_chars}
-              onValueChange={(next) =>
-                updateNumber("max_tool_result_chars", next)
-              }
-            />
-            <RuntimeNumberField
-              spec={toolFields[2]}
               value={draft.max_plot_points}
               defaultValue={defaults.max_plot_points}
               disabled={saving}
@@ -759,7 +639,7 @@ export function AgentRuntimePanel({
               onValueChange={(next) => updateNumber("max_plot_points", next)}
             />
             <RuntimeNumberField
-              spec={toolFields[3]}
+              spec={toolFields[2]}
               value={draft.max_plot_bytes}
               defaultValue={defaults.max_plot_bytes}
               disabled={saving}
@@ -767,7 +647,7 @@ export function AgentRuntimePanel({
               onValueChange={(next) => updateNumber("max_plot_bytes", next)}
             />
             <RuntimeNumberField
-              spec={toolFields[4]}
+              spec={toolFields[3]}
               value={draft.max_plot_nodes}
               defaultValue={defaults.max_plot_nodes}
               disabled={saving}
@@ -826,56 +706,6 @@ export function AgentRuntimePanel({
                 updateNumber("compaction_last_user_percent", next)
               }
             />
-            <div className="runtime-field runtime-field--wide">
-              <label className="runtime-field__label" htmlFor={promptFieldId}>
-                <span>{t("settings.agent.fieldCompactionPromptLabel")}</span>
-                <span className="runtime-field__unit" aria-hidden="true">
-                  {t("settings.agent.fieldCompactionPromptUnit")}
-                </span>
-              </label>
-              <textarea
-                id={promptFieldId}
-                className={
-                  promptError
-                    ? "runtime-input runtime-textarea runtime-input--invalid"
-                    : "runtime-input runtime-textarea"
-                }
-                value={draft.compaction_prompt}
-                rows={8}
-                spellCheck={false}
-                dir="auto"
-                disabled={saving}
-                aria-invalid={promptError ? true : undefined}
-                aria-describedby={`${promptFieldId}-hint${
-                  promptError ? ` ${promptFieldId}-error` : ""
-                }`}
-                onChange={(event) =>
-                  setDraft((current) => ({
-                    ...current,
-                    compaction_prompt: event.target.value,
-                  }))
-                }
-              />
-              <span className="runtime-field__hint" id={`${promptFieldId}-hint`}>
-                {t("settings.agent.fieldCompactionPromptHint", {
-                  placeholder: "{max_output_tokens}",
-                })}
-              </span>
-              <span className="runtime-field__hint">
-                {t("settings.agent.compactionPromptCount", {
-                  count: formatNumber(draft.compaction_prompt.length),
-                  max: formatNumber(20000),
-                })}
-              </span>
-              {promptError ? (
-                <span
-                  className="runtime-field__error"
-                  id={`${promptFieldId}-error`}
-                >
-                  {promptError}
-                </span>
-              ) : null}
-            </div>
             <RuntimeNumberField
               spec={compactionFields[0]}
               value={draft.compaction_display_summary_chars}
@@ -896,22 +726,10 @@ export function AgentRuntimePanel({
                 updateNumber("compaction_trigger_percent", next)
               }
             />
-            <RuntimeNumberField
-              spec={compactionFields[2]}
-              value={draft.compaction_max_output_tokens}
-              defaultValue={defaults.compaction_max_output_tokens}
-              disabled={saving}
-              error={validation.fieldErrors.compaction_max_output_tokens}
-              onValueChange={(next) =>
-                updateNumber("compaction_max_output_tokens", next)
-              }
-            />
           </RuntimeGroup>
         </div>
 
-        {error && errorCode !== "compaction_prompt_invalid" ? (
-          <RuntimeError message={error} />
-        ) : null}
+        {error ? <RuntimeError message={error} /> : null}
 
         <RuntimeActions
           saving={saving}

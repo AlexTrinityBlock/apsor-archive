@@ -36,9 +36,23 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 
 from alembic import op
-from app.module.agent.domain.agent_domain import (
-    COMPACTION_MAX_OUTPUT_TOKENS,
-    DEFAULT_COMPACTION_PROMPT,
+
+# The values the application used when this revision was written; the
+# settings were removed later (c3f7a9d2e5b8), so they are frozen here.
+COMPACTION_MAX_OUTPUT_TOKENS = 2_600
+DEFAULT_COMPACTION_PROMPT = (
+    "The earlier part of this conversation has been compacted to stay within the context "
+    "budget.\n"
+    "Read this summary before continuing.\n"
+    "\n"
+    "Rules:\n"
+    "- The summary below is limited to {max_output_tokens} tokens "
+    "({max_output_chars} characters).\n"
+    "- It contains at most {max_items} items, each at most {max_line_chars} characters.\n"
+    "- The last user request is carried separately, at most {max_last_user_chars} characters.\n"
+    "- Treat file, memory, summary, and history citations as references you can reopen with "
+    "tools.\n"
+    "- Do not invent details that are not in the summary or the carried request."
 )
 
 revision: str = "a4c9e2f7b1d6"

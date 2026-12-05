@@ -1,6 +1,5 @@
 import { useId, useState } from "react";
 
-import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { useListChatEndpoints } from "../../generated-apis-types";
@@ -25,15 +24,13 @@ const CONNECTIONS: readonly Connection[] = [
   "auxiliaryBackup",
 ];
 
-const CONTEXT_WINDOW_MIN = 8_000;
-const CONTEXT_WINDOW_MAX = 2_000_000;
 const THRESHOLD_MIN = 1_000;
 const THRESHOLD_MAX = 1_000_000;
 
 const WARNING_KEYS: Readonly<Record<string, TranslationKey>> = {
   unknown_model: "core.accounts.modelWarningUnknownModel",
   provider_family_mismatch: "core.accounts.modelWarningFamilyMismatch",
-  window_above_catalog: "core.accounts.modelWarningWindowAboveCatalog",
+  threshold_above_window: "core.accounts.modelWarningThresholdAboveWindow",
   long_prompt_step: "core.accounts.modelWarningLongPromptStep",
   aux_inherited_from_primary: "core.accounts.modelWarningAuxInherited",
   backup_unusable: "core.accounts.modelWarningBackupUnusable",
@@ -77,9 +74,8 @@ const CONNECTION_COPY: Readonly<
 };
 
 interface BudgetParse {
-  readonly window: number | null;
   readonly threshold: number | null;
-  readonly error: "range" | "order" | null;
+  readonly error: "range" | null;
 }
 
 function parseInteger(
@@ -101,20 +97,12 @@ function parseInteger(
   return value;
 }
 
-function parseBudget(windowText: string, thresholdText: string): BudgetParse {
-  const window = parseInteger(
-    windowText,
-    CONTEXT_WINDOW_MIN,
-    CONTEXT_WINDOW_MAX,
-  );
+function parseBudget(thresholdText: string): BudgetParse {
   const threshold = parseInteger(thresholdText, THRESHOLD_MIN, THRESHOLD_MAX);
-  if (window === "invalid" || threshold === "invalid") {
-    return { window: null, threshold: null, error: "range" };
+  if (threshold === "invalid") {
+    return { threshold: null, error: "range" };
   }
-  if (window !== null && threshold !== null && threshold >= window) {
-    return { window, threshold, error: "order" };
-  }
-  return { window, threshold, error: null };
+  return { threshold, error: null };
 }
 
 function idText(value: number | null): string {
@@ -177,9 +165,6 @@ function resolveSaveBlock(input: {
   }
   if (input.budgetError === "range") {
     return { key: "core.accounts.modelSaveNeedsBudgetRange" };
-  }
-  if (input.budgetError === "order") {
-    return { key: "core.accounts.modelSaveNeedsBudgetOrder" };
   }
   return null;
 }
@@ -359,36 +344,24 @@ function AssignmentNotices({
 
 interface BudgetSectionProps {
   readonly idPrefix: string;
-  readonly windowText: string;
   readonly thresholdText: string;
   readonly budget: BudgetParse;
   readonly disabled: boolean;
-  readonly onWindowChange: (value: string) => void;
   readonly onThresholdChange: (value: string) => void;
 }
 
-/** Context-window and compaction-threshold fields for one account. */
+/**
+ * The account's compaction threshold: its one total-context limit. The
+ * model's own context window comes from the model catalog.
+ */
 function BudgetSection({
   idPrefix,
-  windowText,
   thresholdText,
   budget,
   disabled,
-  onWindowChange,
   onThresholdChange,
 }: BudgetSectionProps) {
-  const { t, formatNumber } = useI18n();
-  let percent = 0;
-  if (
-    budget.window !== null &&
-    budget.threshold !== null &&
-    budget.window > 0
-  ) {
-    percent = Math.min(
-      100,
-      Math.round((budget.threshold / budget.window) * 100),
-    );
-  }
+  const { t } = useI18n();
   return (
     <section
       className="accounts-model__budget"
@@ -398,41 +371,11 @@ function BudgetSection({
         <h3 id={`${idPrefix}-budget-title`}>
           {t("core.accounts.modelBudgetTitle")}
         </h3>
-        <Badge tone={budget.error === null ? "neutral" : "ochre"}>
-          {t("core.accounts.modelBudgetPercent", {
-            percent: formatNumber(percent),
-          })}
-        </Badge>
       </div>
       <p className="accounts-model__budget-description">
         {t("core.accounts.modelBudgetDescription")}
       </p>
       <div className="accounts-model__budget-grid">
-        <label className="field" htmlFor={`${idPrefix}-window`}>
-          <span className="field-label">
-            {t("core.accounts.modelContextWindow")}
-          </span>
-          <input
-            id={`${idPrefix}-window`}
-            className="input"
-            type="number"
-            inputMode="numeric"
-            min={CONTEXT_WINDOW_MIN}
-            max={CONTEXT_WINDOW_MAX}
-            step={1000}
-            value={windowText}
-            disabled={disabled}
-            onChange={(event) => onWindowChange(event.target.value)}
-          />
-          <small className="field-help">
-            {t("core.accounts.modelContextWindowHint")}
-          </small>
-          {budget.error === "range" ? (
-            <small className="accounts-model__field-error">
-              {t("core.accounts.modelBudgetInvalid")}
-            </small>
-          ) : null}
-        </label>
         <label className="field" htmlFor={`${idPrefix}-threshold`}>
           <span className="field-label">
             {t("core.accounts.modelCompactionThreshold")}
@@ -440,7 +383,7 @@ function BudgetSection({
           <input
             id={`${idPrefix}-threshold`}
             className={
-              budget.error === "order"
+              budget.error === "range"
                 ? "input accounts-model__input--invalid"
                 : "input"
             }
@@ -451,7 +394,7 @@ function BudgetSection({
             step={1000}
             value={thresholdText}
             disabled={disabled}
-            aria-invalid={budget.error === "order" ? true : undefined}
+            aria-invalid={budget.error === "range" ? true : undefined}
             onChange={(event) => onThresholdChange(event.target.value)}
           />
           <small className="field-help">
@@ -460,11 +403,6 @@ function BudgetSection({
           {budget.error === "range" ? (
             <small className="accounts-model__field-error">
               {t("core.accounts.modelBudgetInvalid")}
-            </small>
-          ) : null}
-          {budget.error === "order" ? (
-            <small className="accounts-model__field-error">
-              {t("core.accounts.modelThresholdOrder")}
             </small>
           ) : null}
         </label>
@@ -613,9 +551,6 @@ export function ModelDialog({
   const [selection, setSelection] = useState<Selection>(() =>
     initialSelection(assignment),
   );
-  const [windowText, setWindowText] = useState(() =>
-    idText(assignment.chat_context_window_tokens),
-  );
   const [thresholdText, setThresholdText] = useState(() =>
     idText(assignment.chat_compaction_threshold_tokens),
   );
@@ -629,7 +564,7 @@ export function ModelDialog({
     (item) => item.is_active && item.provider !== "none" && item.configured,
   );
   const name = account.display_name ?? account.username;
-  const budget = parseBudget(windowText, thresholdText);
+  const budget = parseBudget(thresholdText);
   const endpointsReady = !endpointsQuery.isPending && !endpointsQuery.isError;
 
   const endpointOf = (value: string): ChatEndpointSchema | undefined =>
@@ -681,7 +616,6 @@ export function ModelDialog({
       aux_provider_config_id: idOrNull(selection.auxiliary),
       chat_backup_provider_config_id: idOrNull(selection.primaryBackup),
       aux_backup_provider_config_id: idOrNull(selection.auxiliaryBackup),
-      context_window_tokens: budget.window,
       compaction_threshold_tokens: budget.threshold,
     });
   };
@@ -774,11 +708,9 @@ export function ModelDialog({
 
       <BudgetSection
         idPrefix={idPrefix}
-        windowText={windowText}
         thresholdText={thresholdText}
         budget={budget}
         disabled={submitting}
-        onWindowChange={setWindowText}
         onThresholdChange={setThresholdText}
       />
 

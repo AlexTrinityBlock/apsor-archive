@@ -54,10 +54,7 @@ PLOT_ARGUMENTS_DISPLAY = {
 
 def _grid(rows: int, columns: int) -> list[list[int]]:
     """Build a rectangular row-major grid for surface and heatmap traces."""
-    return [
-        [row * columns + column for column in range(columns)]
-        for row in range(rows)
-    ]
+    return [[row * columns + column for column in range(columns)] for row in range(rows)]
 
 
 def _create_conversation(client: TestClient, title: str) -> int:
@@ -277,9 +274,7 @@ def test_render_plot_persists_figure_and_hides_historical_calls(
     assert "Jan" not in next_payload
     assert "Rendered a chart" not in next_payload
     assert "The chart shows more memories in the second month." in next_payload
-    assert not [
-        message for message in fake.requests[2].messages if message.get("role") == "tool"
-    ]
+    assert not [message for message in fake.requests[2].messages if message.get("role") == "tool"]
 
     reloaded_results = _tool_results(_reload_entries(client, conversation_id))
     assert len(reloaded_results) == 1
@@ -320,9 +315,7 @@ def _plot_call_entries(
                 {
                     "role": "assistant",
                     "content": content,
-                    "tool_calls": [
-                        _call("call_plot_history", "render_plot", plot_arguments)
-                    ],
+                    "tool_calls": [_call("call_plot_history", "render_plot", plot_arguments)],
                 },
             ),
         ),
@@ -414,14 +407,12 @@ def _figure_of_bytes(size: int) -> dict[str, Any]:
     """Build a figure whose canonical JSON encoding is exactly ``size`` bytes."""
     base = {"data": [{"type": "bar", "name": ""}]}
     base_size = len(
-        json.dumps(base, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
-            "utf-8"
-        )
+        json.dumps(base, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     )
     figure = {"data": [{"type": "bar", "name": "x" * (size - base_size)}]}
-    encoded = json.dumps(
-        figure, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
+    encoded = json.dumps(figure, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
+        "utf-8"
+    )
     assert len(encoded) == size
     return figure
 
@@ -519,9 +510,7 @@ def test_active_plot_call_ignores_a_non_object_figure() -> None:
 
     context = build_context(entries, keep_plot_run_id=5)
 
-    arguments = json.loads(
-        context.messages[1]["tool_calls"][0]["function"]["arguments"]
-    )
+    arguments = json.loads(context.messages[1]["tool_calls"][0]["function"]["arguments"])
     assert arguments == PLOT_ARGUMENTS_DISPLAY
 
 
@@ -565,9 +554,7 @@ def test_failed_historical_plot_is_removed_silently() -> None:
 
 def test_mixed_tool_batch_keeps_other_calls_and_results() -> None:
     """Only the historical plot call is dropped; sibling calls stay intact."""
-    plot_arguments = json.dumps(
-        {"title": PLOT_TITLE, "figure": PLOT_FIGURE}, sort_keys=True
-    )
+    plot_arguments = json.dumps({"title": PLOT_TITLE, "figure": PLOT_FIGURE}, sort_keys=True)
     calculate = json.dumps({"expression": "1 + 1"})
     read_file = json.dumps({"path": "/library"})
     entries = (
@@ -835,9 +822,7 @@ def test_plot_point_count_counts_grid_cells() -> None:
     assert surface.point_count == 63
     assert (surface.grid_rows, surface.grid_columns) == (7, 9)
 
-    heatmap = sanitize_plot_figure(
-        {"data": [{"type": "heatmap", "z": _grid(2, 3)}]}
-    )
+    heatmap = sanitize_plot_figure({"data": [{"type": "heatmap", "z": _grid(2, 3)}]})
     assert heatmap.point_count == 6
     assert (heatmap.grid_rows, heatmap.grid_columns) == (2, 3)
 
@@ -859,25 +844,19 @@ def test_plot_point_count_keeps_flat_and_ragged_semantics() -> None:
     assert scatter.grid_rows is None
     assert scatter.grid_columns is None
 
-    ragged = sanitize_plot_figure(
-        {"data": [{"type": "heatmap", "z": [[1, 2, 3], [4, 5]]}]}
-    )
+    ragged = sanitize_plot_figure({"data": [{"type": "heatmap", "z": [[1, 2, 3], [4, 5]]}]})
     assert ragged.point_count == 5
     assert ragged.grid_rows is None
 
 
 def test_surface_grid_enforces_the_real_cell_cap() -> None:
     """A 60 x 60 surface fits; a 101 x 101 grid exceeds 10,000 cells."""
-    accepted = sanitize_plot_figure(
-        {"data": [{"type": "surface", "z": _grid(60, 60)}]}
-    )
+    accepted = sanitize_plot_figure({"data": [{"type": "surface", "z": _grid(60, 60)}]})
     assert accepted.point_count == 3_600
     assert (accepted.grid_rows, accepted.grid_columns) == (60, 60)
 
     with pytest.raises(PlotSpecError, match="data points; the limit is 10,000"):
-        sanitize_plot_figure(
-            {"data": [{"type": "surface", "z": _grid(101, 101)}]}
-        )
+        sanitize_plot_figure({"data": [{"type": "surface", "z": _grid(101, 101)}]})
 
 
 def test_plot_node_cap_rejects_a_wide_figure() -> None:
@@ -1133,8 +1112,7 @@ def _truncated_plot_result(call_id: str) -> ChatResult:
                 name="render_plot",
                 arguments={},
                 raw_arguments=(
-                    '{"title":"Random 3D plot","figure":{"data":'
-                    '[{"type":"scatter3d","x":[1,2'
+                    '{"title":"Random 3D plot","figure":{"data":[{"type":"scatter3d","x":[1,2'
                 ),
                 parse_error="Unterminated JSON string",
             )
@@ -1145,23 +1123,16 @@ def _truncated_plot_result(call_id: str) -> ChatResult:
     )
 
 
-def test_output_limit_retries_with_smaller_output_notice(client: TestClient) -> None:
-    """Retry the same step once after a truncated completion with no text."""
-    fake = FakeChatGenerator(
-        [
-            _truncated_plot_result("call_plot_truncated"),
-            text_result(
-                "I kept the chart request smaller.",
-                usage={
-                    "prompt_tokens": 4000,
-                    "completion_tokens": 50,
-                    "total_tokens": 4050,
-                    "prompt_cache_hit_tokens": 3000,
-                    "prompt_cache_miss_tokens": 1000,
-                },
-            ),
-        ]
-    )
+def _errors(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        entry for entry in entries if entry["kind"] == "pi.assistant" and entry["data"].get("error")
+    ]
+
+
+def test_a_cut_off_chart_call_is_retried_without_compaction(client: TestClient) -> None:
+    """A chart call cut off in its arguments: error entry, notice, the step again."""
+    truncated = _truncated_plot_result("call_plot_truncated")
+    fake = FakeChatGenerator([truncated, text_result("I kept the chart request smaller.")])
     client.app.state.agent_chat_generator = fake
     conversation_id = _create_conversation(client, "Output limit retry")
 
@@ -1171,34 +1142,30 @@ def test_output_limit_retries_with_smaller_output_notice(client: TestClient) -> 
     assert len(fake.requests) == 2
     retry_block = fake.requests[1].messages[-1]
     assert retry_block["role"] == "system"
-    assert retry_block["content"].startswith("<agent_status")
-    assert '<retry_notice reason="output_limit">' in retry_block["content"]
-    assert "smaller result" in retry_block["content"]
-
-    # The truncated call never ran and the retry did not emit a tool result.
+    assert 'reason="output_limit"' in retry_block["content"]
+    assert 'tool="render_plot"' in retry_block["content"]
+    assert "50-100 points" in retry_block["content"]
+    assert "<provider_error" in retry_block["content"]
+    # No compaction: nothing is folded and nothing is salvaged.
+    assert not [entry for entry in body["entries"] if entry["kind"] == "pi.compaction"]
     assert _tool_results(body["entries"]) == []
-    assistant_entries = [
-        entry for entry in body["entries"] if entry["kind"] == "pi.assistant"
-    ]
-    assert len(assistant_entries) == 1
-    assert assistant_entries[0]["data"]["finish_reason"] == "stop"
-    assert "error" not in assistant_entries[0]["data"]
-    assert assistant_entries[0]["data"]["usage"] == {
-        "prompt_tokens": 7998,
-        "completion_tokens": 10050,
-        "total_tokens": 18048,
-        "prompt_cache_hit_tokens": 3000,
-        "prompt_cache_miss_tokens": 4998,
-    }
-    assert body["run"]["prompt_tokens"] == 7998
-    assert body["run"]["completion_tokens"] == 10050
-    assert body["run"]["total_tokens"] == 18048
+    (error_entry,) = _errors(body["entries"])
+    assert error_entry["data"]["recovery"] == "retry"
+    provider = error_entry["data"]["error"]["provider"]
+    assert provider["category"] == "output_limit"
+    assert provider["finish_reason"] == "length"
+    assert provider["tool"] == "render_plot"
+    assert provider["argument_chars"] == len(truncated.tool_calls[0].raw_arguments)
+    assert error_entry["data"]["usage"] == TRUNCATED_USAGE
+    final = [entry for entry in body["entries"] if entry["kind"] == "pi.assistant"][-1]
+    assert final["data"]["finish_reason"] == "stop"
+    assert "error" not in final["data"]
 
 
-def test_output_limit_retry_exhausted_returns_graceful_text(
+def test_output_limit_retry_exhausted_fails_with_the_honest_warning(
     client: TestClient,
 ) -> None:
-    """Two truncated completions become a normal answer, not a failed run."""
+    """A second cut-off call stops with output_limit and the provider details."""
     fake = FakeChatGenerator(
         [
             _truncated_plot_result("call_plot_truncated_1"),
@@ -1208,31 +1175,31 @@ def test_output_limit_retry_exhausted_returns_graceful_text(
     client.app.state.agent_chat_generator = fake
     conversation_id = _create_conversation(client, "Output limit exhausted")
 
-    body = _send_message(client, conversation_id, "Draw a random 3D plot.")
+    response = client.post(
+        f"/api/v1/agent/conversations/{conversation_id}/messages",
+        json={"content": "Draw a random 3D plot."},
+        headers={"Accept": "application/json"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
 
     assert len(fake.requests) == 2
-    assert body["answer"] is not None
-    assert "output budget" in body["answer"]
-    assert "smaller or simpler" in body["answer"]
+    assert body["run"]["status"] == "failed"
+    assert body["error_code"] == "output_limit"
     assert _tool_results(body["entries"]) == []
-
-    assistant_entries = [
-        entry for entry in body["entries"] if entry["kind"] == "pi.assistant"
-    ]
-    assert len(assistant_entries) == 1
-    assert assistant_entries[0]["data"]["finish_reason"] == "stop"
-    assert "error" not in assistant_entries[0]["data"]
-    assert assistant_entries[0]["data"]["usage"]["completion_tokens"] == 20000
-    assert body["run"]["completion_tokens"] == 20000
+    assert not [entry for entry in body["entries"] if entry["kind"] == "pi.compaction"]
+    retried, failed = _errors(body["entries"])
+    assert retried["data"]["recovery"] == "retry"
+    assert "recovery" not in failed["data"]
+    error = failed["data"]["error"]
+    assert error["code"] == "output_limit"
+    assert error["provider"]["category"] == "output_limit"
+    assert error["provider"]["finish_reason"] == "length"
 
     reloaded = _reload_entries(client, conversation_id)
     assert _tool_results(reloaded) == []
-    reloaded_assistant = [
-        entry for entry in reloaded if entry["kind"] == "pi.assistant"
-    ]
-    assert len(reloaded_assistant) == 1
-    assert reloaded_assistant[0]["data"]["finish_reason"] == "stop"
-    assert "error" not in reloaded_assistant[0]["data"]
+    stored = _errors(reloaded)
+    assert stored[-1]["data"]["error"]["provider"]["category"] == "output_limit"
 
 
 def test_duplicate_render_plot_is_not_executed(client: TestClient) -> None:
@@ -1287,9 +1254,7 @@ def test_duplicate_render_plot_is_not_executed(client: TestClient) -> None:
         assert "call_plot_first" in payload
         assert "Rendered a chart" not in payload
         assert "omitted from history" not in payload
-        tools = [
-            message for message in request.messages if message.get("role") == "tool"
-        ]
+        tools = [message for message in request.messages if message.get("role") == "tool"]
         assert len(tools) == index
 
     reloaded = _reload_entries(client, conversation_id)
@@ -1325,9 +1290,7 @@ def test_duplicate_render_plot_loop_breaker(client: TestClient) -> None:
     results = _tool_results(body["entries"])
     assert len(results) == 3
     assert sum(1 for entry in results if "plot" in entry["data"]) == 1
-    assistant_entries = [
-        entry for entry in body["entries"] if entry["kind"] == "pi.assistant"
-    ]
+    assistant_entries = [entry for entry in body["entries"] if entry["kind"] == "pi.assistant"]
     assert assistant_entries[-1]["data"]["finish_reason"] == "stop"
     assert "error" not in assistant_entries[-1]["data"]
 

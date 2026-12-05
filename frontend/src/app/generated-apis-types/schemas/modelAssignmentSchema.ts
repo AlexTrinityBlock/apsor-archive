@@ -27,7 +27,6 @@ export interface ModelAssignmentSchema {
   chat_backup_provider_config_id: number | null;
   chat_backup_provider_label: string | null;
   chat_compaction_threshold_tokens: number | null;
-  chat_context_window_tokens: number | null;
   chat_pricing: ModelPricingSchema | null;
   chat_provider_config_id: number | null;
   chat_provider_label: string | null;
@@ -46,7 +45,6 @@ export interface ModelAssignmentSchema {
   effective_chat_model: string | null;
   effective_chat_provider: string;
   effective_compaction_threshold_tokens: number | null;
-  effective_context_window_tokens: number | null;
   source: ModelAssignmentSchemaSource;
   updated_at: string;
   user_id: number;

@@ -305,7 +305,6 @@ export const core = {
     modelPrimaryBackup: "主要备用",
     modelAuxiliaryBackup: "辅助备用",
     modelUnassigned: "未指派",
-    modelBudgetShort: "{tokens} 上下文",
     modelCompactionShort: "{tokens} 压缩",
     modelWarningCount: "{count} 个警告",
     modelWarningCountOne: "{count} 个警告",
@@ -334,17 +333,10 @@ export const core = {
     modelSlotPrimaryDescription: "代理对话使用主要端点。",
     modelSlotAuxiliaryTitle: "辅助槽",
     modelSlotAuxiliaryDescription: "摘要、记忆、摄取与视觉使用辅助端点。",
-    modelBudgetTitle: "上下文预算",
-    modelBudgetDescription:
-      "单次调用发送给供应商的输入上限，以及较早回合被折叠的时机。",
-    modelBudgetPercent: "上下文窗口的 {percent}%",
-    modelContextWindow: "上下文窗口",
-    modelContextWindowHint:
-      "8,000–2,000,000 个令牌。留空以使用部署默认值。",
+    modelBudgetTitle: "上下文上限",
+    modelBudgetDescription: "压缩阈值是这个账号唯一的总上下文上限：超过后，较早的回合会被折叠成交接笔记。模型本身的上下文窗口来自模型目录。",
     modelCompactionThreshold: "压缩阈值",
-    modelThresholdHint:
-      "1,000–1,000,000 个令牌；必须小于上下文窗口。留空以使用部署默认值。",
-    modelThresholdOrder: "压缩阈值必须小于上下文窗口。",
+    modelThresholdHint: "1,000–1,000,000 个令牌。留空以使用部署默认值。",
     modelBudgetInvalid: "请输入范围内的整数，或将字段留空。",
     modelCostHint:
       "超过 100,000 个令牌的提示词，每个令牌（包括缓存读取）费用为 5 倍。90,000 约保留 10K 的余量。",
@@ -353,8 +345,7 @@ export const core = {
       "此模型不在价格目录中：没有层级、不会自动升级，费用显示为未定价。",
     modelWarningFamilyMismatch:
       "此模型通常由不同的供应商系列提供；调用可能失败。",
-    modelWarningWindowAboveCatalog:
-      "上下文窗口高于目录中的模型上限。系统会保留已存储的值。",
+    modelWarningThresholdAboveWindow: "压缩阈值等于或高于模型的上下文窗口，压缩可能来得太晚。",
     modelWarningLongPromptStep:
       "超过模型的长提示词阈值后，每个令牌（包括缓存读取）的费用都会提高。",
     modelWarningAuxInherited: "辅助槽目前继承主要端点。",
@@ -375,7 +366,6 @@ export const core = {
     modelSave: "保存指派",
     modelSaving: "保存中…",
     modelSaveNeedsBudgetRange: "上下文窗口或压缩阈值超出允许范围。",
-    modelSaveNeedsBudgetOrder: "压缩阈值必须小于上下文窗口。",
     modelBackupTitlePrimary: "主要备用（选填）",
     modelBackupTitleAuxiliary: "辅助备用（选填）",
     modelBackupDescription:
@@ -613,7 +603,6 @@ export const core = {
       warningBackupUnusable:
         "某个备用端点已停用、已删除或没有可用的密钥；修正前会被跳过。",
       budgetTitle: "上下文预算",
-      budgetContext: "上下文窗口",
       budgetThreshold: "压缩阈值",
       budgetDefaultHint:
         "留空的预算会继承代理运行环境设置中的部署默认值。",
@@ -623,8 +612,7 @@ export const core = {
         "此模型不在价格目录中：没有层级、不会自动升级，费用显示为未定价。",
       warningFamilyMismatch:
         "此模型通常由不同的供应商系列提供；调用可能失败。",
-      warningWindowAboveCatalog:
-        "上下文窗口高于目录中的模型上限。系统会保留已存储的值。",
+      warningThresholdAboveWindow: "压缩阈值等于或高于模型的上下文窗口，压缩可能来得太晚。",
       warningLongPromptStep:
         "超过模型的长提示词阈值后，每个令牌（包括缓存读取）的费用都会提高。",
       warningAuxInherited: "辅助槽目前继承主要端点。",

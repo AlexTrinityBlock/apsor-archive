@@ -198,6 +198,22 @@ def spec_for(model: str) -> ModelSpec | None:
     return MODEL_CATALOG.get(model)
 
 
+def chat_output_cap(model: str, endpoint_cap: int | None = None) -> int | None:
+    """Return the completion-token cap one agent chat call should send.
+
+    The archive never caps a single response below what the model allows. An
+    endpoint row's explicit ``max_output_tokens`` (a root choice) wins;
+    otherwise a catalog model gets its documented maximum output. An unknown
+    model returns ``None``: the caller decides what the provider needs (an
+    OpenAI-compatible request omits the field, the Anthropic adapter sends its
+    documented fallback).
+    """
+    if endpoint_cap is not None and endpoint_cap > 0:
+        return endpoint_cap
+    spec = spec_for(model)
+    return spec.max_output_tokens if spec is not None else None
+
+
 def chars_per_token_for(model: str) -> float:
     """Return the model's estimation density, or the 2.3 default when unknown."""
     spec = spec_for(model)
@@ -243,6 +259,7 @@ __all__ = [
     "ModelTier",
     "TaskClass",
     "chars_per_token_for",
+    "chat_output_cap",
     "model_supports_vision",
     "spec_for",
 ]

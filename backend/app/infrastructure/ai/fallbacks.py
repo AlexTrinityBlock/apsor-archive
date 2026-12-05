@@ -38,8 +38,12 @@ from app.module.agent.protocol.chat_generator_protocol import (
 )
 from app.module.knowledge.domain.provider_config_domain import ProviderCapability
 from app.module.knowledge.exception.domain_error import (
+    CATEGORY_INVALID_REQUEST,
+    CATEGORY_RATE_LIMITED,
+    ENDPOINT_CATEGORIES,
     AiContextWindowError,
     AiNotConfiguredError,
+    AiOutputLimitError,
     AiProviderError,
     EmbeddingProviderError,
     VisionExtractionError,
@@ -67,11 +71,14 @@ from app.module.web_research.exception.domain_error import (
 
 logger = logging.getLogger(__name__)
 
-# A provider may reject the exact request (bad input or a plan/quota cap) while
-# the next provider in the chain could accept it. Those errors still fail over,
-# but they are expected client-side conditions rather than a system outage, so
-# they never create a persistent root notice.
-_EXPECTED_STATUS_CODES = frozenset({400, 402, 413, 422, 429})
+# A provider may reject the exact request (bad input or a rate limit) while the
+# next provider in the chain could accept it. Those errors still fail over, but
+# they are expected client-side conditions rather than a system outage, so they
+# never create a persistent root notice. An endpoint problem only root can fix
+# (insufficient balance, a bad key, a missing permission, an unknown model)
+# also fails over to the backup endpoint, and it does raise the root notice.
+_EXPECTED_STATUS_CODES = frozenset({400, 413, 422, 429})
+_EXPECTED_CATEGORIES = frozenset({CATEGORY_INVALID_REQUEST, CATEGORY_RATE_LIMITED})
 _EXPECTED_MARKERS = (
     "invalid request",
     "validation",
@@ -133,8 +140,14 @@ def _attempt(name: str, exc: BaseException) -> ProviderAttempt:
 
 def _is_expected_error(exc: BaseException) -> bool:
     """Whether the failure is an input/quota condition, not an outage."""
-    if isinstance(exc, AiNotConfiguredError):
+    if isinstance(exc, (AiNotConfiguredError, AiOutputLimitError)):
         return True
+    if isinstance(exc, AiProviderError):
+        category = exc.category
+        if category in ENDPOINT_CATEGORIES:
+            return False
+        if category in _EXPECTED_CATEGORIES:
+            return True
     if _status_code(exc) in _EXPECTED_STATUS_CODES:
         return True
     lowered = _detail(exc).lower()
@@ -145,7 +158,7 @@ def _is_non_failover_chat_error(exc: BaseException) -> bool:
     """Context and output limits are handled by the agent, not a backup."""
     if isinstance(exc, AiContextWindowError):
         return True
-    if type(exc).__name__ in {"AgentOutputLimitError", "AiOutputLimitError"}:
+    if isinstance(exc, AiOutputLimitError) or type(exc).__name__ == "AgentOutputLimitError":
         return True
     lowered = _detail(exc).lower()
     return any(marker in lowered for marker in _NON_FAILOVER_CHAT_MARKERS)

@@ -19,6 +19,10 @@ import { getActiveLocale, translate, type Locale } from "../i18n";
 import { readPageNumber, viewerUrlPage } from "../viewer/component/page-target";
 import { readThumbnail, type ThumbnailInfo } from "../viewer/component/thumbnail";
 import { readPreviewTable, readPreviewText, type PreviewTable } from "./card-preview";
+import {
+  readProviderErrorDetails,
+  type ProviderErrorDetails,
+} from "./provider-error";
 import { toolResultRawText } from "./tool-raw";
 
 export type JsonRecord = Record<string, unknown>;
@@ -101,7 +105,16 @@ export interface AssistantMeta {
   readonly reasoningChars: number | null;
   /** Wall-clock thinking time in ms, when the server measured it. */
   readonly reasoningMs: number | null;
-  readonly error: { readonly code: string; readonly detail: string } | null;
+  readonly error: {
+    readonly code: string;
+    readonly detail: string;
+    readonly provider: ProviderErrorDetails | null;
+    /**
+     * How the run recovered and tried the step again: by compacting, or
+     * (a tool call cut off at the output limit) by retrying directly.
+     */
+    readonly recovery: "compaction" | "retry" | null;
+  } | null;
 }
 
 export interface ToolCallMeta {
@@ -279,10 +292,20 @@ export function isCompactionTurnEntry(entry: AgentEntrySchema): boolean {
  *
  * After an automatic compaction the backend appends a copy of the person's
  * waiting message and of the page context, so the model sees them after the
- * boundary. The original stays where it was; the reading view shows it once.
+ * boundary. A compaction in the middle of a turn (the context overflowed, or
+ * the model spent its output on reasoning) also copies that turn's steps and
+ * tool results. The original stays where it was; the reading view shows it
+ * once.
  */
+const CARRIED_KINDS = new Set([
+  "pi.user",
+  "pi.page-context",
+  "pi.assistant",
+  "pi.tool-result",
+]);
+
 export function carriedFromEntryId(entry: AgentEntrySchema): number | null {
-  if (entry.kind !== "pi.user" && entry.kind !== "pi.page-context") {
+  if (!CARRIED_KINDS.has(entry.kind)) {
     return null;
   }
   return numberValue(asRecord(entry.data)?.carried_from_entry_id);
@@ -386,6 +409,11 @@ export function readAssistantMeta(entry: AgentEntrySchema): AssistantMeta {
           detail:
             stringValue(errorRecord.detail) ??
             translate(getActiveLocale(), "chat.assistant.errorFallback"),
+          provider: readProviderErrorDetails(errorRecord.provider),
+          recovery:
+            data?.recovery === "compaction" || data?.recovery === "retry"
+              ? data.recovery
+              : null,
         }
       : null,
   };
@@ -443,6 +471,8 @@ export interface RetryState {
   readonly errorCode: string | null;
   readonly errorDetail: string | null;
   readonly reason: RetryReason | null;
+  /** The provider's own error behind a failed step, when one was stored. */
+  readonly provider?: ProviderErrorDetails | null;
 }
 
 // Mirrors the backend's retryable finish reasons.
@@ -522,6 +552,7 @@ function assistantRetryState(
     retryable: true,
     lastUserText,
     errorCode: meta.error?.code ?? null,
+    provider: meta.error?.provider ?? null,
     errorDetail:
       meta.error?.detail ??
       (meta.finishReason

@@ -10,8 +10,6 @@ import json
 import math
 import re
 from collections.abc import Mapping, Sequence
-from decimal import Decimal
-from string import Formatter
 from typing import Any
 
 from app.module.agent.domain.agent_domain import (
@@ -38,7 +36,6 @@ from app.module.agent.domain.context_domain import (
 )
 from app.module.agent.domain.image_tokens_domain import data_url_image_tokens
 from app.module.agent.domain.xml_domain import (
-    TRUNCATION_MARKER,
     attributes,
     clip,
     xml_text,
@@ -93,30 +90,6 @@ _CJK_CODE_RANGES = (
 )
 # Fixed XML envelope sizes. The bounded path reserves these before spending the
 # remaining characters on the carry line and the summary items.
-_COMPACTION_ENVELOPE_CHARS = len("<compaction><summary></summary></compaction>")
-_LAST_USER_ENVELOPE_CHARS = len(
-    "<last_user_input"
-    f"{attributes({'label': LATEST_USER_REQUEST_LABEL, 'entry_id': 10**19, 'truncated': True})}>"
-    "</last_user_input>"
-)
-# The operator-editable compaction template is a closed vocabulary. Literal
-# braces must be doubled, and ``{max_output_tokens}`` is mandatory so the
-# summary always states its bound.
-_COMPACTION_TEMPLATE_FIELDS = frozenset(
-    {
-        "max_output_tokens",
-        "max_output_chars",
-        "max_items",
-        "max_line_chars",
-        "max_last_user_chars",
-    }
-)
-_COMPACTION_CONTEXT_FIELDS = (
-    "max_items",
-    "max_line_chars",
-    "max_last_user_chars",
-)
-_FORMATTER = Formatter()
 # Pasted briefs and IME output may use full-width brackets around a token.
 _CITATION_PATTERN = re.compile(
     r"[\[［](?:(?:file|memory|summary):\d+(?:#\d+)?|history:\d+|web:w[1-9]\d{0,8})[\]］]"
@@ -152,76 +125,6 @@ def compactable_context_entries(
 ) -> list[TranscriptEntry]:
     """Return active entries that carry conversation state, excluding system."""
     return [entry for entry in active_context_entries(entries) if entry.kind != KIND_SYSTEM]
-
-
-def validate_compaction_template(template: str) -> None:
-    """Reject a compaction template the renderer cannot substitute safely.
-
-    Only the placeholders used by the default template are accepted. A literal
-    brace must be doubled so a typo cannot be silently treated as text, and the
-    output bound is mandatory because the summary must state its limit.
-    """
-    if not isinstance(template, str):
-        raise ValueError("Compaction template must be a string.")
-    try:
-        parsed = list(_FORMATTER.parse(template))
-    except ValueError as exc:
-        raise ValueError("Compaction template has an unmatched brace.") from exc
-    names: list[str] = []
-    for _, field_name, format_spec, conversion in parsed:
-        if field_name is None:
-            continue
-        if field_name not in _COMPACTION_TEMPLATE_FIELDS:
-            raise ValueError(
-                f"Compaction template has an unknown placeholder {{{field_name}}}."
-            )
-        if conversion or format_spec:
-            raise ValueError(
-                "Compaction template placeholders do not support conversions or "
-                "format specifications."
-            )
-        names.append(field_name)
-    if "max_output_tokens" not in names:
-        raise ValueError(
-            "Compaction template must contain the {max_output_tokens} placeholder."
-        )
-
-
-def render_compaction_prompt(
-    template: str,
-    *,
-    max_output_tokens: int,
-    chars_per_token: float = CHARS_PER_ESTIMATED_TOKEN,
-    **context: int,
-) -> str:
-    """Render the deterministic compaction instruction for the next model.
-
-    The character bound is derived from the token bound and the provider's
-    characters-per-token ratio, so the instruction and the output clip always
-    state the same limit. Rendering is pure: no provider, clock, or randomness.
-    """
-    validate_compaction_template(template)
-    _validate_positive_int("max_output_tokens", max_output_tokens)
-    _validate_chars_per_token(chars_per_token)
-    unknown = set(context) - set(_COMPACTION_CONTEXT_FIELDS)
-    if unknown:
-        raise ValueError(
-            "Compaction template has unknown context values: "
-            f"{', '.join(sorted(unknown))}."
-        )
-    values = {
-        "max_output_tokens": max_output_tokens,
-        "max_output_chars": _char_budget(max_output_tokens, chars_per_token),
-        "max_items": context.get("max_items", MAX_SUMMARY_ITEMS),
-        "max_line_chars": context.get("max_line_chars", MAX_SUMMARY_ITEM_CHARS),
-        "max_last_user_chars": context.get(
-            "max_last_user_chars",
-            MAX_COMPACTION_LAST_USER_CHARS,
-        ),
-    }
-    for name in _COMPACTION_CONTEXT_FIELDS:
-        _validate_positive_int(name, values[name])
-    return template.format_map(values)
 
 
 def estimate_context_tokens(
@@ -385,8 +288,6 @@ def build_compaction_draft(
     max_summary_chars: int = MAX_COMPACTION_SUMMARY_CHARS,
     max_last_user_chars: int = MAX_COMPACTION_LAST_USER_CHARS,
     max_requests_chars: int = MAX_COMPACTION_REQUESTS_CHARS,
-    target_tokens: int | None = None,
-    chars_per_token: float = CHARS_PER_ESTIMATED_TOKEN,
     request_log: Sequence[TranscriptEntry] | None = None,
     model_summary: str | None = None,
     model_summary_entry_ids: Sequence[int] | None = None,
@@ -409,14 +310,9 @@ def build_compaction_draft(
     isolation. A clipped request is marked ``truncated="true"`` next to its
     ``entry_id`` so the model can read the full original from the history.
 
-    ``target_tokens`` is the output budget used by the overflow ladder. When it
-    is set, whole items are kept newest-first until the rendered entry fits the
-    budget, and the summary and carry line share the derived character cap.
-    Omitting it preserves the original threshold-compaction output exactly.
-
     ``model_summary`` replaces the deterministic summary lines with the
-    caller's text (already fitted by the caller; clipped here again
-    as a backstop) for a persisted compaction without ``target_tokens``.
+    caller's text (already fitted by the caller; clipped here again as a
+    backstop).
     ``summary_meta`` (the summary source, a fallback reason, the model name) is
     merged into ``data``. The request log and the latest request stay
     mechanical either way. ``summary_attributes`` are rendered on the
@@ -428,76 +324,34 @@ def build_compaction_draft(
     last_user_entry = requests[-1] if requests else None
     earlier_requests = requests[:-1]
     source_entry_ids: list[int] | None = None
-    if target_tokens is None:
-        if model_summary is not None:
-            selected = []
-            source_entry_ids = list(
-                model_summary_entry_ids
-                if model_summary_entry_ids is not None
-                else [entry.id for entry in compactable]
-            )
-            summary = clip(model_summary, max_summary_chars)
-        else:
-            selected = compactable[-MAX_SUMMARY_ITEMS:]
-            omitted = len(compactable) - len(selected)
-            lines: list[str] = []
-            if omitted > 0:
-                lines.append(f"[{omitted} earlier entries omitted]")
-            lines.extend(_summary_lines(selected))
-            summary = "\n".join(lines)
-            if not summary:
-                summary = "No active conversation content to compact."
-            summary = clip(summary, max_summary_chars)
-        last_user_text = (
-            clip(_request_text(last_user_entry), max_last_user_chars)
-            if last_user_entry is not None
-            else ""
+    if model_summary is not None:
+        selected = []
+        source_entry_ids = list(
+            model_summary_entry_ids
+            if model_summary_entry_ids is not None
+            else [entry.id for entry in compactable]
         )
-        requests_block, listed = _requests_block(
-            earlier_requests,
-            max_requests_chars,
-        )
+        summary = clip(model_summary, max_summary_chars)
     else:
-        _validate_positive_int("target_tokens", target_tokens)
-        _validate_chars_per_token(chars_per_token)
-        budget_chars = _char_budget(target_tokens, chars_per_token)
-        summary_cap = min(max_summary_chars, budget_chars)
-        # The latest request has its own share of the budget and is not tied
-        # to the summary cap.
-        carry_cap = min(
-            max_last_user_chars,
-            max(
-                0,
-                budget_chars
-                - _COMPACTION_ENVELOPE_CHARS
-                - _LAST_USER_ENVELOPE_CHARS,
-            ),
-        )
-        last_user_text = (
-            _clip_budget(_request_text(last_user_entry), carry_cap)
-            if last_user_entry is not None
-            else ""
-        )
-        last_block = _last_user_block(
-            last_user_entry,
-            last_user_text,
-            truncated=_was_clipped(last_user_entry, last_user_text),
-        )
-        # The request list may take at most half of what the carried request
-        # leaves; the summary items share the rest.
-        room = max(0, budget_chars - len(_compaction_content("", last_block, "")))
-        requests_block, listed = _requests_block(
-            earlier_requests,
-            min(max_requests_chars, room // 2),
-        )
-        selected, summary = _bounded_summary(
-            compactable,
-            last_block=last_block,
-            requests_block=requests_block,
-            budget_chars=budget_chars,
-            summary_cap=summary_cap,
-        )
-
+        selected = compactable[-MAX_SUMMARY_ITEMS:]
+        omitted = len(compactable) - len(selected)
+        lines: list[str] = []
+        if omitted > 0:
+            lines.append(f"[{omitted} earlier entries omitted]")
+        lines.extend(_summary_lines(selected))
+        summary = "\n".join(lines)
+        if not summary:
+            summary = "No active conversation content to compact."
+        summary = clip(summary, max_summary_chars)
+    last_user_text = (
+        clip(_request_text(last_user_entry), max_last_user_chars)
+        if last_user_entry is not None
+        else ""
+    )
+    requests_block, listed = _requests_block(
+        earlier_requests,
+        max_requests_chars,
+    )
     last_block = _last_user_block(
         last_user_entry,
         last_user_text,
@@ -682,41 +536,6 @@ def _request_line(index: int, entry: TranscriptEntry, cap: int) -> str:
 
 def _wrap_requests(count: int, lines: Sequence[str]) -> str:
     return f"<user_requests{attributes({'count': count})}>{''.join(lines)}</user_requests>"
-
-
-def _bounded_summary(
-    compactable: Sequence[TranscriptEntry],
-    *,
-    last_block: str,
-    requests_block: str,
-    budget_chars: int,
-    summary_cap: int,
-) -> tuple[list[TranscriptEntry], str]:
-    """Keep the newest whole items while the rendered entry fits the budget.
-
-    Items are dropped oldest-first, never split. If not even one item fits, the
-    summary falls back to the omission notice, clipped to the remaining room.
-    """
-    candidates = list(compactable[-MAX_SUMMARY_ITEMS:])
-    for count in range(len(candidates), -1, -1):
-        selected = candidates[len(candidates) - count :] if count else []
-        omitted = len(compactable) - count
-        lines: list[str] = []
-        if omitted > 0:
-            lines.append(f"[{omitted} earlier entries omitted]")
-        lines.extend(_summary_lines(selected))
-        summary = "\n".join(lines)
-        if count == 0:
-            if not summary:
-                summary = "No active conversation content to compact."
-            overhead = len(_compaction_content("", last_block, requests_block))
-            available = max(0, budget_chars - overhead)
-            return [], _clip_budget(summary, min(summary_cap, available))
-        if len(summary) > summary_cap:
-            continue
-        if len(_compaction_content(summary, last_block, requests_block)) <= budget_chars:
-            return selected, summary
-    return [], ""
 
 
 def recent_turn_lines(entries: Sequence[TranscriptEntry], max_chars: int) -> str:
@@ -1037,27 +856,6 @@ def _validate_chars_per_token(chars_per_token: float) -> None:
         raise ValueError("chars_per_token must be a positive finite number.")
 
 
-def _char_budget(tokens: int, chars_per_token: float) -> int:
-    """Return the integer character allowance for a token budget.
-
-    ``Decimal(str(...))`` keeps catalog ratios such as 2.3 exact, so the default
-    2,600-token cap reads 5,980 characters instead of a binary-float 5,979.
-    """
-    ratio = Decimal(str(chars_per_token))
-    return max(1, math.floor(Decimal(tokens) * ratio))
-
-
-def _clip_budget(value: str, limit: int) -> str:
-    """Clip to a hard character budget, even below the truncation marker."""
-    if limit <= 0:
-        return ""
-    if len(value) <= limit:
-        return value
-    if limit <= len(TRUNCATION_MARKER):
-        return ""
-    return clip(value, limit)
-
-
 def _int_value(value: Any) -> int:
     if isinstance(value, int) and not isinstance(value, bool):
         return value
@@ -1071,6 +869,4 @@ __all__ = [
     "estimate_context_tokens",
     "estimate_provider_context_tokens",
     "recent_turn_lines",
-    "render_compaction_prompt",
-    "validate_compaction_template",
 ]

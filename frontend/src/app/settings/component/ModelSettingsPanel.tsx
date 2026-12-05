@@ -16,7 +16,7 @@ import {
 const WARNING_KEYS: Readonly<Record<string, TranslationKey>> = {
   unknown_model: "core.settings.model.warningUnknownModel",
   provider_family_mismatch: "core.settings.model.warningFamilyMismatch",
-  window_above_catalog: "core.settings.model.warningWindowAboveCatalog",
+  threshold_above_window: "core.settings.model.warningThresholdAboveWindow",
   long_prompt_step: "core.settings.model.warningLongPromptStep",
   aux_inherited_from_primary: "core.settings.model.warningAuxInherited",
   backup_unusable: "core.settings.model.warningBackupUnusable",
@@ -268,16 +268,6 @@ export function ModelSettingsPanel() {
         <dl className="meta-grid">
           <div className="meta-item">
             <dt className="meta-key">
-              {t("core.settings.model.budgetContext")}
-            </dt>
-            <dd className="meta-value">
-              {assignment.effective_context_window_tokens === null
-                ? t("core.settings.model.deploymentDefault")
-                : formatNumber(assignment.effective_context_window_tokens)}
-            </dd>
-          </div>
-          <div className="meta-item">
-            <dt className="meta-key">
               {t("core.settings.model.budgetThreshold")}
             </dt>
             <dd className="meta-value">
@@ -289,8 +279,7 @@ export function ModelSettingsPanel() {
             </dd>
           </div>
         </dl>
-        {assignment.effective_context_window_tokens === null ||
-        assignment.effective_compaction_threshold_tokens === null ? (
+        {assignment.effective_compaction_threshold_tokens === null ? (
           <p className="settings-hint">
             {t("core.settings.model.budgetDefaultHint")}
           </p>

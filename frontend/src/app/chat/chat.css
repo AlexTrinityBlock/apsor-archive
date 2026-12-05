@@ -5153,3 +5153,49 @@ ul.chat-memory-step__ids {
     animation: none;
   }
 }
+
+/* A failed step the run recovered from by compacting and retrying. */
+.chat-turn__recovered {
+  margin: 4px 0 0;
+  color: var(--mono-muted);
+}
+
+/* The provider's own error behind a failed or retried step. */
+.chat-provider-error {
+  margin-top: 8px;
+  font-size: 11px;
+}
+
+.chat-provider-error summary {
+  cursor: pointer;
+  color: var(--mono-muted);
+}
+
+.chat-provider-error__server {
+  margin: 4px 0;
+}
+
+.chat-provider-error dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.125rem 0.75rem;
+  margin: 4px 0 0;
+}
+
+.chat-provider-error dl > div {
+  display: contents;
+}
+
+.chat-provider-error dt {
+  color: var(--mono-muted);
+}
+
+.chat-provider-error dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--mono-font-mono);
+}
+
+.chat-turn__retrying {
+  margin: 8px 0;
+}

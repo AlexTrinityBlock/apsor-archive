@@ -464,6 +464,8 @@ export const chat = {
     pageCaptured: "已擷取頁面上下文",
     pageCapturedEntry: "已擷取頁面上下文 · 條目 #{id}",
     thinking: "思考中…",
+    retrying: "正在重新連線到模型 · 第 {retry} 次重試，共 {max} 次",
+    retryingOutputLimit: "模型把整個輸出額度都用在推理上 · 正在把它的思考整理成交接筆記並繼續",
   },
   fullRecord: {
     result: "代理收到的完整結果",
@@ -610,8 +612,84 @@ export const chat = {
     eyebrow: "未完成的執行",
     title: "上一次執行沒有完成。",
     body: "重試會為同一則使用者條目開始新的執行，不會加入重複的訊息。",
-    note: "如果檔案館停在上下文或 token 預算，重試可能再次觸及相同上限。",
+    note: "錯誤卡片會說明是什麼失敗、誰能修正；詳細資訊顯示供應商自己的錯誤。",
     actionAria: "為同一則使用者訊息重試上一次執行",
+  },
+  failure: {
+    output_limit: {
+      title: "模型在回答前就用完了輸出額度。",
+      hint: "它把整個輸出額度都用在推理上。請調低端點的推理強度，或請 root 帳號提高它的輸出上限。",
+    },
+    context_too_long: {
+      title: "對話長度超過模型可接受的範圍。",
+      hint: "即使壓縮後仍放不下。請開始新對話，或請 root 帳號調低這個帳號的壓縮門檻。",
+    },
+    provider_insufficient_balance: {
+      title: "供應商帳戶的額度已用完。",
+      hint: "重試沒有幫助。請 root 帳號為供應商帳戶儲值，或指派備用端點。",
+    },
+    provider_auth_failed: {
+      title: "供應商拒絕了 API 金鑰。",
+      hint: "重試沒有幫助。請 root 帳號修正端點的 API 金鑰。",
+    },
+    provider_permission_denied: {
+      title: "這把 API 金鑰沒有權限使用此模型或功能。",
+      hint: "重試沒有幫助。請 root 帳號檢查金鑰的權限。",
+    },
+    provider_model_not_found: {
+      title: "供應商不認得這個模型。",
+      hint: "重試沒有幫助。請 root 帳號修正端點的模型名稱。",
+    },
+    provider_invalid_request: {
+      title: "供應商認為這個請求無效而拒絕。",
+      hint: "重試相同的請求沒有幫助。詳細資訊會顯示供應商反對的內容。",
+    },
+    provider_rate_limited: {
+      title: "供應商正在限制請求頻率。",
+      hint: "檔案館已經重試過。請等一分鐘後再試。",
+    },
+    provider_overloaded: {
+      title: "供應商目前負載過重。",
+      hint: "檔案館已經重試過。請稍後再試。",
+    },
+    provider_server_error: {
+      title: "供應商發生伺服器錯誤。",
+      hint: "檔案館已經重試過。請稍後再試。",
+    },
+    provider_timeout: {
+      title: "模型沒有及時回應。",
+      hint: "檔案館已經重試過。請稍後再試。",
+    },
+    provider_network_error: {
+      title: "與供應商的連線失敗。",
+      hint: "檔案館已經重試過。請檢查網路後再試。",
+    },
+    provider_error: {
+      title: "供應商呼叫失敗。",
+      hint: "詳細資訊會顯示供應商自己的錯誤。",
+    },
+    recovered:
+      "館員已壓縮對話（包含這個步驟未完成的工作），並重新嘗試這個步驟。",
+    retried:
+      "沒有執行或寫入任何內容。館員已得知如何讓呼叫符合長度，並重新嘗試這個步驟。",
+    details: {
+      summary: "詳細資訊",
+      category: "類別",
+      status: "HTTP 狀態",
+      code: "錯誤代碼",
+      type: "錯誤類型",
+      message: "供應商訊息",
+      requestId: "請求 ID",
+      endpoint: "端點",
+      model: "模型",
+      attempt: "嘗試",
+      finishReason: "結束原因",
+      maxTokens: "輸出上限（token）",
+      reasoningChars: "推理（字元）",
+      tool: "被截斷的工具",
+      argumentChars: "已收到的參數（字元）",
+      retryAfter: "Retry-After（秒）",
+    },
   },
   notice: {
     fallback: "這個對話串加入了一則無聲註記。",

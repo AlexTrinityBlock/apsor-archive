@@ -463,6 +463,8 @@ export const chat = {
     pageCaptured: "已获取页面上下文",
     pageCapturedEntry: "已获取页面上下文 · 条目 #{id}",
     thinking: "思考中…",
+    retrying: "正在重新连接到模型 · 第 {retry} 次重试，共 {max} 次",
+    retryingOutputLimit: "模型把整个输出额度都用在推理上 · 正在把它的思考整理成交接笔记并继续",
   },
   fullRecord: {
     result: "代理收到的完整结果",
@@ -609,8 +611,84 @@ export const chat = {
     eyebrow: "未完成的运行",
     title: "上一次运行没有完成。",
     body: "重试会为同一条用户条目开始新的运行，不会加入重复的消息。",
-    note: "如果档案馆停在上下文或 token 预算，重试可能再次触及相同上限。",
+    note: "错误卡片会说明是什么失败、谁能修正；详细信息显示供应商自己的错误。",
     actionAria: "为同一条用户消息重试上一次运行",
+  },
+  failure: {
+    output_limit: {
+      title: "模型在回答前就用完了输出额度。",
+      hint: "它把整个输出额度都用在推理上。请调低端点的推理强度，或请 root 账号提高它的输出上限。",
+    },
+    context_too_long: {
+      title: "对话长度超过模型可接受的范围。",
+      hint: "即使压缩后仍放不下。请开始新对话，或请 root 账号调低这个账号的压缩阈值。",
+    },
+    provider_insufficient_balance: {
+      title: "供应商账户的额度已用完。",
+      hint: "重试没有帮助。请 root 账号为供应商账户充值，或指派备用端点。",
+    },
+    provider_auth_failed: {
+      title: "供应商拒绝了 API 密钥。",
+      hint: "重试没有帮助。请 root 账号修正端点的 API 密钥。",
+    },
+    provider_permission_denied: {
+      title: "这把 API 密钥没有权限使用此模型或功能。",
+      hint: "重试没有帮助。请 root 账号检查密钥的权限。",
+    },
+    provider_model_not_found: {
+      title: "供应商不认识这个模型。",
+      hint: "重试没有帮助。请 root 账号修正端点的模型名称。",
+    },
+    provider_invalid_request: {
+      title: "供应商认为这个请求无效而拒绝。",
+      hint: "重试相同的请求没有帮助。详细信息会显示供应商反对的内容。",
+    },
+    provider_rate_limited: {
+      title: "供应商正在限制请求频率。",
+      hint: "档案馆已经重试过。请等一分钟后再试。",
+    },
+    provider_overloaded: {
+      title: "供应商目前负载过重。",
+      hint: "档案馆已经重试过。请稍后再试。",
+    },
+    provider_server_error: {
+      title: "供应商发生服务器错误。",
+      hint: "档案馆已经重试过。请稍后再试。",
+    },
+    provider_timeout: {
+      title: "模型没有及时响应。",
+      hint: "档案馆已经重试过。请稍后再试。",
+    },
+    provider_network_error: {
+      title: "与供应商的连接失败。",
+      hint: "档案馆已经重试过。请检查网络后再试。",
+    },
+    provider_error: {
+      title: "供应商调用失败。",
+      hint: "详细信息会显示供应商自己的错误。",
+    },
+    recovered:
+      "馆员已压缩对话（包括这一步未完成的工作），并重新尝试这一步。",
+    retried:
+      "没有运行或写入任何内容。馆员已得知如何让调用符合长度，并重新尝试这一步。",
+    details: {
+      summary: "详细信息",
+      category: "类别",
+      status: "HTTP 状态",
+      code: "错误代码",
+      type: "错误类型",
+      message: "供应商消息",
+      requestId: "请求 ID",
+      endpoint: "端点",
+      model: "模型",
+      attempt: "尝试",
+      finishReason: "结束原因",
+      maxTokens: "输出上限（token）",
+      reasoningChars: "推理（字符）",
+      tool: "被截断的工具",
+      argumentChars: "已收到的参数（字符）",
+      retryAfter: "Retry-After（秒）",
+    },
   },
   notice: {
     fallback: "这个对话串加入了一则无声备注。",

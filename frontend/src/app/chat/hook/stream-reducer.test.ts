@@ -89,6 +89,64 @@ describe("stream reducer", () => {
   });
 });
 
+describe("provider retries", () => {
+  const provider = {
+    category: "provider_overloaded",
+    status_code: 503,
+    message: "Server Overloaded",
+  };
+  const retry: AgentStreamEvent = {
+    type: "step_retry",
+    data: {
+      reason: "provider_overloaded",
+      retry: 1,
+      max_retries: 3,
+      delay_s: 1,
+      discarded: true,
+      provider,
+    },
+  };
+
+  test("a discarded attempt clears the step's partial output and shows the retry", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const state = play(seed, [start, reasoning("think"), text("Half an ans"), retry]);
+    expect(state.segments.at(-1)?.text).toBe("");
+    expect(state.segments.at(-1)?.reasoning).toBe("");
+    expect(state.retrying).toEqual({
+      reason: "provider_overloaded",
+      retry: 1,
+      maxRetries: 3,
+      provider,
+    });
+  });
+
+  test("new output after a retry clears the retry and keeps only the new answer", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const state = play(seed, [start, text("Half"), retry, text("A whole answer.")]);
+    expect(state.retrying ?? null).toBeNull();
+    expect(state.segments.at(-1)?.text).toBe("A whole answer.");
+  });
+
+  test("an error keeps the provider details and ends the retry", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const state = play(seed, [
+      start,
+      retry,
+      {
+        type: "error",
+        data: {
+          code: "provider_overloaded",
+          detail: "The provider is overloaded.",
+          provider,
+        },
+      },
+    ]);
+    expect(state.status).toBe("failed");
+    expect(state.retrying ?? null).toBeNull();
+    expect(state.error?.provider).toEqual(provider);
+  });
+});
+
 describe("delta coalescing", () => {
   test("merges only adjacent deltas of one kind", () => {
     const merged = coalesceDeltas([

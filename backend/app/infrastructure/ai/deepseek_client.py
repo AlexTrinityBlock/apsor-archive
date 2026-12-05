@@ -21,6 +21,7 @@ from app.infrastructure.ai.http_deadline import (
     deadline_timeout,
     is_success_status,
     non_stream_deadline,
+    retry_after_seconds,
 )
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatResult,
@@ -30,6 +31,7 @@ from app.module.agent.protocol.chat_generator_protocol import (
 from app.module.knowledge.exception.domain_error import (
     AiContextWindowError,
     AiNotConfiguredError,
+    AiOutputLimitError,
     AiProviderError,
 )
 from app.module.knowledge.protocol.text_generator_protocol import AiCompletion
@@ -90,9 +92,10 @@ class DeepSeekClient:
         self.model_name = model
         self.timeout_seconds = timeout_seconds
         self.max_tokens = max_tokens
-        # Chat turns may need to emit long tool arguments, while summaries and
-        # JSON extraction should keep the smaller extraction budget. A chat cap
-        # of 0 or None means unlimited: the payload omits max_tokens entirely.
+        # The chat cap is resolved by the provider factory: the endpoint's
+        # explicit cap, else the model catalog's maximum output. Summaries and
+        # JSON extraction keep the smaller extraction budget. A chat cap of 0 or
+        # None (unknown model) omits max_tokens and the provider's limit applies.
         self.chat_max_tokens = chat_max_tokens or 0
         # Some OpenAI-compatible providers reject a max_tokens value above their
         # own limit. Once a retry without the field succeeds, every later chat
@@ -289,6 +292,7 @@ class DeepSeekClient:
                 status_code=response.status_code,
                 request_id=request_id,
                 body=response.content,
+                retry_after=response.headers.get("retry-after"),
                 started=started,
             )
         try:
@@ -311,6 +315,9 @@ class DeepSeekClient:
                 provider_request_id=request_id,
             ) from exc
         if not isinstance(text, str) or not text.strip():
+            output_limit = choice.get("finish_reason") == "length" or bool(
+                _reasoning_field(choice.get("message") or {})
+            )
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
@@ -318,8 +325,10 @@ class DeepSeekClient:
                 stream=False,
                 response=response,
                 started=started,
-                reason="empty_completion",
+                reason="output_limit" if output_limit else "empty_completion",
             )
+            if output_limit:
+                raise AiOutputLimitError(max_tokens=payload.get("max_tokens"))
             raise AiProviderError(
                 "empty completion",
                 status_code=response.status_code,
@@ -501,6 +510,7 @@ class DeepSeekClient:
                 status_code=response.status_code,
                 request_id=request_id,
                 body=response.content,
+                retry_after=response.headers.get("retry-after"),
                 started=started,
             )
         if fallback_used:
@@ -562,6 +572,8 @@ class DeepSeekClient:
             )
         tool_calls = _parse_tool_calls(message.get("tool_calls"))
         if not text.strip() and not tool_calls:
+            reasoning_text = _reasoning_field(message)
+            output_limit = choice.get("finish_reason") == "length" or bool(reasoning_text)
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
@@ -569,8 +581,15 @@ class DeepSeekClient:
                 stream=stream,
                 response=response,
                 started=started,
-                reason="empty_completion",
+                reason="output_limit" if output_limit else "empty_completion",
             )
+            if output_limit:
+                # The model finished normally but spent its budget on
+                # reasoning: not an outage, so not retryable.
+                raise AiOutputLimitError(
+                    reasoning_chars=len(reasoning_text),
+                    max_tokens=payload.get("max_tokens"),
+                )
             raise AiProviderError(
                 "empty completion",
                 status_code=response.status_code,
@@ -681,6 +700,7 @@ class DeepSeekClient:
                                 stream=True,
                                 status_code=response.status_code,
                                 request_id=response_request_id,
+                                retry_after=response.headers.get("retry-after"),
                                 body=body,
                                 started=started,
                             )
@@ -783,11 +803,12 @@ class DeepSeekClient:
             )
         tool_calls = _build_streamed_tool_calls(call_slots)
         if not text.strip() and not tool_calls:
+            output_limit = finish_reason == "length" or bool(reasoning_parts)
             logger.warning(
                 "provider response invalid provider=deepseek operation=%s "
                 "call_id=%s model=%s stream=true status=%s duration_ms=%d "
-                "request_id=%s content_type=%s chunks=%d "
-                "reason=empty_completion retryable=true",
+                "request_id=%s content_type=%s chunks=%d finish_reason=%s "
+                "reasoning_chars=%d reason=%s retryable=%s",
                 operation,
                 call_id,
                 request_model,
@@ -796,7 +817,18 @@ class DeepSeekClient:
                 response_request_id or "-",
                 response_content_type or "-",
                 chunk_count,
+                finish_reason or "-",
+                sum(len(part) for part in reasoning_parts),
+                "output_limit" if output_limit else "empty_completion",
+                not output_limit,
             )
+            if output_limit:
+                # The stream ended normally after reasoning alone (usually at
+                # the output cap): not an outage, so not retryable.
+                raise AiOutputLimitError(
+                    reasoning_chars=sum(len(part) for part in reasoning_parts),
+                    max_tokens=payload.get("max_tokens"),
+                )
             raise AiProviderError(
                 "empty completion",
                 status_code=response_status,
@@ -1069,6 +1101,7 @@ def _http_error(
     request_id: str | None,
     body: bytes,
     started: float,
+    retry_after: str | None = None,
 ) -> AiProviderError:
     """Classify an HTTP failure and log bounded provider error metadata.
 
@@ -1099,7 +1132,14 @@ def _http_error(
         retryable,
     )
     if context_window:
-        return AiContextWindowError()
+        return AiContextWindowError(
+            f"HTTP {status_code}: context window exceeded",
+            status_code=status_code,
+            provider_request_id=request_id,
+            provider_error_code=error_code,
+            provider_error_type=error_type,
+            provider_error_message=error_message,
+        )
     detail = f"HTTP {status_code}"
     if error_code:
         detail += f" ({error_code})"
@@ -1113,6 +1153,7 @@ def _http_error(
         provider_error_code=error_code,
         provider_error_type=error_type,
         provider_error_message=error_message,
+        retry_after_seconds=retry_after_seconds(retry_after),
     )
 
 

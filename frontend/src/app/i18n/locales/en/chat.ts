@@ -482,6 +482,8 @@ export const chat = {
     pageCaptured: "Page context captured",
     pageCapturedEntry: "Page context captured · entry #{id}",
     thinking: "Thinking…",
+    retrying: "Reconnecting to the model · retry {retry} of {max}",
+    retryingOutputLimit: "The model used its whole output budget on reasoning · folding its thinking into a handoff note and continuing",
   },
   fullRecord: {
     result: "Full result as the agent received it",
@@ -630,9 +632,84 @@ export const chat = {
     title: "The last run did not finish.",
     body:
       "Retry starts a new run for the same user entry. No duplicate message is added.",
-    note:
-      "If the archive stopped at a context or token budget, a retry may reach the same limit again.",
+    note: "The error card says what failed and who can fix it; the details show the provider's own error.",
     actionAria: "Retry the last run for the same user message",
+  },
+  failure: {
+    output_limit: {
+      title: "The model ran out of output before it answered.",
+      hint: "It spent its whole output budget on reasoning. Lower the endpoint's reasoning effort, or ask the root account to raise its output cap.",
+    },
+    context_too_long: {
+      title: "The conversation is longer than the model accepts.",
+      hint: "Even after compaction it did not fit. Start a new conversation, or ask the root account to lower this account's compaction threshold.",
+    },
+    provider_insufficient_balance: {
+      title: "The provider account has run out of credit.",
+      hint: "Retrying cannot help. Ask the root account to top up the provider account or to assign a backup endpoint.",
+    },
+    provider_auth_failed: {
+      title: "The provider rejected the API key.",
+      hint: "Retrying cannot help. Ask the root account to fix the endpoint's API key.",
+    },
+    provider_permission_denied: {
+      title: "The API key is not allowed to use this model or feature.",
+      hint: "Retrying cannot help. Ask the root account to check the key's permissions.",
+    },
+    provider_model_not_found: {
+      title: "The provider does not know this model.",
+      hint: "Retrying cannot help. Ask the root account to correct the endpoint's model name.",
+    },
+    provider_invalid_request: {
+      title: "The provider rejected the request as invalid.",
+      hint: "Retrying the same request will not help. The details show what the provider objected to.",
+    },
+    provider_rate_limited: {
+      title: "The provider is rate-limiting requests.",
+      hint: "The archive already retried. Wait a minute, then try again.",
+    },
+    provider_overloaded: {
+      title: "The provider is overloaded.",
+      hint: "The archive already retried. Try again in a moment.",
+    },
+    provider_server_error: {
+      title: "The provider had a server error.",
+      hint: "The archive already retried. Try again in a moment.",
+    },
+    provider_timeout: {
+      title: "The model did not answer in time.",
+      hint: "The archive already retried. Try again in a moment.",
+    },
+    provider_network_error: {
+      title: "The connection to the provider failed.",
+      hint: "The archive already retried. Check the network, then try again.",
+    },
+    provider_error: {
+      title: "The provider call failed.",
+      hint: "The details show the provider's own error.",
+    },
+    recovered:
+      "The librarian compacted the conversation, including this step's unfinished work, and tried the step again.",
+    retried:
+      "Nothing was run or written. The librarian was told how to make the call fit and tried the step again.",
+    details: {
+      summary: "Details",
+      category: "Category",
+      status: "HTTP status",
+      code: "Error code",
+      type: "Error type",
+      message: "Provider message",
+      requestId: "Request id",
+      endpoint: "Endpoint",
+      model: "Model",
+      attempt: "Attempt",
+      finishReason: "Finish reason",
+      maxTokens: "Output cap (tokens)",
+      reasoningChars: "Reasoning (characters)",
+      tool: "Cut-off tool",
+      argumentChars: "Arguments received (characters)",
+      retryAfter: "Retry-After (seconds)",
+    },
   },
   notice: {
     fallback: "A quiet note was added to this thread.",

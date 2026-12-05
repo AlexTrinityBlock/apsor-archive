@@ -16,7 +16,8 @@
   分配到该端点的账户都使用它的模型和力度。对服务器识别的模型，力度是文档
   所列值的下拉菜单（见下文 **推理力度**）；其他模型则是最多 32 个字符的
   自由文本。保存聊天端点前会先测试它（见下文 **端点保存测试**）。它有可选的
-  `max_output_tokens` 上限（256–131,072），以及可选的 `supports_vision`
+  `max_output_tokens` 上限（256–131,072；留空则发送模型本身的最大值，见下文
+  **输出上限**），以及可选的 `supports_vision`
   覆盖（**图像输入**：自动、支持或不支持）。自动（`null`）让模型目录判断已知
   模型，未知模型只有在 Anthropic 端点上才被视为能看图；agent 的 `read_file`
   工具只在分配的模型能看图时才附上图像。
@@ -95,7 +96,7 @@
 摘要、记忆整合、摄取标题与标签、文档分析、提取以及视觉。root 从
 **账户 → 模型** 分配两者，方式只有选择已保存的 AI 端点：账户没有自己的
 模型、推理力度或密钥。对话框以只读方式显示所选端点的名称、提供商、主机、
-模型和力度，并保留可选的上下文预算。普通账户从 **设置 → 模型** 读取同样的
+模型和力度，并保留可选的压缩阈值。普通账户从 **设置 → 模型** 读取同样的
 槽位；该视图是只读的。
 
 | 槽位 | 选择 | 留空表示 |
@@ -190,50 +191,129 @@ Anthropic `/v1/messages` 返回相同的两种内容类型，错误模型返回 
 - 格式错误、为空或被截断的响应。
 
 有两个刻意的例外。上下文窗口或输出上限错误永不切换，因为 Agent 会自行
-压缩或重试。而一旦任何流式文本或推理已经到达读者，之后的失败也不会切换：
-第二个端点会重复可见的输出，因此该轮次会失败并保持可重试。整次调用的重试
-（Agent 的短暂提供商重试和情境检索的尝试）包住这一对端点，所以每次重试都会
-再从槽位的端点开始。Agent 升级会把备用保留在升级后的模型之后，辅助的视觉
+恢复（见下文 **单一上下文上限与恢复**）。而一旦任何流式文本或推理已经到达
+读者，之后的失败也不会切换：第二个端点会重复可见的输出，因此改由 Agent
+自己的暂时性重试接手（见下文 **提供商失败**）。整次调用的重试（Agent 的
+暂时性重试和情境检索的尝试）包住这一对端点，所以每次重试都会再从槽位的
+端点开始。Agent 升级会把备用保留在升级后的模型之后，辅助的视觉
 提取也使用同一对端点。
 
 每次切换都会记录一行 `provider fallback`，包含账户 ID、槽位、失败的端点
 行 ID、状态码和错误类别，永远不包含密钥、提示词或响应正文。只有在备用也
-失败时，才会为 root 记录提供商通知，规则与全局提供商链相同。如果槽位自己的
+失败（或没有备用）时，才会为 root 记录提供商通知，规则与全局提供商链相同。
+速率限制或被拒绝的请求永远不会产生通知；余额不足、密钥被拒、缺少权限或未知
+模型则一定会，因为只有 root 能修正，而且它们仍会先故障转移到备用。如果槽位自己的
 端点变得不可用（未激活、已禁用、已删除或没有密钥），而备用仍可用，则由备用
 单独服务该槽位。不可用的备用会被跳过，并以 `backup_unusable` 警告报告；它
 永远不会让分配降级。当辅助槽位为 **与主要端点相同** 且没有自己的备用时，
 也会继承主备用，并使用该端点的力度。备用永远不是隐式的：绝不会尝试其他
 端点行、全局链或环境密钥。
 
-上下文窗口和压缩阈值是可选的每账户覆盖值；空白值继承 `agent_config` 的
-部署默认值。上下文窗口是真正的对外发送输入预算，不是模型元数据。每次
-提供商调用前，Agent 会估算请求，并且绝不引发本地上下文错误：超出预算
-时，先按预算的 60% 强制执行确定性压缩，再丢弃页面上下文，然后从最旧的
-开始把工具结果正文裁剪为 8,000、2,000、500 个字符（保留
-`<tool_result>` 信封），最后只截断当前用户消息的对外副本（必要时丢弃其
-附件）。一条 `ui.notice` 记录模型未看到的内容。存储的对话记录不变。不
-存在 `agent_context_limit_exceeded` 代码。
+#### 单一上下文上限与恢复
 
-机械式压缩（溢出阶梯的临时压缩）永不调用提供商；存储的压缩是助手自己的交接
-笔记。root 可以在 `agent_config` 编辑机械式压缩的
-指令模板；模板必须包含 `{max_output_tokens}`，并可使用
-`{max_output_chars}`、`{max_items}`、`{max_line_chars}` 和
-`{max_last_user_chars}`。缺少输出上限、使用未知占位符或含有不成对大括号
-的模板会返回 `422 compaction_prompt_invalid`，并且不会保存。
+压缩阈值是唯一的上下文上限。它是可选的每账户覆盖值
+（`chat_compaction_threshold_tokens`）；空白值继承 `agent_config` 的
+`compaction_threshold_tokens`（默认 75,000）。低于它时不会裁减任何内容：
+Agent 永远不会为了让请求放得下而重新裁剪较早的工具结果、丢弃页面上下文，
+或缩短当前消息。模型真正的上下文窗口来自模型目录，而不是设置。当阈值等于或
+高于目录模型的上下文窗口时，分配 API 会警告 `threshold_above_window`；超过
+模型的长提示词计价阈值时警告 `long_prompt_step`；未知模型两者都不会有。
+
+单条工具结果最多可放入压缩阈值四分之一的上下文，按模型的每令牌字符数换算
+（至少 4,000 个字符）。这个上限由阈值推导而来，不是独立的设置；更长的结果会
+以可见的 `<truncated />` 标记裁剪。
+
+每一种“放不下”的情况都走同一条恢复路径，也就是助手自己的压缩：
+
+1. 主动触发：上下文超过阈值的 `compaction_trigger_percent`，助手写下交接
+   笔记（见功能指南的 **压缩与清空**）。
+2. 提供商拒绝上下文长度（DeepSeek 或 OpenAI 兼容端点关于上下文长度的 400、
+   Anthropic 关于上下文的 400，或 413 `request_too_large`）。
+3. 输出上限：推理用完了整个输出预算，却没有留下回答也没有工具调用，或回复
+   在文本中途被截断。
+
+对于 2 和 3，Agent 会先在对话中追加一条诚实的错误条目：一条失败的助手条目，
+带有错误代码、说明和提供商细节，以及 `data.recovery = "compaction"`，并以
+**详细信息** 区块显示。接着运行普通的自我压缩：请求会在 `<provider_error>`
+区块中附上提供商的原始错误；如果是输出上限，还会在 `<unfinished_thinking>`
+区块中附上该步骤被截断的思考（非常长时只取最新的部分，最多到工具结果上限）。
+本轮自己的步骤和工具结果会完整接在新边界之后，同一次运行再以
+`<retry_notice>` 重试该步骤。每个步骤最多恢复一次。如果压缩轮次本身失败，
+会改用代码构建的备用边界，并引用未完成的思考。如果该步骤再次以同样方式
+失败，运行会以诚实的警告停止（如已启用，会先进行一次性的模型升级）。
+`auto_compaction_enabled` 关闭时，这些失败会立即以诚实的警告停止。
+
+在参数中途被输出上限截断的工具调用（例如非常长的 `text_edit` `new_str`）
+不会被压缩，其中任何部分都不会执行或保存。Agent 会追加一条诚实的错误条目
+（`data.recovery = "retry"`；细节列出结束原因、用量、端点、模型、工具，以及
+已收到的参数字符数），并以针对该工具的提示重试该步骤一次。对 `text_edit`，
+提示会要求分段写入大文件：先用第一段创建文件，再通过替换文件中一小段唯一的
+结尾来加入下一段。对 `render_plot`，提示会要求使用 50–100 个数据点和紧凑的
+图表。第二次截断会以诚实的输出上限警告停止运行。
+
+#### 输出上限
+
+档案馆永远不会把聊天回复的上限设得比模型允许的更低。Agent 聊天调用在端点
+设置了 `max_output_tokens` 时发送它，否则发送模型目录中的最大输出。对未知
+模型，OpenAI 兼容或 DeepSeek 请求会省略 `max_tokens`，由提供商应用自己的
+上限；Anthropic Messages API 要求该字段，因此适配器会发送 128,000，如果 API
+以高于模型上限为由拒绝，就用错误中指出的上限重试一次。
+`APSOR_DEEPSEEK_MAX_TOKENS`（1,800）和 `APSOR_ANTHROPIC_MAX_TOKENS`（2,000）
+仍只限制简短的摘要和提取调用。
+
+#### 提供商失败
+
+失败的提供商调用会依 HTTP 状态码，以及提供商自己的错误类型和消息，归类为
+一个稳定代码：
+
+| 代码 | 时机 | 是否重试 |
+|---|---|---|
+| `provider_insufficient_balance` | 402，或消息提到余额不足、credit balance、`insufficient_quota` 或计费（包括 Anthropic 的 400“credit balance is too low”和 429 `insufficient_quota`） | 否；由 root 充值 |
+| `provider_auth_failed` | 401 | 否；由 root 修正密钥 |
+| `provider_permission_denied` | 403 | 否；由 root 修正权限 |
+| `provider_model_not_found` | 404 | 否；由 root 修正模型名称 |
+| `provider_invalid_request` | 与上下文长度无关的 400、413 或 422 | 否 |
+| `provider_rate_limited` | 429 | 是 |
+| `provider_overloaded` | 503，或 Anthropic 529 | 是 |
+| `provider_server_error` | 500 及其他 5xx | 是 |
+| `provider_timeout` | 408，或调用超时 | 是 |
+| `provider_network_error` | 连接、DNS 或 TLS 失败 | 是 |
+| `context_too_long` | 提供商拒绝上下文长度 | 通过压缩恢复（见上文） |
+| `output_limit` | 在产生回答之前就用完了输出预算 | 通过压缩或重试恢复（见上文） |
+| `provider_error` | 其他所有情况 | 仅当适配器标记为可重试时 |
+
+暂时性失败最多重试三次，每次固定等待一秒，不会逐次延长等待。提供商的
+`Retry-After` 如果不超过五秒会被遵守；更长的则立即停止运行。部分流式输出
+之后的重试会丢弃已产生的部分输出：流会发送 `step_retry` 事件（`reason`、
+`retry`、`max_retries`、`delay_s`、`discarded`、`provider`），对话会清除
+部分文本并显示正在重试。重试的请求会附上 `<provider_error>` 提示，包含类别
+和提供商经过脱敏的消息。最后一次重试之后，运行会以该类别的标题停止，标题会
+说明谁能修正。
+
+失败条目会在 `data.error.provider` 中保存 `category`、`status_code`、
+`error_code`、`error_type`、`message`、`request_id`、`endpoint`、`model`、
+`attempt`/`max_attempts`、`finish_reason`、`max_tokens`、`reasoning_chars`、
+`retry_after_s`、`tool` 和 `argument_chars`（视情况而定）。密钥、bearer
+令牌、授权标头和 URL 中的凭据，在保存或发送任何内容之前都会被脱敏。`error`
+SSE 事件带有相同的 `provider` 对象，对话会在可折叠的 **详细信息** 区块中
+显示它。
+
+#### 模型升级
 
 开启 `model_escalation_enabled` 时，Agent 每次运行最多升级一次，沿目录
-上升一层，并在同一个端点上。触发条件为：经过一次压缩后仍被上下文窗口
-拒绝、重试后仍未产生文本且达到输出上限、连续三次无效参数的工具调用、
-无法使用的补全，或拒绝回答。5xx、超时、401/403 或配额错误永不升级。
-一条 `ui.notice` 记录 `reason`、`from_model` 和 `to_model`。未知模型没有
-层级，因此永不升级。
+上升一层，并在同一个端点上。触发条件为：经过一次恢复后仍再次发生的上下文
+窗口拒绝或输出上限、连续三次无效参数的工具调用、无法使用的补全，或拒绝
+回答。5xx、超时、401/403 或余额错误永不升级。一条 `ui.notice` 记录
+`reason`、`from_model` 和 `to_model`。未知模型没有层级，因此永不升级。
+
+#### 分配 API
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | `GET` | `/api/v1/model-assignments` | 每个账户的存储值、有效值和警告字段（仅 root） |
 | `GET` | `/api/v1/model-assignments/me` | 调用者自己的分配（每个已认证账户） |
-| `PUT` | `/api/v1/model-assignments/{user_id}` | 检查指定的端点（只探测从未验证过的端点），再保存四个端点 id 和预算（仅 root） |
-| `DELETE` | `/api/v1/model-assignments/{user_id}` | 清除每个槽位、两个备用和预算（仅 root） |
+| `PUT` | `/api/v1/model-assignments/{user_id}` | 检查指定的端点（只探测从未验证过的端点），再保存四个端点 id 和压缩阈值（仅 root） |
+| `DELETE` | `/api/v1/model-assignments/{user_id}` | 清除每个槽位、两个备用和压缩阈值（仅 root） |
 | `GET` | `/api/v1/chat-endpoints` | 已保存的聊天端点，只有主机名，绝不包含密钥或完整 URL |
 | `GET` | `/api/v1/model-catalog` | 按升级顺序排列的建议目录；其他模型字符串仍然合法 |
 | `GET` | `/api/v1/model-catalog/reasoning-efforts` | 每个可识别模型系列有文档记载的推理力度值（仅 root） |
@@ -244,10 +324,9 @@ Anthropic `/v1/messages` 返回相同的两种内容类型，错误模型返回 
 |---|---|---|
 | `409` | `model_not_assigned` | 账户没有主端点/模型 |
 | `409` | `provider_inactive` | 分配的端点未激活、已禁用或没有密钥 |
-| `422` | `invalid_model_assignment` | 指定的端点不存在、未激活、已禁用、没有密钥或没有模型，或预算配对无效 |
+| `422` | `invalid_model_assignment` | 指定的端点不存在、未激活、已禁用、没有密钥或没有模型 |
 | `422` | `model_probe_failed` | 从未验证过的端点未通过一次性探测；未写入任何内容 |
 | `422` | `endpoint_test_failed` | 保存聊天端点时连接测试失败；未保存任何内容 |
-| `422` | `compaction_prompt_invalid` | 压缩模板缺少 `{max_output_tokens}` 或含有未知占位符 |
 
 目录价格仅供参考；现有的每账户令牌配额仍是强制执行机制，并且没有美元
 成本读数。`GET /api/v1/ai/status` 仍报告部署级运行时供 root 诊断；它不是
@@ -416,16 +495,15 @@ Agent 记事的方式和你一样。它的记忆存放在同一张记忆表中�
 
 `/settings` 上的 **Agent 运行时** 面板（仅 root）编辑单例
 `agent_config` 行（`id=1`）。聊天端点和模型选择是每账户的分配（见
-**每个账户的模型分配**）；该行包含并行工具与单条工具结果预算、部署默认的
-上下文预算，以及压缩和升级控制。全部二十一个运行时值都存储在 PostgreSQL 中，
-无需重启即可应用于新的运行，并由每个账户共享。账户自己的上下文窗口和压缩
-阈值在设置后会覆盖这些部署默认值。两个聊天图像存活时间值也由后台清理循环
+**每个账户的模型分配**）；该行包含并行工具预算、部署默认的压缩阈值，以及
+压缩和升级控制。全部十六个运行时值都存储在 PostgreSQL 中，无需重启即可应用
+于新的运行，并由每个账户共享。账户自己的压缩阈值在设置后会覆盖部署默认值。两个聊天图像存活时间值也由后台清理循环
 从这一行读取；它们不是环境变量。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | `GET` | `/api/v1/agent/settings` | 有效配置、默认值、来源、`updated_at` |
-| `PUT` | `/api/v1/agent/settings` | 完整替换；全部二十一个字段都是必填 |
+| `PUT` | `/api/v1/agent/settings` | 完整替换；全部十六个字段都是必填 |
 | `POST` | `/api/v1/agent/settings/reset` | 持久化并返回内置默认值 |
 
 生成的操作是 `getAgentSettings`、`updateAgentSettings` 和
@@ -433,23 +511,19 @@ Agent 记事的方式和你一样。它的记忆存放在同一张记忆表中�
 
 读取形状是 `{config, defaults, source, updated_at}`，其中 `source`
 对于已存储的行是 `database`，当 API 不得不从默认值创建或修复该行时
-是 `default`。`PUT` 要求完整快照：省略字段和多余字段都会被拒绝。
+是 `default`。`PUT` 要求完整快照：省略字段和多余字段都会被拒绝，因此发送
+已移除的字段（例如 `context_window_tokens`）会得到 `400 invalid_request`。
 
 | 字段 | 默认值 | 范围 |
 |---|---|---|
-| `compaction_threshold_tokens` | 75,000 | 1,000–1,000,000；低于上下文窗口 |
-| `context_window_tokens` | 1,000,000 | 8,000–2,000,000；部署默认预算 |
+| `compaction_threshold_tokens` | 75,000 | 1,000–1,000,000；唯一的上下文上限 |
 | `max_parallel_tools` | 6 | 1–24 |
-| `max_tool_result_chars` | 100,000 | 1,000–200,000 |
 | `max_page_context_chars` | 6,000 | 500–50,000 |
 | `compaction_budget_chars` | 25,000 | 8,000–40,000；一个压缩条目中机械式部分的字符数 |
 | `compaction_last_user_percent` | 40 | 10–70；此预算中逐字保留最新用户请求的比例（默认 10,000 字符）；其余的三分之一给较早请求列表、三分之二作为确定性备用摘要的上限（默认 5,000 与 10,000 字符） |
 | `compaction_display_summary_chars` | 15,000 | 2,000–40,000；由模型撰写的压缩在上下文中显示的显示摘要的软性目标；较长的摘要会以完整摘要分段完整保存在对话记录中（硬性上限为目标的四倍，最多 60,000） |
 | `compaction_trigger_percent` | 80 | 50–95；达到压缩门槛的这个比例时，会请助手写下交接笔记（默认 60,000 个 token），为它的工具步骤与笔记留出空间 |
-| `compaction_prompt` | 内置模板 | 1–20,000 个字符；必须包含 `{max_output_tokens}` |
-| `compaction_max_output_tokens` | 2,600 | 256–16,384 |
 | `model_escalation_enabled` | `true` | 布尔值 |
-| `agent_max_output_tokens` | 64,000 | 256–131,072 |
 | `auto_compaction_enabled` | `true` | 布尔值 |
 | `parallel_tools_enabled` | `true` | 布尔值 |
 | `save_memory_requires_approval` | `true` | 布尔值；`save_memory` 需要人工审批 |
@@ -459,11 +533,11 @@ Agent 记事的方式和你一样。它的记忆存放在同一张记忆表中�
 | `max_plot_bytes` | 600,000 | 10,000–2,000,000；序列化后的图表大小 |
 | `max_plot_nodes` | 100,000 | 1,000–500,000；每张图表的 JSON 节点数 |
 
-Pydantic 和匹配的 PostgreSQL 检查约束会强制执行范围以及三条跨字段规则：
-压缩阈值必须低于模型上下文窗口、并行宽度不得超过每轮工具调用数，且
-`max_plot_nodes` 至少要等于 `max_plot_points`。压缩模板也必须能用已知占位符
-渲染；字面大括号需要成对重复，缺少 `{max_output_tokens}` 或含有未知占位符时，
-会以 `422 compaction_prompt_invalid` 拒绝，而不是 `400 invalid_request`。绘图
+Pydantic 和匹配的 PostgreSQL 检查约束会强制执行范围以及一条跨字段规则：
+`max_plot_nodes` 至少要等于 `max_plot_points`。阈值没有“低于上下文窗口”的
+检查；改由模型分配 API 发出警告（见 **单一上下文上限与恢复**）。Agent 运行时
+面板会显示阈值，并用仪表标示交接笔记的触发点（阈值的
+`compaction_trigger_percent`），另有一行说明推导出的单条工具结果上限。绘图
 预算会应用到每个账户的 `render_plot`。应用的全局校验封装会把其他请求校验
 失败映射为 `400 invalid_request`，而不是 422。
 

@@ -376,24 +376,59 @@ def agent_status_guide() -> dict[str, str]:
     }
 
 
-def render_output_limit_notice() -> str:
-    """Notice for a completion truncated at the output-token cap."""
+_RECOVERY_CAUSES = {
+    "output_limit": (
+        "used the whole output budget (reply_output_max_tokens) before it wrote "
+        "an answer or a complete tool call"
+    ),
+    "context_too_long": "was rejected by the provider as longer than its context window",
+}
+
+
+def render_recovery_notice(category: str) -> str:
+    """Notice for a step retried after the one recovery compaction."""
+    cause = _RECOVERY_CAUSES.get(category, _RECOVERY_CAUSES["context_too_long"])
     return (
-        '<retry_notice reason="output_limit">The previous reply reached '
-        "reply_output_max_tokens and was cut off before any tool ran. Produce a "
-        "smaller result now: for chart data use 50-100 points and keep the figure "
-        "compact.</retry_notice>"
+        f'<retry_notice reason="{category}">Your previous attempt at this step '
+        f"{cause}. The conversation was compacted: the handoff note above "
+        "distills it, including any unfinished thinking, and this turn's own "
+        "steps and tool results follow it unchanged. Continue the step from "
+        "there: answer or act directly, and do not repeat work that was "
+        "already completed.</retry_notice>"
     )
 
 
-def render_context_overflow_notice() -> str:
-    """Notice for a request that exceeded the context window."""
-    return (
-        '<retry_notice reason="context_window">The previous request was larger than '
-        "the provider's context window, so older turns were replaced by a summary. "
-        "Continue from that summary; do not repeat work that was already completed."
-        "</retry_notice>"
+def render_truncated_call_notice(tool: str, argument_chars: int) -> str:
+    """Notice for a tool call cut off at the output limit inside its arguments.
+
+    Nothing ran and nothing was salvaged; the step is tried once more. The
+    advice depends on the tool: ``text_edit`` writes a large file in parts,
+    a chart is drawn smaller, and any other call is made smaller.
+    """
+    values = {"reason": "output_limit", "tool": tool, "argument_chars": argument_chars}
+    head = (
+        f"<retry_notice{attributes(values)}>Your previous {xml_text(tool)} call "
+        "was longer than one response: it was cut off at the output limit after "
+        f"about {argument_chars} characters of arguments, so it was not run and "
+        "nothing was written. "
     )
+    if tool == "text_edit":
+        advice = (
+            "Write a large file in parts. Create the file with the first part "
+            "(empty old_str). Then add each next part with text_edit, replacing a "
+            "short unique tail of the file: old_str is its last lines and new_str "
+            "is those same lines followed by the next part. If old_str is not "
+            "unique you get an error and must include more context; use "
+            "read_file to see the current tail."
+        )
+    elif tool == "render_plot":
+        advice = (
+            "Produce a smaller result now: for chart data use 50-100 points and "
+            "keep the figure compact."
+        )
+    else:
+        advice = "Make the call again with much smaller arguments, in parts if needed."
+    return f"{head}{advice}</retry_notice>"
 
 
 def render_invalid_arguments_notice() -> str:
@@ -442,10 +477,10 @@ __all__ = [
     "agent_status_guide",
     "relationship_status",
     "render_agent_status",
-    "render_context_overflow_notice",
     "render_invalid_arguments_notice",
-    "render_output_limit_notice",
+    "render_recovery_notice",
     "render_relationship",
     "render_tool_status",
+    "render_truncated_call_notice",
     "unavailable_tool_names_attribute",
 ]
