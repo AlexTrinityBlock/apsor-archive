@@ -70,6 +70,29 @@
   The recipient search returns only active accounts other than the caller,
   with id, username, and display name, needs at least two characters, and
   returns at most 20 rows per page.
+- **MCP servers are a per-account private resource.** Each account's remote
+  MCP servers (`mcp_server`, `mcp_server_tool`) are owner-only under RLS, and
+  their header values are encrypted with the same cipher as provider keys and
+  returned only as header names and a short hint. This is the one owner-approved
+  exception to "no per-user provider keys": the keys belong to services the
+  account itself chose, are never shared with other accounts, and are never
+  used for the archive's own models. The archive never installs or runs MCP
+  packages; only remote Streamable HTTP servers are accepted. Outbound
+  connections are checked at DNS time and pinned: loopback, private,
+  link-local, carrier-grade NAT, metadata, and IPv4-mapped, NAT64, or 6to4
+  forms of them are refused, TLS still verifies the host name, redirects are
+  never followed, and `HTTP(S)_PROXY` variables are ignored. Root may allow
+  named home-network hosts or private networks in the global `mcp_lan_host`
+  table (read by every account, written only by root); loopback, link-local,
+  and metadata addresses stay blocked even then. Tool definitions are hashed,
+  and a changed tool is hidden from the model until the owner approves it
+  again. Results are wrapped as untrusted third-party data, binary content is
+  dropped, links are never fetched, and server instructions never reach the
+  model. A call to any tool the owner did not set to Allow waits for approval
+  with every argument shown. Residual risk: an MCP server the owner trusts
+  can still return misleading text, and an allowed read-only tool can still
+  receive whatever arguments the model chooses; set tools to Ask or Off when
+  that matters.
 - **RLS is an application boundary, not a host boundary.** The deployment login
   is a PostgreSQL superuser used for migrations and maintenance; the app
   switches to `apsor_app` for request transactions. Any local OS user, any
