@@ -739,11 +739,14 @@ request (10,000 of 25,000 characters by default); of the remainder one third
 goes to the request log and two thirds bound the deterministic fallback summary
 (5,000 and 10,000). A model-written summary is sized by its own soft target,
 `compaction_display_summary_chars` (default 15,000; on a small context it is
-scaled down to a quarter of the compaction trigger); the compaction step's
-output budget comes from the full-summary ceiling (four times the target, at
-most 60,000 characters) at the denser of the model's ratio and the CJK estimate
-(1.6 characters per token) plus 8,192 tokens for reasoning, and never lowers
-the endpoint's own cap. A clipped
+scaled down to a quarter of the compaction trigger); the compaction step keeps
+the endpoint's own output cap (or, when the endpoint has none, sizes the note
+to the model catalog's limit) and is never sent a larger one, because a
+provider rejects a cap above its limit. Instead the note shrinks: after room
+for reasoning (a quarter of the budget, at most 8,192 tokens), the full-summary
+ceiling (four times the target, at most 60,000 characters) and the display
+target fit what is left at the denser of the model's ratio and the CJK
+estimate (1.6 characters per token), and the request states the sizes. A clipped
 `<request>` or `<last_user_input>` carries `truncated="true"` next to its
 `entry_id`, and the seeded Instructions tell the model to read that entry's
 full text from the conversation history (`history_message` reads any entry of
@@ -803,7 +806,9 @@ entries say `auxiliary_model`), `data.summary_model`, and
 `data.summary_truncated` record the path. A message that triggered the
 compaction is never folded: it follows the boundary as a copy with every data
 key and `carried_from_entry_id`, then the page context, and the same run
-answers it. A stop writes no boundary, and the stopped turn's entries are never
+answers it. A manual compaction carries the newest message the same way when
+it has no answer yet (its run failed or was stopped), so a later Retry
+answers it whole. A stop writes no boundary, and the stopped turn's entries are never
 replayed. After a boundary, a quarter of the trigger must be new before the
 next compaction, so compactions always make progress. The ephemeral
 overflow-ladder compaction stays deterministic.
@@ -811,7 +816,11 @@ overflow-ladder compaction stays deterministic.
 `POST .../compact` runs a manual compaction the same way (`reason:
 "manual"`, `auto: false`) in a run of its own whose `purpose` is `compaction`;
 with `Accept: text/event-stream` the run streams like a message turn, otherwise
-the new boundary is returned as JSON. Retry ignores compaction runs. `POST .../clear` appends
+the new boundary is returned as JSON within 80 seconds (a slower turn falls
+back to the previous summary with `fallback_reason: "timeout"`); an
+unexpected failure returns `502 agent_compaction_failed` in the shared error
+envelope, and the stream emits `compaction_end` with `status: "ended"` before
+its `error`. Retry ignores compaction runs. `POST .../clear` appends
 `pi.reset` with a self `head_entry_id`, empty provider messages, and `data:
 {"reason": "manual_clear"}`. Operation ids are `compactAgentConversation` and
 `clearAgentConversation`. Clear preserves every transcript row while starting an

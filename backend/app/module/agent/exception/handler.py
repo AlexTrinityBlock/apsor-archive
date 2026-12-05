@@ -10,6 +10,7 @@ from app.module.agent.exception.domain_error import (
     AgentChatAttachmentStorageError,
     AgentChatAttachmentTooLargeError,
     AgentChatAttachmentUnsupportedError,
+    AgentCompactionFailedError,
     AgentConversationArchivedError,
     AgentConversationBusyError,
     AgentConversationNotFoundError,
@@ -79,6 +80,7 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(AgentRunNotFoundError, 404, "agent_run_not_found")
     ExceptionRegistry.register(AgentRunNotRetryableError, 409, "agent_run_not_retryable")
     ExceptionRegistry.register(AgentRunNotActiveError, 409, "agent_run_not_active")
+    ExceptionRegistry.register(AgentCompactionFailedError, 502, "agent_compaction_failed")
     ExceptionRegistry.register(AgentNotConfiguredError, 503, "agent_not_configured")
     ExceptionRegistry.register(ModelNotAssignedError, 409, "model_not_assigned")
     ExceptionRegistry.register(ProviderInactiveError, 409, "provider_inactive")

@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 
 import type { AgentEntrySchema } from "../generated-apis-types/schemas";
-import { buildTimeline, type TimelineItem } from "./timeline";
+import { buildTimeline, hasUnsettledCompaction, type TimelineItem } from "./timeline";
 
 interface Call {
   readonly id: string;
@@ -371,4 +371,15 @@ test("carried copies of a waiting message and its page context are hidden", () =
 test("an older compaction without a run id keeps its own boundary card", () => {
   const timeline = buildTimeline([boundary(1, "pi.compaction")]);
   expect(timeline.map((item) => item.kind)).toEqual(["entry"]);
+});
+
+test("polling stops once the compaction turn has its boundary", () => {
+  const turn = [inRun(request(10), "run-a"), inRun(boundary(11, "pi.compaction"), "run-x")];
+  // The run is still running and no boundary carries run-a yet.
+  expect(hasUnsettledCompaction(turn, { "1": "running" })).toBe(true);
+  // The boundary exists: the turn is settled while the message run goes on.
+  const settled = [...turn, inRun(boundary(12, "pi.compaction"), "run-a")];
+  expect(hasUnsettledCompaction(settled, { "1": "running" })).toBe(false);
+  // A cancelled run is settled too.
+  expect(hasUnsettledCompaction(turn, { "1": "cancelled" })).toBe(false);
 });

@@ -1,7 +1,7 @@
 """agent self-compaction: compaction request entries and the trigger share
 
 Revision ID: e6b2d9f4a8c1
-Revises: c4e8a2f6b9d1
+Revises: e8d2b6f4a1c9
 Create Date: 2026-12-05 20:00:00.000000
 
 The separate auxiliary-model compaction summariser is gone: when the context
@@ -33,7 +33,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "e6b2d9f4a8c1"
-down_revision: str | Sequence[str] | None = "c4e8a2f6b9d1"
+down_revision: str | Sequence[str] | None = "e8d2b6f4a1c9"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

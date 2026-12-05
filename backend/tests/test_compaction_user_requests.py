@@ -206,9 +206,7 @@ def test_forced_compaction_lists_requests_from_the_whole_log_within_budget() -> 
 
 
 def test_manual_compaction_carries_every_request(client: TestClient) -> None:
-    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts(
-        "One.", "Two.", "Three."
-    )
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts("One.", "Two.")
     created = client.post(CONVERSATIONS, json={"title": "Long task"})
     assert created.status_code == 201, created.text
     conversation_id = created.json()["id"]
@@ -235,6 +233,8 @@ def test_manual_compaction_carries_every_request(client: TestClient) -> None:
     assert _requests(content) == [asks[0]]
     assert _latest(content)[0] == asks[1]
 
+    # Answered, so the next manual compaction folds it instead of carrying it.
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts("Three.")
     send(asks[2])
     second = compact()
     content = second["model"][0]["content"]

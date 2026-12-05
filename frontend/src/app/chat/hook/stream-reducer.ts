@@ -117,6 +117,10 @@ function compactionEndStatus(status: string): ChatStreamCompactionStatus {
   if (status === "stopped") {
     return "stopped";
   }
+  // The run hit an unexpected error before a boundary was written.
+  if (status === "ended") {
+    return "ended";
+  }
   return "failed";
 }
 

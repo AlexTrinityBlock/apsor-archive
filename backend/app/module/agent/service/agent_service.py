@@ -16,6 +16,7 @@ from uuid import uuid4
 from app.infrastructure.ai.model_catalog import (
     chars_per_token_for,
     model_supports_vision,
+    spec_for,
 )
 from app.module.agent.domain.agent_config_domain import AgentRuntimeConfig
 from app.module.agent.domain.agent_domain import (
@@ -112,14 +113,16 @@ from app.module.agent.domain.self_compaction_domain import (
     CARRIED_FROM_KEY,
     COMPACTION_RUN_KEY,
     COMPACTION_STATUS_AGENT,
+    COMPACTION_STATUS_ENDED,
     COMPACTION_STATUS_FALLBACK,
     COMPACTION_STATUS_STOPPED,
+    MANUAL_COMPACTION_TIMEOUT_SECONDS,
     SELF_COMPACTION_MAX_ATTEMPTS,
     SELF_COMPACTION_MAX_TOOL_STEPS,
     SELF_COMPACTION_PROMPT_VERSION,
     SELF_COMPACTION_TIMEOUT_SECONDS,
     carried_user_draft,
-    compaction_output_tokens,
+    compaction_note_budget,
     compaction_turn_counts,
     effective_display_chars,
     fallback_summary,
@@ -152,6 +155,7 @@ from app.module.agent.domain.xml_domain import (
 )
 from app.module.agent.exception.domain_error import (
     AgentApprovalNotFoundError,
+    AgentCompactionFailedError,
     AgentConversationArchivedError,
     AgentConversationNotFoundError,
     AgentInvalidEntryError,
@@ -1024,7 +1028,11 @@ class AgentService:
             user_entry=_entry_schema(user_row),
             cutoff_entry_id=last_entry_id,
         )
-        return AgentCompactionStart(turn=turn, entry=None)
+        return AgentCompactionStart(
+            turn=turn,
+            entry=None,
+            pending_user_turn=_is_unanswered(transcript, user_row.id),
+        )
 
     async def stream_compaction(
         self,
@@ -1080,7 +1088,8 @@ class AgentService:
                     state,
                     reason="manual",
                     auto=False,
-                    pending_user_turn=False,
+                    pending_user_turn=start.pending_user_turn,
+                    timeout_seconds=start.timeout_seconds,
                 ):
                     yield event
             except AgentRunNotActiveError:
@@ -1111,6 +1120,18 @@ class AgentService:
                 "The compaction failed.",
             )
             terminal = True
+            if state.boundary_id is None:
+                # The card must not keep spinning: the turn ended before its
+                # boundary.
+                yield AgentStreamEvent(
+                    "compaction_end",
+                    {
+                        "compaction_run_id": state.run_key,
+                        "entry_id": None,
+                        "status": COMPACTION_STATUS_ENDED,
+                        "fallback_reason": None,
+                    },
+                )
             yield AgentStreamEvent(
                 "error",
                 {"code": "internal_error", "detail": "The compaction failed."},
@@ -1125,13 +1146,17 @@ class AgentService:
         if start.turn is None:
             assert start.entry is not None
             return start.entry
+        # One JSON response must finish inside a reverse proxy's limit.
+        start.timeout_seconds = min(
+            self.compaction_timeout_seconds, MANUAL_COMPACTION_TIMEOUT_SECONDS
+        )
         failed = False
         async for event in self.stream_compaction(start):
             if event.event == "error":
                 failed = True
         if start.boundary_id is None:
             if failed:
-                raise RuntimeError("The compaction failed.")
+                raise AgentCompactionFailedError(start.turn.run.id)
             raise AgentRunNotActiveError(start.turn.run.id)
         boundary = await self.repository.get_entry(start.boundary_id)
         if boundary is None:
@@ -1781,6 +1806,7 @@ class AgentService:
         """
         run_key = uuid4().hex
         self._compaction_run_key = run_key
+        state.run_key = run_key
         try:
             async for event in self._self_compaction_turn(
                 turn,
@@ -1818,16 +1844,18 @@ class AgentService:
             trigger_tokens=self.config.compaction_trigger_tokens,
             chars_per_token=chars_per_token,
         )
-        max_chars = full_summary_max_chars(display_chars)
-        output_cap = compaction_output_tokens(
-            max_chars,
+        # The note fits the output the endpoint really allows; the cap is
+        # never raised past the endpoint's or the model's limit.
+        spec = spec_for(self._current_model) if self._current_model else None
+        budget = compaction_note_budget(
+            display_chars,
             chars_per_token=chars_per_token,
             endpoint_cap=int(getattr(self.chat_generator, "max_output_tokens", 0) or 0),
+            catalog_cap=spec.max_output_tokens if spec is not None else None,
         )
-        # An uncapped endpoint still tells the agent the size its note needs.
-        prompt_tokens = output_cap or compaction_output_tokens(
-            max_chars, chars_per_token=chars_per_token, endpoint_cap=1
-        ) or max_chars
+        display_chars = budget.display_chars
+        max_chars = budget.max_chars
+        prompt_tokens = budget.max_tokens
         transcript = await self._load_transcript(conversation_id, state.last_entry_id)
         estimated = estimate_context_tokens(transcript, chars_per_token=chars_per_token)
         logger.info(
@@ -1888,7 +1916,6 @@ class AgentService:
                 attempt_outcome,
                 run_key=run_key,
                 deadline=deadline,
-                output_cap=output_cap,
             ):
                 yield event
             if attempt_outcome.handoff is not None:
@@ -2004,7 +2031,6 @@ class AgentService:
         *,
         run_key: str,
         deadline: float,
-        output_cap: int | None,
     ) -> AsyncIterator[AgentStreamEvent]:
         """Run one attempt of the compaction turn: tool steps, then the note.
 
@@ -2012,7 +2038,7 @@ class AgentService:
         already passes the compaction threshold, is offered no tools, so the
         turn cannot outgrow its room. A call that would need the person's
         approval does not run here; it gets a tool error instead. Every step
-        has the compaction output budget (``output_cap``). A reply is the
+        has the endpoint's own output cap, which the note was sized to fit. A reply is the
         note only when it finished normally: one cut off at the output cap,
         withheld by a filter, refused, or ended by an error is unusable
         (``handoff_failure``), and so is a tool-call step that was cut off.
@@ -2071,7 +2097,6 @@ class AgentService:
                 step=step,
                 agent_status=agent_status,
                 tools=[] if text_only else None,
-                max_output_tokens=output_cap,
             ):
                 yield event
             result = completion.result
@@ -3289,7 +3314,6 @@ class AgentService:
         step: int,
         agent_status: str,
         tools: list[dict[str, Any]] | None = None,
-        max_output_tokens: int | None = None,
     ) -> AsyncIterator[AgentStreamEvent]:
         """Run one provider call and yield transport-only text deltas.
 
@@ -3307,10 +3331,6 @@ class AgentService:
         """
         queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
         provider_messages = _provider_messages(context, agent_status)
-        # A per-call output budget (the compaction step) is sent only when set.
-        output_cap: dict[str, Any] = (
-            {"max_output_tokens": max_output_tokens} if max_output_tokens is not None else {}
-        )
         provider_tools = context.tools if tools is None else tools
         max_attempts = len(_PROVIDER_RETRY_DELAYS_SECONDS) + 1
 
@@ -3352,7 +3372,6 @@ class AgentService:
                         stream=True,
                         on_text_delta=on_delta,
                         on_reasoning_delta=on_reasoning,
-                        **output_cap,
                     )
                 except AiProviderError as exc:
                     duration_ms = int((time.monotonic() - attempt_started) * 1000)
@@ -4197,6 +4216,7 @@ class _SelfCompactionState:
     last_entry_id: int
     boundary_id: int | None = None
     cancelled: bool = False
+    run_key: str | None = None
 
 
 @dataclass
@@ -4207,13 +4227,18 @@ class AgentCompactionStart:
     """
 
     turn: AgentTurnState | None
+
     entry: AgentEntrySchema | None
     boundary_id: int | None = None
+    # The newest message has no answer yet (its run failed or was stopped):
+    # the compaction carries it past the boundary, as a waiting message.
+    pending_user_turn: bool = False
+    # ``None`` keeps the full compaction limit (the streamed run).
+    timeout_seconds: float | None = None
 
 
 @dataclass
 class _CompactionAttempt:
-
     """The result of one attempt of a compaction turn."""
 
     handoff: str | None = None
@@ -4288,6 +4313,24 @@ def _settled_entry_id(last_entry_id: int, compaction: "_SelfCompactionState | No
     if compaction is None:
         return last_entry_id
     return max(last_entry_id, compaction.last_entry_id)
+
+
+def _is_unanswered(transcript: Sequence[TranscriptEntry], user_entry_id: int) -> bool:
+    """Return whether a message has no usable answer after it yet.
+
+    Only a reply outside a compaction turn that did not end in an error
+    counts as an answer.
+    """
+    for entry in transcript:
+        if entry.id <= user_entry_id or entry.kind != KIND_ASSISTANT:
+            continue
+        if is_compaction_turn_entry(entry):
+            continue
+        data = entry.data if isinstance(entry.data, dict) else {}
+        finish = str(data.get("finish_reason") or "").lower()
+        if finish not in ERROR_FINISH_REASONS:
+            return False
+    return True
 
 
 def _pending_user_entry(

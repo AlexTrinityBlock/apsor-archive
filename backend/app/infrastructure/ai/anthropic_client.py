@@ -209,12 +209,8 @@ class AnthropicClient:
         stream: bool = False,
         on_text_delta: TextDeltaCallback | None = None,
         on_reasoning_delta: TextDeltaCallback | None = None,
-        max_output_tokens: int | None = None,
     ) -> ChatResult:
-        """Run one chat completion, optionally streaming text deltas.
-
-        ``max_output_tokens`` replaces the chat cap for this call only.
-        """
+        """Run one chat completion, optionally streaming text deltas."""
         system_blocks, translated_messages, translated_tools = _translate_request(
             messages, tools
         )
@@ -224,11 +220,7 @@ class AnthropicClient:
         request_model = model or self.model_name
         payload: dict[str, Any] = {
             "model": request_model,
-            "max_tokens": (
-                _clamp_tokens(max_output_tokens)
-                if max_output_tokens is not None
-                else self.chat_max_tokens
-            ),
+            "max_tokens": self.chat_max_tokens,
             "messages": translated_messages,
             "stream": should_stream,
         }

@@ -414,14 +414,9 @@ class DeepSeekClient:
         stream: bool = False,
         on_text_delta: TextDeltaCallback | None = None,
         on_reasoning_delta: TextDeltaCallback | None = None,
-        max_output_tokens: int | None = None,
     ) -> ChatResult:
-        """Run one chat completion, optionally streaming text deltas.
-
-        ``max_output_tokens`` replaces the endpoint's chat cap for this call
-        only (the agent's compaction step needs room for its whole note).
-        """
-        payload = self._base_payload(model, chat=True, max_tokens=max_output_tokens)
+        """Run one chat completion, optionally streaming text deltas."""
+        payload = self._base_payload(model, chat=True)
         payload["messages"] = openai_tool_image_messages(messages)
         if tools:
             payload["tools"] = tools
@@ -879,7 +874,6 @@ class NullTextGenerator:
         stream: bool = False,
         on_text_delta: TextDeltaCallback | None = None,
         on_reasoning_delta: TextDeltaCallback | None = None,
-        max_output_tokens: int | None = None,
     ) -> ChatResult:
         raise AiNotConfiguredError()
 

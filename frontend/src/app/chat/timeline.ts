@@ -134,6 +134,35 @@ function isEmptyStep(
  * original is already in the reading view. `runStatuses` names how the run of
  * a compaction turn without a boundary ended.
  */
+/**
+ * Whether a compaction turn is still unsettled on the server: one of its
+ * entries was written by a run that is still running, and no boundary with
+ * its run key exists yet.
+ */
+export function hasUnsettledCompaction(
+  entries: readonly AgentEntrySchema[],
+  runStatuses: CompactionRunStatuses,
+): boolean {
+  const settled = new Set<string>();
+  for (const entry of entries) {
+    const runId = compactionRunId(entry);
+    if (entry.kind === "pi.compaction" && runId !== null) {
+      settled.add(runId);
+    }
+  }
+  return entries.some((entry) => {
+    const runId = compactionRunId(entry);
+    return (
+      runId !== null &&
+      entry.kind !== "pi.compaction" &&
+      !settled.has(runId) &&
+      entry.by_run_id !== null &&
+      entry.by_run_id !== undefined &&
+      runStatuses[String(entry.by_run_id)] === "running"
+    );
+  });
+}
+
 export function buildTimeline(
   allEntries: readonly AgentEntrySchema[],
   runStatuses: CompactionRunStatuses = {},

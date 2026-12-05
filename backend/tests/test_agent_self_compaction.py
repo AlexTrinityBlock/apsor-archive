@@ -31,7 +31,7 @@ from app.module.agent.domain.agent_domain import (
 from app.module.agent.domain.compaction_domain import build_compaction_draft
 from app.module.agent.domain.self_compaction_domain import (
     SELF_COMPACTION_MAX_TOOL_STEPS,
-    compaction_output_tokens,
+    compaction_note_budget,
     compaction_turn_counts,
     effective_display_chars,
     fallback_summary,
@@ -674,13 +674,25 @@ def test_a_cut_off_note_is_not_a_note(client: TestClient) -> None:
     assert first["data"]["compaction_failure"] == "output_limit"
     assert first["data"]["finish_reason"] == "length"
     assert "cut off at the output limit" in _request_text(fake.requests[1])
-    # The compaction steps get their own output budget, larger than this
-    # endpoint's cap; the person's turn keeps the endpoint's own.
-    assert all(
-        (request.max_output_tokens or 0) > FakeChatGenerator.max_output_tokens
-        for request in fake.requests[:2]
-    )
-    assert fake.requests[2].max_output_tokens is None
+
+
+def test_the_note_is_sized_to_the_endpoint_cap_never_above_it(client: TestClient) -> None:
+    conversation_id = _long_history(client)
+    fake = FakeChatGenerator([text_result(HANDOFF), text_result("Continued.")])
+    # A low real cap: the call keeps it, and the note shrinks to fit.
+    fake.max_output_tokens = 4_096  # type: ignore[misc]
+    client.app.state.agent_chat_generator = fake
+    assert _send(client, conversation_id, "Next.")["answer"] == "Continued."
+    request = _request_text(fake.requests[0])
+    assert 'output_tokens_max="4096"' in request
+    assert "one reply of 4096 tokens" in request
+    head = request.split("<compaction_request", 1)[1].split(">", 1)[0]
+    attrs = dict(item.split("=", 1) for item in head.split() if "=" in item)
+    max_chars = int(attrs["full_summary_max_chars"].strip('"'))
+    display = int(attrs["display_summary_target_chars"].strip('"'))
+    assert max_chars < 4_096 * 2.3
+    assert display <= max_chars
+    assert f"Never write more than {max_chars} characters" in request
 
 
 @pytest.mark.parametrize(
@@ -823,9 +835,11 @@ def test_retry_after_a_manual_compaction_retries_the_failed_message(
         headers={"Accept": "application/json"},
     )
     assert failed.json()["run"]["status"] == "failed"
-    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts(HANDOFF)
+    compactor = FakeChatGenerator.from_texts(HANDOFF)
+    client.app.state.agent_chat_generator = compactor
     assert client.post(f"{CONVERSATIONS}/{conversation_id}/compact").status_code == 200
-    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts("Second answer.")
+    answerer = FakeChatGenerator.from_texts("Second answer.")
+    client.app.state.agent_chat_generator = answerer
     retry = client.post(
         f"{CONVERSATIONS}/{conversation_id}/retry",
         json={},
@@ -834,6 +848,71 @@ def test_retry_after_a_manual_compaction_retries_the_failed_message(
     assert retry.status_code == 200, retry.text
     assert retry.json()["user_entry"]["id"] == failed.json()["user_entry"]["id"]
     assert retry.json()["answer"] == "Second answer."
+    # The note knew the message was still waiting, and the message was
+    # carried past the boundary whole, once.
+    assert "Do not answer the person's latest message now" in _request_text(compactor.requests[0])
+    seen = _request_text(answerer.requests[0])
+    assert seen.count("Second ask.") == 1
+    assert seen.index("</compaction>") < seen.index("Second ask.")
+    entries = _entries(client, conversation_id)
+    (copy,) = [entry for entry in entries if entry["data"].get("carried_from_entry_id")]
+    assert copy["data"]["carried_from_entry_id"] == failed.json()["user_entry"]["id"]
+
+
+def test_a_manual_compaction_of_an_answered_message_carries_nothing(client: TestClient) -> None:
+    conversation_id = _conversation(client, "First ask.")
+    fake = FakeChatGenerator.from_texts(HANDOFF)
+    client.app.state.agent_chat_generator = fake
+    assert client.post(f"{CONVERSATIONS}/{conversation_id}/compact").status_code == 200
+    assert "Do not answer the person's latest message now" not in _request_text(fake.requests[0])
+    entries = _entries(client, conversation_id)
+    assert not [entry for entry in entries if entry["data"].get("carried_from_entry_id")]
+
+
+def test_a_json_manual_compaction_has_a_bounded_deadline(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.module.agent.service import agent_service
+
+    conversation_id = _conversation(client, "Find the copperkettle receipt.", "Thanks.")
+    monkeypatch.setattr(agent_service, "MANUAL_COMPACTION_TIMEOUT_SECONDS", 0.0)
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts(HANDOFF, HANDOFF)
+    response = client.post(f"{CONVERSATIONS}/{conversation_id}/compact")
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["compaction_status"] == "fallback"
+    assert response.json()["data"]["fallback_reason"] == "timeout"
+
+
+def test_an_unexpected_compaction_error_settles_the_card_and_uses_the_envelope(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.module.agent.service.agent_service import AgentService
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(AgentService, "_agent_compaction_draft", broken)
+    conversation_id = _conversation(client, "Find the copperkettle receipt.", "Thanks.")
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts(HANDOFF)
+    response = client.post(f"{CONVERSATIONS}/{conversation_id}/compact")
+    assert response.status_code == 502, response.text
+    body = response.json()
+    assert body["error"] == "agent_compaction_failed"
+    assert set(body) >= {"status", "error", "detail"}
+    assert "boom" not in response.text
+
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts(HANDOFF)
+    streamed = client.post(
+        f"{CONVERSATIONS}/{conversation_id}/compact",
+        headers={"Accept": "text/event-stream"},
+    )
+    events = _sse_events(streamed.text)
+    names = [name for name, _ in events]
+    end = next(data for name, data in events if name == "compaction_end")
+    assert end["status"] == "ended"
+    assert end["compaction_run_id"]
+    assert names.index("compaction_end") < names.index("error")
+    assert events[-1][1]["status"] == "failed"
 
 
 def test_a_stopped_auto_compaction_is_not_replayed_by_the_next_run(
@@ -920,9 +999,25 @@ def test_progress_and_budget_helpers() -> None:
     # ... and shrinks on a small one, never below the minimum.
     assert effective_display_chars(15_000, trigger_tokens=8_000, chars_per_token=2.3) == 4_600
     assert effective_display_chars(15_000, trigger_tokens=800, chars_per_token=2.3) == 2_000
-    assert compaction_output_tokens(60_000, chars_per_token=2.3, endpoint_cap=0) is None
-    assert compaction_output_tokens(60_000, chars_per_token=2.3, endpoint_cap=4_096) == 45_692
-    assert compaction_output_tokens(60_000, chars_per_token=2.3, endpoint_cap=64_000) == 64_000
+    # The note fits the endpoint's own cap and is never given a larger one.
+    # An Anthropic endpoint always has a cap; a small one shrinks the note.
+    small = compaction_note_budget(
+        15_000, chars_per_token=2.3, endpoint_cap=4_096, catalog_cap=64_000
+    )
+    assert small.max_tokens == 4_096
+    assert small.max_chars == small.display_chars == 4_915
+    # An uncapped OpenAI-compatible endpoint fits the model catalog's limit.
+    known = compaction_note_budget(15_000, chars_per_token=2.3, endpoint_cap=0, catalog_cap=8_192)
+    assert known.max_tokens == 8_192
+    assert known.max_chars == known.display_chars == 9_830
+    # A large cap leaves the configured sizes alone.
+    large = compaction_note_budget(
+        15_000, chars_per_token=2.3, endpoint_cap=64_000, catalog_cap=None
+    )
+    assert (large.display_chars, large.max_chars, large.max_tokens) == (15_000, 60_000, 64_000)
+    # Uncapped and unknown: the request states the size the note needs.
+    unknown = compaction_note_budget(15_000, chars_per_token=2.3, endpoint_cap=0, catalog_cap=None)
+    assert (unknown.max_chars, unknown.max_tokens) == (60_000, 45_692)
     assert handoff_failure("stop", HANDOFF) is None
     assert handoff_failure("refusal", HANDOFF) == "refusal"
     assert handoff_failure("stop", "ok") == "empty"

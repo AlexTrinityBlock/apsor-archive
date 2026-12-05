@@ -56,5 +56,4 @@ class ChatGeneratorProtocol(Protocol):
         stream: bool = False,
         on_text_delta: TextDeltaCallback | None = None,
         on_reasoning_delta: TextDeltaCallback | None = None,
-        max_output_tokens: int | None = None,
     ) -> ChatResult: ...

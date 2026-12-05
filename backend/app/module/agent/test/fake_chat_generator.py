@@ -26,7 +26,6 @@ class FakeChatRequest:
     messages: list[dict[str, Any]]
     tools: list[dict[str, Any]]
     model: str | None
-    max_output_tokens: int | None = None
 
 
 class FakeChatGenerator:
@@ -66,7 +65,6 @@ class FakeChatGenerator:
         stream: bool = False,
         on_text_delta: TextDeltaCallback | None = None,
         on_reasoning_delta: TextDeltaCallback | None = None,
-        max_output_tokens: int | None = None,
     ) -> ChatResult:
         del stream
         self.requests.append(
@@ -74,10 +72,8 @@ class FakeChatGenerator:
                 messages=[dict(message) for message in messages],
                 tools=[dict(tool) for tool in tools],
                 model=model,
-                max_output_tokens=max_output_tokens,
             )
         )
-
         if not self._results:
             raise RuntimeError("FakeChatGenerator has no scripted completion left.")
         result = self._results.popleft()

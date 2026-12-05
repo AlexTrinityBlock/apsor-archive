@@ -18,6 +18,7 @@ whole turn as one card. Everything here is pure.
 
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from app.module.agent.domain.agent_domain import (
@@ -30,6 +31,7 @@ from app.module.agent.domain.agent_domain import (
     MIN_COMPACTION_DISPLAY_SUMMARY_CHARS,
     EntryDraft,
     TranscriptEntry,
+    full_summary_max_chars,
 )
 from app.module.agent.domain.compaction_domain import (
     CJK_CHARS_PER_ESTIMATED_TOKEN,
@@ -59,6 +61,9 @@ COMPACTION_STATUS_FALLBACK = "fallback"
 # ``compaction_end.status`` of a turn the person stopped: no boundary, nothing
 # changed.
 COMPACTION_STATUS_STOPPED = "stopped"
+# ``compaction_end.status`` of a turn an unexpected error ended before its
+# boundary.
+COMPACTION_STATUS_ENDED = "ended"
 # ``data`` key of a copy a compaction carried past its boundary (the person's
 # waiting message, the page they are viewing), naming the original entry.
 CARRIED_FROM_KEY = "carried_from_entry_id"
@@ -89,6 +94,10 @@ SELF_COMPACTION_MAX_TOOL_STEPS = 4
 SELF_COMPACTION_MAX_ATTEMPTS = 2
 # The whole turn (both attempts) must finish by then, checked between steps.
 SELF_COMPACTION_TIMEOUT_SECONDS = 300.0
+# A shorter limit for a manual compaction answered as one JSON response (a
+# client without the event stream), which must finish inside a reverse
+# proxy's limit (Cloudflare: 100 s). The streamed run keeps the full limit.
+MANUAL_COMPACTION_TIMEOUT_SECONDS = 80.0
 # A reply shorter than this (after stripping) is not a usable handoff note.
 MIN_HANDOFF_CHARS = 20
 # The tools whose successful results the card counts.
@@ -282,24 +291,52 @@ def handoff_failure(finish_reason: str | None, text: str) -> str | None:
     return None
 
 
-def compaction_output_tokens(
-    max_chars: int,
+@dataclass(frozen=True)
+class CompactionNoteBudget:
+    """How long the handoff note may be, and the output budget it must fit.
+
+    ``max_tokens`` is the output budget stated in the request; the call
+    itself always keeps the endpoint's own cap.
+    """
+
+    display_chars: int
+    max_chars: int
+    max_tokens: int
+
+
+def compaction_note_budget(
+    display_chars: int,
     *,
     chars_per_token: float,
     endpoint_cap: int,
-) -> int | None:
-    """Return the output budget of a compaction step, or ``None`` for no cap.
+    catalog_cap: int | None,
+) -> CompactionNoteBudget:
+    """Fit the note to the output the endpoint really allows.
 
-    The note may reach ``max_chars``; at the denser of the model's ratio and
-    the CJK ratio, plus room for reasoning, that is the least the step needs.
-    An endpoint without a cap (``0``) stays uncapped; a lower endpoint cap is
-    raised for this step only.
+    The output budget is the endpoint's configured cap, or, for an endpoint
+    without one (``0``), the model catalog's limit when the model is known.
+    The call's cap is never raised past either, because a provider rejects a
+    cap above its limit (and an OpenAI-compatible client would then drop the
+    cap for the rest of the run). Instead the note shrinks: after room for
+    reasoning (a quarter of the budget, at most
+    ``COMPACTION_REASONING_HEADROOM_TOKENS``), the full summary may take what
+    is left at the denser of the model's ratio and the CJK ratio, and the
+    display target never exceeds it.
     """
-    if endpoint_cap <= 0:
-        return None
     ratio = max(0.5, min(chars_per_token, CJK_CHARS_PER_ESTIMATED_TOKEN))
-    needed = math.ceil(max_chars / ratio) + COMPACTION_REASONING_HEADROOM_TOKENS
-    return max(endpoint_cap, needed)
+    max_chars = full_summary_max_chars(display_chars)
+    available = endpoint_cap if endpoint_cap > 0 else (catalog_cap or 0)
+    if available <= 0:
+        needed = math.ceil(max_chars / ratio) + COMPACTION_REASONING_HEADROOM_TOKENS
+        return CompactionNoteBudget(display_chars, max_chars, needed)
+    headroom = min(COMPACTION_REASONING_HEADROOM_TOKENS, available // 4)
+    fits = int((available - headroom) * ratio)
+    max_chars = max(MIN_HANDOFF_CHARS * 10, min(max_chars, fits))
+    return CompactionNoteBudget(
+        display_chars=min(display_chars, max_chars),
+        max_chars=max_chars,
+        max_tokens=available,
+    )
 
 
 def effective_display_chars(
@@ -454,15 +491,18 @@ __all__ = [
     "COMPACTION_REASONING_HEADROOM_TOKENS",
     "COMPACTION_RUN_KEY",
     "COMPACTION_STATUS_AGENT",
+    "COMPACTION_STATUS_ENDED",
     "COMPACTION_STATUS_FALLBACK",
     "COMPACTION_STATUS_STOPPED",
+    "MANUAL_COMPACTION_TIMEOUT_SECONDS",
     "SELF_COMPACTION_FALLBACK_REASONS",
     "SELF_COMPACTION_MAX_ATTEMPTS",
     "SELF_COMPACTION_MAX_TOOL_STEPS",
     "SELF_COMPACTION_PROMPT_VERSION",
     "SELF_COMPACTION_TIMEOUT_SECONDS",
+    "CompactionNoteBudget",
     "carried_user_draft",
-    "compaction_output_tokens",
+    "compaction_note_budget",
     "compaction_turn_counts",
     "effective_display_chars",
     "fallback_summary",

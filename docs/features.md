@@ -1087,9 +1087,10 @@ number, so it can be cited or reopened after compaction), `## Dead ends`,
 `## Open questions`, and `## Next steps` (the concrete remaining actions
 toward the completion criteria). The note may point to its own memory ids,
 specific `[history:<entry_id>]` messages, and a file of the person's it has
-been updating, instead of copying them. Every step of the turn has its own
-output budget, large enough for the longest allowed note (the request states
-it), and never lower than the endpoint's cap. It is asked to fit the display-summary target (see below) and to carry
+been updating, instead of copying them. Every step of the turn keeps the
+endpoint's own output limit, never a larger one; the note's allowed length
+shrinks to fit that limit, with room left for reasoning, and the request
+states both. It is asked to fit the display-summary target (see below) and to carry
 every section of the previous summary, with its sources, unless superseded.
 The entry records `summary_source = "agent"`, the model, `summary_prompt_version`,
 `summary_missing_sections` (advisory; the note is kept either way),
@@ -1126,11 +1127,15 @@ frozen, and the old transcript remains readable in `/chat` and the dock.
 `POST .../compact` runs the same compaction turn manually, in a run of its own
 (`purpose = "compaction"`). With `Accept: text/event-stream` the run streams
 to the chat like a message turn, with the same Stop and the same card; other
-clients receive the new boundary as JSON. Without a usable model, or with
+clients receive the new boundary as JSON within 80 seconds (a slower turn
+falls back to the previous summary, reason `timeout`), and an unexpected
+failure returns `502 agent_compaction_failed`. Without a usable model, or with
 nothing new after the newest boundary (any entry counts, not only the
-person's messages), the boundary is built by code. Retry ignores compaction
-runs: it retries the newest message run, so a stopped manual compaction never
-re-runs a message that was already answered. `POST .../clear` appends `pi.reset` with a self `head_entry_id` and no
+person's messages), the boundary is built by code. When the newest message has
+no answer yet (its run failed or was stopped), the manual compaction carries
+it past the boundary whole, as an automatic one does, so a later Retry answers
+it. Retry ignores compaction runs: it retries the newest message run, so a
+stopped manual compaction never re-runs a message that was already answered. `POST .../clear` appends `pi.reset` with a self `head_entry_id` and no
 provider message; the transcript is preserved but the next turn starts from an
 empty active context. Their operation ids are `compactAgentConversation` and
 `clearAgentConversation`. Both endpoints return `409 agent_conversation_busy`

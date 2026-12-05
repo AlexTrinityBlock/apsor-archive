@@ -89,6 +89,11 @@ class AgentRunNotActiveError(AgentError):
         super().__init__(f"Agent run {run_id} is no longer active.")
 
 
+class AgentCompactionFailedError(AgentError):
+    def __init__(self, run_id: int) -> None:
+        super().__init__(f"The compaction run {run_id} failed before writing its boundary.")
+
+
 class AgentNotConfiguredError(AgentError):
     def __init__(self) -> None:
         super().__init__("No chat provider is configured for agent conversations.")

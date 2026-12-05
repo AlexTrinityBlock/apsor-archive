@@ -107,7 +107,7 @@ import {
   rememberLastChatConversation,
 } from "./session-storage";
 import { readStoredRailOpen, storeRailOpen } from "./rail-preference";
-import type { CompactionRunStatuses } from "./timeline";
+import { hasUnsettledCompaction, type CompactionRunStatuses } from "./timeline";
 import {
   carriedFromEntryId,
   compactionRunId,
@@ -934,8 +934,12 @@ export function ChatPage() {
         : (latestRunStatuses ?? NO_RUN_STATUSES),
     [historyForCurrent, historyRunStatuses, latestRunStatuses],
   );
-  const storedCompactionRunning = Object.values(latestRunStatuses ?? {}).some(
-    (status) => status === "running",
+  // Poll only while a compaction turn is unsettled: its run is still running
+  // and no boundary carries its run key yet. Once the boundary exists, the
+  // rest of the message run streams or refetches as usual.
+  const storedCompactionRunning = useMemo(
+    () => hasUnsettledCompaction(entries, latestRunStatuses ?? NO_RUN_STATUSES),
+    [entries, latestRunStatuses],
   );
   const refetchConversation = conversationQuery.refetch;
   // The chat cannot reattach to a run it did not start, so a compaction turn

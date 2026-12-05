@@ -282,6 +282,21 @@ describe("compaction turn in the live stream", () => {
     });
   });
 
+  test("the server's ended status reads as ended before finishing", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const endedEnd: AgentStreamEvent = {
+      type: "compaction_end",
+      data: {
+        compaction_run_id: "run-a",
+        entry_id: null,
+        status: "ended",
+        fallback_reason: null,
+      },
+    };
+    const state = [compactionStart, start, endedEnd].reduce(applyStreamEvent, seed);
+    expect(state.compactions?.[0]?.status).toBe("ended");
+  });
+
   test("a compaction still open when the stream closes keeps running until it settles", () => {
     const seed = createStreamView(1, "hi", [], null);
     const open = [compactionStart, start, text("Open threads")].reduce(
