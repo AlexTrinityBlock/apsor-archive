@@ -222,9 +222,11 @@ function FileThumbContent({ file, variant }: FileThumbProps) {
   // A server WebP thumbnail replaces every client renderer: no original is
   // downloaded and no pdf.js, PPTX, or spreadsheet work runs for the card.
   // Markdown and plain-text files are text-first: their excerpt, never the
-  // snapshot image (TextThumb on cards, a static paper on list rows).
-  const liveText = usesLiveText(file.raw_file_path);
-  const serverThumbnail = liveText ? null : serverThumbnailFor(file, serverBroken);
+  // snapshot image (TextThumb on cards, a static paper on list rows). SVG
+  // paints the server's rasterized picture when there is one.
+  const serverCandidate = serverThumbnailFor(file, serverBroken);
+  const liveText = usesLiveText(file.raw_file_path, serverCandidate !== null);
+  const serverThumbnail = liveText ? null : serverCandidate;
   const usesServer = serverThumbnail !== null;
 
   useEffect(() => {

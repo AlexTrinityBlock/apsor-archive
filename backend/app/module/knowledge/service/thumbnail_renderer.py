@@ -2,7 +2,8 @@
 
 Every function here is synchronous and CPU-bound; callers run it on the
 bounded extraction executor. Images, PDF page one, and embedded Office or
-OpenDocument previews are decoded; text, Markdown, CSV, spreadsheets, and
+OpenDocument previews are decoded, and SVG drawings are rasterized in a
+sandboxed child process (``svg_rasterizer``); text, Markdown, CSV, spreadsheets, and
 Office files without a usable embedded preview are drawn as a snapshot of their
 first lines, cells, or slide. A file with nothing to show returns ``None``; a
 candidate that cannot be decoded raises ``ThumbnailRenderError`` with a stable
@@ -43,6 +44,7 @@ from app.module.knowledge.domain.thumbnail_domain import (
     SNAPSHOT_TABLE_ROWS,
     SNAPSHOT_TEXT_HEAD_BYTES,
     SPREADSHEET_SNAPSHOT_EXTENSIONS,
+    SVG_THUMBNAIL_EXTENSIONS,
     TEXT_SNAPSHOT_EXTENSIONS,
     THUMBNAIL_FALLBACK_EDGE,
     THUMBNAIL_HARD_LIMIT_BYTES,
@@ -60,6 +62,7 @@ from app.module.knowledge.domain.thumbnail_domain import (
 from app.module.knowledge.exception.domain_error import KnowledgeError
 from app.module.knowledge.service.pdfium_lock import PDFIUM_RENDER_LOCK
 from app.module.knowledge.service.spreadsheet_extractor import extract_spreadsheet_preview
+from app.module.knowledge.service.svg_rasterizer import rasterize_svg, read_svg_source
 from app.module.knowledge.service.thumbnail_snapshot import draw_page, draw_slide, draw_table
 from app.shared.spooled_file import BinarySource, native_source, open_binary, seekable_input
 
@@ -83,6 +86,8 @@ def render_thumbnail(source: BinarySource, extension: str) -> RenderedThumbnail 
         return _encode(_open_image(source))
     if ext in PDF_THUMBNAIL_EXTENSIONS:
         return _encode(_render_pdf_first_page(source))
+    if ext in SVG_THUMBNAIL_EXTENSIONS:
+        return _render_svg(source)
     embedded: RenderedThumbnail | None = None
     if ext in OFFICE_THUMBNAIL_EXTENSIONS:
         embedded = _encode_embedded(_embedded_preview(source, OFFICE_PREVIEW_PARTS))
@@ -92,6 +97,15 @@ def render_thumbnail(source: BinarySource, extension: str) -> RenderedThumbnail 
         return embedded
     snapshot = _render_snapshot(source, ext)
     return None if snapshot is None else _encode(snapshot)
+
+
+def _render_svg(source: BinarySource) -> RenderedThumbnail | None:
+    """Rasterize an SVG; an original over the size limit gets a text snapshot."""
+    data = read_svg_source(source)
+    if data is None:
+        snapshot = _page_or_none(plain_snapshot_lines(text_head(source)), code=True)
+        return None if snapshot is None else _encode(snapshot)
+    return _encode(rasterize_svg(data))
 
 
 def _render_snapshot(source: BinarySource, ext: str) -> Image.Image | None:

@@ -242,6 +242,13 @@ docker compose exec api apsor-archive reset-root-password
 是在 API 行程的記憶體中節流；若 root 已被暫時鎖住，等待五分鐘的登入時間窗
 結束或執行 `docker compose restart api` 即可解除。
 
+### 記憶體上限
+
+`docker-compose.yml` 將匯入用的 `worker` 限制在 2 GB（`mem_limit: 2g`），
+讓單一惡意或超大的上傳無法耗盡整台機器的記憶體；RabbitMQ 與 RustFS 也各有
+較小的上限。若 worker 在讀取非常大的文件時重新啟動，請在 `docker-compose.yml`
+中調高這個值，再執行一次啟動指令。
+
 ### 更新
 
 請先備份（見英文指南的 [Backups](../cloudflare-tunnel.md#7-backups)）。接著拉下新的

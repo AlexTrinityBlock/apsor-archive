@@ -155,8 +155,29 @@
   through it; it can only reveal what is in the file itself. A future option is
   to serve previews from a separate user-content domain (for example
   `usercontent.archive.example.com`) so even a sandbox escape would land on
-  another origin. Indexed chunks of an HTML file are never framed, and
-  library cards and thumbnails show HTML and SVG only as text.
+  another origin. Indexed chunks of an HTML file are never framed, and the
+  browser never loads an HTML or SVG original into an image: library cards
+  show HTML as text and SVG as the server-rendered thumbnail below.
+- **SVG thumbnails** are rasterized on the server, never in the API or worker
+  process itself. A short-lived child process (`python -I`, empty environment,
+  empty working directory) receives at most 2 MiB on stdin and is killed after
+  10 seconds, and each process runs at most one such child at a time. It caps
+  its own address space (512 MiB), CPU time, open files, and file writes. It
+  also tries to enter an empty network namespace, but that is best effort
+  only: Docker's default profile refuses it, so in a normal deployment the
+  child keeps the container's network, and the protection is that the
+  renderer has no network client and every external reference is removed
+  first. The worker container is capped at 2 GB. The SVG is
+  parsed with `defusedxml` (no external entities), every `href` that is not a
+  same-document `#fragment` or a `data:` URL is removed, because the renderer
+  would otherwise read an `<image>` or `<feImage>` from any local path, such as
+  another account's original, and resvg draws the result: it runs no
+  scripts, has no network client, and ignores `foreignObject`. A timeout or
+  invalid file is recorded as a failed thumbnail and retried at most three
+  times; a few-kilobyte drawing that expands into millions of shapes costs
+  one child process at most ten seconds, never the browser. Unit tests
+  check a timeout on a `<use>` fan-out, that local files and remote URLs are
+  never loaded, and that scripts do not run.
   A chat file card for an HTML or SVG file renders through this same frame
   component, with the same sandbox, `srcdoc`, and message filter; there is no
   second render path. The frame sits beside the card's open button, never

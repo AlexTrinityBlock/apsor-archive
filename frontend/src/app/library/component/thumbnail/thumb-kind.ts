@@ -30,7 +30,9 @@ const TEXT_EXTENSIONS = new Set([
   ".toml",
   ".ini",
   ".env",
-  // Markup and source files show their first lines as text, never rendered.
+  // Markup and source files show their first lines as text, never rendered on
+  // the client. SVG cards paint the server's sandboxed rasterization instead
+  // when it exists (`usesLiveText`).
   ".html",
   ".htm",
   ".svg",
