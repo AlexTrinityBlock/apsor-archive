@@ -1,7 +1,8 @@
 """Background indexer for the conversation-history flat index.
 
-New and existing ``pi.user`` / ``pi.assistant`` entries are discovered by id
-across owners using a maintenance session that returns only ids. Each owner's
+New and existing ``pi.user`` / ``pi.assistant`` entries, and ``pi.compaction``
+entries whose summary the auxiliary model wrote, are discovered by id across
+owners using a maintenance session that returns only ids. Each owner's
 messages are then read and indexed inside that owner's RLS session. Text is cut
 into fixed 256-character windows and written through the knowledge-side
 ``HistoryChunkStore``, so the shared chunk/BM25/embedding pipeline is reused.
@@ -22,10 +23,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.database.session import Database
+from app.module.agent.domain.compaction_summary_domain import SUMMARY_SOURCE_MODEL
 from app.module.agent.domain.history_domain import (
     HISTORY_INDEX_BATCH_SIZE,
     HISTORY_INDEX_INTERVAL_SECONDS,
-    entry_message_text,
+    entry_index_text,
     history_windows,
 )
 from app.module.agent.repository.history_repository import AgentHistoryRepository
@@ -132,13 +134,23 @@ class AgentHistoryIndexer:
                           ON c.id = e.conversation_id
                          AND c.user_id = e.user_id
                         WHERE e.id > :after_id
-                          AND e.kind IN ('pi.user', 'pi.assistant')
+                          AND (
+                                e.kind IN ('pi.user', 'pi.assistant')
+                                OR (
+                                    e.kind = 'pi.compaction'
+                                    AND e.data ->> 'summary_source' = :model_source
+                                )
+                              )
                           AND c.deleted_at IS NULL
                         ORDER BY e.id
                         LIMIT :limit
                         """
                     ),
-                    {"after_id": self._after_id, "limit": limit},
+                    {
+                        "after_id": self._after_id,
+                        "limit": limit,
+                        "model_source": SUMMARY_SOURCE_MODEL,
+                    },
                 )
             ).mappings().all()
         return [(int(row["id"]), int(row["user_id"])) for row in rows]
@@ -156,7 +168,7 @@ class AgentHistoryIndexer:
             for entry in entries:
                 if entry.id in present:
                     continue
-                text_value = entry_message_text(entry.kind, entry.model)
+                text_value = entry_index_text(entry.kind, entry.model, entry.data)
                 drafts = [
                     ChunkDraft(
                         index=window.index,
@@ -168,7 +180,8 @@ class AgentHistoryIndexer:
                 ]
                 if not drafts:
                     # Empty assistant messages are valid transcript entries
-                    # (tool-call-only turns). They have no searchable text.
+                    # (tool-call-only turns), and a deterministic compaction
+                    # summary is not history text. Neither is searchable.
                     continue
                 pending.append((entry.id, drafts))
             if pending:

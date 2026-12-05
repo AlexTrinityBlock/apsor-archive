@@ -3,14 +3,16 @@
 from datetime import datetime
 
 from app.infrastructure.database.session import Database
-from app.module.agent.domain.agent_domain import KIND_USER
+from app.module.agent.domain.agent_domain import KIND_COMPACTION, KIND_USER
 from app.module.agent.domain.companion_persona_domain import entry_speaker
 from app.module.agent.domain.history_domain import (
+    COMPACTION_ROLE,
     HISTORY_MESSAGE_NEIGHBOR_LIMIT,
     HistoryGrepMatch,
     HistoryGrepResult,
     HistoryMessage,
     HistoryMessageRead,
+    compaction_coverage,
     entry_message_text,
 )
 from app.module.agent.exception.domain_error import AgentHistoryMessageNotFoundError
@@ -20,6 +22,18 @@ from app.shared.text_grep import GREP_MAX_MATCHES, grep_hit, parse_grep_terms
 
 
 def _message(entry: AgentEntryModel, conversation: AgentConversationModel) -> HistoryMessage:
+    if entry.kind == KIND_COMPACTION:
+        first, last = compaction_coverage(entry.data)
+        return HistoryMessage(
+            entry_id=entry.id,
+            conversation_id=conversation.id,
+            conversation_title=conversation.title,
+            role=COMPACTION_ROLE,
+            created_at=entry.created_at,
+            content=entry_message_text(entry.kind, entry.model),
+            covers_first_entry_id=first,
+            covers_last_entry_id=last,
+        )
     role = "user" if entry.kind == KIND_USER else "assistant"
     speaker = entry_speaker(entry.data) if role == "assistant" else None
     return HistoryMessage(
@@ -104,7 +118,8 @@ class AgentHistoryMessageService:
         double-quoted phrases, at most eight). Matching is a case-insensitive
         literal substring test in PostgreSQL (escaped ILIKE, OR'd) over the
         user and assistant messages of the owner's live conversations other
-        than the current one. ``speaker_ref`` keeps one librarian's own replies
+        than the current one, plus model-written compaction summaries.
+        ``speaker_ref`` keeps one librarian's own replies
         from ``since`` on. ``limit + 1`` rows are read so ``has_more`` is exact
         without counting every match.
         """
@@ -127,6 +142,10 @@ class AgentHistoryMessageService:
         for entry, conversation in rows[:bounded]:
             message = _message(entry, conversation)
             snippet, count, hit_terms = grep_hit(message.content, terms)
+            if message.is_compaction and count == 0:
+                # The term is only in the compaction's copied request log; the
+                # user message it copies is a match of its own.
+                continue
             matches.append(
                 HistoryGrepMatch(
                     message=message,

@@ -71,10 +71,12 @@ from app.module.agent.domain.compaction_summary_domain import (
     FALLBACK_NOTHING_TO_SUMMARIZE,
     FALLBACK_PROVIDER_ERROR,
     FALLBACK_TIMEOUT,
+    SUMMARY_PROMPT_VERSION,
     SUMMARY_SOURCE_DETERMINISTIC,
     SUMMARY_SOURCE_MODEL,
     CompactionSummaryUnavailableError,
     fit_model_summary,
+    missing_summary_sections,
     summarizer_input,
     summarizer_max_tokens,
     summarizer_system_prompt,
@@ -1369,6 +1371,8 @@ class AgentService:
                             "summary_source": SUMMARY_SOURCE_MODEL,
                             "summary_model": summarizer.model_name,
                             "summary_truncated": truncated,
+                            "summary_prompt_version": SUMMARY_PROMPT_VERSION,
+                            "summary_missing_sections": missing_summary_sections(summary),
                         },
                     )
         draft = self._compaction_draft(transcript, reason=reason, auto=auto)
