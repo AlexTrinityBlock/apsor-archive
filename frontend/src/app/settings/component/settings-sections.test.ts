@@ -13,18 +13,31 @@ describe("settings sections", () => {
     expect(personal).toEqual([
       "settings-frequent-prompts",
       "settings-model",
+      "settings-librarian-access",
       "settings-search-index",
       "settings-language",
       "settings-appearance",
     ]);
     const root = selectSettingsSections(true);
-    expect(root).toHaveLength(12);
+    expect(root).toHaveLength(13);
     expect(root.at(-2)?.id).toBe("settings-language");
     expect(root.at(-1)).toEqual({
       id: "settings-appearance",
       labelKey: "core.settingsNav.appearance",
-      index: "12",
+      index: "13",
     });
+  });
+
+  test("Librarian access is a personal tab right after Model", () => {
+    const personal = selectSettingsSections(false);
+    expect(personal[2]).toEqual({
+      id: "settings-librarian-access",
+      labelKey: "core.settingsNav.librarianAccess",
+      index: "03",
+    });
+    expect(parseSettingsSectionHash("#settings-librarian-access", false)).toBe(
+      "settings-librarian-access",
+    );
   });
 
   test("the appearance hash deep-links for root and normal accounts", () => {
@@ -50,6 +63,7 @@ describe("settings sections", () => {
       "03",
       "04",
       "05",
+      "06",
     ]);
   });
 });

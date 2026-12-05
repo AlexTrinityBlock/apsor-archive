@@ -299,6 +299,9 @@ widened policy, and leave an owner-only `storage_cleanup_notice` (and a
   full set is frozen into a new conversation as the `user_profile` section.
 - `frequently_used_prompt`: private, account-editable shortcuts for the empty
   chat page, ordered by `sort_order` and capped at 20 rows per account.
+- `librarian_access`: the account's optional "ask before" switches for the
+  librarian's library changes (`ask_before_write`, `ask_before_move`,
+  `ask_before_trash`); owner-only, and a missing row means every switch is off.
 - `agent_conversation` / `agent_entry` / `agent_run`: the persistent agent's
   transcript scope, immutable entry log, and per-submission run state.
   `agent_commit_seq` groups entries written in one transaction. Page snapshots

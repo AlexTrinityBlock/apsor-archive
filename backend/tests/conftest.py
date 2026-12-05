@@ -117,6 +117,7 @@ PRIVATE_TABLES: tuple[str, ...] = (
     "file_thumbnail",
     "folder",
     "frequently_used_prompt",
+    "librarian_access",
     "mcp_server",
     "mcp_server_tool",
     "memory",

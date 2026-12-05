@@ -94,6 +94,8 @@ class PageReindexService:
         )
         if not files:
             return 0, None
+        # Like every enqueue: no move decides while these jobs are queued.
+        await self.repository.lock_tree(exclusive=False)
         enqueued: list[int] = []
         for file in files:
             job = FileIngestJobModel(

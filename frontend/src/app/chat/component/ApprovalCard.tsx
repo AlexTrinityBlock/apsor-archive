@@ -1,9 +1,14 @@
+import { useEffect, useRef } from "react";
+
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
 import type { AgentApprovalSchema } from "../../generated-apis-types/schemas";
+import { focusAfterDecision } from "../approval-focus";
+import { isFileApprovalTool } from "../file-approval";
 import { isRecord, numberValue, stringValue } from "../types";
+import { FileApprovalCard } from "./FileApprovalCard";
 import { MemoryIdList } from "./MemoryStepCard";
 
 interface ApprovalStackProps {
@@ -263,6 +268,10 @@ function ApprovalCard(props: ApprovalCardProps) {
   ) {
     return <McpApprovalCard {...props} />;
   }
+  // A library change the person's Librarian access asks about.
+  if (isFileApprovalTool(props.approval.tool_name)) {
+    return <FileApprovalCard {...props} />;
+  }
   return <MemoryApprovalCard {...props} />;
 }
 
@@ -351,7 +360,8 @@ function MemoryApprovalCard({
 }
 
 /**
- * Persisted Save Memory blocks awaiting a decision, in stream order.
+ * Persisted approvals awaiting a decision (Save Memory, MCP calls, and
+ * library changes), in stream order.
  *
  * The blocks come from the durable approvals endpoint, so they reappear after
  * a reload while the run is waiting. Pressing a decision hands off to the
@@ -363,19 +373,39 @@ export function ApprovalStack({
   archived = false,
   onResolve,
 }: ApprovalStackProps) {
+  // Where focus goes once the decided card unmounts: the next waiting
+  // approval, else the step card the decision produces.
+  const afterDecision = useRef<{ readonly nextId: number | null; readonly callId: string } | null>(
+    null,
+  );
+  useEffect(() => {
+    const target = afterDecision.current;
+    if (target === null || approvals.some((item) => item.tool_call_id === target.callId)) {
+      return undefined;
+    }
+    afterDecision.current = null;
+    return focusAfterDecision(target.nextId, target.callId);
+  }, [approvals]);
   if (approvals.length === 0) {
     return null;
   }
+  const decide = (approval: AgentApprovalSchema, decision: "approve" | "reject") => {
+    const index = approvals.findIndex((item) => item.id === approval.id);
+    const next = approvals[index + 1] ?? approvals[index - 1] ?? null;
+    afterDecision.current = { nextId: next?.id ?? null, callId: approval.tool_call_id };
+    onResolve(approval, decision);
+  };
   return (
     <div className="chat-approvals chat-tool-flow" aria-live="polite">
       {approvals.map((approval) => (
-        <ApprovalCard
-          key={approval.id}
-          approval={approval}
-          disabled={disabled}
-          archived={archived}
-          onResolve={(decision) => onResolve(approval, decision)}
-        />
+        <div key={approval.id} data-approval-id={approval.id}>
+          <ApprovalCard
+            approval={approval}
+            disabled={disabled}
+            archived={archived}
+            onResolve={(decision) => decide(approval, decision)}
+          />
+        </div>
       ))}
     </div>
   );

@@ -7427,6 +7427,34 @@
         "title": "IngestSettingsValuesSchema",
         "type": "object"
       },
+      "LibrarianAccessSchema": {
+        "additionalProperties": false,
+        "description": "Which library changes wait for the person's approval in the chat.",
+        "properties": {
+          "ask_before_move": {
+            "description": "move_file_directory (move a file or folder) waits for approval.",
+            "title": "Ask Before Move",
+            "type": "boolean"
+          },
+          "ask_before_trash": {
+            "description": "trash delete and restore wait for approval; list and search never do.",
+            "title": "Ask Before Trash",
+            "type": "boolean"
+          },
+          "ask_before_write": {
+            "description": "text_edit (create or edit a text file) waits for approval.",
+            "title": "Ask Before Write",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ask_before_write",
+          "ask_before_move",
+          "ask_before_trash"
+        ],
+        "title": "LibrarianAccessSchema",
+        "type": "object"
+      },
       "LibraryDeleteResultSchema": {
         "description": "Deletion counts and identifiers returned by one atomic batch delete.",
         "properties": {
@@ -18363,6 +18391,68 @@
           }
         },
         "summary": "Get History Message",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/librarian-access": {
+      "get": {
+        "description": "Return which library changes wait for the person's approval.",
+        "operationId": "getLibrarianAccess",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibrarianAccessSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Librarian Access",
+        "tags": [
+          "agent"
+        ]
+      },
+      "put": {
+        "description": "Replace the three switches; the next file change follows them.",
+        "operationId": "updateLibrarianAccess",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibrarianAccessSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibrarianAccessSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Librarian Access",
         "tags": [
           "agent"
         ]

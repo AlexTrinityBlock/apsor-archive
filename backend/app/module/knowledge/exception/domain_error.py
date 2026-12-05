@@ -515,6 +515,29 @@ class FolderCopyTooLargeError(KnowledgeError):
         )
 
 
+class FileMoveRefusedError(KnowledgeError):
+    """A library move that was refused before anything changed.
+
+    ``code`` is a stable machine code (``move_name_taken``, ``move_root``, ...)
+    and ``paths`` lists the paths the refusal is about, for example every
+    destination name that is already taken (capped); ``total`` counts all of
+    them.
+    """
+
+    def __init__(
+        self,
+        code: str,
+        detail: str,
+        *,
+        paths: tuple[str, ...] = (),
+        total: int | None = None,
+    ) -> None:
+        super().__init__(detail)
+        self.code = code
+        self.paths = paths
+        self.total = total if total is not None else len(paths)
+
+
 class IngestJobNotFoundError(KnowledgeError):
     def __init__(self, job_id: int) -> None:
         super().__init__(f"Ingestion job {job_id} was not found.")
@@ -542,6 +565,29 @@ class IngestSourceStaleError(KnowledgeError):
 
     def __init__(self, file_id: int) -> None:
         super().__init__(f"File {file_id} changed or moved while its re-ingest was running.")
+
+
+class IngestTargetChangedError(KnowledgeError):
+    """Another file became current at a job's path, or the expected one left it."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            f"The file at {path} changed (a file was moved onto or away from this path) "
+            "while this job was queued, so its version was not published. Nothing was "
+            "replaced; upload or edit it again."
+        )
+
+
+class MoveBusyError(KnowledgeError):
+    """A move touches a path that an ingestion job is still writing."""
+
+    def __init__(self, paths: tuple[str, ...]) -> None:
+        self.paths = paths
+        where = " at " + ", ".join(paths) if paths else " in this File Library"
+        super().__init__(
+            f"Files are still being saved or indexed{where}, so nothing was moved. "
+            "Try again when they are ready."
+        )
 
 
 class InvalidModelAssignmentError(KnowledgeError):

@@ -92,6 +92,16 @@
   The recipient search returns only active accounts other than the caller,
   with id, username, and display name, needs at least two characters, and
   returns at most 20 rows per page.
+- **A move never widens or narrows a share silently.** A folder share covers
+  whatever is inside the folder, so moving a file or folder into a shared
+  folder gives that share's recipients read access, and moving it out takes
+  their access away (a share of the moved item itself follows it by id). The
+  librarian's `move_file_directory` always asks the person before such a move,
+  whatever the Librarian access switch says; the approval card names the
+  accounts that gain or lose access by display name, never by email, and the
+  approved move is refused as `approval_stale` if the files or the shares
+  changed before it runs. A move the person makes in the File library is
+  their own choice and does not ask.
 - **MCP servers are a per-account private resource.** Each account's remote
   MCP servers (`mcp_server`, `mcp_server_tool`) are owner-only under RLS, and
   their header values are encrypted with the same cipher as provider keys and

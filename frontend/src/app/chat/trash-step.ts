@@ -1,16 +1,20 @@
 import type { TranslationKey } from "../i18n";
 import type { BadgeTone } from "../type/ui";
+import { DECLINED_CODE } from "./file-approval";
 import type { JsonRecord } from "./types";
 import { isRecord, numberValue, stringValue } from "./types";
 
 /** Where one `trash` tool call stands, read from its tool status. */
-export type TrashStepState = "working" | "done" | "failed";
+export type TrashStepState = "working" | "done" | "declined" | "failed";
 export type TrashAction = "delete" | "list" | "search" | "restore";
 
 /** Items the card names before folding the rest into "+N more". */
 export const TRASH_STEP_VISIBLE = 3;
 
-export function trashStepState(status: string | null): TrashStepState {
+export function trashStepState(
+  status: string | null,
+  errorCode: string | null = null,
+): TrashStepState {
   const normalized = status?.toLowerCase() ?? "";
   if (normalized === "" || normalized === "running" || normalized === "pending") {
     return "working";
@@ -18,7 +22,8 @@ export function trashStepState(status: string | null): TrashStepState {
   if (normalized === "ok" || normalized === "success" || normalized === "completed") {
     return "done";
   }
-  return "failed";
+  // The person declined the change at its approval card: nothing changed.
+  return errorCode === DECLINED_CODE ? "declined" : "failed";
 }
 
 export interface TrashStepItem {
@@ -47,6 +52,13 @@ export interface TrashStepContent {
   readonly merged: boolean;
   readonly renamedFiles: number;
   readonly fileId: number | null;
+  /** Files and folders a delete set aside, across all its entries. */
+  readonly deletedFiles: number;
+  readonly deletedFolders: number;
+  /** A delete by path (a file, or a folder with everything in it). */
+  readonly byPath: boolean;
+  /** The basket id a restore names (`F7` or a file id), from the arguments. */
+  readonly ref: string | null;
 }
 
 function readAction(value: unknown): TrashAction | null {
@@ -111,7 +123,11 @@ export function readTrashStep(
       restoredPath !== null &&
       restoredPath === stringValue(data?.original_path),
     renamedFiles: numberValue(data?.renamed_files) ?? 0,
-    fileId: numberValue(data?.file_id),
+    fileId: numberValue(data?.file_id) ?? numberValue(args?.file_id),
+    deletedFiles: numberValue(data?.deleted_files) ?? 0,
+    deletedFolders: numberValue(data?.deleted_folders) ?? 0,
+    byPath: stringValue(data?.by) === "path" || (args?.file_id == null && stringValue(args?.path) !== null),
+    ref: stringValue(args?.id) ?? (typeof args?.id === "number" ? String(args.id) : null),
   };
 }
 
@@ -120,14 +136,21 @@ export function trashStepTitle(
   content: TrashStepContent,
   state: TrashStepState,
 ): TranslationKey {
+  if (state === "declined") {
+    return "chat.trashStep.declinedTitle";
+  }
   if (content.action === "delete") {
     if (state === "working") {
+      // Whether a path is a file or a folder is known only from the result.
       return "chat.trashStep.setting";
     }
     if (state === "failed") {
       return "chat.trashStep.failedSet";
     }
-    return content.count > 1 ? "chat.trashStep.setMany" : "chat.trashStep.setOne";
+    if (content.count > 1) {
+      return "chat.trashStep.setMany";
+    }
+    return content.items[0]?.kind === "folder" ? "chat.trashStep.setFolder" : "chat.trashStep.setOne";
   }
   if (content.action === "restore") {
     if (state === "working") {
@@ -147,6 +170,9 @@ export function trashStepBadge(
 ): { readonly key: TranslationKey; readonly tone: BadgeTone } {
   if (state === "working") {
     return { key: "chat.trashStep.badgeWorking", tone: "ochre" };
+  }
+  if (state === "declined") {
+    return { key: "chat.trashStep.badgeDeclined", tone: "neutral" };
   }
   if (state === "failed") {
     return { key: "chat.trashStep.badgeFailed", tone: "vermilion" };

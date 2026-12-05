@@ -86,6 +86,18 @@ class FileShareRepository:
         )
         return list((await self.session.execute(statement)).scalars().all())
 
+    async def list_folder_shares(self) -> list[FileShareModel]:
+        """Every folder share this owner granted (a move checks who gains or loses access)."""
+        statement = (
+            select(FileShareModel)
+            .where(
+                FileShareModel.user_id == self.user_id,
+                FileShareModel.item_kind == SHARE_KIND_FOLDER,
+            )
+            .order_by(FileShareModel.id)
+        )
+        return list((await self.session.execute(statement)).scalars().all())
+
     async def delete(self, share: FileShareModel) -> None:
         await self.session.execute(
             delete(FileShareModel).where(

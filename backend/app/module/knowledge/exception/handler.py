@@ -13,6 +13,7 @@ from app.module.knowledge.exception.domain_error import (
     FileIndexRebuildNotActiveError,
     FileIndexRebuildNotFoundError,
     FileIndexUpToDateError,
+    FileMoveRefusedError,
     FileRangeNotSatisfiableError,
     FileRecordNotFoundError,
     FileStorageUnavailableError,
@@ -26,6 +27,7 @@ from app.module.knowledge.exception.domain_error import (
     IngestJobNotFoundError,
     IngestJobNotRetryableError,
     IngestSourceStaleError,
+    IngestTargetChangedError,
     InvalidChunkWindowError,
     InvalidModelAssignmentError,
     InvalidPathError,
@@ -40,6 +42,7 @@ from app.module.knowledge.exception.domain_error import (
     MemoryNotFoundError,
     MemorySupersedeTargetError,
     ModelProbeFailedError,
+    MoveBusyError,
     PathNotFoundError,
     ProviderNotFoundError,
     ProviderNoticeNotFoundError,
@@ -152,10 +155,13 @@ def register_exceptions() -> None:
         StorageCleanupNoticeNotFoundError, 404, "storage_cleanup_notice_not_found"
     )
     ExceptionRegistry.register(FolderCopyTooLargeError, 422, "folder_copy_too_large")
+    ExceptionRegistry.register(FileMoveRefusedError, 409, "file_move_refused")
     ExceptionRegistry.register(IngestJobNotFoundError, 404, "ingest_job_not_found")
     ExceptionRegistry.register(IngestJobConflictError, 409, "ingest_job_conflict")
     ExceptionRegistry.register(IngestJobNotRetryableError, 409, "ingest_job_not_retryable")
     ExceptionRegistry.register(IngestSourceStaleError, 409, "ingest_source_stale")
+    ExceptionRegistry.register(IngestTargetChangedError, 409, "ingest_target_changed")
+    ExceptionRegistry.register(MoveBusyError, 409, "move_busy")
     ExceptionRegistry.register(InvalidVisionPromptError, 422, "invalid_vision_prompt")
     ExceptionRegistry.register(FileIndexRebuildActiveError, 409, "file_index_rebuild_active")
     ExceptionRegistry.register(FileIndexUpToDateError, 409, "file_index_up_to_date")

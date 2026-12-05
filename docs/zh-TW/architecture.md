@@ -254,6 +254,9 @@ agent_entry ──────┘  (source_kind = history)
   `user_profile` 區段凍結到新對話中。
 - `frequently_used_prompt`：供空白對話頁使用的私人、帳號可編輯捷徑，依
   `sort_order` 排序，每帳號上限為 20 列。
+- `librarian_access`：帳號對館員變更檔案庫的選用「先詢問」開關
+  （`ask_before_write`、`ask_before_move`、`ask_before_trash`）；僅擁有者可見，
+  沒有資料列就代表每個開關都關閉。
 - `agent_conversation` / `agent_entry` / `agent_run`：常駐代理的對話記錄
   範圍、不可變的項目記錄，以及每次提交的執行狀態。`agent_commit_seq` 會
   將同一交易中寫入的項目分組。頁面快照是同一份記錄中的

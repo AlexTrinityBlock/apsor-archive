@@ -20,6 +20,7 @@ import {
   type TrashStepContent,
   type TrashStepItem,
 } from "../trash-step";
+import { PathText, WithSlot } from "./FilePathText";
 import { ToolErrorDetail, ToolFullRecord } from "./ToolFullRecord";
 
 function parentOf(path: string): string {
@@ -55,6 +56,54 @@ function ItemLine({ item }: { readonly item: TrashStepItem }) {
         </span>
       ) : null}
     </li>
+  );
+}
+
+/** "48 files and 6 folders are in the paper basket now." after a folder delete. */
+function BasketCounts({ content }: { readonly content: TrashStepContent }) {
+  const { t, formatNumber } = useI18n();
+  const files = t(content.deletedFiles === 1 ? "trash.row.filesOne" : "trash.row.filesOther", {
+    count: formatNumber(content.deletedFiles),
+  });
+  if (content.deletedFolders > 0) {
+    const folders = t(
+      content.deletedFolders === 1 ? "trash.row.foldersOne" : "trash.row.foldersOther",
+      { count: formatNumber(content.deletedFolders) },
+    );
+    return (
+      <p className="chat-trash-step__line">
+        {t("chat.trashStep.inBasketFilesFolders", { files, folders })}
+      </p>
+    );
+  }
+  if (content.deletedFiles > 1) {
+    return <p className="chat-trash-step__line">{t("chat.trashStep.inBasketFiles", { files })}</p>;
+  }
+  return null;
+}
+
+/** What a declined delete or restore asked for, read from the call arguments. */
+function DeclinedBody({ content }: { readonly content: TrashStepContent }) {
+  const { t } = useI18n();
+  let item = null;
+  if (content.action === "restore" && content.ref) {
+    item = <code className="chat-file-approval__path">{content.ref}</code>;
+  } else if (content.fileId !== null) {
+    item = t("chat.approval.files.fileId", { id: content.fileId });
+  } else if (content.path) {
+    item = <PathText path={content.path} />;
+  }
+  if (item === null) {
+    return null;
+  }
+  const key =
+    content.action === "restore" ? "chat.trashStep.declinedRestore" : "chat.trashStep.declinedDelete";
+  return (
+    <div className="chat-trash-step__body">
+      <p className="chat-trash-step__line">
+        <WithSlot text={(slot) => t(key, { item: slot })} slot={item} />
+      </p>
+    </div>
   );
 }
 
@@ -116,6 +165,7 @@ function TrashStepBody({ content }: { readonly content: TrashStepContent }) {
           ) : null}
         </ul>
       ) : null}
+      {content.action === "delete" ? <BasketCounts content={content} /> : null}
       <p className="chat-trash-step__line">
         {content.action === "delete" ? (
           <span className="chat-trash-step__reassure">{t("chat.trashStep.onlyYou")} </span>
@@ -153,7 +203,7 @@ export function TrashStepCard({
   onSelect,
 }: TrashStepCardProps) {
   const { t } = useI18n();
-  const state = trashStepState(meta.status);
+  const state = trashStepState(meta.status, meta.errorCode);
   const content = readTrashStep(meta.arguments, meta.data);
   const badge = trashStepBadge(content, state);
   const detail = meta.detail ?? stringValue(meta.data?.detail);
@@ -178,7 +228,11 @@ export function TrashStepCard({
     .join(" ");
 
   return (
-    <article className={className} aria-busy={state === "working" || undefined}>
+    <article
+      className={className}
+      aria-busy={state === "working" || undefined}
+      data-call-id={callId ?? undefined}
+    >
       <header className="chat-result__head chat-tool-step__head">
         <span className="chat-result__mark" aria-hidden="true">
           <Icon name="paperBasket" size={15} />
@@ -188,6 +242,8 @@ export function TrashStepCard({
           <h3>
             {t(trashStepTitle(content, state), {
               count: String(content.count),
+              name: content.items[0]?.name ?? "",
+              path: content.path ?? "",
             })}
           </h3>
         </div>
@@ -213,6 +269,13 @@ export function TrashStepCard({
         <p className="chat-memory-step__note" role="status">
           <span className="chat-pulse" aria-hidden="true" />
           {t("chat.trashStep.workingNote")}
+        </p>
+      ) : null}
+      {state === "declined" ? <DeclinedBody content={content} /> : null}
+      {state === "declined" ? (
+        <p className="chat-memory-step__note" role="status">
+          <Icon name="info" size={13} />
+          {t("chat.approval.files.declinedNote")}
         </p>
       ) : null}
       {state === "failed" ? (
@@ -241,7 +304,9 @@ export function TrashStepCard({
               </span>
             ) : null}
           </p>
-          {state === "failed" && detail ? <ToolErrorDetail detail={detail} /> : null}
+          {(state === "failed" || state === "declined") && detail ? (
+            <ToolErrorDetail detail={detail} />
+          ) : null}
           <ToolFullRecord raw={meta.rawResult} data={meta.data} />
         </div>
       </details>

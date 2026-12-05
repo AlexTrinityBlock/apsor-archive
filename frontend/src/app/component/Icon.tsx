@@ -36,6 +36,7 @@ export type IconName =
   | "file"
   | "image"
   | "folder"
+  | "move"
   | "branch"
   | "leaf"
   | "database"
@@ -250,6 +251,13 @@ const ICONS: Record<IconName, ReactNode> = {
     </>
   ),
   folder: <path d="M3.5 6.5h6l2 2H20.5v11H3.5z" />,
+  move: (
+    // A folder with an arrow leaving it: a file or folder moved elsewhere.
+    <>
+      <path d="M3.5 6.5h6l2 2H20.5v11H3.5z" />
+      <path d="M8 14h8M13.5 11.5 16 14l-2.5 2.5" />
+    </>
+  ),
   branch: (
     <>
       <circle cx="6.5" cy="5.5" r="2.2" />

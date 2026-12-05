@@ -8,12 +8,14 @@ Two access modes exist:
   ``maintenance_session`` to claim and recover jobs across owners.
 """
 
+import asyncio
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TypeVar
 from uuid import uuid4
 
-from sqlalchemy import Select, and_, exists, func, select, text, update
+from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.knowledge.model.file_model import FileModel
@@ -32,6 +34,8 @@ from app.shared.time import utcnow
 _Row = TypeVar("_Row")
 # Namespace of the per-path writer lock (``lock_path``).
 _PATH_LOCK_SCOPE = "apsor.file_path_write"
+# Namespace of the per-owner file-tree lock (``lock_tree``): moves vs enqueues.
+_TREE_LOCK_SCOPE = "apsor.file_tree_move"
 
 
 @dataclass(frozen=True)
@@ -146,6 +150,86 @@ class IngestJobRepository:
             .with_for_update()
         )
         return (await self.session.execute(statement)).scalar_one_or_none() is not None
+
+    async def lock_tree(self, *, exclusive: bool) -> None:
+        """Hold this owner's file-tree lock shared until the transaction ends.
+
+        Every enqueue holds it shared, a move holds it exclusive
+        (:meth:`try_lock_tree_exclusive`). A move therefore sees every job
+        queued before it, and no job is queued while a move decides.
+        ``exclusive`` waits without a bound; moves use the bounded try instead.
+        """
+        if self.user_id is None:
+            raise ValueError("the file-tree lock is owner-scoped")
+        function = "pg_advisory_xact_lock" if exclusive else "pg_advisory_xact_lock_shared"
+        await self.session.execute(
+            text(f"SELECT {function}(hashtext(:scope), hashtext(:key))"),
+            {"scope": _TREE_LOCK_SCOPE, "key": str(self.user_id)},
+        )
+
+    async def try_lock_tree_exclusive(
+        self,
+        *,
+        timeout_seconds: float,
+        poll_seconds: float = 0.1,
+    ) -> bool:
+        """Take the file-tree lock exclusive within ``timeout_seconds``, or give up.
+
+        It polls ``pg_try_advisory_xact_lock`` instead of waiting in the lock
+        queue: a long shared hold (a large copy into the archive) makes a move
+        report busy after a few seconds, and uploads queued behind a waiting
+        move never stall. Re-taking a lock this transaction holds succeeds.
+        """
+        if self.user_id is None:
+            raise ValueError("the file-tree lock is owner-scoped")
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max(0.0, timeout_seconds)
+        while True:
+            taken = await self.session.execute(
+                text("SELECT pg_try_advisory_xact_lock(hashtext(:scope), hashtext(:key))"),
+                {"scope": _TREE_LOCK_SCOPE, "key": str(self.user_id)},
+            )
+            if taken.scalar_one():
+                return True
+            if loop.time() >= deadline:
+                return False
+            await asyncio.sleep(poll_seconds)
+
+    async def active_paths(
+        self,
+        *,
+        exact: Sequence[str],
+        under: Sequence[str],
+        limit: int,
+    ) -> list[str]:
+        """Paths of this owner's queued or running jobs at or inside the given paths.
+
+        ``exact`` matches a job's path exactly; ``under`` matches a folder
+        and everything below it (an exact prefix test, so ``%`` and ``_`` in
+        names are not wildcards).
+        """
+        if self.user_id is None:
+            raise ValueError("active job paths are owner-scoped")
+        conditions: list[ColumnElement[bool]] = []
+        if exact:
+            conditions.append(FileIngestJobModel.path.in_(list(exact)))
+        for folder in under:
+            conditions.append(FileIngestJobModel.path == folder)
+            conditions.append(func.starts_with(FileIngestJobModel.path, f"{folder.rstrip('/')}/"))
+        if not conditions:
+            return []
+        statement = (
+            select(FileIngestJobModel.path)
+            .where(
+                FileIngestJobModel.user_id == self.user_id,
+                FileIngestJobModel.status.in_(INGEST_ACTIVE_STATUSES),
+                or_(*conditions),
+            )
+            .distinct()
+            .order_by(FileIngestJobModel.path)
+            .limit(limit)
+        )
+        return list((await self.session.execute(statement)).scalars().all())
 
     async def lock_path(self, path: str) -> None:
         """Serialize writers of one owner's path until this transaction ends.
