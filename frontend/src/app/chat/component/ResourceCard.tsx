@@ -2,6 +2,7 @@ import {
   memo,
   Suspense,
   useCallback,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
@@ -20,10 +21,13 @@ import {
 } from "../../viewer/component/viewer-utils";
 import { FileThumbnail } from "../../viewer/component/FileThumbnail";
 import type { ThumbnailInfo } from "../../viewer/component/thumbnail";
+import type { FramedKind } from "../../viewer/component/sandboxed-frame";
 import { resourceHref, type ResourceMeta } from "../types";
 import { livePreviewFor, pageExcerptPreview, type LivePreview } from "../card-preview";
 import { formatPageLabel } from "../../viewer/hook/useChunkPages";
 import { CardLivePreview } from "./CardLivePreview";
+import { InlineFramePreview } from "./InlineFramePreview";
+import { inlineFrameKind } from "../inline-frame";
 import { framedThumbnailStyle } from "./resource-frame";
 
 const RESOURCE_ICONS: Record<ResourceMeta["resourceType"], IconName> = {
@@ -485,6 +489,82 @@ function ResourceThumb({
   return fallback;
 }
 
+/**
+ * A shown HTML or SVG file card: the page rendered by the sandboxed frame,
+ * then the file details as the open control. A frame can never sit inside a
+ * button or link, so this card is a group whose preview and open control are
+ * siblings; the rest of the card behaves like every other file card.
+ */
+function FramedResourceCard({
+  resource,
+  fileId,
+  framedKind,
+  kind,
+  title,
+  info,
+  href,
+  actionLabel,
+  onOpen,
+}: {
+  readonly resource: ResourceMeta;
+  readonly fileId: number;
+  readonly framedKind: FramedKind;
+  readonly kind: ViewerKind | null;
+  readonly title: string;
+  readonly info: ReactNode;
+  readonly href: string | null;
+  readonly actionLabel: string;
+  readonly onOpen?: (resource: ResourceMeta) => void;
+}) {
+  const { t } = useI18n();
+  const open = useMemo(
+    () => (onOpen ? () => onOpen(resource) : undefined),
+    [onOpen, resource],
+  );
+  let trigger: ReactNode;
+  if (open) {
+    trigger = (
+      <button
+        type="button"
+        className="chat-resource__open"
+        onClick={open}
+        aria-label={t("chat.resource.previewAria", { title })}
+        title={t("chat.resource.preview")}
+      >
+        {info}
+      </button>
+    );
+  } else if (href) {
+    trigger = (
+      <Link className="chat-resource__open" to={href} aria-label={actionLabel}>
+        {info}
+      </Link>
+    );
+  } else {
+    trigger = <span className="chat-resource__open is-static">{info}</span>;
+  }
+  return (
+    <div className="chat-resource-row">
+      <div
+        className="chat-resource chat-resource--framed"
+        role="group"
+        aria-label={t("chat.resource.frame.groupAria", { title })}
+      >
+        <div className="chat-resource__preview chat-resource__preview--frame">
+          <InlineFramePreview
+            fileId={fileId}
+            kind={framedKind}
+            fileName={title}
+            fallback={<ResourceThumb resource={resource} kind={kind} />}
+            onOpen={open}
+          />
+        </div>
+        {trigger}
+      </div>
+    </div>
+  );
+}
+
 interface ResourceCardProps {
   readonly resource: ResourceMeta;
   /** When present, the card opens the in-chat preview dialog. */
@@ -498,7 +578,10 @@ interface ResourceCardProps {
  * and CSV/TSV files and workbooks a mini table, when the card carries that
  * preview data; every other kind (and an older card without it) shows its
  * server thumbnail, and images and PDFs also render the original. A file
- * without a thumbnail yet shows the text read_file read, then a type tile. The whole bubble is the preview trigger, so the chat
+ * without a thumbnail yet shows the text read_file read, then a type tile.
+ * An HTML or SVG file renders in the card instead (`FramedResourceCard`),
+ * and there only the details row opens the dialog. Otherwise the whole
+ * bubble is the preview trigger, so the chat
  * transcript never needs to send the reader to another page just to recognise
  * what the agent presented.
  */
@@ -530,6 +613,9 @@ export const ResourceCard = memo(function ResourceCard({
     resource.page === null
       ? null
       : formatPageLabel({ start: resource.page, end: resource.page }, t),
+    resource.version === null
+      ? null
+      : t("chat.resource.version", { version: resource.version }),
   ].filter(
     (item): item is string => item !== null && item.length > 0,
   );
@@ -546,31 +632,53 @@ export const ResourceCard = memo(function ResourceCard({
       ? t("chat.resource.openMemory")
       : t("chat.resource.previewHint");
 
+  const framedKind = inlineFrameKind(resource, kind);
+  const info = (
+    <span className="chat-resource__body">
+      <span className="chat-resource__body-text">
+        <span className="mono-label">
+          {t(PRESENTED_LABEL_KEYS[resource.resourceType])}
+        </span>
+        <span className="chat-resource__title">{title}</span>
+        {preview.length > 0 ? (
+          <span className="chat-resource__excerpt">{preview}</span>
+        ) : null}
+        <span className="chat-resource__meta">
+          {details.length > 0 ? details.join(" · ") : fallbackDetail}
+        </span>
+      </span>
+      {actionable ? (
+        <span className="chat-resource__action" aria-hidden="true">
+          <span>{actionLabel}</span>
+          <Icon name={onOpen ? "maximize" : "arrow-up-right"} size={13} />
+        </span>
+      ) : null}
+    </span>
+  );
+
+  // An HTML or SVG file renders in the card through the sandboxed frame.
+  if (framedKind !== null && resource.resourceId !== null) {
+    return (
+      <FramedResourceCard
+        resource={resource}
+        fileId={resource.resourceId}
+        framedKind={framedKind}
+        kind={kind}
+        title={title}
+        info={info}
+        href={href}
+        actionLabel={actionLabel}
+        onOpen={onOpen}
+      />
+    );
+  }
+
   const body = (
     <>
       <span className="chat-resource__preview">
         <ResourceThumb resource={resource} kind={kind} />
       </span>
-      <span className="chat-resource__body">
-        <span className="chat-resource__body-text">
-          <span className="mono-label">
-            {t(PRESENTED_LABEL_KEYS[resource.resourceType])}
-          </span>
-          <span className="chat-resource__title">{title}</span>
-          {preview.length > 0 ? (
-            <span className="chat-resource__excerpt">{preview}</span>
-          ) : null}
-          <span className="chat-resource__meta">
-            {details.length > 0 ? details.join(" · ") : fallbackDetail}
-          </span>
-        </span>
-        {actionable ? (
-          <span className="chat-resource__action" aria-hidden="true">
-            <span>{actionLabel}</span>
-            <Icon name={onOpen ? "maximize" : "arrow-up-right"} size={13} />
-          </span>
-        ) : null}
-      </span>
+      {info}
     </>
   );
 
