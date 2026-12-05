@@ -76,7 +76,7 @@ def _read_file_definition(companion: bool) -> dict[str, Any]:
 
 
 def test_v31_schema_offers_page_and_keeps_the_v30_arguments() -> None:
-    assert TOOLS_VERSION == "archive-tools-v36"
+    assert TOOLS_VERSION == "archive-tools-v37"
     for companion in (False, True):
         definition = _read_file_definition(companion)
         properties = definition["function"]["parameters"]["properties"]
@@ -197,16 +197,15 @@ def _outcome(
     return outcome, files
 
 
-def test_frozen_conversations_cannot_send_page() -> None:
-    frozen, files = _outcome("archive-tools-v30", {"page": 5})
-    assert frozen.status == "error"
-    assert frozen.data["error_code"] == "invalid_tool_arguments"
-    assert "page is not available" in frozen.content
-    assert files.reads == []
-    # A frozen conversation's ordinary read is untouched.
+def test_older_conversations_can_send_page_too() -> None:
+    # archive-tools-v37: read_file is always the latest, so every conversation
+    # is sent the schema with page and may use it.
+    older, _files = _outcome("archive-tools-v30", {"page": 5})
+    current, _ = _outcome(None, {"page": 5})
+    assert older.status == current.status
+    assert older.content == current.content
     plain, _ = _outcome("archive-tools-v30", {"chunk": 2, "chunk_range": 0})
     assert plain.status == "ok"
-    assert "page" not in parse(plain.content).attrib
     assert plain.data["viewer_url"] == "/viewer/file/9?chunk=2"
 
 

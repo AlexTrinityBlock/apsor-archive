@@ -279,6 +279,13 @@ and RustFS have their own smaller caps. If the worker restarts while it reads
 very large documents, raise the value in `docker-compose.yml` and run the start
 command again.
 
+The Valkey `cache` uses at most 256 MB (`--maxmemory 256mb`) and evicts the
+least recently used keys when it is full (`allkeys-lru`). Besides search
+results it keeps the drawings the librarian renders when it looks at an SVG
+file (one hour each, nothing over 1.5 MB), so an evicted entry only costs a
+new render. Lower the value on a very small machine; the archive keeps working
+with an empty cache.
+
 ### Updating
 
 Make a backup first (see [Backups](cloudflare-tunnel.md#7-backups)). Then pull

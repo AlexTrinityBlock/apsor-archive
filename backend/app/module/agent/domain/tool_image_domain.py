@@ -34,7 +34,25 @@ TOOL_IMAGE_RENDER_VERSION = 1
 TOOL_IMAGE_MIME_TYPE = "image/jpeg"
 TOOL_IMAGE_DATA_KEY = "image_ref"
 
-ImageVariant = Literal["full", "thumbnail"]
+# SVG drawings (read_file with read_image=true) are rendered by the knowledge
+# slice's sandboxed resvg child to PNG; see app.shared.svg_render.
+SVG_RENDER_MIME_TYPE = "image/png"
+# Rendered drawings are cached in the shared Valkey cache (memory fallback) for
+# an hour; a render larger than this is not cached and is drawn again on use.
+SVG_RENDER_CACHE_TTL_SECONDS = 3600
+SVG_RENDER_CACHE_MAX_BYTES = 1_500_000
+# A failed render (parse error, render error, timeout, too large) is
+# remembered briefly, so a pathological file does not cost a render per read.
+SVG_RENDER_FAILURE_TTL_SECONDS = 600
+# What a replayed drawing showed (its bytes, by rendition hash) and which
+# results fell back to the placeholder, so a replay never flips between them.
+SVG_REPLAY_TTL_SECONDS = 24 * 3600
+SVG_REPLAY_PLACEHOLDER_TTL_SECONDS = 7 * 24 * 3600
+# A rendered PNG over this is re-encoded as JPEG within the same budget, so
+# every attached drawing fits the cache cap and the raster read budget.
+SVG_RENDER_MAX_PNG_BYTES = READ_IMAGE_MAX_BYTES
+
+ImageVariant = Literal["full", "thumbnail", "svg"]
 ImageSource = Literal["original", "stored_thumbnail"]
 
 # Notes that replace the image part when it cannot be shown at replay. They are
@@ -94,7 +112,7 @@ class ToolImageRef:
         numbers = [raw.get(key) for key in ("width", "height", "size_bytes")]
         if not (isinstance(file_id, int) and file_id > 0):
             return None
-        if variant not in ("full", "thumbnail") or source not in (
+        if variant not in ("full", "thumbnail", "svg") or source not in (
             "original",
             "stored_thumbnail",
         ):
@@ -152,6 +170,24 @@ def image_data_url(mime_type: str, data: bytes) -> str:
     return f"data:{mime_type};base64,{base64.b64encode(data).decode('ascii')}"
 
 
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_JPEG_SIGNATURE = b"\xff\xd8\xff"
+
+
+def image_mime_type(data: bytes, fallback: str) -> str:
+    """The MIME type of the bytes actually sent, from their signature.
+
+    A replay may return a different encoding than the stored ref recorded
+    (for example a drawing re-encoded as JPEG), so the data URL always names
+    what the bytes are; ``fallback`` covers any other format.
+    """
+    if data.startswith(_PNG_SIGNATURE):
+        return "image/png"
+    if data.startswith(_JPEG_SIGNATURE):
+        return "image/jpeg"
+    return fallback
+
+
 def apply_tool_images(
     entries: Sequence[TranscriptEntry],
     images: Mapping[int, bytes | None],
@@ -178,9 +214,10 @@ def apply_tool_images(
             if data is None:
                 extra = {"type": "text", "text": TOOL_IMAGE_UNAVAILABLE_TEXT}
             else:
+                mime_type = image_mime_type(data, ref.mime_type)
                 extra = {
                     "type": "image_url",
-                    "image_url": {"url": image_data_url(ref.mime_type, data)},
+                    "image_url": {"url": image_data_url(mime_type, data)},
                 }
         messages = [dict(message) for message in entry.messages]
         changed = False
@@ -203,6 +240,13 @@ __all__ = [
     "READ_IMAGE_MAX_BYTES",
     "READ_IMAGE_MAX_EDGE",
     "RENDITIONS",
+    "SVG_RENDER_CACHE_MAX_BYTES",
+    "SVG_RENDER_CACHE_TTL_SECONDS",
+    "SVG_RENDER_FAILURE_TTL_SECONDS",
+    "SVG_RENDER_MAX_PNG_BYTES",
+    "SVG_RENDER_MIME_TYPE",
+    "SVG_REPLAY_PLACEHOLDER_TTL_SECONDS",
+    "SVG_REPLAY_TTL_SECONDS",
     "TOOL_IMAGE_DATA_KEY",
     "TOOL_IMAGE_MIME_TYPE",
     "TOOL_IMAGE_NO_VISION_TEXT",
@@ -214,6 +258,7 @@ __all__ = [
     "ToolImageRef",
     "apply_tool_images",
     "image_data_url",
+    "image_mime_type",
     "is_image_file",
     "tool_image_ref",
 ]

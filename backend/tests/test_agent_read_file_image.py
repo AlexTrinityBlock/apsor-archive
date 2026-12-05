@@ -210,7 +210,7 @@ def test_read_file_new_arguments_validate() -> None:
 
 
 def test_read_file_schema_is_extended_only_in_the_new_tools_version() -> None:
-    assert TOOLS_VERSION == "archive-tools-v36"
+    assert TOOLS_VERSION == "archive-tools-v37"
     names = [item["function"]["name"] for item in tool_definitions()]
     assert "view_image" not in names
     function = next(
@@ -885,17 +885,17 @@ def _read_file_outcome(
     )
 
 
-def test_frozen_conversations_keep_the_text_only_read_file_result() -> None:
+def test_read_file_is_the_latest_in_every_conversation() -> None:
+    # archive-tools-v37: read_file is always the latest, so a conversation
+    # frozen before image reads now gets them too (its schema is the current
+    # one); stored results replay verbatim.
     for arguments in ({}, {"read_image": True}):
         frozen = _read_file_outcome("lighthouse.png", "archive-tools-v25", arguments)
         current = _read_file_outcome("lighthouse.png", "archive-tools-v26", arguments)
         assert frozen.status == current.status == "ok"
-        assert frozen.content.endswith("</file>")
-        assert "image_note" not in frozen.content
-        assert "image_status" not in frozen.data
-        # The current version starts with the very same window bytes.
-        assert current.content.startswith(frozen.content)
-        assert 'status="no_vision"' in current.content
+        assert frozen.content == current.content
+        assert 'status="no_vision"' in frozen.content
+        assert frozen.data["image_status"] == current.data["image_status"]
     text = _read_file_outcome("notes.md", "archive-tools-v26")
     assert text.content.endswith("</file>")
     assert "image_status" not in text.data

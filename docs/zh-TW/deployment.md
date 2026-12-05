@@ -249,6 +249,11 @@ docker compose exec api apsor-archive reset-root-password
 較小的上限。若 worker 在讀取非常大的文件時重新啟動，請在 `docker-compose.yml`
 中調高這個值，再執行一次啟動指令。
 
+Valkey `cache` 最多使用 256 MB（`--maxmemory 256mb`），滿了就淘汰最久未使用
+的鍵（`allkeys-lru`）。除了搜尋結果，它也保存館員查看 SVG 檔案時繪製的圖
+（每張保留一小時，超過 1.5 MB 的不保存），因此被淘汰的項目只是需要重新繪製。
+在記憶體很小的機器上可以調低這個值；快取是空的，檔案庫照樣正常運作。
+
 ### 更新
 
 請先備份（見英文指南的 [Backups](../cloudflare-tunnel.md#7-backups)）。接著拉下新的
