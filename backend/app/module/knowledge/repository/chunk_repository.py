@@ -327,6 +327,8 @@ class ChunkRepository:
                     token_count=chunk.token_count,
                     page_start=chunk.page_start,
                     page_end=chunk.page_end,
+                    char_start=chunk.char_start,
+                    char_end=chunk.char_end,
                     embedding=list(chunk.embedding) if chunk.embedding is not None else None,
                     embedding_model=chunk.embedding_model,
                     is_current=True,
@@ -445,6 +447,37 @@ class ChunkRepository:
             .order_by(ChunkModel.chunk_index)
         )
         return list((await self.session.execute(statement)).scalars().all())
+
+    async def source_contents(self, source_kind: str, source_id: int) -> list[tuple[int, str]]:
+        """Return one source's ``(chunk_index, content)`` pairs in order.
+
+        Only the two columns are read (never a vector), and a staged rebuild
+        row is never one of them, like a chunk window. Used to derive the
+        character ranges of chunks stored before ranges were recorded.
+        """
+        statement = (
+            select(ChunkModel.chunk_index, ChunkModel.content)
+            .where(
+                ChunkModel.user_id == self.user_id,
+                ChunkModel.source_kind == source_kind,
+                ChunkModel.source_id == source_id,
+                ChunkModel.rebuild_job_id.is_(None),
+            )
+            .order_by(ChunkModel.chunk_index, ChunkModel.id)
+        )
+        rows = (await self.session.execute(statement)).all()
+        return [(int(index), str(content)) for index, content in rows]
+
+    async def max_char_end(self, source_kind: str, source_id: int) -> int | None:
+        """The largest stored ``char_end`` of one source: its text's length."""
+        statement = select(func.max(ChunkModel.char_end)).where(
+            ChunkModel.user_id == self.user_id,
+            ChunkModel.source_kind == source_kind,
+            ChunkModel.source_id == source_id,
+            ChunkModel.rebuild_job_id.is_(None),
+        )
+        value = (await self.session.execute(statement)).scalar_one_or_none()
+        return int(value) if value is not None else None
 
     async def locate_page(
         self,

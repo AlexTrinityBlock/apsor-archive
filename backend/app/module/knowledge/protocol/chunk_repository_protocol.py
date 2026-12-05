@@ -109,6 +109,10 @@ class ChunkRepositoryProtocol(Protocol):
 
     async def get_ngram_frequencies(self, chunk_id: int) -> dict[str, int]: ...
 
+    async def source_contents(self, source_kind: str, source_id: int) -> list[tuple[int, str]]: ...
+
+    async def max_char_end(self, source_kind: str, source_id: int) -> int | None: ...
+
     async def get_chunk_window(
         self,
         source_kind: str,

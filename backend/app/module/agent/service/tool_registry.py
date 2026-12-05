@@ -8,8 +8,9 @@ react and the UI can render a diagnostic card.
 import logging
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -129,6 +130,7 @@ from app.module.knowledge.exception.domain_error import (
     TextEditNoMatchError,
 )
 from app.module.knowledge.schema.file_schema import (
+    ChunkSchema,
     FileCardPreviewSchema,
     FilePageLocationSchema,
     FileSchema,
@@ -1028,11 +1030,20 @@ async def _read_file_body(
             chunk=args.chunk,
             chunk_range=args.chunk_range,
         )
+    overlaps = _window_overlaps(result.chunks)
     chunks = [
         _open(
             "chunk",
             {
                 "index": item.chunk,
+                "range": chunk_position(
+                    item.chunk,
+                    result.total_chunks,
+                    item.char_start,
+                    item.char_end,
+                    result.total_chars,
+                    overlap=overlaps.get(item.chunk),
+                ),
                 "chars": item.char_count,
                 "tokens": item.token_count,
                 **(page_attributes(item.page_start, item.page_end) if pages else {}),
@@ -1050,12 +1061,15 @@ async def _read_file_body(
                 "path": result.raw_file_path,
                 "name": result.file_name,
                 "total_chunks": result.total_chunks,
+                "total_chars": result.total_chars,
                 "chunk_start": result.chunk_start,
                 "chunk_end": result.chunk_end,
                 # Only a page read (archive-tools-v31) renders it.
                 "page": args.page,
+                **_unindexed_attribute(result.indexed),
             },
         )
+        + _range_note(result.total_chunks, result.total_chars)
         + "".join(chunks)
         + _close("file")
     )
@@ -1064,6 +1078,8 @@ async def _read_file_body(
         "raw_file_path": result.raw_file_path,
         "file_name": result.file_name,
         "total_chunks": result.total_chunks,
+        "total_chars": result.total_chars,
+        "indexed": result.indexed,
         "chunk_start": result.chunk_start,
         "chunk_end": result.chunk_end,
         "page": args.page,
@@ -1071,6 +1087,8 @@ async def _read_file_body(
         "chunks": [
             {
                 "chunk": item.chunk,
+                "char_start": item.char_start,
+                "char_end": item.char_end,
                 "char_count": item.char_count,
                 "token_count": item.token_count,
                 "excerpt": _excerpt(item.content),
@@ -1105,6 +1123,39 @@ async def _read_file_body(
     if ref is not None:
         data[TOOL_IMAGE_DATA_KEY] = ref.to_data()
     return content, data, file
+
+
+# One line before the chunks of a multi-chunk file whose ranges are known.
+CHUNK_RANGE_NOTE = (
+    "Neighbouring chunks overlap: each chunk starts by repeating the end of the "
+    "one before it, so their character ranges overlap. No text is duplicated or "
+    "missing; the next unread text starts where the last range you read ends."
+)
+
+
+def _range_note(total_chunks: int, total_chars: int | None) -> str:
+    if total_chunks < 2 or total_chars is None:
+        return ""
+    return _open("range_note") + xml_text(CHUNK_RANGE_NOTE) + _close("range_note")
+
+
+def _window_overlaps(chunks: Sequence[ChunkSchema]) -> dict[int, int]:
+    """How many characters each chunk shares with the window's previous chunk."""
+    overlaps: dict[int, int] = {}
+    for previous, current in pairwise(chunks):
+        if (
+            current.chunk == previous.chunk + 1
+            and previous.char_end is not None
+            and current.char_start is not None
+            and previous.char_end > current.char_start
+        ):
+            overlaps[current.chunk] = previous.char_end - current.char_start
+    return overlaps
+
+
+def _unindexed_attribute(indexed: bool) -> dict[str, str]:
+    """``indexed="false"`` when the chunks were cut now from text not yet indexed."""
+    return {} if indexed else {"indexed": _xml_bool(False)}
 
 
 async def _page_missing(
@@ -1236,6 +1287,13 @@ async def _grep_file(
             "match",
             {
                 "chunk": hit.chunk,
+                "range": chunk_position(
+                    hit.chunk,
+                    result.total_chunks,
+                    hit.char_start,
+                    hit.char_end,
+                    result.total_chars,
+                ),
                 "count": hit.match_count,
                 **(page_attributes(hit.page_start, hit.page_end) if pages else {}),
             },
@@ -1261,12 +1319,15 @@ async def _grep_file(
                 "path": result.raw_file_path,
                 "name": result.file_name,
                 "total_chunks": result.total_chunks,
+                "total_chars": result.total_chars,
                 "query": result.query,
                 "terms": len(result.terms),
                 "matches": len(result.matches),
                 "has_more": _xml_bool(result.has_more),
+                **_unindexed_attribute(result.indexed),
             },
         )
+        + _range_note(result.total_chunks, result.total_chars)
         + body
         + _open("grep_hint")
         + xml_text(hint)
@@ -1278,6 +1339,8 @@ async def _grep_file(
         "raw_file_path": result.raw_file_path,
         "file_name": result.file_name,
         "total_chunks": result.total_chunks,
+        "total_chars": result.total_chars,
+        "indexed": result.indexed,
         "grep": result.query,
         "terms": result.terms,
         "has_more": result.has_more,
@@ -1285,6 +1348,8 @@ async def _grep_file(
         "matches": [
             {
                 "chunk": hit.chunk,
+                "char_start": hit.char_start,
+                "char_end": hit.char_end,
                 "match_count": hit.match_count,
                 "terms": hit.terms,
                 "excerpt": _excerpt(hit.snippet),
@@ -2611,6 +2676,34 @@ def page_attributes(page_start: int | None, page_end: int | None) -> dict[str, o
     if page_start == page_end:
         return {"page": page_start}
     return {"pages": f"{page_start}-{page_end}"}
+
+
+def chunk_position(
+    chunk: int,
+    total_chunks: int,
+    char_start: int | None,
+    char_end: int | None,
+    total_chars: int | None,
+    *,
+    overlap: int | None = None,
+) -> str:
+    """Where a read_file chunk sits: ``chunk 3/12 · chars 4,001–6,000 of 23,456``.
+
+    ``char_start``/``char_end`` are the chunk's half-open 0-based range of the
+    file's text; it is shown 1-based and inclusive. ``overlap`` is how many
+    characters it shares with the previous chunk, when that chunk is in the
+    same window. Without a known range only the chunk number out of the total
+    is shown.
+    """
+    position = f"chunk {chunk}/{total_chunks}"
+    if char_start is None or char_end is None:
+        return position
+    position += f" · chars {char_start + 1:,}–{char_end:,}"
+    if total_chars is not None:
+        position += f" of {total_chars:,}"
+    if overlap:
+        position += f" (overlaps the previous chunk by {overlap:,} chars)"
+    return position
 
 
 def _memory_viewer_url(memory_id: int) -> str:

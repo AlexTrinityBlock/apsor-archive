@@ -471,6 +471,7 @@ async def build_file_service(
         # Tests may inject ``app.state.thumbnail_renderer`` as an offline seam.
         thumbnail_renderer=getattr(state, "thumbnail_renderer", None),
         contextualizer=contextualizer,
+        ingest_job_repository=IngestJobRepository(session, user_id),
     )
 
 

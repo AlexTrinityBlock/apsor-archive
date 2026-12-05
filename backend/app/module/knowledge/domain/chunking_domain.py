@@ -10,9 +10,17 @@ with the measured tail of the previous one.
 ``reassemble_chunks`` is the inverse used by the index rebuild: it rebuilds a
 file's text from its stored chunks by removing the overlap they were built
 with, so re-chunking never has to re-extract the original.
+
+``chunk_char_spans`` places each chunk in the text it was cut from: the
+half-open ``[start, end)`` character range of the normalized text, so a reader
+can say "chunk 3/12, chars 4,001-6,000 of 23,456". A chunk only drops and
+re-joins whitespace, so its non-whitespace characters are one contiguous run
+of the text's non-whitespace characters; the range runs from its first to its
+last non-whitespace character.
 """
 
 import re
+from bisect import bisect_right
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -26,6 +34,7 @@ ChunkUnit = Literal["chars", "tokens"]
 
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?;])(?=\s|$)|(?<=[。！？；])|(?<=[\n])")
 _PARAGRAPH_BREAK = re.compile(r"\n\s*\n+")
+_NON_SPACE = re.compile(r"\S+")
 # The shortest overlap the reassembly fallback trusts when the exact expected
 # prefix is missing; shorter matches are too likely to be coincidence.
 _MIN_FALLBACK_OVERLAP = 16
@@ -46,6 +55,11 @@ class ChunkDraft(BaseModel):
     # be located (see ``page_span_domain``).
     page_start: int | None = None
     page_end: int | None = None
+    # The half-open ``[char_start, char_end)`` range of the normalized text
+    # (``normalize_document_text``) this chunk covers; both ``None`` when it is
+    # unknown (a chunk that is not cut from one document text).
+    char_start: int | None = None
+    char_end: int | None = None
 
 
 @dataclass(frozen=True)
@@ -108,14 +122,32 @@ def _sentences(text: str) -> list[str]:
 
 
 def _split_long_unit(value: str, size: int, measure: ChunkMeasure) -> list[str]:
+    """Cut a unit longer than ``size`` into consecutive ``size`` pieces and a rest.
+
+    This is ``measure.head`` applied repeatedly to what remains, computed in
+    one pass: the value is measured once instead of once per piece, so a very
+    long single line (minified HTML, SVG, or JSON) is cut in linear time. The
+    token pattern has no look-behind and ``finditer`` resumes at the previous
+    match's end, so the tokens of a remainder that starts at a token boundary
+    are exactly the remaining tokens of the whole value: the pieces are the
+    ones the repeated cut produces.
+    """
     pieces: list[str] = []
-    remaining = value
-    while measure.of(remaining) > size:
-        head = measure.head(remaining, size)
-        pieces.append(head)
-        remaining = remaining[len(head) :]
-    if remaining:
-        pieces.append(remaining)
+    start = 0
+    if measure.unit == "chars":
+        while len(value) - start > size:
+            pieces.append(value[start : start + size])
+            start += size
+    else:
+        spans = token_spans(value)
+        index = 0
+        while len(spans) - index > size:
+            end = spans[index + size - 1][1]
+            pieces.append(value[start:end])
+            start = end
+            index += size
+    if start < len(value):
+        pieces.append(value[start:])
     return pieces
 
 
@@ -191,22 +223,105 @@ def chunk_text(
     if on_progress is not None:
         on_progress(0, total)
 
+    kept = [cleaned for cleaned in (content.strip() for content in raw_chunks) if len(cleaned) >= 2]
+    spans = chunk_char_spans(normalized, kept, unit=unit, overlap=overlap)
     drafts: list[ChunkDraft] = []
-    for content in raw_chunks:
-        cleaned = content.strip()
-        if len(cleaned) < 2:
-            continue
+    for cleaned, span in zip(kept, spans, strict=True):
         drafts.append(
             ChunkDraft(
                 index=len(drafts) + 1,
                 content=cleaned,
                 char_count=len(cleaned),
                 token_count=count_terms(cleaned),
+                char_start=span[0] if span is not None else None,
+                char_end=span[1] if span is not None else None,
             )
         )
         if on_progress is not None:
             on_progress(len(drafts), total)
     return drafts
+
+
+def _compact(value: str) -> str:
+    return "".join(_NON_SPACE.findall(value))
+
+
+def chunk_char_spans(
+    text: str,
+    contents: Sequence[str],
+    *,
+    unit: ChunkUnit | None = None,
+    overlap: int | None = None,
+) -> list[tuple[int, int] | None]:
+    """Return each chunk's half-open character range in ``text``, in order.
+
+    ``text`` is the normalized text the chunks were cut from (or, for stored
+    chunks, the text ``reassemble_chunks`` rebuilds from them). Positions are
+    found on the text with its whitespace removed, where every chunk is one
+    contiguous run. With the profile the chunks were built with, a chunk that
+    starts with the measured tail of the previous one is placed exactly where
+    that overlap begins; otherwise it is the first match after the previous
+    chunk's start. A chunk that cannot be found gets ``None``. The result is a
+    pure function of its arguments, so the same text and chunks always give
+    the same ranges.
+    """
+    runs = [(match.start(), match.end()) for match in _NON_SPACE.finditer(text)]
+    if not runs:
+        return [None for _content in contents]
+    compact = "".join(text[start:end] for start, end in runs)
+    # Compact offset at the start of each run, for compact -> text positions.
+    offsets: list[int] = []
+    total = 0
+    for start, end in runs:
+        offsets.append(total)
+        total += end - start
+
+    def to_text(position: int) -> int:
+        run = bisect_right(offsets, position) - 1
+        return runs[run][0] + (position - offsets[run])
+
+    measure = measure_for(unit) if unit is not None else None
+    spans: list[tuple[int, int] | None] = []
+    cursor = 0
+    previous: tuple[str, int] | None = None
+    for content in contents:
+        needle = _compact(content)
+        if not needle:
+            spans.append(None)
+            continue
+        position = -1
+        if measure is not None and overlap is not None:
+            expected_start = _expected_start(content, previous, measure, overlap)
+            if expected_start is not None and compact.startswith(needle, expected_start):
+                position = expected_start
+        if position < 0:
+            position = compact.find(needle, cursor)
+        if position < 0:
+            spans.append(None)
+            continue
+        end = position + len(needle)
+        spans.append((to_text(position), to_text(end - 1) + 1))
+        cursor = position + 1
+        previous = (content, end)
+    return spans
+
+
+def _expected_start(
+    content: str,
+    previous: tuple[str, int] | None,
+    measure: ChunkMeasure,
+    overlap: int,
+) -> int | None:
+    """Where a chunk starts if it repeats exactly the tail of the previous one."""
+    if previous is None:
+        return 0
+    previous_content, previous_end = previous
+    expected = measure.tail(previous_content, overlap)
+    if not expected:
+        return previous_end
+    if not content.startswith(expected):
+        return None
+    return previous_end - len(_compact(expected))
 
 
 def _longest_overlap(merged: str, content: str, limit: int) -> int:
@@ -276,6 +391,7 @@ __all__ = [
     "ChunkDraft",
     "ChunkMeasure",
     "ChunkUnit",
+    "chunk_char_spans",
     "chunk_text",
     "measure_for",
     "normalize_document_text",

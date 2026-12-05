@@ -236,6 +236,28 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
   text** (the default, the whole file) and **Citations** (the passage the
   agent cited).
 
+Every `read_file` chunk window, page window, and grep match says where it is:
+each `<chunk>` and `<match>` carries a `range` such as
+`chunk 3/12 · chars 4,001–6,000 of 23,456`, the chunk's number out of the
+file's chunks and its characters in the file's text (1-based, inclusive), and
+the result header carries `total_chars`. Neighbouring chunks overlap (each
+repeats the end of the one before), so their ranges overlap; inside one window
+a chunk says by how many characters it overlaps the previous one, and a
+one-line `<range_note>` says that no text is duplicated or missing. New and
+re-indexed chunks store their range (`chunk.char_start` / `chunk.char_end`);
+for chunks indexed earlier it is derived from the file's own stored chunks, so
+their text and numbering read exactly as before.
+
+`read_file` always reads a file's latest text. When the index does not hold it
+yet, because an upload or text job for the file's path is still queued or
+running (for example right after `text_edit` returned `status="indexing"`) or a
+text file has no chunks, the text is chunked on the spot with the indexer's own
+rules and the active index profile (unit, size, and overlap), so the chunk
+numbers and ranges are the ones indexing will store. Such a result says
+`indexed="false"`. Chunking is by size, never by lines, so a single very long
+line of minified HTML, SVG, or JSON is read in chunks like any other text.
+Binary files without extracted text keep their earlier behaviour.
+
 An image is sent only when the assigned chat model can see images. The model
 catalog decides for a known model; an unknown model counts as able to see images
 only on an Anthropic endpoint, and root can override this per chat endpoint

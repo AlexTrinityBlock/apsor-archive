@@ -137,6 +137,14 @@ class ChunkModel(Base):
             "AND page_start >= 1 AND page_start <= page_end)",
             name="page_range_valid",
         ),
+        # Characters are a pair too: both NULL (unknown, e.g. chunks stored
+        # before ranges were recorded) or a half-open range of the text.
+        CheckConstraint(
+            "(char_start IS NULL AND char_end IS NULL) OR "
+            "(char_start IS NOT NULL AND char_end IS NOT NULL "
+            "AND char_start >= 0 AND char_start < char_end)",
+            name="char_range_valid",
+        ),
         CheckConstraint("char_count >= 0", name="char_count_non_negative"),
         CheckConstraint("token_count >= 0", name="token_count_non_negative"),
         CheckConstraint(
@@ -172,6 +180,12 @@ class ChunkModel(Base):
     # pages and for chunks whose position could not be located.
     page_start: Mapped[int | None] = mapped_column(Integer, nullable=True)
     page_end: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The half-open ``[char_start, char_end)`` range of the file's normalized
+    # text this chunk covers (``chunking_domain.chunk_char_spans``). NULL for
+    # chunks written before ranges were recorded; read_file then derives the
+    # range from the file's stored chunks.
+    char_start: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    char_end: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # BM25 document length: the index terms of the lexical representation
     # (context plus content when a context exists).
     token_count: Mapped[int] = mapped_column(Integer, nullable=False)

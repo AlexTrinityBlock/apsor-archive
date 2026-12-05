@@ -327,6 +327,10 @@ class ChunkSchema(BaseModel):
     # Word) the chunk's text came from; NULL when unknown.
     page_start: int | None = None
     page_end: int | None = None
+    # The half-open ``[char_start, char_end)`` range of the file's text this
+    # chunk covers (0-based); NULL when unknown.
+    char_start: int | None = None
+    char_end: int | None = None
 
 
 class ChunkGrepHitSchema(BaseModel):
@@ -342,6 +346,10 @@ class ChunkGrepHitSchema(BaseModel):
     # Word) the chunk's text came from; NULL when unknown.
     page_start: int | None = None
     page_end: int | None = None
+    # The half-open ``[char_start, char_end)`` range of the file's text this
+    # chunk covers (0-based); NULL when unknown.
+    char_start: int | None = None
+    char_end: int | None = None
 
 
 class FileGrepSchema(BaseModel):
@@ -357,6 +365,14 @@ class FileGrepSchema(BaseModel):
     terms: list[str]
     matches: list[ChunkGrepHitSchema]
     has_more: bool
+    # The length in characters of the text the chunks were cut from; NULL
+    # when unknown.
+    total_chars: int | None = None
+    # False when the chunks were cut just now from the file's latest text
+    # because the index does not hold that text yet (an ingestion still
+    # running, or a text file without stored chunks). The numbering is the
+    # one the indexer will store.
+    indexed: bool = True
 
 
 class FileChunksSchema(BaseModel):
@@ -372,6 +388,14 @@ class FileChunksSchema(BaseModel):
     chunk_start: int
     chunk_end: int
     chunks: list[ChunkSchema]
+    # The length in characters of the text the chunks were cut from; NULL
+    # when unknown.
+    total_chars: int | None = None
+    # False when the chunks were cut just now from the file's latest text
+    # because the index does not hold that text yet (an ingestion still
+    # running, or a text file without stored chunks). The numbering is the
+    # one the indexer will store.
+    indexed: bool = True
 
 
 class FilePageLocationSchema(BaseModel):

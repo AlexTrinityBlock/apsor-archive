@@ -35,8 +35,15 @@ from app.module.knowledge.domain.card_preview_domain import (
     TablePreview,
     card_preview_kind,
 )
+from app.module.knowledge.domain.chunk_range_domain import (
+    CharRange,
+    derive_char_ranges,
+    drafts_total_chars,
+    grep_drafts,
+)
 from app.module.knowledge.domain.chunking_domain import (
     ChunkDraft,
+    chunk_text,
     reassemble_chunks,
 )
 from app.module.knowledge.domain.file_index_domain import (
@@ -125,6 +132,11 @@ from app.module.knowledge.model.file_thumbnail_model import (
     THUMBNAIL_STATUS_READY,
 )
 from app.module.knowledge.model.folder_model import FolderModel
+from app.module.knowledge.model.ingest_job_model import (
+    INGEST_SOURCE_TEXT,
+    INGEST_SOURCE_UPLOAD,
+    FileIngestJobModel,
+)
 from app.module.knowledge.protocol.cache_protocol import CacheProtocol
 from app.module.knowledge.protocol.chat_usage_quota_protocol import (
     ChatUsageQuotaProtocol,
@@ -144,6 +156,7 @@ from app.module.knowledge.protocol.vision_extractor_protocol import (
     DocumentAnalysis,
     VisionExtractorProtocol,
 )
+from app.module.knowledge.repository.ingest_job_repository import IngestJobRepository
 from app.module.knowledge.schema.file_schema import (
     ChunkGrepHitSchema,
     ChunkSchema,
@@ -308,16 +321,48 @@ def _grep_hit_schema(
     row: ChunkModel,
     terms: list[str],
     snippet_chars: int,
+    char_range: CharRange | None = None,
 ) -> ChunkGrepHitSchema:
     snippet, count, hit_terms = grep_hit(row.content, terms, snippet_chars)
     return ChunkGrepHitSchema(
         chunk=row.chunk_index,
         page_start=row.page_start,
         page_end=row.page_end,
+        char_start=_range_start(char_range),
+        char_end=_range_end(char_range),
         snippet=snippet,
         match_count=count,
         terms=hit_terms,
     )
+
+
+def _draft_grep_hit_schema(
+    draft: ChunkDraft,
+    terms: list[str],
+    snippet_chars: int,
+) -> ChunkGrepHitSchema:
+    snippet, count, hit_terms = grep_hit(draft.content, terms, snippet_chars)
+    return ChunkGrepHitSchema(
+        chunk=draft.index,
+        char_start=draft.char_start,
+        char_end=draft.char_end,
+        snippet=snippet,
+        match_count=count,
+        terms=hit_terms,
+    )
+
+
+def _range_start(char_range: CharRange | None) -> int | None:
+    return char_range[0] if char_range is not None else None
+
+
+def _range_end(char_range: CharRange | None) -> int | None:
+    return char_range[1] if char_range is not None else None
+
+
+def _check_chunk(chunk: int, total: int) -> None:
+    if chunk > total:
+        raise InvalidChunkWindowError(f"chunk {chunk} exceeds the file's {total} chunks.")
 
 
 class FileService:
@@ -350,8 +395,12 @@ class FileService:
         thumbnail_repository: FileThumbnailRepositoryProtocol | None = None,
         thumbnail_renderer: ThumbnailRenderer | None = None,
         contextualizer: ChunkContextualizer | None = None,
+        ingest_job_repository: IngestJobRepository | None = None,
     ) -> None:
         self.contextualizer = contextualizer
+        # Finds a queued or running job whose text is newer than the index,
+        # so read_file serves it; ``None`` reads the index only.
+        self.ingest_job_repository = ingest_job_repository
         self.user_id = user_id
         self.file_repository = file_repository
         self.folder_repository = folder_repository
@@ -2474,7 +2523,10 @@ class FileService:
 
         The window is ``chunk`` with ``chunk_range`` chunks on each side, or,
         with ``from_chunk`` (a page read), ``chunk`` and the ``chunk_range``
-        chunks after it, so the window opens on that chunk.
+        chunks after it, so the window opens on that chunk. Each chunk carries
+        its character range in the file's text, and the result the text's
+        length. When the index does not hold the file's latest text yet, the
+        window is cut from that text now (``_unindexed_chunks``).
         """
         if chunk < 1:
             raise InvalidChunkWindowError("chunk must be at least 1.")
@@ -2483,12 +2535,12 @@ class FileService:
         file = await self.file_repository.get_by_id(file_id)
         if file is None:
             raise await self._missing_file(file_id)
+        drafts = await self._unindexed_chunks(file)
+        if drafts is not None:
+            return self._draft_window(file, drafts, chunk, chunk_range, from_chunk)
         if file.total_chunks == 0:
             raise InvalidChunkWindowError("This file has no chunks.")
-        if chunk > file.total_chunks:
-            raise InvalidChunkWindowError(
-                f"chunk {chunk} exceeds the file's {file.total_chunks} chunks."
-            )
+        _check_chunk(chunk, file.total_chunks)
         start = chunk if from_chunk else max(1, chunk - chunk_range)
         end = min(file.total_chunks, chunk + chunk_range)
         chunks = await self.chunk_repository.get_chunk_window(
@@ -2497,6 +2549,12 @@ class FileService:
             start,
             end,
         )
+        if not chunks:
+            # The row promises chunks the index does not hold: read its text.
+            drafts = await self._original_text_chunks(file)
+            if drafts is not None:
+                return self._draft_window(file, drafts, chunk, chunk_range, from_chunk)
+        ranges, total_chars = await self._char_ranges(file, chunks)
         return FileChunksSchema(
             file_id=file.id,
             raw_file_path=file.raw_file_path,
@@ -2505,6 +2563,7 @@ class FileService:
             total_chunks=file.total_chunks,
             chunk_start=start,
             chunk_end=end,
+            total_chars=total_chars,
             chunks=[
                 ChunkSchema(
                     chunk=item.chunk_index,
@@ -2514,22 +2573,186 @@ class FileService:
                     is_current=item.is_current,
                     page_start=item.page_start,
                     page_end=item.page_end,
+                    char_start=_range_start(ranges.get(item.chunk_index)),
+                    char_end=_range_end(ranges.get(item.chunk_index)),
                 )
                 for item in chunks
             ],
         )
 
+    def _draft_window(
+        self,
+        file: FileModel,
+        drafts: Sequence[ChunkDraft],
+        chunk: int,
+        chunk_range: int,
+        from_chunk: bool,
+    ) -> FileChunksSchema:
+        """A chunk window over chunks cut on the fly from the file's latest text."""
+        if not drafts:
+            raise InvalidChunkWindowError("This file has no chunks.")
+        total = len(drafts)
+        _check_chunk(chunk, total)
+        start = chunk if from_chunk else max(1, chunk - chunk_range)
+        end = min(total, chunk + chunk_range)
+        return FileChunksSchema(
+            file_id=file.id,
+            raw_file_path=file.raw_file_path,
+            file_name=file.file_name,
+            update_time=file.updated_at,
+            total_chunks=total,
+            chunk_start=start,
+            chunk_end=end,
+            total_chars=drafts_total_chars(drafts),
+            indexed=False,
+            chunks=[
+                ChunkSchema(
+                    chunk=draft.index,
+                    content=draft.content,
+                    char_count=draft.char_count,
+                    token_count=draft.token_count,
+                    is_current=True,
+                    char_start=draft.char_start,
+                    char_end=draft.char_end,
+                )
+                for draft in drafts[start - 1 : end]
+            ],
+        )
+
+    async def _char_ranges(
+        self,
+        file: FileModel,
+        chunks: Sequence[ChunkModel],
+    ) -> tuple[dict[int, CharRange], int | None]:
+        """The character ranges of stored chunks and the length of the file's text.
+
+        Chunks indexed with ranges read them and one aggregate; older chunks
+        derive them from the file's stored chunk contents (never a vector).
+        """
+        if not chunks:
+            return {}, None
+        if all(item.char_start is not None and item.char_end is not None for item in chunks):
+            total = await self.chunk_repository.max_char_end(SOURCE_FILE, file.id)
+            if total is not None:
+                return {
+                    item.chunk_index: (cast(int, item.char_start), cast(int, item.char_end))
+                    for item in chunks
+                }, total
+        contents = await self.chunk_repository.source_contents(SOURCE_FILE, file.id)
+        return cast(
+            tuple[dict[int, CharRange], int | None],
+            await self._run_cpu(derive_char_ranges, contents, file.chunk_profile),
+        )
+
+    async def _unindexed_chunks(self, file: FileModel) -> list[ChunkDraft] | None:
+        """The file's latest text chunked now, when the index does not hold it yet.
+
+        That is the text of a queued or running upload or text job for the
+        file's path (``text_edit`` may return before the worker indexes, and
+        the next read must see the new text), or, for a text file without
+        chunks, its stored original. The chunks are cut by the indexer's own
+        rules and profile, so their numbers are the ones the index will store.
+        ``None`` means the stored chunks are the latest text, or the file is
+        not a text file.
+        """
+        if file.deleted_at is not None:
+            return None
+        job = await self._pending_text_job(file)
+        if job is not None:
+            data = await self._read_whole_object(
+                cast(str, job.storage_key),
+                backend=job.storage_backend,
+                file_id=file.id,
+            )
+            return None if data is None else await self._text_chunks(data)
+        if file.total_chunks == 0:
+            return await self._original_text_chunks(file)
+        return None
+
+    async def _pending_text_job(self, file: FileModel) -> FileIngestJobModel | None:
+        """An active text or upload job whose text will replace this version."""
+        jobs = self.ingest_job_repository
+        if jobs is None or file.deleted_at is not None:
+            return None
+        if extension(file.raw_file_path) not in TEXT_EXTENSIONS:
+            return None
+        job = await jobs.active_for_path(file.raw_file_path)
+        if (
+            job is None
+            or job.source_kind not in (INGEST_SOURCE_TEXT, INGEST_SOURCE_UPLOAD)
+            or not job.storage_key
+            or extension(job.path) not in TEXT_EXTENSIONS
+            # The job replaces the current version, or is staging this row.
+            or not (file.is_current or job.file_id == file.id)
+        ):
+            return None
+        return job
+
+    async def _original_text_chunks(self, file: FileModel) -> list[ChunkDraft] | None:
+        """A text file's stored original chunked now; ``None`` for other files."""
+        if file.extension not in TEXT_EXTENSIONS or not file.storage_key:
+            return None
+        data = await self._read_whole_object(
+            file.storage_key,
+            backend=file.storage_backend,
+            file_id=file.id,
+        )
+        return None if data is None else await self._text_chunks(data)
+
+    async def _text_chunks(self, data: bytes) -> list[ChunkDraft] | None:
+        """Decode and chunk text exactly as the indexer does for a text file."""
+        try:
+            text = await self._run_cpu(self._decode_text, data)
+        except EmptyContentError:
+            return None
+        return await self._run_cpu(
+            chunk_text,
+            text,
+            size=self.index_profile.chunk_size,
+            overlap=self.index_profile.chunk_overlap,
+            unit=self.index_profile.chunk_unit,
+        )
+
+    async def _read_whole_object(
+        self,
+        key: str,
+        *,
+        backend: str | None,
+        file_id: int,
+    ) -> bytes | None:
+        """A stored object's bytes; ``None`` when it is larger than an upload may be."""
+        stream = await self._storage_open(key, backend=backend, file_id=file_id)
+        if stream.total_size > self.max_upload_bytes:
+            await stream.aclose()
+            return None
+        buffer = bytearray()
+        async with aclosing(self._mapped_chunks(stream, file_id)) as chunks:
+            async for piece in chunks:
+                buffer.extend(piece)
+                if len(buffer) > self.max_upload_bytes:
+                    return None
+        return bytes(buffer)
+
     async def locate_page(self, file_id: int, page: int) -> FilePageLocationSchema:
         """Find the first chunk of one owned file that covers ``page``.
 
         ``page`` is 1-based in the original document (PDF page, PPTX slide,
-        DOCX page as Word last laid it out).
+        DOCX page as Word last laid it out). Text that replaces the file but is
+        not indexed yet has no pages.
         """
         if page < 1:
             raise InvalidChunkWindowError("page must be at least 1.")
         file = await self.file_repository.get_by_id(file_id)
         if file is None:
             raise FileRecordNotFoundError(file_id)
+        if await self._pending_text_job(file) is not None:
+            return FilePageLocationSchema(
+                file_id=file.id,
+                page=page,
+                chunk=None,
+                first_page=None,
+                last_page=None,
+            )
         location = await self.chunk_repository.locate_page(SOURCE_FILE, file_id, page)
         return FilePageLocationSchema(
             file_id=file.id,
@@ -2553,6 +2776,8 @@ class FileService:
         double-quoted phrases, at most eight). Matching is a case-insensitive
         literal substring test in PostgreSQL (escaped ILIKE, OR'd). ``limit +
         1`` rows are read so ``has_more`` is exact without counting every match.
+        Text the index does not hold yet is chunked now and searched with the
+        same literal rule.
         """
         terms = parse_grep_terms(query)
         if not terms:
@@ -2562,14 +2787,35 @@ class FileService:
         file = await self.file_repository.get_by_id(file_id)
         if file is None:
             raise FileRecordNotFoundError(file_id)
+        drafts = await self._unindexed_chunks(file)
+        if drafts is not None:
+            found = grep_drafts(drafts, terms)
+            return FileGrepSchema(
+                file_id=file.id,
+                raw_file_path=file.raw_file_path,
+                file_name=file.file_name,
+                total_chunks=len(drafts),
+                query=query.strip(),
+                terms=terms,
+                matches=[
+                    _draft_grep_hit_schema(draft, terms, snippet_chars) for draft in found[:limit]
+                ],
+                has_more=len(found) > limit,
+                total_chars=drafts_total_chars(drafts),
+                indexed=False,
+            )
         rows = await self.chunk_repository.grep_source(
             SOURCE_FILE,
             file_id,
             terms,
             limit=limit + 1,
         )
+        if rows:
+            ranges, total_chars = await self._char_ranges(file, rows[:limit])
+        else:
+            ranges, total_chars = {}, await self.chunk_repository.max_char_end(SOURCE_FILE, file.id)
         hits = [
-            _grep_hit_schema(row, terms, snippet_chars)
+            _grep_hit_schema(row, terms, snippet_chars, ranges.get(row.chunk_index))
             for row in rows[:limit]
         ]
         return FileGrepSchema(
@@ -2581,6 +2827,7 @@ class FileService:
             terms=terms,
             matches=hits,
             has_more=len(rows) > limit,
+            total_chars=total_chars,
         )
 
     async def list_path(

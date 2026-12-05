@@ -10,6 +10,8 @@
  */
 export interface ChunkSchema {
   char_count: number;
+  char_end?: number | null;
+  char_start?: number | null;
   chunk: number;
   content: string;
   is_current: boolean;

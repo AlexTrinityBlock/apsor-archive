@@ -121,12 +121,19 @@ async def read_file_tool(
             f"raw_file_path={_quoteattr(result.raw_file_path)} "
             f'update_time="{result.update_time.isoformat()}" '
             f'total_chunks="{result.total_chunks}" '
-            f'chunk_start="{result.chunk_start}" chunk_end="{result.chunk_end}">'
+            + (f'total_chars="{result.total_chars}" ' if result.total_chars is not None else "")
+            + f'chunk_start="{result.chunk_start}" chunk_end="{result.chunk_end}">'
         )
     ]
     for item in result.chunks:
+        # The chunk's half-open 0-based character range of the file's text.
+        span = (
+            f' char_start="{item.char_start}" char_end="{item.char_end}"'
+            if item.char_start is not None and item.char_end is not None
+            else ""
+        )
         lines.append(
-            f'<chunk index="{item.chunk}" char_count="{item.char_count}">'
+            f'<chunk index="{item.chunk}" char_count="{item.char_count}"{span}>'
             f"{_escape(item.content)}</chunk>"
         )
     lines.append("</result>")
