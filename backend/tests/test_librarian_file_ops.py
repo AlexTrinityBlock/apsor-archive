@@ -892,3 +892,120 @@ def test_a_basket_dry_run_keeps_the_search_cache(
     )
     assert len(body["pending_approvals"]) == 1
     assert client.portal.call(cache.get_version, scope) == before
+
+
+# --- re-review: lock order, bounded waits, fail closed ---------------------------------------
+
+
+def test_an_approved_move_takes_the_tree_lock_before_any_row_lock(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.module.knowledge.repository.file_repository import FileRepository
+    from app.module.knowledge.repository.folder_repository import FolderRepository
+    from app.module.knowledge.repository.ingest_job_repository import IngestJobRepository
+
+    events: list[str] = []
+    tree = IngestJobRepository.try_lock_tree_exclusive
+    files = FileRepository.list_current_for_update
+    folders = FolderRepository.list_for_update
+
+    async def tree_lock(self: IngestJobRepository, **kwargs: Any) -> bool:
+        events.append("tree")
+        return await tree(self, **kwargs)
+
+    async def file_rows(self: FileRepository, **kwargs: Any) -> Any:
+        events.append("rows")
+        return await files(self, **kwargs)
+
+    async def folder_rows(self: FolderRepository, paths: Any) -> Any:
+        events.append("rows")
+        return await folders(self, paths)
+
+    monkeypatch.setattr(IngestJobRepository, "try_lock_tree_exclusive", tree_lock)
+    monkeypatch.setattr(FileRepository, "list_current_for_update", file_rows)
+    monkeypatch.setattr(FolderRepository, "list_for_update", folder_rows)
+    _text(client, "/Inbox/a.md")
+    _ask(client, ask_before_move=True)
+    body = _turn(
+        client,
+        [
+            tool_call_result("move_file_directory", {"from_path": "/Inbox", "to_path": "/Box"}),
+            text_result("Waiting."),
+        ],
+    )
+    [approval] = body["pending_approvals"]
+    events.clear()
+    assert _approve(client, approval["id"])["status"] == "ok"
+    assert "rows" in events and events[0] == "tree", events
+
+
+def test_a_move_reports_busy_instead_of_waiting_for_a_long_enqueue(
+    client: TestClient,
+    owner_engine: Engine,
+    root_account: UserClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.module.knowledge.service import file_service
+
+    monkeypatch.setattr(file_service, "MOVE_TREE_LOCK_TIMEOUT_SECONDS", 0.3)
+    file_id = _text(client, "/Old/b.md")
+    with owner_engine.connect() as holder:
+        # A long copy into the archive holds the tree lock shared.
+        holder.execute(
+            text("SELECT pg_advisory_xact_lock_shared(hashtext(:scope), hashtext(:key))"),
+            {"scope": "apsor.file_tree_move", "key": str(root_account.user_id)},
+        )
+        moved = client.post(f"/api/v1/files/{file_id}/move", json={"path": "/New/b.md"})
+        assert moved.status_code == 409 and moved.json()["error"] == "move_busy"
+        assert _move(client, "/Old", "/New")["error_code"] == "move_busy"
+        # Other enqueues are not stuck behind the refused move.
+        _queue_text(client, "/Else/c.md")
+        holder.rollback()
+    assert (
+        client.post(f"/api/v1/files/{file_id}/move", json={"path": "/New/b.md"}).status_code == 200
+    )
+
+
+def test_a_job_fenced_by_a_move_is_not_retryable(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.module.knowledge.service.file_service import FileService
+
+    async def no_check(self: FileService, **_kwargs: Any) -> None:
+        return None
+
+    _text(client, "/Old/b.md")
+    job_id = _queue_text(client, "/New/b.md")
+    monkeypatch.setattr(FileService, "refuse_busy_move", no_check)
+    assert _move(client, "/Old/b.md", "/New/b.md")["status"] == "ok"
+    _drain(client)
+    assert _job(client, job_id)["error_code"] == "ingest_target_changed"
+    retried = client.post(f"/api/v1/files/ingest-jobs/{job_id}/retry")
+    assert retried.status_code == 409 and retried.json()["error"] == "ingest_job_not_retryable"
+    assert "moved" in retried.json()["detail"]
+
+
+def test_the_access_check_fails_closed() -> None:
+    from app.module.knowledge.exception.domain_error import FileMoveRefusedError
+
+    class _Mover:
+        def __init__(self, error: Exception) -> None:
+            self.error = error
+
+        async def preview(self, from_path: str, to_path: str, **_kwargs: Any) -> Any:
+            raise self.error
+
+    def registry(error: Exception) -> AgentToolRegistry:
+        @asynccontextmanager
+        async def scope() -> Any:
+            yield SimpleNamespace(mover=_Mover(error))
+
+        return AgentToolRegistry(scope)
+
+    arguments = {"from_path": "/a.md", "to_path": "/b.md"}
+    unexpected = registry(RuntimeError("database went away"))
+    assert asyncio.run(unexpected.call_needs_approval("move_file_directory", arguments)) is True
+    refused = registry(FileMoveRefusedError("move_source_missing", "Nothing is at /a.md."))
+    assert asyncio.run(refused.call_needs_approval("move_file_directory", arguments)) is False

@@ -8,6 +8,7 @@ Two access modes exist:
   ``maintenance_session`` to claim and recover jobs across owners.
 """
 
+import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -151,12 +152,12 @@ class IngestJobRepository:
         return (await self.session.execute(statement)).scalar_one_or_none() is not None
 
     async def lock_tree(self, *, exclusive: bool) -> None:
-        """Hold this owner's file-tree lock until the transaction ends.
+        """Hold this owner's file-tree lock shared until the transaction ends.
 
-        Every enqueue holds it shared, a move holds it exclusive. A move
-        therefore waits for enqueues in flight and then sees every job they
-        queued, and no job is queued while a move decides. Moves are rare and
-        short, so serializing them against enqueues costs little.
+        Every enqueue holds it shared, a move holds it exclusive
+        (:meth:`try_lock_tree_exclusive`). A move therefore sees every job
+        queued before it, and no job is queued while a move decides.
+        ``exclusive`` waits without a bound; moves use the bounded try instead.
         """
         if self.user_id is None:
             raise ValueError("the file-tree lock is owner-scoped")
@@ -165,6 +166,34 @@ class IngestJobRepository:
             text(f"SELECT {function}(hashtext(:scope), hashtext(:key))"),
             {"scope": _TREE_LOCK_SCOPE, "key": str(self.user_id)},
         )
+
+    async def try_lock_tree_exclusive(
+        self,
+        *,
+        timeout_seconds: float,
+        poll_seconds: float = 0.1,
+    ) -> bool:
+        """Take the file-tree lock exclusive within ``timeout_seconds``, or give up.
+
+        It polls ``pg_try_advisory_xact_lock`` instead of waiting in the lock
+        queue: a long shared hold (a large copy into the archive) makes a move
+        report busy after a few seconds, and uploads queued behind a waiting
+        move never stall. Re-taking a lock this transaction holds succeeds.
+        """
+        if self.user_id is None:
+            raise ValueError("the file-tree lock is owner-scoped")
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max(0.0, timeout_seconds)
+        while True:
+            taken = await self.session.execute(
+                text("SELECT pg_try_advisory_xact_lock(hashtext(:scope), hashtext(:key))"),
+                {"scope": _TREE_LOCK_SCOPE, "key": str(self.user_id)},
+            )
+            if taken.scalar_one():
+                return True
+            if loop.time() >= deadline:
+                return False
+            await asyncio.sleep(poll_seconds)
 
     async def active_paths(
         self,

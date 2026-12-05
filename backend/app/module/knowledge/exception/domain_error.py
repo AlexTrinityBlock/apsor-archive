@@ -583,10 +583,10 @@ class MoveBusyError(KnowledgeError):
 
     def __init__(self, paths: tuple[str, ...]) -> None:
         self.paths = paths
+        where = " at " + ", ".join(paths) if paths else " in this File Library"
         super().__init__(
-            "A file is still being saved or indexed at "
-            + ", ".join(paths)
-            + ", so nothing was moved. Try again when it is ready."
+            f"Files are still being saved or indexed{where}, so nothing was moved. "
+            "Try again when they are ready."
         )
 
 

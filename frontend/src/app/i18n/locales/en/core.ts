@@ -737,6 +737,10 @@ export const core = {
       "This file already has an active ingestion job. Wait for it to finish.",
     ingest_source_stale:
       "The file changed while it was being re-ingested. The newer version remains current.",
+    move_busy: "A file here is still being saved or indexed, so nothing was moved. Try again when it is ready.",
+    ingest_target_changed: "A file was moved onto or away from this path after the upload was queued, so nothing was replaced. Upload or edit it again.",
+    approval_stale: "The files changed after the approval, so nothing was changed. Ask again if it is still wanted.",
+    file_move_refused: "This move cannot be done, so nothing was moved.",
     file_version_conflict:
       "This file changed since it was loaded. Reload the preview and try again.",
     unsupported_file_type: "This file type cannot be re-ingested.",

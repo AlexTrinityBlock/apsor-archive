@@ -126,7 +126,15 @@ class FileMoveToolServiceProtocol(Protocol):
 
     async def move(self, from_path: str, to_path: str) -> FileMoveResultSchema: ...
 
-    async def preview(self, from_path: str, to_path: str) -> FileMoveResultSchema: ...
+    async def preview(
+        self,
+        from_path: str,
+        to_path: str,
+        *,
+        lock: bool = False,
+    ) -> FileMoveResultSchema:
+        """The plan of a move; ``lock`` takes the file-tree lock first, as the move does."""
+        ...
 
 
 class TrashToolServiceProtocol(Protocol):

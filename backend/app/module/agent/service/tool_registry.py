@@ -385,7 +385,9 @@ class AgentToolRegistry:
     async def _move_changes_access(self, arguments: Mapping[str, Any]) -> bool:
         """Dry-run a move: does it give or take away another account's access?
 
-        A call that cannot be planned returns false; running it reports why.
+        A move the plan refuses (invalid arguments, a refusal, no mover)
+        returns false: running it reports the same error and changes nothing.
+        Any other failure fails closed: the person is asked.
         """
         try:
             parsed = MoveFileDirectoryArgs.model_validate(dict(arguments))
@@ -393,8 +395,11 @@ class AgentToolRegistry:
                 if services.mover is None:
                     return False
                 planned = await services.mover.preview(parsed.from_path, parsed.to_path)
-        except Exception:
+        except (ValidationError, KnowledgeError, AgentError):
             return False
+        except Exception:
+            logger.warning("move access check failed; the move will ask")
+            return True
         return move_changes_access(planned)
 
     async def mcp_available(self) -> bool:

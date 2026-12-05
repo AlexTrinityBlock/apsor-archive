@@ -95,7 +95,9 @@ async def current_fingerprint(args: Any, services: AgentToolServices) -> str | N
     if isinstance(args, MoveFileDirectoryArgs):
         if services.mover is None:
             raise AgentFileMoveUnavailableError()
-        return (await services.mover.preview(args.from_path, args.to_path)).fingerprint
+        # The move follows in this transaction: tree lock first, then rows.
+        planned = await services.mover.preview(args.from_path, args.to_path, lock=True)
+        return planned.fingerprint
     if isinstance(args, TrashArgs):
         if services.trash is None:
             raise AgentTrashUnavailableError()

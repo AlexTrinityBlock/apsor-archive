@@ -63,7 +63,7 @@ from app.module.knowledge.schema.share_schema import (
     ShareSchema,
 )
 from app.module.knowledge.service.file_service import ALLOWED_EXTENSIONS, FileService
-from app.module.knowledge.service.ingest_job_service import IngestJobService
+from app.module.knowledge.service.ingest_job_service import IngestJobService, StagedUpload
 from app.module.knowledge.service.zip_stream import ZipEntry
 from app.shared.byte_stream import ByteStream
 
@@ -400,13 +400,13 @@ class SharedWithMeService:
             and file.size_bytes <= max_bytes
         )
 
-    async def _enqueue_copy(self, file: FileModel, target: str) -> int:
+    async def _stage_copy(self, file: FileModel, target: str) -> StagedUpload:
         ingest = self._require_ingest()
         # Stream the owner's original straight into the caller's new payload;
         # neither copy is ever held in memory as a whole.
         source = await self.file_service.open_stored_original(file)
         try:
-            job = await ingest.enqueue_upload_stream(
+            return await ingest.stage_upload_stream(
                 path=target,
                 chunks=source,
                 content_type=file.mime_type,
@@ -414,7 +414,33 @@ class SharedWithMeService:
             )
         finally:
             await source.aclose()
-        return job.id
+
+    async def _enqueue_copies(self, copies: list[tuple[FileModel, str]]) -> list[int]:
+        """Store every copy first, then queue their jobs together.
+
+        The bytes stream before any job is queued, so the file-tree lock an
+        enqueue holds (until the request commits) is never held while a large
+        copy streams, and a move waits for it only briefly.
+        """
+        ingest = self._require_ingest()
+        staged: list[StagedUpload] = []
+        try:
+            for file, target in copies:
+                staged.append(await self._stage_copy(file, target))
+        except BaseException:
+            for item in staged:
+                await ingest.discard_staged(item)
+            raise
+        job_ids: list[int] = []
+        for index, item in enumerate(staged):
+            try:
+                job_ids.append((await ingest.enqueue_staged(item)).id)
+            except BaseException:
+                # enqueue_staged dropped this payload; drop the ones not queued.
+                for rest in staged[index + 1 :]:
+                    await ingest.discard_staged(rest)
+                raise
+        return job_ids
 
     async def copy_to_archive(
         self,
@@ -442,11 +468,11 @@ class SharedWithMeService:
                 raise FileContentUnavailableError(file.id)
             if await self.file_service.is_path_occupied(target):
                 raise TreePathConflictError(target)
-            job_id = await self._enqueue_copy(file, target)
+            job_ids = await self._enqueue_copies([(file, target)])
             return SharedCopyResultSchema(
                 target_path=target,
                 folders_created=0,
-                job_ids=[job_id],
+                job_ids=job_ids,
                 skipped_files=0,
             )
 
@@ -471,9 +497,9 @@ class SharedWithMeService:
         for source_folder in sorted(folders, key=lambda item: item.depth):
             await self.file_service.create_folder(remap(source_folder.path))
             created += 1
-        job_ids: list[int] = []
-        for file in copyable:
-            job_ids.append(await self._enqueue_copy(file, remap(file.raw_file_path)))
+        job_ids = await self._enqueue_copies(
+            [(file, remap(file.raw_file_path)) for file in copyable]
+        )
         return SharedCopyResultSchema(
             target_path=target_root,
             folders_created=created,

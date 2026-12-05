@@ -103,9 +103,20 @@ class FileMoveService:
         self.directory = directory
         self.max_files = max_files if max_files is not None else MOVE_MAX_FILES
 
-    async def preview(self, from_path: str, to_path: str) -> FileMoveResultSchema:
-        """What :meth:`move` would do, or the refusal it would raise; changes nothing."""
-        plan = await self._plan(from_path, to_path, lock=False)
+    async def preview(
+        self,
+        from_path: str,
+        to_path: str,
+        *,
+        lock: bool = False,
+    ) -> FileMoveResultSchema:
+        """What :meth:`move` would do, or the refusal it would raise; changes nothing.
+
+        With ``lock`` the file-tree lock is taken first, as a move does: a
+        preview that runs in the same transaction as the move that follows
+        (an approved call's check) must not lock rows before the tree.
+        """
+        plan = await self._plan(from_path, to_path, lock=lock)
         return self._result(plan, created=plan.folders_to_create)
 
     async def move(self, from_path: str, to_path: str) -> FileMoveResultSchema:
@@ -143,7 +154,10 @@ class FileMoveService:
             )
         if lock:
             # Before any row lock: no job can be queued while the move decides.
-            await self.files.lock_tree_for_move()
+            try:
+                await self.files.lock_tree_for_move()
+            except MoveBusyError as exc:
+                raise _busy(exc) from exc
         plan = await self._plan_item(source, target)
         try:
             if plan.kind == "file":

@@ -1086,7 +1086,11 @@ depth.
   upload or text job records the file that was current at its path when it was
   queued: if a different file is current there when the job publishes (one was
   moved onto the path, or the file moved away), the job fails with
-  `ingest_target_changed` and the moved file stays where it is.
+  `ingest_target_changed` and the moved file stays where it is. Such a job is
+  not retryable: upload or edit the file again. A move waits at most three
+  seconds for the lock (for example behind a large copy from Shared with me)
+  and then reports `move_busy`; a copy streams its files before it queues any
+  job, so it holds the lock only briefly.
 - A move into or out of a shared folder changes who can see the files. Such a
   move always waits for your approval, whatever **Ask before moving files**
   says, and the card names the accounts (display names) that will be able to

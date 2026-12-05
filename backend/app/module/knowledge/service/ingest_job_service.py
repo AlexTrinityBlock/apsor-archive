@@ -136,6 +136,10 @@ logger = logging.getLogger(__name__)
 # event only means one missed UI update.
 PROGRESS_PUBLISH_TIMEOUT_SECONDS = 1.0
 
+# A job whose path got another current file (a move) never runs again:
+# its payload is dropped and a retry is refused.
+INGEST_TARGET_CHANGED = "ingest_target_changed"
+
 _ERROR_CODES: tuple[tuple[type[BaseException], str], ...] = (
     (EmptyContentError, "empty_content"),
     (TooManyChunksError, "too_many_chunks"),
@@ -152,7 +156,7 @@ _ERROR_CODES: tuple[tuple[type[BaseException], str], ...] = (
     (EmbeddingUsageLimitExceededError, "embedding_usage_limit_exceeded"),
     (FileStorageUnavailableError, "storage_unavailable"),
     (IngestSourceStaleError, "ingest_source_stale"),
-    (IngestTargetChangedError, "ingest_target_changed"),
+    (IngestTargetChangedError, INGEST_TARGET_CHANGED),
     (FileContentUnavailableError, "file_content_unavailable"),
     (FileVersionConflictError, "file_version_conflict"),
     (FileNotFoundError, "ingest_payload_missing"),
@@ -183,6 +187,18 @@ FileServiceFactory = Callable[
 ClaimedJob = tuple[int, int]
 
 NotifiedJobOutcome = Literal["processed", "terminal", "retry", "missing"]
+
+
+@dataclass(frozen=True)
+class StagedUpload:
+    """An upload whose payload is stored but whose job is not queued yet."""
+
+    path: str
+    storage_key: str
+    storage_backend: str
+    mime_type: str
+    size_bytes: int
+    occurred_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -316,6 +332,28 @@ class IngestJobService:
         buffered upload. Peak memory is one chunk (local disk) or about one
         multipart part (object storage), independent of the file size.
         """
+        staged = await self.stage_upload_stream(
+            path=path,
+            chunks=chunks,
+            content_type=content_type,
+            occurred_at=occurred_at,
+        )
+        return await self.enqueue_staged(staged)
+
+    async def stage_upload_stream(
+        self,
+        *,
+        path: str,
+        chunks: AsyncIterator[bytes],
+        content_type: str | None,
+        occurred_at: datetime | None,
+    ) -> StagedUpload:
+        """Validate the path and stream the payload into storage; queue nothing yet.
+
+        No lock is held while the bytes stream, so a long upload or copy never
+        holds the file-tree lock. :meth:`enqueue_staged` queues the job, and
+        :meth:`discard_staged` drops a payload that will not be queued.
+        """
         normalized = self.file_service.normalize_path(path)
         suffix = extension(normalized)
         if suffix not in ALLOWED_EXTENSIONS:
@@ -326,23 +364,37 @@ class IngestJobService:
         storage_key = self.file_service.new_storage_key(self.user_id, suffix)
         storage_backend = self.file_service.storage_backend
         saved = await self._store_payload_stream(storage_key, chunks, storage_backend)
+        return StagedUpload(
+            path=normalized,
+            storage_key=storage_key,
+            storage_backend=storage_backend,
+            mime_type=mime_type,
+            size_bytes=saved.size,
+            occurred_at=occurred_at,
+        )
+
+    async def discard_staged(self, staged: StagedUpload) -> None:
+        await self._discard_storage(staged.storage_key, staged.storage_backend)
+
+    async def enqueue_staged(self, staged: StagedUpload) -> IngestJobSchema:
+        """Queue the job of a stored payload; the payload is dropped if that fails."""
         try:
-            base_file_id = await self._enqueue_base(normalized)
+            base_file_id = await self._enqueue_base(staged.path)
         except Exception:
-            await self._discard_storage(storage_key, storage_backend)
+            await self.discard_staged(staged)
             raise
         job = FileIngestJobModel(
             user_id=self.user_id,
             source_kind=INGEST_SOURCE_UPLOAD,
             base_file_id=base_file_id,
             base_known=True,
-            path=normalized,
-            storage_key=storage_key,
-            storage_backend=storage_backend,
-            mime_type=mime_type,
-            file_name=normalized.rsplit("/", 1)[-1],
-            size_bytes=saved.size,
-            occurred_at=occurred_at,
+            path=staged.path,
+            storage_key=staged.storage_key,
+            storage_backend=staged.storage_backend,
+            mime_type=staged.mime_type,
+            file_name=staged.path.rsplit("/", 1)[-1],
+            size_bytes=staged.size_bytes,
+            occurred_at=staged.occurred_at,
             status=INGEST_STATUS_QUEUED,
             stage="Queued",
             progress_pct=0,
@@ -353,10 +405,10 @@ class IngestJobService:
             async with self.repository.session.begin_nested():
                 await self.repository.add(job)
         except IntegrityError as exc:
-            await self._discard_storage(storage_key, storage_backend)
-            raise IngestJobConflictError(normalized) from exc
+            await self.discard_staged(staged)
+            raise IngestJobConflictError(staged.path) from exc
         except Exception:
-            await self._discard_storage(storage_key, storage_backend)
+            await self.discard_staged(staged)
             raise
         await self._notify(job.id)
         return _to_schema(job)
@@ -503,6 +555,14 @@ class IngestJobService:
             raise IngestJobNotRetryableError(job_id, "the job has not failed")
         if job.attempts >= self.max_attempts:
             raise IngestJobNotRetryableError(job_id, "the attempt limit was reached")
+        if job.error_code == INGEST_TARGET_CHANGED:
+            raise IngestJobNotRetryableError(
+                job_id,
+                "the file at its path was moved after it was queued, so retrying would "
+                "replace a different file; upload or edit it again",
+            )
+        # Like an enqueue: no move may decide while the job comes back.
+        await self.repository.lock_tree(exclusive=False)
         job.status = INGEST_STATUS_QUEUED
         job.stage = "Retry queued"
         job.progress_pct = 0
@@ -1537,7 +1597,8 @@ class IngestWorker:
         can_delete_payload = (file_id is None or discarded) and (
             job.source_kind != INGEST_SOURCE_REINGEST
         )
-        if job.attempts >= self.max_attempts and can_delete_payload:
+        final = job.attempts >= self.max_attempts or isinstance(exc, IngestTargetChangedError)
+        if final and can_delete_payload:
             await self._delete_payload(job.storage_key, job.storage_backend)
         detail = str(exc) or exc.__class__.__name__
         await self.update_job(

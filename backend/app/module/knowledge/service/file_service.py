@@ -283,6 +283,8 @@ class PublishBase:
 
 # Busy paths a move refusal names.
 MOVE_BUSY_PATHS_LIMIT = 20
+# How long a move tries to take the file-tree lock before it reports busy.
+MOVE_TREE_LOCK_TIMEOUT_SECONDS = 3.0
 
 
 @dataclass(frozen=True)
@@ -2276,9 +2278,14 @@ class FileService:
         """Hold the owner's file-tree lock exclusive until the transaction ends.
 
         A move takes it before any row lock; see :meth:`refuse_busy_move`.
+        If an enqueue holds it longer than ``MOVE_TREE_LOCK_TIMEOUT_SECONDS``
+        (a large copy into the archive), the move is ``move_busy``.
         """
-        if self.ingest_job_repository is not None:
-            await self.ingest_job_repository.lock_tree(exclusive=True)
+        jobs = self.ingest_job_repository
+        if jobs is None:
+            return
+        if not await jobs.try_lock_tree_exclusive(timeout_seconds=MOVE_TREE_LOCK_TIMEOUT_SECONDS):
+            raise MoveBusyError(())
 
     async def refuse_busy_move(
         self,
@@ -2300,7 +2307,7 @@ class FileService:
         if jobs is None:
             return
         if lock:
-            await jobs.lock_tree(exclusive=True)
+            await self.lock_tree_for_move()
         busy = await jobs.active_paths(
             exact=list(files),
             under=list(folders),
@@ -2597,7 +2604,7 @@ class FileService:
         """Take the tree lock, then refuse a file move whose old or new path is busy."""
         if self.ingest_job_repository is None:
             return
-        await self.ingest_job_repository.lock_tree(exclusive=True)
+        await self.lock_tree_for_move()
         current = await self.file_repository.get_by_id(file_id)
         if current is None or not current.is_current or current.deleted_at is not None:
             return  # the row lock that follows reports it
@@ -2611,8 +2618,7 @@ class FileService:
     async def rename_file(self, file_id: int, *, file_name_value: str) -> FileSchema:
         """Rename one current file without changing its parent folder or extension."""
         # The tree lock comes before the row lock, as in every move.
-        if self.ingest_job_repository is not None:
-            await self.ingest_job_repository.lock_tree(exclusive=True)
+        await self.lock_tree_for_move()
         file = await self._require_current_file_for_update(file_id)
         name = file_name_value.strip()
         # Reject a slash first, otherwise the target would be normalized into a
