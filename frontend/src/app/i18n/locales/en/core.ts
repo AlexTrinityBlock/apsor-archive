@@ -31,6 +31,7 @@ export const core = {
     collapseRail: "Collapse navigation rail",
     chat: "Chat",
     library: "File library",
+    mcpLibrary: "MCP Library",
     timeline: "Timeline",
     memory: "Memory",
     search: "Search",
@@ -637,6 +638,7 @@ export const core = {
       "Saved only in this browser and applied immediately. Your companion settings are not changed; turning work mode off brings the librarian back exactly as before.",
   },
   settingsNav: {
+    mcpLan: "MCP network",
     aria: "Settings sections",
     title: "Settings",
     sectionCount: "{count} sections",

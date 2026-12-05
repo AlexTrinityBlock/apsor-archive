@@ -32,6 +32,12 @@ const TimelinePage = lazy(() =>
 const LibraryPage = lazy(() =>
   import("./library/page").then((module) => ({ default: module.LibraryPage })),
 );
+const McpLibraryPage = lazy(() =>
+  import("./mcp/page").then((module) => ({ default: module.McpLibraryPage })),
+);
+const McpServerPage = lazy(() =>
+  import("./mcp/ServerPage").then((module) => ({ default: module.McpServerPage })),
+);
 const ChatPage = lazy(() =>
   import("./chat/page").then((module) => ({ default: module.ChatPage })),
 );
@@ -208,6 +214,8 @@ export const router = createBrowserRouter([
           { path: "search", element: <SearchPage /> },
           { path: "timeline", element: <TimelinePage /> },
           { path: "library/*", element: <LibraryPage /> },
+          { path: "mcp", element: <McpLibraryPage /> },
+          { path: "mcp/:serverId", element: <McpServerPage /> },
           { path: "tree", element: <Navigate to="/library" replace /> },
           { path: "media", element: <RedirectWithQuery to="/library" /> },
           { path: "memory", element: <LegacyMemoryRedirect /> },

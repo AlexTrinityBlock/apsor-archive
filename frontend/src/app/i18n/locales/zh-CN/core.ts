@@ -32,6 +32,7 @@ export const core = {
     collapseRail: "收起导航侧栏",
     chat: "对话",
     library: "文件库",
+    mcpLibrary: "MCP 工具库",
     timeline: "时间线",
     memory: "记忆",
     search: "搜索",
@@ -605,6 +606,7 @@ export const core = {
       "只保存在这个浏览器，并立即生效。不会改变你的伙伴设置；关闭上班模式后，图书馆员会原样回来。",
   },
   settingsNav: {
+    mcpLan: "MCP 网络",
     aria: "设置区段",
     title: "设置",
     sectionCount: "{count} 个区段",
