@@ -47,6 +47,7 @@ from datetime import UTC, date, datetime, tzinfo
 from app.module.agent.domain.xml_domain import attributes, xml_text
 
 TOOL_RESULT_TEXT_MAX_CHARS = "tool_result_text_max_chars"
+PARALLEL_TOOL_RESULTS_TEXT_MAX_CHARS_TOTAL = "parallel_tool_results_text_max_chars_total"
 USER_VIEWED_APP_PAGE_TEXT_MAX_CHARS = "user_viewed_app_page_text_max_chars"
 REPLY_OUTPUT_MAX_TOKENS = "reply_output_max_tokens"
 CONTEXT_WINDOW_USED_ESTIMATED_TOKENS = "context_window_used_estimated_tokens"
@@ -249,6 +250,10 @@ class AgentStatus:
     # The current librarian's relationship with the person, recomputed per
     # request (``None`` for the plain archive assistant).
     relationship: RelationshipStatus | None = None
+    # The characters the calls of one parallel batch share: each call gets
+    # an even share (at least a small floor). ``None`` when calls run one at
+    # a time, each with ``tool_result_text_max_chars``.
+    parallel_tool_results_text_max_chars_total: int | None = None
 
 
 def render_agent_status(status: AgentStatus) -> str:
@@ -265,6 +270,10 @@ def render_agent_status(status: AgentStatus) -> str:
     }
     if status.reply_output_max_tokens:
         values[REPLY_OUTPUT_MAX_TOKENS] = status.reply_output_max_tokens
+    if status.parallel_tool_results_text_max_chars_total is not None:
+        values[PARALLEL_TOOL_RESULTS_TEXT_MAX_CHARS_TOTAL] = (
+            status.parallel_tool_results_text_max_chars_total
+        )
     for key, value in (
         (CONTEXT_WINDOW_USED_ESTIMATED_TOKENS, status.context_window_used_estimated_tokens),
         (CONTEXT_WINDOW_LIMIT_TOKENS, status.context_window_limit_tokens),
@@ -392,9 +401,11 @@ def render_recovery_notice(category: str) -> str:
         f'<retry_notice reason="{category}">Your previous attempt at this step '
         f"{cause}. The conversation was compacted: the handoff note above "
         "distills it, including any unfinished thinking, and this turn's own "
-        "steps and tool results follow it unchanged. Continue the step from "
-        "there: answer or act directly, and do not repeat work that was "
-        "already completed.</retry_notice>"
+        "steps and tool results follow it, long tool results possibly shortened "
+        "to fit (a note marks each cut; the stored result is whole). Continue "
+        "the step from there: answer or act directly, do not repeat work that "
+        "was already completed, and read a shortened result again only if you "
+        "need its missing part.</retry_notice>"
     )
 
 

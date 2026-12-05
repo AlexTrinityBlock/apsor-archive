@@ -17,6 +17,7 @@ import logging
 import re
 import time
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
@@ -57,6 +58,10 @@ _CAP_REJECTION_FALLBACK_TOKENS = 64_000
 
 # A cap learned from a rejection is trusted for this long, then re-tried.
 _LEARNED_CAP_TTL_SECONDS = 3600.0
+# (endpoint host, model) -> (cap a 400 named, expiry on the monotonic clock).
+# Module level because clients are rebuilt for every run; keyed by host so one
+# gateway's limit never applies to another's. Only a parsed number is stored.
+_LEARNED_CAPS: dict[tuple[str, str], tuple[int, float]] = {}
 
 _ERROR_MESSAGE_LIMIT = 300
 _RETRYABLE_STATUS_CODES = frozenset({408, 425, 429, 500, 502, 503, 504, 529})
@@ -190,7 +195,6 @@ class AnthropicClient:
         self.max_tokens = _clamp_tokens(max_tokens)
         self.chat_max_tokens = _clamp_tokens(chat_max_tokens or max_tokens)
         # Model -> (cap, expiry) learned from a cap rejection by this client.
-        self._learned_caps: dict[str, tuple[int, float]] = {}
         self.anthropic_version = anthropic_version
         self.reasoning_effort = reasoning_effort
 
@@ -315,8 +319,8 @@ class AnthropicClient:
                     lower_cap, parsed = rejection
                     cap_retried = True
                     if parsed:
-                        # Remembered by this client for a while, never shared.
-                        self._learned_caps[request_model] = (
+                        # Remembered for this endpoint host and model for an hour.
+                        _LEARNED_CAPS[self._cap_key(request_model)] = (
                             lower_cap,
                             time.monotonic() + _LEARNED_CAP_TTL_SECONDS,
                         )
@@ -341,13 +345,18 @@ class AnthropicClient:
 
     def _chat_cap(self, model: str) -> int:
         """Return the chat cap, lowered to a limit a 400 already named."""
-        learned = self._learned_caps.get(model)
+        key = self._cap_key(model)
+        learned = _LEARNED_CAPS.get(key)
         if learned is not None:
             cap, expires = learned
             if time.monotonic() < expires:
                 return min(self.chat_max_tokens, cap)
-            del self._learned_caps[model]
+            _LEARNED_CAPS.pop(key, None)
         return self.chat_max_tokens
+
+    def _cap_key(self, model: str) -> tuple[str, str]:
+        """The learned-cap key: the endpoint's host and the model."""
+        return (urlsplit(self.base_url).netloc.lower(), model)
 
     async def _send_chat(
         self,

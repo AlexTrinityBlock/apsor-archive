@@ -27,10 +27,16 @@ from app.module.agent.domain.agent_domain import (
     ToolOutcome,
     TranscriptEntry,
 )
+from app.module.agent.domain.agent_status_domain import (
+    AgentStatus,
+    render_agent_status,
+    render_recovery_notice,
+)
 from app.module.agent.domain.context_fit_domain import (
     clip_middle,
     fit_drafts,
     fit_transcript,
+    sent_chars,
 )
 from app.module.agent.domain.provider_failure_domain import (
     failure_code,
@@ -70,6 +76,7 @@ from tests.test_agent_provider_retry import _FakeResponse, _install_fake_client
 @pytest.fixture(autouse=True)
 def _no_retry_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(agent_service_module, "retry_delay", lambda error: 0.0)
+    monkeypatch.setattr(anthropic_client, "_LEARNED_CAPS", {})
 
 
 # --- 1. classification: status first ---------------------------------------------
@@ -285,7 +292,7 @@ def _cap_rejection(message: str) -> httpx.Response:
     )
 
 
-def test_a_parsed_cap_is_retried_and_remembered_by_that_client_only(
+def test_a_parsed_cap_is_retried_and_remembered_for_that_host_and_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sent: list[int] = []
@@ -308,9 +315,11 @@ def test_a_parsed_cap_is_retried_and_remembered_by_that_client_only(
     assert result.text == "ok"
     assert sent == [initial, 64_000]
     assert first.max_output_tokens == 64_000
-    # Another client (another endpoint) does not inherit the learned cap.
-    other = _anthropic()
-    assert other.max_output_tokens == initial
+    # Clients are rebuilt per run: a new one for the same host and model
+    # keeps the learned cap; another host or model does not get it.
+    assert _anthropic().max_output_tokens == 64_000
+    assert _anthropic(base_url="https://gateway.example.com").max_output_tokens == initial
+    assert _anthropic(model="claude-sonnet-5-5").max_output_tokens != 64_000
     # The learned cap expires after an hour.
     real = time.monotonic
     monkeypatch.setattr(anthropic_client.time, "monotonic", lambda: real() + 3_601)
@@ -354,12 +363,24 @@ def test_a_context_window_stop_takes_the_context_path(
 def test_redaction_covers_json_keys_header_values_and_token_words() -> None:
     raw = (
         '{"api_key": "plain-secret-1", "X-Api-Key": "plain-secret-2"} '
-        "x-api-key: plain-secret-3; the token abcdefgh12345678 expired"
+        "x-api-key: plain-secret-3; the token abcdefgh12345678abcdefgh expired"
     )
     clean = redact(raw)
     assert clean is not None
-    for secret in ("plain-secret-1", "plain-secret-2", "plain-secret-3", "abcdefgh12345678"):
+    for secret in (
+        "plain-secret-1",
+        "plain-secret-2",
+        "plain-secret-3",
+        "abcdefgh12345678abcdefgh",
+    ):
         assert secret not in clean
+
+
+def test_redaction_keeps_ordinary_token_wording_and_logs_stay_whole() -> None:
+    plain = "token limit exceeded: the max token count is 4096 tokens per request"
+    assert redact(plain) == plain
+    long = "rate limited " * 60
+    assert len(redact(long, None) or "") > 300
 
 
 def test_the_permanent_record_carries_what_failed_and_what_was_done() -> None:
@@ -420,6 +441,37 @@ def test_a_cut_off_answer_is_marked_truncated_and_continued_once(client: TestCli
     assert assistants[0]["data"]["truncated"] is True
     assert assistants[0]["data"]["finish_reason"] == "length"
     assert not assistants[-1]["data"].get("truncated")
+    assert assistants[-1]["data"]["continued_from_entry_id"] == assistants[0]["id"]
+
+
+def test_the_json_answer_joins_a_cut_off_answer_and_its_continuation(
+    client: TestClient,
+) -> None:
+    fake = FakeChatGenerator([_cut_answer("The first half of"), text_result(" the answer.")])
+    client.app.state.agent_chat_generator = fake
+    body = _send(client, _conversation(client), "Write it all.")
+    assert body["answer"] == "The first half of the answer."
+
+
+def test_a_saved_question_keeps_both_halves_and_their_citations(client: TestClient) -> None:
+    first = _cut_answer("Dated 2021 [file:1#1] and")
+    first = ChatResult(
+        text=first.text,
+        finish_reason="length",
+        model="fake-chat",
+        usage=first.usage,
+        raw_assistant_message={"role": "assistant", "content": first.text},
+    )
+    client.app.state.agent_chat_generator = FakeChatGenerator(
+        [first, text_result(" filed in June [file:2#1].")]
+    )
+    created = client.post("/api/v1/agent/questions", json={"question": "When was it?"})
+    assert created.status_code in (200, 201), created.text
+    asked = client.post(f"/api/v1/agent/questions/{created.json()['id']}/ask")
+    assert asked.status_code == 200, asked.text
+    saved = asked.json()
+    assert saved["answer"] == "Dated 2021 [file:1#1] and filed in June [file:2#1]."
+    assert saved["citations"] == ["[file:1#1]", "[file:2#1]"]
 
 
 def test_a_second_cut_off_answer_is_kept_but_not_continued_again(client: TestClient) -> None:
@@ -495,6 +547,44 @@ def test_clip_middle_keeps_head_tail_and_says_so() -> None:
     assert clipped.endswith("T" * 300)
     assert "characters omitted" in clipped
     assert len(clipped) < 1_100
+
+
+def test_fit_counts_only_the_active_segment_without_failed_replies() -> None:
+    """Old segments and failed replies are not sent, so they are never counted."""
+    old = [
+        TranscriptEntry(
+            id=index,
+            kind=KIND_TOOL_RESULT,
+            messages=({"role": "tool", "tool_call_id": f"o{index}", "content": "o" * 50_000},),
+        )
+        for index in range(1, 21)
+    ]
+    boundary = TranscriptEntry(
+        id=30,
+        kind="pi.compaction",
+        messages=({"role": "user", "content": "<compaction>note</compaction>"},),
+        head_entry_id=30,
+    )
+    failed = TranscriptEntry(
+        id=32,
+        kind="pi.assistant",
+        messages=({"role": "assistant", "content": "x" * 90_000},),
+        data={"finish_reason": "error", "error": {"code": "context_too_long"}},
+    )
+    active_result = TranscriptEntry(
+        id=31,
+        kind=KIND_TOOL_RESULT,
+        messages=({"role": "tool", "tool_call_id": "a", "content": "r" * 6_000},),
+    )
+    entries = [*old, boundary, active_result, failed]
+    assert sent_chars(entries) == len("<compaction>note</compaction>") + 6_000
+    # The active context fits: nothing is clipped, however long the history.
+    fitted = fit_transcript(entries, budget_chars=10_000)
+    assert fitted == entries
+    # Three quarters of what was really sent, not of the whole history.
+    tight = fit_transcript(entries, budget_chars=sent_chars(entries) * 3 // 4)
+    assert len(tight[20 + 1].messages[0]["content"]) < 6_000
+    assert tight[:20] == old
 
 
 def test_fit_transcript_shortens_tool_results_first_and_never_the_newest_ask() -> None:
@@ -594,3 +684,59 @@ def test_a_recovered_step_streams_its_stored_error_entry(client: TestClient) -> 
     (stored,) = _errors(_entries(client, conversation_id))
     assert stored["id"] == failed["entry_id"]
     assert stored["data"]["error"]["detail"] == failed["detail"]
+
+
+def test_the_recovery_notice_says_results_may_be_shortened() -> None:
+    notice = render_recovery_notice("context_too_long")
+    assert "unchanged" not in notice
+    assert "shortened" in notice
+
+
+def test_a_parallel_batch_splits_with_a_floor_and_sequential_calls_do_not() -> None:
+    config = AgentRuntimeConfig()
+    single = config.tool_result_max_chars(3.0)
+    assert config.tool_result_max_chars(3.0, share=3) == single // 3
+    # Many calls never go below the floor.
+    assert config.tool_result_max_chars(3.0, share=1_000) == 4_000
+    tiny = AgentRuntimeConfig(compaction_threshold_tokens=1_000)
+    assert tiny.tool_result_max_chars(3.0, share=10) == 250
+    assert tiny.tool_result_max_chars(3.0, share=10) <= tiny.tool_result_max_chars(3.0)
+    status = render_agent_status(
+        AgentStatus(
+            tool_result_text_max_chars=single,
+            user_viewed_app_page_text_max_chars=6_000,
+            reply_output_max_tokens=0,
+            parallel_tool_results_text_max_chars_total=single,
+        )
+    )
+    assert f'parallel_tool_results_text_max_chars_total="{single}"' in status
+
+
+def test_sequential_tools_each_get_the_whole_cap(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caps: list[int] = []
+
+    async def record(self: Any, name: str, arguments: dict[str, Any], **kwargs: Any) -> ToolOutcome:
+        caps.append(int(kwargs["max_chars"]))
+        return ToolOutcome(content="ok", data={})
+
+    monkeypatch.setattr(AgentToolRegistry, "execute", record)
+    defaults = client.get("/api/v1/agent/settings").json()["defaults"]
+    stored = client.put(
+        "/api/v1/agent/settings", json={**defaults, "parallel_tools_enabled": False}
+    )
+    assert stored.status_code == 200, stored.text
+    client.app.state.agent_chat_generator = FakeChatGenerator(
+        [
+            tool_calls_result(
+                [("calculate", {"expression": f"{index} + 1"}) for index in range(3)],
+                call_ids=["s1", "s2", "s3"],
+            ),
+            text_result("Done."),
+        ]
+    )
+    _send(client, _conversation(client), "Run them one by one.")
+    assert len(caps) == 3
+    assert len(set(caps)) == 1
+    assert caps[0] == AgentRuntimeConfig().tool_result_max_chars(3.0)

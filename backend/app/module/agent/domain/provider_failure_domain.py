@@ -47,7 +47,13 @@ _SECRET_PATTERNS = (
     re.compile(
         r"(?i)\b(authorization|x-api-key|api-key|proxy-authorization)\s*[:=]\s*\S+(\s+\S+)?"
     ),
-    re.compile(r"(?i)\b(bearer|basic|token)\s+[a-z0-9._~+/=-]{8,}"),
+    re.compile(r"(?i)\b(bearer|basic)\s+[a-z0-9._~+/=-]{8,}"),
+    # "token <value>" only when the value looks like a key: at least 20
+    # characters with both letters and digits ("token limit exceeded" stays).
+    re.compile(
+        r"(?i)\b(?:(?:api|access|auth|bearer)[ _-]?)?token\s+"
+        r"(?=[a-z0-9._~+/=-]*\d)(?=[a-z0-9._~+/=-]*[a-z])[a-z0-9._~+/=-]{20,}"
+    ),
     # JSON members whose name says secret: "api_key": "...", "X-Api-Key": "...".
     re.compile(
         r"(?i)\"(api[_-]?key|x-api-key|access[_-]?token|secret|password|token|"
@@ -65,8 +71,11 @@ _SECRET_PATTERNS = (
 )
 
 
-def redact(value: object, limit: int = _MESSAGE_LIMIT) -> str | None:
-    """Return a provider string with secrets replaced, collapsed and clipped."""
+def redact(value: object, limit: int | None = _MESSAGE_LIMIT) -> str | None:
+    """Return a provider string with secrets replaced, collapsed and clipped.
+
+    ``limit=None`` keeps the whole (redacted) text, for logs.
+    """
     if not isinstance(value, str):
         return None
     text = " ".join(value.split())
@@ -75,7 +84,7 @@ def redact(value: object, limit: int = _MESSAGE_LIMIT) -> str | None:
     text = _URL_CREDENTIALS.sub(lambda match: f"{match.group(1)}{_REDACTED}@", text)
     for pattern in _SECRET_PATTERNS:
         text = pattern.sub(_REDACTED, text)
-    return text[:limit]
+    return text if limit is None else text[:limit]
 
 
 def failure_code(error: BaseException | None) -> str:

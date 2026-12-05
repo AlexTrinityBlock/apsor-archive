@@ -20,6 +20,7 @@ from app.module.agent.domain.agent_domain import (
     EntryDraft,
     TranscriptEntry,
 )
+from app.module.agent.domain.context_domain import active_start_entry_id, is_failed_assistant
 
 # A shortened text keeps at least this many characters.
 MIN_FITTED_CHARS = 200
@@ -96,33 +97,62 @@ def _fit(
     return result
 
 
+def _sent(entries: Sequence[TranscriptEntry]) -> list[TranscriptEntry]:
+    """The entries whose messages a request really carries.
+
+    Only the active segment (from the newest boundary on) is sent, and a
+    failed assistant entry is never sent again.
+    """
+    start = active_start_entry_id(sorted(entries, key=lambda entry: entry.id))
+    return [
+        entry
+        for entry in entries
+        if (start is None or entry.id >= start) and not is_failed_assistant(entry)
+    ]
+
+
+def sent_chars(entries: Sequence[TranscriptEntry]) -> int:
+    """Characters of the messages a request built from ``entries`` carries."""
+    return sum(_message_chars(message) for entry in _sent(entries) for message in entry.messages)
+
+
 def fit_transcript(
     entries: Sequence[TranscriptEntry],
     *,
     budget_chars: int,
 ) -> list[TranscriptEntry]:
-    """Return a copy of ``entries`` whose messages fit ``budget_chars``.
+    """Return a copy of ``entries`` whose sent messages fit ``budget_chars``.
 
-    The person's newest message and the compaction requests are never
-    shortened: the first is what the turn answers, the second what the
-    compaction turn must read whole.
+    Only what a request carries counts and is shortened: the active segment
+    without failed replies. Earlier segments stay as they are. The person's
+    newest message and the compaction requests are never shortened: the
+    first is what the turn answers, the second what the compaction turn must
+    read whole.
     """
+    sent = _sent(entries)
     newest_user = max(
-        (entry.id for entry in entries if entry.kind == KIND_USER),
+        (entry.id for entry in sent if entry.kind == KIND_USER),
         default=None,
     )
-    groups = [entry.messages for entry in entries]
+    groups = [entry.messages for entry in sent]
     fittable = [
         entry.kind == KIND_TOOL_RESULT
         or (entry.kind not in {KIND_COMPACTION_REQUEST, KIND_USER})
         or (entry.kind == KIND_USER and entry.id != newest_user)
-        for entry in entries
+        for entry in sent
     ]
-    fitted = _fit(groups, fittable, budget_chars)
-    return [
-        entry if tuple(messages) == entry.messages else replace(entry, messages=tuple(messages))
-        for entry, messages in zip(entries, fitted, strict=True)
-    ]
+    fitted = {
+        entry.id: messages
+        for entry, messages in zip(sent, _fit(groups, fittable, budget_chars), strict=True)
+    }
+    result: list[TranscriptEntry] = []
+    for entry in entries:
+        messages = fitted.get(entry.id)
+        if messages is None or tuple(messages) == entry.messages:
+            result.append(entry)
+        else:
+            result.append(replace(entry, messages=tuple(messages)))
+    return result
 
 
 def fit_drafts(drafts: Sequence[EntryDraft], *, budget_chars: int) -> list[EntryDraft]:
@@ -136,4 +166,4 @@ def fit_drafts(drafts: Sequence[EntryDraft], *, budget_chars: int) -> list[Entry
     ]
 
 
-__all__ = ["MIN_FITTED_CHARS", "clip_middle", "fit_drafts", "fit_transcript"]
+__all__ = ["MIN_FITTED_CHARS", "clip_middle", "fit_drafts", "fit_transcript", "sent_chars"]

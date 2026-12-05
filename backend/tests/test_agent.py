@@ -3149,6 +3149,8 @@ def test_agent_status_system_message_exposes_runtime_limits(
     expected_keys = {
         "user_viewed_app_page_text_max_chars",
         "tool_result_text_max_chars",
+        # Parallel tools are on by default: the total one batch shares.
+        "parallel_tool_results_text_max_chars_total",
         "reply_output_max_tokens",
         "context_window_used_estimated_tokens",
         "context_window_limit_tokens",

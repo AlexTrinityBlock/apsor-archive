@@ -431,16 +431,26 @@ export function readAssistantMeta(entry: AgentEntrySchema): AssistantMeta {
   };
 }
 
-/** The id of the newest assistant entry, which nothing continues yet. */
-export function lastAssistantEntryId(
+/**
+ * The ids of cut-off answers that a later assistant entry continues.
+ *
+ * The continuation stores the id of the answer it continues in
+ * `continued_from_entry_id`, so this reads stored data, never position.
+ */
+export function continuedEntryIds(
   entries: readonly AgentEntrySchema[],
-): number | null {
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    if (entries[index].kind === "pi.assistant") {
-      return entries[index].id;
+): ReadonlySet<number> {
+  const ids = new Set<number>();
+  for (const entry of entries) {
+    if (entry.kind !== "pi.assistant") {
+      continue;
+    }
+    const from = numberValue(asRecord(entry.data)?.continued_from_entry_id);
+    if (from !== null) {
+      ids.add(from);
     }
   }
-  return null;
+  return ids;
 }
 
 export function readToolResultCallId(entry: AgentEntrySchema): string | null {

@@ -110,6 +110,7 @@ from app.module.agent.domain.context_fit_domain import (
     MIN_FITTED_CHARS,
     fit_drafts,
     fit_transcript,
+    sent_chars,
 )
 from app.module.agent.domain.plot_spec_domain import PlotLimits
 from app.module.agent.domain.provider_failure_domain import (
@@ -1690,11 +1691,9 @@ class AgentService:
         if not isinstance(due.error, AiContextWindowError):
             return threshold_chars
         transcript = await self._load_transcript(turn.conversation.id, state.last_entry_id)
-        sent = sum(
-            len(str(message.get("content") or "")) + len(str(message.get("tool_calls") or ""))
-            for entry in transcript
-            for message in entry.messages
-        )
+        # Only what the rejected request carried: the active segment without
+        # failed replies (the error entry just appended is one of those).
+        sent = sent_chars(transcript)
         return max(MIN_FITTED_CHARS, min(threshold_chars, sent * 3 // 4))
 
     async def _self_compaction(
@@ -2156,7 +2155,7 @@ class AgentService:
                 if await self._call_needs_approval(call):
                     outcomes.append(_compaction_approval_outcome(call.name))
                 else:
-                    outcomes.append(await self._execute_tool(call, share=len(calls)))
+                    outcomes.append(await self._execute_tool(call))
             drafts: list[EntryDraft] = []
             for call, tool_outcome in zip(calls, outcomes, strict=True):
                 draft = _tool_result_draft(call, tool_outcome)
@@ -2250,8 +2249,10 @@ class AgentService:
             recovery: _Recovery | None = None
             recovery_used = False
             rendered_plot_titles: set[str] = set()
-            # An answer cut off at the output limit is continued once per run.
+            # An answer cut off at the output limit is continued once per run;
+            # the next assistant entry names the entry it continues.
             continuation_used = False
+            continued_from: int | None = None
             duplicate_plot_count = 0
             invalid_arguments_streak = 0
             pending_retry_notice: str | None = None
@@ -2637,6 +2638,9 @@ class AgentService:
                 tool_status_record = self._tool_status_record(context, agent_status)
                 if tool_status_record is not None:
                     assistant_data["tool_status"] = tool_status_record
+                if continued_from is not None:
+                    assistant_data[CONTINUED_FROM_KEY] = continued_from
+                    continued_from = None
                 truncated = finish_reason == "length" and not result.tool_calls
                 if truncated:
                     # Cut off at the output limit: a real partial answer, never
@@ -2677,6 +2681,7 @@ class AgentService:
                     # The answer is kept as it is and continued once, with
                     # an append-only notice in the next request's status.
                     continuation_used = True
+                    continued_from = assistant_entry.id
                     pending_retry_notice = render_continuation_notice()
                     yield AgentStreamEvent(
                         "step_retry",
@@ -2798,7 +2803,6 @@ class AgentService:
                                 await self._execute_tool(
                                     calls[index],
                                     approved=index in backend_approved_indices,
-                                    share=len(eligible_indices),
                                 )
                             )
                     for index, outcome in zip(
@@ -3437,7 +3441,7 @@ class AgentService:
                             exc.status_code,
                             exc.provider_request_id or "-",
                             exc.provider_error_code or "-",
-                            redact(str(exc)),
+                            redact(str(exc), None),
                             emitted,
                         )
                         await asyncio.sleep(delay)
@@ -3459,7 +3463,7 @@ class AgentService:
                         exc.provider_request_id or "-",
                         type(exc).__name__,
                         exc.provider_error_code or "-",
-                        redact(str(exc)),
+                        redact(str(exc), None),
                         exc_info=(type(exc), exc, exc.__traceback__),
                     )
                     await emit_text(attribution.flush())
@@ -3640,6 +3644,12 @@ class AgentService:
                 AgentStatus(
                     tool_result_text_max_chars=self.config.tool_result_max_chars(
                         chars_per_token
+                    ),
+                    parallel_tool_results_text_max_chars_total=(
+                        self.config.tool_result_max_chars(chars_per_token)
+                        if self.config.parallel_tools_enabled
+                        and self.config.max_parallel_tools > 1
+                        else None
                     ),
                     user_viewed_app_page_text_max_chars=self.config.max_page_context_chars,
                     reply_output_max_tokens=self.chat_generator.max_output_tokens,
@@ -4046,7 +4056,7 @@ class AgentService:
             or "-",
             (error.provider_error_code if isinstance(error, AiProviderError) else None)
             or "-",
-            redact(str(error)) if error is not None else "unknown",
+            redact(str(error), None) if error is not None else "unknown",
             exc_info=(
                 (type(error), error, error.__traceback__)
                 if error is not None
@@ -4883,6 +4893,10 @@ _FAILURE_HEADLINES: dict[str, str] = {
 }
 
 
+# The data key of an assistant entry that continues a cut-off answer.
+CONTINUED_FROM_KEY = "continued_from_entry_id"
+
+
 def _recovered_detail(code: str) -> str:
     """The detail of a failed step the run recovered from by compacting."""
     if code == CODE_CONTEXT_TOO_LONG:
@@ -5216,12 +5230,40 @@ def _in_compaction_turn(entry: AgentEntrySchema) -> bool:
     )
 
 
-def _answer_text(assistant_entries: list[AgentEntrySchema]) -> str | None:
-    for entry in reversed(assistant_entries):
-        for message in reversed(entry.model or []):
-            if message.get("role") != "assistant":
-                continue
-            content = message.get("content")
-            if isinstance(content, str) and content.strip():
-                return content
+def _entry_answer(entry: AgentEntrySchema) -> str | None:
+    for message in reversed(entry.model or []):
+        if message.get("role") != "assistant":
+            continue
+        content = message.get("content")
+        if isinstance(content, str) and content.strip():
+            return content
     return None
+
+
+def answer_entries(assistant_entries: Sequence[AgentEntrySchema]) -> list[AgentEntrySchema]:
+    """The entries that make up the final answer, oldest first.
+
+    Usually the last entry with text. An answer cut off at the output limit
+    and its continuation are two entries: the continuation names the cut-off
+    entry in ``continued_from_entry_id``, and both belong to the answer.
+    """
+    by_id = {entry.id: entry for entry in assistant_entries}
+    last = next(
+        (entry for entry in reversed(assistant_entries) if _entry_answer(entry) is not None),
+        None,
+    )
+    if last is None:
+        return []
+    chain = [last]
+    while True:
+        data = chain[0].data if isinstance(chain[0].data, dict) else {}
+        previous = by_id.get(data.get(CONTINUED_FROM_KEY))  # type: ignore[arg-type]
+        if previous is None or previous in chain or _entry_answer(previous) is None:
+            break
+        chain.insert(0, previous)
+    return chain
+
+
+def _answer_text(assistant_entries: list[AgentEntrySchema]) -> str | None:
+    parts = [_entry_answer(entry) or "" for entry in answer_entries(assistant_entries)]
+    return "".join(parts) if parts else None

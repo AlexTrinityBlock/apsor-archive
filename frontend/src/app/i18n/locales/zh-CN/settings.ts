@@ -84,7 +84,7 @@ export const settings = {
     groupToolsSlot: "分组 02",
     groupToolsTitle: "工具执行",
     groupToolsDescription:
-      "可以同时运行多少工具。同一步骤的工具结果合计最多可使用压缩阈值的四分之一。",
+      "可以同时运行多少工具。单个工具结果最多可使用压缩阈值的四分之一；同时运行的调用平均分配。",
     groupAttachmentsSlot: "分组 03",
     groupAttachmentsTitle: "对话图片生命周期",
     groupAttachmentsDescription:
@@ -101,7 +101,7 @@ export const settings = {
     fieldPageContextUnit: "字符",
     fieldPageContextHint: "单个轮次可附加的最大页面文本量。",
     toolResultDerived:
-      "同一步骤的工具结果合计最多可承载 {tokens} token，即压缩阈值的四分之一，由同时运行的调用平均分配。更长的结果会被缩短并标注。",
+      "单个工具结果最多可承载 {tokens} token，即压缩阈值的四分之一。同时运行的调用平均分配，每个仍保留一个小的下限。更长的结果会被缩短并标注。",
     fieldParallelToolsLabel: "最大并行工具数",
     fieldParallelToolsUnit: "个工具",
     fieldParallelToolsHint: "可同时执行的工具数量。",

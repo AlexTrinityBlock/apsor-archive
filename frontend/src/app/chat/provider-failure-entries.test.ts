@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import type { AgentEntrySchema } from "../generated-apis-types/schemas";
 import {
   isCarriedCopy,
-  lastAssistantEntryId,
+  continuedEntryIds,
   readAssistantMeta,
   readProviderFailureNotice,
   readRetryState,
@@ -172,16 +172,18 @@ describe("assistant meta for cut-off and recovered steps", () => {
     expect(unknown.error?.recovery).toBeNull();
   });
 
-  test("the newest assistant entry is the one nothing continues", () => {
-    expect(
-      lastAssistantEntryId([
-        user(1, "Hi"),
-        assistant(2, "Half", { truncated: true }),
-        assistant(3, "and the rest."),
-        providerNotice(4, { category: "output_limit", action: "continue" }),
-      ]),
-    ).toBe(3);
-    expect(lastAssistantEntryId([user(1, "Hi")])).toBeNull();
+  test("a cut-off answer is continued only when a later entry names it", () => {
+    const continued = continuedEntryIds([
+      user(1, "Hi"),
+      assistant(2, "Half", { truncated: true }),
+      assistant(3, "and the rest.", { continued_from_entry_id: 2 }),
+      assistant(4, "Cut again", { truncated: true }),
+      user(5, "Next"),
+      assistant(6, "A later reply."),
+    ]);
+    expect([...continued]).toEqual([2]);
+    expect(continued.has(4)).toBe(false);
+    expect(continuedEntryIds([user(1, "Hi")]).size).toBe(0);
   });
 });
 

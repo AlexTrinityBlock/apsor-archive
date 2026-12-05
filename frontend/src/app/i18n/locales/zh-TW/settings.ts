@@ -84,7 +84,7 @@ export const settings = {
     groupToolsSlot: "群組 02",
     groupToolsTitle: "工具執行",
     groupToolsDescription:
-      "可以同時執行多少工具。同一步驟的工具結果合計最多可使用壓縮門檻的四分之一。",
+      "可以同時執行多少工具。單一工具結果最多可使用壓縮門檻的四分之一；同時執行的呼叫平均分配。",
     groupAttachmentsSlot: "群組 03",
     groupAttachmentsTitle: "對話圖片生命週期",
     groupAttachmentsDescription:
@@ -101,7 +101,7 @@ export const settings = {
     fieldPageContextUnit: "字元",
     fieldPageContextHint: "單一輪次可附加的最大頁面文字量。",
     toolResultDerived:
-      "同一步驟的工具結果合計最多可承載 {tokens} token，即壓縮門檻的四分之一，由同時執行的呼叫平均分配。更長的結果會被縮短並標示。",
+      "單一工具結果最多可承載 {tokens} token，即壓縮門檻的四分之一。同時執行的呼叫平均分配，每個仍保有一個小的下限。更長的結果會被縮短並標示。",
     fieldParallelToolsLabel: "最大平行工具數",
     fieldParallelToolsUnit: "個工具",
     fieldParallelToolsHint: "可同時執行的工具數量。",

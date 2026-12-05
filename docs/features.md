@@ -820,10 +820,15 @@ successful provider-reported `prompt_tokens` in the current context segment is
 used as a floor. `context_window_used_estimated_tokens` in the provider-only
 status block is therefore conservative, not a provider-exact token count; its
 `context_window_limit_tokens` is the model's context window from the model
-catalog and is absent for an unknown model. The tool results of one step
-together may use at most a quarter of the threshold, converted with the model's
-characters per token (at least 4,000 characters, but never more than a quarter
-of the threshold); several calls in one step share it evenly. A longer result
+catalog and is absent for an unknown model. One tool result may use at most a
+quarter of the threshold, converted with the model's characters per token (at
+least 4,000 characters, but never more than a quarter of the threshold). The
+calls of a parallel batch split it evenly, each keeping at least the
+4,000-character floor but never more than the one-result cap; calls that run
+one at a time (parallel tools off, and the compaction turn) are not split and
+each gets the full cap. With parallel tools on, the status block also states
+`parallel_tool_results_text_max_chars_total`, the total one parallel batch
+shares. A longer result
 is clipped with a visible `<truncated />` element (the XML stays well-formed).
 This cap is derived, not a setting, and there is no turn-wide result budget or
 second summarization call.
@@ -876,12 +881,18 @@ the call was retried.
   thinking; then the same run retries the step on the compacted context. The
   note is never requested on the context the provider rejected: the copy sent
   out is shortened first (longest tool results first, keeping head and tail),
-  and the stored chat never changes. If the step fails the same way again, the
+  and the stored chat never changes. The retried step is told that carried
+  tool results may be shortened (a note marks each cut; the stored result is
+  whole). If the step fails the same way again, the
   run stops with the honest warning. There is no model escalation for these.
   With automatic compaction off, it stops at once.
 - **An answer cut off in the middle of its text** is kept as it is and marked
   as cut off, never shown as complete. The run continues it once, and the chat
-  keeps the text. A second cut-off answer is kept, marked, and ends the run.
+  keeps the text. The continuation stores `data.continued_from_entry_id` (the
+  cut-off entry's id), and the chat marks the cut-off answer "continued below"
+  only when a later entry names it there. The JSON turn result's `answer`, and
+  a saved question's answer and citations, join the cut-off answer and its
+  continuation. A second cut-off answer is kept, marked, and ends the run.
 - **A tool call cut off inside its arguments** (for example a very long file
   write) does not run and is not compacted. The chat shows the error entry and
   the step is retried once with advice for that tool: `text_edit` writes a
@@ -1164,13 +1175,17 @@ long, or one that ran out of output (see **When a step fails**). The error
 entry comes first, the request then carries the provider's error in a
 `<provider_error>` block and, for an output limit, the step's cut-off thinking
 in an `<unfinished_thinking>` block, and the turn's own steps and tool results
-follow the boundary so the retried step can continue from them. The request is
-never sent on the context the provider rejected: its outbound copy is shortened
-to the threshold, and after a context rejection to at most three quarters of
-the rejected context (longest tool results first, head and tail kept with a
-note); the unfinished thinking is trimmed to fit, and the carried steps and
-results are shortened to what remains below the compaction trigger. Stored
-entries never change.
+follow the boundary so the retried step can continue from them; its retry
+notice says that carried tool results may be shortened (a note marks each cut;
+the stored result is whole). The request is never sent on the context the
+provider rejected. Fitting counts only what a request really sends: the active
+segment from the newest compaction boundary on, without failed assistant
+replies; earlier segments are never counted or shortened. That outbound copy
+is shortened to the threshold, and after a context rejection to at most three
+quarters of the part the rejected request sent (longest tool results first,
+head and tail kept with a note); the unfinished thinking is trimmed to fit, and
+the carried steps and results are shortened to what remains below the
+compaction trigger. Stored entries never change.
 
 
 If the reply is not a usable note (empty, cut off at the output limit,

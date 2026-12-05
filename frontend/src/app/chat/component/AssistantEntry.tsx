@@ -33,7 +33,7 @@ interface AssistantEntryProps {
   readonly selectedTraceId?: string | null;
   readonly onSelectTrace?: (traceId: string) => void;
   readonly onOpenCitation?: (token: CitationToken) => void;
-  /** A later assistant entry exists, so a cut-off answer was continued. */
+  /** A later assistant entry names this cut-off answer as the one it continues. */
   readonly continued?: boolean;
 }
 

@@ -266,12 +266,17 @@ assignment API warns `threshold_above_window` when the threshold is at or above
 the catalog model's context window and `long_prompt_step` when it exceeds the
 model's long-prompt pricing threshold; an unknown model gets neither warning.
 
-The tool results of one step together may put at most a quarter of the
-compaction threshold into the context, converted with the model's characters
-per token (at least 4,000 characters, but never more than a quarter of the
-threshold). When a step runs several tool calls at once, they share that budget
-evenly. This cap is derived from the threshold, not a separate setting; a
-longer result is clipped with a visible `<truncated />` marker.
+One tool result may put at most a quarter of the compaction threshold into
+the context, converted with the model's characters per token (at least 4,000
+characters, but never more than a quarter of the threshold). When a step runs
+several tool calls at once (a parallel batch), they split that budget evenly,
+each keeping at least the 4,000-character floor but never more than the
+one-result cap. Calls that run one at a time (with parallel tools off, and in
+the compaction turn) are not split: each gets the full one-result cap. When
+parallel tools are on, the `<agent_status>` block also states
+`parallel_tool_results_text_max_chars_total`, the total the calls of one
+parallel batch share. This cap is derived from the threshold, not a separate
+setting; a longer result is clipped with a visible `<truncated />` marker.
 
 Every "does not fit" case takes the same recovery path, the assistant's own
 compaction:
@@ -294,16 +299,19 @@ raw error in a `<provider_error>` block and, for an output limit, the step's
 cut-off thinking in an `<unfinished_thinking>` block (only its latest part
 when it is very long, up to the tool-result cap). The turn's own steps and tool
 results follow the new boundary (shortened to fit, see below), and the same run
-retries the step with a `<retry_notice>`. Each step recovers at most once. If the compaction turn itself fails, the
+retries the step with a `<retry_notice>` that tells the model carried tool
+results may be shortened (a note marks each cut; the stored result is whole). Each step recovers at most once. If the compaction turn itself fails, the
 code-built fallback boundary is used, and it quotes the unfinished thinking. If
 the step fails the same way again, the run stops with the honest warning. There
 is no model escalation for these failures. With `auto_compaction_enabled` off,
 they stop with the honest warning at once.
 
 The recovery compaction is never sent on the context the provider rejected.
-The outbound copy of the transcript is shortened to the threshold, and after a
-context rejection to at most three quarters of the rejected context: the
-longest tool results are shortened first, keeping their head and tail with a
+Fitting counts only what a request really sends: the active segment from the
+newest compaction boundary on, without failed assistant replies; earlier
+segments are never counted or shortened. That outbound copy is shortened to
+the threshold, and after a context rejection to at most three quarters of the
+part the rejected request sent: the longest tool results are shortened first, keeping their head and tail with a
 note that the middle was left out. The unfinished thinking is trimmed to fit
 too. After the new boundary, the turn's carried steps and tool results are
 shortened to what remains below the compaction trigger. Only the outbound
@@ -314,8 +322,12 @@ An answer that has text but stops at the output limit (`finish_reason`
 `data.truncated = true`, and never shown as complete. The run continues it
 once: the stream sends a `step_retry` event with `kind = "continue"` and
 `discarded = false`, so the chat keeps the text, and the next step's status
-block carries a continuation notice. A second cut-off answer in the same run is
-kept, marked, and ends the run.
+block carries a continuation notice. The continuation's assistant entry
+stores `data.continued_from_entry_id`, the cut-off entry's id, and the chat
+marks a cut-off answer "continued below" only when a later entry names it
+there. The JSON turn result's `answer`, and a saved question's answer and
+citations, join the cut-off answer and its continuation. A second cut-off
+answer in the same run is kept, marked, and ends the run.
 
 A tool call cut off at the output limit inside its arguments (for example a
 very long `text_edit` `new_str`) is not compacted and nothing of it runs or is
@@ -336,9 +348,10 @@ model catalog's maximum output. For an unknown model an OpenAI-compatible or
 DeepSeek request omits `max_tokens`, so the provider's own limit applies; the
 Anthropic Messages API requires the field, so the adapter sends 128,000 and,
 if the API rejects that as above the model's limit, retries once with the limit
-named in the error. That endpoint remembers the learned limit for one hour, and
-only when the number was read from the error message; no other endpoint shares
-it. `APSOR_DEEPSEEK_MAX_TOKENS` (1,800) and
+named in the error. The learned limit is remembered in the process for one
+hour per endpoint host and model, and only when the number was read from the
+error message. Clients are rebuilt for every run, so a later run on the same
+host and model reuses it; another host or another model does not. `APSOR_DEEPSEEK_MAX_TOKENS` (1,800) and
 `APSOR_ANTHROPIC_MAX_TOKENS` (2,000) still bound the short summary and
 extraction calls only.
 
@@ -389,9 +402,14 @@ The failure entry stores `data.error.provider`: `category`, `status_code`,
 `attempt` / `max_attempts`, `finish_reason`, `max_tokens`, `reasoning_chars`,
 `retry_after_s`, `tool`, `argument_chars`, and `attempts` (the failures of
 earlier endpoints in a backup chain), as far as they apply. Keys, bearer and
-`token` values, authorization and `X-Api-Key` header values, secret-named JSON
+basic values, authorization and `X-Api-Key` header values, secret-named JSON
 members such as `"api_key"`, and credentials in URLs are redacted before
-anything is stored, sent, or logged. The `error` SSE event carries the same
+anything is stored, sent, or logged. A `token <value>` is redacted only when
+the value looks like a key (at least 20 characters with letters and digits,
+optionally after `api`, `access`, `auth`, or `bearer`), so ordinary wording
+such as "token limit exceeded" is kept. Stored and streamed messages are
+clipped to 300 characters; logged exception text is redacted but not
+shortened. The `error` SSE event carries the same
 `provider` object, and the chat shows it in a collapsible **Details** block.
 
 After a provider failure that was recovered, or that ended the run, the agent
@@ -683,7 +701,8 @@ threshold has no "below the context window" check; the model-assignment API
 warns instead (see **One context limit and recovery**). The Agent runtime panel
 shows the threshold with a meter of the handoff-note trigger
 (`compaction_trigger_percent` of the threshold) and a line that states the
-derived per-step tool-result cap. The plot budgets apply to `render_plot` for every account. The app's global validation
+derived tool-result cap (a quarter of the compaction threshold, split evenly
+across calls that run at once). The plot budgets apply to `render_plot` for every account. The app's global validation
 envelope maps other request validation failures to `400 invalid_request` rather
 than 422.
 

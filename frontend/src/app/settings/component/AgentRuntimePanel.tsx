@@ -437,7 +437,7 @@ export function AgentRuntimePanel({
   );
   const triggerTokens = Math.floor((draftThreshold * triggerPercent) / 100);
   const headroom = Math.max(0, draftThreshold - triggerTokens);
-  // One step's tool results share a quarter of the threshold (derived, not stored).
+  // One tool result may use a quarter of the threshold; parallel calls split it.
   const toolResultTokens = Math.floor(draftThreshold / 4);
   const budgetStyle = {
     "--runtime-budget-fill": `${triggerPercent}%`,

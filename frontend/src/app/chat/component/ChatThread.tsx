@@ -6,7 +6,7 @@ import type { AgentEntrySchema } from "../../generated-apis-types/schemas";
 import { useI18n } from "../../i18n";
 import {
   assistantText,
-  lastAssistantEntryId,
+  continuedEntryIds,
   readToolResultInfo,
   readUserAttachments,
   userText,
@@ -297,8 +297,8 @@ export const ChatThread = memo(function ChatThread({
     () => buildTimeline(entries, compactionRunStatuses),
     [compactionRunStatuses, entries],
   );
-  // A cut-off answer before the newest assistant entry was continued below.
-  const lastAssistantId = useMemo(() => lastAssistantEntryId(entries), [entries]);
+  // A cut-off answer is continued below when a later entry names it.
+  const continuedIds = useMemo(() => continuedEntryIds(entries), [entries]);
 
   return (
     <div className="chat-thread">
@@ -362,7 +362,7 @@ export const ChatThread = memo(function ChatThread({
                   onSelectTrace={onSelectTrace}
                   onOpenCitation={onOpenCitation}
                   onOpenResource={onOpenResource}
-                  continued={item.entry.id !== lastAssistantId}
+                  continued={continuedIds.has(item.entry.id)}
                 />
               </div>
             );
@@ -405,7 +405,7 @@ export const ChatThread = memo(function ChatThread({
                   selectedTraceId={selectedTraceId}
                   onSelectTrace={onSelectTrace}
                   onOpenCitation={onOpenCitation}
-                  continued={item.entry.id !== lastAssistantId}
+                  continued={continuedIds.has(item.entry.id)}
                 />
               </div>
               {item.results.map((result) => (
