@@ -289,6 +289,43 @@
   cursor: pointer;
 }
 
+/* Administrator cleanup notices -------------------------------------------------- */
+
+.trash-notices {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trash-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  color: var(--mono-l2);
+  font-size: 13px;
+  background: var(--mono-paper);
+  border: 0.7px solid var(--mono-grid);
+  border-radius: 4px;
+}
+
+.trash-notice > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.trash-notice__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.trash-notice__size {
+  display: inline;
+  margin-left: 6px;
+}
+
 .trash-row--hero .trash-row__name {
   font-size: 17px;
 }

@@ -214,6 +214,10 @@ agent_entry ──────┘  (source_kind = history)
 請求交易會在一次交易期間設定 `app.user_id`。驗證資料表刻意留在 RLS
 之外，因為登入與工作階段查詢發生在使用者脈絡存在之前；全域設定資料表
 則是全體可讀／root 可寫。
+`storage_cleanup_run` 是唯一僅限 root 的資料表（儲存清理的稽核紀錄，只有 root
+交易能讀寫）；其各帳號計數與刪除都在各擁有者自己的 RLS 工作階段中執行，永遠
+不透過放寬的政策，並留下僅擁有者可見的 `storage_cleanup_notice`（以及每個
+被清除版本的 `storage_cleanup_tombstone`）。
 
 - `file`：每個版本一列。`is_current` 與 `deleted_at` 是軟狀態；ID 永遠
   不會重複使用。檔案葉不會在資料夾資料表中重複：它們的位置是

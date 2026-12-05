@@ -509,6 +509,9 @@ export const chat = {
     tableMoreRows: "还有更多行",
     tableMoreColumns: "还有更多列",
     version: "第 {version} 版",
+    cleanedUp: "这个版本已被清理。",
+    cleanedUpTitle: "这个版本已被清理",
+    cleanedUpBody: "管理员为了释放空间移除了旧版本。当前的文件可能仍在你的文件库中。",
     frame: {
       groupAria: "已渲染的页面：{title}",
       loading: "正在渲染页面…",

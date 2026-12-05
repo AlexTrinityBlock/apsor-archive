@@ -12,6 +12,7 @@ from app.module.auth.exception.domain_error import (
     AccountDisabledError,
     AccountNotFoundError,
     AccountNotImpersonatableError,
+    AdminPasswordInvalidError,
     AuthenticationRequiredError,
     CannotImpersonateRootError,
     CannotImpersonateSelfError,
@@ -433,6 +434,30 @@ class AuthService:
         await self.session_repository.delete_by_token_hash(token_hash)
         new_token = await self._new_session(actor)
         return self._to_schema(actor), new_token, None
+
+    async def verify_root_password(
+        self,
+        actor_user_id: int,
+        password: str,
+        *,
+        remote_address: str,
+        purpose: str,
+    ) -> None:
+        """Re-verify root's password before an irreversible administrative action.
+
+        Mirrors the impersonation-stop check: the actor must be an active
+        root, and failures share the login throttle under a purpose-specific
+        bucket so the confirmation is never an unthrottled password oracle.
+        """
+        actor = await self.user_repository.get_by_id(actor_user_id)
+        if actor is None or not actor.is_active or actor.role != "root":
+            raise ForbiddenError()
+        throttle_key = f"admin-confirm:{purpose}:{remote_address}:{actor.id}"
+        self._check_throttle(throttle_key)
+        if not self.password_hasher.verify(actor.password_hash, password):
+            self._record_failure(throttle_key)
+            raise AdminPasswordInvalidError()
+        self._clear_failures(throttle_key)
 
     async def logout(self, token: str | None) -> None:
         if token:

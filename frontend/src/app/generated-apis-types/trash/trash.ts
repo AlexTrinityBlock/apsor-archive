@@ -28,6 +28,7 @@ import type {
   HTTPValidationError,
   ListTrashParams,
   SearchTrashParams,
+  StorageCleanupNoticeListSchema,
   TrashEmptySchema,
   TrashEntryDetailSchema,
   TrashListSchema,
@@ -167,7 +168,182 @@ export function useListTrash<TData = Awaited<ReturnType<typeof listTrash>>, TErr
 
 
 
-export const getEmptyTrashUrl = () => {
+export const getListStorageCleanupNoticesUrl = () => {
+
+
+
+
+  return `/api/v1/trash/cleanup-notices`
+}
+
+/**
+ * What an administrator's storage cleanup removed from this account.
+ * @summary List Storage Cleanup Notices
+ */
+export const listStorageCleanupNotices = async ( options?: Parameters<typeof apiFetch>[1]): Promise<StorageCleanupNoticeListSchema> => {
+
+  return apiFetch<StorageCleanupNoticeListSchema>(getListStorageCleanupNoticesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListStorageCleanupNoticesQueryKey = () => {
+    return [
+    `/api/v1/trash/cleanup-notices`
+    ] as const;
+    }
+
+
+export const getListStorageCleanupNoticesQueryOptions = <TData = Awaited<ReturnType<typeof listStorageCleanupNotices>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStorageCleanupNotices>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListStorageCleanupNoticesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listStorageCleanupNotices>>> = ({ signal }) => listStorageCleanupNotices({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listStorageCleanupNotices>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListStorageCleanupNoticesQueryResult = NonNullable<Awaited<ReturnType<typeof listStorageCleanupNotices>>>
+export type ListStorageCleanupNoticesQueryError = unknown
+
+
+export function useListStorageCleanupNotices<TData = Awaited<ReturnType<typeof listStorageCleanupNotices>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStorageCleanupNotices>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listStorageCleanupNotices>>,
+          TError,
+          Awaited<ReturnType<typeof listStorageCleanupNotices>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListStorageCleanupNotices<TData = Awaited<ReturnType<typeof listStorageCleanupNotices>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStorageCleanupNotices>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listStorageCleanupNotices>>,
+          TError,
+          Awaited<ReturnType<typeof listStorageCleanupNotices>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListStorageCleanupNotices<TData = Awaited<ReturnType<typeof listStorageCleanupNotices>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStorageCleanupNotices>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Storage Cleanup Notices
+ */
+
+export function useListStorageCleanupNotices<TData = Awaited<ReturnType<typeof listStorageCleanupNotices>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStorageCleanupNotices>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListStorageCleanupNoticesQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getDismissStorageCleanupNoticeUrl = (noticeId: number,) => {
+
+
+
+
+  return `/api/v1/trash/cleanup-notices/${noticeId}/dismiss`
+}
+
+/**
+ * Hide one cleanup notice for this account.
+ * @summary Dismiss Storage Cleanup Notice
+ */
+export const dismissStorageCleanupNotice = async (noticeId: number, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getDismissStorageCleanupNoticeUrl(noticeId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getDismissStorageCleanupNoticeMutationKey = () => ['dismissStorageCleanupNotice'] as const;
+
+export const getDismissStorageCleanupNoticeMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof dismissStorageCleanupNotice>>, TError,DismissStorageCleanupNoticeMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof dismissStorageCleanupNotice>>, TError,DismissStorageCleanupNoticeMutationVariables, TContext> => {
+
+const mutationKey = getDismissStorageCleanupNoticeMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof dismissStorageCleanupNotice>>, DismissStorageCleanupNoticeMutationVariables> = (props) => {
+          const {noticeId} = props ?? {};
+
+          return  dismissStorageCleanupNotice(noticeId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DismissStorageCleanupNoticeMutationResult = NonNullable<Awaited<ReturnType<typeof dismissStorageCleanupNotice>>>
+
+    export type DismissStorageCleanupNoticeMutationError = HTTPValidationError
+    export type DismissStorageCleanupNoticeMutationVariables = {noticeId: number}
+
+    /**
+ * @summary Dismiss Storage Cleanup Notice
+ */
+export const useDismissStorageCleanupNotice = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof dismissStorageCleanupNotice>>, TError,DismissStorageCleanupNoticeMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof dismissStorageCleanupNotice>>,
+        TError,
+        DismissStorageCleanupNoticeMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDismissStorageCleanupNoticeMutationOptions(options), queryClient);
+    }
+    export const getEmptyTrashUrl = () => {
 
 
 

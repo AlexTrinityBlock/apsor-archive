@@ -471,6 +471,40 @@ ZIP，也可以**复制**项目并**粘贴**到自己的文件中。粘贴的副
 `409 trash_entry_busy`（仍有摄取任务在处理它）、`409 trash_restore_conflict`、
 `409 trash_changed`（清空确认打开时纸篓有了变动）与 `422 invalid_trash_request`；移动档案馆根目录会返回 `422 invalid_path`。
 
+### 存储清理（root）
+
+root 账号的**存储清理**页面可以在不看到内容的情况下，为所有账号释放空间。
+它按账号列出纸篓（项目、文件、字节）与非当前的旧版本（数量、字节）；
+名称、路径与内容永远不会出现。两种操作，各自可对所有账号或单一账号执行：
+
+- **清空纸篓**：永久删除放进纸篓超过 N 天的项目（N = 0 表示预览当下以前的
+  全部），连同其文件的每个版本。
+- **清除旧版本**：保留每个现存文件的当前版本与最新的 K 个旧版本（默认 0），
+  可选择只清除被取代超过 N 天的版本。数据行、派生的分块与原始字节都会被移除；
+  当前版本、纸篓项目与故事记忆永远不会被动到。
+
+请先预览：执行时会重复预览的条件与其截止时间，需要再次输入 root 密码；若现在
+会移除的项目比预览显示的更多就会被拒绝，且只移除开始时清点的项目，并由后台
+工作进程执行、实时显示进度。期间文件被移到纸篓的版本，或同时是纸篓文件历史的
+版本，都会被跳过。每次执行都会留在清理记录中。每个受影响的账号
+会在其纸篓页面看到通知；指向已移除版本的聊天卡片会显示“这个版本已被清理”。
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| `GET` | `/api/v1/admin/storage-cleanup/usage` | 各账号的数量与字节 |
+| `POST` | `/api/v1/admin/storage-cleanup/preview` | 清理会移除什么（按账号） |
+| `POST` | `/api/v1/admin/storage-cleanup/runs` | 开始执行（`password`、`confirm`、预览的 `as_of` 与 `expected_items`） |
+| `GET` | `/api/v1/admin/storage-cleanup/runs` | 清理记录 |
+| `GET` | `/api/v1/admin/storage-cleanup/runs/{run_id}` | 单次执行的进度与结果 |
+| `GET` | `/api/v1/trash/cleanup-notices` | 调用者的清理通知 |
+| `POST` | `/api/v1/trash/cleanup-notices/{notice_id}/dismiss` | 关闭一则通知 |
+
+错误：`400 admin_password_invalid`、`409 storage_cleanup_active`、
+`409 storage_cleanup_preview_expired`、`409 storage_cleanup_preview_changed`、`404 storage_cleanup_account_not_found`、
+`404 storage_cleanup_run_not_found`、`404 storage_cleanup_notice_not_found` 与
+`422 invalid_storage_cleanup`。读取已清除的版本会返回
+`404 file_version_cleaned_up`。
+
 ### Agent 对话
 
 `/api/v1/agent` 是一个持久化的、Pi 形态的多轮档案 agent。“Pi 形态”指的是

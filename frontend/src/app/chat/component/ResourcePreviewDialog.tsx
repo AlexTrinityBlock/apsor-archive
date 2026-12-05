@@ -39,6 +39,7 @@ import {
   kindLabel,
 } from "../../viewer/component/viewer-utils";
 import { handleTabListKeyDown } from "../tab-keys";
+import { isCleanedUpVersion } from "../cleaned-up";
 import { type ResourceMeta } from "../types";
 
 const FOCUSABLE =
@@ -305,6 +306,17 @@ function FileResourceBody({
       <ViewerThumbnailLoading fileId={fileId} thumbnail={thumbnail} label={label} />
     ) : (
       <ViewerLoading label={label} />
+    );
+  }
+  if (query.error && isCleanedUpVersion(query.error)) {
+    return (
+      <section className="viewer-state viewer-state--error" role="note">
+        <span className="viewer-state__mark" aria-hidden="true">
+          <Icon name="history" size={22} />
+        </span>
+        <h2>{t("chat.resource.cleanedUpTitle")}</h2>
+        <p>{t("chat.resource.cleanedUpBody")}</p>
+      </section>
     );
   }
   if (query.error || !query.data) {

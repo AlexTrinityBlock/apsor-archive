@@ -48,6 +48,7 @@ from app.module.knowledge.dependencies import (
     build_ingest_worker,
     build_job_consumer,
     build_provider_refresh,
+    build_storage_cleanup_worker,
     build_thumbnail_backfill,
     ingest_runtime_defaults,
     load_ingest_runtime_config,
@@ -59,6 +60,7 @@ from app.module.knowledge.service.ingest_job_service import IngestWorker
 from app.module.knowledge.service.provider_error_notice_service import (
     ProviderErrorNoticeService,
 )
+from app.module.knowledge.service.storage_cleanup_service import StorageCleanupWorker
 from app.module.knowledge.service.thumbnail_backfill import FileThumbnailBackfill
 
 logger = logging.getLogger(__name__)
@@ -180,6 +182,7 @@ class BackgroundServices:
     life_stories: LifeStoryWorker | None = None
     embedding_backfill: EmbeddingBackfill | None = None
     file_index_rebuild: FileIndexRebuildWorker | None = None
+    storage_cleanup: StorageCleanupWorker | None = None
     _tasks: list[asyncio.Task[None]] = field(default_factory=list)
 
     def _spawn(self, coroutine: Coroutine[Any, Any, None], name: str) -> None:
@@ -224,6 +227,11 @@ class BackgroundServices:
                 self.file_index_rebuild.run_forever(stop_event),
                 "file-index-rebuild",
             )
+
+    def start_storage_cleanup(self, stop_event: asyncio.Event | None) -> None:
+        """Start the root storage cleanup loop (worker, or the API dev mode)."""
+        if self.storage_cleanup is not None:
+            self._spawn(self.storage_cleanup.run_forever(stop_event), "storage-cleanup")
 
     def start_worker_loop(self) -> None:
         """Run the ingestion poller as a background task (API dev mode)."""
@@ -272,6 +280,7 @@ async def build_background_services(state: State, settings: Settings) -> Backgro
             else None
         ),
         file_index_rebuild=build_file_index_rebuild_worker(state, database),
+        storage_cleanup=build_storage_cleanup_worker(state, database),
         embedding_backfill=(
             build_embedding_backfill(state, database)
             if settings.embedding_backfill_enabled

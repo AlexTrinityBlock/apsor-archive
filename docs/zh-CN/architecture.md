@@ -214,6 +214,10 @@ agent_entry ──────┘  (source_kind = history)
 `apsor_app` 角色上的强制 PostgreSQL 行级安全是数据库兜底；请求事务
 在一个事务期间设置 `app.user_id`。认证表刻意留在 RLS 之外，因为
 登录和会话查找发生在用户上下文存在之前；全局配置表是读全部/root 写。
+`storage_cleanup_run` 是唯一仅限 root 的表（存储清理的审计记录，只有 root
+事务能读写）；其各账户计数与删除都在各所有者自己的 RLS 会话中执行，永远
+不通过放宽的策略，并留下仅所有者可见的 `storage_cleanup_notice`（以及每个
+被清除版本的 `storage_cleanup_tombstone`）。
 
 - `file`：每个版本一行。`is_current` 和 `deleted_at` 是软状态；id
   永远不会被复用。文件叶不会在文件夹表中重复：它们的位置是

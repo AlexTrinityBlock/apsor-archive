@@ -7,8 +7,13 @@ here, for the person, never as an agent tool.
 
 from fastapi import APIRouter, Depends, Query, status
 
-from app.module.knowledge.dependencies import get_trash_purge_service, get_trash_service
+from app.module.knowledge.dependencies import (
+    get_storage_cleanup_notice_service,
+    get_trash_purge_service,
+    get_trash_service,
+)
 from app.module.knowledge.domain.trash_domain import TRASH_PAGE_MAX, TRASH_PAGE_SIZE
+from app.module.knowledge.schema.storage_cleanup_schema import StorageCleanupNoticeListSchema
 from app.module.knowledge.schema.trash_schema import (
     TrashEmptySchema,
     TrashEntryDetailSchema,
@@ -19,6 +24,7 @@ from app.module.knowledge.schema.trash_schema import (
     TrashTotalsSchema,
     TrashView,
 )
+from app.module.knowledge.service.storage_cleanup_service import StorageCleanupNoticeService
 from app.module.knowledge.service.trash_service import TrashPurgeService, TrashService
 
 router = APIRouter(prefix="/trash", tags=["trash"])
@@ -111,6 +117,31 @@ async def delete_trash_entry_forever(
 ) -> TrashPurgeResultSchema:
     """Erase one entry: every version of its files, their index, and the stored bytes."""
     return await purge_service.purge_entry(entry_id)
+
+
+@router.get(
+    "/cleanup-notices",
+    response_model=StorageCleanupNoticeListSchema,
+    operation_id="listStorageCleanupNotices",
+)
+async def list_storage_cleanup_notices(
+    service: StorageCleanupNoticeService = Depends(get_storage_cleanup_notice_service),
+) -> StorageCleanupNoticeListSchema:
+    """What an administrator's storage cleanup removed from this account."""
+    return await service.list_notices()
+
+
+@router.post(
+    "/cleanup-notices/{notice_id}/dismiss",
+    status_code=status.HTTP_204_NO_CONTENT,
+    operation_id="dismissStorageCleanupNotice",
+)
+async def dismiss_storage_cleanup_notice(
+    notice_id: int,
+    service: StorageCleanupNoticeService = Depends(get_storage_cleanup_notice_service),
+) -> None:
+    """Hide one cleanup notice for this account."""
+    await service.dismiss(notice_id)
 
 
 @router.post(

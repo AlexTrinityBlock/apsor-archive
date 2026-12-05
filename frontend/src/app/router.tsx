@@ -77,6 +77,11 @@ const CompanionWorldPage = lazy(() =>
     default: module.CompanionWorldPage,
   })),
 );
+const StorageCleanupPage = lazy(() =>
+  import("./storage-cleanup/page").then((module) => ({
+    default: module.StorageCleanupPage,
+  })),
+);
 const ChangePasswordPage = lazy(() =>
   import("./auth/ChangePasswordPage").then((module) => ({
     default: module.ChangePasswordPage,
@@ -252,6 +257,14 @@ export const router = createBrowserRouter([
             element: (
               <RequireRoot>
                 <CompanionWorldPage />
+              </RequireRoot>
+            ),
+          },
+          {
+            path: "storage-cleanup",
+            element: (
+              <RequireRoot>
+                <StorageCleanupPage />
               </RequireRoot>
             ),
           },

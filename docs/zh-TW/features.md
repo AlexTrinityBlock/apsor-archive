@@ -471,6 +471,40 @@ ZIP，也可以**複製**項目並**貼上**到自己的檔案中。貼上的副
 `409 trash_entry_busy`（仍有匯入工作在處理它）、`409 trash_restore_conflict`、
 `409 trash_changed`（清空確認開著時紙簍有了變動）與 `422 invalid_trash_request`；移動檔案館根目錄會回傳 `422 invalid_path`。
 
+### 儲存清理（root）
+
+root 帳號的**儲存清理**頁面可以在不看到內容的情況下，為所有帳號釋出空間。
+它依帳號列出紙簍（項目、檔案、位元組）與非目前的舊版本（數量、位元組）；
+名稱、路徑與內容永遠不會出現。兩種動作，各自可對所有帳號或單一帳號執行：
+
+- **清空紙簍**：永久刪除放進紙簍超過 N 天的項目（N = 0 代表預覽當下以前的
+  全部），連同其檔案的每個版本。
+- **清除舊版本**：保留每個現存檔案的目前版本與最新的 K 個舊版本（預設 0），
+  可選擇只清除被取代超過 N 天的版本。資料列、衍生的區塊與原始位元組都會被移除；
+  目前版本、紙簍項目與故事記憶永遠不會被動到。
+
+請先預覽：執行時會重複預覽的條件與其截止時間，需要再次輸入 root 密碼；若現在
+會移除的項目比預覽顯示的更多就會被拒絕，且只移除開始時清點的項目，並由背景
+工作程序執行、即時顯示進度。期間檔案被移到紙簍的版本，或同時是紙簍檔案歷史的
+版本，都會被略過。每次執行都會留在清理紀錄中。每個受影響的帳號
+會在其紙簍頁面看到通知；指向已移除版本的聊天卡片會顯示「這個版本已被清理」。
+
+| 方法 | 路徑 | 用途 |
+| --- | --- | --- |
+| `GET` | `/api/v1/admin/storage-cleanup/usage` | 各帳號的數量與位元組 |
+| `POST` | `/api/v1/admin/storage-cleanup/preview` | 清理會移除什麼（依帳號） |
+| `POST` | `/api/v1/admin/storage-cleanup/runs` | 開始執行（`password`、`confirm`、預覽的 `as_of` 與 `expected_items`） |
+| `GET` | `/api/v1/admin/storage-cleanup/runs` | 清理紀錄 |
+| `GET` | `/api/v1/admin/storage-cleanup/runs/{run_id}` | 單次執行的進度與結果 |
+| `GET` | `/api/v1/trash/cleanup-notices` | 呼叫者的清理通知 |
+| `POST` | `/api/v1/trash/cleanup-notices/{notice_id}/dismiss` | 關閉一則通知 |
+
+錯誤：`400 admin_password_invalid`、`409 storage_cleanup_active`、
+`409 storage_cleanup_preview_expired`、`409 storage_cleanup_preview_changed`、`404 storage_cleanup_account_not_found`、
+`404 storage_cleanup_run_not_found`、`404 storage_cleanup_notice_not_found` 與
+`422 invalid_storage_cleanup`。讀取已清除的版本會回應
+`404 file_version_cleaned_up`。
+
 ### 代理對話
 
 `/api/v1/agent` 是一個常駐、Pi 型的多回合典藏代理。「Pi 型」指的是 Pi
