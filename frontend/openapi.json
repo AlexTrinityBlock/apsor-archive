@@ -1203,7 +1203,8 @@
           "role": {
             "enum": [
               "user",
-              "assistant"
+              "assistant",
+              "compaction"
             ],
             "title": "Role",
             "type": "string"
@@ -15550,7 +15551,7 @@
     },
     "/api/v1/agent/history/{entry_id}": {
       "get": {
-        "description": "Return one user/assistant message for a ``[history:id]`` citation.\n\nMissing, deleted, and another account's entries all use the same 404\ncontract, and the endpoint deliberately returns no neighbouring messages.",
+        "description": "Return one message or compaction summary for a ``[history:id]`` citation.\n\nMissing, deleted, and another account's entries all use the same 404\ncontract, and the endpoint deliberately returns no neighbouring messages.",
         "operationId": "getAgentHistoryMessage",
         "parameters": [
           {

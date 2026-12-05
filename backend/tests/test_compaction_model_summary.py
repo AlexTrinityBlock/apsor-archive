@@ -307,9 +307,9 @@ def test_summarizer_prompt_stresses_dense_intermediate_results() -> None:
         "densest complete form",
         "exact numbers",
         "tried and failed",
-        "next pending steps",
+        "## Next steps",
         "<previous_summary>",
-        "Do not restate the user's requests",
+        "Do not copy the user's requests word for word",
         "language the user mostly writes in",
     ):
         assert needle in prompt, needle

@@ -638,25 +638,28 @@ async def _search_knowledge(
             + clipped_text(memory_result.content, SOURCE_EXCERPT_LIMIT)
             + _close("source")
         )
-    speakers = await _history_speakers(
+    labels = await _history_labels(
         services,
         [item.entry_id for item in result.history_results],
     )
     for history_result in result.history_results:
-        role, speaker = speakers.get(history_result.entry_id, (None, None))
+        label = labels.get(history_result.entry_id)
         window_attrs: dict[str, object] = {
             "id": history_result.entry_id,
             "chunk": history_result.chunk,
             "score": history_result.score,
         }
-        if role is not None:
-            window_attrs["role"] = role
-            window_attrs["speaker"] = speaker
+        if label is not None:
+            window_attrs["role"] = label.role
+            window_attrs["speaker"] = _speaker(label)
+            window_attrs.update(_compaction_attributes(label))
         content.append(
             _open("history_message", window_attrs)
             + xml_text(history_result.content)
             + _close("history_message")
         )
+    if any(label.is_compaction for label in labels.values()):
+        content.append(_compaction_hint())
     for summary_result in result.summary_results:
         # A summary is a compressed view, not the original text. The XML itself
         # must carry view / memory_count / coverage so the model can tell this is
@@ -732,8 +735,7 @@ async def _search_knowledge(
                 "text_score": item.text_score,
                 "matched_by": item.matched_by,
                 "excerpt": _excerpt(item.content),
-                "role": speakers.get(item.entry_id, (None, None))[0],
-                "speaker": speakers.get(item.entry_id, (None, None))[1],
+                **_history_label_data(labels.get(item.entry_id)),
             }
             for item in result.history_results
         ],
@@ -1347,6 +1349,7 @@ def _history_element(
         "conversation_id": message.conversation_id,
         "title": message.conversation_title,
         "time": message.created_at.isoformat(),
+        **_compaction_attributes(message),
     }
     if focus:
         attributes["focus"] = "true"
@@ -1366,17 +1369,65 @@ PERSON_SPEAKER = "the person"
 ARCHIVE_ASSISTANT_SPEAKER = "the archive assistant"
 
 
+# A compaction summary has no speaker: a model wrote it from the messages it
+# covers when that conversation was compacted.
+COMPACTION_SPEAKER = "a compaction summary"
+COMPACTION_VIEW = "compaction_summary"
+COMPACTION_HINT = (
+    'A history item with role="compaction" is not a verbatim message: it is the '
+    "summary a model wrote when the conversation it names was compacted, with "
+    "that task's goal, results, sources, and next steps. covers names the first "
+    "and last entry id it summarizes. Use its results and the source labels it "
+    "quotes as leads; to quote or check the original wording, open the original "
+    "messages with history_message by message_id (an id in the covers range, or "
+    "a [history:id] the summary cites). Cite the summary itself as [history:id] "
+    "only for what it says."
+)
+
+
 def _speaker(message: HistoryMessage) -> str:
     if message.role == "user":
         return PERSON_SPEAKER
+    if message.is_compaction:
+        return COMPACTION_SPEAKER
     return message.speaker_name or ARCHIVE_ASSISTANT_SPEAKER
 
 
-async def _history_speakers(
+def _compaction_attributes(message: HistoryMessage) -> dict[str, object]:
+    """Return the labels that mark a compaction summary (nothing for a message)."""
+    if not message.is_compaction:
+        return {}
+    values: dict[str, object] = {
+        "view": COMPACTION_VIEW,
+        "conversation_id": message.conversation_id,
+    }
+    first, last = message.covers_first_entry_id, message.covers_last_entry_id
+    if first is not None and last is not None:
+        values["covers"] = f"{first}-{last}"
+    return values
+
+
+def _compaction_hint() -> str:
+    return _open("compaction_hint") + xml_text(COMPACTION_HINT) + _close("compaction_hint")
+
+
+def _history_label_data(message: HistoryMessage | None) -> dict[str, Any]:
+    """Return the UI ``data`` labels of one history item."""
+    if message is None:
+        return {"role": None, "speaker": None}
+    values: dict[str, Any] = {"role": message.role, "speaker": _speaker(message)}
+    if message.is_compaction:
+        values["covers_first_entry_id"] = message.covers_first_entry_id
+        values["covers_last_entry_id"] = message.covers_last_entry_id
+        values["conversation_id"] = message.conversation_id
+    return values
+
+
+async def _history_labels(
     services: AgentToolServices,
     entry_ids: list[int],
-) -> dict[int, tuple[str | None, str | None]]:
-    """Return ``entry_id -> (role, speaker)`` for history windows (best effort)."""
+) -> dict[int, HistoryMessage]:
+    """Return ``entry_id -> message`` for labelling history windows (best effort)."""
     if not entry_ids:
         return {}
     try:
@@ -1384,7 +1435,7 @@ async def _history_speakers(
     except Exception:
         logger.warning("history speaker lookup failed; windows stay unlabeled")
         return {}
-    return {message.entry_id: (message.role, _speaker(message)) for message in messages}
+    return {message.entry_id: message for message in messages}
 
 
 async def _recall_my_memories(
@@ -1551,6 +1602,7 @@ async def _history_grep(
                 "title": hit.message.conversation_title,
                 "time": hit.message.created_at.isoformat(),
                 "count": hit.match_count,
+                **_compaction_attributes(hit.message),
             },
         )
         + "".join(_open("term") + xml_text(term) + _close("term") for term in hit.terms)
@@ -1580,6 +1632,11 @@ async def _history_grep(
         + _open("grep_hint")
         + xml_text(hint)
         + _close("grep_hint")
+        + (
+            _compaction_hint()
+            if any(hit.message.is_compaction for hit in result.matches)
+            else ""
+        )
         + _close("history_grep")
     )
     data = {
@@ -1591,8 +1648,7 @@ async def _history_grep(
                 "message_id": hit.message.entry_id,
                 "conversation_id": hit.message.conversation_id,
                 "conversation_title": hit.message.conversation_title,
-                "role": hit.message.role,
-                "speaker": _speaker(hit.message),
+                **_history_label_data(hit.message),
                 "time": hit.message.created_at.isoformat(),
                 "match_count": hit.match_count,
                 "terms": hit.terms,
@@ -1639,13 +1695,14 @@ async def _history_message(
         )
         for message in result.after
     )
+    if target.is_compaction:
+        content += _compaction_hint()
     content += _close("history")
     data = {
         "message_id": target.entry_id,
-        "conversation_id": target.conversation_id,
         "conversation_title": target.conversation_title,
-        "role": target.role,
-        "speaker": _speaker(target),
+        **_history_label_data(target),
+        "conversation_id": target.conversation_id,
         "speaker_ref": target.speaker_ref,
         "time": target.created_at.isoformat(),
         "content_truncated": len(target.content) > HISTORY_MESSAGE_MAX_CHARS,

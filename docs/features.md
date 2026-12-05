@@ -559,6 +559,20 @@ assistant entries, and marks a soft-deleted conversation's windows non-current.
 The agent sees each hit as `<history_message id="...">` and calls
 `history_message` to read the full immutable entry and its neighbours.
 
+Compaction summaries live in the same `agent_entry` table as the messages and
+share this index. The `<summary>` of a `pi.compaction` entry written by the
+auxiliary model is windowed like a message (the copied request log and the
+verbatim latest request are not, because the user messages they copy are
+already indexed; a deterministic fallback summary is not either). A
+`search_knowledge` hit, a `history_message` grep match, and a `history_message`
+read of one carry `role="compaction"`, `view="compaction_summary"`, the
+conversation id, and `covers="first-last"` (the entry ids it summarizes), plus
+one `<compaction_hint>` that tells the agent the item is a summary, not a
+verbatim message, and how to open the original messages. Neighbours stay
+user and assistant messages, the `[history:id]` endpoint returns the summary
+with `role: "compaction"`, and the indexer backfills existing model-written
+compactions on its next start. No schema change is involved.
+
 The first entry is a frozen `pi.system` prompt and tool snapshot. The context
 builder replays entries deterministically: it honors `head_entry_id` and `edits`,
 keeps system entries, moves tool results directly after their assistant call,
@@ -784,13 +798,23 @@ instead of failing the provider call:
   the exact text sent to the model, with a copy button.
 
 A stored compaction's `<summary>` is written by the account's auxiliary
-model. It is told to record every intermediate result the remaining work
-needs (findings with exact numbers, ids and names of files, memories,
-conversation entries, and web sources, quotes that matter, decisions and their
-reasons, what was tried and failed or ruled out, open questions, and the next
-steps) in the densest complete form, filling the summary share of the budget
-as fully as possible and keeping everything the previous summary carried
-unless it was superseded. Forgotten intermediate results make the assistant
+model. From `compaction-summary-v2` it is told to write six fixed sections,
+each under an English heading whatever language the rest uses:
+`## Goal and completion criteria` (every task still pursued, its definition
+of done, criteria added in later turns, and its status), `## Decisions and
+constraints`, `## Progress and results` (every intermediate result in the
+densest complete form, each ending with its sources in the exact citation
+labels the tools gave, such as `[file:12#3]`, `[memory:7]`, `[summary:4]`,
+`[history:88]`, `[web:w3]`, a transcript message as `[history:<entry_id>]`,
+and an unlabelled tool result as the tool, its key argument, and the entry
+number, so it can be cited or reopened after compaction), `## Dead ends`,
+`## Open questions`, and `## Next steps` (the concrete remaining actions
+toward the completion criteria). It fills the summary share of the budget as
+fully as possible and carries every section of the previous summary, with its
+sources, unless superseded. The entry records `summary_prompt_version` and
+`summary_missing_sections` (the headings the model left out; the summary is
+kept either way). A new prompt revision affects only compactions written
+after it; stored summaries are never rewritten. Forgotten intermediate results make the assistant
 repeat work, so more is better. It writes in the language the user mostly
 writes in and keeps ids, names, numbers, and quotes exactly. The summary is
 hard-clipped (and marked) at its share; the request log and the latest request

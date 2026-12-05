@@ -39,8 +39,10 @@
    reciprocal rank fusion reranks the union and keeps the top 15. History
    windows are always included, regardless of the archive-history switch. Each
    hit carries the stable `agent_entry` id, which the agent expands with
-   `history_message`. Deleted conversations are marked non-current and disappear
-   from this lane.
+   `history_message`. The model-written `<summary>` of a `pi.compaction` entry
+   is windowed into the same lane and labelled as a compaction summary with
+   the entry range it covers. Deleted conversations are marked non-current and
+   disappear from this lane.
 
 If vector recall is unavailable, search still returns BM25 results. An
 embedding failure never loses a passage: when the provider is out of credits

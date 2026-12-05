@@ -1,10 +1,19 @@
 """Flat, fixed-window indexing rules for past conversation messages.
 
-Conversation memory is deliberately simple: raw text windows, no summaries,
-extraction, hierarchy, or graph. Each window is at most 256 characters and
-overlaps the next by 32 characters (stride 224), so a phrase that straddles a
-window boundary remains retrievable from both sides. The only structure is the
-stable ``agent_entry`` id attached to every window at retrieval time.
+Conversation memory is deliberately simple: raw text windows, no extraction,
+hierarchy, or graph. Each window is at most 256 characters and overlaps the
+next by 32 characters (stride 224), so a phrase that straddles a window
+boundary remains retrievable from both sides. The only structure is the stable
+``agent_entry`` id attached to every window at retrieval time.
+
+Besides user and assistant messages, the ``<summary>`` of a model-written
+``pi.compaction`` entry is indexed and readable the same way: it is the only
+place intermediate results and their sources survive a compaction. A hit is
+labelled as a compaction summary with the entry ids it covers, so the original
+messages can be opened. The request log and the verbatim latest request of a
+compaction are copies of user messages that are already indexed, and a
+deterministic (fallback) summary is a mechanical restatement of indexed
+messages and of tool results, which are never indexed; neither is searchable.
 """
 
 from collections.abc import Mapping, Sequence
@@ -12,7 +21,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from app.module.agent.domain.agent_domain import KIND_ASSISTANT, KIND_USER
+from app.module.agent.domain.agent_domain import KIND_ASSISTANT, KIND_COMPACTION, KIND_USER
+from app.module.agent.domain.compaction_summary_domain import (
+    SUMMARY_SOURCE_MODEL,
+    compaction_summary_text,
+)
 from app.module.agent.domain.companion_persona_domain import strip_speaker_attribution
 from app.shared.retrieval import (
     HISTORY_RESULT_LIMIT,
@@ -31,7 +44,12 @@ HISTORY_MESSAGE_NEIGHBOR_LIMIT = 5
 HISTORY_INDEX_BATCH_SIZE = 100
 HISTORY_INDEX_INTERVAL_SECONDS = 30
 
-HISTORY_INDEXED_KINDS = (KIND_USER, KIND_ASSISTANT)
+# The messages a person and an assistant said; neighbours are read from these.
+HISTORY_MESSAGE_KINDS = (KIND_USER, KIND_ASSISTANT)
+# Every entry kind history search, grep, and ``history_message`` can return.
+HISTORY_INDEXED_KINDS = (KIND_USER, KIND_ASSISTANT, KIND_COMPACTION)
+# The role a compaction summary is reported with.
+COMPACTION_ROLE = "compaction"
 
 
 @dataclass(frozen=True)
@@ -58,12 +76,23 @@ class HistoryMessage:
     # or a user message).
     speaker_ref: str | None = None
     speaker_name: str | None = None
+    # For a compaction summary (``role == "compaction"``): the first and last
+    # entry ids of the conversation it summarizes.
+    covers_first_entry_id: int | None = None
+    covers_last_entry_id: int | None = None
+
+    @property
+    def is_compaction(self) -> bool:
+        """Return whether this is a compaction summary rather than a message."""
+        return self.role == COMPACTION_ROLE
 
     @property
     def speaker_label(self) -> str:
         """Return who said it: ``you`` for the person, a librarian's name, or ``assistant``."""
         if self.role == "user":
             return "you"
+        if self.is_compaction:
+            return "compaction summary"
         return self.speaker_name or "assistant"
 
 
@@ -157,12 +186,50 @@ def entry_message_text(
     return text
 
 
+def entry_index_text(
+    kind: str,
+    messages: Sequence[Mapping[str, Any]] | None,
+    data: object,
+) -> str:
+    """Return the text the history indexer windows for one entry.
+
+    A compaction contributes its summary only when the auxiliary model wrote
+    it (``is_searchable_compaction``); everything else is ``entry_message_text``.
+    """
+    if kind == KIND_COMPACTION and not is_searchable_compaction(data):
+        return ""
+    return entry_message_text(kind, messages)
+
+
+def is_searchable_compaction(data: object) -> bool:
+    """Return whether a compaction's summary was written by the auxiliary model."""
+    return isinstance(data, Mapping) and data.get("summary_source") == SUMMARY_SOURCE_MODEL
+
+
+def compaction_coverage(data: object) -> tuple[int | None, int | None]:
+    """Return the first and last entry id a compaction summary was written from.
+
+    The ids come from ``data.source_entry_ids`` (the entries the summariser
+    read, including a previous compaction). Missing or malformed data gives
+    ``(None, None)``.
+    """
+    raw = data.get("source_entry_ids") if isinstance(data, Mapping) else None
+    if not isinstance(raw, list):
+        return None, None
+    ids = [value for value in raw if isinstance(value, int) and not isinstance(value, bool)]
+    if not ids:
+        return None, None
+    return min(ids), max(ids)
+
+
 def _entry_text(
     kind: str,
     messages: Sequence[Mapping[str, Any]] | None,
 ) -> str:
     if kind not in HISTORY_INDEXED_KINDS or not messages:
         return ""
+    if kind == KIND_COMPACTION:
+        return _compaction_text(messages)
     for message in messages:
         role = message.get("role")
         if role not in {"user", "assistant"}:
@@ -187,10 +254,25 @@ def _entry_text(
     return ""
 
 
+def _compaction_text(messages: Sequence[Mapping[str, Any]]) -> str:
+    """Return the unescaped ``<summary>`` of a stored compaction message.
+
+    A forced compaction prefixes the rendered template; only the summary
+    element is ever history text.
+    """
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, str) and "<summary>" in content:
+            return normalize_history_text(compaction_summary_text(content))
+    return ""
+
+
 __all__ = [
+    "COMPACTION_ROLE",
     "HISTORY_INDEXED_KINDS",
     "HISTORY_INDEX_BATCH_SIZE",
     "HISTORY_INDEX_INTERVAL_SECONDS",
+    "HISTORY_MESSAGE_KINDS",
     "HISTORY_MESSAGE_MAX_CHARS",
     "HISTORY_MESSAGE_NEIGHBOR_LIMIT",
     "HISTORY_RESULT_LIMIT",
@@ -204,7 +286,10 @@ __all__ = [
     "HistoryMessage",
     "HistoryMessageRead",
     "HistoryWindow",
+    "compaction_coverage",
+    "entry_index_text",
     "entry_message_text",
     "history_windows",
+    "is_searchable_compaction",
     "normalize_history_text",
 ]
