@@ -1459,7 +1459,12 @@ Every uploaded file also gets a tiny WebP thumbnail during ingestion
 (`GET /api/v1/files/{file_id}/thumbnail`). Images, PDF page 1, and Office files
 with an embedded preview use that picture; Markdown, text, CSV, spreadsheets,
 and Word or PowerPoint files without one get a small drawn snapshot of their
-first lines, cells, or slide (values in `.env` files are masked).
+first lines, cells, or slide (values in `.env` files are masked). SVG drawings
+up to 2 MiB are rasterized on the server in an isolated, time-limited process
+(see `security.md`) and show their actual picture on white in File Library
+cards, list rows, and search results; a larger SVG gets a text snapshot, and
+one that fails to render keeps the text tile. The preview still renders SVG in
+the sandboxed frame.
 Markdown and plain-text files are the exception in the File Library grid and
 in chat cards: their tile shows the file's first lines as a miniature page of
 live text (the same light Markdown renderer, a smaller font, a bottom fade,

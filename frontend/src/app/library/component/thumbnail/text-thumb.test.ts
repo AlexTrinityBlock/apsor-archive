@@ -1,7 +1,13 @@
 // @ts-expect-error -- `bun:test` is provided by the Bun runtime; the frontend tsconfig does not load @types/bun.
 import { describe, expect, test } from "bun:test";
+// @ts-expect-error -- Node built-ins are provided by the Bun runtime; the frontend tsconfig does not load @types/node.
+import { readdirSync, readFileSync } from "node:fs";
+// @ts-expect-error -- Node built-ins are provided by the Bun runtime; the frontend tsconfig does not load @types/node.
+import { join } from "node:path";
 
 import { textThumbState, usesLiveText } from "./text-thumb";
+
+const THUMB_DIR = new URL(".", import.meta.url).pathname;
 
 describe("usesLiveText", () => {
   test("Markdown and plain-text files are text-first", () => {
@@ -31,6 +37,45 @@ describe("usesLiveText", () => {
       "/misc/no-extension",
     ]) {
       expect(usesLiveText(path)).toBe(false);
+    }
+  });
+});
+
+describe("usesLiveText for SVG", () => {
+  test("an SVG with a server thumbnail paints the server picture", () => {
+    expect(usesLiveText("/art/logo.svg", true)).toBe(false);
+    expect(usesLiveText("/art/LOGO.SVG", true)).toBe(false);
+  });
+
+  test("an SVG without a server thumbnail keeps its text excerpt", () => {
+    expect(usesLiveText("/art/logo.svg")).toBe(true);
+    expect(usesLiveText("/art/logo.svg", false)).toBe(true);
+  });
+
+  test("other markup and text files stay text-first even with a thumbnail", () => {
+    for (const path of ["/a/page.html", "/a/feed.xml", "/a/notes.md", "/a/b.txt"]) {
+      expect(usesLiveText(path, true)).toBe(true);
+    }
+  });
+});
+
+describe("no client-side SVG rendering", () => {
+  test("no thumbnail module loads an original into an image or injects markup", () => {
+    for (const name of readdirSync(THUMB_DIR) as string[]) {
+      if (!/\.(ts|tsx)$/.test(name) || name.endsWith(".test.ts")) {
+        continue;
+      }
+      const source = readFileSync(join(THUMB_DIR, name), "utf8") as string;
+      for (const pattern of [
+        /dangerouslySetInnerHTML/,
+        /\.innerHTML\b/,
+        /insertAdjacentHTML/,
+        /createObjectURL/,
+        /image\/svg\+xml/,
+        /<svg\b/,
+      ]) {
+        expect({ name, match: pattern.test(source) }).toEqual({ name, match: false });
+      }
     }
   });
 });
