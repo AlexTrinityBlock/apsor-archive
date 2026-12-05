@@ -7,8 +7,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.module.agent.domain.agent_domain import (
     MAX_COMPACTION_BUDGET_CHARS,
+    MAX_COMPACTION_DISPLAY_SUMMARY_CHARS,
     MAX_COMPACTION_LAST_USER_PERCENT,
     MIN_COMPACTION_BUDGET_CHARS,
+    MIN_COMPACTION_DISPLAY_SUMMARY_CHARS,
     MIN_COMPACTION_LAST_USER_PERCENT,
 )
 
@@ -29,14 +31,20 @@ class AgentSettingsValuesSchema(BaseModel):
     max_parallel_tools: int = Field(ge=1, le=24)
     max_tool_result_chars: int = Field(ge=1_000, le=200_000)
     max_page_context_chars: int = Field(ge=500, le=50_000)
-    # One compaction entry's character budget and the share (percent) of it
-    # kept verbatim for the latest user request; a third of the remainder goes
-    # to the earlier-request log and two thirds to the summary.
+    # The character budget of a compaction's mechanical parts and the share
+    # (percent) of it kept verbatim for the latest user request; a third of the
+    # remainder goes to the earlier-request log and two thirds bound the
+    # deterministic fallback summary.
     compaction_budget_chars: int = Field(
         ge=MIN_COMPACTION_BUDGET_CHARS, le=MAX_COMPACTION_BUDGET_CHARS
     )
     compaction_last_user_percent: int = Field(
         ge=MIN_COMPACTION_LAST_USER_PERCENT, le=MAX_COMPACTION_LAST_USER_PERCENT
+    )
+    # Soft target of the display summary of a model-written compaction; a
+    # longer summary is kept whole as the full summary in the history.
+    compaction_display_summary_chars: int = Field(
+        ge=MIN_COMPACTION_DISPLAY_SUMMARY_CHARS, le=MAX_COMPACTION_DISPLAY_SUMMARY_CHARS
     )
     # Operator-editable instruction text for the deterministic compaction entry.
     # The placeholder invariant is enforced by AgentRuntimeConfig so a bad

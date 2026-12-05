@@ -38,6 +38,7 @@ export interface AgentRuntimeValues {
   readonly max_page_context_chars: number;
   readonly compaction_budget_chars: number;
   readonly compaction_last_user_percent: number;
+  readonly compaction_display_summary_chars: number;
   readonly auto_compaction_enabled: boolean;
   readonly parallel_tools_enabled: boolean;
   readonly save_memory_requires_approval: boolean;
@@ -222,6 +223,15 @@ const COMPACTION_BUDGET_FIELDS: readonly NumericFieldSpec[] = [
 
 const COMPACTION_FIELDS: readonly NumericFieldSpec[] = [
   {
+    key: "compaction_display_summary_chars",
+    labelKey: "settings.agent.fieldDisplaySummaryLabel",
+    unitKey: "settings.agent.fieldDisplaySummaryUnit",
+    min: 2000,
+    max: 40000,
+    step: 1000,
+    hintKey: "settings.agent.fieldDisplaySummaryHint",
+  },
+  {
     key: "compaction_max_output_tokens",
     labelKey: "settings.agent.fieldCompactionMaxOutputLabel",
     unitKey: "settings.agent.fieldCompactionMaxOutputUnit",
@@ -260,6 +270,7 @@ const VALUE_KEYS: readonly (keyof AgentRuntimeValues)[] = [
   "max_page_context_chars",
   "compaction_budget_chars",
   "compaction_last_user_percent",
+  "compaction_display_summary_chars",
   "auto_compaction_enabled",
   "parallel_tools_enabled",
   "save_memory_requires_approval",
@@ -283,6 +294,9 @@ function toDraft(values: AgentRuntimeValues): DraftValues {
     max_page_context_chars: String(values.max_page_context_chars),
     compaction_budget_chars: String(values.compaction_budget_chars),
     compaction_last_user_percent: String(values.compaction_last_user_percent),
+    compaction_display_summary_chars: String(
+      values.compaction_display_summary_chars,
+    ),
     auto_compaction_enabled: values.auto_compaction_enabled,
     parallel_tools_enabled: values.parallel_tools_enabled,
     save_memory_requires_approval: values.save_memory_requires_approval,
@@ -311,6 +325,9 @@ function fromDraft(draft: DraftValues): AgentRuntimeValues {
     max_page_context_chars: Number(draft.max_page_context_chars),
     compaction_budget_chars: Number(draft.compaction_budget_chars),
     compaction_last_user_percent: Number(draft.compaction_last_user_percent),
+    compaction_display_summary_chars: Number(
+      draft.compaction_display_summary_chars,
+    ),
     auto_compaction_enabled: draft.auto_compaction_enabled,
     parallel_tools_enabled: draft.parallel_tools_enabled,
     save_memory_requires_approval: draft.save_memory_requires_approval,
@@ -848,6 +865,16 @@ export function AgentRuntimePanel({
             </div>
             <RuntimeNumberField
               spec={compactionFields[0]}
+              value={draft.compaction_display_summary_chars}
+              defaultValue={defaults.compaction_display_summary_chars}
+              disabled={saving}
+              error={validation.fieldErrors.compaction_display_summary_chars}
+              onValueChange={(next) =>
+                updateNumber("compaction_display_summary_chars", next)
+              }
+            />
+            <RuntimeNumberField
+              spec={compactionFields[1]}
               value={draft.compaction_max_output_tokens}
               defaultValue={defaults.compaction_max_output_tokens}
               disabled={saving}

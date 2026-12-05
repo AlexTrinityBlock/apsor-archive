@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AgentHistoryMessageSchemaRole } from './agentHistoryMessageSchemaRole';
+import type { AgentHistoryMessageSchemaSummaryView } from './agentHistoryMessageSchemaSummaryView';
 
 /**
  * One cited past message, deliberately without its neighbours.
@@ -14,10 +15,18 @@ import type { AgentHistoryMessageSchemaRole } from './agentHistoryMessageSchemaR
  * from this endpoint.
  */
 export interface AgentHistoryMessageSchema {
+  compaction_entry_id?: number | null;
+  complete?: boolean | null;
   content: string;
   conversation_id: number;
   conversation_title: string;
   created_at: string;
   entry_id: number;
+  full_summary_part_ids?: number[];
+  next_part_id?: number | null;
+  part?: number | null;
+  parts?: number | null;
+  previous_part_id?: number | null;
   role: AgentHistoryMessageSchemaRole;
+  summary_view?: AgentHistoryMessageSchemaSummaryView;
 }

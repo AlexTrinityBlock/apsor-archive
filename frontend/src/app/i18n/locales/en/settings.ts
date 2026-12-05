@@ -132,16 +132,20 @@ export const settings = {
     fieldCleanupIntervalUnit: "seconds",
     fieldCleanupIntervalHint:
       "How often the worker checks for expired staged images. Default 900 seconds.",
-    compactionBudgetLabel: "Summary size for long chats",
+    compactionBudgetLabel: "Room for carried requests",
     compactionBudgetValue: "{chars} characters",
     compactionBudgetHint:
-      "How much room the condensed summary of a long chat may take in total. {min} to {max} characters; default {default}.",
+      "How much room the requests carried word for word into a condensed chat may take, together with the fallback summary. {min} to {max} characters; default {default}.",
     compactionShareLabel: "Room kept for the latest message",
     compactionShareValue: "{percent}% · {chars} characters",
     compactionShareHint:
       "The part of that room that keeps the most recent message word for word. {min}% to {max}%; default {default}%.",
     compactionBudgetSummary:
-      "When a long chat is condensed, the latest message keeps up to {latest} characters word for word. Earlier requests get {requests} characters and the summary of the conversation gets {summary}. Anything longer is shortened and marked, so the assistant can look up the full text.",
+      "When a long chat is condensed, the latest message keeps up to {latest} characters word for word and earlier requests get {requests} characters. If no model can write the summary, the mechanical fallback summary gets {summary}. Anything longer is shortened and marked, so the assistant can look up the full text.",
+    fieldDisplaySummaryLabel: "Display summary target",
+    fieldDisplaySummaryUnit: "characters",
+    fieldDisplaySummaryHint:
+      "About how long the display summary the assistant sees after a long chat is condensed should be. The model is asked to fit within it; a longer summary is kept whole as the full summary in the conversation history, and the display summary keeps goals, decisions, open questions, and next steps and points to the rest. Default 15,000.",
     fieldCompactionMaxOutputLabel: "Compaction output cap",
     fieldCompactionMaxOutputUnit: "tokens",
     fieldCompactionMaxOutputHint:

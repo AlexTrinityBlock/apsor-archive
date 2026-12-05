@@ -322,6 +322,9 @@ export const chat = {
     lastUserInputEntry: "最後的使用者輸入 · 條目 {id}",
     summary: "摘要",
     copySummary: "複製摘要",
+    displaySummary: "顯示摘要",
+    displaySummaryShortened:
+      "顯示摘要已縮短 · 完整摘要（{count} 個字元）在紀錄 {ids}",
     sourceModel: "摘要由輔助模型撰寫",
     sourceModelNamed: "摘要由輔助模型撰寫（{model}）",
     sourceMechanical: "機械式摘要（由程式產生）",

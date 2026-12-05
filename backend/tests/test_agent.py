@@ -338,6 +338,7 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
         "max_page_context_chars": 6_000,
         "compaction_budget_chars": 25_000,
         "compaction_last_user_percent": 40,
+        "compaction_display_summary_chars": 15_000,
         "compaction_prompt": DEFAULT_COMPACTION_PROMPT,
         "compaction_max_output_tokens": 2_600,
         "model_escalation_enabled": True,

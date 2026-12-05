@@ -58,7 +58,7 @@ STRUCTURED_SUMMARY = (
 
 
 def test_prompt_asks_for_the_six_sections_in_order() -> None:
-    prompt = summarizer_system_prompt(10_000)
+    prompt = summarizer_system_prompt(10_000, 40_000)
     positions = [prompt.index(f"## {section}\n") for section in SUMMARY_SECTIONS]
     assert positions == sorted(positions)
     for needle in (
@@ -243,7 +243,7 @@ def test_search_returns_a_labelled_compaction_summary(client: TestClient) -> Non
     content = result["model"][0]["content"]
     assert f'<history_message id="{entry["id"]}"' in content
     assert 'role="compaction"' in content
-    assert 'view="compaction_summary"' in content
+    assert 'view="display_summary"' in content and 'complete="true"' in content
     assert f'covers="{first}-{last}"' in content
     assert "<compaction_hint>" in content
     (hit,) = [

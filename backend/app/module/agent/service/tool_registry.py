@@ -1372,17 +1372,31 @@ ARCHIVE_ASSISTANT_SPEAKER = "the archive assistant"
 # A compaction summary has no speaker: a model wrote it from the messages it
 # covers when that conversation was compacted.
 COMPACTION_SPEAKER = "a compaction summary"
+# The view of a compaction written before display summaries existed.
 COMPACTION_VIEW = "compaction_summary"
 COMPACTION_HINT = (
-    'A history item with role="compaction" is not a verbatim message: it is the '
+    'A history item with role="compaction" is not a verbatim message: it is a '
     "summary a model wrote when the conversation it names was compacted, with "
     "that task's goal, results, sources, and next steps. covers names the first "
-    "and last entry id it summarizes. Use its results and the source labels it "
-    "quotes as leads; to quote or check the original wording, open the original "
-    "messages with history_message by message_id (an id in the covers range, or "
-    "a [history:id] the summary cites). Cite the summary itself as [history:id] "
+    "and last entry id it summarizes. view tells which text it is: "
+    'view="display_summary" is the summary as the assistant saw it in context; '
+    'complete="true" means it is the whole summary, otherwise it was shortened '
+    "and full_summary_ids lists the parts of the full summary. "
+    'view="full_summary" is one part of that full summary: part and parts give '
+    "its position, compaction_id the display summary it belongs to, and "
+    "previous_part_id and next_part_id the parts around it. A display summary "
+    "and a part may repeat the same lines; read the full-summary parts for "
+    "everything. Open any of these ids with history_message by message_id. Use "
+    "the results and the source labels a summary quotes as leads; to quote or "
+    "check the original wording, open the original messages with "
+    "history_message by message_id (an id in the covers range, or a "
+    "[history:id] the summary cites). Cite a summary itself as [history:id] "
     "only for what it says."
 )
+# A compaction summary (display summary or full-summary part) read by id is
+# returned whole up to this size; the display target is at most 40,000
+# characters and a part at most 16,000.
+HISTORY_SUMMARY_MAX_CHARS = 42_000
 
 
 def _speaker(message: HistoryMessage) -> str:
@@ -1398,12 +1412,25 @@ def _compaction_attributes(message: HistoryMessage) -> dict[str, object]:
     if not message.is_compaction:
         return {}
     values: dict[str, object] = {
-        "view": COMPACTION_VIEW,
+        "view": message.summary_view or COMPACTION_VIEW,
         "conversation_id": message.conversation_id,
     }
     first, last = message.covers_first_entry_id, message.covers_last_entry_id
     if first is not None and last is not None:
         values["covers"] = f"{first}-{last}"
+    if message.complete is not None:
+        values["complete"] = message.complete
+    if message.compaction_entry_id is not None:
+        values["compaction_id"] = message.compaction_entry_id
+    if message.part is not None and message.parts is not None:
+        values["part"] = message.part
+        values["parts"] = message.parts
+    if message.previous_part_id is not None:
+        values["previous_part_id"] = message.previous_part_id
+    if message.next_part_id is not None:
+        values["next_part_id"] = message.next_part_id
+    if message.full_summary_part_ids and message.summary_view != "full_summary":
+        values["full_summary_ids"] = " ".join(str(value) for value in message.full_summary_part_ids)
     return values
 
 
@@ -1420,6 +1447,15 @@ def _history_label_data(message: HistoryMessage | None) -> dict[str, Any]:
         values["covers_first_entry_id"] = message.covers_first_entry_id
         values["covers_last_entry_id"] = message.covers_last_entry_id
         values["conversation_id"] = message.conversation_id
+        if message.summary_view is not None:
+            values["summary_view"] = message.summary_view
+            values["full_summary_part_ids"] = list(message.full_summary_part_ids)
+        if message.part is not None:
+            values["compaction_entry_id"] = message.compaction_entry_id
+            values["part"] = message.part
+            values["parts"] = message.parts
+            values["previous_part_id"] = message.previous_part_id
+            values["next_part_id"] = message.next_part_id
     return values
 
 
@@ -1671,11 +1707,12 @@ async def _history_message(
         message_range=args.message_range,
     )
     target = result.target
+    limit = HISTORY_SUMMARY_MAX_CHARS if target.is_compaction else HISTORY_MESSAGE_MAX_CHARS
     content = _open("history", {"focus_id": target.entry_id}) + _history_element(
         target,
         focus=True,
         relation=None,
-        limit=HISTORY_MESSAGE_MAX_CHARS,
+        limit=limit,
     )
     content += "".join(
         _history_element(
@@ -1705,8 +1742,8 @@ async def _history_message(
         "conversation_id": target.conversation_id,
         "speaker_ref": target.speaker_ref,
         "time": target.created_at.isoformat(),
-        "content_truncated": len(target.content) > HISTORY_MESSAGE_MAX_CHARS,
-        "content": clip(target.content, HISTORY_MESSAGE_MAX_CHARS),
+        "content_truncated": len(target.content) > limit,
+        "content": clip(target.content, limit),
         "before_ids": [message.entry_id for message in result.before],
         "after_ids": [message.entry_id for message in result.after],
         "neighbors": [

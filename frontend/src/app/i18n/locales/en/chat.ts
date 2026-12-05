@@ -337,6 +337,9 @@ export const chat = {
     lastUserInputEntry: "Last user input · entry {id}",
     summary: "Summary",
     copySummary: "Copy summary",
+    displaySummary: "Display summary",
+    displaySummaryShortened:
+      "Display summary shortened · full summary ({count} chars) in entries {ids}",
     sourceModel: "Summary written by the auxiliary model",
     sourceModelNamed: "Summary written by the auxiliary model ({model})",
     sourceMechanical: "Mechanical summary (built by code)",

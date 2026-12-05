@@ -11,6 +11,7 @@ from app.module.agent.domain.agent_domain import (
     CHAT_ATTACHMENT_CLEANUP_INTERVAL_SECONDS,
     CHAT_ATTACHMENT_STAGED_TTL_HOURS,
     COMPACTION_BUDGET_CHARS,
+    COMPACTION_DISPLAY_SUMMARY_CHARS,
     COMPACTION_LAST_USER_PERCENT,
     COMPACTION_MAX_OUTPUT_TOKENS,
     COMPACTION_THRESHOLD_TOKENS,
@@ -65,6 +66,10 @@ class AgentConfigModel(Base):
         CheckConstraint(
             "compaction_last_user_percent BETWEEN 10 AND 70",
             name="compaction_last_user_percent_range",
+        ),
+        CheckConstraint(
+            "compaction_display_summary_chars BETWEEN 2000 AND 40000",
+            name="compaction_display_summary_chars_range",
         ),
         CheckConstraint(
             "compaction_max_output_tokens BETWEEN 256 AND 16384",
@@ -143,8 +148,9 @@ class AgentConfigModel(Base):
         default=MAX_PAGE_CONTEXT_CHARS,
         server_default=text(str(MAX_PAGE_CONTEXT_CHARS)),
     )
-    # Total characters of one compaction entry and the percent of it kept
-    # verbatim for the latest user request (``split_compaction_budget``).
+    # Characters of the mechanical compaction parts and the percent of them
+    # kept verbatim for the latest user request (``split_compaction_budget``);
+    # the rest sizes the request log and the deterministic fallback summary.
     compaction_budget_chars: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -156,6 +162,14 @@ class AgentConfigModel(Base):
         nullable=False,
         default=COMPACTION_LAST_USER_PERCENT,
         server_default=text(str(COMPACTION_LAST_USER_PERCENT)),
+    )
+    # Soft target of the display summary a model-written compaction shows in
+    # context; a longer summary is kept whole as the full summary in history.
+    compaction_display_summary_chars: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=COMPACTION_DISPLAY_SUMMARY_CHARS,
+        server_default=text(str(COMPACTION_DISPLAY_SUMMARY_CHARS)),
     )
     model_escalation_enabled: Mapped[bool] = mapped_column(
         Boolean,

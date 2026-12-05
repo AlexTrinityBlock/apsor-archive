@@ -14,6 +14,13 @@ messages can be opened. The request log and the verbatim latest request of a
 compaction are copies of user messages that are already indexed, and a
 deterministic (fallback) summary is a mechanical restatement of indexed
 messages and of tool results, which are never indexed; neither is searchable.
+
+When a model summary was longer than the display-summary target, the
+compaction holds the shortened display summary and the whole text is stored
+as ``pi.full-summary`` parts written in the same transaction. Each part is its
+own history record (indexed, grep-able, readable by id) whose text starts with
+a header naming the compaction and the other parts, so a part found alone
+still leads to the rest.
 """
 
 from collections.abc import Mapping, Sequence
@@ -21,12 +28,22 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from app.module.agent.domain.agent_domain import KIND_ASSISTANT, KIND_COMPACTION, KIND_USER
+from app.module.agent.domain.agent_domain import (
+    KIND_ASSISTANT,
+    KIND_COMPACTION,
+    KIND_FULL_SUMMARY,
+    KIND_USER,
+)
 from app.module.agent.domain.compaction_summary_domain import (
     SUMMARY_SOURCE_MODEL,
     compaction_summary_text,
 )
 from app.module.agent.domain.companion_persona_domain import strip_speaker_attribution
+from app.module.agent.domain.summary_parts_domain import (
+    DISPLAY_SUMMARY_VIEW,
+    FULL_SUMMARY_VIEW,
+    full_summary_part_text,
+)
 from app.shared.retrieval import (
     HISTORY_RESULT_LIMIT,
     HISTORY_RRF_K,
@@ -47,7 +64,7 @@ HISTORY_INDEX_INTERVAL_SECONDS = 30
 # The messages a person and an assistant said; neighbours are read from these.
 HISTORY_MESSAGE_KINDS = (KIND_USER, KIND_ASSISTANT)
 # Every entry kind history search, grep, and ``history_message`` can return.
-HISTORY_INDEXED_KINDS = (KIND_USER, KIND_ASSISTANT, KIND_COMPACTION)
+HISTORY_INDEXED_KINDS = (KIND_USER, KIND_ASSISTANT, KIND_COMPACTION, KIND_FULL_SUMMARY)
 # The role a compaction summary is reported with.
 COMPACTION_ROLE = "compaction"
 
@@ -80,6 +97,19 @@ class HistoryMessage:
     # entry ids of the conversation it summarizes.
     covers_first_entry_id: int | None = None
     covers_last_entry_id: int | None = None
+    # ``display_summary`` (a compaction) or ``full_summary`` (one stored part
+    # of a full summary); ``None`` for a message or an older compaction.
+    summary_view: str | None = None
+    # A display summary: whether it is the whole summary, and the ids of the
+    # full-summary parts when it was shortened.
+    complete: bool | None = None
+    full_summary_part_ids: tuple[int, ...] = ()
+    # A full-summary part: its compaction, position, and neighbouring parts.
+    compaction_entry_id: int | None = None
+    part: int | None = None
+    parts: int | None = None
+    previous_part_id: int | None = None
+    next_part_id: int | None = None
 
     @property
     def is_compaction(self) -> bool:
@@ -171,15 +201,20 @@ def history_windows(value: str) -> list[HistoryWindow]:
 def entry_message_text(
     kind: str,
     messages: Sequence[Mapping[str, Any]] | None,
+    data: object = None,
 ) -> str:
     """Extract indexable text from one immutable transcript entry.
 
-    Only the provider-facing text of a user or assistant message is indexed.
+    Only the provider-facing text of a user or assistant message is indexed;
+    a full-summary part has no provider text and reads its header and body
+    from ``data``.
     Chat-image parts, tool calls, and UI-only data are not conversation text.
     A speaker label an older assistant reply carries in its text is metadata,
     not words, so it is stripped (history search, ``history_message``, and
     ``recall_my_memories`` all read through here).
     """
+    if kind == KIND_FULL_SUMMARY:
+        return normalize_history_text(full_summary_part_text(data))
     text = _entry_text(kind, messages)
     if kind == KIND_ASSISTANT and text:
         return normalize_history_text(strip_speaker_attribution(text))
@@ -198,7 +233,7 @@ def entry_index_text(
     """
     if kind == KIND_COMPACTION and not is_searchable_compaction(data):
         return ""
-    return entry_message_text(kind, messages)
+    return entry_message_text(kind, messages, data)
 
 
 def is_searchable_compaction(data: object) -> bool:
@@ -220,6 +255,44 @@ def compaction_coverage(data: object) -> tuple[int | None, int | None]:
     if not ids:
         return None, None
     return min(ids), max(ids)
+
+
+def summary_labels(kind: str, data: object) -> dict[str, Any]:
+    """Return the ``HistoryMessage`` summary fields of a compaction or a part."""
+    values = data if isinstance(data, Mapping) else {}
+    if kind == KIND_FULL_SUMMARY:
+        part_ids = _int_list(values.get("part_ids"))
+        part = _int(values.get("part"))
+        parts = _int(values.get("parts"))
+        previous = part_ids[part - 2] if part is not None and 1 < part <= len(part_ids) else None
+        following = part_ids[part] if part is not None and 0 < part < len(part_ids) else None
+        return {
+            "summary_view": FULL_SUMMARY_VIEW,
+            "compaction_entry_id": _int(values.get("compaction_entry_id")),
+            "part": part,
+            "parts": parts,
+            "previous_part_id": previous,
+            "next_part_id": following,
+            "full_summary_part_ids": tuple(part_ids),
+        }
+    if kind == KIND_COMPACTION and values.get("summary_view") == DISPLAY_SUMMARY_VIEW:
+        part_ids = _int_list(values.get("full_summary_part_ids"))
+        return {
+            "summary_view": DISPLAY_SUMMARY_VIEW,
+            "complete": not part_ids,
+            "full_summary_part_ids": tuple(part_ids),
+        }
+    return {}
+
+
+def _int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _int_list(value: object) -> list[int]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, int) and not isinstance(item, bool)]
 
 
 def _entry_text(
@@ -262,7 +335,7 @@ def _compaction_text(messages: Sequence[Mapping[str, Any]]) -> str:
     """
     for message in messages:
         content = message.get("content")
-        if isinstance(content, str) and "<summary>" in content:
+        if isinstance(content, str) and "</summary>" in content:
             return normalize_history_text(compaction_summary_text(content))
     return ""
 
@@ -292,4 +365,5 @@ __all__ = [
     "history_windows",
     "is_searchable_compaction",
     "normalize_history_text",
+    "summary_labels",
 ]

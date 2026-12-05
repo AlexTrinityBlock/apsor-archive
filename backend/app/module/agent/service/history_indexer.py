@@ -135,7 +135,7 @@ class AgentHistoryIndexer:
                          AND c.user_id = e.user_id
                         WHERE e.id > :after_id
                           AND (
-                                e.kind IN ('pi.user', 'pi.assistant')
+                                e.kind IN ('pi.user', 'pi.assistant', 'pi.full-summary')
                                 OR (
                                     e.kind = 'pi.compaction'
                                     AND e.data ->> 'summary_source' = :model_source
