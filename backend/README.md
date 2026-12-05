@@ -738,10 +738,15 @@ breaks kept) with the names of attached chat images, clipped with
 request (10,000 of 25,000 characters by default); of the remainder one third
 goes to the request log and two thirds bound the deterministic fallback summary
 (5,000 and 10,000). A model-written summary is sized by its own soft target,
-`compaction_display_summary_chars` (default 15,000); the auxiliary
-summariser's output cap comes from the full-summary ceiling (four times the
-target, at most 60,000 characters) at the CJK estimate (1.6 characters per
-token) plus 50% headroom, capped at 32,000 tokens. A clipped
+`compaction_display_summary_chars` (default 15,000; on a small context it is
+scaled down to a quarter of the compaction trigger); the compaction step keeps
+the endpoint's own output cap (or, when the endpoint has none, sizes the note
+to the model catalog's limit) and is never sent a larger one, because a
+provider rejects a cap above its limit. Instead the note shrinks: after room
+for reasoning (a quarter of the budget, at most 8,192 tokens), the full-summary
+ceiling (four times the target, at most 60,000 characters) and the display
+target fit what is left at the denser of the model's ratio and the CJK
+estimate (1.6 characters per token), and the request states the sizes. A clipped
 `<request>` or `<last_user_input>` carries `truncated="true"` next to its
 `entry_id`, and the seeded Instructions tell the model to read that entry's
 full text from the conversation history (`history_message` reads any entry of
@@ -763,19 +768,22 @@ newest-first until the rendered entry fits. The overflow ladder can build one of
 these bounded compactions for a single outbound request without appending a
 boundary or touching the stored transcript.
 
-Every stored compaction (threshold, provider-overflow retry, and manual)
-asks the account's auxiliary model for the `<summary>` text
-(`domain/compaction_summary_domain.py`: an English instruction that stresses
-recording every intermediate result densely and completely, fitting the
-display-summary target with the protected sections complete, putting the most
-important results first, and keeping the previous summary's results; the model
-writes in the user's dominant language; `compaction-summary-v3`). The input is the compacted entries (user and
-assistant text, tool calls, tool results clipped to 3,000 characters, newest
-kept first within 150,000 characters) plus the previous `<summary>`. The call
-goes through `complete_brief` on the auxiliary slot wrapped in
-`MeteredTextGenerator`, with an output cap and a hard, marked character clip
-sized from the full-summary ceiling, which only stops runaway output. A summary
-within the target is shown unchanged. A longer one is kept whole: it is split
+Every stored compaction at the trigger, and every manual one, is the main
+agent's own compaction turn; no separate summariser model is called
+(`domain/self_compaction_domain.py`). When the active transcript passes
+`compaction_trigger_percent` (default 80) of `compaction_threshold_tokens`
+before a provider step, the run appends a `pi.compaction-request` entry, a
+user-role message from the system (`self-compaction-v1`): the six fixed
+headings with their citation rules, the display target, the full-summary
+ceiling and the output budget it must fit, and the tools to prefer
+(`save_memory` with `subject="agent"` and `history_message` for exact entry
+ids; `text_edit` only for work that already lives in the person's files, never
+a new file just for the handoff). The agent answers on its own model, may use
+tools for at most four steps (a later step, or one past the threshold, is
+offered none; an approval-gated call gets `compaction_approval_unavailable`),
+and its final reply is the note. A reply cut off at the output cap, withheld by
+a content filter, refused, or ended with an error finish is not a note. A
+summary within the target is shown unchanged. A longer one is kept whole: it is split
 on heading and bullet boundaries into `pi.full-summary` parts (at most 16,000
 characters each, or the target when smaller; each part's text starts with a
 header naming the compaction, `part k of N`, and the previous and next part
@@ -788,15 +796,31 @@ compaction ids inside the inserting transaction (`EntryDraft.reserve_ids` /
 `finalize`) so every text names real ids and nothing is rewritten. The parts
 are written before the compaction with empty `model`, so they never join a
 provider context; they are indexed, grep-able, and readable by id like the
-display summary. The next compaction reads the previous full summary. Missing model, quota, provider error, a
-60-second timeout, or an empty answer fall back to the deterministic summary;
-`data.summary_source` (`auxiliary_model` | `deterministic`),
-`data.summary_fallback`, `data.summary_model`, and `data.summary_truncated`
-record the path. No session is open during the call, the entry is stored once,
-and the ephemeral overflow-ladder compaction stays deterministic.
+display summary. The next compaction turn sees the previous display summary
+and can open its parts. An unusable reply gets one repeated request; after
+that, or on a timeout (300 seconds), quota, or a context-window rejection, the
+boundary keeps the previous summary and the most recent turns without any
+model call: `data.compaction_status` (`agent_summary` | `fallback`),
+`data.fallback_reason`, `data.summary_source` (`agent` | `deterministic`; older
+entries say `auxiliary_model`), `data.summary_model`, and
+`data.summary_truncated` record the path. A message that triggered the
+compaction is never folded: it follows the boundary as a copy with every data
+key and `carried_from_entry_id`, then the page context, and the same run
+answers it. A manual compaction carries the newest message the same way when
+it has no answer yet (its run failed or was stopped), so a later Retry
+answers it whole. A stop writes no boundary, and the stopped turn's entries are never
+replayed. After a boundary, a quarter of the trigger must be new before the
+next compaction, so compactions always make progress. The ephemeral
+overflow-ladder compaction stays deterministic.
 
-`POST .../compact` builds a manual compaction the same way (`reason:
-"manual"`, `auto: false`). `POST .../clear` appends
+`POST .../compact` runs a manual compaction the same way (`reason:
+"manual"`, `auto: false`) in a run of its own whose `purpose` is `compaction`;
+with `Accept: text/event-stream` the run streams like a message turn, otherwise
+the new boundary is returned as JSON within 80 seconds (a slower turn falls
+back to the previous summary with `fallback_reason: "timeout"`); an
+unexpected failure returns `502 agent_compaction_failed` in the shared error
+envelope, and the stream emits `compaction_end` with `status: "ended"` before
+its `error`. Retry ignores compaction runs. `POST .../clear` appends
 `pi.reset` with a self `head_entry_id`, empty provider messages, and `data:
 {"reason": "manual_clear"}`. Operation ids are `compactAgentConversation` and
 `clearAgentConversation`. Clear preserves every transcript row while starting an

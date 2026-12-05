@@ -251,13 +251,67 @@ export function assistantText(entry: AgentEntrySchema): string {
   return typeof content === "string" ? content : "";
 }
 
-/** A plain-text export of the visible user/assistant conversation. */
+const COMPACTION_TURN_KINDS = new Set([
+  "pi.compaction-request",
+  "pi.assistant",
+  "pi.tool-result",
+  "pi.compaction",
+]);
+
+/** The agent's own compaction turn an entry belongs to, or null. */
+export function compactionRunId(entry: AgentEntrySchema): string | null {
+  if (!COMPACTION_TURN_KINDS.has(entry.kind)) {
+    return null;
+  }
+  const value = asRecord(entry.data)?.compaction_run_id;
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/** The system's request, or a step, reply, or boundary of a compaction turn. */
+export function isCompactionTurnEntry(entry: AgentEntrySchema): boolean {
+  return (
+    entry.kind === "pi.compaction-request" || compactionRunId(entry) !== null
+  );
+}
+
+/**
+ * The entry a carried copy repeats, or null for an ordinary entry.
+ *
+ * After an automatic compaction the backend appends a copy of the person's
+ * waiting message and of the page context, so the model sees them after the
+ * boundary. The original stays where it was; the reading view shows it once.
+ */
+export function carriedFromEntryId(entry: AgentEntrySchema): number | null {
+  if (entry.kind !== "pi.user" && entry.kind !== "pi.page-context") {
+    return null;
+  }
+  return numberValue(asRecord(entry.data)?.carried_from_entry_id);
+}
+
+export function isCarriedCopy(entry: AgentEntrySchema): boolean {
+  return carriedFromEntryId(entry) !== null;
+}
+
+/**
+ * A plain-text export of the visible user/assistant conversation.
+ *
+ * The agent's own compaction turn (the system's request, its steps, and its
+ * handoff note) is not part of the conversation: each compaction leaves one
+ * marker line. Carried copies of a waiting message are not repeated.
+ */
 export function transcriptText(
   entries: readonly AgentEntrySchema[],
   locale: Locale = getActiveLocale(),
 ): string {
   const parts: string[] = [];
   for (const entry of entries) {
+    if (entry.kind === "pi.compaction") {
+      parts.push(translate(locale, "chat.transcript.compaction"));
+      continue;
+    }
+    if (isCompactionTurnEntry(entry) || isCarriedCopy(entry)) {
+      continue;
+    }
     if (entry.kind === "pi.user") {
       const text = userText(entry).trim();
       if (text.length > 0) {
@@ -414,7 +468,7 @@ function latestUserEntry(entries: readonly AgentEntrySchema[]): {
 } {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index];
-    if (entry.kind === "pi.user") {
+    if (entry.kind === "pi.user" && !isCarriedCopy(entry)) {
       return { index, text: userText(entry) };
     }
   }
@@ -426,7 +480,9 @@ function hasAssistantAfter(
   userIndex: number,
 ): boolean {
   for (let index = userIndex + 1; index < entries.length; index += 1) {
-    if (entries[index].kind === "pi.assistant") {
+    const entry = entries[index];
+    // The agent writing its own handoff note is not an answer.
+    if (entry.kind === "pi.assistant" && !isCompactionTurnEntry(entry)) {
       return true;
     }
   }
@@ -537,10 +593,19 @@ function streamRetryState(
  * refetched yet, and only when the latest user entry still has no assistant.
  */
 export function readRetryState(
-  entries: readonly AgentEntrySchema[],
+  allEntries: readonly AgentEntrySchema[],
   fallback: RetryFailureFallback | null = null,
   locale: Locale = getActiveLocale(),
 ): RetryState {
+  // Retry re-runs the last real message run: compaction turns, context
+  // boundaries, and carried copies never decide what is retryable, and a
+  // compaction step never counts as the answer to the person's message.
+  const entries = allEntries.filter(
+    (entry) =>
+      entry.kind !== "pi.compaction" &&
+      !isCompactionTurnEntry(entry) &&
+      !isCarriedCopy(entry),
+  );
   const latestUser = latestUserEntry(entries);
   const latest = entries.at(-1);
   if (latest) {

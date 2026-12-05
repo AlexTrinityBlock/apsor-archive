@@ -1,8 +1,9 @@
 """Display summary and full-summary parts of a model-written compaction.
 
-The auxiliary model writes one summary with the six ``SUMMARY_SECTIONS``. Its
-length target is soft. When the answer fits the display-summary target, the
-compaction shows it unchanged and it is the whole summary. When it is longer:
+The agent's handoff note (or, on older entries, the auxiliary model's
+summary) has the six ``SUMMARY_SECTIONS``. Its length target is soft. When
+the answer fits the display-summary target, the compaction shows it unchanged
+and it is the whole summary. When it is longer:
 
 - the **full summary** is kept whole, split into parts on heading and bullet
   boundaries (never inside a ``[label]`` citation), and each part is stored as

@@ -8,6 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../../../apis/fetch-client";
 import {
   streamAgentApproval,
+  streamAgentCompaction,
   streamAgentMessage,
   streamAgentRetry,
   type AgentPageContextPayload,
@@ -27,10 +28,12 @@ import {
   isDeltaEvent,
   seedResolvedApproval,
   settleInterruptedStream,
+  type ChatStreamPurpose,
   type ChatStreamView,
 } from "./stream-reducer";
 
 export type {
+  ChatStreamPurpose,
   ChatStreamSegment,
   ChatStreamTool,
   ChatStreamView,
@@ -46,6 +49,8 @@ interface UseChatStreamResult {
     attachments?: readonly ChatAttachmentView[],
   ) => Promise<void>;
   readonly retry: (conversationId: number, userContent?: string) => Promise<void>;
+  /** Ask the agent to compact its own context now, streamed like a turn. */
+  readonly compact: (conversationId: number) => Promise<void>;
   readonly resolveApproval: (
     conversationId: number,
     approval: AgentApprovalSchema,
@@ -107,6 +112,7 @@ export function useChatStream(
         onEvent: (event: AgentStreamEvent) => void,
       ) => Promise<void>,
       seed?: (view: ChatStreamView) => ChatStreamView,
+      purpose: ChatStreamPurpose = "message",
     ): Promise<boolean> => {
       if (activeRef.current) {
         return false;
@@ -122,6 +128,7 @@ export function useChatStream(
         userContent,
         userAttachments,
         pageContextKey,
+        purpose,
       );
       setStream(seed ? seed(initial) : initial);
 
@@ -151,7 +158,13 @@ export function useChatStream(
           ok = false;
           onErrorRef.current(event.data.detail);
         }
-        if (event.type === "run_end" || event.type === "error") {
+        if (
+          event.type === "run_end" ||
+          event.type === "error" ||
+          // Code wrote the boundary without a model turn: no run events come.
+          (event.type === "compaction_end" &&
+            event.data.compaction_run_id === null)
+        ) {
           terminal = true;
         }
         if (!mountedRef.current) {
@@ -264,6 +277,22 @@ export function useChatStream(
     [runTurn],
   );
 
+  const compact = useCallback(
+    async (conversationId: number) => {
+      await runTurn(
+        conversationId,
+        "",
+        [],
+        null,
+        (signal, onEvent) =>
+          streamAgentCompaction({ conversationId, signal, onEvent }),
+        undefined,
+        "compaction",
+      );
+    },
+    [runTurn],
+  );
+
   const stop = useCallback(() => {
     controllerRef.current?.abort();
   }, []);
@@ -307,6 +336,7 @@ export function useChatStream(
     isStreaming: stream !== null,
     start,
     retry,
+    compact,
     resolveApproval,
     stop,
     outcome,

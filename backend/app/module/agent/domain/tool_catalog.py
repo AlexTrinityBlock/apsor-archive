@@ -114,7 +114,9 @@ from app.shared.text_edit_limits import TEXT_EDIT_EXTENSIONS, TEXT_EDIT_MAX_BYTE
 # only subject "user" and that subject "agent" is accepted even where a frozen
 # save_memory schema does not list it. Librarian conversations frozen earlier
 # get one guidance refresh with the new rules.
-PROMPT_VERSION = "archive-agent-v34"
+# v35: the frozen <agent_status> guide says that at the compaction threshold
+# the agent is asked to write its own handoff note (no separate summariser).
+PROMPT_VERSION = "archive-agent-v35"
 # The first prompt version whose frozen guide explains <tool_status>.
 TOOL_STATUS_PROMPT_VERSION = 32
 _PROMPT_VERSION_PREFIX = "archive-agent-v"

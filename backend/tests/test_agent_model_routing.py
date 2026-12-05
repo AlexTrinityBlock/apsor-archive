@@ -308,7 +308,10 @@ def test_account_context_window_overrides_the_global_budget(
         window=8_000,
         threshold=1_000,
     )
-    fake = FakeChatGenerator.from_texts("Budgeted answer.")
+    fake = FakeChatGenerator.from_texts(
+        "Handoff: the person sent one long message; answer it next.",
+        "Budgeted answer.",
+    )
     builder = RecordingBuilder({"claude-haiku-5-5": fake})
     _install_builder(client, builder)
 

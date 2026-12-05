@@ -15,6 +15,7 @@ from app.module.agent.domain.agent_domain import (
     COMPACTION_LAST_USER_PERCENT,
     COMPACTION_MAX_OUTPUT_TOKENS,
     COMPACTION_THRESHOLD_TOKENS,
+    COMPACTION_TRIGGER_PERCENT,
     CONTEXT_WINDOW_TOKENS,
     DEFAULT_COMPACTION_PROMPT,
     MAX_PAGE_CONTEXT_CHARS,
@@ -70,6 +71,10 @@ class AgentConfigModel(Base):
         CheckConstraint(
             "compaction_display_summary_chars BETWEEN 2000 AND 40000",
             name="compaction_display_summary_chars_range",
+        ),
+        CheckConstraint(
+            "compaction_trigger_percent BETWEEN 50 AND 95",
+            name="compaction_trigger_percent_range",
         ),
         CheckConstraint(
             "compaction_max_output_tokens BETWEEN 256 AND 16384",
@@ -170,6 +175,14 @@ class AgentConfigModel(Base):
         nullable=False,
         default=COMPACTION_DISPLAY_SUMMARY_CHARS,
         server_default=text(str(COMPACTION_DISPLAY_SUMMARY_CHARS)),
+    )
+    # Share of the compaction threshold at which the agent is asked to write
+    # its own handoff note, leaving room for the compaction turn itself.
+    compaction_trigger_percent: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=COMPACTION_TRIGGER_PERCENT,
+        server_default=text(str(COMPACTION_TRIGGER_PERCENT)),
     )
     model_escalation_enabled: Mapped[bool] = mapped_column(
         Boolean,

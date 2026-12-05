@@ -18,6 +18,7 @@ from app.module.agent.domain.agent_domain import (
     ERROR_FINISH_REASONS,
     KIND_ASSISTANT,
     KIND_COMPACTION,
+    KIND_COMPACTION_REQUEST,
     KIND_PAGE_CONTEXT,
     KIND_RESET,
     KIND_SYSTEM,
@@ -414,7 +415,7 @@ def build_compaction_draft(
     Omitting it preserves the original threshold-compaction output exactly.
 
     ``model_summary`` replaces the deterministic summary lines with the
-    auxiliary model's text (already fitted by the caller; clipped here again
+    caller's text (already fitted by the caller; clipped here again
     as a backstop) for a persisted compaction without ``target_tokens``.
     ``summary_meta`` (the summary source, a fallback reason, the model name) is
     merged into ``data``. The request log and the latest request stay
@@ -580,7 +581,9 @@ def _user_request_entries(
 
     Compaction boundaries do not stop the walk, so requests made before an
     earlier compaction stay listed; a reset (Clear) does, because the user
-    asked to start over. An image-only message counts as a request.
+    asked to start over. An image-only message counts as a request. A copy a
+    compaction carried past its boundary (``carried_from_entry_id``) is not a
+    new request: its original is listed.
     """
     ordered = sorted(entries, key=lambda entry: entry.id)
     start = 0
@@ -590,8 +593,15 @@ def _user_request_entries(
     return [
         entry
         for entry in ordered[start:]
-        if entry.kind == KIND_USER and (_user_text(entry).strip() or _attachment_names(entry))
+        if entry.kind == KIND_USER
+        and not _carried_copy(entry)
+        and (_user_text(entry).strip() or _attachment_names(entry))
     ]
+
+
+def _carried_copy(entry: TranscriptEntry) -> bool:
+    data = entry.data if isinstance(entry.data, dict) else {}
+    return isinstance(data.get("carried_from_entry_id"), int)
 
 
 def _attachment_names(entry: TranscriptEntry) -> list[str]:
@@ -707,6 +717,31 @@ def _bounded_summary(
         if len(_compaction_content(summary, last_block, requests_block)) <= budget_chars:
             return selected, summary
     return [], ""
+
+
+def recent_turn_lines(entries: Sequence[TranscriptEntry], max_chars: int) -> str:
+    """Render the newest entries as bounded summary lines within ``max_chars``.
+
+    Used by the no-model fallback of a compaction: the most recent turns, one
+    line each (the same lines as the deterministic summary), keeping whole
+    lines newest-first and a counted note for the older ones left out. An
+    earlier compaction is not rendered here; the caller carries its summary
+    whole.
+    """
+    candidates = [entry for entry in entries if entry.kind != KIND_COMPACTION]
+    lines = _summary_lines(candidates[-MAX_SUMMARY_ITEMS:])
+    kept: list[str] = []
+    used = 0
+    for line in reversed(lines):
+        if used + len(line) + 1 > max_chars:
+            break
+        kept.append(line)
+        used += len(line) + 1
+    kept.reverse()
+    omitted = len(candidates) - len(candidates[-MAX_SUMMARY_ITEMS:]) + len(lines) - len(kept)
+    if omitted > 0:
+        kept.insert(0, f"[{omitted} earlier entries omitted]")
+    return "\n".join(kept)
 
 
 def _summary_lines(entries: Sequence[TranscriptEntry]) -> list[str]:
@@ -936,6 +971,9 @@ def _summary_line(entry: TranscriptEntry) -> str:
         return f"Page context: {key or path or 'unknown'}"
     if entry.kind == KIND_RESET:
         return f"Boundary: context cleared ({data.get('reason') or 'reset'})."
+    if entry.kind == KIND_COMPACTION_REQUEST:
+        # The system's request for a handoff note is not conversation content.
+        return ""
     if entry.kind == KIND_COMPACTION:
         previous = _previous_summary(_role_text(entry, "user"))
         if previous:
@@ -1032,6 +1070,7 @@ __all__ = [
     "compactable_context_entries",
     "estimate_context_tokens",
     "estimate_provider_context_tokens",
+    "recent_turn_lines",
     "render_compaction_prompt",
     "validate_compaction_template",
 ]

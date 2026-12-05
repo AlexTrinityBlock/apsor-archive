@@ -418,7 +418,7 @@ Anthropic `/v1/messages` 回傳相同的兩種內容類型，錯誤模型回傳 
 `/settings` 上的 **代理執行階段** 面板（僅限 root）會編輯單例的
 `agent_config` 資料列（`id=1`）。對話端點與模型選擇是每位帳號的指派
 （見 **每位帳號的模型指派**）；此資料列帶有平行工具與單筆工具結果預算、
-部署預設的脈絡預算，以及壓縮與升級控制。全部十九個執行階段值都存放在
+部署預設的脈絡預算，以及壓縮與升級控制。全部二十一個執行階段值都存放在
 PostgreSQL 中，套用至新的執行且無需重新啟動，並由每個帳號共用。帳號自己的
 脈絡視窗與壓縮門檻會在設定時覆寫這些部署預設值。兩個對話圖片存活時間值
 也由背景清理迴圈從這個資料列讀取；它們不是環境變數。
@@ -426,7 +426,7 @@ PostgreSQL 中，套用至新的執行且無需重新啟動，並由每個帳號
 | 方法 | 路徑 | 用途 |
 |---|---|---|
 | `GET` | `/api/v1/agent/settings` | 生效設定、預設值、來源、`updated_at` |
-| `PUT` | `/api/v1/agent/settings` | 完整取代；全部十九個欄位皆為必填 |
+| `PUT` | `/api/v1/agent/settings` | 完整取代；全部二十一個欄位皆為必填 |
 | `POST` | `/api/v1/agent/settings/reset` | 保存並傳回內建預設值 |
 
 產生的操作為 `getAgentSettings`、`updateAgentSettings` 與
@@ -446,6 +446,7 @@ PostgreSQL 中，套用至新的執行且無需重新啟動，並由每個帳號
 | `compaction_budget_chars` | 25,000 | 8,000–40,000；一筆壓縮項目中機械式部分的字元數 |
 | `compaction_last_user_percent` | 40 | 10–70；此預算中逐字保留最新使用者請求的比例（預設 10,000 字元）；其餘的三分之一給較早請求清單、三分之二作為確定性備用摘要的上限（預設 5,000 與 10,000 字元） |
 | `compaction_display_summary_chars` | 15,000 | 2,000–40,000；由模型撰寫的壓縮在脈絡中顯示的顯示摘要的軟性目標；較長的摘要會以完整摘要分段完整保存在對話紀錄中（硬性上限為目標的四倍，最多 60,000） |
+| `compaction_trigger_percent` | 80 | 50–95；達到壓縮門檻的這個比例時，會請助理寫下交接筆記（預設 60,000 個 token），為它的工具步驟與筆記留下空間 |
 | `compaction_prompt` | 內建範本 | 1–20,000 字元；必須包含 `{max_output_tokens}` |
 | `compaction_max_output_tokens` | 2,600 | 256–16,384 |
 | `model_escalation_enabled` | `true` | 布林值 |

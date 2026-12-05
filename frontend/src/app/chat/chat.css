@@ -4991,4 +4991,163 @@ ul.chat-memory-step__ids {
   margin: 0;
   padding: 0;
   list-style: none;
+/* The agent's own compaction turn: one collapsed card that reads as a
+   boundary, not as a message. Hairline rules above and below set it apart
+   from the replies; the whole header is the toggle. */
+.compaction-turn {
+  margin: 4px 0;
+  padding: 10px 0;
+  border-top: 0.7px solid var(--mono-grid);
+  border-bottom: 0.7px solid var(--mono-grid);
+}
+
+.compaction-card {
+  margin: 0;
+}
+
+.compaction-card__toggle {
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.compaction-card__toggle > .icon {
+  flex: none;
+  margin-top: 5px;
+  color: var(--mono-muted);
+  transition: transform 160ms var(--ease-soft);
+}
+
+.compaction-card__toggle[aria-expanded="true"] > .icon {
+  transform: rotate(180deg);
+}
+
+.compaction-card__toggle:focus-visible {
+  outline: 2px solid var(--accent-moss);
+  outline-offset: 2px;
+}
+
+.compaction-card__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--mono-ink);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.compaction-card.is-failed {
+  border-left-color: var(--accent-ochre);
+}
+
+.compaction-card.is-failed .context-card__seal {
+  color: var(--accent-ochre);
+}
+
+/* Stopped or ended before finishing: nothing changed, so it stays quiet. */
+.compaction-card.is-stopped,
+.compaction-card.is-ended {
+  border-left-color: var(--mono-muted);
+}
+
+.compaction-card.is-stopped .context-card__seal,
+.compaction-card.is-ended .context-card__seal {
+  color: var(--mono-muted);
+}
+
+.compaction-card__note:focus-visible {
+  outline: 2px solid var(--accent-moss);
+  outline-offset: 1px;
+}
+
+/* Prose between compaction steps is the agent thinking aloud to itself:
+   small and muted, never styled as an answer. */
+.compaction-card__prose {
+  color: var(--mono-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.compaction-card__step {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.compaction-card__handoff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.compaction-card__note {
+  max-height: 24rem;
+  margin-top: 4px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.compaction-card__steps {
+  margin-top: 8px;
+}
+
+.compaction-card__steps > .context-card__label {
+  margin-bottom: 4px;
+}
+
+.compaction-card__step-list,
+.compaction-card__steps > .chat-tool-flow {
+  padding-left: 12px;
+}
+
+/* Phone: the badge drops below the title instead of squeezing it. */
+@media (max-width: 620px) {
+  .compaction-card__toggle {
+    display: grid;
+    min-height: 56px;
+    grid-template-areas:
+      "seal copy chevron"
+      "seal badge chevron";
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    column-gap: 8px;
+    align-items: start;
+  }
+
+  .compaction-card__toggle > .context-card__seal {
+    grid-area: seal;
+  }
+
+  .compaction-card__toggle > .context-card__copy {
+    grid-area: copy;
+  }
+
+  .compaction-card__toggle > .badge {
+    margin-top: 5px;
+    grid-area: badge;
+    justify-self: start;
+  }
+
+  .compaction-card__toggle > .icon {
+    grid-area: chevron;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .compaction-card__toggle > .icon {
+    transition: none;
+  }
+
+  .compaction-card .chat-pulse {
+    animation: none;
+  }
 }

@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from app.module.agent.domain.agent_domain import KIND_USER, TranscriptEntry
+from app.module.agent.domain.agent_domain import KIND_COMPACTION, KIND_USER, TranscriptEntry
 
 SUPPORTED_CHAT_IMAGE_MIME_TYPES = (
     "image/png",
@@ -55,8 +55,12 @@ class ChatAttachmentImageData:
 
 
 def attachment_ids_from_entry(entry: TranscriptEntry) -> tuple[int, ...]:
-    """Read the persisted attachment ids from one entry's UI data."""
-    if entry.kind != KIND_USER or not isinstance(entry.data, dict):
+    """Read the persisted attachment ids from one entry's UI data.
+
+    A compaction written by the agent's own compaction turn carries the chat
+    images of the latest request it copies, so they stay visible after it.
+    """
+    if entry.kind not in {KIND_USER, KIND_COMPACTION} or not isinstance(entry.data, dict):
         return ()
     raw = entry.data.get("attachments")
     if not isinstance(raw, list):

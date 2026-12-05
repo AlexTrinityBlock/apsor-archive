@@ -35,7 +35,7 @@ def _instructions() -> str:
 
 
 def test_version_is_bumped() -> None:
-    assert PROMPT_VERSION == "archive-agent-v34"
+    assert PROMPT_VERSION == "archive-agent-v35"
 
 
 def test_seed_lets_the_agent_save_its_own_memory_without_asking() -> None:

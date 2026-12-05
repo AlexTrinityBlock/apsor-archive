@@ -6,15 +6,20 @@ import { buttonClassName } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { useToast } from "../../component/Toast";
 import { useI18n, type Translate, translateApiError } from "../../i18n";
-import {
-  useClearAgentConversation,
-  useCompactAgentConversation,
-} from "../../generated-apis-types/agent/agent";
+import { useClearAgentConversation } from "../../generated-apis-types/agent/agent";
 import { invalidateConversation } from "../query";
 
 interface ContextActionsProps {
   readonly conversationId: number | null;
   readonly streaming: boolean;
+  /** A manual compaction is streaming in the transcript right now. */
+  readonly compacting?: boolean;
+  /**
+   * Start a manual compaction. It streams through the chat's live turn, so
+   * the compaction card shows its progress, Stop works, and the transcript
+   * is refetched at the end.
+   */
+  readonly onCompact: (conversationId: number) => void;
   readonly archived: boolean;
   readonly disabled?: boolean;
   readonly className?: string;
@@ -48,13 +53,16 @@ function shouldRefetch(error: unknown): boolean {
 /**
  * Compact and clear controls for one conversation's active context.
  *
- * Compact is a single calm action because it only folds earlier turns into a
- * summary. Clear asks for one inline confirmation because it changes what the
- * model sees, even though every transcript entry stays readable.
+ * Compact is a single calm action: the agent writes itself a handoff note in
+ * the transcript, and earlier turns stay readable. Clear asks for one inline
+ * confirmation because it changes what the model sees, even though every
+ * transcript entry stays readable.
  */
 export function ContextActions({
   conversationId,
   streaming,
+  compacting = false,
+  onCompact,
   archived,
   disabled = false,
   className,
@@ -62,7 +70,6 @@ export function ContextActions({
   const toast = useToast();
   const queryClient = useQueryClient();
   const { t } = useI18n();
-  const compactConversation = useCompactAgentConversation();
   const clearConversation = useClearAgentConversation();
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +80,7 @@ export function ContextActions({
 
   const contextBlocked =
     conversationId === null || archived || streaming || disabled;
-  const pending = compactConversation.isPending || clearConversation.isPending;
+  const pending = compacting || clearConversation.isPending;
   const blocked = contextBlocked || pending;
 
   useEffect(() => {
@@ -92,25 +99,25 @@ export function ContextActions({
     setConfirmingClear(false);
   };
 
-  const applyBoundary = async (kind: "compact" | "clear") => {
+  const compact = () => {
+    if (conversationId === null || blocked || inFlightRef.current) {
+      return;
+    }
+    setError(null);
+    onCompact(conversationId);
+  };
+
+  const clear = async () => {
     if (conversationId === null || blocked || inFlightRef.current) {
       return;
     }
     setError(null);
     inFlightRef.current = true;
     try {
-      if (kind === "compact") {
-        await compactConversation.mutateAsync({ conversationId });
-      } else {
-        await clearConversation.mutateAsync({ conversationId });
-      }
+      await clearConversation.mutateAsync({ conversationId });
       setConfirmingClear(false);
       await invalidateConversation(queryClient, conversationId);
-      toast.success(
-        kind === "compact"
-          ? t("chat.contextActions.compacted")
-          : t("chat.contextActions.cleared"),
-      );
+      toast.success(t("chat.contextActions.cleared"));
     } catch (caught) {
       setError(describeContextError(caught, t));
       if (shouldRefetch(caught)) {
@@ -153,7 +160,7 @@ export function ContextActions({
           <button
             type="button"
             className={buttonClassName({ variant: "ink", size: "sm" })}
-            onClick={() => void applyBoundary("clear")}
+            onClick={() => void clear()}
             disabled={blocked}
             aria-label={t("chat.contextActions.confirmClearAria")}
           >
@@ -167,13 +174,13 @@ export function ContextActions({
           <button
             type="button"
             className={buttonClassName({ variant: "ghost", size: "sm" })}
-            onClick={() => void applyBoundary("compact")}
+            onClick={compact}
             disabled={blocked}
             title={t("chat.contextActions.compactTitle")}
             aria-label={t("chat.contextActions.compactAria")}
           >
             <Icon name="layers" size={14} />
-            {compactConversation.isPending
+            {compacting
               ? t("chat.contextActions.compacting")
               : t("chat.contextActions.compact")}
           </button>

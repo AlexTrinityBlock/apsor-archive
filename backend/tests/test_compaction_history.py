@@ -8,7 +8,8 @@ windows its ``<summary>`` into the shared chunk table; ``search_knowledge``,
 ``history_message`` (by id and by grep), and the ``[history:id]`` endpoint
 return it labelled as a compaction summary with the entry range it covers. A
 deterministic (fallback) summary and the copied request log are never history
-text. Offline: a fake summariser and fake chat generators.
+text. The summary is the agent's own handoff note, written in a compaction
+turn on the main chat model. Offline: fake chat generators.
 """
 
 from collections.abc import Callable
@@ -19,17 +20,19 @@ from sqlalchemy import Engine, text
 
 from app.module.agent.domain.agent_domain import KIND_ASSISTANT, KIND_COMPACTION, KIND_USER
 from app.module.agent.domain.compaction_summary_domain import (
-    SUMMARY_PROMPT_VERSION,
     SUMMARY_SECTIONS,
     compaction_summary_text,
     missing_summary_sections,
-    summarizer_system_prompt,
 )
 from app.module.agent.domain.history_domain import (
     compaction_coverage,
     entry_index_text,
     entry_message_text,
     is_searchable_compaction,
+)
+from app.module.agent.domain.self_compaction_domain import (
+    SELF_COMPACTION_PROMPT_VERSION,
+    render_compaction_request,
 )
 from app.module.agent.test.fake_chat_generator import (
     FakeChatGenerator,
@@ -38,7 +41,6 @@ from app.module.agent.test.fake_chat_generator import (
 )
 from tests.conftest import UserClient
 from tests.test_agent_history import index_all
-from tests.test_compaction_model_summary import FakeSummarizer
 
 CONVERSATIONS = "/api/v1/agent/conversations"
 
@@ -58,7 +60,9 @@ STRUCTURED_SUMMARY = (
 
 
 def test_prompt_asks_for_the_six_sections_in_order() -> None:
-    prompt = summarizer_system_prompt(10_000, 40_000)
+    prompt = render_compaction_request(
+        display_chars=10_000, max_chars=40_000, max_tokens=33_192, pending_user_turn=True
+    )
     positions = [prompt.index(f"## {section}\n") for section in SUMMARY_SECTIONS]
     assert positions == sorted(positions)
     for needle in (
@@ -69,12 +73,12 @@ def test_prompt_asks_for_the_six_sections_in_order() -> None:
         "[summary:4]",
         "[history:88]",
         "[web:w3]",
-        "[history:<entry_id>]",
+        "[history:&lt;entry_id&gt;]",
         "(read_timeline year=2019, entry 412)",
         "Never invent, merge, or renumber an id",
-        "<previous_summary>",
+        "earlier compaction summary",
         "keep the sources of what you carry over",
-        "language the user mostly writes in",
+        "language the person mostly writes in",
         "10000 characters",
     ):
         assert needle in prompt, needle
@@ -111,6 +115,8 @@ def test_history_text_of_a_compaction_is_its_summary_only() -> None:
     assert entry_message_text(KIND_COMPACTION, forced) == "a <b> & c"
     model_data = {"summary_source": "auxiliary_model", "source_entry_ids": [7, 3, 5]}
     assert is_searchable_compaction(model_data)
+    # The agent's own handoff note is searchable the same way.
+    assert is_searchable_compaction({"summary_source": "agent"})
     assert entry_index_text(KIND_COMPACTION, messages, model_data) == "a <b> & c"
     for data in ({"summary_source": "deterministic"}, {}, None, ["x"]):
         assert not is_searchable_compaction(data)
@@ -152,7 +158,17 @@ def _turn(client: TestClient, conversation_id: int, content: str) -> dict[str, A
     return body
 
 
-def _compact(client: TestClient, conversation_id: int) -> dict[str, Any]:
+def _compact(
+    client: TestClient, conversation_id: int, handoff: str | None = None
+) -> dict[str, Any]:
+    """Compact now; the agent answers the request with ``handoff``.
+
+    Without a handoff the fake model has nothing scripted, the turn fails
+    twice, and the boundary falls back to the no-model summary.
+    """
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts(
+        *([handoff] if handoff is not None else [])
+    )
     response = client.post(f"{CONVERSATIONS}/{conversation_id}/compact")
     assert response.status_code == 200, response.text
     body: dict[str, Any] = response.json()
@@ -178,13 +194,12 @@ def _tool_result(
 
 
 def _model_compaction(client: TestClient, summary: str = STRUCTURED_SUMMARY) -> dict[str, Any]:
-    client.app.state.agent_compaction_summarizer = FakeSummarizer(summary)
     conversation_id = _conversation(
         client,
         "Find the receipt for the pen. Only an earlyrequestword here.",
         "And its amount.",
     )
-    entry = _compact(client, conversation_id)
+    entry = _compact(client, conversation_id, summary)
     assert entry["kind"] == KIND_COMPACTION
     return entry
 
@@ -205,8 +220,8 @@ def test_a_model_summary_records_its_prompt_version_and_sections(
     client: TestClient,
 ) -> None:
     entry = _model_compaction(client)
-    assert entry["data"]["summary_source"] == "auxiliary_model"
-    assert entry["data"]["summary_prompt_version"] == SUMMARY_PROMPT_VERSION
+    assert entry["data"]["summary_source"] == "agent"
+    assert entry["data"]["summary_prompt_version"] == SELF_COMPACTION_PROMPT_VERSION
     assert entry["data"]["summary_missing_sections"] == []
 
     loose = _model_compaction(client, "quillfeather: dated 2019-04-02 [file:3#1]")
@@ -220,7 +235,6 @@ def test_the_indexer_windows_only_a_model_written_summary(
     owner_engine: Engine,
 ) -> None:
     entry = _model_compaction(client)
-    client.app.state.agent_compaction_summarizer = None
     deterministic_id = int(_compact(client, _conversation(client, "zz fallback ask"))["id"])
     index_all(client)
 
@@ -303,7 +317,6 @@ def test_grep_finds_summary_text_but_not_the_copied_request_log(
 
 
 def test_a_deterministic_compaction_is_not_grep_searchable(client: TestClient) -> None:
-    client.app.state.agent_compaction_summarizer = None
     conversation_id = _conversation(client, "orangewidget inventory")
     deterministic = _compact(client, conversation_id)
     assert deterministic["data"]["summary_source"] == "deterministic"

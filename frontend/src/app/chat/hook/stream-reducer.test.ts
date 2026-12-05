@@ -10,6 +10,8 @@ import {
   createStreamView,
   isDeltaEvent,
   seedResolvedApproval,
+  settleInterruptedStream,
+  type ChatStreamView,
 } from "./stream-reducer";
 
 const start: AgentStreamEvent = {
@@ -30,6 +32,13 @@ function toolStart(id: string): AgentStreamEvent {
     type: "tool_start",
     data: { entry_id: null, tool_call_id: id, name: "search_knowledge", arguments: {} },
   };
+}
+
+function play(
+  seed: ChatStreamView,
+  events: readonly AgentStreamEvent[],
+): ChatStreamView {
+  return events.reduce(applyStreamEvent, seed);
 }
 
 describe("stream reducer", () => {
@@ -167,5 +176,245 @@ describe("resolved approval seed", () => {
     expect(state.runId).toBe(7);
     expect(state.segments).toHaveLength(0);
     expect(state.toolCalls).toHaveLength(0);
+  });
+});
+
+describe("compaction turn in the live stream", () => {
+  const compactionStart: AgentStreamEvent = {
+    type: "compaction_start",
+    data: { compaction_run_id: "run-a", reason: "auto_context_threshold", auto: true },
+  };
+  const compactionEnd: AgentStreamEvent = {
+    type: "compaction_end",
+    data: {
+      compaction_run_id: "run-a",
+      entry_id: 9,
+      status: "agent_summary",
+      fallback_reason: null,
+    },
+  };
+
+  test("tags its steps and keeps the handoff out of the answer text", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const state = [
+      compactionStart,
+      start,
+      toolStart("m"),
+      start,
+      text("The handoff note."),
+      compactionEnd,
+      start,
+      text("The answer."),
+    ].reduce(applyStreamEvent, seed);
+    expect(state.segments.map((segment) => segment.compactionRunId ?? null)).toEqual([
+      "run-a",
+      "run-a",
+      null,
+    ]);
+    expect(state.assistantText).toBe("The answer.");
+    expect(state.compactions).toEqual([
+      { runId: "run-a", auto: true, status: "done", fallbackReason: null, entryId: 9 },
+    ]);
+  });
+
+  test("a fallback ends failed, and a run that ends mid-compaction was stopped", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const fallbackEnd: AgentStreamEvent = {
+      type: "compaction_end",
+      data: {
+        compaction_run_id: "run-a",
+        entry_id: 9,
+        status: "fallback",
+        fallback_reason: "timeout",
+      },
+    };
+    const fellBack = [compactionStart, fallbackEnd].reduce(applyStreamEvent, seed);
+    expect(fellBack.compactions?.[0]?.status).toBe("failed");
+    expect(fellBack.compactions?.[0]?.fallbackReason).toBe("timeout");
+
+  });
+
+  test("a cancelled run stopped the compaction; a failed run or an error ended it", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const runEnd = (status: string): AgentStreamEvent => ({
+      type: "run_end",
+      data: { run_id: 1, status },
+    });
+    const stopped = [compactionStart, start, runEnd("cancelled")].reduce(
+      applyStreamEvent,
+      seed,
+    );
+    expect(stopped.compactions?.[0]?.status).toBe("stopped");
+    expect(stopped.compactions?.[0]?.fallbackReason).toBeNull();
+
+    const failed = [compactionStart, start, runEnd("failed")].reduce(
+      applyStreamEvent,
+      seed,
+    );
+    expect(failed.compactions?.[0]?.status).toBe("ended");
+
+    const errored = play(seed, [
+      compactionStart,
+      start,
+      { type: "error", data: { code: "provider_error", detail: "boom" } },
+    ]);
+    expect(errored.compactions?.[0]?.status).toBe("ended");
+  });
+
+  test("the server's stopped status means nothing changed", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const stoppedEnd: AgentStreamEvent = {
+      type: "compaction_end",
+      data: {
+        compaction_run_id: "run-a",
+        entry_id: null,
+        status: "stopped",
+        fallback_reason: null,
+      },
+    };
+    const state = [compactionStart, start, stoppedEnd].reduce(applyStreamEvent, seed);
+    expect(state.compactions?.[0]).toEqual({
+      runId: "run-a",
+      auto: true,
+      status: "stopped",
+      fallbackReason: null,
+      entryId: null,
+    });
+  });
+
+  test("the server's ended status reads as ended before finishing", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const endedEnd: AgentStreamEvent = {
+      type: "compaction_end",
+      data: {
+        compaction_run_id: "run-a",
+        entry_id: null,
+        status: "ended",
+        fallback_reason: null,
+      },
+    };
+    const state = [compactionStart, start, endedEnd].reduce(applyStreamEvent, seed);
+    expect(state.compactions?.[0]?.status).toBe("ended");
+  });
+
+  test("a compaction still open when the stream closes keeps running until it settles", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const open = [compactionStart, start, text("Open threads")].reduce(
+      applyStreamEvent,
+      seed,
+    );
+    expect(open.compactions?.[0]?.status).toBe("running");
+    // The reader pressed Stop: the fetch was aborted.
+    expect(
+      settleInterruptedStream(open, "done").compactions?.[0]?.status,
+    ).toBe("stopped");
+    // The connection dropped: the turn ended before it finished.
+    expect(
+      settleInterruptedStream(open, "failed").compactions?.[0]?.status,
+    ).toBe("ended");
+  });
+
+  test("a compaction step's usage and finish status never reach the answer header", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const end = (finish: string, total: number): AgentStreamEvent => ({
+      type: "message_end",
+      data: { entry_id: null, usage: { total_tokens: total }, finish_reason: finish },
+    });
+    const answered = [start, text("First."), end("tool_calls", 40)].reduce(
+      applyStreamEvent,
+      seed,
+    );
+    const compacted = [
+      compactionStart,
+      start,
+      text("The handoff note."),
+      end("stop", 900),
+    ].reduce(applyStreamEvent, answered);
+    expect(compacted.finishReason).toBe("tool_calls");
+    expect(compacted.usage).toEqual({ total_tokens: 40 });
+
+    const next = [compactionEnd, start, text("The answer."), end("stop", 70)].reduce(
+      applyStreamEvent,
+      compacted,
+    );
+    expect(next.finishReason).toBe("stop");
+    expect(next.usage).toEqual({ total_tokens: 70 });
+  });
+});
+
+describe("manual compaction stream", () => {
+  test("carries its purpose and streams the turn into the compaction", () => {
+    const seed = createStreamView(4, "", [], null, "compaction");
+    expect(seed.purpose).toBe("compaction");
+    const state = play(seed, [
+      {
+        type: "run_start",
+        data: {
+          run_id: 12,
+          user_entry_id: 30,
+          page_context_entry_id: null,
+          page_context_attached: false,
+          resumed: false,
+          purpose: "compaction",
+        },
+      },
+      {
+        type: "compaction_start",
+        data: { compaction_run_id: "run-m", reason: "manual", auto: false },
+      },
+      start,
+      toolStart("note"),
+      start,
+      text("## Goal"),
+      {
+        type: "compaction_end",
+        data: {
+          compaction_run_id: "run-m",
+          entry_id: 33,
+          status: "agent_summary",
+          fallback_reason: null,
+        },
+      },
+      { type: "run_end", data: { run_id: 12, status: "completed" } },
+    ]);
+    expect(state.purpose).toBe("compaction");
+    expect(state.runId).toBe(12);
+    expect(state.status).toBe("done");
+    expect(state.assistantText).toBe("");
+    expect(state.segments.every((segment) => segment.compactionRunId === "run-m")).toBe(
+      true,
+    );
+    expect(state.compactions).toEqual([
+      { runId: "run-m", auto: false, status: "done", fallbackReason: null, entryId: 33 },
+    ]);
+  });
+
+  test("a stream without a model turn records the code-built boundary", () => {
+    const seed = createStreamView(4, "", [], null, "compaction");
+    const state = play(seed, [
+      {
+        type: "compaction_start",
+        data: { compaction_run_id: null, reason: "manual", auto: false },
+      },
+      {
+        type: "compaction_end",
+        data: {
+          compaction_run_id: null,
+          entry_id: 40,
+          status: "fallback",
+          fallback_reason: "nothing_to_summarize",
+        },
+      },
+    ]);
+    expect(state.runId).toBeNull();
+    expect(state.compactions).toEqual([
+      {
+        runId: null,
+        auto: false,
+        status: "failed",
+        fallbackReason: "nothing_to_summarize",
+        entryId: 40,
+      },
+    ]);
   });
 });
