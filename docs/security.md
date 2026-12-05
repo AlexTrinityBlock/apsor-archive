@@ -134,7 +134,17 @@
   to serve previews from a separate user-content domain (for example
   `usercontent.archive.example.com`) so even a sandbox escape would land on
   another origin. Indexed chunks of an HTML file are never framed, and
-  library cards, thumbnails, and chat cards show HTML and SVG only as text.
+  library cards and thumbnails show HTML and SVG only as text.
+  A chat file card for an HTML or SVG file renders through this same frame
+  component, with the same sandbox, `srcdoc`, and message filter; there is no
+  second render path. The frame sits beside the card's open button, never
+  inside a button or link, it is inert (no pointer or keyboard input) until
+  the reader clicks it, it is built only near the screen, and at most four
+  run at once, which bounds the CPU a long conversation of pages can use. A
+  file over 512 KiB, without a stored original, or that fails to load stays
+  a text card. Unit tests check that the chat path renders exactly
+  `sandbox="allow-scripts"` with the `buildSandboxedSrcdoc` document and that
+  no chat module builds its own frame.
 - Originals are never executable on the app origin. `/content` sends `nosniff`
   and, for every type but PDF, `default-src 'none'; img-src data:; style-src
   'unsafe-inline'; sandbox`, and `/download` sends an attachment disposition, `nosniff`, and

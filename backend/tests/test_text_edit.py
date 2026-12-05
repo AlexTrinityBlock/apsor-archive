@@ -320,6 +320,9 @@ def test_ready_result_names_the_version_and_shows_the_card() -> None:
     assert resource is not None and outcome.data["resource"] == resource
     assert resource["resource_id"] == 41 and resource["viewer_url"] == "/viewer/file/41"
     assert resource["preview_text"] == "<p><b>new</b></p>" and resource["live_preview"]
+    # UI-only: the card names the version it shows and sizes its inline render.
+    assert resource["version"] == 2 and resource["size_bytes"] == 30
+    assert "version" not in shown.attrib and "size_bytes" not in shown.attrib
     assert outcome.data["file_id"] == 41 and outcome.data["size_bytes"] == 30
 
 

@@ -497,6 +497,17 @@ export const chat = {
     tableSheet: "Sheet: {sheet}",
     tableMoreRows: "More rows",
     tableMoreColumns: "More columns",
+    version: "Version {version}",
+    frame: {
+      groupAria: "Rendered page: {title}",
+      loading: "Rendering the page…",
+      resume: "Show the rendered page",
+      interact: "Click to interact",
+      interactAria: "Interact with the rendered page {name}",
+      openFull: "Open the full page",
+      error: "The page could not be rendered here.",
+      retry: "Retry",
+    },
   },
   markdown: {
     imageOmitted: "Image omitted from the transcript",

@@ -19,6 +19,8 @@ const RESOURCE: ResourceMeta = {
   previewTextTruncated: false,
   livePreview: false,
   previewTable: null,
+  version: null,
+  sizeBytes: null,
 };
 
 function plotData(): Record<string, unknown> {

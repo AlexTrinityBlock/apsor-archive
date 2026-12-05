@@ -21,6 +21,13 @@
 export const FRAME_CONTENT_SECURITY_POLICY =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
 
+/**
+ * The frame's whole `sandbox` attribute. Never add `allow-same-origin`,
+ * `allow-popups`, `allow-forms`, or `allow-top-navigation`: every surface
+ * (viewer, chat card) renders through `SandboxedFrame`, which uses this alone.
+ */
+export const FRAME_SANDBOX = "allow-scripts";
+
 /** The only message type the app accepts from a framed document. */
 export const FRAME_HEIGHT_MESSAGE = "apsor-frame-height";
 

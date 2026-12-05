@@ -219,7 +219,20 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
   file whose excerpt is unavailable shows its file-type tile. A CSV file or
   spreadsheet shows a small table of its top-left cells with the sheet name.
   DOCX, PPTX, PDF, and images show their thumbnail; cards saved before this
-  preview existed keep the thumbnail they always had. Clicking it opens a preview with two tabs: **Full
+  preview existed keep the thumbnail they always had. An HTML or SVG file
+  (up to 512 KiB) renders in the card itself, through the same sandboxed,
+  network-less frame as the viewer (see `security.md`): the page is as wide as
+  the reply, as tall as its content up to about 480 px (340 px on a phone),
+  and a taller page ends in a fade with **Open the full page**. Its scripts
+  run, but the page ignores the pointer and keyboard until you click it
+  (**Click to interact**), so scrolling the conversation never gets caught in
+  it. A frame is only built when the card comes near the screen and is
+  dropped again far away, and at most four run at once; a card that loses its
+  turn shows **Show the rendered page**. A larger file, a file without a
+  stored original, or one that cannot be loaded keeps the text card (with
+  **Retry** on a load error). Every file card names the version it shows
+  ("Version 3"), because each `text_edit` writes a new version. Clicking the
+  card's details opens a preview with two tabs: **Full
   text** (the default, the whole file) and **Citations** (the passage the
   agent cited).
 
@@ -795,7 +808,8 @@ every step runs under the caller's RLS context. Writes to one path are
 serialized: a transaction-scoped advisory lock plus the one-active-job-per-path
 rule make a second edit wait for the first. The tool waits up to 60 seconds for
 the job and returns the file id, path, size, and a viewer card like
-`read_file show_user_file=true`; if indexing takes longer it returns
+`read_file show_user_file=true` (an HTML or SVG file renders in that card,
+and the card names the new version); if indexing takes longer it returns
 `status="indexing"` without a card. Conversations frozen on an earlier tools
 version never see or run the tool.
 
