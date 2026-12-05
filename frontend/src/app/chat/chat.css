@@ -4991,6 +4991,8 @@ ul.chat-memory-step__ids {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
 /* The agent's own compaction turn: one collapsed card that reads as a
    boundary, not as a message. Hairline rules above and below set it apart
    from the replies; the whole header is the toggle. */
