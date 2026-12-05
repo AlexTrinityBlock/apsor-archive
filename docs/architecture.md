@@ -146,8 +146,8 @@ stored chunks, so they carry the old chunks' pages over to the new ones.
 
 Agent results show the page: a file `<source>` of `search_knowledge`, a
 `read_file` `<chunk>`, and a `read_file` grep `<match>` carry `page="12"` or
-`pages="3-4"` from `archive-tools-v30` on (conversations frozen earlier keep
-their exact result format). The citation label stays `[file:id#chunk]`; the
+`pages="3-4"` in every conversation (stored results keep their exact bytes).
+The citation label stays `[file:id#chunk]`; the
 agent may mention the page beside it. In the chat, a file citation chip and the
 Citations tab show "p. 12" / "pp. 3–4", and opening a cited PDF, PPTX, or DOCX
 starts the viewer at that page (DOCX scrolls to the page as laid out by the

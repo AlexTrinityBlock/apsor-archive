@@ -105,6 +105,7 @@ def test_folder_rename_updates_subtree_files_and_conflicts(client: TestClient) -
     )
     assert response.status_code == 200, response.text
     body = response.json()
+    assert isinstance(body["folder"].pop("id"), int)
     assert body["folder"] == {"path": "/projects/beta", "name": "beta", "depth": 2}
     assert body["affected_folders"] == 3
     assert body["affected_files"] == 2
@@ -184,6 +185,7 @@ def test_folder_move_rejects_descendant_and_keeps_file_identity(client: TestClie
     )
     assert response.status_code == 200, response.text
     body = response.json()
+    assert isinstance(body["folder"].pop("id"), int)
     assert body["folder"] == {"path": "/archive/2026/beta", "name": "beta", "depth": 3}
     assert body["affected_folders"] == 3
     assert body["affected_files"] == 2
@@ -281,6 +283,7 @@ def test_folder_copy_clones_tree_originals_and_chunks(client: TestClient) -> Non
     )
     assert response.status_code == 201, response.text
     body = response.json()
+    assert isinstance(body["folder"].pop("id"), int)
     assert body["folder"] == {
         "path": "/backup/beta-copy",
         "name": "beta-copy",

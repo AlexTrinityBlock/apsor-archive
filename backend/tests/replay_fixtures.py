@@ -255,7 +255,34 @@ def legacy_conversations() -> dict[str, list[TranscriptEntry]]:
         _tool_result(5, "call_2", "read_timeline", _V24_SELF_TIMELINE),
         _assistant(6, "The Vespers rang once, and we woke.", VELLUM),
     ]
+    # archive-tools-v37: text_edit named an existing file by path; v38 takes its
+    # file_id. The stored call and its old result replay as they were written.
+    text_edit_path = [
+        _system("archive-agent-v35", "archive-tools-v37"),
+        _user(2, "Change alpha to beta in my plan."),
+        _assistant(
+            3,
+            "",
+            VELLUM,
+            [
+                _call(
+                    "call_1",
+                    "text_edit",
+                    {"path": "/Notes/plan.md", "old_str": "alpha", "new_str": "beta"},
+                )
+            ],
+        ),
+        _tool_result(
+            4,
+            "call_1",
+            "text_edit",
+            '<text_edit action="edited" status="ready" path="/Notes/plan.md" '
+            'file_id="41" version="2" previous_file_id="40" size_bytes="4" job_id="7" />',
+        ),
+        _assistant(5, "Done: alpha is beta now.", VELLUM),
+    ]
     return {
+        "v37_text_edit_path": text_edit_path,
         "v23_switch": base,
         "v23_compacted": compacted,
         "v21_legacy_xml": older,

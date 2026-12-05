@@ -21,7 +21,7 @@ import {
   type TrashRestorePreview,
 } from "../file-approval";
 import { AccessChange } from "./AccessChange";
-import { PathList, PathText, WithSlot } from "./FilePathText";
+import { FileRef, PathList, PathText, WithSlot } from "./FilePathText";
 
 interface FileApprovalCardProps {
   readonly approval: AgentApprovalSchema;
@@ -209,9 +209,7 @@ function WriteApprovalCard(props: FileApprovalCardProps) {
         <div>
           <dt>{t(creating ? "chat.approval.files.write.newFile" : "chat.approval.files.write.file")}</dt>
           <dd>
-            {preview.fileId !== null ? (
-              <span className="chat-file-approval__id">#{preview.fileId} </span>
-            ) : null}
+            {preview.fileId !== null ? <FileRef fileId={preview.fileId} /> : null}
             <PathText path={preview.path} />
           </dd>
         </div>
@@ -298,11 +296,7 @@ function MoveApprovalCard(props: FileApprovalCardProps) {
         <div>
           <dt>{t("chat.moveStep.from")}</dt>
           <dd>
-            {preview.fileId !== null ? (
-              <span className="chat-file-approval__id">
-                {t("chat.approval.files.fileId", { id: preview.fileId })}{" "}
-              </span>
-            ) : null}
+            {preview.fileId !== null ? <FileRef fileId={preview.fileId} /> : null}
             <PathText path={preview.fromPath} />
           </dd>
         </div>
@@ -354,9 +348,7 @@ function TrashDeleteBody({ preview }: { readonly preview: TrashDeletePreview }) 
           <li key={`${item.kind}-${item.path}`} className="chat-trash-step__item">
             <Icon name={item.kind === "folder" ? "folder" : "file"} size={13} />
             <span className="chat-trash-step__name">{item.name}</span>
-            {item.fileId !== null ? (
-              <span className="chat-trash-step__meta">#{item.fileId}</span>
-            ) : null}
+            {item.fileId !== null ? <FileRef fileId={item.fileId} /> : null}
             <PathText path={item.path} />
             {item.kind === "folder" && item.fileCount !== null ? (
               <span className="chat-trash-step__meta">

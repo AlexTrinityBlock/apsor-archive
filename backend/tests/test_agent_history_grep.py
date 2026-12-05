@@ -32,7 +32,6 @@ from app.module.agent.domain.tool_args import HistoryMessageArgs, HistoryMessage
 from app.module.agent.domain.tool_catalog import (
     PROMPT_VERSION,
     TOOLS_VERSION,
-    history_grep_offered,
     tool_definitions,
 )
 from app.module.agent.repository.history_repository import AgentHistoryRepository
@@ -86,7 +85,7 @@ def test_scoped_arguments_keep_self_ids_and_take_grep() -> None:
 
 
 def test_new_schemas_offer_grep_in_both_forms() -> None:
-    assert TOOLS_VERSION == "archive-tools-v37"
+    assert TOOLS_VERSION == "archive-tools-v38"
     for companion in (False, True):
         function = next(
             item["function"]
@@ -102,14 +101,6 @@ def test_new_schemas_offer_grep_in_both_forms() -> None:
         assert "Pass grep instead of message_id" in description
         assert "OR'd" in description and "message_range" in description
         assert "only your own past replies" in description
-
-
-def test_history_grep_is_offered_from_v27_only() -> None:
-    assert history_grep_offered(None) and history_grep_offered("")
-    assert history_grep_offered("archive-tools-v27")
-    assert not history_grep_offered("archive-tools-v26")
-    assert not history_grep_offered("archive-tools-v9")
-    assert not history_grep_offered("legacy")
 
 
 # --- registry dispatch with a fake history service ----------------------------------
@@ -144,7 +135,7 @@ class _FakeHistory:
         )
 
 
-def _grep_outcome(tools_version: str | None, arguments: dict[str, Any]) -> tuple[Any, Any]:
+def _grep_outcome(arguments: dict[str, Any]) -> tuple[Any, Any]:
     history = _FakeHistory()
 
     @asynccontextmanager
@@ -157,22 +148,20 @@ def _grep_outcome(tools_version: str | None, arguments: dict[str, Any]) -> tuple
             arguments,
             call_id="call-1",
             max_chars=8000,
-            tools_version=tools_version,
         )
     )
     return outcome, history
 
 
-def test_frozen_conversations_cannot_grep_history() -> None:
-    frozen, history = _grep_outcome("archive-tools-v26", {"grep": "plum"})
-    assert frozen.status == "error"
-    assert frozen.data["error_code"] == "invalid_tool_arguments"
-    assert "not available" in frozen.content
-    assert history.calls == []
+def test_every_conversation_may_grep_history() -> None:
+    """Tools are always the latest (archive-tools-v38): no frozen-version gate."""
+    outcome, history = _grep_outcome({"grep": "plum"})
+    assert outcome.status == "ok"
+    assert history.calls == [{"query": "plum", "limit": GREP_MAX_MATCHES}]
 
 
 def test_archive_grep_renders_matches_with_entry_ids() -> None:
-    outcome, history = _grep_outcome("archive-tools-v27", {"grep": 'plum "gate post"'})
+    outcome, history = _grep_outcome({"grep": 'plum "gate post"'})
     assert outcome.status == "ok"
     assert history.calls == [{"query": 'plum "gate post"', "limit": GREP_MAX_MATCHES}]
     grep = parse(outcome.content)

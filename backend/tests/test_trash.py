@@ -609,7 +609,7 @@ def test_the_basket_is_private_to_its_account(
 
 
 def test_trash_tool_is_offered_without_approval() -> None:
-    assert TOOLS_VERSION == "archive-tools-v37"
+    assert TOOLS_VERSION == "archive-tools-v38"
     spec = next(spec for spec in TOOL_SPECS if spec.name == "trash")
     assert spec.requires_confirmation is False and not spec.retired
     assert AgentToolRegistry.requires_confirmation("trash", {"action": "delete"}) is False
@@ -649,7 +649,6 @@ def test_trash_is_offered_to_conversations_on_any_tools_version(
             {"action": "search", "query": "invoice"},
             call_id="call-1",
             max_chars=12_000,
-            tools_version=tools_version,
         )
     )
     assert outcome.status == "ok", outcome
@@ -746,6 +745,57 @@ def test_agent_deletes_lists_searches_and_restores(client: TestClient) -> None:
     assert folder["kind"] == "folder" and folder["restored_path"] == "/Summer/Beach"
     assert folder["renamed"] is False and folder["renamed_files"] == 0
     assert {"/Summer/Beach/raw/wave.txt", "/Summer/Beach/sunset.txt"} <= _paths(client)
+
+
+def _model_text(response: Any, call_id: str) -> str:
+    return next(
+        str(entry["model"][0]["content"])
+        for entry in response.json()["entries"]
+        if entry["kind"] == "pi.tool-result" and entry["model"][0].get("tool_call_id") == call_id
+    )
+
+
+def test_agent_deletes_one_file_by_id_and_names_files_by_ref(client: TestClient) -> None:
+    """archive-tools-v38: path is for folders; a file is deleted by its file_id."""
+    old = _file_id(_text(client, "/Desk/memo.md", "first draft"))
+    replaced = client.put(
+        f"/api/v1/files/{old}/content",
+        json={"content": "second draft. A note kept for the basket.", "expected_version": 1},
+    )
+    assert replaced.status_code == 200, replaced.text
+    current = int(replaced.json()["id"])
+    state = client.app.state
+    state.agent_chat_generator = FakeChatGenerator(
+        [
+            tool_call_result("trash", {"action": "delete", "path": "/Desk/memo.md"}, call_id="c1"),
+            tool_call_result("trash", {"action": "delete", "file_id": old}, call_id="c2"),
+            tool_call_result("trash", {"action": "delete", "file_id": current}, call_id="c3"),
+            tool_call_result("trash", {"action": "list", "path": "/Desk"}, call_id="c4"),
+            tool_call_result("trash", {"action": "search", "query": "memo"}, call_id="c5"),
+            text_result("Done."),
+        ]
+    )
+    created = client.post(CONVERSATIONS, json={"title": "Desk"})
+    response = client.post(
+        f"{CONVERSATIONS}/{created.json()['id']}/messages",
+        json={"content": "Throw the memo away."},
+        headers={"Accept": "application/json"},
+    )
+    assert response.status_code == 200, response.text
+    by_path, stale, deleted, listed, searched = _tool_results(response)
+    # A path naming a file is refused with the file's id; nothing moved.
+    assert by_path["error_code"] == "trash_path_is_file_error", by_path
+    assert f"use file_id={current}" in by_path["detail"]
+    # An older version's id is refused with the current one.
+    assert stale["error_code"] == "file_version_replaced_error", stale
+    assert f"read {current} first" in stale["detail"]
+    assert deleted["status"] == "ok" and deleted["by"] == "file_id"
+    assert listed["count"] == 1 and searched["count"] == 1
+    ref = f'ref="file:{current} /Desk/memo.md"'
+    assert ref in _model_text(response, "c3")
+    assert ref in _model_text(response, "c4")
+    assert ref in _model_text(response, "c5")
+    assert "/Desk/memo.md" not in _paths(client)
 
 
 def test_agent_tool_errors_are_tool_results(client: TestClient) -> None:

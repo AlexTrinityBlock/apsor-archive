@@ -71,7 +71,7 @@ export function readWritePreview(approval: AgentApprovalSchema): WritePreview {
   return {
     action: stringValue(preview.action) === "create" ? "create" : "edit",
     path: stringValue(preview.path) ?? stringValue(args.path) ?? "",
-    fileId: numberValue(preview.file_id),
+    fileId: numberValue(preview.file_id) ?? numberValue(args.file_id),
     nextVersion: numberValue(preview.next_version),
     sizeBytes: numberValue(preview.size_bytes),
     linesRemoved: numberValue(preview.lines_removed) ?? 0,
@@ -116,7 +116,7 @@ export function readMovePreview(approval: AgentApprovalSchema): MovePreview {
   const args = isRecord(approval.arguments) ? approval.arguments : {};
   return {
     kind: stringValue(preview.kind) === "folder" ? "folder" : "file",
-    fileId: numberValue(preview.file_id),
+    fileId: numberValue(preview.file_id) ?? numberValue(args.from_file_id),
     fromPath: stringValue(preview.from_path) ?? stringValue(args.from_path) ?? "",
     toPath: stringValue(preview.to_path) ?? stringValue(args.to_path) ?? "",
     files: numberValue(preview.files) ?? 0,

@@ -1,6 +1,9 @@
 import { Fragment, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 
+import { libraryFileUrl } from "../../../lib/library-url";
 import { useI18n } from "../../i18n";
+import { fileRefText } from "../file-ref";
 
 /** A path exactly as stored: isolated direction, never translated, wraps anywhere. */
 export function PathText({ path }: { readonly path: string }) {
@@ -8,6 +11,17 @@ export function PathText({ path }: { readonly path: string }) {
     <bdi>
       <code className="chat-file-approval__path">{path}</code>
     </bdi>
+  );
+}
+
+/** `file:<id>`, linked to the file by its id; shown before the file's path. */
+export function FileRef({ fileId }: { readonly fileId: number }) {
+  return (
+    <>
+      <Link to={libraryFileUrl(fileId)} className="chat-file-approval__id">
+        <code>{fileRefText(fileId)}</code>
+      </Link>{" "}
+    </>
   );
 }
 

@@ -93,7 +93,7 @@ def test_every_frozen_catalog_gets_the_latest_mcp_tool() -> None:
     assert latest_tool_definitions(current) == current
     names = [tool["function"]["name"] for tool in current]
     without = [tool for tool in current if tool["function"]["name"] != "mcp"]
-    # v33/v34: mcp takes the place of mcp_tools; mcp_call is dropped.
+    # v33/v34 catalogs: mcp takes the place of mcp_tools; mcp_call is dropped.
     legacy = [
         *without[:3],
         specs["mcp_tools"].definition(),
@@ -102,13 +102,12 @@ def test_every_frozen_catalog_gets_the_latest_mcp_tool() -> None:
     ]
     upgraded = latest_tool_definitions(legacy)
     upgraded_names = [tool["function"]["name"] for tool in upgraded]
-    assert upgraded_names.count("mcp") == 1 and upgraded_names[3] == "mcp"
+    assert upgraded_names.count("mcp") == 1
     assert "mcp_tools" not in upgraded_names and "mcp_call" not in upgraded_names
-    assert upgraded[:3] == without[:3]
-    # Before v33: mcp is appended and every other definition keeps its bytes.
-    old = latest_tool_definitions(without)
-    assert old[:-1] == without and old[-1]["function"]["name"] == "mcp"
-    assert sorted(names) == sorted(tool["function"]["name"] for tool in old)
+    # archive-tools-v38: every frozen catalog is sent the whole current set.
+    assert upgraded == current
+    assert latest_tool_definitions(without) == current
+    assert sorted(names) == sorted(tool["function"]["name"] for tool in upgraded)
     assert latest_tool_definitions([]) == []
 
 

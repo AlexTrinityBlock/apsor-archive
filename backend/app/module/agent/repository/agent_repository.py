@@ -1391,22 +1391,6 @@ class AgentRepository:
             )
             return (await session.execute(statement)).scalar_one_or_none()
 
-    async def frozen_tools_version(self, conversation_id: int) -> str | None:
-        """The tools version frozen into the conversation's newest system entry."""
-        async with self._read() as session:
-            statement = (
-                select(AgentEntryModel.data["tools_version"].astext)
-                .where(
-                    AgentEntryModel.conversation_id == conversation_id,
-                    AgentEntryModel.user_id == self.user_id,
-                    AgentEntryModel.kind == KIND_SYSTEM,
-                    AgentEntryModel.data.has_key("tools_version"),
-                )
-                .order_by(AgentEntryModel.id.desc())
-                .limit(1)
-            )
-            return (await session.execute(statement)).scalar_one_or_none()
-
     async def latest_entry_id(self, conversation_id: int) -> int | None:
         async with self._read() as session:
             statement = select(func.max(AgentEntryModel.id)).where(

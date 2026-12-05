@@ -208,6 +208,8 @@ class DirectorySchema(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    # The folder's stable id (the agent lists it as ``folder:<id> <path>``).
+    id: int
     path: str
     name: str
     depth: int

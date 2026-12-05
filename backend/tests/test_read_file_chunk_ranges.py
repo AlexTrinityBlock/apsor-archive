@@ -18,6 +18,7 @@ import random
 import re
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any
@@ -26,7 +27,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
 from app.infrastructure.database.session import maintenance_session, user_session
-from app.module.agent.domain.tool_catalog import TOOLS_VERSION, tool_definitions
+from app.module.agent.domain.tool_catalog import tool_definitions
 from app.module.agent.domain.xml_domain import cdata_text
 from app.module.agent.service.tool_registry import AgentToolRegistry, chunk_position
 from app.module.knowledge.dependencies import (
@@ -292,7 +293,6 @@ def _run(arguments: dict[str, Any], files: _Files | None = None) -> Any:
             {"file_id": 9, **arguments},
             call_id="call-1",
             max_chars=8000,
-            tools_version=TOOLS_VERSION,
         )
     )
 
@@ -470,7 +470,6 @@ def _agent_read(client: TestClient, account: UserClient, arguments: dict[str, An
             arguments,
             call_id="call-1",
             max_chars=60_000,
-            tools_version=TOOLS_VERSION,
         )
 
     assert client.portal is not None
@@ -500,7 +499,7 @@ def test_read_file_right_after_text_edit_sees_the_new_text(
     writer.clock = lambda: float(next(clock))
     writer.wait_seconds = 1
     assert client.portal is not None
-    result = client.portal.call(writer.edit, "/Art/shapes.svg", "<svg></svg>", svg)
+    result = client.portal.call(partial(writer.edit, None, "<svg></svg>", svg, file_id=old_id))
     assert result.status == "indexing" and result.previous_file_id == old_id
     reserved = result.file_id
     assert reserved is not None and reserved != old_id
@@ -638,7 +637,7 @@ def test_text_edit_create_returns_an_id_read_file_opens_at_once(
     from app.module.agent.service.tool_registry import _text_edit_result
 
     rendered, data, _resource = _text_edit_result(result)
-    assert f'file_id="{file_id}"' in rendered and data["file_id"] == file_id
+    assert f'ref="file:{file_id} /Drafts/book.md"' in rendered and data["file_id"] == file_id
     assert "read_file with this file_id" in rendered
 
     # Before the worker runs, read_file on that id reads the new text.
@@ -673,7 +672,13 @@ def test_text_edit_create_returns_an_id_read_file_opens_at_once(
 
     # An edit of it reserves the next version's id the same way.
     edited = client.portal.call(
-        writer.edit, "/Drafts/book.md", "names the quince.", "names the quince and the plum."
+        partial(
+            writer.edit,
+            None,
+            "names the quince.",
+            "names the quince and the plum.",
+            file_id=file_id,
+        )
     )
     assert edited.status == "indexing" and edited.previous_file_id == file_id
     assert edited.file_id is not None and edited.file_id != file_id
@@ -746,7 +751,9 @@ def test_text_copied_from_read_file_and_grep_works_as_old_str(
     writer = _indexing_writer(client, root_account)
     assert client.portal is not None
     second = bodies[1]
-    edited = client.portal.call(writer.edit, "/Notes/verbatim.md", second, second + "!")
+    edited = client.portal.call(
+        partial(writer.edit, None, second, second + "!", file_id=file_id)
+    )
     assert edited.status == "indexing"
     _run_worker(client)
 
@@ -757,13 +764,16 @@ def test_text_copied_from_read_file_and_grep_works_as_old_str(
     assert snippets and "<b>bold</b> & more ]]>" in snippets[0]
     hit = grep.data["matches"][0]
     assert hit["snippet_char_start"] is not None
-    edited = client.portal.call(writer.edit, "/Notes/verbatim.md", snippets[0], "replaced")
+    edited = client.portal.call(
+        partial(writer.edit, None, snippets[0], "replaced", file_id=current)
+    )
     assert edited.status == "indexing"
     _run_worker(client)
 
     # The whitespace-collapsed text the index keeps is not the file's text.
+    latest = _current_id(client, "/Notes/verbatim.md")
     try:
-        client.portal.call(writer.edit, "/Notes/verbatim.md", "w0007 w0008", "x")
+        client.portal.call(partial(writer.edit, None, "w0007 w0008", "x", file_id=latest))
     except TextEditNoMatchError:
         pass
     else:  # pragma: no cover - the assertion below explains the failure
@@ -1005,7 +1015,6 @@ def test_the_reserved_id_uses_the_profile_recorded_at_enqueue(
             {"file_id": limited, "chunk": 1},
             call_id="call-1",
             max_chars=60_000,
-            tools_version=TOOLS_VERSION,
         )
 
     assert client.portal is not None

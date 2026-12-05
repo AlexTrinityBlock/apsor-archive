@@ -28,6 +28,19 @@ class AgentTrashUnavailableError(AgentError):
         super().__init__("The paper basket is not available in this conversation right now.")
 
 
+class TrashPathIsFileError(AgentError):
+    """trash delete by path is for folders; one file is deleted by its id."""
+
+    def __init__(self, path: str, file_id: int) -> None:
+        super().__init__(
+            f"{path} is a file (file:{file_id}), not a folder. trash delete takes path "
+            f"only for a folder; to move this file to the paper basket, use "
+            f"file_id={file_id}. Nothing was moved."
+        )
+        self.path = path
+        self.file_id = file_id
+
+
 class AgentApprovalStaleError(AgentError):
     """What an approved library change covers changed after the person saw the card."""
 

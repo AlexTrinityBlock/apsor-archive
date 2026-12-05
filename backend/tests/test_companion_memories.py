@@ -105,7 +105,7 @@ def test_recall_tool_is_retired_from_new_conversations(client: TestClient) -> No
     for companion in (True, False):
         names = {item["function"]["name"] for item in tool_definitions(companion=companion)}
         assert "recall_my_memories" not in names
-    assert TOOLS_VERSION == "archive-tools-v37"
+    assert TOOLS_VERSION == "archive-tools-v38"
 
     generator = FakeChatGenerator([text_result("ok.")])
     client.app.state.agent_chat_generator = generator

@@ -5375,6 +5375,10 @@
             "title": "Depth",
             "type": "integer"
           },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -5385,6 +5389,7 @@
           }
         },
         "required": [
+          "id",
           "path",
           "name",
           "depth"

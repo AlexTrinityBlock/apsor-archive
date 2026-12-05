@@ -8,6 +8,10 @@ missing folders on the way, exactly like a text created from the UI. Nothing
 here bypasses row-level security: every transaction is the owner's
 ``user_session`` and every lookup goes through the owner-scoped services.
 
+A call names an existing file by ``file_id`` (an edit; an older version is
+refused with the current version's id) or a new file by ``path`` (a create; a
+path that already holds a file is refused with that file's id).
+
 One call runs in short transactions, never one long one:
 
 1. Under a per-path advisory lock, check that no earlier job for the path is
@@ -25,7 +29,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,9 +43,14 @@ from app.module.knowledge.domain.text_edit_domain import (
     require_text_edit_extension,
 )
 from app.module.knowledge.exception.domain_error import (
+    FileRecordNotFoundError,
     IngestJobConflictError,
+    TextEditAmbiguousMatchError,
     TextEditBusyError,
     TextEditIngestFailedError,
+    TextEditNoMatchError,
+    TextEditPathExistsError,
+    TextEditSpan,
     TextEditTooLargeError,
     TreePathConflictError,
 )
@@ -107,13 +116,37 @@ class TextEditService:
         self.sleep = sleep
         self.clock = clock
 
-    async def edit(self, path: str, old_str: str, new_str: str) -> TextEditResultSchema:
-        """Apply one ``text_edit`` call; expected failures raise knowledge errors."""
-        normalized = FileService.normalize_path(path)
+    async def edit(
+        self,
+        path: str | None,
+        old_str: str,
+        new_str: str,
+        *,
+        file_id: int | None = None,
+        allow_existing_path: bool = False,
+    ) -> TextEditResultSchema:
+        """Apply one ``text_edit`` call; expected failures raise knowledge errors.
+
+        Exactly one of ``file_id`` (edit that existing file) or ``path`` (create
+        a new file) names the target. ``path`` on an existing file is refused
+        with its id unless ``allow_existing_path`` (an approval made before
+        file ids existed, resumed as it was approved).
+        """
+        normalized = await self._target_path(path, file_id)
         require_text_edit_extension(extension(normalized))
+        target = _Target(normalized, file_id, allow_existing_path)
         deadline = self.clock() + self.wait_seconds
         while True:
-            enqueued = await self._enqueue_once(normalized, old_str, new_str)
+            try:
+                enqueued = await self._enqueue_once(target, old_str, new_str)
+            except _TargetMovedError as moved:
+                # The file was moved after its id was resolved: follow it.
+                if self.clock() >= deadline:
+                    raise TextEditBusyError(normalized) from None
+                normalized = moved.path
+                require_text_edit_extension(extension(normalized))
+                target = replace(target, path=normalized)
+                continue
             if enqueued is not None:
                 break
             if self.clock() >= deadline:
@@ -144,22 +177,33 @@ class TextEditService:
             update={"status": "ready", "file": file, "file_id": file.id, "preview": preview}
         )
 
+    async def _target_path(self, path: str | None, file_id: int | None) -> str:
+        """The normalized path the call writes: the file id's, or the given path."""
+        if (path is None) == (file_id is None):
+            raise ValueError("text_edit takes exactly one of file_id or path")
+        if file_id is None:
+            assert path is not None
+            return FileService.normalize_path(path)
+        async with self.session_scope() as session:
+            tools = await self.tools(session)
+            return await tools.files.text_edit_target(file_id)
+
     async def _enqueue_once(
         self,
-        path: str,
+        target: "_Target",
         old_str: str,
         new_str: str,
     ) -> _Enqueued | None:
         """Decide and enqueue the change; ``None`` while the path is still busy."""
         async with self.session_scope() as session:
             tools = await self.tools(session)
-            await tools.jobs.lock_path(path)
-            if await tools.jobs.active_job_for_path(path) is not None:
+            await tools.jobs.lock_path(target.path)
+            if await tools.jobs.active_job_for_path(target.path) is not None:
                 return None
-            current, change = await _decide(tools, path, old_str, new_str)
+            current, change = await _decide(tools, target, old_str, new_str)
             try:
                 job = await tools.jobs.enqueue_text(
-                    path=path,
+                    path=target.path,
                     content=change.content,
                     occurred_at=None,
                 )
@@ -174,10 +218,12 @@ class TextEditService:
 
     async def preview(
         self,
-        path: str,
+        path: str | None,
         old_str: str,
         new_str: str,
         *,
+        file_id: int | None = None,
+        allow_existing_path: bool = False,
         busy_check: bool = True,
     ) -> TextEditPreviewSchema:
         """Decide one ``text_edit`` call without writing anything (the approval card).
@@ -188,18 +234,20 @@ class TextEditService:
         With ``busy_check`` a path whose earlier job is still queued or
         running fails at once (``text_edit_busy``) instead of asking.
         """
-        normalized = FileService.normalize_path(path)
-        require_text_edit_extension(extension(normalized))
-        async with self.session_scope() as session:
-            tools = await self.tools(session)
-            if busy_check and await tools.jobs.active_job_for_path(normalized) is not None:
-                raise TextEditBusyError(normalized)
-            current, change = await _decide(tools, normalized, old_str, new_str)
-            missing: list[str] = []
-            if current is None:
-                for directory in directory_chain(normalized)[1:]:
-                    if not await tools.files.is_folder(directory):
-                        missing.append(directory)
+        normalized = await self._target_path(path, file_id)
+        for _attempt in range(_MOVED_RETRIES):
+            require_text_edit_extension(extension(normalized))
+            target = _Target(normalized, file_id, allow_existing_path)
+            try:
+                current, change, missing = await self._preview_once(
+                    target, old_str, new_str, busy_check
+                )
+            except _TargetMovedError as moved:
+                normalized = moved.path  # moved after its id was resolved
+                continue
+            break
+        else:
+            raise TextEditBusyError(normalized)
         return TextEditPreviewSchema(
             action=change.action,
             path=normalized,
@@ -210,6 +258,26 @@ class TextEditService:
             lines_added=_line_count(new_str),
             folders_to_create=missing,
         )
+
+    async def _preview_once(
+        self,
+        target: "_Target",
+        old_str: str,
+        new_str: str,
+        busy_check: bool,
+    ) -> tuple[FileSchema | None, TextEditChange, list[str]]:
+        """Decide one preview in one short read-only transaction."""
+        async with self.session_scope() as session:
+            tools = await self.tools(session)
+            if busy_check and await tools.jobs.active_job_for_path(target.path) is not None:
+                raise TextEditBusyError(target.path)
+            current, change = await _decide(tools, target, old_str, new_str)
+            missing: list[str] = []
+            if current is None:
+                for directory in directory_chain(target.path)[1:]:
+                    if not await tools.files.is_folder(directory):
+                        missing.append(directory)
+        return current, change, missing
 
     async def _await_job(self, job_id: int, deadline: float) -> IngestJobSchema:
         """Poll the job in short transactions until it ends or the deadline passes."""
@@ -226,16 +294,50 @@ def _line_count(text: str) -> int:
     return len(text.splitlines()) if text else 0
 
 
+# How often one preview follows a file moved while it was being decided.
+_MOVED_RETRIES = 3
+
+
+class _TargetMovedError(Exception):
+    """The file named by id now lives at ``path``; decide again there."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(path)
+        self.path = path
+
+
+@dataclass(frozen=True)
+class _Target:
+    """The normalized path one call writes and how it was named."""
+
+    path: str
+    # Set when the call names an existing file by id (an edit).
+    file_id: int | None
+    # A resumed approval made before file ids: path may name an existing file.
+    allow_existing_path: bool
+
+
 async def _decide(
     tools: TextEditTools,
-    path: str,
+    target: _Target,
     old_str: str,
     new_str: str,
 ) -> tuple[FileSchema | None, TextEditChange]:
-    """Read the current file at ``path`` and decide the change (shared by edit and preview)."""
+    """Read the current file at the target and decide the change (edit and preview)."""
+    path = target.path
     if await tools.files.is_folder(path):
         raise TreePathConflictError(path)
     current = await tools.files.current_file_at(path)
+    if target.file_id is not None:
+        if current is None or current.id != target.file_id:
+            # Another write replaced it, removed it, or moved it since the id
+            # was resolved: name the current version, or follow the move.
+            file = await tools.files.require_current_file(target.file_id)
+            if file.raw_file_path != path:
+                raise _TargetMovedError(file.raw_file_path)
+            raise FileRecordNotFoundError(target.file_id)
+    elif current is not None and not target.allow_existing_path:
+        raise TextEditPathExistsError(path, current.id)
     current_text: str | None = None
     similar: tuple[str, ...] = ()
     if current is not None:
@@ -248,14 +350,65 @@ async def _decide(
         current_text = decode_text_original(head, path=path)
     elif old_str:
         similar = tuple(await tools.files.similar_file_paths(path, limit=TEXT_EDIT_SIMILAR_LIMIT))
-    change = apply_text_edit(
-        current_text,
-        old_str,
-        new_str,
-        path=path,
-        similar=similar,
-    )
+    try:
+        # A failed match runs bounded diagnostics; off the event loop either way.
+        change = await asyncio.to_thread(
+            apply_text_edit,
+            current_text,
+            old_str,
+            new_str,
+            path=path,
+            similar=similar,
+        )
+    except (TextEditAmbiguousMatchError, TextEditNoMatchError) as exc:
+        assert current is not None and current_text is not None
+        await _locate(tools, exc, current, current_text)
+        raise
     return current, change
+
+
+async def _locate(
+    tools: TextEditTools,
+    exc: TextEditAmbiguousMatchError | TextEditNoMatchError,
+    current: FileSchema,
+    text: str,
+) -> None:
+    """Name the version a match error's offsets belong to, and each span's chunk.
+
+    The chunk is a waypoint for one read_file call. Only ranges whose slice
+    of ``text`` is the chunk's own text are used; a failure to find them, or
+    a span outside every valid range, only leaves the chunk out.
+    """
+    exc.location.file_id = current.id
+    exc.location.version = current.version
+    exc.location.total_chars = len(text)
+    try:
+        ranges = await tools.files.chunk_char_ranges(current.id, text)
+    except Exception as error:  # a waypoint only; never fail the error for it
+        logger.warning("text_edit chunk ranges unavailable (%s)", type(error).__name__)
+        return
+    if not ranges:
+        return
+    if isinstance(exc, TextEditAmbiguousMatchError):
+        exc.occurrences = _with_chunks(exc.occurrences, ranges)
+    else:
+        exc.matches = _with_chunks(exc.matches, ranges)
+        exc.candidates = _with_chunks(exc.candidates, ranges)
+
+
+def _with_chunks(
+    spans: tuple[TextEditSpan, ...],
+    ranges: list[tuple[int, int, int]],
+) -> tuple[TextEditSpan, ...]:
+    """Each span with the first chunk whose range holds its start."""
+    located: list[TextEditSpan] = []
+    for span in spans:
+        chunk = next(
+            (index for index, start, end in ranges if start <= span.start < end),
+            None,
+        )
+        located.append(replace(span, chunk=chunk))
+    return tuple(located)
 
 
 async def _card_preview(files: FileService, file_id: int) -> FileCardPreviewSchema | None:

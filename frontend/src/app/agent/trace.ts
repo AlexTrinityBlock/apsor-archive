@@ -571,7 +571,7 @@ export function itemResourceTarget(item: TraceItem): ResourceTarget | null {
       }
     }
   }
-  if (item.tool === "read_file" || item.tool === "read_path") {
+  if (item.tool === "read_file" || item.tool === "read_path" || item.tool === "text_edit") {
     return targetFromRecord("file", data, ["file_id"]);
   }
   if (item.tool === "read_memory" || item.tool === "save_memory") {
