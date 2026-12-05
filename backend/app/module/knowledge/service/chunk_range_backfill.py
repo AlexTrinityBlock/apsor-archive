@@ -28,7 +28,6 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.database.session import Database
-from app.module.knowledge.exception.domain_error import KnowledgeError
 
 logger = logging.getLogger(__name__)
 
@@ -150,7 +149,10 @@ class ChunkRangeBackfill:
                 return await service.backfill_chunk_ranges(file_id)
         except asyncio.CancelledError:
             raise
-        except KnowledgeError as exc:
+        except Exception as exc:
+            # One bad file never stalls the rest: it joins the skip set (the
+            # caller adds every file that filled nothing) and the scan goes
+            # on. Only the id and the error type are logged, never content.
             logger.warning(
                 "chunk range backfill skipped file_id=%s reason=%s",
                 file_id,

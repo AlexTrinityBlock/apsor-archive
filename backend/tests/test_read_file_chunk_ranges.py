@@ -61,6 +61,7 @@ from app.module.knowledge.schema.file_schema import (
     FilePageLocationSchema,
     FileSchema,
 )
+from app.module.knowledge.service.chunk_range_backfill import ChunkRangeBackfill
 from tests.conftest import UserClient
 from tests.helpers import create_text
 
@@ -80,9 +81,7 @@ def _sentences(count: int, word: str = "ledger") -> str:
 
 
 def test_every_chunk_knows_its_range_in_the_original_text() -> None:
-    source = (
-        "  \x00" + _sentences(120) + "\r\n\r\nA second paragraph.\r\nWith a CRLF line.\rEnd.  "
-    )
+    source = "  \x00" + _sentences(120) + "\r\n\r\nA second paragraph.\r\nWith a CRLF line.\rEnd.  "
     for unit, size, overlap in (("chars", 600, 80), ("chars", 400, 0), ("tokens", 120, 20)):
         drafts = chunk_text(source, size=size, overlap=overlap, unit=unit)  # type: ignore[arg-type]
         assert len(drafts) > 3
@@ -346,9 +345,7 @@ def _all_chunks(client: TestClient, file_id: int) -> tuple[Any, list[dict[str, A
 
 
 def _shape(rows: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
-    return [
-        (item["chunk"], item["content"], item["char_start"], item["char_end"]) for item in rows
-    ]
+    return [(item["chunk"], item["content"], item["char_start"], item["char_end"]) for item in rows]
 
 
 def _run_worker(client: TestClient) -> None:
@@ -508,9 +505,7 @@ def test_read_file_right_after_text_edit_sees_the_new_text(
     reserved = result.file_id
     assert reserved is not None and reserved != old_id
 
-    window = _agent_read(
-        client, root_account, {"file_id": reserved, "chunk": 1, "chunk_range": 0}
-    )
+    window = _agent_read(client, root_account, {"file_id": reserved, "chunk": 1, "chunk_range": 0})
     assert window.status == "ok", window.content
     assert 'indexed="false"' in window.content and 'verbatim="true"' in window.content
     total = window.data["total_chunks"]
@@ -601,7 +596,7 @@ def test_long_unit_split_matches_the_repeated_cut() -> None:
         return pieces
 
     generator = random.Random(7)
-    alphabet = "abcdefghij0123 ,.;<>/=\"中文かな한글 \t"
+    alphabet = 'abcdefghij0123 ,.;<>/="中文かな한글 \t'
     for _trial in range(200):
         value = "".join(generator.choice(alphabet) for _ in range(generator.randint(1, 2_000)))
         cases = ((CHARS, generator.randint(1, 300)), (TOKENS, generator.randint(1, 90)))
@@ -1016,3 +1011,97 @@ def test_the_reserved_id_uses_the_profile_recorded_at_enqueue(
     assert client.portal is not None
     refused = client.portal.call(run)
     assert refused.status != "ok" and "chunk" in refused.content
+
+
+# --- the range backfill ---------------------------------------------------------------------
+
+
+def _clear_ranges(owner_engine: Engine, file_id: int) -> None:
+    with owner_engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE chunk SET char_start = NULL, char_end = NULL "
+                "WHERE source_kind = 'file' AND source_id = :id"
+            ),
+            {"id": file_id},
+        )
+
+
+def test_backfill_never_writes_onto_chunks_re_cut_meanwhile(
+    client: TestClient,
+    root_account: UserClient,
+    owner_engine: Engine,
+) -> None:
+    created = create_text(client, "/Notes/recut.md", _sentences(90, "furrow"))
+    file_id = int(created["id"])  # type: ignore[call-overload]
+    _clear_ranges(owner_engine, file_id)
+    state = client.app.state
+
+    async def derive_then_race() -> int:
+        async with state.db.user_session(root_account.user_id, root_account.role) as session:
+            files = await build_file_service(state, session, user_id=root_account.user_id)
+            rows = await files.chunk_repository.source_contents("file", file_id)
+            ranges = {chunk_id: (index * 10, index * 10 + 5) for chunk_id, index, _ in rows}
+        # An index rebuild re-cuts the file: the chunks it swaps in are new rows.
+        with owner_engine.begin() as connection:
+            parameters = {"id": file_id}
+            connection.execute(
+                text(
+                    "DELETE FROM chunk_ngram WHERE chunk_id IN (SELECT id FROM chunk "
+                    "WHERE source_kind = 'file' AND source_id = :id)"
+                ),
+                parameters,
+            )
+            connection.execute(
+                text(
+                    "UPDATE chunk SET id = id + 1000000 "
+                    "WHERE source_kind = 'file' AND source_id = :id"
+                ),
+                parameters,
+            )
+        async with state.db.user_session(root_account.user_id, root_account.role) as session:
+            files = await build_file_service(state, session, user_id=root_account.user_id)
+            return await files.chunk_repository.fill_char_ranges("file", file_id, ranges)
+
+    assert client.portal is not None
+    assert client.portal.call(derive_then_race) == 0
+    with owner_engine.begin() as connection:
+        recorded = connection.execute(
+            text(
+                "SELECT count(*) FROM chunk WHERE source_kind = 'file' AND source_id = :id "
+                "AND char_start IS NOT NULL"
+            ),
+            {"id": file_id},
+        ).scalar_one()
+    assert recorded == 0
+
+
+def test_one_failing_file_does_not_stall_the_backfill(
+    client: TestClient,
+    owner_engine: Engine,
+) -> None:
+    broken = int(create_text(client, "/Notes/broken.md", _sentences(30))["id"])  # type: ignore[call-overload]
+    healthy = int(create_text(client, "/Notes/healthy.md", _sentences(30, "fern"))["id"])  # type: ignore[call-overload]
+    _clear_ranges(owner_engine, broken)
+    _clear_ranges(owner_engine, healthy)
+    state = client.app.state
+    real = build_chunk_range_backfill(state, state.db)
+
+    class _Exploding:
+        def __init__(self, inner: Any) -> None:
+            self.inner = inner
+
+        async def backfill_chunk_ranges(self, file_id: int) -> int:
+            if file_id == broken:
+                raise RuntimeError("unexpected failure")
+            return int(await self.inner.backfill_chunk_ranges(file_id))
+
+    async def factory(session: Any, owner_id: int) -> Any:
+        return _Exploding(await real.service_factory(session, owner_id))
+
+    backfill = ChunkRangeBackfill(database=state.db, service_factory=factory, batch_size=1)
+    assert client.portal is not None
+    filled = client.portal.call(backfill.drain)
+    assert filled == _chunks(client, healthy, 1, 0)["total_chunks"]
+    assert broken in backfill._skipped
+    assert client.portal.call(backfill.drain) == 0  # the broken file is skipped, not retried

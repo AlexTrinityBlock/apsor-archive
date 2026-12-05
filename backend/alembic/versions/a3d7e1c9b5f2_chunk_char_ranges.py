@@ -46,13 +46,16 @@ depends_on: str | Sequence[str] | None = None
 def upgrade() -> None:
     op.add_column("chunk", sa.Column("char_start", sa.Integer(), nullable=True))
     op.add_column("chunk", sa.Column("char_end", sa.Integer(), nullable=True))
-    op.create_check_constraint(
-        op.f("ck_chunk_char_range_valid"),
-        "chunk",
+    # NOT VALID first, then VALIDATE: the constraint is added without the
+    # full-table scan under ACCESS EXCLUSIVE, and the validation scan takes
+    # only a SHARE UPDATE EXCLUSIVE lock (every existing row is NULL anyway).
+    op.execute(
+        "ALTER TABLE chunk ADD CONSTRAINT ck_chunk_char_range_valid CHECK ("
         "(char_start IS NULL AND char_end IS NULL) OR "
         "(char_start IS NOT NULL AND char_end IS NOT NULL "
-        "AND char_start >= 0 AND char_start < char_end)",
+        "AND char_start >= 0 AND char_start < char_end)) NOT VALID"
     )
+    op.execute("ALTER TABLE chunk VALIDATE CONSTRAINT ck_chunk_char_range_valid")
 
     op.add_column(
         "file_ingest_job",

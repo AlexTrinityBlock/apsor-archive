@@ -2922,9 +2922,15 @@ class FileService:
         file = await self.file_repository.get_by_id(file_id)
         if file is None or file.staging_token is not None:
             return 0
-        contents = await self.chunk_repository.source_contents(SOURCE_FILE, file_id)
-        if not contents:
+        rows = await self.chunk_repository.source_contents(SOURCE_FILE, file_id)
+        if not rows:
             return 0
+        # The first row of each index is the chunk its range belongs to; the
+        # update matches these ids only (see ``fill_char_ranges``).
+        chunk_ids: dict[int, int] = {}
+        for chunk_id, index, _content in rows:
+            chunk_ids.setdefault(index, chunk_id)
+        contents = [(index, content) for _chunk_id, index, content in rows]
         original: str | None = None
         if file.extension in TEXT_EXTENSIONS:
             original = await self._verbatim_original(file)
@@ -2935,7 +2941,11 @@ class FileService:
             contents,
             file.chunk_profile,
         )
-        return await self.chunk_repository.fill_char_ranges(SOURCE_FILE, file_id, ranges)
+        return await self.chunk_repository.fill_char_ranges(
+            SOURCE_FILE,
+            file_id,
+            {chunk_ids[index]: span for index, span in ranges.items()},
+        )
 
     async def locate_page(self, file_id: int, page: int) -> FilePageLocationSchema:
         """Find the first chunk of one owned file that covers ``page``.
@@ -3027,7 +3037,7 @@ class FileService:
             limit=limit + 1,
         )
         hit_rows = rows[:limit]
-        ranged = all(row.char_start is not None for row in hit_rows)
+        ranged = bool(hit_rows) and all(row.char_start is not None for row in hit_rows)
         original = await self._verbatim_original(file) if ranged else None
         verbatim = original is not None and all(
             verbatim_slice(original, row.char_start, row.char_end, row.content) is not None

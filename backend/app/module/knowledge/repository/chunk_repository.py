@@ -448,15 +448,19 @@ class ChunkRepository:
         )
         return list((await self.session.execute(statement)).scalars().all())
 
-    async def source_contents(self, source_kind: str, source_id: int) -> list[tuple[int, str]]:
-        """Return one source's ``(chunk_index, content)`` pairs in order.
+    async def source_contents(
+        self,
+        source_kind: str,
+        source_id: int,
+    ) -> list[tuple[int, int, str]]:
+        """Return one source's ``(chunk_id, chunk_index, content)`` rows in order.
 
-        Only the two columns are read (never a vector), and a staged rebuild
+        Only those columns are read (never a vector), and a staged rebuild
         row is never one of them, like a chunk window. Used to derive the
         character ranges of chunks stored before ranges were recorded.
         """
         statement = (
-            select(ChunkModel.chunk_index, ChunkModel.content)
+            select(ChunkModel.id, ChunkModel.chunk_index, ChunkModel.content)
             .where(
                 ChunkModel.user_id == self.user_id,
                 ChunkModel.source_kind == source_kind,
@@ -466,7 +470,7 @@ class ChunkRepository:
             .order_by(ChunkModel.chunk_index, ChunkModel.id)
         )
         rows = (await self.session.execute(statement)).all()
-        return [(int(index), str(content)) for index, content in rows]
+        return [(int(chunk_id), int(index), str(content)) for chunk_id, index, content in rows]
 
     async def fill_char_ranges(
         self,
@@ -474,20 +478,23 @@ class ChunkRepository:
         source_id: int,
         ranges: Mapping[int, tuple[int, int]],
     ) -> int:
-        """Write ``{chunk_index: (start, end)}`` into rows that have no range yet.
+        """Write ``{chunk_id: (start, end)}`` into those rows if they have no range yet.
 
-        A row that already records a range, and a staged rebuild row, is never
+        Rows are matched by id, the rows the ranges were derived from: an
+        index rebuild that re-cut the source meanwhile inserted new rows, so
+        a range is never written onto a chunk it was not computed for. A row
+        that already records a range, and a staged rebuild row, is never
         changed, so a repeated or concurrent backfill is harmless.
         """
         filled = 0
-        for index, (start, end) in ranges.items():
+        for chunk_id, (start, end) in ranges.items():
             result = await self.session.execute(
                 update(ChunkModel)
                 .where(
+                    ChunkModel.id == chunk_id,
                     ChunkModel.user_id == self.user_id,
                     ChunkModel.source_kind == source_kind,
                     ChunkModel.source_id == source_id,
-                    ChunkModel.chunk_index == index,
                     ChunkModel.char_start.is_(None),
                     ChunkModel.rebuild_job_id.is_(None),
                 )

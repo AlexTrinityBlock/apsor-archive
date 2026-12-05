@@ -1470,11 +1470,17 @@ class IngestWorker:
             await self._discard_own_staging(user_id, staged_file_id, attempt_token, runtime)
             return
         file_id = job.file_id if job.file_id is not None else staged_file_id
+        # Both job writes below are fenced: an attempt that lost the lease
+        # between the check above and a write changes nothing.
+        fence: dict[str, Any] = {} if attempt_token is None else {"attempt_token": attempt_token}
         discarded = False
         if file_id is not None:
             # Clear the foreign key first: the file row uses ON DELETE CASCADE,
             # so deleting the staged file would otherwise delete the job too.
-            await self.update_job(job_id, user_id, file_id=None)
+            detached = await self.update_job(job_id, user_id, file_id=None, **fence)
+            if detached is None and attempt_token is not None:
+                await self._discard_own_staging(user_id, staged_file_id, attempt_token, runtime)
+                return
             async with user_session(self.session_factory, user_id, ROLE_USER) as session:
                 file_service = await self.file_service_factory(
                     session,
@@ -1497,6 +1503,7 @@ class IngestWorker:
         await self.update_job(
             job_id,
             user_id,
+            **fence,
             status=INGEST_STATUS_FAILED,
             stage="Failed",
             error_code=ingest_error_code(exc),
