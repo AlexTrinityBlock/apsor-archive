@@ -147,11 +147,15 @@ bun audit
 鍵值一致性，以及前端工作區邊界檢查。分支遵循 Gitflow：`feat/*` 與 `fix/*` 從
 `develop` 建立並透過 pull request 合併回去，`develop` 再合併到 `main` 進行發佈。
 
-整合測試套件在相同執行個體上使用一個真實的 PostgreSQL 測試資料庫
-（`apsor_archive_test`，或 `APSOR_TEST_DATABASE_NAME`；位於 `127.0.0.1:55432`，
-或以 `APSOR_TEST_DATABASE_PORT` 指向另一個本機 pgvector 叢集）、依序執行，並在每次測試之間重設每張受追蹤的
-資料表。資料庫是由 `alembic upgrade head` 建置，而不是 `create_all`，
-因此 `apsor_app` 角色、授權與 RLS 原則會出現在每個請求中。每項測試都會
+整合測試套件以 pytest-xdist 平行執行（`-n auto`，每個 CPU 核心一個 worker），
+使用相同的 PostgreSQL 執行個體（`127.0.0.1:55432`，或以 `APSOR_TEST_DATABASE_PORT`
+指向另一個本機 pgvector 叢集）。每次執行會以 `alembic upgrade head`（而不是
+`create_all`）建置一個範本資料庫，因此 `apsor_app` 角色、授權與 RLS 原則會出現在
+每個請求中；每個 worker 從該範本複製自己的資料庫，在每次測試之間重設每張受追蹤的
+資料表，並在結束時刪除它。資料庫名稱以 `APSOR_TEST_DATABASE_NAME` 前綴（預設
+`apsor_archive_test`）開頭並帶有每次執行的識別碼，因此同時執行的測試與工作樹永遠
+不會互相衝突。完整套件在 6 核心上約需 6 分鐘（以 `-n 0` 依序執行約需 20 分鐘，平行化之前約需 31 分鐘）；
+執行 `uv run pytest -n 0` 可在單一行程中除錯。每項測試都會
 演練真實的 HTTP 介面與資料庫。多使用者測試涵蓋 root／
 使用者生命週期、強制變更密碼、一次性臨時密碼、停用／重設造成的工作階段
 撤銷、僅限 root 的帳號與全域設定、跨檔案／資料夾／記憶／摘要／對話／

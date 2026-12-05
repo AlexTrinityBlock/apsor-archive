@@ -1,18 +1,29 @@
-"""Integration fixtures: one migrated PostgreSQL test database, sequential tests.
+"""Integration fixtures: one migrated PostgreSQL database per test process.
 
 The application request boundary always runs ``SET LOCAL ROLE apsor_app``, so
-the test schema must be the real migrated schema. The fixture below resets the
-disposable ``apsor_archive_test`` database, runs ``alembic upgrade head`` as the
-owning login, and verifies the role, grants, RLS flags, and policies before any
-test starts. ``Base.metadata.create_all`` is deliberately not used: it cannot
-reproduce the role, grants, or policies that requests depend on.
+the test schema must be the real migrated schema. Each pytest run migrates one
+disposable template database with ``alembic upgrade head`` as the owning login
+and verifies the role, grants, RLS flags, and policies. Every test process
+(each pytest-xdist worker, or the single process of a serial run) then clones
+its own database from that template with ``CREATE DATABASE ... TEMPLATE`` and
+verifies it again before any test starts. ``Base.metadata.create_all`` is
+deliberately not used: it cannot reproduce the role, grants, or policies that
+requests depend on.
 
-The owning login is used only for migration, truncation, and fixture data.
-Requests keep using ``apsor_app`` with transaction-local settings; nothing here
-disables or bypasses row-level security.
+Database names carry a per-run id, so concurrent pytest runs on one cluster
+never share or drop each other's databases. A run drops its databases when it
+ends; a later run also drops the databases of runs that died without cleaning
+up, detected through the session advisory lock every live run holds.
+
+The owning login is used only for migration, reset, and fixture data. Requests
+keep using ``apsor_app`` with transaction-local settings; nothing here disables
+or bypasses row-level security.
 """
 
+import hashlib
 import os
+import re
+import uuid
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -25,7 +36,8 @@ import pytest
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import Connection, Engine, create_engine, text
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
+from sqlalchemy.pool import NullPool
 
 from alembic import command
 from app.bootstrap import build_state_ingest_worker
@@ -49,17 +61,33 @@ from app.module.companion.service.seed_catalog import load_seed_bundle
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 # Cluster maintenance and migrations connect to the maintenance database, not
-# to the live archive. The disposable database name must stay test-only.
+# to the live archive. The disposable database names must stay test-only.
 # APSOR_TEST_DATABASE_PORT selects another local development cluster (always
 # on 127.0.0.1); it defaults to the docker-compose.dev.yml port.
 TEST_DATABASE_PORT = int(os.environ.get("APSOR_TEST_DATABASE_PORT", "55432"))
-ADMIN_DATABASE_URL = f"postgresql+psycopg://apsor:apsor@127.0.0.1:{TEST_DATABASE_PORT}/postgres"
-# APSOR_TEST_DATABASE_NAME lets parallel worktrees use separate disposable
-# databases on the same development cluster; it must still end with "_test".
-TEST_DATABASE_NAME = os.environ.get("APSOR_TEST_DATABASE_NAME", "apsor_archive_test")
-TEST_DATABASE_URL = (
-    f"postgresql+psycopg://apsor:apsor@127.0.0.1:{TEST_DATABASE_PORT}/{TEST_DATABASE_NAME}"
+_SERVER_URL = f"postgresql+psycopg://apsor:apsor@127.0.0.1:{TEST_DATABASE_PORT}"
+ADMIN_DATABASE_URL = f"{_SERVER_URL}/postgres"
+# APSOR_TEST_DATABASE_NAME is a name prefix and must end with "_test". The run
+# id and the process id go before the suffix: the run migrates
+# ``apsor_archive_<run>_tpl_test`` once and each process clones its own
+# ``apsor_archive_<run>_gw0_test`` (``..._main_test`` without xdist).
+TEST_DATABASE_BASE_NAME = os.environ.get("APSOR_TEST_DATABASE_NAME", "apsor_archive_test")
+_TEST_SUFFIX = "_test"
+_TEST_STEM = TEST_DATABASE_BASE_NAME.removesuffix(_TEST_SUFFIX)
+# pytest-xdist exports the controller's run id and the worker id to each worker
+# before this module is imported; a serial run makes its own run id.
+TEST_RUN_ID = os.environ.get("PYTEST_XDIST_TESTRUNUID", uuid.uuid4().hex)[:12]
+TEST_WORKER_ID = os.environ.get("PYTEST_XDIST_WORKER", "main")
+TEMPLATE_DATABASE_NAME = f"{_TEST_STEM}_{TEST_RUN_ID}_tpl{_TEST_SUFFIX}"
+TEST_DATABASE_NAME = f"{_TEST_STEM}_{TEST_RUN_ID}_{TEST_WORKER_ID}{_TEST_SUFFIX}"
+TEST_DATABASE_URL = f"{_SERVER_URL}/{TEST_DATABASE_NAME}"
+# Every database this naming scheme creates; ``run`` identifies its pytest run.
+_RUN_DATABASE_PATTERN = re.compile(
+    rf"^{re.escape(_TEST_STEM)}_(?P<run>[0-9a-f]{{12}})_(?:tpl|main|gw[0-9]+){_TEST_SUFFIX}$"
 )
+# A live run holds a session advisory lock (this class id, its run key) in the
+# maintenance database for its whole lifetime.
+_RUN_LOCK_CLASS = 0x41505352
 APP_ROLE = "apsor_app"
 
 # Expected schema classification. A new application table must be added here
@@ -205,46 +233,77 @@ def _verify_app_role(connection: Connection) -> None:
     _require(memberships == 0, f"{APP_ROLE} must not inherit another role's privileges")
 
 
-def _ensure_database() -> None:
-    """Create the test database and the cluster-wide application role.
+def _require_test_database_name(name: str) -> None:
+    """Refuse any database name this fixture did not generate for a test run."""
+    _require(name != "apsor_archive", "refusing to use the live archive")
+    _require(
+        TEST_DATABASE_BASE_NAME.endswith(_TEST_SUFFIX),
+        "APSOR_TEST_DATABASE_NAME must end with '_test'",
+    )
+    _require(
+        _RUN_DATABASE_PATTERN.fullmatch(name) is not None,
+        f"unexpected test database name {name!r}",
+    )
+    _require(len(name) <= 63, f"test database name {name!r} exceeds PostgreSQL's 63 bytes")
+
+
+def _database_url(name: str) -> str:
+    return f"{_SERVER_URL}/{name}"
+
+
+def _admin_engine() -> Engine:
+    """An autocommit connection to the cluster's maintenance database."""
+    return create_engine(ADMIN_DATABASE_URL, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+
+
+def _run_lock_key(run_id: str) -> int:
+    """A stable signed 32-bit advisory-lock key for one pytest run."""
+    return int.from_bytes(hashlib.sha256(run_id.encode()).digest()[:4], "big", signed=True)
+
+
+def _database_exists(connection: Connection, name: str) -> bool:
+    return (
+        connection.execute(
+            text("SELECT 1 FROM pg_database WHERE datname = :name"), {"name": name}
+        ).scalar_one_or_none()
+        is not None
+    )
+
+
+def _drop_database(connection: Connection, name: str) -> None:
+    """Drop one generated test database, closing any connection still open to it."""
+    _require_test_database_name(name)
+    connection.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+
+
+def _ensure_app_role(connection: Connection) -> None:
+    """Create the cluster-wide application role when missing, then verify it.
 
     The role is cluster-wide and may survive an earlier test database, so it is
     created only when missing. Its security attributes are verified instead of
     silently altered: a login, superuser, BYPASSRLS, or role membership would
     invalidate every RLS test.
     """
-    _require(TEST_DATABASE_NAME != "apsor_archive", "refusing to use the live archive")
-    _require(TEST_DATABASE_NAME.endswith("_test"), "test database name must end with '_test'")
-
-    admin_engine = create_engine(ADMIN_DATABASE_URL, isolation_level="AUTOCOMMIT")
-    try:
-        with admin_engine.connect() as connection:
-            exists = connection.execute(
-                text("SELECT 1 FROM pg_database WHERE datname = :name"),
-                {"name": TEST_DATABASE_NAME},
-            ).scalar_one_or_none()
-            if exists is None:
-                connection.execute(text(f'CREATE DATABASE "{TEST_DATABASE_NAME}"'))
-
-            role_exists = connection.execute(
-                text("SELECT 1 FROM pg_roles WHERE rolname = :role"),
-                {"role": APP_ROLE},
-            ).scalar_one_or_none()
-            if role_exists is None:
-                connection.execute(text(f"CREATE ROLE {APP_ROLE} NOLOGIN"))
-
-            _verify_app_role(connection)
-    finally:
-        admin_engine.dispose()
+    role_exists = connection.execute(
+        text("SELECT 1 FROM pg_roles WHERE rolname = :role"),
+        {"role": APP_ROLE},
+    ).scalar_one_or_none()
+    if role_exists is None:
+        try:
+            connection.execute(text(f"CREATE ROLE {APP_ROLE} NOLOGIN"))
+        except DBAPIError:
+            # A concurrent run on the same cluster created it first.
+            pass
+    _verify_app_role(connection)
 
 
-def _alembic_config() -> Config:
+def _alembic_config(database_url: str) -> Config:
     """Build an Alembic config without loading the logging ini in-process."""
     config = Config()
     config.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     config.set_main_option("path_separator", "os")
     config.set_main_option("prepend_sys_path", str(BACKEND_ROOT))
-    config.set_main_option("sqlalchemy.url", TEST_DATABASE_URL)
+    config.set_main_option("sqlalchemy.url", database_url)
     return config
 
 
@@ -568,18 +627,161 @@ def _verify_policies(connection: Connection) -> None:
         _require(not by_table.get(table), f"{table} must not have RLS policies")
 
 
-@pytest.fixture(scope="session", autouse=True)
-def test_database() -> Iterator[None]:
-    """Migrate a fresh disposable database once per session and verify RLS."""
-    _ensure_database()
-    engine = create_engine(TEST_DATABASE_URL)
+_RUN_LOCK_CONNECTION: Connection | None = None
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Hold this run's lock, share its id with xdist workers, and drop dead runs.
+
+    Only the controlling process (the xdist controller, or a serial run) does
+    this; xdist workers inherit the run id and create databases only while the
+    controller holds the lock, so a concurrent run never drops a live run's
+    databases.
+    """
+    global _RUN_LOCK_CONNECTION
+    if hasattr(config, "workerinput"):
+        return
+    if config.pluginmanager.hasplugin("xdist"):
+        config.option.testrunuid = TEST_RUN_ID
+    try:
+        connection = _admin_engine().connect()
+    except OperationalError:
+        # Without a cluster there is nothing to lock or clean; the session
+        # fixture reports the missing database when a test needs it.
+        return
+    connection.execute(
+        text("SELECT pg_advisory_lock(:lock_class, :key)"),
+        {"lock_class": _RUN_LOCK_CLASS, "key": _run_lock_key(TEST_RUN_ID)},
+    )
+    _RUN_LOCK_CONNECTION = connection
+    _drop_abandoned_runs(connection)
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    """Drop every database of this run, then release the run lock."""
+    global _RUN_LOCK_CONNECTION
+    connection = _RUN_LOCK_CONNECTION
+    if hasattr(config, "workerinput") or connection is None:
+        return
+    _RUN_LOCK_CONNECTION = None
+    try:
+        for name in _run_databases(connection).get(TEST_RUN_ID, []):
+            _drop_database(connection, name)
+    finally:
+        connection.close()
+
+
+def _run_databases(connection: Connection) -> dict[str, list[str]]:
+    """Generated test databases on the cluster, grouped by run id."""
+    names = connection.execute(text("SELECT datname FROM pg_database")).scalars().all()
+    runs: dict[str, list[str]] = {}
+    for name in names:
+        match = _RUN_DATABASE_PATTERN.fullmatch(name)
+        if match is not None:
+            runs.setdefault(match["run"], []).append(name)
+    return runs
+
+
+def _drop_abandoned_runs(connection: Connection) -> None:
+    """Drop databases left by runs whose process died without cleaning up."""
+    for run_id, names in _run_databases(connection).items():
+        if run_id == TEST_RUN_ID:
+            continue
+        lock = {"lock_class": _RUN_LOCK_CLASS, "key": _run_lock_key(run_id)}
+        if not connection.execute(
+            text("SELECT pg_try_advisory_lock(:lock_class, :key)"), lock
+        ).scalar_one():
+            continue  # the run is still alive
+        try:
+            for name in names:
+                _drop_database(connection, name)
+        finally:
+            connection.execute(text("SELECT pg_advisory_unlock(:lock_class, :key)"), lock)
+
+
+def _build_template_database(connection: Connection) -> None:
+    """Migrate the run's template database once; the caller holds the build lock."""
+    if _database_exists(connection, TEMPLATE_DATABASE_NAME):
+        return
+    connection.execute(text(f'CREATE DATABASE "{TEMPLATE_DATABASE_NAME}"'))
+    template_url = _database_url(TEMPLATE_DATABASE_NAME)
+    engine = create_engine(template_url, poolclass=NullPool)
     try:
         _reset_schema(engine)
-        command.upgrade(_alembic_config(), "head")
+        command.upgrade(_alembic_config(template_url), "head")
         _verify_migrated_schema(engine)
-    finally:
+    except BaseException:
         engine.dispose()
-    yield
+        _drop_database(connection, TEMPLATE_DATABASE_NAME)
+        raise
+    engine.dispose()
+
+
+def _run_is_alive(connection: Connection) -> bool:
+    """Whether this run's controlling process still holds its run lock."""
+    return bool(
+        connection.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' "
+                "AND granted AND database = (SELECT oid FROM pg_database "
+                "WHERE datname = current_database()) "
+                "AND classid::bigint = :lock_class AND objid::bigint = (:key)::bigint "
+                "& 4294967295 AND objsubid = 2)"
+            ),
+            {"lock_class": _RUN_LOCK_CLASS, "key": _run_lock_key(TEST_RUN_ID)},
+        ).scalar_one()
+    )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def test_database() -> Iterator[None]:
+    """Clone this process's database from the run's migrated template and verify RLS.
+
+    The first process of a run migrates the template under an advisory lock;
+    the others wait for it and clone. ``CREATE DATABASE ... TEMPLATE`` copies
+    the migrated schema, grants, and policies without rerunning Alembic, and
+    the clone is verified again before any test uses it. The database is
+    dropped when the session ends.
+    """
+    _require_test_database_name(TEMPLATE_DATABASE_NAME)
+    _require_test_database_name(TEST_DATABASE_NAME)
+    admin_engine = _admin_engine()
+    try:
+        with admin_engine.connect() as connection:
+            _require(
+                _run_is_alive(connection),
+                "the pytest run lock is not held; the test database cannot be protected "
+                "from cleanup by concurrent runs",
+            )
+            _ensure_app_role(connection)
+            build_lock = {"lock_class": _RUN_LOCK_CLASS + 1, "key": _run_lock_key(TEST_RUN_ID)}
+            connection.execute(text("SELECT pg_advisory_lock(:lock_class, :key)"), build_lock)
+            try:
+                _build_template_database(connection)
+                _drop_database(connection, TEST_DATABASE_NAME)
+                connection.execute(
+                    text(
+                        f'CREATE DATABASE "{TEST_DATABASE_NAME}" '
+                        f'TEMPLATE "{TEMPLATE_DATABASE_NAME}"'
+                    )
+                )
+            finally:
+                connection.execute(text("SELECT pg_advisory_unlock(:lock_class, :key)"), build_lock)
+            # Test data is disposable: skip the WAL flush at every commit. This
+            # changes crash durability only, never what a transaction sees.
+            connection.execute(
+                text(f'ALTER DATABASE "{TEST_DATABASE_NAME}" SET synchronous_commit = off')
+            )
+        engine = create_engine(TEST_DATABASE_URL, poolclass=NullPool)
+        try:
+            _verify_migrated_schema(engine)
+        finally:
+            engine.dispose()
+        yield
+    finally:
+        with admin_engine.connect() as connection:
+            _drop_database(connection, TEST_DATABASE_NAME)
+        admin_engine.dispose()
 
 
 @pytest.fixture(scope="session")
@@ -704,8 +906,62 @@ def _seed_companion_world(connection: Connection) -> None:
             connection.execute(table.insert(), table_rows)
 
 
-def _truncate_application_tables(connection: Connection) -> None:
+def _truncate_application_tables(connection: Connection, table_names: list[str]) -> None:
     """Reset every application table, preserving the Alembic version row."""
+    quoted = ", ".join(f'"{name}"' for name in table_names)
+    connection.execute(text("SET LOCAL lock_timeout = '15s'"))
+    connection.execute(text(f"TRUNCATE TABLE {quoted} RESTART IDENTITY CASCADE"))
+    # agent_commit_seq is a standalone sequence used for cross-table ordering;
+    # RESTART IDENTITY only resets sequences owned by the truncated tables.
+    connection.execute(text("ALTER SEQUENCE agent_commit_seq RESTART WITH 1"))
+    _seed_system_prompt_defaults(connection)
+    _seed_companion_world(connection)
+
+
+def _seed_table_names() -> tuple[str, ...]:
+    """Tables the reset reseeds: the system prompt and the companion world."""
+    return ("system_prompt_section", *(table.name for table, _ in _companion_seed_rows()))
+
+
+def _seed_fingerprint(connection: Connection) -> str:
+    """Identify the exact live tuple versions in the seeded tables.
+
+    Any insert, update, or delete gives a table a different set of
+    ``(ctid, xmin)`` pairs, so an unchanged fingerprint proves the seed rows
+    are still the ones the last full reset wrote.
+    """
+    parts = " UNION ALL ".join(
+        f"SELECT '{name}' AS name, coalesce(string_agg(ctid::text || ':' || xmin::text, ',' "
+        f"ORDER BY ctid), '') AS tuples FROM \"{name}\""
+        for name in _seed_table_names()
+    )
+    rows = connection.execute(text(f"SELECT name, tuples FROM ({parts}) AS t ORDER BY name"))
+    return hashlib.sha256(repr(rows.all()).encode()).hexdigest()
+
+
+def _sequence_states(connection: Connection) -> list[tuple[str, int | None, int]]:
+    """Every public sequence with its last written value and start value."""
+    rows = connection.execute(
+        text(
+            "SELECT format('%I.%I', schemaname, sequencename), last_value, start_value "
+            "FROM pg_sequences WHERE schemaname = 'public' ORDER BY 1"
+        )
+    ).all()
+    return [(str(name), last, int(start)) for name, last, start in rows]
+
+
+@dataclass(frozen=True)
+class _ResetBaseline:
+    """State right after a full truncate-and-seed, used for cheap later resets."""
+
+    seed_fingerprint: str
+    sequences: list[tuple[str, int | None, int]]
+
+
+_RESET_BASELINE: _ResetBaseline | None = None
+
+
+def _application_table_names(connection: Connection) -> list[str]:
     table_names = (
         connection.execute(
             text(
@@ -723,21 +979,87 @@ def _truncate_application_tables(connection: Connection) -> None:
         set(table_names) == APPLICATION_TABLES,
         "truncation table set drifted from the expected application tables",
     )
-    quoted = ", ".join(f'"{name}"' for name in table_names)
+    return list(table_names)
+
+
+def _reset_application_tables(connection: Connection) -> None:
+    """Return every application table to the freshly truncated and seeded state.
+
+    The first reset of a session, and any reset after a test changed a seeded
+    table, runs the full ``TRUNCATE ... RESTART IDENTITY`` and reseeds. Every
+    other reset deletes the rows of only the non-empty unseeded tables, with
+    triggers and foreign-key checks suspended for this transaction because
+    every such table is emptied, and restores every sequence to the value it
+    had right after the last full reset. The resulting rows and sequence
+    positions are the same as a full reset; TRUNCATE's per-table file swap is
+    what makes it slow.
+    """
+    global _RESET_BASELINE
+    table_names = _application_table_names(connection)
     connection.execute(text("SET LOCAL lock_timeout = '15s'"))
-    connection.execute(text(f"TRUNCATE TABLE {quoted} RESTART IDENTITY CASCADE"))
-    # agent_commit_seq is a standalone sequence used for cross-table ordering;
-    # RESTART IDENTITY only resets sequences owned by the truncated tables.
-    connection.execute(text("ALTER SEQUENCE agent_commit_seq RESTART WITH 1"))
-    _seed_system_prompt_defaults(connection)
-    _seed_companion_world(connection)
+    baseline = _RESET_BASELINE
+    if baseline is None or _seed_fingerprint(connection) != baseline.seed_fingerprint:
+        _truncate_application_tables(connection, table_names)
+        _RESET_BASELINE = _ResetBaseline(
+            seed_fingerprint=_seed_fingerprint(connection),
+            sequences=_sequence_states(connection),
+        )
+        return
+
+    seeded = set(_seed_table_names())
+    unseeded = [name for name in table_names if name not in seeded]
+    probe = " UNION ALL ".join(
+        f"SELECT '{name}' WHERE EXISTS (SELECT 1 FROM \"{name}\")" for name in unseeded
+    )
+    dirty = connection.execute(text(probe)).scalars().all()
+    if dirty:
+        connection.execute(text("SET LOCAL session_replication_role = replica"))
+        for name in dirty:
+            connection.execute(text(f'DELETE FROM "{name}"'))
+        connection.execute(text("SET LOCAL session_replication_role = origin"))
+
+    current = _sequence_states(connection)
+    _require(
+        [name for name, _, _ in current] == [name for name, _, _ in baseline.sequences],
+        "sequence set drifted from the expected application sequences",
+    )
+    restore = [
+        (name, last, start)
+        for (name, last, start), (_, now, _) in zip(baseline.sequences, current, strict=True)
+        if now != last
+    ]
+    if restore:
+        params: dict[str, Any] = {}
+        calls = []
+        for index, (name, last, start) in enumerate(restore):
+            params[f"n{index}"] = name
+            params[f"v{index}"] = start if last is None else last
+            params[f"c{index}"] = last is not None
+            calls.append(f"setval(CAST(:n{index} AS regclass), :v{index}, :c{index})")
+        connection.execute(text(f"SELECT {', '.join(calls)}"), params)
+
+
+@pytest.fixture(scope="session")
+def _owner_can_skip_triggers(owner_engine: Engine) -> bool:
+    """The cheap reset needs ``session_replication_role``, a superuser setting."""
+    with owner_engine.connect() as connection:
+        return bool(
+            connection.execute(
+                text("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
+            ).scalar_one()
+        )
 
 
 @pytest.fixture(autouse=True)
-def clean_database(test_database: None, owner_engine: Engine) -> Iterator[None]:
+def clean_database(
+    test_database: None, owner_engine: Engine, _owner_can_skip_triggers: bool
+) -> Iterator[None]:
     """Reset every application table before each test."""
     with owner_engine.begin() as connection:
-        _truncate_application_tables(connection)
+        if _owner_can_skip_triggers:
+            _reset_application_tables(connection)
+        else:
+            _truncate_application_tables(connection, _application_table_names(connection))
     yield
 
 

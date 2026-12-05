@@ -58,6 +58,7 @@ dev = [
     "mypy>=1.18.0",
     "pip-audit>=2.9.0",
     "pytest>=8.4.0",
+    "pytest-xdist==3.8.0",
     "ruff>=0.14.0",
 ]
 
@@ -165,7 +166,7 @@ ignore_imports = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers"
+addopts = "-ra --strict-markers -n auto --dist loadgroup"
 filterwarnings = ["error"]
 
 [[tool.importlinter.contracts]]

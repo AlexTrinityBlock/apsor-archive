@@ -64,7 +64,7 @@ make audit       # pip-audit + bun audit; needs network
 make build
 ```
 
-`make test` uses the development PostgreSQL and a disposable test database (`APSOR_TEST_DATABASE_NAME`, default `apsor_archive_test`); it must never point at a live archive. For docs-only changes, verify with `git diff --check` and confirm the intended file set with `git status --short`.
+`make test` uses the development PostgreSQL and disposable test databases: the backend suite runs in parallel (pytest-xdist `-n auto`), migrating one template database per run and cloning one database per worker, named from the `APSOR_TEST_DATABASE_NAME` prefix (default `apsor_archive_test`) plus a per-run id, so concurrent runs never collide. It must never point at a live archive. Use `uv run pytest -n 0` in `backend/` to debug serially. For docs-only changes, verify with `git diff --check` and confirm the intended file set with `git status --short`.
 
 ## Related guides
 
