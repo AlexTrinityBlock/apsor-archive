@@ -5033,14 +5033,30 @@ ul.chat-memory-step__ids {
   line-height: 1.5;
 }
 
+.chat-file-approval {
+  min-width: 0;
+}
+
 .chat-file-approval__diff {
-  /* About sixteen lines, then its own scroll; long lines scroll sideways. */
+  /* About sixteen lines, then its own scroll; long lines scroll sideways
+     inside the block (no wrap), so the card never widens past the column. */
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   max-height: 16.5em;
+  overflow: auto;
   white-space: pre;
   overflow-wrap: normal;
+  word-break: normal;
 }
 
 .chat-file-approval__diff-line {
+  width: max-content;
+  min-width: 100%;
+}
+
+.chat-file-approval__diff .chat-file-approval__diff-line {
   display: block;
 }
 

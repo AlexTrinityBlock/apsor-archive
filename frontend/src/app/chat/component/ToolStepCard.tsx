@@ -693,7 +693,7 @@ function GenericToolStepCard({
     .join(" ");
 
   return (
-    <article className={className} aria-busy={running || undefined}>
+    <article className={className} aria-busy={running || undefined} data-call-id={callId ?? undefined}>
       <header className="chat-result__head chat-tool-step__head">
         <span className="chat-result__mark" aria-hidden="true">
           <Icon name="layers" size={15} />

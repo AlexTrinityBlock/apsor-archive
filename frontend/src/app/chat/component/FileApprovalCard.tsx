@@ -10,6 +10,7 @@ import type { AgentApprovalSchema } from "../../generated-apis-types/schemas";
 import {
   APPROVAL_VISIBLE,
   baseName,
+  DIFF_MAX_LINES,
   diffLines,
   LIBRARIAN_ACCESS_LINK,
   PREVIEW_LINES,
@@ -19,6 +20,7 @@ import {
   type TrashDeletePreview,
   type TrashRestorePreview,
 } from "../file-approval";
+import { PathList, PathText, WithSlot } from "./FilePathText";
 
 interface FileApprovalCardProps {
   readonly approval: AgentApprovalSchema;
@@ -37,33 +39,6 @@ interface ShellProps extends FileApprovalCardProps {
   readonly children: ReactNode;
 }
 
-/** A path exactly as stored: never translated, wraps anywhere. */
-function PathText({ path }: { readonly path: string }) {
-  return (
-    <bdi>
-      <code className="chat-file-approval__path">{path}</code>
-    </bdi>
-  );
-}
-
-/** "a, b, c +N more" for created folders. */
-function PathList({ paths, total }: { readonly paths: readonly string[]; readonly total?: number }) {
-  const { t, formatNumber } = useI18n();
-  const visible = paths.slice(0, APPROVAL_VISIBLE);
-  const hidden = Math.max(0, (total ?? paths.length) - visible.length);
-  return (
-    <>
-      {visible.map((path, index) => (
-        <span key={path}>
-          {index > 0 ? ", " : null}
-          <PathText path={path} />
-        </span>
-      ))}
-      {hidden > 0 ? ` ${t("chat.moveStep.more", { count: formatNumber(hidden) })}` : null}
-    </>
-  );
-}
-
 /** "Creates N folders: …" (shared by write and move approvals). */
 function CreatesFolders({ paths }: { readonly paths: readonly string[] }) {
   const { t, formatNumber } = useI18n();
@@ -71,12 +46,12 @@ function CreatesFolders({ paths }: { readonly paths: readonly string[] }) {
     return null;
   }
   const key = paths.length === 1 ? "chat.approval.files.move.createsOne" : "chat.approval.files.move.createsOther";
-  const [before, after] = t(key, { count: formatNumber(paths.length), paths: "\u0000" }).split("\u0000");
   return (
     <p className="chat-file-approval__line">
-      {before}
-      <PathList paths={paths} />
-      {after}
+      <WithSlot
+        text={(slot) => t(key, { count: formatNumber(paths.length), paths: slot })}
+        slot={<PathList paths={paths} total={paths.length} visible={APPROVAL_VISIBLE} />}
+      />
     </p>
   );
 }
@@ -203,10 +178,10 @@ function WriteApprovalCard(props: FileApprovalCardProps) {
   const { t, formatNumber } = useI18n();
   const preview = readWritePreview(props.approval);
   const creating = preview.action === "create";
-  const lines = creating
-    ? diffLines("", preview.newStr).slice(0, PREVIEW_LINES)
-    : diffLines(preview.oldStr, preview.newStr);
-  const hiddenNewLines = creating ? Math.max(0, diffLines("", preview.newStr).length - PREVIEW_LINES) : 0;
+  const allLines = creating ? diffLines("", preview.newStr) : diffLines(preview.oldStr, preview.newStr);
+  // A long change draws its first lines only; the rest are counted.
+  const lines = allLines.slice(0, creating ? PREVIEW_LINES : DIFF_MAX_LINES);
+  const hiddenLines = allLines.length - lines.length;
   let change: string | null = null;
   if (!creating) {
     change = t("chat.approval.files.write.diffSummary", {
@@ -239,10 +214,12 @@ function WriteApprovalCard(props: FileApprovalCardProps) {
             <PathText path={preview.path} />
           </dd>
         </div>
-        <div>
-          <dt>{t("chat.approval.files.write.change")}</dt>
-          <dd>{change}</dd>
-        </div>
+        {change ? (
+          <div>
+            <dt>{t("chat.approval.files.write.change")}</dt>
+            <dd>{change}</dd>
+          </div>
+        ) : null}
       </dl>
       {creating ? <CreatesFolders paths={preview.foldersToCreate} /> : null}
       {!creating && preview.newStr === "" ? (
@@ -280,7 +257,17 @@ function WriteApprovalCard(props: FileApprovalCardProps) {
           ))}
         </pre>
       ) : null}
-      {preview.truncated || hiddenNewLines > 0 ? (
+      {hiddenLines > 0 ? (
+        <p className="chat-approval__count">
+          {t(
+            hiddenLines === 1
+              ? "chat.approval.files.write.moreLinesOne"
+              : "chat.approval.files.write.moreLinesOther",
+            { count: formatNumber(hiddenLines) },
+          )}
+        </p>
+      ) : null}
+      {preview.truncated ? (
         <p className="chat-approval__count">{t("chat.approval.files.write.truncated")}</p>
       ) : null}
     </FileApprovalShell>
@@ -332,7 +319,10 @@ function MoveApprovalCard(props: FileApprovalCardProps) {
       <CreatesFolders paths={preview.foldersToCreate} />
       {preview.mergeInto ? (
         <p className="chat-file-approval__line">
-          {t("chat.approval.files.move.mergeInto", { path: preview.mergeInto })}
+          <WithSlot
+            text={(slot) => t("chat.approval.files.move.mergeInto", { path: slot })}
+            slot={<PathText path={preview.mergeInto} />}
+          />
         </p>
       ) : null}
     </FileApprovalShell>
@@ -343,7 +333,8 @@ function TrashDeleteBody({ preview }: { readonly preview: TrashDeletePreview }) 
   const { t, formatNumber } = useI18n();
   const counts = useCountLabels();
   const visible = preview.items.slice(0, APPROVAL_VISIBLE);
-  const hidden = Math.max(0, preview.items.length - visible.length);
+  // The preview lists the first entries; the server counts all of them.
+  const hidden = Math.max(0, preview.itemCount - visible.length);
   const hasFolder = preview.items.some((item) => item.kind === "folder");
   return (
     <>
@@ -385,7 +376,6 @@ function TrashDeleteBody({ preview }: { readonly preview: TrashDeletePreview }) 
 
 function TrashRestoreBody({ preview }: { readonly preview: TrashRestorePreview }) {
   const { t } = useI18n();
-  const [before, after] = t("chat.approval.files.trash.goesBack", { path: "\u0000" }).split("\u0000");
   let note: string | null = null;
   if (preview.kind === "folder" && preview.restoredPath === preview.originalPath && preview.renamedFiles > 0) {
     note = t("chat.approval.files.trash.restoreMerge");
@@ -402,9 +392,10 @@ function TrashRestoreBody({ preview }: { readonly preview: TrashRestorePreview }
         </li>
       </ul>
       <p className="chat-file-approval__line">
-        {before}
-        <PathText path={preview.restoredPath} />
-        {after}
+        <WithSlot
+          text={(slot) => t("chat.approval.files.trash.goesBack", { path: slot })}
+          slot={<PathText path={preview.restoredPath} />}
+        />
       </p>
       {note ? <p className="chat-file-approval__line">{note}</p> : null}
     </>

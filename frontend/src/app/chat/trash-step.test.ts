@@ -70,10 +70,9 @@ describe("trash step", () => {
     );
     expect(content).toMatchObject({ byPath: true, deletedFiles: 48, deletedFolders: 6 });
     expect(trashStepTitle(content, "done")).toBe("chat.trashStep.setFolder");
+    // Until the result arrives the title stays neutral: a path may be either.
     const running = readTrashStep({ action: "delete", path: "/Work/Old drafts" }, null);
-    expect(trashStepTitle(running, "working")).toBe("chat.trashStep.settingFolder");
-    const runningFile = readTrashStep({ action: "delete", path: "/Work/a.pdf" }, null);
-    expect(trashStepTitle(runningFile, "working")).toBe("chat.trashStep.setting");
+    expect(trashStepTitle(running, "working")).toBe("chat.trashStep.setting");
   });
 
   test("a delete by file id and a declined change", () => {
@@ -82,6 +81,7 @@ describe("trash step", () => {
     expect(byId.byPath).toBe(false);
     expect(trashStepState("error", "declined_by_user")).toBe("declined");
     expect(trashStepTitle(byId, "declined")).toBe("chat.trashStep.declinedTitle");
+    expect(readTrashStep({ action: "restore", id: "F7" }, null).ref).toBe("F7");
     expect(trashStepBadge(byId, "declined")).toEqual({
       key: "chat.trashStep.badgeDeclined",
       tone: "neutral",

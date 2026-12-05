@@ -57,6 +57,8 @@ export interface TrashStepContent {
   readonly deletedFolders: number;
   /** A delete by path (a file, or a folder with everything in it). */
   readonly byPath: boolean;
+  /** The basket id a restore names (`F7` or a file id), from the arguments. */
+  readonly ref: string | null;
 }
 
 function readAction(value: unknown): TrashAction | null {
@@ -125,6 +127,7 @@ export function readTrashStep(
     deletedFiles: numberValue(data?.deleted_files) ?? 0,
     deletedFolders: numberValue(data?.deleted_folders) ?? 0,
     byPath: stringValue(data?.by) === "path" || (args?.file_id == null && stringValue(args?.path) !== null),
+    ref: stringValue(args?.id) ?? (typeof args?.id === "number" ? String(args.id) : null),
   };
 }
 
@@ -138,11 +141,8 @@ export function trashStepTitle(
   }
   if (content.action === "delete") {
     if (state === "working") {
-      // While it runs only the path is known; a name without an extension
-      // reads as a folder ("… and everything in it").
-      const folderLike =
-        content.byPath && content.path !== null && !/\.[^./]+$/.test(content.path);
-      return folderLike ? "chat.trashStep.settingFolder" : "chat.trashStep.setting";
+      // Whether a path is a file or a folder is known only from the result.
+      return "chat.trashStep.setting";
     }
     if (state === "failed") {
       return "chat.trashStep.failedSet";

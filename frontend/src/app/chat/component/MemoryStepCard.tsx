@@ -350,7 +350,11 @@ export function MemoryStepCard({
     .join(" ");
 
   return (
-    <article className={className} aria-busy={state === "saving" || undefined}>
+    <article
+      className={className}
+      aria-busy={state === "saving" || undefined}
+      data-call-id={callId ?? undefined}
+    >
       <header className="chat-result__head chat-tool-step__head">
         <span className="chat-result__mark" aria-hidden="true">
           <Icon name={content.deprecating ? "history" : "memory"} size={15} />

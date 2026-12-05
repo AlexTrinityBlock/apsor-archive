@@ -2288,7 +2288,11 @@ def _move_refused(name: str, exc: FileMoveRefusedError, duration_ms: int) -> Too
         return outcome
     return ToolOutcome(
         content=outcome.content,
-        data={**outcome.data, "collisions": list(exc.paths)},
+        data={
+            **outcome.data,
+            "collisions": list(exc.paths),
+            "collision_count": exc.total,
+        },
         status=outcome.status,
         error_code=outcome.error_code,
     )

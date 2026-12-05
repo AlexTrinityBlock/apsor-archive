@@ -59,6 +59,8 @@ export interface MoveStepContent {
   readonly createdFolders: readonly string[];
   readonly createdFolderCount: number;
   readonly collisions: readonly string[];
+  /** Every taken name; `collisions` lists the first ones. */
+  readonly collisionCount: number;
 }
 
 function strings(value: unknown): string[] {
@@ -70,6 +72,7 @@ function strings(value: unknown): string[] {
 /** The move, from the result data or (while running or failed) the call arguments. */
 export function readMoveStep(args: JsonRecord | null, data: JsonRecord | null): MoveStepContent {
   const created = strings(data?.created_folders);
+  const collisions = isRecord(data) ? strings(data.collisions) : [];
   return {
     kind: stringValue(data?.kind) === "folder" ? "folder" : "file",
     fromPath: stringValue(data?.from_path) ?? stringValue(args?.from_path) ?? "",
@@ -80,7 +83,8 @@ export function readMoveStep(args: JsonRecord | null, data: JsonRecord | null): 
     mergeInto: stringValue(data?.merge_into),
     createdFolders: created,
     createdFolderCount: Math.max(numberValue(data?.created_folder_count) ?? 0, created.length),
-    collisions: isRecord(data) ? strings(data.collisions) : [],
+    collisions,
+    collisionCount: Math.max(numberValue(data?.collision_count) ?? 0, collisions.length),
   };
 }
 

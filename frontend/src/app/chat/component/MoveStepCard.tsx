@@ -20,15 +20,8 @@ import {
 } from "../move-step";
 import type { ToolResultMeta } from "../types";
 import { stringValue } from "../types";
+import { PathList, PathText, WithSlot } from "./FilePathText";
 import { ToolErrorDetail, ToolFullRecord } from "./ToolFullRecord";
-
-function PathText({ path }: { readonly path: string }) {
-  return (
-    <bdi>
-      <code className="chat-file-approval__path">{path}</code>
-    </bdi>
-  );
-}
 
 function parentOf(path: string): string {
   const parts = path.split("/").filter(Boolean);
@@ -67,23 +60,34 @@ function Route({ content }: { readonly content: MoveStepContent }) {
   );
 }
 
-function MovedBody({ content }: { readonly content: MoveStepContent }) {
+function CreatedFolders({ content }: { readonly content: MoveStepContent }) {
   const { t, formatNumber } = useI18n();
+  if (content.createdFolders.length === 0) {
+    return null;
+  }
+  const total = content.createdFolderCount;
+  return (
+    <p className="chat-trash-step__line">
+      <WithSlot
+        text={(slot) =>
+          total === 1
+            ? t("chat.moveStep.createdOne", { paths: slot })
+            : t("chat.moveStep.createdOther", { count: formatNumber(total), paths: slot })
+        }
+        slot={<PathList paths={content.createdFolders} total={total} visible={MOVE_STEP_FOLDERS_VISIBLE} />}
+      />
+    </p>
+  );
+}
+
+function MovedBody({ content }: { readonly content: MoveStepContent }) {
+  const { t } = useI18n();
   const counts = useCounts();
-  const visible = content.createdFolders.slice(0, MOVE_STEP_FOLDERS_VISIBLE);
-  const hidden = Math.max(0, content.createdFolderCount - visible.length);
   const target =
     content.kind === "file" && content.fileId !== null
       ? libraryFileUrl(content.fileId)
       : libraryFolderUrl(content.toPath);
-  let created: string | null = null;
-  if (visible.length > 0) {
-    const paths = visible.join(", ") + (hidden > 0 ? ` ${t("chat.moveStep.more", { count: formatNumber(hidden) })}` : "");
-    created =
-      content.createdFolderCount === 1
-        ? t("chat.moveStep.createdOne", { paths })
-        : t("chat.moveStep.createdOther", { count: formatNumber(content.createdFolderCount), paths });
-  }
+  const mergeInto = content.mergeInto;
   return (
     <div className="chat-trash-step__body">
       <Route content={content} />
@@ -95,16 +99,61 @@ function MovedBody({ content }: { readonly content: MoveStepContent }) {
           })}
         </p>
       ) : null}
-      {content.mergeInto ? (
-        <p className="chat-trash-step__line">{t("chat.moveStep.merged", { path: content.mergeInto })}</p>
+      {mergeInto ? (
+        <p className="chat-trash-step__line">
+          <WithSlot
+            text={(slot) => t("chat.moveStep.merged", { path: slot })}
+            slot={<PathText path={mergeInto} />}
+          />
+        </p>
       ) : null}
-      {created ? <p className="chat-trash-step__line">{created}</p> : null}
+      <CreatedFolders content={content} />
       <p className="chat-trash-step__line">
         <Link to={target} className="chat-trash-step__link">
           {t("chat.moveStep.openLibrary")}
           <Icon name="arrow-right" size={12} />
         </Link>
       </p>
+    </div>
+  );
+}
+
+function NameTakenBody({ content }: { readonly content: MoveStepContent }) {
+  const { t, formatNumber } = useI18n();
+  const visible = content.collisions.slice(0, MOVE_STEP_COLLISIONS_VISIBLE);
+  // The server lists up to 50 taken names and counts all of them.
+  const total = content.collisionCount;
+  const hidden = Math.max(0, total - visible.length);
+  // A file's own new path is taken: name its folder; a merge names the target.
+  const folder = content.collisions.includes(content.toPath)
+    ? parentOf(content.toPath)
+    : content.toPath || parentOf(visible[0] ?? "/");
+  return (
+    <div className="chat-trash-step__body">
+      <p className="chat-trash-step__line">
+        <WithSlot
+          text={(slot) =>
+            total === 1
+              ? t("chat.moveStep.nameTakenOne", { folder: slot })
+              : t("chat.moveStep.nameTakenOther", { count: formatNumber(total), folder: slot })
+          }
+          slot={<PathText path={folder} />}
+        />
+      </p>
+      <ul className="chat-trash-step__items">
+        {visible.map((path) => (
+          <li key={path} className="chat-trash-step__item">
+            <Icon name="file" size={13} />
+            <PathText path={path} />
+          </li>
+        ))}
+        {hidden > 0 ? (
+          <li className="chat-trash-step__meta">
+            {t("chat.moveStep.more", { count: formatNumber(hidden) })}
+          </li>
+        ) : null}
+      </ul>
+      <p className="chat-trash-step__line">{t("chat.moveStep.toldWhich")}</p>
     </div>
   );
 }
@@ -116,47 +165,20 @@ function RefusedBody({
   readonly content: MoveStepContent;
   readonly errorCode: string | null;
 }) {
-  const { t, formatNumber } = useI18n();
+  const { t } = useI18n();
   if (isNameTaken(errorCode) && content.collisions.length > 0) {
-    const visible = content.collisions.slice(0, MOVE_STEP_COLLISIONS_VISIBLE);
-    const hidden = content.collisions.length - visible.length;
-    // A file's own new path is taken: name its folder; a merge names the target.
-    const folder = content.collisions.includes(content.toPath)
-      ? parentOf(content.toPath)
-      : content.toPath || parentOf(visible[0] ?? "/");
-    return (
-      <div className="chat-trash-step__body">
-        <p className="chat-trash-step__line">
-          {content.collisions.length === 1
-            ? t("chat.moveStep.nameTakenOne", { folder })
-            : t("chat.moveStep.nameTakenOther", {
-                count: formatNumber(content.collisions.length),
-                folder,
-              })}
-        </p>
-        <ul className="chat-trash-step__items">
-          {visible.map((path) => (
-            <li key={path} className="chat-trash-step__item">
-              <Icon name="file" size={13} />
-              <PathText path={path} />
-            </li>
-          ))}
-          {hidden > 0 ? (
-            <li className="chat-trash-step__meta">
-              {t("chat.moveStep.more", { count: formatNumber(hidden) })}
-            </li>
-          ) : null}
-        </ul>
-        <p className="chat-trash-step__line">{t("chat.moveStep.toldWhich")}</p>
-      </div>
-    );
+    return <NameTakenBody content={content} />;
   }
   const line = moveRefusalLine(errorCode);
   const path = errorCode === "move_source_missing" ? content.fromPath : content.toPath;
   return (
     <div className="chat-trash-step__body">
       <Route content={content} />
-      {line ? <p className="chat-trash-step__line">{t(line, { path })}</p> : null}
+      {line ? (
+        <p className="chat-trash-step__line">
+          <WithSlot text={(slot) => t(line, { path: slot })} slot={<PathText path={path} />} />
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -210,7 +232,11 @@ export function MoveStepCard({
     .join(" ");
 
   return (
-    <article className={className} aria-busy={state === "working" || undefined}>
+    <article
+      className={className}
+      aria-busy={state === "working" || undefined}
+      data-call-id={callId ?? undefined}
+    >
       <header className="chat-result__head chat-tool-step__head">
         <span className="chat-result__mark" aria-hidden="true">
           <Icon name="move" size={15} />
@@ -243,6 +269,11 @@ export function MoveStepCard({
           <span className="chat-pulse" aria-hidden="true" />
           {t("chat.moveStep.workingNote")}
         </p>
+      ) : null}
+      {state === "declined" && (content.fromPath || content.toPath) ? (
+        <div className="chat-trash-step__body">
+          <Route content={content} />
+        </div>
       ) : null}
       {state === "declined" ? (
         <p className="chat-memory-step__note" role="status">

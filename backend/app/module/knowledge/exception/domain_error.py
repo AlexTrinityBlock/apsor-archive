@@ -520,13 +520,22 @@ class FileMoveRefusedError(KnowledgeError):
 
     ``code`` is a stable machine code (``move_name_taken``, ``move_root``, ...)
     and ``paths`` lists the paths the refusal is about, for example every
-    destination name that is already taken.
+    destination name that is already taken (capped); ``total`` counts all of
+    them.
     """
 
-    def __init__(self, code: str, detail: str, *, paths: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self,
+        code: str,
+        detail: str,
+        *,
+        paths: tuple[str, ...] = (),
+        total: int | None = None,
+    ) -> None:
         super().__init__(detail)
         self.code = code
         self.paths = paths
+        self.total = total if total is not None else len(paths)
 
 
 class IngestJobNotFoundError(KnowledgeError):

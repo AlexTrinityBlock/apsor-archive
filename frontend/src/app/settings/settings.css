@@ -3153,6 +3153,22 @@
   gap: 12px;
 }
 
+.librarian-access__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.librarian-access__error p {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--accent-vermilion);
+  font-size: 13px;
+}
+
 .librarian-access__note {
   margin: 0;
   padding-top: 12px;

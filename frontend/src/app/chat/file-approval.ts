@@ -22,8 +22,11 @@ export const LIBRARIAN_ACCESS_LINK = "/settings#settings-librarian-access";
 /** Folders and items a card names before folding the rest into "+N more". */
 export const APPROVAL_VISIBLE = 3;
 
-/** Lines of a diff or new file shown before the block scrolls. */
+/** Lines of a new file's text shown on a create card. */
 export const PREVIEW_LINES = 12;
+
+/** Diff lines rendered on an edit card; the rest are counted, not drawn. */
+export const DIFF_MAX_LINES = 400;
 
 export function isFileApprovalTool(name: string | null | undefined): name is FileApprovalTool {
   return name === "text_edit" || name === "move_file_directory" || name === "trash";
@@ -133,6 +136,8 @@ export interface TrashDeletePreview {
   readonly files: number;
   readonly folders: number;
   readonly items: readonly TrashPreviewItem[];
+  /** Every basket entry the change makes (`items` lists the first ones). */
+  readonly itemCount: number;
 }
 
 export interface TrashRestorePreview {
@@ -196,6 +201,7 @@ export function readTrashPreview(approval: AgentApprovalSchema): TrashPreview {
     files: numberValue(preview.files) ?? items.length,
     folders: numberValue(preview.folders) ?? 0,
     items,
+    itemCount: Math.max(numberValue(preview.item_count) ?? 0, items.length),
   };
 }
 

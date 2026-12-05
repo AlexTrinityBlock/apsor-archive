@@ -1,14 +1,16 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
+import { Button } from "../../component/Button";
+import { Icon } from "../../component/Icon";
+import { Loader } from "../../component/Loader";
 import { Panel } from "../../component/Panel";
-import { QueryState } from "../../component/QueryState";
 import { SwitchField } from "../../component/SwitchField";
 import { useToast } from "../../component/Toast";
 import {
   getGetLibrarianAccessQueryKey,
+  updateLibrarianAccess,
   useGetLibrarianAccess,
-  useUpdateLibrarianAccess,
 } from "../../generated-apis-types/agent/agent";
 import type { LibrarianAccessSchema } from "../../generated-apis-types/schemas";
 import { useI18n, type TranslationKey } from "../../i18n";
@@ -41,64 +43,114 @@ const SWITCHES: readonly {
 
 /**
  * Librarian access: the account's own "ask before" switches for the
- * librarian's library changes. Each switch saves at once with the full
- * three-value payload; off means automatic, on means the change waits for
- * the person's approval in the chat. Personal and owner-only on the server.
+ * librarian's library changes. Off means automatic; on means the change
+ * waits for the person's approval in the chat. Personal and owner-only on
+ * the server.
+ *
+ * A switch flips at once (optimistic). Saves run one at a time, and each
+ * sends the latest values of all three switches, so quick toggles never
+ * undo each other. A failed save reverts only the switch it was for.
  */
 export function LibrarianAccessPanel() {
   const { t } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
   const query = useGetLibrarianAccess();
-  const update = useUpdateLibrarianAccess();
-  const [pendingKey, setPendingKey] = useState<AccessKey | null>(null);
+  // The person's latest choices; null until they first toggle.
+  const [local, setLocal] = useState<LibrarianAccessSchema | null>(null);
+  const latest = useRef<LibrarianAccessSchema | null>(null);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const [pending, setPending] = useState<ReadonlySet<AccessKey>>(new Set());
   const [error, setError] = useState<string | null>(null);
-  const current = query.data;
+  const values = local ?? query.data ?? null;
 
-  const toggle = async (key: AccessKey, checked: boolean) => {
-    if (!current) {
-      return;
-    }
-    setError(null);
-    setPendingKey(key);
+  const markPending = (key: AccessKey, on: boolean) => {
+    setPending((current) => {
+      const next = new Set(current);
+      if (on) {
+        next.add(key);
+      } else {
+        next.delete(key);
+      }
+      return next;
+    });
+  };
+
+  const save = async (key: AccessKey, checked: boolean) => {
     try {
-      const saved = await update.mutateAsync({ data: { ...current, [key]: checked } });
+      // The latest values at send time, not the ones seen at the click.
+      const payload = latest.current;
+      if (payload === null) {
+        return;
+      }
+      const saved = await updateLibrarianAccess(payload);
       queryClient.setQueryData(getGetLibrarianAccessQueryKey(), saved);
       toast.success(t("settings.librarianAccess.savedToast"));
     } catch (caught) {
-      // The switch shows the stored value again, since the query is unchanged.
+      // Revert only this switch; later choices for the others stay.
+      if (latest.current !== null) {
+        const reverted = { ...latest.current, [key]: !checked };
+        latest.current = reverted;
+        setLocal(reverted);
+      }
       const message = apiErrorMessage(caught);
       setError(message);
       toast.error(message);
     } finally {
-      setPendingKey(null);
+      markPending(key, false);
     }
   };
 
+  const toggle = (key: AccessKey, checked: boolean) => {
+    const base = latest.current ?? values;
+    if (base === null) {
+      return;
+    }
+    const next = { ...base, [key]: checked };
+    latest.current = next;
+    setLocal(next);
+    setError(null);
+    markPending(key, true);
+    queue.current = queue.current.then(() => save(key, checked));
+  };
+
+  let body;
+  if (query.isPending) {
+    body = <Loader label={t("settings.librarianAccess.loading")} />;
+  } else if (values === null) {
+    body = (
+      <div className="librarian-access__error" role="alert">
+        <p>
+          <Icon name="info" size={14} />
+          {t("settings.librarianAccess.loadError")}
+        </p>
+        <Button variant="secondary" size="sm" onClick={() => void query.refetch()}>
+          {t("core.common.retry")}
+        </Button>
+      </div>
+    );
+  } else {
+    body = (
+      <div className="librarian-access__switches">
+        {SWITCHES.map((item) => (
+          <SwitchField
+            key={item.key}
+            label={t(item.label)}
+            hint={t(item.hint)}
+            checked={values[item.key]}
+            disabled={pending.has(item.key)}
+            onChange={(checked) => toggle(item.key, checked)}
+          />
+        ))}
+      </div>
+    );
+  }
+
   return (
     <Panel eyebrow={t("settings.librarianAccess.eyebrow")} title={t("settings.librarianAccess.title")}>
-      <div className="librarian-access" aria-busy={pendingKey !== null || undefined}>
+      <div className="librarian-access" aria-busy={pending.size > 0 || undefined}>
         <p className="librarian-access__intro">{t("settings.librarianAccess.intro")}</p>
-        <QueryState
-          loading={query.isPending}
-          error={query.error}
-          loadingLabel={t("settings.librarianAccess.loading")}
-        >
-          {current ? (
-            <div className="librarian-access__switches">
-              {SWITCHES.map((item) => (
-                <SwitchField
-                  key={item.key}
-                  label={t(item.label)}
-                  hint={t(item.hint)}
-                  checked={current[item.key]}
-                  disabled={pendingKey === item.key}
-                  onChange={(checked) => void toggle(item.key, checked)}
-                />
-              ))}
-            </div>
-          ) : null}
-        </QueryState>
+        {body}
         {error ? (
           <p className="field-error" role="alert">
             {error}

@@ -230,6 +230,7 @@ def test_a_taken_name_refuses_the_whole_merge_and_lists_every_collision(
     result = _move(client, "/New", "/Old")
     assert result["status"] == "error" and result["error_code"] == "move_name_taken"
     assert result["collisions"] == ["/Old/a.md", "/Old/sub/b.md"]
+    assert result["collision_count"] == 2
     # No partial move: free.md stayed where it was.
     assert _paths(client) == before
 
@@ -406,6 +407,7 @@ def test_a_declined_change_tells_the_librarian_and_the_run_continues(
     preview = approval["preview"]
     assert preview["mode"] == "file_trash" and preview["action"] == "delete"
     assert preview["files"] == 1 and preview["items"][0]["original_path"] == "/Keep/a.md"
+    assert preview["item_count"] == 1
     # The rolled-back dry run left nothing in the basket.
     assert client.get("/api/v1/trash").json()["entries"] == []
     rejected = client.post(

@@ -141,6 +141,8 @@ async def trash_preview(args: TrashArgs, services: AgentToolServices) -> dict[st
         "files": moved.deleted_files,
         "folders": moved.deleted_folders,
         "items": [_entry(entry) for entry in moved.entries[:PREVIEW_ITEMS]],
+        # Every basket entry the change makes; ``items`` lists the first ones.
+        "item_count": len(moved.entries),
         "risk": (
             "Nothing is erased. It can be restored from the paper basket; only the "
             "person can delete forever. Rejecting changes nothing."

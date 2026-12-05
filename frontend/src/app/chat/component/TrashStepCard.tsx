@@ -20,6 +20,7 @@ import {
   type TrashStepContent,
   type TrashStepItem,
 } from "../trash-step";
+import { PathText, WithSlot } from "./FilePathText";
 import { ToolErrorDetail, ToolFullRecord } from "./ToolFullRecord";
 
 function parentOf(path: string): string {
@@ -79,6 +80,31 @@ function BasketCounts({ content }: { readonly content: TrashStepContent }) {
     return <p className="chat-trash-step__line">{t("chat.trashStep.inBasketFiles", { files })}</p>;
   }
   return null;
+}
+
+/** What a declined delete or restore asked for, read from the call arguments. */
+function DeclinedBody({ content }: { readonly content: TrashStepContent }) {
+  const { t } = useI18n();
+  let item = null;
+  if (content.action === "restore" && content.ref) {
+    item = <code className="chat-file-approval__path">{content.ref}</code>;
+  } else if (content.fileId !== null) {
+    item = t("chat.approval.files.fileId", { id: content.fileId });
+  } else if (content.path) {
+    item = <PathText path={content.path} />;
+  }
+  if (item === null) {
+    return null;
+  }
+  const key =
+    content.action === "restore" ? "chat.trashStep.declinedRestore" : "chat.trashStep.declinedDelete";
+  return (
+    <div className="chat-trash-step__body">
+      <p className="chat-trash-step__line">
+        <WithSlot text={(slot) => t(key, { item: slot })} slot={item} />
+      </p>
+    </div>
+  );
 }
 
 function TrashStepBody({ content }: { readonly content: TrashStepContent }) {
@@ -202,7 +228,11 @@ export function TrashStepCard({
     .join(" ");
 
   return (
-    <article className={className} aria-busy={state === "working" || undefined}>
+    <article
+      className={className}
+      aria-busy={state === "working" || undefined}
+      data-call-id={callId ?? undefined}
+    >
       <header className="chat-result__head chat-tool-step__head">
         <span className="chat-result__mark" aria-hidden="true">
           <Icon name="paperBasket" size={15} />
@@ -241,6 +271,7 @@ export function TrashStepCard({
           {t("chat.trashStep.workingNote")}
         </p>
       ) : null}
+      {state === "declined" ? <DeclinedBody content={content} /> : null}
       {state === "declined" ? (
         <p className="chat-memory-step__note" role="status">
           <Icon name="info" size={13} />

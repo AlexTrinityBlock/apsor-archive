@@ -259,6 +259,7 @@ class FileMoveService:
                 f"{len(collisions)} name(s) are already taken in {target}, so nothing was "
                 "moved: " + ", ".join(shown) + (f" (+{more} more)" if more else "") + ".",
                 paths=tuple(shown),
+                total=len(collisions),
             )
         shared = [
             new_path

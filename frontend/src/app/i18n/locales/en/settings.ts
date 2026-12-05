@@ -757,6 +757,7 @@ export const settings = {
       hint: "When on, your librarian asks before moving anything to the paper basket or restoring anything from it, listing exactly what. When off, this happens automatically. Nothing is erased: only you can delete forever.",
     },
     note: "These are your own settings. They do not change any other account. A request that is already waiting in the chat keeps waiting for your answer.",
+    loadError: "Librarian access could not be loaded.",
     savedToast: "Librarian access saved.",
     loading: "Loading librarian access…",
   },
