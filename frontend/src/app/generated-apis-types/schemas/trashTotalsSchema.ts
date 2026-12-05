@@ -13,7 +13,7 @@ export interface TrashTotalsSchema {
   by_agent: number;
   entries: number;
   files: number;
-  /** Newest entry id; pass it to emptyTrash so later arrivals are kept. */
-  max_entry_id?: number | null;
+  /** When the newest entry was deleted; pass it with the entry count to emptyTrash so later arrivals are kept. */
+  newest_deleted_at?: string | null;
   size_bytes: number;
 }

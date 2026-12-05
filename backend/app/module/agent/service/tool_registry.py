@@ -72,7 +72,6 @@ from app.module.agent.domain.tool_catalog import (
     self_timeline_paged,
     text_edit_offered,
     tool_catalog,
-    trash_offered,
 )
 from app.module.agent.domain.tool_image_domain import (
     IMAGE_THUMBNAIL_MAX_EDGE,
@@ -391,13 +390,6 @@ class AgentToolRegistry:
                 _elapsed_ms(started),
             )
         if name == TEXT_EDIT_TOOL_NAME and not text_edit_offered(tools_version):
-            return _error(
-                name,
-                "tool_unavailable",
-                f"Tool {name!r} is not available in this conversation.",
-                _elapsed_ms(started),
-            )
-        if name == TRASH_TOOL_NAME and not trash_offered(tools_version):
             return _error(
                 name,
                 "tool_unavailable",

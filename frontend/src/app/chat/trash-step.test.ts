@@ -44,7 +44,22 @@ describe("trash step", () => {
       key: "chat.trashStep.badgeSet",
       tone: "moss",
     });
-    expect(trashStepLink(content)).toBe("/trash?focus=9");
+    expect(trashStepLink(content)).toBe("/trash?view=location&loc=%2FPhotos&focus=9");
+  });
+
+  test("counts a list's location rows with its items", () => {
+    const content = readTrashStep(
+      { action: "list", path: "/Photos" },
+      {
+        action: "list",
+        path: "/Photos",
+        count: 1,
+        location_count: 2,
+        entries: [{ entry_id: 4, kind: "file", name: "a.jpg", original_path: "/Photos/a.jpg" }],
+      },
+    );
+    expect(content.count).toBe(3);
+    expect(trashStepLink(content)).toBe("/trash?view=location&loc=%2FPhotos");
   });
 
   test("falls back to the arguments while running or failed", () => {

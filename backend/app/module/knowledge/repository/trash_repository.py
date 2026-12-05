@@ -7,8 +7,11 @@ defense-in-depth layer. The queries here only read and delete; the decisions
 """
 
 from collections.abc import Sequence
+from contextlib import AbstractAsyncContextManager
+from datetime import datetime
 
 from sqlalchemy import (
+    CTE,
     ColumnElement,
     String,
     and_,
@@ -22,7 +25,7 @@ from sqlalchemy import (
     true,
     union_all,
 )
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 
 from app.module.knowledge.domain.trash_domain import directory_prefix, escape_like
 from app.module.knowledge.model.chunk_model import SOURCE_FILE, ChunkModel
@@ -63,6 +66,10 @@ class TrashRepository:
 
     async def flush(self) -> None:
         await self.session.flush()
+
+    def savepoint(self) -> AbstractAsyncContextManager[AsyncSessionTransaction]:
+        """A SAVEPOINT: a failed restore attempt rolls back without the transaction."""
+        return self.session.begin_nested()
 
     async def get(self, entry_id: int, *, for_update: bool = False) -> TrashEntryModel | None:
         statement = select(TrashEntryModel).where(
@@ -129,14 +136,14 @@ class TrashRepository:
         rows = (await self.session.execute(statement)).all()
         return [(str(row.segment), int(row.entries)) for row in rows if row.segment]
 
-    async def totals(self) -> tuple[int, int, int, int, int | None]:
-        """``(entries, files, size_bytes, by_agent, max_entry_id)`` for the whole basket."""
+    async def totals(self) -> tuple[int, int, int, int, datetime | None]:
+        """``(entries, files, size_bytes, by_agent, newest_deleted_at)`` for the basket."""
         statement = select(
             func.count(TrashEntryModel.id),
             func.coalesce(func.sum(TrashEntryModel.file_count), 0),
             func.coalesce(func.sum(TrashEntryModel.size_bytes), 0),
             func.count(TrashEntryModel.id).filter(TrashEntryModel.deleted_by == DELETED_BY_AGENT),
-            func.max(TrashEntryModel.id),
+            func.max(TrashEntryModel.deleted_at),
         ).where(TrashEntryModel.user_id == self.user_id)
         row = (await self.session.execute(statement)).one()
         return (
@@ -144,7 +151,7 @@ class TrashRepository:
             int(row[1]),
             int(row[2]),
             int(row[3]),
-            int(row[4]) if row[4] is not None else None,
+            row[4],
         )
 
     async def conversation_titles(self, conversation_ids: Sequence[int]) -> dict[int, str]:
@@ -273,25 +280,46 @@ class TrashRepository:
         rows = (await self.session.execute(statement)).all()
         return [(row[0], row[1]) for row in rows]
 
-    async def folder_entries_with_subfolder_like(
+    async def search_subfolders(
         self,
         query: str,
+        under: str,
         limit: int,
-    ) -> list[TrashEntryModel]:
-        """Folder entries with a subfolder path that contains ``query``."""
+    ) -> list[tuple[TrashEntryModel, str]]:
+        """Subfolders of folder entries whose own name contains ``query``, below ``under``.
+
+        Each row is ``(entry, relative subfolder path)``; the name and the
+        ``under`` filters run in SQL before the limit.
+        """
+        subfolders = (
+            func.unnest(TrashEntryModel.folder_paths)
+            .table_valued("subfolder")
+            .render_derived(name="subfolders")
+            .lateral()
+        )
+        subfolder = subfolders.c.subfolder
+        name = func.regexp_replace(subfolder, "^.*/", "")
         statement = (
-            select(TrashEntryModel)
+            select(TrashEntryModel, subfolder)
+            .select_from(TrashEntryModel)
+            .join(subfolders, true())
             .where(
                 TrashEntryModel.user_id == self.user_id,
                 TrashEntryModel.kind == TRASH_KIND_FOLDER,
-                func.array_to_string(TrashEntryModel.folder_paths, "\n").ilike(
-                    f"%{escape_like(query)}%", escape="\\"
-                ),
+                name.ilike(f"%{escape_like(query)}%", escape="\\"),
             )
-            .order_by(TrashEntryModel.id.desc())
+            .order_by(TrashEntryModel.id.desc(), subfolder)
             .limit(limit)
         )
-        return list((await self.session.execute(statement)).scalars().all())
+        if under != "/":
+            statement = statement.where(
+                func.starts_with(
+                    func.concat(TrashEntryModel.original_path, subfolder),
+                    directory_prefix(under),
+                )
+            )
+        rows = (await self.session.execute(statement)).all()
+        return [(row[0], str(row[1])) for row in rows]
 
     @staticmethod
     def _entry_under(under: str) -> ColumnElement[bool]:
@@ -323,13 +351,13 @@ class TrashRepository:
         )
         return list((await self.session.execute(statement)).scalars().all())
 
-    async def entry_ids_up_to(self, max_entry_id: int) -> list[int]:
-        """Every entry id at or below ``max_entry_id``, locked for a purge."""
+    async def entry_ids_deleted_through(self, deleted_through: datetime) -> list[int]:
+        """Every entry deleted at or before ``deleted_through``, locked for a purge."""
         statement = (
             select(TrashEntryModel.id)
             .where(
                 TrashEntryModel.user_id == self.user_id,
-                TrashEntryModel.id <= max_entry_id,
+                TrashEntryModel.deleted_at <= deleted_through,
             )
             .order_by(TrashEntryModel.id)
             .with_for_update()
@@ -343,17 +371,42 @@ class TrashRepository:
         return int((await self.session.execute(statement)).scalar_one())
 
     async def version_chain_ids(self, file_ids: Sequence[int]) -> list[int]:
-        """The given rows and every older version they supersede, transitively."""
+        """The given rows and the older versions only they reach, transitively.
+
+        An older version that is also the history of a file outside the purge
+        (a live current file, or a file of another basket entry) is kept, and
+        so is everything older than it.
+        """
         if not file_ids:
             return []
+        ids = list(file_ids)
+        chain = self._ancestors(FileModel.id.in_(ids), "version_chain")
+        kept = self._ancestors(
+            and_(
+                FileModel.id.not_in(ids),
+                or_(
+                    and_(FileModel.is_current.is_(True), FileModel.deleted_at.is_(None)),
+                    FileModel.trash_entry_id.is_not(None),
+                ),
+            ),
+            "kept_chain",
+        )
+        statement = select(chain.c.id).where(
+            or_(
+                chain.c.id.in_(ids),
+                chain.c.id.not_in(select(kept.c.id)),
+            )
+        )
+        rows = (await self.session.execute(statement)).scalars().all()
+        return sorted({int(value) for value in rows})
+
+    def _ancestors(self, seed_filter: ColumnElement[bool], name: str) -> CTE:
+        """A recursive CTE of the seed rows and every version they supersede."""
         seed = select(
             FileModel.id.label("id"),
             FileModel.supersedes_file_id.label("supersedes_file_id"),
-        ).where(
-            FileModel.user_id == self.user_id,
-            FileModel.id.in_(list(file_ids)),
-        )
-        chain = seed.cte("version_chain", recursive=True)
+        ).where(FileModel.user_id == self.user_id, seed_filter)
+        chain = seed.cte(name, recursive=True)
         older = select(FileModel.id, FileModel.supersedes_file_id).join(
             chain,
             and_(
@@ -361,9 +414,7 @@ class TrashRepository:
                 FileModel.user_id == self.user_id,
             ),
         )
-        chain = chain.union(older)
-        rows = (await self.session.execute(select(chain.c.id))).scalars().all()
-        return sorted({int(value) for value in rows})
+        return chain.union(older)
 
     async def storage_objects(self, file_ids: Sequence[int]) -> set[tuple[str, str | None]]:
         """Distinct ``(storage_key, storage_backend)`` pairs of the given rows."""

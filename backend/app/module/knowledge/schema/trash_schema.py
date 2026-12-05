@@ -59,9 +59,12 @@ class TrashTotalsSchema(BaseModel):
     files: int
     size_bytes: int
     by_agent: int = Field(description="Entries the agent moved to the basket.")
-    max_entry_id: int | None = Field(
+    newest_deleted_at: datetime | None = Field(
         default=None,
-        description="Newest entry id; pass it to emptyTrash so later arrivals are kept.",
+        description=(
+            "When the newest entry was deleted; pass it with the entry count to "
+            "emptyTrash so later arrivals are kept."
+        ),
     )
 
 
@@ -112,6 +115,10 @@ class TrashEntryDetailSchema(BaseModel):
     path: str = Field(description="The level shown, relative to the entry root ('/').")
     folders: list[TrashInsideFolderSchema]
     files: list[TrashInsideFileSchema]
+    files_truncated: bool = Field(
+        default=False,
+        description="More files sit at this level than are listed (500 per level).",
+    )
 
 
 class TrashSearchHitSchema(BaseModel):
@@ -152,6 +159,7 @@ class TrashBrowseInsideSchema(BaseModel):
     path: str
     folders: list[TrashInsideFolderSchema]
     files: list[TrashInsideFileSchema]
+    files_truncated: bool = False
 
 
 class TrashBrowseSchema(BaseModel):
@@ -177,7 +185,17 @@ class TrashRestoreResultSchema(BaseModel):
     name: str
     original_path: str
     restored_path: str
-    renamed: bool = Field(description="The original path was taken, so a new name was used.")
+    renamed: bool = Field(
+        description=(
+            "A file's original path was taken, so a new name was used. A folder is "
+            "merged into an existing folder at its path; then this says whether any "
+            "of its files had to be renamed."
+        )
+    )
+    renamed_files: int = Field(
+        default=0,
+        description="How many restored files came back under a '(restored)' name.",
+    )
     folders_recreated: bool = Field(description="Missing parent folders were created again.")
     entry_removed: bool = Field(description="Nothing is left of the entry in the basket.")
     restored_files: int
@@ -195,15 +213,22 @@ class TrashMoveResultSchema(BaseModel):
 
 
 class TrashEmptySchema(BaseModel):
-    """Empty the basket up to the newest entry the person saw."""
+    """Empty the basket as the person saw it when the confirmation opened."""
 
     model_config = ConfigDict(extra="forbid")
 
-    up_to_entry_id: int = Field(
+    deleted_through: datetime = Field(
+        description=(
+            "Only entries deleted at or before this time are deleted forever "
+            "(totals.newest_deleted_at when the confirmation opened)."
+        ),
+    )
+    expected_entries: int = Field(
         ge=0,
         description=(
-            "Only entries with an id at or below this one are deleted forever "
-            "(totals.max_entry_id when the confirmation opened)."
+            "The entry count the person confirmed (totals.entries). When more "
+            "entries match, the basket changed and nothing is deleted "
+            "(409 trash_changed)."
         ),
     )
 

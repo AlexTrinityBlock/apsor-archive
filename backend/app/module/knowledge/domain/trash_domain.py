@@ -4,7 +4,11 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Literal
 
-from app.module.knowledge.domain.path_domain import parent_directory, path_segments
+from app.module.knowledge.domain.path_domain import (
+    MAX_PATH_LENGTH,
+    parent_directory,
+    path_segments,
+)
 
 # A folder entry is named ``F<entry id>`` to the agent; a deleted file (a file
 # entry, or one file inside a deleted folder) by its plain file id.
@@ -50,17 +54,25 @@ def parse_trash_ref(raw: str | int) -> TrashRef:
     return TrashRef(kind=kind, id=int(value))
 
 
-def restored_name(name: str, attempt: int, *, suffix: str = "") -> str:
+def restored_name(name: str, attempt: int, *, suffix: str = "", max_length: int = 0) -> str:
     """Return ``name (restored).ext``, then ``name (restored 2).ext``, ...
 
     ``suffix`` is the part that must stay at the end (a file's extension); a
-    folder passes none. The label stays English: names are archive content.
+    folder passes none. With ``max_length`` the stem is shortened so the name
+    fits; an empty string means no stem is left to shorten. The label stays
+    English: names are archive content.
     """
     label = RESTORED_LABEL if attempt <= 1 else f"{RESTORED_LABEL} {attempt}"
+    stem, tail = name, ""
     if suffix and name.lower().endswith(suffix.lower()) and len(name) > len(suffix):
-        stem = name[: len(name) - len(suffix)]
-        return f"{stem} ({label}){name[len(name) - len(suffix) :]}"
-    return f"{name} ({label})"
+        stem, tail = name[: len(name) - len(suffix)], name[len(name) - len(suffix) :]
+    marker = f" ({label})"
+    if max_length > 0:
+        room = max_length - len(marker) - len(tail)
+        if room < 1:
+            return ""
+        stem = stem[:room].rstrip() or stem[:room]
+    return f"{stem}{marker}{tail}"
 
 
 def join_path(directory: str, name: str) -> str:
@@ -69,12 +81,20 @@ def join_path(directory: str, name: str) -> str:
 
 
 def restore_candidates(path: str, *, suffix: str = "") -> Iterator[str]:
-    """Yield the original path, then each "(restored N)" path in the same folder."""
+    """Yield the original path, then each "(restored N)" path in the same folder.
+
+    A renamed candidate never exceeds the path limit: the stem is shortened
+    to fit, and the candidates stop when even one character of it cannot.
+    """
     yield path
     parent = parent_directory(path)
     name = path_segments(path)[-1]
+    budget = MAX_PATH_LENGTH - len(join_path(parent, ""))
     for attempt in range(1, MAX_RESTORE_ATTEMPTS + 1):
-        yield join_path(parent, restored_name(name, attempt, suffix=suffix))
+        candidate = restored_name(name, attempt, suffix=suffix, max_length=budget)
+        if not candidate:
+            return
+        yield join_path(parent, candidate)
 
 
 def relative_to(root: str, path: str) -> str:

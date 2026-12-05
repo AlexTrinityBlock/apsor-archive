@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { SetURLSearchParams } from "react-router-dom";
 
 import { TRASH_SEARCH_DEBOUNCE_MS } from "../trash-rules";
@@ -11,16 +11,42 @@ function withoutParam(current: URLSearchParams, name: string): URLSearchParams {
   return updated;
 }
 
+interface SearchDraft {
+  readonly draft: string;
+  /** The `?q=` value the draft last matched. */
+  readonly source: string;
+  /** The person typed since then; only then is the URL written. */
+  readonly typed: boolean;
+}
+
 /**
  * The search box keeps a local draft and writes `?q=` after a short pause, so
  * typing never floods history; clearing the box returns to the chosen view.
+ * The URL wins: when `?q=` changes from elsewhere (Show where it was, Back,
+ * Forward, after emptying) the box follows it and nothing is written back.
  */
 export function useSearchDraft(
   query: string,
   setParams: SetURLSearchParams,
 ): readonly [string, (value: string) => void] {
-  const [draft, setDraft] = useState(query);
+  const [state, setState] = useState<SearchDraft>({ draft: query, source: query, typed: false });
+  if (state.source !== query) {
+    // Our own write keeps the box as typed (a trailing space survives);
+    // anything else replaces it with the URL's query.
+    setState(
+      query === state.draft.trim()
+        ? { draft: state.draft, source: query, typed: false }
+        : { draft: query, source: query, typed: false },
+    );
+  }
+  const setDraft = useCallback((value: string) => {
+    setState((current) => ({ ...current, draft: value, typed: true }));
+  }, []);
+  const { draft, typed } = state;
   useEffect(() => {
+    if (!typed) {
+      return;
+    }
     const handle = window.setTimeout(() => {
       const next = draft.trim();
       if (next === query) {
@@ -40,7 +66,7 @@ export function useSearchDraft(
       );
     }, TRASH_SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(handle);
-  }, [draft, query, setParams]);
+  }, [draft, query, setParams, typed]);
   return [draft, setDraft] as const;
 }
 

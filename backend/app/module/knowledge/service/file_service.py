@@ -766,7 +766,8 @@ class FileService:
             sections.append("## Visible text\n" + text.strip())
         if tables:
             sections.append(
-                "## Tables\n" + "\n\n".join(table.strip() for table in tables if table.strip())
+                "## Tables\n"
+                + "\n\n".join(table.strip() for table in tables if table.strip())
             )
         if description.strip():
             sections.append("## Visual description\n" + description.strip())
@@ -791,7 +792,9 @@ class FileService:
         source: BinarySource,
     ) -> tuple[str, str | None, list[str], str, RenderedVisionPrompt]:
         """Render up to N PDF pages and extract text, tables, and a layout note."""
-        text, summary, tags, document_type, rendered, _pieces = await self._vision_pdf_pages(source)
+        text, summary, tags, document_type, rendered, _pieces = await self._vision_pdf_pages(
+            source
+        )
         return text, summary, tags, document_type, rendered
 
     async def _vision_pdf_pages(
@@ -826,7 +829,9 @@ class FileService:
                 self.progress_tracker.begin(PHASE_PARSING, len(pages), "page")
             for number, page in enumerate(pages, start=1):
                 if not await self._vision_allowed():
-                    logger.warning("Vision extraction stopped: chat usage allowance exhausted")
+                    logger.warning(
+                        "Vision extraction stopped: chat usage allowance exhausted"
+                    )
                     break
                 vision = await self.vision_extractor.extract(
                     page,
@@ -946,7 +951,9 @@ class FileService:
         if notes_frame is None:
             return []
         return [
-            paragraph.text.strip() for paragraph in notes_frame.paragraphs if paragraph.text.strip()
+            paragraph.text.strip()
+            for paragraph in notes_frame.paragraphs
+            if paragraph.text.strip()
         ]
 
     @staticmethod
@@ -1029,7 +1036,9 @@ class FileService:
         document_type = default_document_type
         for data, mime_type in images[: self.vision_max_pages]:
             if not await self._vision_allowed():
-                logger.warning("Vision extraction stopped: chat usage allowance exhausted")
+                logger.warning(
+                    "Vision extraction stopped: chat usage allowance exhausted"
+                )
                 break
             vision = await self.vision_extractor.extract(
                 data,
@@ -1189,7 +1198,9 @@ class FileService:
                 file_name_value=file_name_value,
                 document_type="docx",
             )
-            needs_vision = force_vision or not analysis.has_meaningful_text or analysis.use_vision
+            needs_vision = (
+                force_vision or not analysis.has_meaningful_text or analysis.use_vision
+            )
             if needs_vision and self.vision_extractor.configured:
                 images = await self._run_cpu(self._docx_images, source)
                 if images:
@@ -1236,7 +1247,9 @@ class FileService:
                 file_name_value=file_name_value,
                 document_type="pptx",
             )
-            needs_vision = force_vision or not analysis.has_meaningful_text or analysis.use_vision
+            needs_vision = (
+                force_vision or not analysis.has_meaningful_text or analysis.use_vision
+            )
             if needs_vision and self.vision_extractor.configured:
                 images = await self._run_cpu(self._pptx_images, source)
                 if images:
@@ -1301,14 +1314,11 @@ class FileService:
                 system_prompt=rendered.system_prompt,
                 mode="image",
             )
-            text = (
-                self._compose_vision_text(
-                    text=vision.text,
-                    tables=vision.tables,
-                    description=vision.description,
-                )
-                or vision.caption.strip()
-            )
+            text = self._compose_vision_text(
+                text=vision.text,
+                tables=vision.tables,
+                description=vision.description,
+            ) or vision.caption.strip()
             if not text:
                 raise EmptyContentError()
             return ExtractedDocument(
@@ -1721,7 +1731,9 @@ class FileService:
         if file.is_current:
             return await self._file_schema(file)
 
-        existing = await self.file_repository.get_current_by_path_for_update(file.raw_file_path)
+        existing = await self.file_repository.get_current_by_path_for_update(
+            file.raw_file_path
+        )
         if expected_current_file_id is not None and (
             existing is None or existing.id != expected_current_file_id
         ):
@@ -2112,12 +2124,12 @@ class FileService:
         # over-long descendant fails without a partially renamed subtree.
         folder_updates: list[tuple[FolderModel, str]] = []
         for folder in sorted(folders, key=lambda item: item.depth):
-            new_path = f"{target_path}{folder.path[len(source_path) :]}"
+            new_path = f"{target_path}{folder.path[len(source_path):]}"
             self._check_path_length(new_path)
             folder_updates.append((folder, new_path))
         file_updates: list[tuple[FileModel, str]] = []
         for file in files:
-            new_path = f"{target_path}{file.raw_file_path[len(source_path) :]}"
+            new_path = f"{target_path}{file.raw_file_path[len(source_path):]}"
             self._check_path_length(new_path)
             file_updates.append((file, new_path))
 
@@ -2172,7 +2184,7 @@ class FileService:
         try:
             target_parent = await self._ensure_folder_chain(parent_directory(target_path))
             for old_folder in sorted(folders, key=lambda item: item.depth):
-                new_path = f"{target_path}{old_folder.path[len(source.path) :]}"
+                new_path = f"{target_path}{old_folder.path[len(source.path):]}"
                 self._check_path_length(new_path)
                 if old_folder.id == source.id:
                     parent = target_parent
@@ -2195,7 +2207,7 @@ class FileService:
             # Sorting by path keeps row insertion order deterministic even
             # though the source rows arrive in database order.
             for old_file in sorted(files, key=lambda item: item.raw_file_path):
-                new_path = f"{target_path}{old_file.raw_file_path[len(source.path) :]}"
+                new_path = f"{target_path}{old_file.raw_file_path[len(source.path):]}"
                 self._check_path_length(new_path)
                 if old_file.storage_key is not None:
                     # Stream the original into its copy one chunk at a time.
@@ -2537,7 +2549,9 @@ class FileService:
         """
         terms = parse_grep_terms(query)
         if not terms:
-            raise InvalidChunkWindowError("grep needs at least one term of two or more characters.")
+            raise InvalidChunkWindowError(
+                "grep needs at least one term of two or more characters."
+            )
         file = await self.file_repository.get_by_id(file_id)
         if file is None:
             raise FileRecordNotFoundError(file_id)
@@ -2547,7 +2561,10 @@ class FileService:
             terms,
             limit=limit + 1,
         )
-        hits = [_grep_hit_schema(row, terms, snippet_chars) for row in rows[:limit]]
+        hits = [
+            _grep_hit_schema(row, terms, snippet_chars)
+            for row in rows[:limit]
+        ]
         return FileGrepSchema(
             file_id=file.id,
             raw_file_path=file.raw_file_path,

@@ -2,6 +2,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  isArchiveViewQueryKey,
   isTrashQueryKey,
   middleTruncatePath,
   normalizeTrashPath,
@@ -67,6 +68,10 @@ describe("trash paths", () => {
     expect(isTrashQueryKey(["/api/v1/trash", { view: "recent" }])).toBe(true);
     expect(isTrashQueryKey(["/api/v1/trash/totals"])).toBe(true);
     expect(isTrashQueryKey(["/api/v1/paths"])).toBe(false);
+    expect(isArchiveViewQueryKey(["/api/v1/files/12"])).toBe(true);
+    expect(isArchiveViewQueryKey(["/api/v1/files/12/chunks/0"])).toBe(true);
+    expect(isArchiveViewQueryKey(["/api/v1/paths", { path: "/" }])).toBe(true);
+    expect(isArchiveViewQueryKey(["/api/v1/trash"])).toBe(false);
   });
 });
 
@@ -86,6 +91,7 @@ describe("restore wording", () => {
       key: "trash.toast.restored",
       values: { folder: "/Notes", name: "a.txt" },
       foldersRecreated: true,
+      renamed: false,
     });
     const renamed = restoreMessage(
       {
@@ -103,5 +109,36 @@ describe("restore wording", () => {
       name: "a.txt",
       newName: "a (restored).txt",
     });
+  });
+
+  test("a folder merges into its place and counts renamed files", () => {
+    const merged = restoreMessage(
+      {
+        kind: "folder",
+        name: "Album",
+        original_path: "/Album",
+        restored_path: "/Album",
+        renamed: true,
+        renamed_files: 2,
+        folders_recreated: false,
+      },
+      "File library",
+    );
+    expect(merged.key).toBe("trash.toast.restoredMerged");
+    expect(merged.values).toEqual({ folder: "File library", name: "Album", count: "2" });
+    expect(merged.renamed).toBe(true);
+    const clean = restoreMessage(
+      {
+        kind: "folder",
+        name: "Album",
+        original_path: "/Album",
+        restored_path: "/Album",
+        renamed: false,
+        renamed_files: 0,
+        folders_recreated: false,
+      },
+      "File library",
+    );
+    expect(clean.key).toBe("trash.toast.restored");
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "../../component/Button";
@@ -9,12 +9,15 @@ import { emptyTrash, getTrashTotals } from "../../generated-apis-types/trash/tra
 import type { TrashTotalsSchema } from "../../generated-apis-types/schemas";
 import { useApiErrorMessage, useI18n } from "../../i18n";
 import { formatBytes } from "../../../lib/format";
+import { ApiError } from "../../../apis/fetch-client";
 import { invalidateArchiveViews, invalidateTrash } from "../hook/useTrashRestore";
 
 /**
  * Empty the whole paper basket forever. The numbers are fetched fresh when the
- * dialog opens, and the request carries that snapshot's newest entry id, so
- * anything set aside while the dialog is open is kept, never erased unseen.
+ * dialog opens, and the request carries that snapshot (the newest deletion time
+ * and the entry count), so anything set aside while the dialog is open is kept.
+ * When the server finds more entries than the person confirmed, nothing is
+ * erased: the dialog reloads the numbers and asks again.
  */
 export function EmptyBasketDialog({
   onClose,
@@ -32,6 +35,12 @@ export function EmptyBasketDialog({
   const [acknowledged, setAcknowledged] = useState(false);
   const [pending, setPending] = useState(false);
   const [submitError, setSubmitError] = useState<unknown>(null);
+
+  const reloadTotals = useCallback(() => {
+    void getTrashTotals()
+      .then(setTotals)
+      .catch((error: unknown) => setLoadError(error));
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -58,7 +67,14 @@ export function EmptyBasketDialog({
     setPending(true);
     setSubmitError(null);
     try {
-      const result = await emptyTrash({ up_to_entry_id: totals.max_entry_id ?? 0 });
+      if (!totals.newest_deleted_at) {
+        onEmptied();
+        return;
+      }
+      const result = await emptyTrash({
+        deleted_through: totals.newest_deleted_at,
+        expected_entries: totals.entries,
+      });
       toast.success(t("trash.toast.emptied", { count: formatNumber(result.deleted_entries) }));
       if (result.remaining_entries > 0) {
         toast.info(
@@ -71,6 +87,11 @@ export function EmptyBasketDialog({
     } catch (error) {
       setSubmitError(error);
       setPending(false);
+      if (error instanceof ApiError && error.code === "trash_changed") {
+        setAcknowledged(false);
+        setTotals(null);
+        reloadTotals();
+      }
     }
   };
 

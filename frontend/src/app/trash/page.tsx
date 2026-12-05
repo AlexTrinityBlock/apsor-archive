@@ -24,6 +24,7 @@ import {
   TrashInsideFolderRow,
   TrashLocationRow,
 } from "./component/TrashRows";
+import { TrashCrumbTrail } from "./component/TrashCrumbTrail";
 import { useFocusEntry, useSearchDraft } from "./hook/useTrashPageUrl";
 import { restoreKey, useTrashRestore, type TrashRestoreState } from "./hook/useTrashRestore";
 import {
@@ -36,6 +37,9 @@ import {
   type TrashView,
 } from "./trash-rules";
 import "./trash.css";
+
+/** How many pages "Show where it was" loads while looking for its entry. */
+const FOCUS_PAGE_LIMIT = 40;
 
 function storedView(): TrashView {
   try {
@@ -217,11 +221,32 @@ function BasketList({ state }: { readonly state: TrashUrlState }) {
   const entries = pages.flatMap((page) => page.entries);
   const levelEmpty = list.isSuccess && locations.length === 0 && entries.length === 0;
 
-  useFocusEntry(
+  const focusLoaded = entries.some((entry) => entry.id === state.focus);
+  useFocusEntry(state.focus, focusLoaded, setParams);
+
+  // "Show where it was" may point past the first 50: load pages until the
+  // entry is there (or the list ends), so it can be scrolled to and marked.
+  const { fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError } = list;
+  useEffect(() => {
+    if (
+      state.focus !== null &&
+      !focusLoaded &&
+      hasNextPage &&
+      !isFetchingNextPage &&
+      !isFetchNextPageError &&
+      pages.length < FOCUS_PAGE_LIMIT
+    ) {
+      void fetchNextPage();
+    }
+  }, [
+    fetchNextPage,
+    focusLoaded,
+    hasNextPage,
+    isFetchNextPageError,
+    isFetchingNextPage,
+    pages.length,
     state.focus,
-    entries.some((entry) => entry.id === state.focus),
-    setParams,
-  );
+  ]);
 
   // After the last item at a level is restored, step up one level.
   useEffect(() => {
@@ -246,7 +271,7 @@ function BasketList({ state }: { readonly state: TrashUrlState }) {
               entry={entry}
               showLocation={state.view === "recent"}
               highlighted={state.focus === entry.id}
-              pending={restore.pendingKey === key}
+              pending={restore.pendingKeys.has(key)}
               error={restore.errors[key]}
               onRestore={() =>
                 void restore.restore({ kind: "entry", id: entry.id, name: entry.name })
@@ -280,32 +305,17 @@ function TrashCrumbsNav({ location }: { readonly location: string }) {
   const { t } = useI18n();
   const crumbs = trashCrumbs(location);
   return (
-    <nav className="trash-crumbs" aria-label={t("trash.crumb.aria")}>
-      <ol>
-        <li>
-          {crumbs.length === 0 ? (
-            <span aria-current="page">{t("trash.crumb.root")}</span>
-          ) : (
-            <Link to={trashUrl({ view: "location" })}>{t("trash.crumb.root")}</Link>
-          )}
-        </li>
-        {crumbs.map((crumb, index) => (
-          <li
-            key={crumb.path}
-            className={
-              index > 0 && index < crumbs.length - 1 ? "trash-crumbs__middle" : undefined
-            }
-          >
-            <Icon name="chevron-right" size={12} aria-hidden="true" />
-            {index === crumbs.length - 1 ? (
-              <span aria-current="page">{crumb.name}</span>
-            ) : (
-              <Link to={trashUrl({ view: "location", location: crumb.path })}>{crumb.name}</Link>
-            )}
-          </li>
-        ))}
-      </ol>
-    </nav>
+    <TrashCrumbTrail
+      root={
+        crumbs.length === 0 ? (
+          <span aria-current="page">{t("trash.crumb.root")}</span>
+        ) : (
+          <Link to={trashUrl({ view: "location" })}>{t("trash.crumb.root")}</Link>
+        )
+      }
+      crumbs={crumbs}
+      href={(path) => trashUrl({ view: "location", location: path })}
+    />
   );
 }
 
@@ -325,7 +335,7 @@ function SearchHitRow({
         entry={hit.entry}
         showLocation
         query={query}
-        pending={restore.pendingKey === key}
+        pending={restore.pendingKeys.has(key)}
         error={restore.errors[key]}
         onRestore={() =>
           void restore.restore({ kind: "entry", id: hit.entry.id, name: hit.entry.name })
@@ -346,7 +356,7 @@ function SearchHitRow({
         }}
         query={query}
         insideName={hit.entry.name}
-        pending={restore.pendingKey === key}
+        pending={restore.pendingKeys.has(key)}
         error={restore.errors[key]}
         onRestore={() => void restore.restore({ kind: "file", id: fileId, name: hit.name })}
       />
@@ -383,6 +393,14 @@ function SearchResults({
       <p className="visually-hidden" aria-live="polite">
         {t("trash.search.count", { count: formatNumber(hits.length) })}
       </p>
+      {search.data?.truncated ? (
+        <p className="trash-note" role="status">
+          <Icon name="info" size={14} />
+          <span>
+            {t("trash.search.truncated", { count: formatNumber(hits.length) })}
+          </span>
+        </p>
+      ) : null}
       {hits.length === 0 ? (
         <div className="trash-no-match">
           <p>{t("trash.search.none", { q: query })}</p>

@@ -250,9 +250,9 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # original location one level at a time (list), finds deleted names (search),
 # and restores a deleted folder (F<id>) or a deleted file id (restore),
 # reporting where it landed. It needs no approval: nothing is erased, and only
-# the person can delete forever, in the paper basket. Conversations frozen
-# earlier never list it, and a call they send anyway is refused
-# (trash_offered).
+# the person can delete forever, in the paper basket. Tools are always the
+# latest for every conversation, so trash is offered whatever tools version a
+# conversation was frozen on; v34 is a label for this tool set.
 TOOLS_VERSION = "archive-tools-v34"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
@@ -275,8 +275,7 @@ TEXT_EDIT_TOOLS_VERSION = 32
 # The first tools version that offers mcp_tools and mcp_call.
 MCP_TOOLS_VERSION = 33
 MCP_TOOL_NAMES = frozenset({"mcp_tools", "mcp_call"})
-# The first tools version that offers trash (the paper basket).
-TRASH_TOOLS_VERSION = 34
+# The paper basket tool, offered to every conversation (no version gate).
 TRASH_TOOL_NAME = "trash"
 # search_knowledge's per-kind default before archive-tools-v28, and still the
 # default for memories and summaries.
@@ -399,19 +398,6 @@ def mcp_offered(tools_version: str | None) -> bool:
         return True
     number = _tools_version_number(tools_version)
     return number is not None and number >= MCP_TOOLS_VERSION
-
-
-def trash_offered(tools_version: str | None) -> bool:
-    """Return whether trash may run at ``tools_version``.
-
-    A conversation frozen earlier never listed it, so a call it sends anyway is
-    refused. ``None`` or an empty version (a direct call) is the current
-    behaviour.
-    """
-    if not tools_version:
-        return True
-    number = _tools_version_number(tools_version)
-    return number is not None and number >= TRASH_TOOLS_VERSION
 
 
 def tool_status_explained(prompt_version: str | None) -> bool:
@@ -683,9 +669,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "optionally below path, including files inside deleted folders. "
             'action "restore" with id brings back a deleted folder (F7) with '
             "everything still in it, a deleted file, or one file out of a deleted "
-            "folder, to where it was; if that place is taken it comes back as "
+            "folder, to where it was. A folder merges into a folder already at "
+            "its path; only a file whose path is taken comes back as "
             '"name (restored).ext" beside it, and missing folders are recreated. '
-            "The result says where it landed."
+            "The result says where it landed and how many files were renamed."
         ),
         args_model=TrashArgs,
         required_fields=("action",),

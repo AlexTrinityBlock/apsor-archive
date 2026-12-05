@@ -33,13 +33,19 @@ export interface TrashStepItem {
 export interface TrashStepContent {
   readonly action: TrashAction;
   readonly items: readonly TrashStepItem[];
-  /** Entries a delete made, items a list showed, or matches a search found. */
+  /**
+   * Entries a delete made, rows a list showed (locations included), or
+   * matches a search found. "+N more" is this minus the items shown.
+   */
   readonly count: number;
   readonly query: string | null;
   readonly path: string | null;
   readonly restoredPath: string | null;
   readonly restoredName: string | null;
   readonly renamed: boolean;
+  /** A folder merged into one already at its path; some files may be renamed. */
+  readonly merged: boolean;
+  readonly renamedFiles: number;
   readonly fileId: number | null;
 }
 
@@ -88,8 +94,9 @@ export function readTrashStep(
   const action = readAction(data?.action) ?? readAction(args?.action) ?? "list";
   const items = readItems(action === "search" ? data?.hits : data?.entries);
   const restoredPath = stringValue(data?.restored_path);
-  const count =
-    numberValue(data?.entry_count) ?? numberValue(data?.count) ?? items.length;
+  const base = numberValue(data?.entry_count) ?? numberValue(data?.count) ?? items.length;
+  const locations = action === "list" ? (numberValue(data?.location_count) ?? 0) : 0;
+  const count = Math.max(base + locations, items.length);
   return {
     action,
     items,
@@ -99,6 +106,11 @@ export function readTrashStep(
     restoredPath,
     restoredName: stringValue(data?.name),
     renamed: data?.renamed === true,
+    merged:
+      data?.kind === "folder" &&
+      restoredPath !== null &&
+      restoredPath === stringValue(data?.original_path),
+    renamedFiles: numberValue(data?.renamed_files) ?? 0,
     fileId: numberValue(data?.file_id),
   };
 }
@@ -148,16 +160,35 @@ export function trashStepBadge(
   return { key: "chat.trashStep.badgeLooked", tone: "neutral" };
 }
 
+/** The basket at one original location with one entry scrolled to and marked. */
+function focusedLocationLink(parent: string, entryId: number): string {
+  const params = new URLSearchParams({ view: "location" });
+  if (parent && parent !== "/") {
+    params.set("loc", parent);
+  }
+  params.set("focus", String(entryId));
+  return `/trash?${params.toString()}`;
+}
+
 /** Where the card's link goes: the basket (focused or searched) or the restored item. */
 export function trashStepLink(content: TrashStepContent): string {
   if (content.action === "delete") {
     const [only] = content.items;
-    return content.count === 1 && only?.entryId
-      ? `/trash?focus=${only.entryId}`
-      : "/trash?view=recent";
+    if (content.count === 1 && only?.entryId) {
+      return focusedLocationLink(only.parent, only.entryId);
+    }
+    return only?.entryId ? `/trash?view=recent&focus=${only.entryId}` : "/trash?view=recent";
   }
   if (content.action === "search" && content.query) {
     return `/trash?q=${encodeURIComponent(content.query)}`;
   }
+  if (content.action === "list" && content.path && content.path !== "/") {
+    return `/trash?${new URLSearchParams({ view: "location", loc: content.path }).toString()}`;
+  }
   return "/trash";
+}
+
+/** Whether a finished call changed the basket and the Library (and their caches). */
+export function trashStepChangesArchive(content: TrashStepContent, state: TrashStepState): boolean {
+  return state === "done" && (content.action === "delete" || content.action === "restore");
 }

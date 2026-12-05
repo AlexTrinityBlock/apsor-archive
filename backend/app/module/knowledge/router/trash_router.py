@@ -123,5 +123,5 @@ async def empty_trash(
     payload: TrashEmptySchema,
     purge_service: TrashPurgeService = Depends(get_trash_purge_service),
 ) -> TrashPurgeResultSchema:
-    """Erase every entry up to ``up_to_entry_id``; later arrivals are kept."""
-    return await purge_service.empty(payload.up_to_entry_id)
+    """Erase every entry deleted up to ``deleted_through``; later arrivals are kept."""
+    return await purge_service.empty(payload.deleted_through, payload.expected_entries)

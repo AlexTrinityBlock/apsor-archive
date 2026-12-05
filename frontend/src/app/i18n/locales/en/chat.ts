@@ -318,6 +318,7 @@ export const chat = {
     restoring: "Restoring from the paper basket…",
     restored: "Restored from the paper basket",
     backIn: "Back in {folder}",
+    merged: "Back in {folder}, together with what was there; {count} files with taken names came back with “(restored)” in their names.",
     renamed: "Its place was taken, so it is now “{newName}” in {folder}.",
     looking: "Looking in the paper basket…",
     looked: "Looked in the paper basket",

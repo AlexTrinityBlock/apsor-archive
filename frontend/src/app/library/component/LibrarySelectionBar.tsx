@@ -260,7 +260,7 @@ export function LibrarySelectionBar({
           onClick={onMoveSelected}
         />
         <BarAction
-          icon="trash"
+          icon="paperBasket"
           label={t("library.selection.deleteSelected")}
           disabled={nothingSelected}
           danger

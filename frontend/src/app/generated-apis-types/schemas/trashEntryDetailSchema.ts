@@ -14,6 +14,8 @@ import type { TrashInsideFolderSchema } from './trashInsideFolderSchema';
 export interface TrashEntryDetailSchema {
   entry: TrashEntrySchema;
   files: TrashInsideFileSchema[];
+  /** More files sit at this level than are listed (500 per level). */
+  files_truncated?: boolean;
   folders: TrashInsideFolderSchema[];
   /** The level shown, relative to the entry root ('/'). */
   path: string;

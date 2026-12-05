@@ -62,6 +62,7 @@ from app.module.knowledge.exception.domain_error import (
     TextEditTooLargeError,
     TextEditUnsupportedTypeError,
     TooManyChunksError,
+    TrashChangedError,
     TrashEntryBusyError,
     TrashEntryNotFoundError,
     TrashFileNotFoundError,
@@ -122,6 +123,7 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(TrashFileNotFoundError, 404, "trash_file_not_found")
     ExceptionRegistry.register(TrashEntryBusyError, 409, "trash_entry_busy")
     ExceptionRegistry.register(TrashRestoreConflictError, 409, "trash_restore_conflict")
+    ExceptionRegistry.register(TrashChangedError, 409, "trash_changed")
     ExceptionRegistry.register(InvalidTrashRequestError, 422, "invalid_trash_request")
     ExceptionRegistry.register(FolderCopyTooLargeError, 422, "folder_copy_too_large")
     ExceptionRegistry.register(IngestJobNotFoundError, 404, "ingest_job_not_found")

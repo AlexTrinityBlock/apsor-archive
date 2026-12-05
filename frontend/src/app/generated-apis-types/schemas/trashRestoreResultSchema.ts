@@ -20,8 +20,10 @@ export interface TrashRestoreResultSchema {
   kind: TrashRestoreResultSchemaKind;
   name: string;
   original_path: string;
-  /** The original path was taken, so a new name was used. */
+  /** A file's original path was taken, so a new name was used. A folder is merged into an existing folder at its path; then this says whether any of its files had to be renamed. */
   renamed: boolean;
+  /** How many restored files came back under a '(restored)' name. */
+  renamed_files?: number;
   restored_files: number;
   restored_path: string;
 }

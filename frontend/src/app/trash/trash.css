@@ -68,6 +68,21 @@
   text-underline-offset: 3px;
 }
 
+.trash-crumbs__ellipsis {
+  display: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.trash-crumbs__ellipsis button {
+  padding: 0 4px;
+  color: var(--mono-l2);
+  font: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
 .trash-crumbs [aria-current="page"] {
   color: var(--mono-ink);
   font-weight: 600;
@@ -411,8 +426,12 @@
   .trash-toolbar__row .trash-totals,
   .trash-row__action-label,
   .trash-row__by-full,
-  .trash-crumbs__middle {
+  .trash-crumbs:not(.is-expanded) .trash-crumbs__middle {
     display: none;
+  }
+
+  .trash-crumbs:not(.is-expanded) .trash-crumbs__ellipsis {
+    display: inline-flex;
   }
 
   .trash-row__by-short,
@@ -453,5 +472,21 @@
     min-width: 44px;
     min-height: 44px;
     justify-content: center;
+  }
+
+  /* Every tappable target on a phone is at least 44px. */
+  .trash-row__conversation,
+  .trash-crumbs a,
+  .trash-crumbs__ellipsis button,
+  .trash-text-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .trash-row__conversation {
+    margin-left: 0;
   }
 }

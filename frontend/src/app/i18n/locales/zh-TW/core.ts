@@ -652,6 +652,7 @@ export const core = {
     trash_file_not_found: "這個檔案已不在紙簍裡。",
     trash_entry_busy: "這個項目仍在處理中，請稍後再試。",
     trash_restore_conflict: "找不到可用的名稱來還原它。請先重新命名目前的項目再試一次。",
+    trash_changed: "這段時間紙簍有了變動。請看看新的數字，再確認一次。",
     invalid_trash_request: "這個項目無法移到紙簍。",
     invalid_request: "請求內容無效。請檢查欄位後再試一次。",
     unauthorized: "工作階段已過期。請重新登入以繼續。",

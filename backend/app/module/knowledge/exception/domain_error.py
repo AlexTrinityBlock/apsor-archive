@@ -549,6 +549,13 @@ class TrashRestoreConflictError(KnowledgeError):
         super().__init__(f"No free name was found to restore {path}.")
 
 
+class TrashChangedError(KnowledgeError):
+    def __init__(self) -> None:
+        super().__init__(
+            "The paper basket changed since the confirmation opened; review it and try again."
+        )
+
+
 class InvalidTrashRequestError(KnowledgeError):
     def __init__(self, detail: str) -> None:
         super().__init__(detail)

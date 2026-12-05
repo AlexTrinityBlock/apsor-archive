@@ -675,6 +675,7 @@ export const core = {
     trash_file_not_found: "This file is no longer in the paper basket.",
     trash_entry_busy: "This item is still being processed. Try again in a moment.",
     trash_restore_conflict: "There was no free name to restore it under. Rename what is there now and try again.",
+    trash_changed: "The paper basket changed while this was open. Check the new numbers and confirm again.",
     invalid_trash_request: "That cannot be moved to the paper basket.",
     invalid_request: "The request was not valid. Check the values and try again.",
     unauthorized: "Your session has expired. Sign in to continue.",

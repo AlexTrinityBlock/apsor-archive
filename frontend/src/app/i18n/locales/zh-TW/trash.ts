@@ -19,6 +19,7 @@ export const trash = {
     none: "紙簍裡沒有名為「{q}」的東西。",
     hint: "搜尋只比對檔案與資料夾名稱。",
     clear: "清除搜尋",
+    truncated: "只顯示前 {count} 筆符合的項目。多輸入一些名稱來縮小搜尋範圍。",
   },
   view: {
     label: "檢視",
@@ -28,6 +29,7 @@ export const trash = {
   crumb: {
     aria: "紙簍中的位置",
     root: "所有位置",
+    showAll: "顯示完整路徑",
   },
   location: {
     countOne: "這裡有 {count} 個項目被放到一旁",
@@ -69,13 +71,15 @@ export const trash = {
     back: "回到紙簍",
     deletedFolder: "已刪除的資料夾",
     partialHint:
-      "還原單一檔案時，它會回到自己原本的位置；資料夾的其餘內容仍留在這裡。",
+      "還原單一檔案，它會回到自己原本的位置；其餘的留在這裡，之後還原時會回到同一個資料夾。",
     gone: "這個項目已不在紙簍裡，可能已被還原或永久刪除。",
     allRestored: "「{name}」裡的所有內容都已還原。",
     loading: "正在打開資料夾…",
     listLabel: "{name} 的內容",
     openFolder: "打開 {name}，{files}",
     emptyLevel: "這一層已經沒有東西了。",
+    levelGone: "那個資料夾不在這個已刪除的資料夾裡，所以從最上層打開。",
+    filesTruncated: "這一層只列出前 {count} 個檔案。可以還原整個資料夾，或用名稱搜尋找到單一檔案。",
   },
   empty: {
     title: "紙簍是空的",
@@ -85,6 +89,8 @@ export const trash = {
   toast: {
     restored: "「{name}」已回到 {folder}。",
     restoredRenamed: "{folder} 裡已經有「{name}」，所以它以「{newName}」的名稱回來了。",
+    restoredMerged:
+      "「{name}」已回到 {folder}，和原本就在那裡的內容放在一起。有 {count} 個檔案因名稱已被使用，以加上「(restored)」的名稱回來。",
     foldersRecreated: "已重新建立缺少的資料夾。",
     open: "打開",
     deletedForever: "「{name}」已永久刪除。",

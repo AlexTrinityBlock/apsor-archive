@@ -1,6 +1,9 @@
 """The paper basket: soft-deleted files and folders, restore, and permanent deletion."""
 
+import asyncio
 from collections.abc import Callable
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -13,7 +16,6 @@ from app.module.agent.domain.tool_catalog import (
     TOOL_SPECS,
     TOOLS_VERSION,
     tool_catalog,
-    trash_offered,
 )
 from app.module.agent.service.tool_registry import AgentToolRegistry
 from app.module.agent.test.fake_chat_generator import (
@@ -21,6 +23,7 @@ from app.module.agent.test.fake_chat_generator import (
     text_result,
     tool_call_result,
 )
+from app.module.knowledge.domain.path_domain import MAX_PATH_LENGTH
 from app.module.knowledge.domain.trash_domain import (
     child_segment,
     parse_trash_ref,
@@ -28,6 +31,9 @@ from app.module.knowledge.domain.trash_domain import (
     restore_candidates,
     restored_name,
 )
+from app.module.knowledge.schema.trash_schema import TrashSearchSchema
+from app.module.knowledge.service import trash_service
+from app.module.knowledge.service.trash_service import TrashService
 from tests.conftest import UserClient, rls_connection
 from tests.helpers import create_text
 
@@ -88,6 +94,22 @@ def test_restored_names_keep_the_extension_and_count_up() -> None:
         "/a/b (restored).txt",
         "/a/b (restored 2).txt",
     ]
+
+
+def test_restored_names_are_shortened_to_fit_the_path_limit() -> None:
+    parent = "/" + "p" * 900
+    name = "n" * (MAX_PATH_LENGTH - len(parent) - 1 - len(".txt")) + ".txt"
+    path = f"{parent}/{name}"
+    assert len(path) == MAX_PATH_LENGTH
+    candidates = list(restore_candidates(path, suffix=".txt"))
+    assert candidates[0] == path
+    assert all(len(candidate) <= MAX_PATH_LENGTH for candidate in candidates)
+    assert candidates[1].endswith(" (restored).txt") and candidates[1].startswith(parent + "/n")
+    assert candidates[2].endswith(" (restored 2).txt")
+    # No room left for even one character of the stem: only the original path.
+    # The folder leaves 14 characters: " (restored)" and ".txt" alone need 15.
+    crowded = "/" + "q" * (MAX_PATH_LENGTH - 16) + "/abc.txt"
+    assert list(restore_candidates(crowded, suffix=".txt")) == [crowded]
 
 
 def test_basket_references_and_path_math() -> None:
@@ -173,6 +195,24 @@ def test_a_deleted_folder_is_one_browsable_entry(client: TestClient) -> None:
     assert missing.status_code == 404
 
 
+def test_folder_delete_treats_like_wildcards_literally(client: TestClient) -> None:
+    _text(client, "/my_docs/a.txt", "a")
+    _text(client, "/my-docs/sub/b.txt", "b")
+    _text(client, "/100%/c.txt", "c")
+    _text(client, "/1000/sub/d.txt", "d")
+
+    first = _delete_folder(client, "/my_docs")
+    second = _delete_folder(client, "/100%")
+
+    paths = _paths(client)
+    assert {"/my-docs", "/my-docs/sub", "/my-docs/sub/b.txt"} <= paths
+    assert {"/1000", "/1000/sub", "/1000/sub/d.txt"} <= paths
+    assert not {p for p in paths if p.startswith(("/my_docs", "/100%"))}
+    for entry_id in (first, second):
+        entry = client.get(f"{TRASH}/entries/{entry_id}").json()["entry"]
+        assert entry["file_count"] == 1 and entry["folder_count"] == 0
+
+
 def test_search_matches_names_only_case_insensitively(client: TestClient) -> None:
     _text(client, "/Trip/Invoice-March.txt", "nothing about the name")
     _text(client, "/Trip/notes/plan.txt", "invoice inside the content only")
@@ -197,6 +237,30 @@ def test_search_matches_names_only_case_insensitively(client: TestClient) -> Non
     assert [hit["name"] for hit in literal["hits"]] == ["100%_done.txt"]
     scoped = client.get(f"{TRASH}/search", params={"q": "invoice", "path": "/Trip"}).json()
     assert [hit["name"] for hit in scoped["hits"]] == ["Invoice-March.txt"]
+    # A subfolder match obeys the path filter too.
+    inside = client.get(f"{TRASH}/search", params={"q": "notes", "path": "/Trip"}).json()
+    assert [hit["original_path"] for hit in inside["hits"]] == ["/Trip/notes"]
+    outside = client.get(f"{TRASH}/search", params={"q": "notes", "path": "/Other"}).json()
+    assert outside["hits"] == [] and outside["truncated"] is False
+
+
+def test_subfolder_search_filters_before_the_limit_and_reports_truncation(
+    client: TestClient,
+) -> None:
+    for index in range(101):
+        assert (
+            client.post("/api/v1/folders", json={"path": f"/Many/dir-{index}"}).status_code == 201
+        )
+    client.post("/api/v1/folders", json={"path": "/Few/dir-only"})
+    _delete_folder(client, "/Many")
+    _delete_folder(client, "/Few")
+
+    everything = client.get(f"{TRASH}/search", params={"q": "dir"}).json()
+    assert len(everything["hits"]) == 100 and everything["truncated"] is True
+    # The newer entry's 101 rows no longer crowd out the older one's match.
+    few = client.get(f"{TRASH}/search", params={"q": "dir", "path": "/Few"}).json()
+    assert [hit["original_path"] for hit in few["hits"]] == ["/Few/dir-only"]
+    assert few["truncated"] is False
 
 
 # --- restore -----------------------------------------------------------------------
@@ -235,23 +299,81 @@ def test_restore_into_a_taken_path_uses_a_restored_name(client: TestClient) -> N
     assert {"/a.txt", "/a (restored).txt", "/b (restored 2).txt"} <= _paths(client)
 
 
-def test_folder_restore_recreates_the_tree_and_renames_on_conflict(client: TestClient) -> None:
+def test_folder_restore_merges_into_an_existing_folder(client: TestClient) -> None:
     _text(client, "/Box/one.txt", "1")
     _text(client, "/Box/sub/two.txt", "2")
     client.post("/api/v1/folders", json={"path": "/Box/empty"})
     entry_id = _delete_folder(client, "/Box")
-    client.post("/api/v1/folders", json={"path": "/Box"})
+    _text(client, "/Box/one.txt", "a new one")
+    _text(client, "/Box/three.txt", "3")
 
     body = client.post(f"{TRASH}/entries/{entry_id}/restore").json()
-    assert body["kind"] == "folder" and body["restored_path"] == "/Box (restored)"
-    assert body["renamed"] is True and body["restored_files"] == 2
+    assert body["kind"] == "folder" and body["restored_path"] == "/Box"
+    assert body["restored_files"] == 2 and body["renamed_files"] == 1
+    assert body["renamed"] is True
     paths = _paths(client)
     assert {
-        "/Box (restored)/one.txt",
-        "/Box (restored)/sub/two.txt",
-        "/Box (restored)/empty",
-        "/Box (restored)/sub",
+        "/Box/one.txt",
+        "/Box/one (restored).txt",
+        "/Box/three.txt",
+        "/Box/sub/two.txt",
+        "/Box/empty",
     } <= paths
+    assert not {p for p in paths if p.startswith("/Box (restored)")}
+
+
+def test_folder_restore_renames_only_when_a_file_holds_its_path(client: TestClient) -> None:
+    _text(client, "/Crate/one.txt", "1")
+    entry_id = _delete_folder(client, "/Crate")
+    _text(client, "/Crate", "a file named like the folder")
+
+    body = client.post(f"{TRASH}/entries/{entry_id}/restore").json()
+    assert body["restored_path"] == "/Crate (restored)" and body["renamed"] is True
+    assert "/Crate (restored)/one.txt" in _paths(client)
+
+
+def test_a_long_restored_name_is_shortened_to_fit(client: TestClient) -> None:
+    parent = "/" + "L" * 900
+    name = "n" * (MAX_PATH_LENGTH - len(parent) - 1 - len(".txt")) + ".txt"
+    path = f"{parent}/{name}"
+    entry_id = _delete_file(client, _file_id(_text(client, path, "long")))
+    _text(client, path, "the path is taken again")
+
+    response = client.post(f"{TRASH}/entries/{entry_id}/restore")
+    assert response.status_code == 200, response.text
+    restored = response.json()["restored_path"]
+    assert len(restored) <= MAX_PATH_LENGTH and restored.endswith(" (restored).txt")
+    assert restored in _paths(client, parent)
+
+
+def test_a_path_taken_concurrently_moves_on_to_the_next_name(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry_id = _delete_file(client, _file_id(_text(client, "/race.txt", "first")))
+    _text(client, "/race.txt", "second")
+
+    async def never_occupied(self: TrashService, path: str) -> bool:
+        return False
+
+    # The pre-check misses the taken path, as if an upload committed after it.
+    monkeypatch.setattr(TrashService, "_is_occupied", never_occupied)
+    response = client.post(f"{TRASH}/entries/{entry_id}/restore")
+    assert response.status_code == 200, response.text
+    assert response.json()["restored_path"] == "/race (restored).txt"
+    assert {"/race.txt", "/race (restored).txt"} <= _paths(client)
+
+
+def test_a_deleted_folder_level_reports_more_files_than_listed(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _text(client, "/Heap/a.txt", "a")
+    _text(client, "/Heap/b.txt", "b")
+    entry_id = _delete_folder(client, "/Heap")
+    monkeypatch.setattr(trash_service, "INSIDE_FILE_LIMIT", 1)
+    detail = client.get(f"{TRASH}/entries/{entry_id}").json()
+    assert len(detail["files"]) == 1 and detail["files_truncated"] is True
 
 
 def test_one_file_comes_back_out_of_a_deleted_folder(client: TestClient) -> None:
@@ -272,6 +394,19 @@ def test_one_file_comes_back_out_of_a_deleted_folder(client: TestClient) -> None
     last = client.post(f"{TRASH}/files/{other}/restore").json()
     assert last["entry_removed"] is True
     assert client.get(f"{TRASH}/entries/{entry_id}").status_code == 404
+
+
+def test_one_file_then_the_rest_of_the_folder_land_together(client: TestClient) -> None:
+    keep = _file_id(_text(client, "/Album/keep.txt", "keep"))
+    _text(client, "/Album/other.txt", "other")
+    _text(client, "/Album/deep/third.txt", "third")
+    entry_id = _delete_folder(client, "/Album")
+
+    assert client.post(f"{TRASH}/files/{keep}/restore").status_code == 200
+    rest = client.post(f"{TRASH}/entries/{entry_id}/restore").json()
+    assert rest["restored_path"] == "/Album" and rest["renamed"] is False
+    assert rest["renamed_files"] == 0 and rest["restored_files"] == 2
+    assert {"/Album/keep.txt", "/Album/other.txt", "/Album/deep/third.txt"} <= _paths(client)
 
 
 # --- permanent deletion ------------------------------------------------------------------
@@ -338,6 +473,39 @@ def test_delete_forever_removes_every_version_and_its_bytes(
     assert client.get(f"{TRASH}/entries/{entry_id}").status_code == 404
 
 
+def test_delete_forever_keeps_history_a_live_file_still_needs(
+    client: TestClient,
+    owner_engine: Engine,
+) -> None:
+    first = _file_id(_text(client, "/h.md", "# history one"))
+    update = client.put(
+        f"{FILES}/{first}/content",
+        json={"content": "# history two", "expected_version": 1},
+    )
+    assert update.status_code == 200, update.text
+    second = int(update.json()["id"])
+    live = _file_id(_text(client, "/branch.md", "# a live branch"))
+    with owner_engine.begin() as connection:
+        # A live file whose history runs through the first version.
+        connection.execute(
+            text("UPDATE file SET supersedes_file_id = :first WHERE id = :live"),
+            {"first": first, "live": live},
+        )
+
+    entry_id = _delete_file(client, second)
+    response = client.delete(f"{TRASH}/entries/{entry_id}")
+    assert response.status_code == 200, response.text
+    assert response.json()["deleted_files"] == 1
+    with owner_engine.begin() as connection:
+        remaining = set(
+            connection.execute(
+                text("SELECT id FROM file WHERE id = ANY(:ids)"),
+                {"ids": [first, second, live]},
+            ).scalars()
+        )
+    assert remaining == {first, live}
+
+
 def test_a_failed_byte_delete_is_quiet(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -353,22 +521,52 @@ def test_a_failed_byte_delete_is_quiet(
     assert client.get(TRASH).json()["totals"]["entries"] == 0
 
 
+def _empty(client: TestClient, deleted_through: str, expected: int) -> Any:
+    return client.post(
+        f"{TRASH}/empty",
+        json={"deleted_through": deleted_through, "expected_entries": expected},
+    )
+
+
 def test_empty_basket_keeps_entries_that_arrived_later(client: TestClient) -> None:
     first = _delete_file(client, _file_id(_text(client, "/one.txt", "1")))
     _text(client, "/Two/two.txt", "2")
-    second = _delete_folder(client, "/Two")
+    _delete_folder(client, "/Two")
     totals = client.get(f"{TRASH}/totals").json()
-    assert totals["entries"] == 2 and totals["max_entry_id"] == second
+    assert totals["entries"] == 2 and totals["newest_deleted_at"]
     late = _delete_file(client, _file_id(_text(client, "/late.txt", "late")))
 
-    emptied = client.post(f"{TRASH}/empty", json={"up_to_entry_id": totals["max_entry_id"]})
+    emptied = _empty(client, totals["newest_deleted_at"], totals["entries"])
     assert emptied.status_code == 200, emptied.text
     assert emptied.json() == {"deleted_entries": 2, "deleted_files": 2, "remaining_entries": 1}
     remaining = client.get(TRASH, params={"view": "recent"}).json()["entries"]
     assert [entry["id"] for entry in remaining] == [late]
     assert first < late
-    none = client.post(f"{TRASH}/empty", json={"up_to_entry_id": 0}).json()
+    none = _empty(client, "2000-01-01T00:00:00Z", 0).json()
     assert none["deleted_entries"] == 0 and none["remaining_entries"] == 1
+
+
+def test_empty_basket_refuses_entries_the_person_did_not_see(
+    client: TestClient,
+    owner_engine: Engine,
+) -> None:
+    seen = _delete_file(client, _file_id(_text(client, "/seen.txt", "seen")))
+    totals = client.get(f"{TRASH}/totals").json()
+    unseen = _delete_file(client, _file_id(_text(client, "/unseen.txt", "unseen")))
+    with owner_engine.begin() as connection:
+        # A deletion that committed late but carries an earlier timestamp.
+        connection.execute(
+            text(
+                "UPDATE trash_entry SET deleted_at = "
+                "(SELECT deleted_at FROM trash_entry WHERE id = :seen) WHERE id = :unseen"
+            ),
+            {"seen": seen, "unseen": unseen},
+        )
+
+    refused = _empty(client, totals["newest_deleted_at"], totals["entries"])
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"] == "trash_changed"
+    assert client.get(f"{TRASH}/totals").json()["entries"] == 2
 
 
 # --- account isolation --------------------------------------------------------------------
@@ -390,12 +588,7 @@ def test_the_basket_is_private_to_its_account(
     assert bob.client.post(f"{TRASH}/files/{alice_file}/restore").status_code == 404
     assert bob.client.delete(f"{TRASH}/entries/{entry_id}").status_code == 404
     assert bob.client.get(f"{TRASH}/search", params={"q": "secret"}).json()["hits"] == []
-    assert (
-        bob.client.post(f"{TRASH}/empty", json={"up_to_entry_id": entry_id}).json()[
-            "deleted_entries"
-        ]
-        == 0
-    )
+    assert _empty(bob.client, "2100-01-01T00:00:00Z", 0).json()["deleted_entries"] == 0
     assert alice.client.get(f"{TRASH}/entries/{entry_id}").status_code == 200
     assert client.get(TRASH).json()["totals"]["entries"] == 0
 
@@ -417,8 +610,6 @@ def test_the_basket_is_private_to_its_account(
 
 def test_trash_tool_is_offered_without_approval() -> None:
     assert TOOLS_VERSION == "archive-tools-v34"
-    assert trash_offered("archive-tools-v34") and trash_offered(None)
-    assert not trash_offered("archive-tools-v33")
     spec = next(spec for spec in TOOL_SPECS if spec.name == "trash")
     assert spec.requires_confirmation is False and not spec.retired
     assert AgentToolRegistry.requires_confirmation("trash", {"action": "delete"}) is False
@@ -430,6 +621,39 @@ def test_trash_tool_is_offered_without_approval() -> None:
     with pytest.raises(ValueError):
         TrashArgs.model_validate({"action": "delete", "path": "/a", "id": "F1"})
     assert TrashArgs.model_validate({"action": "restore", "id": 12}).id == "12"
+
+
+class _FakeBasket:
+    def __init__(self) -> None:
+        self.searches: list[tuple[str, str]] = []
+
+    async def search(self, query: str, path: str) -> TrashSearchSchema:
+        self.searches.append((query, path))
+        return TrashSearchSchema(query=query, path=path, hits=[], truncated=False)
+
+
+@pytest.mark.parametrize("tools_version", ["archive-tools-v20", "archive-tools-v33", None])
+def test_trash_is_offered_to_conversations_on_any_tools_version(
+    tools_version: str | None,
+) -> None:
+    """Tools are always the latest: an older frozen conversation still gets trash."""
+    basket = _FakeBasket()
+
+    @asynccontextmanager
+    async def scope() -> Any:
+        yield SimpleNamespace(trash=basket)
+
+    outcome = asyncio.run(
+        AgentToolRegistry(scope).execute(
+            "trash",
+            {"action": "search", "query": "invoice"},
+            call_id="call-1",
+            max_chars=12_000,
+            tools_version=tools_version,
+        )
+    )
+    assert outcome.status == "ok", outcome
+    assert basket.searches == [("invoice", "/")]
 
 
 def _tool_results(response: Any) -> list[dict[str, Any]]:
@@ -518,8 +742,10 @@ def test_agent_deletes_lists_searches_and_restores(client: TestClient) -> None:
     assert response.status_code == 200, response.text
     one, folder = _tool_results(response)
     assert one["action"] == "restore" and one["restored_path"] == "/Summer/Beach/raw/wave.txt"
-    assert folder["kind"] == "folder" and folder["restored_path"] == "/Summer/Beach (restored)"
-    assert {"/Summer/Beach/raw/wave.txt", "/Summer/Beach (restored)/sunset.txt"} <= _paths(client)
+    # The folder merges into /Summer/Beach, which the first restore recreated.
+    assert folder["kind"] == "folder" and folder["restored_path"] == "/Summer/Beach"
+    assert folder["renamed"] is False and folder["renamed_files"] == 0
+    assert {"/Summer/Beach/raw/wave.txt", "/Summer/Beach/sunset.txt"} <= _paths(client)
 
 
 def test_agent_tool_errors_are_tool_results(client: TestClient) -> None:

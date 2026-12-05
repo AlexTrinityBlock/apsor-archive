@@ -1,0 +1,40 @@
+import type { QueryClient } from "@tanstack/react-query";
+
+/**
+ * Query-key predicates for what a move to the paper basket, a restore, or a
+ * permanent delete changes. Shared by the basket, the File library, and the
+ * chat (the librarian's `trash` tool), which may not import each other.
+ */
+
+/** True when a query key belongs to the paper basket API. */
+export function isTrashQueryKey(key: readonly unknown[]): boolean {
+  const head = key[0];
+  return typeof head === "string" && head.startsWith("/api/v1/trash");
+}
+
+const ARCHIVE_VIEW_PREFIXES = [
+  "/api/v1/paths",
+  "/api/v1/stats",
+  "/api/v1/timeline",
+  "/api/v1/search",
+  "/api/v1/files/",
+] as const;
+
+/**
+ * True when a query key shows something a restore or a permanent delete
+ * changes: the Library tree, stats, timeline, search, and any one file (its
+ * detail, chunks, versions), so a restored file no longer reads "In the paper
+ * basket".
+ */
+export function isArchiveViewQueryKey(key: readonly unknown[]): boolean {
+  const head = key[0];
+  return typeof head === "string" && ARCHIVE_VIEW_PREFIXES.some((prefix) => head.startsWith(prefix));
+}
+
+/** Refresh the basket and every Library view after the basket changed. */
+export function invalidateAfterTrashChange(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({
+    predicate: (query) =>
+      isTrashQueryKey(query.queryKey) || isArchiveViewQueryKey(query.queryKey),
+  });
+}

@@ -345,6 +345,8 @@ export const library = {
     undone: "「{name}」回來了。",
     undoneMany: "{count} 個項目回來了。",
     undoFailed: "有 {count} 個項目無法帶回，它們仍在紙簍裡。",
+    undoPartial: "{restored} 個項目回來了；有 {failed} 個無法帶回，仍在紙簍裡。",
+    undoneRenamed: "其中 {count} 個因名稱已被使用，以加上「(restored)」的名稱回來。",
   },
   rename: {
     eyebrow: "重新命名葉片",

@@ -649,6 +649,7 @@ export const core = {
     trash_file_not_found: "这个文件已不在纸篓里。",
     trash_entry_busy: "这个项目仍在处理中，请稍后再试。",
     trash_restore_conflict: "找不到可用的名称来还原它。请先重命名当前的项目再试一次。",
+    trash_changed: "这段时间纸篓有了变动。请看看新的数字，再确认一次。",
     invalid_trash_request: "这个项目无法移到纸篓。",
     invalid_request: "请求内容无效。请检查字段后重试。",
     unauthorized: "会话已过期。请重新登录以继续。",

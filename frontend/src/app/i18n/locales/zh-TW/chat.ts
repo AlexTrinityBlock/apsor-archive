@@ -304,6 +304,7 @@ export const chat = {
     restoring: "正在從紙簍還原…",
     restored: "已從紙簍還原",
     backIn: "已回到 {folder}",
+    merged: "已回到 {folder}，和原本的內容放在一起；有 {count} 個檔案因名稱已被使用，以加上「(restored)」的名稱回來。",
     renamed: "原本的位置已被占用，所以它現在是 {folder} 裡的「{newName}」。",
     looking: "正在查看紙簍…",
     looked: "查看了紙簍",

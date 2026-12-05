@@ -6,12 +6,14 @@
  */
 
 /**
- * Empty the basket up to the newest entry the person saw.
+ * Empty the basket as the person saw it when the confirmation opened.
  */
 export interface TrashEmptySchema {
+  /** Only entries deleted at or before this time are deleted forever (totals.newest_deleted_at when the confirmation opened). */
+  deleted_through: string;
   /**
-     * Only entries with an id at or below this one are deleted forever (totals.max_entry_id when the confirmation opened).
+     * The entry count the person confirmed (totals.entries). When more entries match, the basket changed and nothing is deleted (409 trash_changed).
      * @minimum 0
      */
-  up_to_entry_id: number;
+  expected_entries: number;
 }

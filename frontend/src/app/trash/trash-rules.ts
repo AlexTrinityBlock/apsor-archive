@@ -125,39 +125,76 @@ export function middleTruncatePath(path: string, maxChars = 48): string {
 }
 
 export interface RestoreOutcome {
+  readonly kind?: "file" | "folder";
   readonly name: string;
   readonly original_path: string;
   readonly restored_path: string;
   readonly renamed: boolean;
+  readonly renamed_files?: number;
   readonly folders_recreated: boolean;
 }
 
+export type RestoreMessageKey =
+  | "trash.toast.restored"
+  | "trash.toast.restoredRenamed"
+  | "trash.toast.restoredMerged";
+
 export interface RestoreMessage {
-  readonly key: "trash.toast.restored" | "trash.toast.restoredRenamed";
+  readonly key: RestoreMessageKey;
   readonly values: Readonly<Record<string, string>>;
   readonly foldersRecreated: boolean;
+  /** True when anything came back under a "(restored)" name. */
+  readonly renamed: boolean;
 }
 
-/** Which toast tells the person where a restored item landed. */
-export function restoreMessage(result: RestoreOutcome, rootLabel: string): RestoreMessage {
-  const folderPath = parentPath(result.restored_path);
-  const folder = folderPath === "/" ? rootLabel : folderPath;
+/** The folder a path sits in, with the archive root named for people. */
+export function folderLabel(path: string, rootLabel: string): string {
+  const folderPath = parentPath(path);
+  return folderPath === "/" ? rootLabel : folderPath;
+}
+
+/**
+ * Which toast tells the person where a restored item landed. A folder merges
+ * into a folder already at its path; then only the files whose names were
+ * taken come back renamed, and the toast says how many.
+ */
+export function restoreMessage(
+  result: RestoreOutcome,
+  rootLabel: string,
+  formatCount: (value: number) => string = String,
+): RestoreMessage {
+  const folder = folderLabel(result.restored_path, rootLabel);
+  const renamedFiles = result.renamed_files ?? 0;
+  if (result.kind === "folder" && result.restored_path === result.original_path) {
+    if (renamedFiles > 0) {
+      return {
+        key: "trash.toast.restoredMerged",
+        values: { folder, name: result.name, count: formatCount(renamedFiles) },
+        foldersRecreated: result.folders_recreated,
+        renamed: true,
+      };
+    }
+    return {
+      key: "trash.toast.restored",
+      values: { folder, name: result.name },
+      foldersRecreated: result.folders_recreated,
+      renamed: false,
+    };
+  }
   if (result.renamed) {
     return {
       key: "trash.toast.restoredRenamed",
       values: { folder, name: result.name, newName: baseName(result.restored_path) },
       foldersRecreated: result.folders_recreated,
+      renamed: true,
     };
   }
   return {
     key: "trash.toast.restored",
     values: { folder, name: result.name },
     foldersRecreated: result.folders_recreated,
+    renamed: false,
   };
 }
 
-/** True when a query key belongs to the paper basket API. */
-export function isTrashQueryKey(key: readonly unknown[]): boolean {
-  const head = key[0];
-  return typeof head === "string" && head.startsWith("/api/v1/trash");
-}
+export { isArchiveViewQueryKey, isTrashQueryKey } from "../../lib/archive-query-keys";

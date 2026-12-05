@@ -354,6 +354,9 @@ export const library = {
     undone: "“{name}” is back.",
     undoneMany: "{count} items are back.",
     undoFailed: "{count} items couldn't be brought back. They are still in the paper basket.",
+    undoPartial:
+      "{restored} items are back; {failed} couldn't be brought back and are still in the paper basket.",
+    undoneRenamed: "{count} came back under a “(restored)” name because the name was taken.",
   },
   rename: {
     eyebrow: "Rename leaf",

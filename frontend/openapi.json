@@ -12509,17 +12509,24 @@
       },
       "TrashEmptySchema": {
         "additionalProperties": false,
-        "description": "Empty the basket up to the newest entry the person saw.",
+        "description": "Empty the basket as the person saw it when the confirmation opened.",
         "properties": {
-          "up_to_entry_id": {
-            "description": "Only entries with an id at or below this one are deleted forever (totals.max_entry_id when the confirmation opened).",
+          "deleted_through": {
+            "description": "Only entries deleted at or before this time are deleted forever (totals.newest_deleted_at when the confirmation opened).",
+            "format": "date-time",
+            "title": "Deleted Through",
+            "type": "string"
+          },
+          "expected_entries": {
+            "description": "The entry count the person confirmed (totals.entries). When more entries match, the basket changed and nothing is deleted (409 trash_changed).",
             "minimum": 0.0,
-            "title": "Up To Entry Id",
+            "title": "Expected Entries",
             "type": "integer"
           }
         },
         "required": [
-          "up_to_entry_id"
+          "deleted_through",
+          "expected_entries"
         ],
         "title": "TrashEmptySchema",
         "type": "object"
@@ -12536,6 +12543,12 @@
             },
             "title": "Files",
             "type": "array"
+          },
+          "files_truncated": {
+            "default": false,
+            "description": "More files sit at this level than are listed (500 per level).",
+            "title": "Files Truncated",
+            "type": "boolean"
           },
           "folders": {
             "items": {
@@ -12915,9 +12928,15 @@
             "type": "string"
           },
           "renamed": {
-            "description": "The original path was taken, so a new name was used.",
+            "description": "A file's original path was taken, so a new name was used. A folder is merged into an existing folder at its path; then this says whether any of its files had to be renamed.",
             "title": "Renamed",
             "type": "boolean"
+          },
+          "renamed_files": {
+            "default": 0,
+            "description": "How many restored files came back under a '(restored)' name.",
+            "title": "Renamed Files",
+            "type": "integer"
           },
           "restored_files": {
             "title": "Restored Files",
@@ -13068,17 +13087,18 @@
             "title": "Files",
             "type": "integer"
           },
-          "max_entry_id": {
+          "newest_deleted_at": {
             "anyOf": [
               {
-                "type": "integer"
+                "format": "date-time",
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Newest entry id; pass it to emptyTrash so later arrivals are kept.",
-            "title": "Max Entry Id"
+            "description": "When the newest entry was deleted; pass it with the entry count to emptyTrash so later arrivals are kept.",
+            "title": "Newest Deleted At"
           },
           "size_bytes": {
             "title": "Size Bytes",
@@ -24044,7 +24064,7 @@
     },
     "/api/v1/trash/empty": {
       "post": {
-        "description": "Erase every entry up to ``up_to_entry_id``; later arrivals are kept.",
+        "description": "Erase every entry deleted up to ``deleted_through``; later arrivals are kept.",
         "operationId": "emptyTrash",
         "requestBody": {
           "content": {

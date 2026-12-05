@@ -176,7 +176,7 @@ export const getEmptyTrashUrl = () => {
 }
 
 /**
- * Erase every entry up to ``up_to_entry_id``; later arrivals are kept.
+ * Erase every entry deleted up to ``deleted_through``; later arrivals are kept.
  * @summary Empty Trash
  */
 export const emptyTrash = async (trashEmptySchema: TrashEmptySchema, options?: Parameters<typeof apiFetch>[1]): Promise<TrashPurgeResultSchema> => {

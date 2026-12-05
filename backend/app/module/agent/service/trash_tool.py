@@ -144,7 +144,16 @@ def _list_result(result: TrashBrowseSchema) -> tuple[str, dict[str, Any], None]:
     )
     parts.extend(_empty("item", _entry_values(entry)) for entry in result.entries)
     for inside in result.inside:
-        parts.append(_open("inside", {"id": inside.entry.ref, "path": result.path}))
+        parts.append(
+            _open(
+                "inside",
+                {
+                    "id": inside.entry.ref,
+                    "path": result.path,
+                    "files_truncated": "true" if inside.files_truncated else None,
+                },
+            )
+        )
         parts.extend(_inside_folder(folder) for folder in inside.folders)
         parts.extend(_inside_file(file) for file in inside.files)
         parts.append("</inside>")
@@ -229,6 +238,7 @@ def _restore_result(result: TrashRestoreResultSchema) -> tuple[str, dict[str, An
         "original_path": result.original_path,
         "restored_path": result.restored_path,
         "renamed": "true" if result.renamed else "false",
+        "renamed_files": result.renamed_files,
         "folders_recreated": "true" if result.folders_recreated else "false",
         "restored_files": result.restored_files,
         "file_id": result.file_id,
@@ -242,6 +252,7 @@ def _restore_result(result: TrashRestoreResultSchema) -> tuple[str, dict[str, An
         "original_path": result.original_path,
         "restored_path": result.restored_path,
         "renamed": result.renamed,
+        "renamed_files": result.renamed_files,
         "folders_recreated": result.folders_recreated,
         "restored_files": result.restored_files,
         "file_id": result.file_id,

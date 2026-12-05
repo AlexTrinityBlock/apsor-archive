@@ -22,6 +22,7 @@ export const trash = {
     none: "Nothing named “{q}” in the paper basket.",
     hint: "Search looks at file and folder names only.",
     clear: "Clear search",
+    truncated: "Showing the first {count} matches. Type more of the name to narrow the search.",
   },
   view: {
     label: "View",
@@ -31,6 +32,7 @@ export const trash = {
   crumb: {
     aria: "Location in the paper basket",
     root: "All locations",
+    showAll: "Show the full path",
   },
   location: {
     countOne: "{count} item set aside here",
@@ -72,13 +74,16 @@ export const trash = {
     back: "Back to the paper basket",
     deletedFolder: "Deleted folder",
     partialHint:
-      "Restore one file and it goes back to its own place; the rest of the folder stays here.",
+      "Restore one file and it goes back to its own place; the rest stays here, and restoring it later puts it back into the same folder.",
     gone: "This item is no longer in the paper basket. It was restored or deleted forever.",
     allRestored: "Everything in “{name}” has been restored.",
     loading: "Opening the folder…",
     listLabel: "Contents of {name}",
     openFolder: "Open {name}, {files}",
     emptyLevel: "Nothing is left at this level.",
+    levelGone: "That folder is not inside this deleted folder, so it opened at the top.",
+    filesTruncated:
+      "Only the first {count} files at this level are listed. Restore the whole folder, or search by name to find one file.",
   },
   empty: {
     title: "The paper basket is empty",
@@ -88,6 +93,8 @@ export const trash = {
   toast: {
     restored: "“{name}” is back in {folder}.",
     restoredRenamed: "{folder} already had “{name}”, so it came back as “{newName}”.",
+    restoredMerged:
+      "“{name}” is back in {folder}, together with what was already there. {count} files whose names were taken came back with “(restored)” in their names.",
     foldersRecreated: "Missing folders were recreated.",
     open: "Open",
     deletedForever: "“{name}” was deleted forever.",

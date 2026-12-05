@@ -10,7 +10,7 @@ import {
 import type { TrashRestoreResultSchema } from "../../generated-apis-types/schemas";
 import { useApiErrorMessage, useI18n } from "../../i18n";
 import { libraryFileUrl, libraryFolderUrl } from "../../../lib/library-url";
-import { isTrashQueryKey, restoreMessage } from "../trash-rules";
+import { isArchiveViewQueryKey, isTrashQueryKey, restoreMessage } from "../trash-rules";
 
 /** Refresh every basket list, entry, search, and the totals. */
 export function invalidateTrash(queryClient: QueryClient): void {
@@ -19,11 +19,14 @@ export function invalidateTrash(queryClient: QueryClient): void {
   });
 }
 
-/** Restored or erased items change what the Library, search, and stats show. */
+/**
+ * Restored or erased items change what the Library, search, stats, and every
+ * open file (detail and chunks) show.
+ */
 export function invalidateArchiveViews(queryClient: QueryClient): void {
-  for (const key of ["/api/v1/paths", "/api/v1/stats", "/api/v1/timeline", "/api/v1/search"]) {
-    void queryClient.invalidateQueries({ queryKey: [key] });
-  }
+  void queryClient.invalidateQueries({
+    predicate: (query) => isArchiveViewQueryKey(query.queryKey),
+  });
 }
 
 export type RestoreTarget =
@@ -31,7 +34,8 @@ export type RestoreTarget =
   | { readonly kind: "file"; readonly id: number; readonly name: string };
 
 export interface TrashRestoreState {
-  readonly pendingKey: string | null;
+  /** Restores still running, by restoreKey: each row shows its own state. */
+  readonly pendingKeys: ReadonlySet<string>;
   readonly errors: Readonly<Record<string, string>>;
   readonly restore: (target: RestoreTarget) => Promise<TrashRestoreResultSchema | null>;
 }
@@ -46,18 +50,18 @@ export function restoreKey(target: Pick<RestoreTarget, "kind" | "id">): string {
  * on the row so the person can try again.
  */
 export function useTrashRestore(): TrashRestoreState {
-  const { t } = useI18n();
+  const { t, formatNumber } = useI18n();
   const errorMessage = useApiErrorMessage();
   const toast = useToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
 
   const restore = useCallback(
     async (target: RestoreTarget) => {
       const key = restoreKey(target);
-      setPendingKey(key);
+      setPendingKeys((current) => new Set(current).add(key));
       setErrors((current) => {
         const next = { ...current };
         delete next[key];
@@ -68,7 +72,7 @@ export function useTrashRestore(): TrashRestoreState {
           target.kind === "entry"
             ? await restoreTrashEntry(target.id)
             : await restoreTrashFile(target.id);
-        const message = restoreMessage(result, t("library.breadcrumbs.root"));
+        const message = restoreMessage(result, t("library.breadcrumbs.root"), formatNumber);
         const text = [
           t(message.key, message.values),
           message.foldersRecreated ? t("trash.toast.foldersRecreated") : null,
@@ -79,7 +83,7 @@ export function useTrashRestore(): TrashRestoreState {
           result.kind === "file" && result.file_id
             ? libraryFileUrl(result.file_id)
             : libraryFolderUrl(result.restored_path);
-        const show = message.key === "trash.toast.restoredRenamed" ? toast.info : toast.success;
+        const show = message.renamed ? toast.info : toast.success;
         show(text, {
           action: { label: t("trash.toast.open"), onAction: () => navigate(destination) },
         });
@@ -96,11 +100,15 @@ export function useTrashRestore(): TrashRestoreState {
         }));
         return null;
       } finally {
-        setPendingKey(null);
+        setPendingKeys((current) => {
+          const next = new Set(current);
+          next.delete(key);
+          return next;
+        });
       }
     },
-    [errorMessage, navigate, queryClient, t, toast],
+    [errorMessage, formatNumber, navigate, queryClient, t, toast],
   );
 
-  return { pendingKey, errors, restore };
+  return { pendingKeys, errors, restore };
 }

@@ -6,10 +6,14 @@ chunks leave search, and one ``trash_entry`` groups what the deletion removed.
 A deleted folder is one entry: its folder rows are removed and the entry keeps
 the relative paths of every subfolder so restore can recreate them.
 
-Restore reverses the flags and re-marks the chunks current. When the original
-path is taken by a current file or a folder, the item comes back as
-``name (restored).ext`` (then ``(restored 2)`` ...) in the same folder and the
-result says where. Missing parent folders are created again.
+Restore reverses the flags and re-marks the chunks current. A folder is never a
+conflict: a restored folder merges into a folder that already exists at its
+path, so restoring one file and later the rest lands everything in the same
+place. Only a file whose path is taken by a current file or a folder comes back
+as ``name (restored).ext`` (then ``(restored 2)`` ...) in the same folder,
+shortened to fit the path limit, and the result says where. Missing parent
+folders are created again. Each file lands inside a SAVEPOINT, so a concurrent
+upload or restore that takes the same path moves it on to the next free name.
 
 Permanent deletion is the person's decision only (never an agent tool). It
 removes every version of every file in the entries, with their chunks,
@@ -25,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.knowledge.domain.path_domain import (
@@ -40,7 +45,6 @@ from app.module.knowledge.domain.trash_domain import (
     TRASH_SEARCH_LIMIT,
     InvalidTrashRefError,
     child_segment,
-    directory_prefix,
     folder_ref,
     is_under,
     join_path,
@@ -55,6 +59,7 @@ from app.module.knowledge.exception.domain_error import (
     InvalidPathError,
     InvalidTrashRequestError,
     PathNotFoundError,
+    TrashChangedError,
     TrashEntryBusyError,
     TrashEntryNotFoundError,
     TrashFileNotFoundError,
@@ -130,6 +135,13 @@ class _Restored:
     folders_created: int
 
 
+@dataclass(frozen=True)
+class _Inside:
+    folders: list[TrashInsideFolderSchema]
+    files: list[TrashInsideFileSchema]
+    files_truncated: bool
+
+
 class TrashService:
     """One owner's paper basket on one transaction."""
 
@@ -198,7 +210,13 @@ class TrashService:
         for file_id in unique_file_ids:
             if file_id not in files_by_id:
                 raise FileRecordNotFoundError(file_id)
-        folders = await self.folders.list_for_update(top_level)
+        # Only the selected folders and the folders strictly below them: the
+        # repository prefix match is escaped, and this keeps it exact anyway.
+        folders = [
+            folder
+            for folder in await self.folders.list_for_update(top_level)
+            if any(folder.path == root or is_under(folder.path, root) for root in top_level)
+        ]
         found_paths = {folder.path for folder in folders}
         for path in top_level:
             if path not in found_paths:
@@ -308,13 +326,13 @@ class TrashService:
     # ------------------------------------------------------------------ read
 
     async def totals(self) -> TrashTotalsSchema:
-        entries, files, size_bytes, by_agent, max_entry_id = await self.trash.totals()
+        entries, files, size_bytes, by_agent, newest_deleted_at = await self.trash.totals()
         return TrashTotalsSchema(
             entries=entries,
             files=files,
             size_bytes=size_bytes,
             by_agent=by_agent,
-            max_entry_id=max_entry_id,
+            newest_deleted_at=newest_deleted_at,
         )
 
     async def list_entries(
@@ -363,14 +381,16 @@ class TrashService:
                 folders=[],
                 files=[self._inside_file(entry, file) for file in rows],
             )
-        folders, files = await self._inside(entry, relative)
-        return TrashEntryDetailSchema(entry=schema, path=relative, folders=folders, files=files)
+        inside = await self._inside(entry, relative)
+        return TrashEntryDetailSchema(
+            entry=schema,
+            path=relative,
+            folders=inside.folders,
+            files=inside.files,
+            files_truncated=inside.files_truncated,
+        )
 
-    async def _inside(
-        self,
-        entry: TrashEntryModel,
-        relative: str,
-    ) -> tuple[list[TrashInsideFolderSchema], list[TrashInsideFileSchema]]:
+    async def _inside(self, entry: TrashEntryModel, relative: str) -> _Inside:
         directory = entry.original_path if relative == "/" else entry.original_path + relative
         counts = await self.trash.subfolder_file_counts(entry.id, directory)
         names = set(counts)
@@ -378,7 +398,11 @@ class TrashService:
             segment = child_segment(relative, subfolder)
             if segment:
                 names.add(segment)
-        files = await self.trash.files_in_directory(entry.id, directory, limit=INSIDE_FILE_LIMIT)
+        files = await self.trash.files_in_directory(
+            entry.id, directory, limit=INSIDE_FILE_LIMIT + 1
+        )
+        files_truncated = len(files) > INSIDE_FILE_LIMIT
+        files = files[:INSIDE_FILE_LIMIT]
         if (
             relative != "/"
             and relative not in entry.folder_paths
@@ -396,7 +420,11 @@ class TrashService:
             )
             for name in sorted(names, key=str.casefold)
         ]
-        return folders, [self._inside_file(entry, file) for file in files]
+        return _Inside(
+            folders=folders,
+            files=[self._inside_file(entry, file) for file in files],
+            files_truncated=files_truncated,
+        )
 
     @staticmethod
     def _inside_file(entry: TrashEntryModel, file: FileModel) -> TrashInsideFileSchema:
@@ -439,15 +467,16 @@ class TrashService:
             for entry in await self.trash.folder_entries_covering(directory):
                 relative = relative_to(entry.original_path, directory)
                 try:
-                    folders, files = await self._inside(entry, relative)
+                    level = await self._inside(entry, relative)
                 except PathNotFoundError:
                     continue
                 inside.append(
                     TrashBrowseInsideSchema(
                         entry=(await self._entry_schemas([entry]))[0],
                         path=relative,
-                        folders=folders,
-                        files=files,
+                        folders=level.folders,
+                        files=level.files,
+                        files_truncated=level.files_truncated,
                     )
                 )
         return TrashBrowseSchema(
@@ -467,15 +496,23 @@ class TrashService:
             raise InvalidTrashRequestError(str(exc)) from exc
         under = self._directory(path)
         limit = TRASH_SEARCH_LIMIT
-        entries = await self.trash.search_entries(normalized, under, limit)
-        inner_files = await self.trash.search_inner_files(normalized, under, limit)
-        folder_entries = await self.trash.folder_entries_with_subfolder_like(normalized, limit)
-        truncated = len(entries) >= limit or len(inner_files) >= limit
+        # Each query reads one row past the limit, so ``truncated`` is exact.
+        entries = await self.trash.search_entries(normalized, under, limit + 1)
+        inner_files = await self.trash.search_inner_files(normalized, under, limit + 1)
+        subfolders = await self.trash.search_subfolders(normalized, under, limit + 1)
+        truncated = any(len(rows) > limit for rows in (entries, inner_files, subfolders))
+        entries = entries[:limit]
+        inner_files = inner_files[:limit]
+        subfolders = subfolders[:limit]
 
         schemas = {
             schema.id: schema
             for schema in await self._entry_schemas(
-                [*entries, *(entry for _file, entry in inner_files), *folder_entries]
+                [
+                    *entries,
+                    *(entry for _file, entry in inner_files),
+                    *(entry for entry, _sub in subfolders),
+                ]
             )
         }
         hits: list[TrashSearchHitSchema] = [
@@ -490,24 +527,16 @@ class TrashService:
             )
             for entry in entries
         ]
-        needle = normalized.casefold()
-        for entry in folder_entries:
-            for subfolder in entry.folder_paths:
-                name = path_segments(subfolder)[-1]
-                original = entry.original_path + subfolder
-                if needle not in name.casefold():
-                    continue
-                if under != "/" and not original.startswith(directory_prefix(under)):
-                    continue
-                hits.append(
-                    TrashSearchHitSchema(
-                        kind="folder",
-                        entry=schemas[entry.id],
-                        name=name,
-                        original_path=original,
-                        path=subfolder,
-                    )
+        for entry, subfolder in subfolders:
+            hits.append(
+                TrashSearchHitSchema(
+                    kind="folder",
+                    entry=schemas[entry.id],
+                    name=path_segments(subfolder)[-1],
+                    original_path=entry.original_path + subfolder,
+                    path=subfolder,
                 )
+            )
         for file, entry in inner_files:
             hits.append(
                 TrashSearchHitSchema(
@@ -584,20 +613,41 @@ class TrashService:
         return created
 
     async def _restore_file(self, file: FileModel, target: str) -> _Restored:
-        path = await self._free_path(target, suffix=file.extension)
-        created = await self._ensure_directory(parent_directory(path))
-        file.raw_file_path = path
-        file.file_name = file_name(path)
-        file.deleted_at = None
-        file.is_current = True
-        file.trash_entry_id = None
-        file.updated_at = utcnow()
-        await self.files.flush()
-        await self.chunks.mark_source_current(SOURCE_FILE, file.id)
-        return _Restored(path=path, renamed=path != target, folders_created=created)
+        """Put one deleted file back at ``target`` or the first free "(restored)" name.
+
+        Each attempt runs in a SAVEPOINT: when a concurrent upload or restore
+        commits the same path first, the unique index rejects this one and the
+        next candidate is tried instead of failing the whole restore.
+        """
+        file_id = file.id
+        suffix = file.extension
+        for candidate in restore_candidates(target, suffix=suffix):
+            if await self._is_occupied(candidate):
+                continue
+            try:
+                async with self.trash.savepoint():
+                    created = await self._ensure_directory(parent_directory(candidate))
+                    file.raw_file_path = candidate
+                    file.file_name = file_name(candidate)
+                    file.deleted_at = None
+                    file.is_current = True
+                    file.trash_entry_id = None
+                    file.updated_at = utcnow()
+                    await self.files.flush()
+            except IntegrityError:
+                logger.info("Restore target %s was taken concurrently; trying the next", candidate)
+                continue
+            await self.chunks.mark_source_current(SOURCE_FILE, file_id)
+            return _Restored(path=candidate, renamed=candidate != target, folders_created=created)
+        raise TrashRestoreConflictError(target)
 
     async def restore_entry(self, entry_id: int) -> TrashRestoreResultSchema:
-        """Restore a whole entry: a file to its path, a folder with all it still holds."""
+        """Restore a whole entry: a file to its path, a folder with all it still holds.
+
+        A folder merges into a folder that already exists at its path; only
+        files that collide get a "(restored)" name. When a current file holds
+        the folder's own path, the folder comes back under a "(restored)" name.
+        """
         entry = await self.trash.get(entry_id, for_update=True)
         if entry is None:
             raise TrashEntryNotFoundError(entry_id)
@@ -607,6 +657,7 @@ class TrashService:
                 await self.trash.delete_entries([entry.id])
                 raise TrashEntryNotFoundError(entry_id)
             file = files[0]
+            file_id = file.id
             restored = await self._restore_file(file, entry.original_path)
             await self.trash.delete_entries([entry.id])
             await self._bump_index_version()
@@ -617,19 +668,26 @@ class TrashService:
                 original_path=entry.original_path,
                 restored_path=restored.path,
                 renamed=restored.renamed,
+                renamed_files=1 if restored.renamed else 0,
                 folders_recreated=restored.folders_created > 0,
                 entry_removed=True,
                 restored_files=1,
-                file_id=file.id,
+                file_id=file_id,
             )
 
-        root = await self._free_path(entry.original_path)
+        root = entry.original_path
+        if await self.files.get_current_by_path(root) is not None:
+            root = await self._free_path(root)
         created_parents = await self._ensure_directory(parent_directory(root))
         await self._ensure_directory(root)
         for subfolder in entry.folder_paths:
             await self._ensure_directory(root + subfolder)
+        renamed_files = 0
         for file in files:
-            await self._restore_file(file, rebase(file.raw_file_path, entry.original_path, root))
+            restored = await self._restore_file(
+                file, rebase(file.raw_file_path, entry.original_path, root)
+            )
+            renamed_files += 1 if restored.renamed else 0
         await self.trash.delete_entries([entry.id])
         await self._bump_index_version()
         return TrashRestoreResultSchema(
@@ -638,7 +696,8 @@ class TrashService:
             name=entry.name,
             original_path=entry.original_path,
             restored_path=root,
-            renamed=root != entry.original_path,
+            renamed=root != entry.original_path or renamed_files > 0,
+            renamed_files=renamed_files,
             folders_recreated=created_parents > 0,
             entry_removed=True,
             restored_files=len(files),
@@ -658,9 +717,10 @@ class TrashService:
         if file is None or file.trash_entry_id != entry.id:
             raise TrashFileNotFoundError(file_id)
         target = file.raw_file_path
+        size_bytes = file.size_bytes
         restored = await self._restore_file(file, target)
         entry.file_count = max(0, entry.file_count - 1)
-        entry.size_bytes = max(0, entry.size_bytes - file.size_bytes)
+        entry.size_bytes = max(0, entry.size_bytes - size_bytes)
         entry.updated_at = utcnow()
         removed = entry.file_count == 0
         if removed:
@@ -675,10 +735,11 @@ class TrashService:
             original_path=target,
             restored_path=restored.path,
             renamed=restored.renamed,
+            renamed_files=1 if restored.renamed else 0,
             folders_recreated=restored.folders_created > 0,
             entry_removed=removed,
             restored_files=1,
-            file_id=file.id,
+            file_id=file_id,
         )
 
     async def restore_ref(self, ref: str) -> TrashRestoreResultSchema:
@@ -725,9 +786,20 @@ class TrashService:
             ),
         )
 
-    async def purge_up_to(self, max_entry_id: int) -> TrashPurgePlan:
-        """Empty the basket, but only the entries that existed when the person confirmed."""
-        ids = await self.trash.entry_ids_up_to(max_entry_id)
+    async def purge_through(
+        self,
+        deleted_through: datetime,
+        expected_entries: int,
+    ) -> TrashPurgePlan:
+        """Empty the basket as the person saw it when the confirmation opened.
+
+        Only entries deleted at or before ``deleted_through`` go; when more of
+        them exist than the person confirmed (a deletion that committed after
+        the totals were read), nothing is deleted and they review it again.
+        """
+        ids = await self.trash.entry_ids_deleted_through(deleted_through)
+        if len(ids) > expected_entries:
+            raise TrashChangedError()
         if not ids:
             return TrashPurgePlan(
                 deleted_entries=0,
@@ -760,8 +832,12 @@ class TrashPurgeService:
     async def purge_entry(self, entry_id: int) -> TrashPurgeResultSchema:
         return await self._run(lambda trash: trash.purge_entries([entry_id]))
 
-    async def empty(self, up_to_entry_id: int) -> TrashPurgeResultSchema:
-        return await self._run(lambda trash: trash.purge_up_to(up_to_entry_id))
+    async def empty(
+        self,
+        deleted_through: datetime,
+        expected_entries: int,
+    ) -> TrashPurgeResultSchema:
+        return await self._run(lambda trash: trash.purge_through(deleted_through, expected_entries))
 
     async def _run(
         self,

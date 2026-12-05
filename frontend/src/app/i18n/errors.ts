@@ -66,6 +66,7 @@ const ERROR_CODE_KEYS = {
   trash_file_not_found: "core.errors.trash_file_not_found",
   trash_entry_busy: "core.errors.trash_entry_busy",
   trash_restore_conflict: "core.errors.trash_restore_conflict",
+  trash_changed: "core.errors.trash_changed",
   invalid_trash_request: "core.errors.invalid_trash_request",
   file_content_unavailable: "core.errors.file_content_unavailable",
   folder_copy_too_large: "library.errors.folderCopyTooLarge",

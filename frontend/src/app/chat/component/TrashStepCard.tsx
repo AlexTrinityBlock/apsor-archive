@@ -1,8 +1,11 @@
+import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 
 import { Badge } from "../../component/Badge";
 import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
+import { invalidateAfterTrashChange } from "../../../lib/archive-query-keys";
 import { libraryFileUrl, libraryFolderUrl } from "../../../lib/library-url";
 import type { ToolResultMeta } from "../types";
 import { stringValue } from "../types";
@@ -10,6 +13,7 @@ import {
   readTrashStep,
   TRASH_STEP_VISIBLE,
   trashStepBadge,
+  trashStepChangesArchive,
   trashStepLink,
   trashStepState,
   trashStepTitle,
@@ -64,13 +68,18 @@ function TrashStepBody({ content }: { readonly content: TrashStepContent }) {
     const target = content.fileId
       ? libraryFileUrl(content.fileId)
       : libraryFolderUrl(content.restoredPath);
+    let line = t("chat.trashStep.backIn", { folder });
+    if (content.merged && content.renamedFiles > 0) {
+      line = t("chat.trashStep.merged", {
+        folder,
+        count: formatNumber(content.renamedFiles),
+      });
+    } else if (content.renamed && !content.merged) {
+      line = t("chat.trashStep.renamed", { newName: baseName(content.restoredPath), folder });
+    }
     return (
       <div className="chat-trash-step__body">
-        <p className="chat-trash-step__line">
-          {content.renamed
-            ? t("chat.trashStep.renamed", { newName: baseName(content.restoredPath), folder })
-            : t("chat.trashStep.backIn", { folder })}
-        </p>
+        <p className="chat-trash-step__line">{line}</p>
         <Link to={target} className="chat-trash-step__link">
           {t("chat.trashStep.openLibrary")}
           <Icon name="arrow-right" size={12} />
@@ -148,6 +157,15 @@ export function TrashStepCard({
   const content = readTrashStep(meta.arguments, meta.data);
   const badge = trashStepBadge(content, state);
   const detail = meta.detail ?? stringValue(meta.data?.detail);
+  const queryClient = useQueryClient();
+  const changed = trashStepChangesArchive(content, state);
+  // A delete or restore by the librarian changes the basket and the Library:
+  // refresh them (and any open file) so no view shows the old place.
+  useEffect(() => {
+    if (changed) {
+      invalidateAfterTrashChange(queryClient);
+    }
+  }, [callId, changed, queryClient]);
   const className = [
     "chat-result",
     "chat-tool-step",

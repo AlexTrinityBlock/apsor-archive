@@ -19,6 +19,7 @@ export const trash = {
     none: "纸篓里没有名为“{q}”的东西。",
     hint: "搜索只匹配文件与文件夹名称。",
     clear: "清除搜索",
+    truncated: "只显示前 {count} 条匹配的项目。多输入一些名称来缩小搜索范围。",
   },
   view: {
     label: "视图",
@@ -28,6 +29,7 @@ export const trash = {
   crumb: {
     aria: "纸篓中的位置",
     root: "所有位置",
+    showAll: "显示完整路径",
   },
   location: {
     countOne: "这里有 {count} 个项目被放到一旁",
@@ -69,13 +71,15 @@ export const trash = {
     back: "回到纸篓",
     deletedFolder: "已删除的文件夹",
     partialHint:
-      "还原单个文件时，它会回到自己原来的位置；文件夹的其余内容仍留在这里。",
+      "还原单个文件，它会回到自己原来的位置；其余的留在这里，之后还原时会回到同一个文件夹。",
     gone: "这个项目已不在纸篓里，可能已被还原或永久删除。",
     allRestored: "“{name}”里的所有内容都已还原。",
     loading: "正在打开文件夹…",
     listLabel: "{name} 的内容",
     openFolder: "打开 {name}，{files}",
     emptyLevel: "这一层已经没有东西了。",
+    levelGone: "那个文件夹不在这个已删除的文件夹里，所以从最上层打开。",
+    filesTruncated: "这一层只列出前 {count} 个文件。可以还原整个文件夹，或按名称搜索找到单个文件。",
   },
   empty: {
     title: "纸篓是空的",
@@ -85,6 +89,8 @@ export const trash = {
   toast: {
     restored: "“{name}”已回到 {folder}。",
     restoredRenamed: "{folder} 里已经有“{name}”，所以它以“{newName}”的名称回来了。",
+    restoredMerged:
+      "“{name}”已回到 {folder}，和原本就在那里的内容放在一起。有 {count} 个文件因名称已被使用，以加上“(restored)”的名称回来。",
     foldersRecreated: "已重新创建缺少的文件夹。",
     open: "打开",
     deletedForever: "“{name}”已永久删除。",
@@ -109,7 +115,7 @@ export const trash = {
     summary: "{count} 个项目 · {files} · {size}",
     byLibrarian: "其中 {count} 个是你的馆员放到一旁的。",
     advice: "想保留的东西请先还原。此操作无法撤销。",
-    ack: "我了解这 {count} 个项目将被永久抹除。",
+    ack: "我明白这 {count} 个项目将被永久抹除。",
     keep: "全部保留",
     submit: "清空纸篓",
     pending: "清空中…",

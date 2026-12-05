@@ -1744,7 +1744,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         {
           id: "delete",
           label: t("library.contextMenu.delete"),
-          icon: "trash",
+          icon: "paperBasket",
           danger: true,
           onSelect: () => handleRequestDelete(file),
         },
@@ -1824,7 +1824,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
       {
         id: "deleteFolder",
         label: t("library.contextMenu.deleteFolder"),
-        icon: "trash",
+        icon: "paperBasket",
         danger: true,
         onSelect: () => handleRequestDeleteFolder(folder),
       },

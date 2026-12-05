@@ -365,7 +365,7 @@ function FileCard({
               onRequestDelete(file);
             }}
           >
-            <Icon name="trash" size={15} />
+            <Icon name="paperBasket" size={15} />
             <span>{t("library.board.deleteFile")}</span>
           </button>
         </div>
@@ -598,7 +598,7 @@ function FolderCard({
             className="library-file-menu__item library-file-menu__item--danger"
             onClick={() => runMenuAction(() => onRequestDelete(folder))}
           >
-            <Icon name="trash" size={15} />
+            <Icon name="paperBasket" size={15} />
             <span>{t("library.board.deleteFolder")}</span>
           </button>
           <button
