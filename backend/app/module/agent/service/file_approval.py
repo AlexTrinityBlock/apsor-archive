@@ -120,6 +120,9 @@ async def current_fingerprint(
             assert args.id is not None
             return _restore_fingerprint(await services.trash.preview_restore(args.id))
         if args.action == "delete":
+            if not legacy_path:
+                # An older version's id is refused with the current id first.
+                await refuse_file_path(args, services)
             moved = await services.trash.preview_delete(path=args.path, file_id=args.file_id)
             return moved.fingerprint
     return None

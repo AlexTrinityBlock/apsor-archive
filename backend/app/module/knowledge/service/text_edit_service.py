@@ -351,7 +351,9 @@ async def _decide(
     elif old_str:
         similar = tuple(await tools.files.similar_file_paths(path, limit=TEXT_EDIT_SIMILAR_LIMIT))
     try:
-        change = apply_text_edit(
+        # A failed match runs bounded diagnostics; off the event loop either way.
+        change = await asyncio.to_thread(
+            apply_text_edit,
             current_text,
             old_str,
             new_str,
@@ -373,14 +375,15 @@ async def _locate(
 ) -> None:
     """Name the version a match error's offsets belong to, and each span's chunk.
 
-    The chunk is a waypoint for one read_file call; a failure to find the
-    chunk ranges only leaves it out.
+    The chunk is a waypoint for one read_file call. Only ranges whose slice
+    of ``text`` is the chunk's own text are used; a failure to find them, or
+    a span outside every valid range, only leaves the chunk out.
     """
     exc.location.file_id = current.id
     exc.location.version = current.version
     exc.location.total_chars = len(text)
     try:
-        ranges = await tools.files.chunk_char_ranges(current.id)
+        ranges = await tools.files.chunk_char_ranges(current.id, text)
     except Exception as error:  # a waypoint only; never fail the error for it
         logger.warning("text_edit chunk ranges unavailable (%s)", type(error).__name__)
         return

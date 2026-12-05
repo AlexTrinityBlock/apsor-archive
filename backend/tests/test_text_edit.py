@@ -11,6 +11,7 @@ agent turn.
 
 import asyncio
 import json
+import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -32,7 +33,7 @@ from app.module.agent.domain.tool_catalog import (
     tool_catalog,
     tool_definitions,
 )
-from app.module.agent.service.tool_registry import AgentToolRegistry
+from app.module.agent.service.tool_registry import TEXT_EDIT_ERROR_MAX_CHARS, AgentToolRegistry
 from app.module.agent.test.fake_chat_generator import (
     FakeChatGenerator,
     text_result,
@@ -42,7 +43,10 @@ from app.module.knowledge.dependencies import build_text_edit_service
 from app.module.knowledge.domain.text_edit_domain import (
     TEXT_EDIT_CONTEXT_CHARS,
     TEXT_EDIT_EXTENSIONS,
+    TEXT_EDIT_FUZZY_MAX_TOKENS,
+    TEXT_EDIT_MATCH_COUNT_CAP,
     TEXT_EDIT_OCCURRENCE_LIMIT,
+    TEXT_EDIT_SPAN_CHARS,
     apply_text_edit,
     decode_text_original,
     nearest_candidates,
@@ -188,8 +192,9 @@ def test_whitespace_match_gives_the_exact_original_span_and_offsets() -> None:
 
 def test_whitespace_match_handles_multiple_spaces_crlf_and_markup() -> None:
     current = "Tom &amp;  Jerry\r\n<b>run</b>\r\n\r\nTom &amp; Jerry <b>run</b>"
-    spans, total = whitespace_matches(current, "Tom &amp; Jerry\n<b>run</b>")
-    assert total == 2 and len(spans) == 2
+    found = whitespace_matches(current, "Tom &amp; Jerry\n<b>run</b>")
+    spans, total = found.spans, found.total
+    assert total == 2 and len(spans) == 2 and not found.capped
     for span in spans:
         # Offsets index the original text, CRs and doubled spaces included.
         assert current[span.start : span.end] == span.text
@@ -197,6 +202,79 @@ def test_whitespace_match_handles_multiple_spaces_crlf_and_markup() -> None:
     assert spans[1].text == "Tom &amp; Jerry <b>run</b>"
     # Never an auto-expanded old_str: only the original's characters.
     assert "\r\n" in (spans[0].text or "")
+
+
+def test_whitespace_match_starts_and_ends_at_word_boundaries() -> None:
+    # "dog" never matches inside "hotdogs", nor "cat\ndog" inside "bobcat dogma".
+    assert whitespace_matches("hotdogs and dogma", "dog").spans == ()
+    assert whitespace_matches("bobcat dogma", "cat\ndog").spans == ()
+    found = whitespace_matches("a bobcat dogma; the cat  dog.", "cat\ndog")
+    (span,) = found.spans
+    assert span.text == "cat  dog"
+    # A non-word edge needs no boundary: markup may touch its neighbours.
+    assert whitespace_matches("x<b>\nrun</b>y", "<b> run</b>").total == 1
+
+
+def test_whitespace_match_count_stops_at_the_cap() -> None:
+    current = "a  b\n" * (TEXT_EDIT_MATCH_COUNT_CAP + 50)
+    error = _no_match(current, "a b")
+    assert error.match_total == TEXT_EDIT_MATCH_COUNT_CAP and error.match_total_capped
+    assert len(error.matches) == TEXT_EDIT_OCCURRENCE_LIMIT
+    assert f"at least {TEXT_EDIT_MATCH_COUNT_CAP} times" in str(error)
+
+
+def test_whitespace_match_skips_an_old_str_of_too_many_tokens() -> None:
+    words = " ".join(f"w{n}" for n in range(TEXT_EDIT_FUZZY_MAX_TOKENS + 1))
+    current = words.replace(" ", "\n")
+    assert whitespace_matches(current, words).spans == ()
+    short = " ".join(f"w{n}" for n in range(TEXT_EDIT_FUZZY_MAX_TOKENS))
+    assert whitespace_matches(current, short).total == 1
+
+
+def test_a_long_span_shows_its_beginning_and_counts_the_rest() -> None:
+    body = "word " * 400
+    current = "start\n" + body.replace(" ", "\n")
+    (span,) = whitespace_matches(current, body.strip()).spans
+    assert span.text_truncated and len(span.text or "") == TEXT_EDIT_SPAN_CHARS
+    assert span.omitted_chars == span.end - span.start - TEXT_EDIT_SPAN_CHARS
+    assert current[span.start : span.start + TEXT_EDIT_SPAN_CHARS] == span.text
+
+
+_HALF_MIB = 512 * 1024 - 16
+
+
+def _letters(count: int) -> str:
+    return "".join(chr(97 + (n * 7919) % 26) + (" " if n % 5 == 0 else "") for n in range(count))
+
+
+@pytest.mark.parametrize(
+    ("current", "old_str"),
+    [
+        # Thousands of whitespace-insensitive near hits, each failing at the end.
+        pytest.param("a " * (_HALF_MIB // 2), "a " * 1_998 + "b", id="tokens-fail-late"),
+        # Every position starts a fuzzy hit inside a word.
+        pytest.param("a" * _HALF_MIB, "aa\n", id="inside-words"),
+        # One long line and a long, almost matching old_str.
+        pytest.param("x" * _HALF_MIB, ("xy" * 10_000), id="long-line"),
+        # Many similar lines.
+        pytest.param(
+            "".join(f"the quick brown fox jumps over line {n} today\n" for n in range(10_000)),
+            "the quick brown fox jumps over line 12 yesterday\nzzz",
+            id="similar-lines",
+        ),
+        # Nearly the whole file, rewritten at the end.
+        pytest.param(
+            _letters(400_000),
+            _letters(300_000) + "#",
+            id="rewrite",
+        ),
+    ],
+)
+def test_failed_match_diagnostics_are_bounded(current: str, old_str: str) -> None:
+    started = time.perf_counter()
+    with pytest.raises(TextEditNoMatchError):
+        apply_text_edit(current, old_str, "z", path="/big.txt")
+    assert time.perf_counter() - started < 2.0
 
 
 def test_ambiguous_lists_occurrences_with_fixed_context_cap_and_total() -> None:
@@ -229,7 +307,7 @@ def test_ambiguous_offsets_count_crlf_and_multibyte_characters() -> None:
 
 def test_no_match_lists_nearest_candidate_windows_with_offsets() -> None:
     current = "".join(f"line {n}: the quick brown fox\n" for n in range(40))
-    current += "  <div class=\"note\">Plums &amp; pears ripen late</div>\n"
+    current += '  <div class="note">Plums &amp; pears ripen late</div>\n'
     current += "".join(f"tail {n}\n" for n in range(40))
     error = _no_match(current, '<div class="note">Plums & pears ripen late</div>')
     assert error.matches == () and 1 <= len(error.candidates) <= 3
@@ -323,6 +401,9 @@ def test_text_edit_is_always_the_latest_for_every_conversation() -> None:
     sent = latest_tool_definitions(frozen)
     # archive-tools-v38: the whole current tool set, in catalog order.
     assert sent == tool_definitions()
+    # The companion flag reaches tool_definitions, as at creation.
+    scoped = latest_tool_definitions(frozen, companion=True)
+    assert scoped == tool_definitions(companion=True)
     current = next(item for item in tool_definitions() if item["function"]["name"] == "text_edit")
     assert next(item for item in sent if item["function"]["name"] == "text_edit") == current
 
@@ -485,9 +566,7 @@ def _located(error: TextEditNoMatchError | TextEditAmbiguousMatchError) -> Any:
 def test_whitespace_match_error_gives_the_original_span_with_offsets() -> None:
     original = "<li>Apples</li>\n    <li>Pears &amp; plums</li>"
     span = TextEditSpan(start=120, end=120 + len(original), text=original, chunk=3)
-    outcome = _located(
-        TextEditNoMatchError("/Notes/page.html", matches=(span,), match_total=1)
-    )
+    outcome = _located(TextEditNoMatchError("/Notes/page.html", matches=(span,), match_total=1))
     assert outcome.status == "error"
     assert outcome.error_code == "text_edit_no_match_error"
     root = parse(f"<r>{outcome.content}</r>")
@@ -541,6 +620,51 @@ def test_nearest_error_lists_candidates() -> None:
     assert outcome.data["candidates"][0]["text"] == "the harbour ledger"
 
 
+def test_match_error_payload_stays_within_the_tool_budget() -> None:
+    long_text = "x" * 600
+    spans = tuple(
+        TextEditSpan(
+            start=1_000 * n,
+            end=1_000 * n + 5_000,
+            text=long_text,
+            text_truncated=True,
+            omitted_chars=4_400,
+        )
+        for n in range(10)
+    )
+    error = TextEditNoMatchError("/Notes/page.html", matches=spans, match_total=100)
+    error.location.file_id = 41
+    for max_chars in (12_000, 3_000, 1_200):
+
+        @asynccontextmanager
+        async def scope() -> Any:
+            yield SimpleNamespace(text_edit=_Writer(error))
+
+        outcome = asyncio.run(
+            AgentToolRegistry(scope).execute(
+                "text_edit", EDIT_ARGS, call_id="c", max_chars=max_chars
+            )
+        )
+        assert len(outcome.content) <= min(max_chars, TEXT_EDIT_ERROR_MAX_CHARS)
+        root = parse(f"<r>{outcome.content}</r>")
+        wrapper = root.find("whitespace_matches")
+        assert wrapper is not None
+        listed = wrapper.findall("match")
+        assert wrapper.get("listed") == str(len(listed)) and wrapper.get("total") == "100"
+        assert 1 <= len(listed) <= 10
+        if max_chars < 5_000:
+            assert len(listed) < 10  # fewer windows rather than a longer result
+        for match in listed:
+            assert match.get("text_truncated") == "true"
+            shown = len(match.text or "")
+            assert int(match.get("omitted_chars") or 0) == 5_000 - shown
+        # data names offsets; only the first span carries its text.
+        items = outcome.data["whitespace_matches"]
+        assert len(items) == len(listed) and "text" in items[0]
+        assert all("text" not in item for item in items[1:])
+        assert len(json.dumps(outcome.data)) <= TEXT_EDIT_ERROR_MAX_CHARS
+
+
 def test_no_match_without_location_is_the_plain_error() -> None:
     outcome = _execute(_Writer(TextEditNoMatchError("/Notes/page.html")))
     assert outcome.error_code == "text_edit_no_match_error"
@@ -576,7 +700,7 @@ def test_refusals_name_the_id_to_use() -> None:
 
 
 def test_a_new_call_never_writes_an_existing_file_by_path() -> None:
-    """Only a resumed approval (``approved=True``) may keep a legacy path call."""
+    """Only a resumed pre-v38 approval (``approved`` + ``legacy_path``) keeps a path call."""
     writer = _Writer(TextEditBusyError("/a.md"))
     legacy = {"path": "/Notes/page.html", "old_str": "<b>old</b>", "new_str": "<b>new</b>"}
     _execute(writer, legacy)
@@ -586,12 +710,39 @@ def test_a_new_call_never_writes_an_existing_file_by_path() -> None:
     async def scope() -> Any:
         yield SimpleNamespace(text_edit=writer, file_approvals=None)
 
+    registry = AgentToolRegistry(scope)
+    # A v38 approval resumed: still the current rules.
     asyncio.run(
-        AgentToolRegistry(scope).execute(
-            "text_edit", legacy, call_id="call-2", max_chars=12_000, approved=True
+        registry.execute("text_edit", legacy, call_id="call-2", max_chars=12_000, approved=True)
+    )
+    assert writer.calls[-1][4] is False
+    # ``legacy_path`` without an approval means nothing.
+    asyncio.run(
+        registry.execute("text_edit", legacy, call_id="call-3", max_chars=12_000, legacy_path=True)
+    )
+    assert writer.calls[-1][4] is False
+    asyncio.run(
+        registry.execute(
+            "text_edit",
+            legacy,
+            call_id="call-4",
+            max_chars=12_000,
+            approved=True,
+            legacy_path=True,
         )
     )
     assert writer.calls[-1] == ("/Notes/page.html", None, "<b>old</b>", "<b>new</b>", True)
+
+
+def test_only_a_card_without_tools_version_is_a_legacy_approval() -> None:
+    from app.module.agent.service.agent_service import _approved_before_file_ids
+
+    assert _approved_before_file_ids("text_edit", {"fingerprint": "x"})
+    assert _approved_before_file_ids("trash", None)
+    assert not _approved_before_file_ids(
+        "text_edit", {"fingerprint": "x", "tools_version": "archive-tools-v38"}
+    )
+    assert not _approved_before_file_ids("save_memory", {})
 
 
 def test_a_missing_writer_is_refused() -> None:
@@ -638,9 +789,7 @@ def _file_id_at(client: TestClient, path: str) -> int:
     listing = client.get("/api/v1/paths", params={"path": folder or "/"})
     assert listing.status_code == 200, listing.text
     return next(
-        int(item["file_id"])
-        for item in listing.json()["files"]
-        if item["raw_file_path"] == path
+        int(item["file_id"]) for item in listing.json()["files"] if item["raw_file_path"] == path
     )
 
 
@@ -719,6 +868,24 @@ def test_match_errors_locate_the_text_in_the_stored_original(
         _edit(client, root_account, file_id, "<li>", "<li class='x'>")
     assert ambiguous.value.count == 2 and ambiguous.value.location.file_id == file_id
     assert [stored[o.start : o.end] for o in ambiguous.value.occurrences] == ["<li>", "<li>"]
+
+
+def test_a_chunk_range_that_is_not_the_chunk_text_names_no_chunk(
+    client: TestClient,
+    root_account: UserClient,
+    owner_engine: Engine,
+) -> None:
+    original = "<ul>\n    <li>Apples</li>\n    <li>Plums</li>\n</ul>\n"
+    file_id = int(create_text(client, "/Notes/fruit.html", original)["id"])  # type: ignore[call-overload]
+    with owner_engine.begin() as connection:
+        connection.execute(
+            text("UPDATE chunk SET char_start = 0, char_end = 3 WHERE source_id = :id"),
+            {"id": file_id},
+        )
+    with pytest.raises(TextEditNoMatchError) as caught:
+        _edit(client, root_account, file_id, "<li>Apples</li>\n<li>Plums</li>", "x")
+    (span,) = caught.value.matches
+    assert span.chunk is None  # a stale range is never shown as a waypoint
 
 
 def test_real_path_refusals(client: TestClient, root_account: UserClient) -> None:

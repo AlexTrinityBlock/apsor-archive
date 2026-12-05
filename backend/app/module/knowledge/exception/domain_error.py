@@ -779,7 +779,8 @@ class TextEditSpan:
     ``start``/``end`` are character offsets into the file's original text
     (Python string indices, end exclusive). ``text`` is the exact original
     text of the span (a whitespace-insensitive match or a nearest candidate
-    window, clipped when ``text_truncated``); ``before``/``after`` are the
+    window); a long span keeps only its beginning, ``text_truncated`` is set,
+    and ``omitted_chars`` says how much was left out. ``before``/``after`` are the
     fixed-length original text around an exact occurrence. ``chunk`` is the
     read_file chunk holding ``start`` when the error was made: a waypoint for
     one read, never a stable address.
@@ -792,6 +793,7 @@ class TextEditSpan:
     after: str | None = None
     chunk: int | None = None
     text_truncated: bool = False
+    omitted_chars: int = 0
 
 
 @dataclass
@@ -806,10 +808,13 @@ class TextEditLocation:
 class TextEditNoMatchError(KnowledgeError):
     """old_str occurs 0 times; ``matches`` or ``candidates`` say where to look.
 
-    ``matches`` are the spans that match once whitespace and line breaks are
-    ignored (their exact original text can be pasted as old_str);
-    ``candidates`` are the nearest similar windows of the original text when
-    there is no such match. Both are addresses and original text only.
+    ``matches`` are the spans that match once runs of whitespace and line
+    breaks are ignored, starting and ending at word boundaries: a locating
+    aid, shown as original text, that the agent reads (read_file) before it
+    builds a new old_str. ``match_total`` counts them up to a cap
+    (``match_total_capped`` means "at least"). ``candidates`` are the nearest
+    similar windows of the original text when there is no such match. Both
+    are addresses and original text only, never a rewritten old_str.
     """
 
     def __init__(
@@ -818,14 +823,19 @@ class TextEditNoMatchError(KnowledgeError):
         *,
         matches: tuple[TextEditSpan, ...] = (),
         match_total: int = 0,
+        match_total_capped: bool = False,
         candidates: tuple[TextEditSpan, ...] = (),
     ) -> None:
         if matches:
-            times = "once" if match_total == 1 else f"{match_total} times"
+            if match_total_capped:
+                times = f"at least {match_total} times"
+            else:
+                times = "once" if match_total == 1 else f"{match_total} times"
             hint = (
-                f" It matches {times} when whitespace and line breaks are ignored; the "
-                "exact original text of each such span is listed below with its "
-                "character offsets."
+                f" It matches {times} when whitespace and line breaks are ignored; "
+                "each such span is listed below by its character offsets with its "
+                "original text, to help you find the place. Read it with read_file "
+                "before you build a new old_str."
             )
         elif candidates:
             hint = (
@@ -841,6 +851,7 @@ class TextEditNoMatchError(KnowledgeError):
         self.path = path
         self.matches = matches
         self.match_total = match_total
+        self.match_total_capped = match_total_capped
         self.candidates = candidates
         self.location = TextEditLocation()
 

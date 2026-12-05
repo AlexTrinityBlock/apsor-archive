@@ -1370,7 +1370,9 @@ class AgentService:
         replayed history stay verbatim. Tools withheld this run are reported,
         each with its reason, for the trailing status block.
         """
-        latest = latest_tool_definitions(context.tools)
+        latest = latest_tool_definitions(
+            context.tools, companion=_has_companion_persona(context)
+        )
         if latest != context.tools:
             context = replace(
                 context,
@@ -3145,13 +3147,16 @@ class AgentService:
         )
         if approved:
             # Tools are always the latest: the approved call runs the current
-            # tool; an approval stored before file ids existed runs as approved.
+            # tool; only an approval stored before file ids existed (its card
+            # has no tools_version) keeps its by-path form (legacy_path).
             # A library change runs only if it still covers what its card
             # showed (the fingerprint the dry run stored in the preview).
             fingerprint = _approved_fingerprint(claimed.tool_name, claimed.preview)
             extra: dict[str, Any] = (
                 {"expected_fingerprint": fingerprint} if fingerprint is not None else {}
             )
+            if _approved_before_file_ids(claimed.tool_name, claimed.preview):
+                extra["legacy_path"] = True
             outcome = await self.tool_registry.execute(
                 call.name,
                 call.arguments,
@@ -5169,6 +5174,17 @@ def _approved_fingerprint(tool_name: str, preview: object) -> str | None:
         return None
     value = preview.get("fingerprint")
     return value if isinstance(value, str) and value else None
+
+
+def _approved_before_file_ids(tool_name: str, preview: object) -> bool:
+    """Whether an approved library change's card predates archive-tools-v38.
+
+    Every card stored from v38 carries ``tools_version``; one without it was
+    approved under the by-path rules and runs as approved.
+    """
+    if tool_name not in FILE_CHANGE_TOOLS:
+        return False
+    return not (isinstance(preview, dict) and preview.get("tools_version"))
 
 
 def _file_change_rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:

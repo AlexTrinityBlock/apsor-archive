@@ -911,7 +911,11 @@ def tool_definitions(*, companion: bool = False) -> list[dict[str, Any]]:
     return [spec.definition(companion=companion) for spec in TOOL_SPECS if not spec.retired]
 
 
-def latest_tool_definitions(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def latest_tool_definitions(
+    tools: list[dict[str, Any]],
+    *,
+    companion: bool = False,
+) -> list[dict[str, Any]]:
     """Return the tool list a conversation is sent: always the current tool set.
 
     Tools are always the latest for every conversation: whatever version a
@@ -919,11 +923,13 @@ def latest_tool_definitions(tools: list[dict[str, Any]]) -> list[dict[str, Any]]
     of every offered tool (``mcp`` in place of ``mcp_tools`` / ``mcp_call``,
     and no retired tool). The stored snapshot and the replayed history stay
     verbatim; both provider adapters replay calls of tools that are no longer
-    offered. An empty list (no system entry) stays empty.
+    offered. ``companion`` is whether the conversation was created with a
+    librarian, passed to ``tool_definitions`` like at creation. An empty list
+    (no system entry) stays empty.
     """
     if not tools:
         return tools
-    return tool_definitions()
+    return tool_definitions(companion=companion)
 
 
 def tool_catalog() -> list[dict[str, Any]]:

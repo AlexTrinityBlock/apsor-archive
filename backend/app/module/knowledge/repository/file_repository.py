@@ -9,12 +9,16 @@ defense-in-depth layer.
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.module.knowledge.model.file_model import FileModel
 from app.module.knowledge.model.storage_cleanup_model import StorageCleanupTombstoneModel
 from app.shared.time import utcnow
+
+# The most supersede steps a version lookup follows.
+VERSION_CHAIN_MAX_DEPTH = 10_000
 
 
 class FileRepository:
@@ -63,16 +67,33 @@ class FileRepository:
         )
         return (await self.session.execute(statement)).scalar_one_or_none()
 
-    async def get_successor(self, file_id: int) -> FileModel | None:
-        """The published version that directly replaced ``file_id``, if any."""
+    async def current_in_chain(self, file_id: int) -> FileModel | None:
+        """The current version among the published versions that replaced ``file_id``.
+
+        One recursive query follows ``supersedes_file_id`` forward from
+        ``file_id`` (itself included) through published rows of this owner,
+        at most ``VERSION_CHAIN_MAX_DEPTH`` steps, and returns the current
+        row (deleted or not); ``None`` when the line has no current row.
+        """
+        start = (
+            select(FileModel.id.label("id"), literal(0).label("depth"))
+            .where(FileModel.id == file_id, FileModel.user_id == self.user_id)
+            .cte("version_chain", recursive=True)
+        )
+        step = aliased(FileModel)
+        chain = start.union_all(
+            select(step.id, start.c.depth + 1).where(
+                step.supersedes_file_id == start.c.id,
+                step.user_id == self.user_id,
+                step.staging_token.is_(None),
+                start.c.depth < VERSION_CHAIN_MAX_DEPTH,
+            )
+        )
         statement = (
             select(FileModel)
-            .where(
-                FileModel.user_id == self.user_id,
-                FileModel.supersedes_file_id == file_id,
-                FileModel.staging_token.is_(None),
-            )
-            .order_by(FileModel.id)
+            .join(chain, FileModel.id == chain.c.id)
+            .where(FileModel.is_current.is_(True), FileModel.staging_token.is_(None))
+            .order_by(chain.c.depth.desc(), FileModel.id)
             .limit(1)
         )
         return (await self.session.execute(statement)).scalar_one_or_none()

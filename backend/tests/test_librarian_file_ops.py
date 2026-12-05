@@ -222,9 +222,7 @@ def test_a_file_moves_by_its_id_and_an_older_id_names_the_current(
     assert f"read {current_id} first" in stale["detail"]
     assert moved["status"] == "ok" and moved["file_id"] == current_id, moved
     assert f"file:{current_id} /Archive/scan.md" in str(body["entries"])
-    assert client.get(f"/api/v1/files/{current_id}").json()["raw_file_path"] == (
-        "/Archive/scan.md"
-    )
+    assert client.get(f"/api/v1/files/{current_id}").json()["raw_file_path"] == ("/Archive/scan.md")
 
 
 def test_read_path_names_every_file_and_folder_by_id(client: TestClient) -> None:
@@ -917,6 +915,33 @@ def test_a_write_approval_is_stale_when_the_file_got_a_new_version(client: TestC
     assert result["error_code"] == "file_version_replaced_error", result
     assert f"read {new_id} first" in result["detail"], result
     assert client.get(f"/api/v1/files/{new_id}").json()["version"] == 2
+
+
+def test_a_trash_approval_by_id_is_refused_when_the_file_got_a_new_version(
+    client: TestClient,
+) -> None:
+    """A v38 card is never a legacy approval: the stale id names the current one."""
+    file_id = _text(client, "/Notes/bin.md", "alpha")
+    _ask(client, ask_before_trash=True)
+    body = _turn(
+        client,
+        [
+            tool_call_result("trash", {"action": "delete", "file_id": file_id}),
+            text_result("Waiting."),
+        ],
+    )
+    [approval] = body["pending_approvals"]
+    assert approval["preview"]["tools_version"] == TOOLS_VERSION
+    newer = client.put(
+        f"/api/v1/files/{file_id}/content",
+        json={"content": "alpha, edited by hand.", "expected_version": 1},
+    )
+    assert newer.status_code == 200, newer.text
+    result = _approve(client, approval["id"])
+    new_id = newer.json()["id"]
+    assert result["error_code"] == "file_version_replaced_error", result
+    assert f"read {new_id} first" in result["detail"], result
+    assert client.get("/api/v1/trash").json()["entries"] == []
 
 
 def test_a_basket_approval_is_stale_when_the_folder_changed(client: TestClient) -> None:

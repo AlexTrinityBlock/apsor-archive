@@ -21,6 +21,7 @@ must decode as UTF-8 without NUL bytes, and the resulting file is capped at
 because the agent's tool schema states them too.
 """
 
+import bisect
 import difflib
 import re
 from dataclasses import dataclass
@@ -48,8 +49,16 @@ TEXT_EDIT_SIMILAR_LIMIT = 5
 TEXT_EDIT_EXCERPT_CHARS = 3_000
 # Lines of context around an edit in the success snippet.
 TEXT_EDIT_SNIPPET_LINES = 3
-# A similar-line search stops after this many lines of a very long file.
-_NEAREST_MAX_LINES = 20_000
+# Original text a listed span shows (its beginning; the rest is omitted).
+TEXT_EDIT_SPAN_CHARS = 600
+# Whitespace-insensitive matches are counted up to this many ("at least").
+TEXT_EDIT_MATCH_COUNT_CAP = 100
+# An old_str of more tokens is not tried whitespace-insensitively.
+TEXT_EDIT_FUZZY_MAX_TOKENS = 2_000
+# A similar-line search compares at most this many non-blank lines, each over
+# at most this many characters.
+_LINE_SCAN_MAX_LINES = 2_000
+_LINE_COMPARE_CHARS = 120
 # Characters of original text shown before and after an occurrence, and around
 # a nearest candidate.
 TEXT_EDIT_CONTEXT_CHARS = 80
@@ -70,8 +79,16 @@ _ANCHOR_HITS = 6
 _WORD = re.compile(r"\w{4,}")
 _ANCHOR_WORDS = 6
 _ANCHOR_MAX = 48
-# Similarity is measured over at most this many characters (bounded work).
-_RATIO_MAX_CHARS = 2_000
+# Similarity is measured over at most this many characters, for at most this
+# many candidate windows (bounded work).
+_RATIO_MAX_CHARS = 300
+_RATIO_MAX_WINDOWS = 24
+# Words are taken from at most this much of old_str.
+_ANCHOR_SCAN_CHARS = 20_000
+_WORD_CHAR = re.compile(r"\w")
+# Whitespace-insensitive hits inside a word skipped before the search stops.
+_BOUNDARY_REJECT_MAX = 20_000
+_WHITESPACE_RUN = re.compile(r"\s+")
 
 TextEditAction = Literal["created", "edited"]
 
@@ -137,9 +154,14 @@ def apply_text_edit(
             raise TextEditNoChangeError(path)
         count = current.count(old_str)
         if count == 0:
-            matches, total = whitespace_matches(current, old_str)
-            if matches:
-                raise TextEditNoMatchError(path, matches=matches, match_total=total)
+            fuzzy = whitespace_matches(current, old_str)
+            if fuzzy.spans:
+                raise TextEditNoMatchError(
+                    path,
+                    matches=fuzzy.spans,
+                    match_total=fuzzy.total,
+                    match_total_capped=fuzzy.capped,
+                )
             raise TextEditNoMatchError(path, candidates=nearest_candidates(current, old_str))
         if count > 1:
             raise TextEditAmbiguousMatchError(path, count, occurrences(current, old_str))
@@ -172,13 +194,15 @@ def edit_snippet(content: str, start: int, end: int) -> str:
 
 
 def _span_text(current: str, start: int, end: int) -> TextEditSpan:
-    """A span with its exact original text, clipped to the excerpt limit."""
-    text = current[start:end]
+    """A span with the beginning of its exact original text (``omitted_chars`` left out)."""
+    length = end - start
+    shown = min(length, TEXT_EDIT_SPAN_CHARS)
     return TextEditSpan(
         start=start,
         end=end,
-        text=_clip(text),
-        text_truncated=len(text) > TEXT_EDIT_EXCERPT_CHARS,
+        text=current[start : start + shown],
+        text_truncated=shown < length,
+        omitted_chars=length - shown,
     )
 
 
@@ -208,30 +232,99 @@ def occurrences(
     return tuple(found)
 
 
+@dataclass(frozen=True)
+class WhitespaceMatches:
+    """Whitespace-insensitive matches: the first spans, and a capped count."""
+
+    spans: tuple[TextEditSpan, ...] = ()
+    total: int = 0
+    # ``total`` stopped at the cap: there are at least that many.
+    capped: bool = False
+
+
 def whitespace_matches(
     current: str,
     old_str: str,
     limit: int = TEXT_EDIT_OCCURRENCE_LIMIT,
-) -> tuple[tuple[TextEditSpan, ...], int]:
+) -> WhitespaceMatches:
     """Spans that match ``old_str`` when runs of whitespace are ignored.
 
-    The model often copies text whose spacing or line breaks differ from the
-    file. Every run of whitespace in ``old_str`` (spaces, tabs, CR, LF) may
-    match any run of whitespace in the file, and surrounding whitespace is
-    not required. Returns the first ``limit`` spans with their exact original
-    text and the total number of such spans.
+    A locating aid only: the model often copies text whose spacing or line
+    breaks differ from the file. Every run of whitespace in ``old_str``
+    (spaces, tabs, CR, LF) may stand for any run in the file, surrounding
+    whitespace is not required, and a span must start and end at a word
+    boundary where old_str starts or ends with a word character (``dog``
+    never matches inside ``hotdogs``). The work is bounded: old_str of more
+    than ``TEXT_EDIT_FUZZY_MAX_TOKENS`` tokens is not tried, the search is
+    ``str.find`` over a whitespace-collapsed copy of the file, at most
+    ``_BOUNDARY_REJECT_MAX`` hits inside words are skipped, and counting stops
+    at ``TEXT_EDIT_MATCH_COUNT_CAP``.
     """
     words = old_str.split()
-    if not words:
-        return (), 0
-    pattern = re.compile(r"\s+".join(re.escape(word) for word in words))
+    if not words or len(words) > TEXT_EDIT_FUZZY_MAX_TOKENS:
+        return WhitespaceMatches()
+    collapsed, run_positions, runs = _collapse(current)
+    needle = " ".join(words)
+    bounded_head = _WORD_CHAR.match(needle[0]) is not None
+    bounded_tail = _WORD_CHAR.match(needle[-1]) is not None
     spans: list[TextEditSpan] = []
     total = 0
-    for match in pattern.finditer(current):
-        total += 1
-        if len(spans) < limit:
-            spans.append(_span_text(current, match.start(), match.end()))
-    return tuple(spans), total
+    rejected = 0
+    index = collapsed.find(needle)
+    while index != -1:
+        end = index + len(needle)
+        inside = (bounded_head and index > 0 and _WORD_CHAR.match(collapsed[index - 1])) or (
+            bounded_tail and end < len(collapsed) and _WORD_CHAR.match(collapsed[end])
+        )
+        if inside:
+            rejected += 1
+            if rejected > _BOUNDARY_REJECT_MAX:
+                break  # a locating aid: stop rather than scan forever
+        else:
+            if total == TEXT_EDIT_MATCH_COUNT_CAP:
+                return WhitespaceMatches(tuple(spans), total, capped=True)
+            total += 1
+            if len(spans) < limit:
+                start = _original_offset(index, run_positions, runs)
+                stop = _original_offset(end - 1, run_positions, runs) + 1
+                spans.append(_span_text(current, start, stop))
+        index = collapsed.find(needle, index + 1)
+    return WhitespaceMatches(tuple(spans), total)
+
+
+def _collapse(current: str) -> tuple[str, list[int], list[tuple[int, int]]]:
+    """``current`` with every whitespace run as one space, and the offset map.
+
+    ``run_positions[k]`` is the collapsed index of run ``k``'s space and
+    ``runs[k]`` its original ``(start, end)``.
+    """
+    pieces: list[str] = []
+    run_positions: list[int] = []
+    runs: list[tuple[int, int]] = []
+    previous = 0
+    collapsed_length = 0
+    for run in _WHITESPACE_RUN.finditer(current):
+        pieces.append(current[previous : run.start()])
+        collapsed_length += run.start() - previous
+        run_positions.append(collapsed_length)
+        runs.append((run.start(), run.end()))
+        pieces.append(" ")
+        collapsed_length += 1
+        previous = run.end()
+    pieces.append(current[previous:])
+    return "".join(pieces), run_positions, runs
+
+
+def _original_offset(index: int, run_positions: list[int], runs: list[tuple[int, int]]) -> int:
+    """The original offset of collapsed character ``index``."""
+    k = bisect.bisect_right(run_positions, index) - 1
+    if k < 0:
+        return index
+    position = run_positions[k]
+    start, end = runs[k]
+    if index == position:
+        return start
+    return end + (index - position - 1)
 
 
 def nearest_candidates(
@@ -242,30 +335,43 @@ def nearest_candidates(
     """Up to ``limit`` windows of the original most similar to ``old_str``.
 
     Candidate starts come from the lines most similar to old_str's first line
-    and from places where its beginning or its end occurs; each window is the
-    original text from ``TEXT_EDIT_CONTEXT_CHARS`` before the candidate to as
-    far after it, at most ``TEXT_EDIT_WINDOW_MAX_CHARS`` long, ranked by
-    similarity. A file with one long line works too.
+    and from places where its beginning, its end, or its longest words occur;
+    each window is the original text from ``TEXT_EDIT_CONTEXT_CHARS`` before
+    the candidate to as far after it, at most ``TEXT_EDIT_WINDOW_MAX_CHARS``
+    long, ranked by similarity. A file with one long line works too. The work
+    is bounded: at most ``_LINE_SCAN_MAX_LINES`` lines compared over
+    ``_LINE_COMPARE_CHARS`` characters, at most ``_RATIO_MAX_WINDOWS``
+    windows scored over ``_RATIO_MAX_CHARS`` characters, and a cheap
+    ``quick_ratio`` filter before each full similarity.
     """
     if not current or not old_str.strip():
         return ()
     starts = _line_candidates(current, old_str) + _anchor_candidates(current, old_str)
     width = len(old_str)
+    compared = min(width, _RATIO_MAX_CHARS)
+    target = old_str[:compared]
     scored: list[tuple[float, int, int, int]] = []
     seen: set[int] = set()
     for anchor in starts:
+        if anchor in seen:
+            continue
+        if len(seen) == _RATIO_MAX_WINDOWS:
+            break
+        seen.add(anchor)
         start = max(0, anchor - TEXT_EDIT_CONTEXT_CHARS)
         end = min(
             len(current),
             anchor + width + TEXT_EDIT_CONTEXT_CHARS,
             start + TEXT_EDIT_WINDOW_MAX_CHARS,
         )
-        if anchor in seen or end <= start:
+        if end <= start:
             continue
-        seen.add(anchor)
-        compared = min(width, _RATIO_MAX_CHARS)
-        body = current[anchor : anchor + compared]
-        ratio = difflib.SequenceMatcher(None, body, old_str[:compared], autojunk=False).ratio()
+        matcher = difflib.SequenceMatcher(
+            None, current[anchor : anchor + compared], target, autojunk=False
+        )
+        if matcher.quick_ratio() < TEXT_EDIT_NEAREST_MIN_RATIO:
+            continue
+        ratio = matcher.ratio()
         if ratio >= TEXT_EDIT_NEAREST_MIN_RATIO:
             scored.append((-ratio, anchor, start, end))
     scored.sort()
@@ -282,21 +388,41 @@ def nearest_candidates(
 def _line_candidates(current: str, old_str: str) -> list[int]:
     """Offsets of the lines most similar to the first non-blank line of old_str."""
     first = next((line.strip() for line in old_str.splitlines() if line.strip()), "")
-    lines = current.splitlines(keepends=True)[:_NEAREST_MAX_LINES]
-    if not first or len(lines) < 2:
+    first = first[:_LINE_COMPARE_CHARS]
+    if not first:
         return []
     offsets: list[int] = []
-    position = 0
     stripped: list[str] = []
-    for line in lines:
-        offsets.append(position + (len(line) - len(line.lstrip())))
-        stripped.append(line.strip())
+    position = 0
+    for line in current.splitlines(keepends=True):
+        if len(offsets) == _LINE_SCAN_MAX_LINES:
+            break
+        text = line.strip()
+        if text:
+            offsets.append(position + (len(line) - len(line.lstrip())))
+            stripped.append(text[:_LINE_COMPARE_CHARS])
         position += len(line)
-    best = difflib.get_close_matches(first, stripped, n=TEXT_EDIT_NEAREST_LIMIT * 2, cutoff=0.6)
-    found: list[int] = []
-    for text in best:
-        found.extend(offsets[i] for i, line in enumerate(stripped) if line == text)
-    return found[: TEXT_EDIT_NEAREST_LIMIT * 4]
+    if len(stripped) < 2:
+        return []
+    matcher = difflib.SequenceMatcher(autojunk=False)
+    matcher.set_seq2(first)
+    quick: list[tuple[float, int]] = []
+    for index, text in enumerate(stripped):
+        matcher.set_seq1(text)
+        if matcher.real_quick_ratio() < 0.6:
+            continue
+        score = matcher.quick_ratio()
+        if score >= 0.6:
+            quick.append((-score, index))
+    quick.sort()
+    found: list[tuple[float, int]] = []
+    for _score, index in quick[: TEXT_EDIT_NEAREST_LIMIT * 4]:
+        matcher.set_seq1(stripped[index])
+        ratio = matcher.ratio()
+        if ratio >= 0.6:
+            found.append((-ratio, offsets[index]))
+    found.sort()
+    return [offset for _ratio, offset in found[: TEXT_EDIT_NEAREST_LIMIT * 2]]
 
 
 def _anchor_candidates(current: str, old_str: str) -> list[int]:
@@ -310,11 +436,11 @@ def _anchor_candidates(current: str, old_str: str) -> list[int]:
         if size < len(old_str):
             pieces.append((old_str[:size], 0))
             pieces.append((old_str[-size:], len(old_str) - size))
-    words = sorted(
-        {(match.group(0), match.start()) for match in _WORD.finditer(old_str)},
-        key=lambda item: (-len(item[0]), item[1]),
-    )
-    pieces.extend(words[:_ANCHOR_WORDS])
+    words: dict[str, int] = {}
+    for match in _WORD.finditer(old_str[:_ANCHOR_SCAN_CHARS]):
+        words.setdefault(match.group(0), match.start())
+    longest = sorted(words.items(), key=lambda item: (-len(item[0]), item[1]))
+    pieces.extend(longest[:_ANCHOR_WORDS])
     found: list[int] = []
     for needle, shift in pieces:
         if not needle.strip():

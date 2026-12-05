@@ -9,7 +9,8 @@ import logging
 import re
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from itertools import pairwise
 from pathlib import PurePosixPath
 from typing import Any
@@ -71,6 +72,7 @@ from app.module.agent.domain.tool_catalog import (
     MCP_TOOL_NAMES,
     MOVE_TOOL_NAME,
     TOOL_SPECS,
+    TOOLS_VERSION,
     TRASH_TOOL_NAME,
     ToolSpec,
     file_ref,
@@ -234,6 +236,8 @@ MCP_TOOLS_TOOL_NAME = "mcp_tools"
 MCP_SINGLE_TOOL_NAME = "mcp"
 # Verbatim current text quoted beside a text_edit "not found" error.
 TEXT_EDIT_NEAREST_LIMIT = 3_000
+# A text_edit match error (detail plus located spans) never exceeds this.
+TEXT_EDIT_ERROR_MAX_CHARS = 8_000
 TEXT_EDIT_INDEXING_NOTE = (
     "The content is saved and queued; the File Library shows it as soon as "
     "indexing finishes. A later text_edit of this file waits for it. read_file "
@@ -314,14 +318,21 @@ class AgentToolRegistry:
             )
         try:
             async with self.service_scope() as services:
+                card: dict[str, Any] | None = None
                 if isinstance(parsed, TextEditArgs):
-                    return await text_edit_preview(parsed, services), None
-                if isinstance(parsed, MoveFileDirectoryArgs):
-                    return await move_preview(parsed, services), None
-                if isinstance(parsed, TrashArgs):
-                    return await trash_preview(parsed, services), None
+                    card = await text_edit_preview(parsed, services)
+                elif isinstance(parsed, MoveFileDirectoryArgs):
+                    card = await move_preview(parsed, services)
+                elif isinstance(parsed, TrashArgs):
+                    card = await trash_preview(parsed, services)
+                if card is not None:
+                    # The stored approval says which rules it was made under:
+                    # one without this mark predates file ids (legacy_path).
+                    return {**card, "tools_version": TOOLS_VERSION}, None
         except (TextEditNoMatchError, TextEditAmbiguousMatchError) as exc:
-            return None, _text_edit_match_error(name, exc, _elapsed_ms(started))
+            return None, _text_edit_match_error(
+                name, exc, _elapsed_ms(started), TEXT_EDIT_ERROR_MAX_CHARS
+            )
         except FileMoveRefusedError as exc:
             return None, _move_refused(name, exc, _elapsed_ms(started))
         except (KnowledgeError, AgentError) as exc:
@@ -471,6 +482,7 @@ class AgentToolRegistry:
         companion: CompanionTurnContext | None = None,
         vision_enabled: bool = False,
         expected_fingerprint: str | None = None,
+        legacy_path: bool = False,
     ) -> ToolOutcome:
         """Execute one tool call and never raise for an expected failure.
 
@@ -485,10 +497,13 @@ class AgentToolRegistry:
         companion state; when present, a successful result may carry the
         companion's own memories in one separate block. Tools are always the
         latest: no behaviour depends on the conversation's frozen tools
-        version. A call stored before file ids existed (``text_edit`` or
-        ``trash`` delete naming an existing file by path) runs as it was
-        approved only when ``approved`` resumes that approval; a new such call
-        is refused with the file's id. ``vision_enabled`` says whether the current
+        version. ``legacy_path`` is set only with ``approved`` when the
+        resumed approval was stored before file ids existed (its card has no
+        ``tools_version``): its ``text_edit`` or ``trash`` delete naming an
+        existing file by path runs as it was approved. Every other call, a
+        resumed v38 approval included, is checked against the current rules
+        (a path on an existing file is refused with its id, an older id with
+        the current one). ``vision_enabled`` says whether the current
         chat model accepts image input; ``read_file`` attaches an image only
         when it does.
         """
@@ -558,10 +573,11 @@ class AgentToolRegistry:
             )
 
         images = _ImageContext(self.tool_images, vision_enabled)
+        legacy = approved and legacy_path
         try:
             async with self.service_scope() as services:
                 if expected_fingerprint is not None and name in FILE_CHANGE_TOOLS:
-                    current = await current_fingerprint(parsed, services, legacy_path=approved)
+                    current = await current_fingerprint(parsed, services, legacy_path=legacy)
                     if current is not None and current != expected_fingerprint:
                         raise AgentApprovalStaleError()
                 content, data, resource = await _dispatch(
@@ -570,7 +586,7 @@ class AgentToolRegistry:
                     services,
                     plot_limits,
                     images=images,
-                    legacy_path=approved,
+                    legacy_path=legacy,
                 )
                 contributions = await _companion_contributions(
                     name,
@@ -592,7 +608,9 @@ class AgentToolRegistry:
                 _elapsed_ms(started),
             )
         except (TextEditNoMatchError, TextEditAmbiguousMatchError) as exc:
-            return _text_edit_match_error(name, exc, _elapsed_ms(started))
+            return _text_edit_match_error(
+                name, exc, _elapsed_ms(started), min(max_chars, TEXT_EDIT_ERROR_MAX_CHARS)
+            )
         except FileMoveRefusedError as exc:
             return _move_refused(name, exc, _elapsed_ms(started))
         except (KnowledgeError, AgentError) as exc:
@@ -2502,13 +2520,20 @@ def _text_edit_match_error(
     name: str,
     exc: TextEditNoMatchError | TextEditAmbiguousMatchError,
     duration_ms: int,
+    budget: int,
 ) -> ToolOutcome:
     """The ordinary error plus where old_str is (or nearly is) in the original text.
 
     Offsets are characters of the original file text of the version named on
     the wrapper; the text shown is cut from that original, never rewritten.
     ``chunk`` is a waypoint for one read_file call, not a stable address.
+    The whole content stays within ``budget`` characters (at most
+    ``TEXT_EDIT_ERROR_MAX_CHARS``): a long span shows only its beginning with
+    ``omitted_chars``, spans that no longer fit are left out (``listed`` says
+    how many are shown), and ``data`` carries offsets plus only the first
+    listed span's text, never a copy of every span.
     """
+    budget = min(budget, TEXT_EDIT_ERROR_MAX_CHARS)
     outcome = _error(name, _exception_code(exc), str(exc), duration_ms)
     location = exc.location
     wrapper: dict[str, object] = {}
@@ -2524,34 +2549,71 @@ def _text_edit_match_error(
         "version": location.version,
         "path": exc.path,
     }
+    spans: tuple[TextEditSpan, ...]
     if isinstance(exc, TextEditAmbiguousMatchError):
-        element = "occurrences"
+        element, item, key, spans = "occurrences", "occurrence", "occurrences", exc.occurrences
         wrapper["total"] = exc.count
-        wrapper["listed"] = len(exc.occurrences)
-        body = "".join(_occurrence_element(span) for span in exc.occurrences)
-        data["occurrences"] = [_span_data(span) for span in exc.occurrences]
         data["total"] = exc.count
     elif exc.matches:
-        element = "whitespace_matches"
+        element, item, key, spans = "whitespace_matches", "match", "whitespace_matches", exc.matches
         wrapper["total"] = exc.match_total
-        wrapper["listed"] = len(exc.matches)
-        body = "".join(_span_element("match", span) for span in exc.matches)
-        data["whitespace_matches"] = [_span_data(span) for span in exc.matches]
         data["total"] = exc.match_total
+        if exc.match_total_capped:
+            wrapper["total_capped"] = _xml_bool(True)
+            data["total_capped"] = True
     elif exc.candidates:
-        element = "nearest"
-        wrapper["listed"] = len(exc.candidates)
-        body = "".join(_span_element("candidate", span) for span in exc.candidates)
-        data["candidates"] = [_span_data(span) for span in exc.candidates]
+        element, item, key, spans = "nearest", "candidate", "candidates", exc.candidates
     else:
         return outcome
-    located = _open(element, wrapper) + body + _close(element)
+    # Room for the error itself, the wrapper, and its closing tag.
+    room = budget - len(outcome.content) - len(_open(element, {**wrapper, "listed": 0}))
+    room -= len(_close(element))
+    shown: list[TextEditSpan] = []
+    parts: list[str] = []
+    for span in spans:
+        fitted = _fit_span(item, span, room)
+        if fitted is None:
+            break
+        part = _occurrence_element(fitted) if item == "occurrence" else _span_element(item, fitted)
+        room -= len(part)
+        shown.append(fitted)
+        parts.append(part)
+    wrapper["listed"] = len(shown)
+    located = _open(element, wrapper) + "".join(parts) + _close(element)
+    data[key] = [_span_data(span, with_text=index == 0) for index, span in enumerate(shown)]
+    data["listed"] = len(shown)
     return ToolOutcome(
         content=outcome.content + located,
         data={**outcome.data, **{k: v for k, v in data.items() if v is not None}},
         status=outcome.status,
         error_code=outcome.error_code,
     )
+
+
+# A span is left out rather than shown with less original text than this.
+_SPAN_MIN_TEXT = 80
+
+
+def _fit_span(item: str, span: TextEditSpan, room: int) -> TextEditSpan | None:
+    """``span`` cut to fit ``room`` characters of markup, or ``None`` when it cannot."""
+    render = _occurrence_element if item == "occurrence" else partial(_span_element, item)
+    if len(render(span)) <= room:
+        return span
+    if item == "occurrence" or span.text is None:
+        return None
+    # Keep the beginning of the text; the rest is omitted and counted.
+    overhead = len(render(replace(span, text="", text_truncated=True, omitted_chars=0)))
+    keep = room - overhead - 16  # the larger omitted_chars number
+    if keep < _SPAN_MIN_TEXT:
+        return None
+    cut = span.text[:keep]
+    clipped = replace(
+        span,
+        text=cut,
+        text_truncated=True,
+        omitted_chars=span.omitted_chars + len(span.text) - len(cut),
+    )
+    return clipped if len(render(clipped)) <= room else None
 
 
 def _span_attributes(span: TextEditSpan) -> dict[str, object]:
@@ -2573,27 +2635,27 @@ def _occurrence_element(span: TextEditSpan) -> str:
 
 
 def _span_element(name: str, span: TextEditSpan) -> str:
-    """A span of the original with its exact text (clipped when very long)."""
+    """A span of the original with the beginning of its exact text.
+
+    A clipped span says so (``text_truncated``) and how many characters of
+    the span are not shown (``omitted_chars``); its offsets still cover it all.
+    """
     text = span.text or ""
     attrs = _span_attributes(span)
     if span.text_truncated:
         attrs["text_truncated"] = _xml_bool(True)
+        attrs["omitted_chars"] = span.omitted_chars
     return _open(name, attrs) + cdata_text(text) + _close(name)
 
 
-def _span_data(span: TextEditSpan) -> dict[str, Any]:
-    return {
-        key: value
-        for key, value in {
-            "start": span.start,
-            "end": span.end,
-            "chunk": span.chunk,
-            "text": span.text,
-            "before": span.before,
-            "after": span.after,
-        }.items()
-        if value is not None
-    }
+def _span_data(span: TextEditSpan, *, with_text: bool) -> dict[str, Any]:
+    """A span's offsets and chunk; its text only for the first listed span."""
+    values: dict[str, Any] = {"start": span.start, "end": span.end, "chunk": span.chunk}
+    if with_text and span.text is not None:
+        values["text"] = span.text
+        if span.text_truncated:
+            values["omitted_chars"] = span.omitted_chars
+    return {key: value for key, value in values.items() if value is not None}
 
 
 def _move_refused(name: str, exc: FileMoveRefusedError, duration_ms: int) -> ToolOutcome:

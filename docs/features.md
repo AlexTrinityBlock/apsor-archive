@@ -1028,23 +1028,29 @@ for your approval.
 
 - `path` with an empty `old_str` creates the file with `new_str`; missing
   folders are created with it. `path` on a file that already exists is refused
-  with `text_edit_path_exists`, naming the id to use (`use file_id=N`); nothing
+  with `text_edit_path_exists_error`, naming the id to use (`use file_id=N`); nothing
   is written.
 - `path` with a non-empty `old_str` and no file there fails with "file not
   found" and lists up to five similar paths.
 - `file_id` with a non-empty `old_str` replaces it once in that file. An id of
-  an older version is refused with `file_version_replaced`, naming the current
+  an older version is refused with `file_version_replaced_error`, naming the current
   version ("file 101 was replaced by 102; read 102 first"). A file moved after
   the call named it is followed to its new path.
 - The text must occur exactly once. When it does not, the error only helps
   locate it, by character offsets into the file's original text (start
   inclusive, end exclusive) for the version it names: several matches list
   each occurrence with 80 characters of original text before and after (the
-  first 10, plus the total); no match lists the exact original span of a match
-  that ignores spacing and line breaks, or else up to three nearest similar
-  windows. Each place may name the chunk that holds it, a waypoint for one
-  `read_file` call that is not a stable address. The error never writes an
-  `old_str` for the agent.
+  first 10, plus the total); no match lists the original text of each place
+  that matches when spacing and line breaks are ignored (starting and ending
+  at word boundaries, counted up to 100 and then reported as "at least 100"),
+  or else up to three nearest similar windows. These places are a locating aid:
+  the agent reads the place before it writes a new `old_str`. A long place
+  shows only its beginning and says how many characters it leaves out, and the
+  whole error stays within the tool-result budget (at most 8,000 characters),
+  listing fewer places when needed. Each place may name the chunk that holds
+  it, a waypoint for one `read_file` call that is not a stable address; a
+  chunk whose recorded range no longer matches the text is not named. The
+  error never writes an `old_str` for the agent.
 - An existing file with an empty `old_str` is refused, so a file is never
   blindly overwritten.
 
@@ -1071,7 +1077,7 @@ without an approval step, because nothing it can do is irreversible. `delete`
 takes exactly one of `file_id` (one file) or `path` (a whole folder with
 everything in it as one basket entry, the same unit the File library's delete
 creates) and returns the entry's id. From `archive-tools-v38` a `path` that
-names a file is refused with `trash_path_is_file`, naming the id to use, and an
+names a file is refused with `trash_path_is_file_error`, naming the id to use, and an
 older version's id is refused with the current one. `list` shows
 one level of the basket by original location (`path`, default `/`), folder
 entries as `F7` and files as `file:<id> <path>`, each with its size, deleted
@@ -1181,7 +1187,10 @@ counts, and the newest change for a move or a basket change, and for a write
 whether it creates or edits and which version. When you approve, the call
 recomputes it first; if anything changed in between, it is refused with
 `approval_stale` and nothing changes (a write whose file got a newer version
-is refused with `file_version_replaced`, naming the new id). A `text_edit` whose path still has an
+is refused with `file_version_replaced_error`, naming the new id; the same holds
+for a basket delete by id). An approval saved before `archive-tools-v38` runs
+in the form it was approved, even when it names an existing file by path;
+every newer approval is checked against the current rules. A `text_edit` whose path still has an
 earlier job queued or running fails with its busy error before asking, and a
 move that changes who can see files asks even with its switch off.
 
