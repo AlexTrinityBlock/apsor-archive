@@ -740,4 +740,25 @@ export const settings = {
     accountsConfirmStart: "Queue rebuilds",
     loadErrorTitle: "The search index status did not answer.",
   },
+  librarianAccess: {
+    eyebrow: "Your archive",
+    title: "When your librarian changes your files",
+    intro: "Your librarian can write, move, and set aside files in your own File library. Choose which of these happen automatically and which wait for your approval in the chat. Reading, searching, and answering never ask.",
+    write: {
+      label: "Ask before writing files",
+      hint: "When on, each new text file or edit waits in the chat until you approve it, with the file and the exact change shown. When off, your librarian writes automatically. Every edit saves a new version and keeps the previous one.",
+    },
+    move: {
+      label: "Ask before moving files",
+      hint: "When on, each move waits in the chat until you approve it, showing where it goes from and to, how many files it moves, and which folders it creates. When off, your librarian moves files and folders automatically. Nothing is ever overwritten.",
+    },
+    delete: {
+      label: "Ask before setting files aside",
+      hint: "When on, your librarian asks before moving anything to the paper basket or restoring anything from it, listing exactly what. When off, this happens automatically. Nothing is erased: only you can delete forever.",
+    },
+    note: "These are your own settings. They do not change any other account. A request that is already waiting in the chat keeps waiting for your answer.",
+    loadError: "Librarian access could not be loaded.",
+    savedToast: "Librarian access saved.",
+    loading: "Loading librarian access…",
+  },
 };

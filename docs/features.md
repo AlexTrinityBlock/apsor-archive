@@ -205,6 +205,25 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
   it attaches the picture itself, re-encoded server-side as JPEG with the long
   side at most 1,568 pixels and about 1.2 MB, together with the file's summary
   and tags. On another file `read_image` is ignored with a short note.
+- `read_image` also works on SVG drawings (`.svg`). With `true` the result is
+  the same verbatim text as always (the source the librarian copies when it
+  edits the drawing) plus the drawing rendered as a PNG (a large render is sent
+  as JPEG), at most 1,568 pixels on the long side, on white; a tiny drawing is
+  enlarged at most four times. It is drawn from the stored file by the same
+  sandboxed resvg renderer as the File Library thumbnail: external references
+  are removed, scripts and `foreignObject` are never drawn, and only the
+  bundled fonts are used, so a render can differ slightly from a browser (no
+  CSS animation, some filters). A short render note says whether the drawing
+  rendered, or why not (a parse error with its line and column, a render
+  error, a timeout, a busy renderer, or a file over 2 MB), how many external references were
+  skipped, how many text elements and unsupported elements it has, and whether
+  the picture is one uniform colour (light content on a transparent background
+  is invisible on white). When it fails, no picture is attached and the
+  text is still there. Renders are cached for an hour (a failed render for ten
+  minutes), which saves rendering
+  time only: each picture the librarian attaches still adds to the
+  conversation. Without `read_image`, an SVG returns its text only, and the
+  librarian looks at the drawing again after an edit only when it chooses to.
 - `show_user_file` also shows the file to the user as the viewer card that
   `present_resource` used to return; `read_memory` takes `show_user_memory` for
   the same memory card. `present_resource` is therefore retired: new
@@ -994,9 +1013,11 @@ knows which page snapshot was attached last.
 
 From `archive-tools-v32` the agent can write plain-text files in your archive
 with `text_edit(path, old_str, new_str)`; the tool description is the single
-source of truth for its arguments. It runs without an approval step, because
-every write is a new, revertible file version (the earlier one stays in the
-version history) and the card shows the result immediately.
+source of truth for its arguments. By default it runs without an approval step,
+because every write is a new, revertible file version (the earlier one stays in
+the version history) and the card shows the result immediately; **Ask before
+writing files** in [Librarian access](#librarian-access) makes each write wait
+for your approval.
 
 - A missing file with an empty `old_str` is created with `new_str`; missing
   folders are created with it.
@@ -1020,14 +1041,19 @@ rule make a second edit wait for the first. The tool waits up to 60 seconds for
 the job and returns the file id, path, size, and a viewer card like
 `read_file show_user_file=true` (an HTML or SVG file renders in that card,
 and the card names the new version); if indexing takes longer it returns
-`status="indexing"` without a card. Conversations frozen on an earlier tools
-version never see or run the tool.
+`status="indexing"` without a card. Like the other library tools it is always
+the latest: from `archive-tools-v36` every conversation, whatever tools version
+it was frozen on, is sent the current `text_edit`, `move_file_directory`, and
+`trash` definitions. Missing folders at any depth are created with the file
+(`/A/B/C/D/note.md` creates `/A`, `/A/B`, `/A/B/C`, and `/A/B/C/D`).
 
 #### Paper basket (`trash`)
 
-From `archive-tools-v34` the agent has one `trash(action, ...)` tool, without an
-approval step, because nothing it can do is irreversible. `delete` moves the
-file or folder at `path` to the paper basket and returns its id; `list` shows
+From `archive-tools-v34` the agent has one `trash(action, ...)` tool, by default
+without an approval step, because nothing it can do is irreversible. `delete`
+takes exactly one of `file_id` (one file) or `path` (the file there, or a whole
+folder with everything in it as one basket entry, the same unit the File
+library's delete creates) and returns the entry's id; `list` shows
 one level of the basket by original location (`path`, default `/`), folder
 entries as `F7` and files by file id, each with its path, size, deleted time,
 and file count; `search` matches names (case-insensitive) under an optional
@@ -1037,7 +1063,112 @@ conversation. It can never delete forever or empty the basket: those are
 human-only endpoints. The chat shows each call as a paper basket card with a
 link to the basket or to the restored item. Tools are always the latest for
 every conversation: `trash` is offered to conversations frozen on any earlier
-tools version too (`archive-tools-v34` is a label, not a gate).
+tools version too (`archive-tools-v34` is a label, not a gate). **Ask before
+setting files aside** in [Librarian access](#librarian-access) makes `delete`
+and `restore` wait for your approval; `list` and `search` never ask.
+
+#### Moving files and folders (`move_file_directory`)
+
+From `archive-tools-v36` the agent can move one file, or one folder with all of
+its files and subfolders, with `move_file_directory(from_path, to_path)`.
+`to_path` is the item's complete new path, not the folder to put it in (to move
+`/Inbox/scan.pdf` into `/Taxes`, pass `/Taxes/scan.pdf`); a different last name
+also renames it, and a file keeps its extension. The move reuses the File
+library's own move paths: nothing is copied, and file ids, versions, chunks,
+embeddings, thumbnails, citations, and shares stay attached (a share follows
+the shared file or folder by id). Missing folders on the way are created at any
+depth.
+
+- A file is never moved onto an existing file (`move_name_taken`) or onto a
+  folder (`move_destination_is_folder`: the error names the full path to pass).
+- A folder moved to a free path takes that path. A folder moved onto a folder
+  that already exists **merges** into it, and same-name subfolders merge too.
+  If any file name is already taken there, the whole move is refused and the
+  result lists every taken path (`move_name_taken`); nothing moves.
+- Refused before anything changes: the library root (`move_root`), a folder
+  into itself (`move_into_itself`) or onto a folder that contains it
+  (`move_onto_ancestor`), the same path (`move_same_path`), a folder onto a file
+  (`move_destination_is_file`), a changed extension (`move_extension_change`),
+  a missing source or an item in the paper basket (`move_source_missing`, with
+  similar paths), merging a shared folder into an existing one, which would end
+  its share (`move_shared_folder_merge`), and a tree of more than 10,000 files
+  (`move_too_large`: move its subfolders one at a time).
+- One move is one transaction, locked in the File library's order (files, then
+  folders), so it never leaves a partial tree behind. A unique-name race at
+  write time is reported as `move_name_taken` too.
+- A move never races the ingestion queue. While an upload, a `text_edit`, or a
+  re-ingest is queued or running for the moved file, for anything inside a
+  moved folder, or for the destination, the move is refused with `move_busy`
+  (naming the paths); try again when the job is done. The File library's own
+  move and rename refuse the same way (`409 move_busy`). Every enqueue holds a
+  per-account file-tree lock shared and every move holds it exclusive, and an
+  upload or text job records the file that was current at its path when it was
+  queued: if a different file is current there when the job publishes (one was
+  moved onto the path, or the file moved away), the job fails with
+  `ingest_target_changed` and the moved file stays where it is. Such a job is
+  not retryable: upload or edit the file again. A move waits at most three
+  seconds for the lock (for example behind a large copy from Shared with me)
+  and then reports `move_busy`; a copy streams its files before it queues any
+  job, so it holds the lock only briefly.
+- A move into or out of a shared folder changes who can see the files. Such a
+  move always waits for your approval, whatever **Ask before moving files**
+  says, and the card names the accounts (display names) that will be able to
+  see them and those that will no longer see them. A share of the moved file
+  or folder itself follows it and changes nothing.
+- Only paths change: file ids stay the same, and older versions of a moved file
+  keep the path they had. Items already in the paper basket keep their
+  original paths, so restoring one from a folder that has since moved puts it
+  back at the old path and recreates the folders it needs.
+
+The result gives the counts and lists the moved files as `file:<id> <new path>`
+lines (capped at 50; the counts always cover every file). The chat shows a Move
+card with From and To, the created folders, and a link to the new place.
+**Ask before moving files** in [Librarian access](#librarian-access) makes each
+move wait for your approval.
+
+#### Librarian access
+
+**Settings → Librarian access** holds three personal switches, stored per
+account in `librarian_access` (owner-only under RLS; root has no
+cross-account view, and an impersonated session sees the target's own
+switches). Each chooses whether one kind of library change happens
+automatically (the default, and the behaviour before the switches existed) or
+waits for your approval in the chat:
+
+| Switch | Governs |
+|---|---|
+| Ask before writing files | `text_edit` |
+| Ask before moving files | `move_file_directory` |
+| Ask before setting files aside | `trash` `delete` and `restore` (never `list` or `search`) |
+
+The tools are always offered either way. With a switch on, a call pauses through
+the same durable approval flow as `save_memory` and MCP calls (`waiting` run,
+`approval_required`, `POST /api/v1/agent/approvals/{id}/approve` or
+`.../reject`). Before asking, the backend dry-runs the call with the same code
+that will run it (a `text_edit` decided without writing, a move planned without
+changing a row, a basket change run in a SAVEPOINT and rolled back), so the card
+shows exactly what will happen: the file id and path with the old and new text
+for an edit, From and To with the file count, created folders, and any merge for
+a move, and the items going to (or coming back from) the paper basket. A call
+that would fail anyway fails at once and never asks. Rejecting returns the tool
+error `declined_by_user` to the librarian, nothing changes, and the run
+continues. The switches are read when each call is about to run, so a change
+applies to the next file change even in a reply already under way; an approval
+already waiting keeps waiting. A call that reaches execution unapproved while
+its switch is on is refused with `approval_required`, naming the setting.
+
+Each card also carries a fingerprint of what it covers: the file ids, the
+counts, and the newest change for a move or a basket change, and for a write
+whether it creates or edits and which version. When you approve, the call
+recomputes it first; if anything changed in between, it is refused with
+`approval_stale` and nothing changes. A `text_edit` whose path still has an
+earlier job queued or running fails with its busy error before asking, and a
+move that changes who can see files asks even with its switch off.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/agent/librarian-access` | The account's three switches (`ask_before_write`, `ask_before_move`, `ask_before_trash`) |
+| `PUT` | `/api/v1/agent/librarian-access` | Replace all three |
 
 #### Remote MCP tools (`mcp`)
 

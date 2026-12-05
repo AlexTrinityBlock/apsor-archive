@@ -18,6 +18,8 @@ import json
 import re
 from dataclasses import dataclass
 
+from app.shared.svg_render import SVG_RENDER_TIMEOUT, SVG_SOURCE_MAX_BYTES
+
 # 3: text, Markdown, CSV, spreadsheet, DOCX, and PPTX snapshots.
 # 4: snapshots draw with WenQuanYi Micro Hei, which covers Latin, digits,
 #    punctuation, and CJK; version 3 snapshots showed boxes for Latin text.
@@ -47,8 +49,8 @@ OPENDOCUMENT_THUMBNAIL_EXTENSIONS = frozenset({".ods"})
 # with every external reference removed. An original over
 # ``SVG_MAX_SOURCE_BYTES`` is drawn as its first lines of text instead.
 SVG_THUMBNAIL_EXTENSIONS = frozenset({".svg"})
-SVG_MAX_SOURCE_BYTES = 2 * 1024 * 1024
-SVG_RENDER_TIMEOUT_SECONDS = 10.0
+SVG_MAX_SOURCE_BYTES = SVG_SOURCE_MAX_BYTES
+SVG_RENDER_TIMEOUT_SECONDS = SVG_RENDER_TIMEOUT
 # Render at twice the thumbnail edge, then downsample like PDF pages.
 SVG_RENDER_EDGE = THUMBNAIL_MAX_EDGE * 2
 # Formats rendered as a snapshot (after any embedded preview is tried). Markup

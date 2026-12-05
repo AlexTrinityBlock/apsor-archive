@@ -29,6 +29,12 @@ from app.module.agent.domain.history_domain import (
     HistoryMessage,
     HistoryMessageRead,
 )
+from app.module.agent.domain.librarian_access_domain import (
+    FILE_CHANGE_TOOLS,
+    Capability,
+    LibrarianAccess,
+    file_change_capability,
+)
 from app.module.agent.domain.plot_spec_domain import (
     DEFAULT_PLOT_LIMITS,
     PlotLimits,
@@ -42,6 +48,7 @@ from app.module.agent.domain.tool_args import (
     McpArgs,
     McpCallArgs,
     McpToolsArgs,
+    MoveFileDirectoryArgs,
     PresentResourceArgs,
     ReadFileArgs,
     ReadMemoryArgs,
@@ -62,16 +69,14 @@ from app.module.agent.domain.tool_args import (
 from app.module.agent.domain.tool_catalog import (
     DEFAULT_SEARCH_RESULT_NUMBER,
     MCP_TOOL_NAMES,
+    MOVE_TOOL_NAME,
     TOOL_SPECS,
     TRASH_TOOL_NAME,
     ToolSpec,
     file_top_k_configured,
     history_grep_offered,
-    page_arg_offered,
     page_numbers_offered,
-    read_file_images_offered,
     self_timeline_paged,
-    text_edit_offered,
     tool_catalog,
 )
 from app.module.agent.domain.tool_image_domain import (
@@ -94,6 +99,7 @@ from app.module.agent.domain.xml_domain import (
     xml_text,
 )
 from app.module.agent.exception.domain_error import (
+    AgentApprovalStaleError,
     AgentCompanionUnavailableError,
     AgentError,
     AgentSelfScopeUnavailableError,
@@ -104,13 +110,23 @@ from app.module.agent.protocol.companion_protocol import (
     ContextSignal,
     OwnMemory,
 )
+from app.module.agent.protocol.librarian_access_protocol import LibrarianAccessReaderProtocol
 from app.module.agent.protocol.mcp_protocol import McpAgentToolsProtocol
 from app.module.agent.protocol.tool_service_protocol import (
     AgentToolServices,
     MemoryToolServiceProtocol,
     ToolServiceScopeProtocol,
 )
+from app.module.agent.service.file_approval import (
+    STALE_CODE,
+    current_fingerprint,
+    move_changes_access,
+    move_preview,
+    text_edit_preview,
+    trash_preview,
+)
 from app.module.agent.service.mcp_tools import mcp_run
+from app.module.agent.service.move_tool import run_move
 from app.module.agent.service.self_memory_tools import (
     is_self_scope,
     self_history_grep,
@@ -120,11 +136,13 @@ from app.module.agent.service.self_memory_tools import (
     self_timeline,
 )
 from app.module.agent.service.tool_image_service import (
+    SvgReadOutcome,
     ToolImageRenderError,
     ToolImageService,
 )
 from app.module.agent.service.trash_tool import run_trash
 from app.module.knowledge.exception.domain_error import (
+    FileMoveRefusedError,
     FileRecordNotFoundError,
     InvalidChunkWindowError,
     KnowledgeError,
@@ -155,6 +173,13 @@ from app.module.web_research.exception.domain_error import (
     WebUsageLimitExceededError,
 )
 from app.module.web_research.schema.web_research_schema import WebFetchResponse
+from app.shared.svg_render import (
+    SVG_EXTENSIONS,
+    SVG_READ_MAX_EDGE,
+    SVG_RENDER_TIMEOUT,
+    SVG_SOURCE_MAX_BYTES,
+    SvgRenderReport,
+)
 from app.shared.text_grep import GREP_MAX_MATCHES
 
 logger = logging.getLogger(__name__)
@@ -229,6 +254,7 @@ class AgentToolRegistry:
         *,
         tool_images: ToolImageService | None = None,
         mcp: McpAgentToolsProtocol | None = None,
+        librarian_access: LibrarianAccessReaderProtocol | None = None,
     ) -> None:
         self.service_scope = service_scope
         # Renders read_file image renditions; without it images stay text only.
@@ -237,6 +263,78 @@ class AgentToolRegistry:
         # sessions, so MCP calls run outside the tool service scope and no
         # database session is held across a remote call.
         self.mcp = mcp
+        # The account's "ask before" switches for library changes
+        # (archive-tools-v36); without a reader every change is automatic.
+        self.librarian_access = librarian_access
+
+    async def current_librarian_access(self) -> LibrarianAccess:
+        """The account's switches now; a failed read asks, never skips approval."""
+        if self.librarian_access is None:
+            return LibrarianAccess()
+        try:
+            return await self.librarian_access.current()
+        except Exception:
+            logger.warning("librarian access lookup failed; library changes will ask")
+            return LibrarianAccess(
+                ask_before_write=True,
+                ask_before_move=True,
+                ask_before_trash=True,
+            )
+
+    async def _asks_before(self, name: str, arguments: Mapping[str, Any]) -> Capability | None:
+        """The switch that makes this call wait for the person, or ``None``."""
+        capability = file_change_capability(name, arguments)
+        if capability is None:
+            return None
+        access = await self.current_librarian_access()
+        return capability if access.asks(capability) else None
+
+    async def file_change_preview(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+    ) -> tuple[dict[str, Any] | None, ToolOutcome | None]:
+        """Dry-run a library change for its approval card.
+
+        Returns the preview, or the error outcome the call would end with: a
+        call that would fail anyway fails at once and never asks.
+        """
+        started = time.perf_counter()
+        spec = _SPECS.get(name)
+        if spec is None:
+            return None, None
+        try:
+            parsed = spec.args_model.model_validate(arguments)
+        except ValidationError as exc:
+            return None, _error(
+                name,
+                "invalid_tool_arguments",
+                _format_validation(exc, name),
+                _elapsed_ms(started),
+            )
+        try:
+            async with self.service_scope() as services:
+                if isinstance(parsed, TextEditArgs):
+                    return await text_edit_preview(parsed, services), None
+                if isinstance(parsed, MoveFileDirectoryArgs):
+                    return await move_preview(parsed, services), None
+                if isinstance(parsed, TrashArgs):
+                    return await trash_preview(parsed, services), None
+        except TextEditNoMatchError as exc:
+            return None, _text_edit_no_match(name, exc, _elapsed_ms(started))
+        except FileMoveRefusedError as exc:
+            return None, _move_refused(name, exc, _elapsed_ms(started))
+        except (KnowledgeError, AgentError) as exc:
+            return None, _error(name, _exception_code(exc), str(exc), _elapsed_ms(started))
+        except Exception:
+            logger.exception("Agent tool %s preview failed", name)
+            return None, _error(
+                name,
+                "tool_execution_failed",
+                "The tool could not complete.",
+                _elapsed_ms(started),
+            )
+        return None, None
 
     @staticmethod
     def catalog() -> list[dict[str, Any]]:
@@ -282,7 +380,33 @@ class AgentToolRegistry:
             except Exception:
                 logger.warning("mcp confirmation lookup failed; the call will report it")
                 return False
+        if await self._asks_before(name, arguments) is not None:
+            return True
+        if name == MOVE_TOOL_NAME and await self._move_changes_access(arguments):
+            # A move that changes who can see files always asks, whatever
+            # the Librarian access switch says.
+            return True
         return self.requires_confirmation(name, arguments)
+
+    async def _move_changes_access(self, arguments: Mapping[str, Any]) -> bool:
+        """Dry-run a move: does it give or take away another account's access?
+
+        A move the plan refuses (invalid arguments, a refusal, no mover)
+        returns false: running it reports the same error and changes nothing.
+        Any other failure fails closed: the person is asked.
+        """
+        try:
+            parsed = MoveFileDirectoryArgs.model_validate(dict(arguments))
+            async with self.service_scope() as services:
+                if services.mover is None:
+                    return False
+                planned = await services.mover.preview(parsed.from_path, parsed.to_path)
+        except (ValidationError, KnowledgeError, AgentError):
+            return False
+        except Exception:
+            logger.warning("move access check failed; the move will ask")
+            return True
+        return move_changes_access(planned)
 
     async def mcp_available(self) -> bool:
         """Whether the account has an enabled MCP server with a usable tool."""
@@ -346,8 +470,13 @@ class AgentToolRegistry:
         companion: CompanionTurnContext | None = None,
         tools_version: str | None = None,
         vision_enabled: bool = False,
+        expected_fingerprint: str | None = None,
     ) -> ToolOutcome:
         """Execute one tool call and never raise for an expected failure.
+
+        ``expected_fingerprint`` comes from an approved library change's card:
+        the call recomputes it first and refuses with ``approval_stale`` when
+        what it covers changed since the person saw the card.
 
         ``approved`` is set only by the backend after a human resolves a durable
         approval. Model-supplied ``user_confirmed`` never authorizes a write.
@@ -397,24 +526,25 @@ class AgentToolRegistry:
                 HISTORY_GREP_UNAVAILABLE,
                 _elapsed_ms(started),
             )
-        if (
-            isinstance(parsed, ReadFileArgs)
-            and parsed.page is not None
-            and not page_arg_offered(tools_version)
-        ):
-            return _error(
-                name,
-                "invalid_tool_arguments",
-                READ_FILE_PAGE_UNAVAILABLE,
-                _elapsed_ms(started),
-            )
-        if name == TEXT_EDIT_TOOL_NAME and not text_edit_offered(tools_version):
-            return _error(
-                name,
-                "tool_unavailable",
-                f"Tool {name!r} is not available in this conversation.",
-                _elapsed_ms(started),
-            )
+        if not approved:
+            capability = await self._asks_before(name, parsed.model_dump())
+            if capability is not None:
+                # The run loop pauses such a call for approval; one that arrives
+                # here unapproved anyway (a compaction turn, a direct call) is
+                # refused before anything changes.
+                return _error(
+                    name,
+                    "approval_required",
+                    _APPROVAL_REQUIRED[capability],
+                    _elapsed_ms(started),
+                )
+            if name == MOVE_TOOL_NAME and await self._move_changes_access(parsed.model_dump()):
+                return _error(
+                    name,
+                    "approval_required",
+                    MOVE_ACCESS_APPROVAL_REQUIRED,
+                    _elapsed_ms(started),
+                )
         if name in MCP_TOOL_NAMES:
             if self.mcp is None:
                 return _error(
@@ -436,15 +566,20 @@ class AgentToolRegistry:
                 _elapsed_ms(started),
             )
 
+        images = _ImageContext(self.tool_images, vision_enabled)
         try:
             async with self.service_scope() as services:
+                if expected_fingerprint is not None and name in FILE_CHANGE_TOOLS:
+                    current = await current_fingerprint(parsed, services)
+                    if current is not None and current != expected_fingerprint:
+                        raise AgentApprovalStaleError()
                 content, data, resource = await _dispatch(
                     name,
                     parsed,
                     services,
                     plot_limits,
                     tools_version,
-                    images=_ImageContext(self.tool_images, vision_enabled),
+                    images=images,
                 )
                 contributions = await _companion_contributions(
                     name,
@@ -467,6 +602,8 @@ class AgentToolRegistry:
             )
         except TextEditNoMatchError as exc:
             return _text_edit_no_match(name, exc, _elapsed_ms(started))
+        except FileMoveRefusedError as exc:
+            return _move_refused(name, exc, _elapsed_ms(started))
         except (KnowledgeError, AgentError) as exc:
             return _error(
                 name,
@@ -483,13 +620,23 @@ class AgentToolRegistry:
                 _elapsed_ms(started),
             )
 
+        # An SVG read renders here, with no database session open.
+        render_note = ""
+        if images.pending_svg is not None:
+            render_note, svg_data = await _svg_rendition(images.pending_svg, images)
+            data = {**data, **svg_data}
         duration = _elapsed_ms(started)
         block = render_contributions(contributions)
         if block and len(block) > max_chars * COMPANION_BLOCK_SHARE:
             block, contributions = "", []
-        archive_budget = max_chars - len(block)
+        # The render note is reserved first, so clipping never drops it.
+        archive_budget = max(0, max_chars - len(block) - len(render_note))
         tool_truncated = len(content) > archive_budget
-        bounded = clip_markup(content, archive_budget, reason="tool_result_text_max_chars") + block
+        bounded = (
+            clip_markup(content, archive_budget, reason="tool_result_text_max_chars")
+            + render_note
+            + block
+        )
         if contributions:
             data = {**data, "lore": contribution_data(contributions)}
             if companion is not None:
@@ -668,12 +815,17 @@ async def _companion_contributions(
         return []
 
 
-@dataclass(frozen=True)
+@dataclass
 class _ImageContext:
-    """What an image read_file needs beyond the session-bound services."""
+    """What an image read_file needs beyond the session-bound services.
+
+    ``pending_svg`` is set by an SVG ``read_image`` read: the drawing is
+    rendered after the tool's database session is closed.
+    """
 
     service: ToolImageService | None
     vision_enabled: bool
+    pending_svg: int | None = None
 
 
 async def _dispatch(
@@ -705,12 +857,10 @@ async def _dispatch(
     if name == "recall_my_memories" and isinstance(args, RecallMyMemoriesArgs):
         return await _recall_my_memories(args, services)
     if name == "read_file" and isinstance(args, ReadFileArgs):
-        return await _read_file(
-            args,
-            services,
-            images if read_file_images_offered(tools_version) else None,
-            pages=page_numbers_offered(tools_version),
-        )
+        # read_file is always the latest (archive-tools-v37): every
+        # conversation is sent its current definition, so it always gets the
+        # current behaviour; stored results replay verbatim.
+        return await _read_file(args, services, images)
     if name == "read_timeline" and isinstance(args, ReadTimelineArgs):
         return await _read_timeline(args, services)
     if name == "read_path" and isinstance(args, ReadPathArgs):
@@ -727,6 +877,8 @@ async def _dispatch(
         return await _text_edit(args, services)
     if name == TRASH_TOOL_NAME and isinstance(args, TrashArgs):
         return await run_trash(args, services)
+    if name == MOVE_TOOL_NAME and isinstance(args, MoveFileDirectoryArgs):
+        return await run_move(args, services)
     if name == "present_resource" and isinstance(args, PresentResourceArgs):
         return await _present_resource(args, services)
     if name == "calculate" and isinstance(args, CalculateArgs):
@@ -941,8 +1093,8 @@ _IMAGE_NOTES = {
     ),
     "unavailable": ("The picture could not be loaded, so none is attached. Answer from the text."),
     "not_an_image": (
-        "read_image applies only to image files (.jpg, .jpeg, .png, .webp); this "
-        "file's text is returned as usual."
+        "read_image applies only to image files (.jpg, .jpeg, .png, .webp) and "
+        "SVG drawings (.svg); this file's text is returned as usual."
     ),
 }
 GREP_HINT = (
@@ -1123,7 +1275,14 @@ async def _read_file_body(
     }
     if images is None:
         return content, data, None
-    is_image = is_image_file(PurePosixPath(result.file_name).suffix)
+    suffix = PurePosixPath(result.file_name).suffix.lower()
+    if suffix in SVG_EXTENSIONS and args.read_image:
+        # The render runs after this tool's session closes (see execute).
+        svg_data, svg_file = await _svg_card_data(result.file_id, services)
+        data.update(svg_data)
+        images.pending_svg = result.file_id
+        return content, data, svg_file
+    is_image = is_image_file(suffix)
     if not is_image:
         if args.read_image:
             content += _image_note("not_an_image")
@@ -1313,6 +1472,192 @@ async def _image_rendition(
         )
         return None, "unavailable"
     return ref, note
+
+
+# read_file(read_image=true) on an SVG drawing: what the <render_note> says.
+SVG_RENDER_TIMEOUT_NOTE_SECONDS = round(SVG_RENDER_TIMEOUT)
+_SVG_RENDER_FAILED = {
+    "parse_error": "The SVG could not be parsed, so no picture is attached.",
+    "render_error": "resvg could not draw this SVG, so no picture is attached.",
+    "timeout": (
+        f"Rendering took longer than {SVG_RENDER_TIMEOUT_NOTE_SECONDS} seconds and "
+        "was stopped, so no picture is attached."
+    ),
+    "busy": (
+        "The renderer is busy with other drawings, so this one was not rendered "
+        "and no picture is attached; try again later if you need it."
+    ),
+    "too_large_input": (
+        f"The SVG is larger than {SVG_SOURCE_MAX_BYTES // (1024 * 1024)} MiB, so it "
+        "is not rendered and no picture is attached."
+    ),
+}
+SVG_TEXT_STILL_READABLE = (
+    "The text above is still readable and is the source to fix or edit "
+    "(text_edit old_str)."
+)
+SVG_RENDER_OK_NOTE = (
+    "resvg drew this SVG from the stored file, on white, at most "
+    f"{SVG_READ_MAX_EDGE} pixels on the long side. It may differ slightly from a "
+    "browser (no CSS animation, some filters). The text above is the source "
+    "for edits (text_edit old_str); the picture is only a view of it. Reading "
+    "the picture again after an edit is your choice, never automatic, and each "
+    "attached picture adds to the context."
+)
+SVG_ATTACHED_NOTE = "The rendered picture is attached right after this result."
+SVG_TEXT_FONTS_NOTE = (
+    "Text elements are drawn with the bundled fonts only, so their glyphs may "
+    "not match the fonts the SVG names."
+)
+SVG_BLANK_NOTE = (
+    'blank="true": the picture is one uniform colour after rendering on white; '
+    "light content on a transparent background is invisible here, so check "
+    "the markup before concluding that nothing is drawn."
+)
+SVG_SKIPPED_NOTE = (
+    "skipped_external: references to other files or URLs were removed and not drawn."
+)
+SVG_UNSUPPORTED_NOTE = "unsupported: these elements are never drawn by resvg."
+
+
+async def _svg_card_data(
+    file_id: int,
+    services: AgentToolServices,
+) -> tuple[dict[str, Any], FileSchema | None]:
+    """The UI data of an SVG ``read_image`` read that needs the tool's session."""
+    try:
+        file = await services.file_service.get_file(file_id)
+    except KnowledgeError:
+        file = None
+    thumbnail = file.thumbnail if file is not None else None
+    data: dict[str, Any] = {
+        "read_image": True,
+        "thumbnail": thumbnail.model_dump(mode="json") if thumbnail else None,
+    }
+    return data, file
+
+
+async def _svg_rendition(
+    file_id: int,
+    images: _ImageContext,
+) -> tuple[str, dict[str, Any]]:
+    """Render an SVG file for ``read_image=true``: a ``<render_note>`` and the picture.
+
+    Runs after the tool's database session is closed: the image service
+    checks the owner and reads the bytes in its own short sessions and renders
+    outside any session. The text chunks are always returned before this
+    note. A model that cannot see images still gets the note, so a parse
+    error with its line is reported, but no picture. Any failure keeps the
+    text and attaches nothing.
+    """
+    if images.service is None:
+        return _image_note("unavailable"), {"image_attached": False, "image_status": "unavailable"}
+    try:
+        outcome = await images.service.render_svg(file_id=file_id)
+    except Exception as exc:  # runs outside execute's handlers: never fail the tool
+        logger.warning(
+            "agent read_file drawing failed file_id=%s reason=%s",
+            file_id,
+            type(exc).__name__,
+        )
+        return _image_note("unavailable"), {"image_attached": False, "image_status": "unavailable"}
+    attach = outcome.ref is not None and images.vision_enabled
+    if not images.vision_enabled:
+        status = "no_vision"
+    elif outcome.ref is not None:
+        status = "attached"
+    else:
+        status = "unavailable"
+    content = _render_note(outcome, attached=attach)
+    if status == "no_vision":
+        content += _image_note("no_vision")
+    data: dict[str, Any] = {
+        "image_attached": attach,
+        "image_status": status,
+        "render_note": _render_note_data(outcome),
+    }
+    if attach and outcome.ref is not None:
+        data[TOOL_IMAGE_DATA_KEY] = outcome.ref.to_data()
+    return content, data
+
+
+def _render_note_attributes(outcome: SvgReadOutcome) -> dict[str, object]:
+    report = outcome.report
+    values: dict[str, object] = {"status": report.status}
+    if report.status == "ok":
+        values.update(
+            {
+                "renderer": report.renderer,
+                "width": report.width,
+                "height": report.height,
+                "skipped_external": report.skipped_external,
+                "text_elements": report.text_elements,
+            }
+        )
+        if report.unsupported:
+            values["unsupported"] = _unsupported_text(report)
+        if report.blank:
+            values["blank"] = _xml_bool(True)
+    if report.line is not None:
+        values["line"] = report.line
+    if report.column is not None:
+        values["column"] = report.column
+    if report.message and report.status != "ok":
+        values["message"] = report.message
+    values["cached"] = _xml_bool(outcome.cached)
+    return values
+
+
+def _unsupported_text(report: SvgRenderReport) -> str:
+    return " ".join(f"{name}:{count}" for name, count in sorted(report.unsupported.items()))
+
+
+def _render_note(outcome: SvgReadOutcome, *, attached: bool) -> str:
+    report = outcome.report
+    if report.status == "ok":
+        sentences = [SVG_RENDER_OK_NOTE]
+        if attached:
+            sentences.append(SVG_ATTACHED_NOTE)
+        if report.text_elements:
+            sentences.append(SVG_TEXT_FONTS_NOTE)
+        if report.blank:
+            sentences.append(SVG_BLANK_NOTE)
+        if report.skipped_external:
+            sentences.append(SVG_SKIPPED_NOTE)
+        if report.unsupported:
+            sentences.append(SVG_UNSUPPORTED_NOTE)
+    else:
+        failed = _SVG_RENDER_FAILED.get(report.status, _SVG_RENDER_FAILED["render_error"])
+        if report.status == "parse_error" and report.line is not None:
+            failed = (
+                f"The SVG is not well-formed XML at line {report.line}"
+                + (f", column {report.column}" if report.column is not None else "")
+                + ", so no picture is attached."
+            )
+        sentences = [failed, SVG_TEXT_STILL_READABLE]
+    return (
+        _open("render_note", _render_note_attributes(outcome))
+        + xml_text(" ".join(sentences))
+        + _close("render_note")
+    )
+
+
+def _render_note_data(outcome: SvgReadOutcome) -> dict[str, Any]:
+    report = outcome.report
+    return {
+        "status": report.status,
+        "renderer": report.renderer or None,
+        "width": report.width or None,
+        "height": report.height or None,
+        "skipped_external": report.skipped_external,
+        "text_elements": report.text_elements,
+        "unsupported": dict(report.unsupported),
+        "blank": report.blank,
+        "line": report.line,
+        "column": report.column,
+        "message": report.message or None,
+        "cached": outcome.cached,
+    }
 
 
 async def _grep_file(
@@ -1882,10 +2227,6 @@ async def _past_replies(
     return replies
 
 
-READ_FILE_PAGE_UNAVAILABLE = (
-    "page is not available for read_file in this conversation; pass chunk, or "
-    "find the passage with grep or search_knowledge."
-)
 HISTORY_GREP_UNAVAILABLE = (
     "grep is not available for history_message in this conversation; pass "
     "message_id, or find past messages with search_knowledge."
@@ -2181,6 +2522,48 @@ def _text_edit_no_match(name: str, exc: TextEditNoMatchError, duration_ms: int) 
         status=outcome.status,
         error_code=outcome.error_code,
     )
+
+
+def _move_refused(name: str, exc: FileMoveRefusedError, duration_ms: int) -> ToolOutcome:
+    """A refused move: its stable code, and the paths it is about (collisions)."""
+    outcome = _error(name, exc.code, str(exc), duration_ms)
+    if not exc.paths:
+        return outcome
+    return ToolOutcome(
+        content=outcome.content,
+        data={
+            **outcome.data,
+            # The paths the refusal is about (busy paths, similar paths);
+            # ``collisions`` keeps the name the move card reads for taken names.
+            "paths": list(exc.paths),
+            "collisions": list(exc.paths),
+            "collision_count": exc.total,
+        },
+        status=outcome.status,
+        error_code=outcome.error_code,
+    )
+
+
+# Why an unapproved move that changes who can see files was refused.
+MOVE_ACCESS_APPROVAL_REQUIRED = (
+    "This move changes which other accounts can see these files through a shared "
+    "folder, so it always needs the person's approval in the chat. Nothing was moved."
+)
+# Why an unapproved library change was refused, naming the person's setting.
+_APPROVAL_REQUIRED: dict[Capability, str] = {
+    "write": (
+        "The person's Librarian access setting 'Ask before writing files' is on, so "
+        "this write needs their approval in the chat. Nothing was written."
+    ),
+    "move": (
+        "The person's Librarian access setting 'Ask before moving files' is on, so "
+        "this move needs their approval in the chat. Nothing was moved."
+    ),
+    "trash": (
+        "The person's Librarian access setting 'Ask before setting files aside' is on, "
+        "so this paper-basket change needs their approval in the chat. Nothing changed."
+    ),
+}
 
 
 def _shown_file_excerpt(data: Mapping[str, Any]) -> str | None:
@@ -2849,6 +3232,8 @@ def _format_validation(exc: ValidationError, tool_name: str) -> str:
 def _exception_code(exc: Exception) -> str:
     if isinstance(exc, StoryMemoryReadOnlyError):
         return "story_memory_read_only"
+    if isinstance(exc, AgentApprovalStaleError):
+        return STALE_CODE
     return re.sub(r"(?<!^)(?=[A-Z])", "_", type(exc).__name__).lower()
 
 

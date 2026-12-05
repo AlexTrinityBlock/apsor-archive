@@ -38,3 +38,14 @@ export function invalidateAfterTrashChange(queryClient: QueryClient): void {
       isTrashQueryKey(query.queryKey) || isArchiveViewQueryKey(query.queryKey),
   });
 }
+
+/**
+ * Refresh every Library view after the librarian moved a file or folder: the
+ * tree, folder listings, search, the timeline, and any open file (its path).
+ * A move never changes the paper basket.
+ */
+export function invalidateAfterMove(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({
+    predicate: (query) => isArchiveViewQueryKey(query.queryKey),
+  });
+}

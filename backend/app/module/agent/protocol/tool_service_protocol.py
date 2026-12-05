@@ -20,9 +20,11 @@ from app.module.knowledge.schema.file_schema import (
     FileCardPreviewSchema,
     FileChunksSchema,
     FileGrepSchema,
+    FileMoveResultSchema,
     FilePageLocationSchema,
     FileSchema,
     PathListingSchema,
+    TextEditPreviewSchema,
     TextEditResultSchema,
 )
 from app.module.knowledge.schema.memory_schema import (
@@ -100,6 +102,40 @@ class TextEditToolServiceProtocol(Protocol):
 
     async def edit(self, path: str, old_str: str, new_str: str) -> TextEditResultSchema: ...
 
+    async def preview(
+        self,
+        path: str,
+        old_str: str,
+        new_str: str,
+        *,
+        busy_check: bool = True,
+    ) -> TextEditPreviewSchema:
+        """Decide the call without writing; a doomed call raises its usual error.
+
+        With ``busy_check`` a path whose earlier job is still active fails too.
+        """
+        ...
+
+
+class FileMoveToolServiceProtocol(Protocol):
+    """Move one file or folder tree of the owner's File Library (one transaction).
+
+    The implementation reuses the File Library's move paths on the tool call's
+    owner-scoped session; ``preview`` runs the same checks and changes nothing.
+    """
+
+    async def move(self, from_path: str, to_path: str) -> FileMoveResultSchema: ...
+
+    async def preview(
+        self,
+        from_path: str,
+        to_path: str,
+        *,
+        lock: bool = False,
+    ) -> FileMoveResultSchema:
+        """The plan of a move; ``lock`` takes the file-tree lock first, as the move does."""
+        ...
+
 
 class TrashToolServiceProtocol(Protocol):
     """The owner's paper basket as the agent's ``trash`` tool sees it.
@@ -110,6 +146,21 @@ class TrashToolServiceProtocol(Protocol):
     """
 
     async def delete_path(self, path: str) -> TrashMoveResultSchema: ...
+
+    async def delete_file(self, file_id: int) -> TrashMoveResultSchema: ...
+
+    async def preview_delete(
+        self,
+        *,
+        path: str | None,
+        file_id: int | None,
+    ) -> TrashMoveResultSchema:
+        """What a delete would move to the basket, rolled back; changes nothing."""
+        ...
+
+    async def preview_restore(self, ref: str) -> TrashRestoreResultSchema:
+        """Where a restore would land, rolled back; changes nothing."""
+        ...
 
     async def browse(self, path: str) -> TrashBrowseSchema: ...
 
@@ -292,6 +343,8 @@ class AgentToolServices:
     text_edit: TextEditToolServiceProtocol | None = None
     # The owner's paper basket (archive-tools-v34), on this tool's session.
     trash: TrashToolServiceProtocol | None = None
+    # The owner's library mover (archive-tools-v36), on this tool's session.
+    mover: FileMoveToolServiceProtocol | None = None
     # The archive's configured number of file passages per search
     # (``file_index_config``); ``None`` falls back to the per-kind default.
     file_search_top_k: int | None = None

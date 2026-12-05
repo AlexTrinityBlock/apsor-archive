@@ -148,6 +148,7 @@ from app.module.knowledge.service.file_index_service import (
     FileIndexRebuildService,
     FileIndexSettingsService,
 )
+from app.module.knowledge.service.file_move_service import FileMoveService
 from app.module.knowledge.service.file_service import CpuRunner, FileService
 from app.module.knowledge.service.file_share_service import (
     FileShareService,
@@ -1517,6 +1518,20 @@ class AuthAccountDirectory:
             )
             for user in users
         }
+
+
+def build_file_move_service(
+    file_service: FileService,
+    session: AsyncSession,
+    *,
+    user_id: int,
+) -> FileMoveService:
+    """Compose one owner's library mover on the file service's session."""
+    return FileMoveService(
+        files=file_service,
+        shares=FileShareRepository(session, user_id),
+        directory=AuthAccountDirectory(session),
+    )
 
 
 def build_trash_service(state: State, session: AsyncSession, *, user_id: int) -> TrashService:

@@ -609,7 +609,7 @@ def test_the_basket_is_private_to_its_account(
 
 
 def test_trash_tool_is_offered_without_approval() -> None:
-    assert TOOLS_VERSION == "archive-tools-v35"
+    assert TOOLS_VERSION == "archive-tools-v37"
     spec = next(spec for spec in TOOL_SPECS if spec.name == "trash")
     assert spec.requires_confirmation is False and not spec.retired
     assert AgentToolRegistry.requires_confirmation("trash", {"action": "delete"}) is False

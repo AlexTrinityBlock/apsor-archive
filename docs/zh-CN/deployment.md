@@ -251,6 +251,11 @@ root 改名。若要自行指定密码，请使用 `--password-stdin`（在终�
 较小的上限。若 worker 在读取非常大的文档时重新启动，请在 `docker-compose.yml`
 中调高这个值，再运行一次启动命令。
 
+Valkey `cache` 最多使用 256 MB（`--maxmemory 256mb`），满了就淘汰最久未使用
+的键（`allkeys-lru`）。除了搜索结果，它也保存馆员查看 SVG 文件时绘制的图
+（每张保留一小时，超过 1.5 MB 的不保存），因此被淘汰的条目只是需要重新绘制。
+在内存很小的机器上可以调低这个值；缓存是空的，档案库照样正常运行。
+
 ### 更新
 
 请先备份（见英文指南的 [Backups](../cloudflare-tunnel.md#7-backups)）。然后拉取新

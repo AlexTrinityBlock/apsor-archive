@@ -216,6 +216,16 @@ class FileRepository:
         )
         return int((await self.session.execute(statement)).scalar_one())
 
+    async def count_current_under(self, directory: str) -> int:
+        """Current files anywhere inside ``directory``; no row is locked."""
+        statement = select(func.count(FileModel.id)).where(
+            FileModel.user_id == self.user_id,
+            FileModel.is_current.is_(True),
+            FileModel.deleted_at.is_(None),
+            func.starts_with(FileModel.raw_file_path, self._directory_prefix(directory)),
+        )
+        return int((await self.session.execute(statement)).scalar_one())
+
     async def count_current_in_directory(self, directory: str) -> int:
         prefix = self._directory_prefix(directory)
         statement = select(func.count(FileModel.id)).where(

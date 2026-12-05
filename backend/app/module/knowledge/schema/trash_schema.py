@@ -210,6 +210,8 @@ class TrashMoveResultSchema(BaseModel):
     entries: list[TrashEntrySchema]
     deleted_files: int
     deleted_folders: int
+    # Internal (the agent's approval check); not part of an HTTP response.
+    fingerprint: str = ""
 
 
 class TrashEmptySchema(BaseModel):

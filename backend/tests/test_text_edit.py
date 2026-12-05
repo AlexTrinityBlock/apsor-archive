@@ -23,7 +23,7 @@ from app.module.agent.domain.tool_args import TextEditArgs
 from app.module.agent.domain.tool_catalog import (
     TOOL_SPECS,
     TOOLS_VERSION,
-    text_edit_offered,
+    latest_tool_definitions,
     tool_catalog,
     tool_definitions,
 )
@@ -190,7 +190,7 @@ def test_argument_contract() -> None:
 
 
 def test_v32_offers_text_edit_without_confirmation() -> None:
-    assert TOOLS_VERSION == "archive-tools-v35"
+    assert TOOLS_VERSION == "archive-tools-v37"
     for companion in (False, True):
         names = [item["function"]["name"] for item in tool_definitions(companion=companion)]
         assert "text_edit" in names
@@ -218,11 +218,18 @@ def test_v32_offers_text_edit_without_confirmation() -> None:
         assert needle in description, needle
 
 
-def test_text_edit_is_offered_from_v32_only() -> None:
-    assert text_edit_offered(None) and text_edit_offered("")
-    assert text_edit_offered("archive-tools-v32")
-    assert not text_edit_offered("archive-tools-v31")
-    assert not text_edit_offered("legacy")
+def test_text_edit_is_always_the_latest_for_every_conversation() -> None:
+    """Tools are always the latest: a conversation frozen before v32 gets text_edit too."""
+    frozen = [
+        item
+        for item in tool_definitions()
+        if item["function"]["name"] not in {"text_edit", "trash", "move_file_directory"}
+    ]
+    sent = latest_tool_definitions(frozen)
+    names = [item["function"]["name"] for item in sent]
+    assert names[-3:] == ["text_edit", "move_file_directory", "trash"]
+    current = next(item for item in tool_definitions() if item["function"]["name"] == "text_edit")
+    assert next(item for item in sent if item["function"]["name"] == "text_edit") == current
 
 
 # --- registry with a fake writer ----------------------------------------------------------
@@ -374,11 +381,11 @@ def test_expected_failures_are_tool_errors(error: KnowledgeError, code: str) -> 
     assert outcome.status == "error" and outcome.error_code == code
 
 
-def test_frozen_conversations_and_missing_writer_are_refused() -> None:
+def test_frozen_conversations_run_it_and_a_missing_writer_is_refused() -> None:
     writer = _Writer(TextEditBusyError("/a.md"))
     frozen = _execute(writer, "archive-tools-v31")
-    assert frozen.status == "error" and frozen.error_code == "tool_unavailable"
-    assert writer.calls == []
+    assert frozen.status == "error" and frozen.error_code == "text_edit_busy_error"
+    assert writer.calls == [("/Notes/page.html", "<b>old</b>", "<b>new</b>")]
     missing = _execute(None)
     assert missing.status == "error"
     assert missing.error_code == "agent_text_edit_unavailable_error"

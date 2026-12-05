@@ -576,6 +576,7 @@ export const core = {
     maintenance: "维护",
     language: "语言",
     appearance: "外观",
+    librarianAccess: "馆员权限",
   },
   settings: {
     model: {
@@ -698,6 +699,10 @@ export const core = {
       "此文件已经有进行中的摄取作业。请等待完成。",
     ingest_source_stale:
       "文件在重新摄取期间已更改。较新的版本仍为当前版本。",
+    move_busy: "这里有文件仍在保存或建立索引，所以没有移动任何内容。请等完成后再试。",
+    ingest_target_changed: "上传排入后，有文件被移到或移离这个路径，所以没有替换任何文件。请重新上传或编辑。",
+    approval_stale: "批准之后文件有了变动，所以没有做任何更改。如果仍需要，请再要求一次。",
+    file_move_refused: "无法进行这次移动，所以没有移动任何内容。",
     file_version_conflict:
       "此文件在加载后已更改。请重新加载预览后重试。",
     unsupported_file_type: "此文件类型无法重新摄取。",

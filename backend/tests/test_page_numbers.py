@@ -547,25 +547,23 @@ def _agent_outcome(tools_version: str | None, arguments: dict[str, Any]) -> Any:
     )
 
 
-def test_read_file_pages_only_from_the_new_tools_version() -> None:
-    assert TOOLS_VERSION == "archive-tools-v35"
+def test_read_file_pages_in_every_conversation() -> None:
+    assert TOOLS_VERSION == "archive-tools-v37"
     assert page_numbers_offered(TOOLS_VERSION) and page_numbers_offered(None)
     assert not page_numbers_offered("archive-tools-v29")
 
-    frozen = _agent_outcome("archive-tools-v29", {"chunk": 1, "chunk_range": 1})
+    # archive-tools-v37: read_file is always the latest, so an older
+    # conversation's new reads carry the pages as well.
+    older = _agent_outcome("archive-tools-v29", {"chunk": 1, "chunk_range": 1})
     current = _agent_outcome(TOOLS_VERSION, {"chunk": 1, "chunk_range": 1})
-    assert "page=" not in frozen.content and "pages=" not in frozen.content
-    assert '<chunk index="1" range="chunk 1/2" chars="17" tokens="3">' in frozen.content
     assert 'page="12"' in current.content and 'pages="12-13"' in current.content
-    # Only the attributes differ: removing them gives the frozen bytes back.
-    assert current.content.replace(' page="12"', "").replace(' pages="12-13"', "") == frozen.content
-    # UI data carries the pages either way; it never reaches the model.
-    assert [item["page_start"] for item in frozen.data["chunks"]] == [12, 12]
+    assert older.content == current.content
+    assert [item["page_start"] for item in older.data["chunks"]] == [12, 12]
 
-    frozen_grep = _agent_outcome("archive-tools-v29", {"grep": "Closing"})
+    older_grep = _agent_outcome("archive-tools-v29", {"grep": "Closing"})
     current_grep = _agent_outcome(TOOLS_VERSION, {"grep": "Closing"})
-    assert "page=" not in frozen_grep.content
-    assert current_grep.content.replace(' page="13"', "") == frozen_grep.content
+    assert 'page="13"' in current_grep.content
+    assert older_grep.content == current_grep.content
 
 
 def test_page_attribute_shape_and_descriptions() -> None:

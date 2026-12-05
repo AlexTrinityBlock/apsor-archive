@@ -112,7 +112,10 @@ class ReadFileArgs(_ToolArgs):
         description=(
             "For an image file (.jpg, .jpeg, .png, .webp): true attaches the picture "
             "itself, resized, with its indexed text; false (default) returns the "
-            "text with a small thumbnail. Ignored for other files."
+            "text with a small thumbnail. For an SVG drawing (.svg): true also "
+            "renders it and attaches the picture after the usual verbatim text, "
+            "with a <render_note>; false returns the text only. Ignored for other "
+            "files."
         ),
     )
     page: int | None = Field(
@@ -844,7 +847,7 @@ class McpArgs(_ToolArgs):
 
 TRASH_ID_PATTERN = r"^[Ff]?[1-9][0-9]{0,18}$"
 _TRASH_FIELDS: dict[str, frozenset[str]] = {
-    "delete": frozenset({"path"}),
+    "delete": frozenset({"path", "file_id"}),
     "list": frozenset({"path"}),
     "search": frozenset({"query", "path"}),
     "restore": frozenset({"id"}),
@@ -861,12 +864,21 @@ class TrashArgs(_ToolArgs):
             "back one item by id."
         ),
     )
+    file_id: int | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "delete only: the id of one current file to move to the paper basket, as "
+            "search_knowledge or read_path shows it. Give file_id or path, not both."
+        ),
+    )
     path: str | None = Field(
         default=None,
         min_length=1,
         max_length=1024,
         description=(
-            "delete: the File Library path of the file or folder to move. list: the "
+            "delete: the File Library path of a file, or of a folder that goes with "
+            "everything in it as one basket item (give path or file_id, not both). list: the "
             "original folder to list, '/' when omitted (a deleted folder's own path "
             "lists what is inside it). search: only match below this original folder."
         ),
@@ -893,17 +905,51 @@ class TrashArgs(_ToolArgs):
             return str(value)
         return value
 
+    @field_validator("file_id", mode="before")
+    @classmethod
+    def _file_id_is_a_number(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("file_id must be a file id number such as 123, not true or false.")
+        return value
+
     @model_validator(mode="after")
     def _fields_for_action(self) -> Self:
         allowed = _TRASH_FIELDS[self.action]
-        given = {name for name in ("path", "query", "id") if getattr(self, name) is not None}
+        given = {
+            name for name in ("path", "query", "id", "file_id") if getattr(self, name) is not None
+        }
         extra = sorted(given - allowed)
         if extra:
             raise ValueError(f"{', '.join(extra)} is not used by action {self.action!r}.")
-        if self.action == "delete" and self.path is None:
-            raise ValueError("delete needs path.")
+        if self.action == "delete" and (self.path is None) == (self.file_id is None):
+            raise ValueError(
+                "delete needs exactly one of file_id (one file) or path (a file, or a "
+                "folder with everything in it)."
+            )
         if self.action == "search" and self.query is None:
             raise ValueError("search needs query.")
         if self.action == "restore" and self.id is None:
             raise ValueError("restore needs id.")
         return self
+
+
+class MoveFileDirectoryArgs(_ToolArgs):
+    """Arguments for moving one file or one folder tree (archive-tools-v36)."""
+
+    from_path: str = Field(
+        min_length=1,
+        max_length=1024,
+        description=(
+            "The File Library path of the file or folder to move, for example "
+            "/Inbox/scan.pdf or /Inbox/Trip."
+        ),
+    )
+    to_path: str = Field(
+        min_length=1,
+        max_length=1024,
+        description=(
+            "The item's complete new path, not the folder to put it in: to move "
+            "/Inbox/scan.pdf into /Taxes pass /Taxes/scan.pdf. A different last "
+            "name renames it; a file keeps its extension."
+        ),
+    )

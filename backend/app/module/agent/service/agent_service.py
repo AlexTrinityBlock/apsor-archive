@@ -112,6 +112,7 @@ from app.module.agent.domain.context_fit_domain import (
     fit_transcript,
     sent_chars,
 )
+from app.module.agent.domain.librarian_access_domain import FILE_CHANGE_TOOLS
 from app.module.agent.domain.plot_spec_domain import PlotLimits
 from app.module.agent.domain.provider_failure_domain import (
     CODE_CONTEXT_TOO_LONG,
@@ -229,6 +230,8 @@ from app.module.agent.schema.agent_schema import (
     AgentTurnResultSchema,
     AgentWebSourceSchema,
 )
+from app.module.agent.service.file_approval import DECLINED_CODE as FILE_DECLINED_CODE
+from app.module.agent.service.file_approval import DECLINED_DETAIL as FILE_DECLINED_DETAIL
 from app.module.agent.service.system_prompt_service import SystemPromptService
 from app.module.agent.service.tool_registry import AgentToolRegistry
 from app.module.knowledge.exception.domain_error import (
@@ -1335,6 +1338,20 @@ class AgentService:
         )
         cache[run_id] = reasons
         return reasons
+
+    async def _file_change_preview(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+    ) -> tuple[dict[str, Any] | None, ToolOutcome | None]:
+        """The approval card of a library change, or the error it would end with."""
+        preview = getattr(self.tool_registry, "file_change_preview", None)
+        if preview is None:
+            return None, None
+        result: tuple[dict[str, Any] | None, ToolOutcome | None] = await preview(
+            name, arguments
+        )
+        return result
 
     async def _call_needs_approval(self, call: ChatToolCall) -> bool:
         check = getattr(self.tool_registry, "call_needs_approval", None)
@@ -2731,6 +2748,8 @@ class AgentService:
                 planned: list[tuple[ChatToolCall, ToolOutcome] | None] = [None] * batch_size
                 eligible_indices: list[int] = []
                 approval_specs: list[tuple[int, ChatToolCall, dict[str, Any]]] = []
+                # Approval-card previews of library changes, by call index.
+                file_previews: dict[int, dict[str, Any]] = {}
                 backend_approved_indices: set[int] = set()
                 batch_plot_titles: set[str] = set()
                 for index, call in enumerate(calls):
@@ -2771,6 +2790,7 @@ class AgentService:
                         # memory writes.
                         if (
                             call.name in MCP_CALL_TOOLS
+                            or call.name in FILE_CHANGE_TOOLS
                             or self.config.save_memory_requires_approval
                         ):
                             validated, validation_error = self.tool_registry.validate_arguments(
@@ -2780,8 +2800,19 @@ class AgentService:
                             )
                             if validation_error is not None:
                                 planned[index] = (call, validation_error)
-                            else:
-                                approval_specs.append((index, call, validated or {}))
+                                continue
+                            if call.name in FILE_CHANGE_TOOLS:
+                                # A dry run decides the card; a call that would
+                                # fail anyway fails now and never asks.
+                                preview, doomed = await self._file_change_preview(
+                                    call.name, validated or {}
+                                )
+                                if doomed is not None:
+                                    planned[index] = (call, doomed)
+                                    continue
+                                if preview is not None:
+                                    file_previews[index] = preview
+                            approval_specs.append((index, call, validated or {}))
                             continue
                         # The human gate is disabled for this run snapshot. The
                         # backend authorizes the write itself; a model-supplied
@@ -2843,7 +2874,8 @@ class AgentService:
                             tool_call_id=call.call_id,
                             tool_name=call.name,
                             arguments=arguments,
-                            preview=_approval_preview(call.name, arguments),
+                            preview=file_previews.get(index)
+                            or _approval_preview(call.name, arguments),
                             resume_state={
                                 "step": step,
                                 "total_usage": dict(total_usage),
@@ -3119,6 +3151,12 @@ class AgentService:
             # The approved call runs under the conversation's frozen tools
             # version, exactly as it would have in the loop.
             tools_version = await self.repository.frozen_tools_version(approval.conversation_id)
+            # A library change runs only if it still covers what its card
+            # showed (the fingerprint the dry run stored in the preview).
+            fingerprint = _approved_fingerprint(claimed.tool_name, claimed.preview)
+            extra: dict[str, Any] = (
+                {"expected_fingerprint": fingerprint} if fingerprint is not None else {}
+            )
             outcome = await self.tool_registry.execute(
                 call.name,
                 call.arguments,
@@ -3131,6 +3169,7 @@ class AgentService:
                     conversation_id=approval.conversation_id,
                     run_id=run.id,
                 ),
+                **extra,
             )
         else:
             outcome = _rejection_outcome(call.name, approval_id)
@@ -5114,6 +5153,8 @@ def _approval_required_event(approval: AgentApprovalSchema) -> AgentStreamEvent:
 def _rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:
     if tool_name in MCP_CALL_TOOLS:
         return _mcp_rejection_outcome(tool_name, approval_id)
+    if tool_name in FILE_CHANGE_TOOLS:
+        return _file_change_rejection_outcome(tool_name, approval_id)
     detail = "The user rejected the proposed memory action. No memory was saved or deprecated."
     return ToolOutcome(
         content=f"<error{attributes({'code': 'memory_rejected'})}>{xml_text(detail)}</error>",
@@ -5126,6 +5167,33 @@ def _rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:
         },
         status="error",
         error_code="memory_rejected",
+    )
+
+
+def _approved_fingerprint(tool_name: str, preview: object) -> str | None:
+    """The fingerprint an approved library change's card carried, if any."""
+    if tool_name not in FILE_CHANGE_TOOLS or not isinstance(preview, dict):
+        return None
+    value = preview.get("fingerprint")
+    return value if isinstance(value, str) and value else None
+
+
+def _file_change_rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:
+    """The person declined a library change: nothing changed, and the run goes on."""
+    return ToolOutcome(
+        content=(
+            f"<error{attributes({'code': FILE_DECLINED_CODE})}>"
+            f"{xml_text(FILE_DECLINED_DETAIL)}</error>"
+        ),
+        data={
+            "tool": tool_name,
+            "status": "error",
+            "error_code": FILE_DECLINED_CODE,
+            "detail": FILE_DECLINED_DETAIL,
+            "approval_id": approval_id,
+        },
+        status="error",
+        error_code=FILE_DECLINED_CODE,
     )
 
 

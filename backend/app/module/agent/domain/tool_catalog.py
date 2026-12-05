@@ -19,6 +19,7 @@ from app.module.agent.domain.tool_args import (
     McpArgs,
     McpCallArgs,
     McpToolsArgs,
+    MoveFileDirectoryArgs,
     PresentResourceArgs,
     ReadFileArgs,
     ReadMemoryScopedArgs,
@@ -33,6 +34,7 @@ from app.module.agent.domain.tool_args import (
     WebFetchArgs,
     WebSearchArgs,
 )
+from app.shared.file_move_limits import MOVE_MAX_FILES
 from app.shared.text_edit_limits import TEXT_EDIT_EXTENSIONS, TEXT_EDIT_MAX_BYTES
 
 # v12 unifies custom sections and the four seeded defaults into one ordered
@@ -270,7 +272,29 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # its replay stay verbatim), and the old names stay aliases that run as the
 # equivalent mcp call, so old history, pending approvals, and a model that
 # still emits them keep working.
-TOOLS_VERSION = "archive-tools-v35"
+# v36 (library file operations): move_file_directory(from_path, to_path) moves
+# one file, or a folder with everything in it, to a complete new path through
+# the File Library's own move paths (ids, versions, chunks, thumbnails, and
+# shares stay attached; nothing is copied or overwritten; a folder moved onto
+# an existing folder merges, and any taken file name refuses the whole move).
+# trash delete takes exactly one of file_id (one file) or path (a file, or a
+# folder with everything in it as one basket item). Each account chooses, in
+# its own Librarian access settings, whether writing (text_edit), moving
+# (move_file_directory), and the basket's delete and restore run
+# automatically (the default) or wait for the person's approval through the
+# ordinary approval flow. The file tools are always the latest: every
+# conversation, whatever its frozen version, is sent the current text_edit,
+# move_file_directory, and trash definitions (latest_tool_definitions), so
+# text_edit is no longer gated by version.
+# v37 (SVG read_image): read_file(read_image=true) on an .svg returns the same
+# verbatim text and attaches the drawing rendered by the sandboxed resvg child
+# (long edge at most 1,568 px) with a <render_note>. read_file is always the
+# latest too: latest_tool_definitions sends its current definition to every
+# conversation in place of the frozen one, and its read_image, page, and page
+# attributes are no longer gated by the frozen tools version, so the schema a
+# conversation is sent and what the tool does agree. Stored results replay
+# verbatim; only new results use the current format.
+TOOLS_VERSION = "archive-tools-v37"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
@@ -287,13 +311,18 @@ FILE_TOP_K_TOOLS_VERSION = 28
 PAGE_NUMBERS_TOOLS_VERSION = 30
 # The first tools version whose read_file takes page.
 PAGE_ARG_TOOLS_VERSION = 31
-# The first tools version that offers text_edit.
-TEXT_EDIT_TOOLS_VERSION = 32
 MCP_TOOL_NAME = "mcp"
 LEGACY_MCP_TOOL_NAMES = frozenset({"mcp_tools", "mcp_call"})
 MCP_TOOL_NAMES = frozenset({MCP_TOOL_NAME, *LEGACY_MCP_TOOL_NAMES})
 # The paper basket tool, offered to every conversation (no version gate).
 TRASH_TOOL_NAME = "trash"
+TEXT_EDIT_TOOL_NAME = "text_edit"
+MOVE_TOOL_NAME = "move_file_directory"
+# The tools that change the owner's File Library. They are always the latest
+# definitions for every conversation, in this order when appended.
+FILE_TOOL_NAMES: tuple[str, ...] = (TEXT_EDIT_TOOL_NAME, MOVE_TOOL_NAME, TRASH_TOOL_NAME)
+# read_file, also sent to every conversation in its current definition.
+READ_FILE_TOOL_NAME = "read_file"
 # search_knowledge's per-kind default before archive-tools-v28, and still the
 # default for memories and summaries.
 DEFAULT_SEARCH_RESULT_NUMBER = 8
@@ -391,19 +420,6 @@ def page_arg_offered(tools_version: str | None) -> bool:
     return number is not None and number >= PAGE_ARG_TOOLS_VERSION
 
 
-def text_edit_offered(tools_version: str | None) -> bool:
-    """Return whether text_edit may run in a conversation at ``tools_version``.
-
-    A conversation frozen earlier never listed the write tool, so a call it
-    sends anyway is refused. ``None`` or an empty version (a direct call) is
-    the current behaviour.
-    """
-    if not tools_version:
-        return True
-    number = _tools_version_number(tools_version)
-    return number is not None and number >= TEXT_EDIT_TOOLS_VERSION
-
-
 def tool_status_explained(prompt_version: str | None) -> bool:
     """Return whether a conversation frozen at ``prompt_version`` gets <tool_status>.
 
@@ -472,6 +488,14 @@ class ToolSpec:
                 "parameters": self.parameters(companion=companion),
             },
         }
+
+
+# Appended to the description of every tool whose call may need approval.
+_APPROVAL_NOTE = (
+    "The owner's Librarian access settings may make this call wait for the "
+    "person's approval in the chat; if they decline, nothing changes and the "
+    "result says so."
+)
 
 
 # Model-facing descriptions of the four tools that take ``scope``. The archive
@@ -580,7 +604,16 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "check the text around it. For an image file (.jpg, .jpeg, "
             ".png, .webp) the text is its description and OCR; read_image=true "
             "also attaches the picture itself, "
-            "and the default adds a small thumbnail. If the current model cannot "
+            "and the default adds a small thumbnail. For an SVG drawing (.svg), "
+            "read_image=true returns the same verbatim text and also attaches the "
+            "drawing rendered by resvg (at most 1568 pixels on the long side, on "
+            "white) with a <render_note> saying whether it rendered (or the parse "
+            "error and its line), what was skipped, and whether it was blank. "
+            "resvg may differ slightly from a browser (no CSS animation, some "
+            "filters); the text is the source for edits, and reading the picture "
+            "again after an edit is your choice, never automatic. A render is "
+            "cached for an hour, which saves rendering time only: every attached "
+            "picture adds to the context again. If the current model cannot "
             "see images, you get the text with a note instead. Pass "
             "show_user_file=true to also show the file to the user as a viewer card. "
             'Each chunk and grep match of a PDF, DOCX, or PPTX carries page="N" '
@@ -668,16 +701,40 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "content is saved and appears in the library shortly. HTML and SVG "
             "are shown in a sandbox without network access, so inline every "
             "style, script, and image (data: URLs); external resources will "
-            "not load. Write only what the user asked for or clearly wants."
+            "not load. Write only what the user asked for or clearly wants. " + _APPROVAL_NOTE
         ),
         args_model=TextEditArgs,
+    ),
+    ToolSpec(
+        name=MOVE_TOOL_NAME,
+        description=(
+            "Move one file, or one folder with all its files and subfolders, in the "
+            "owner's File Library. from_path is the current path; to_path is the "
+            "item's complete new path, not the folder to put it in (to move "
+            "/Inbox/scan.pdf into /Taxes pass /Taxes/scan.pdf; a different last name "
+            "also renames it, and a file keeps its extension). Missing folders on the "
+            "way are created. Nothing is copied or overwritten: file ids, versions, "
+            "citations, and shares stay the same and only paths change. A file is "
+            "never moved onto an existing file or folder. A folder moved onto a "
+            "folder that already exists merges into it (same-name subfolders merge "
+            "too), but if any file name is already taken there, the whole move is "
+            "refused and lists every taken path; nothing moves. The library root, a "
+            "folder into itself, and items in the paper basket (restore them first) "
+            f"cannot be moved; one move carries at most {MOVE_MAX_FILES:,} files. The "
+            "result lists the moved files as file:<id> <new path> lines (counts plus a "
+            "capped list); keep using the same file ids. Move only what the user asked "
+            "for or clearly wants. " + _APPROVAL_NOTE
+        ),
+        args_model=MoveFileDirectoryArgs,
     ),
     ToolSpec(
         name="trash",
         description=(
             "The owner's paper basket for File Library files and folders. "
-            'action "delete" with path moves that file, or a whole folder with '
-            "everything in it, to the paper basket: it leaves the library, search, "
+            'action "delete" takes exactly one of file_id or path: file_id moves '
+            "that one file, and path moves the file there, or a whole folder with "
+            "everything in it as one basket item, to the paper basket: it leaves "
+            "the library, search, "
             "and the timeline at once, but nothing is erased, and the person can "
             "restore it or delete it forever there (you cannot delete forever). "
             "Delete only what the user asked you to remove or clearly wants gone. "
@@ -696,7 +753,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "folder, to where it was. A folder merges into a folder already at "
             "its path; only a file whose path is taken comes back as "
             '"name (restored).ext" beside it, and missing folders are recreated. '
-            "The result says where it landed and how many files were renamed."
+            "The result says where it landed and how many files were renamed. "
+            "Delete and restore may wait for the person's approval in the chat when "
+            "the owner's Librarian access settings ask for it; if they decline, "
+            "nothing changes and the result says so."
         ),
         args_model=TrashArgs,
         required_fields=("action",),
@@ -907,19 +967,24 @@ def tool_definitions(*, companion: bool = False) -> list[dict[str, Any]]:
 
 
 def latest_tool_definitions(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return a frozen tool list with the latest MCP tool in it.
+    """Return a frozen tool list with the latest MCP, file, and read_file tools in it.
 
     The MCP tool is always the latest, whatever version a conversation froze:
     ``mcp`` takes the place of the first ``mcp_tools`` or ``mcp_call``
     definition (both are dropped), or is appended when the list has neither.
-    Every other definition keeps its frozen bytes. An empty list (no system
-    entry) stays empty.
+    The file tools (``text_edit``, ``move_file_directory``, ``trash``) are
+    always the latest too: a frozen definition is replaced in place by the
+    current one, and a missing one is appended. ``read_file`` is replaced in
+    place by its current definition (archive-tools-v37). Every other
+    definition keeps its frozen bytes. An empty list (no system entry) stays
+    empty.
     """
     if not tools:
         return tools
-    current = next(spec for spec in TOOL_SPECS if spec.name == MCP_TOOL_NAME).definition()
+    current = _current_definition(MCP_TOOL_NAME)
     result: list[dict[str, Any]] = []
     placed = False
+    present: set[str] = set()
     for tool in tools:
         name = _definition_name(tool)
         if name in MCP_TOOL_NAMES:
@@ -927,10 +992,24 @@ def latest_tool_definitions(tools: list[dict[str, Any]]) -> list[dict[str, Any]]
                 result.append(current)
                 placed = True
             continue
+        if name in FILE_TOOL_NAMES:
+            if name not in present:
+                result.append(_current_definition(name))
+                present.add(name)
+            continue
+        if name == READ_FILE_TOOL_NAME:
+            result.append(_current_definition(READ_FILE_TOOL_NAME))
+            continue
         result.append(tool)
     if not placed:
         result.append(current)
+    result.extend(_current_definition(name) for name in FILE_TOOL_NAMES if name not in present)
     return result
+
+
+def _current_definition(name: str) -> dict[str, Any]:
+    """A fresh current definition of one always-latest tool."""
+    return next(spec for spec in TOOL_SPECS if spec.name == name).definition()
 
 
 def _definition_name(tool: dict[str, Any]) -> str | None:

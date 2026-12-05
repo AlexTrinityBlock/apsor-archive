@@ -579,6 +579,7 @@ export const core = {
     maintenance: "維護",
     language: "語言",
     appearance: "外觀",
+    librarianAccess: "館員權限",
   },
   settings: {
     model: {
@@ -701,6 +702,10 @@ export const core = {
       "這個檔案已經有進行中的擷取工作。請等待完成。",
     ingest_source_stale:
       "檔案在重新擷取期間已變更。較新的版本仍為目前版本。",
+    move_busy: "這裡有檔案仍在儲存或建立索引，所以沒有移動任何內容。請等完成後再試。",
+    ingest_target_changed: "上傳排入後，有檔案被移到或移離這個路徑，所以沒有取代任何檔案。請重新上傳或編輯。",
+    approval_stale: "核准之後檔案有了變動，所以沒有做任何變更。如果仍需要，請再要求一次。",
+    file_move_refused: "無法進行這次移動，所以沒有移動任何內容。",
     file_version_conflict:
       "這個檔案在載入後已變更。請重新載入預覽後再試。",
     unsupported_file_type: "這個檔案類型無法重新擷取。",

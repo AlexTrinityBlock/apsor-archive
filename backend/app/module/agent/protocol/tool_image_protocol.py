@@ -7,6 +7,10 @@ from typing import Protocol
 
 from app.module.agent.domain.agent_domain import TranscriptEntry
 from app.shared.spooled_file import SpooledFile
+from app.shared.svg_render import SvgRendering
+
+# JSON values the render cache stores (the shared cache's value type).
+type RenderCacheValue = dict[str, object] | list[object] | str | int | float | bool | None
 
 
 @dataclass(frozen=True)
@@ -38,6 +42,35 @@ class ToolImageReaderProtocol(Protocol):
 
     async def read_thumbnail(self, file_id: int) -> StoredThumbnail | None: ...
 
+    async def original_hash(self, file_id: int) -> str:
+        """Resolve the owner's file and return its content hash, reading no bytes.
+
+        This is the authorization step before any rendered-drawing cache
+        lookup: another account's file raises the not-found error here.
+        """
+        ...
+
+
+class SvgRendererProtocol(Protocol):
+    """The knowledge slice's sandboxed SVG renderer, at the agent's size tier."""
+
+    @property
+    def version(self) -> str:
+        """Renderer name and version; part of every cache key."""
+        ...
+
+    def render(self, data: bytes | None) -> SvgRendering:
+        """Render SVG bytes (``None`` when over the size limit); blocking."""
+        ...
+
+
+class RenderCacheProtocol(Protocol):
+    """The shared JSON cache (Valkey, falling back to process memory)."""
+
+    async def get_json(self, key: str) -> RenderCacheValue | None: ...
+
+    async def set_json(self, key: str, value: RenderCacheValue, ttl_seconds: int) -> None: ...
+
 
 class ToolImageReaderScopeProtocol(Protocol):
     """Open a short owner-scoped session and its image reader."""
@@ -57,7 +90,10 @@ class ToolImageServiceProtocol(Protocol):
 
 
 __all__ = [
+    "RenderCacheProtocol",
+    "RenderCacheValue",
     "StoredThumbnail",
+    "SvgRendererProtocol",
     "ToolImageReaderProtocol",
     "ToolImageReaderScopeProtocol",
     "ToolImageServiceProtocol",
