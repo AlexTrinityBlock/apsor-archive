@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 
 import type { AgentEntrySchema } from "../generated-apis-types/schemas";
-import { buildTimeline } from "./timeline";
+import { buildTimeline, hasUnsettledCompaction, type TimelineItem } from "./timeline";
 
 interface Call {
   readonly id: string;
@@ -81,6 +81,35 @@ function boundary(id: number, kind: "pi.compaction" | "pi.reset"): AgentEntrySch
   };
 }
 
+/** The entry of a plain timeline item; fails the test for any other kind. */
+function entryOf(item: TimelineItem): AgentEntrySchema {
+  if (item.kind !== "entry") {
+    throw new Error(`expected a plain entry, got ${item.kind}`);
+  }
+  return item.entry;
+}
+
+/** Tag an entry as part of one compaction turn. */
+function inRun(
+  entry: AgentEntrySchema,
+  runId: string,
+  extra: Record<string, unknown> = {},
+): AgentEntrySchema {
+  const data =
+    entry.data !== null && typeof entry.data === "object" && !Array.isArray(entry.data)
+      ? entry.data
+      : {};
+  return { ...entry, data: { ...data, compaction_run_id: runId, ...extra } };
+}
+
+function request(id: number): AgentEntrySchema {
+  return {
+    ...boundary(id, "pi.compaction"),
+    kind: "pi.compaction-request",
+    model: [{ role: "user", content: "<compaction_request>…</compaction_request>" }],
+  };
+}
+
 test("assistant prose, tool result, and the next assistant prose stay in order", () => {
   const timeline = buildTimeline([
     assistant(1, "First pass.", [{ id: "call-1", name: "web_search" }]),
@@ -148,7 +177,7 @@ test("a tool result with no matching call is not dropped", () => {
   const orphan = buildTimeline([toolResult(4, "orphan-call")]);
   expect(orphan).toHaveLength(1);
   expect(orphan[0].kind).toBe("entry");
-  expect(orphan[0].entry.id).toBe(4);
+  expect(entryOf(orphan[0]).id).toBe(4);
 });
 
 test("a compaction or reset boundary is not merged into a tool group", () => {
@@ -172,8 +201,8 @@ test("a compaction or reset boundary is not merged into a tool group", () => {
       continue;
     }
     expect(step.results).toHaveLength(0);
-    expect(timeline[1].entry.kind).toBe(kind);
-    expect(timeline[2].entry.id).toBe(3);
+    expect(entryOf(timeline[1]).kind).toBe(kind);
+    expect(entryOf(timeline[2]).id).toBe(3);
   }
 });
 
@@ -191,4 +220,166 @@ test("empty assistant steps do not produce empty bubbles", () => {
   }
   expect(step.entry.id).toBe(2);
   expect(step.step).toBe(2);
+});
+
+test("a compaction turn becomes one item grouped by its run id", () => {
+  const notice: AgentEntrySchema = {
+    ...boundary(5, "pi.reset"),
+    kind: "ui.notice",
+  };
+  const timeline = buildTimeline([
+    assistant(1, "Earlier answer."),
+    inRun(request(2), "run-a", { auto: true }),
+    inRun(assistant(3, "", [{ id: "call-m", name: "save_memory" }]), "run-a"),
+    inRun(toolResult(4, "call-m"), "run-a"),
+    // An entry in the middle cannot split the turn.
+    notice,
+    inRun(assistant(6, "## Goal\n- the handoff"), "run-a", {
+      compaction_handoff: true,
+    }),
+    inRun(boundary(7, "pi.compaction"), "run-a", {
+      compaction_status: "agent_summary",
+    }),
+    assistant(8, "The answer after it."),
+  ]);
+
+  expect(timeline.map((item) => item.kind)).toEqual([
+    "assistant",
+    "compaction",
+    "entry",
+    "assistant",
+  ]);
+  const card = timeline[1];
+  if (card.kind !== "compaction") {
+    throw new Error("expected the compaction card");
+  }
+  expect(card.runId).toBe("run-a");
+  expect(card.requests.map((entry) => entry.id)).toEqual([2]);
+  expect(card.steps.map((step) => step.entry.id)).toEqual([3]);
+  expect(card.steps[0].results.map((result) => result.entry.id)).toEqual([4]);
+  expect(card.handoff?.id).toBe(6);
+  expect(card.boundary?.id).toBe(7);
+  expect(card.state).toBe("done");
+  expect(card.fallbackReason).toBeNull();
+  expect(entryOf(timeline[2]).id).toBe(5);
+});
+
+test("a fell-back compaction turn is failed with its reason", () => {
+  const fellBack = buildTimeline([
+    inRun(request(1), "run-b"),
+    inRun(boundary(2, "pi.compaction"), "run-b", {
+      compaction_status: "fallback",
+      fallback_reason: "timeout",
+    }),
+  ]);
+  expect(fellBack).toHaveLength(1);
+  const failed = fellBack[0];
+  if (failed.kind !== "compaction") {
+    throw new Error("expected the compaction card");
+  }
+  expect(failed.state).toBe("failed");
+  expect(failed.fallbackReason).toBe("timeout");
+  expect(failed.handoff).toBeNull();
+});
+
+/** The compaction card of a one-item timeline; fails for any other shape. */
+function onlyCompaction(items: readonly TimelineItem[]) {
+  const card = items.find((item) => item.kind === "compaction");
+  if (card === undefined || card.kind !== "compaction") {
+    throw new Error("expected the compaction card");
+  }
+  return card;
+}
+
+test("a turn without a boundary takes its state from its run's stored status", () => {
+  // `request()` entries carry by_run_id 1.
+  const turn = [
+    inRun(request(3), "run-c"),
+    inRun(assistant(4, "", [{ id: "call-n", name: "text_edit" }]), "run-c"),
+    inRun(toolResult(5, "call-n"), "run-c"),
+  ];
+  const running = onlyCompaction(buildTimeline(turn, { "1": "running" }));
+  expect(running.boundary).toBeNull();
+  expect(running.state).toBe("running");
+  expect(running.fallbackReason).toBeNull();
+
+  expect(onlyCompaction(buildTimeline(turn, { "1": "cancelled" })).state).toBe(
+    "stopped",
+  );
+  expect(onlyCompaction(buildTimeline(turn, { "1": "failed" })).state).toBe(
+    "ended",
+  );
+  // A reload that knows nothing about the run never claims the person stopped it.
+  const unknown = onlyCompaction(buildTimeline(turn));
+  expect(unknown.state).toBe("ended");
+  expect(unknown.fallbackReason).toBeNull();
+});
+
+test("a boundary decides the state even while the run is still going", () => {
+  const card = onlyCompaction(
+    buildTimeline(
+      [
+        inRun(request(1), "run-d"),
+        inRun(boundary(2, "pi.compaction"), "run-d", {
+          compaction_status: "agent_summary",
+        }),
+      ],
+      { "1": "running" },
+    ),
+  );
+  expect(card.state).toBe("done");
+});
+
+test("carried copies of a waiting message and its page context are hidden", () => {
+  const user: AgentEntrySchema = {
+    ...boundary(1, "pi.reset"),
+    kind: "pi.user",
+    data: {},
+    model: [{ role: "user", content: "What did Mira play?" }],
+  };
+  const page: AgentEntrySchema = {
+    ...boundary(2, "pi.reset"),
+    kind: "pi.page-context",
+    data: { key: "library" },
+  };
+  const timeline = buildTimeline([
+    user,
+    page,
+    inRun(request(3), "run-e", { auto: true }),
+    inRun(boundary(4, "pi.compaction"), "run-e", {
+      compaction_status: "agent_summary",
+    }),
+    { ...user, id: 5, commit_seq: 5, data: { carried_from_entry_id: 1 } },
+    { ...page, id: 6, commit_seq: 6, data: { key: "library", carried_from_entry_id: 2 } },
+    assistant(7, "She played the nocturne."),
+  ]);
+  expect(timeline.map((item) => item.kind)).toEqual([
+    "entry",
+    "entry",
+    "compaction",
+    "assistant",
+  ]);
+  expect(entryOf(timeline[0]).id).toBe(1);
+  expect(entryOf(timeline[1]).id).toBe(2);
+  const answer = timeline[3];
+  if (answer.kind !== "assistant") {
+    throw new Error("expected the answer");
+  }
+  expect(answer.entry.id).toBe(7);
+});
+
+test("an older compaction without a run id keeps its own boundary card", () => {
+  const timeline = buildTimeline([boundary(1, "pi.compaction")]);
+  expect(timeline.map((item) => item.kind)).toEqual(["entry"]);
+});
+
+test("polling stops once the compaction turn has its boundary", () => {
+  const turn = [inRun(request(10), "run-a"), inRun(boundary(11, "pi.compaction"), "run-x")];
+  // The run is still running and no boundary carries run-a yet.
+  expect(hasUnsettledCompaction(turn, { "1": "running" })).toBe(true);
+  // The boundary exists: the turn is settled while the message run goes on.
+  const settled = [...turn, inRun(boundary(12, "pi.compaction"), "run-a")];
+  expect(hasUnsettledCompaction(settled, { "1": "running" })).toBe(false);
+  // A cancelled run is settled too.
+  expect(hasUnsettledCompaction(turn, { "1": "cancelled" })).toBe(false);
 });

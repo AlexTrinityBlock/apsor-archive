@@ -176,8 +176,15 @@ async def approve_mcp_tools(
     payload: McpToolApprovalSchema,
     service: McpServerService = Depends(get_mcp_server_service),
 ) -> McpServerDetailSchema:
-    """Approve new or changed tool definitions so the assistant may use them."""
-    return await service.approve_tools(server_id, payload.names)
+    """Approve new or changed tool definitions so the assistant may use them.
+
+    Each item names a tool and the definition hash the person reviewed; if any
+    is no longer the current pending definition, nothing is approved (409
+    ``mcp_tool_changed``).
+    """
+    return await service.approve_tools(
+        server_id, [(item.name, item.definition_hash) for item in payload.tools]
+    )
 
 
 __all__ = ["router"]

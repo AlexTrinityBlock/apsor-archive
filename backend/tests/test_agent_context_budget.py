@@ -137,6 +137,8 @@ def test_three_hundred_k_context_truncates_once_and_completes(
             **defaults,
             "context_window_tokens": window,
             "compaction_threshold_tokens": 1_000,
+            # The overflow ladder is under test, not the agent's own compaction.
+            "auto_compaction_enabled": False,
         },
     )
     assert updated.status_code == 200, updated.text

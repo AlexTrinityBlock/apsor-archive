@@ -84,8 +84,8 @@ READ_USAGE = {
     "prompt_cache_hit_tokens": 22,
     "prompt_cache_miss_tokens": 7,
 }
-PROMPT_VERSION = "archive-agent-v34"
-TOOLS_VERSION = "archive-tools-v33"
+PROMPT_VERSION = "archive-agent-v35"
+TOOLS_VERSION = "archive-tools-v35"
 PAGE_KEY = "/library"
 PAGE_PATH = "/library"
 PAGE_TITLE = "File Library"
@@ -101,13 +101,13 @@ TOOL_NAMES = [
     "history_message",
     "save_memory",
     "text_edit",
+    "trash",
     "calculate",
     "render_plot",
     "web_search",
     "web_fetch",
     "companion_action",
-    "mcp_tools",
-    "mcp_call",
+    "mcp",
 ]
 
 
@@ -341,6 +341,7 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
         "compaction_budget_chars": 25_000,
         "compaction_last_user_percent": 40,
         "compaction_display_summary_chars": 15_000,
+        "compaction_trigger_percent": 80,
         "compaction_prompt": DEFAULT_COMPACTION_PROMPT,
         "compaction_max_output_tokens": 2_600,
         "model_escalation_enabled": True,
@@ -1350,7 +1351,9 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
 
     compact_fake = FakeChatGenerator.from_texts(
         "First compact answer.",
+        "Handoff: the first compact question was answered; continue with the next.",
         "Second compact answer.",
+        "Handoff: both compact questions were answered; nothing is open.",
         "Third compact answer.",
         "Answer after clear.",
         "Answer with compaction disabled.",
@@ -1410,39 +1413,51 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     )
     assert second_compact_turn.status_code == 200, second_compact_turn.text
     second_compact_body = second_compact_turn.json()
+    # The person's message is saved first; the agent then writes its own
+    # handoff note in the same run, and the turn continues after the boundary
+    # with a copy of the waiting message (never folded) and of the page
+    # context it folded (the same page was already in the context, so this
+    # message did not send it again).
     assert [entry["kind"] for entry in second_compact_body["entries"]] == [
-        "pi.compaction",
-        "pi.page-context",
         "pi.user",
+        "pi.compaction-request",
+        "pi.assistant",
+        "pi.compaction",
+        "pi.user",
+        "pi.page-context",
         "pi.assistant",
     ]
-    auto_compaction = second_compact_body["entries"][0]
-    auto_page_context = second_compact_body["entries"][1]
-    second_compact_user = second_compact_body["entries"][2]
+    auto_page_context = next(
+        entry for entry in first_compact_body["entries"] if entry["kind"] == "pi.page-context"
+    )
+    second_compact_user = second_compact_body["entries"][0]
+    auto_compaction = second_compact_body["entries"][3]
+    carried_user = second_compact_body["entries"][4]
+    carried_page_context = second_compact_body["entries"][5]
+    assert carried_user["data"]["carried_from_entry_id"] == second_compact_user["id"]
+    assert carried_user["model"] == second_compact_user["model"]
+    assert second_compact_body["answer"] == "Second compact answer."
     assert auto_compaction["head_entry_id"] == auto_compaction["id"]
     assert auto_compaction["data"]["auto"] is True
     assert auto_compaction["data"]["reason"] == "auto_context_threshold"
+    assert auto_compaction["data"]["summary_source"] == "agent"
     assert auto_compaction["data"]["summary_chars"] > 0
     assert auto_compaction["data"]["last_user_entry_id"] == first_compact_user_id
     assert auto_compaction["data"]["source_entry_ids"]
-    assert (
-        auto_compaction["commit_seq"]
-        == auto_page_context["commit_seq"]
-        == second_compact_user["commit_seq"]
-    )
+    assert first_compact_user_id in auto_compaction["data"]["source_entry_ids"]
+    assert carried_page_context["data"]["carried_from_entry_id"] == auto_page_context["id"]
     assert (
         auto_compaction["by_run_id"]
-        == auto_page_context["by_run_id"]
         == second_compact_user["by_run_id"]
+        == carried_page_context["by_run_id"]
     )
     auto_content = auto_compaction["model"][0]["content"]
     assert auto_compaction["model"][0]["role"] == "user"
     assert auto_content.startswith("<compaction>")
     assert first_compact_question in auto_content
-    # New summaries name the librarian who said each reply.
-    assert "Assistant (Vellum):" in auto_content
+    assert second_compact_question not in auto_content
 
-    auto_request = compact_fake.requests[1]
+    auto_request = compact_fake.requests[2]
     assert [message["role"] for message in _context_messages(auto_request)] == [
         "system",
         "user",
@@ -1451,9 +1466,10 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     ]
     assert auto_request.messages[1]["content"].startswith("<compaction>")
     assert first_compact_question in auto_request.messages[1]["content"]
+    assert second_compact_question not in auto_request.messages[1]["content"]
+    assert second_compact_question in auto_request.messages[2]["content"]
     assert auto_page_context["model"][0]["content"].startswith("<page_context")
-    assert auto_request.messages[2]["content"] == auto_page_context["model"][0]["content"]
-    assert auto_request.messages[3]["content"].startswith(second_compact_question)
+    assert auto_request.messages[3]["content"] == auto_page_context["model"][0]["content"]
 
     manual_compaction = client.post(
         f"/api/v1/agent/conversations/{compact_conversation_id}/compact"
@@ -1504,7 +1520,7 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
         ]
         == PAGE_KEY
     )
-    post_compaction_request = compact_fake.requests[2]
+    post_compaction_request = compact_fake.requests[4]
     assert post_compaction_request.messages[1]["content"].startswith("<compaction>")
     assert second_compact_question in post_compaction_request.messages[1]["content"]
     assert post_compaction_request.messages[2]["content"].startswith("<page_context")
@@ -1542,7 +1558,7 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     ]
     assert fourth_compact_body["entries"][0]["id"] > clear_entry["id"]
     assert fourth_compact_body["entries"][0]["data"]["page_key"] == PAGE_KEY
-    after_clear_request = compact_fake.requests[3]
+    after_clear_request = compact_fake.requests[5]
     assert [message["role"] for message in _context_messages(after_clear_request)] == [
         "system",
         "user",
@@ -2597,6 +2613,9 @@ def test_cumulative_token_usage_does_not_abort_a_turn(
                 {"query": "wrench", "result_number": 1},
                 usage=huge_usage,
             ),
+            # The reported usage passes the trigger: the agent writes its
+            # handoff note first, then the turn continues.
+            text_result("Handoff: searched the archive for the wrench; answer next."),
             text_result("The turn continues.", usage=huge_usage),
         ]
     )
@@ -2615,7 +2634,11 @@ def test_cumulative_token_usage_does_not_abort_a_turn(
         "pi.user",
         "pi.assistant",
         "pi.tool-result",
+        "pi.compaction-request",
+        "pi.assistant",
         "pi.compaction",
+        # The waiting message follows the boundary whole.
+        "pi.user",
         "pi.assistant",
     ]
     compaction = next(
@@ -3023,7 +3046,10 @@ def test_agent_compacts_mid_run_before_provider_call(client: TestClient) -> None
     )
     assert updated.status_code == 200, updated.text
 
-    fake = FakeChatGenerator.from_texts("Compacted answer.")
+    fake = FakeChatGenerator.from_texts(
+        "Handoff: the person asked for a summary of the page; nothing done yet.",
+        "Compacted answer.",
+    )
     client.app.state.agent_chat_generator = fake
     conversation = client.post(
         "/api/v1/agent/conversations",
@@ -3046,10 +3072,16 @@ def test_agent_compacts_mid_run_before_provider_call(client: TestClient) -> None
     body = turn.json()
     assert body["run"]["status"] == "completed"
     assert body["answer"] == "Compacted answer."
+    # The agent was asked for its handoff note, then answered on the
+    # compacted context.
     assert any(
         isinstance(message.get("content"), str)
-        and message["content"].startswith("<compaction>")
+        and message["content"].startswith("<compaction_request")
         for message in fake.requests[0].messages
+    )
+    assert any(
+        isinstance(message.get("content"), str) and message["content"].startswith("<compaction>")
+        for message in fake.requests[1].messages
     )
     compactions = [
         entry for entry in body["entries"] if entry["kind"] == "pi.compaction"
@@ -3145,13 +3177,13 @@ def test_agent_status_system_message_exposes_runtime_limits(
     # The default test deployment has no web provider, so the block reports the
     # withheld web tools in the compact <tool_status> child (archive-agent-v32),
     # not the legacy root attribute. With no MCP server connected, the MCP
-    # tools (archive-tools-v33) are withheld under other_tools as well.
+    # tool (archive-tools-v35) is withheld under other_tools as well.
     assert set(first) == expected_keys
     opening = first_content.split(">", 1)[0]
     assert re.findall(r' ([a-z_]+)="', opening) == sorted(expected_keys)
     assert (
         '<tool_status><other_tools reason="no_mcp_server" state="off" '
-        'tools="mcp_call,mcp_tools" /><web_access reason="no_provider" state="off" '
+        'tools="mcp" /><web_access reason="no_provider" state="off" '
         'tools="web_fetch,web_search" /></tool_status>'
     ) in first_content
     # The librarian's relationship rides the same per-request block as a child.
@@ -3161,7 +3193,10 @@ def test_agent_status_system_message_exposes_runtime_limits(
 
     runtime = client.get("/api/v1/agent/settings").json()["config"]
     limit = runtime["context_window_tokens"]
-    threshold = runtime["compaction_threshold_tokens"]
+    # The countdown ends where the agent is asked for its handoff note.
+    threshold = (
+        runtime["compaction_threshold_tokens"] * runtime["compaction_trigger_percent"] // 100
+    )
     used = int(first["context_window_used_estimated_tokens"])
     assert int(first["context_window_limit_tokens"]) == limit
     assert int(first["auto_compaction_threshold_tokens"]) == threshold
@@ -3698,5 +3733,7 @@ def test_present_resource_memory_carries_a_ui_only_excerpt(client: TestClient) -
     assert len(results) == 1
     resource = results[0]["data"]["resource"]
     assert resource["resource_type"] == "memory"
+    # The card names whose memory it shows, so the preview reads the right pool.
+    assert resource["subject"] == "user"
     assert resource["excerpt"] == "Grandma's plum jam recipe uses rock sugar and a pinch of salt."
     assert "excerpt" not in json.dumps(results[0]["model"])

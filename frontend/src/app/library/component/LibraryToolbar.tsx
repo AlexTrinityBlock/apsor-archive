@@ -208,7 +208,7 @@ function HeaderTools({
       </Button>
       {showDeleteFolder && !readOnly ? (
         <Button variant="danger" size="sm" onClick={onDeleteFolder}>
-          <Icon name="trash" size={14} />
+          <Icon name="paperBasket" size={14} />
           {t("library.toolbar.deleteFolder")}
         </Button>
       ) : null}

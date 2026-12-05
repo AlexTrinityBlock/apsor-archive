@@ -12,7 +12,7 @@ reused for another account. The startup recovery classmethod is the only
 cross-user operation and uses a privileged maintenance session.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from datetime import datetime
@@ -794,6 +794,7 @@ class AgentRepository:
         last_entry_id: int,
         request_id: str | None,
         now: datetime,
+        purpose: str = "message",
     ) -> AgentRunModel:
         async with self._transaction() as session:
             conversation = await self._lock_conversation(
@@ -831,6 +832,7 @@ class AgentRepository:
                 conversation_id=conversation_id,
                 request_id=request_id,
                 user_entry_id=user_entry_id,
+                purpose=purpose,
                 status=RUN_RUNNING,
                 last_entry_id=last_entry_id,
                 started_at=now,
@@ -1344,13 +1346,37 @@ class AgentRepository:
             )
             return (await session.execute(statement)).scalar_one_or_none()
 
-    async def get_latest_run(self, conversation_id: int) -> AgentRunModel | None:
+    async def run_statuses(self, run_ids: Sequence[int]) -> dict[int, str]:
+        """Return ``{run_id: status}`` for this account's runs among ``run_ids``."""
+        if not run_ids:
+            return {}
+        async with self._read() as session:
+            statement = select(AgentRunModel.id, AgentRunModel.status).where(
+                AgentRunModel.user_id == self.user_id,
+                AgentRunModel.id.in_(list(run_ids)),
+            )
+            rows = (await session.execute(statement)).all()
+            return {int(row[0]): str(row[1]) for row in rows}
+
+    async def get_latest_run(
+        self,
+        conversation_id: int,
+        *,
+        purpose: str | None = "message",
+    ) -> AgentRunModel | None:
+        """Return the newest run, by default the newest message run.
+
+        A manual compaction run answers no message, so Retry looks past it.
+        ``purpose=None`` returns the newest run of any purpose.
+        """
+        purpose_filter = [AgentRunModel.purpose == purpose] if purpose is not None else []
         async with self._read() as session:
             statement = (
                 select(AgentRunModel)
                 .where(
                     AgentRunModel.conversation_id == conversation_id,
                     AgentRunModel.user_id == self.user_id,
+                    *purpose_filter,
                 )
                 .order_by(AgentRunModel.id.desc())
                 .limit(1)
@@ -1362,6 +1388,22 @@ class AgentRepository:
             statement = select(AgentEntryModel).where(
                 AgentEntryModel.id == entry_id,
                 AgentEntryModel.user_id == self.user_id,
+            )
+            return (await session.execute(statement)).scalar_one_or_none()
+
+    async def frozen_tools_version(self, conversation_id: int) -> str | None:
+        """The tools version frozen into the conversation's newest system entry."""
+        async with self._read() as session:
+            statement = (
+                select(AgentEntryModel.data["tools_version"].astext)
+                .where(
+                    AgentEntryModel.conversation_id == conversation_id,
+                    AgentEntryModel.user_id == self.user_id,
+                    AgentEntryModel.kind == KIND_SYSTEM,
+                    AgentEntryModel.data.has_key("tools_version"),
+                )
+                .order_by(AgentEntryModel.id.desc())
+                .limit(1)
             )
             return (await session.execute(statement)).scalar_one_or_none()
 
@@ -1507,7 +1549,7 @@ class AgentRepository:
 
         A read-only pre-check: ``append_user_and_run`` repeats it under the
         conversation lock, so this only lets a caller skip expensive work (the
-        auxiliary compaction summary) for a turn that would be refused.
+        compaction turn) for a turn that would be refused.
         """
         async with self._read() as session:
             await self._ensure_run_can_begin(

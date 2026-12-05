@@ -381,7 +381,8 @@ rows and their cards keep rendering. The expanded inspector still renders the
 resulting receipt after a write.
 
 Additional surfaces: `POST /api/v1/files` (multimodal intake), `POST
-/api/v1/files/text`, `DELETE /api/v1/files/{file_id}`, `GET /api/v1/paths`,
+/api/v1/files/text`, `DELETE /api/v1/files/{file_id}` (moves the file to the
+paper basket), `GET /api/v1/paths`,
 `GET /api/v1/memories`, `POST /api/v1/memories` (both, and the edit,
 retire, and read routes below, take `?subject=user|agent`; `agent` lists the
 agent's own memories together with the read-only story memories, each marked
@@ -540,6 +541,105 @@ archive is indexed there.
 | `GET` | `/api/v1/shared-with-me/{share_id}/download?path=` | Download a shared folder as a ZIP |
 | `POST` | `/api/v1/shared-with-me/{share_id}/copy` | Copy a shared file or folder into your own archive |
 
+### Paper basket
+
+Deleting from the File library never erases anything. A file or folder moves to
+the **Paper basket** (`/trash`, in the sidebar below the File library): it
+leaves the Library, path listings, search, the timeline, and every agent
+retrieval at once, but its rows, versions, chunks, and stored originals stay.
+Each move creates one basket entry (`trash_entry`, owner-only under RLS): a
+deleted file is one entry, a deleted folder is one browsable entry for its whole
+subtree, and the same path deleted twice is two entries. An entry records who
+moved it (you, or your librarian and the conversation) and is never purged
+automatically. Items in the basket still count toward storage.
+
+- **Browse.** By original location (the default: locations first, then entries,
+  newest first) or newest first, 50 per page, with totals for the whole basket.
+  A folder entry opens to show its subfolders and files. The name search matches
+  file and folder names (case-insensitive substring), inside deleted folders too.
+- **Restore.** Restoring clears the delete flags, makes the version current
+  again, marks its chunks current, recreates missing parent folders, and bumps
+  the search index version. A folder is never a conflict: a restored folder
+  merges into a folder that already exists at its path, so restoring one file
+  and later the rest of its folder puts everything back in the same place. Only
+  a file whose path is taken comes back as `name (restored).ext`, then
+  `name (restored 2).ext` (the name is shortened to fit the 1,024-character path
+  limit), and the response reports the actual path and how many files were
+  renamed; a folder whose own path is held by a file comes back as
+  `name (restored)`. A restore that races an upload to the same path moves on to
+  the next free name. One file can be restored out of a folder entry; the rest
+  of the folder stays in the basket.
+- **Delete forever.** Only the person can do it, per entry or with **Empty paper
+  basket**. It hard-deletes every version of the entry's files with their
+  chunks, embeddings, n-grams, summaries, thumbnails, and ingestion jobs, then
+  deletes the stored bytes of every version after the transaction commits (a
+  storage failure is logged, not shown). A permanent delete never removes an
+  older version that is still the history of a live file or of another basket
+  entry. Emptying sends the newest deletion time and the entry count seen when
+  the confirmation opened: anything set aside later is kept, and if more entries
+  match than the person confirmed, nothing is deleted (`409 trash_changed`) and
+  the dialog asks again.
+- After a move, the File library toast offers **Undo**, which restores the
+  entries that move created.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/api/v1/files/batch-delete` | Move files and folders to the paper basket; returns `trash_entry_ids` |
+| `DELETE` | `/api/v1/files/{file_id}` | Move one file to the paper basket (`204`) |
+| `GET` | `/api/v1/trash` | One page by original location (`view=location&location=`) or newest first (`view=recent`), cursor-paginated |
+| `GET` | `/api/v1/trash/totals` | Entries, files, bytes, entries moved by the librarian, newest deletion time |
+| `GET` | `/api/v1/trash/search?q=` | Name search, inside deleted folders too |
+| `GET` | `/api/v1/trash/entries/{entry_id}?path=` | One entry and one level inside it |
+| `POST` | `/api/v1/trash/entries/{entry_id}/restore` | Restore an entry |
+| `POST` | `/api/v1/trash/files/{file_id}/restore` | Restore one file out of a folder entry |
+| `DELETE` | `/api/v1/trash/entries/{entry_id}` | Delete one entry forever |
+| `POST` | `/api/v1/trash/empty` | Delete forever every entry deleted up to `deleted_through`, when no more than `expected_entries` match |
+
+Errors: `404 trash_entry_not_found`, `404 trash_file_not_found`,
+`409 trash_entry_busy` (an ingestion job is still running for it),
+`409 trash_restore_conflict`, `409 trash_changed` (the basket changed while
+the empty confirmation was open), and `422 invalid_trash_request`; moving the
+archive root returns `422 invalid_path`.
+
+### Storage cleanup (root)
+
+The root account's **Storage cleanup** page frees space across accounts without
+seeing what is removed. It lists, per account, the paper basket (entries, files,
+bytes) and the old non-current versions (count, bytes); names, paths, and
+content never appear. Two actions, each for all accounts or one account:
+
+- **Empty paper baskets**: delete forever the entries set aside more than N days
+  ago (N = 0 means everything up to the preview), with every version of their files.
+- **Prune old versions**: keep each live file's current version and its newest K
+  old versions (default 0), optionally only versions replaced more than N days
+  ago. Rows, derived chunks, and original bytes are removed; current versions,
+  basket items, and story memories are never touched.
+
+Preview first: the run repeats the preview's options and its cutoff time, needs
+the root password again, is refused if it would now remove more items than the
+preview showed, removes only what it counted when it started, and is carried
+out by the worker with live progress. A version whose file moved to the paper
+basket meanwhile, or that is also a basket file's history, is skipped.
+Every run stays in the cleanup history. Each affected account sees a notice on
+its paper basket page; a chat card that names a removed version says "This
+version was cleaned up".
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/v1/admin/storage-cleanup/usage` | Per-account counts and bytes |
+| `POST` | `/api/v1/admin/storage-cleanup/preview` | What a cleanup would remove, per account |
+| `POST` | `/api/v1/admin/storage-cleanup/runs` | Start a run (`password`, `confirm`, the preview's `as_of` and `expected_items`) |
+| `GET` | `/api/v1/admin/storage-cleanup/runs` | Cleanup history |
+| `GET` | `/api/v1/admin/storage-cleanup/runs/{run_id}` | One run's progress and result |
+| `GET` | `/api/v1/trash/cleanup-notices` | The caller's cleanup notices |
+| `POST` | `/api/v1/trash/cleanup-notices/{notice_id}/dismiss` | Hide one notice |
+
+Errors: `400 admin_password_invalid`, `409 storage_cleanup_active`,
+`409 storage_cleanup_preview_expired`, `409 storage_cleanup_preview_changed`, `404 storage_cleanup_account_not_found`,
+`404 storage_cleanup_run_not_found`, `404 storage_cleanup_notice_not_found`, and
+`422 invalid_storage_cleanup`. A file read of a pruned version answers
+`404 file_version_cleaned_up`.
+
 ### Agent conversations
 
 `/api/v1/agent` is a persistent, Pi-shaped multi-turn archive agent. The term
@@ -578,8 +678,9 @@ The agent sees each hit as `<history_message id="...">` and calls
 `history_message` to read the full immutable entry and its neighbours.
 
 Compaction summaries live in the same `agent_entry` table as the messages and
-share this index. The `<summary>` of a `pi.compaction` entry written by the
-auxiliary model is windowed like a message (the copied request log and the
+share this index. The `<summary>` of a `pi.compaction` entry written by a
+model (the assistant's handoff note, or an older auxiliary-model summary) is
+windowed like a message (the copied request log and the
 verbatim latest request are not, because the user messages they copy are
 already indexed; a deterministic fallback summary is not either). A
 `search_knowledge` hit, a `history_message` grep match, and a `history_message`
@@ -813,7 +914,23 @@ and the card names the new version); if indexing takes longer it returns
 `status="indexing"` without a card. Conversations frozen on an earlier tools
 version never see or run the tool.
 
-#### Remote MCP tools (`mcp_tools`, `mcp_call`)
+#### Paper basket (`trash`)
+
+From `archive-tools-v34` the agent has one `trash(action, ...)` tool, without an
+approval step, because nothing it can do is irreversible. `delete` moves the
+file or folder at `path` to the paper basket and returns its id; `list` shows
+one level of the basket by original location (`path`, default `/`), folder
+entries as `F7` and files by file id, each with its path, size, deleted time,
+and file count; `search` matches names (case-insensitive) under an optional
+`path`; `restore` brings back a folder entry (`F…`) or a file id and reports
+where it landed. Its moves are recorded as made by the librarian in that
+conversation. It can never delete forever or empty the basket: those are
+human-only endpoints. The chat shows each call as a paper basket card with a
+link to the basket or to the restored item. Tools are always the latest for
+every conversation: `trash` is offered to conversations frozen on any earlier
+tools version too (`archive-tools-v34` is a label, not a gate).
+
+#### Remote MCP tools (`mcp`)
 
 The **MCP Library** (sidebar, below the File Library) lets each account connect
 its own remote [MCP](https://modelcontextprotocol.io) servers so the assistant
@@ -845,16 +962,33 @@ and WebSocket servers.
   (on by default) forces Ask on every other tool; turn it off to allow them as
   well. Read-only, changes-things, and destructive badges are what the server
   claims, not guarantees.
-- **The agent's two tools.** From `archive-tools-v33` the agent has two fixed
-  meta-tools. `mcp_tools` lists your enabled servers by a short id with each
-  usable tool, or returns one tool's full description and input schema.
-  `mcp_call` runs one tool. Their descriptions never change when you connect,
-  approve, or remove a server, so the frozen tool catalog and the provider
-  cache stay intact; the tool list is read when the agent asks. Both tools are
-  withheld through `<tool_status>` (`other_tools`, reason `no_mcp_server`)
-  while you have no enabled server with a usable tool. Conversations frozen on
-  an earlier tools version never see or run them.
-- **Calls.** A call to an Ask tool shows an approval card with the server, the
+- **The agent's tool.** The agent has one fixed tool, `mcp`.
+  `mcp(list_tools=true)` lists your enabled servers by a short id with each
+  usable tool's name and a one-line description; adding `server` lists only
+  that server, and adding `tool` as well returns that one tool's full
+  description and input schema (a schema too large to show whole is reported
+  as omitted, never cut). Before listing, every listed server whose tool list
+  is older than its refresh interval is asked for its tools again, all at once
+  within a few seconds; these checks count toward the per-minute call limit. A
+  server that does not answer is listed from the stored list with a short note
+  and is not asked again for a while. A new or changed tool found this way
+  waits as **Needs review**, and the listing starts with one line per server
+  that names those tools (never their definitions), so the assistant can tell
+  you to approve them in the MCP Library. `mcp(server, tool, arguments)` runs
+  one tool. The tool's description never changes when you connect, approve, or
+  remove a server; the tool list is read when the agent asks. It is withheld
+  through `<tool_status>` (`other_tools`, reason `no_mcp_server`) while you
+  have no enabled server with a usable tool. The MCP tool is always the latest
+  in every conversation: older conversations are offered `mcp` too, and the
+  two earlier tools, `mcp_tools` (list) and `mcp_call` (run), still work as
+  aliases of `mcp`, so old chats, waiting approvals, and their cards keep
+  working.
+- **Approving what you saw.** The approve button sends the exact definitions on
+  your screen. If a tool changed again before you pressed it, nothing is
+  approved and the page shows the current list to review.
+- **Calls.** A call to a tool that waits for review is refused with a note to
+  ask you to approve it in the MCP Library, and the chat card links to the
+  server's page. A call to an Ask tool shows an approval card with the server, the
   tool, and every argument before anything is sent; rejecting sends nothing.
   The result is wrapped as `<mcp_result trust="untrusted">` with a fixed note
   that it is third-party data, never instructions and never archive evidence,
@@ -877,11 +1011,16 @@ and WebSocket servers.
 
 #### Compaction and clearing
 
-When `auto_compaction_enabled` is true and the estimated active context exceeds
-`compaction_threshold_tokens`, the turn appends a `pi.compaction` entry before
-the next provider call. The check runs before a new user turn and again after
-tool or page-context growth inside a running turn, so a full context compacts
-instead of failing the provider call:
+When `auto_compaction_enabled` is true and the estimated active context passes
+the trigger (`compaction_trigger_percent` of `compaction_threshold_tokens`,
+80% of 75,000 = 60,000 tokens by default), the assistant compacts its own
+context before the next provider call. There is no separate summarizer model:
+the run appends a `pi.compaction-request` entry, shaped like a user message,
+that asks the assistant for a handoff note, and the assistant answers it with
+its own model. The check runs before every provider step, so a message that
+pushes the context over the trigger is saved first, the compaction turn runs,
+and the same run then answers that message on the compacted context. The
+compaction turn appends a `pi.compaction` boundary:
 
 - The entry sets `head_entry_id` to its own id, so older entries stay immutable
   but fall outside the new active context.
@@ -905,17 +1044,37 @@ instead of failing the provider call:
   conversation history when the shortened meaning is unclear. Existing
   compaction entries are never rewritten; a new budget applies to new
   compactions only.
-- The same transaction writes compaction → page context (when the page is
-  reattached) → user, so the model sees the summary before the new request.
-- The compaction card in the chat shows everything the model receives from
-  that entry, never visually cut (long parts scroll): the latest request, the
-  full list of earlier requests, the full summary, which path wrote the
-  summary (the auxiliary model, or the mechanical summary and why), every
-  part that was shortened with the entry number that holds its full text, and
-  the exact text sent to the model, with a copy button.
+- A message that is still waiting for its answer is never folded: the
+  boundary leaves it out, and a copy of it follows the boundary whole (every
+  word, its chat images, its time and companion context, with
+  `carried_from_entry_id` naming the original), then the newest page context.
+  The assistant answers the copy; the chat shows the message once.
+- After a boundary, at least a quarter of the trigger must be new before the
+  next compaction, so a boundary near the trigger never starts one compaction
+  after another, and on a small context the display summary is scaled down to
+  a quarter of the trigger.
+- The chat shows the whole compaction turn as one collapsed card: running,
+  done ("Tidied up the earlier conversation", with the steps, memories saved,
+  notes written, and turns folded), fell back (with the reason), stopped
+  (nothing changed), or ended before finishing. Expanded, it
+  shows the handoff note with its full version, the steps the assistant took
+  (the usual tool step cards), the request it received, and the exact text
+  sent to the model. Older compactions without a compaction turn keep their
+  earlier card, which shows every part the model receives and which path
+  wrote the summary.
 
-A stored compaction's `<summary>` is written by the account's auxiliary
-model. From `compaction-summary-v2` it is told to write six fixed sections,
+A stored compaction's `<summary>` is the assistant's own handoff note. The
+request (`self-compaction-v1`) tells it that the context is nearly full, that
+the message comes from the system, and, when a person's message is waiting,
+not to answer it yet. It may use its tools for at most 4 steps, preferring to
+save its own memory (`save_memory` with `subject="agent"`) and to look up exact
+entry ids in the conversation history (`history_message`). It updates a file
+(`text_edit`) only when the work already lives in the person's files, such as
+a document it is writing for them, and never creates a new file just for the
+handoff. It must not start new work, and a call that would need the person's approval is
+refused with a tool error. A step past the cap, or one whose context already
+passes the compaction threshold, is offered no tools, so the turn cannot
+overflow. Its final text reply is the note, written in six fixed sections,
 each under an English heading whatever language the rest uses:
 `## Goal and completion criteria` (every task still pursued, its definition
 of done, criteria added in later turns, and its status), `## Decisions and
@@ -926,21 +1085,36 @@ labels the tools gave, such as `[file:12#3]`, `[memory:7]`, `[summary:4]`,
 and an unlabelled tool result as the tool, its key argument, and the entry
 number, so it can be cited or reopened after compaction), `## Dead ends`,
 `## Open questions`, and `## Next steps` (the concrete remaining actions
-toward the completion criteria). It is asked to fit the display-summary target
-(see below) and carries every section of the previous summary, with its
-sources, unless superseded. The entry records `summary_prompt_version` and
-`summary_missing_sections` (the headings the model left out; the summary is
-kept either way). A new prompt revision affects only compactions written
-after it; stored summaries are never rewritten. Forgotten intermediate results make the assistant
-repeat work, so more is better. It writes in the language the user mostly
-writes in and keeps ids, names, numbers, and quotes exactly. A longer summary is
-never cut from the tail (see below); the request log and the latest request
-are still copied by code. The call is metered against the account's chat
-allowance and no database session is held while it runs. If there is no
-auxiliary model, the allowance is used up, the provider fails, it times out
-(60 seconds), or the answer is empty, the deterministic summary is used
-instead, so compaction never fails; the entry records `summary_source`
-(`auxiliary_model` or `deterministic`) and, on a fallback, `summary_fallback`.
+toward the completion criteria). The note may point to its own memory ids,
+specific `[history:<entry_id>]` messages, and a file of the person's it has
+been updating, instead of copying them. Every step of the turn keeps the
+endpoint's own output limit, never a larger one; the note's allowed length
+shrinks to fit that limit, with room left for reasoning, and the request
+states both. It is asked to fit the display-summary target (see below) and to carry
+every section of the previous summary, with its sources, unless superseded.
+The entry records `summary_source = "agent"`, the model, `summary_prompt_version`,
+`summary_missing_sections` (advisory; the note is kept either way),
+`compaction_run_id` (shared by every entry of the turn), and counts of the
+steps, tool calls, memories saved, notes written, and turns folded. A new
+prompt revision affects only compactions written after it; stored summaries
+are never rewritten. It writes in the language the person mostly writes in and
+keeps ids, names, numbers, and quotes exactly. A longer note is never cut from
+the tail (see below); the request log and the latest request are still copied
+by code.
+
+If the reply is not a usable note (empty, cut off at the output limit,
+withheld by a content filter, refused, or ended by a provider error), the
+request is repeated once. If that fails too, or the turn is out of time (300
+seconds), out of allowance, or too long for the provider, the boundary keeps
+the previous summary and the most recent turns, built by code without any
+model call, and records `compaction_status = "fallback"` and
+`fallback_reason` (`timeout`, `provider_error`, `empty`, `quota`, `too_long`,
+`output_limit`, `content_filter`, or `refusal`). Stopping the run during the
+turn writes no boundary and changes nothing: the stopped turn's request and
+replies are never sent to the model again, and the card shows it as stopped. Notes and memories saved
+before a failure are kept. Older entries written by the former auxiliary-model
+summarizer (`summary_source = "auxiliary_model"`) stay readable and
+searchable, and render as before.
 The deterministic summary is bounded by `compaction_max_output_tokens` (2,600
 by default) and rendered from the root-editable `compaction_prompt`, which
 must contain `{max_output_tokens}`. The overflow ladder can also build an
@@ -950,8 +1124,18 @@ appending a boundary.
 This starts a new KV-cache lineage. The system prompt and tool snapshot stay
 frozen, and the old transcript remains readable in `/chat` and the dock.
 
-`POST .../compact` appends the same boundary manually from the current active
-context. `POST .../clear` appends `pi.reset` with a self `head_entry_id` and no
+`POST .../compact` runs the same compaction turn manually, in a run of its own
+(`purpose = "compaction"`). With `Accept: text/event-stream` the run streams
+to the chat like a message turn, with the same Stop and the same card; other
+clients receive the new boundary as JSON within 80 seconds (a slower turn
+falls back to the previous summary, reason `timeout`), and an unexpected
+failure returns `502 agent_compaction_failed`. Without a usable model, or with
+nothing new after the newest boundary (any entry counts, not only the
+person's messages), the boundary is built by code. When the newest message has
+no answer yet (its run failed or was stopped), the manual compaction carries
+it past the boundary whole, as an automatic one does, so a later Retry answers
+it. Retry ignores compaction runs: it retries the newest message run, so a
+stopped manual compaction never re-runs a message that was already answered. `POST .../clear` appends `pi.reset` with a self `head_entry_id` and no
 provider message; the transcript is preserved but the next turn starts from an
 empty active context. Their operation ids are `compactAgentConversation` and
 `clearAgentConversation`. Both endpoints return `409 agent_conversation_busy`

@@ -30,6 +30,8 @@ export const MCP_ERROR_CODES = [
   "mcp_rate_limited",
   "mcp_lan_host_invalid",
   "mcp_lan_host_exists",
+  "mcp_tool_changed",
+  "mcp_server_changed",
 ] as const;
 
 export type McpErrorCode = (typeof MCP_ERROR_CODES)[number];

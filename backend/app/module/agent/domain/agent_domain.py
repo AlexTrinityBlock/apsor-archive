@@ -21,6 +21,11 @@ KIND_COMPACTION = "pi.compaction"
 # lives in ``data``, and it is written just before its compaction boundary so
 # it never joins an active context.
 KIND_FULL_SUMMARY = "pi.full-summary"
+# The system's request that the main agent write its own handoff note before a
+# compaction. It replays as a normal user message, so the compaction turn is
+# answered by the agent's own model with its own tools; it is never a user
+# request, never indexed as history, and the boundary that follows hides it.
+KIND_COMPACTION_REQUEST = "pi.compaction-request"
 KIND_NOTICE = "ui.notice"
 
 ENTRY_KINDS = (
@@ -32,6 +37,7 @@ ENTRY_KINDS = (
     KIND_RESET,
     KIND_COMPACTION,
     KIND_FULL_SUMMARY,
+    KIND_COMPACTION_REQUEST,
     KIND_NOTICE,
 )
 
@@ -54,6 +60,11 @@ RUN_WAITING = "waiting"
 RUN_COMPLETED = "completed"
 RUN_FAILED = "failed"
 RUN_CANCELLED = "cancelled"
+
+# ``agent_run.purpose``: a run answers a message, or is a manual compaction
+# (which Retry never re-runs).
+RUN_PURPOSE_MESSAGE = "message"
+RUN_PURPOSE_COMPACTION = "compaction"
 
 RUN_STATUSES = (
     RUN_RUNNING,
@@ -78,6 +89,15 @@ CONTEXT_WINDOW_TOKENS = 1_000_000
 # Fold older turns into a summary before a new turn once the estimated active
 # context passes this many tokens.
 COMPACTION_THRESHOLD_TOKENS = 75_000
+# The agent is asked to write its own handoff note once the estimated context
+# passes this share of the compaction threshold, so the compaction turn still
+# has room for its tool results and the note itself (80% of the default 75,000
+# tokens is 60,000, leaving 15,000). The threshold itself stays the hard line:
+# past it, the compaction turn is offered no more tools. Root edits the share on
+# the agent runtime settings; the bounds match the ``agent_config`` CHECK.
+COMPACTION_TRIGGER_PERCENT = 80
+MIN_COMPACTION_TRIGGER_PERCENT = 50
+MAX_COMPACTION_TRIGGER_PERCENT = 95
 # Tool output stays on its own, smaller budget: every tool result is clipped
 # independently, with no turn-wide result budget.
 MAX_TOOL_RESULT_CHARS = 100_000
@@ -97,8 +117,8 @@ COMPACTION_LAST_USER_PERCENT = 40
 MIN_COMPACTION_LAST_USER_PERCENT = 10
 MAX_COMPACTION_LAST_USER_PERCENT = 70
 # The display summary is the part of a model-written compaction summary the
-# model sees in context. The target is soft: the summariser is asked to fit
-# within it, and a longer answer is kept whole as the full summary (stored in
+# model sees in context. The target is soft: the agent is asked to fit its
+# handoff note within it, and a longer answer is kept whole as the full summary (stored in
 # parts in the conversation history) while the display summary keeps the
 # protected sections whole and shortens only the results and dead ends.
 COMPACTION_DISPLAY_SUMMARY_CHARS = 15_000

@@ -4,6 +4,7 @@
  * Apsor Archive
  * OpenAPI spec version: 0.1.0
  */
+import type { AgentConversationDetailSchemaCompactionRunStatuses } from './agentConversationDetailSchemaCompactionRunStatuses';
 import type { AgentConversationDetailSchemaStatus } from './agentConversationDetailSchemaStatus';
 import type { AgentEntrySchema } from './agentEntrySchema';
 
@@ -12,6 +13,7 @@ import type { AgentEntrySchema } from './agentEntrySchema';
  */
 export interface AgentConversationDetailSchema {
   archived_at: string | null;
+  compaction_run_statuses?: AgentConversationDetailSchemaCompactionRunStatuses;
   created_at: string;
   deleted_at: string | null;
   entries: AgentEntrySchema[];

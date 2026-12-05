@@ -255,7 +255,12 @@ function McpApprovalCard({
 }
 
 function ApprovalCard(props: ApprovalCardProps) {
-  if (props.approval.tool_name === "mcp_call") {
+  // `mcp` (archive-tools-v35) and the retired `mcp_call` of older
+  // conversations both ask before a remote tool runs.
+  if (
+    props.approval.tool_name === "mcp" ||
+    props.approval.tool_name === "mcp_call"
+  ) {
     return <McpApprovalCard {...props} />;
   }
   return <MemoryApprovalCard {...props} />;

@@ -88,7 +88,7 @@ export const settings = {
     groupCompactionSlot: "群組 04",
     groupCompactionTitle: "壓縮細節",
     groupCompactionDescription:
-      "較舊的輪次被摺疊收起時，摘要器會保留多少內容。",
+      "較舊的輪次被摺疊收起時，你的館員替自己寫的交接筆記會保留多少內容。",
     fieldContextWindowLabel: "模型上下文視窗",
     fieldContextWindowUnit: "token",
     fieldContextWindowHint:
@@ -145,6 +145,10 @@ export const settings = {
     fieldDisplaySummaryUnit: "字元",
     fieldDisplaySummaryHint:
       "長對話被濃縮後，助理看到的顯示摘要大約應有多長。模型會被要求盡量控制在這個長度內；更長的摘要會完整保存在對話紀錄中作為完整摘要，顯示摘要則保留目標、決定、未解問題與下一步，並指向其餘內容。預設 15,000。",
+    fieldTriggerPercentLabel: "交接筆記觸發點",
+    fieldTriggerPercentUnit: "% 的門檻",
+    fieldTriggerPercentHint:
+      "對話達到壓縮門檻的這個比例時，助理會被要求替自己寫一份交接筆記，好讓它還有空間寫筆記、存記憶與寫下交接筆記本身。50% 至 95%；預設 80%。",
     fieldCompactionMaxOutputLabel: "壓縮輸出上限",
     fieldCompactionMaxOutputUnit: "token",
     fieldCompactionMaxOutputHint:

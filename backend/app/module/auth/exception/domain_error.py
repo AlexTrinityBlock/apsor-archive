@@ -123,6 +123,13 @@ class ImpersonationPasswordInvalidError(AuthError):
         super().__init__("The root password is invalid.")
 
 
+class AdminPasswordInvalidError(AuthError):
+    """The root password re-entered to confirm an administrative action is wrong."""
+
+    def __init__(self) -> None:
+        super().__init__("The root password is invalid.")
+
+
 class InvalidUsageQuotaError(AuthError):
     """An admin quota mutation that cannot be applied."""
 

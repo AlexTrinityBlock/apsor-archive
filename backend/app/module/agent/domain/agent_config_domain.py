@@ -20,11 +20,13 @@ from app.module.agent.domain.agent_domain import (
     COMPACTION_LAST_USER_PERCENT,
     COMPACTION_MAX_OUTPUT_TOKENS,
     COMPACTION_THRESHOLD_TOKENS,
+    COMPACTION_TRIGGER_PERCENT,
     CONTEXT_WINDOW_TOKENS,
     DEFAULT_COMPACTION_PROMPT,
     MAX_COMPACTION_BUDGET_CHARS,
     MAX_COMPACTION_DISPLAY_SUMMARY_CHARS,
     MAX_COMPACTION_LAST_USER_PERCENT,
+    MAX_COMPACTION_TRIGGER_PERCENT,
     MAX_PAGE_CONTEXT_CHARS,
     MAX_PARALLEL_TOOLS,
     MAX_PLOT_BYTES,
@@ -34,6 +36,7 @@ from app.module.agent.domain.agent_domain import (
     MIN_COMPACTION_BUDGET_CHARS,
     MIN_COMPACTION_DISPLAY_SUMMARY_CHARS,
     MIN_COMPACTION_LAST_USER_PERCENT,
+    MIN_COMPACTION_TRIGGER_PERCENT,
     PARALLEL_TOOLS_ENABLED,
     SAVE_MEMORY_REQUIRES_APPROVAL,
     split_compaction_budget,
@@ -53,6 +56,7 @@ class AgentRuntimeConfig:
     compaction_budget_chars: int = COMPACTION_BUDGET_CHARS
     compaction_last_user_percent: int = COMPACTION_LAST_USER_PERCENT
     compaction_display_summary_chars: int = COMPACTION_DISPLAY_SUMMARY_CHARS
+    compaction_trigger_percent: int = COMPACTION_TRIGGER_PERCENT
     model_escalation_enabled: bool = True
     compaction_prompt: str = DEFAULT_COMPACTION_PROMPT
     compaction_max_output_tokens: int = COMPACTION_MAX_OUTPUT_TOKENS
@@ -105,6 +109,12 @@ class AgentRuntimeConfig:
                 MAX_COMPACTION_DISPLAY_SUMMARY_CHARS,
             ),
             (
+                "compaction_trigger_percent",
+                self.compaction_trigger_percent,
+                MIN_COMPACTION_TRIGGER_PERCENT,
+                MAX_COMPACTION_TRIGGER_PERCENT,
+            ),
+            (
                 "compaction_max_output_tokens",
                 self.compaction_max_output_tokens,
                 256,
@@ -153,6 +163,16 @@ class AgentRuntimeConfig:
             )
         if self.max_plot_nodes < self.max_plot_points:
             raise ValueError("max_plot_nodes must be greater than or equal to max_plot_points.")
+
+    @property
+    def compaction_trigger_tokens(self) -> int:
+        """Estimated tokens at which the agent writes its own handoff note.
+
+        It is ``compaction_trigger_percent`` of the (account-effective)
+        ``compaction_threshold_tokens``, so the compaction turn has room for
+        its tool results and the note before the threshold itself.
+        """
+        return max(1, self.compaction_threshold_tokens * self.compaction_trigger_percent // 100)
 
     @property
     def max_compaction_last_user_chars(self) -> int:

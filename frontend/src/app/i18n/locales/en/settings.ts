@@ -89,7 +89,7 @@ export const settings = {
     groupCompactionSlot: "Group 04",
     groupCompactionTitle: "Compaction detail",
     groupCompactionDescription:
-      "How much material the summarizer keeps when older turns are folded away.",
+      "How much material your librarian keeps in the handoff note it writes for itself when older turns are folded away.",
     fieldContextWindowLabel: "Model context window",
     fieldContextWindowUnit: "tokens",
     fieldContextWindowHint:
@@ -146,6 +146,10 @@ export const settings = {
     fieldDisplaySummaryUnit: "characters",
     fieldDisplaySummaryHint:
       "About how long the display summary the assistant sees after a long chat is condensed should be. The model is asked to fit within it; a longer summary is kept whole as the full summary in the conversation history, and the display summary keeps goals, decisions, open questions, and next steps and points to the rest. Default 15,000.",
+    fieldTriggerPercentLabel: "Handoff note trigger",
+    fieldTriggerPercentUnit: "% of the threshold",
+    fieldTriggerPercentHint:
+      "When the conversation reaches this share of the compaction threshold, the assistant is asked to write itself a handoff note, so it still has room for its notes, memories, and the note itself. 50% to 95%; default 80%.",
     fieldCompactionMaxOutputLabel: "Compaction output cap",
     fieldCompactionMaxOutputUnit: "tokens",
     fieldCompactionMaxOutputHint:

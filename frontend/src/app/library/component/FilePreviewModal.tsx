@@ -586,15 +586,19 @@ function PreviewActions({
               <Icon name="copy" size={14} />
               {t("library.common.copy")}
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="library-preview__delete"
-              onClick={() => onDelete(operationTarget(file))}
-            >
-              <Icon name="trash" size={14} />
-              {t("library.common.delete")}
-            </Button>
+            {/* Only the current version moves to the paper basket; an older
+                version is history of that file, not a file of its own. */}
+            {file.is_current ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="library-preview__delete"
+                onClick={() => onDelete(operationTarget(file))}
+              >
+                <Icon name="paperBasket" size={14} />
+                {t("library.common.delete")}
+              </Button>
+            ) : null}
           </>
         )}
       </div>

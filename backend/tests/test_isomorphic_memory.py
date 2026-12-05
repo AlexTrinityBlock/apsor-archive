@@ -193,6 +193,49 @@ def test_agent_subject_saves_without_approval_and_user_subject_still_waits(
     assert waiting["pending_approvals"][0]["tool_name"] == "save_memory"
 
 
+def test_a_cited_agent_memory_opens_through_the_agent_pool_for_its_owner_only(
+    client: TestClient,
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    """A ``[memory:id]`` the agent cites from its own pool opens with ``subject=agent``.
+
+    The citation does not say whose memory it is: the person's pool answers a
+    plain not-found and the chat preview retries the agent's pool, which only
+    the owner can read.
+    """
+    turn = _turn(
+        client,
+        [
+            tool_call_result(
+                "save_memory",
+                {"content": "Gauges exist; levers do not.", "subject": "agent"},
+                call_id="call_agent_note",
+            ),
+            text_result("Noted."),
+        ],
+    )
+    saved = _tool_result(turn, "save_memory")["data"]
+    assert saved["status"] == "ok" and saved["subject"] == "agent"
+    memory_id = saved["memory_id"]
+    [story_id] = add_story_memories(client, [("en", "Vellum — Gauge", "A gauge, no lever.")])
+
+    assert client.get(f"{MEMORIES}/{memory_id}").status_code == 404
+    read = client.get(
+        f"{MEMORIES}/{memory_id}",
+        params={"subject": "agent", "memory_range": 1, "trace_history": True},
+    )
+    assert read.status_code == 200, read.text
+    target = read.json()["target"]
+    assert target["memory_id"] == memory_id
+    assert target["subject"] == "agent" and target["is_story"] is False
+    story = client.get(f"{MEMORIES}/{story_id}", params={"subject": "agent"})
+    assert story.status_code == 200 and story.json()["target"]["is_story"] is True
+
+    other = user_client_factory()
+    for params in ({}, {"subject": "agent"}):
+        assert other.client.get(f"{MEMORIES}/{memory_id}", params=params).status_code == 404
+
+
 def test_agent_may_change_only_its_own_memories(client: TestClient) -> None:
     [story_id] = add_story_memories(client, [("en", "Vellum — Pear", "It weighs like a pear.")])
     own = client.post(MEMORIES, params={"subject": "agent"}, json={"content": "Old note."})

@@ -13,6 +13,7 @@ from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.knowledge.model.file_model import FileModel
+from app.module.knowledge.model.storage_cleanup_model import StorageCleanupTombstoneModel
 from app.shared.time import utcnow
 
 
@@ -61,6 +62,14 @@ class FileRepository:
             FileModel.user_id == self.user_id,
         )
         return (await self.session.execute(statement)).scalar_one_or_none()
+
+    async def is_cleaned_up_version(self, file_id: int) -> bool:
+        """Whether a storage cleanup removed this file version (owner's tombstone)."""
+        statement = select(StorageCleanupTombstoneModel.file_id).where(
+            StorageCleanupTombstoneModel.user_id == self.user_id,
+            StorageCleanupTombstoneModel.file_id == file_id,
+        )
+        return (await self.session.execute(statement)).scalar_one_or_none() is not None
 
     async def get_current_by_path(self, path: str) -> FileModel | None:
         statement = select(FileModel).where(
@@ -115,7 +124,7 @@ class FileRepository:
         """Lock the selected current files and every current file under the selected folders."""
         conditions: list[ColumnElement[bool]] = [FileModel.id.in_(file_ids)] if file_ids else []
         conditions.extend(
-            FileModel.raw_file_path.startswith(f"{folder.rstrip('/')}/")
+            FileModel.raw_file_path.startswith(f"{folder.rstrip('/')}/", autoescape=True)
             for folder in folder_paths
         )
         if not conditions:
@@ -157,7 +166,7 @@ class FileRepository:
             FileModel.user_id == self.user_id,
             FileModel.is_current.is_(True),
             FileModel.deleted_at.is_(None),
-            FileModel.raw_file_path.startswith(prefix),
+            FileModel.raw_file_path.startswith(prefix, autoescape=True),
             func.strpos(func.substr(FileModel.raw_file_path, len(prefix) + 1), "/") == 0,
         )
         statement = statement.order_by(FileModel.file_name)
@@ -171,7 +180,7 @@ class FileRepository:
                 FileModel.user_id == self.user_id,
                 FileModel.is_current.is_(True),
                 FileModel.deleted_at.is_(None),
-                FileModel.raw_file_path.startswith(scoped_prefix),
+                FileModel.raw_file_path.startswith(scoped_prefix, autoescape=True),
                 or_(
                     FileModel.raw_file_path.ilike(f"%{query}%"),
                     func.similarity(FileModel.raw_file_path, query) > 0.12,
@@ -213,7 +222,7 @@ class FileRepository:
             FileModel.user_id == self.user_id,
             FileModel.is_current.is_(True),
             FileModel.deleted_at.is_(None),
-            FileModel.raw_file_path.startswith(prefix),
+            FileModel.raw_file_path.startswith(prefix, autoescape=True),
             func.strpos(func.substr(FileModel.raw_file_path, len(prefix) + 1), "/") == 0,
         )
         return int((await self.session.execute(statement)).scalar_one())

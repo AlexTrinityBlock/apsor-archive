@@ -1,5 +1,6 @@
 """Consumer-owned persistence contract for the agent service."""
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
@@ -122,6 +123,7 @@ class AgentRepositoryProtocol(Protocol):
         last_entry_id: int,
         request_id: str | None,
         now: datetime,
+        purpose: str = ...,
     ) -> AgentRunModel: ...
 
     async def append_assistant(
@@ -217,9 +219,19 @@ class AgentRepositoryProtocol(Protocol):
 
     async def get_run(self, run_id: int) -> AgentRunModel | None: ...
 
-    async def get_latest_run(self, conversation_id: int) -> AgentRunModel | None: ...
+    async def run_statuses(self, run_ids: Sequence[int]) -> dict[int, str]: ...
+
+    async def get_latest_run(
+
+        self,
+        conversation_id: int,
+        *,
+        purpose: str | None = ...,
+    ) -> AgentRunModel | None: ...
 
     async def get_entry(self, entry_id: int) -> AgentEntryModel | None: ...
+
+    async def frozen_tools_version(self, conversation_id: int) -> str | None: ...
 
     async def latest_entry_id(self, conversation_id: int) -> int | None: ...
 

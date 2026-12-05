@@ -275,6 +275,7 @@ function ToolsPanel({
 }) {
   const { t, formatNumber } = useI18n();
   const toast = useToast();
+  const queryClient = useQueryClient();
   const [filter, setFilter] = useState("");
   const permission = useSetMcpToolPermission();
   const approve = useApproveMcpTools();
@@ -298,10 +299,14 @@ function ToolsPanel({
 
   const approveAll = async () => {
     try {
-      onStore(await approve.mutateAsync({ serverId: server.id, data: { names: pending.map((tool) => tool.name) } }));
+      // Approve exactly the definitions on screen; a tool that changed since
+      // is refused (mcp_tool_changed) and the page reloads the current list.
+      const tools = pending.map((tool) => ({ name: tool.name, definition_hash: tool.definition_hash }));
+      onStore(await approve.mutateAsync({ serverId: server.id, data: { tools } }));
       toast.success(t("mcp.detail.approved"));
     } catch (error) {
       toast.error(mcpErrorMessage(error, t));
+      void queryClient.invalidateQueries({ queryKey: getGetMcpServerQueryKey(server.id) });
     }
   };
 

@@ -3,14 +3,22 @@ import { Link } from "react-router-dom";
 
 import { Icon, type IconName } from "../../../component/Icon";
 import { MemoryReferenceCopy } from "../../../component/memory/MemoryReferenceCopy";
+import {
+  MemorySubjectBadge,
+  memoryOrigin,
+} from "../../../component/memory/MemorySubjectBadge";
+import { useResolvedMemory } from "../../../component/memory/useResolvedMemory";
 import { Loader } from "../../../component/Loader";
 import { useGetFile } from "../../../generated-apis-types/files/files";
-import { useReadMemory } from "../../../generated-apis-types/memories/memories";
 import { useI18n } from "../../../i18n";
-import { libraryFileUrl, libraryMemoryUrl } from "../../../../lib/library-url";
+import {
+  libraryFileUrl,
+  memoryReaderUrl,
+  type MemorySubjectView,
+} from "../../../../lib/library-url";
 import { FileRenderer } from "../../../viewer/component/FileViewer";
 import { viewerErrorMessage } from "../../../viewer/component/viewer-utils";
-import type { TraceItem } from "../../trace";
+import { viewerHref, type ResourceTarget, type TraceItem } from "../../trace";
 
 export interface PanelProps {
   readonly item: TraceItem;
@@ -156,16 +164,45 @@ export function InspectorFileStage({
   );
 }
 
-/** A compact pressed-leaf stage for memory panels and preserved resources. */
-export function InspectorMemoryStage({ memoryId }: { readonly memoryId: number }) {
-  const { t, formatDateTime } = useI18n();
-  const query = useReadMemory(
-    memoryId,
-    { memory_range: 1, trace_history: true },
-    { query: { retry: false } },
-  );
+const STAGE_READ = { memory_range: 1, trace_history: true } as const;
 
-  if (query.isLoading) {
+/**
+ * Where a preview's Open action goes. A memory whose pool is unknown (a
+ * `[memory:id]` citation, an older card) links to the pool that answered the
+ * stage's read, which shares this query, so an agent memory opens the agent's
+ * reader instead of a miss among the person's memories.
+ */
+export function useTargetHref(target: ResourceTarget | null): string | null {
+  const memory = target?.type === "memory" ? target : null;
+  const resolved = useResolvedMemory(memory?.id ?? 0, STAGE_READ, {
+    subject: memory?.subject ?? null,
+    enabled: memory !== null,
+  });
+  if (target === null) {
+    return null;
+  }
+  if (memory !== null && resolved.data !== undefined) {
+    return memoryReaderUrl(memory.id, resolved.subject);
+  }
+  return viewerHref(target);
+}
+
+/**
+ * A compact pressed-leaf stage for memory panels and preserved resources.
+ * `subject` is the pool the caller expects; a citation or an older card does
+ * not know it, so a miss among the person's memories reads the agent's.
+ */
+export function InspectorMemoryStage({
+  memoryId,
+  subject = null,
+}: {
+  readonly memoryId: number;
+  readonly subject?: MemorySubjectView | null;
+}) {
+  const { t, formatDateTime } = useI18n();
+  const query = useResolvedMemory(memoryId, STAGE_READ, { subject });
+
+  if (query.loading) {
     return <PanelLoading label={t("chat.panels.common.memoryReading")} />;
   }
   if (query.error || !query.data) {
@@ -179,12 +216,14 @@ export function InspectorMemoryStage({ memoryId }: { readonly memoryId: number }
   }
 
   const memory = query.data.target;
+  const origin = memoryOrigin(memory);
   return (
     <div className="pi-memory-stage">
       <div className="pi-memory-stage__head">
         <span className="memory-ref-inline">
           <span className="pi-memory-stage__id">memory:{memory.memory_id}</span>
           <MemoryReferenceCopy memoryId={memory.memory_id} />
+          {origin === "user" ? null : <MemorySubjectBadge origin={origin} />}
         </span>
         <span className="pi-memory-stage__status">{memory.status}</span>
       </div>
@@ -195,7 +234,7 @@ export function InspectorMemoryStage({ memoryId }: { readonly memoryId: number }
             time: formatDateTime(memory.update_time),
           })}
         </span>
-        <PanelLink to={libraryMemoryUrl(memory.memory_id)}>
+        <PanelLink to={memoryReaderUrl(memory.memory_id, query.subject)}>
           {t("chat.panels.common.fullTrace")}
         </PanelLink>
       </div>

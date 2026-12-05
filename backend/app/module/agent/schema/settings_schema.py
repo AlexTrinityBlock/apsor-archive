@@ -9,9 +9,11 @@ from app.module.agent.domain.agent_domain import (
     MAX_COMPACTION_BUDGET_CHARS,
     MAX_COMPACTION_DISPLAY_SUMMARY_CHARS,
     MAX_COMPACTION_LAST_USER_PERCENT,
+    MAX_COMPACTION_TRIGGER_PERCENT,
     MIN_COMPACTION_BUDGET_CHARS,
     MIN_COMPACTION_DISPLAY_SUMMARY_CHARS,
     MIN_COMPACTION_LAST_USER_PERCENT,
+    MIN_COMPACTION_TRIGGER_PERCENT,
 )
 
 AgentSettingsSource = Literal["database", "default"]
@@ -45,6 +47,11 @@ class AgentSettingsValuesSchema(BaseModel):
     # longer summary is kept whole as the full summary in the history.
     compaction_display_summary_chars: int = Field(
         ge=MIN_COMPACTION_DISPLAY_SUMMARY_CHARS, le=MAX_COMPACTION_DISPLAY_SUMMARY_CHARS
+    )
+    # Share (percent) of the compaction threshold at which the agent is asked
+    # to write its own handoff note, leaving room for the compaction turn.
+    compaction_trigger_percent: int = Field(
+        ge=MIN_COMPACTION_TRIGGER_PERCENT, le=MAX_COMPACTION_TRIGGER_PERCENT
     )
     # Operator-editable instruction text for the deterministic compaction entry.
     # The placeholder invariant is enforced by AgentRuntimeConfig so a bad

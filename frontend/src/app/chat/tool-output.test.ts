@@ -21,6 +21,7 @@ const RESOURCE: ResourceMeta = {
   previewTable: null,
   version: null,
   sizeBytes: null,
+  memorySubject: null,
 };
 
 function plotData(): Record<string, unknown> {

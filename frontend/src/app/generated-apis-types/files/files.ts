@@ -245,7 +245,10 @@ export const useUploadFileAsync = <TError = HTTPValidationError,
 }
 
 /**
- * Soft-delete selected files and recursively soft-delete folder contents.
+ * Move selected files and whole folders to the paper basket.
+ *
+ * Each selected file and each top-level folder becomes one basket entry
+ * (``trash_entry_ids``); restore them to undo. Nothing is erased.
  * @summary Delete Library Selection
  */
 export const deleteLibrarySelection = async (libraryDeleteSchema: LibraryDeleteSchema, options?: Parameters<typeof apiFetch>[1]): Promise<LibraryDeleteResultSchema> => {
@@ -897,7 +900,7 @@ export const useCreateTextFileAsync = <TError = HTTPValidationError,
 }
 
 /**
- * Soft-delete a leaf file and hide its branch and chunks.
+ * Move one current file to the paper basket; its chunks leave search.
  * @summary Delete File
  */
 export const deleteFile = async (fileId: number, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {

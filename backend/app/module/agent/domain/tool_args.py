@@ -721,8 +721,17 @@ MCP_TOOL_PATTERN = r"^[A-Za-z0-9_.-]{1,128}$"
 MCP_ARGUMENTS_MAX_CHARS = 32_000
 
 
+def _bounded_mcp_arguments(value: dict[str, Any]) -> dict[str, Any]:
+    size = len(json.dumps(value, ensure_ascii=False, default=str))
+    if size > MCP_ARGUMENTS_MAX_CHARS:
+        raise ValueError(
+            f"arguments are {size} characters as JSON; the maximum is {MCP_ARGUMENTS_MAX_CHARS}"
+        )
+    return value
+
+
 class McpToolsArgs(_ToolArgs):
-    """Arguments for listing the owner's MCP tools (archive-tools-v33)."""
+    """Arguments of the retired ``mcp_tools``, an alias of ``mcp(list_tools=true)``."""
 
     server: str | None = Field(
         default=None,
@@ -746,7 +755,7 @@ class McpToolsArgs(_ToolArgs):
 
 
 class McpCallArgs(_ToolArgs):
-    """Arguments for running one MCP tool (archive-tools-v33)."""
+    """Arguments of the retired ``mcp_call``, an alias of ``mcp(server, tool, arguments)``."""
 
     server: str = Field(
         pattern=MCP_SERVER_PATTERN,
@@ -764,9 +773,137 @@ class McpCallArgs(_ToolArgs):
     @field_validator("arguments")
     @classmethod
     def _bounded(cls, value: dict[str, Any]) -> dict[str, Any]:
-        size = len(json.dumps(value, ensure_ascii=False, default=str))
-        if size > MCP_ARGUMENTS_MAX_CHARS:
+        return _bounded_mcp_arguments(value)
+
+
+class McpArgs(_ToolArgs):
+    """Arguments for the single MCP tool (archive-tools-v35).
+
+    ``list_tools=true`` lists (optionally one server, or one tool's full
+    definition); otherwise ``server`` and ``tool`` name the tool to run with
+    ``arguments``. Listing with arguments, or running without server and
+    tool, is a validation error the model can act on.
+    """
+
+    list_tools: bool = Field(
+        default=False,
+        description=(
+            "true lists the enabled MCP servers and their usable tools instead of "
+            "running a tool; give server to list one server, and tool too to read "
+            "that tool's full description and input_schema."
+        ),
+    )
+    server: str | None = Field(
+        default=None,
+        pattern=MCP_SERVER_PATTERN,
+        description=(
+            "Short id of the MCP server, exactly as the listing shows it. Required "
+            "to run a tool; optional when listing."
+        ),
+    )
+    tool: str | None = Field(
+        default=None,
+        pattern=MCP_TOOL_PATTERN,
+        description=(
+            "Name of the tool on that server, exactly as the listing shows it: the "
+            "tool to run, or, with list_tools=true, the tool whose full definition "
+            "to read."
+        ),
+    )
+    arguments: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "The tool's arguments as one JSON object that matches its input_schema. "
+            "Leave it out when listing."
+        ),
+    )
+
+    @field_validator("arguments")
+    @classmethod
+    def _bounded(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        return None if value is None else _bounded_mcp_arguments(value)
+
+    @model_validator(mode="after")
+    def _one_mode(self) -> Self:
+        if self.list_tools:
+            if self.arguments:
+                raise ValueError(
+                    "list_tools=true only lists tools; leave out arguments, or set "
+                    "list_tools to false to run a tool"
+                )
+            return self
+        missing = [name for name in ("server", "tool") if getattr(self, name) is None]
+        if missing:
             raise ValueError(
-                f"arguments are {size} characters as JSON; the maximum is {MCP_ARGUMENTS_MAX_CHARS}"
+                "to run a tool pass both server and tool (missing: "
+                + ", ".join(missing)
+                + "); to see the servers and tools, pass list_tools=true"
             )
+        return self
+
+
+TRASH_ID_PATTERN = r"^[Ff]?[1-9][0-9]{0,18}$"
+_TRASH_FIELDS: dict[str, frozenset[str]] = {
+    "delete": frozenset({"path"}),
+    "list": frozenset({"path"}),
+    "search": frozenset({"query", "path"}),
+    "restore": frozenset({"id"}),
+}
+
+
+class TrashArgs(_ToolArgs):
+    """Arguments for the paper basket tool (archive-tools-v34)."""
+
+    action: Literal["delete", "list", "search", "restore"] = Field(
+        description=(
+            "delete moves the file or folder at path to the paper basket; list shows "
+            "the basket at one original location; search finds names; restore brings "
+            "back one item by id."
+        ),
+    )
+    path: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=1024,
+        description=(
+            "delete: the File Library path of the file or folder to move. list: the "
+            "original folder to list, '/' when omitted (a deleted folder's own path "
+            "lists what is inside it). search: only match below this original folder."
+        ),
+    )
+    query: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+        description="search only: text to find in file and folder names, case-insensitive.",
+    )
+    id: str | None = Field(
+        default=None,
+        pattern=TRASH_ID_PATTERN,
+        description=(
+            "restore only: a deleted file's id such as 123, or a deleted folder's id "
+            "such as F7, exactly as list or search shows it."
+        ),
+    )
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _id_text(cls, value: object) -> object:
+        if isinstance(value, int) and not isinstance(value, bool):
+            return str(value)
         return value
+
+    @model_validator(mode="after")
+    def _fields_for_action(self) -> Self:
+        allowed = _TRASH_FIELDS[self.action]
+        given = {name for name in ("path", "query", "id") if getattr(self, name) is not None}
+        extra = sorted(given - allowed)
+        if extra:
+            raise ValueError(f"{', '.join(extra)} is not used by action {self.action!r}.")
+        if self.action == "delete" and self.path is None:
+            raise ValueError("delete needs path.")
+        if self.action == "search" and self.query is None:
+            raise ValueError("search needs query.")
+        if self.action == "restore" and self.id is None:
+            raise ValueError("restore needs id.")
+        return self

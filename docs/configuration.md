@@ -254,7 +254,9 @@ its attachments if needed). One `ui.notice` records what the model did not see.
 The stored transcript is unchanged. There is no `agent_context_limit_exceeded`
 code.
 
-Compaction is always deterministic and never calls a provider. Root can edit its
+The mechanical compaction (the overflow ladder's ephemeral compaction) never
+calls a provider; the stored compaction is the assistant's own handoff note.
+Root can edit the mechanical
 instruction template in `agent_config`; the template must contain
 `{max_output_tokens}` and may use `{max_output_chars}`, `{max_items}`,
 `{max_line_chars}`, and `{max_last_user_chars}`. A template that omits the
@@ -491,7 +493,7 @@ The **Agent runtime** panel on `/settings` (root only) edits the singleton
 `agent_config` row (`id=1`). Chat endpoint and model selection are per-account
 assignments (see **Per-account model assignment**); this row carries the
 parallel-tool and per-result tool budgets, the deployment-default context
-budget, and the compaction and escalation controls. All nineteen runtime values are stored in PostgreSQL,
+budget, and the compaction and escalation controls. All twenty-one runtime values are stored in PostgreSQL,
 apply to new runs without a restart, and are shared by every account. An
 account's own context window and compaction threshold override these deployment
 defaults when set. The two chat-image lifetime values are also read by the
@@ -500,7 +502,7 @@ background cleanup loop from this row; they are not environment variables.
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/v1/agent/settings` | Effective config, defaults, source, `updated_at` |
-| `PUT` | `/api/v1/agent/settings` | Full replacement; all nineteen fields are required |
+| `PUT` | `/api/v1/agent/settings` | Full replacement; all twenty-one fields are required |
 | `POST` | `/api/v1/agent/settings/reset` | Persist and return the built-in defaults |
 
 The generated operations are `getAgentSettings`, `updateAgentSettings`, and
@@ -521,6 +523,7 @@ fields are rejected.
 | `compaction_budget_chars` | 25,000 | 8,000–40,000; characters for the mechanical parts of one compaction entry |
 | `compaction_last_user_percent` | 40 | 10–70; share of that budget kept verbatim for the latest user request (10,000 characters by default); of the rest, one third goes to the earlier-request log and two thirds bound the deterministic fallback summary (5,000 and 10,000 characters by default) |
 | `compaction_display_summary_chars` | 15,000 | 2,000–40,000; soft target of the display summary a model-written compaction shows in context; a longer summary is kept whole as the full summary in history parts (hard ceiling four times the target, at most 60,000) |
+| `compaction_trigger_percent` | 80 | 50–95; share of the compaction threshold at which the assistant is asked to write its handoff note (60,000 tokens by default), leaving room for its tool steps and the note |
 | `compaction_prompt` | built-in template | 1–20,000 characters; must contain `{max_output_tokens}` |
 | `compaction_max_output_tokens` | 2,600 | 256–16,384 |
 | `model_escalation_enabled` | `true` | boolean |

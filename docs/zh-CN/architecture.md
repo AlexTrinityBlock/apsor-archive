@@ -35,7 +35,7 @@
    相似度取前 128 个窗口；BM25 为每个召回的窗口评分；倒数排名融合会重新排序
    并集，并保留前 15 名。无论档案历史开关如何，历史窗口始终纳入。每个命中都
    带有稳定的 `agent_entry` id，Agent 会用 `history_message` 展开它。
-   `pi.compaction` 条目中由模型撰写的 `<summary>` 也会切成窗口放进同一条通道，
+   `pi.compaction` 条目中由模型撰写的 `<summary>`（助手自己的交接笔记）也会切成窗口放进同一条通道，
    并标记为压缩摘要及其覆盖的条目范围。若该显示摘要被缩短，完整摘要会以
    `pi.full-summary` 分段保存在同一个对话中，每一段以自己的 id 切成窗口放进
    这条通道，并标记其位置与前后分段的 id。已删除的对话会被标记为非当前，并从
@@ -214,6 +214,10 @@ agent_entry ──────┘  (source_kind = history)
 `apsor_app` 角色上的强制 PostgreSQL 行级安全是数据库兜底；请求事务
 在一个事务期间设置 `app.user_id`。认证表刻意留在 RLS 之外，因为
 登录和会话查找发生在用户上下文存在之前；全局配置表是读全部/root 写。
+`storage_cleanup_run` 是唯一仅限 root 的表（存储清理的审计记录，只有 root
+事务能读写）；其各账户计数与删除都在各所有者自己的 RLS 会话中执行，永远
+不通过放宽的策略，并留下仅所有者可见的 `storage_cleanup_notice`（以及每个
+被清除版本的 `storage_cleanup_tombstone`）。
 
 - `file`：每个版本一行。`is_current` 和 `deleted_at` 是软状态；id
   永远不会被复用。文件叶不会在文件夹表中重复：它们的位置是

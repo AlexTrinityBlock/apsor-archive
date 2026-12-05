@@ -625,6 +625,20 @@
             ],
             "title": "Archived At"
           },
+          "compaction_run_statuses": {
+            "additionalProperties": {
+              "enum": [
+                "running",
+                "waiting",
+                "completed",
+                "failed",
+                "cancelled"
+              ],
+              "type": "string"
+            },
+            "title": "Compaction Run Statuses",
+            "type": "object"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -976,6 +990,20 @@
       "AgentEntryPageSchema": {
         "description": "Bidirectional pagination over the entry log.\n\nEntries are always returned in ascending id order. ``next_after_id`` walks\nforward, while ``previous_before_id`` walks backward into older entries.",
         "properties": {
+          "compaction_run_statuses": {
+            "additionalProperties": {
+              "enum": [
+                "running",
+                "waiting",
+                "completed",
+                "failed",
+                "cancelled"
+              ],
+              "type": "string"
+            },
+            "title": "Compaction Run Statuses",
+            "type": "object"
+          },
           "conversation_id": {
             "title": "Conversation Id",
             "type": "integer"
@@ -1115,6 +1143,7 @@
               "pi.reset",
               "pi.compaction",
               "pi.full-summary",
+              "pi.compaction-request",
               "ui.notice"
             ],
             "title": "Kind",
@@ -1527,6 +1556,15 @@
             "title": "Prompt Tokens",
             "type": "integer"
           },
+          "purpose": {
+            "default": "message",
+            "enum": [
+              "message",
+              "compaction"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
           "request_id": {
             "anyOf": [
               {
@@ -1686,6 +1724,12 @@
             "title": "Compaction Threshold Tokens",
             "type": "integer"
           },
+          "compaction_trigger_percent": {
+            "maximum": 95.0,
+            "minimum": 50.0,
+            "title": "Compaction Trigger Percent",
+            "type": "integer"
+          },
           "context_window_tokens": {
             "maximum": 2000000.0,
             "minimum": 8000.0,
@@ -1750,6 +1794,7 @@
           "compaction_budget_chars",
           "compaction_last_user_percent",
           "compaction_display_summary_chars",
+          "compaction_trigger_percent",
           "compaction_prompt",
           "compaction_max_output_tokens",
           "model_escalation_enabled",
@@ -1828,6 +1873,12 @@
             "title": "Compaction Threshold Tokens",
             "type": "integer"
           },
+          "compaction_trigger_percent": {
+            "maximum": 95.0,
+            "minimum": 50.0,
+            "title": "Compaction Trigger Percent",
+            "type": "integer"
+          },
           "context_window_tokens": {
             "maximum": 2000000.0,
             "minimum": 8000.0,
@@ -1892,6 +1943,7 @@
           "compaction_budget_chars",
           "compaction_last_user_percent",
           "compaction_display_summary_chars",
+          "compaction_trigger_percent",
           "compaction_prompt",
           "compaction_max_output_tokens",
           "model_escalation_enabled",
@@ -7415,6 +7467,14 @@
           "deleted_folders": {
             "title": "Deleted Folders",
             "type": "integer"
+          },
+          "trash_entry_ids": {
+            "description": "The paper basket entries this delete created, one per selected file or top-level folder; restore them to undo the delete.",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Trash Entry Ids",
+            "type": "array"
           }
         },
         "required": [
@@ -8739,25 +8799,44 @@
         "title": "McpTestToolSchema",
         "type": "object"
       },
+      "McpToolApprovalItemSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "definition_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Definition Hash",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "definition_hash"
+        ],
+        "title": "McpToolApprovalItemSchema",
+        "type": "object"
+      },
       "McpToolApprovalSchema": {
         "additionalProperties": false,
         "properties": {
-          "names": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 200,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Names"
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/McpToolApprovalItemSchema"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Tools",
+            "type": "array"
           }
         },
+        "required": [
+          "tools"
+        ],
         "title": "McpToolApprovalSchema",
         "type": "object"
       },
@@ -8790,6 +8869,10 @@
             "additionalProperties": true,
             "title": "Annotations",
             "type": "object"
+          },
+          "definition_hash": {
+            "title": "Definition Hash",
+            "type": "string"
           },
           "description": {
             "title": "Description",
@@ -8861,7 +8944,8 @@
           "permission",
           "effective_permission",
           "allow_available",
-          "state"
+          "state",
+          "definition_hash"
         ],
         "title": "McpToolSchema",
         "type": "object"
@@ -11740,6 +11824,654 @@
         "title": "StopImpersonationSchema",
         "type": "object"
       },
+      "StorageAccountUsageSchema": {
+        "description": "One account's reclaimable storage, as counts and bytes.",
+        "properties": {
+          "basket_bytes": {
+            "title": "Basket Bytes",
+            "type": "integer"
+          },
+          "basket_entries": {
+            "title": "Basket Entries",
+            "type": "integer"
+          },
+          "basket_files": {
+            "description": "Every version of every file in the basket entries.",
+            "title": "Basket Files",
+            "type": "integer"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "old_version_bytes": {
+            "title": "Old Version Bytes",
+            "type": "integer"
+          },
+          "old_versions": {
+            "description": "Historical (non-current, not deleted) versions of live files.",
+            "title": "Old Versions",
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "root",
+              "user"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "display_name",
+          "role",
+          "is_active",
+          "basket_entries",
+          "basket_files",
+          "basket_bytes",
+          "old_versions",
+          "old_version_bytes"
+        ],
+        "title": "StorageAccountUsageSchema",
+        "type": "object"
+      },
+      "StorageCleanupAccountCountsSchema": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "items",
+          "files",
+          "bytes"
+        ],
+        "title": "StorageCleanupAccountCountsSchema",
+        "type": "object"
+      },
+      "StorageCleanupAccountResultSchema": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "done": {
+            "default": false,
+            "title": "Done",
+            "type": "boolean"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          },
+          "skipped": {
+            "default": 0,
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "items",
+          "files",
+          "bytes"
+        ],
+        "title": "StorageCleanupAccountResultSchema",
+        "type": "object"
+      },
+      "StorageCleanupNoticeListSchema": {
+        "properties": {
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/StorageCleanupNoticeSchema"
+            },
+            "title": "Notices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "notices"
+        ],
+        "title": "StorageCleanupNoticeListSchema",
+        "type": "object"
+      },
+      "StorageCleanupNoticeSchema": {
+        "description": "What an administrator's cleanup removed from this account.",
+        "properties": {
+          "action": {
+            "enum": [
+              "empty_basket",
+              "prune_versions"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "items",
+          "files",
+          "bytes",
+          "created_at"
+        ],
+        "title": "StorageCleanupNoticeSchema",
+        "type": "object"
+      },
+      "StorageCleanupPreviewRequestSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "empty_basket",
+              "prune_versions"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recompute an earlier preview at the same moment; defaults to now.",
+            "title": "As Of"
+          },
+          "keep_versions": {
+            "default": 0,
+            "description": "prune_versions only: historical versions kept per file.",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Keep Versions",
+            "type": "integer"
+          },
+          "older_than_days": {
+            "default": 0,
+            "maximum": 36500.0,
+            "minimum": 0.0,
+            "title": "Older Than Days",
+            "type": "integer"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NULL means every account.",
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "StorageCleanupPreviewRequestSchema",
+        "type": "object"
+      },
+      "StorageCleanupPreviewSchema": {
+        "description": "What a run with these options would remove, per account.",
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/StorageCleanupAccountCountsSchema"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "action": {
+            "enum": [
+              "empty_basket",
+              "prune_versions"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "as_of": {
+            "description": "Pass back unchanged to run exactly this preview.",
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "cutoff_at": {
+            "format": "date-time",
+            "title": "Cutoff At",
+            "type": "string"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          },
+          "keep_versions": {
+            "title": "Keep Versions",
+            "type": "integer"
+          },
+          "older_than_days": {
+            "title": "Older Than Days",
+            "type": "integer"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "action",
+          "user_id",
+          "older_than_days",
+          "keep_versions",
+          "as_of",
+          "cutoff_at",
+          "accounts",
+          "items",
+          "files",
+          "bytes"
+        ],
+        "title": "StorageCleanupPreviewSchema",
+        "type": "object"
+      },
+      "StorageCleanupRunListSchema": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/StorageCleanupRunSchema"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "title": "StorageCleanupRunListSchema",
+        "type": "object"
+      },
+      "StorageCleanupRunRequestSchema": {
+        "additionalProperties": false,
+        "description": "Run a previewed cleanup; requires the root password and a confirmation.",
+        "properties": {
+          "action": {
+            "enum": [
+              "empty_basket",
+              "prune_versions"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "confirm": {
+            "const": true,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "expected_items": {
+            "description": "The preview's item total; a run that would remove more is refused.",
+            "minimum": 0.0,
+            "title": "Expected Items",
+            "type": "integer"
+          },
+          "keep_versions": {
+            "default": 0,
+            "description": "prune_versions only: historical versions kept per file.",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Keep Versions",
+            "type": "integer"
+          },
+          "older_than_days": {
+            "default": 0,
+            "maximum": 36500.0,
+            "minimum": 0.0,
+            "title": "Older Than Days",
+            "type": "integer"
+          },
+          "password": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NULL means every account.",
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "action",
+          "as_of",
+          "expected_items",
+          "password",
+          "confirm"
+        ],
+        "title": "StorageCleanupRunRequestSchema",
+        "type": "object"
+      },
+      "StorageCleanupRunSchema": {
+        "description": "One cleanup run: its options, progress, and audit record.",
+        "properties": {
+          "accounts_done": {
+            "title": "Accounts Done",
+            "type": "integer"
+          },
+          "accounts_total": {
+            "title": "Accounts Total",
+            "type": "integer"
+          },
+          "action": {
+            "enum": [
+              "empty_basket",
+              "prune_versions"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "bytes_deleted": {
+            "title": "Bytes Deleted",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "cutoff_at": {
+            "format": "date-time",
+            "title": "Cutoff At",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "files_deleted": {
+            "title": "Files Deleted",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "items_deleted": {
+            "title": "Items Deleted",
+            "type": "integer"
+          },
+          "items_skipped": {
+            "title": "Items Skipped",
+            "type": "integer"
+          },
+          "keep_versions": {
+            "title": "Keep Versions",
+            "type": "integer"
+          },
+          "older_than_days": {
+            "title": "Older Than Days",
+            "type": "integer"
+          },
+          "preview": {
+            "items": {
+              "$ref": "#/components/schemas/StorageCleanupAccountCountsSchema"
+            },
+            "title": "Preview",
+            "type": "array"
+          },
+          "requested_by_user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By User Id"
+          },
+          "requested_by_username": {
+            "title": "Requested By Username",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/StorageCleanupAccountResultSchema"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target_user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target User Id"
+          },
+          "target_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Username"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "status",
+          "target_user_id",
+          "target_username",
+          "older_than_days",
+          "keep_versions",
+          "as_of",
+          "cutoff_at",
+          "requested_by_user_id",
+          "requested_by_username",
+          "accounts_total",
+          "accounts_done",
+          "items_deleted",
+          "files_deleted",
+          "bytes_deleted",
+          "items_skipped",
+          "error_code",
+          "preview",
+          "results",
+          "created_at",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "StorageCleanupRunSchema",
+        "type": "object"
+      },
+      "StorageUsageSchema": {
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/StorageAccountUsageSchema"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "basket_bytes": {
+            "title": "Basket Bytes",
+            "type": "integer"
+          },
+          "basket_entries": {
+            "title": "Basket Entries",
+            "type": "integer"
+          },
+          "old_version_bytes": {
+            "title": "Old Version Bytes",
+            "type": "integer"
+          },
+          "old_versions": {
+            "title": "Old Versions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accounts",
+          "basket_entries",
+          "basket_bytes",
+          "old_versions",
+          "old_version_bytes"
+        ],
+        "title": "StorageUsageSchema",
+        "type": "object"
+      },
       "StoryMemoryAdminCreateSchema": {
         "additionalProperties": false,
         "description": "Add one story memory to one librarian in one language.",
@@ -12497,6 +13229,613 @@
           "summary_number"
         ],
         "title": "TimelineSkipSchema",
+        "type": "object"
+      },
+      "TrashEmptySchema": {
+        "additionalProperties": false,
+        "description": "Empty the basket as the person saw it when the confirmation opened.",
+        "properties": {
+          "deleted_through": {
+            "description": "Only entries deleted at or before this time are deleted forever (totals.newest_deleted_at when the confirmation opened).",
+            "format": "date-time",
+            "title": "Deleted Through",
+            "type": "string"
+          },
+          "expected_entries": {
+            "description": "The entry count the person confirmed (totals.entries). When more entries match, the basket changed and nothing is deleted (409 trash_changed).",
+            "minimum": 0.0,
+            "title": "Expected Entries",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted_through",
+          "expected_entries"
+        ],
+        "title": "TrashEmptySchema",
+        "type": "object"
+      },
+      "TrashEntryDetailSchema": {
+        "description": "A deleted folder entry opened at one of its levels (or a file entry).",
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/TrashEntrySchema"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/TrashInsideFileSchema"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "files_truncated": {
+            "default": false,
+            "description": "More files sit at this level than are listed (500 per level).",
+            "title": "Files Truncated",
+            "type": "boolean"
+          },
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/TrashInsideFolderSchema"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "path": {
+            "description": "The level shown, relative to the entry root ('/').",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry",
+          "path",
+          "folders",
+          "files"
+        ],
+        "title": "TrashEntryDetailSchema",
+        "type": "object"
+      },
+      "TrashEntrySchema": {
+        "description": "One item in the paper basket: a deleted file or a whole deleted folder.",
+        "properties": {
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "conversation_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Title of the conversation the agent deleted it in, while it still exists.",
+            "title": "Conversation Title"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "title": "Deleted At",
+            "type": "string"
+          },
+          "deleted_by": {
+            "enum": [
+              "user",
+              "agent"
+            ],
+            "title": "Deleted By",
+            "type": "string"
+          },
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "File entries only.",
+            "title": "File Id"
+          },
+          "folder_count": {
+            "title": "Folder Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "file",
+              "folder"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mime_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime Type"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "original_parent": {
+            "title": "Original Parent",
+            "type": "string"
+          },
+          "original_path": {
+            "title": "Original Path",
+            "type": "string"
+          },
+          "ref": {
+            "description": "The agent-facing reference: F<id> for a folder entry, the file id for a file.",
+            "title": "Ref",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "id",
+          "ref",
+          "kind",
+          "name",
+          "original_path",
+          "original_parent",
+          "deleted_at",
+          "deleted_by",
+          "size_bytes",
+          "file_count",
+          "folder_count"
+        ],
+        "title": "TrashEntrySchema",
+        "type": "object"
+      },
+      "TrashInsideFileSchema": {
+        "description": "A file still inside a deleted folder entry.",
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "original_path": {
+            "title": "Original Path",
+            "type": "string"
+          },
+          "path": {
+            "description": "Path relative to the deleted folder, such as /raw/a.jpg.",
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file_id",
+          "name",
+          "path",
+          "original_path",
+          "size_bytes",
+          "mime_type",
+          "version"
+        ],
+        "title": "TrashInsideFileSchema",
+        "type": "object"
+      },
+      "TrashInsideFolderSchema": {
+        "description": "A subfolder inside a deleted folder entry.",
+        "properties": {
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "original_path": {
+            "title": "Original Path",
+            "type": "string"
+          },
+          "path": {
+            "description": "Path relative to the deleted folder, such as /raw.",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "original_path",
+          "file_count"
+        ],
+        "title": "TrashInsideFolderSchema",
+        "type": "object"
+      },
+      "TrashListSchema": {
+        "description": "One page of the basket, by original location or newest first.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/TrashEntrySchema"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "location": {
+            "title": "Location",
+            "type": "string"
+          },
+          "locations": {
+            "items": {
+              "$ref": "#/components/schemas/TrashLocationSchema"
+            },
+            "title": "Locations",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/TrashTotalsSchema"
+          },
+          "view": {
+            "enum": [
+              "location",
+              "recent"
+            ],
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "view",
+          "location",
+          "locations",
+          "entries",
+          "totals"
+        ],
+        "title": "TrashListSchema",
+        "type": "object"
+      },
+      "TrashLocationSchema": {
+        "description": "A folder of original paths that holds basket entries below it (navigation only).",
+        "properties": {
+          "entry_count": {
+            "title": "Entry Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "name",
+          "entry_count"
+        ],
+        "title": "TrashLocationSchema",
+        "type": "object"
+      },
+      "TrashPurgeResultSchema": {
+        "description": "What a permanent delete removed.",
+        "properties": {
+          "deleted_entries": {
+            "title": "Deleted Entries",
+            "type": "integer"
+          },
+          "deleted_files": {
+            "description": "File rows removed, every stored version included.",
+            "title": "Deleted Files",
+            "type": "integer"
+          },
+          "remaining_entries": {
+            "description": "Entries still in the basket afterwards.",
+            "title": "Remaining Entries",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted_entries",
+          "deleted_files",
+          "remaining_entries"
+        ],
+        "title": "TrashPurgeResultSchema",
+        "type": "object"
+      },
+      "TrashRestoreResultSchema": {
+        "description": "Where a restored file or folder landed.",
+        "properties": {
+          "entry_id": {
+            "title": "Entry Id",
+            "type": "integer"
+          },
+          "entry_removed": {
+            "description": "Nothing is left of the entry in the basket.",
+            "title": "Entry Removed",
+            "type": "boolean"
+          },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The restored file, for a file.",
+            "title": "File Id"
+          },
+          "folders_recreated": {
+            "description": "Missing parent folders were created again.",
+            "title": "Folders Recreated",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "file",
+              "folder"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "original_path": {
+            "title": "Original Path",
+            "type": "string"
+          },
+          "renamed": {
+            "description": "A file's original path was taken, so a new name was used. A folder is merged into an existing folder at its path; then this says whether any of its files had to be renamed.",
+            "title": "Renamed",
+            "type": "boolean"
+          },
+          "renamed_files": {
+            "default": 0,
+            "description": "How many restored files came back under a '(restored)' name.",
+            "title": "Renamed Files",
+            "type": "integer"
+          },
+          "restored_files": {
+            "title": "Restored Files",
+            "type": "integer"
+          },
+          "restored_path": {
+            "title": "Restored Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "entry_id",
+          "name",
+          "original_path",
+          "restored_path",
+          "renamed",
+          "folders_recreated",
+          "entry_removed",
+          "restored_files"
+        ],
+        "title": "TrashRestoreResultSchema",
+        "type": "object"
+      },
+      "TrashSearchHitSchema": {
+        "description": "A name match: a whole entry, or a file or folder inside a deleted folder.",
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/TrashEntrySchema"
+          },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
+          },
+          "kind": {
+            "enum": [
+              "entry",
+              "file",
+              "folder"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mime_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime Type"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "original_path": {
+            "title": "Original Path",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a match inside a folder entry: its path relative to the entry.",
+            "title": "Path"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "kind",
+          "entry",
+          "name",
+          "original_path"
+        ],
+        "title": "TrashSearchHitSchema",
+        "type": "object"
+      },
+      "TrashSearchSchema": {
+        "description": "Case-insensitive name matches in the basket.",
+        "properties": {
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/TrashSearchHitSchema"
+            },
+            "title": "Hits",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "query",
+          "path",
+          "hits",
+          "truncated"
+        ],
+        "title": "TrashSearchSchema",
+        "type": "object"
+      },
+      "TrashTotalsSchema": {
+        "description": "Whole-basket totals, never the sum of a loaded page.",
+        "properties": {
+          "by_agent": {
+            "description": "Entries the agent moved to the basket.",
+            "title": "By Agent",
+            "type": "integer"
+          },
+          "entries": {
+            "title": "Entries",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "newest_deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the newest entry was deleted; pass it with the entry count to emptyTrash so later arrivals are kept.",
+            "title": "Newest Deleted At"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "files",
+          "size_bytes",
+          "by_agent"
+        ],
+        "title": "TrashTotalsSchema",
         "type": "object"
       },
       "UserAvatarSchema": {
@@ -15723,6 +17062,175 @@
         ]
       }
     },
+    "/api/v1/admin/storage-cleanup/preview": {
+      "post": {
+        "description": "What a cleanup with these options would remove, per account; removes nothing.",
+        "operationId": "previewStorageCleanup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageCleanupPreviewRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCleanupPreviewSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Storage Cleanup",
+        "tags": [
+          "storage-cleanup"
+        ]
+      }
+    },
+    "/api/v1/admin/storage-cleanup/runs": {
+      "get": {
+        "description": "The newest cleanup runs: the audit history.",
+        "operationId": "listStorageCleanupRuns",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCleanupRunListSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Storage Cleanup Runs",
+        "tags": [
+          "storage-cleanup"
+        ]
+      },
+      "post": {
+        "description": "Queue a previewed cleanup; needs the root password and ``confirm: true``.",
+        "operationId": "startStorageCleanup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageCleanupRunRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCleanupRunSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Storage Cleanup",
+        "tags": [
+          "storage-cleanup"
+        ]
+      }
+    },
+    "/api/v1/admin/storage-cleanup/runs/{run_id}": {
+      "get": {
+        "description": "One run's progress and per-account result.",
+        "operationId": "getStorageCleanupRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCleanupRunSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Storage Cleanup Run",
+        "tags": [
+          "storage-cleanup"
+        ]
+      }
+    },
+    "/api/v1/admin/storage-cleanup/usage": {
+      "get": {
+        "description": "Per-account paper basket and old-version totals (counts and bytes only).",
+        "operationId": "getStorageUsage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageUsageSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Storage Usage",
+        "tags": [
+          "storage-cleanup"
+        ]
+      }
+    },
     "/api/v1/agent/approvals/{approval_id}/approve": {
       "post": {
         "description": "Execute the approved write once and resume the waiting run.",
@@ -16463,7 +17971,7 @@
     },
     "/api/v1/agent/conversations/{conversation_id}/compact": {
       "post": {
-        "description": "Append a deterministic compaction boundary to the active context.",
+        "description": "Ask the agent to compact its context now.\n\nThe agent writes its own handoff note in a compaction run of its own\n(without a model or anything to summarize, the boundary is built by code).\nBrowsers send ``Accept: text/event-stream`` and receive the run as a\nstream, like a message turn; other clients receive the new boundary.",
         "operationId": "compactAgentConversation",
         "parameters": [
           {
@@ -16474,6 +17982,22 @@
               "title": "Conversation Id",
               "type": "integer"
             }
+          },
+          {
+            "in": "header",
+            "name": "Accept",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Accept"
+            }
           }
         ],
         "responses": {
@@ -16483,9 +18007,14 @@
                 "schema": {
                   "$ref": "#/components/schemas/AgentEntrySchema"
                 }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "The new compaction boundary as JSON, or, with Accept: text/event-stream, the compaction run as a server-sent event stream."
           },
           "422": {
             "content": {
@@ -18788,7 +20317,7 @@
     },
     "/api/v1/files/batch-delete": {
       "post": {
-        "description": "Soft-delete selected files and recursively soft-delete folder contents.",
+        "description": "Move selected files and whole folders to the paper basket.\n\nEach selected file and each top-level folder becomes one basket entry\n(``trash_entry_ids``); restore them to undo. Nothing is erased.",
         "operationId": "deleteLibrarySelection",
         "requestBody": {
           "content": {
@@ -19103,7 +20632,7 @@
     },
     "/api/v1/files/{file_id}": {
       "delete": {
-        "description": "Soft-delete a leaf file and hide its branch and chunks.",
+        "description": "Move one current file to the paper basket; its chunks leave search.",
         "operationId": "deleteFile",
         "parameters": [
           {
@@ -20351,7 +21880,7 @@
     },
     "/api/v1/mcp/servers/{server_id}/tools/approve": {
       "post": {
-        "description": "Approve new or changed tool definitions so the assistant may use them.",
+        "description": "Approve new or changed tool definitions so the assistant may use them.\n\nEach item names a tool and the definition hash the person reviewed; if any\nis no longer the current pending definition, nothing is approved (409\n``mcp_tool_changed``).",
         "operationId": "approveMcpTools",
         "parameters": [
           {
@@ -23356,6 +24885,453 @@
         "summary": "Search Knowledge Tool",
         "tags": [
           "tools"
+        ]
+      }
+    },
+    "/api/v1/trash": {
+      "get": {
+        "description": "One page of the basket: by original location (with deeper locations) or newest first.",
+        "operationId": "listTrash",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "location",
+              "enum": [
+                "location",
+                "recent"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "location",
+            "required": false,
+            "schema": {
+              "default": "/",
+              "maxLength": 1024,
+              "title": "Location",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashListSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Trash",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/cleanup-notices": {
+      "get": {
+        "description": "What an administrator's storage cleanup removed from this account.",
+        "operationId": "listStorageCleanupNotices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCleanupNoticeListSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Storage Cleanup Notices",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/cleanup-notices/{notice_id}/dismiss": {
+      "post": {
+        "description": "Hide one cleanup notice for this account.",
+        "operationId": "dismissStorageCleanupNotice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notice_id",
+            "required": true,
+            "schema": {
+              "title": "Notice Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Storage Cleanup Notice",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/empty": {
+      "post": {
+        "description": "Erase every entry deleted up to ``deleted_through``; later arrivals are kept.",
+        "operationId": "emptyTrash",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrashEmptySchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashPurgeResultSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Empty Trash",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/entries/{entry_id}": {
+      "delete": {
+        "description": "Erase one entry: every version of its files, their index, and the stored bytes.",
+        "operationId": "deleteTrashEntryForever",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashPurgeResultSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Trash Entry Forever",
+        "tags": [
+          "trash"
+        ]
+      },
+      "get": {
+        "description": "One entry; a deleted folder at one level (``path`` relative to the folder).",
+        "operationId": "getTrashEntry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "/",
+              "maxLength": 1024,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashEntryDetailSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Trash Entry",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/entries/{entry_id}/restore": {
+      "post": {
+        "description": "Restore a whole entry; a taken path comes back as ``name (restored)``.",
+        "operationId": "restoreTrashEntry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashRestoreResultSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Trash Entry",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/files/{file_id}/restore": {
+      "post": {
+        "description": "Restore one deleted file, also a single file out of a deleted folder.",
+        "operationId": "restoreTrashFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashRestoreResultSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Trash File",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/search": {
+      "get": {
+        "description": "Case-insensitive name matches, including files and folders inside deleted folders.",
+        "operationId": "searchTrash",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "/",
+              "maxLength": 1024,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashSearchSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Trash",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/totals": {
+      "get": {
+        "description": "Whole-basket counts, read again when the empty confirmation opens.",
+        "operationId": "getTrashTotals",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashTotalsSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Trash Totals",
+        "tags": [
+          "trash"
         ]
       }
     },

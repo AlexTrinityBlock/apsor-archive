@@ -59,6 +59,11 @@ export interface AgentSettingsValuesSchema {
      */
   compaction_threshold_tokens: number;
   /**
+     * @minimum 50
+     * @maximum 95
+     */
+  compaction_trigger_percent: number;
+  /**
      * @minimum 8000
      * @maximum 2000000
      */

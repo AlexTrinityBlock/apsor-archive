@@ -77,7 +77,7 @@ class FolderRepository:
             for path in paths
             for clause in (
                 FolderModel.path == path,
-                FolderModel.path.startswith(f"{path.rstrip('/')}/"),
+                FolderModel.path.startswith(f"{path.rstrip('/')}/", autoescape=True),
             )
         ]
         statement = (
@@ -116,7 +116,7 @@ class FolderRepository:
             else [
                 or_(
                     FolderModel.path == root_path,
-                    FolderModel.path.startswith(f"{root_path.rstrip('/')}/"),
+                    FolderModel.path.startswith(f"{root_path.rstrip('/')}/", autoescape=True),
                 )
             ]
         )

@@ -95,10 +95,15 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                     if services.file_index_rebuild is not None
                     else 0
                 )
+                cleanups = (
+                    await services.storage_cleanup.drain()
+                    if services.storage_cleanup is not None
+                    else 0
+                )
                 logger.info(
                     "Worker --once finished; rebuild_jobs=%s processed=%s attachments_removed=%s "
                     "history_examined=%s history_indexed=%s thumbnails=%s "
-                    "life_stories=%s embeddings_backfilled=%s",
+                    "life_stories=%s embeddings_backfilled=%s storage_cleanups=%s",
                     rebuilds,
                     processed,
                     removed,
@@ -107,6 +112,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                     thumbnails,
                     life_stories,
                     embeddings,
+                    cleanups,
                 )
             else:
                 services.start_side_loops(settings, stop_event)
@@ -114,6 +120,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                 services.start_life_stories(stop_event)
                 services.start_embedding_backfill(stop_event)
                 services.start_file_index_rebuild(stop_event)
+                services.start_storage_cleanup(stop_event)
                 await services.worker.run_forever(stop_event)
         finally:
             await services.stop()

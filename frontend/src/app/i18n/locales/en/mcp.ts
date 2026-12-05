@@ -275,6 +275,14 @@ export const mcp = {
       title: "Already allowed",
       hint: "That host or network is already on the list.",
     },
+    mcp_tool_changed: {
+      title: "A tool changed while you reviewed it",
+      hint: "Its definition is different now or it was already approved. Review the current list and approve again.",
+    },
+    mcp_server_changed: {
+      title: "The server changed during the check",
+      hint: "Its settings changed while its tools were checked. Try again.",
+    },
   },
   lan: {
     eyebrow: "MCP · home network",

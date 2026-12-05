@@ -18,6 +18,7 @@ from app.module.knowledge.exception.domain_error import (
     FileStorageUnavailableError,
     FileThumbnailNotFoundError,
     FileTooLargeError,
+    FileVersionCleanedUpError,
     FileVersionConflictError,
     FolderCopyTooLargeError,
     FolderDownloadTooLargeError,
@@ -30,7 +31,9 @@ from app.module.knowledge.exception.domain_error import (
     InvalidPathError,
     InvalidProviderConfigError,
     InvalidQueryError,
+    InvalidStorageCleanupError,
     InvalidTimelineRangeError,
+    InvalidTrashRequestError,
     InvalidVisionPromptError,
     KnowledgeError,
     MemoryAlreadyDeprecatedError,
@@ -45,6 +48,12 @@ from app.module.knowledge.exception.domain_error import (
     ShareNotFoundError,
     ShareRecipientInvalidError,
     SpreadsheetArchiveTooLargeError,
+    StorageCleanupAccountNotFoundError,
+    StorageCleanupActiveError,
+    StorageCleanupNoticeNotFoundError,
+    StorageCleanupPreviewChangedError,
+    StorageCleanupPreviewExpiredError,
+    StorageCleanupRunNotFoundError,
     StoryMemoryReadOnlyError,
     StoryMemoryTitleTakenError,
     SummaryNotEnoughMemoriesError,
@@ -61,6 +70,11 @@ from app.module.knowledge.exception.domain_error import (
     TextEditTooLargeError,
     TextEditUnsupportedTypeError,
     TooManyChunksError,
+    TrashChangedError,
+    TrashEntryBusyError,
+    TrashEntryNotFoundError,
+    TrashFileNotFoundError,
+    TrashRestoreConflictError,
     TreePathConflictError,
     UnsupportedFileTypeError,
     VisionExtractionError,
@@ -113,6 +127,30 @@ def register_exceptions() -> None:
         "embedding_usage_limit_exceeded",
     )
     ExceptionRegistry.register(TreePathConflictError, 409, "tree_path_conflict")
+    ExceptionRegistry.register(TrashEntryNotFoundError, 404, "trash_entry_not_found")
+    ExceptionRegistry.register(TrashFileNotFoundError, 404, "trash_file_not_found")
+    ExceptionRegistry.register(TrashEntryBusyError, 409, "trash_entry_busy")
+    ExceptionRegistry.register(TrashRestoreConflictError, 409, "trash_restore_conflict")
+    ExceptionRegistry.register(TrashChangedError, 409, "trash_changed")
+    ExceptionRegistry.register(InvalidTrashRequestError, 422, "invalid_trash_request")
+    ExceptionRegistry.register(StorageCleanupActiveError, 409, "storage_cleanup_active")
+    ExceptionRegistry.register(
+        StorageCleanupRunNotFoundError, 404, "storage_cleanup_run_not_found"
+    )
+    ExceptionRegistry.register(
+        StorageCleanupAccountNotFoundError, 404, "storage_cleanup_account_not_found"
+    )
+    ExceptionRegistry.register(InvalidStorageCleanupError, 422, "invalid_storage_cleanup")
+    ExceptionRegistry.register(
+        StorageCleanupPreviewExpiredError, 409, "storage_cleanup_preview_expired"
+    )
+    ExceptionRegistry.register(
+        StorageCleanupPreviewChangedError, 409, "storage_cleanup_preview_changed"
+    )
+    ExceptionRegistry.register(FileVersionCleanedUpError, 404, "file_version_cleaned_up")
+    ExceptionRegistry.register(
+        StorageCleanupNoticeNotFoundError, 404, "storage_cleanup_notice_not_found"
+    )
     ExceptionRegistry.register(FolderCopyTooLargeError, 422, "folder_copy_too_large")
     ExceptionRegistry.register(IngestJobNotFoundError, 404, "ingest_job_not_found")
     ExceptionRegistry.register(IngestJobConflictError, 409, "ingest_job_conflict")

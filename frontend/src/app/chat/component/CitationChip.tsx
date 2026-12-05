@@ -5,9 +5,8 @@ import { truncate } from "../../../lib/format";
 import { Icon, type IconName } from "../../component/Icon";
 import { useGetAgentHistoryMessage } from "../../generated-apis-types/agent/agent";
 import { useGetFile } from "../../generated-apis-types/files/files";
-import { useReadMemory } from "../../generated-apis-types/memories/memories";
 import { useI18n, type Translate } from "../../i18n";
-import { memorySubjectParams } from "../../component/memory/subject";
+import { useResolvedMemory } from "../../component/memory/useResolvedMemory";
 import {
   memoryReaderUrl,
   type MemorySubjectView,
@@ -104,7 +103,8 @@ interface CitationChipProps {
   readonly memoryTitle?: string | null;
   /**
    * Whose memory a memory chip points at. The agent's own memories are read
-   * with `subject=agent`; prose citations default to the person's.
+   * with `subject=agent`. A prose citation does not say, so it reads the
+   * person's memories first and then the agent's.
    */
   readonly memorySubject?: MemorySubjectView;
   /** When present, the chip opens an in-app surface instead of navigating. */
@@ -181,26 +181,16 @@ function ArchiveCitationChip({
   label,
   fileTitle,
   memoryTitle,
-  memorySubject = "user",
+  memorySubject,
   onOpen,
   leading,
 }: CitationChipProps) {
   const { t } = useI18n();
   const needsMemoryTitle = token.kind === "memory" && !memoryTitle;
-  const memoryQuery = useReadMemory(
+  const memoryQuery = useResolvedMemory(
     token.id,
-    {
-      memory_range: 0,
-      trace_history: false,
-      ...memorySubjectParams(memorySubject),
-    },
-    {
-      query: {
-        enabled: needsMemoryTitle,
-        retry: false,
-        staleTime: 60_000,
-      },
-    },
+    { memory_range: 0, trace_history: false },
+    { subject: memorySubject, enabled: needsMemoryTitle, staleTime: 60_000 },
   );
   const fileQuery = useGetFile(token.id, {
     query: {
@@ -274,7 +264,9 @@ function ArchiveCitationChip({
   if (token.kind === "history" && historyMessage) {
     href = `/chat/${historyMessage.conversation_id}#entry-${historyMessage.entry_id}`;
   } else if (token.kind === "memory") {
-    href = memoryReaderUrl(token.id, memorySubject);
+    // The pool that answered the title read wins over the caller's hint.
+    const subject = memoryQuery.data ? memoryQuery.subject : memorySubject;
+    href = memoryReaderUrl(token.id, subject ?? "user");
   }
   if (href) {
     return (

@@ -39,6 +39,7 @@ export interface AgentRuntimeValues {
   readonly compaction_budget_chars: number;
   readonly compaction_last_user_percent: number;
   readonly compaction_display_summary_chars: number;
+  readonly compaction_trigger_percent: number;
   readonly auto_compaction_enabled: boolean;
   readonly parallel_tools_enabled: boolean;
   readonly save_memory_requires_approval: boolean;
@@ -232,6 +233,15 @@ const COMPACTION_FIELDS: readonly NumericFieldSpec[] = [
     hintKey: "settings.agent.fieldDisplaySummaryHint",
   },
   {
+    key: "compaction_trigger_percent",
+    labelKey: "settings.agent.fieldTriggerPercentLabel",
+    unitKey: "settings.agent.fieldTriggerPercentUnit",
+    min: 50,
+    max: 95,
+    step: 5,
+    hintKey: "settings.agent.fieldTriggerPercentHint",
+  },
+  {
     key: "compaction_max_output_tokens",
     labelKey: "settings.agent.fieldCompactionMaxOutputLabel",
     unitKey: "settings.agent.fieldCompactionMaxOutputUnit",
@@ -271,6 +281,7 @@ const VALUE_KEYS: readonly (keyof AgentRuntimeValues)[] = [
   "compaction_budget_chars",
   "compaction_last_user_percent",
   "compaction_display_summary_chars",
+  "compaction_trigger_percent",
   "auto_compaction_enabled",
   "parallel_tools_enabled",
   "save_memory_requires_approval",
@@ -297,6 +308,7 @@ function toDraft(values: AgentRuntimeValues): DraftValues {
     compaction_display_summary_chars: String(
       values.compaction_display_summary_chars,
     ),
+    compaction_trigger_percent: String(values.compaction_trigger_percent),
     auto_compaction_enabled: values.auto_compaction_enabled,
     parallel_tools_enabled: values.parallel_tools_enabled,
     save_memory_requires_approval: values.save_memory_requires_approval,
@@ -328,6 +340,7 @@ function fromDraft(draft: DraftValues): AgentRuntimeValues {
     compaction_display_summary_chars: Number(
       draft.compaction_display_summary_chars,
     ),
+    compaction_trigger_percent: Number(draft.compaction_trigger_percent),
     auto_compaction_enabled: draft.auto_compaction_enabled,
     parallel_tools_enabled: draft.parallel_tools_enabled,
     save_memory_requires_approval: draft.save_memory_requires_approval,
@@ -875,6 +888,16 @@ export function AgentRuntimePanel({
             />
             <RuntimeNumberField
               spec={compactionFields[1]}
+              value={draft.compaction_trigger_percent}
+              defaultValue={defaults.compaction_trigger_percent}
+              disabled={saving}
+              error={validation.fieldErrors.compaction_trigger_percent}
+              onValueChange={(next) =>
+                updateNumber("compaction_trigger_percent", next)
+              }
+            />
+            <RuntimeNumberField
+              spec={compactionFields[2]}
               value={draft.compaction_max_output_tokens}
               defaultValue={defaults.compaction_max_output_tokens}
               disabled={saving}

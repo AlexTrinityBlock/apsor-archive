@@ -18,7 +18,9 @@ import {
 } from "../tool-preview";
 import { readToolOutput, type ToolOutput } from "../tool-output";
 import { toolStepLabel } from "../tool-label";
+import { McpCallPreviewBody, McpListPreviewBody } from "./McpToolPreview";
 import { MemoryStepCard } from "./MemoryStepCard";
+import { TrashStepCard } from "./TrashStepCard";
 import { PlotBlock } from "./PlotBlock";
 import { PlotSummary } from "./PlotSummary";
 import { ResourceCard } from "./ResourceCard";
@@ -422,6 +424,24 @@ function detailsHint(
           : "chat.timeline.matchOther",
         { count: formatNumber(preview.total) },
       );
+    case "mcpList": {
+      if (preview.pendingCount > 0) {
+        const key =
+          preview.pendingCount === 1
+            ? "chat.mcp.awaitingApprovalOne"
+            : "chat.mcp.awaitingApprovalOther";
+        return t(key, { count: formatNumber(preview.pendingCount) });
+      }
+      const key =
+        preview.toolCount === 1
+          ? "chat.mcp.toolCountOne"
+          : "chat.mcp.toolCountOther";
+      return t(key, { count: formatNumber(preview.toolCount) });
+    }
+    case "mcpCall":
+      return preview.pending
+        ? t("chat.mcp.awaitingApprovalOne", { count: formatNumber(1) })
+        : null;
     default:
       return null;
   }
@@ -489,6 +509,10 @@ function ToolPreviewBody({
       return <CalculationPreview preview={preview} />;
     case "fields":
       return <FieldsPreview preview={preview} />;
+    case "mcpList":
+      return <McpListPreviewBody preview={preview} />;
+    case "mcpCall":
+      return <McpCallPreviewBody preview={preview} />;
     default: {
       const note = running
         ? t("chat.tool.awaitingResult")
@@ -528,6 +552,18 @@ export function ToolStepCard(props: ToolStepCardProps) {
   if (props.meta.tool === "save_memory") {
     return (
       <MemoryStepCard
+        meta={props.meta}
+        step={props.step}
+        entryId={props.entryId}
+        callId={props.callId}
+        selected={props.selected}
+        onSelect={props.onSelect}
+      />
+    );
+  }
+  if (props.meta.tool === "trash") {
+    return (
+      <TrashStepCard
         meta={props.meta}
         step={props.step}
         entryId={props.entryId}

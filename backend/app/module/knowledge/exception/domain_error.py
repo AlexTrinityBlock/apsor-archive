@@ -524,3 +524,83 @@ class TextEditIngestFailedError(KnowledgeError):
             "previous version."
         )
         self.error_code = error_code
+
+
+class TrashEntryNotFoundError(KnowledgeError):
+    def __init__(self, entry_id: int) -> None:
+        super().__init__(f"Paper basket item F{entry_id} was not found.")
+
+
+class TrashFileNotFoundError(KnowledgeError):
+    def __init__(self, file_id: int) -> None:
+        super().__init__(f"File {file_id} is not in the paper basket.")
+
+
+class TrashEntryBusyError(KnowledgeError):
+    def __init__(self) -> None:
+        super().__init__(
+            "A file in this paper basket item is still being indexed; try again when "
+            "its ingestion job has finished."
+        )
+
+
+class TrashRestoreConflictError(KnowledgeError):
+    def __init__(self, path: str) -> None:
+        super().__init__(f"No free name was found to restore {path}.")
+
+
+class TrashChangedError(KnowledgeError):
+    def __init__(self) -> None:
+        super().__init__(
+            "The paper basket changed since the confirmation opened; review it and try again."
+        )
+
+
+class InvalidTrashRequestError(KnowledgeError):
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+
+
+class StorageCleanupActiveError(KnowledgeError):
+    def __init__(self) -> None:
+        super().__init__("A storage cleanup is already queued or running.")
+
+
+class StorageCleanupRunNotFoundError(KnowledgeError):
+    def __init__(self, run_id: int) -> None:
+        super().__init__(f"Storage cleanup run {run_id} was not found.")
+
+
+class StorageCleanupAccountNotFoundError(KnowledgeError):
+    def __init__(self, user_id: int) -> None:
+        super().__init__(f"Account {user_id} was not found.")
+
+
+class InvalidStorageCleanupError(KnowledgeError):
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+
+
+class StorageCleanupPreviewExpiredError(KnowledgeError):
+    def __init__(self) -> None:
+        super().__init__("The cleanup preview has expired; preview it again before running.")
+
+
+class StorageCleanupPreviewChangedError(KnowledgeError):
+    def __init__(self) -> None:
+        super().__init__(
+            "More would be removed than the preview showed; preview it again before running."
+        )
+
+
+class FileVersionCleanedUpError(FileRecordNotFoundError):
+    """A file version an administrator's storage cleanup removed."""
+
+    def __init__(self, file_id: int) -> None:
+        super().__init__(file_id)
+        self.args = (f"File version {file_id} was removed by a storage cleanup.",)
+
+
+class StorageCleanupNoticeNotFoundError(KnowledgeError):
+    def __init__(self, notice_id: int) -> None:
+        super().__init__(f"Cleanup notice {notice_id} was not found.")

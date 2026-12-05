@@ -23,6 +23,11 @@ class AgentTextEditUnavailableError(AgentError):
         super().__init__("Writing files is not available in this conversation right now.")
 
 
+class AgentTrashUnavailableError(AgentError):
+    def __init__(self) -> None:
+        super().__init__("The paper basket is not available in this conversation right now.")
+
+
 class AgentSelfMemoryNotFoundError(AgentError):
     def __init__(self, memory_id: str) -> None:
         super().__init__(
@@ -82,6 +87,11 @@ class AgentRunNotRetryableError(AgentError):
 class AgentRunNotActiveError(AgentError):
     def __init__(self, run_id: int) -> None:
         super().__init__(f"Agent run {run_id} is no longer active.")
+
+
+class AgentCompactionFailedError(AgentError):
+    def __init__(self, run_id: int) -> None:
+        super().__init__(f"The compaction run {run_id} failed before writing its boundary.")
 
 
 class AgentNotConfiguredError(AgentError):

@@ -214,7 +214,8 @@ Anthropic `/v1/messages` 返回相同的两种内容类型，错误模型返回 
 附件）。一条 `ui.notice` 记录模型未看到的内容。存储的对话记录不变。不
 存在 `agent_context_limit_exceeded` 代码。
 
-压缩始终是确定性的，永不调用提供商。root 可以在 `agent_config` 编辑其
+机械式压缩（溢出阶梯的临时压缩）永不调用提供商；存储的压缩是助手自己的交接
+笔记。root 可以在 `agent_config` 编辑机械式压缩的
 指令模板；模板必须包含 `{max_output_tokens}`，并可使用
 `{max_output_chars}`、`{max_items}`、`{max_line_chars}` 和
 `{max_last_user_chars}`。缺少输出上限、使用未知占位符或含有不成对大括号
@@ -416,7 +417,7 @@ Agent 记事的方式和你一样。它的记忆存放在同一张记忆表中�
 `/settings` 上的 **Agent 运行时** 面板（仅 root）编辑单例
 `agent_config` 行（`id=1`）。聊天端点和模型选择是每账户的分配（见
 **每个账户的模型分配**）；该行包含并行工具与单条工具结果预算、部署默认的
-上下文预算，以及压缩和升级控制。全部十九个运行时值都存储在 PostgreSQL 中，
+上下文预算，以及压缩和升级控制。全部二十一个运行时值都存储在 PostgreSQL 中，
 无需重启即可应用于新的运行，并由每个账户共享。账户自己的上下文窗口和压缩
 阈值在设置后会覆盖这些部署默认值。两个聊天图像存活时间值也由后台清理循环
 从这一行读取；它们不是环境变量。
@@ -424,7 +425,7 @@ Agent 记事的方式和你一样。它的记忆存放在同一张记忆表中�
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | `GET` | `/api/v1/agent/settings` | 有效配置、默认值、来源、`updated_at` |
-| `PUT` | `/api/v1/agent/settings` | 完整替换；全部十九个字段都是必填 |
+| `PUT` | `/api/v1/agent/settings` | 完整替换；全部二十一个字段都是必填 |
 | `POST` | `/api/v1/agent/settings/reset` | 持久化并返回内置默认值 |
 
 生成的操作是 `getAgentSettings`、`updateAgentSettings` 和
@@ -444,6 +445,7 @@ Agent 记事的方式和你一样。它的记忆存放在同一张记忆表中�
 | `compaction_budget_chars` | 25,000 | 8,000–40,000；一个压缩条目中机械式部分的字符数 |
 | `compaction_last_user_percent` | 40 | 10–70；此预算中逐字保留最新用户请求的比例（默认 10,000 字符）；其余的三分之一给较早请求列表、三分之二作为确定性备用摘要的上限（默认 5,000 与 10,000 字符） |
 | `compaction_display_summary_chars` | 15,000 | 2,000–40,000；由模型撰写的压缩在上下文中显示的显示摘要的软性目标；较长的摘要会以完整摘要分段完整保存在对话记录中（硬性上限为目标的四倍，最多 60,000） |
+| `compaction_trigger_percent` | 80 | 50–95；达到压缩门槛的这个比例时，会请助手写下交接笔记（默认 60,000 个 token），为它的工具步骤与笔记留出空间 |
 | `compaction_prompt` | 内置模板 | 1–20,000 个字符；必须包含 `{max_output_tokens}` |
 | `compaction_max_output_tokens` | 2,600 | 256–16,384 |
 | `model_escalation_enabled` | `true` | 布尔值 |

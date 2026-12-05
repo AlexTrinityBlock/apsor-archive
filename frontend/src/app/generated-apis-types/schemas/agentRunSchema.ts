@@ -4,6 +4,7 @@
  * Apsor Archive
  * OpenAPI spec version: 0.1.0
  */
+import type { AgentRunSchemaPurpose } from './agentRunSchemaPurpose';
 import type { AgentRunSchemaStatus } from './agentRunSchemaStatus';
 
 /**
@@ -22,6 +23,7 @@ export interface AgentRunSchema {
   id: number;
   last_entry_id: number | null;
   prompt_tokens: number;
+  purpose?: AgentRunSchemaPurpose;
   request_id: string | null;
   started_at: string;
   status: AgentRunSchemaStatus;

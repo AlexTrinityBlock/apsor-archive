@@ -107,7 +107,10 @@ import {
   rememberLastChatConversation,
 } from "./session-storage";
 import { readStoredRailOpen, storeRailOpen } from "./rail-preference";
+import { hasUnsettledCompaction, type CompactionRunStatuses } from "./timeline";
 import {
+  carriedFromEntryId,
+  compactionRunId,
   isRecord,
   mergeEntries,
   numberValue,
@@ -134,6 +137,15 @@ const NO_LIVE_TOOLS: readonly { readonly name: string; readonly data: unknown }[
 const NARROW_QUERY = "(max-width: 899px)";
 const ENTRY_HASH = /^#entry-(\d+)$/;
 const ENTRY_HIGHLIGHT_MS = 2_000;
+// While a stored compaction turn is still running (the page was reloaded or
+// the connection dropped mid-turn), the transcript is refetched this often.
+const RUNNING_COMPACTION_POLL_MS = 4_000;
+const NO_RUN_STATUSES: CompactionRunStatuses = {};
+
+/** The DOM id of an entry: a hidden carried copy points at its original. */
+function entryAnchorId(entry: AgentEntrySchema): number {
+  return carriedFromEntryId(entry) ?? entry.id;
+}
 
 function parseConversationId(value: string | undefined): number | null {
   if (!value || !/^\d+$/.test(value)) {
@@ -369,6 +381,24 @@ export function ChatPage() {
   const [highlightedEntryId, setHighlightedEntryId] = useState<number | null>(
     null,
   );
+  // Which compaction cards are open, by compaction run id. It lives here so
+  // a card keeps its state when the live card becomes the stored one.
+  const [expandedCompactions, setExpandedCompactions] = useState<
+    ReadonlyMap<string, boolean>
+  >(() => new Map());
+  const setCompactionExpanded = useCallback(
+    (runId: string, expanded: boolean) => {
+      setExpandedCompactions((current) => {
+        if ((current.get(runId) ?? false) === expanded) {
+          return current;
+        }
+        const next = new Map(current);
+        next.set(runId, expanded);
+        return next;
+      });
+    },
+    [],
+  );
   // One in-memory draft per conversation, so switching threads and coming
   // back keeps what the reader was writing.
   const [drafts, setDrafts] = useState<DraftMap>({});
@@ -400,6 +430,8 @@ export function ChatPage() {
   const [restoring, setRestoring] = useState(false);
   const [historyStateId, setHistoryStateId] = useState<number | null>(null);
   const [historyEntries, setHistoryEntries] = useState<AgentEntrySchema[]>([]);
+  const [historyRunStatuses, setHistoryRunStatuses] =
+    useState<CompactionRunStatuses>(NO_RUN_STATUSES);
   const [historyCursor, setHistoryCursor] = useState<number | null>(null);
   const [historyHasMore, setHistoryHasMore] = useState<boolean | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -733,8 +765,16 @@ export function ChatPage() {
     stickRef.current();
     setLastError(message);
   }, []);
-  const { stream, isStreaming, start, retry, resolveApproval, stop, outcome } =
-    useChatStream(handleStreamError);
+  const {
+    stream,
+    isStreaming,
+    start,
+    retry,
+    compact,
+    resolveApproval,
+    stop,
+    outcome,
+  } = useChatStream(handleStreamError);
 
   // Leaving the page or switching threads disconnects the stream, which the
   // backend records as a stopped run, so a pathname change asks first.
@@ -866,6 +906,7 @@ export function ChatPage() {
     historyInFlightRef.current = false;
     setHistoryStateId(conversationId);
     setHistoryEntries([]);
+    setHistoryRunStatuses(NO_RUN_STATUSES);
     setHistoryCursor(null);
     setHistoryHasMore(null);
     setHistoryLoading(false);
@@ -883,6 +924,36 @@ export function ChatPage() {
     setHistoryEntries((current) => mergeEntries(current, baseEntries));
   }, [baseEntries, conversation, conversationId, historyStateId]);
   /* eslint-enable react-hooks/set-state-in-effect */
+
+  // How each run that wrote a compaction turn stands; the newest page wins.
+  const latestRunStatuses = conversation?.compaction_run_statuses;
+  const compactionRunStatuses = useMemo<CompactionRunStatuses>(
+    () =>
+      historyForCurrent
+        ? { ...historyRunStatuses, ...latestRunStatuses }
+        : (latestRunStatuses ?? NO_RUN_STATUSES),
+    [historyForCurrent, historyRunStatuses, latestRunStatuses],
+  );
+  // Poll only while a compaction turn is unsettled: its run is still running
+  // and no boundary carries its run key yet. Once the boundary exists, the
+  // rest of the message run streams or refetches as usual.
+  const storedCompactionRunning = useMemo(
+    () => hasUnsettledCompaction(entries, latestRunStatuses ?? NO_RUN_STATUSES),
+    [entries, latestRunStatuses],
+  );
+  const refetchConversation = conversationQuery.refetch;
+  // The chat cannot reattach to a run it did not start, so a compaction turn
+  // still running on the server is followed by refetching until it settles.
+  useEffect(() => {
+    if (!storedCompactionRunning || isStreaming || conversationId === null) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void refetchConversation();
+    }, RUNNING_COMPACTION_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [conversationId, isStreaming, refetchConversation, storedCompactionRunning]);
+
   const memoryTitles = useMemo(
     () =>
       buildMemoryTitles(
@@ -1066,17 +1137,38 @@ export function ChatPage() {
       return;
     }
     // Wait until the entry is actually in the rendered page before scrolling.
-    if (!entries.some((entry) => entry.id === targetId)) {
+    const targetEntry = entries.find((entry) => entry.id === targetId);
+    if (!targetEntry) {
       return;
     }
-    const target = document.getElementById(`entry-${targetId}`);
+    let anchorId = entryAnchorId(targetEntry);
+    let target = document.getElementById(`entry-${anchorId}`);
+    const runId = compactionRunId(targetEntry);
+    if (!target && runId !== null) {
+      // A step inside a collapsed compaction card is rendered only once the
+      // card opens; open it, and this effect runs again with the step there.
+      if (expandedCompactions.get(runId) !== true) {
+        setCompactionExpanded(runId, true);
+        return;
+      }
+      // An entry the open card does not show on its own (its request) lands
+      // on the card itself.
+      const card = Array.from(
+        document.querySelectorAll<HTMLElement>("[data-compaction-run]"),
+      ).find((element) => element.dataset.compactionRun === runId);
+      const cardEntryId = Number(card?.id.replace("entry-", ""));
+      if (card && Number.isSafeInteger(cardEntryId)) {
+        target = card;
+        anchorId = cardEntryId;
+      }
+    }
     if (!target) {
       return;
     }
     handledEntryHash.current = key;
     follow.unstick();
     target.scrollIntoView({ block: "center" });
-    setHighlightedEntryId(targetId);
+    setHighlightedEntryId(anchorId);
     if (entryHighlightTimer.current !== null) {
       window.clearTimeout(entryHighlightTimer.current);
     }
@@ -1084,7 +1176,14 @@ export function ChatPage() {
       setHighlightedEntryId(null);
       entryHighlightTimer.current = null;
     }, ENTRY_HIGHLIGHT_MS);
-  }, [conversationId, entries, follow, location.hash]);
+  }, [
+    conversationId,
+    entries,
+    expandedCompactions,
+    follow,
+    location.hash,
+    setCompactionExpanded,
+  ]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   useEffect(
@@ -1157,6 +1256,21 @@ export function ChatPage() {
     retryState.retryable,
   ]);
 
+  // A manual compaction streams through the same live turn as a message, so
+  // its card shows progress, Stop works, and the transcript is refetched.
+  const handleCompact = useCallback(
+    (id: number) => {
+      if (isStreaming) {
+        return;
+      }
+      follow.stick();
+      setLastError(null);
+      setPinnedId(null);
+      void compact(id);
+    },
+    [compact, follow, isStreaming],
+  );
+
   const loadOlder = async () => {
     if (
       conversationId === null ||
@@ -1187,6 +1301,10 @@ export function ChatPage() {
       setHistoryEntries((current) =>
         mergeEntries(historyForCurrent ? current : baseEntries, page.entries),
       );
+      const pageStatuses = page.compaction_run_statuses;
+      if (pageStatuses !== undefined) {
+        setHistoryRunStatuses((current) => ({ ...pageStatuses, ...current }));
+      }
       setHistoryCursor(page.previous_before_id ?? null);
       setHistoryHasMore(page.has_previous ?? false);
     } catch (error) {
@@ -1413,6 +1531,8 @@ export function ChatPage() {
           onSelectTrace={handleSelectTrace}
           onOpenCitation={handleOpenCitation}
           onOpenResource={handleOpenResource}
+          expandedCompactions={expandedCompactions}
+          onCompactionExpandedChange={setCompactionExpanded}
         />
       ) : null}
       <ApprovalStack
@@ -1544,6 +1664,9 @@ export function ChatPage() {
           onOpenCitation={handleOpenCitation}
           onOpenResource={handleOpenResource}
           highlightedEntryId={highlightedEntryId}
+          compactionRunStatuses={compactionRunStatuses}
+          expandedCompactions={expandedCompactions}
+          onCompactionExpandedChange={setCompactionExpanded}
         />
         {liveTail}
       </>
@@ -1687,6 +1810,8 @@ export function ChatPage() {
             key={`${conversationId ?? "new"}:${archived ? "archived" : "active"}`}
             conversationId={conversationId}
             streaming={isStreaming}
+            compacting={stream?.purpose === "compaction"}
+            onCompact={handleCompact}
             archived={archived}
             disabled={
               conversationId !== null &&

@@ -11,12 +11,20 @@ import { Link } from "react-router-dom";
 import { Badge } from "../../component/Badge";
 import { Icon, type IconName } from "../../component/Icon";
 import { MemoryReferenceCopy } from "../../component/memory/MemoryReferenceCopy";
+import {
+  MemorySubjectBadge,
+  memoryOrigin,
+} from "../../component/memory/MemorySubjectBadge";
+import { useResolvedMemory } from "../../component/memory/useResolvedMemory";
 import { useGetFile } from "../../generated-apis-types/files/files";
-import { useReadMemory } from "../../generated-apis-types/memories/memories";
 import { useI18n } from "../../i18n";
 import { useScrollLock } from "../../hook/useScrollLock";
 import { formatBytes } from "../../../lib/format";
-import { libraryFileUrl, libraryMemoryUrl } from "../../../lib/library-url";
+import {
+  libraryFileUrl,
+  memoryReaderUrl,
+  type MemorySubjectView,
+} from "../../../lib/library-url";
 import { CitedChunk } from "../../viewer/component/CitedChunk";
 import { FileRenderer } from "../../viewer/component/FileViewer";
 import { formatPageLabel, useChunkPages } from "../../viewer/hook/useChunkPages";
@@ -31,6 +39,7 @@ import {
   kindLabel,
 } from "../../viewer/component/viewer-utils";
 import { handleTabListKeyDown } from "../tab-keys";
+import { isCleanedUpVersion } from "../cleaned-up";
 import { type ResourceMeta } from "../types";
 
 const FOCUSABLE =
@@ -299,6 +308,17 @@ function FileResourceBody({
       <ViewerLoading label={label} />
     );
   }
+  if (query.error && isCleanedUpVersion(query.error)) {
+    return (
+      <section className="viewer-state viewer-state--error" role="note">
+        <span className="viewer-state__mark" aria-hidden="true">
+          <Icon name="history" size={22} />
+        </span>
+        <h2>{t("chat.resource.cleanedUpTitle")}</h2>
+        <p>{t("chat.resource.cleanedUpBody")}</p>
+      </section>
+    );
+  }
   if (query.error || !query.data) {
     return (
       <ViewerErrorState
@@ -317,19 +337,23 @@ function FileResourceBody({
 
 function MemoryResourceBody({
   memoryId,
+  subject,
   fallbackTitle,
 }: {
   readonly memoryId: number;
+  readonly subject: MemorySubjectView | null;
   readonly fallbackTitle: string | null;
 }) {
   const { t, formatDateTime } = useI18n();
-  const query = useReadMemory(
+  // The card may not say whose memory it is (older cards, the agent's own
+  // notes): a miss among the person's memories reads the agent's pool.
+  const query = useResolvedMemory(
     memoryId,
     { memory_range: 1, trace_history: true },
-    { query: { retry: false } },
+    { subject },
   );
 
-  if (query.isLoading) {
+  if (query.loading) {
     return <ViewerLoading label={t("chat.resource.loadingPreview")} />;
   }
   if (query.error || !query.data) {
@@ -337,12 +361,13 @@ function MemoryResourceBody({
       <ViewerErrorState
         error={query.error}
         title={fallbackTitle ?? t("chat.resource.previewError")}
-        onRetry={() => void query.refetch()}
+        onRetry={query.refetch}
       />
     );
   }
 
   const memory = query.data.target;
+  const origin = memoryOrigin(memory);
   return (
     <article className="chat-resource-memory">
       <header className="chat-resource-memory__head">
@@ -354,9 +379,12 @@ function MemoryResourceBody({
             <MemoryReferenceCopy memoryId={memory.memory_id} />
           </span>
         </div>
-        <Badge tone={memory.status === "active" ? "moss" : "ochre"}>
-          {memory.status}
-        </Badge>
+        <span className="chat-resource-memory__badges">
+          {origin === "user" ? null : <MemorySubjectBadge origin={origin} />}
+          <Badge tone={memory.status === "active" ? "moss" : "ochre"}>
+            {memory.status}
+          </Badge>
+        </span>
       </header>
       <div className="chat-resource-memory__body">{memory.content}</div>
       <footer className="chat-resource-memory__foot">
@@ -365,7 +393,10 @@ function MemoryResourceBody({
             time: formatDateTime(memory.update_time),
           })}
         </span>
-        <Link className="text-link" to={libraryMemoryUrl(memory.memory_id)}>
+        <Link
+          className="text-link"
+          to={memoryReaderUrl(memory.memory_id, query.subject)}
+        >
           {t("chat.resource.openMemory")}
           <Icon name="arrow-up-right" size={12} />
         </Link>
@@ -419,6 +450,7 @@ export function ResourcePreviewDialog({
       >
         <MemoryResourceBody
           memoryId={resource.resourceId}
+          subject={resource.memorySubject}
           fallbackTitle={memoryTitle}
         />
       </ResourceDialogShell>

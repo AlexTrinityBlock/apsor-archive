@@ -105,6 +105,11 @@ const FALLBACK_REASON_KEYS = {
   timeout: "chat.boundary.fallbackTimeout",
   empty: "chat.boundary.fallbackEmpty",
   nothing_to_summarize: "chat.boundary.fallbackNothing",
+  too_long: "chat.boundary.fallbackTooLong",
+  output_limit: "chat.boundary.fallbackOutputLimit",
+  content_filter: "chat.boundary.fallbackContentFilter",
+  refusal: "chat.boundary.fallbackRefusal",
+  stopped: "chat.boundary.fallbackStopped",
 } as const;
 
 /** Describe who wrote the summary, honestly, including why a fallback ran. */
@@ -113,6 +118,9 @@ export function summarySourceLabel(
   t: Translate,
 ): string {
   const source = stringValue(data.summary_source);
+  if (source === "agent") {
+    return t("chat.boundary.sourceAgent");
+  }
   if (source === "auxiliary_model") {
     const model = stringValue(data.summary_model);
     return model

@@ -86,7 +86,7 @@ def test_scoped_arguments_keep_self_ids_and_take_grep() -> None:
 
 
 def test_new_schemas_offer_grep_in_both_forms() -> None:
-    assert TOOLS_VERSION == "archive-tools-v33"
+    assert TOOLS_VERSION == "archive-tools-v35"
     for companion in (False, True):
         function = next(
             item["function"]
@@ -452,7 +452,7 @@ def _migration() -> ModuleType:
 
 
 def test_curiosity_rule_is_seeded_after_the_check_rule() -> None:
-    assert PROMPT_VERSION == "archive-agent-v34"
+    assert PROMPT_VERSION == "archive-agent-v35"
     module = _migration()
     # archive-agent-v31 rewrote the check rule (a6c2e8f4d1b7); compare with the
     # seed as it stood at v30.

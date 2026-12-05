@@ -375,7 +375,7 @@ export function LibraryResults({
                       title={t("library.board.deleteFolder")}
                       onClick={() => onRequestDeleteFolder(folder)}
                     >
-                      <Icon name="trash" size={15} />
+                      <Icon name="paperBasket" size={15} />
                     </Button>
                   </div>
                 </td>
@@ -495,7 +495,7 @@ export function LibraryResults({
                       title={t("library.board.deleteFile")}
                       onClick={() => onRequestDelete(file)}
                     >
-                      <Icon name="trash" size={15} />
+                      <Icon name="paperBasket" size={15} />
                     </Button>
                   </div>
                 </td>

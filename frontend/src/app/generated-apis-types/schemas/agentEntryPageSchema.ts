@@ -4,6 +4,7 @@
  * Apsor Archive
  * OpenAPI spec version: 0.1.0
  */
+import type { AgentEntryPageSchemaCompactionRunStatuses } from './agentEntryPageSchemaCompactionRunStatuses';
 import type { AgentEntrySchema } from './agentEntrySchema';
 
 /**
@@ -13,6 +14,7 @@ import type { AgentEntrySchema } from './agentEntrySchema';
  * forward, while ``previous_before_id`` walks backward into older entries.
  */
 export interface AgentEntryPageSchema {
+  compaction_run_statuses?: AgentEntryPageSchemaCompactionRunStatuses;
   conversation_id: number;
   entries: AgentEntrySchema[];
   has_more?: boolean;

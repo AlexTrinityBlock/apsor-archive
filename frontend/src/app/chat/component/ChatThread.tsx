@@ -13,16 +13,27 @@ import {
   type ResourceMeta,
   type ToolResultInfo,
 } from "../types";
-import { buildTimeline } from "../timeline";
+import {
+  buildTimeline,
+  type CompactionRunStatuses,
+  type TimelineAssistantStep,
+} from "../timeline";
 import { PageContextCard } from "../../agent/component/PageContextCard";
 import { isPageContextEntry } from "../../agent/page-context";
 import { AssistantEntry } from "./AssistantEntry";
+import {
+  CompactionStepProse,
+  CompactionTurnCard,
+  compactionModelFromTimeline,
+} from "./CompactionTurnCard";
 import { ContextBoundaryCard } from "./ContextBoundaryCard";
 import { NoticeEntry } from "./NoticeEntry";
 import { ToolResultCard } from "./ToolResultCard";
 import { UserMarginalia } from "./UserMarginalia";
 
-const HIDDEN_KINDS = new Set(["pi.system"]);
+// A compaction request is the system's message to the agent; it is shown
+// inside its compaction card, never as a user bubble.
+const HIDDEN_KINDS = new Set(["pi.system", "pi.compaction-request"]);
 
 interface ChatThreadProps {
   readonly entries: readonly AgentEntrySchema[];
@@ -37,6 +48,11 @@ interface ChatThreadProps {
   readonly onOpenCitation?: (token: CitationToken) => void;
   readonly onOpenResource?: (resource: ResourceMeta) => void;
   readonly highlightedEntryId?: number | null;
+  /** Run status by run id, for compaction turns without a boundary. */
+  readonly compactionRunStatuses?: CompactionRunStatuses;
+  /** Which compaction cards are open, by compaction run id. */
+  readonly expandedCompactions?: ReadonlyMap<string, boolean>;
+  readonly onCompactionExpandedChange?: (runId: string, expanded: boolean) => void;
 }
 
 function ForkEntryAction({
@@ -184,9 +200,61 @@ function ThreadEntry({
   }
 }
 
+/**
+ * A compaction turn's steps, rendered like the live card: tool cards plus
+ * small muted prose, with no author, model, badges, or actions.
+ */
+function CompactionSteps({
+  steps,
+  memoryTitles,
+  highlightedEntryId,
+  selectedTraceId,
+  onSelectTrace,
+  onOpenResource,
+}: {
+  readonly steps: readonly TimelineAssistantStep[];
+  readonly memoryTitles?: ReadonlyMap<number, string>;
+  readonly highlightedEntryId: number | null;
+  readonly selectedTraceId?: string | null;
+  readonly onSelectTrace?: (traceId: string) => void;
+  readonly onOpenResource?: (resource: ResourceMeta) => void;
+}) {
+  return (
+    <div className="compaction-card__step-list chat-tool-flow">
+      {steps.map((step) => (
+        <div
+          className={`${entryClassName(step.entry.id === highlightedEntryId)} compaction-card__step`}
+          id={`entry-${step.entry.id}`}
+          key={`compaction-step-${step.entry.id}`}
+        >
+          <CompactionStepProse text={step.text} memoryTitles={memoryTitles} />
+          {step.results.map((result) => (
+            <div
+              className={entryClassName(result.entry.id === highlightedEntryId)}
+              id={`entry-${result.entry.id}`}
+              key={result.entry.id}
+            >
+              <ToolResultCard
+                entry={result.entry}
+                step={step.step}
+                selectedTraceId={selectedTraceId}
+                onSelectTrace={onSelectTrace}
+                onOpenResource={onOpenResource}
+              />
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function entryClassName(highlighted: boolean): string {
   return highlighted ? "chat-entry is-highlighted" : "chat-entry";
 }
+
+const NO_RUN_STATUSES: CompactionRunStatuses = {};
+const NO_EXPANDED: ReadonlyMap<string, boolean> = new Map();
 
 /** The reading view for one transcript: turns, tool steps, and context boundaries. */
 export const ChatThread = memo(function ChatThread({
@@ -201,6 +269,9 @@ export const ChatThread = memo(function ChatThread({
   onOpenCitation,
   onOpenResource,
   highlightedEntryId = null,
+  compactionRunStatuses = NO_RUN_STATUSES,
+  expandedCompactions = NO_EXPANDED,
+  onCompactionExpandedChange,
 }: ChatThreadProps) {
   const toolResults = useMemo(() => {
     const result = new Map<string, ToolResultInfo>();
@@ -218,12 +289,51 @@ export const ChatThread = memo(function ChatThread({
 
   // Every assistant step and its immediately following tool results stay in
   // transcript order. Nothing linked is folded out of the reading view.
-  const timeline = useMemo(() => buildTimeline(entries), [entries]);
+  const timeline = useMemo(
+    () => buildTimeline(entries, compactionRunStatuses),
+    [compactionRunStatuses, entries],
+  );
 
   return (
     <div className="chat-thread">
       <div className="chat-thread__list">
         {timeline.map((item) => {
+          if (item.kind === "compaction") {
+            const anchor = item.boundary ?? item.requests[0] ?? null;
+            return (
+              <div
+                className={entryClassName(
+                  anchor !== null && anchor.id === highlightedEntryId,
+                )}
+                id={anchor !== null ? `entry-${anchor.id}` : undefined}
+                data-compaction-run={item.runId}
+                key={`compaction-${item.runId}`}
+              >
+                <CompactionTurnCard
+                  model={compactionModelFromTimeline(item)}
+                  memoryTitles={memoryTitles}
+                  expanded={expandedCompactions.get(item.runId) ?? false}
+                  onExpandedChange={
+                    onCompactionExpandedChange
+                      ? (next) => onCompactionExpandedChange(item.runId, next)
+                      : undefined
+                  }
+                  steps={
+                    item.steps.length > 0 ? (
+                      <CompactionSteps
+                        steps={item.steps}
+                        memoryTitles={memoryTitles}
+                        highlightedEntryId={highlightedEntryId}
+                        selectedTraceId={selectedTraceId}
+                        onSelectTrace={onSelectTrace}
+                        onOpenResource={onOpenResource}
+                      />
+                    ) : null
+                  }
+                />
+              </div>
+            );
+          }
           if (item.kind === "entry") {
             if (HIDDEN_KINDS.has(item.entry.kind)) {
               return null;

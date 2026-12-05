@@ -1030,15 +1030,20 @@ def test_plot_and_calculation_tools_are_in_catalog(client: TestClient) -> None:
     response = client.get("/api/v1/agent/tools")
     assert response.status_code == 200, response.text
     catalog = response.json()
-    assert catalog["prompt_version"] == "archive-agent-v34"
-    assert catalog["tools_version"] == "archive-tools-v33"
+    assert catalog["prompt_version"] == "archive-agent-v35"
+    assert catalog["tools_version"] == "archive-tools-v35"
 
     tools = {tool["name"]: tool for tool in catalog["tools"]}
     names = [tool["name"] for tool in catalog["tools"]]
     assert "present_resource" not in names
     save_index = names.index("save_memory")
-    assert names[save_index + 1 : save_index + 4] == ["text_edit", "calculate", "render_plot"]
-    assert names[save_index + 4] == "web_search"
+    assert names[save_index + 1 : save_index + 5] == [
+        "text_edit",
+        "trash",
+        "calculate",
+        "render_plot",
+    ]
+    assert names[save_index + 5] == "web_search"
 
     calculate = tools["calculate"]
     assert calculate["requires_confirmation"] is False

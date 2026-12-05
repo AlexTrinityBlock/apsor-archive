@@ -7,8 +7,8 @@ import type {
 import { useDeleteLibrarySelection } from "../../generated-apis-types/files/files";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
-import { useToast } from "../../component/Toast";
 import { useI18n } from "../../i18n";
+import { useTrashUndo } from "../hook/useTrashUndo";
 import { LibraryDialog } from "./LibraryDialog";
 import { describeError, invalidateLibraryQueries } from "./library-utils";
 
@@ -19,40 +19,25 @@ interface DeleteFolderDialogProps {
 }
 
 /**
- * Confirms the recursive soft delete of one folder subtree. The dialog spells
- * out that the branch leaves the Library and search while file history and
- * stored original bytes remain readable by id.
+ * Confirms moving one folder subtree to the paper basket as a single item.
+ * The whole folder, or single files from it, can be restored later.
  */
 export function DeleteFolderDialog({
   folder,
   onClose,
   onDeleted,
 }: DeleteFolderDialogProps) {
-  const { t, formatNumber } = useI18n();
-  const toast = useToast();
+  const { t } = useI18n();
   const queryClient = useQueryClient();
+  const announce = useTrashUndo();
 
   const deleteMutation = useDeleteLibrarySelection({
     mutation: {
       onSuccess: (result) => {
-        const fileCount = t(
-          result.deleted_files === 1
-            ? "library.units.fileOne"
-            : "library.units.fileOther",
-          { count: formatNumber(result.deleted_files) },
-        );
-        const folderCount = t(
-          result.deleted_folders === 1
-            ? "library.units.folderOne"
-            : "library.units.folderOther",
-          { count: formatNumber(result.deleted_folders) },
-        );
-        toast.success(
-          t("library.folderDelete.deletedToast", {
-            name: folder.name,
-            files: fileCount,
-            folders: folderCount,
-          }),
+        announce(
+          result,
+          t("library.folderDelete.deletedToast", { name: folder.name }),
+          folder.name,
         );
         invalidateLibraryQueries(queryClient, {
           paths: true,
@@ -83,16 +68,6 @@ export function DeleteFolderDialog({
         <code>{folder.path}</code>
       </div>
 
-      <div className="library-batch-delete__warning">
-        <p className="library-batch-delete__warning-title">
-          <Icon name="info" size={14} />
-          {t("library.folderDelete.eyebrow")}
-        </p>
-        <p className="library-folder-delete__warning-text">
-          {t("library.folderDelete.warning")}
-        </p>
-      </div>
-
       {error ? (
         <p className="library-form__error" role="alert">
           <Icon name="info" size={15} />
@@ -113,14 +88,13 @@ export function DeleteFolderDialog({
         <Button
           variant="primary"
           size="sm"
-          className="library-delete-confirm"
           onClick={() => deleteMutation.mutate({ data: { folder_paths: [folder.path] } })}
           disabled={pending}
         >
           {pending
             ? t("library.folderDelete.pending")
             : t("library.folderDelete.submit")}
-          <Icon name="trash" size={15} />
+          <Icon name="paperBasket" size={15} />
         </Button>
       </div>
     </LibraryDialog>

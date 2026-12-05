@@ -211,7 +211,7 @@ def test_read_file_new_arguments_validate() -> None:
 
 
 def test_read_file_schema_is_extended_only_in_the_new_tools_version() -> None:
-    assert TOOLS_VERSION == "archive-tools-v33"
+    assert TOOLS_VERSION == "archive-tools-v35"
     names = [item["function"]["name"] for item in tool_definitions()]
     assert "view_image" not in names
     function = next(
@@ -1193,7 +1193,7 @@ def test_prompt_migration_matches_the_code_seed() -> None:
     from app.module.agent.domain.tool_catalog import PROMPT_VERSION
     from tests.test_prompt_tools_v31 import seed_at_v30
 
-    assert PROMPT_VERSION == "archive-agent-v34"
+    assert PROMPT_VERSION == "archive-agent-v35"
     path = (
         Path(__file__).resolve().parents[1]
         / "alembic/versions/b8e4d2a6c9f1_chat_endpoint_supports_vision.py"
