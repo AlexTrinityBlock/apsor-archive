@@ -14,6 +14,7 @@ export * from './prompts/prompts';
 export * from './search/search';
 export * from './settings/settings';
 export * from './shares/shares';
+export * from './storage-cleanup/storage-cleanup';
 export * from './system/system';
 export * from './timeline/timeline';
 export * from './tools/tools';

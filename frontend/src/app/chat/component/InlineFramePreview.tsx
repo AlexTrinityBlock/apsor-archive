@@ -13,6 +13,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Icon } from "../../component/Icon";
 import { Loader } from "../../component/Loader";
 import { useI18n } from "../../i18n";
+import { isCleanedUpVersion } from "../cleaned-up";
 import { useMediaQuery } from "../../agent/hook/useMediaQuery";
 import { SandboxedFrame } from "../../viewer/component/SandboxedFrame";
 import type { FramedKind } from "../../viewer/component/sandboxed-frame";
@@ -108,6 +109,32 @@ function useFrameSlot(wanted: boolean): { live: boolean; claim: () => void } {
   return { live: wanted && live, claim };
 }
 
+/** Why the frame is not shown: a cleaned-up version, or a load error with a retry. */
+function FrameErrorNote({
+  cleanedUp,
+  onRetry,
+}: {
+  readonly cleanedUp: boolean;
+  readonly onRetry: () => void;
+}) {
+  const { t } = useI18n();
+  if (cleanedUp) {
+    return (
+      <span className="chat-frame__note" role="note">
+        <span>{t("chat.resource.cleanedUp")}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="chat-frame__note" role="note">
+      <span>{t("chat.resource.frame.error")}</span>
+      <button type="button" className="chat-frame__retry" onClick={onRetry}>
+        {t("chat.resource.frame.retry")}
+      </button>
+    </span>
+  );
+}
+
 interface InlineFramePreviewProps {
   readonly fileId: number;
   readonly kind: FramedKind;
@@ -174,16 +201,10 @@ export function InlineFramePreview({
       <>
         {fallback}
         {query.isError ? (
-          <span className="chat-frame__note" role="note">
-            <span>{t("chat.resource.frame.error")}</span>
-            <button
-              type="button"
-              className="chat-frame__retry"
-              onClick={() => void query.refetch()}
-            >
-              {t("chat.resource.frame.retry")}
-            </button>
-          </span>
+          <FrameErrorNote
+            cleanedUp={isCleanedUpVersion(query.error)}
+            onRetry={() => void query.refetch()}
+          />
         ) : null}
       </>
     );

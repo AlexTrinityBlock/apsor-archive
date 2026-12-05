@@ -53,6 +53,28 @@
   `companion_admin_access_log` (root can insert and read it; nothing can update
   or delete it), and story listings never carry the text. The account's
   Companion page states that the administrator can read these stories.
+- **Storage cleanup shows root aggregates, never names.** Under
+  `/api/v1/admin/storage-cleanup`, root sees per-account counts and sizes only:
+  paper basket entries, files, and bytes, and old non-current versions and
+  their bytes. No file name, path, or content leaves an account. No admin scope
+  or archive policy is added: the counts and the deletions run in each owner's
+  own RLS session, and the run ledger (`storage_cleanup_run`) is readable and
+  writable only by a root transaction. A run must repeat a preview taken less
+  than 24 hours earlier, requires the root password again, is refused when it
+  would remove more items than the confirmed preview
+  (`409 storage_cleanup_preview_changed`), and removes only the entry or file
+  ids it counted when it started (ids, never names, are kept in the ledger). It
+  runs as a durable worker job fenced by its attempt number, and a run whose
+  worker vanished three times is failed. It is kept as an audit record (who,
+  when, options, per-account counts and bytes, status). A version prune keeps every current version and
+  the newest K old versions of each file, and never touches paper basket items,
+  story memories, or files an ingestion job is still working on. Each affected
+  account receives one owner-only `storage_cleanup_notice` per run, written in
+  the same transaction as each purge batch so a crash never hides a removal,
+  shown on its paper basket page ("An administrator cleared N items on
+  <date>"). A pruned version leaves an owner-only `storage_cleanup_tombstone`,
+  so its old links answer `file_version_cleaned_up` while anything else
+  missing stays a plain `file_not_found`.
 - **Read-only sharing is the one owner-granted exception.** An owner may share
   one file or one folder with another account (`file_share`). The recipient can
   list the share rows addressed to them, and, only inside the dedicated

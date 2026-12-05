@@ -126,6 +126,13 @@ class TrashPurgePlan:
     deleted_files: int
     remaining_entries: int
     objects: list[tuple[str, str | None]] = field(default_factory=list)
+    # Sum of ``size_bytes`` of the removed rows (logical size; a stored object
+    # still shared with a kept row is not deleted).
+    deleted_bytes: int = 0
+    # The file rows a version prune removed (empty for a basket purge).
+    purged_file_ids: list[int] = field(default_factory=list)
+    # Rows a version prune found but left alone (busy or no longer eligible).
+    skipped_files: int = 0
 
 
 @dataclass
@@ -772,6 +779,7 @@ class TrashService:
         if await self.trash.count_active_jobs_for(chain):
             raise TrashEntryBusyError()
         objects = await self.trash.storage_objects(chain)
+        deleted_bytes = await self.trash.total_size(chain)
         deleted_files = await self.trash.purge_files(chain)
         await self.trash.delete_entries(ids)
         still_used = await self.trash.referenced_storage_keys([key for key, _ in objects])
@@ -784,6 +792,54 @@ class TrashService:
                 ((key, backend) for key, backend in objects if key not in still_used),
                 key=lambda item: item[0],
             ),
+            deleted_bytes=deleted_bytes,
+        )
+
+    async def purge_versions(self, file_ids: Sequence[int]) -> TrashPurgePlan:
+        """Delete historical versions of live files forever (root storage cleanup).
+
+        Each row is locked and checked again: a row that became current, was
+        deleted, sits in the paper basket, is no longer the history of a live
+        file (its file was moved to the basket), is the history of a basket
+        file (so a restore keeps it), or is used by an active ingestion job is
+        skipped.
+        Current versions and basket items are never touched. Uses the same
+        row, chunk, derived-row, and stored-object path as a basket purge.
+        """
+        requested = sorted(set(file_ids))
+        rows = await self.trash.lock_historical_files(requested)
+        locked = [row.id for row in rows]
+        live = await self.trash.live_history_ids(locked)
+        busy = {file_id for file_id in locked if file_id not in live}
+        busy |= await self.trash.active_job_file_ids(locked)
+        busy |= await self.trash.basket_history_ids(locked)
+        ids = [row.id for row in rows if row.id not in busy]
+        # Rows that still exist but were left alone; a row already gone (an
+        # earlier attempt removed it) is not a skip.
+        skipped = len(await self.trash.existing_file_ids(requested)) - len(ids)
+        if not ids:
+            return TrashPurgePlan(
+                deleted_entries=0,
+                deleted_files=0,
+                remaining_entries=0,
+                skipped_files=skipped,
+            )
+        objects = await self.trash.storage_objects(ids)
+        deleted_bytes = sum(row.size_bytes for row in rows if row.id not in busy)
+        deleted_files = await self.trash.purge_files(ids)
+        still_used = await self.trash.referenced_storage_keys([key for key, _ in objects])
+        await self._bump_index_version()
+        return TrashPurgePlan(
+            deleted_entries=0,
+            deleted_files=deleted_files,
+            remaining_entries=0,
+            objects=sorted(
+                ((key, backend) for key, backend in objects if key not in still_used),
+                key=lambda item: item[0],
+            ),
+            deleted_bytes=deleted_bytes,
+            purged_file_ids=ids,
+            skipped_files=skipped,
         )
 
     async def purge_through(

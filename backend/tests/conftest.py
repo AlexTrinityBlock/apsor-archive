@@ -122,6 +122,8 @@ PRIVATE_TABLES: tuple[str, ...] = (
     "memory",
     "memory_summary",
     "saved_question",
+    "storage_cleanup_notice",
+    "storage_cleanup_tombstone",
     "trash_entry",
     "user_profile_card",
 )
@@ -142,6 +144,10 @@ ADMIN_MANAGED_PRIVATE_TABLES: tuple[str, ...] = (
 )
 # Append-only audit: root reads and inserts under the companion admin scope.
 AUDIT_TABLES: tuple[str, ...] = ("companion_admin_access_log",)
+# Root-only tables: no read-all, no owner; every command requires
+# ``app.user_role = 'root'`` (``{table}_root``). The storage cleanup run
+# ledger holds per-account counts only, never archive content.
+ROOT_ONLY_TABLES: tuple[str, ...] = ("storage_cleanup_run",)
 # ``companion`` is owner-only plus a root read policy for custom companion names.
 COMPANION_ADMIN_READ_TABLES: tuple[str, ...] = ("companion", "companion_preference")
 # Archive tables a share recipient may read, SELECT-only, under the
@@ -177,7 +183,14 @@ GLOBAL_TABLES: tuple[str, ...] = (
 AUTH_TABLES: tuple[str, ...] = ("app_user", "user_session")
 ALEMBIC_TABLE = "alembic_version"
 APPLICATION_TABLES = frozenset(
-    (*PRIVATE_TABLES, *ADMIN_MANAGED_PRIVATE_TABLES, *AUDIT_TABLES, *GLOBAL_TABLES, *AUTH_TABLES)
+    (
+        *PRIVATE_TABLES,
+        *ADMIN_MANAGED_PRIVATE_TABLES,
+        *AUDIT_TABLES,
+        *ROOT_ONLY_TABLES,
+        *GLOBAL_TABLES,
+        *AUTH_TABLES,
+    )
 )
 EXPECTED_TABLES = APPLICATION_TABLES | {ALEMBIC_TABLE}
 
@@ -440,7 +453,13 @@ def _verify_rls_flags(connection: Connection) -> None:
     ).all()
     flags = {name: (enabled, forced) for name, enabled, forced in rows}
 
-    for table in (*PRIVATE_TABLES, *ADMIN_MANAGED_PRIVATE_TABLES, *AUDIT_TABLES, *GLOBAL_TABLES):
+    for table in (
+        *PRIVATE_TABLES,
+        *ADMIN_MANAGED_PRIVATE_TABLES,
+        *AUDIT_TABLES,
+        *ROOT_ONLY_TABLES,
+        *GLOBAL_TABLES,
+    ):
         _require(
             flags.get(table) == (True, True),
             f"{table} must have RLS enabled and forced",
@@ -594,6 +613,21 @@ def _verify_policies(connection: Connection) -> None:
             "app.admin_scope" in check and "'root'" in check,
             f"{table}_root_insert must require root and the companion admin scope",
         )
+
+    for table in ROOT_ONLY_TABLES:
+        policies = {entry["policyname"]: entry for entry in by_table.get(table, [])}
+        _require(
+            set(policies) == {f"{table}_root"},
+            f"{table} must have only the {table}_root policy",
+        )
+        entry = policies[f"{table}_root"]
+        _require(entry["cmd"] == "ALL", f"{table}_root must be FOR ALL")
+        _require(set(entry["roles"]) == {APP_ROLE}, f"{table}_root has the wrong role")
+        for clause in (entry["qual"] or "", entry["with_check"] or ""):
+            _require(
+                "app.user_role" in clause and "'root'" in clause,
+                f"{table}_root must require the root role",
+            )
 
     for table in GLOBAL_TABLES:
         entries = by_table.get(table, [])

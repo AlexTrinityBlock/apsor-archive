@@ -104,6 +104,7 @@ from app.module.knowledge.exception.domain_error import (
     FileStorageUnavailableError,
     FileThumbnailNotFoundError,
     FileTooLargeError,
+    FileVersionCleanedUpError,
     FileVersionConflictError,
     FolderCopyTooLargeError,
     FolderDownloadTooLargeError,
@@ -1667,7 +1668,7 @@ class FileService:
         """Return one file's ready WebP thumbnail bytes and hash."""
         file = await self.file_repository.get_by_id(file_id)
         if file is None:
-            raise FileRecordNotFoundError(file_id)
+            raise await self._missing_file(file_id)
         if self.thumbnail_repository is None:
             raise FileThumbnailNotFoundError(file_id)
         thumbnail = await self.thumbnail_repository.get_ready(file_id)
@@ -2449,10 +2450,16 @@ class FileService:
             )
             raise
 
+    async def _missing_file(self, file_id: int) -> FileRecordNotFoundError:
+        """The not-found error for a file id: says so when a storage cleanup removed it."""
+        if await self.file_repository.is_cleaned_up_version(file_id):
+            return FileVersionCleanedUpError(file_id)
+        return FileRecordNotFoundError(file_id)
+
     async def get_file(self, file_id: int) -> FileSchema:
         file = await self.file_repository.get_by_id(file_id)
         if file is None:
-            raise FileRecordNotFoundError(file_id)
+            raise await self._missing_file(file_id)
         return await self._file_schema(file)
 
     async def read_chunks(
@@ -2475,7 +2482,7 @@ class FileService:
             raise InvalidChunkWindowError("chunk_range must be between 0 and 25.")
         file = await self.file_repository.get_by_id(file_id)
         if file is None:
-            raise FileRecordNotFoundError(file_id)
+            raise await self._missing_file(file_id)
         if file.total_chunks == 0:
             raise InvalidChunkWindowError("This file has no chunks.")
         if chunk > file.total_chunks:
@@ -2751,7 +2758,7 @@ class FileService:
         """
         file = await self.file_repository.get_by_id(file_id)
         if file is None:
-            raise FileRecordNotFoundError(file_id)
+            raise await self._missing_file(file_id)
         if not file.storage_key:
             raise FileContentUnavailableError(file_id)
         return FileOriginal(

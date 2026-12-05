@@ -254,6 +254,11 @@ row-level security on the `apsor_app` role is the database backstop; request
 transactions set `app.user_id` for the duration of one transaction. Auth tables
 deliberately stay outside RLS because login and session lookup happen before a
 user context exists; global config tables are read-all/root-write.
+`storage_cleanup_run` is the one root-only table (the storage cleanup audit
+ledger, readable and writable only by a root transaction); its per-account
+counts and deletions run in each owner's own RLS session, never through a
+widened policy, and leave an owner-only `storage_cleanup_notice` (and a
+`storage_cleanup_tombstone` per pruned version).
 
 - `file`: one row per version. `is_current` and `deleted_at` are soft state;
   ids are never reused. File leaves are not duplicated in the folder table:

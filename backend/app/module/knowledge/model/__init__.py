@@ -55,6 +55,11 @@ from app.module.knowledge.model.provider_config_model import (
 from app.module.knowledge.model.provider_error_notice_model import (
     ProviderErrorNoticeModel,
 )
+from app.module.knowledge.model.storage_cleanup_model import (
+    StorageCleanupNoticeModel,
+    StorageCleanupRunModel,
+    StorageCleanupTombstoneModel,
+)
 from app.module.knowledge.model.summary_model import MemorySummaryModel
 from app.module.knowledge.model.trash_entry_model import TrashEntryModel
 
@@ -101,6 +106,9 @@ __all__ = [
     "MemorySummaryModel",
     "ProviderConfigMixin",
     "ProviderErrorNoticeModel",
+    "StorageCleanupNoticeModel",
+    "StorageCleanupRunModel",
+    "StorageCleanupTombstoneModel",
     "TrashEntryModel",
     "WebFetchProviderConfigModel",
     "WebSearchProviderConfigModel",

@@ -529,6 +529,9 @@ export const chat = {
     tableMoreRows: "More rows",
     tableMoreColumns: "More columns",
     version: "Version {version}",
+    cleanedUp: "This version was cleaned up.",
+    cleanedUpTitle: "This version was cleaned up",
+    cleanedUpBody: "An administrator removed old versions to free space. The current file may still be in your library.",
     frame: {
       groupAria: "Rendered page: {title}",
       loading: "Rendering the page…",

@@ -510,6 +510,9 @@ export const chat = {
     tableMoreRows: "還有更多列",
     tableMoreColumns: "還有更多欄",
     version: "第 {version} 版",
+    cleanedUp: "這個版本已被清理。",
+    cleanedUpTitle: "這個版本已被清理",
+    cleanedUpBody: "管理員為了釋出空間移除了舊版本。目前的檔案可能仍在你的檔案庫中。",
     frame: {
       groupAria: "已呈現的頁面：{title}",
       loading: "正在呈現頁面…",

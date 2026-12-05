@@ -13,6 +13,7 @@ from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.knowledge.model.file_model import FileModel
+from app.module.knowledge.model.storage_cleanup_model import StorageCleanupTombstoneModel
 from app.shared.time import utcnow
 
 
@@ -61,6 +62,14 @@ class FileRepository:
             FileModel.user_id == self.user_id,
         )
         return (await self.session.execute(statement)).scalar_one_or_none()
+
+    async def is_cleaned_up_version(self, file_id: int) -> bool:
+        """Whether a storage cleanup removed this file version (owner's tombstone)."""
+        statement = select(StorageCleanupTombstoneModel.file_id).where(
+            StorageCleanupTombstoneModel.user_id == self.user_id,
+            StorageCleanupTombstoneModel.file_id == file_id,
+        )
+        return (await self.session.execute(statement)).scalar_one_or_none() is not None
 
     async def get_current_by_path(self, path: str) -> FileModel | None:
         statement = select(FileModel).where(

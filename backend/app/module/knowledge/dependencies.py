@@ -14,6 +14,7 @@ read the singleton config rows through the root request context or a
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractAsyncContextManager
 from functools import partial
 from typing import Any, cast
 
@@ -51,6 +52,7 @@ from app.infrastructure.database.session import (
     system_session,
 )
 from app.infrastructure.queue.rabbitmq import RabbitMQJobConsumer, RabbitMQJobNotifier
+from app.module.auth.dependencies import build_auth_service
 from app.module.auth.repository.auth_repository import UserRepository
 from app.module.auth.schema.auth_schema import UserSchema
 from app.module.auth.service.quota_service import AccountQuotaService
@@ -122,6 +124,10 @@ from app.module.knowledge.repository.provider_config_repository import (
     ProviderConfigRepository,
 )
 from app.module.knowledge.repository.stats_repository import StatsRepository
+from app.module.knowledge.repository.storage_cleanup_repository import (
+    StorageCleanupRepository,
+    StorageCleanupRunRepository,
+)
 from app.module.knowledge.repository.summary_repository import SummaryRepository
 from app.module.knowledge.repository.trash_repository import TrashRepository
 from app.module.knowledge.schema.memory_schema import MemoryPool, SummarySchema
@@ -171,6 +177,12 @@ from app.module.knowledge.service.recontextualize_service import (
 from app.module.knowledge.service.related_memory_service import RelatedMemoryService
 from app.module.knowledge.service.search_service import SearchService
 from app.module.knowledge.service.stats_service import StatsService
+from app.module.knowledge.service.storage_cleanup_service import (
+    OwnerScope,
+    StorageCleanupAdminService,
+    StorageCleanupNoticeService,
+    StorageCleanupWorker,
+)
 from app.module.knowledge.service.story_memory_service import StoryMemoryService
 from app.module.knowledge.service.summary_service import SummaryService
 from app.module.knowledge.service.text_edit_service import TextEditService, TextEditTools
@@ -1655,4 +1667,68 @@ def build_file_index_rebuild_worker(state: State, database: Database) -> FileInd
         queue=FileIndexJobQueue,
         cache=cast(CacheProtocol, state.cache),
         max_chunks_per_file=settings.max_chunks_per_file,
+    )
+
+
+def _owner_scope(database: Database) -> OwnerScope:
+    """Open one account's own RLS session (``app.user_id`` and that account's role)."""
+
+    def scope(owner_id: int, role: str) -> AbstractAsyncContextManager[AsyncSession]:
+        return database.user_session(owner_id, role)
+
+    return scope
+
+
+def get_storage_cleanup_admin_service(
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+    user: UserSchema = Depends(require_root),
+) -> StorageCleanupAdminService:
+    """Root's storage cleanup: counts in each owner's session, runs in the root session."""
+    state = request.app.state
+    database = cast(Database, state.db)
+    remote_address = request.client.host if request.client else "unknown"
+
+    async def verify_password(password: str) -> None:
+        await build_auth_service(session, cast(Settings, state.settings)).verify_root_password(
+            user.user_id,
+            password,
+            remote_address=remote_address,
+            purpose="storage-cleanup",
+        )
+
+    return StorageCleanupAdminService(
+        actor_user_id=user.user_id,
+        actor_username=user.username,
+        runs=StorageCleanupRunRepository(session),
+        owner_scope=_owner_scope(database),
+        owner_repository=StorageCleanupRepository,
+        verify_password=verify_password,
+    )
+
+
+def get_storage_cleanup_notice_service(
+    session: AsyncSession = Depends(get_db_session),
+    user: UserSchema = Depends(require_authenticated),
+) -> StorageCleanupNoticeService:
+    """The signed-in account's own cleanup notices."""
+    return StorageCleanupNoticeService(
+        repository=StorageCleanupRepository(session, user.user_id),
+    )
+
+
+def build_storage_cleanup_worker(state: State, database: Database) -> StorageCleanupWorker:
+    """Compose the worker-only storage cleanup loop.
+
+    Runs are claimed and updated in a root ``system_session``; every count and
+    deletion runs in the affected owner's ``user_session`` through the paper
+    basket's purge path. The maintenance session is never used.
+    """
+    return StorageCleanupWorker(
+        system_scope=database.system_session,
+        owner_scope=_owner_scope(database),
+        runs=StorageCleanupRunRepository,
+        owner_repository=StorageCleanupRepository,
+        trash=lambda session, owner_id: build_trash_service(state, session, user_id=owner_id),
+        storage=cast(FileStorageProtocol, state.storage),
     )

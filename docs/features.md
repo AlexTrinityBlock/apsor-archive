@@ -601,6 +601,45 @@ Errors: `404 trash_entry_not_found`, `404 trash_file_not_found`,
 the empty confirmation was open), and `422 invalid_trash_request`; moving the
 archive root returns `422 invalid_path`.
 
+### Storage cleanup (root)
+
+The root account's **Storage cleanup** page frees space across accounts without
+seeing what is removed. It lists, per account, the paper basket (entries, files,
+bytes) and the old non-current versions (count, bytes); names, paths, and
+content never appear. Two actions, each for all accounts or one account:
+
+- **Empty paper baskets**: delete forever the entries set aside more than N days
+  ago (N = 0 means everything up to the preview), with every version of their files.
+- **Prune old versions**: keep each live file's current version and its newest K
+  old versions (default 0), optionally only versions replaced more than N days
+  ago. Rows, derived chunks, and original bytes are removed; current versions,
+  basket items, and story memories are never touched.
+
+Preview first: the run repeats the preview's options and its cutoff time, needs
+the root password again, is refused if it would now remove more items than the
+preview showed, removes only what it counted when it started, and is carried
+out by the worker with live progress. A version whose file moved to the paper
+basket meanwhile, or that is also a basket file's history, is skipped.
+Every run stays in the cleanup history. Each affected account sees a notice on
+its paper basket page; a chat card that names a removed version says "This
+version was cleaned up".
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/v1/admin/storage-cleanup/usage` | Per-account counts and bytes |
+| `POST` | `/api/v1/admin/storage-cleanup/preview` | What a cleanup would remove, per account |
+| `POST` | `/api/v1/admin/storage-cleanup/runs` | Start a run (`password`, `confirm`, the preview's `as_of` and `expected_items`) |
+| `GET` | `/api/v1/admin/storage-cleanup/runs` | Cleanup history |
+| `GET` | `/api/v1/admin/storage-cleanup/runs/{run_id}` | One run's progress and result |
+| `GET` | `/api/v1/trash/cleanup-notices` | The caller's cleanup notices |
+| `POST` | `/api/v1/trash/cleanup-notices/{notice_id}/dismiss` | Hide one notice |
+
+Errors: `400 admin_password_invalid`, `409 storage_cleanup_active`,
+`409 storage_cleanup_preview_expired`, `409 storage_cleanup_preview_changed`, `404 storage_cleanup_account_not_found`,
+`404 storage_cleanup_run_not_found`, `404 storage_cleanup_notice_not_found`, and
+`422 invalid_storage_cleanup`. A file read of a pruned version answers
+`404 file_version_cleaned_up`.
+
 ### Agent conversations
 
 `/api/v1/agent` is a persistent, Pi-shaped multi-turn archive agent. The term

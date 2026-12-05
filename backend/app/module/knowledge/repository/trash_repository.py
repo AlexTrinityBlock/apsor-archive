@@ -461,6 +461,85 @@ class TrashRepository:
         )
         return int((await self.session.execute(statement)).scalar_one())
 
+    async def total_size(self, file_ids: Sequence[int]) -> int:
+        """Sum of ``size_bytes`` over the given rows."""
+        if not file_ids:
+            return 0
+        statement = select(func.coalesce(func.sum(FileModel.size_bytes), 0)).where(
+            FileModel.user_id == self.user_id,
+            FileModel.id.in_(list(file_ids)),
+        )
+        return int((await self.session.execute(statement)).scalar_one())
+
+    async def lock_historical_files(self, file_ids: Sequence[int]) -> list[FileModel]:
+        """Lock the given rows that are still historical versions of a live file.
+
+        A row qualifies only while it is not current, not deleted, and not in
+        the paper basket; anything else is left out and never purged here.
+        """
+        if not file_ids:
+            return []
+        statement = (
+            select(FileModel)
+            .where(
+                FileModel.user_id == self.user_id,
+                FileModel.id.in_(list(file_ids)),
+                FileModel.is_current.is_(False),
+                FileModel.deleted_at.is_(None),
+                FileModel.trash_entry_id.is_(None),
+            )
+            .order_by(FileModel.id)
+            .with_for_update()
+        )
+        return list((await self.session.execute(statement)).scalars().all())
+
+    async def existing_file_ids(self, file_ids: Sequence[int]) -> set[int]:
+        """The given ids that still have a file row."""
+        if not file_ids:
+            return set()
+        statement = select(FileModel.id).where(
+            FileModel.user_id == self.user_id,
+            FileModel.id.in_(list(file_ids)),
+        )
+        return {int(value) for value in (await self.session.execute(statement)).scalars().all()}
+
+    async def live_history_ids(self, file_ids: Sequence[int]) -> set[int]:
+        """The given rows that are still the history of a live current file."""
+        if not file_ids:
+            return set()
+        live = self._ancestors(
+            and_(FileModel.is_current.is_(True), FileModel.deleted_at.is_(None)),
+            "live_history",
+        )
+        statement = select(live.c.id).where(live.c.id.in_(list(file_ids)))
+        return {int(value) for value in (await self.session.execute(statement)).scalars().all()}
+
+    async def basket_history_ids(self, file_ids: Sequence[int]) -> set[int]:
+        """The given rows that are the history of a file in the paper basket."""
+        if not file_ids:
+            return set()
+        basket = self._ancestors(FileModel.trash_entry_id.is_not(None), "basket_history")
+        statement = select(basket.c.id).where(basket.c.id.in_(list(file_ids)))
+        return {int(value) for value in (await self.session.execute(statement)).scalars().all()}
+
+    async def active_job_file_ids(self, file_ids: Sequence[int]) -> set[int]:
+        """The given rows an active ingestion job reads or writes."""
+        if not file_ids:
+            return set()
+        ids = list(file_ids)
+        statement = select(FileIngestJobModel.file_id, FileIngestJobModel.source_file_id).where(
+            FileIngestJobModel.user_id == self.user_id,
+            FileIngestJobModel.status.in_(INGEST_ACTIVE_STATUSES),
+            or_(
+                FileIngestJobModel.file_id.in_(ids),
+                FileIngestJobModel.source_file_id.in_(ids),
+            ),
+        )
+        busy: set[int] = set()
+        for file_id, source_id in (await self.session.execute(statement)).all():
+            busy.update(value for value in (file_id, source_id) if value is not None)
+        return busy & set(ids)
+
     async def purge_files(self, file_ids: Sequence[int]) -> int:
         """Delete the rows and everything derived from them; return the row count.
 

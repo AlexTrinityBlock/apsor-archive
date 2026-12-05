@@ -4,6 +4,7 @@ from app.module.auth.exception.domain_error import (
     AccountDisabledError,
     AccountNotFoundError,
     AccountNotImpersonatableError,
+    AdminPasswordInvalidError,
     AuthenticationRequiredError,
     AvatarNotFoundError,
     AvatarStorageError,
@@ -38,6 +39,7 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(AuthenticationRequiredError, 401, "authentication_required")
     ExceptionRegistry.register(InvalidCredentialsError, 401, "invalid_credentials")
     ExceptionRegistry.register(CurrentPasswordInvalidError, 400, "current_password_invalid")
+    ExceptionRegistry.register(AdminPasswordInvalidError, 400, "admin_password_invalid")
     ExceptionRegistry.register(AccountDisabledError, 403, "account_disabled")
     ExceptionRegistry.register(PasswordChangeRequiredError, 403, "password_change_required")
     ExceptionRegistry.register(ForbiddenError, 403, "forbidden")

@@ -11772,6 +11772,654 @@
         "title": "StopImpersonationSchema",
         "type": "object"
       },
+      "StorageAccountUsageSchema": {
+        "description": "One account's reclaimable storage, as counts and bytes.",
+        "properties": {
+          "basket_bytes": {
+            "title": "Basket Bytes",
+            "type": "integer"
+          },
+          "basket_entries": {
+            "title": "Basket Entries",
+            "type": "integer"
+          },
+          "basket_files": {
+            "description": "Every version of every file in the basket entries.",
+            "title": "Basket Files",
+            "type": "integer"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "old_version_bytes": {
+            "title": "Old Version Bytes",
+            "type": "integer"
+          },
+          "old_versions": {
+            "description": "Historical (non-current, not deleted) versions of live files.",
+            "title": "Old Versions",
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "root",
+              "user"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "display_name",
+          "role",
+          "is_active",
+          "basket_entries",
+          "basket_files",
+          "basket_bytes",
+          "old_versions",
+          "old_version_bytes"
+        ],
+        "title": "StorageAccountUsageSchema",
+        "type": "object"
+      },
+      "StorageCleanupAccountCountsSchema": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "items",
+          "files",
+          "bytes"
+        ],
+        "title": "StorageCleanupAccountCountsSchema",
+        "type": "object"
+      },
+      "StorageCleanupAccountResultSchema": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "done": {
+            "default": false,
+            "title": "Done",
+            "type": "boolean"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          },
+          "skipped": {
+            "default": 0,
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "items",
+          "files",
+          "bytes"
+        ],
+        "title": "StorageCleanupAccountResultSchema",
+        "type": "object"
+      },
+      "StorageCleanupNoticeListSchema": {
+        "properties": {
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/StorageCleanupNoticeSchema"
+            },
+            "title": "Notices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "notices"
+        ],
+        "title": "StorageCleanupNoticeListSchema",
+        "type": "object"
+      },
+      "StorageCleanupNoticeSchema": {
+        "description": "What an administrator's cleanup removed from this account.",
+        "properties": {
+          "action": {
+            "enum": [
+              "empty_basket",
+              "prune_versions"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "items",
+          "files",
+          "bytes",
+          "created_at"
+        ],
+        "title": "StorageCleanupNoticeSchema",
+        "type": "object"
+      },
+      "StorageCleanupPreviewRequestSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "empty_basket",
+              "prune_versions"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recompute an earlier preview at the same moment; defaults to now.",
+            "title": "As Of"
+          },
+          "keep_versions": {
+            "default": 0,
+            "description": "prune_versions only: historical versions kept per file.",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Keep Versions",
+            "type": "integer"
+          },
+          "older_than_days": {
+            "default": 0,
+            "maximum": 36500.0,
+            "minimum": 0.0,
+            "title": "Older Than Days",
+            "type": "integer"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NULL means every account.",
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "StorageCleanupPreviewRequestSchema",
+        "type": "object"
+      },
+      "StorageCleanupPreviewSchema": {
+        "description": "What a run with these options would remove, per account.",
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/StorageCleanupAccountCountsSchema"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "action": {
+            "enum": [
+              "empty_basket",
+              "prune_versions"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "as_of": {
+            "description": "Pass back unchanged to run exactly this preview.",
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "cutoff_at": {
+            "format": "date-time",
+            "title": "Cutoff At",
+            "type": "string"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          },
+          "keep_versions": {
+            "title": "Keep Versions",
+            "type": "integer"
+          },
+          "older_than_days": {
+            "title": "Older Than Days",
+            "type": "integer"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "action",
+          "user_id",
+          "older_than_days",
+          "keep_versions",
+          "as_of",
+          "cutoff_at",
+          "accounts",
+          "items",
+          "files",
+          "bytes"
+        ],
+        "title": "StorageCleanupPreviewSchema",
+        "type": "object"
+      },
+      "StorageCleanupRunListSchema": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/StorageCleanupRunSchema"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "title": "StorageCleanupRunListSchema",
+        "type": "object"
+      },
+      "StorageCleanupRunRequestSchema": {
+        "additionalProperties": false,
+        "description": "Run a previewed cleanup; requires the root password and a confirmation.",
+        "properties": {
+          "action": {
+            "enum": [
+              "empty_basket",
+              "prune_versions"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "confirm": {
+            "const": true,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "expected_items": {
+            "description": "The preview's item total; a run that would remove more is refused.",
+            "minimum": 0.0,
+            "title": "Expected Items",
+            "type": "integer"
+          },
+          "keep_versions": {
+            "default": 0,
+            "description": "prune_versions only: historical versions kept per file.",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Keep Versions",
+            "type": "integer"
+          },
+          "older_than_days": {
+            "default": 0,
+            "maximum": 36500.0,
+            "minimum": 0.0,
+            "title": "Older Than Days",
+            "type": "integer"
+          },
+          "password": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NULL means every account.",
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "action",
+          "as_of",
+          "expected_items",
+          "password",
+          "confirm"
+        ],
+        "title": "StorageCleanupRunRequestSchema",
+        "type": "object"
+      },
+      "StorageCleanupRunSchema": {
+        "description": "One cleanup run: its options, progress, and audit record.",
+        "properties": {
+          "accounts_done": {
+            "title": "Accounts Done",
+            "type": "integer"
+          },
+          "accounts_total": {
+            "title": "Accounts Total",
+            "type": "integer"
+          },
+          "action": {
+            "enum": [
+              "empty_basket",
+              "prune_versions"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "bytes_deleted": {
+            "title": "Bytes Deleted",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "cutoff_at": {
+            "format": "date-time",
+            "title": "Cutoff At",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "files_deleted": {
+            "title": "Files Deleted",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "items_deleted": {
+            "title": "Items Deleted",
+            "type": "integer"
+          },
+          "items_skipped": {
+            "title": "Items Skipped",
+            "type": "integer"
+          },
+          "keep_versions": {
+            "title": "Keep Versions",
+            "type": "integer"
+          },
+          "older_than_days": {
+            "title": "Older Than Days",
+            "type": "integer"
+          },
+          "preview": {
+            "items": {
+              "$ref": "#/components/schemas/StorageCleanupAccountCountsSchema"
+            },
+            "title": "Preview",
+            "type": "array"
+          },
+          "requested_by_user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By User Id"
+          },
+          "requested_by_username": {
+            "title": "Requested By Username",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/StorageCleanupAccountResultSchema"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target_user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target User Id"
+          },
+          "target_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Username"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "status",
+          "target_user_id",
+          "target_username",
+          "older_than_days",
+          "keep_versions",
+          "as_of",
+          "cutoff_at",
+          "requested_by_user_id",
+          "requested_by_username",
+          "accounts_total",
+          "accounts_done",
+          "items_deleted",
+          "files_deleted",
+          "bytes_deleted",
+          "items_skipped",
+          "error_code",
+          "preview",
+          "results",
+          "created_at",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "StorageCleanupRunSchema",
+        "type": "object"
+      },
+      "StorageUsageSchema": {
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/StorageAccountUsageSchema"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "basket_bytes": {
+            "title": "Basket Bytes",
+            "type": "integer"
+          },
+          "basket_entries": {
+            "title": "Basket Entries",
+            "type": "integer"
+          },
+          "old_version_bytes": {
+            "title": "Old Version Bytes",
+            "type": "integer"
+          },
+          "old_versions": {
+            "title": "Old Versions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accounts",
+          "basket_entries",
+          "basket_bytes",
+          "old_versions",
+          "old_version_bytes"
+        ],
+        "title": "StorageUsageSchema",
+        "type": "object"
+      },
       "StoryMemoryAdminCreateSchema": {
         "additionalProperties": false,
         "description": "Add one story memory to one librarian in one language.",
@@ -16359,6 +17007,175 @@
         "summary": "Delete Mcp Lan Host",
         "tags": [
           "mcp"
+        ]
+      }
+    },
+    "/api/v1/admin/storage-cleanup/preview": {
+      "post": {
+        "description": "What a cleanup with these options would remove, per account; removes nothing.",
+        "operationId": "previewStorageCleanup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageCleanupPreviewRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCleanupPreviewSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Storage Cleanup",
+        "tags": [
+          "storage-cleanup"
+        ]
+      }
+    },
+    "/api/v1/admin/storage-cleanup/runs": {
+      "get": {
+        "description": "The newest cleanup runs: the audit history.",
+        "operationId": "listStorageCleanupRuns",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCleanupRunListSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Storage Cleanup Runs",
+        "tags": [
+          "storage-cleanup"
+        ]
+      },
+      "post": {
+        "description": "Queue a previewed cleanup; needs the root password and ``confirm: true``.",
+        "operationId": "startStorageCleanup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageCleanupRunRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCleanupRunSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Storage Cleanup",
+        "tags": [
+          "storage-cleanup"
+        ]
+      }
+    },
+    "/api/v1/admin/storage-cleanup/runs/{run_id}": {
+      "get": {
+        "description": "One run's progress and per-account result.",
+        "operationId": "getStorageCleanupRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCleanupRunSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Storage Cleanup Run",
+        "tags": [
+          "storage-cleanup"
+        ]
+      }
+    },
+    "/api/v1/admin/storage-cleanup/usage": {
+      "get": {
+        "description": "Per-account paper basket and old-version totals (counts and bytes only).",
+        "operationId": "getStorageUsage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageUsageSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Storage Usage",
+        "tags": [
+          "storage-cleanup"
         ]
       }
     },
@@ -24081,6 +24898,64 @@
           }
         },
         "summary": "List Trash",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/cleanup-notices": {
+      "get": {
+        "description": "What an administrator's storage cleanup removed from this account.",
+        "operationId": "listStorageCleanupNotices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCleanupNoticeListSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Storage Cleanup Notices",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/cleanup-notices/{notice_id}/dismiss": {
+      "post": {
+        "description": "Hide one cleanup notice for this account.",
+        "operationId": "dismissStorageCleanupNotice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notice_id",
+            "required": true,
+            "schema": {
+              "title": "Notice Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Storage Cleanup Notice",
         "tags": [
           "trash"
         ]

@@ -103,6 +103,12 @@ const NAV_SECTIONS: readonly NavSection[] = [
         icon: "users",
         rootOnly: true,
       },
+      {
+        to: "/storage-cleanup",
+        labelKey: "core.nav.storageCleanup",
+        icon: "database",
+        rootOnly: true,
+      },
       { to: "/about", labelKey: "core.nav.about", icon: "method" },
     ],
   },

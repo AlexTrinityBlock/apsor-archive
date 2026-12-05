@@ -17,6 +17,7 @@ import {
 import type { TrashSearchHitSchema } from "../generated-apis-types/schemas";
 import { useI18n } from "../i18n";
 import { formatBytes } from "../../lib/format";
+import { CleanupNotices } from "./component/CleanupNotices";
 import { EmptyBasketDialog } from "./component/EmptyBasketDialog";
 import {
   TrashEntryRow,
@@ -105,6 +106,8 @@ export function TrashPage() {
           ) : undefined
         }
       />
+
+      <CleanupNotices />
 
       {showBasket ? (
         <>
