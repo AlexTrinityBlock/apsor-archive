@@ -206,7 +206,7 @@ agent_entry ──────┘  (source_kind = history)
 ```
 
 下列私人典藏資料表帶有 `user_id bigint NOT NULL`。例外是全域設定資料表
-（`agent_config`、`ingest_config`、`system_prompt_section` 與四張供應商
+（`agent_config`、`ingest_config`、`system_prompt_section`、`mcp_lan_host` 與四張供應商
 資料表），它們是共用的部署設定，以及驗證資料表（`app_user`、
 `user_session`），它們保存的是身分而非典藏內容。私人資料表中的父／子
 連結使用複合 `(id, user_id)` 外鍵，因此資料列無法指向另一個帳號的系譜。
@@ -256,6 +256,14 @@ agent_entry ──────┘  (source_kind = history)
 - `agent_approval`：針對需要確認的寫入，保存可持久化的待處理／已核准／
   已拒絕／已過期人工決定，附經驗證的引數、安全預覽，以及用來恢復等待中
   執行的迴圈快照。
+- `mcp_server` / `mcp_server_tool`：帳號的遠端 MCP 伺服器及每台伺服器列出的
+  工具。伺服器資料列保存網址、加密的標頭對照表、標頭名稱、金鑰提示、協商出的
+  協定世代與版本、最近的測試結果，以及伺服器自己的 `instructions`（只顯示給
+  擁有者，絕不傳給模型）。工具資料列保存定義、其 SHA-256 `definition_hash`、
+  `approved_hash`、擁有者設定的 `permission`（`allow`/`ask`/`off`）與 `state`
+  （`active` 或 `pending`），並透過複合鍵 `(server_id, user_id)` 參照所屬伺服器。
+  兩者在 RLS 下都只有擁有者可見。`mcp_lan_host` 是全域、由 root 寫入的家用網路
+  允許清單。
 - `agent_config`：一列（`id=1`），帶有代理迴圈與設定 API 使用的經驗證
   執行階段限制，包含壓縮範本與輸出上限，以及升級開關。
 - `saved_question`：帳號的問答庫。`question` 由使用者撰寫；`answer`、

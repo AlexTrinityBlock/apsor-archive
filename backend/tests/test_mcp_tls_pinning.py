@@ -1,0 +1,120 @@
+"""The pinned transport connects to the vetted IP but verifies TLS by name.
+
+A local TLS server on 127.0.0.1 presents a self-signed certificate for
+``mcp.example.com``. Pinning that name to 127.0.0.1 must still send SNI
+``mcp.example.com``, a ``Host: mcp.example.com`` header, and verify the
+certificate against the name; pinning another name to the same address must
+fail certificate verification. Nothing leaves the machine.
+"""
+
+import asyncio
+import datetime
+import ipaddress
+import ssl
+from pathlib import Path
+
+import httpcore
+import httpx
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+
+from app.infrastructure.mcp.http_client import _map_transport_error
+from app.infrastructure.mcp.net_guard import PinnedNetworkBackend, PinnedTransport
+from app.module.mcp.exception.domain_error import McpTlsError
+
+HOST = "mcp.example.com"
+LOOPBACK = ipaddress.ip_address("127.0.0.1")
+
+
+def _certificate(tmp_path: Path) -> tuple[Path, Path]:
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, HOST)])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(HOST)]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    cert_path = tmp_path / "cert.pem"
+    key_path = tmp_path / "key.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return cert_path, key_path
+
+
+async def _exchange(tmp_path: Path, url_host: str) -> tuple[list[str], list[str], int | None]:
+    cert_path, key_path = _certificate(tmp_path)
+    server_context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    server_context.load_cert_chain(cert_path, key_path)
+    sni_seen: list[str] = []
+    hosts_seen: list[str] = []
+    server_context.sni_callback = lambda _sock, name, _ctx: sni_seen.append(name or "")
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            head = await reader.readuntil(b"\r\n\r\n")
+        except (asyncio.IncompleteReadError, ConnectionError):
+            writer.close()
+            return
+        for line in head.decode("latin-1").split("\r\n"):
+            if line.lower().startswith("host:"):
+                hosts_seen.append(line.split(":", 1)[1].strip())
+        body = b'{"ok":true}'
+        writer.write(
+            b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n"
+            + f"content-length: {len(body)}\r\nconnection: close\r\n\r\n".encode()
+            + body
+        )
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0, ssl=server_context)
+    port = server.sockets[0].getsockname()[1]
+    client_context = ssl.create_default_context(cafile=str(cert_path))
+    status: int | None = None
+    try:
+        transport = PinnedTransport(url_host, LOOPBACK, client_context)
+        async with httpx.AsyncClient(transport=transport, trust_env=False) as client:
+            response = await client.get(f"https://{url_host}:{port}/mcp")
+            status = response.status_code
+    finally:
+        server.close()
+        await server.wait_closed()
+    return sni_seen, hosts_seen, status
+
+
+def test_pinned_connection_keeps_sni_and_certificate_checks(tmp_path: Path) -> None:
+    sni, hosts, status = asyncio.run(_exchange(tmp_path, HOST))
+    assert status == 200
+    assert sni == [HOST]
+    assert hosts and hosts[0].startswith(HOST)
+
+
+def test_certificate_for_another_name_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(httpx.ConnectError) as caught:
+        asyncio.run(_exchange(tmp_path, "other.example.com"))
+    assert isinstance(_map_transport_error(caught.value), McpTlsError)
+
+
+def test_backend_refuses_unvetted_hosts() -> None:
+    backend = PinnedNetworkBackend(HOST, LOOPBACK)
+    with pytest.raises(httpcore.ConnectError):
+        asyncio.run(backend.connect_tcp("evil.example.com", 443))
+    with pytest.raises(httpcore.ConnectError):
+        asyncio.run(backend.connect_unix_socket("/tmp/socket"))

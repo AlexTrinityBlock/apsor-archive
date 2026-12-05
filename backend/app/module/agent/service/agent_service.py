@@ -45,6 +45,7 @@ from app.module.agent.domain.agent_domain import (
 )
 from app.module.agent.domain.agent_status_domain import (
     REASON_NO_LIBRARIAN,
+    REASON_NO_MCP_SERVER,
     REASON_NO_PROVIDER,
     REASON_NOT_ALLOWED,
     AgentStatus,
@@ -111,6 +112,7 @@ from app.module.agent.domain.summary_parts_domain import build_model_compaction_
 from app.module.agent.domain.system_entry_domain import build_system_data, build_system_model
 from app.module.agent.domain.time_context_domain import current_time_block, resolve_timezone
 from app.module.agent.domain.tool_catalog import (
+    MCP_TOOL_NAMES,
     PROMPT_VERSION,
     TOOLS_VERSION,
     display_arguments,
@@ -1123,6 +1125,35 @@ class AgentService:
         self._unavailable_tools[run_id] = unavailable
         return unavailable
 
+    async def _unavailable_mcp_reasons(self, run_id: int) -> dict[str, str]:
+        """Withhold mcp_tools and mcp_call while no MCP server is usable, once per run.
+
+        The account's MCP Library is read in a short session; a lookup
+        failure withholds them too, so the model is never offered a tool that
+        can only fail.
+        """
+        cache: dict[int, dict[str, str]] = self.__dict__.setdefault("_mcp_unavailable", {})
+        cached = cache.get(run_id)
+        if cached is not None:
+            return cached
+        registry = getattr(self, "tool_registry", None)
+        if registry is None:
+            # A bare test service has no tool layer to ask.
+            return {}
+        available = getattr(registry, "mcp_available", None)
+        usable = bool(available is not None and await available())
+        reasons = (
+            {} if usable else {name: REASON_NO_MCP_SERVER for name in sorted(MCP_TOOL_NAMES)}
+        )
+        cache[run_id] = reasons
+        return reasons
+
+    async def _call_needs_approval(self, call: ChatToolCall) -> bool:
+        check = getattr(self.tool_registry, "call_needs_approval", None)
+        if check is None:
+            return bool(self.tool_registry.requires_confirmation(call.name, call.arguments))
+        return bool(await check(call.name, call.arguments))
+
     async def _offered_tools_only(
         self,
         context: ProviderContext,
@@ -1134,6 +1165,7 @@ class AgentService:
         withheld, each with its reason, for the trailing status block.
         """
         reasons = dict(await self._unavailable_tool_reasons(run_id))
+        reasons.update(await self._unavailable_mcp_reasons(run_id))
         # A run that never resolved its speaker (or a bare test service) falls
         # back to the frozen persona in the context.
         active = getattr(self, "_companion_active", None)
@@ -2058,8 +2090,14 @@ class AgentService:
                         continue
                     if plot_title is not None:
                         batch_plot_titles.add(plot_title)
-                    if self.tool_registry.requires_confirmation(call.name, call.arguments):
-                        if self.config.save_memory_requires_approval:
+                    if await self._call_needs_approval(call):
+                        # An MCP call that needs approval always waits for the
+                        # person; save_memory_requires_approval only governs
+                        # memory writes.
+                        if (
+                            call.name == MCP_CALL_TOOL
+                            or self.config.save_memory_requires_approval
+                        ):
                             validated, validation_error = self.tool_registry.validate_arguments(
                                 call.name,
                                 call.arguments,
@@ -3520,6 +3558,9 @@ def _transcript_from_rows(rows: list[AgentEntryModel]) -> list[TranscriptEntry]:
 
 
 COMPANION_MEMORY_TOOL = "recall_my_memories"
+MCP_CALL_TOOL = "mcp_call"
+# The approval card shows the whole call; a larger argument object is cut here.
+MCP_PREVIEW_ARGUMENT_CHARS = 16_000
 
 
 def _has_companion_persona(context: ProviderContext) -> bool:
@@ -4148,11 +4189,34 @@ def _planned_outcomes(
     return outcomes
 
 
+def _mcp_approval_preview(arguments: dict[str, Any]) -> dict[str, Any]:
+    """The MCP approval card shows the server, the tool, and every argument."""
+    raw = arguments.get("arguments")
+    call_arguments = raw if isinstance(raw, dict) else {}
+    rendered = json.dumps(call_arguments, ensure_ascii=False, indent=2, sort_keys=True)
+    server = arguments.get("server")
+    tool = arguments.get("tool")
+    return {
+        "tool": MCP_CALL_TOOL,
+        "mode": "mcp_call",
+        "server": server if isinstance(server, str) else "",
+        "mcp_tool": tool if isinstance(tool, str) else "",
+        "arguments_json": rendered[:MCP_PREVIEW_ARGUMENT_CHARS],
+        "arguments_truncated": len(rendered) > MCP_PREVIEW_ARGUMENT_CHARS,
+        "risk": (
+            "Approving sends these arguments to the remote MCP server and runs the "
+            "tool there. Rejecting sends nothing."
+        ),
+    }
+
+
 def _approval_preview(
     tool_name: str,
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
     """Build a bounded, human-readable preview for the approval card."""
+    if tool_name == MCP_CALL_TOOL:
+        return _mcp_approval_preview(arguments)
     raw_content = arguments.get("content")
     content = raw_content if isinstance(raw_content, str) else ""
     raw_supersedes = arguments.get("supersedes")
@@ -4205,6 +4269,8 @@ def _approval_required_event(approval: AgentApprovalSchema) -> AgentStreamEvent:
 
 
 def _rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:
+    if tool_name == MCP_CALL_TOOL:
+        return _mcp_rejection_outcome(approval_id)
     detail = "The user rejected the proposed memory action. No memory was saved or deprecated."
     return ToolOutcome(
         content=f"<error{attributes({'code': 'memory_rejected'})}>{xml_text(detail)}</error>",
@@ -4217,6 +4283,23 @@ def _rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:
         },
         status="error",
         error_code="memory_rejected",
+    )
+
+
+def _mcp_rejection_outcome(approval_id: int) -> ToolOutcome:
+    detail = "The user declined this MCP tool call. Nothing was sent to the server."
+    code = "mcp_call_rejected"
+    return ToolOutcome(
+        content=f"<error{attributes({'code': code})}>{xml_text(detail)}</error>",
+        data={
+            "tool": MCP_CALL_TOOL,
+            "status": "error",
+            "error_code": code,
+            "detail": detail,
+            "approval_id": approval_id,
+        },
+        status="error",
+        error_code=code,
     )
 
 

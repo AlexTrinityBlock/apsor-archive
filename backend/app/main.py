@@ -50,6 +50,9 @@ from app.module.knowledge.router.health_router import router as health_router
 from app.module.knowledge.router.ingest_progress_router import (
     router as ingest_progress_router,
 )
+from app.module.mcp.exception.handler import register_exceptions as register_mcp_exceptions
+from app.module.mcp.router import lan_router as mcp_lan_router
+from app.module.mcp.router import router as mcp_router
 from app.module.prompt.exception.handler import register_exceptions as register_prompt_exceptions
 from app.module.prompt.router import router as prompt_router
 from app.module.web_research.exception.handler import (
@@ -129,6 +132,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_web_research_exceptions()
     register_prompt_exceptions()
     register_companion_exceptions()
+    register_mcp_exceptions()
     ExceptionRegistry.setup_app(app)
 
     if resolved_settings.cors_origins:
@@ -240,6 +244,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.include_router(
         companion_admin_router,
+        prefix="/api/v1",
+        dependencies=[Depends(require_root)],
+    )
+    app.include_router(
+        mcp_router,
+        prefix="/api/v1",
+        # A connection test waits on a remote server for up to 20 seconds.
+        # The MCP services open short owner-scoped transactions instead of
+        # holding the request session across that network time.
+        dependencies=[Depends(require_stateless_authenticated)],
+    )
+    app.include_router(
+        mcp_lan_router,
         prefix="/api/v1",
         dependencies=[Depends(require_root)],
     )

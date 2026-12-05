@@ -11,6 +11,7 @@ from app.module.agent import model as agent_model  # noqa: F401
 from app.module.auth import model as auth_model  # noqa: F401
 from app.module.companion import model as companion_model  # noqa: F401
 from app.module.knowledge import model as knowledge_model  # noqa: F401
+from app.module.mcp import model as mcp_model  # noqa: F401
 from app.module.prompt import model as prompt_model  # noqa: F401
 
 config = context.config

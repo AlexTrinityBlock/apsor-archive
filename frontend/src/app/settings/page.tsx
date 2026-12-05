@@ -17,6 +17,7 @@ import { FrequentlyUsedPromptsPanel } from "./component/FrequentlyUsedPromptsPan
 import { IngestRuntimeSection } from "./component/IngestRuntimeSection";
 import { LanguagePanel } from "./component/LanguagePanel";
 import { MaintenancePanel } from "./component/MaintenancePanel";
+import { McpLanPanel } from "./component/McpLanPanel";
 import { ModelSettingsPanel } from "./component/ModelSettingsPanel";
 import { ProviderVaultPanel } from "./component/ProviderVaultPanel";
 import { SearchIndexSection } from "./component/SearchIndexSection";
@@ -43,6 +44,7 @@ const SECTION_PANELS: Record<SettingsSectionId, ComponentType> = {
   "settings-diagnostics": DiagnosticsPanel,
   "settings-agent-runtime": AgentRuntimeSettingsPanel,
   "settings-ingest-runtime": IngestRuntimeSection,
+  "settings-mcp-network": McpLanPanel,
   "settings-maintenance": MaintenancePanel,
   "settings-language": LanguagePanel,
   "settings-appearance": AppearanceSection,

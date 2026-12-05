@@ -1919,6 +1919,15 @@ app/
     schema/                web search and fetch contracts
     exception/             stable web-provider errors
     dependencies.py        runtime-snapshot client factory
+  module/mcp/
+    domain/                config parsing, URL/LAN policy, tool hashing, limits
+    model/                 mcp_server, mcp_server_tool, mcp_lan_host
+    repository/            owner-scoped server/tool rows, LAN allowlist
+    service/               test-before-save, tool review, agent call path
+    router/                /api/v1/mcp servers, /api/v1/admin/mcp/lan-hosts
+    schema/                request/response contracts (header names only)
+    exception/             stable mcp_* errors
+    dependencies.py        composition root + agent-facing factory
 ```
 
 The agent uses scoped `user_session` transactions rather than the request

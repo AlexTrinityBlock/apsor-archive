@@ -7,6 +7,7 @@ export * from './companions/companions';
 export * from './file-index/file-index';
 export * from './files/files';
 export * from './folders/folders';
+export * from './mcp/mcp';
 export * from './memories/memories';
 export * from './model-assignments/model-assignments';
 export * from './prompts/prompts';

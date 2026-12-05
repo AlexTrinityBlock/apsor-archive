@@ -67,6 +67,7 @@ const NAV_SECTIONS: readonly NavSection[] = [
     items: [
       { to: "/chat", labelKey: "core.nav.chat", icon: "chat" },
       { to: "/library", labelKey: "core.nav.library", icon: "library" },
+      { to: "/mcp", labelKey: "core.nav.mcpLibrary", icon: "plug" },
       { to: "/timeline", labelKey: "core.nav.timeline", icon: "timeline" },
       { to: "/search", labelKey: "core.nav.search", icon: "search" },
       {

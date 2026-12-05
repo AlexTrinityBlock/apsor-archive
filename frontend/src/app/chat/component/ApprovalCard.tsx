@@ -150,17 +150,123 @@ function ApprovalDetails({
   );
 }
 
-function ApprovalCard({
-  approval,
-  disabled,
-  archived,
-  onResolve,
-}: {
+interface ApprovalCardProps {
   readonly approval: AgentApprovalSchema;
   readonly disabled: boolean;
   readonly archived: boolean;
   readonly onResolve: (decision: "approve" | "reject") => void;
-}) {
+}
+
+/**
+ * An MCP tool call waiting for the person: the server, the tool, and every
+ * argument that would be sent, shown in full before anything leaves the
+ * archive. Server and tool names come from the server and stay verbatim.
+ */
+function McpApprovalCard({
+  approval,
+  disabled,
+  archived,
+  onResolve,
+}: ApprovalCardProps) {
+  const { t } = useI18n();
+  const preview = isRecord(approval.preview) ? approval.preview : {};
+  const server = stringValue(preview.server) ?? "";
+  const tool = stringValue(preview.mcp_tool) ?? "";
+  const argumentsJson = stringValue(preview.arguments_json) ?? "{}";
+  const truncated = preview.arguments_truncated === true;
+  const empty = argumentsJson.trim() === "{}";
+  const blocked = disabled || archived;
+  return (
+    <article
+      className="chat-result chat-tool-step chat-approval chat-approval--mcp"
+      role="group"
+      aria-label={t("chat.approval.mcp.aria")}
+    >
+      <header className="chat-result__head chat-tool-step__head">
+        <span className="chat-result__mark" aria-hidden="true">
+          <Icon name="plug" size={15} />
+        </span>
+        <div className="chat-result__heading">
+          <p className="eyebrow">{t("chat.approval.mcp.eyebrow")}</p>
+          <h3>{t("chat.approval.mcp.title")}</h3>
+        </div>
+        <span className="chat-tool-step__badges">
+          <Badge tone="ochre">{t("chat.approval.pending")}</Badge>
+        </span>
+      </header>
+      <dl className="chat-approval__meta chat-approval__meta--mcp">
+        <div>
+          <dt>{t("chat.approval.mcp.server")}</dt>
+          <dd>
+            <code>{server}</code>
+          </dd>
+        </div>
+        <div>
+          <dt>{t("chat.approval.mcp.tool")}</dt>
+          <dd>
+            <code>{tool}</code>
+          </dd>
+        </div>
+      </dl>
+      <p className="chat-approval__label">{t("chat.approval.mcp.arguments")}</p>
+      {empty ? (
+        <p className="chat-approval__count">{t("chat.approval.mcp.noArguments")}</p>
+      ) : (
+        <pre className="chat-approval__arguments" tabIndex={0}>
+          {argumentsJson}
+        </pre>
+      )}
+      {truncated ? (
+        <p className="chat-approval__count">{t("chat.approval.mcp.truncated")}</p>
+      ) : null}
+      <p className="chat-approval__risk">
+        <Icon name="info" size={14} />
+        {t("chat.approval.mcp.risk")}
+      </p>
+      {archived ? (
+        <p className="chat-approval__notice" role="status">
+          {t("chat.approval.archived")}
+        </p>
+      ) : null}
+      <footer className="chat-approval__actions">
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => onResolve("reject")}
+          disabled={blocked}
+          aria-label={t("chat.approval.mcp.rejectAria", { id: approval.id })}
+        >
+          <Icon name="close" size={14} />
+          {t("chat.approval.reject")}
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={() => onResolve("approve")}
+          disabled={blocked}
+          aria-label={t("chat.approval.mcp.approveAria", { id: approval.id })}
+        >
+          <Icon name="check" size={14} />
+          {t("chat.approval.mcp.approve")}
+        </Button>
+      </footer>
+    </article>
+  );
+}
+
+function ApprovalCard(props: ApprovalCardProps) {
+  if (props.approval.tool_name === "mcp_call") {
+    return <McpApprovalCard {...props} />;
+  }
+  return <MemoryApprovalCard {...props} />;
+}
+
+function MemoryApprovalCard({
+  approval,
+  disabled,
+  archived,
+  onResolve,
+}: ApprovalCardProps) {
   const { t } = useI18n();
   const preview = readPreview(approval);
   const deprecating = preview.mode === "deprecate";

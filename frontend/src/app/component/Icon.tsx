@@ -59,7 +59,8 @@ export type IconName =
   | "users"
   | "key"
   | "logout"
-  | "companion";
+  | "companion"
+  | "plug";
 
 const ICONS: Record<IconName, ReactNode> = {
   overview: (
@@ -367,6 +368,13 @@ const ICONS: Record<IconName, ReactNode> = {
       <path d="M3.8 19.5c.5-3.4 2.6-5.3 5.6-5.3s5.1 1.9 5.6 5.3" />
       <path d="M15.4 5.7a2.9 2.9 0 0 1 0 5.5" />
       <path d="M17.2 14.6c1.7.6 2.7 2.2 3 4.9" />
+    </>
+  ),
+  plug: (
+    <>
+      <path d="M9 3.5v4.5M15 3.5v4.5" />
+      <path d="M6.5 8h11v3.2a5.5 5.5 0 0 1-11 0z" />
+      <path d="M12 16.7v3.8" />
     </>
   ),
   key: (

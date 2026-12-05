@@ -85,7 +85,7 @@ READ_USAGE = {
     "prompt_cache_miss_tokens": 7,
 }
 PROMPT_VERSION = "archive-agent-v34"
-TOOLS_VERSION = "archive-tools-v32"
+TOOLS_VERSION = "archive-tools-v33"
 PAGE_KEY = "/library"
 PAGE_PATH = "/library"
 PAGE_TITLE = "File Library"
@@ -106,6 +106,8 @@ TOOL_NAMES = [
     "web_search",
     "web_fetch",
     "companion_action",
+    "mcp_tools",
+    "mcp_call",
 ]
 
 
@@ -3142,12 +3144,14 @@ def test_agent_status_system_message_exposes_runtime_limits(
     }
     # The default test deployment has no web provider, so the block reports the
     # withheld web tools in the compact <tool_status> child (archive-agent-v32),
-    # not the legacy root attribute.
+    # not the legacy root attribute. With no MCP server connected, the MCP
+    # tools (archive-tools-v33) are withheld under other_tools as well.
     assert set(first) == expected_keys
     opening = first_content.split(">", 1)[0]
     assert re.findall(r' ([a-z_]+)="', opening) == sorted(expected_keys)
     assert (
-        '<tool_status><web_access reason="no_provider" state="off" '
+        '<tool_status><other_tools reason="no_mcp_server" state="off" '
+        'tools="mcp_call,mcp_tools" /><web_access reason="no_provider" state="off" '
         'tools="web_fetch,web_search" /></tool_status>'
     ) in first_content
     # The librarian's relationship rides the same per-request block as a child.

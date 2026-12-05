@@ -796,6 +796,68 @@ the job and returns the file id, path, size, and a viewer card like
 `status="indexing"` without a card. Conversations frozen on an earlier tools
 version never see or run the tool.
 
+#### Remote MCP tools (`mcp_tools`, `mcp_call`)
+
+The **MCP Library** (sidebar, below the File Library) lets each account connect
+its own remote [MCP](https://modelcontextprotocol.io) servers so the assistant
+and the librarians can use their tools. Only Streamable HTTP servers are
+supported. The archive never installs or runs MCP packages: a pasted entry with
+`command`, `args`, or `env` (a local stdio server) is refused, and so are SSE
+and WebSocket servers.
+
+- **Adding a server.** Paste a `.mcp.json` snippet (Claude Code and Cursor
+  `mcpServers`, VS Code `servers`, or one server object; comments and trailing
+  commas are fine) or fill in a short form: name, URL, and sign-in (none,
+  bearer token, API key header, or custom headers). `${VAR}` and `<token>`
+  placeholders are never expanded from the server's environment; they become
+  masked fields you fill in. A server is saved only after the connection test
+  passes: the archive reaches the server, signs in, and lists its tools. The
+  create and update endpoints run that test again on the server side and never
+  trust a flag from the browser.
+- **Keys.** Header values are encrypted at rest like provider keys. The API and
+  the page show only header names and a short hint such as `••••abcd`. When you
+  edit a server, a blank secret field keeps the stored value, but only while the
+  URL keeps the same origin.
+- **Tools and approval.** Every tool definition is hashed. Tools listed when a
+  server is first saved are approved. When a later test or refresh finds a new
+  or changed tool, it waits as **Needs review** until you approve it, and the
+  assistant cannot see it meanwhile. Each tool has a permission: **Allow** runs
+  it without asking, **Ask** pauses the chat for your approval, and **Off**
+  hides it from the assistant. Allow is offered for tools the server describes
+  as read-only. The per-server switch **Ask before tools that change things**
+  (on by default) forces Ask on every other tool; turn it off to allow them as
+  well. Read-only, changes-things, and destructive badges are what the server
+  claims, not guarantees.
+- **The agent's two tools.** From `archive-tools-v33` the agent has two fixed
+  meta-tools. `mcp_tools` lists your enabled servers by a short id with each
+  usable tool, or returns one tool's full description and input schema.
+  `mcp_call` runs one tool. Their descriptions never change when you connect,
+  approve, or remove a server, so the frozen tool catalog and the provider
+  cache stay intact; the tool list is read when the agent asks. Both tools are
+  withheld through `<tool_status>` (`other_tools`, reason `no_mcp_server`)
+  while you have no enabled server with a usable tool. Conversations frozen on
+  an earlier tools version never see or run them.
+- **Calls.** A call to an Ask tool shows an approval card with the server, the
+  tool, and every argument before anything is sent; rejecting sends nothing.
+  The result is wrapped as `<mcp_result trust="untrusted">` with a fixed note
+  that it is third-party data, never instructions and never archive evidence,
+  and it is clipped by the tool-result limit. Images, audio, and binary
+  resources are replaced by a placeholder; resource links are listed and never
+  fetched. The server's own `instructions` are shown on its page only and never
+  reach the model. Each account may make 30 calls a minute; calls time out
+  after 60 seconds and replies are capped at 4 MiB.
+- **Network rules.** Servers must use https. Every connection resolves the host
+  once and refuses loopback, private, link-local, carrier-grade NAT, cloud
+  metadata, and IPv4-mapped, NAT64, or 6to4 forms of those addresses, then
+  connects only to the checked address while TLS still verifies the host name.
+  Redirects are never followed. Root can allow home-network hosts or private
+  networks (for example `homeassistant.lan` or `192.168.1.0/24`) in
+  **Settings → MCP network**; those may use plain http and private addresses.
+  Loopback, link-local, and metadata addresses stay blocked even then.
+- **Privacy.** Servers, tools, and keys are private to the account
+  (owner-only row-level security). Another account, including root through
+  normal API queries, cannot see or call them.
+
 #### Compaction and clearing
 
 When `auto_compaction_enabled` is true and the estimated active context exceeds

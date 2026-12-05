@@ -339,6 +339,29 @@ The agent sees `view="compressed"`, the coverage window, and the original memory
 count in the tool result itself, so it does not treat a summary as a full
 transcript.
 
+### MCP servers and the home-network allowlist
+
+Each account manages its own remote MCP servers on the **MCP Library** page;
+there are no environment variables for them. The limits are fixed in code:
+20 servers per account, 200 tools per server, 30 tool calls per account per
+minute, a 20-second connection test, a 60-second call timeout, and a 4 MiB cap
+on every reply.
+
+By default every MCP server must use `https` on a public address. Root can open
+the home network in **Settings → MCP network** (`/api/v1/admin/mcp/lan-hosts`).
+The list is empty by default and accepts:
+
+| Entry | Example | Effect |
+|---|---|---|
+| A host name | `homeassistant.lan` | That name may resolve to a private address and may use plain `http`. |
+| A private IP address | `192.168.1.20` | That address may be used, also over `http`. |
+| A private CIDR network | `192.168.1.0/24` | Any address in it may be used, also over `http`. |
+
+Loopback (`127.0.0.0/8`, `::1`), link-local (`169.254.0.0/16`, `fe80::/10`, so
+also cloud metadata), `localhost`, `0.0.0.0/0`, and public networks are refused
+as entries, and those addresses stay blocked for every server. Every account
+reads the same list; only root can change it.
+
 ### Frequently used prompts
 
 The **Frequent prompts** panel on `/settings` edits the shortcuts shown on the

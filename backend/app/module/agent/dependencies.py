@@ -143,6 +143,7 @@ from app.module.knowledge.exception.domain_error import (
 from app.module.knowledge.protocol.text_generator_protocol import TextGeneratorProtocol
 from app.module.knowledge.service.file_service import FileService
 from app.module.knowledge.service.metered_text_generator import MeteredTextGenerator
+from app.module.mcp.dependencies import build_mcp_agent_service
 from app.module.web_research.dependencies import get_web_research_service
 from app.shared.byte_stream import StreamLimitExceeded
 from app.shared.spooled_file import SpooledFile, spool_stream
@@ -1084,6 +1085,9 @@ def get_agent_service(
     tool_registry = AgentToolRegistry(
         _ToolServiceScope(request, user_id=user.user_id, role=user.role),
         tool_images=tool_images,
+        # The account's own MCP Library; it opens its own short owner-scoped
+        # sessions and never holds one across a remote call.
+        mcp=build_mcp_agent_service(request.app.state, user_id=user.user_id, role=user.role),
     )
     companion_observer = _CompanionRunObserver(
         database,
