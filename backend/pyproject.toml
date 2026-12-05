@@ -80,6 +80,8 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 "app/module/auth/avatar_dependencies.py" = ["B008"]
 "app/module/auth/router/**" = ["B008"]
 "app/dependency/**" = ["B008"]
+"app/module/mcp/dependencies.py" = ["B008"]
+"app/module/mcp/router/**" = ["B008"]
 "alembic/versions/**" = ["E501"]
 
 [tool.mypy]
@@ -177,6 +179,12 @@ source_modules = [
     "app.module.agent.model",
 ]
 forbidden_modules = [
+    "app.module.mcp.service",
+    "app.module.mcp.repository",
+    "app.module.mcp.model",
+    "app.module.mcp.domain",
+    "app.module.mcp.protocol",
+    "app.module.mcp.router",
     "app.module.companion.service",
     "app.module.companion.repository",
     "app.module.companion.model",
@@ -224,6 +232,12 @@ source_modules = [
     "app.module.auth.model",
 ]
 forbidden_modules = [
+    "app.module.mcp.service",
+    "app.module.mcp.repository",
+    "app.module.mcp.model",
+    "app.module.mcp.domain",
+    "app.module.mcp.protocol",
+    "app.module.mcp.router",
     "app.module.companion.service",
     "app.module.companion.repository",
     "app.module.companion.model",
@@ -264,6 +278,12 @@ source_modules = [
     "app.module.knowledge.model",
 ]
 forbidden_modules = [
+    "app.module.mcp.service",
+    "app.module.mcp.repository",
+    "app.module.mcp.model",
+    "app.module.mcp.domain",
+    "app.module.mcp.protocol",
+    "app.module.mcp.router",
     "app.module.companion.service",
     "app.module.companion.repository",
     "app.module.companion.model",
@@ -309,6 +329,12 @@ source_modules = [
     "app.module.prompt.model",
 ]
 forbidden_modules = [
+    "app.module.mcp.service",
+    "app.module.mcp.repository",
+    "app.module.mcp.model",
+    "app.module.mcp.domain",
+    "app.module.mcp.protocol",
+    "app.module.mcp.router",
     "app.module.companion.service",
     "app.module.companion.repository",
     "app.module.companion.model",
@@ -348,6 +374,12 @@ source_modules = [
     "app.module.web_research.protocol",
 ]
 forbidden_modules = [
+    "app.module.mcp.service",
+    "app.module.mcp.repository",
+    "app.module.mcp.model",
+    "app.module.mcp.domain",
+    "app.module.mcp.protocol",
+    "app.module.mcp.router",
     "app.module.companion.service",
     "app.module.companion.repository",
     "app.module.companion.model",
@@ -391,6 +423,12 @@ source_modules = [
     "app.module.companion.model",
 ]
 forbidden_modules = [
+    "app.module.mcp.service",
+    "app.module.mcp.repository",
+    "app.module.mcp.model",
+    "app.module.mcp.domain",
+    "app.module.mcp.protocol",
+    "app.module.mcp.router",
     "app.module.auth.service",
     "app.module.auth.repository",
     "app.module.auth.model",
@@ -417,5 +455,25 @@ forbidden_modules = [
     "app.module.web_research.service",
     "app.module.web_research.domain",
     "app.module.web_research.protocol",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "The mcp slice does not reach into another slice's internals"
+type = "forbidden"
+source_modules = [
+    "app.module.mcp.service",
+    "app.module.mcp.repository",
+    "app.module.mcp.domain",
+    "app.module.mcp.protocol",
+    "app.module.mcp.model",
+]
+forbidden_modules = [
+    "app.module.agent",
+    "app.module.auth",
+    "app.module.companion",
+    "app.module.knowledge",
+    "app.module.prompt",
+    "app.module.web_research",
 ]
 allow_indirect_imports = true
