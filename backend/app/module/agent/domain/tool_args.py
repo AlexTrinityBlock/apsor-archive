@@ -731,8 +731,7 @@ def _bounded_mcp_arguments(value: dict[str, Any]) -> dict[str, Any]:
 
 
 class McpToolsArgs(_ToolArgs):
-    """Arguments for listing the owner's MCP tools (archive-tools-v33 and v34;
-    from v35 the single ``mcp`` tool replaces it)."""
+    """Arguments of the retired ``mcp_tools``, an alias of ``mcp(list_tools=true)``."""
 
     server: str | None = Field(
         default=None,
@@ -756,8 +755,7 @@ class McpToolsArgs(_ToolArgs):
 
 
 class McpCallArgs(_ToolArgs):
-    """Arguments for running one MCP tool (archive-tools-v33 and v34; from v35
-    the single ``mcp`` tool replaces it)."""
+    """Arguments of the retired ``mcp_call``, an alias of ``mcp(server, tool, arguments)``."""
 
     server: str = Field(
         pattern=MCP_SERVER_PATTERN,
@@ -841,7 +839,7 @@ class McpArgs(_ToolArgs):
                 + ", ".join(missing)
                 + "); to see the servers and tools, pass list_tools=true"
             )
-        return value
+        return self
 
 
 TRASH_ID_PATTERN = r"^[Ff]?[1-9][0-9]{0,18}$"
