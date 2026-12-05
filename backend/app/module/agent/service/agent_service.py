@@ -55,6 +55,7 @@ from app.module.agent.domain.agent_status_domain import (
     WithheldTool,
     relationship_status,
     render_agent_status,
+    render_continuation_notice,
     render_invalid_arguments_notice,
     render_recovery_notice,
     render_tool_status,
@@ -105,6 +106,11 @@ from app.module.agent.domain.context_domain import (
     prefix_hash,
     render_tool_result,
 )
+from app.module.agent.domain.context_fit_domain import (
+    MIN_FITTED_CHARS,
+    fit_drafts,
+    fit_transcript,
+)
 from app.module.agent.domain.plot_spec_domain import PlotLimits
 from app.module.agent.domain.provider_failure_domain import (
     CODE_CONTEXT_TOO_LONG,
@@ -112,6 +118,8 @@ from app.module.agent.domain.provider_failure_domain import (
     failure_code,
     is_transient,
     provider_error_details,
+    redact,
+    render_failure_record,
     render_provider_error_notice,
     retry_delay,
 )
@@ -224,6 +232,7 @@ from app.module.agent.service.system_prompt_service import SystemPromptService
 from app.module.agent.service.tool_registry import AgentToolRegistry
 from app.module.knowledge.exception.domain_error import (
     CATEGORY_AUTH_FAILED,
+    CATEGORY_EMPTY_RESPONSE,
     CATEGORY_INSUFFICIENT_BALANCE,
     CATEGORY_INVALID_REQUEST,
     CATEGORY_MODEL_NOT_FOUND,
@@ -1488,12 +1497,13 @@ class AgentService:
         result: ChatResult,
         call: ChatToolCall,
         step: int,
-    ) -> tuple[int, dict[str, Any], str]:
+    ) -> "_StoredFailure":
         """Store a step cut off inside a tool call's arguments, honestly.
 
         The error entry keeps the raw details (finish reason, usage, endpoint
-        and model, the tool, and how many argument characters arrived); the
-        returned notice tells the agent how to make the call fit.
+        and model, the tool, and how many argument characters arrived), and a
+        permanent record tells the agent what failed; the returned notice
+        tells it how to make the call fit.
         """
         argument_chars = len(call.raw_arguments or "")
         details = provider_error_details(
@@ -1521,11 +1531,69 @@ class AgentService:
             extra_data={"recovery": "retry"},
             provider=details,
         )
-        notice = (
-            f"{render_truncated_call_notice(call.name, argument_chars)}\n"
-            f"{render_provider_error_notice(details, retried=True)}"
+        failed_event = _step_failed_event(entry_id, CODE_OUTPUT_LIMIT, detail, details, "retry")
+        last = await self._append_failure_record(turn, entry_id, details, action="retry")
+        return _StoredFailure(
+            last_entry_id=last,
+            details=details,
+            notice=(
+                f"{render_truncated_call_notice(call.name, argument_chars)}\n"
+                f"{render_provider_error_notice(details, retried=True)}"
+            ),
+            failed_event=failed_event,
         )
-        return entry_id, details, notice
+
+    async def _append_failure_record(
+        self,
+        turn: AgentTurnState,
+        last_entry_id: int,
+        details: Mapping[str, Any],
+        *,
+        action: str,
+    ) -> int:
+        """Append the permanent record of a failure that the agent keeps seeing.
+
+        A ``ui.notice`` whose one user-role message is ``<provider_failure>``:
+        failed assistant entries are left out of every later request, so this
+        record is what keeps the failure (category, endpoint and model,
+        status, provider code, redacted message, and what was done) in the
+        agent's context. It is appended, so earlier requests stay
+        byte-identical.
+        """
+        data: dict[str, Any] = {
+            "reason": "provider_failure",
+            "action": action,
+            **{
+                key: details[key]
+                for key in (
+                    "category",
+                    "endpoint",
+                    "model",
+                    "status_code",
+                    "error_code",
+                    "message",
+                    "tool",
+                )
+                if key in details
+            },
+        }
+        draft = EntryDraft(
+            kind=KIND_NOTICE,
+            messages=[
+                {"role": "user", "content": render_failure_record(details, action=action)}
+            ],
+            data=data,
+        )
+        try:
+            entries = await self.repository.append_tool_results(
+                conversation_id=turn.conversation.id,
+                run_id=turn.run.id,
+                drafts=[draft],
+                now=utcnow(),
+            )
+        except AgentRunNotActiveError:
+            return last_entry_id
+        return entries[-1].id if entries else last_entry_id
 
     def _recovery_for(
         self,
@@ -1578,16 +1646,22 @@ class AgentService:
         """
         if due is not None:
             code = failure_code(due.error)
-            state.last_entry_id = await self._append_failure_assistant(
+            detail = _recovered_detail(code)
+            entry_id = await self._append_failure_assistant(
                 turn,
                 state.last_entry_id,
                 code,
-                self._failure_headline(code),
+                detail,
                 step,
                 usage=due.usage or None,
                 extra_data={"recovery": "compaction"},
                 provider=due.details,
             )
+            yield _step_failed_event(entry_id, code, detail, due.details, "compaction")
+            state.last_entry_id = await self._append_failure_record(
+                turn, entry_id, due.details, action="compaction"
+            )
+            state.fit_chars = await self._recovery_fit_chars(turn, state, due)
         async for event in self._self_compaction(
             turn,
             state,
@@ -1599,6 +1673,29 @@ class AgentService:
             provider_notice=due.provider_notice if due is not None else None,
         ):
             yield event
+
+    async def _recovery_fit_chars(
+        self,
+        turn: AgentTurnState,
+        state: "_SelfCompactionState",
+        due: "_Recovery",
+    ) -> int:
+        """The characters a recovery compaction's outbound context may use.
+
+        The compaction threshold, converted to characters; after the provider
+        rejected the context as too long, also at most three quarters of the
+        context it rejected, so the compaction request is always smaller.
+        """
+        threshold_chars = int(self.config.compaction_threshold_tokens * self._chars_per_token())
+        if not isinstance(due.error, AiContextWindowError):
+            return threshold_chars
+        transcript = await self._load_transcript(turn.conversation.id, state.last_entry_id)
+        sent = sum(
+            len(str(message.get("content") or "")) + len(str(message.get("tool_calls") or ""))
+            for entry in transcript
+            for message in entry.messages
+        )
+        return max(MIN_FITTED_CHARS, min(threshold_chars, sent * 3 // 4))
 
     async def _self_compaction(
         self,
@@ -1700,13 +1797,11 @@ class AgentService:
         prompt_tokens = budget.max_tokens
         # The cut-off thinking may take one tool result's share of the
         # threshold; its latest part is kept.
+        thinking_chars = self.config.tool_result_max_chars(chars_per_token)
+        if state.fit_chars is not None:
+            thinking_chars = min(thinking_chars, max(MIN_FITTED_CHARS, state.fit_chars // 8))
         thinking = (
-            latest_part(
-                unfinished_reasoning,
-                self.config.tool_result_max_chars(chars_per_token),
-            )
-            if unfinished_reasoning
-            else None
+            latest_part(unfinished_reasoning, thinking_chars) if unfinished_reasoning else None
         )
         transcript = await self._load_transcript(conversation_id, state.last_entry_id)
         estimated = estimate_context_tokens(transcript, chars_per_token=chars_per_token)
@@ -1848,8 +1943,21 @@ class AgentService:
                 carried_drafts.append(page)
             if carry_turn and pending is not None:
                 # The safety net keeps what the turn already did: its steps
-                # and tool results follow the boundary whole.
-                carried_drafts.extend(carried_turn_drafts(folded, pending.id))
+                # and tool results follow the boundary, the results shortened
+                # to what remains below the compaction trigger.
+                turn_drafts = carried_turn_drafts(folded, pending.id)
+                used = sum(
+                    len(str(message.get("content") or ""))
+                    for item in (draft, *carried_drafts)
+                    for message in item.messages
+                )
+                trigger_chars = int(self.config.compaction_trigger_tokens * chars_per_token)
+                carried_drafts.extend(
+                    fit_drafts(
+                        turn_drafts,
+                        budget_chars=max(MIN_FITTED_CHARS, trigger_chars - used),
+                    )
+                )
             if carried_drafts:
                 carried = await self.repository.append_tool_results(
                     conversation_id=conversation_id,
@@ -1912,11 +2020,16 @@ class AgentService:
             if self.quota is not None and not await self.quota.chat_allowed():
                 outcome.failure = FALLBACK_QUOTA
                 return
-            context = await self._context(
-                conversation_id,
-                state.last_entry_id,
-                keep_plot_run_id=run_id,
-            )
+            if state.fit_chars is None:
+                context = await self._context(
+                    conversation_id,
+                    state.last_entry_id,
+                    keep_plot_run_id=run_id,
+                )
+            else:
+                context = await self._fitted_context(
+                    conversation_id, state.last_entry_id, run_id, state.fit_chars
+                )
             context = await self._offered_tools_only(context, run_id)
             self._tools_version = context.tools_version or None
             # The same transcript estimate the trigger uses: past the hard
@@ -2043,7 +2156,7 @@ class AgentService:
                 if await self._call_needs_approval(call):
                     outcomes.append(_compaction_approval_outcome(call.name))
                 else:
-                    outcomes.append(await self._execute_tool(call))
+                    outcomes.append(await self._execute_tool(call, share=len(calls)))
             drafts: list[EntryDraft] = []
             for call, tool_outcome in zip(calls, outcomes, strict=True):
                 draft = _tool_result_draft(call, tool_outcome)
@@ -2137,6 +2250,8 @@ class AgentService:
             recovery: _Recovery | None = None
             recovery_used = False
             rendered_plot_titles: set[str] = set()
+            # An answer cut off at the output limit is continued once per run.
+            continuation_used = False
             duplicate_plot_count = 0
             invalid_arguments_streak = 0
             pending_retry_notice: str | None = None
@@ -2280,19 +2395,22 @@ class AgentService:
                         # nothing is salvaged. No compaction: the error entry
                         # and a tool-specific notice, then the step once more.
                         cut_call_retried = True
-                        last_entry_id, details, notice = await self._append_cut_off_call(
+                        cut = await self._append_cut_off_call(
                             turn, last_entry_id, result, cut_call, step
                         )
-                        pending_retry_notice = notice
+                        last_entry_id = cut.last_entry_id
+                        pending_retry_notice = cut.notice
+                        yield cut.failed_event
                         yield AgentStreamEvent(
                             "step_retry",
                             {
+                                "kind": "tool_retry",
                                 "reason": CODE_OUTPUT_LIMIT,
                                 "retry": 1,
                                 "max_retries": 1,
                                 "delay_s": 0,
                                 "discarded": True,
-                                "provider": details,
+                                "provider": cut.details,
                             },
                         )
                         continue
@@ -2322,24 +2440,6 @@ class AgentService:
                             yield recovery.retry_event()
                             retry_next_step = True
                             break
-                        if isinstance(provider_error, AiOutputLimitError):
-                            escalated, last_entry_id = await self._maybe_escalate(
-                                turn,
-                                "output_limit",
-                                last_entry_id=last_entry_id,
-                            )
-                            if escalated:
-                                retry_next_step = True
-                                break
-                        if isinstance(provider_error, AiContextWindowError):
-                            escalated, last_entry_id = await self._maybe_escalate(
-                                turn,
-                                "context_window",
-                                last_entry_id=last_entry_id,
-                            )
-                            if escalated:
-                                retry_next_step = True
-                                break
                         (
                             last_entry_id,
                             provider_code,
@@ -2352,6 +2452,7 @@ class AgentService:
                             step,
                             partial_text=completion.text,
                             attempts=completion.attempts,
+                            record=True,
                         )
                         await self._fail_run(
                             turn,
@@ -2471,6 +2572,7 @@ class AgentService:
                         partial_text=result.text,
                         attempts=completion.attempts,
                         finish_reason=result.finish_reason,
+                        record=True,
                     )
                     await self._fail_run(
                         turn,
@@ -2535,6 +2637,11 @@ class AgentService:
                 tool_status_record = self._tool_status_record(context, agent_status)
                 if tool_status_record is not None:
                     assistant_data["tool_status"] = tool_status_record
+                truncated = finish_reason == "length" and not result.tool_calls
+                if truncated:
+                    # Cut off at the output limit: a real partial answer, never
+                    # stored as if it were complete.
+                    assistant_data["truncated"] = True
                 try:
                     assistant_entry = await self.repository.append_assistant(
                         conversation_id=conversation_id,
@@ -2566,6 +2673,29 @@ class AgentService:
                     },
                 )
 
+                if truncated and not continuation_used:
+                    # The answer is kept as it is and continued once, with
+                    # an append-only notice in the next request's status.
+                    continuation_used = True
+                    pending_retry_notice = render_continuation_notice()
+                    yield AgentStreamEvent(
+                        "step_retry",
+                        {
+                            "kind": "continue",
+                            "reason": CODE_OUTPUT_LIMIT,
+                            "retry": 1,
+                            "max_retries": 1,
+                            "delay_s": 0,
+                            "discarded": False,
+                            "provider": {
+                                "category": CODE_OUTPUT_LIMIT,
+                                "endpoint": self.endpoint_label,
+                                "model": self._current_model,
+                                "finish_reason": "length",
+                            },
+                        },
+                    )
+                    continue
                 if not result.tool_calls:
                     await self._complete_run(
                         conversation_id=conversation_id,
@@ -2668,6 +2798,7 @@ class AgentService:
                                 await self._execute_tool(
                                     calls[index],
                                     approved=index in backend_approved_indices,
+                                    share=len(eligible_indices),
                                 )
                             )
                     for index, outcome in zip(
@@ -3098,12 +3229,14 @@ class AgentService:
         call: ChatToolCall,
         *,
         approved: bool = False,
+        share: int = 1,
     ) -> ToolOutcome:
-        """Execute one call with the snapshot's per-result character cap.
+        """Execute one call with its share of the step's tool-result budget.
 
         ``approved`` is true only when the backend itself authorized a
         confirmation-required write for this snapshot; it never comes from the
-        model's tool arguments.
+        model's tool arguments. ``share`` is the number of calls of the step's
+        batch: together they may use one step's budget.
         """
         started = time.monotonic()
         argument_keys = ",".join(sorted(call.arguments)) or "-"
@@ -3122,7 +3255,9 @@ class AgentService:
                 call.name,
                 call.arguments,
                 call_id=call.call_id,
-                max_chars=self.config.tool_result_max_chars(self._chars_per_token()),
+                max_chars=self.config.tool_result_max_chars(
+                    self._chars_per_token(), share=share
+                ),
                 parse_error=call.parse_error,
                 approved=approved,
                 plot_limits=self._plot_limits(),
@@ -3168,6 +3303,7 @@ class AgentService:
                 return await self._execute_tool(
                     calls[index],
                     approved=index in approved_indices,
+                    share=len(indices),
                 )
 
         return list(await asyncio.gather(*(run(index) for index in indices)))
@@ -3264,6 +3400,7 @@ class AgentService:
                             (
                                 "retry",
                                 {
+                                    "kind": "reconnect",
                                     "reason": details["category"],
                                     "retry": attempt,
                                     "max_retries": max_attempts - 1,
@@ -3300,7 +3437,7 @@ class AgentService:
                             exc.status_code,
                             exc.provider_request_id or "-",
                             exc.provider_error_code or "-",
-                            str(exc),
+                            redact(str(exc)),
                             emitted,
                         )
                         await asyncio.sleep(delay)
@@ -3322,7 +3459,7 @@ class AgentService:
                         exc.provider_request_id or "-",
                         type(exc).__name__,
                         exc.provider_error_code or "-",
-                        str(exc),
+                        redact(str(exc)),
                         exc_info=(type(exc), exc, exc.__traceback__),
                     )
                     await emit_text(attribution.flush())
@@ -3769,6 +3906,22 @@ class AgentService:
         enriched = await self._enrich_transcript(transcript)
         return build_context(enriched, keep_plot_run_id=keep_plot_run_id)
 
+    async def _fitted_context(
+        self,
+        conversation_id: int,
+        cutoff_entry_id: int,
+        run_id: int,
+        budget_chars: int,
+    ) -> ProviderContext:
+        """The outbound context with its longest texts shortened to fit.
+
+        Only the request copy changes; the stored entries stay whole.
+        """
+        transcript = await self._load_transcript(conversation_id, cutoff_entry_id)
+        enriched = await self._enrich_transcript(transcript)
+        fitted = fit_transcript(enriched, budget_chars=budget_chars)
+        return build_context(fitted, keep_plot_run_id=run_id)
+
     def _vision_enabled(self) -> bool:
         """Return whether the model this step calls accepts image input."""
         return model_supports_vision(
@@ -3850,6 +4003,7 @@ class AgentService:
         extra_data: Mapping[str, Any] | None = None,
         attempts: int = 1,
         finish_reason: str | None = None,
+        record: bool = False,
     ) -> tuple[int, str, str, dict[str, Any] | None]:
         """Store the failed step and return its id, code, headline, and details.
 
@@ -3875,7 +4029,7 @@ class AgentService:
                 detail = "No chat provider is configured."
         else:
             code = failure_code(error)
-            detail = self._failure_headline(code)
+            detail = self._failure_headline(code, error=error, attempts=attempts)
         logger.error(
             "agent provider failure run_id=%s conversation_id=%s step=%s "
             "provider=%s model=%s error_type=%s retryable=%s status=%s "
@@ -3892,7 +4046,7 @@ class AgentService:
             or "-",
             (error.provider_error_code if isinstance(error, AiProviderError) else None)
             or "-",
-            str(error) if error is not None else "unknown",
+            redact(str(error)) if error is not None else "unknown",
             exc_info=(
                 (type(error), error, error.__traceback__)
                 if error is not None
@@ -3920,19 +4074,45 @@ class AgentService:
             extra_data=extra_data,
             provider=provider,
         )
+        if record and provider:
+            # The failed entry is left out of later requests; this record is
+            # what keeps the failure in the agent's context.
+            entry_id = await self._append_failure_record(
+                turn, entry_id, provider, action="stopped"
+            )
         return entry_id, code, detail, provider
 
-    def _failure_headline(self, code: str) -> str:
-        """Return the plain-language headline for one failure category."""
-        endpoint = _endpoint_name(self.endpoint_label, self._current_model)
+    def _failure_headline(
+        self,
+        code: str,
+        *,
+        error: BaseException | None = None,
+        attempts: int = 1,
+    ) -> str:
+        """Return the plain-language headline for one failure category.
+
+        It names the endpoint that really failed (a backup's failure names
+        the backup) and says the call was retried only when it was.
+        """
+        endpoint = _endpoint_name(
+            getattr(error, "failed_endpoint", None) or self.endpoint_label,
+            getattr(error, "failed_model", None) or self._current_model,
+        )
         if code == CODE_OUTPUT_LIMIT:
             cap = int(getattr(self.chat_generator, "max_output_tokens", 0) or 0)
+            spec = spec_for(self._current_model)
             budget = f" of {cap:,} tokens" if cap > 0 else ""
+            below_model = spec is not None and 0 < cap < spec.max_output_tokens
+            advice = (
+                "Lower the endpoint's reasoning effort, or ask the root account to "
+                "raise the endpoint's output cap, which is below the model's maximum."
+                if below_model
+                else "Lower the endpoint's reasoning effort; the model's maximum "
+                "output was reached."
+            )
             return (
                 f"The model {endpoint} used its whole output budget{budget} "
-                "before it wrote an answer, usually on reasoning. Lower the "
-                "endpoint's reasoning effort, or ask the root account to raise "
-                "its output cap."
+                f"before it wrote an answer, usually on reasoning. {advice}"
             )
         if code == CODE_CONTEXT_TOO_LONG:
             return (
@@ -3941,9 +4121,14 @@ class AgentService:
                 "to lower this account's compaction threshold."
             )
         headline = _FAILURE_HEADLINES.get(code)
-        if headline is not None:
-            return headline.format(endpoint=endpoint)
-        return f"The provider of {endpoint} failed; the details show its error."
+        text = (
+            headline.format(endpoint=endpoint)
+            if headline is not None
+            else f"The provider of {endpoint} failed; the details show its error."
+        )
+        if attempts > 1:
+            text += f" It was tried {attempts} times."
+        return text
 
     async def _fail_run(
         self,
@@ -4157,6 +4342,10 @@ class _SelfCompactionState:
     boundary_id: int | None = None
     cancelled: bool = False
     run_key: str | None = None
+    # After a failed step: the characters the compaction's outbound context
+    # (and the turn's carried results) must fit, so the compaction is never
+    # sent on the very context the provider rejected.
+    fit_chars: int | None = None
 
 
 @dataclass
@@ -4175,6 +4364,16 @@ class AgentCompactionStart:
     pending_user_turn: bool = False
     # ``None`` keeps the full compaction limit (the streamed run).
     timeout_seconds: float | None = None
+
+
+@dataclass(frozen=True)
+class _StoredFailure:
+    """A cut-off tool call stored honestly, and how the step is retried."""
+
+    last_entry_id: int
+    details: dict[str, Any]
+    notice: str
+    failed_event: AgentStreamEvent
 
 
 @dataclass(frozen=True)
@@ -4201,6 +4400,7 @@ class _Recovery:
         return AgentStreamEvent(
             "step_retry",
             {
+                "kind": "compaction",
                 "reason": self.details["category"],
                 "retry": 1,
                 "max_retries": 1,
@@ -4639,7 +4839,8 @@ def _normalize_finish(result: ChatResult) -> str | None:
 
 
 # Plain-language headline per failure category. The ones a retry cannot fix
-# name who can fix them; the transient ones say they were already retried.
+# name who can fix them; the count of attempts is added only when there were
+# retries.
 _FAILURE_HEADLINES: dict[str, str] = {
     CATEGORY_INSUFFICIENT_BALANCE: (
         "The provider account behind {endpoint} has run out of credit. Ask the "
@@ -4662,23 +4863,58 @@ _FAILURE_HEADLINES: dict[str, str] = {
         "will not help; the details show what it objected to."
     ),
     CATEGORY_RATE_LIMITED: (
-        "The provider of {endpoint} is rate-limiting requests, even after "
-        "retries. Wait a minute, then try again."
+        "The provider of {endpoint} is rate-limiting requests. Wait a minute, "
+        "then try again."
     ),
     CATEGORY_OVERLOADED: (
-        "The provider of {endpoint} is overloaded, even after retries. Try "
-        "again in a moment."
+        "The provider of {endpoint} is overloaded. Try again in a moment."
     ),
     CATEGORY_SERVER_ERROR: (
-        "The provider of {endpoint} had a server error, even after retries. "
-        "Try again in a moment."
+        "The provider of {endpoint} had a server error. Try again in a moment."
     ),
-    CATEGORY_TIMEOUT: "The model {endpoint} did not answer in time, even after retries.",
+    CATEGORY_TIMEOUT: "The model {endpoint} did not answer in time. Try again in a moment.",
+    CATEGORY_EMPTY_RESPONSE: (
+        "The model {endpoint} finished without writing an answer or calling a "
+        "tool. Try again in a moment."
+    ),
     CATEGORY_NETWORK_ERROR: (
-        "The connection to {endpoint} failed, even after retries. Check the "
-        "network, then try again."
+        "The connection to {endpoint} failed. Check the network, then try again."
     ),
 }
+
+
+def _recovered_detail(code: str) -> str:
+    """The detail of a failed step the run recovered from by compacting."""
+    if code == CODE_CONTEXT_TOO_LONG:
+        return (
+            "The provider rejected the conversation as longer than its context "
+            "window. The conversation was compacted and the step tried again."
+        )
+    return (
+        "The model used its whole output budget before it wrote an answer. Its "
+        "unfinished thinking was compacted into the handoff note and the step "
+        "tried again."
+    )
+
+
+def _step_failed_event(
+    entry_id: int,
+    code: str,
+    detail: str,
+    provider: Mapping[str, Any] | None,
+    recovery: str,
+) -> AgentStreamEvent:
+    """The stored error entry of a recovered step, so live view equals reload."""
+    return AgentStreamEvent(
+        "step_failed",
+        {
+            "entry_id": entry_id,
+            "code": code,
+            "detail": detail,
+            "provider": dict(provider) if provider else None,
+            "recovery": recovery,
+        },
+    )
 
 
 def _error_event(

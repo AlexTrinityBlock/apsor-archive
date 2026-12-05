@@ -32,7 +32,17 @@ def test_catalog_contains_exactly_the_verified_rows() -> None:
         "claude-fable-5-2",
         "claude-haiku-4-5",
         "deepseek-flash",
+        "deepseek-v4-pro",
+        "deepseek-v4-flash",
     }
+
+
+def test_deepseek_v4_rows_are_never_escalation_targets() -> None:
+    for model in ("deepseek-v4-pro", "deepseek-v4-flash"):
+        spec = MODEL_CATALOG[model]
+        assert spec.tier is None
+        assert spec.max_output_tokens == 384_000
+    assert MODEL_CATALOG["deepseek-v4-flash"].replacement_model == "deepseek-flash"
 
 
 @pytest.mark.parametrize(

@@ -226,6 +226,8 @@ export const chat = {
     durationSeconds: "{seconds} 秒",
     durationMinutes: "{minutes} 分 {seconds} 秒",
     errorFallback: "助理步骤失败。",
+    truncated: "这段回答在输出上限处被截断。",
+    truncatedContinued: "这段回答在输出上限处被截断；助理已在下方继续。",
     runFinished: "运行以 {reason} 结束。",
     limitStopped: "运行在工具或 token 上限停止。",
     author: "档案馆助理",
@@ -463,8 +465,10 @@ export const chat = {
     pageCaptured: "已获取页面上下文",
     pageCapturedEntry: "已获取页面上下文 · 条目 #{id}",
     thinking: "思考中…",
-    retrying: "正在重新连接到模型 · 第 {retry} 次重试，共 {max} 次",
-    retryingOutputLimit: "模型把整个输出额度都用在推理上 · 正在把它的思考整理成交接笔记并继续",
+    retrying: "正在重新连接到供应商… 第 {retry} 次重试，共 {max} 次",
+    retryingCompaction: "对话放不下；正在压缩并重新尝试…",
+    retryingToolCall: "工具调用被截断；正在重新尝试这一步…",
+    retryingContinue: "回答被截断；正在从中断处继续…",
   },
   fullRecord: {
     result: "代理收到的完整结果",
@@ -612,12 +616,15 @@ export const chat = {
     title: "上一次运行没有完成。",
     body: "重试会为同一条用户条目开始新的运行，不会加入重复的消息。",
     note: "错误卡片会说明是什么失败、谁能修正；详细信息显示供应商自己的错误。",
+    action: "再试一次",
     actionAria: "为同一条用户消息重试上一次运行",
+    actionAnyway: "仍要再试一次",
+    actionAnywayAria: "仍要再试一次上一次运行；这个错误不太可能自行消失",
   },
   failure: {
     output_limit: {
       title: "模型在回答前就用完了输出额度。",
-      hint: "它把整个输出额度都用在推理上。请调低端点的推理强度，或请 root 账号提高它的输出上限。",
+      hint: "已达到模型的最大输出量，大多用在推理上。请 root 账号调低端点的推理强度。",
     },
     context_too_long: {
       title: "对话长度超过模型可接受的范围。",
@@ -632,7 +639,7 @@ export const chat = {
       hint: "重试没有帮助。请 root 账号修正端点的 API 密钥。",
     },
     provider_permission_denied: {
-      title: "这把 API 密钥没有权限使用此模型或功能。",
+      title: "这个 API 密钥没有权限使用此模型或功能。",
       hint: "重试没有帮助。请 root 账号检查密钥的权限。",
     },
     provider_model_not_found: {
@@ -645,34 +652,47 @@ export const chat = {
     },
     provider_rate_limited: {
       title: "供应商正在限制请求频率。",
-      hint: "档案馆已经重试过。请等一分钟后再试。",
+      hint: "请等一分钟后再试。如果持续发生，请 root 账号检查供应商的限制。",
     },
     provider_overloaded: {
       title: "供应商目前负载过重。",
-      hint: "档案馆已经重试过。请稍后再试。",
+      hint: "如果持续发生，请稍后再试。",
     },
     provider_server_error: {
       title: "供应商发生服务器错误。",
-      hint: "档案馆已经重试过。请稍后再试。",
+      hint: "如果持续发生，请稍后再试。",
     },
     provider_timeout: {
       title: "模型没有及时响应。",
-      hint: "档案馆已经重试过。请稍后再试。",
+      hint: "如果持续发生，请稍后再试。",
     },
     provider_network_error: {
       title: "与供应商的连接失败。",
-      hint: "档案馆已经重试过。请检查网络后再试。",
+      hint: "请检查网络。如果持续发生，请稍后再试。",
+    },
+    provider_empty_response: {
+      title: "模型结束了，却什么也没写。",
+      hint: "它没有回答，也没有调用工具。如果持续发生，请稍后再试。",
     },
     provider_error: {
       title: "供应商调用失败。",
       hint: "详细信息会显示供应商自己的错误。",
     },
-    recovered:
-      "馆员已压缩对话（包括这一步未完成的工作），并重新尝试这一步。",
-    retried:
-      "没有运行或写入任何内容。馆员已得知如何让调用符合长度，并重新尝试这一步。",
+    recovery: {
+      reasoningCutTitle: "模型在回答前就把整个输出量用在推理上。",
+      toolCutTitle: "一次工具调用在输出上限处被截断。",
+      answerCutTitle: "回答在输出上限处被截断。",
+      compacted:
+        "馆员已压缩对话（包括这一步未完成的工作），并重新尝试这一步。",
+      toolRetried:
+        "没有运行或写入任何内容。馆员已得知如何让调用符合长度，并重新尝试这一步。",
+      retried: "馆员已重新尝试这一步。",
+      continued: "已保留目前的文字，馆员从中断处继续。",
+    },
     details: {
-      summary: "详细信息",
+      summary: "供应商错误详细信息",
+      earlierAttempt: "先前的尝试",
+      earlierAttemptOn: "先前在 {endpoint} 的尝试",
       category: "类别",
       status: "HTTP 状态",
       code: "错误代码",
@@ -692,6 +712,14 @@ export const chat = {
   },
   notice: {
     fallback: "这个对话串加入了一则无声备注。",
+    providerFailure: {
+      failed: "供应商失败（{category}）。",
+      failedOn: "供应商在 {endpoint} 失败（{category}）。",
+      compaction: "助理已压缩对话并重新尝试。",
+      retry: "助理已重新尝试这一步。",
+      continue: "助理保留了目前的文字，并从中断处继续。",
+      stopped: "运行在此停止。",
+    },
   },
   inspector: {
     aria: "检查器",

@@ -47,7 +47,12 @@ _SECRET_PATTERNS = (
     re.compile(
         r"(?i)\b(authorization|x-api-key|api-key|proxy-authorization)\s*[:=]\s*\S+(\s+\S+)?"
     ),
-    re.compile(r"(?i)\b(bearer|basic)\s+[a-z0-9._~+/=-]{8,}"),
+    re.compile(r"(?i)\b(bearer|basic|token)\s+[a-z0-9._~+/=-]{8,}"),
+    # JSON members whose name says secret: "api_key": "...", "X-Api-Key": "...".
+    re.compile(
+        r"(?i)\"(api[_-]?key|x-api-key|access[_-]?token|secret|password|token|"
+        r"authorization)\"\s*:\s*\"[^\"]*\""
+    ),
     # key=value pairs whose name says secret.
     re.compile(
         r"(?i)\b(api[_-]?key|access[_-]?token|secret|password|token|key)\s*[=:]\s*[^\s&,;\"']+"
@@ -130,8 +135,14 @@ def provider_error_details(
     """Return the redacted record of one failed call; ``None`` fields dropped.
 
     ``tool`` and ``argument_chars`` name a tool call cut off at the output
-    limit and how many argument characters arrived before the cut.
+    limit and how many argument characters arrived before the cut. When a
+    backup chain raised the error, it names the endpoint that really failed
+    (``failed_endpoint`` / ``failed_model``), and the endpoints that failed
+    before it become ``attempts``, earliest first.
     """
+    endpoint = getattr(error, "failed_endpoint", None) or endpoint
+    model = getattr(error, "failed_model", None) or model
+    earlier = getattr(error, "earlier_failures", None) or []
     message = getattr(error, "provider_error_message", None) or (
         str(error) if error is not None else None
     )
@@ -162,8 +173,58 @@ def provider_error_details(
         "reasoning_chars": reasoning_chars if isinstance(reasoning_chars, int) else None,
         "tool": redact(tool, 80),
         "argument_chars": argument_chars,
+        "attempts": [
+            _attempt_record(label, attempt_model, attempt_error)
+            for label, attempt_model, attempt_error in earlier
+        ]
+        or None,
     }
     return {key: value for key, value in values.items() if value not in (None, "")}
+
+
+def _attempt_record(label: str, model: str | None, error: BaseException) -> dict[str, Any]:
+    """One earlier endpoint's failure, as the details block lists it."""
+    message = getattr(error, "provider_error_message", None) or str(error)
+    values: dict[str, Any] = {
+        "endpoint": redact(label, 120),
+        "model": redact(model, 120),
+        "category": failure_code(error),
+        "status_code": getattr(error, "status_code", None),
+        "error_code": redact(getattr(error, "provider_error_code", None), 80),
+        "error_type": redact(getattr(error, "provider_error_type", None), 80),
+        "message": redact(message),
+        "request_id": redact(getattr(error, "provider_request_id", None), 120),
+    }
+    return {key: value for key, value in values.items() if value not in (None, "")}
+
+
+# What the run did about a failure, in the permanent record's words.
+_ACTIONS = {
+    "compaction": "The conversation was compacted and the step was tried again.",
+    "retry": "The cut-off tool call was not run; the step was tried again.",
+    "stopped": "The run stopped here; the person sees this error.",
+}
+
+
+def render_failure_record(details: Mapping[str, Any], *, action: str) -> str:
+    """Return the permanent ``<provider_failure>`` record the agent keeps seeing.
+
+    It is stored once, append-only, after a failure the run recovered from or
+    stopped at, so later requests still show what failed and what was done.
+    """
+    shown = {
+        key: details[key]
+        for key in ("category", "endpoint", "model", "status_code", "error_code", "tool")
+        if key in details
+    }
+    shown["action"] = action
+    message = str(details.get("message") or "none")
+    body = (
+        f"A model call failed ({details.get('category', CODE_PROVIDER_ERROR)}). "
+        f"Provider message: {message}. {_ACTIONS.get(action, _ACTIONS['stopped'])}"
+    )
+    opening = f"<provider_failure{attributes(shown, sort_keys=True)}>"
+    return f"{opening}{xml_text(body)}</provider_failure>"
 
 
 def render_provider_error_notice(details: Mapping[str, Any], *, retried: bool) -> str:
@@ -217,6 +278,7 @@ __all__ = [
     "is_transient",
     "provider_error_details",
     "redact",
+    "render_failure_record",
     "render_provider_error_notice",
     "retry_delay",
 ]

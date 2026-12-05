@@ -12,8 +12,7 @@ import {
   type ToolResultInfo,
 } from "../types";
 import { MarkdownBody } from "./MarkdownBody";
-import { FailureHeadline, ProviderErrorBlock } from "./ProviderErrorBlock";
-import { isFailureCategory } from "../provider-error";
+import { FailureCard } from "./ProviderErrorBlock";
 import { ReplyAuthor } from "./ReplyAuthor";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { thinkingPinKey } from "../thinking-panel";
@@ -34,6 +33,8 @@ interface AssistantEntryProps {
   readonly selectedTraceId?: string | null;
   readonly onSelectTrace?: (traceId: string) => void;
   readonly onOpenCitation?: (token: CitationToken) => void;
+  /** A later assistant entry exists, so a cut-off answer was continued. */
+  readonly continued?: boolean;
 }
 
 type UsageKey =
@@ -79,6 +80,7 @@ export function AssistantEntry({
   selectedTraceId = null,
   onSelectTrace,
   onOpenCitation,
+  continued = false,
 }: AssistantEntryProps) {
   const { t, formatNumber } = useI18n();
   const meta = readAssistantMeta(entry);
@@ -171,35 +173,24 @@ export function AssistantEntry({
         <div className="chat-turn__copy">{copyAction}</div>
       ) : null}
 
+      {meta.truncated ? (
+        <p className="chat-turn__truncated">
+          <Icon name="info" size={12} />
+          {t(
+            continued
+              ? "chat.assistant.truncatedContinued"
+              : "chat.assistant.truncated",
+          )}
+        </p>
+      ) : null}
+
       {meta.error ? (
-        <div className="chat-turn__error" role="status">
-          <Icon name="info" size={15} />
-          <div>
-            {isFailureCategory(meta.error.code) ? (
-              <FailureHeadline code={meta.error.code} fallbackTitle={null} />
-            ) : (
-              <>
-                <strong>{meta.error.code}</strong>
-                <p>{meta.error.detail}</p>
-              </>
-            )}
-            {meta.error.recovery ? (
-              <p className="chat-turn__recovered">
-                {t(
-                  meta.error.recovery === "compaction"
-                    ? "chat.failure.recovered"
-                    : "chat.failure.retried",
-                )}
-              </p>
-            ) : null}
-            <ProviderErrorBlock
-              details={meta.error.provider}
-              serverDetail={
-                isFailureCategory(meta.error.code) ? meta.error.detail : null
-              }
-            />
-          </div>
-        </div>
+        <FailureCard
+          code={meta.error.code}
+          detail={meta.error.detail}
+          provider={meta.error.provider}
+          recovery={meta.error.recovery}
+        />
       ) : null}
 
       {usage.length > 0 ? (

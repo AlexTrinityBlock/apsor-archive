@@ -146,7 +146,10 @@ endpoint yet.
 
 The model catalog is advisory. A known model may add prices, a tier, and a
 characters-per-token ratio. An unknown model is legal with `tier=None`, no
-routing, no automatic escalation, and `unpriced` cost.
+routing, no automatic escalation, and `unpriced` cost. `deepseek-v4-pro`
+(1,000,000-token context, 384,000 output tokens, tools, no vision) and
+`deepseek-v4-flash` (status `previous`, replaced by `deepseek-flash`) are
+catalog rows with `tier=None`, so neither is ever an escalation target.
 
 Assignment API (all under `/api/v1`):
 
@@ -187,10 +190,11 @@ model's long-prompt pricing threshold; there is no "threshold below window"
 check.
 
 With `model_escalation_enabled` on, `AgentService` may escalate at most once per
-run to the next catalog tier on the same endpoint. The triggers are a
-context-window rejection or an output limit that came back after its one
-recovery, `invalid_arguments_streak >= 3`, an unusable completion, or a
-refusal. A 5xx, timeout, 401/403, or balance failure never escalates. The
+run to the next catalog tier on the same endpoint. The only triggers are the
+loop breakers: `invalid_arguments_streak >= 3`, an unusable completion, or a
+refusal. A context-window rejection or an output limit never escalates; it has
+only its one compaction recovery per step. A 5xx, timeout, 401/403, or balance
+failure never escalates. The
 notice records `reason`, `from_model`, and `to_model`; an unknown model has
 `tier=None`, so it is never escalated.
 
@@ -205,8 +209,10 @@ Agent chat never sends an output cap below the model's. `chat_output_cap` in
 `None` for an unknown model. An OpenAI-compatible or DeepSeek chat call then
 omits `max_tokens`; the Anthropic adapter always sends `max_tokens` (128,000 for
 an unknown model) and, when the API rejects it as above the model's limit,
-retries once with the limit named in the error. If an OpenAI-compatible
-provider rejects a `max_tokens` value with HTTP 400, the client retries once
+retries once with the limit named in the error. A limit parsed from the error
+message is remembered by that client (one endpoint) for one hour and is never
+shared with another endpoint; a fallback guess is not remembered.
+If an OpenAI-compatible provider rejects a `max_tokens` value with HTTP 400, the client retries once
 without the field and omits it for the rest of that process.
 `APSOR_DEEPSEEK_MAX_TOKENS` (1800) and `APSOR_ANTHROPIC_MAX_TOKENS` bound only
 short summary and extraction calls. The removed `APSOR_DEEPSEEK_CHAT_MAX_TOKENS`
@@ -214,27 +220,44 @@ short summary and extraction calls. The removed `APSOR_DEEPSEEK_CHAT_MAX_TOKENS`
 thinking and return no answer; `APSOR_CHAT_AGENT_MAX_OUTPUT_TOKENS` and
 `agent_config.agent_max_output_tokens` are removed as well.
 
-A failed provider call is classified by HTTP status and the provider's own
-error type, code, and message (`provider_error_category` in
-`app/module/knowledge/exception/domain_error.py`) into
-`provider_insufficient_balance` (402, or an insufficient-balance, credit
-balance, `insufficient_quota`, or billing message, including an Anthropic 400
-"credit balance is too low" and a 429 `insufficient_quota`),
+A failed provider call is classified HTTP status first
+(`provider_error_category` in
+`app/module/knowledge/exception/domain_error.py`). The provider's typed
+`type` / `code` fields may refine any status; the balance, auth, permission,
+and model word lists are read from the free message text only for a
+401/402/403/404/429 or a failure without a status, never for the message of a
+400, which may echo the request. The one message exception is Anthropic's 400
+"Your credit balance is too low". The categories are
+`provider_insufficient_balance` (402, a balance type or code such as a 429
+`insufficient_quota`, or that Anthropic 400),
 `provider_auth_failed` (401), `provider_permission_denied` (403),
 `provider_model_not_found` (404), `provider_rate_limited` (429),
 `provider_overloaded` (503, Anthropic 529), `provider_timeout` (408 or a
 transport timeout), `provider_network_error`, `provider_server_error` (500 and
-other 5xx), `provider_invalid_request` (400/413/422), and `provider_error` as the
-fallback; `context_too_long` and `output_limit` come from
-`AiContextWindowError` and `AiOutputLimitError`. Balance, auth, permission,
+other 5xx), `provider_invalid_request` (400/413/422),
+`provider_empty_response` (`AiEmptyResponseError`: DeepSeek reasoning followed
+by an empty answer with a finish other than `length`), and `provider_error` as
+the fallback; `context_too_long` and `output_limit` come from
+`AiContextWindowError` and `AiOutputLimitError`. Only `finish_reason = "length"`
+is `output_limit`, and an Anthropic `model_context_window_exceeded` stop is
+`context_too_long`. Balance, auth, permission,
 model-not-found, and invalid-request failures are not retried, and their copy
-says who can fix them. The transient categories are retried up to three times
+says who can fix them. The transient categories, including
+`provider_empty_response`, are retried up to three times
 with a fixed one-second wait, honouring a provider `Retry-After` of up to five
 seconds; a longer one stops at once. `FallbackTextGenerator` still fails over
 to the slot's backup on these failures (never on a context-window or
 output-limit error); an insufficient balance, a rejected key, a missing
 permission, or an unknown model raises the root provider notice when the whole
-chain fails, while a rate limit or a rejected request never does.
+chain fails, while a rate limit or a rejected request never does. When the
+whole chain fails, `FallbackTextGenerator` sets `failed_endpoint`,
+`failed_model`, and `earlier_failures` on the raised error, so the failure
+names the endpoint that really failed (the backup) and the error details list
+the earlier endpoints' failures in `attempts`. A headline names the number of
+tries only when the call was retried. `provider_failure_domain.redact` removes
+keys, bearer and `token <value>` values, authorization and `X-Api-Key` header
+values, secret-named JSON members such as `"api_key": "..."`, and credentials
+in URLs from every provider string and from logged exception text.
 
 There is no inbound Anthropic-compatible API surface. The application only calls
 the configured provider endpoints.
@@ -605,11 +628,16 @@ outside the source.
 Messages and retry stream `text/event-stream` by default; send
 `Accept: application/json` for the completed turn. Event names are `run_start`,
 `message_start`, `message_delta`, `reasoning_delta`, `message_end`, `tool_start`,
-`tool_end`, `approval_required`, `step_retry`, `run_end`, and `error`.
-`step_retry` (`reason`, `retry`, `max_retries`, `delay_s`, `discarded`,
-`provider`) tells the client to discard the step's partial output before a
-retry; `error` carries the same redacted `provider` details object that the
-failure entry stores in `data.error.provider`. `reasoning_delta`
+`tool_end`, `approval_required`, `step_retry`, `step_failed`, `run_end`, and
+`error`. `step_retry` (`kind`, `reason`, `retry`, `max_retries`, `delay_s`,
+`discarded`, `provider`) announces an automatic retry; `kind` is `reconnect`
+(a transient failure retried on the same request), `compaction`, `tool_retry`
+(a cut-off tool call), or `continue` (a cut-off answer, `discarded = false`),
+and `discarded` tells the client whether to drop the step's partial output.
+`step_failed` (`entry_id`, `code`, `detail`, `provider`, `recovery`:
+`compaction` or `retry`) carries the stored error entry of a recovered step,
+so the live view equals a reload. `error` carries the same redacted `provider`
+details object that the failure entry stores in `data.error.provider`. `reasoning_delta`
 carries provider reasoning text before the corresponding answer or tool call;
 its payload is `{"entry_id": null, "delta": "..."}` and it never mixes into
 `message_delta`. `message_start` carries
@@ -633,11 +661,13 @@ The runtime defaults allow 6 parallel tools. There is no step cap, tool-call
 cap, or cumulative per-turn token ceiling; a turn ends on a final answer, a user
 cancellation, or a provider failure that its recovery could not fix. The
 compaction threshold (the account's value, else `agent_config`) is the one
-context limit. One tool result may put at most a quarter of it into the context
-(`AgentRuntimeConfig.tool_result_max_chars`: the threshold times
-`TOOL_RESULT_SHARE_OF_THRESHOLD`, converted with the model's characters per
-token, at least 4,000 characters); a longer result is clipped with a visible
-truncation marker, and there is no turn-wide result budget. The
+context limit. The tool results of one step together may put at most a quarter
+of it into the context (`AgentRuntimeConfig.tool_result_max_chars`: the
+threshold times `TOOL_RESULT_SHARE_OF_THRESHOLD`, converted with the model's
+characters per token, at least `MIN_TOOL_RESULT_CHARS`, 4,000 characters, but
+never more than a quarter of the threshold); a parallel batch of n calls splits
+it evenly (`share=n`). A longer result is clipped with a visible truncation
+marker, and there is no turn-wide result budget. The
 deterministic input estimate keeps the model catalog's characters-per-token ratio
 for non-CJK text and charges CJK characters at about 1.6 characters per token,
 so a Chinese conversation is not undercounted by an English ratio; output-token
@@ -739,23 +769,48 @@ valid assistant usage, whichever is larger.
 Every "does not fit" case goes through one function,
 `AgentService._recover_by_compaction`: (a) the proactive threshold; (b) a
 provider context-length rejection (DeepSeek/OpenAI-compatible 400 context
-length, Anthropic 400 context or 413 `request_too_large`); (c) an output limit
-where reasoning used the whole output budget with no answer and no tool call,
-or the reply was cut off mid-text. For (b) and (c) a failed `pi.assistant`
-entry is appended first, with `data.error` (code, detail, and the redacted
-`provider` details) and `data.recovery = "compaction"`, shown in the chat with a
-Details block. Then the standard self-compaction turn runs (same boundary
+length, Anthropic 400 context, 413 `request_too_large`, or the Anthropic
+`model_context_window_exceeded` stop); (c) an output limit where reasoning used
+the whole output budget with no answer and no tool call. For (b) and (c) a
+failed `pi.assistant` entry is appended first, with `data.error` (code, detail,
+and the redacted `provider` details) and `data.recovery = "compaction"`,
+streamed as `step_failed` and shown in the chat with a Details block. Then the standard self-compaction turn runs (same boundary
 format, display summary plus full-summary parts, searchable); its request
 carries the raw `<provider_error>` details and, for (c), the step's cut-off
 thinking as a labelled `<unfinished_thinking>` block (only its latest part when
 it is longer than the derived tool-result cap). The turn's own steps and tool
-results follow the boundary whole, and the step is retried in the same run
-with a `<retry_notice>` in the trailing status block. Recovery happens at most
-once per step: a repeat failure stops the run with the honest warning, after
-the one-time model escalation when enabled. If the compaction turn fails, the
-code-built fallback boundary is used and quotes the unfinished thinking. With
+results follow the boundary, and the step is retried in the same run with a
+`<retry_notice>` in the trailing status block. Recovery happens at most once
+per step: a repeat failure stops the run with the honest warning. There is no
+model escalation for (b) or (c). If the compaction turn fails, the code-built
+fallback boundary is used and quotes the unfinished thinking. With
 `auto_compaction_enabled` off, (b) and (c) stop with the honest warning. (a)
 uses the same function without the error entry.
+
+The recovery compaction is never sent on the context the provider rejected.
+`context_fit_domain.fit_transcript` shortens the outbound copy (the longest tool
+results first, head and tail kept with an "omitted" note) to the threshold, and
+after a context rejection to at most three quarters of the rejected context;
+the partial thinking is trimmed to it, and `fit_drafts` shortens the turn's
+carried steps and tool results after the boundary to what remains below the
+compaction trigger. Stored entries never change, and there is no second
+trimming path.
+
+An answer with text that ends at `finish_reason = "length"` is not compacted.
+It is stored as it is with `data.truncated = true`, never as complete, and is
+continued once per run: a `step_retry` with `kind = "continue"` and
+`discarded = false`, and the next step's status block carries a continuation
+notice (`render_continuation_notice`). A second cut-off answer is kept, marked,
+and ends the run.
+
+After a recovered or final provider failure, `_append_failure_record` appends
+a permanent `ui.notice` (`data.reason = "provider_failure"`, with category,
+endpoint, model, status, provider code, redacted message, and `action`:
+`compaction`, `retry`, or `stopped`). Its user-role `<provider_failure>`
+message stays in every later request (failed assistant entries do not), and a
+recovery compaction carries it past the boundary. It is appended, never
+rendered into earlier context.
+
 
 A tool call cut off at the output limit inside its arguments (for example a
 long `text_edit` `new_str`) is not compacted and nothing is salvaged: an error

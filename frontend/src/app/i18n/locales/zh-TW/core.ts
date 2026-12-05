@@ -338,7 +338,7 @@ export const core = {
     modelBudgetTitle: "上下文上限",
     modelBudgetDescription: "壓縮門檻是這個帳號唯一的總上下文上限：超過後，較舊的回合會被摺疊成交接筆記。模型本身的上下文視窗來自模型目錄。",
     modelCompactionThreshold: "壓縮門檻",
-    modelThresholdHint: "1,000–1,000,000 個權杖。留空以使用部署預設值。",
+    modelThresholdHint: "1,000–1,000,000 個 token。留空以使用部署預設值。",
     modelBudgetInvalid:
       "請輸入範圍內的整數，或將欄位留空。",
     modelCostHint:
@@ -368,7 +368,7 @@ export const core = {
     modelResetting: "重設中…",
     modelSave: "儲存指派",
     modelSaving: "儲存中…",
-    modelSaveNeedsBudgetRange: "上下文視窗或壓縮門檻超出允許範圍。",
+    modelSaveNeedsBudgetRange: "壓縮門檻超出允許範圍。",
     modelBackupTitlePrimary: "主要備援（選填）",
     modelBackupTitleAuxiliary: "輔助備援（選填）",
     modelBackupDescription:

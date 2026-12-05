@@ -382,7 +382,7 @@ export const core = {
     modelSave: "Save assignment",
     modelSaving: "Saving…",
     modelSaveNeedsBudgetRange:
-      "The context window or compaction threshold is outside the allowed range.",
+      "The compaction threshold is outside the allowed range.",
     modelBackupTitlePrimary: "Primary backup (optional)",
     modelBackupTitleAuxiliary: "Auxiliary backup (optional)",
     modelBackupDescription:

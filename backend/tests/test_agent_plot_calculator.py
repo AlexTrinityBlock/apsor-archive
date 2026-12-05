@@ -1146,6 +1146,9 @@ def test_a_cut_off_chart_call_is_retried_without_compaction(client: TestClient) 
     assert 'tool="render_plot"' in retry_block["content"]
     assert "50-100 points" in retry_block["content"]
     assert "<provider_error" in retry_block["content"]
+    # The permanent, append-only record keeps the failure for later steps.
+    notices = [entry for entry in body["entries"] if entry["kind"] == "ui.notice"]
+    assert [notice["data"]["action"] for notice in notices] == ["retry"]
     # No compaction: nothing is folded and nothing is salvaged.
     assert not [entry for entry in body["entries"] if entry["kind"] == "pi.compaction"]
     assert _tool_results(body["entries"]) == []

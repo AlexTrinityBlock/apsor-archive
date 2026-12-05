@@ -310,13 +310,13 @@ def build_user_text_generator(
             provider_config_id=values.row_id,
         )
     backup_generator = runtime.builder.build_text_generator(backup_config)
+    primary_name = endpoint_label(slot, "primary", primary_config)
+    backup_name = endpoint_label(slot, "backup", backup_config)
     chain = FallbackTextGenerator(
-        [
-            (endpoint_label(slot, "primary", primary_config), primary_generator),
-            (endpoint_label(slot, "backup", backup_config), backup_generator),
-        ],
+        [(primary_name, primary_generator), (backup_name, backup_generator)],
         reporter=getattr(runtime, "reporter", None),
         log_context={"user_id": assignment.user_id, "slot": slot},
+        labels={primary_name: primary_config.label, backup_name: backup_config.label},
     )
     return UserGenerator(
         generator=chain,

@@ -189,6 +189,9 @@ CATEGORY_SERVER_ERROR = "provider_server_error"
 CATEGORY_TIMEOUT = "provider_timeout"
 CATEGORY_NETWORK_ERROR = "provider_network_error"
 CATEGORY_PROVIDER_ERROR = "provider_error"
+# The model finished normally but wrote nothing: no answer, no tool call, and
+# no output-limit stop. A glitch a later attempt usually does not repeat.
+CATEGORY_EMPTY_RESPONSE = "provider_empty_response"
 
 # Categories a later attempt can fix on its own. The rest (balance, key,
 # permission, model, request shape) need a person to change something.
@@ -199,6 +202,7 @@ TRANSIENT_CATEGORIES = frozenset(
         CATEGORY_SERVER_ERROR,
         CATEGORY_TIMEOUT,
         CATEGORY_NETWORK_ERROR,
+        CATEGORY_EMPTY_RESPONSE,
     }
 )
 # Categories the root account fixes on the endpoint itself (top up, key,
@@ -231,6 +235,10 @@ _TIMEOUT_TYPES = ("timeout", "deadline")
 _NETWORK_TYPES = ("connect", "network", "remoteprotocol", "readerror", "writeerror")
 
 
+# Anthropic reports an empty account as a 400 whose message starts this way.
+_BALANCE_MESSAGE_PREFIXES = ("your credit balance is too low",)
+
+
 def provider_error_category(
     *,
     status_code: int | None,
@@ -239,42 +247,74 @@ def provider_error_category(
     message: str | None = None,
     retryable: bool = False,
 ) -> str:
-    """Classify one failed provider call by HTTP status and the provider's words.
+    """Classify one failed provider call: HTTP status first, then the provider.
 
-    The provider's own type, code, and message win over the bare status, so an
-    Anthropic ``400 invalid_request_error`` that says "credit balance is too
-    low" is a balance problem, and a ``429 insufficient_quota`` is not a rate
-    limit. Transport failures carry the httpx class name as their type.
+    The status decides. The provider's own structured ``type`` / ``code``
+    fields may refine it at any status (``429 insufficient_quota`` is a
+    balance problem, a ``500 overloaded_error`` is an overload). The free
+    message text is read only where it cannot be an echo of the request:
+    for 401/402/403/404/429, for a failure without a status (a stream error
+    or a transport failure), and for Anthropic's documented "Your credit
+    balance is too low" 400. A 400 whose message mentions "authentication"
+    or "does not exist" (a tool schema, a tool name) stays an invalid request.
+    Transport failures carry the httpx class name as their type.
     """
-    words = " ".join(filter(None, (error_type, error_code, message))).lower()
     kind = " ".join(filter(None, (error_type, error_code))).lower()
+    text = (message or "").lower()
+
+    def typed(markers: tuple[str, ...]) -> bool:
+        return any(marker in kind for marker in markers)
 
     def said(markers: tuple[str, ...]) -> bool:
-        return any(marker in words for marker in markers)
+        return typed(markers) or any(marker in text for marker in markers)
 
-    if status_code == 402 or said(_BALANCE_MARKERS):
+    if status_code is None:
+        if any(marker in kind for marker in _TIMEOUT_TYPES):
+            return CATEGORY_TIMEOUT
+        if any(marker in kind for marker in _NETWORK_TYPES) or "network error" in text:
+            return CATEGORY_NETWORK_ERROR
+        for markers, category in (
+            (_BALANCE_MARKERS, CATEGORY_INSUFFICIENT_BALANCE),
+            (_AUTH_MARKERS, CATEGORY_AUTH_FAILED),
+            (_PERMISSION_MARKERS, CATEGORY_PERMISSION_DENIED),
+            (_MODEL_MARKERS, CATEGORY_MODEL_NOT_FOUND),
+            (_RATE_MARKERS, CATEGORY_RATE_LIMITED),
+            (_OVERLOAD_MARKERS, CATEGORY_OVERLOADED),
+            (_SERVER_MARKERS, CATEGORY_SERVER_ERROR),
+            (_INVALID_MARKERS, CATEGORY_INVALID_REQUEST),
+        ):
+            if said(markers):
+                return category
+        return CATEGORY_PROVIDER_ERROR
+    if status_code == 402:
         return CATEGORY_INSUFFICIENT_BALANCE
-    if status_code == 401 or said(_AUTH_MARKERS):
-        return CATEGORY_AUTH_FAILED
-    if status_code == 403 or said(_PERMISSION_MARKERS):
-        return CATEGORY_PERMISSION_DENIED
-    if status_code == 404 or said(_MODEL_MARKERS):
+    if status_code == 401:
+        return CATEGORY_INSUFFICIENT_BALANCE if typed(_BALANCE_MARKERS) else CATEGORY_AUTH_FAILED
+    if status_code == 403:
+        return (
+            CATEGORY_INSUFFICIENT_BALANCE if said(_BALANCE_MARKERS) else CATEGORY_PERMISSION_DENIED
+        )
+    if status_code == 404:
         return CATEGORY_MODEL_NOT_FOUND
-    if status_code == 429 or said(_RATE_MARKERS):
-        return CATEGORY_RATE_LIMITED
-    if status_code in {503, 529} or said(_OVERLOAD_MARKERS):
-        return CATEGORY_OVERLOADED
-    if status_code == 408 or (
-        status_code is None and any(marker in kind for marker in _TIMEOUT_TYPES)
-    ):
+    if status_code == 429:
+        return CATEGORY_INSUFFICIENT_BALANCE if said(_BALANCE_MARKERS) else CATEGORY_RATE_LIMITED
+    if status_code == 408:
         return CATEGORY_TIMEOUT
-    if status_code is None and (
-        any(marker in kind for marker in _NETWORK_TYPES) or "network error" in words
-    ):
-        return CATEGORY_NETWORK_ERROR
-    if (status_code is not None and status_code >= 500) or said(_SERVER_MARKERS):
+    if status_code >= 500:
+        if status_code in {503, 529} or typed(_OVERLOAD_MARKERS):
+            return CATEGORY_OVERLOADED
         return CATEGORY_SERVER_ERROR
-    if status_code in {400, 413, 422} or said(_INVALID_MARKERS):
+    if 400 <= status_code < 500:
+        if typed(_BALANCE_MARKERS) or text.startswith(_BALANCE_MESSAGE_PREFIXES):
+            return CATEGORY_INSUFFICIENT_BALANCE
+        for markers, category in (
+            (_AUTH_MARKERS, CATEGORY_AUTH_FAILED),
+            (_PERMISSION_MARKERS, CATEGORY_PERMISSION_DENIED),
+            (_RATE_MARKERS, CATEGORY_RATE_LIMITED),
+            (_OVERLOAD_MARKERS, CATEGORY_OVERLOADED),
+        ):
+            if typed(markers):
+                return category
         return CATEGORY_INVALID_REQUEST
     return CATEGORY_PROVIDER_ERROR
 
@@ -309,6 +349,12 @@ class AiProviderError(KnowledgeError):
         self.provider_error_message = provider_error_message
         # The provider's ``Retry-After`` hint, in seconds, when it sent one.
         self.retry_after_seconds = retry_after_seconds
+        # Set by a backup chain on the error it finally raises: the endpoint
+        # that really failed, and the endpoints that failed before it, each
+        # as ``(label, model, error)``.
+        self.failed_endpoint: str | None = None
+        self.failed_model: str | None = None
+        self.earlier_failures: list[tuple[str, str | None, BaseException]] = []
 
     @property
     def category(self) -> str:
@@ -328,6 +374,37 @@ class AiProviderError(KnowledgeError):
         if category == CATEGORY_PROVIDER_ERROR:
             return self.retryable
         return category in TRANSIENT_CATEGORIES
+
+
+class AiEmptyResponseError(AiProviderError):
+    """The model finished normally (not at the output limit) but wrote nothing.
+
+    Reasoning alone, then a ``stop``: not an output-limit problem and not an
+    outage either, but a glitch a fresh attempt usually does not repeat, so it
+    is retried like the other transient failures.
+    """
+
+    def __init__(
+        self,
+        *,
+        finish_reason: str | None = None,
+        reasoning_chars: int = 0,
+        status_code: int | None = None,
+        provider_request_id: str | None = None,
+    ) -> None:
+        super().__init__(
+            f"the model finished ({finish_reason or 'no finish reason'}) without "
+            "an answer or a tool call",
+            status_code=status_code,
+            retryable=True,
+            provider_request_id=provider_request_id,
+        )
+        self.finish_reason = finish_reason
+        self.reasoning_chars = reasoning_chars
+
+    @property
+    def category(self) -> str:
+        return CATEGORY_EMPTY_RESPONSE
 
 
 class AiContextWindowError(AiProviderError):

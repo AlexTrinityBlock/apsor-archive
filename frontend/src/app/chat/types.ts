@@ -21,6 +21,7 @@ import { readThumbnail, type ThumbnailInfo } from "../viewer/component/thumbnail
 import { readPreviewTable, readPreviewText, type PreviewTable } from "./card-preview";
 import {
   readProviderErrorDetails,
+  type FailureRecovery,
   type ProviderErrorDetails,
 } from "./provider-error";
 import { toolResultRawText } from "./tool-raw";
@@ -105,16 +106,28 @@ export interface AssistantMeta {
   readonly reasoningChars: number | null;
   /** Wall-clock thinking time in ms, when the server measured it. */
   readonly reasoningMs: number | null;
+  /**
+   * The answer text was cut off at the output limit. It is a real partial
+   * answer; the next assistant entry continues it.
+   */
+  readonly truncated: boolean;
   readonly error: {
     readonly code: string;
     readonly detail: string;
     readonly provider: ProviderErrorDetails | null;
     /**
-     * How the run recovered and tried the step again: by compacting, or
-     * (a tool call cut off at the output limit) by retrying directly.
+     * How the run recovered from this failed attempt: by compacting, by
+     * retrying the step directly (a tool call cut off at the output limit),
+     * or by continuing a cut-off answer. Null for a failure that ended it.
      */
-    readonly recovery: "compaction" | "retry" | null;
+    readonly recovery: FailureRecovery | null;
   } | null;
+}
+
+function failureRecovery(value: unknown): FailureRecovery | null {
+  return value === "compaction" || value === "retry" || value === "continue"
+    ? value
+    : null;
 }
 
 export interface ToolCallMeta {
@@ -294,14 +307,15 @@ export function isCompactionTurnEntry(entry: AgentEntrySchema): boolean {
  * waiting message and of the page context, so the model sees them after the
  * boundary. A compaction in the middle of a turn (the context overflowed, or
  * the model spent its output on reasoning) also copies that turn's steps and
- * tool results. The original stays where it was; the reading view shows it
- * once.
+ * tool results, and the record of each provider failure. The original stays
+ * where it was; the reading view shows it once.
  */
 const CARRIED_KINDS = new Set([
   "pi.user",
   "pi.page-context",
   "pi.assistant",
   "pi.tool-result",
+  "ui.notice",
 ]);
 
 export function carriedFromEntryId(entry: AgentEntrySchema): number | null {
@@ -403,6 +417,7 @@ export function readAssistantMeta(entry: AgentEntrySchema): AssistantMeta {
     reasoningTruncated: data?.reasoning_truncated === true,
     reasoningChars: numberValue(data?.reasoning_chars),
     reasoningMs: numberValue(data?.reasoning_ms),
+    truncated: data?.truncated === true,
     error: errorRecord
       ? {
           code: stringValue(errorRecord.code) ?? "agent_error",
@@ -410,13 +425,22 @@ export function readAssistantMeta(entry: AgentEntrySchema): AssistantMeta {
             stringValue(errorRecord.detail) ??
             translate(getActiveLocale(), "chat.assistant.errorFallback"),
           provider: readProviderErrorDetails(errorRecord.provider),
-          recovery:
-            data?.recovery === "compaction" || data?.recovery === "retry"
-              ? data.recovery
-              : null,
+          recovery: failureRecovery(data?.recovery),
         }
       : null,
   };
+}
+
+/** The id of the newest assistant entry, which nothing continues yet. */
+export function lastAssistantEntryId(
+  entries: readonly AgentEntrySchema[],
+): number | null {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    if (entries[index].kind === "pi.assistant") {
+      return entries[index].id;
+    }
+  }
+  return null;
 }
 
 export function readToolResultCallId(entry: AgentEntrySchema): string | null {
@@ -631,9 +655,12 @@ export function readRetryState(
   // Retry re-runs the last real message run: compaction turns, context
   // boundaries, and carried copies never decide what is retryable, and a
   // compaction step never counts as the answer to the person's message.
+  // Notices (such as the provider-failure note written after a final
+  // failure) are quiet asides, so the failure before them keeps its retry.
   const entries = allEntries.filter(
     (entry) =>
       entry.kind !== "pi.compaction" &&
+      entry.kind !== "ui.notice" &&
       !isCompactionTurnEntry(entry) &&
       !isCarriedCopy(entry),
   );
@@ -792,6 +819,46 @@ export function resourceHref(resource: ResourceMeta): string | null {
     });
   }
   return memoryReaderUrl(resource.resourceId, resource.memorySubject ?? "user");
+}
+
+/** What the run did after a provider failure that a notice records. */
+export type ProviderFailureAction = FailureRecovery | "stopped";
+
+/**
+ * A permanent `ui.notice` written after a provider failure. Its model-visible
+ * message is for the model only; the reading view renders these fields.
+ */
+export interface ProviderFailureNotice {
+  readonly category: string;
+  readonly endpoint: string | null;
+  readonly model: string | null;
+  readonly statusCode: number | null;
+  readonly errorCode: string | null;
+  readonly message: string | null;
+  /** Null when the notice does not say (an unknown or missing action). */
+  readonly action: ProviderFailureAction | null;
+}
+
+export function readProviderFailureNotice(
+  entry: AgentEntrySchema,
+): ProviderFailureNotice | null {
+  if (entry.kind !== "ui.notice") {
+    return null;
+  }
+  const data = asRecord(entry.data);
+  if (data?.reason !== "provider_failure") {
+    return null;
+  }
+  const action = data.action === "stopped" ? "stopped" : failureRecovery(data.action);
+  return {
+    category: stringValue(data.category) ?? "provider_error",
+    endpoint: stringValue(data.endpoint),
+    model: stringValue(data.model),
+    statusCode: numberValue(data.status_code),
+    errorCode: stringValue(data.error_code),
+    message: stringValue(data.message),
+    action,
+  };
 }
 
 export function noticeText(

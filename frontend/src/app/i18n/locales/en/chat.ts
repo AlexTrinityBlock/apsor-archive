@@ -235,6 +235,9 @@ export const chat = {
     durationSeconds: "{seconds}s",
     durationMinutes: "{minutes}m {seconds}s",
     errorFallback: "The assistant step failed.",
+    truncated: "This answer was cut off at the output limit.",
+    truncatedContinued:
+      "This answer was cut off at the output limit; the assistant continued below.",
     runFinished: "The run finished with {reason}.",
     limitStopped: "The run stopped at a tool or token limit.",
     author: "Archive assistant",
@@ -482,8 +485,10 @@ export const chat = {
     pageCaptured: "Page context captured",
     pageCapturedEntry: "Page context captured · entry #{id}",
     thinking: "Thinking…",
-    retrying: "Reconnecting to the model · retry {retry} of {max}",
-    retryingOutputLimit: "The model used its whole output budget on reasoning · folding its thinking into a handoff note and continuing",
+    retrying: "Reconnecting to the provider… retry {retry} of {max}",
+    retryingCompaction: "The conversation did not fit; compacting and trying again…",
+    retryingToolCall: "The tool call was cut off; trying the step again…",
+    retryingContinue: "The answer was cut off; continuing where it stopped…",
   },
   fullRecord: {
     result: "Full result as the agent received it",
@@ -633,12 +638,16 @@ export const chat = {
     body:
       "Retry starts a new run for the same user entry. No duplicate message is added.",
     note: "The error card says what failed and who can fix it; the details show the provider's own error.",
+    action: "Try again",
     actionAria: "Retry the last run for the same user message",
+    actionAnyway: "Try again anyway",
+    actionAnywayAria:
+      "Try the last run again anyway; this error is unlikely to clear by itself",
   },
   failure: {
     output_limit: {
       title: "The model ran out of output before it answered.",
-      hint: "It spent its whole output budget on reasoning. Lower the endpoint's reasoning effort, or ask the root account to raise its output cap.",
+      hint: "The model's maximum output was reached, mostly by reasoning. Ask the root account to lower the endpoint's reasoning effort.",
     },
     context_too_long: {
       title: "The conversation is longer than the model accepts.",
@@ -666,34 +675,47 @@ export const chat = {
     },
     provider_rate_limited: {
       title: "The provider is rate-limiting requests.",
-      hint: "The archive already retried. Wait a minute, then try again.",
+      hint: "Wait a minute, then try again. If it keeps happening, ask the root account to check the provider's limits.",
     },
     provider_overloaded: {
       title: "The provider is overloaded.",
-      hint: "The archive already retried. Try again in a moment.",
+      hint: "If it keeps happening, try again in a moment.",
     },
     provider_server_error: {
       title: "The provider had a server error.",
-      hint: "The archive already retried. Try again in a moment.",
+      hint: "If it keeps happening, try again in a moment.",
     },
     provider_timeout: {
       title: "The model did not answer in time.",
-      hint: "The archive already retried. Try again in a moment.",
+      hint: "If it keeps happening, try again in a moment.",
     },
     provider_network_error: {
       title: "The connection to the provider failed.",
-      hint: "The archive already retried. Check the network, then try again.",
+      hint: "Check the network. If it keeps happening, try again in a moment.",
+    },
+    provider_empty_response: {
+      title: "The model finished without writing anything.",
+      hint: "It returned no answer and no tool call. If it keeps happening, try again in a moment.",
     },
     provider_error: {
       title: "The provider call failed.",
       hint: "The details show the provider's own error.",
     },
-    recovered:
-      "The librarian compacted the conversation, including this step's unfinished work, and tried the step again.",
-    retried:
-      "Nothing was run or written. The librarian was told how to make the call fit and tried the step again.",
+    recovery: {
+      reasoningCutTitle: "The model used its whole output on reasoning before it answered.",
+      toolCutTitle: "A tool call was cut off at the output limit.",
+      answerCutTitle: "The answer was cut off at the output limit.",
+      compacted:
+        "The librarian compacted the conversation, including this step's unfinished work, and tried the step again.",
+      toolRetried:
+        "Nothing was run or written. The librarian was told how to make the call fit and tried the step again.",
+      retried: "The librarian tried the step again.",
+      continued: "The text so far was kept, and the librarian continued where it stopped.",
+    },
     details: {
-      summary: "Details",
+      summary: "Provider error details",
+      earlierAttempt: "Earlier attempt",
+      earlierAttemptOn: "Earlier attempt on {endpoint}",
       category: "Category",
       status: "HTTP status",
       code: "Error code",
@@ -713,6 +735,14 @@ export const chat = {
   },
   notice: {
     fallback: "A quiet note was added to this thread.",
+    providerFailure: {
+      failed: "The provider failed ({category}).",
+      failedOn: "The provider failed ({category}) on {endpoint}.",
+      compaction: "The assistant compacted the conversation and tried again.",
+      retry: "The assistant tried the step again.",
+      continue: "The assistant kept the text so far and continued where it stopped.",
+      stopped: "The run stopped here.",
+    },
   },
   inspector: {
     aria: "Inspector",

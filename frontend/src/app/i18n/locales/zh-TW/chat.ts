@@ -226,6 +226,8 @@ export const chat = {
     durationSeconds: "{seconds} 秒",
     durationMinutes: "{minutes} 分 {seconds} 秒",
     errorFallback: "助理步驟失敗。",
+    truncated: "這段回答在輸出上限處被截斷。",
+    truncatedContinued: "這段回答在輸出上限處被截斷；助理已在下方繼續。",
     runFinished: "執行以 {reason} 結束。",
     limitStopped: "執行在工具或 token 上限停止。",
     author: "檔案館助理",
@@ -464,8 +466,10 @@ export const chat = {
     pageCaptured: "已擷取頁面上下文",
     pageCapturedEntry: "已擷取頁面上下文 · 條目 #{id}",
     thinking: "思考中…",
-    retrying: "正在重新連線到模型 · 第 {retry} 次重試，共 {max} 次",
-    retryingOutputLimit: "模型把整個輸出額度都用在推理上 · 正在把它的思考整理成交接筆記並繼續",
+    retrying: "正在重新連線到供應商… 第 {retry} 次重試，共 {max} 次",
+    retryingCompaction: "對話放不下；正在壓縮並重新嘗試…",
+    retryingToolCall: "工具呼叫被截斷；正在重新嘗試這個步驟…",
+    retryingContinue: "回答被截斷；正在從中斷處繼續…",
   },
   fullRecord: {
     result: "代理收到的完整結果",
@@ -613,12 +617,15 @@ export const chat = {
     title: "上一次執行沒有完成。",
     body: "重試會為同一則使用者條目開始新的執行，不會加入重複的訊息。",
     note: "錯誤卡片會說明是什麼失敗、誰能修正；詳細資訊顯示供應商自己的錯誤。",
+    action: "再試一次",
     actionAria: "為同一則使用者訊息重試上一次執行",
+    actionAnyway: "仍要再試一次",
+    actionAnywayAria: "仍要再試一次上一次執行；這個錯誤不太可能自行消失",
   },
   failure: {
     output_limit: {
       title: "模型在回答前就用完了輸出額度。",
-      hint: "它把整個輸出額度都用在推理上。請調低端點的推理強度，或請 root 帳號提高它的輸出上限。",
+      hint: "已達到模型的最大輸出量，大多用在推理上。請 root 帳號調低端點的推理強度。",
     },
     context_too_long: {
       title: "對話長度超過模型可接受的範圍。",
@@ -633,7 +640,7 @@ export const chat = {
       hint: "重試沒有幫助。請 root 帳號修正端點的 API 金鑰。",
     },
     provider_permission_denied: {
-      title: "這把 API 金鑰沒有權限使用此模型或功能。",
+      title: "這組 API 金鑰沒有權限使用此模型或功能。",
       hint: "重試沒有幫助。請 root 帳號檢查金鑰的權限。",
     },
     provider_model_not_found: {
@@ -646,34 +653,47 @@ export const chat = {
     },
     provider_rate_limited: {
       title: "供應商正在限制請求頻率。",
-      hint: "檔案館已經重試過。請等一分鐘後再試。",
+      hint: "請等一分鐘後再試。如果持續發生，請 root 帳號檢查供應商的限制。",
     },
     provider_overloaded: {
       title: "供應商目前負載過重。",
-      hint: "檔案館已經重試過。請稍後再試。",
+      hint: "如果持續發生，請稍後再試。",
     },
     provider_server_error: {
       title: "供應商發生伺服器錯誤。",
-      hint: "檔案館已經重試過。請稍後再試。",
+      hint: "如果持續發生，請稍後再試。",
     },
     provider_timeout: {
       title: "模型沒有及時回應。",
-      hint: "檔案館已經重試過。請稍後再試。",
+      hint: "如果持續發生，請稍後再試。",
     },
     provider_network_error: {
       title: "與供應商的連線失敗。",
-      hint: "檔案館已經重試過。請檢查網路後再試。",
+      hint: "請檢查網路。如果持續發生，請稍後再試。",
+    },
+    provider_empty_response: {
+      title: "模型結束了，卻什麼也沒寫。",
+      hint: "它沒有回答，也沒有呼叫工具。如果持續發生，請稍後再試。",
     },
     provider_error: {
       title: "供應商呼叫失敗。",
       hint: "詳細資訊會顯示供應商自己的錯誤。",
     },
-    recovered:
-      "館員已壓縮對話（包含這個步驟未完成的工作），並重新嘗試這個步驟。",
-    retried:
-      "沒有執行或寫入任何內容。館員已得知如何讓呼叫符合長度，並重新嘗試這個步驟。",
+    recovery: {
+      reasoningCutTitle: "模型在回答前就把整個輸出量用在推理上。",
+      toolCutTitle: "一次工具呼叫在輸出上限處被截斷。",
+      answerCutTitle: "回答在輸出上限處被截斷。",
+      compacted:
+        "館員已壓縮對話（包含這個步驟未完成的工作），並重新嘗試這個步驟。",
+      toolRetried:
+        "沒有執行或寫入任何內容。館員已得知如何讓呼叫符合長度，並重新嘗試這個步驟。",
+      retried: "館員已重新嘗試這個步驟。",
+      continued: "已保留目前的文字，館員從中斷處繼續。",
+    },
     details: {
-      summary: "詳細資訊",
+      summary: "供應商錯誤詳細資訊",
+      earlierAttempt: "先前的嘗試",
+      earlierAttemptOn: "先前在 {endpoint} 的嘗試",
       category: "類別",
       status: "HTTP 狀態",
       code: "錯誤代碼",
@@ -693,6 +713,14 @@ export const chat = {
   },
   notice: {
     fallback: "這個對話串加入了一則無聲註記。",
+    providerFailure: {
+      failed: "供應商失敗（{category}）。",
+      failedOn: "供應商在 {endpoint} 失敗（{category}）。",
+      compaction: "助理已壓縮對話並重新嘗試。",
+      retry: "助理已重新嘗試這個步驟。",
+      continue: "助理保留了目前的文字，並從中斷處繼續。",
+      stopped: "執行在此停止。",
+    },
   },
   inspector: {
     aria: "檢視器",

@@ -190,6 +190,36 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         suggested_compaction_tokens=75_000,
         status="current",
     ),
+    # No tier: these rows never become an escalation target.
+    "deepseek-v4-pro": ModelSpec(
+        model="deepseek-v4-pro",
+        display_name="DeepSeek V4 Pro",
+        provider="deepseek",
+        tier=None,
+        context_window_tokens=1_000_000,
+        max_output_tokens=384_000,
+        prices=None,
+        chars_per_token=3.0,
+        supports_tools=True,
+        supports_vision=False,
+        suggested_compaction_tokens=75_000,
+        status="current",
+    ),
+    "deepseek-v4-flash": ModelSpec(
+        model="deepseek-v4-flash",
+        display_name="DeepSeek V4 Flash",
+        provider="deepseek",
+        tier=None,
+        context_window_tokens=1_000_000,
+        max_output_tokens=384_000,
+        prices=None,
+        chars_per_token=3.0,
+        supports_tools=True,
+        supports_vision=False,
+        suggested_compaction_tokens=75_000,
+        status="previous",
+        replacement_model="deepseek-flash",
+    ),
 }
 
 

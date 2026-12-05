@@ -765,8 +765,13 @@ def test_the_tool_result_cap_is_derived_from_the_threshold() -> None:
     assert config.tool_result_max_chars(3.0) == int(75_000 * 0.25 * 3.0)
     smaller = AgentRuntimeConfig(compaction_threshold_tokens=40_000)
     assert smaller.tool_result_max_chars(3.0) == 30_000
+    # A tiny threshold keeps a proportional cap: the floor never passes a
+    # quarter of the threshold.
     tiny = AgentRuntimeConfig(compaction_threshold_tokens=1_000)
-    assert tiny.tool_result_max_chars(3.0) == 4_000
+    assert tiny.tool_result_max_chars(3.0) == 750
+    assert tiny.tool_result_max_chars(0.1) == 250
+    # A parallel batch shares one step's budget.
+    assert config.tool_result_max_chars(3.0, share=3) == int(75_000 * 0.25 * 3.0) // 3
     assert not hasattr(config, "max_tool_result_chars")
     assert not hasattr(config, "context_window_tokens")
 
@@ -811,6 +816,7 @@ def test_partial_stream_then_failure_is_discarded_and_retried(client: TestClient
     events = _stream(client, conversation_id, "Answer, please.")
     retry = next(data for name, data in events if name == "step_retry")
     assert retry == {
+        "kind": "reconnect",
         "reason": "provider_overloaded",
         "retry": 1,
         "max_retries": 3,

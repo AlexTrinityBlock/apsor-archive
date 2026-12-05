@@ -2,7 +2,11 @@
  * Pure reducer for one live agent turn. The hook owns transport and React
  * state; everything here is deterministic so it can be tested with bun:test.
  */
-import type { AgentStreamEvent } from "../../../apis/agent-stream";
+import type {
+  AgentStepRecovery,
+  AgentStepRetryKind,
+  AgentStreamEvent,
+} from "../../../apis/agent-stream";
 import {
   appendReasoningDelta,
   closeReasoning,
@@ -46,6 +50,21 @@ export interface ChatStreamSegment {
    * own handoff note; such steps render inside the compaction card.
    */
   readonly compactionRunId?: string | null;
+  /**
+   * A failed attempt of this step that the server stored and recovered from
+   * (`step_failed`); shown in place until the stream ends and the stored
+   * entry takes over.
+   */
+  readonly failure?: ChatStreamFailure | null;
+}
+
+/** A stored failed attempt the run is recovering from. */
+export interface ChatStreamFailure {
+  readonly entryId: number | null;
+  readonly code: string;
+  readonly detail: string;
+  readonly provider: Record<string, unknown> | null;
+  readonly recovery: AgentStepRecovery;
 }
 
 /**
@@ -73,6 +92,8 @@ export interface ChatStreamCompaction {
 /** A failed attempt of the current step that the server is retrying. */
 export interface ChatStreamRetry {
   readonly reason: string;
+  /** How the server recovers: reconnect, compact, retry a tool call, continue. */
+  readonly kind: AgentStepRetryKind;
   readonly retry: number;
   readonly maxRetries: number;
   readonly provider: Record<string, unknown> | null;
@@ -256,7 +277,9 @@ function startAssistantSegment(
     current === undefined ||
     current.text.length > 0 ||
     current.toolCalls.length > 0 ||
-    current.reasoning.length > 0;
+    current.reasoning.length > 0 ||
+    // A failed attempt's card stays with its own step.
+    (current.failure ?? null) !== null;
   const compactionRunId = runningCompaction(state)?.runId ?? null;
   if (fresh) {
     segments.push({ ...emptySegment(segments.length + 1), compactionRunId });
@@ -320,8 +343,9 @@ export function applyStreamEventAt(
         appendReasoningDelta(state.segments, event.data.delta, now),
       );
     case "step_retry": {
-      // The failed attempt's partial output was never stored: drop it from
-      // the step so the retried attempt does not repeat it on screen.
+      // A discarded attempt's partial output was never stored: drop it from
+      // the step so the retried attempt does not repeat it on screen. A
+      // cut-off answer that is continued (`discarded` false) keeps its text.
       const segments = event.data.discarded
         ? updateLastSegment(state.segments, (segment) => ({
             ...segment,
@@ -336,11 +360,29 @@ export function applyStreamEventAt(
         ...withSegments(state, segments),
         retrying: {
           reason: event.data.reason,
+          kind: event.data.kind,
           retry: event.data.retry,
           maxRetries: event.data.max_retries,
           provider: event.data.provider,
         },
       };
+    }
+    case "step_failed": {
+      const failure: ChatStreamFailure = {
+        entryId: event.data.entry_id,
+        code: event.data.code,
+        detail: event.data.detail,
+        provider: event.data.provider,
+        recovery: event.data.recovery,
+      };
+      const ended = endThinking(state, now);
+      return withSegments(
+        ended,
+        updateLastSegment(ended.segments, (segment) => ({
+          ...segment,
+          failure,
+        })),
+      );
     }
     case "message_end": {
       const ended = endThinking(state, now);

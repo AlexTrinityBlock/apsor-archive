@@ -1200,10 +1200,11 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     assert retried_body["run"]["status"] == "completed"
     assert retried_body["user_entry"]["id"] == failed_body["user_entry"]["id"]
     assert retried_body["answer"] == "The retried answer [file:1#1]."
-    assert [message["role"] for message in _context_messages(retry_fake.requests[0])] == [
-        "system",
-        "user",
-    ]
+    retry_messages = _context_messages(retry_fake.requests[0])
+    # The failed reply is left out; the permanent failure record stays.
+    assert [message["role"] for message in retry_messages] == ["system", "user", "user"]
+    assert retry_messages[-1]["content"].startswith("<provider_failure")
+    assert 'action="stopped"' in retry_messages[-1]["content"]
 
     not_retryable = client.post(
         f"/api/v1/agent/conversations/{retry_conversation_id}/retry",
@@ -1224,6 +1225,7 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
         "pi.system",
         "pi.user",
         "pi.assistant",
+        "ui.notice",
         "pi.assistant",
     ]
 

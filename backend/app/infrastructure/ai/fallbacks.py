@@ -228,13 +228,39 @@ class FallbackTextGenerator:
         *,
         reporter: ProviderFailureReporter | None = None,
         log_context: Mapping[str, object] | None = None,
+        labels: Mapping[str, str] | None = None,
     ) -> None:
         self._entries = tuple(entries)
         self._reporter = reporter
         self._log_context = dict(log_context or {})
+        # Entry name -> the endpoint's own label, for an honest error card.
+        self._labels = dict(labels or {})
 
     def _usable(self) -> list[tuple[str, TextGeneratorProtocol]]:
         return _configured_clients(self._entries)
+
+    def _name_failure(
+        self,
+        failures: list[tuple[str, TextGeneratorProtocol, BaseException]],
+    ) -> None:
+        """Mark the raised error with the endpoint that failed and the earlier ones.
+
+        The error a chain raises is the last endpoint's; without this the
+        card would name the primary for a failure of its backup.
+        """
+        name, client, error = failures[-1]
+        if not isinstance(error, AiProviderError):
+            return
+        error.failed_endpoint = self._labels.get(name, name)
+        error.failed_model = str(getattr(client, "model_name", "") or "") or None
+        error.earlier_failures = [
+            (
+                self._labels.get(earlier, earlier),
+                str(getattr(earlier_client, "model_name", "") or "") or None,
+                earlier_error,
+            )
+            for earlier, earlier_client, earlier_error in failures[:-1]
+        ]
 
     @property
     def configured(self) -> bool:
@@ -370,6 +396,7 @@ class FallbackTextGenerator:
         if not entries:
             raise AiNotConfiguredError()
         attempts: list[ProviderAttempt] = []
+        failures: list[tuple[str, TextGeneratorProtocol, BaseException]] = []
         last_error: BaseException | None = None
         for chain_index, name, client in entries:
             emitted = False
@@ -400,11 +427,14 @@ class FallbackTextGenerator:
                     ),
                 )
             except Exception as exc:
+                failures.append((name, client, exc))
                 if _is_non_failover_chat_error(exc):
+                    self._name_failure(failures)
                     raise
                 attempts.append(_attempt(name, exc))
                 last_error = exc
                 if emitted:
+                    self._name_failure(failures)
                     # The caller already received text; a second provider would
                     # duplicate visible output, so the chain stops here.
                     await _report(
@@ -432,6 +462,7 @@ class FallbackTextGenerator:
             exc=last_error,
             attempts=attempts,
         )
+        self._name_failure(failures)
         raise last_error
 
 

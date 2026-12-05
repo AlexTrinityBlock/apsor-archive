@@ -26,6 +26,7 @@ from app.module.agent.domain.agent_domain import (
     KIND_ASSISTANT,
     KIND_COMPACTION,
     KIND_COMPACTION_REQUEST,
+    KIND_NOTICE,
     KIND_TOOL_RESULT,
     KIND_USER,
     MIN_COMPACTION_DISPLAY_SUMMARY_CHARS,
@@ -460,9 +461,10 @@ def carried_turn_drafts(
 
     Used by the safety-net compaction after a provider rejected the context as
     too long: every assistant step and tool result after the person's waiting
-    message (``pending_entry_id``) follows the boundary whole and in order, so
-    nothing the turn already did is lost. Compaction-turn entries, failed
-    replies, and notices are not copied. A copy keeps its messages (and so its
+    message (``pending_entry_id``) follows the boundary in order, so nothing
+    the turn already did is lost, and so does the permanent record of each
+    provider failure. Compaction-turn entries, failed replies, and other
+    notices are not copied. A copy keeps its messages (and so its
     tool-call ids) and its data without the usage, which the original already
     counted, and names its original in ``carried_from_entry_id``.
     """
@@ -470,7 +472,12 @@ def carried_turn_drafts(
     for entry in sorted(entries, key=lambda item: item.id):
         if entry.id <= pending_entry_id or is_compaction_turn_entry(entry):
             continue
-        if entry.kind not in {KIND_ASSISTANT, KIND_TOOL_RESULT}:
+        if entry.kind == KIND_NOTICE:
+            # The permanent record of a provider failure stays in context.
+            notice = entry.data if isinstance(entry.data, Mapping) else {}
+            if notice.get("reason") != "provider_failure" or not entry.messages:
+                continue
+        elif entry.kind not in {KIND_ASSISTANT, KIND_TOOL_RESULT}:
             continue
         data = dict(entry.data) if isinstance(entry.data, Mapping) else {}
         finish = str(data.get("finish_reason") or "").lower()

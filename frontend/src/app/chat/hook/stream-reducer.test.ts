@@ -99,6 +99,7 @@ describe("provider retries", () => {
     type: "step_retry",
     data: {
       reason: "provider_overloaded",
+      kind: "reconnect",
       retry: 1,
       max_retries: 3,
       delay_s: 1,
@@ -114,10 +115,105 @@ describe("provider retries", () => {
     expect(state.segments.at(-1)?.reasoning).toBe("");
     expect(state.retrying).toEqual({
       reason: "provider_overloaded",
+      kind: "reconnect",
       retry: 1,
       maxRetries: 3,
       provider,
     });
+  });
+
+  test("a continued answer keeps its cut-off text", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const state = play(seed, [
+      start,
+      text("The first half of a long answer"),
+      {
+        type: "step_retry",
+        data: {
+          reason: "output_limit",
+          kind: "continue",
+          retry: 1,
+          max_retries: 1,
+          delay_s: 0,
+          discarded: false,
+          provider: null,
+        },
+      },
+    ]);
+    expect(state.segments.at(-1)?.text).toBe("The first half of a long answer");
+    expect(state.retrying?.kind).toBe("continue");
+    const continued = play(state, [start, text("and the rest.")]);
+    expect(continued.segments.map((segment) => segment.text)).toEqual([
+      "The first half of a long answer",
+      "and the rest.",
+    ]);
+    expect(continued.retrying ?? null).toBeNull();
+  });
+
+  test("an escalation retry that discards the attempt clears its partial text", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const state = play(seed, [
+      start,
+      text("A refused half"),
+      {
+        type: "step_retry",
+        data: {
+          reason: "provider_invalid_request",
+          kind: "reconnect",
+          retry: 1,
+          max_retries: 1,
+          delay_s: 0,
+          discarded: true,
+          provider: null,
+        },
+      },
+      start,
+      text("The escalated model's answer."),
+    ]);
+    expect(state.assistantText).toBe("The escalated model's answer.");
+  });
+
+  test("a stored failed attempt stays on its step and the retry gets a new step", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const state = play(seed, [
+      start,
+      reasoning("thinking until the budget ran out"),
+      {
+        type: "step_failed",
+        data: {
+          entry_id: 41,
+          code: "output_limit",
+          detail: "The output limit was reached before an answer.",
+          provider: { category: "output_limit", finish_reason: "length" },
+          recovery: "compaction",
+        },
+      },
+      {
+        type: "step_retry",
+        data: {
+          reason: "output_limit",
+          kind: "compaction",
+          retry: 1,
+          max_retries: 1,
+          delay_s: 0,
+          discarded: true,
+          provider: null,
+        },
+      },
+      start,
+      text("The answer."),
+    ]);
+    expect(state.segments).toHaveLength(2);
+    expect(state.segments[0]?.failure).toEqual({
+      entryId: 41,
+      code: "output_limit",
+      detail: "The output limit was reached before an answer.",
+      provider: { category: "output_limit", finish_reason: "length" },
+      recovery: "compaction",
+    });
+    expect(state.segments[0]?.reasoningSince).toBeNull();
+    expect(state.segments[1]?.text).toBe("The answer.");
+    expect(state.segments[1]?.failure ?? null).toBeNull();
   });
 
   test("new output after a retry clears the retry and keeps only the new answer", () => {

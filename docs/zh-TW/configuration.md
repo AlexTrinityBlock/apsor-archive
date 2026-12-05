@@ -163,7 +163,9 @@ Moonshot，仍是自由文字。
 
 模型型錄只是建議，永遠不是允許清單。已知模型可能會提供價格、層級與分詞
 比例；未知模型會以 `tier=None` 接受，不進行路由、不自動升級，成本顯示為
-`unpriced`。
+`unpriced`。型錄認得 `deepseek-v4-pro`（1M 權杖脈絡、384K 輸出、支援工具、
+不支援圖片輸入）與 `deepseek-v4-flash`（已由 `deepseek-flash` 取代的舊模型）。
+兩者都沒有層級，因此永遠不會成為升級目標。
 
 端點資料列擁有 Fernet 加密金鑰。多個帳號可以共用一個端點；輪替或清除其
 金鑰會影響每個指派到該端點的帳號。沒有每位使用者的金鑰，也沒有全域或
@@ -201,6 +203,9 @@ Anthropic `/v1/messages` 回傳相同的兩種內容類型，錯誤模型回傳 
 檢索的嘗試）包住這一對端點，所以每次重試都會再從插槽的端點開始。代理升級會把備援保留在升級後的模型之後，輔助的視覺擷取
 也使用同一對端點。
 
+備援也失敗時，錯誤會指出真正失敗的端點（備援），而不是插槽的第一個端點。
+其細節會在 `attempts` 中列出先前各端點的失敗。
+
 每次切換都會記錄一行 `provider fallback`，包含帳號 ID、插槽、失敗的端點
 資料列 ID、狀態碼與錯誤類別，永遠不包含金鑰、提示詞或回應本文。只有在
 備援也失敗（或沒有備援）時，才會為 root 記錄供應商通知，規則與全域供應商鏈
@@ -223,30 +228,43 @@ Anthropic `/v1/messages` 回傳相同的兩種內容類型，錯誤模型回傳 
 高於型錄模型的脈絡視窗時，指派 API 會警告 `threshold_above_window`；超過
 模型的長提示詞計價門檻時則警告 `long_prompt_step`；未知模型兩者都不會有。
 
-單一工具結果最多可放入壓縮門檻四分之一的脈絡，以模型的每權杖字元數換算
-（至少 4,000 字元）。這個上限由門檻推導而來，不是獨立的設定；較長的結果會
-以可見的 `<truncated />` 標記裁剪。
+一個步驟的所有工具結果合計最多可放入壓縮門檻四分之一的脈絡，以模型的每權杖
+字元數換算（至少 4,000 字元，但永遠不超過門檻的四分之一）。一個步驟同時執行
+多個工具呼叫時，它們平均分攤這份預算。這個上限由門檻推導而來，不是獨立的
+設定；較長的結果會以可見的 `<truncated />` 標記裁剪。
 
 每一種「放不下」的情況都走同一條復原路徑，也就是助理自己的壓縮：
 
 1. 主動觸發：脈絡超過門檻的 `compaction_trigger_percent`，助理寫下交接
    筆記（見功能指南的 **壓縮與清除**）。
 2. 供應商拒絕脈絡長度（DeepSeek 或 OpenAI 相容端點關於脈絡長度的 400、
-   Anthropic 關於脈絡的 400，或 413 `request_too_large`）。
-3. 輸出上限：推理用完整個輸出預算，卻沒有留下回答也沒有工具呼叫，或回覆
-   在文字中途被截斷。
+   Anthropic 關於脈絡的 400、413 `request_too_large`，或 Anthropic 的
+   `model_context_window_exceeded` 停止）。
+3. 輸出上限：推理用完整個輸出預算，卻沒有留下回答也沒有工具呼叫。
 
 對於 2 與 3，代理會先在對話中附加一筆誠實的錯誤項目：一筆失敗的助理項目，
 帶有錯誤代碼、說明與供應商細節，以及 `data.recovery = "compaction"`，並以
-**詳細資料** 區塊顯示。接著執行一般的自我壓縮：請求會在
+**詳細資料** 區塊顯示。串流會立即以 `step_failed` 事件送出這筆項目，因此即時
+對話顯示的內容與重新載入後相同。接著執行一般的自我壓縮：請求會在
 `<provider_error>` 區塊中附上供應商的原始錯誤；若是輸出上限，還會在
 `<unfinished_thinking>` 區塊中附上該步驟被截斷的思考（非常長時只取最新的
-部分，最多到工具結果上限）。本回合自己的步驟與工具結果會完整接在新邊界
-之後，同一次執行再以 `<retry_notice>` 重試該步驟。每個步驟最多復原一次。
+部分，最多到工具結果上限）。本回合自己的步驟與工具結果會接在新邊界
+之後（縮短到放得下，見下文），同一次執行再以 `<retry_notice>` 重試該步驟。每個步驟最多復原一次。
 若壓縮回合本身失敗，會改用程式碼建立的備用邊界，並引用未完成的思考。若
-該步驟又以同樣方式失敗，執行會以誠實的警告停止（若已啟用，會先進行一次性
-的模型升級）。`auto_compaction_enabled` 關閉時，這些失敗會立即以誠實的
-警告停止。
+該步驟又以同樣方式失敗，執行會以誠實的警告停止。這些失敗不會進行模型升級。
+`auto_compaction_enabled` 關閉時，它們會立即以誠實的警告停止。
+
+復原用的壓縮永遠不會在供應商拒絕過的脈絡上送出。對外送出的對話紀錄副本會
+縮短到門檻以內；若是脈絡被拒絕，則最多縮短到被拒絕脈絡的四分之三：最長的
+工具結果最先縮短，保留開頭與結尾，並附上中間已省略的說明。未完成的思考也會
+修剪到放得下。新邊界之後，本回合帶過來的步驟與工具結果會縮短到觸發點以下
+剩餘的空間。只有對外送出的副本會改變；儲存的對話項目永遠不變。
+
+有文字但停在輸出上限（`finish_reason` 為 `length`）的回答不會被壓縮。它會
+原樣儲存，標記為 `data.truncated = true`，永遠不會顯示為完整。執行會接續它
+一次：串流送出 `kind = "continue"`、`discarded = false` 的 `step_retry` 事件，
+因此對話會保留文字，下一個步驟的狀態區塊會帶有接續提示。同一次執行中第二次
+被截斷的回答會被保留、標記，並結束執行。
 
 在引數中途被輸出上限截斷的工具呼叫（例如非常長的 `text_edit` `new_str`）
 不會被壓縮，其中任何部分都不會執行或儲存。代理會附加一筆誠實的錯誤項目
@@ -262,18 +280,22 @@ Anthropic `/v1/messages` 回傳相同的兩種內容類型，錯誤模型回傳 
 設定了 `max_output_tokens` 時送出它，否則送出模型型錄中的最大輸出。對未知
 模型，OpenAI 相容或 DeepSeek 請求會省略 `max_tokens`，由供應商套用自己的
 上限；Anthropic Messages API 要求此欄位，因此轉接器會送出 128,000，若 API
-以高於模型上限為由拒絕，就以錯誤中指出的上限重試一次。
+以高於模型上限為由拒絕，就以錯誤中指出的上限重試一次。該端點會記住學到的
+上限一小時，且只在數字是從錯誤訊息中讀出時才記住；其他端點不會共用它。
 `APSOR_DEEPSEEK_MAX_TOKENS`（1,800）與 `APSOR_ANTHROPIC_MAX_TOKENS`（2,000）
 仍只限制簡短的摘要與擷取呼叫。
 
 #### 供應商失敗
 
-失敗的供應商呼叫會依 HTTP 狀態碼，以及供應商自己的錯誤類型與訊息，分類成
-一個穩定代碼：
+失敗的供應商呼叫會先依 HTTP 狀態碼，再依供應商自己的錯誤類型與代碼，分類成
+一個穩定代碼。代表餘額、金鑰、權限或模型的字詞，只有在 401、402、403、404 或
+429，或沒有狀態碼時，才會從自由的訊息文字中讀取。400 的訊息永遠不會這樣讀取，
+因為它可能只是回顯請求內容；唯一的例外是 Anthropic 的 400「Your credit
+balance is too low」，它屬於餘額錯誤。
 
 | 代碼 | 時機 | 是否重試 |
 |---|---|---|
-| `provider_insufficient_balance` | 402，或訊息提到餘額不足、credit balance、`insufficient_quota` 或帳務（包括 Anthropic 的 400「credit balance is too low」與 429 `insufficient_quota`） | 否；由 root 儲值 |
+| `provider_insufficient_balance` | 402、餘額類型或代碼（例如 429 `insufficient_quota`），或 Anthropic 的 400「Your credit balance is too low」 | 否；由 root 儲值 |
 | `provider_auth_failed` | 401 | 否；由 root 修正金鑰 |
 | `provider_permission_denied` | 403 | 否；由 root 修正權限 |
 | `provider_model_not_found` | 404 | 否；由 root 修正模型名稱 |
@@ -283,32 +305,46 @@ Anthropic `/v1/messages` 回傳相同的兩種內容類型，錯誤模型回傳 
 | `provider_server_error` | 500 與其他 5xx | 是 |
 | `provider_timeout` | 408，或呼叫逾時 | 是 |
 | `provider_network_error` | 連線、DNS 或 TLS 失敗 | 是 |
+| `provider_empty_response` | DeepSeek 推理之後結束，卻沒有回答也沒有工具呼叫，且結束原因不是 `length` | 是 |
 | `context_too_long` | 供應商拒絕脈絡長度 | 以壓縮復原（見上文） |
-| `output_limit` | 在產生回答之前就用完輸出預算 | 以壓縮或重試復原（見上文） |
+| `output_limit` | 輸出停在 `finish_reason` 為 `length` | 以壓縮、重試或接續復原（見上文） |
 | `provider_error` | 其他所有情況 | 只有轉接器標示為可重試時 |
 
 暫時性失敗最多重試三次，每次固定等待一秒，不會逐次拉長等待。供應商的
 `Retry-After` 若不超過五秒會被遵守；更長的則立即停止執行。部分串流之後的
-重試會捨棄已產生的部分輸出：串流會送出 `step_retry` 事件（`reason`、
-`retry`、`max_retries`、`delay_s`、`discarded`、`provider`），對話會清除
-部分文字並顯示正在重試。重試的請求會附上 `<provider_error>` 提示，內含類別
+重試會捨棄已產生的部分輸出：串流會送出 `step_retry` 事件（`kind`、
+`reason`、`retry`、`max_retries`、`delay_s`、`discarded`、`provider`），對話
+會清除部分文字並顯示正在重試。`kind` 說明發生了什麼：`reconnect`（以同一個
+請求重試暫時性失敗）、`compaction`、`tool_retry`（被截斷的工具呼叫）或
+`continue`（被截斷的回答）。`step_failed` 事件（`entry_id`、`code`、
+`detail`、`provider`、`recovery`：`compaction` 或 `retry`）帶有代理已從中
+復原之步驟所儲存的錯誤項目。重試的請求會附上 `<provider_error>` 提示，內含類別
 與供應商經過遮蔽的訊息。最後一次重試之後，執行會以該類別的標題停止，標題會
-說明誰能修正。
+說明誰能修正。只有在呼叫確實重試過時，標題才會提到嘗試了幾次。
 
 失敗項目會在 `data.error.provider` 中儲存 `category`、`status_code`、
 `error_code`、`error_type`、`message`、`request_id`、`endpoint`、`model`、
 `attempt`／`max_attempts`、`finish_reason`、`max_tokens`、`reasoning_chars`、
-`retry_after_s`、`tool` 與 `argument_chars`（視情況而定）。金鑰、bearer
-權杖、授權標頭與 URL 中的憑證，在儲存或傳送任何內容之前都會被遮蔽。`error`
-SSE 事件帶有相同的 `provider` 物件，對話會在可收合的 **詳細資料** 區塊中
-顯示它。
+`retry_after_s`、`tool`、`argument_chars` 與 `attempts`（備援鏈中先前端點的
+失敗）（視情況而定）。金鑰、bearer 與 `token` 值、授權與 `X-Api-Key` 標頭
+值、名稱帶有機密含意的 JSON 成員（例如 `"api_key"`），以及 URL 中的憑證，在
+儲存、傳送或記錄任何內容之前都會被遮蔽。`error` SSE 事件帶有相同的
+`provider` 物件，對話會在可收合的 **詳細資料** 區塊中顯示它。
+
+供應商失敗已復原或結束了執行之後，代理還會在對話中附加一則永久通知
+（`ui.notice`，`data.reason = "provider_failure"`）：類別、端點、模型、狀態碼、
+供應商代碼、經過遮蔽的訊息，以及 `action`（`compaction`、`retry` 或
+`stopped`）。它的 `<provider_failure>` 訊息會留在之後的每個請求中，讓模型知道
+發生了什麼，而復原用的壓縮會把它帶過新邊界。它只會被附加，永遠不會改寫進
+較早的脈絡。
 
 #### 模型升級
 
 開啟 `model_escalation_enabled` 時，代理每次執行最多升級一次，往型錄的
-下一層，且在同一個端點上。觸發時機為：經過一次復原後仍再度發生的脈絡視窗
-拒絕或輸出上限、連續三次無效引數的工具呼叫、無法使用的完成，或拒絕回答。
-5xx、逾時、401/403 或餘額錯誤永不升級。一則 `ui.notice` 會記錄 `reason`、
+下一層，且在同一個端點上。只有在連續三次無效引數的工具呼叫、無法使用的
+完成，或拒絕回答之後才會升級。脈絡視窗拒絕或輸出上限永不升級；它們只有那
+一次壓縮復原。5xx、逾時、401/403 或餘額錯誤永不升級。
+一則 `ui.notice` 會記錄 `reason`、
 `from_model` 與 `to_model`。未知模型沒有層級，因此永不升級。
 
 #### 指派 API
@@ -541,7 +577,7 @@ Pydantic 與對應的 PostgreSQL 檢查條件約束會強制執行範圍與一�
 `max_plot_nodes` 至少要等於 `max_plot_points`。門檻沒有「低於脈絡視窗」的
 檢查；改由模型指派 API 發出警告（見 **單一脈絡上限與復原**）。代理執行階段
 面板會顯示門檻，並以量表標示交接筆記的觸發點（門檻的
-`compaction_trigger_percent`），另有一行說明推導出的單筆工具結果上限。繪圖預算會套用到每個帳號的 `render_plot`。應用程式的
+`compaction_trigger_percent`），另有一行說明推導出的每個步驟工具結果上限。繪圖預算會套用到每個帳號的 `render_plot`。應用程式的
 全域驗證封套會將其他請求驗證失敗對應為 `400 invalid_request`，而非 422。
 
 請求會在一次短暫的資料庫工作階段中載入一個不可變的執行階段快照。進行中

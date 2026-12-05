@@ -336,7 +336,7 @@ export const core = {
     modelBudgetTitle: "上下文上限",
     modelBudgetDescription: "压缩阈值是这个账号唯一的总上下文上限：超过后，较早的回合会被折叠成交接笔记。模型本身的上下文窗口来自模型目录。",
     modelCompactionThreshold: "压缩阈值",
-    modelThresholdHint: "1,000–1,000,000 个令牌。留空以使用部署默认值。",
+    modelThresholdHint: "1,000–1,000,000 个 token。留空以使用部署默认值。",
     modelBudgetInvalid: "请输入范围内的整数，或将字段留空。",
     modelCostHint:
       "超过 100,000 个令牌的提示词，每个令牌（包括缓存读取）费用为 5 倍。90,000 约保留 10K 的余量。",
@@ -365,7 +365,7 @@ export const core = {
     modelResetting: "重置中…",
     modelSave: "保存指派",
     modelSaving: "保存中…",
-    modelSaveNeedsBudgetRange: "上下文窗口或压缩阈值超出允许范围。",
+    modelSaveNeedsBudgetRange: "压缩阈值超出允许范围。",
     modelBackupTitlePrimary: "主要备用（选填）",
     modelBackupTitleAuxiliary: "辅助备用（选填）",
     modelBackupDescription:

@@ -431,6 +431,20 @@ def render_truncated_call_notice(tool: str, argument_chars: int) -> str:
     return f"{head}{advice}</retry_notice>"
 
 
+def render_continuation_notice() -> str:
+    """Notice after an answer that was cut off at the output limit.
+
+    The cut-off text is stored as it is (marked truncated); the next step
+    continues it once, without repeating what was already written.
+    """
+    return (
+        '<retry_notice reason="output_limit" action="continue">Your answer was '
+        "cut off at the output limit. Continue exactly where it stopped: do not "
+        "repeat what you already wrote, do not start over, and finish the "
+        "answer.</retry_notice>"
+    )
+
+
 def render_invalid_arguments_notice() -> str:
     """Notice for two consecutive rejected tool-argument calls."""
     return (
@@ -477,6 +491,7 @@ __all__ = [
     "agent_status_guide",
     "relationship_status",
     "render_agent_status",
+    "render_continuation_notice",
     "render_invalid_arguments_notice",
     "render_recovery_notice",
     "render_relationship",

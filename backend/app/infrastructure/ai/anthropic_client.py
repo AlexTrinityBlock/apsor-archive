@@ -55,8 +55,8 @@ ANTHROPIC_UNKNOWN_MODEL_OUTPUT_TOKENS = 128_000
 # output every Claude model still served accepts.
 _CAP_REJECTION_FALLBACK_TOKENS = 64_000
 
-# Endpoint/model pairs whose output limit was learned from a cap rejection.
-_LEARNED_OUTPUT_CAPS: dict[tuple[str, str], int] = {}
+# A cap learned from a rejection is trusted for this long, then re-tried.
+_LEARNED_CAP_TTL_SECONDS = 3600.0
 
 _ERROR_MESSAGE_LIMIT = 300
 _RETRYABLE_STATUS_CODES = frozenset({408, 425, 429, 500, 502, 503, 504, 529})
@@ -101,14 +101,31 @@ def _thinking_rejection(payload: dict[str, Any], exc: AiProviderError) -> bool:
     return "thinking" in message or "display" in message
 
 
-def _cap_from_rejection(payload: dict[str, Any], exc: AiProviderError) -> int | None:
+# The model stopped because the conversation filled its context window.
+_CONTEXT_STOP_REASON = "model_context_window_exceeded"
+
+
+def _context_stop_error(request_id: str | None) -> AiContextWindowError:
+    """The context-window stop, taken through the agent's context recovery."""
+    return AiContextWindowError(
+        "stop_reason model_context_window_exceeded",
+        provider_request_id=request_id,
+        provider_error_type=_CONTEXT_STOP_REASON,
+        provider_error_message="The model stopped: the context window is full.",
+    )
+
+
+def _cap_from_rejection(
+    payload: dict[str, Any], exc: AiProviderError
+) -> tuple[int, bool] | None:
     """Return the lower ``max_tokens`` a 400 asked for, or ``None``.
 
     The Messages API rejects a cap above the model's limit with a message such
     as ``max_tokens: 200000 > 64000, which is the maximum allowed ...``. The
     largest number below the sent cap is the limit; without one the retry uses
     ``_CAP_REJECTION_FALLBACK_TOKENS``. A context-window error is not a cap
-    rejection.
+    rejection. The flag says whether the cap was read from the message (only
+    such a cap is remembered).
     """
     if isinstance(exc, AiContextWindowError) or exc.status_code != 400:
         return None
@@ -121,9 +138,9 @@ def _cap_from_rejection(payload: dict[str, Any], exc: AiProviderError) -> int | 
     numbers = [int(raw.replace(",", "")) for raw in re.findall(r"\d[\d,]*", message)]
     below = [value for value in numbers if 0 < value < sent]
     if below:
-        return max(below)
+        return max(below), True
     if sent > _CAP_REJECTION_FALLBACK_TOKENS:
-        return _CAP_REJECTION_FALLBACK_TOKENS
+        return _CAP_REJECTION_FALLBACK_TOKENS, False
     return None
 
 
@@ -172,6 +189,8 @@ class AnthropicClient:
         # absent chat cap falls back to the shared cap.
         self.max_tokens = _clamp_tokens(max_tokens)
         self.chat_max_tokens = _clamp_tokens(chat_max_tokens or max_tokens)
+        # Model -> (cap, expiry) learned from a cap rejection by this client.
+        self._learned_caps: dict[str, tuple[int, float]] = {}
         self.anthropic_version = anthropic_version
         self.reasoning_effort = reasoning_effort
 
@@ -291,10 +310,16 @@ class AnthropicClient:
                     payload, should_stream, on_text_delta, on_reasoning_delta
                 )
             except AiProviderError as exc:
-                lower_cap = None if cap_retried else _cap_from_rejection(payload, exc)
-                if lower_cap is not None:
+                rejection = None if cap_retried else _cap_from_rejection(payload, exc)
+                if rejection is not None:
+                    lower_cap, parsed = rejection
                     cap_retried = True
-                    _LEARNED_OUTPUT_CAPS[(self.base_url, request_model)] = lower_cap
+                    if parsed:
+                        # Remembered by this client for a while, never shared.
+                        self._learned_caps[request_model] = (
+                            lower_cap,
+                            time.monotonic() + _LEARNED_CAP_TTL_SECONDS,
+                        )
                     logger.warning(
                         "provider rejected chat max_tokens; retrying at %d "
                         "provider=anthropic model=%s status=400",
@@ -316,9 +341,12 @@ class AnthropicClient:
 
     def _chat_cap(self, model: str) -> int:
         """Return the chat cap, lowered to a limit a 400 already named."""
-        learned = _LEARNED_OUTPUT_CAPS.get((self.base_url, model))
+        learned = self._learned_caps.get(model)
         if learned is not None:
-            return min(self.chat_max_tokens, learned)
+            cap, expires = learned
+            if time.monotonic() < expires:
+                return min(self.chat_max_tokens, cap)
+            del self._learned_caps[model]
         return self.chat_max_tokens
 
     async def _send_chat(
@@ -585,6 +613,8 @@ class AnthropicClient:
                 provider_request_id=request_id,
             )
         text, tool_calls, reasoning = _parse_content_blocks(content)
+        if body.get("stop_reason") == _CONTEXT_STOP_REASON:
+            raise _context_stop_error(request_id)
         if not text.strip() and not tool_calls and body.get("stop_reason") == "max_tokens":
             # Thinking used the whole output budget: not an outage.
             _log_invalid_response(
@@ -772,6 +802,8 @@ class AnthropicClient:
             )
         text = "".join(state.text_parts)
         tool_calls = state.tool_calls
+        if state.stop_reason == _CONTEXT_STOP_REASON:
+            raise _context_stop_error(response_request_id)
         if not text.strip() and not tool_calls and state.stop_reason == "max_tokens":
             # Thinking used the whole output budget: not an outage.
             logger.warning(

@@ -30,6 +30,7 @@ from app.module.agent.protocol.chat_generator_protocol import (
 )
 from app.module.knowledge.exception.domain_error import (
     AiContextWindowError,
+    AiEmptyResponseError,
     AiNotConfiguredError,
     AiOutputLimitError,
     AiProviderError,
@@ -315,9 +316,7 @@ class DeepSeekClient:
                 provider_request_id=request_id,
             ) from exc
         if not isinstance(text, str) or not text.strip():
-            output_limit = choice.get("finish_reason") == "length" or bool(
-                _reasoning_field(choice.get("message") or {})
-            )
+            output_limit = choice.get("finish_reason") == "length"
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
@@ -573,7 +572,9 @@ class DeepSeekClient:
         tool_calls = _parse_tool_calls(message.get("tool_calls"))
         if not text.strip() and not tool_calls:
             reasoning_text = _reasoning_field(message)
-            output_limit = choice.get("finish_reason") == "length" or bool(reasoning_text)
+            # Only a ``length`` stop is the output limit. Reasoning followed
+            # by a normal stop and nothing else is a glitch: retried.
+            output_limit = choice.get("finish_reason") == "length"
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
@@ -590,10 +591,10 @@ class DeepSeekClient:
                     reasoning_chars=len(reasoning_text),
                     max_tokens=payload.get("max_tokens"),
                 )
-            raise AiProviderError(
-                "empty completion",
+            raise AiEmptyResponseError(
+                finish_reason=str(choice.get("finish_reason") or "") or None,
+                reasoning_chars=len(reasoning_text),
                 status_code=response.status_code,
-                retryable=True,
                 provider_request_id=request_id,
             )
         finish_reason = str(choice.get("finish_reason") or ("tool_calls" if tool_calls else "stop"))
@@ -803,7 +804,7 @@ class DeepSeekClient:
             )
         tool_calls = _build_streamed_tool_calls(call_slots)
         if not text.strip() and not tool_calls:
-            output_limit = finish_reason == "length" or bool(reasoning_parts)
+            output_limit = finish_reason == "length"
             logger.warning(
                 "provider response invalid provider=deepseek operation=%s "
                 "call_id=%s model=%s stream=true status=%s duration_ms=%d "
@@ -829,10 +830,10 @@ class DeepSeekClient:
                     reasoning_chars=sum(len(part) for part in reasoning_parts),
                     max_tokens=payload.get("max_tokens"),
                 )
-            raise AiProviderError(
-                "empty completion",
+            raise AiEmptyResponseError(
+                finish_reason=finish_reason or None,
+                reasoning_chars=sum(len(part) for part in reasoning_parts),
                 status_code=response_status,
-                retryable=True,
                 provider_request_id=response_request_id,
             )
         resolved_finish = finish_reason or ("tool_calls" if tool_calls else "stop")

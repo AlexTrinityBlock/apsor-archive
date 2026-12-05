@@ -66,15 +66,15 @@ export const settings = {
     lede:
       "這些界線儲存在 PostgreSQL 中，並套用於新的執行。正在進行的執行會保留開始時的快照。",
     statusSummary:
-      "{compaction} token 壓縮閾值",
+      "{compaction} token 壓縮門檻",
     budgetLabel:
       "交接筆記觸發點",
     budgetValue:
       "{trigger} / {threshold} token",
     budgetAria:
-      "交接筆記觸發點佔壓縮閾值的比例",
+      "交接筆記觸發點佔壓縮門檻的比例",
     budgetPercent:
-      "壓縮閾值的 {percent}%",
+      "壓縮門檻的 {percent}%",
     budgetHeadroom:
       "留給撰寫筆記的 {tokens} token",
     groupContextSlot: "群組 01",
@@ -84,7 +84,7 @@ export const settings = {
     groupToolsSlot: "群組 02",
     groupToolsTitle: "工具執行",
     groupToolsDescription:
-      "可以同時執行多少工具。單一工具結果最多可使用壓縮閾值的四分之一。",
+      "可以同時執行多少工具。同一步驟的工具結果合計最多可使用壓縮門檻的四分之一。",
     groupAttachmentsSlot: "群組 03",
     groupAttachmentsTitle: "對話圖片生命週期",
     groupAttachmentsDescription:
@@ -93,7 +93,7 @@ export const settings = {
     groupCompactionTitle: "壓縮細節",
     groupCompactionDescription:
       "較舊的輪次被摺疊收起時，你的館員替自己寫的交接筆記會保留多少內容。",
-    fieldThresholdLabel: "自動壓縮閾值",
+    fieldThresholdLabel: "自動壓縮門檻",
     fieldThresholdUnit: "token",
     fieldThresholdHint:
       "對話總上下文的唯一上限。使用中的對話紀錄達到此值時，助理會在下一個步驟前先壓縮；低於此值時不會裁剪任何內容。請設定為低於模型的上下文視窗。",
@@ -101,7 +101,7 @@ export const settings = {
     fieldPageContextUnit: "字元",
     fieldPageContextHint: "單一輪次可附加的最大頁面文字量。",
     toolResultDerived:
-      "單一工具結果最多可承載 {tokens} token，即壓縮閾值的四分之一。更長的結果會被縮短並標示。",
+      "同一步驟的工具結果合計最多可承載 {tokens} token，即壓縮門檻的四分之一，由同時執行的呼叫平均分配。更長的結果會被縮短並標示。",
     fieldParallelToolsLabel: "最大平行工具數",
     fieldParallelToolsUnit: "個工具",
     fieldParallelToolsHint: "可同時執行的工具數量。",
@@ -145,7 +145,7 @@ export const settings = {
       "對話達到壓縮門檻的這個比例時，助理會被要求替自己寫一份交接筆記，好讓它還有空間寫筆記、存記憶與寫下交接筆記本身。50% 至 95%；預設 80%。",
     toggleAutoCompactionLabel: "自動壓縮",
     toggleAutoCompactionHint:
-      "達到閾值時，將較舊的輪次摺疊成摘要。",
+      "達到門檻時，將較舊的輪次摺疊成摘要。",
     toggleParallelToolsLabel: "平行工具",
     toggleParallelToolsHint:
       "讓彼此獨立的工具呼叫同時執行。",

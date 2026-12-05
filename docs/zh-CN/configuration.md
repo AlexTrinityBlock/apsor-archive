@@ -159,7 +159,9 @@ Moonshot，仍是自由文本。
 
 模型目录只是建议，永远不是允许列表。已知模型可能会提供价格、层级和分词
 比例；未知模型以 `tier=None` 接受，不进行路由、不自动升级，成本显示为
-`unpriced`。
+`unpriced`。目录认识 `deepseek-v4-pro`（1M 令牌上下文、384K 输出、支持工具、
+不支持图片输入）和 `deepseek-v4-flash`（已由 `deepseek-flash` 取代的旧模型）。
+两者都没有层级，因此永远不会成为升级目标。
 
 端点行拥有 Fernet 加密密钥。多个账户可以共享一个端点；轮换或清除其密钥
 会影响分配到该端点的每个账户。不存在每用户密钥，也不存在全局或环境聊天
@@ -198,6 +200,9 @@ Anthropic `/v1/messages` 返回相同的两种内容类型，错误模型返回 
 端点开始。Agent 升级会把备用保留在升级后的模型之后，辅助的视觉
 提取也使用同一对端点。
 
+备用也失败时，错误会指出真正失败的端点（备用），而不是槽位的第一个端点。
+其细节会在 `attempts` 中列出之前各端点的失败。
+
 每次切换都会记录一行 `provider fallback`，包含账户 ID、槽位、失败的端点
 行 ID、状态码和错误类别，永远不包含密钥、提示词或响应正文。只有在备用也
 失败（或没有备用）时，才会为 root 记录提供商通知，规则与全局提供商链相同。
@@ -219,29 +224,43 @@ Agent 永远不会为了让请求放得下而重新裁剪较早的工具结果�
 高于目录模型的上下文窗口时，分配 API 会警告 `threshold_above_window`；超过
 模型的长提示词计价阈值时警告 `long_prompt_step`；未知模型两者都不会有。
 
-单条工具结果最多可放入压缩阈值四分之一的上下文，按模型的每令牌字符数换算
-（至少 4,000 个字符）。这个上限由阈值推导而来，不是独立的设置；更长的结果会
-以可见的 `<truncated />` 标记裁剪。
+一个步骤的所有工具结果合计最多可放入压缩阈值四分之一的上下文，按模型的每令牌
+字符数换算（至少 4,000 个字符，但永远不超过阈值的四分之一）。一个步骤同时运行
+多个工具调用时，它们平均分摊这份预算。这个上限由阈值推导而来，不是独立的
+设置；更长的结果会以可见的 `<truncated />` 标记裁剪。
 
 每一种“放不下”的情况都走同一条恢复路径，也就是助手自己的压缩：
 
 1. 主动触发：上下文超过阈值的 `compaction_trigger_percent`，助手写下交接
    笔记（见功能指南的 **压缩与清空**）。
 2. 提供商拒绝上下文长度（DeepSeek 或 OpenAI 兼容端点关于上下文长度的 400、
-   Anthropic 关于上下文的 400，或 413 `request_too_large`）。
-3. 输出上限：推理用完了整个输出预算，却没有留下回答也没有工具调用，或回复
-   在文本中途被截断。
+   Anthropic 关于上下文的 400、413 `request_too_large`，或 Anthropic 的
+   `model_context_window_exceeded` 停止）。
+3. 输出上限：推理用完了整个输出预算，却没有留下回答也没有工具调用。
 
 对于 2 和 3，Agent 会先在对话中追加一条诚实的错误条目：一条失败的助手条目，
 带有错误代码、说明和提供商细节，以及 `data.recovery = "compaction"`，并以
-**详细信息** 区块显示。接着运行普通的自我压缩：请求会在 `<provider_error>`
+**详细信息** 区块显示。流会立即以 `step_failed` 事件发送这条条目，因此实时
+对话显示的内容与重新加载后相同。接着运行普通的自我压缩：请求会在 `<provider_error>`
 区块中附上提供商的原始错误；如果是输出上限，还会在 `<unfinished_thinking>`
 区块中附上该步骤被截断的思考（非常长时只取最新的部分，最多到工具结果上限）。
-本轮自己的步骤和工具结果会完整接在新边界之后，同一次运行再以
+本轮自己的步骤和工具结果会接在新边界之后（缩短到放得下，见下文），同一次运行再以
 `<retry_notice>` 重试该步骤。每个步骤最多恢复一次。如果压缩轮次本身失败，
 会改用代码构建的备用边界，并引用未完成的思考。如果该步骤再次以同样方式
-失败，运行会以诚实的警告停止（如已启用，会先进行一次性的模型升级）。
-`auto_compaction_enabled` 关闭时，这些失败会立即以诚实的警告停止。
+失败，运行会以诚实的警告停止。这些失败不会进行模型升级。
+`auto_compaction_enabled` 关闭时，它们会立即以诚实的警告停止。
+
+恢复用的压缩永远不会在提供商拒绝过的上下文上发送。对外发送的对话记录副本会
+缩短到阈值以内；如果是上下文被拒绝，则最多缩短到被拒绝上下文的四分之三：最长的
+工具结果最先缩短，保留开头和结尾，并附上中间已省略的说明。未完成的思考也会
+修剪到放得下。新边界之后，本轮带过来的步骤和工具结果会缩短到触发点以下
+剩余的空间。只有对外发送的副本会改变；保存的对话条目永远不变。
+
+有文本但停在输出上限（`finish_reason` 为 `length`）的回答不会被压缩。它会
+原样保存，标记为 `data.truncated = true`，永远不会显示为完整。运行会接续它
+一次：流发送 `kind = "continue"`、`discarded = false` 的 `step_retry` 事件，
+因此对话会保留文本，下一个步骤的状态区块会带有接续提示。同一次运行中第二次
+被截断的回答会被保留、标记，并结束运行。
 
 在参数中途被输出上限截断的工具调用（例如非常长的 `text_edit` `new_str`）
 不会被压缩，其中任何部分都不会执行或保存。Agent 会追加一条诚实的错误条目
@@ -257,18 +276,22 @@ Agent 永远不会为了让请求放得下而重新裁剪较早的工具结果�
 设置了 `max_output_tokens` 时发送它，否则发送模型目录中的最大输出。对未知
 模型，OpenAI 兼容或 DeepSeek 请求会省略 `max_tokens`，由提供商应用自己的
 上限；Anthropic Messages API 要求该字段，因此适配器会发送 128,000，如果 API
-以高于模型上限为由拒绝，就用错误中指出的上限重试一次。
+以高于模型上限为由拒绝，就用错误中指出的上限重试一次。该端点会记住学到的
+上限一小时，且只在数字是从错误消息中读出时才记住；其他端点不会共用它。
 `APSOR_DEEPSEEK_MAX_TOKENS`（1,800）和 `APSOR_ANTHROPIC_MAX_TOKENS`（2,000）
 仍只限制简短的摘要和提取调用。
 
 #### 提供商失败
 
-失败的提供商调用会依 HTTP 状态码，以及提供商自己的错误类型和消息，归类为
-一个稳定代码：
+失败的提供商调用会先依 HTTP 状态码，再依提供商自己的错误类型和代码，归类为
+一个稳定代码。表示余额、密钥、权限或模型的字词，只有在 401、402、403、404 或
+429，或没有状态码时，才会从自由的消息文本中读取。400 的消息永远不会这样读取，
+因为它可能只是回显请求内容；唯一的例外是 Anthropic 的 400“Your credit
+balance is too low”，它属于余额错误。
 
 | 代码 | 时机 | 是否重试 |
 |---|---|---|
-| `provider_insufficient_balance` | 402，或消息提到余额不足、credit balance、`insufficient_quota` 或计费（包括 Anthropic 的 400“credit balance is too low”和 429 `insufficient_quota`） | 否；由 root 充值 |
+| `provider_insufficient_balance` | 402、余额类型或代码（例如 429 `insufficient_quota`），或 Anthropic 的 400“Your credit balance is too low” | 否；由 root 充值 |
 | `provider_auth_failed` | 401 | 否；由 root 修正密钥 |
 | `provider_permission_denied` | 403 | 否；由 root 修正权限 |
 | `provider_model_not_found` | 404 | 否；由 root 修正模型名称 |
@@ -278,32 +301,46 @@ Agent 永远不会为了让请求放得下而重新裁剪较早的工具结果�
 | `provider_server_error` | 500 及其他 5xx | 是 |
 | `provider_timeout` | 408，或调用超时 | 是 |
 | `provider_network_error` | 连接、DNS 或 TLS 失败 | 是 |
+| `provider_empty_response` | DeepSeek 推理之后结束，却没有回答也没有工具调用，且结束原因不是 `length` | 是 |
 | `context_too_long` | 提供商拒绝上下文长度 | 通过压缩恢复（见上文） |
-| `output_limit` | 在产生回答之前就用完了输出预算 | 通过压缩或重试恢复（见上文） |
+| `output_limit` | 输出停在 `finish_reason` 为 `length` | 通过压缩、重试或接续恢复（见上文） |
 | `provider_error` | 其他所有情况 | 仅当适配器标记为可重试时 |
 
 暂时性失败最多重试三次，每次固定等待一秒，不会逐次延长等待。提供商的
 `Retry-After` 如果不超过五秒会被遵守；更长的则立即停止运行。部分流式输出
-之后的重试会丢弃已产生的部分输出：流会发送 `step_retry` 事件（`reason`、
-`retry`、`max_retries`、`delay_s`、`discarded`、`provider`），对话会清除
-部分文本并显示正在重试。重试的请求会附上 `<provider_error>` 提示，包含类别
+之后的重试会丢弃已产生的部分输出：流会发送 `step_retry` 事件（`kind`、
+`reason`、`retry`、`max_retries`、`delay_s`、`discarded`、`provider`），对话
+会清除部分文本并显示正在重试。`kind` 说明发生了什么：`reconnect`（用同一个
+请求重试暂时性失败）、`compaction`、`tool_retry`（被截断的工具调用）或
+`continue`（被截断的回答）。`step_failed` 事件（`entry_id`、`code`、
+`detail`、`provider`、`recovery`：`compaction` 或 `retry`）带有 Agent 已从中
+恢复的步骤所保存的错误条目。重试的请求会附上 `<provider_error>` 提示，包含类别
 和提供商经过脱敏的消息。最后一次重试之后，运行会以该类别的标题停止，标题会
-说明谁能修正。
+说明谁能修正。只有在调用确实重试过时，标题才会提到尝试了几次。
 
 失败条目会在 `data.error.provider` 中保存 `category`、`status_code`、
 `error_code`、`error_type`、`message`、`request_id`、`endpoint`、`model`、
 `attempt`/`max_attempts`、`finish_reason`、`max_tokens`、`reasoning_chars`、
-`retry_after_s`、`tool` 和 `argument_chars`（视情况而定）。密钥、bearer
-令牌、授权标头和 URL 中的凭据，在保存或发送任何内容之前都会被脱敏。`error`
-SSE 事件带有相同的 `provider` 对象，对话会在可折叠的 **详细信息** 区块中
-显示它。
+`retry_after_s`、`tool`、`argument_chars` 和 `attempts`（备用链中之前端点的
+失败）（视情况而定）。密钥、bearer 和 `token` 值、授权和 `X-Api-Key` 标头
+值、名称带有机密含义的 JSON 成员（例如 `"api_key"`），以及 URL 中的凭据，在
+保存、发送或记录任何内容之前都会被脱敏。`error` SSE 事件带有相同的
+`provider` 对象，对话会在可折叠的 **详细信息** 区块中显示它。
+
+提供商失败已恢复或结束了运行之后，Agent 还会在对话中追加一条永久通知
+（`ui.notice`，`data.reason = "provider_failure"`）：类别、端点、模型、状态码、
+提供商代码、经过脱敏的消息，以及 `action`（`compaction`、`retry` 或
+`stopped`）。它的 `<provider_failure>` 消息会留在之后的每个请求中，让模型知道
+发生了什么，而恢复用的压缩会把它带过新边界。它只会被追加，永远不会改写进
+较早的上下文。
 
 #### 模型升级
 
 开启 `model_escalation_enabled` 时，Agent 每次运行最多升级一次，沿目录
-上升一层，并在同一个端点上。触发条件为：经过一次恢复后仍再次发生的上下文
-窗口拒绝或输出上限、连续三次无效参数的工具调用、无法使用的补全，或拒绝
-回答。5xx、超时、401/403 或余额错误永不升级。一条 `ui.notice` 记录
+上升一层，并在同一个端点上。只有在连续三次无效参数的工具调用、无法使用的
+补全，或拒绝回答之后才会升级。上下文窗口拒绝或输出上限永不升级；它们只有那
+一次压缩恢复。5xx、超时、401/403 或余额错误永不升级。
+一条 `ui.notice` 记录
 `reason`、`from_model` 和 `to_model`。未知模型没有层级，因此永不升级。
 
 #### 分配 API
@@ -537,7 +574,7 @@ Pydantic 和匹配的 PostgreSQL 检查约束会强制执行范围以及一条�
 `max_plot_nodes` 至少要等于 `max_plot_points`。阈值没有“低于上下文窗口”的
 检查；改由模型分配 API 发出警告（见 **单一上下文上限与恢复**）。Agent 运行时
 面板会显示阈值，并用仪表标示交接笔记的触发点（阈值的
-`compaction_trigger_percent`），另有一行说明推导出的单条工具结果上限。绘图
+`compaction_trigger_percent`），另有一行说明推导出的每个步骤工具结果上限。绘图
 预算会应用到每个账户的 `render_plot`。应用的全局校验封装会把其他请求校验
 失败映射为 `400 invalid_request`，而不是 422。
 

@@ -133,16 +133,24 @@ class AgentRuntimeConfig:
         """
         return max(1, self.compaction_threshold_tokens * self.compaction_trigger_percent // 100)
 
-    def tool_result_max_chars(self, chars_per_token: float) -> int:
+    def tool_result_max_chars(self, chars_per_token: float, *, share: int = 1) -> int:
         """The most characters one tool result may put into the context.
 
-        It is not a separate setting: one result may use at most
-        ``TOOL_RESULT_SHARE_OF_THRESHOLD`` of the compaction threshold,
-        converted with the model's characters per token, so a single result
-        can never fill the context the compaction trigger watches.
+        It is not a separate setting: the tool results of one step may use at
+        most ``TOOL_RESULT_SHARE_OF_THRESHOLD`` of the compaction threshold
+        together, converted with the model's characters per token, so one
+        step can never fill the context the compaction trigger watches. A
+        parallel batch of ``share`` calls splits that budget. The floor
+        (``MIN_TOOL_RESULT_CHARS``) never exceeds a quarter of the threshold,
+        so a tiny threshold keeps a proportionally tiny cap.
         """
-        share = self.compaction_threshold_tokens * TOOL_RESULT_SHARE_OF_THRESHOLD
-        return max(MIN_TOOL_RESULT_CHARS, int(share * max(chars_per_token, 0.5)))
+        threshold = self.compaction_threshold_tokens
+        floor = max(1, min(MIN_TOOL_RESULT_CHARS, threshold // 4))
+        step_budget = max(
+            floor,
+            int(threshold * TOOL_RESULT_SHARE_OF_THRESHOLD * max(chars_per_token, 0.5)),
+        )
+        return max(1, step_budget // max(1, share))
 
     @property
     def max_compaction_last_user_chars(self) -> int:

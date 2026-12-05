@@ -85,7 +85,7 @@ export const settings = {
     groupToolsSlot: "Group 02",
     groupToolsTitle: "Tool execution",
     groupToolsDescription:
-      "How many tools may run at once. One tool result may use up to a quarter of the compaction threshold.",
+      "How many tools may run at once. The tool results of one step share up to a quarter of the compaction threshold.",
     groupAttachmentsSlot: "Group 03",
     groupAttachmentsTitle: "Chat image lifetime",
     groupAttachmentsDescription:
@@ -102,7 +102,7 @@ export const settings = {
     fieldPageContextUnit: "chars",
     fieldPageContextHint: "Maximum page text attached to a turn.",
     toolResultDerived:
-      "One tool result may carry up to {tokens} tokens: a quarter of the compaction threshold. Longer results are shortened and marked.",
+      "The tool results of one step may carry up to {tokens} tokens together: a quarter of the compaction threshold, split evenly across calls that run at once. Longer results are shortened and marked.",
     fieldParallelToolsLabel: "Max parallel tools",
     fieldParallelToolsUnit: "tools",
     fieldParallelToolsHint: "Tools that may execute at the same time.",

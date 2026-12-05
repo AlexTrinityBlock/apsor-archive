@@ -773,10 +773,14 @@ written at conversation creation and frozen into that thread. The four defaults
 are seeded as ordinary rows; Settings lets the root account edit, delete, or
 reorder every row for the whole deployment. The event names are
 `run_start`, `message_start`, `message_delta`, `reasoning_delta`, `message_end`,
-`tool_start`, `tool_end`, `approval_required`, `step_retry`, `run_end`, and
-`error`. `step_retry` tells the client to discard a step's partial output before
-an automatic retry, and `error` carries the redacted provider details (see
-**When a step fails**). `reasoning_delta` carries provider reasoning text that arrived before the
+`tool_start`, `tool_end`, `approval_required`, `step_retry`, `step_failed`,
+`run_end`, and `error`. `step_retry` names its `kind` (`reconnect`,
+`compaction`, `tool_retry`, or `continue`) and tells the client whether to
+discard a step's partial output (`discarded`) before an automatic retry;
+`continue` keeps the text. `step_failed` (`entry_id`, `code`, `detail`,
+`provider`, `recovery`) carries the stored error entry of a step the agent
+recovers from, so the live chat equals a reload. `error` carries the redacted
+provider details (see **When a step fails**). `reasoning_delta` carries provider reasoning text that arrived before the
 corresponding answer or tool call and is never merged into `message_delta`. `run_start` reports
 `page_context_entry_id` (or `null`), `page_context_attached`, and `resumed` so
 the client can mark whether a new snapshot was written and whether the stream
@@ -816,11 +820,13 @@ successful provider-reported `prompt_tokens` in the current context segment is
 used as a floor. `context_window_used_estimated_tokens` in the provider-only
 status block is therefore conservative, not a provider-exact token count; its
 `context_window_limit_tokens` is the model's context window from the model
-catalog and is absent for an unknown model. One tool result may use at most a
-quarter of the threshold, converted with the model's characters per token (at
-least 4,000 characters); a longer result is clipped with a visible
-`<truncated />` element (the XML stays well-formed). This cap is derived, not a
-setting, and there is no turn-wide result budget or second summarization call.
+catalog and is absent for an unknown model. The tool results of one step
+together may use at most a quarter of the threshold, converted with the model's
+characters per token (at least 4,000 characters, but never more than a quarter
+of the threshold); several calls in one step share it evenly. A longer result
+is clipped with a visible `<truncated />` element (the XML stays well-formed).
+This cap is derived, not a setting, and there is no turn-wide result budget or
+second summarization call.
 The other limits are runtime settings, not code constants; see **Agent runtime
 settings** in the configuration guide. Eligible tool calls start together and execute through `asyncio.gather`
 when parallel tools are enabled. Result persistence and `tool_end` order follow
@@ -846,10 +852,14 @@ output (an unknown model leaves the limit to the provider). A failure is told
 honestly, with a plain headline and a collapsible **Details** block (provider,
 HTTP status, error code and type, the provider's message with keys and tokens
 redacted, request id, endpoint, model, attempt), in English, Traditional
-Chinese, and Simplified Chinese.
+Chinese, and Simplified Chinese. When a backup endpoint also failed, the error
+names the backup, the endpoint that really failed, and the details list the
+earlier endpoints' failures. A headline mentions the number of tries only when
+the call was retried.
 
 - **A temporary provider problem** (rate limited, overloaded, server error,
-  timeout, network error) is retried up to three times, one second apart, or
+  timeout, network error, or a DeepSeek reply that thought but then finished
+  with no answer) is retried up to three times, one second apart, or
   after the provider's own `Retry-After` when it is five seconds or less. If
   part of the reply had already streamed, the chat clears it and shows that it
   is retrying; the retried request tells the assistant what went wrong. After
@@ -859,20 +869,30 @@ Chinese, and Simplified Chinese.
   the headline says who can fix it. The slot's backup endpoint, when set, is
   still tried first.
 - **A request that is too long for the model, or a reply that ran out of
-  output** (the thinking used the whole output budget and left no answer, or
-  the answer was cut off) gets one recovery. The chat shows the error entry
-  first; then the assistant writes its own handoff note, as at the compaction
-  threshold, seeing the provider's error and, for a cut-off reply, its
-  unfinished thinking; then the same run retries the step on the compacted
-  context. If the step fails the same way again, the run stops with the honest
-  warning (after one model escalation when that is enabled). With automatic
-  compaction off, it stops at once.
+  output** (the thinking used the whole output budget and left no answer and
+  no tool call) gets one recovery. The chat shows the error entry first; then
+  the assistant writes its own handoff note, as at the compaction threshold,
+  seeing the provider's error and, for a cut-off reply, its unfinished
+  thinking; then the same run retries the step on the compacted context. The
+  note is never requested on the context the provider rejected: the copy sent
+  out is shortened first (longest tool results first, keeping head and tail),
+  and the stored chat never changes. If the step fails the same way again, the
+  run stops with the honest warning. There is no model escalation for these.
+  With automatic compaction off, it stops at once.
+- **An answer cut off in the middle of its text** is kept as it is and marked
+  as cut off, never shown as complete. The run continues it once, and the chat
+  keeps the text. A second cut-off answer is kept, marked, and ends the run.
 - **A tool call cut off inside its arguments** (for example a very long file
   write) does not run and is not compacted. The chat shows the error entry and
   the step is retried once with advice for that tool: `text_edit` writes a
   large file in parts (create it with the first part, then add each next part
   by replacing a short unique tail of the file), and `render_plot` draws 50–100
   points. A second cut-off stops the run.
+
+After a recovered or final provider failure, the chat also keeps a permanent
+notice with the category, endpoint, model, status, provider code, redacted
+message, and what happened next (compaction, retry, or stopped). The
+assistant sees it in every later request, also after a compaction.
 
 #### Human approval for `save_memory`
 
@@ -1144,7 +1164,14 @@ long, or one that ran out of output (see **When a step fails**). The error
 entry comes first, the request then carries the provider's error in a
 `<provider_error>` block and, for an output limit, the step's cut-off thinking
 in an `<unfinished_thinking>` block, and the turn's own steps and tool results
-follow the boundary whole so the retried step can continue from them.
+follow the boundary so the retried step can continue from them. The request is
+never sent on the context the provider rejected: its outbound copy is shortened
+to the threshold, and after a context rejection to at most three quarters of
+the rejected context (longest tool results first, head and tail kept with a
+note); the unfinished thinking is trimmed to fit, and the carried steps and
+results are shortened to what remains below the compaction trigger. Stored
+entries never change.
+
 
 If the reply is not a usable note (empty, cut off at the output limit,
 withheld by a content filter, refused, or ended by a provider error), the
