@@ -2595,6 +2595,28 @@
             "title": "Char Count",
             "type": "integer"
           },
+          "char_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Char End"
+          },
+          "char_start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Char Start"
+          },
           "chunk": {
             "title": "Chunk",
             "type": "integer"
@@ -5529,9 +5551,25 @@
             "title": "File Name",
             "type": "string"
           },
+          "indexed": {
+            "default": true,
+            "title": "Indexed",
+            "type": "boolean"
+          },
           "raw_file_path": {
             "title": "Raw File Path",
             "type": "string"
+          },
+          "total_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Chars"
           },
           "total_chunks": {
             "title": "Total Chunks",
@@ -5541,6 +5579,11 @@
             "format": "date-time",
             "title": "Update Time",
             "type": "string"
+          },
+          "verbatim": {
+            "default": false,
+            "title": "Verbatim",
+            "type": "boolean"
           }
         },
         "required": [
@@ -7208,6 +7251,17 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "target_file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target File Id"
           },
           "updated_at": {
             "format": "date-time",

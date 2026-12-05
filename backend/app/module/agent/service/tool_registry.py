@@ -8,8 +8,9 @@ react and the UI can render a diagnostic card.
 import logging
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -85,8 +86,10 @@ from app.module.agent.domain.tool_image_domain import (
 from app.module.agent.domain.web_source_domain import ephemeral_refs, web_ref
 from app.module.agent.domain.xml_domain import (
     attributes,
+    cdata_text,
     clip,
     clip_markup,
+    clipped_cdata,
     clipped_text,
     xml_text,
 )
@@ -129,6 +132,8 @@ from app.module.knowledge.exception.domain_error import (
     TextEditNoMatchError,
 )
 from app.module.knowledge.schema.file_schema import (
+    ChunkGrepHitSchema,
+    ChunkSchema,
     FileCardPreviewSchema,
     FilePageLocationSchema,
     FileSchema,
@@ -206,7 +211,9 @@ MCP_SINGLE_TOOL_NAME = "mcp"
 TEXT_EDIT_NEAREST_LIMIT = 3_000
 TEXT_EDIT_INDEXING_NOTE = (
     "The content is saved and queued; the File Library shows it as soon as "
-    "indexing finishes. A later text_edit of this file waits for it."
+    "indexing finishes. A later text_edit of this file waits for it. read_file "
+    "with this file_id already reads the new text, and the id stays the same "
+    "once indexing finishes."
 )
 COMPRESSED_VIEW = "compressed"
 
@@ -966,14 +973,25 @@ async def _read_file(
     if "page_status" in data:
         return content + _empty("not_shown_to_user", {"reason": data["page_status"]}), data, None
     if file is None:
-        file = await services.file_service.get_file(args.file_id)
+        try:
+            file = await services.file_service.get_file(args.file_id)
+        except FileRecordNotFoundError:
+            if data.get("indexed") is not False:
+                raise
+            # A reserved id whose version the worker has not published yet:
+            # the text is read, the card follows once the version exists, so
+            # the card never shows another version than the text returned.
+            return content + _empty("not_shown_to_user", {"reason": "indexing"}), data, None
     if file.deleted_at is not None:
         return content + _empty("not_shown_to_user", {"reason": "deleted"}), data, None
     if args.page is not None:
         # The page's first chunk, which the window opened on.
         chunk: int | None = int(data["chunk_start"])
     else:
-        chunk = args.chunk if args.grep is None and args.chunk <= file.total_chunks else None
+        # The total the returned text used (a text file without stored
+        # chunks is chunked on the fly), so the card opens on that chunk.
+        total = int(data.get("total_chunks", file.total_chunks))
+        chunk = args.chunk if args.grep is None and args.chunk <= total else None
     resource = _file_resource(
         file,
         chunk,
@@ -1028,17 +1046,30 @@ async def _read_file_body(
             chunk=args.chunk,
             chunk_range=args.chunk_range,
         )
+    overlaps = _window_overlaps(result.chunks)
     chunks = [
         _open(
             "chunk",
             {
                 "index": item.chunk,
+                "range": chunk_position(
+                    item.chunk,
+                    result.total_chunks,
+                    item.char_start,
+                    item.char_end,
+                    result.total_chars,
+                    overlap=overlaps.get(item.chunk),
+                ),
                 "chars": item.char_count,
                 "tokens": item.token_count,
                 **(page_attributes(item.page_start, item.page_end) if pages else {}),
             },
         )
-        + clipped_text(item.content, FILE_CHUNK_LIMIT)
+        + (
+            clipped_cdata(item.content, FILE_CHUNK_LIMIT)
+            if result.verbatim
+            else clipped_text(item.content, FILE_CHUNK_LIMIT)
+        )
         + _close("chunk")
         for item in result.chunks
     ]
@@ -1050,12 +1081,16 @@ async def _read_file_body(
                 "path": result.raw_file_path,
                 "name": result.file_name,
                 "total_chunks": result.total_chunks,
+                "total_chars": result.total_chars,
                 "chunk_start": result.chunk_start,
                 "chunk_end": result.chunk_end,
                 # Only a page read (archive-tools-v31) renders it.
                 "page": args.page,
+                **_unindexed_attribute(result.indexed),
+                **_verbatim_attribute(result.verbatim),
             },
         )
+        + _range_note(result.total_chunks, result.total_chars, verbatim=result.verbatim)
         + "".join(chunks)
         + _close("file")
     )
@@ -1064,6 +1099,9 @@ async def _read_file_body(
         "raw_file_path": result.raw_file_path,
         "file_name": result.file_name,
         "total_chunks": result.total_chunks,
+        "total_chars": result.total_chars,
+        "indexed": result.indexed,
+        "verbatim": result.verbatim,
         "chunk_start": result.chunk_start,
         "chunk_end": result.chunk_end,
         "page": args.page,
@@ -1071,6 +1109,8 @@ async def _read_file_body(
         "chunks": [
             {
                 "chunk": item.chunk,
+                "char_start": item.char_start,
+                "char_end": item.char_end,
                 "char_count": item.char_count,
                 "token_count": item.token_count,
                 "excerpt": _excerpt(item.content),
@@ -1105,6 +1145,63 @@ async def _read_file_body(
     if ref is not None:
         data[TOOL_IMAGE_DATA_KEY] = ref.to_data()
     return content, data, file
+
+
+# One line before the chunks of a multi-chunk file whose ranges are known.
+CHUNK_RANGE_NOTE = (
+    "Neighbouring chunks overlap: each chunk starts by repeating the end of the "
+    "one before it, so their character ranges overlap. No text is duplicated or "
+    "missing; the next unread text starts where the last range you read ends."
+)
+VERBATIM_NOTE = (
+    "verbatim=\"true\": each chunk and snippet is the exact text of the stored "
+    "file at its character range, with every space, line break, and character "
+    "as written; text containing <, &, or ]]> is wrapped in <![CDATA[ ... ]]> "
+    "(a literal ]]> is split across two sections), so copy what is between the "
+    "markers and it matches the file exactly, for example as text_edit old_str."
+)
+
+
+def _range_note(total_chunks: int, total_chars: int | None, *, verbatim: bool = False) -> str:
+    notes: list[str] = []
+    if total_chunks >= 2 and total_chars is not None:
+        notes.append(CHUNK_RANGE_NOTE)
+    if verbatim:
+        notes.append(VERBATIM_NOTE)
+    if not notes:
+        return ""
+    return _open("range_note") + xml_text(" ".join(notes)) + _close("range_note")
+
+
+def _verbatim_attribute(verbatim: bool) -> dict[str, str]:
+    """``verbatim="true"`` when the text shown is the stored original's exact slices."""
+    return {"verbatim": _xml_bool(True)} if verbatim else {}
+
+
+def _window_overlaps(chunks: Sequence[ChunkSchema]) -> dict[int, int]:
+    """How many characters each chunk shares with the window's previous chunk."""
+    overlaps: dict[int, int] = {}
+    for previous, current in pairwise(chunks):
+        if (
+            current.chunk == previous.chunk + 1
+            and previous.char_end is not None
+            and current.char_start is not None
+            and previous.char_end > current.char_start
+        ):
+            overlaps[current.chunk] = previous.char_end - current.char_start
+    return overlaps
+
+
+def _snippet_attributes(hit: ChunkGrepHitSchema) -> dict[str, str] | None:
+    """``chars="1,201–1,440"``: where a verbatim snippet was cut from the file."""
+    if hit.snippet_char_start is None or hit.snippet_char_end is None:
+        return None
+    return {"chars": f"{hit.snippet_char_start + 1:,}–{hit.snippet_char_end:,}"}
+
+
+def _unindexed_attribute(indexed: bool) -> dict[str, str]:
+    """``indexed="false"`` when the chunks were cut now from text not yet indexed."""
+    return {} if indexed else {"indexed": _xml_bool(False)}
 
 
 async def _page_missing(
@@ -1236,13 +1333,20 @@ async def _grep_file(
             "match",
             {
                 "chunk": hit.chunk,
+                "range": chunk_position(
+                    hit.chunk,
+                    result.total_chunks,
+                    hit.char_start,
+                    hit.char_end,
+                    result.total_chars,
+                ),
                 "count": hit.match_count,
                 **(page_attributes(hit.page_start, hit.page_end) if pages else {}),
             },
         )
         + "".join(_open("term") + xml_text(term) + _close("term") for term in hit.terms)
-        + _open("snippet")
-        + xml_text(hit.snippet)
+        + _open("snippet", _snippet_attributes(hit))
+        + (cdata_text(hit.snippet) if result.verbatim else xml_text(hit.snippet))
         + _close("snippet")
         + _close("match")
         for hit in result.matches
@@ -1261,12 +1365,16 @@ async def _grep_file(
                 "path": result.raw_file_path,
                 "name": result.file_name,
                 "total_chunks": result.total_chunks,
+                "total_chars": result.total_chars,
                 "query": result.query,
                 "terms": len(result.terms),
                 "matches": len(result.matches),
                 "has_more": _xml_bool(result.has_more),
+                **_unindexed_attribute(result.indexed),
+                **_verbatim_attribute(result.verbatim),
             },
         )
+        + _range_note(result.total_chunks, result.total_chars, verbatim=result.verbatim)
         + body
         + _open("grep_hint")
         + xml_text(hint)
@@ -1278,6 +1386,9 @@ async def _grep_file(
         "raw_file_path": result.raw_file_path,
         "file_name": result.file_name,
         "total_chunks": result.total_chunks,
+        "total_chars": result.total_chars,
+        "indexed": result.indexed,
+        "verbatim": result.verbatim,
         "grep": result.query,
         "terms": result.terms,
         "has_more": result.has_more,
@@ -1285,6 +1396,10 @@ async def _grep_file(
         "matches": [
             {
                 "chunk": hit.chunk,
+                "char_start": hit.char_start,
+                "char_end": hit.char_end,
+                "snippet_char_start": hit.snippet_char_start,
+                "snippet_char_end": hit.snippet_char_end,
                 "match_count": hit.match_count,
                 "terms": hit.terms,
                 "excerpt": _excerpt(hit.snippet),
@@ -2018,7 +2133,7 @@ def _text_edit_result(
         "action": result.action,
         "status": result.status,
         "path": result.path,
-        "file_id": file.id if file is not None else None,
+        "file_id": file.id if file is not None else result.file_id,
         "version": file.version if file is not None else None,
         "previous_file_id": result.previous_file_id,
         "size_bytes": result.size_bytes,
@@ -2611,6 +2726,34 @@ def page_attributes(page_start: int | None, page_end: int | None) -> dict[str, o
     if page_start == page_end:
         return {"page": page_start}
     return {"pages": f"{page_start}-{page_end}"}
+
+
+def chunk_position(
+    chunk: int,
+    total_chunks: int,
+    char_start: int | None,
+    char_end: int | None,
+    total_chars: int | None,
+    *,
+    overlap: int | None = None,
+) -> str:
+    """Where a read_file chunk sits: ``chunk 3/12 · chars 4,001–6,000 of 23,456``.
+
+    ``char_start``/``char_end`` are the chunk's half-open 0-based range of the
+    file's text; it is shown 1-based and inclusive. ``overlap`` is how many
+    characters it shares with the previous chunk, when that chunk is in the
+    same window. Without a known range only the chunk number out of the total
+    is shown.
+    """
+    position = f"chunk {chunk}/{total_chunks}"
+    if char_start is None or char_end is None:
+        return position
+    position += f" · chars {char_start + 1:,}–{char_end:,}"
+    if total_chars is not None:
+        position += f" of {total_chars:,}"
+    if overlap:
+        position += f" (overlaps the previous chunk by {overlap:,} chars)"
+    return position
 
 
 def _memory_viewer_url(memory_id: int) -> str:

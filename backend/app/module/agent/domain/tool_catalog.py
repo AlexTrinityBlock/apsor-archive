@@ -560,6 +560,20 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         description=(
             "Read a bounded chunk window of one archive file by file id. Find ids "
             "with search_knowledge or read_path. Cite chunks as [file:id#chunk]. "
+            "Every chunk and grep match says where it is, for example "
+            'range="chunk 3/12 · chars 4,001–6,000 of 23,456": its number out of '
+            "the file's chunks and its characters in the file's text, so you know "
+            "how much is left; page through the rest with chunk and chunk_range. "
+            "Neighbouring chunks overlap a little (each repeats the end of the one "
+            "before), so their ranges overlap; no text is duplicated or missing. "
+            "For a plain-text file (txt, md, html, svg, json, csv, code) the "
+            'result is verbatim="true": each chunk and snippet is the exact stored '
+            "text at its range, every space and line break included, with <, & "
+            "and ]]> unescaped inside <![CDATA[ ... ]]>, so text copied from it "
+            "works as text_edit old_str. A file id always reads its own version; "
+            "text_edit returns the id of the new version, which reads the new "
+            "text at once: while it is still being indexed it is chunked on the "
+            'spot with the numbers indexing will store (indexed="false"). '
             "Pass grep to find words or a quoted phrase inside the file instead: it "
             "lists the matching chunks with snippets. Before answering from a hit "
             "(grep or search_knowledge), open it with chunk and chunk_range 2 to "

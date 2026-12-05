@@ -15,7 +15,10 @@ export interface FileChunksSchema {
   chunks: ChunkSchema[];
   file_id: number;
   file_name: string;
+  indexed?: boolean;
   raw_file_path: string;
+  total_chars?: number | null;
   total_chunks: number;
   update_time: string;
+  verbatim?: boolean;
 }

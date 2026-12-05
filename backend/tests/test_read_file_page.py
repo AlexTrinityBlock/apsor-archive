@@ -8,8 +8,6 @@ known page span on a miss, RLS), and the shown card (``page`` and a
 """
 
 import asyncio
-import hashlib
-import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -44,10 +42,17 @@ from tests.conftest import UserClient
 from tests.helpers import create_text
 
 CONVERSATIONS = "/api/v1/agent/conversations"
-# sha256 of the read_file definition at archive-tools-v30 (json, sorted keys),
-# computed from the code before this change. Every conversation frozen on v30
-# keeps exactly these bytes.
-V30_READ_FILE_DIGEST = "f10953479ec2e90d6dbf393d313a223a433f87e0d080801134ca3d7d92e76c8b"
+# The read_file parameters other than page, as archive-tools-v30 offered them.
+# Conversations frozen on v30 keep their stored definition; the description has
+# since grown (chunk ranges, latest text), but the arguments are unchanged.
+V30_READ_FILE_ARGUMENTS = {
+    "file_id",
+    "chunk",
+    "chunk_range",
+    "grep",
+    "read_image",
+    "show_user_file",
+}
 
 
 # --- arguments and schema -------------------------------------------------------------
@@ -70,7 +75,7 @@ def _read_file_definition(companion: bool) -> dict[str, Any]:
     )
 
 
-def test_v31_schema_offers_page_and_v30_bytes_are_unchanged() -> None:
+def test_v31_schema_offers_page_and_keeps_the_v30_arguments() -> None:
     assert TOOLS_VERSION == "archive-tools-v35"
     for companion in (False, True):
         definition = _read_file_definition(companion)
@@ -78,10 +83,9 @@ def test_v31_schema_offers_page_and_v30_bytes_are_unchanged() -> None:
         page = properties["page"]
         assert {"minimum": 1, "type": "integer"} in page["anyOf"]
         assert "PPTX slide" in page["description"] and "show_user_file" in page["description"]
-        # Without page the definition is byte-identical to the frozen v30 one.
+        # Without page the arguments are exactly the frozen v30 ones.
         del properties["page"]
-        rendered = json.dumps(definition, sort_keys=True, ensure_ascii=False)
-        assert hashlib.sha256(rendered.encode()).hexdigest() == V30_READ_FILE_DIGEST
+        assert set(properties) - {"scope"} == V30_READ_FILE_ARGUMENTS
 
 
 def test_page_is_offered_from_v31_only() -> None:

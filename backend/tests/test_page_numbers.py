@@ -555,7 +555,7 @@ def test_read_file_pages_only_from_the_new_tools_version() -> None:
     frozen = _agent_outcome("archive-tools-v29", {"chunk": 1, "chunk_range": 1})
     current = _agent_outcome(TOOLS_VERSION, {"chunk": 1, "chunk_range": 1})
     assert "page=" not in frozen.content and "pages=" not in frozen.content
-    assert '<chunk index="1" chars="17" tokens="3">' in frozen.content
+    assert '<chunk index="1" range="chunk 1/2" chars="17" tokens="3">' in frozen.content
     assert 'page="12"' in current.content and 'pages="12-13"' in current.content
     # Only the attributes differ: removing them gives the frozen bytes back.
     assert current.content.replace(' page="12"', "").replace(' pages="12-13"', "") == frozen.content

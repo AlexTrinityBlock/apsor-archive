@@ -1136,7 +1136,7 @@ def test_grep_terms_are_ored_and_report_which_terms_hit(client: TestClient) -> N
     assert any(terms == ["50%"] for terms in hit_terms.values())
     assert list(hit_terms) == sorted(hit_terms)
     text = _tool_message(fake.requests[1].messages, "call_img")["content"]
-    assert "<term>plum tree</term>" in text and "<snippet>" in text
+    assert "<term>plum tree</term>" in text and "<snippet" in text
 
     # A quoted phrase is not split: "tree stood" exists only as a phrase.
     _, phrase = _grep_turn(client, file_id, '"gate tree"')

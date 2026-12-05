@@ -112,6 +112,16 @@ class FileIngestJobModel(Base):
             unique=True,
             postgresql_where=text("file_id IS NOT NULL"),
         ),
+        # The file id a text job reserved at enqueue time for the version it
+        # will publish, so the agent can read the new file before the worker
+        # has created its row.
+        Index(
+            "uq_file_ingest_job_target_file_id",
+            "user_id",
+            "target_file_id",
+            unique=True,
+            postgresql_where=text("target_file_id IS NOT NULL"),
+        ),
         Index("ix_file_ingest_job_status_created", "status", "created_at"),
         Index(
             "ix_file_ingest_job_user_id_status_created",
@@ -209,6 +219,22 @@ class FileIngestJobModel(Base):
         nullable=False,
     )
     file_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # A text job reserves the id of the file version it will publish when it
+    # is enqueued (no foreign key: the row does not exist yet). The worker
+    # inserts its staged row with exactly this id, so ``read_file`` works on
+    # it from the moment ``text_edit`` returns and keeps working afterwards.
+    target_file_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # The file index profile key (``file_index_domain.profile_key``) captured
+    # at enqueue time. The worker chunks with exactly this shape, and a reader
+    # of the reserved id before indexing uses it too, so the chunk numbers
+    # shown before indexing are the numbers stored. NULL (older jobs) means
+    # the profile active when the worker runs.
+    chunk_profile: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    # A fresh token per claim: the lease fence. Every write of a running
+    # attempt (progress, staged rows, publication, failure) requires the job
+    # to still carry its own token, so a worker that lost its lease to a
+    # recovery and a second claim can no longer change the job or its file.
+    attempt_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
     source_file_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     source_kind: Mapped[str] = mapped_column(String(16), nullable=False)
     # Set only on re-ingest jobs (see ``REINGEST_MODES``).

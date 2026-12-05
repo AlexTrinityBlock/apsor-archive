@@ -116,18 +116,23 @@ def _clone_file(engine: Engine, source_id: int, *, current: bool) -> int:
                     "ai_summary, ai_tags, document_type, extraction_method, "
                     "vision_prompt_sha256, vision_prompt_mode, "
                     "vision_description_language, version, supersedes_file_id, "
-                    "is_current, total_chunks, created_at, updated_at"
+                    "is_current, staging_token, total_chunks, created_at, updated_at"
                     ") SELECT "
                     "user_id, raw_file_path, file_name, extension, mime_type, "
                     "size_bytes, content_hash, storage_key, storage_backend, "
                     "ai_summary, ai_tags, document_type, extraction_method, "
                     "vision_prompt_sha256, vision_prompt_mode, "
                     "vision_description_language, version + 1, id, "
-                    ":is_current, 0, now(), now() "
+                    ":is_current, :staging_token, 0, now(), now() "
                     "FROM file WHERE id = :source_id "
                     "RETURNING id"
                 ),
-                {"source_id": source_id, "is_current": current},
+                # A staged (never published) row carries a staging token.
+                {
+                    "source_id": source_id,
+                    "is_current": current,
+                    "staging_token": None if current else "crashed-attempt",
+                },
             ).scalar_one()
         )
 
