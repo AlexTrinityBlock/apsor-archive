@@ -39,6 +39,12 @@ WEB_OFF = (
     '<tool_status><web_access reason="no_provider" state="off" '
     'tools="web_fetch,web_search" /></tool_status>'
 )
+# A real run also withholds the MCP tools while the account has no server.
+RUN_OFF = (
+    '<tool_status><other_tools reason="no_mcp_server" state="off" '
+    'tools="mcp_call,mcp_tools" /><web_access reason="no_provider" state="off" '
+    'tools="web_fetch,web_search" /></tool_status>'
+)
 CATALOG = {"search_knowledge", "web_fetch", "web_search", "read_file"}
 
 
@@ -391,7 +397,7 @@ def test_quota_denial_names_disabled_and_exhausted() -> None:
 
 
 def test_run_injects_tool_status_and_stores_it_for_review(client: TestClient) -> None:
-    """The default test deployment has no web provider, so web access is off."""
+    """The default test deployment has no web provider or MCP server, so both are off."""
     chat = FakeChatGenerator([text_result("First."), text_result("Second.")])
     client.app.state.agent_chat_generator = chat
     conversation = client.post("/api/v1/agent/conversations", json={"title": "Status"})
@@ -409,7 +415,7 @@ def test_run_injects_tool_status_and_stores_it_for_review(client: TestClient) ->
     trailing = first.messages[-1]
     assert trailing["role"] == "system"
     assert trailing["content"].startswith("<agent_status")
-    assert f"  {WEB_OFF}\n" in trailing["content"]
+    assert f"  {RUN_OFF}\n" in trailing["content"]
     assert "unavailable_tool_names" not in trailing["content"]
     # Only the trailing status mentions it; the replayed history never does.
     for request in (first, second):
@@ -427,10 +433,12 @@ def test_run_injects_tool_status_and_stores_it_for_review(client: TestClient) ->
     for entry, request in zip(assistants, chat.requests, strict=True):
         status = entry["tool_status"]
         assert status["format"] == "tool_status"
-        assert status["injected"] == WEB_OFF
+        assert status["injected"] == RUN_OFF
         # The exact message the provider received for that step, unclipped.
         assert status["agent_status"] == request.messages[-1]["content"]
         assert status["withheld"] == [
+            {"tool": "mcp_call", "group": "other_tools", "reason": "no_mcp_server"},
+            {"tool": "mcp_tools", "group": "other_tools", "reason": "no_mcp_server"},
             {"tool": "web_fetch", "group": "web_access", "reason": "no_provider"},
             {"tool": "web_search", "group": "web_access", "reason": "no_provider"},
         ]

@@ -38,6 +38,8 @@ from app.module.agent.domain.tool_args import (
     CompanionActionArgs,
     HistoryMessageArgs,
     HistoryMessageScopedArgs,
+    McpCallArgs,
+    McpToolsArgs,
     PresentResourceArgs,
     ReadFileArgs,
     ReadMemoryArgs,
@@ -56,10 +58,12 @@ from app.module.agent.domain.tool_args import (
 )
 from app.module.agent.domain.tool_catalog import (
     DEFAULT_SEARCH_RESULT_NUMBER,
+    MCP_TOOL_NAMES,
     TOOL_SPECS,
     ToolSpec,
     file_top_k_configured,
     history_grep_offered,
+    mcp_offered,
     page_arg_offered,
     page_numbers_offered,
     read_file_images_offered,
@@ -95,11 +99,13 @@ from app.module.agent.protocol.companion_protocol import (
     ContextSignal,
     OwnMemory,
 )
+from app.module.agent.protocol.mcp_protocol import McpAgentToolsProtocol
 from app.module.agent.protocol.tool_service_protocol import (
     AgentToolServices,
     MemoryToolServiceProtocol,
     ToolServiceScopeProtocol,
 )
+from app.module.agent.service.mcp_tools import mcp_call, mcp_tools
 from app.module.agent.service.self_memory_tools import (
     is_self_scope,
     self_history_grep,
@@ -127,6 +133,7 @@ from app.module.knowledge.schema.file_schema import (
 )
 from app.module.knowledge.schema.memory_schema import MemorySchema
 from app.module.knowledge.schema.timeline_schema import TimelineEventSchema
+from app.module.mcp.exception.domain_error import McpError, McpInvalidArgumentsError
 from app.module.web_research.domain.fetch_quality_domain import looks_structurally_incomplete
 from app.module.web_research.exception.domain_error import (
     WebFetchNotConfiguredError,
@@ -185,6 +192,7 @@ COMPANION_SIGNAL_TOOLS = frozenset(
 # archive content keeps the rest, so lore can never crowd evidence out.
 COMPANION_BLOCK_SHARE = 0.4
 TEXT_EDIT_TOOL_NAME = "text_edit"
+MCP_CALL_TOOL_NAME = "mcp_call"
 # Verbatim current text quoted beside a text_edit "not found" error.
 TEXT_EDIT_NEAREST_LIMIT = 3_000
 TEXT_EDIT_INDEXING_NOTE = (
@@ -204,10 +212,15 @@ class AgentToolRegistry:
         service_scope: ToolServiceScopeProtocol,
         *,
         tool_images: ToolImageService | None = None,
+        mcp: McpAgentToolsProtocol | None = None,
     ) -> None:
         self.service_scope = service_scope
         # Renders read_file image renditions; without it images stay text only.
         self.tool_images = tool_images
+        # The account's MCP Library (archive-tools-v33). It opens its own short
+        # sessions, so MCP calls run outside the tool service scope and no
+        # database session is held across a remote call.
+        self.mcp = mcp
 
     @staticmethod
     def catalog() -> list[dict[str, Any]]:
@@ -225,6 +238,39 @@ class AgentToolRegistry:
         if spec is None or not spec.requires_confirmation:
             return False
         return not _writes_agent_memory(name, arguments)
+
+    async def call_needs_approval(self, name: str, arguments: Mapping[str, Any]) -> bool:
+        """Return whether this call must wait for a human decision.
+
+        ``mcp_call`` asks the MCP Library: a tool the owner set to Allow runs
+        at once; every other usable tool waits for approval (the per-server
+        "ask before tools that change things" switch forces it). An unknown,
+        pending, or switched-off tool needs no card: running it returns a clear
+        tool error instead. Every other tool keeps the static rule.
+        """
+        if name == MCP_CALL_TOOL_NAME:
+            if self.mcp is None:
+                return False
+            server = arguments.get("server")
+            tool = arguments.get("tool")
+            if not isinstance(server, str) or not isinstance(tool, str):
+                return False
+            try:
+                return await self.mcp.needs_confirmation(server, tool)
+            except Exception:
+                logger.warning("mcp confirmation lookup failed; the call will report it")
+                return False
+        return self.requires_confirmation(name, arguments)
+
+    async def mcp_available(self) -> bool:
+        """Whether the account has an enabled MCP server with a usable tool."""
+        if self.mcp is None:
+            return False
+        try:
+            return await self.mcp.has_usable_tools()
+        except Exception:
+            logger.warning("mcp availability lookup failed; withholding the MCP tools")
+            return False
 
     def validate_arguments(
         self,
@@ -347,6 +393,15 @@ class AgentToolRegistry:
                 f"Tool {name!r} is not available in this conversation.",
                 _elapsed_ms(started),
             )
+        if name in MCP_TOOL_NAMES:
+            if self.mcp is None or not mcp_offered(tools_version):
+                return _error(
+                    name,
+                    "tool_unavailable",
+                    f"Tool {name!r} is not available in this conversation.",
+                    _elapsed_ms(started),
+                )
+            return await self._execute_mcp(name, parsed, max_chars, approved, started)
         if (
             spec.requires_confirmation
             and not approved
@@ -432,6 +487,63 @@ class AgentToolRegistry:
         else:
             payload["truncated"] = tool_truncated
         return ToolOutcome(content=bounded, data=payload, resource=resource)
+
+    async def _execute_mcp(
+        self,
+        name: str,
+        parsed: BaseModel,
+        max_chars: int,
+        approved: bool,
+        started: float,
+    ) -> ToolOutcome:
+        """Run mcp_tools or mcp_call outside the session-bound service scope."""
+        assert self.mcp is not None
+        try:
+            if isinstance(parsed, McpCallArgs):
+                content, data = await mcp_call(parsed, self.mcp, approved=approved)
+            elif isinstance(parsed, McpToolsArgs):
+                content, data = await mcp_tools(parsed, self.mcp)
+            else:  # pragma: no cover - the catalog binds the models
+                raise ValueError(f"No handler is registered for tool {name!r}.")
+        except McpInvalidArgumentsError as exc:
+            return _mcp_invalid_arguments(name, exc, _elapsed_ms(started))
+        except McpError as exc:
+            return _error(name, exc.code, str(exc), _elapsed_ms(started))
+        except Exception:
+            logger.exception("Agent tool %s failed", name)
+            return _error(
+                name,
+                "tool_execution_failed",
+                "The tool could not complete.",
+                _elapsed_ms(started),
+            )
+        bounded = clip_markup(content, max_chars, reason="tool_result_text_max_chars")
+        return ToolOutcome(
+            content=bounded,
+            data={
+                **data,
+                "tool": name,
+                "status": "ok",
+                "duration_ms": _elapsed_ms(started),
+                "truncated": len(content) > max_chars,
+            },
+        )
+
+
+def _mcp_invalid_arguments(
+    name: str,
+    exc: McpInvalidArgumentsError,
+    duration_ms: int,
+) -> ToolOutcome:
+    """An argument mismatch quotes the approved schema so the model can fix it."""
+    outcome = _error(name, exc.code, str(exc), duration_ms)
+    schema = f"<input_schema>{clipped_text(exc.schema_json, 8_000)}</input_schema>"
+    return ToolOutcome(
+        content=f"<mcp_error>{outcome.content}{schema}</mcp_error>",
+        data=outcome.data,
+        status=outcome.status,
+        error_code=outcome.error_code,
+    )
 
 
 def _companion_signal(

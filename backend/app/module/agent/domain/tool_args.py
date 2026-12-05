@@ -1,5 +1,6 @@
 """Validated argument models for every agent tool."""
 
+import json
 import re
 from datetime import datetime
 from typing import Any, Literal, Self
@@ -712,3 +713,60 @@ class WebFetchArgs(_ToolArgs):
         if "offset" in self.model_fields_set and "page" in self.model_fields_set:
             raise ValueError("Use either offset or page, not both.")
         return self
+
+
+# Server ids are the MCP Library slugs; tool names follow the MCP specification.
+MCP_SERVER_PATTERN = r"^[a-z0-9_-]{1,32}$"
+MCP_TOOL_PATTERN = r"^[A-Za-z0-9_.-]{1,128}$"
+MCP_ARGUMENTS_MAX_CHARS = 32_000
+
+
+class McpToolsArgs(_ToolArgs):
+    """Arguments for listing the owner's MCP tools (archive-tools-v33)."""
+
+    server: str | None = Field(
+        default=None,
+        pattern=MCP_SERVER_PATTERN,
+        description="Short id of one MCP server, as mcp_tools lists it; omit for every server.",
+    )
+    query: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        description="Words that filter the list by tool name or description.",
+    )
+    tool: str | None = Field(
+        default=None,
+        pattern=MCP_TOOL_PATTERN,
+        description=(
+            "Exact name of one tool: returns its full description and input_schema "
+            "instead of the list. Give server too when several servers have the name."
+        ),
+    )
+
+
+class McpCallArgs(_ToolArgs):
+    """Arguments for running one MCP tool (archive-tools-v33)."""
+
+    server: str = Field(
+        pattern=MCP_SERVER_PATTERN,
+        description="Short id of the MCP server, exactly as mcp_tools lists it.",
+    )
+    tool: str = Field(
+        pattern=MCP_TOOL_PATTERN,
+        description="Name of the tool on that server, exactly as mcp_tools lists it.",
+    )
+    arguments: dict[str, Any] = Field(
+        default_factory=dict,
+        description="The tool's arguments as one JSON object that matches its input_schema.",
+    )
+
+    @field_validator("arguments")
+    @classmethod
+    def _bounded(cls, value: dict[str, Any]) -> dict[str, Any]:
+        size = len(json.dumps(value, ensure_ascii=False, default=str))
+        if size > MCP_ARGUMENTS_MAX_CHARS:
+            raise ValueError(
+                f"arguments are {size} characters as JSON; the maximum is {MCP_ARGUMENTS_MAX_CHARS}"
+            )
+        return value

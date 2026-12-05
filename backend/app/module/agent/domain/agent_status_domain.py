@@ -64,12 +64,17 @@ REASON_DISABLED_FOR_ACCOUNT = "disabled_for_account"
 REASON_ALLOWANCE_EXHAUSTED = "allowance_exhausted"
 REASON_NOT_ALLOWED = "not_allowed"
 REASON_NO_LIBRARIAN = "no_librarian"
+# The account has no enabled MCP server with a usable tool (archive-tools-v33).
+# mcp_tools and mcp_call are reported under other_tools; the code is
+# self-explanatory, so the frozen guide text is unchanged.
+REASON_NO_MCP_SERVER = "no_mcp_server"
 TOOL_STATUS_REASONS: tuple[str, ...] = (
     REASON_NO_PROVIDER,
     REASON_DISABLED_FOR_ACCOUNT,
     REASON_ALLOWANCE_EXHAUSTED,
     REASON_NOT_ALLOWED,
     REASON_NO_LIBRARIAN,
+    REASON_NO_MCP_SERVER,
 )
 # One element per capability group; a tool outside every named group is
 # reported under ``other_tools`` so nothing withheld is ever silent.
@@ -416,6 +421,7 @@ __all__ = [
     "REASON_DISABLED_FOR_ACCOUNT",
     "REASON_NOT_ALLOWED",
     "REASON_NO_LIBRARIAN",
+    "REASON_NO_MCP_SERVER",
     "REASON_NO_PROVIDER",
     "RELATIONSHIP_DESCRIPTION",
     "REPLY_OUTPUT_MAX_TOKENS",
