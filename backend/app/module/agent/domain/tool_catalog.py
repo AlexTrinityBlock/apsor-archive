@@ -286,7 +286,15 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # conversation, whatever its frozen version, is sent the current text_edit,
 # move_file_directory, and trash definitions (latest_tool_definitions), so
 # text_edit is no longer gated by version.
-TOOLS_VERSION = "archive-tools-v36"
+# v37 (SVG read_image): read_file(read_image=true) on an .svg returns the same
+# verbatim text and attaches the drawing rendered by the sandboxed resvg child
+# (long edge at most 1,568 px) with a <render_note>. read_file is always the
+# latest too: latest_tool_definitions sends its current definition to every
+# conversation in place of the frozen one, and its read_image, page, and page
+# attributes are no longer gated by the frozen tools version, so the schema a
+# conversation is sent and what the tool does agree. Stored results replay
+# verbatim; only new results use the current format.
+TOOLS_VERSION = "archive-tools-v37"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
@@ -313,6 +321,8 @@ MOVE_TOOL_NAME = "move_file_directory"
 # The tools that change the owner's File Library. They are always the latest
 # definitions for every conversation, in this order when appended.
 FILE_TOOL_NAMES: tuple[str, ...] = (TEXT_EDIT_TOOL_NAME, MOVE_TOOL_NAME, TRASH_TOOL_NAME)
+# read_file, also sent to every conversation in its current definition.
+READ_FILE_TOOL_NAME = "read_file"
 # search_knowledge's per-kind default before archive-tools-v28, and still the
 # default for memories and summaries.
 DEFAULT_SEARCH_RESULT_NUMBER = 8
@@ -596,7 +606,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "also attaches the picture itself, "
             "and the default adds a small thumbnail. For an SVG drawing (.svg), "
             "read_image=true returns the same verbatim text and also attaches the "
-            "drawing rendered by resvg (at most 1600 pixels on the long side, on "
+            "drawing rendered by resvg (at most 1568 pixels on the long side, on "
             "white) with a <render_note> saying whether it rendered (or the parse "
             "error and its line), what was skipped, and whether it was blank. "
             "resvg may differ slightly from a browser (no CSS animation, some "
@@ -957,15 +967,17 @@ def tool_definitions(*, companion: bool = False) -> list[dict[str, Any]]:
 
 
 def latest_tool_definitions(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return a frozen tool list with the latest MCP and file tools in it.
+    """Return a frozen tool list with the latest MCP, file, and read_file tools in it.
 
     The MCP tool is always the latest, whatever version a conversation froze:
     ``mcp`` takes the place of the first ``mcp_tools`` or ``mcp_call``
     definition (both are dropped), or is appended when the list has neither.
     The file tools (``text_edit``, ``move_file_directory``, ``trash``) are
     always the latest too: a frozen definition is replaced in place by the
-    current one, and a missing one is appended. Every other definition keeps
-    its frozen bytes. An empty list (no system entry) stays empty.
+    current one, and a missing one is appended. ``read_file`` is replaced in
+    place by its current definition (archive-tools-v37). Every other
+    definition keeps its frozen bytes. An empty list (no system entry) stays
+    empty.
     """
     if not tools:
         return tools
@@ -984,6 +996,9 @@ def latest_tool_definitions(tools: list[dict[str, Any]]) -> list[dict[str, Any]]
             if name not in present:
                 result.append(_current_definition(name))
                 present.add(name)
+            continue
+        if name == READ_FILE_TOOL_NAME:
+            result.append(_current_definition(READ_FILE_TOOL_NAME))
             continue
         result.append(tool)
     if not placed:

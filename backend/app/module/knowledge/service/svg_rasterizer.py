@@ -50,7 +50,9 @@ from app.module.knowledge.domain.thumbnail_domain import (
 from app.shared.spooled_file import BinarySource, open_binary
 from app.shared.svg_render import (
     SVG_READ_MAX_EDGE,
+    SVG_READ_MAX_UPSCALE,
     SVG_READ_MIN_EDGE,
+    SVG_READ_SLOT_WAIT,
     SvgRendering,
     SvgRenderReport,
 )
@@ -83,26 +85,52 @@ class _ChildRun:
     report: dict[str, object]
 
 
+class _SlotBusy(Exception):
+    """The renderer slot stayed taken for the whole allowed wait."""
+
+
 def _run_child(
     data: bytes,
     *,
     max_edge: int,
     min_edge: int,
     timeout_seconds: float,
+    max_upscale: int = 1,
+    slot_wait: float | None = None,
 ) -> _ChildRun:
-    """Run the sandboxed child once; ``subprocess`` errors propagate."""
+    """Run the sandboxed child once; ``subprocess`` errors propagate.
+
+    ``slot_wait`` bounds the wait for the process's one renderer slot
+    (``None`` waits as long as it takes, as the thumbnail path always has).
+    """
     fonts = [path for path in SNAPSHOT_FONT_PATHS if Path(path).is_file()]
-    argv = [sys.executable, "-I", str(_CHILD_SCRIPT), str(max_edge), str(min_edge), *fonts]
-    with _CHILD_SLOT, tempfile.TemporaryDirectory(prefix="apsor-svg-") as workdir:
-        completed = subprocess.run(  # nosec B603
-            argv,
-            input=data,
-            capture_output=True,
-            timeout=timeout_seconds,
-            cwd=workdir,
-            env={},
-            check=False,
-        )
+    argv = [
+        sys.executable,
+        "-I",
+        str(_CHILD_SCRIPT),
+        str(max_edge),
+        str(min_edge),
+        str(max_upscale),
+        *fonts,
+    ]
+    acquired = _CHILD_SLOT.acquire(timeout=slot_wait) if slot_wait is not None else (
+        _CHILD_SLOT.acquire()
+    )
+    if not acquired:
+        raise _SlotBusy
+    try:
+        with tempfile.TemporaryDirectory(prefix="apsor-svg-") as workdir:
+            completed = subprocess.run(  # nosec B603
+                argv,
+                input=data,
+                capture_output=True,
+                timeout=timeout_seconds,
+                cwd=workdir,
+                env={},
+                check=False,
+            )
+    finally:
+        _CHILD_SLOT.release()
     return _ChildRun(completed.returncode, completed.stdout, _child_report(completed.stderr))
 
 
@@ -164,14 +192,18 @@ def render_svg_for_reading(
     *,
     max_edge: int = SVG_READ_MAX_EDGE,
     min_edge: int = SVG_READ_MIN_EDGE,
+    max_upscale: int = SVG_READ_MAX_UPSCALE,
     timeout_seconds: float = SVG_RENDER_TIMEOUT_SECONDS,
+    slot_wait: float = SVG_READ_SLOT_WAIT,
 ) -> SvgRendering:
     """Render an SVG original for the agent and report what happened.
 
     ``data`` is ``None`` when the original is over ``SVG_MAX_SOURCE_BYTES``.
     Every failure is a report status with no PNG. The PNG is resvg's own
     output (the same bytes for the same input), drawn on white, its long edge
-    at most ``max_edge``.
+    at most ``max_edge`` and at most ``max_upscale`` times its own size. A
+    render that cannot get the renderer slot within ``slot_wait`` seconds is
+    ``busy``.
     """
     if data is None or len(data) > SVG_MAX_SOURCE_BYTES:
         return SvgRendering(None, SvgRenderReport(status="too_large_input"))
@@ -185,7 +217,11 @@ def render_svg_for_reading(
             max_edge=max_edge,
             min_edge=min_edge,
             timeout_seconds=timeout_seconds,
+            max_upscale=max_upscale,
+            slot_wait=slot_wait,
         )
+    except _SlotBusy:
+        return SvgRendering(None, SvgRenderReport(status="busy"))
     except subprocess.TimeoutExpired:
         return SvgRendering(None, SvgRenderReport(status="timeout"))
     except OSError:

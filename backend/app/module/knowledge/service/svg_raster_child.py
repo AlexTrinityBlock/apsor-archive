@@ -1,11 +1,13 @@
 """Isolated child process that rasterizes one SVG into PNG bytes.
 
 Run only by ``svg_rasterizer`` as
-``python -I svg_raster_child.py <max-edge> <min-edge> <font-file>...`` with the
-SVG on stdin and the PNG on stdout. The drawing is scaled to fit a
-``max-edge`` square; when its own size (``width``/``height`` or ``viewBox``)
-is smaller than ``min-edge`` it is drawn at ``min-edge``, and in between at
-its own size. Equal edges (the thumbnail) always draw at that edge. The
+``python -I svg_raster_child.py <max-edge> <min-edge> <max-upscale> <font-file>...``
+with the SVG on stdin and the PNG on stdout. The drawing is scaled to fit a
+``max-edge`` square; when its own size (``width``/``height`` or ``viewBox``,
+else resvg's default 100) is smaller than ``min-edge`` it is drawn at
+``min-edge`` but never above ``max-upscale`` times its own size, and in
+between at its own size. Equal edges (the thumbnail) always draw at that
+edge. The
 module deliberately imports nothing from ``app``: it is a standalone script
 so the parent can start it in isolated mode, in an empty working directory,
 with an empty environment.
@@ -129,6 +131,8 @@ def inspect_svg(data: bytes) -> tuple[str, dict[str, object]]:
     except ElementTree.ParseError as exc:
         position = getattr(exc, "position", None)
         line, column = position if isinstance(position, tuple) else (None, None)
+        # expat counts columns from 0; editors and people count from 1.
+        column = column + 1 if isinstance(column, int) else None
         raise SvgRejected({"reason": "parse_error", "line": line, "column": column}) from exc
     except (DefusedXmlException, ValueError) as exc:
         raise SvgRejected({"reason": "forbidden_xml"}) from exc
@@ -196,11 +200,17 @@ def _intrinsic_edge(attributes: dict[str, str]) -> float | None:
     return width or height
 
 
-def target_edge(max_edge: int, min_edge: int, intrinsic: object) -> int:
+# resvg's size for a drawing that names neither width/height nor a viewBox.
+DEFAULT_INTRINSIC_EDGE = 100.0
+
+
+def target_edge(max_edge: int, min_edge: int, max_upscale: int, intrinsic: object) -> int:
     """The square edge the drawing is fitted into."""
-    if min_edge >= max_edge or not isinstance(intrinsic, float):
+    if min_edge >= max_edge:
         return max_edge
-    return max(min_edge, min(max_edge, round(intrinsic)))
+    own = intrinsic if isinstance(intrinsic, float) else DEFAULT_INTRINSIC_EDGE
+    edge = min(max(min_edge, round(own)), round(own * max_upscale), max_edge)
+    return max(1, edge)
 
 
 def _report(payload: dict[str, object]) -> None:
@@ -213,7 +223,8 @@ def main(argv: list[str]) -> int:
     _drop_network()
     max_edge = int(argv[1])
     min_edge = int(argv[2])
-    font_files = argv[3:]
+    max_upscale = int(argv[3])
+    font_files = argv[4:]
     data = sys.stdin.buffer.read(MAX_INPUT_BYTES + 1)
     if not data:
         _report({"reason": "empty"})
@@ -226,7 +237,7 @@ def main(argv: list[str]) -> int:
     except SvgRejected as exc:
         _report(exc.report)
         return 2
-    edge = target_edge(max_edge, min_edge, report.pop("intrinsic_edge", None))
+    edge = target_edge(max_edge, min_edge, max_upscale, report.pop("intrinsic_edge", None))
 
     family = "WenQuanYi Micro Hei"
     try:

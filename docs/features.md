@@ -207,17 +207,20 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
   and tags. On another file `read_image` is ignored with a short note.
 - `read_image` also works on SVG drawings (`.svg`). With `true` the result is
   the same verbatim text as always (the source the librarian copies when it
-  edits the drawing) plus the drawing rendered as a PNG, at most 1,600 pixels
-  on the long side, on white. It is drawn from the stored file by the same
+  edits the drawing) plus the drawing rendered as a PNG (a large render is sent
+  as JPEG), at most 1,568 pixels on the long side, on white; a tiny drawing is
+  enlarged at most four times. It is drawn from the stored file by the same
   sandboxed resvg renderer as the File Library thumbnail: external references
   are removed, scripts and `foreignObject` are never drawn, and only the
   bundled fonts are used, so a render can differ slightly from a browser (no
   CSS animation, some filters). A short render note says whether the drawing
   rendered, or why not (a parse error with its line and column, a render
-  error, a timeout, or a file over 2 MB), how many external references were
+  error, a timeout, a busy renderer, or a file over 2 MB), how many external references were
   skipped, how many text elements and unsupported elements it has, and whether
-  the picture came out blank. When it fails, no picture is attached and the
-  text is still there. Renders are cached for an hour, which saves rendering
+  the picture is one uniform colour (light content on a transparent background
+  is invisible on white). When it fails, no picture is attached and the
+  text is still there. Renders are cached for an hour (a failed render for ten
+  minutes), which saves rendering
   time only: each picture the librarian attaches still adds to the
   conversation. Without `read_image`, an SVG returns its text only, and the
   librarian looks at the drawing again after an edit only when it chooses to.

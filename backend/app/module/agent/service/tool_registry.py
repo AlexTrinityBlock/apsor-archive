@@ -75,9 +75,7 @@ from app.module.agent.domain.tool_catalog import (
     ToolSpec,
     file_top_k_configured,
     history_grep_offered,
-    page_arg_offered,
     page_numbers_offered,
-    read_file_images_offered,
     self_timeline_paged,
     tool_catalog,
 )
@@ -528,17 +526,6 @@ class AgentToolRegistry:
                 HISTORY_GREP_UNAVAILABLE,
                 _elapsed_ms(started),
             )
-        if (
-            isinstance(parsed, ReadFileArgs)
-            and parsed.page is not None
-            and not page_arg_offered(tools_version)
-        ):
-            return _error(
-                name,
-                "invalid_tool_arguments",
-                READ_FILE_PAGE_UNAVAILABLE,
-                _elapsed_ms(started),
-            )
         if not approved:
             capability = await self._asks_before(name, parsed.model_dump())
             if capability is not None:
@@ -579,6 +566,7 @@ class AgentToolRegistry:
                 _elapsed_ms(started),
             )
 
+        images = _ImageContext(self.tool_images, vision_enabled)
         try:
             async with self.service_scope() as services:
                 if expected_fingerprint is not None and name in FILE_CHANGE_TOOLS:
@@ -591,7 +579,7 @@ class AgentToolRegistry:
                     services,
                     plot_limits,
                     tools_version,
-                    images=_ImageContext(self.tool_images, vision_enabled),
+                    images=images,
                 )
                 contributions = await _companion_contributions(
                     name,
@@ -632,13 +620,23 @@ class AgentToolRegistry:
                 _elapsed_ms(started),
             )
 
+        # An SVG read renders here, with no database session open.
+        render_note = ""
+        if images.pending_svg is not None:
+            render_note, svg_data = await _svg_rendition(images.pending_svg, images)
+            data = {**data, **svg_data}
         duration = _elapsed_ms(started)
         block = render_contributions(contributions)
         if block and len(block) > max_chars * COMPANION_BLOCK_SHARE:
             block, contributions = "", []
-        archive_budget = max_chars - len(block)
+        # The render note is reserved first, so clipping never drops it.
+        archive_budget = max(0, max_chars - len(block) - len(render_note))
         tool_truncated = len(content) > archive_budget
-        bounded = clip_markup(content, archive_budget, reason="tool_result_text_max_chars") + block
+        bounded = (
+            clip_markup(content, archive_budget, reason="tool_result_text_max_chars")
+            + render_note
+            + block
+        )
         if contributions:
             data = {**data, "lore": contribution_data(contributions)}
             if companion is not None:
@@ -817,12 +815,17 @@ async def _companion_contributions(
         return []
 
 
-@dataclass(frozen=True)
+@dataclass
 class _ImageContext:
-    """What an image read_file needs beyond the session-bound services."""
+    """What an image read_file needs beyond the session-bound services.
+
+    ``pending_svg`` is set by an SVG ``read_image`` read: the drawing is
+    rendered after the tool's database session is closed.
+    """
 
     service: ToolImageService | None
     vision_enabled: bool
+    pending_svg: int | None = None
 
 
 async def _dispatch(
@@ -854,12 +857,10 @@ async def _dispatch(
     if name == "recall_my_memories" and isinstance(args, RecallMyMemoriesArgs):
         return await _recall_my_memories(args, services)
     if name == "read_file" and isinstance(args, ReadFileArgs):
-        return await _read_file(
-            args,
-            services,
-            images if read_file_images_offered(tools_version) else None,
-            pages=page_numbers_offered(tools_version),
-        )
+        # read_file is always the latest (archive-tools-v37): every
+        # conversation is sent its current definition, so it always gets the
+        # current behaviour; stored results replay verbatim.
+        return await _read_file(args, services, images)
     if name == "read_timeline" and isinstance(args, ReadTimelineArgs):
         return await _read_timeline(args, services)
     if name == "read_path" and isinstance(args, ReadPathArgs):
@@ -1276,9 +1277,11 @@ async def _read_file_body(
         return content, data, None
     suffix = PurePosixPath(result.file_name).suffix.lower()
     if suffix in SVG_EXTENSIONS and args.read_image:
-        svg_content, svg_data, svg_file = await _svg_rendition(result.file_id, services, images)
+        # The render runs after this tool's session closes (see execute).
+        svg_data, svg_file = await _svg_card_data(result.file_id, services)
         data.update(svg_data)
-        return content + svg_content, data, svg_file
+        images.pending_svg = result.file_id
+        return content, data, svg_file
     is_image = is_image_file(suffix)
     if not is_image:
         if args.read_image:
@@ -1480,6 +1483,10 @@ _SVG_RENDER_FAILED = {
         f"Rendering took longer than {SVG_RENDER_TIMEOUT_NOTE_SECONDS} seconds and "
         "was stopped, so no picture is attached."
     ),
+    "busy": (
+        "The renderer is busy with other drawings, so this one was not rendered "
+        "and no picture is attached; try again later if you need it."
+    ),
     "too_large_input": (
         f"The SVG is larger than {SVG_SOURCE_MAX_BYTES // (1024 * 1024)} MiB, so it "
         "is not rendered and no picture is attached."
@@ -1503,8 +1510,9 @@ SVG_TEXT_FONTS_NOTE = (
     "not match the fonts the SVG names."
 )
 SVG_BLANK_NOTE = (
-    'blank="true": the picture came out as one uniform colour, so nothing '
-    "visible was drawn; check the markup."
+    'blank="true": the picture is one uniform colour after rendering on white; '
+    "light content on a transparent background is invisible here, so check "
+    "the markup before concluding that nothing is drawn."
 )
 SVG_SKIPPED_NOTE = (
     "skipped_external: references to other files or URLs were removed and not drawn."
@@ -1512,42 +1520,47 @@ SVG_SKIPPED_NOTE = (
 SVG_UNSUPPORTED_NOTE = "unsupported: these elements are never drawn by resvg."
 
 
-async def _svg_rendition(
+async def _svg_card_data(
     file_id: int,
     services: AgentToolServices,
-    images: _ImageContext,
-) -> tuple[str, dict[str, Any], FileSchema | None]:
-    """Render an SVG file for ``read_image=true``: a ``<render_note>`` and the picture.
-
-    The text chunks are always returned before this note. The drawing is
-    rendered from the stored original by the sandboxed resvg child (cached for
-    an hour). A model that cannot see images still gets the note, so a parse
-    error with its line is reported, but no picture. Any failure keeps the
-    text and attaches nothing.
-    """
-    reader = getattr(services, "image_reader", None)
-    data: dict[str, Any] = {"read_image": True}
-    file: FileSchema | None = None
+) -> tuple[dict[str, Any], FileSchema | None]:
+    """The UI data of an SVG ``read_image`` read that needs the tool's session."""
     try:
         file = await services.file_service.get_file(file_id)
     except KnowledgeError:
         file = None
-    data["thumbnail"] = (
-        file.thumbnail.model_dump(mode="json") if file is not None and file.thumbnail else None
-    )
-    if images.service is None or reader is None:
-        data.update({"image_attached": False, "image_status": "unavailable"})
-        return _image_note("unavailable"), data, file
+    thumbnail = file.thumbnail if file is not None else None
+    data: dict[str, Any] = {
+        "read_image": True,
+        "thumbnail": thumbnail.model_dump(mode="json") if thumbnail else None,
+    }
+    return data, file
+
+
+async def _svg_rendition(
+    file_id: int,
+    images: _ImageContext,
+) -> tuple[str, dict[str, Any]]:
+    """Render an SVG file for ``read_image=true``: a ``<render_note>`` and the picture.
+
+    Runs after the tool's database session is closed: the image service
+    checks the owner and reads the bytes in its own short sessions and renders
+    outside any session. The text chunks are always returned before this
+    note. A model that cannot see images still gets the note, so a parse
+    error with its line is reported, but no picture. Any failure keeps the
+    text and attaches nothing.
+    """
+    if images.service is None:
+        return _image_note("unavailable"), {"image_attached": False, "image_status": "unavailable"}
     try:
-        outcome = await images.service.render_svg(reader, file_id=file_id)
-    except (KnowledgeError, ToolImageRenderError, OSError) as exc:
+        outcome = await images.service.render_svg(file_id=file_id)
+    except Exception as exc:  # runs outside execute's handlers: never fail the tool
         logger.warning(
             "agent read_file drawing failed file_id=%s reason=%s",
             file_id,
             type(exc).__name__,
         )
-        data.update({"image_attached": False, "image_status": "unavailable"})
-        return _image_note("unavailable"), data, file
+        return _image_note("unavailable"), {"image_attached": False, "image_status": "unavailable"}
     attach = outcome.ref is not None and images.vision_enabled
     if not images.vision_enabled:
         status = "no_vision"
@@ -1558,16 +1571,14 @@ async def _svg_rendition(
     content = _render_note(outcome, attached=attach)
     if status == "no_vision":
         content += _image_note("no_vision")
-    data.update(
-        {
-            "image_attached": attach,
-            "image_status": status,
-            "render_note": _render_note_data(outcome),
-        }
-    )
+    data: dict[str, Any] = {
+        "image_attached": attach,
+        "image_status": status,
+        "render_note": _render_note_data(outcome),
+    }
     if attach and outcome.ref is not None:
         data[TOOL_IMAGE_DATA_KEY] = outcome.ref.to_data()
-    return content, data, file
+    return content, data
 
 
 def _render_note_attributes(outcome: SvgReadOutcome) -> dict[str, object]:
@@ -2216,10 +2227,6 @@ async def _past_replies(
     return replies
 
 
-READ_FILE_PAGE_UNAVAILABLE = (
-    "page is not available for read_file in this conversation; pass chunk, or "
-    "find the passage with grep or search_knowledge."
-)
 HISTORY_GREP_UNAVAILABLE = (
     "grep is not available for history_message in this conversation; pass "
     "message_id, or find past messages with search_knowledge."

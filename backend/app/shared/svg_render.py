@@ -15,14 +15,21 @@ SVG_EXTENSIONS = frozenset({".svg"})
 SVG_SOURCE_MAX_BYTES = 2 * 1024 * 1024
 # A render (thumbnail or agent) is killed after this many seconds.
 SVG_RENDER_TIMEOUT = 10.0
-# The agent's render: the long edge is scaled to fit at most this many pixels.
-SVG_READ_MAX_EDGE = 1600
+# An agent render waits at most this long for the process's one renderer slot
+# before it gives up with status "busy".
+SVG_READ_SLOT_WAIT = 15.0
+# The agent's render: the long edge is scaled to fit at most this many pixels,
+# the same edge as a raster read_image.
+SVG_READ_MAX_EDGE = 1568
 # A tiny drawing (an icon) is drawn larger, up to this long edge, so a vision
 # model can see its detail; anything larger keeps its own size up to the cap.
 SVG_READ_MIN_EDGE = 768
-# A tier names one (min, max) pair in cache keys, so a later tier never
+# ... but never more than this many times its own size, so a tiny viewBox with
+# heavy filters cannot turn into a huge render.
+SVG_READ_MAX_UPSCALE = 4
+# A tier names one (min, max, upscale) set in cache keys, so a later tier never
 # collides with this one.
-SVG_READ_TIER = "read1600"
+SVG_READ_TIER = "read1568x4"
 
 SvgRenderStatus = Literal[
     "ok",
@@ -30,6 +37,7 @@ SvgRenderStatus = Literal[
     "render_error",
     "timeout",
     "too_large_input",
+    "busy",
 ]
 
 
@@ -71,7 +79,9 @@ class SvgRendering:
 __all__ = [
     "SVG_EXTENSIONS",
     "SVG_READ_MAX_EDGE",
+    "SVG_READ_MAX_UPSCALE",
     "SVG_READ_MIN_EDGE",
+    "SVG_READ_SLOT_WAIT",
     "SVG_READ_TIER",
     "SVG_RENDER_TIMEOUT",
     "SVG_SOURCE_MAX_BYTES",
