@@ -1,7 +1,8 @@
 """Render the agent's ``trash`` tool (archive-tools-v34): the paper basket.
 
 The tool moves File Library files and folders to the paper basket (one file
-by ``file_id``, or a file or whole folder by ``path``), browses it
+by ``file_id``, or a whole folder by ``path``; a path naming a file is refused
+with its id), browses it
 by original location, searches deleted names, and restores items. It never
 deletes forever; that is the person's decision in the paper basket page.
 Results are strict XML for the model and small dicts for the chat card.
@@ -11,8 +12,12 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.module.agent.domain.tool_args import TrashArgs
+from app.module.agent.domain.tool_catalog import file_ref
 from app.module.agent.domain.xml_domain import attributes, xml_text
-from app.module.agent.exception.domain_error import AgentTrashUnavailableError
+from app.module.agent.exception.domain_error import (
+    AgentTrashUnavailableError,
+    TrashPathIsFileError,
+)
 from app.module.agent.protocol.tool_service_protocol import AgentToolServices
 from app.module.knowledge.schema.trash_schema import (
     TrashBrowseSchema,
@@ -33,14 +38,42 @@ DELETE_NOTE = (
 CARD_ITEMS = 20
 
 
+async def refuse_file_path(args: TrashArgs, services: AgentToolServices) -> None:
+    """A delete by path that names a file is refused with the file's id.
+
+    path is for folders; one file is deleted by ``file_id``, so the call names
+    exactly the version it means. A delete by ``file_id`` of an older version
+    is refused with the current version's id.
+    """
+    if services.trash is None:
+        raise AgentTrashUnavailableError()
+    if args.action != "delete":
+        return
+    if args.file_id is not None:
+        await services.file_service.require_current_file(args.file_id)
+        return
+    assert args.path is not None
+    file_id = await services.trash.file_id_at(args.path)
+    if file_id is not None:
+        raise TrashPathIsFileError(args.path, file_id)
+
+
 async def run_trash(
     args: TrashArgs,
     services: AgentToolServices,
+    *,
+    legacy_path: bool = False,
 ) -> tuple[str, dict[str, Any], None]:
-    """Run one trash action on the owner's basket."""
+    """Run one trash action on the owner's basket.
+
+    ``legacy_path`` resumes an approval made before file ids existed: its
+    delete may name a file by path, as it was approved.
+    """
     if services.trash is None:
         raise AgentTrashUnavailableError()
     if args.action == "delete":
+        if not legacy_path:
+            await refuse_file_path(args, services)
         if args.file_id is not None:
             return _delete_result(await services.trash.delete_file(args.file_id), "file_id")
         assert args.path is not None
@@ -55,12 +88,16 @@ async def run_trash(
 
 
 def _entry_values(entry: TrashEntrySchema) -> dict[str, object]:
-    values: dict[str, object] = {
-        "id": entry.ref,
-        "kind": entry.kind,
-        "path": entry.original_path,
-        "size_bytes": entry.size_bytes,
-    }
+    values: dict[str, object]
+    if entry.kind == "file" and entry.file_id is not None:
+        # A deleted file is named like every file; restore takes that id.
+        values = {
+            "ref": file_ref(entry.file_id, entry.original_path),
+            "kind": entry.kind,
+        }
+    else:
+        values = {"id": entry.ref, "kind": entry.kind, "path": entry.original_path}
+    values["size_bytes"] = entry.size_bytes
     if entry.kind == "folder":
         values["files"] = entry.file_count
         values["folders"] = entry.folder_count
@@ -94,6 +131,11 @@ def _open(name: str, values: Mapping[str, object]) -> str:
     return f"<{name}{attributes({k: v for k, v in values.items() if v is not None})}>"
 
 
+def _file_values(file_id: int | None, path: str) -> dict[str, object]:
+    """``ref="file:<id> <path>"`` for a file with an id, else its path."""
+    return {"ref": file_ref(file_id, path)} if file_id is not None else {"path": path}
+
+
 def _inside_folder(folder: TrashInsideFolderSchema) -> str:
     return _empty("folder", {"path": folder.original_path, "files": folder.file_count})
 
@@ -101,7 +143,7 @@ def _inside_folder(folder: TrashInsideFolderSchema) -> str:
 def _inside_file(file: TrashInsideFileSchema) -> str:
     return _empty(
         "file",
-        {"id": file.file_id, "path": file.original_path, "size_bytes": file.size_bytes},
+        {"ref": file_ref(file.file_id, file.original_path), "size_bytes": file.size_bytes},
     )
 
 
@@ -207,8 +249,7 @@ def _search_result(result: TrashSearchSchema) -> tuple[str, dict[str, Any], None
                 _empty(
                     "file",
                     {
-                        "id": hit.file_id,
-                        "path": hit.original_path,
+                        **_file_values(hit.file_id, hit.original_path),
                         "size_bytes": hit.size_bytes,
                         "inside": hit.entry.ref,
                     },
@@ -248,7 +289,9 @@ def _restore_result(result: TrashRestoreResultSchema) -> tuple[str, dict[str, An
         "renamed_files": result.renamed_files,
         "folders_recreated": "true" if result.folders_recreated else "false",
         "restored_files": result.restored_files,
-        "file_id": result.file_id,
+        "ref": (
+            file_ref(result.file_id, result.restored_path) if result.file_id is not None else None
+        ),
     }
     content = _empty("trash", values)
     data = {

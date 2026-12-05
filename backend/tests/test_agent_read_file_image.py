@@ -210,7 +210,7 @@ def test_read_file_new_arguments_validate() -> None:
 
 
 def test_read_file_schema_is_extended_only_in_the_new_tools_version() -> None:
-    assert TOOLS_VERSION == "archive-tools-v37"
+    assert TOOLS_VERSION == "archive-tools-v38"
     names = [item["function"]["name"] for item in tool_definitions()]
     assert "view_image" not in names
     function = next(
@@ -880,7 +880,6 @@ def _read_file_outcome(
             {"file_id": 4, **(arguments or {})},
             call_id="call-1",
             max_chars=8000,
-            tools_version=tools_version,
         )
     )
 

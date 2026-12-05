@@ -37,6 +37,7 @@ from app.module.agent.domain.system_entry_domain import build_system_data
 from app.module.agent.domain.tool_catalog import (
     PROMPT_VERSION,
     TOOLS_VERSION,
+    latest_tool_definitions,
     tool_catalog,
     tool_definitions,
 )
@@ -50,13 +51,15 @@ PINNED = {
     "v21_legacy_xml": "9ab91631c31fa5ed7d31cd9909a9a59196f4f22f994590101631f8ff709db6da",
     # Pinned with the archive-tools-v24 code (origin/develop before this change).
     "v24_self_scope": "5963c656edf8907512b8e0d2166d4f3c087282c71211731e558591c689e8d906",
+    # A v37 text_edit by path; context replay is unchanged by archive-tools-v38.
+    "v37_text_edit_path": "f0032072bd6e0cace7692b9695b9965efdf2b7403558dacf588d8cc63f07a1cc",
 }
 SCOPED_TOOLS = ("search_knowledge", "read_timeline", "read_memory", "history_message")
 
 
 def test_versions_were_bumped() -> None:
     assert PROMPT_VERSION == "archive-agent-v35"
-    assert TOOLS_VERSION == "archive-tools-v37"
+    assert TOOLS_VERSION == "archive-tools-v38"
 
 
 @pytest.mark.parametrize("name", sorted(PINNED))
@@ -74,6 +77,26 @@ def test_frozen_tool_snapshot_and_old_blocks_are_replayed_verbatim() -> None:
     replayed = wire(context)
     assert "days_known" in replayed and "conversations_together" in replayed
     assert 'said_by=\\"you\\"' in replayed
+
+
+def test_a_legacy_text_edit_by_path_replays_verbatim_with_the_latest_tools() -> None:
+    """archive-tools-v38 sends every conversation the current tools; history is untouched."""
+    entries = legacy_conversations()["v37_text_edit_path"]
+    context = build_context(entries)
+    replayed = wire(context)
+    # The old call (path on an existing file) and its old result keep their bytes.
+    (assistant,) = [item for item in context.messages if item.get("tool_calls")]
+    call = assistant["tool_calls"][0]["function"]
+    assert json.loads(call["arguments"]) == {
+        "path": "/Notes/plan.md",
+        "old_str": "alpha",
+        "new_str": "beta",
+    }
+    assert 'path=\\"/Notes/plan.md\\" file_id=\\"41\\"' in replayed
+    # Only the tool list sent with the request is the latest one.
+    latest = latest_tool_definitions(context.tools)
+    assert latest == tool_definitions() and latest != context.tools
+    assert digest(build_context(entries)) == PINNED["v37_text_edit_path"]
 
 
 def _new_turns(start: int) -> list[TranscriptEntry]:

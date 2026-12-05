@@ -63,6 +63,20 @@ class FileRepository:
         )
         return (await self.session.execute(statement)).scalar_one_or_none()
 
+    async def get_successor(self, file_id: int) -> FileModel | None:
+        """The published version that directly replaced ``file_id``, if any."""
+        statement = (
+            select(FileModel)
+            .where(
+                FileModel.user_id == self.user_id,
+                FileModel.supersedes_file_id == file_id,
+                FileModel.staging_token.is_(None),
+            )
+            .order_by(FileModel.id)
+            .limit(1)
+        )
+        return (await self.session.execute(statement)).scalar_one_or_none()
+
     async def is_cleaned_up_version(self, file_id: int) -> bool:
         """Whether a storage cleanup removed this file version (owner's tombstone)."""
         statement = select(StorageCleanupTombstoneModel.file_id).where(

@@ -1,8 +1,9 @@
-"""The frozen tool catalog injected into a conversation's system entry.
+"""The tool catalog: definitions, validators, and the tools version label.
 
-The catalog is built once per conversation and stored in ``pi.system``. Changing a
-description or parameter schema therefore only affects new conversations, which
-keeps the provider cache prefix honest.
+A new conversation stores the catalog in its ``pi.system`` entry with the
+tools version. Tools are always the latest (archive-tools-v38): every outbound
+request carries the current definitions (``latest_tool_definitions``), while
+the stored snapshot and the replayed history stay verbatim.
 """
 
 from collections.abc import Mapping
@@ -294,37 +295,31 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # attributes are no longer gated by the frozen tools version, so the schema a
 # conversation is sent and what the tool does agree. Stored results replay
 # verbatim; only new results use the current format.
-TOOLS_VERSION = "archive-tools-v37"
+# v38 (file ids): every tool that acts on one existing file takes its id.
+# text_edit takes exactly one of file_id (edit that file) or path (create a new
+# file; a path that holds a file is refused with "use file_id=N"); an older
+# version's id is refused with the current version's id; trash delete takes
+# file_id for one file and path only for a folder; move_file_directory may name
+# its source by from_file_id. Every listing and search result shows files as
+# ref="file:<id> <path>" (folders as folder:<id> <path>), and a text_edit match
+# error gives character offsets into the original text with the original text
+# around them instead of a rewritten old_str. Tools are always the latest:
+# latest_tool_definitions sends the current tool set and definitions to every
+# conversation, whatever version it froze, and no tool behaviour is gated by the
+# frozen version any more (the old v23-v33 gates are gone). Stored history and
+# its results replay verbatim; only the replay wrapper keeps strict_context_xml.
+TOOLS_VERSION = "archive-tools-v38"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
 STRICT_CONTEXT_XML_TOOLS_VERSION = 23
-# The first tools version whose self timeline pages through every memory.
-SELF_TIMELINE_PAGES_TOOLS_VERSION = 25
-# The first tools version whose read_file shows images (read_image, thumbnail).
-READ_FILE_IMAGES_TOOLS_VERSION = 26
-# The first tools version whose history_message takes grep.
-HISTORY_GREP_TOOLS_VERSION = 27
-# The first tools version whose search_knowledge uses the configured file top-k.
-FILE_TOP_K_TOOLS_VERSION = 28
-# The first tools version whose file results carry page numbers.
-PAGE_NUMBERS_TOOLS_VERSION = 30
-# The first tools version whose read_file takes page.
-PAGE_ARG_TOOLS_VERSION = 31
 MCP_TOOL_NAME = "mcp"
 LEGACY_MCP_TOOL_NAMES = frozenset({"mcp_tools", "mcp_call"})
 MCP_TOOL_NAMES = frozenset({MCP_TOOL_NAME, *LEGACY_MCP_TOOL_NAMES})
-# The paper basket tool, offered to every conversation (no version gate).
 TRASH_TOOL_NAME = "trash"
 TEXT_EDIT_TOOL_NAME = "text_edit"
 MOVE_TOOL_NAME = "move_file_directory"
-# The tools that change the owner's File Library. They are always the latest
-# definitions for every conversation, in this order when appended.
-FILE_TOOL_NAMES: tuple[str, ...] = (TEXT_EDIT_TOOL_NAME, MOVE_TOOL_NAME, TRASH_TOOL_NAME)
-# read_file, also sent to every conversation in its current definition.
-READ_FILE_TOOL_NAME = "read_file"
-# search_knowledge's per-kind default before archive-tools-v28, and still the
-# default for memories and summaries.
+# search_knowledge's default number of memories and summaries.
 DEFAULT_SEARCH_RESULT_NUMBER = 8
 _TOOLS_VERSION_PREFIX = "archive-tools-v"
 
@@ -334,90 +329,22 @@ PLOT_TOOL_NAME = "render_plot"
 def strict_context_xml(tools_version: str | None) -> bool:
     """Return whether a conversation frozen at ``tools_version`` replays strict XML.
 
-    An unknown or legacy version string returns ``False`` so an old
-    conversation's history renders exactly as before.
+    This is a replay rule, not a tool gate: an unknown or legacy version
+    string returns ``False`` so an old conversation's history renders exactly
+    as before.
     """
     number = _tools_version_number(tools_version)
     return number is not None and number >= STRICT_CONTEXT_XML_TOOLS_VERSION
 
 
-def self_timeline_paged(tools_version: str | None) -> bool:
-    """Return whether read_timeline with scope "self" pages through every memory.
-
-    Conversations frozen on archive-tools-v24 keep the year-paged timeline
-    their schema describes. ``None`` or an empty version (a direct call, no
-    frozen snapshot) is the current behaviour.
-    """
-    if not tools_version:
-        return True
-    number = _tools_version_number(tools_version)
-    return number is None or number >= SELF_TIMELINE_PAGES_TOOLS_VERSION
+def file_ref(file_id: int, path: str) -> str:
+    """The one way a file is named in tool results: ``file:<id> <path>``."""
+    return f"file:{file_id} {path}"
 
 
-def read_file_images_offered(tools_version: str | None) -> bool:
-    """Return whether read_file shows images in a conversation at ``tools_version``.
-
-    Only then does a read_file result on an image file attach a thumbnail or,
-    with read_image, the picture, so a conversation frozen earlier replays and
-    continues exactly as before.
-    ``None`` or an empty version (a direct call) is the current behaviour.
-    """
-    if not tools_version:
-        return True
-    number = _tools_version_number(tools_version)
-    return number is not None and number >= READ_FILE_IMAGES_TOOLS_VERSION
-
-
-def history_grep_offered(tools_version: str | None) -> bool:
-    """Return whether history_message takes grep in a conversation at ``tools_version``.
-
-    A conversation frozen earlier never saw grep in its schema, so a grep it
-    sends is refused instead of silently changing the tool's contract.
-    ``None`` or an empty version (a direct call) is the current behaviour.
-    """
-    if not tools_version:
-        return True
-    number = _tools_version_number(tools_version)
-    return number is not None and number >= HISTORY_GREP_TOOLS_VERSION
-
-
-def file_top_k_configured(tools_version: str | None) -> bool:
-    """Return whether an omitted result_number uses the configured file top-k.
-
-    Conversations frozen before archive-tools-v28 keep the default of 8 for
-    every kind that their schema described. ``None`` or an empty version (a
-    direct call) is the current behaviour.
-    """
-    if not tools_version:
-        return True
-    number = _tools_version_number(tools_version)
-    return number is not None and number >= FILE_TOP_K_TOOLS_VERSION
-
-
-def page_numbers_offered(tools_version: str | None) -> bool:
-    """Return whether file results carry page attributes at ``tools_version``.
-
-    Conversations frozen before archive-tools-v30 keep the exact file
-    ``<source>``, ``<chunk>``, and ``<match>`` attributes they always got.
-    ``None`` or an empty version (a direct call) is the current behaviour.
-    """
-    if not tools_version:
-        return True
-    number = _tools_version_number(tools_version)
-    return number is not None and number >= PAGE_NUMBERS_TOOLS_VERSION
-
-
-def page_arg_offered(tools_version: str | None) -> bool:
-    """Return whether read_file takes page in a conversation at ``tools_version``.
-
-    A conversation frozen earlier never saw page in its schema, so a page it
-    sends is refused instead of silently changing the tool's contract.
-    ``None`` or an empty version (a direct call) is the current behaviour.
-    """
-    if not tools_version:
-        return True
-    number = _tools_version_number(tools_version)
-    return number is not None and number >= PAGE_ARG_TOOLS_VERSION
+def folder_ref(folder_id: int, path: str) -> str:
+    """The one way a folder is named in tool results: ``folder:<id> <path>``."""
+    return f"folder:{folder_id} {path}"
 
 
 def tool_status_explained(prompt_version: str | None) -> bool:
@@ -507,7 +434,8 @@ _SEARCH_ARCHIVE = (
     "owner's earlier notes, preferences, or conversations on the topic, "
     "and always before making claims about the owner's files or memories. "
     "Results carry source labels such as [file:10#2], [memory:7], and "
-    "[history:123]. A history hit is a raw 256-character window; use "
+    '[history:123]; a file hit names its file as ref="file:10 /path" (its id '
+    "and path) with its chunk. A history hit is a raw 256-character window; use "
     "history_message with its id when the excerpt is not enough. "
     'A file hit from a PDF, DOCX, or PPTX carries page="N" (or pages="N-M" '
     "when the passage crosses a page break) when the page is known: a PDF "
@@ -583,7 +511,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         name="read_file",
         description=(
             "Read a bounded chunk window of one archive file by file id. Find ids "
-            "with search_knowledge or read_path. Cite chunks as [file:id#chunk]. "
+            "with search_knowledge or read_path, which name every file as "
+            'ref="file:<id> <path>". Cite chunks as [file:id#chunk]. '
             "Every chunk and grep match says where it is, for example "
             'range="chunk 3/12 · chars 4,001–6,000 of 23,456": its number out of '
             "the file's chunks and its characters in the file's text, so you know "
@@ -632,7 +561,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         name="read_path",
         description=(
             "List folders and files under one File Library path. Use '/' for the "
-            "root. Fuzzy search is only a fallback when the exact path is unknown."
+            'root. Each file is named ref="file:<id> <path>" and each folder '
+            'ref="folder:<id> <path>"; the tools that act on one file (read_file, '
+            "text_edit, trash delete, move_file_directory) take that file id. "
+            "Fuzzy search is only a fallback when the exact path is unknown."
         ),
         args_model=ReadPathArgs,
     ),
@@ -669,36 +601,46 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         name="text_edit",
         description=(
-            "Create or edit one plain-text file in the owner's File Library: "
-            "Markdown, HTML, SVG, and other text formats ("
+            "Edit one existing plain-text file of the owner's File Library by its "
+            "file_id, or create a new one at a path: Markdown, HTML, SVG, and other "
+            "text formats ("
             + ", ".join(TEXT_EDIT_EXTENSIONS)
-            + "). path is the folder path plus the file name, for example "
-            "/Notes/plan.md; missing folders are created. To create a new file, "
-            "pass an empty old_str and the whole content as new_str. To edit, "
-            "pass the exact current text to replace as old_str and its "
-            "replacement as new_str (an empty new_str deletes it). old_str must "
-            "occur exactly once: copy it character for character, including "
-            "indentation and line breaks, and add neighbouring lines when it is "
-            "not unique. An empty old_str on an existing file is refused so a "
-            "file is never overwritten by accident; to rewrite a whole file, "
-            "pass its whole current content as old_str. A non-empty old_str on "
-            "a missing file is refused and lists similar existing paths. "
-            "read_file shows indexed text whose spacing and line breaks may "
-            "differ from the stored file; when old_str is not found, the error "
-            "quotes the exact current text, so copy from it. A file may be at "
+            + "). Pass exactly one of file_id or path. To edit, pass the file's "
+            "file_id (file:<id> in read_path, search_knowledge, read_file, or an "
+            "earlier text_edit result), the exact current text to replace as old_str, "
+            "and its replacement as new_str (an empty new_str deletes it). old_str must "
+            "occur exactly once: copy it character for character from read_file or "
+            "its grep, whose plain-text results are the exact stored text. To create "
+            "a new file, pass path (the folder path plus the file name, for example "
+            "/Notes/plan.md; missing folders are created), an empty old_str, and the "
+            "whole content as new_str. A path that already holds a file is refused "
+            "with that file's id; use file_id to edit it. An id of an older version "
+            "is refused with the current version's id; read that one first. An empty "
+            "old_str on an existing file is refused so a file is never overwritten "
+            "by accident; to rewrite a whole file, pass its whole current content as "
+            "old_str. When old_str matches several times or not at all, the error "
+            "helps you locate the text: character offsets into the file's original "
+            "text with the original text around each place (for no match, the exact "
+            "original text of a span that matches when spacing and line breaks are "
+            "ignored, or the nearest similar text); it never writes old_str for you. "
+            "Each place may name the chunk that holds it, a waypoint for one "
+            "read_file call; chunk numbers change when the content changes and are "
+            "not stable coordinates. For a structural rewrite, read the surrounding "
+            "text with read_file first. A file may be at "
             f"most {TEXT_EDIT_MAX_BYTES:,} bytes (UTF-8); binary files such as "
             "PDF, DOCX, and images cannot be edited. One call must fit in one "
             "response: write a large file in parts. Create it with the first "
-            "part (empty old_str), then add each next part by replacing a short "
-            "unique tail of the file: old_str is its last lines and new_str is "
-            "those lines followed by the next part; if old_str is not unique, "
-            "include more context, and use read_file to see the tail. Each "
-            "successful call saves "
-            "a new version (the previous one is kept), indexes it for search, "
-            "and shows the file to the user as a viewer card; the result gives "
-            "the file id, path, and size, and quotes the edited lines. If "
+            "part (path, empty old_str), then add each next part with the new "
+            "file_id by replacing a short unique tail of the file: old_str is its "
+            "last lines and new_str is those lines followed by the next part. Each "
+            "successful call saves a new version with a new file id (the previous "
+            "one is kept), indexes it for search, and shows the file to the user as "
+            'a viewer card; the result names it as ref="file:<id> <path>" with its '
+            "version, the previous id, and the size, and quotes the edited lines. "
+            "Use the new id for the next edit. If "
             'indexing is still running, the result says status="indexing": the '
-            "content is saved and appears in the library shortly. HTML and SVG "
+            "content is saved, read_file already reads the new id, and the library "
+            "shows it shortly. HTML and SVG "
             "are shown in a sandbox without network access, so inline every "
             "style, script, and image (data: URLs); external resources will "
             "not load. Write only what the user asked for or clearly wants. " + _APPROVAL_NOTE
@@ -709,7 +651,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         name=MOVE_TOOL_NAME,
         description=(
             "Move one file, or one folder with all its files and subfolders, in the "
-            "owner's File Library. from_path is the current path; to_path is the "
+            "owner's File Library. from_path is the current path of the file or "
+            "folder; a single file may be named by from_file_id instead. to_path is the "
             "item's complete new path, not the folder to put it in (to move "
             "/Inbox/scan.pdf into /Taxes pass /Taxes/scan.pdf; a different last name "
             "also renames it, and a file keeps its extension). Missing folders on the "
@@ -732,8 +675,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         description=(
             "The owner's paper basket for File Library files and folders. "
             'action "delete" takes exactly one of file_id or path: file_id moves '
-            "that one file, and path moves the file there, or a whole folder with "
-            "everything in it as one basket item, to the paper basket: it leaves "
+            "that one file, and path moves a whole folder with everything in it as "
+            "one basket item (a path that names a file is refused with its id), to "
+            "the paper basket: it leaves "
             "the library, search, "
             "and the timeline at once, but nothing is erased, and the person can "
             "restore it or delete it forever there (you cannot delete forever). "
@@ -742,7 +686,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "ls, one level of original locations at a time: path (default '/') is "
             "an original folder; deeper folders that hold deleted items are listed "
             "as locations, a deleted folder is one item with an id like F7, and a "
-            "deleted file shows its file id. Each item has its original path, "
+            'deleted file is named ref="file:<id> <path>" (restore it by that id). '
+            "Each item has its original path, "
             "size, deletion time, and who deleted it; a folder also its file "
             "count. Pass a deleted folder's original path to list what is inside "
             'it. action "search" with query finds file and folder names that '
@@ -967,58 +912,18 @@ def tool_definitions(*, companion: bool = False) -> list[dict[str, Any]]:
 
 
 def latest_tool_definitions(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return a frozen tool list with the latest MCP, file, and read_file tools in it.
+    """Return the tool list a conversation is sent: always the current tool set.
 
-    The MCP tool is always the latest, whatever version a conversation froze:
-    ``mcp`` takes the place of the first ``mcp_tools`` or ``mcp_call``
-    definition (both are dropped), or is appended when the list has neither.
-    The file tools (``text_edit``, ``move_file_directory``, ``trash``) are
-    always the latest too: a frozen definition is replaced in place by the
-    current one, and a missing one is appended. ``read_file`` is replaced in
-    place by its current definition (archive-tools-v37). Every other
-    definition keeps its frozen bytes. An empty list (no system entry) stays
-    empty.
+    Tools are always the latest for every conversation: whatever version a
+    conversation froze, the outbound request carries the current definitions
+    of every offered tool (``mcp`` in place of ``mcp_tools`` / ``mcp_call``,
+    and no retired tool). The stored snapshot and the replayed history stay
+    verbatim; both provider adapters replay calls of tools that are no longer
+    offered. An empty list (no system entry) stays empty.
     """
     if not tools:
         return tools
-    current = _current_definition(MCP_TOOL_NAME)
-    result: list[dict[str, Any]] = []
-    placed = False
-    present: set[str] = set()
-    for tool in tools:
-        name = _definition_name(tool)
-        if name in MCP_TOOL_NAMES:
-            if not placed:
-                result.append(current)
-                placed = True
-            continue
-        if name in FILE_TOOL_NAMES:
-            if name not in present:
-                result.append(_current_definition(name))
-                present.add(name)
-            continue
-        if name == READ_FILE_TOOL_NAME:
-            result.append(_current_definition(READ_FILE_TOOL_NAME))
-            continue
-        result.append(tool)
-    if not placed:
-        result.append(current)
-    result.extend(_current_definition(name) for name in FILE_TOOL_NAMES if name not in present)
-    return result
-
-
-def _current_definition(name: str) -> dict[str, Any]:
-    """A fresh current definition of one always-latest tool."""
-    return next(spec for spec in TOOL_SPECS if spec.name == name).definition()
-
-
-def _definition_name(tool: dict[str, Any]) -> str | None:
-    function = tool.get("function")
-    if isinstance(function, dict):
-        name = function.get("name")
-        return name if isinstance(name, str) else None
-    name = tool.get("name")
-    return name if isinstance(name, str) else None
+    return tool_definitions()
 
 
 def tool_catalog() -> list[dict[str, Any]]:

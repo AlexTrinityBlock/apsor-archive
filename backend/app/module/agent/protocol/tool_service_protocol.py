@@ -60,6 +60,10 @@ class SearchToolServiceProtocol(Protocol):
 class FileToolServiceProtocol(Protocol):
     async def get_file(self, file_id: int) -> FileSchema: ...
 
+    async def require_current_file(self, file_id: int) -> FileSchema:
+        """One current file by id; an older version names the current one."""
+        ...
+
     async def card_preview(self, file_id: int) -> FileCardPreviewSchema | None:
         """UI-only live text or table for a shown file's chat card."""
         ...
@@ -100,14 +104,26 @@ class TextEditToolServiceProtocol(Protocol):
     worker to publish it, all in the owner's RLS-scoped sessions.
     """
 
-    async def edit(self, path: str, old_str: str, new_str: str) -> TextEditResultSchema: ...
-
-    async def preview(
+    async def edit(
         self,
-        path: str,
+        path: str | None,
         old_str: str,
         new_str: str,
         *,
+        file_id: int | None = None,
+        allow_existing_path: bool = False,
+    ) -> TextEditResultSchema:
+        """Edit the file ``file_id``, or create a new file at ``path`` (exactly one)."""
+        ...
+
+    async def preview(
+        self,
+        path: str | None,
+        old_str: str,
+        new_str: str,
+        *,
+        file_id: int | None = None,
+        allow_existing_path: bool = False,
         busy_check: bool = True,
     ) -> TextEditPreviewSchema:
         """Decide the call without writing; a doomed call raises its usual error.
@@ -148,6 +164,10 @@ class TrashToolServiceProtocol(Protocol):
     async def delete_path(self, path: str) -> TrashMoveResultSchema: ...
 
     async def delete_file(self, file_id: int) -> TrashMoveResultSchema: ...
+
+    async def file_id_at(self, path: str) -> int | None:
+        """The current file's id at ``path``; ``None`` for a folder or nothing."""
+        ...
 
     async def preview_delete(
         self,

@@ -503,10 +503,10 @@ document is capped at 2,000,000 characters; beyond that it is cut and
 Both tools return XML carrying `provider`, `retrieved_at`, `cached`, and
 `truncated`, and the agent is instructed to cite the URL and retrieval time.
 
-A conversation freezes its tool snapshot when it is created, so an older
-conversation keeps its previous `web_fetch` schema. The former `offset`,
+Every conversation is sent the current `web_fetch` schema (tools are always
+the latest from `archive-tools-v38`). The former `offset`,
 `limit`, and `max_chars` arguments are still accepted but hidden from the
-model-facing schema; they exist only so conversations frozen on
+model-facing schema; they exist only so calls stored by conversations from
 `archive-tools-v4`/`v5` keep validating. Page mode ignores `max_chars` and
 `limit`, and a legacy `offset` simply selects the page that contains that line.
 
@@ -926,8 +926,7 @@ owner can resume or cancel it. Root can queue a rebuild for every account; each
 job still runs in that account and uses that account's allowance, and root
 sees counts only. `precise` and `balanced` share one chunk shape, so switching
 between them needs no rebuild. The number of file passages per search applies
-to new conversations immediately (`archive-tools-v28`); earlier conversations
-keep 8.
+to every conversation immediately.
 
 #### Vision prompts
 

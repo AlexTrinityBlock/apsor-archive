@@ -82,7 +82,7 @@ export function readMoveStep(args: JsonRecord | null, data: JsonRecord | null): 
     kind: stringValue(data?.kind) === "folder" ? "folder" : "file",
     fromPath: stringValue(data?.from_path) ?? stringValue(args?.from_path) ?? "",
     toPath: stringValue(data?.to_path) ?? stringValue(args?.to_path) ?? "",
-    fileId: numberValue(data?.file_id),
+    fileId: numberValue(data?.file_id) ?? numberValue(args?.from_file_id),
     movedFiles: numberValue(data?.moved_files) ?? 0,
     movedFolders: numberValue(data?.moved_folders) ?? 0,
     mergeInto: stringValue(data?.merge_into),

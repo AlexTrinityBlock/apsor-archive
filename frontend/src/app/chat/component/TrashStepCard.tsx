@@ -7,6 +7,7 @@ import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
 import { invalidateAfterTrashChange } from "../../../lib/archive-query-keys";
 import { libraryFileUrl, libraryFolderUrl } from "../../../lib/library-url";
+import { fileRefText } from "../file-ref";
 import type { ToolResultMeta } from "../types";
 import { stringValue } from "../types";
 import {
@@ -89,7 +90,7 @@ function DeclinedBody({ content }: { readonly content: TrashStepContent }) {
   if (content.action === "restore" && content.ref) {
     item = <code className="chat-file-approval__path">{content.ref}</code>;
   } else if (content.fileId !== null) {
-    item = t("chat.approval.files.fileId", { id: content.fileId });
+    item = <code className="chat-file-approval__path">{fileRefText(content.fileId)}</code>;
   } else if (content.path) {
     item = <PathText path={content.path} />;
   }

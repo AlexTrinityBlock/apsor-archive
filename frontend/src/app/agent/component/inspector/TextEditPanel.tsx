@@ -2,6 +2,8 @@ import { Icon } from "../../../component/Icon";
 import { useI18n } from "../../../i18n";
 import { formatBytes } from "../../../../lib/format";
 import { libraryFileUrl } from "../../../../lib/library-url";
+import { fileRefText } from "../../../chat/file-ref";
+import { textEditLocatedText } from "../../text-edit-error";
 import { recordId, textField } from "../../trace";
 import {
   InspectorFileStage,
@@ -49,7 +51,7 @@ export function TextEditPanel({ item }: PanelProps) {
     return <LivePanel item={item} detail={t("chat.panels.textEdit.liveDetail")} />;
   }
   if (item.status.toLowerCase() === "error") {
-    const current = textField(data, "current_text");
+    const current = textEditLocatedText(data);
     return (
       <div className="pi-text-edit">
         <ToolErrorPanel item={item} />
@@ -59,7 +61,9 @@ export function TextEditPanel({ item }: PanelProps) {
     );
   }
 
-  const fileId = recordId(data, "file_id");
+  // The result names the new version; a call that named its file by id
+  // (archive-tools-v38) still names it while the result is missing one.
+  const fileId = recordId(data, "file_id") ?? recordId(item.arguments, "file_id");
   const created = textField(data, "action") === "created";
   const indexing = textField(data, "status") === "indexing";
   const size = typeof data?.size_bytes === "number" ? data.size_bytes : null;
@@ -75,7 +79,11 @@ export function TextEditPanel({ item }: PanelProps) {
           <p className="eyebrow">
             {created ? t("chat.panels.textEdit.created") : t("chat.panels.textEdit.edited")}
           </p>
-          <strong>{path ?? t("chat.panels.common.toolFallback")}</strong>
+          <strong>
+            {fileId !== null ? <code>{fileRefText(fileId)}</code> : null}
+            {fileId !== null && path ? " " : null}
+            {path ?? (fileId === null ? t("chat.panels.common.toolFallback") : null)}
+          </strong>
         </div>
         {fileId !== null ? (
           <PanelLink to={libraryFileUrl(fileId, "files")}>

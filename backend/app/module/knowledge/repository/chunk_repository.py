@@ -504,6 +504,29 @@ class ChunkRepository:
             filled += int(getattr(result, "rowcount", 0) or 0)
         return filled
 
+    async def char_ranges(
+        self,
+        source_kind: str,
+        source_id: int,
+    ) -> list[tuple[int, int | None, int | None]]:
+        """One source's ``(chunk_index, char_start, char_end)`` rows in order.
+
+        Only those columns are read, and a staged rebuild row is never one of
+        them, like a chunk window.
+        """
+        statement = (
+            select(ChunkModel.chunk_index, ChunkModel.char_start, ChunkModel.char_end)
+            .where(
+                ChunkModel.user_id == self.user_id,
+                ChunkModel.source_kind == source_kind,
+                ChunkModel.source_id == source_id,
+                ChunkModel.rebuild_job_id.is_(None),
+            )
+            .order_by(ChunkModel.chunk_index)
+        )
+        rows = (await self.session.execute(statement)).all()
+        return [(int(index), start, end) for index, start, end in rows]
+
     async def max_char_end(self, source_kind: str, source_id: int) -> int | None:
         """The largest stored ``char_end`` of one source: its text's length."""
         statement = select(func.max(ChunkModel.char_end)).where(

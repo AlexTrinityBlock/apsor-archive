@@ -21,6 +21,7 @@ from app.module.knowledge.exception.domain_error import (
     FileTooLargeError,
     FileVersionCleanedUpError,
     FileVersionConflictError,
+    FileVersionReplacedError,
     FolderCopyTooLargeError,
     FolderDownloadTooLargeError,
     IngestJobConflictError,
@@ -70,6 +71,7 @@ from app.module.knowledge.exception.domain_error import (
     TextEditNoMatchError,
     TextEditNotTextError,
     TextEditOverwriteRefusedError,
+    TextEditPathExistsError,
     TextEditTooLargeError,
     TextEditUnsupportedTypeError,
     TooManyChunksError,
@@ -187,6 +189,8 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(TextEditNotTextError, 422, "text_edit_not_text")
     ExceptionRegistry.register(TextEditFileNotFoundError, 404, "text_edit_file_not_found")
     ExceptionRegistry.register(TextEditOverwriteRefusedError, 409, "text_edit_overwrite_refused")
+    ExceptionRegistry.register(TextEditPathExistsError, 409, "text_edit_path_exists")
+    ExceptionRegistry.register(FileVersionReplacedError, 409, "file_version_replaced")
     ExceptionRegistry.register(TextEditNoMatchError, 409, "text_edit_no_match")
     ExceptionRegistry.register(TextEditAmbiguousMatchError, 409, "text_edit_ambiguous_match")
     ExceptionRegistry.register(TextEditNoChangeError, 422, "text_edit_no_change")

@@ -11,10 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from app.module.agent.domain.tool_args import SearchKnowledgeArgs
-from app.module.agent.domain.tool_catalog import (
-    DEFAULT_SEARCH_RESULT_NUMBER,
-    file_top_k_configured,
-)
+from app.module.agent.domain.tool_catalog import DEFAULT_SEARCH_RESULT_NUMBER
 from app.module.agent.service.tool_registry import _search_limits
 from app.module.knowledge.dependencies import build_file_index_rebuild_worker
 from app.module.knowledge.domain.chunking_domain import chunk_text, reassemble_chunks
@@ -181,17 +178,14 @@ class _Services:
     file_search_top_k: int | None
 
 
-def test_search_limits_follow_the_frozen_tools_version() -> None:
+def test_search_limits_use_the_configured_file_top_k_everywhere() -> None:
+    """Tools are always the latest: every conversation uses the configured top-k."""
     omitted = SearchKnowledgeArgs(query="harbour")
     explicit = SearchKnowledgeArgs(query="harbour", result_number=5)
     services = cast(Any, _Services(file_search_top_k=30))
-    assert file_top_k_configured("archive-tools-v28")
-    assert not file_top_k_configured("archive-tools-v27")
-    assert _search_limits(omitted, services, "archive-tools-v28") == (8, 30)
-    assert _search_limits(omitted, services, None) == (8, 30)
-    assert _search_limits(omitted, services, "archive-tools-v27") == (8, 8)
-    assert _search_limits(explicit, services, "archive-tools-v28") == (5, 5)
-    assert _search_limits(omitted, cast(Any, _Services(None)), "archive-tools-v28") == (8, 8)
+    assert _search_limits(omitted, services) == (8, 30)
+    assert _search_limits(explicit, services) == (5, 5)
+    assert _search_limits(omitted, cast(Any, _Services(None))) == (8, 8)
     assert DEFAULT_SEARCH_RESULT_NUMBER == 8
 
 
