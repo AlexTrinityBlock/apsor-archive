@@ -208,7 +208,9 @@ MCP_SINGLE_TOOL_NAME = "mcp"
 TEXT_EDIT_NEAREST_LIMIT = 3_000
 TEXT_EDIT_INDEXING_NOTE = (
     "The content is saved and queued; the File Library shows it as soon as "
-    "indexing finishes. A later text_edit of this file waits for it."
+    "indexing finishes. A later text_edit of this file waits for it. read_file "
+    "with this file_id already reads the new text, and the id stays the same "
+    "once indexing finishes."
 )
 COMPRESSED_VIEW = "compressed"
 
@@ -968,7 +970,14 @@ async def _read_file(
     if "page_status" in data:
         return content + _empty("not_shown_to_user", {"reason": data["page_status"]}), data, None
     if file is None:
-        file = await services.file_service.get_file(args.file_id)
+        try:
+            file = await services.file_service.get_file(args.file_id)
+        except FileRecordNotFoundError:
+            if data.get("indexed") is not False:
+                raise
+            # A reserved id whose version the worker has not created yet: the
+            # text is read, the card follows once the file exists.
+            return content + _empty("not_shown_to_user", {"reason": "indexing"}), data, None
     if file.deleted_at is not None:
         return content + _empty("not_shown_to_user", {"reason": "deleted"}), data, None
     if args.page is not None:
@@ -2083,7 +2092,7 @@ def _text_edit_result(
         "action": result.action,
         "status": result.status,
         "path": result.path,
-        "file_id": file.id if file is not None else None,
+        "file_id": file.id if file is not None else result.file_id,
         "version": file.version if file is not None else None,
         "previous_file_id": result.previous_file_id,
         "size_bytes": result.size_bytes,

@@ -130,6 +130,8 @@ class IngestJobSchema(BaseModel):
 
     id: int
     file_id: int | None
+    # The id a text job reserved for the file version it will publish.
+    target_file_id: int | None = None
     source_file_id: int | None
     source_kind: IngestSourceKind
     path: str
@@ -468,6 +470,9 @@ class TextEditResultSchema(BaseModel):
     size_bytes: int
     job_id: int
     previous_file_id: int | None = None
+    # The id of the new version: ``file.id`` when ready, and while indexing
+    # the id the job reserved for it, which read_file can already open.
+    file_id: int | None = None
     # The edited lines with a little context, verbatim (``None`` when created).
     snippet: str | None = None
     file: FileSchema | None = None

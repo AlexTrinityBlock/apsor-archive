@@ -34,5 +34,6 @@ export interface IngestJobSchema {
   stage_unit: string | null;
   started_at: string | null;
   status: IngestJobSchemaStatus;
+  target_file_id?: number | null;
   updated_at: string;
 }

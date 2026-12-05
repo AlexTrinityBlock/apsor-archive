@@ -530,3 +530,99 @@ def test_long_unit_split_matches_the_repeated_cut() -> None:
         cases = ((CHARS, generator.randint(1, 300)), (TOKENS, generator.randint(1, 90)))
         for measure, size in cases:
             assert _split_long_unit(value, size, measure) == repeated(value, size, measure)
+
+
+# --- a brand-new file written with text_edit --------------------------------------------
+
+
+def _indexing_writer(client: TestClient, account: UserClient) -> Any:
+    """The production writer with a wait that never lets the worker run."""
+    state = client.app.state
+    clock = iter(range(1000))
+
+    async def no_drain(_seconds: float) -> None:
+        return None
+
+    writer = build_text_edit_service(state, state.db, user_id=account.user_id, role=account.role)
+    writer.sleep = no_drain
+    writer.clock = lambda: float(next(clock))
+    writer.wait_seconds = 1
+    return writer
+
+
+def test_text_edit_create_returns_an_id_read_file_opens_at_once(
+    client: TestClient,
+    root_account: UserClient,
+) -> None:
+    content = _sentences(150, "manuscript") + " The last line names the quince."
+    writer = _indexing_writer(client, root_account)
+    assert client.portal is not None
+    result = client.portal.call(writer.edit, "/Drafts/book.md", "", content)
+    assert result.action == "created" and result.status == "indexing"
+    assert result.previous_file_id is None and result.file_id is not None
+    file_id = result.file_id
+
+    # The tool result names the id while the job is still queued.
+    from app.module.agent.service.tool_registry import _text_edit_result
+
+    rendered, data, _resource = _text_edit_result(result)
+    assert f'file_id="{file_id}"' in rendered and data["file_id"] == file_id
+    assert "read_file with this file_id" in rendered
+
+    # Before the worker runs, read_file on that id reads the new text.
+    window = _agent_read(client, root_account, {"file_id": file_id, "chunk": 1, "chunk_range": 0})
+    assert window.status == "ok", window.content
+    assert 'indexed="false"' in window.content and "Sentence 1 of the manuscript" in window.content
+    total = window.data["total_chunks"]
+    assert total > 3 and window.data["total_chars"] == len(content)
+    assert f'range="chunk 1/{total} · chars 1–' in window.content
+    tail = _agent_read(client, root_account, {"file_id": file_id, "chunk": total, "chunk_range": 0})
+    assert "names the quince" in tail.content
+    assert f"of {len(content):,}" in tail.content
+    grep = _agent_read(client, root_account, {"file_id": file_id, "grep": "quince"})
+    assert grep.data["matches"][0]["chunk"] == total
+    shown = _agent_read(
+        client, root_account, {"file_id": file_id, "chunk": 1, "show_user_file": True}
+    )
+    assert shown.status == "ok", shown.content
+    assert '<not_shown_to_user reason="indexing"/>' in shown.content
+    live_first, live = _all_chunks(client, file_id)
+    assert live_first["indexed"] is False and live_first["file_id"] == file_id
+
+    # After indexing the same id is the published file, with the same numbering.
+    _run_worker(client)
+    assert _current_id(client, "/Drafts/book.md") == file_id
+    indexed_first, indexed = _all_chunks(client, file_id)
+    assert indexed_first["indexed"] is True
+    assert indexed_first["total_chunks"] == total
+    assert _shape(indexed) == _shape(live)
+    after = _agent_read(client, root_account, {"file_id": file_id, "grep": "quince"})
+    assert after.data["matches"][0]["chunk"] == total and "indexed=" not in after.content
+
+    # An edit of it reserves the next version's id the same way.
+    edited = client.portal.call(
+        writer.edit, "/Drafts/book.md", "names the quince.", "names the quince and the plum."
+    )
+    assert edited.status == "indexing" and edited.previous_file_id == file_id
+    assert edited.file_id is not None and edited.file_id != file_id
+    new_tail = _agent_read(
+        client, root_account, {"file_id": edited.file_id, "grep": "quince and the plum"}
+    )
+    assert new_tail.data["matches"], new_tail.content
+    _run_worker(client)
+    assert _current_id(client, "/Drafts/book.md") == edited.file_id
+
+
+def test_a_reserved_id_is_private_to_its_account(
+    client: TestClient,
+    root_account: UserClient,
+    user_client_factory: Any,
+) -> None:
+    writer = _indexing_writer(client, root_account)
+    assert client.portal is not None
+    result = client.portal.call(writer.edit, "/Private/plan.md", "", "Root's private plan.")
+    assert result.file_id is not None
+    other = user_client_factory()
+    response = other.client.get(f"/api/v1/files/{result.file_id}/chunks/1")
+    assert response.status_code == 404
+    assert response.json()["error"] == "file_not_found"

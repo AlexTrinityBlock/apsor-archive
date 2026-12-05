@@ -258,6 +258,14 @@ numbers and ranges are the ones indexing will store. Such a result says
 line of minified HTML, SVG, or JSON is read in chunks like any other text.
 Binary files without extracted text keep their earlier behaviour.
 
+A text job reserves the `file.id` of the version it will publish when it is
+enqueued (`file_ingest_job.target_file_id`), and the worker publishes the
+version under exactly that id. `text_edit` therefore returns a usable
+`file_id` even with `status="indexing"`, including for a brand-new file:
+`read_file` on it reads the new text at once, and the same id and chunk
+numbers keep working after indexing. This is how a large file is written in
+parts: create it, read its last chunk, and replace a unique tail.
+
 An image is sent only when the assigned chat model can see images. The model
 catalog decides for a known model; an unknown model counts as able to see images
 only on an Anthropic endpoint, and root can override this per chat endpoint

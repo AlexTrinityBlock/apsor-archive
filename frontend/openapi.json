@@ -7247,6 +7247,17 @@
             "title": "Status",
             "type": "string"
           },
+          "target_file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target File Id"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",

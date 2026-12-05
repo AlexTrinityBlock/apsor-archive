@@ -92,6 +92,27 @@ class IngestJobRepository:
         ).limit(1)
         return (await self.session.execute(statement)).scalar_one_or_none()
 
+    async def reserve_file_id(self) -> int:
+        """Take the next ``file.id`` from its identity sequence for a future row.
+
+        The sequence is global, so the id is never handed out again; reading
+        it touches no file row and needs only the sequence grant.
+        """
+        statement = select(func.nextval(func.pg_get_serial_sequence("file", "id")))
+        return int((await self.session.execute(statement)).scalar_one())
+
+    async def active_for_target(self, file_id: int) -> FileIngestJobModel | None:
+        """This owner's queued or running job that will publish ``file_id``."""
+        if self.user_id is None:
+            raise ValueError("the job of a reserved file id is owner-scoped")
+        statement = self._scoped(
+            select(FileIngestJobModel).where(
+                FileIngestJobModel.target_file_id == file_id,
+                FileIngestJobModel.status.in_(INGEST_ACTIVE_STATUSES),
+            )
+        ).limit(1)
+        return (await self.session.execute(statement)).scalar_one_or_none()
+
     async def lock_path(self, path: str) -> None:
         """Serialize writers of one owner's path until this transaction ends.
 

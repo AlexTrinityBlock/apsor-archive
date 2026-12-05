@@ -352,6 +352,16 @@ def _draft_grep_hit_schema(
     )
 
 
+@dataclass(frozen=True)
+class _ReservedFile:
+    """The file a queued text job will publish under an id it reserved."""
+
+    id: int
+    raw_file_path: str
+    file_name: str
+    updated_at: datetime
+
+
 def _range_start(char_range: CharRange | None) -> int | None:
     return char_range[0] if char_range is not None else None
 
@@ -1439,6 +1449,7 @@ class FileService:
         checkpoint: IngestCheckpoint | None = None,
         page_spans: Sequence[PageSpan] = (),
         page_index_version: int | None = PAGE_INDEX_VERSION,
+        file_id: int | None = None,
     ) -> FileSchema:
         """Chunk, stage or publish a file version, and index its chunks.
 
@@ -1472,6 +1483,10 @@ class FileService:
         existing = await self.file_repository.get_current_by_path(path)
         if await self.folder_repository.get_by_path(path) is not None:
             raise TreePathConflictError(path)
+        if file_id is not None:
+            # A retried job finds the staged row of its interrupted attempt
+            # under its own reserved id; drop it before staging again.
+            await self.discard_pending(file_id)
 
         if publish and existing is not None:
             await self.file_repository.mark_not_current(existing)
@@ -1486,6 +1501,7 @@ class FileService:
             raise FileStorageUnavailableError() from exc
         file = await self.file_repository.add(
             FileModel(
+                **({"id": file_id} if file_id is not None else {}),
                 user_id=self.user_id,
                 raw_file_path=path,
                 file_name=file_name(path),
@@ -1738,8 +1754,13 @@ class FileService:
         publish: bool = True,
         progress: IngestProgressProtocol | None = None,
         checkpoint: IngestCheckpoint | None = None,
+        file_id: int | None = None,
     ) -> FileSchema:
-        """Persist an already-extracted document through the shared pipeline."""
+        """Persist an already-extracted document through the shared pipeline.
+
+        ``file_id`` is the id a text job reserved for this version; the row is
+        inserted with it so a reader that already holds the id keeps it.
+        """
         return await self._ingest(
             path=path,
             original=original.path,
@@ -1761,6 +1782,7 @@ class FileService:
             progress=progress,
             checkpoint=checkpoint,
             page_spans=extracted.page_spans,
+            file_id=file_id,
         )
 
     async def publish_pending(
@@ -2534,7 +2556,11 @@ class FileService:
             raise InvalidChunkWindowError("chunk_range must be between 0 and 25.")
         file = await self.file_repository.get_by_id(file_id)
         if file is None:
-            raise await self._missing_file(file_id)
+            reserved = await self._reserved_file(file_id)
+            if reserved is None:
+                raise await self._missing_file(file_id)
+            view, reserved_drafts = reserved
+            return self._draft_window(view, reserved_drafts, chunk, chunk_range, from_chunk)
         drafts = await self._unindexed_chunks(file)
         if drafts is not None:
             return self._draft_window(file, drafts, chunk, chunk_range, from_chunk)
@@ -2582,7 +2608,7 @@ class FileService:
 
     def _draft_window(
         self,
-        file: FileModel,
+        file: FileModel | _ReservedFile,
         drafts: Sequence[ChunkDraft],
         chunk: int,
         chunk_range: int,
@@ -2669,6 +2695,42 @@ class FileService:
             return await self._original_text_chunks(file)
         return None
 
+    async def _reserved_file(
+        self,
+        file_id: int,
+    ) -> tuple[_ReservedFile, list[ChunkDraft]] | None:
+        """A file id a queued or running text job reserved, read from its text.
+
+        ``text_edit`` returns the id of the version its job will publish before
+        the worker has inserted the row; until then the id resolves through
+        the job (owner-scoped, like every job read) and its stored payload.
+        """
+        jobs = self.ingest_job_repository
+        if jobs is None:
+            return None
+        job = await jobs.active_for_target(file_id)
+        if job is None or not job.storage_key or extension(job.path) not in TEXT_EXTENSIONS:
+            return None
+        data = await self._read_whole_object(
+            job.storage_key,
+            backend=job.storage_backend,
+            file_id=file_id,
+        )
+        drafts = None if data is None else await self._text_chunks(data)
+        if drafts is None:
+            return None
+        view = _ReservedFile(
+            id=file_id,
+            raw_file_path=job.path,
+            file_name=job.file_name,
+            updated_at=job.updated_at,
+        )
+        return view, drafts
+
+    async def _reserved_job(self, file_id: int) -> FileIngestJobModel | None:
+        jobs = self.ingest_job_repository
+        return None if jobs is None else await jobs.active_for_target(file_id)
+
     async def _pending_text_job(self, file: FileModel) -> FileIngestJobModel | None:
         """An active text or upload job whose text will replace this version."""
         jobs = self.ingest_job_repository
@@ -2683,7 +2745,7 @@ class FileService:
             or not job.storage_key
             or extension(job.path) not in TEXT_EXTENSIONS
             # The job replaces the current version, or is staging this row.
-            or not (file.is_current or job.file_id == file.id)
+            or not (file.is_current or file.id in (job.file_id, job.target_file_id))
         ):
             return None
         return job
@@ -2744,7 +2806,15 @@ class FileService:
             raise InvalidChunkWindowError("page must be at least 1.")
         file = await self.file_repository.get_by_id(file_id)
         if file is None:
-            raise FileRecordNotFoundError(file_id)
+            if await self._reserved_job(file_id) is None:
+                raise FileRecordNotFoundError(file_id)
+            return FilePageLocationSchema(
+                file_id=file_id,
+                page=page,
+                chunk=None,
+                first_page=None,
+                last_page=None,
+            )
         if await self._pending_text_job(file) is not None:
             return FilePageLocationSchema(
                 file_id=file.id,
@@ -2785,15 +2855,21 @@ class FileService:
                 "grep needs at least one term of two or more characters."
             )
         file = await self.file_repository.get_by_id(file_id)
+        target: FileModel | _ReservedFile
+        drafts: list[ChunkDraft] | None
         if file is None:
-            raise FileRecordNotFoundError(file_id)
-        drafts = await self._unindexed_chunks(file)
+            reserved = await self._reserved_file(file_id)
+            if reserved is None:
+                raise FileRecordNotFoundError(file_id)
+            target, drafts = reserved
+        else:
+            target, drafts = file, await self._unindexed_chunks(file)
         if drafts is not None:
             found = grep_drafts(drafts, terms)
             return FileGrepSchema(
-                file_id=file.id,
-                raw_file_path=file.raw_file_path,
-                file_name=file.file_name,
+                file_id=target.id,
+                raw_file_path=target.raw_file_path,
+                file_name=target.file_name,
                 total_chunks=len(drafts),
                 query=query.strip(),
                 terms=terms,
@@ -2804,6 +2880,7 @@ class FileService:
                 total_chars=drafts_total_chars(drafts),
                 indexed=False,
             )
+        assert file is not None
         rows = await self.chunk_repository.grep_source(
             SOURCE_FILE,
             file_id,

@@ -194,6 +194,7 @@ def _to_schema(job: FileIngestJobModel) -> IngestJobSchema:
     return IngestJobSchema(
         id=job.id,
         file_id=job.file_id,
+        target_file_id=job.target_file_id,
         source_file_id=job.source_file_id,
         source_kind=cast(IngestSourceKind, job.source_kind),
         path=job.path,
@@ -370,6 +371,7 @@ class IngestJobService:
         job = FileIngestJobModel(
             user_id=self.user_id,
             source_kind=INGEST_SOURCE_TEXT,
+            target_file_id=await self.repository.reserve_file_id(),
             path=normalized,
             storage_key=storage_key,
             storage_backend=storage_backend,
@@ -1224,6 +1226,7 @@ class IngestWorker:
                     publish=False,
                     progress=progress,
                     checkpoint=checkpoint,
+                    file_id=job.target_file_id,
                 )
             staged_file_id = file_schema.id
             # Extraction and thumbnails are done; drop the temporary file now.
