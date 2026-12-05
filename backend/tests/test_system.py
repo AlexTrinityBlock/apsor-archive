@@ -439,14 +439,15 @@ def test_health_gzip_and_cache_invalidation(anonymous_client: TestClient) -> Non
             "clear_api_key": True,
         },
     )
-    assert cleared.status_code == 200, cleared.text
-    cleared_chat = _capability(cleared.json(), "chat")
-    assert cleared_chat["active"]["id"] == second_id
-    assert cleared_chat["active"]["key_hint"] is None
-    assert cleared_chat["active"]["key_source"] == "none"
-    assert cleared_chat["active"]["configured"] is False
-    assert cleared_chat["active"]["is_active"] is True
-    assert _active_ids(cleared_chat) == [second_id]
+    # Clearing the only key leaves the AI endpoint untestable, so the save is
+    # refused and the stored key stays.
+    assert cleared.status_code == 422, cleared.text
+    assert cleared.json()["error"] == "endpoint_test_failed"
+    kept_chat = _capability(client.get("/api/v1/settings/providers").json(), "chat")
+    assert kept_chat["active"]["id"] == second_id
+    assert kept_chat["active"]["key_hint"] == "...9012"
+    assert kept_chat["active"]["key_source"] == "database"
+    assert _active_ids(kept_chat) == [second_id]
 
     # ------------------------------------------------------------------
     # Tavily web_search and web_fetch are independent rows in two physical

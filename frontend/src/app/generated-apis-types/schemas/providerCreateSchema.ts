@@ -10,7 +10,9 @@
  *
  * ``label`` is the endpoint's display name; a blank label falls back to the
  * provider id so the stored name is never empty. ``reasoning_effort`` and
- * ``model_version`` are chat-only; blank means "none".
+ * ``model_version`` are chat-only; blank means "none". Saving a chat row
+ * runs a connection test first and is refused with ``422
+ * endpoint_test_failed`` when it fails.
  */
 export interface ProviderCreateSchema {
   activate?: boolean;

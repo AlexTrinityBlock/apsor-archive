@@ -13,6 +13,7 @@ import {
   useDeactivateProviderRow,
   useDeleteProvider,
   useGetProviderRegistry,
+  useListReasoningEffortPresets,
   useReindexEmbeddings,
   useTestProvider,
   useUpdateProvider,
@@ -27,7 +28,13 @@ import type {
   ProviderUpdateSchema,
 } from "../../generated-apis-types/schemas";
 import { useI18n, type Translate } from "../../i18n";
-import { effortSuggestions } from "../../../lib/reasoning-effort";
+import { ApiError } from "../../../apis/fetch-client";
+import {
+  effortChoice,
+  effortIsValid,
+  reconcileEffort,
+  type EffortChoice,
+} from "../../../lib/reasoning-effort";
 import {
   apiErrorMessage,
   isProviderKeyless,
@@ -340,6 +347,11 @@ function chainErrorMessage(
   capability: Capability,
   t: Translate,
 ): string {
+  if (error instanceof ApiError && error.code === "endpoint_test_failed") {
+    return t("settings.providers.endpoint.testFailedOnSave", {
+      detail: error.detail,
+    });
+  }
   const message = apiErrorMessage(error);
   if (
     capability === "embedding" &&
@@ -386,11 +398,32 @@ function embeddingChainWouldMismatch(
   );
 }
 
+type EditorSavingState = "idle" | "saving" | "testing";
+
+/** A chat endpoint that stores a model is tested before it is saved. */
+function editorSavingState(
+  saving: boolean,
+  testsOnSave: boolean,
+): EditorSavingState {
+  if (!saving) {
+    return "idle";
+  }
+  return testsOnSave ? "testing" : "saving";
+}
+
 function editorSubmitLabel(
   isEndpoint: boolean,
   editing: boolean,
+  saving: EditorSavingState,
   t: Translate,
 ): string {
+  if (saving === "testing") {
+    // Saving an AI endpoint runs the endpoint test first.
+    return t("settings.providers.endpoint.testingAndSaving");
+  }
+  if (saving === "saving") {
+    return t("settings.providers.saving");
+  }
   if (isEndpoint) {
     return editing
       ? t("settings.providers.endpoint.submitSave")
@@ -435,6 +468,7 @@ function endpointTextError(
     readonly label: string;
     readonly effort: string;
     readonly version: string;
+    readonly choice: EffortChoice;
   },
   t: Translate,
 ): string | null {
@@ -446,6 +480,12 @@ function endpointTextError(
   }
   if (values.effort.trim().length > 32) {
     return t("settings.providers.endpoint.effortMax");
+  }
+  if (values.isEndpoint && !effortIsValid(values.choice, values.effort)) {
+    return t("settings.providers.endpoint.effortInvalid", {
+      family:
+        values.choice.kind === "preset" ? values.choice.preset.family : "",
+    });
   }
   if (values.version.trim().length > 64) {
     return t("settings.providers.endpoint.versionMax");
@@ -465,10 +505,54 @@ function deleteActionLabel(capability: Capability, t: Translate): string {
     : t("settings.providers.deleteProvider");
 }
 
-/** The AI endpoint's default reasoning effort and model-version note. */
+/** The label of one effort dropdown entry. */
+function effortOptionLabel(
+  value: string,
+  flags: { readonly recommended: boolean; readonly providerDefault: boolean },
+  choice: EffortChoice,
+  t: Translate,
+): string {
+  let base: string;
+  if (value.length > 0) {
+    base = value;
+  } else if (choice.omitDisablesThinking) {
+    base = t("settings.providers.endpoint.effortOmitThinkingOff");
+  } else if (choice.kind === "preset" && choice.preset.provider_default) {
+    base = t("settings.providers.endpoint.effortOmitDefaultIs", {
+      effort: choice.preset.provider_default,
+    });
+  } else {
+    base = t("settings.providers.endpoint.effortOmitDefault");
+  }
+  const notes: string[] = [];
+  if (flags.recommended) {
+    notes.push(t("settings.providers.endpoint.effortRecommended"));
+  }
+  if (flags.providerDefault && value.length > 0) {
+    notes.push(t("settings.providers.endpoint.effortProviderDefault"));
+  }
+  return notes.length > 0 ? `${base} (${notes.join(", ")})` : base;
+}
+
+/** The help line under the effort control. */
+function effortHelp(choice: EffortChoice, t: Translate): string {
+  if (choice.kind === "free") {
+    return t("settings.providers.endpoint.effortHelpFree");
+  }
+  if (choice.preset.efforts.length === 0) {
+    return t("settings.providers.endpoint.effortHelpNoEffort", {
+      family: choice.preset.family,
+    });
+  }
+  return t("settings.providers.endpoint.effortHelpPreset", {
+    family: choice.preset.family,
+  });
+}
+
+/** The AI endpoint's reasoning effort and model-version note. */
 function EndpointDefaultFields({
   fieldId,
-  provider,
+  choice,
   effort,
   version,
   disabled,
@@ -476,7 +560,7 @@ function EndpointDefaultFields({
   onVersionChange,
 }: {
   readonly fieldId: string;
-  readonly provider: string;
+  readonly choice: EffortChoice;
   readonly effort: string;
   readonly version: string;
   readonly disabled: boolean;
@@ -486,34 +570,71 @@ function EndpointDefaultFields({
   const { t } = useI18n();
   const effortFieldId = `${fieldId}-effort`;
   const effortListId = `${fieldId}-efforts`;
+  const effortHelpId = `${fieldId}-effort-help`;
   const versionFieldId = `${fieldId}-version`;
+  const current = effort.trim();
+  const stale =
+    choice.kind === "preset" &&
+    !choice.options.some((option) => option.value === current);
   return (
     <>
       <label className="field" htmlFor={effortFieldId}>
         <span className="field-label">
           {t("settings.providers.endpoint.fieldEffort")}
         </span>
-        <input
-          id={effortFieldId}
-          className="input registry-input"
-          type="text"
-          value={effort}
-          list={effortListId}
-          onChange={(event) => onEffortChange(event.target.value)}
-          maxLength={32}
-          spellCheck={false}
-          autoCapitalize="none"
-          autoComplete="off"
-          disabled={disabled}
-          placeholder={t("settings.providers.endpoint.effortPlaceholder")}
-        />
-        <datalist id={effortListId}>
-          {effortSuggestions(provider).map((suggestion) => (
-            <option key={suggestion} value={suggestion} />
-          ))}
-        </datalist>
-        <span className="field-help">
-          {t("settings.providers.endpoint.effortHelp")}
+        {choice.kind === "preset" ? (
+          <select
+            id={effortFieldId}
+            className="select"
+            value={current}
+            onChange={(event) => onEffortChange(event.target.value)}
+            disabled={disabled}
+            aria-describedby={effortHelpId}
+            aria-invalid={stale ? true : undefined}
+          >
+            {choice.options.map((option) => (
+              <option key={option.value || "omit"} value={option.value}>
+                {effortOptionLabel(option.value, option, choice, t)}
+              </option>
+            ))}
+            {stale ? (
+              <option value={current}>
+                {t("settings.providers.endpoint.effortUnsupported", {
+                  effort: current,
+                })}
+              </option>
+            ) : null}
+          </select>
+        ) : (
+          <>
+            <input
+              id={effortFieldId}
+              className="input registry-input"
+              type="text"
+              value={effort}
+              list={effortListId}
+              onChange={(event) => onEffortChange(event.target.value)}
+              maxLength={32}
+              spellCheck={false}
+              autoCapitalize="none"
+              autoComplete="off"
+              disabled={disabled}
+              aria-describedby={effortHelpId}
+              placeholder={
+                choice.omitDisablesThinking
+                  ? t("settings.providers.endpoint.effortOmitThinkingOff")
+                  : t("settings.providers.endpoint.effortPlaceholder")
+              }
+            />
+            <datalist id={effortListId}>
+              {choice.suggestions.map((suggestion) => (
+                <option key={suggestion} value={suggestion} />
+              ))}
+            </datalist>
+          </>
+        )}
+        <span className="field-help" id={effortHelpId}>
+          {effortHelp(choice, t)}
         </span>
       </label>
       <label className="field" htmlFor={versionFieldId}>
@@ -732,6 +853,24 @@ function ProviderEditorDialog({
   const [formError, setFormError] = useState<string | null>(null);
 
   const supportsMaxOutput = group.capability === "chat";
+  // The effort dropdown follows the provider kind and the typed model live,
+  // from the backend-owned preset catalog (root only, like this panel).
+  const presetsQuery = useListReasoningEffortPresets({
+    query: {
+      enabled: group.capability === "chat",
+      retry: false,
+      staleTime: 300_000,
+    },
+  });
+  const choice = effortChoice(presetsQuery.data, provider, model);
+  /** Keep a still-valid effort, otherwise preselect the recommended one. */
+  const followEffort = (nextProvider: string, nextModel: string) => {
+    if (group.capability !== "chat") {
+      return;
+    }
+    const nextChoice = effortChoice(presetsQuery.data, nextProvider, nextModel);
+    setEffort((current) => reconcileEffort(nextChoice, current));
+  };
   // Chat rows are AI endpoints: a required name plus the defaults an account
   // assignment inherits (model, reasoning effort) and a model-version note.
   const isEndpoint = group.capability === "chat";
@@ -757,9 +896,12 @@ function ProviderEditorDialog({
   const maxOutputFieldId = `${fieldId}-max-output`;
   const visionFieldId = `${fieldId}-vision`;
   const keyFieldId = `${fieldId}-key`;
-  const submitLabel = saving
-    ? t("settings.providers.saving")
-    : editorSubmitLabel(isEndpoint, initial !== undefined, t);
+  const submitLabel = editorSubmitLabel(
+    isEndpoint,
+    initial !== undefined,
+    editorSavingState(saving, storesEndpointText),
+    t,
+  );
   const labelCopy = editorLabelCopy(isEndpoint, provider, t);
 
   const handleProviderChange = (next: string) => {
@@ -786,14 +928,22 @@ function ProviderEditorDialog({
     if (provider === "none") {
       setActivate(initial ? initial.is_active : true);
     }
-    setModel((current) => nextModelFor(next, current));
+    const nextModel = nextModelFor(next, model);
+    setModel(nextModel);
+    followEffort(next, nextModel);
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmedLabel = label.trim();
     const textError = endpointTextError(
-      { isEndpoint, label: trimmedLabel, effort, version: modelVersion },
+      {
+        isEndpoint,
+        label: trimmedLabel,
+        effort,
+        version: modelVersion,
+        choice,
+      },
       t,
     );
     if (textError) {
@@ -974,6 +1124,7 @@ function ProviderEditorDialog({
                 value={model}
                 onChange={(event) => {
                   setModel(event.target.value);
+                  followEffort(provider, event.target.value);
                   setFormError(null);
                 }}
                 maxLength={128}
@@ -997,7 +1148,7 @@ function ProviderEditorDialog({
           {isEndpoint ? (
             <EndpointDefaultFields
               fieldId={fieldId}
-              provider={provider}
+              choice={choice}
               effort={effort}
               version={modelVersion}
               disabled={saving || isNone}
@@ -1181,6 +1332,12 @@ function ProviderEditorDialog({
           </p>
         ) : null}
 
+        {storesEndpointText ? (
+          <p className="settings-hint">
+            {t("settings.providers.endpoint.saveTestsNotice")}
+          </p>
+        ) : null}
+
         {formError ?? error ? (
           <p className="vault-feedback vault-feedback--error" role="alert">
             <Icon name="info" size={14} />
@@ -1292,6 +1449,22 @@ function ProviderChainCard({
               {t("settings.providers.endpoint.metaVersion")}
             </dt>
             <dd className="meta-value">{provider.model_version ?? "—"}</dd>
+          </div>
+        ) : null}
+        {group.capability === "chat" && provider.id !== null ? (
+          <div className="meta-item">
+            <dt className="meta-key">
+              {t("settings.providers.endpoint.metaVerified")}
+            </dt>
+            <dd className="meta-value">
+              {provider.verified_at ? (
+                <time dateTime={provider.verified_at}>
+                  {formatDateTime(provider.verified_at)}
+                </time>
+              ) : (
+                t("settings.providers.endpoint.notVerified")
+              )}
+            </dd>
           </div>
         ) : null}
         {group.capability === "chat" ? (

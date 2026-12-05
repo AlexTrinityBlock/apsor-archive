@@ -25,13 +25,12 @@ import type {
 
 import type {
   ChatEndpointListSchema,
-  ChatEndpointProbeResultSchema,
-  ChatEndpointProbeSchema,
   HTTPValidationError,
   ModelAssignmentListSchema,
   ModelAssignmentSchema,
   ModelAssignmentUpdateSchema,
-  ModelCatalogListSchema
+  ModelCatalogListSchema,
+  ReasoningEffortPresetListSchema
 } from '../schemas';
 
 import { apiFetch } from '../../../apis/fetch-client';
@@ -157,96 +156,7 @@ export function useListChatEndpoints<TData = Awaited<ReturnType<typeof listChatE
 
 
 
-export const getProbeChatEndpointUrl = (providerConfigId: number,) => {
-
-
-
-
-  return `/api/v1/chat-endpoints/${providerConfigId}/probe`
-}
-
-/**
- * Test one candidate model/effort; writes nothing and never returns a 500.
- * @summary Probe Chat Endpoint
- */
-export const probeChatEndpoint = async (providerConfigId: number,
-    chatEndpointProbeSchema: ChatEndpointProbeSchema, options?: Parameters<typeof apiFetch>[1]): Promise<ChatEndpointProbeResultSchema> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return apiFetch<ChatEndpointProbeResultSchema>(getProbeChatEndpointUrl(providerConfigId),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(chatEndpointProbeSchema)
-  }
-);}
-
-
-
-
-
-export const getProbeChatEndpointMutationKey = () => ['probeChatEndpoint'] as const;
-
-export const getProbeChatEndpointMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof probeChatEndpoint>>, TError,ProbeChatEndpointMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof probeChatEndpoint>>, TError,ProbeChatEndpointMutationVariables, TContext> => {
-
-const mutationKey = getProbeChatEndpointMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof probeChatEndpoint>>, ProbeChatEndpointMutationVariables> = (props) => {
-          const {providerConfigId,data} = props ?? {};
-
-          return  probeChatEndpoint(providerConfigId,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ProbeChatEndpointMutationResult = NonNullable<Awaited<ReturnType<typeof probeChatEndpoint>>>
-    export type ProbeChatEndpointMutationBody = ChatEndpointProbeSchema
-    export type ProbeChatEndpointMutationError = HTTPValidationError
-    export type ProbeChatEndpointMutationVariables = {providerConfigId: number;data: ChatEndpointProbeSchema}
-
-    /**
- * @summary Probe Chat Endpoint
- */
-export const useProbeChatEndpoint = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof probeChatEndpoint>>, TError,ProbeChatEndpointMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof probeChatEndpoint>>,
-        TError,
-        ProbeChatEndpointMutationVariables,
-        TContext
-      > => {
-      return useMutation(getProbeChatEndpointMutationOptions(options), queryClient);
-    }
-    export const getListModelAssignmentsUrl = () => {
+export const getListModelAssignmentsUrl = () => {
 
 
 
@@ -531,7 +441,7 @@ export const useResetModelAssignment = <TError = HTTPValidationError,
 }
 
 /**
- * Validate both endpoints, probe changed slots, and save both assignments.
+ * Validate the named endpoints and save the endpoint-only assignment.
  * @summary Update Model Assignment
  */
 export const updateModelAssignment = async (userId: number,
@@ -701,6 +611,107 @@ export function useListChatModels<TData = Awaited<ReturnType<typeof listChatMode
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListChatModelsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getListReasoningEffortPresetsUrl = () => {
+
+
+
+
+  return `/api/v1/model-catalog/reasoning-efforts`
+}
+
+/**
+ * Return the documented effort values per provider kind and model family.
+ * @summary List Reasoning Effort Presets
+ */
+export const listReasoningEffortPresets = async ( options?: Parameters<typeof apiFetch>[1]): Promise<ReasoningEffortPresetListSchema> => {
+
+  return apiFetch<ReasoningEffortPresetListSchema>(getListReasoningEffortPresetsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListReasoningEffortPresetsQueryKey = () => {
+    return [
+    `/api/v1/model-catalog/reasoning-efforts`
+    ] as const;
+    }
+
+
+export const getListReasoningEffortPresetsQueryOptions = <TData = Awaited<ReturnType<typeof listReasoningEffortPresets>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReasoningEffortPresets>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListReasoningEffortPresetsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listReasoningEffortPresets>>> = ({ signal }) => listReasoningEffortPresets({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listReasoningEffortPresets>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListReasoningEffortPresetsQueryResult = NonNullable<Awaited<ReturnType<typeof listReasoningEffortPresets>>>
+export type ListReasoningEffortPresetsQueryError = unknown
+
+
+export function useListReasoningEffortPresets<TData = Awaited<ReturnType<typeof listReasoningEffortPresets>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReasoningEffortPresets>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listReasoningEffortPresets>>,
+          TError,
+          Awaited<ReturnType<typeof listReasoningEffortPresets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListReasoningEffortPresets<TData = Awaited<ReturnType<typeof listReasoningEffortPresets>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReasoningEffortPresets>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listReasoningEffortPresets>>,
+          TError,
+          Awaited<ReturnType<typeof listReasoningEffortPresets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListReasoningEffortPresets<TData = Awaited<ReturnType<typeof listReasoningEffortPresets>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReasoningEffortPresets>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Reasoning Effort Presets
+ */
+
+export function useListReasoningEffortPresets<TData = Awaited<ReturnType<typeof listReasoningEffortPresets>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReasoningEffortPresets>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListReasoningEffortPresetsQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

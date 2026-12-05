@@ -141,7 +141,6 @@ class UserRepository:
         is_active: bool = True,
         must_change_password: bool = False,
         chat_provider_config_id: int | None = None,
-        chat_model: str | None = None,
         story_locale: str = "en",
     ) -> AppUserModel:
         user = AppUserModel(
@@ -153,7 +152,6 @@ class UserRepository:
             must_change_password=must_change_password,
             created_by_user_id=created_by_user_id,
             chat_provider_config_id=chat_provider_config_id,
-            chat_model=chat_model,
             story_locale=story_locale,
         )
         self.session.add(user)

@@ -12,12 +12,11 @@ from app.module.auth.schema.auth_schema import UserSchema
 from app.module.knowledge.dependencies import get_model_assignment_service
 from app.module.knowledge.schema.model_assignment_schema import (
     ChatEndpointListSchema,
-    ChatEndpointProbeResultSchema,
-    ChatEndpointProbeSchema,
     ModelAssignmentListSchema,
     ModelAssignmentSchema,
     ModelAssignmentUpdateSchema,
     ModelCatalogListSchema,
+    ReasoningEffortPresetListSchema,
 )
 from app.module.knowledge.service.model_assignment_service import (
     ModelAssignmentService,
@@ -63,7 +62,7 @@ async def update_model_assignment(
     _user: UserSchema = Depends(require_root),
     service: ModelAssignmentService = Depends(get_model_assignment_service),
 ) -> ModelAssignmentSchema:
-    """Validate both endpoints, probe changed slots, and save both assignments."""
+    """Validate the named endpoints and save the endpoint-only assignment."""
     return await service.update_assignment(user_id, payload)
 
 
@@ -94,21 +93,6 @@ async def list_chat_endpoints(
     return await service.list_chat_endpoints()
 
 
-@router.post(
-    "/chat-endpoints/{provider_config_id}/probe",
-    response_model=ChatEndpointProbeResultSchema,
-    operation_id="probeChatEndpoint",
-)
-async def probe_chat_endpoint(
-    provider_config_id: int,
-    payload: ChatEndpointProbeSchema,
-    _user: UserSchema = Depends(require_root),
-    service: ModelAssignmentService = Depends(get_model_assignment_service),
-) -> ChatEndpointProbeResultSchema:
-    """Test one candidate model/effort; writes nothing and never returns a 500."""
-    return await service.probe_chat_endpoint(provider_config_id, payload)
-
-
 @router.get(
     "/model-catalog",
     response_model=ModelCatalogListSchema,
@@ -120,6 +104,19 @@ async def list_chat_models(
 ) -> ModelCatalogListSchema:
     """Return the advisory model catalog; any other model string is legal."""
     return await service.list_chat_models()
+
+
+@router.get(
+    "/model-catalog/reasoning-efforts",
+    response_model=ReasoningEffortPresetListSchema,
+    operation_id="listReasoningEffortPresets",
+)
+async def list_reasoning_effort_presets(
+    _user: UserSchema = Depends(require_root),
+    service: ModelAssignmentService = Depends(get_model_assignment_service),
+) -> ReasoningEffortPresetListSchema:
+    """Return the documented effort values per provider kind and model family."""
+    return service.list_reasoning_effort_presets()
 
 
 __all__ = ["router"]

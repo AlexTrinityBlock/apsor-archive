@@ -1,7 +1,7 @@
 """Schema guards for account endpoint assignments and agent output caps.
 
 The disposable test database is already at ``head``; these tests exercise the
-constraints, defaults, and backfill semantics directly. Upgrade and downgrade
+constraints and defaults directly. Upgrade and downgrade
 are validated separately with the Alembic CLI and are not repeated here.
 """
 
@@ -9,29 +9,12 @@ from typing import Any
 
 import pytest
 from sqlalchemy import Engine, text
-from sqlalchemy.exc import DataError, IntegrityError
+from sqlalchemy.exc import IntegrityError
 
 from app.module.agent.domain.agent_domain import (
     COMPACTION_MAX_OUTPUT_TOKENS,
     DEFAULT_COMPACTION_PROMPT,
 )
-
-# Mirrors the Q1 backfill in ``a4c9e2f7b1d6_account_model_endpoints.py``.
-# The revision is validated by the CLI; repeating the statement here proves its
-# semantics against the migrated schema without running a migration mid-test.
-_Q1_BACKFILL = """
-UPDATE app_user
-SET chat_provider_config_id = primary_row.id,
-    chat_model = primary_row.model
-FROM (
-    SELECT id, model
-    FROM chat_provider_config
-    WHERE is_active AND provider <> 'none'
-    ORDER BY priority, id
-    LIMIT 1
-) AS primary_row
-WHERE app_user.chat_provider_config_id IS NULL
-"""
 
 
 def _insert_account(engine: Engine, **values: Any) -> int:
@@ -87,44 +70,26 @@ def _insert_chat_provider(
         )
 
 
-def test_aux_reasoning_effort_defaults_to_null(owner_engine: Engine) -> None:
-    """No effort is forced: NULL means the provider default applies."""
-    user_id = _insert_account(owner_engine)
-
+def test_accounts_store_endpoint_ids_only(owner_engine: Engine) -> None:
+    """The per-account model and effort override columns no longer exist."""
     with owner_engine.connect() as connection:
-        value = connection.execute(
-            text("SELECT aux_reasoning_effort FROM app_user WHERE id = :user_id"),
-            {"user_id": user_id},
-        ).scalar_one()
-
-    assert value is None
-
-
-def test_chat_model_longer_than_128_characters_is_rejected(owner_engine: Engine) -> None:
-    user_id = _insert_account(owner_engine)
-
-    # ``VARCHAR(128)`` rejects the 129th character before the CHECK sees it, so
-    # either database error satisfies the bound. The CHECK itself is proven by
-    # the empty-string case below.
-    with pytest.raises((DataError, IntegrityError)):
-        with owner_engine.begin() as connection:
+        columns = set(
             connection.execute(
-                text("UPDATE app_user SET chat_model = :model WHERE id = :user_id"),
-                {"model": "m" * 129, "user_id": user_id},
-            )
-
-
-def test_chat_model_check_rejects_an_empty_model_name(owner_engine: Engine) -> None:
-    user_id = _insert_account(owner_engine)
-
-    with pytest.raises(IntegrityError) as error:
-        with owner_engine.begin() as connection:
-            connection.execute(
-                text("UPDATE app_user SET chat_model = '' WHERE id = :user_id"),
-                {"user_id": user_id},
-            )
-
-    assert "ck_app_user_chat_model_length" in str(error.value)
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = 'app_user'"
+                )
+            ).scalars()
+        )
+    assert {
+        "chat_provider_config_id",
+        "aux_provider_config_id",
+        "chat_backup_provider_config_id",
+        "aux_backup_provider_config_id",
+    } <= columns
+    for slot in ("chat", "aux", "chat_backup", "aux_backup"):
+        assert f"{slot}_model" not in columns
+        assert f"{slot}_reasoning_effort" not in columns
 
 
 def test_compaction_threshold_must_be_below_context_window(owner_engine: Engine) -> None:
@@ -155,9 +120,7 @@ def test_deleting_a_chat_provider_nulls_both_assignment_columns(
     user_id = _insert_account(
         owner_engine,
         chat_provider_config_id=primary_id,
-        chat_model="primary-model",
         aux_provider_config_id=aux_id,
-        aux_model="aux-model",
     )
 
     with owner_engine.begin() as connection:
@@ -172,96 +135,6 @@ def test_deleting_a_chat_provider_nulls_both_assignment_columns(
         row = connection.execute(
             text(
                 "SELECT chat_provider_config_id, aux_provider_config_id "
-                "FROM app_user WHERE id = :user_id"
-            ),
-            {"user_id": user_id},
-        ).one()
-
-    assert tuple(row) == (None, None)
-
-
-def test_q1_backfill_assigns_the_lowest_priority_active_chat_row(
-    owner_engine: Engine,
-) -> None:
-    user_id = _insert_account(owner_engine)
-    already_assigned = _insert_chat_provider(owner_engine, model="existing-model")
-    assigned_user_id = _insert_account(
-        owner_engine,
-        username="already-assigned-user",
-        chat_provider_config_id=already_assigned,
-        chat_model="existing-model",
-    )
-    _insert_chat_provider(
-        owner_engine,
-        model="inactive-model",
-        priority=0,
-        is_active=False,
-    )
-    _insert_chat_provider(
-        owner_engine,
-        provider="none",
-        model="disabled-model",
-        priority=1,
-        is_active=True,
-    )
-    selected_id = _insert_chat_provider(
-        owner_engine,
-        provider="openai-compatible",
-        model="selected-model",
-        priority=2,
-        is_active=True,
-    )
-    _insert_chat_provider(
-        owner_engine,
-        model="backup-model",
-        priority=5,
-        is_active=True,
-    )
-
-    with owner_engine.begin() as connection:
-        connection.execute(text(_Q1_BACKFILL))
-        assigned = connection.execute(
-            text(
-                "SELECT chat_provider_config_id, chat_model "
-                "FROM app_user WHERE id = :user_id"
-            ),
-            {"user_id": user_id},
-        ).one()
-        preserved = connection.execute(
-            text(
-                "SELECT chat_provider_config_id, chat_model "
-                "FROM app_user WHERE id = :user_id"
-            ),
-            {"user_id": assigned_user_id},
-        ).one()
-
-    assert tuple(assigned) == (selected_id, "selected-model")
-    assert tuple(preserved) == (already_assigned, "existing-model")
-
-
-def test_q1_backfill_leaves_accounts_unassigned_without_an_active_chat_row(
-    owner_engine: Engine,
-) -> None:
-    user_id = _insert_account(owner_engine)
-    _insert_chat_provider(
-        owner_engine,
-        model="inactive-model",
-        priority=0,
-        is_active=False,
-    )
-    _insert_chat_provider(
-        owner_engine,
-        provider="none",
-        model="disabled-model",
-        priority=1,
-        is_active=True,
-    )
-
-    with owner_engine.begin() as connection:
-        connection.execute(text(_Q1_BACKFILL))
-        row = connection.execute(
-            text(
-                "SELECT chat_provider_config_id, chat_model "
                 "FROM app_user WHERE id = :user_id"
             ),
             {"user_id": user_id},

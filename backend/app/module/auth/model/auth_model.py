@@ -61,40 +61,6 @@ class AppUserModel(Base):
             name="quota_non_negative",
         ),
         CheckConstraint(
-            "chat_model IS NULL OR char_length(chat_model) BETWEEN 1 AND 128",
-            name="chat_model_length",
-        ),
-        CheckConstraint(
-            "aux_model IS NULL OR char_length(aux_model) BETWEEN 1 AND 128",
-            name="aux_model_length",
-        ),
-        CheckConstraint(
-            "chat_reasoning_effort IS NULL OR char_length(chat_reasoning_effort) BETWEEN 0 AND 32",
-            name="chat_effort_length",
-        ),
-        CheckConstraint(
-            "aux_reasoning_effort IS NULL OR char_length(aux_reasoning_effort) BETWEEN 0 AND 32",
-            name="aux_effort_length",
-        ),
-        CheckConstraint(
-            "chat_backup_model IS NULL OR char_length(chat_backup_model) BETWEEN 1 AND 128",
-            name="chat_backup_model_length",
-        ),
-        CheckConstraint(
-            "aux_backup_model IS NULL OR char_length(aux_backup_model) BETWEEN 1 AND 128",
-            name="aux_backup_model_length",
-        ),
-        CheckConstraint(
-            "chat_backup_reasoning_effort IS NULL "
-            "OR char_length(chat_backup_reasoning_effort) BETWEEN 0 AND 32",
-            name="chat_backup_effort_length",
-        ),
-        CheckConstraint(
-            "aux_backup_reasoning_effort IS NULL "
-            "OR char_length(aux_backup_reasoning_effort) BETWEEN 0 AND 32",
-            name="aux_backup_effort_length",
-        ),
-        CheckConstraint(
             "chat_context_window_tokens IS NULL "
             "OR chat_context_window_tokens BETWEEN 8000 AND 2000000",
             name="chat_context_window",
@@ -297,14 +263,11 @@ class AppUserModel(Base):
         server_default=text("0"),
     )
     # Two chat endpoints per account: ``chat_*`` serves the agent loop and
-    # ``aux_*`` serves summaries, memory, ingest extraction, and vision. Both
-    # the row id and the model NULL means unassigned (the auxiliary slot then
-    # inherits the primary); a row id with a NULL model uses the endpoint's
-    # model; a model with a NULL row id means the endpoint was deleted. A NULL
-    # effort uses the endpoint's default effort and the empty string omits the
-    # field explicitly. Deleting an endpoint first copies its model into every
-    # account that inherits it, so a deletion can never turn an endpoint-default
-    # slot into an inheriting one. The foreign key is the only
+    # ``aux_*`` serves summaries, memory, ingest extraction, and vision. An
+    # account stores endpoint row ids only; the model and reasoning effort are
+    # always the endpoint's own. A NULL auxiliary row inherits the primary.
+    # Deleting an endpoint sets every slot naming it to NULL. The foreign key is
+    # the only
     # cross-slice schema edge (auth -> knowledge) and is intentional, because
     # the assignment must point at the row whose URL and key serve the model.
     # app_user stays outside RLS, so these columns use the same root-read/write
@@ -318,8 +281,6 @@ class AppUserModel(Base):
         ),
         nullable=True,
     )
-    chat_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    chat_reasoning_effort: Mapped[str | None] = mapped_column(String(32), nullable=True)
     aux_provider_config_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey(
@@ -329,16 +290,11 @@ class AppUserModel(Base):
         ),
         nullable=True,
     )
-    aux_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    aux_reasoning_effort: Mapped[str | None] = mapped_column(
-        String(32),
-        nullable=True,
-    )
     # One optional, explicit backup endpoint per slot. When the slot's primary
     # endpoint times out, fails, or answers with a non-2xx status before any
-    # output reached the user, the call switches to this row immediately. All
-    # NULL means "no backup"; the auxiliary backup inherits the primary backup
-    # only while the whole auxiliary slot (both pairs) inherits the primary.
+    # output reached the user, the call switches to this row immediately. NULL
+    # means "no backup"; the auxiliary backup inherits the primary backup only
+    # while both auxiliary row ids are NULL.
     chat_backup_provider_config_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey(
@@ -348,10 +304,6 @@ class AppUserModel(Base):
         ),
         nullable=True,
     )
-    chat_backup_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    chat_backup_reasoning_effort: Mapped[str | None] = mapped_column(
-        String(32), nullable=True
-    )
     aux_backup_provider_config_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey(
@@ -360,10 +312,6 @@ class AppUserModel(Base):
             name="fk_app_user_aux_backup_provider_config_id_chat_provider_config",
         ),
         nullable=True,
-    )
-    aux_backup_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    aux_backup_reasoning_effort: Mapped[str | None] = mapped_column(
-        String(32), nullable=True
     )
     chat_context_window_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     chat_compaction_threshold_tokens: Mapped[int | None] = mapped_column(

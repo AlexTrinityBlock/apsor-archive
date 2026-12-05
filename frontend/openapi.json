@@ -2487,95 +2487,6 @@
         "title": "ChatEndpointListSchema",
         "type": "object"
       },
-      "ChatEndpointProbeResultSchema": {
-        "description": "A probe always resolves to this shape; a failure is not an HTTP error.",
-        "properties": {
-          "detail": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Detail"
-          },
-          "latency_ms": {
-            "title": "Latency Ms",
-            "type": "integer"
-          },
-          "ok": {
-            "title": "Ok",
-            "type": "boolean"
-          },
-          "resolved_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Resolved Model"
-          },
-          "usage": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "Usage",
-            "type": "object"
-          }
-        },
-        "required": [
-          "ok",
-          "latency_ms",
-          "resolved_model",
-          "usage",
-          "detail"
-        ],
-        "title": "ChatEndpointProbeResultSchema",
-        "type": "object"
-      },
-      "ChatEndpointProbeSchema": {
-        "additionalProperties": false,
-        "description": "One candidate ``(model, effort)`` pair to test against a saved row.",
-        "properties": {
-          "model": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Model",
-            "type": "string"
-          },
-          "purpose": {
-            "default": "primary",
-            "enum": [
-              "primary",
-              "auxiliary"
-            ],
-            "title": "Purpose",
-            "type": "string"
-          },
-          "reasoning_effort": {
-            "anyOf": [
-              {
-                "maxLength": 32,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reasoning Effort"
-          }
-        },
-        "required": [
-          "model"
-        ],
-        "title": "ChatEndpointProbeSchema",
-        "type": "object"
-      },
       "ChatEndpointSchema": {
         "description": "One saved chat endpoint without key material or a full base URL.",
         "properties": {
@@ -2666,6 +2577,18 @@
               }
             ],
             "title": "Reasoning Effort"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified At"
           }
         },
         "required": [
@@ -9322,18 +9245,11 @@
         "type": "object"
       },
       "ModelAssignmentSchema": {
-        "description": "One account assignment: stored values, effective resolution, warnings.\n\nStored ``*_model`` / ``*_reasoning_effort`` are ``None`` when the slot uses\nthe endpoint's default; ``\"\"`` is an explicit \"omit the effort\". The\n``effective_*`` fields are the values actually sent after inheritance and\nendpoint defaults (an omitted effort is ``None``).",
+        "description": "One account assignment: stored endpoint ids, resolution, warnings.\n\nThe ``*_provider_config_id`` fields are the stored endpoint ids (NULL is\nunassigned or inherited). ``aux_inherited`` / ``aux_backup_inherited``\nreport the inheritance. The ``effective_*`` fields are the endpoint values\nactually sent after inheritance (an omitted effort is ``None``).",
         "properties": {
-          "aux_backup_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Aux Backup Model"
+          "aux_backup_inherited": {
+            "title": "Aux Backup Inherited",
+            "type": "boolean"
           },
           "aux_backup_provider_config_id": {
             "anyOf": [
@@ -9357,27 +9273,9 @@
             ],
             "title": "Aux Backup Provider Label"
           },
-          "aux_backup_reasoning_effort": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Aux Backup Reasoning Effort"
-          },
-          "aux_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Aux Model"
+          "aux_inherited": {
+            "title": "Aux Inherited",
+            "type": "boolean"
           },
           "aux_pricing": {
             "anyOf": [
@@ -9411,17 +9309,6 @@
             ],
             "title": "Aux Provider Label"
           },
-          "aux_reasoning_effort": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Aux Reasoning Effort"
-          },
           "aux_tier": {
             "anyOf": [
               {
@@ -9432,17 +9319,6 @@
               }
             ],
             "title": "Aux Tier"
-          },
-          "chat_backup_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Chat Backup Model"
           },
           "chat_backup_provider_config_id": {
             "anyOf": [
@@ -9466,17 +9342,6 @@
             ],
             "title": "Chat Backup Provider Label"
           },
-          "chat_backup_reasoning_effort": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Chat Backup Reasoning Effort"
-          },
           "chat_compaction_threshold_tokens": {
             "anyOf": [
               {
@@ -9498,17 +9363,6 @@
               }
             ],
             "title": "Chat Context Window Tokens"
-          },
-          "chat_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Chat Model"
           },
           "chat_pricing": {
             "anyOf": [
@@ -9541,17 +9395,6 @@
               }
             ],
             "title": "Chat Provider Label"
-          },
-          "chat_reasoning_effort": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Chat Reasoning Effort"
           },
           "chat_tier": {
             "anyOf": [
@@ -9748,19 +9591,13 @@
           "user_id",
           "username",
           "chat_provider_config_id",
-          "chat_model",
-          "chat_reasoning_effort",
           "aux_provider_config_id",
-          "aux_model",
-          "aux_reasoning_effort",
+          "chat_backup_provider_config_id",
+          "aux_backup_provider_config_id",
+          "aux_inherited",
+          "aux_backup_inherited",
           "chat_context_window_tokens",
           "chat_compaction_threshold_tokens",
-          "chat_backup_provider_config_id",
-          "chat_backup_model",
-          "chat_backup_reasoning_effort",
-          "aux_backup_provider_config_id",
-          "aux_backup_model",
-          "aux_backup_reasoning_effort",
           "chat_provider_label",
           "aux_provider_label",
           "chat_backup_provider_label",
@@ -9793,20 +9630,8 @@
       },
       "ModelAssignmentUpdateSchema": {
         "additionalProperties": false,
-        "description": "Full replacement of one account's two endpoint assignments.\n\n``PUT`` requires both slots' endpoint rows. A model or effort that is\nomitted (``null``) uses the endpoint's default, so an account follows the\nendpoint when root changes it; an explicit value overrides it. An effort of\n``\"\"`` omits the field explicitly even when the endpoint has a default.\nEach slot may name one optional backup endpoint (row id plus optional\nmodel; a backup model without an endpoint is ``422\ninvalid_model_assignment``). Omitting a backup clears a stored one. Budget\nranges match the database CHECKs. The cross-field rule\n``compaction_threshold_tokens < context_window_tokens`` is enforced by the\nservice so a violation keeps the documented ``422\ninvalid_model_assignment`` code instead of the request-validation ``400``.",
+        "description": "Full replacement of one account's endpoint assignment.\n\nEvery slot is an AI endpoint row id and nothing else: the model and the\nreasoning effort are always the endpoint's own, so the request has no\nmodel, effort, or key field (sending one is ``400 invalid_request``).\n``chat_provider_config_id`` is required. A NULL\n``aux_provider_config_id`` makes the auxiliary slot inherit the primary\nendpoint; a NULL backup means \"no backup\", except that while the auxiliary\nslot inherits, a NULL ``aux_backup_provider_config_id`` inherits the\nprimary backup. Budget ranges match the database CHECKs. The cross-field\nrule ``compaction_threshold_tokens < context_window_tokens`` is enforced by\nthe service so a violation keeps the documented ``422\ninvalid_model_assignment`` code instead of the request-validation ``400``.",
         "properties": {
-          "aux_backup_model": {
-            "anyOf": [
-              {
-                "maxLength": 128,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Aux Backup Model"
-          },
           "aux_backup_provider_config_id": {
             "anyOf": [
               {
@@ -9819,58 +9644,17 @@
             ],
             "title": "Aux Backup Provider Config Id"
           },
-          "aux_backup_reasoning_effort": {
-            "anyOf": [
-              {
-                "maxLength": 32,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Aux Backup Reasoning Effort"
-          },
-          "aux_model": {
-            "anyOf": [
-              {
-                "maxLength": 128,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Aux Model"
-          },
           "aux_provider_config_id": {
-            "exclusiveMinimum": 0.0,
-            "title": "Aux Provider Config Id",
-            "type": "integer"
-          },
-          "aux_reasoning_effort": {
             "anyOf": [
               {
-                "maxLength": 32,
-                "type": "string"
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Aux Reasoning Effort"
-          },
-          "chat_backup_model": {
-            "anyOf": [
-              {
-                "maxLength": 128,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Chat Backup Model"
+            "title": "Aux Provider Config Id"
           },
           "chat_backup_provider_config_id": {
             "anyOf": [
@@ -9884,46 +9668,10 @@
             ],
             "title": "Chat Backup Provider Config Id"
           },
-          "chat_backup_reasoning_effort": {
-            "anyOf": [
-              {
-                "maxLength": 32,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Chat Backup Reasoning Effort"
-          },
-          "chat_model": {
-            "anyOf": [
-              {
-                "maxLength": 128,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Chat Model"
-          },
           "chat_provider_config_id": {
             "exclusiveMinimum": 0.0,
             "title": "Chat Provider Config Id",
             "type": "integer"
-          },
-          "chat_reasoning_effort": {
-            "anyOf": [
-              {
-                "maxLength": 32,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Chat Reasoning Effort"
           },
           "compaction_threshold_tokens": {
             "anyOf": [
@@ -9953,8 +9701,7 @@
           }
         },
         "required": [
-          "chat_provider_config_id",
-          "aux_provider_config_id"
+          "chat_provider_config_id"
         ],
         "title": "ModelAssignmentUpdateSchema",
         "type": "object"
@@ -10337,7 +10084,7 @@
       },
       "ProviderCreateSchema": {
         "additionalProperties": false,
-        "description": "Create one provider row; add it to the chain immediately by default.\n\n``label`` is the endpoint's display name; a blank label falls back to the\nprovider id so the stored name is never empty. ``reasoning_effort`` and\n``model_version`` are chat-only; blank means \"none\".",
+        "description": "Create one provider row; add it to the chain immediately by default.\n\n``label`` is the endpoint's display name; a blank label falls back to the\nprovider id so the stored name is never empty. ``reasoning_effort`` and\n``model_version`` are chat-only; blank means \"none\". Saving a chat row\nruns a connection test first and is refused with ``422\nendpoint_test_failed`` when it fails.",
         "properties": {
           "activate": {
             "default": true,
@@ -10753,6 +10500,18 @@
               }
             ],
             "title": "Updated At"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified At"
           }
         },
         "required": [
@@ -10853,7 +10612,7 @@
       },
       "ProviderUpdateSchema": {
         "additionalProperties": false,
-        "description": "Full replacement of one provider row.\n\nOmit ``api_key`` to keep the stored key; set ``clear_api_key`` to remove it.\n``activate`` defaults to ``False`` so editing an inactive saved provider\nnever silently adds it to the chain; activation must be explicit.  When\n``activate`` is false the row keeps its current active state and priority.\nWhen it is true on an inactive row, the row is appended to the chain.",
+        "description": "Full replacement of one provider row.\n\nOmit ``api_key`` to keep the stored key; set ``clear_api_key`` to remove it.\n``activate`` defaults to ``False`` so editing an inactive saved provider\nnever silently adds it to the chain; activation must be explicit.  When\n``activate`` is false the row keeps its current active state and priority.\nWhen it is true on an inactive row, the row is appended to the chain.\nSaving a chat row runs a connection test first, exactly like create.",
         "properties": {
           "activate": {
             "default": false,
@@ -10979,6 +10738,100 @@
           "provider"
         ],
         "title": "ProviderUpdateSchema",
+        "type": "object"
+      },
+      "ReasoningEffortPresetListSchema": {
+        "description": "Every preset in match order, plus how each provider kind omits effort.\n\n``omit_disables_thinking`` lists the provider kinds whose client turns an\nomitted effort into \"thinking disabled\" rather than the provider default.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReasoningEffortPresetSchema"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "omit_disables_thinking": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Omit Disables Thinking",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "omit_disables_thinking"
+        ],
+        "title": "ReasoningEffortPresetListSchema",
+        "type": "object"
+      },
+      "ReasoningEffortPresetSchema": {
+        "description": "The documented reasoning-effort values of one model family.\n\n``pattern`` is a JavaScript-compatible regular expression matched in full\nagainst the normalized model id (lower-cased, gateway ``vendor/`` prefix\ndropped, and on ``anthropic`` everything before ``claude-`` dropped).\n``efforts`` is ordered from least to most reasoning and may be empty: the\nmodel accepts no effort, so the field must be omitted.",
+        "properties": {
+          "efforts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Efforts",
+            "type": "array"
+          },
+          "family": {
+            "title": "Family",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "pattern": {
+            "title": "Pattern",
+            "type": "string"
+          },
+          "provider_default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Default"
+          },
+          "providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "recommended": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommended"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "family",
+          "providers",
+          "pattern",
+          "efforts",
+          "provider_default",
+          "recommended",
+          "source_url"
+        ],
+        "title": "ReasoningEffortPresetSchema",
         "type": "object"
       },
       "RelatedMemoriesSchema": {
@@ -17965,59 +17818,6 @@
         ]
       }
     },
-    "/api/v1/chat-endpoints/{provider_config_id}/probe": {
-      "post": {
-        "description": "Test one candidate model/effort; writes nothing and never returns a 500.",
-        "operationId": "probeChatEndpoint",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "provider_config_id",
-            "required": true,
-            "schema": {
-              "title": "Provider Config Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChatEndpointProbeSchema"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatEndpointProbeResultSchema"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Probe Chat Endpoint",
-        "tags": [
-          "model-assignments"
-        ]
-      }
-    },
     "/api/v1/companions": {
       "get": {
         "description": "List the account's custom companions with their frames.",
@@ -21225,7 +21025,7 @@
         ]
       },
       "put": {
-        "description": "Validate both endpoints, probe changed slots, and save both assignments.",
+        "description": "Validate the named endpoints and save the endpoint-only assignment.",
         "operationId": "updateModelAssignment",
         "parameters": [
           {
@@ -21293,6 +21093,28 @@
           }
         },
         "summary": "List Chat Models",
+        "tags": [
+          "model-assignments"
+        ]
+      }
+    },
+    "/api/v1/model-catalog/reasoning-efforts": {
+      "get": {
+        "description": "Return the documented effort values per provider kind and model family.",
+        "operationId": "listReasoningEffortPresets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReasoningEffortPresetListSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Reasoning Effort Presets",
         "tags": [
           "model-assignments"
         ]

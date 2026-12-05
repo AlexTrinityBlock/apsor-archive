@@ -7,6 +7,7 @@ from app.module.knowledge.exception.domain_error import (
     EmbeddingProviderError,
     EmbeddingUsageLimitExceededError,
     EmptyContentError,
+    EndpointTestFailedError,
     FileContentUnavailableError,
     FileIndexRebuildActiveError,
     FileIndexRebuildNotActiveError,
@@ -132,6 +133,7 @@ def register_exceptions() -> None:
         "invalid_model_assignment",
     )
     ExceptionRegistry.register(ModelProbeFailedError, 422, "model_probe_failed")
+    ExceptionRegistry.register(EndpointTestFailedError, 422, "endpoint_test_failed")
     ExceptionRegistry.register(ShareNotFoundError, 404, "share_not_found")
     ExceptionRegistry.register(ShareRecipientInvalidError, 422, "share_recipient_invalid")
     ExceptionRegistry.register(ShareLimitReachedError, 422, "share_limit_reached")

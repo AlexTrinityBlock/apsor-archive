@@ -311,52 +311,29 @@ export const core = {
     modelWarningCountOne: "{count} 個警告",
     modelDegradedBadge: "已降級",
     modelDialogTitle: "模型指派",
-    modelDialogDescription: "選擇 {name} 使用的兩個 AI 端點。每個變更的連線都會在儲存前測試。",
-    modelDialogHelp:
-      "模型名稱與推理強度都是自由輸入。目錄僅供參考；連線測試是唯一的驗證。",
+    modelDialogDescription: "選擇 {name} 使用的 AI 端點。每個端點都帶有自己的模型與推理強度。",
+    modelDialogHelp: "帳號只儲存端點。若要變更模型或推理強度，請在「設定 → 供應商登錄 → 對話」編輯該 AI 端點；指派到它的每個帳號都會跟著改變。",
     modelEndpoint: "AI 端點",
     modelEndpointPlaceholder: "選擇 AI 端點",
     modelEndpointUnavailable: "{label}（無法使用）",
-    modelEndpointVersion: "模型版本：{version}",
-    modelUseEndpointDefaults: "使用此 AI 端點的模型與推理強度",
-    modelDefaultsHint: "跟隨 AI 端點：root 變更端點的模型或推理強度時，這個帳號會使用新的值。",
+    modelEndpointUnusable: "此端點未啟用、已刪除或沒有可用的金鑰。請選擇其他端點。",
+    modelAuxSameAsPrimary: "與主要端點相同",
+    modelAuxBackupSameAsPrimary: "與主要備援相同",
+    modelVersion: "模型版本",
+    modelVerified: "已驗證",
+    modelNotVerified: "尚未驗證",
+    modelSaveNeedsPrimary: "請選擇主要 AI 端點。",
+    modelSaveTestsUnverified: "這裡有端點尚未通過測試。儲存時會先測試它，測試失敗就不會儲存。",
+    modelTestingAndSaving: "正在測試並儲存…",
     modelEffortOmitted: "省略（供應商預設值）",
     modelEndpointError: "AI 端點清單沒有回應。",
     modelEndpointEmpty: "沒有已啟用且具備金鑰的 AI 端點。請在「設定 → 供應商登錄 → 對話」新增。",
     modelName: "模型",
-    modelNameHint:
-      "自由輸入，最多 128 個字元。已知名稱只是建議，不是封閉清單。",
-    modelOptionPrice: "每百萬權杖 ${input} 輸入 · ${output} 輸出",
-    modelUnknown:
-      "不在價格目錄中：沒有層級、不會自動升級，費用顯示為未定價。",
-    modelFamilyMismatch:
-      "此模型通常由 {family} 提供；呼叫可能會失敗。",
     modelEffort: "推理強度",
-    modelEffortHint: "這裡接受任何值。測試是唯一的驗證。",
-    modelPrimaryEffortEmpty: "留空則省略此欄位（使用供應商預設值）。",
-    modelEffortHintsAnthropic:
-      "Anthropic 接受 low · medium · high · xhigh · max。",
-    modelEffortHintsDeepSeek:
-      "DeepSeek 接受 low · high · max；none 會停用思考。",
-    modelEffortHintsOpenAI:
-      "OpenAI/GPT 接受 none · minimal · low · medium · high · xhigh · max。",
-    modelEffortHintsOther: "請查閱供應商文件以確認接受的值。",
-    modelTest: "測試",
-    modelTesting: "測試中…",
-    modelTestOk: "已連線 · {latency} 毫秒 · {model}",
-    modelTestOkNoModel: "已連線 · {latency} 毫秒",
-    modelTestFailed: "測試失敗",
-    modelTestError: "連線測試沒有回應。",
-    modelTestHint: "儲存變更前，請先測試端點、模型與推理強度。",
-    modelTestRequired: "請先測試此槽位才能儲存。",
     modelSlotPrimaryTitle: "主要槽",
     modelSlotPrimaryDescription: "代理對話使用主要端點。",
     modelSlotAuxiliaryTitle: "輔助槽",
     modelSlotAuxiliaryDescription: "摘要、記憶、擷取與視覺使用輔助端點。",
-    modelSlotRequired: "兩個槽都必須選擇端點與模型。",
-    modelAuxEffortRequired: "必須填寫輔助推理強度。",
-    modelAuxInherited:
-      "此帳號的輔助工作目前繼承主要端點。儲存後會寫入明確的輔助指派，並需要單獨測試。",
     modelBudgetTitle: "內容預算",
     modelBudgetDescription:
       "單次呼叫傳送給供應商的輸入上限，以及較舊回合被摺疊的時機。",
@@ -382,12 +359,8 @@ export const core = {
     modelWarningLongPromptStep:
       "超過模型的長提示詞門檻後，每個權杖（包含快取讀取）的費用都會提高。",
     modelWarningAuxInherited: "輔助槽目前繼承主要端點。",
-    modelDegradedNoProvider:
-      "主要端點已刪除或無效。在指派新端點之前，聊天功能無法使用。",
     modelDegradedProviderInactive:
       "指派的端點未啟用或沒有可用的金鑰。在修正之前，請求都會失敗。",
-    modelDegradedAuxNoProvider:
-      "輔助端點已刪除或無效。背景 AI 無法使用。",
     modelDegradedInvalidThreshold:
       "儲存的預算組合無法與部署預設值搭配使用；系統會改用部署預算。",
     modelDegradedUnknown: "目前生效的設定已降級（{reason}）。",
@@ -402,12 +375,6 @@ export const core = {
     modelResetting: "重設中…",
     modelSave: "儲存指派",
     modelSaving: "儲存中…",
-    modelSaveBlocked: "儲存前請測試每個已變更的槽。",
-    modelSaveNeedsPrimaryTest: "主要端點已變更，請先按「測試」再儲存。",
-    modelSaveNeedsAuxTest: "輔助端點已變更，請先按「測試」再儲存。",
-    modelSaveNeedsBothTests: "兩個端點都已變更，請分別按「測試」再儲存。",
-    modelSaveNeedsPrimaryFields: "請選擇主要 AI 端點並指定模型。",
-    modelSaveNeedsAuxFields: "請選擇輔助 AI 端點並指定模型。",
     modelSaveNeedsBudgetRange: "上下文視窗或壓縮門檻超出允許範圍。",
     modelSaveNeedsBudgetOrder: "壓縮門檻必須小於上下文視窗。",
     modelBackupTitlePrimary: "主要備援（選填）",
@@ -415,15 +382,9 @@ export const core = {
     modelBackupDescription:
       "當此槽的端點逾時、無法連線、回傳任何非 2xx 狀態碼，或在任何輸出抵達讀者之前回傳無法使用的回應時，立即改用備援端點。端點留空表示不設備援。",
     modelBackupNone: "不設備援",
-    modelBackupClear: "移除備援",
-    modelBackupAuxInherited:
-      "輔助備援目前繼承主要備援。儲存時會寫成明確設定，需要先單獨測試。",
-    modelSaveNeedsBackupFields: "備援 AI 端點沒有模型。請輸入模型，或改用端點的預設值。",
-    modelSaveNeedsBackupTest: "備援端點已變更，請先按「測試」再儲存。",
     modelWarningBackupUnusable:
       "某個備援端點已停用、已刪除或沒有可用的金鑰；修正前會被略過。",
     modelSaveNeedsEndpoints: "正在載入 AI 端點…",
-    modelSaveWaitingForTest: "正在等待連線測試完成…",
     modelClose: "關閉",
     modelSaveSuccess: "模型指派已儲存。",
     modelResetSuccess: "模型指派已重設。",

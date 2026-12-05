@@ -6,35 +6,26 @@
  */
 
 /**
- * Full replacement of one account's two endpoint assignments.
+ * Full replacement of one account's endpoint assignment.
  *
- * ``PUT`` requires both slots' endpoint rows. A model or effort that is
- * omitted (``null``) uses the endpoint's default, so an account follows the
- * endpoint when root changes it; an explicit value overrides it. An effort of
- * ``""`` omits the field explicitly even when the endpoint has a default.
- * Each slot may name one optional backup endpoint (row id plus optional
- * model; a backup model without an endpoint is ``422
- * invalid_model_assignment``). Omitting a backup clears a stored one. Budget
- * ranges match the database CHECKs. The cross-field rule
- * ``compaction_threshold_tokens < context_window_tokens`` is enforced by the
- * service so a violation keeps the documented ``422
+ * Every slot is an AI endpoint row id and nothing else: the model and the
+ * reasoning effort are always the endpoint's own, so the request has no
+ * model, effort, or key field (sending one is ``400 invalid_request``).
+ * ``chat_provider_config_id`` is required. A NULL
+ * ``aux_provider_config_id`` makes the auxiliary slot inherit the primary
+ * endpoint; a NULL backup means "no backup", except that while the auxiliary
+ * slot inherits, a NULL ``aux_backup_provider_config_id`` inherits the
+ * primary backup. Budget ranges match the database CHECKs. The cross-field
+ * rule ``compaction_threshold_tokens < context_window_tokens`` is enforced by
+ * the service so a violation keeps the documented ``422
  * invalid_model_assignment`` code instead of the request-validation ``400``.
  */
 export interface ModelAssignmentUpdateSchema {
-  aux_backup_model?: string | null;
   aux_backup_provider_config_id?: number | null;
-  aux_backup_reasoning_effort?: string | null;
-  aux_model?: string | null;
-  /** @exclusiveMinimum 0 */
-  aux_provider_config_id: number;
-  aux_reasoning_effort?: string | null;
-  chat_backup_model?: string | null;
+  aux_provider_config_id?: number | null;
   chat_backup_provider_config_id?: number | null;
-  chat_backup_reasoning_effort?: string | null;
-  chat_model?: string | null;
   /** @exclusiveMinimum 0 */
   chat_provider_config_id: number;
-  chat_reasoning_effort?: string | null;
   compaction_threshold_tokens?: number | null;
   context_window_tokens?: number | null;
 }

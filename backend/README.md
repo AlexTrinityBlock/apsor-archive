@@ -50,12 +50,14 @@ A `chat_provider_config` row is an **AI endpoint** that accounts are assigned
 to. It admits `anthropic`, `deepseek`, `openai-compatible`, and `none`, and
 stores an optional `max_output_tokens` (256–131,072). Its `label` is the
 required endpoint name (a CHECK keeps it non-blank; a blank request falls back
-to the provider id). Its `model` is the default model, `reasoning_effort`
-(nullable, 1–32 characters) the default effort, and `model_version` (nullable,
-1–64 characters) a free-text note that is never sent to a provider. The
-provider tester (`POST /settings/providers/chat/{id}/test`) sends the default
-model and effort. The Anthropic adapter speaks the
-native Messages API; DeepSeek and OpenAI-compatible rows use chat completions.
+to the provider id). Its `model` is the model, `reasoning_effort` (nullable,
+1–32 characters) the effort, and `model_version` (nullable, 1–64 characters) a
+free-text note that is never sent to a provider. Every account assigned to the
+endpoint uses its model and effort; an account never overrides them. An empty
+effort omits the field, which on a `deepseek` endpoint sends
+`thinking: {type: disabled}`. `verified_at` (nullable) records when the endpoint
+last passed its connection test. The Anthropic adapter speaks the native
+Messages API; DeepSeek and OpenAI-compatible rows use chat completions.
 An endpoint row owns the Fernet-encrypted key. When the row has no key, the
 provider-scoped environment key (`APSOR_DEEPSEEK_API_KEY`, or
 `ANTHROPIC_API_KEY` / `APSOR_ANTHROPIC_API_KEY`) enriches that row only; a
@@ -64,6 +66,32 @@ endpoint, and rotating or clearing its key affects every account assigned to it.
 There is no per-user key and no deployment-wide chat fallback. Only the root
 account can edit the global provider registry; normal accounts can read their
 own assignment but never receive provider secrets or global runtime settings.
+
+**Reasoning-effort presets.** `app/module/knowledge/domain/effort_preset_domain.py` lists
+the documented effort values of the model families the client knows, per wire
+format (`anthropic` for the Messages API `output_config.effort`; `deepseek` and
+`openai-compatible` for `reasoning_effort`). A model id is lower-cased, a
+`vendor/` prefix and a cloud prefix before `claude-` are stripped, and the first
+preset whose pattern matches the whole id wins. For a recognised model a chat
+save accepts only an empty effort or one of the preset's values
+(`422 invalid_provider_config` otherwise); a known model that accepts no effort
+(Claude Sonnet 4.5 and Haiku 4.5) accepts only empty. An unrecognised model is
+free text. `GET /api/v1/model-catalog/reasoning-efforts`
+(`listReasoningEffortPresets`, root) returns the presets with their patterns,
+provider default, recommended value, and source URL, plus the provider kinds
+where omitting the effort turns thinking off.
+
+**Save test.** Every chat endpoint create or update (`POST` / `PUT
+/settings/providers/chat`) runs a 16-token non-streaming generation through
+`ProviderProbe` with the endpoint's model, effort, and key before anything is
+persisted: a newly entered key, else the stored key, else the provider-scoped
+environment key. A failure, a timeout, or a missing key is
+`422 endpoint_test_failed` whose detail names the HTTP status and error class,
+with any key text redacted; the transaction rolls back, so nothing is saved and
+the stored endpoint is unchanged. A success stamps `verified_at`. There is no
+client "tested" flag. A `none` row, deactivation, and deletion are not tested.
+The Test button (`POST /settings/providers/chat/{id}/test`) still tests a saved
+endpoint without changing it.
 
 `anthropic` also has deployment defaults in `Settings`: `APSOR_ANTHROPIC_MODEL`,
 `APSOR_ANTHROPIC_BASE_URL`, `APSOR_ANTHROPIC_TIMEOUT_SECONDS`,
@@ -74,67 +102,52 @@ explicit `base_url` on an `anthropic` row; it is never a provider default.
 
 ### Account model assignments
 
-`app_user` carries fourteen assignment columns:
+An account names AI endpoints and nothing else. `app_user` carries six
+assignment columns:
 
 | Column | Rule |
 |---|---|
-| `chat_provider_config_id` | Nullable FK to `chat_provider_config`, `ON DELETE SET NULL` |
-| `chat_model` | Nullable; 1–128 characters when set; `NULL` with a row id uses the endpoint's model |
-| `chat_reasoning_effort` | Nullable; 0–32 characters; `NULL` uses the endpoint's default effort, `''` omits the field |
-| `aux_provider_config_id` | Nullable FK to `chat_provider_config`, `ON DELETE SET NULL` |
-| `aux_model` | Nullable; 1–128 characters when set; `NULL` with a row id uses the endpoint's model |
-| `aux_reasoning_effort` | Nullable; 0–32 characters; `NULL` uses the endpoint's default effort, `''` omits the field |
+| `chat_provider_config_id` | Nullable FK to `chat_provider_config`, `ON DELETE SET NULL`; the primary endpoint |
+| `aux_provider_config_id` | Nullable FK, `ON DELETE SET NULL`; `NULL` inherits the primary endpoint |
+| `chat_backup_provider_config_id` | Nullable FK, `ON DELETE SET NULL`; the primary slot's optional backup |
+| `aux_backup_provider_config_id` | Nullable FK, `ON DELETE SET NULL`; `NULL` inherits the primary backup while the auxiliary slot inherits, otherwise no backup |
 | `chat_context_window_tokens` | Nullable; 8,000–2,000,000 |
 | `chat_compaction_threshold_tokens` | Nullable; 1,000–1,000,000; below the window when both are set |
-| `chat_backup_provider_config_id` / `aux_backup_provider_config_id` | Nullable FK to `chat_provider_config`, `ON DELETE SET NULL`; the slot's optional backup |
-| `chat_backup_model` / `aux_backup_model` | Nullable; 1–128 characters when set; needs the backup row; `NULL` with a row uses the endpoint's model |
-| `chat_backup_reasoning_effort` / `aux_backup_reasoning_effort` | Nullable; 0–32 characters; `NULL` uses the endpoint's default effort, `''` omits the field |
 
-Endpoint defaults are keyed on the row id so they never collide with
-inheritance: row and model both `NULL` is unassigned (the auxiliary slot then
-inherits the primary, a backup is absent); a row with a `NULL` model uses the
-endpoint's model; a model with a `NULL` row means the endpoint was deleted.
-`apply_endpoint_defaults` in `app/infrastructure/ai/user_models.py` applies the
-defaults at call time, and the save gate fingerprints and probes the resolved
-values. Deleting a chat endpoint first copies its model into every slot that
-names it with a `NULL` model (`pin_chat_assignment_model`), so `ON DELETE SET
-NULL` leaves the "endpoint deleted" shape. Migration `ab899b4b0a17` adds the two
-endpoint columns, backfills blank labels, and relaxes the four effort CHECKs to
-admit `''`; its downgrade copies endpoint defaults back into the accounts and
-turns `''` into `NULL`.
+Migration `893be38f6054` dropped the eight per-account model and effort override
+columns. Before dropping them it copied, into each endpoint whose effort was
+`NULL`, the most common explicit effort of the account slots that named it
+(primary and primary-backup slots first; auxiliary slots only when no primary
+slot had one; ties go to the lowest account id), and it logged every
+disagreement, every model override that differed from the endpoint's model, and
+every effort override that differed from the endpoint's resulting effort. It
+creates no endpoint. Its downgrade restores the columns as `NULL`, which the
+previous release reads as "use the endpoint's model and effort".
 
 Resolution follows one rule: look up the assigned `chat_provider_config` row id
-in `AiRuntime.chat_chain` and build a generator from that row alone. Environment
-and default entries keep `row_id=None`, so the lookup can never match one. A
-missing, inactive, disabled, or keyless row yields `NullTextGenerator`; there is
-no retry against another row and no fallback to `runtime.chat_config`. The only
-failover is the slot's explicit backup: with a usable primary and a usable
-backup the slot is a `FallbackTextGenerator([primary, backup])` that switches
-immediately on a timeout, transport error, any non-2xx status, or a malformed,
-empty, or truncated response, but never after streamed output reached the
-caller and never on a context-window or output-limit error. An unusable primary
-with a usable backup is served by the backup alone. Non-streaming calls also
-have a total deadline of five times the provider timeout, and a stream that
-sends only keep-alives or pings for longer than the provider timeout fails
-(`app/infrastructure/ai/http_deadline.py`). The
-auxiliary slot inherits the primary row id and model **only** when both
-`aux_provider_config_id` and `aux_model` are `NULL`; inherited work uses the
-auxiliary effort (`low` by default). A `NULL` row with a non-`NULL` model, or the
-reverse, is a broken slot reported as degraded, not inherited. The Q1 backfill
-copies the lowest active non-`none` chat row id and model into accounts with no
-assignment; a deployment with no such row leaves every account unassigned. The
-same rule creates a new account: it inherits that primary endpoint and model at
-insert time, and only starts unassigned when the deployment has no active chat
-row yet.
+in `AiRuntime.chat_chain` and build a generator from that row alone, with the
+row's own model and effort. Environment and default entries keep `row_id=None`,
+so the lookup can never match one. A missing, inactive, disabled, keyless, or
+model-less row yields `NullTextGenerator`; there is no retry against another
+row and no fallback to `runtime.chat_config`. The only failover is the slot's
+explicit backup: with a usable primary and a usable backup the slot is a
+`FallbackTextGenerator([primary, backup])` that switches immediately on a
+timeout, transport error, any non-2xx status, or a malformed, empty, or
+truncated response, but never after streamed output reached the caller and
+never on a context-window or output-limit error. An unusable primary with a
+usable backup is served by the backup alone. Non-streaming calls also have a
+total deadline of five times the provider timeout, and a stream that sends only
+keep-alives or pings for longer than the provider timeout fails
+(`app/infrastructure/ai/http_deadline.py`). An inherited auxiliary slot runs
+with the primary endpoint's effort; to run background work at a lower effort,
+create a second endpoint with that effort and assign it as the auxiliary. A new
+account is assigned the lowest active non-`none` chat endpoint as its primary at
+insert time and starts unassigned only when the deployment has no active chat
+endpoint yet.
 
-Model names and effort strings are free text; the catalog is advisory. A known
-model may add prices, a tier, and a characters-per-token ratio. An unknown model
-is legal with `tier=None`, no routing, no automatic escalation, and `unpriced`
-cost. The effort hints are provider guidance only: DeepSeek
-`low | high | max` with `minimal`→`low`, `medium`/`xhigh`→`high`, and
-`ultra`→`max`; Anthropic `low | medium | high | xhigh | max`; OpenAI/GPT
-`none | minimal | low | medium | high | xhigh | max` depending on the model.
-The probe is the validation, not the catalog.
+The model catalog is advisory. A known model may add prices, a tier, and a
+characters-per-token ratio. An unknown model is legal with `tier=None`, no
+routing, no automatic escalation, and `unpriced` cost.
 
 Assignment API (all under `/api/v1`):
 
@@ -145,18 +158,23 @@ Assignment API (all under `/api/v1`):
 | `PUT` | `/model-assignments/{user_id}` | `updateModelAssignment` | root |
 | `DELETE` | `/model-assignments/{user_id}` | `resetModelAssignment` | root |
 | `GET` | `/chat-endpoints` | `listChatEndpoints` | root |
-| `POST` | `/chat-endpoints/{provider_config_id}/probe` | `probeChatEndpoint` | root |
 | `GET` | `/model-catalog` | `listChatModels` | root |
+| `GET` | `/model-catalog/reasoning-efforts` | `listReasoningEffortPresets` | root |
 
-The read shape returns stored columns, their effective resolution, catalog tier
-and pricing, `source` (`account` or `unassigned`), `degraded_reason`, warnings,
-and `updated_at`. Endpoint rows expose a host name only, never a full base URL or
-key material. `PUT` requires both slots, validates both rows on every write, and
-probes each slot whose connection fingerprint changed: endpoint row id, provider,
-base URL, SHA-256 of the stored ciphertext, model, and effort. The probe performs
-one real 16-token non-streaming generation. A budget-only change skips the probe.
-A failed probe rejects the whole write with `422 model_probe_failed` and persists
-nothing. `DELETE` clears both slots and both backups.
+The read shape returns the four endpoint row ids and labels, the effective
+model, provider, and effort of every slot, `aux_inherited` and
+`aux_backup_inherited`, catalog tier and pricing, `source` (`account` or
+`unassigned`), `degraded_reason`, warnings, and `updated_at`. Endpoint rows
+expose a host name only, never a full base URL or key material. `PUT` takes the
+four row ids and the two budgets; the primary row id is required and any model,
+effort, or key field is `400 invalid_request`. Every named row must exist, be
+active, not be `none`, and have a key and a model
+(`422 invalid_model_assignment`). Endpoints already passed their save test, so
+no provider is called, except for an endpoint whose `verified_at` is `NULL`
+(saved before the test existed): it is probed once with its own model and
+effort and stamped, and a failure rejects the whole write with
+`422 model_probe_failed` and persists nothing. `DELETE` clears every slot and
+both budgets.
 
 The account's context window and compaction threshold override the deployment
 defaults in `agent_config` when set; a blank value inherits the default. The
@@ -177,7 +195,8 @@ notice records `reason`, `from_model`, and `to_model`; an unknown model has
 `tier=None`, so it is never escalated.
 
 Stable errors are `409 model_not_assigned`, `409 provider_inactive`,
-`422 invalid_model_assignment`, `422 model_probe_failed`, and
+`422 invalid_model_assignment`, `422 model_probe_failed`,
+`422 endpoint_test_failed`, and
 `422 compaction_prompt_invalid`. `GET /api/v1/ai/status` reports the
 deployment-global runtime for diagnostics; it is not an account assignment.
 

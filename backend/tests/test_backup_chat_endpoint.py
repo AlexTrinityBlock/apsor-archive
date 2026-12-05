@@ -65,19 +65,32 @@ def _config(
     api_key: str | None = "secret",
     enabled: bool = True,
     source: str = "database",
+    model: str = "row-default",
+    effort: str | None = None,
 ) -> ProviderConfig:
     return ProviderConfig(
         capability="chat",
         provider=provider,
         label=f"row-{row_id}",
-        model="row-default",
+        model=model,
         base_url="https://api.example.com",
         api_key=api_key,
         dimension=None,
         enabled=enabled,
         source=source,  # type: ignore[arg-type]
         row_id=row_id,
+        default_reasoning_effort=effort,
     )
+
+
+def _primary() -> ProviderConfig:
+    return _config(1, model="primary-model", effort="high")
+
+
+def _backup(**overrides: Any) -> ProviderConfig:
+    values: dict[str, Any] = {"model": "backup-model", "effort": "medium"}
+    values.update(overrides)
+    return _config(2, **values)
 
 
 def _runtime(*chain: ProviderConfig) -> Any:
@@ -88,11 +101,7 @@ def _assignment(**overrides: Any) -> ChatAssignment:
     values: dict[str, Any] = {
         "user_id": 42,
         "provider_config_id": 1,
-        "model": "primary-model",
-        "reasoning_effort": "high",
         "aux_provider_config_id": None,
-        "aux_model": None,
-        "aux_reasoning_effort": "low",
         "context_window_tokens": None,
         "compaction_threshold_tokens": None,
     }
@@ -101,7 +110,7 @@ def _assignment(**overrides: Any) -> ChatAssignment:
 
 
 def test_no_backup_keeps_the_single_endpoint() -> None:
-    runtime = _runtime(_config(1))
+    runtime = _runtime(_primary())
     built = build_user_text_generator(runtime, _assignment(), slot="primary")
     assert not isinstance(built.generator, FallbackTextGenerator)
     assert built.provider_config_id == 1
@@ -110,12 +119,8 @@ def test_no_backup_keeps_the_single_endpoint() -> None:
 
 
 def test_usable_backup_builds_a_primary_then_backup_chain() -> None:
-    runtime = _runtime(_config(1), _config(2, provider="anthropic"))
-    assignment = _assignment(
-        backup_provider_config_id=2,
-        backup_model="backup-model",
-        backup_reasoning_effort="medium",
-    )
+    runtime = _runtime(_primary(), _backup(provider="anthropic"))
+    assignment = _assignment(backup_provider_config_id=2)
     built = build_user_text_generator(runtime, assignment, slot="primary")
     assert isinstance(built.generator, FallbackTextGenerator)
     assert built.model == "primary-model"
@@ -124,6 +129,7 @@ def test_usable_backup_builds_a_primary_then_backup_chain() -> None:
     assert built.backup_model == "backup-model"
     assert built.backup_provider == "anthropic"
     assert built.backup_provider_config_id == 2
+    # Each endpoint runs with its own model and effort.
     assert [(c.row_id, c.model, c.reasoning_effort) for c in runtime.builder.configs] == [
         (1, "primary-model", "high"),
         (2, "backup-model", "medium"),
@@ -131,18 +137,20 @@ def test_usable_backup_builds_a_primary_then_backup_chain() -> None:
 
 
 def test_unusable_primary_is_served_by_the_backup() -> None:
-    runtime = _runtime(_config(1, enabled=False), _config(2))
-    assignment = _assignment(backup_provider_config_id=2, backup_model="backup-model")
-    built = build_user_text_generator(runtime, assignment, slot="primary")
+    runtime = _runtime(_config(1, enabled=False), _backup())
+    built = build_user_text_generator(
+        runtime, _assignment(backup_provider_config_id=2), slot="primary"
+    )
     assert not isinstance(built.generator, (FallbackTextGenerator, NullTextGenerator))
     assert built.provider_config_id == 2
     assert built.model == "backup-model"
 
 
 def test_unusable_backup_leaves_the_primary_alone() -> None:
-    runtime = _runtime(_config(1), _config(2, api_key=None))
-    assignment = _assignment(backup_provider_config_id=2, backup_model="backup-model")
-    built = build_user_text_generator(runtime, assignment, slot="primary")
+    runtime = _runtime(_primary(), _backup(api_key=None))
+    built = build_user_text_generator(
+        runtime, _assignment(backup_provider_config_id=2), slot="primary"
+    )
     assert not isinstance(built.generator, FallbackTextGenerator)
     assert built.provider_config_id == 1
     assert [c.row_id for c in runtime.builder.configs] == [1]
@@ -151,36 +159,30 @@ def test_unusable_backup_leaves_the_primary_alone() -> None:
 def test_no_usable_endpoint_is_null_and_never_uses_the_environment() -> None:
     environment = _config(None, source="environment", api_key="deployment-key")
     runtime = _runtime(environment)
-    assignment = _assignment(backup_provider_config_id=2, backup_model="backup-model")
-    built = build_user_text_generator(runtime, assignment, slot="primary")
+    built = build_user_text_generator(
+        runtime, _assignment(backup_provider_config_id=2), slot="primary"
+    )
     assert isinstance(built.generator, NullTextGenerator)
     assert built.provider == "none"
     assert runtime.builder.configs == []
 
 
 def test_auxiliary_inherits_the_primary_backup_only_while_inheriting() -> None:
-    assignment = _assignment(backup_provider_config_id=2, backup_model="backup-model")
-    inherited = backup_values(assignment, "auxiliary")
-    assert inherited == SlotValues(row_id=2, model="backup-model", effort="low", inherited=True)
+    assignment = _assignment(backup_provider_config_id=2)
+    assert backup_values(assignment, "auxiliary") == SlotValues(row_id=2, inherited=True)
 
-    explicit_aux = replace(assignment, aux_provider_config_id=3, aux_model="aux-model")
+    explicit_aux = replace(assignment, aux_provider_config_id=3)
     assert backup_values(explicit_aux, "auxiliary") is None
 
-    own_backup = replace(
-        assignment,
-        aux_backup_provider_config_id=4,
-        aux_backup_model="aux-backup",
-        aux_backup_reasoning_effort="minimal",
-    )
-    assert backup_values(own_backup, "auxiliary") == SlotValues(
-        row_id=4, model="aux-backup", effort="minimal"
-    )
+    own_backup = replace(assignment, aux_backup_provider_config_id=4)
+    assert backup_values(own_backup, "auxiliary") == SlotValues(row_id=4)
 
-    runtime = _runtime(_config(1), _config(2))
+    runtime = _runtime(_primary(), _backup())
     endpoints = slot_endpoints(runtime, assignment, slot="auxiliary")
+    # The inherited auxiliary slot runs at the endpoints' own efforts.
     assert [(c.row_id, c.model, c.reasoning_effort) for c in endpoints] == [
-        (1, "primary-model", "low"),
-        (2, "backup-model", "low"),
+        (1, "primary-model", "high"),
+        (2, "backup-model", "medium"),
     ]
 
 
@@ -599,7 +601,7 @@ def test_escalated_client_keeps_the_backup_behind_it() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Assignment API and save gate
+# Assignment API
 # ---------------------------------------------------------------------------
 
 
@@ -626,9 +628,7 @@ def _backup_columns(engine: Engine, user_id: int) -> tuple[Any, ...]:
         return tuple(
             connection.execute(
                 text(
-                    "SELECT chat_backup_provider_config_id, chat_backup_model, "
-                    "chat_backup_reasoning_effort, aux_backup_provider_config_id, "
-                    "aux_backup_model, aux_backup_reasoning_effort "
+                    "SELECT chat_backup_provider_config_id, aux_backup_provider_config_id "
                     "FROM app_user WHERE id = :user_id"
                 ),
                 {"user_id": user_id},
@@ -636,89 +636,73 @@ def _backup_columns(engine: Engine, user_id: int) -> tuple[Any, ...]:
         )
 
 
-def test_backup_round_trip_probe_and_clear(
+def test_backup_round_trip_and_clear(
     client: TestClient,
     user_client_factory: Any,
     owner_engine: Engine,
 ) -> None:
-    probe = _SelectiveProbe()
-    client.app.state.provider_probe = probe
     primary_id = _create_chat_row(client, label="primary")
-    backup_id = _create_chat_row(client, label="backup")
+    backup_id = _create_chat_row(client, label="backup", model="deepseek-v4-pro", effort=None)
+    aux_backup_id = _create_chat_row(client, label="aux backup", effort="low")
     target: UserClient = user_client_factory()
-    payload = {
-        **_payload(primary_id, primary_id),
-        "chat_backup_provider_config_id": backup_id,
-        "chat_backup_model": "deepseek-pro",
-        "chat_backup_reasoning_effort": " ",
-        "aux_backup_provider_config_id": backup_id,
-        "aux_backup_model": "deepseek-flash",
-        "aux_backup_reasoning_effort": "low",
-    }
+    payload = _payload(
+        primary_id,
+        primary_id,
+        primary_backup_id=backup_id,
+        auxiliary_backup_id=aux_backup_id,
+    )
 
     response = client.put(f"/api/v1/model-assignments/{target.user_id}", json=payload)
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["chat_backup_provider_config_id"] == backup_id
-    assert body["chat_backup_model"] == "deepseek-pro"
-    # A blank effort is the explicit "omit", stored as the empty string.
-    assert body["chat_backup_reasoning_effort"] == ""
-    assert body["effective_chat_backup_effort"] is None
     assert body["chat_backup_provider_label"] == "backup"
-    assert body["effective_chat_backup_model"] == "deepseek-pro"
+    assert body["effective_chat_backup_model"] == "deepseek-v4-pro"
+    assert body["effective_chat_backup_effort"] is None
     assert body["effective_aux_backup_model"] == "deepseek-flash"
-    assert body["aux_backup_provider_label"] == "backup"
+    assert body["effective_aux_backup_effort"] == "low"
+    assert body["aux_backup_provider_label"] == "aux backup"
+    assert body["aux_backup_inherited"] is False
     assert "backup_unusable" not in body["warnings"]
-    assert (backup_id, "deepseek-pro", None) in probe.calls
-    assert (backup_id, "deepseek-flash", "low") in probe.calls
-    assert _backup_columns(owner_engine, target.user_id) == (
-        backup_id,
-        "deepseek-pro",
-        "",
-        backup_id,
-        "deepseek-flash",
-        "low",
-    )
+    assert _backup_columns(owner_engine, target.user_id) == (backup_id, aux_backup_id)
 
-    # An unchanged backup is not probed again.
-    probe.calls.clear()
-    again = client.put(f"/api/v1/model-assignments/{target.user_id}", json=payload)
-    assert again.status_code == 200, again.text
-    assert probe.calls == []
-
-    # Omitting the backup clears it (PUT is a full replacement).
+    # Omitting the backups clears them (PUT is a full replacement).
     cleared = client.put(
         f"/api/v1/model-assignments/{target.user_id}",
         json=_payload(primary_id, primary_id),
     )
     assert cleared.status_code == 200, cleared.text
     assert cleared.json()["chat_backup_provider_config_id"] is None
-    assert _backup_columns(owner_engine, target.user_id) == (None,) * 6
+    assert _backup_columns(owner_engine, target.user_id) == (None, None)
 
     me = target.client.get("/api/v1/model-assignments/me")
     assert me.status_code == 200
     assert me.json()["effective_chat_backup_model"] is None
 
 
-def test_failed_backup_probe_rejects_the_whole_write(
+def test_failed_probe_of_an_unverified_backup_rejects_the_whole_write(
     client: TestClient,
     user_client_factory: Any,
     owner_engine: Engine,
 ) -> None:
     primary_id = _create_chat_row(client, label="primary")
     backup_id = _create_chat_row(client, label="backup")
+    with owner_engine.begin() as connection:
+        connection.execute(text("SELECT set_config('app.user_role', 'root', true)"))
+        connection.execute(
+            text("UPDATE chat_provider_config SET verified_at = NULL WHERE id = :id"),
+            {"id": backup_id},
+        )
     client.app.state.provider_probe = _SelectiveProbe(failing_row=backup_id)
     target: UserClient = user_client_factory()
-    payload = {
-        **_payload(primary_id, primary_id),
-        "chat_backup_provider_config_id": backup_id,
-        "chat_backup_model": "deepseek-pro",
-    }
-    response = client.put(f"/api/v1/model-assignments/{target.user_id}", json=payload)
+    response = client.put(
+        f"/api/v1/model-assignments/{target.user_id}",
+        json=_payload(primary_id, primary_backup_id=backup_id),
+    )
     assert response.status_code == 422, response.text
     assert response.json()["error"] == "model_probe_failed"
     assert "primary_backup" in response.json()["detail"]
-    assert _backup_columns(owner_engine, target.user_id) == (None,) * 6
+    assert _backup_columns(owner_engine, target.user_id) == (None, None)
     with owner_engine.connect() as connection:
         stored = connection.execute(
             text("SELECT chat_provider_config_id FROM app_user WHERE id = :id"),
@@ -727,30 +711,17 @@ def test_failed_backup_probe_rejects_the_whole_write(
     assert stored is None
 
 
-def test_half_backup_pair_and_unusable_backup_are_rejected(
+def test_unusable_backup_is_rejected(
     client: TestClient,
     user_client_factory: Any,
 ) -> None:
-    client.app.state.provider_probe = _SelectiveProbe()
     primary_id = _create_chat_row(client, label="primary")
     inactive_id = _create_chat_row(client, label="inactive", activate=False)
     target: UserClient = user_client_factory()
 
-    # A backup model needs an endpoint; an endpoint alone uses its own model.
-    half = client.put(
-        f"/api/v1/model-assignments/{target.user_id}",
-        json={**_payload(primary_id, primary_id), "chat_backup_model": "deepseek-pro"},
-    )
-    assert half.status_code == 422, half.text
-    assert half.json()["error"] == "invalid_model_assignment"
-
     inactive = client.put(
         f"/api/v1/model-assignments/{target.user_id}",
-        json={
-            **_payload(primary_id, primary_id),
-            "aux_backup_provider_config_id": inactive_id,
-            "aux_backup_model": "deepseek-flash",
-        },
+        json=_payload(primary_id, auxiliary_backup_id=inactive_id),
     )
     assert inactive.status_code == 422, inactive.text
     assert inactive.json()["error"] == "invalid_model_assignment"
@@ -762,21 +733,16 @@ def test_reset_clears_the_backups(
     user_client_factory: Any,
     owner_engine: Engine,
 ) -> None:
-    client.app.state.provider_probe = _SelectiveProbe()
     primary_id = _create_chat_row(client, label="primary")
     target: UserClient = user_client_factory()
     saved = client.put(
         f"/api/v1/model-assignments/{target.user_id}",
-        json={
-            **_payload(primary_id, primary_id),
-            "chat_backup_provider_config_id": primary_id,
-            "chat_backup_model": "deepseek-pro",
-        },
+        json=_payload(primary_id, primary_backup_id=primary_id),
     )
     assert saved.status_code == 200, saved.text
     reset = client.delete(f"/api/v1/model-assignments/{target.user_id}")
     assert reset.status_code == 200, reset.text
-    assert _backup_columns(owner_engine, target.user_id) == (None,) * 6
+    assert _backup_columns(owner_engine, target.user_id) == (None, None)
 
 
 def test_backup_columns_have_set_null_foreign_keys(owner_engine: Engine) -> None:

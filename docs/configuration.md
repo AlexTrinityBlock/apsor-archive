@@ -13,10 +13,14 @@ tables, so one capability can never overwrite another:
   accounts are assigned to. Its `label` is the required **AI endpoint name**
   shown everywhere the endpoint is chosen or reported (the provider kind is
   secondary detail; a blank label falls back to the provider id). Besides its
-  default **model**, it stores a default **reasoning effort** (free text, up to
-  32 characters; empty omits the field) and an optional **model version** note
-  (up to 64 characters, such as a dated snapshot or release name) that is shown
-  to root and never sent to a provider. It has an optional `max_output_tokens`
+  **model**, it stores a **reasoning effort** (empty omits the field) and an
+  optional **model version** note (up to 64 characters, such as a dated
+  snapshot or release name) that is shown to root and never sent to a provider.
+  Every account assigned to the endpoint uses its model and effort. For a model
+  the server recognises, the effort is a dropdown of the documented values (see
+  **Reasoning effort** below); for any other model it is free text up to 32
+  characters. Saving a chat endpoint tests it first (see **Endpoint save test**
+  below). It has an optional `max_output_tokens`
   cap (256–131,072) and an optional `supports_vision` override (**Image input**: automatic,
   supported, or not supported). Automatic (`null`) lets the model catalog decide
   for a known model and treats an unknown model as able to see images only on an
@@ -109,77 +113,95 @@ resolve all:
 Every account has two chat slots. The **primary** slot serves agent chat. The
 **auxiliary** slot serves summaries, memory consolidation, ingest titles, tags
 and document analysis, extraction, and vision. Root assigns both from
-**Accounts → Model**: choose a saved AI endpoint, keep **Use this AI
-endpoint's model and reasoning effort** on or type an override, set the optional
-context budget, then press **Test** on each slot whose connection changed. A
-normal account reads the same two slots from **Settings → Model**; that view is
-read-only.
+**Accounts → Model** by choosing saved AI endpoints, nothing else: an account
+has no model, reasoning effort, or key of its own. The dialog shows the chosen
+endpoint's name, provider, host, model, and effort read-only, and keeps the
+optional context budget. A normal account reads the same slots from
+**Settings → Model**; that view is read-only.
 
-#### Endpoint defaults
-
-An account slot (and each backup) either follows its endpoint's defaults or
-overrides them. The meaning is keyed on the stored row id, so it never collides
-with the auxiliary inheritance below:
-
-| Stored row id | Stored model | Meaning |
+| Slot | Choice | Empty means |
 | --- | --- | --- |
-| `NULL` | `NULL` | Unassigned. The auxiliary slot inherits the primary; a backup is absent. |
-| set | `NULL` | Use the endpoint's model. |
-| set | set | Use this model. |
-| `NULL` | set | The endpoint was deleted; the slot is degraded. |
+| Primary | Required AI endpoint | Unassigned; AI features fail closed. |
+| Primary backup | Optional AI endpoint | No backup. |
+| Auxiliary | Optional AI endpoint | **Same as primary**: the primary endpoint, with its model and effort. |
+| Auxiliary backup | Optional AI endpoint | **Same as primary backup** while the auxiliary is the same as primary, otherwise no backup. |
 
-A stored effort of `NULL` uses the endpoint's default effort, an explicit value
-overrides it, and the empty string omits the field even when the endpoint has a
-default. Defaults are applied at call time, so when root changes an endpoint's
-model or effort every account that follows it uses the new values on the next
-call without a new probe; the endpoint's own **Test** button sends exactly its
-default model and effort. A new account is created on the deployment's primary
-endpoint with both fields `NULL`. Deleting an endpoint first copies its model
-into every slot that follows it, so the deletion leaves the documented
-"endpoint deleted" shape rather than an unassigned or inheriting slot. In the
-dialog, choosing an endpoint pre-fills its model and effort; turning the switch
-off keeps those values as an editable override.
+Because the model and effort belong to the endpoint, editing an endpoint
+changes every account assigned to it on the next call. To run background work
+at a lower effort than chat, save a second endpoint with the same provider and
+model and the lower effort, and assign it as the auxiliary. A new account is
+created on the deployment's primary AI endpoint (the first active one) with the
+auxiliary slot **Same as primary**; it starts unassigned only when no chat
+endpoint is active. Deleting an endpoint unassigns every slot that named it (an
+auxiliary slot then becomes **Same as primary**).
 
-Model names and effort strings are free text, up to 128 and 32 characters. The
-model catalog is advisory, never an allow-list. A known model may add prices, a
-tier, and a tokenizer ratio; an unknown model is accepted with `tier=None`, no
-routing, no automatic escalation, and `unpriced` cost. The effort hints in the
-dialog are provider guidance only: DeepSeek accepts `low | high | max` (default
-`high`, with `minimal`→`low`, `medium`/`xhigh`→`high`, and `ultra`→`max`
-aliases), Anthropic accepts `low | medium | high | xhigh | max`, and
-OpenAI/GPT accepts `none | minimal | low | medium | high | xhigh | max`
-depending on the model. The probe is the validation.
+#### Reasoning effort
+
+The server keeps a catalog of the documented effort values for the model
+families it knows (`GET /api/v1/model-catalog/reasoning-efforts`, root only).
+The AI endpoint editor matches the provider kind and the typed model against it
+as you type: a recognised model gets a dropdown of its values with the
+recommended one marked, and an unrecognised model gets a free-text field with
+suggestions. A save with a value the recognised model does not document is
+rejected with `422 invalid_provider_config`. Leaving the effort empty omits the
+field, so the provider applies its own default; on a DeepSeek endpoint the
+client then turns thinking off.
+
+| Provider kind | Models | Efforts | Provider default |
+| --- | --- | --- | --- |
+| Anthropic | Claude Fable 5.x, Mythos 5.x | `low`, `medium`, `high`, `xhigh`, `max` | `high` |
+| Anthropic | Claude Opus 5.5, Haiku 5.5 | `low`, `medium`, `high`, `xhigh`, `max` | `medium` |
+| Anthropic | Claude Sonnet 5.5 | `low`, `medium`, `high`, `xhigh`, `max` (recommended `medium`) | `high` |
+| Anthropic | Claude Opus 5, Sonnet 5, Opus 4.7–4.8 | `low`, `medium`, `high`, `xhigh`, `max` | `high` |
+| Anthropic | Claude Opus 4.6, Sonnet 4.6 | `low`, `medium`, `high`, `max` | `high` |
+| Anthropic | Claude Opus 4.5 | `low`, `medium`, `high` | `high` |
+| Anthropic | Claude Sonnet 4.5, Haiku 4.5 | none (leave empty) | — |
+| DeepSeek / OpenAI-compatible | `deepseek-flash`, `deepseek-v4-pro` | `low`, `high`, `max` | `high` |
+| OpenAI-compatible | GPT-6 family | `low`–`max` (some also `none`) | `medium` |
+| OpenAI-compatible | GPT-5.5 / 5.2 / 5.4 / 5.1 / 5, o-series | per model, `none`/`minimal`–`xhigh` | per model |
+| OpenAI-compatible | Gemini 2.5 / 3 Flash / 4, Grok 4.3–4.7 | per model | per model |
+
+The catalog cites the vendor documentation for every row. Models outside it,
+such as gateway aliases, Qwen, or Moonshot, stay free text.
+
+#### Endpoint save test
+
+Every create or update of a chat endpoint runs one real 16-token generation
+with the endpoint's model, effort, and key before anything is saved: a newly
+typed key, otherwise the stored key, otherwise the provider's deployment key
+(`APSOR_DEEPSEEK_API_KEY` or `ANTHROPIC_API_KEY`). If the test fails, times
+out, or there is no key, the request returns `422 endpoint_test_failed` with the
+HTTP status and error class (never the key), nothing is saved, the stored
+endpoint is unchanged, and the editor stays open with the error. A passing test
+records **Verified** on the endpoint. Deactivating or deleting an endpoint is
+not tested, and the **Test** button still tests a saved endpoint without
+changing it.
+
+Saving an assignment does not call a provider again: every named endpoint must
+be active, enabled, and keyed (`422 invalid_model_assignment`), and has already
+passed its save test. An endpoint saved before this test existed is probed once,
+with its own model and effort, the first time an assignment names it; a failure
+returns `422 model_probe_failed` and writes nothing. Deleting an assignment
+clears every slot and leaves the account unassigned.
+
+The model catalog is advisory, never an allow-list. A known model may add
+prices, a tier, and a tokenizer ratio; an unknown model is accepted with
+`tier=None`, no routing, no automatic escalation, and `unpriced` cost.
 
 The endpoint row owns the Fernet-encrypted key. Multiple accounts may share one
 endpoint, and rotating or clearing its key affects every account assigned to it.
 There is no per-user key and no global or environment chat fallback: a missing,
 inactive, disabled, or keyless endpoint fails closed, and the only fallback is
-the slot's explicit backup endpoint (below). The auxiliary slot
-inherits the primary endpoint and model only when both auxiliary fields are
-`NULL` (the upgrade backfill shape); that inherited work uses the auxiliary
-effort, or the endpoint's default effort when the auxiliary effort is `NULL`. A
-stored auxiliary model without a row is reported as degraded instead of silently
-falling back.
-
-Saves are probe-gated. The server tests each slot whose connection fingerprint
-(endpoint row, base URL, key ciphertext, and the model and effort after endpoint
-defaults) changed with one real
-16-token generation, and `PUT` re-checks that gate server-side even when the
-browser already pressed **Test**. A budget-only change skips the probe. If a
-probe fails, the request returns `422 model_probe_failed` and writes nothing.
-Deleting an assignment clears both slots and leaves the account unassigned.
+the slot's explicit backup endpoint (below).
 
 #### Backup endpoint per slot
 
-Each slot may also name one optional **backup**: another saved chat endpoint
-(or the same endpoint with a different model) with its own free-text model and
-effort. Root sets it under **Accounts → Model** next to the slot; a set backup
-whose connection changed needs its own **Test**, and the save gate probes it
-exactly like the slot itself (a failure names `primary_backup` or
-`auxiliary_backup` in `422 model_probe_failed`). A backup must name both an
-endpoint and a model, or neither (`422 invalid_model_assignment`). `PUT` is a
-full replacement, so omitting a backup clears it; resetting the assignment
-clears both backups.
+Each slot may also name one optional **backup**: another saved AI endpoint,
+which runs with its own model and effort. Root sets it under **Accounts →
+Model** next to the slot. The save checks it exactly like the slot itself (a
+failure names `primary_backup` or `auxiliary_backup`). `PUT` is a full
+replacement, so omitting a backup clears it; resetting the assignment clears
+both backups.
 
 The switch is immediate and happens inside the same call. When the slot's
 endpoint fails, the backup runs next without first retrying the failed
@@ -215,9 +237,9 @@ failed, with the same rules as the global provider chain. If the slot's own
 endpoint becomes unusable (inactive, disabled, deleted, or keyless) while the
 backup stays usable, the backup serves the slot alone. An unusable backup is
 skipped and reported with the `backup_unusable` warning; it never degrades the
-assignment. While the auxiliary slot inherits the primary (both auxiliary fields
-`NULL`) and has no backup of its own, it also inherits the primary backup, with
-the auxiliary effort. A backup is never implicit: no other endpoint row, no
+assignment. While the auxiliary slot is **Same as primary** and has no backup of
+its own, it also inherits the primary backup, with that endpoint's effort. A
+backup is never implicit: no other endpoint row, no
 global chain, and no environment key is ever tried.
 
 The context window and compaction threshold are optional per-account overrides;
@@ -251,11 +273,11 @@ An unknown model has no tier, so it never escalates.
 |---|---|---|
 | `GET` | `/api/v1/model-assignments` | Every account's stored, effective, and warning fields (root only) |
 | `GET` | `/api/v1/model-assignments/me` | The caller's own assignment (every authenticated account) |
-| `PUT` | `/api/v1/model-assignments/{user_id}` | Probe changed slots and backups, then save both assignments (root only) |
-| `DELETE` | `/api/v1/model-assignments/{user_id}` | Clear both assignments and both backups (root only) |
+| `PUT` | `/api/v1/model-assignments/{user_id}` | Check the named endpoints (probing only a never-verified one), then save the four endpoint ids and the budgets (root only) |
+| `DELETE` | `/api/v1/model-assignments/{user_id}` | Clear every slot, both backups, and the budgets (root only) |
 | `GET` | `/api/v1/chat-endpoints` | Saved chat endpoints, host name only, never a key or full URL |
-| `POST` | `/api/v1/chat-endpoints/{provider_config_id}/probe` | Test one candidate model/effort; writes nothing |
 | `GET` | `/api/v1/model-catalog` | Advisory catalog in escalation order; other model strings stay legal |
+| `GET` | `/api/v1/model-catalog/reasoning-efforts` | Documented reasoning-effort values per recognised model family (root only) |
 
 Stable assignment errors:
 
@@ -263,8 +285,9 @@ Stable assignment errors:
 |---|---|---|
 | `409` | `model_not_assigned` | The account has no primary endpoint/model |
 | `409` | `provider_inactive` | The assigned endpoint is inactive, disabled, or keyless |
-| `422` | `invalid_model_assignment` | An endpoint is unusable, a backup names only an endpoint or only a model, or the budget pair is invalid |
-| `422` | `model_probe_failed` | A changed slot or backup failed its probe; nothing was written |
+| `422` | `invalid_model_assignment` | A named endpoint is missing, inactive, disabled, keyless, or has no model, or the budget pair is invalid |
+| `422` | `model_probe_failed` | A never-verified endpoint failed its one-time probe; nothing was written |
+| `422` | `endpoint_test_failed` | Saving a chat endpoint failed its connection test; nothing was saved |
 | `422` | `compaction_prompt_invalid` | The compaction template omits `{max_output_tokens}` or has an unknown placeholder |
 
 Catalog prices are informational; the existing per-account token quotas remain
