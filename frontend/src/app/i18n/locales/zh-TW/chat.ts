@@ -478,6 +478,17 @@ export const chat = {
     tableSheet: "工作表：{sheet}",
     tableMoreRows: "還有更多列",
     tableMoreColumns: "還有更多欄",
+    version: "第 {version} 版",
+    frame: {
+      groupAria: "已呈現的頁面：{title}",
+      loading: "正在呈現頁面…",
+      resume: "顯示呈現的頁面",
+      interact: "點一下即可操作",
+      interactAria: "操作已呈現的頁面 {name}",
+      openFull: "開啟完整頁面",
+      error: "無法在這裡呈現這個頁面。",
+      retry: "重試",
+    },
   },
   markdown: {
     imageOmitted: "對話紀錄中省略了圖片",

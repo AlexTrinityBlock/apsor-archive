@@ -107,7 +107,14 @@ canvas。UI 永遠不會使用
   管制，因此惡意頁面可能嘗試藉此向外傳訊；它能洩漏的只有檔案本身的內容。
   未來可選擇從獨立的使用者內容網域（例如 `usercontent.archive.example.com`）
   提供預覽，讓即使沙盒被突破也只會落在另一個來源。HTML 檔案的索引分塊永遠
-  不會被放進框架，檔案庫卡片、縮圖與聊天卡片只以文字顯示 HTML 與 SVG。
+  不會被放進框架，檔案庫卡片與縮圖只以文字顯示 HTML 與 SVG。
+  聊天中 HTML 或 SVG 檔案的卡片透過同一個框架元件呈現，沙盒、`srcdoc` 與訊息
+  過濾都完全相同，沒有第二條呈現路徑。框架位於卡片開啟按鈕的旁邊，絕不放在
+  按鈕或連結之內；在讀者點一下之前它是惰性的（不接受指標或鍵盤輸入），只在
+  接近畫面時建立，且同時最多執行四個，藉此限制一段充滿頁面的長對話所能使用的
+  CPU。超過 512 KiB、沒有儲存原始檔或載入失敗的檔案維持文字卡片。單元測試會
+  檢查聊天路徑只呈現 `sandbox="allow-scripts"` 與 `buildSandboxedSrcdoc` 產生
+  的文件，且沒有任何聊天模組自行建立框架。
 - 原始檔永遠不會在應用程式來源上執行。`/content` 會送出 `nosniff`，並對 PDF
   以外的所有類型送出 `default-src 'none'; img-src data:; style-src
   'unsafe-inline'; sandbox`；`/download` 會送出附件 disposition、`nosniff` 與

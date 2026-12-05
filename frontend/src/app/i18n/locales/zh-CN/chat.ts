@@ -477,6 +477,17 @@ export const chat = {
     tableSheet: "工作表：{sheet}",
     tableMoreRows: "还有更多行",
     tableMoreColumns: "还有更多列",
+    version: "第 {version} 版",
+    frame: {
+      groupAria: "已渲染的页面：{title}",
+      loading: "正在渲染页面…",
+      resume: "显示渲染的页面",
+      interact: "点击即可操作",
+      interactAria: "操作已渲染的页面 {name}",
+      openFull: "打开完整页面",
+      error: "无法在这里渲染这个页面。",
+      retry: "重试",
+    },
   },
   markdown: {
     imageOmitted: "对话记录中省略了图片",

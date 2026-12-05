@@ -2061,6 +2061,10 @@ def _file_resource(
         "raw_file_path": file.raw_file_path,
         "chunk": chunk,
         "page": page,
+        # UI-only: the card names the version it shows (text_edit writes a
+        # new version per edit) and skips the inline render of a large file.
+        "version": file.version,
+        "size_bytes": file.size_bytes,
         # UI-only: lets the chat card reserve its box and paint the tiny
         # WebP immediately. The model-facing XML never includes it.
         "thumbnail": (

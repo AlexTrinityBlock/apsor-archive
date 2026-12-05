@@ -66,6 +66,13 @@ export interface ResourceMeta {
   readonly livePreview: boolean;
   /** UI-only top-left cells of a shown CSV/TSV file or worksheet. */
   readonly previewTable: PreviewTable | null;
+  /**
+   * The file version the card shows (text_edit writes a new version, with a
+   * new file id, per edit). Absent on memories and older transcripts.
+   */
+  readonly version: number | null;
+  /** Size of the shown version's original in bytes; absent on older transcripts. */
+  readonly sizeBytes: number | null;
 }
 
 export interface AssistantMeta {
@@ -565,7 +572,17 @@ export function readResource(value: unknown): ResourceMeta | null {
     previewTextTruncated: record.preview_text_truncated === true,
     livePreview: record.live_preview === true,
     previewTable: readPreviewTable(record.preview_table),
+    version: resourceType === "file" ? positiveInteger(record.version) : null,
+    sizeBytes: resourceType === "file" ? nonNegativeInteger(record.size_bytes) : null,
   };
+}
+
+function positiveInteger(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : null;
+}
+
+function nonNegativeInteger(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
 }
 
 /** Only same-origin viewer paths are accepted as resource links. */
