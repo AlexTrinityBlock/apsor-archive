@@ -18,7 +18,8 @@ const FOLDER_PREVIEW_LIMIT = 5;
 
 interface DeleteSelectionDialogProps {
   readonly files: readonly PathFileSchema[];
-  readonly folders: readonly DirectorySchema[];
+  // The current folder is named by its path alone; its id is not needed to delete it.
+  readonly folders: readonly Omit<DirectorySchema, "id">[];
   readonly onClose: () => void;
   readonly onDeleted: (result: LibraryDeleteResultSchema) => void;
 }

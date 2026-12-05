@@ -10,6 +10,7 @@
  */
 export interface DirectorySchema {
   depth: number;
+  id: number;
   name: string;
   path: string;
 }

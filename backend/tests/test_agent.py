@@ -83,7 +83,7 @@ READ_USAGE = {
     "prompt_cache_miss_tokens": 7,
 }
 PROMPT_VERSION = "archive-agent-v35"
-TOOLS_VERSION = "archive-tools-v37"
+TOOLS_VERSION = "archive-tools-v38"
 PAGE_KEY = "/library"
 PAGE_PATH = "/library"
 PAGE_TITLE = "File Library"
@@ -597,7 +597,7 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     assert tool_message["content"].startswith(
         '<tool_result name="search_knowledge" call_id="call_search_1">'
     )
-    assert f'id="{file_id}"' in tool_message["content"]
+    assert f'ref="file:{file_id} ' in tool_message["content"]
     assert tool_result_entry["data"]["tool"] == "search_knowledge"
     assert tool_result_entry["data"]["status"] == "ok"
     assert tool_result_entry["data"]["arguments"] == {

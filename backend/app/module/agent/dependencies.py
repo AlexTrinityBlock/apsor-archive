@@ -515,6 +515,9 @@ class _AgentTrash:
         )
         return _move_result(outcome)
 
+    async def file_id_at(self, path: str) -> int | None:
+        return await self.trash.file_id_at(path)
+
     async def preview_delete(
         self,
         *,

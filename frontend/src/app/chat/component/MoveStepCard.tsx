@@ -21,7 +21,7 @@ import {
 import type { ToolResultMeta } from "../types";
 import { stringValue } from "../types";
 import { AccessChange } from "./AccessChange";
-import { PathList, PathText, WithSlot } from "./FilePathText";
+import { FileRef, PathList, PathText, WithSlot } from "./FilePathText";
 import { ToolErrorDetail, ToolFullRecord } from "./ToolFullRecord";
 
 function parentOf(path: string): string {
@@ -48,7 +48,10 @@ function Route({ content }: { readonly content: MoveStepContent }) {
       <div>
         <dt>{t("chat.moveStep.from")}</dt>
         <dd>
-          <PathText path={content.fromPath} />
+          {content.kind === "file" && content.fileId !== null ? (
+            <FileRef fileId={content.fileId} />
+          ) : null}
+          {content.fromPath ? <PathText path={content.fromPath} /> : null}
         </dd>
       </div>
       <div>

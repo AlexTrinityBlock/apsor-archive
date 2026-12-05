@@ -1,5 +1,7 @@
 """Domain errors for the knowledge slice."""
 
+from dataclasses import dataclass
+
 
 class KnowledgeError(Exception):
     """Base class for every knowledge-domain failure."""
@@ -728,9 +730,37 @@ class TextEditFileNotFoundError(KnowledgeError):
         )
         super().__init__(
             f"File {path} was not found, so old_str cannot be replaced in it.{hint} "
-            "Check the path, or pass an empty old_str to create a new file."
+            "To edit an existing file, pass its file_id; to create a new file, pass "
+            "path with an empty old_str."
         )
         self.similar = similar
+
+
+class TextEditPathExistsError(KnowledgeError):
+    """``text_edit(path=...)`` only creates new files; this path already holds one."""
+
+    def __init__(self, path: str, file_id: int) -> None:
+        super().__init__(
+            f"A file already exists at {path} (file:{file_id}). path only creates a new "
+            f"file; to edit this one, use file_id={file_id} (read it with read_file "
+            "first). Nothing was written."
+        )
+        self.path = path
+        self.file_id = file_id
+
+
+class FileVersionReplacedError(KnowledgeError):
+    """A file id that names an older, non-current version of a file."""
+
+    def __init__(self, file_id: int, current_file_id: int, path: str) -> None:
+        super().__init__(
+            f"File {file_id} was replaced by {current_file_id} (file:{current_file_id} "
+            f"{path}); read {current_file_id} first and use file_id={current_file_id}. "
+            "Nothing was changed."
+        )
+        self.file_id = file_id
+        self.current_file_id = current_file_id
+        self.path = path
 
 
 class TextEditOverwriteRefusedError(KnowledgeError):
@@ -742,40 +772,113 @@ class TextEditOverwriteRefusedError(KnowledgeError):
         )
 
 
+@dataclass(frozen=True)
+class TextEditSpan:
+    """One place in the original file text that a ``text_edit`` error points at.
+
+    ``start``/``end`` are character offsets into the file's original text
+    (Python string indices, end exclusive). ``text`` is the exact original
+    text of the span (a whitespace-insensitive match or a nearest candidate
+    window); a long span keeps only its beginning, ``text_truncated`` is set,
+    and ``omitted_chars`` says how much was left out. ``before``/``after`` are the
+    fixed-length original text around an exact occurrence. ``chunk`` is the
+    read_file chunk holding ``start`` when the error was made: a waypoint for
+    one read, never a stable address.
+    """
+
+    start: int
+    end: int
+    text: str | None = None
+    before: str | None = None
+    after: str | None = None
+    chunk: int | None = None
+    text_truncated: bool = False
+    omitted_chars: int = 0
+
+
+@dataclass
+class TextEditLocation:
+    """The file version a match error's offsets belong to (set by the service)."""
+
+    file_id: int | None = None
+    version: int | None = None
+    total_chars: int | None = None
+
+
 class TextEditNoMatchError(KnowledgeError):
-    """``nearest`` is verbatim current text the tool quotes beside the error."""
+    """old_str occurs 0 times; ``matches`` or ``candidates`` say where to look.
+
+    ``matches`` are the spans that match once runs of whitespace and line
+    breaks are ignored, starting and ending at word boundaries: a locating
+    aid, shown as original text, that the agent reads (read_file) before it
+    builds a new old_str. ``match_total`` counts them up to a cap
+    (``match_total_capped`` means "at least"). ``candidates`` are the nearest
+    similar windows of the original text when there is no such match. Both
+    are addresses and original text only, never a rewritten old_str.
+    """
 
     def __init__(
         self,
         path: str,
-        nearest: str | None = None,
         *,
-        whitespace_only: bool = False,
+        matches: tuple[TextEditSpan, ...] = (),
+        match_total: int = 0,
+        match_total_capped: bool = False,
+        candidates: tuple[TextEditSpan, ...] = (),
     ) -> None:
-        if whitespace_only:
+        if matches:
+            if match_total_capped:
+                times = f"at least {match_total} times"
+            else:
+                times = "once" if match_total == 1 else f"{match_total} times"
             hint = (
-                " It matches once when whitespace and line breaks are ignored; copy "
-                "the exact current text quoted below as old_str."
+                f" It matches {times} when whitespace and line breaks are ignored; "
+                "each such span is listed below by its character offsets with its "
+                "original text, to help you find the place. Read it with read_file "
+                "before you build a new old_str."
             )
-        elif nearest is not None:
-            hint = " The most similar current text is quoted below."
+        elif candidates:
+            hint = (
+                " The nearest similar original text is listed below with its character "
+                "offsets to help you find the place."
+            )
         else:
-            hint = " Nothing similar was found."
+            hint = " Nothing similar was found; read the file with read_file first."
         super().__init__(
             f"old_str was found 0 times in {path}. It must match the current file "
             f"exactly once, including whitespace and line breaks.{hint}"
         )
-        self.nearest = nearest
-        self.whitespace_only = whitespace_only
+        self.path = path
+        self.matches = matches
+        self.match_total = match_total
+        self.match_total_capped = match_total_capped
+        self.candidates = candidates
+        self.location = TextEditLocation()
+
+    @property
+    def whitespace_only(self) -> bool:
+        """Whether old_str matches once whitespace is ignored."""
+        return bool(self.matches)
 
 
 class TextEditAmbiguousMatchError(KnowledgeError):
-    def __init__(self, path: str, count: int) -> None:
+    """old_str occurs more than once; ``occurrences`` lists the first ones."""
+
+    def __init__(
+        self,
+        path: str,
+        count: int,
+        occurrences: tuple[TextEditSpan, ...] = (),
+    ) -> None:
         super().__init__(
-            f"old_str was found {count} times in {path}. It must match exactly once; "
-            "include more of the surrounding text so it is unique."
+            f"old_str was found {count} times in {path}. It must match exactly once. "
+            "The occurrences are listed below by their character offsets into the "
+            "original file text, with the original text just before and after each."
         )
+        self.path = path
         self.count = count
+        self.occurrences = occurrences
+        self.location = TextEditLocation()
 
 
 class TextEditNoChangeError(KnowledgeError):

@@ -262,15 +262,16 @@ def test_replayed_data_urls_name_the_bytes_actually_sent() -> None:
 
 
 def test_read_file_is_always_the_latest_definition() -> None:
-    assert TOOLS_VERSION == "archive-tools-v37"
+    assert TOOLS_VERSION == "archive-tools-v38"
     current = next(t for t in tool_definitions() if t["function"]["name"] == "read_file")
     frozen = [
         {"type": "function", "function": {"name": "read_file", "description": "old"}},
-        {"type": "function", "function": {"name": "read_path", "description": "kept"}},
+        {"type": "function", "function": {"name": "read_path", "description": "old too"}},
     ]
+    # archive-tools-v38: every tool is the latest, not only read_file.
     latest = latest_tool_definitions(frozen)
-    assert latest[0] == current
-    assert latest[1] == frozen[1]
+    assert latest == tool_definitions()
+    assert current in latest and frozen[1] not in latest
     assert "SVG" in json.dumps(current)
 
 

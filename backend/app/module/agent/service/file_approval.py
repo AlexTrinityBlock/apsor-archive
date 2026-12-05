@@ -24,6 +24,8 @@ from app.module.agent.exception.domain_error import (
     AgentTrashUnavailableError,
 )
 from app.module.agent.protocol.tool_service_protocol import AgentToolServices
+from app.module.agent.service.move_tool import move_source
+from app.module.agent.service.trash_tool import refuse_file_path
 from app.module.knowledge.schema.file_schema import FileMoveResultSchema, TextEditPreviewSchema
 from app.module.knowledge.schema.trash_schema import TrashEntrySchema, TrashRestoreResultSchema
 
@@ -79,24 +81,37 @@ def move_changes_access(planned: FileMoveResultSchema) -> bool:
     return bool(planned.access_gained or planned.access_lost)
 
 
-async def current_fingerprint(args: Any, services: AgentToolServices) -> str | None:
+async def current_fingerprint(
+    args: Any,
+    services: AgentToolServices,
+    *,
+    legacy_path: bool = False,
+) -> str | None:
     """Recompute an approved call's fingerprint right before it runs.
 
     A change that would now fail raises its usual error instead.
+    ``legacy_path`` keeps an approval made before file ids existed (a path
+    naming an existing file) checkable exactly as it was approved.
     """
     if isinstance(args, TextEditArgs):
         if services.text_edit is None:
             raise AgentTextEditUnavailableError()
         # The real edit waits for an earlier job, so being busy is not a change.
         decided = await services.text_edit.preview(
-            args.path, args.old_str, args.new_str, busy_check=False
+            args.path,
+            args.old_str,
+            args.new_str,
+            file_id=args.file_id,
+            allow_existing_path=legacy_path,
+            busy_check=False,
         )
         return _text_edit_fingerprint(decided)
     if isinstance(args, MoveFileDirectoryArgs):
         if services.mover is None:
             raise AgentFileMoveUnavailableError()
         # The move follows in this transaction: tree lock first, then rows.
-        planned = await services.mover.preview(args.from_path, args.to_path, lock=True)
+        source = await move_source(args, services)
+        planned = await services.mover.preview(source, args.to_path, lock=True)
         return planned.fingerprint
     if isinstance(args, TrashArgs):
         if services.trash is None:
@@ -105,6 +120,9 @@ async def current_fingerprint(args: Any, services: AgentToolServices) -> str | N
             assert args.id is not None
             return _restore_fingerprint(await services.trash.preview_restore(args.id))
         if args.action == "delete":
+            if not legacy_path:
+                # An older version's id is refused with the current id first.
+                await refuse_file_path(args, services)
             moved = await services.trash.preview_delete(path=args.path, file_id=args.file_id)
             return moved.fingerprint
     return None
@@ -119,7 +137,9 @@ def _clipped(text: str) -> tuple[str, bool]:
 async def text_edit_preview(args: TextEditArgs, services: AgentToolServices) -> dict[str, Any]:
     if services.text_edit is None:
         raise AgentTextEditUnavailableError()
-    decided = await services.text_edit.preview(args.path, args.old_str, args.new_str)
+    decided = await services.text_edit.preview(
+        args.path, args.old_str, args.new_str, file_id=args.file_id
+    )
     old_text, old_truncated = _clipped(args.old_str)
     new_text, new_truncated = _clipped(args.new_str)
     create = decided.action == "created"
@@ -154,7 +174,7 @@ async def move_preview(
 ) -> dict[str, Any]:
     if services.mover is None:
         raise AgentFileMoveUnavailableError()
-    planned = await services.mover.preview(args.from_path, args.to_path)
+    planned = await services.mover.preview(await move_source(args, services), args.to_path)
     changes_access = move_changes_access(planned)
     return {
         "tool": "move_file_directory",
@@ -215,6 +235,7 @@ async def trash_preview(args: TrashArgs, services: AgentToolServices) -> dict[st
             "fingerprint": _restore_fingerprint(restored),
             "risk": "Approving brings it back into the File Library. Rejecting changes nothing.",
         }
+    await refuse_file_path(args, services)
     moved = await services.trash.preview_delete(path=args.path, file_id=args.file_id)
     return {
         "tool": "trash",

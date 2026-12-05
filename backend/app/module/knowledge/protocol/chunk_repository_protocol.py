@@ -113,6 +113,12 @@ class ChunkRepositoryProtocol(Protocol):
         self, source_kind: str, source_id: int
     ) -> list[tuple[int, int, str]]: ...
 
+    async def char_ranges(
+        self,
+        source_kind: str,
+        source_id: int,
+    ) -> list[tuple[int, int | None, int | None, str]]: ...
+
     async def max_char_end(self, source_kind: str, source_id: int) -> int | None: ...
 
     async def fill_char_ranges(

@@ -424,8 +424,6 @@ class AgentService:
         # Per-run companion state for the run this service instance drives;
         # every tool result of the run shares it.
         self._companion_turn: CompanionTurnContext | None = None
-        # The frozen tools version of the conversation whose step is running.
-        self._tools_version: str | None = None
         # The compaction turn now running, whose entries the context keeps;
         # the entries of every other compaction turn are never replayed.
         self._compaction_run_key: str | None = None
@@ -1364,15 +1362,17 @@ class AgentService:
         context: ProviderContext,
         run_id: int,
     ) -> ProviderContext:
-        """Drop withheld tools from the outbound request; the transcript is unchanged.
+        """Send the current tool set and drop withheld tools; the transcript is unchanged.
 
-        Only tools the frozen catalog actually describes are reported as
-        withheld, each with its reason, for the trailing status block. The MCP
-        tool is always the latest: the frozen ``mcp_tools`` / ``mcp_call``
-        definitions are sent as ``mcp`` (or ``mcp`` is added), while the stored
-        snapshot and the replayed history stay verbatim.
+        Tools are always the latest (archive-tools-v38): every conversation,
+        whatever version it froze, is sent the current definitions
+        (``latest_tool_definitions``), while the stored snapshot and the
+        replayed history stay verbatim. Tools withheld this run are reported,
+        each with its reason, for the trailing status block.
         """
-        latest = latest_tool_definitions(context.tools)
+        latest = latest_tool_definitions(
+            context.tools, companion=_has_companion_persona(context)
+        )
         if latest != context.tools:
             context = replace(
                 context,
@@ -2047,7 +2047,6 @@ class AgentService:
                     conversation_id, state.last_entry_id, run_id, state.fit_chars
                 )
             context = await self._offered_tools_only(context, run_id)
-            self._tools_version = context.tools_version or None
             # The same transcript estimate the trigger uses: past the hard
             # threshold no more tool results may join, only the note.
             text_only = step > SELF_COMPACTION_MAX_TOOL_STEPS or (
@@ -2355,7 +2354,6 @@ class AgentService:
                         run_id,
                         last_entry_id,
                     )
-                    self._tools_version = context.tools_version or None
                 except AgentRunNotActiveError:
                     # A stop during the compaction turn: settle the run at the
                     # newest entry it wrote (a no-op when already settled).
@@ -3148,15 +3146,17 @@ class AgentService:
             ),
         )
         if approved:
-            # The approved call runs under the conversation's frozen tools
-            # version, exactly as it would have in the loop.
-            tools_version = await self.repository.frozen_tools_version(approval.conversation_id)
+            # Tools are always the latest: the approved call runs the current
+            # tool; only an approval stored before file ids existed (its card
+            # has no tools_version) keeps its by-path form (legacy_path).
             # A library change runs only if it still covers what its card
             # showed (the fingerprint the dry run stored in the preview).
             fingerprint = _approved_fingerprint(claimed.tool_name, claimed.preview)
             extra: dict[str, Any] = (
                 {"expected_fingerprint": fingerprint} if fingerprint is not None else {}
             )
+            if _approved_before_file_ids(claimed.tool_name, claimed.preview):
+                extra["legacy_path"] = True
             outcome = await self.tool_registry.execute(
                 call.name,
                 call.arguments,
@@ -3164,7 +3164,6 @@ class AgentService:
                 max_chars=self.config.tool_result_max_chars(self._chars_per_token()),
                 approved=True,
                 plot_limits=self._plot_limits(),
-                tools_version=tools_version,
                 companion=CompanionTurnContext(
                     conversation_id=approval.conversation_id,
                     run_id=run.id,
@@ -3305,7 +3304,6 @@ class AgentService:
                 approved=approved,
                 plot_limits=self._plot_limits(),
                 companion=self._companion_turn,
-                tools_version=self._tools_version,
                 vision_enabled=self._vision_enabled(),
             )
         except Exception:
@@ -5176,6 +5174,17 @@ def _approved_fingerprint(tool_name: str, preview: object) -> str | None:
         return None
     value = preview.get("fingerprint")
     return value if isinstance(value, str) and value else None
+
+
+def _approved_before_file_ids(tool_name: str, preview: object) -> bool:
+    """Whether an approved library change's card predates archive-tools-v38.
+
+    Every card stored from v38 carries ``tools_version``; one without it was
+    approved under the by-path rules and runs as approved.
+    """
+    if tool_name not in FILE_CHANGE_TOOLS:
+        return False
+    return not (isinstance(preview, dict) and preview.get("tools_version"))
 
 
 def _file_change_rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:

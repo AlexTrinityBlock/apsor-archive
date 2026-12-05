@@ -361,22 +361,39 @@ class PresentResourceArgs(_ToolArgs):
 
 
 class TextEditArgs(_ToolArgs):
-    """Arguments for creating or editing one plain-text File Library file."""
+    """Arguments for editing one existing plain-text file, or creating a new one.
 
-    path: str = Field(
+    Exactly one of ``file_id`` (edit that file) or ``path`` (create a new
+    file). Calls stored before file ids existed name an existing file by
+    ``path``; they still validate, and the tool refuses them with the file's
+    id unless an approval made at that time is being resumed.
+    """
+
+    file_id: int | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "Id of the existing file to edit, as file:<id> in read_path, "
+            "search_knowledge, read_file, or an earlier text_edit result. Give "
+            "file_id or path, not both."
+        ),
+    )
+    path: str | None = Field(
+        default=None,
         min_length=2,
         max_length=1024,
         description=(
-            "File Library path of the file: folders and file name, starting with '/', "
-            "for example /Notes/plan.md."
+            "Only to create a new file: its File Library path, folders and file "
+            "name starting with '/', for example /Notes/plan.md (missing folders "
+            "are created). A path that already holds a file is refused with its id."
         ),
     )
     old_str: str = Field(
         default="",
         max_length=TEXT_EDIT_ARG_MAX_CHARS,
         description=(
-            "The exact text to replace; it must occur exactly once in the current "
-            "file. Empty only to create a new file."
+            "With file_id: the exact text to replace; it must occur exactly once in "
+            "the current file. Empty with path, to create the file."
         ),
     )
     new_str: str = Field(
@@ -386,6 +403,22 @@ class TextEditArgs(_ToolArgs):
             "to delete old_str."
         ),
     )
+
+    @field_validator("file_id", mode="before")
+    @classmethod
+    def _file_id_is_a_number(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("file_id must be a file id number such as 123, not true or false.")
+        return value
+
+    @model_validator(mode="after")
+    def _one_target(self) -> Self:
+        if (self.file_id is None) == (self.path is None):
+            raise ValueError(
+                "Pass exactly one of file_id (edit an existing file) or path (create a "
+                "new file)."
+            )
+        return self
 
 
 class CalculateArgs(_ToolArgs):
@@ -859,9 +892,9 @@ class TrashArgs(_ToolArgs):
 
     action: Literal["delete", "list", "search", "restore"] = Field(
         description=(
-            "delete moves the file or folder at path to the paper basket; list shows "
-            "the basket at one original location; search finds names; restore brings "
-            "back one item by id."
+            "delete moves one file (file_id) or one folder with everything in it "
+            "(path) to the paper basket; list shows the basket at one original "
+            "location; search finds names; restore brings back one item by id."
         ),
     )
     file_id: int | None = Field(
@@ -869,7 +902,7 @@ class TrashArgs(_ToolArgs):
         gt=0,
         description=(
             "delete only: the id of one current file to move to the paper basket, as "
-            "search_knowledge or read_path shows it. Give file_id or path, not both."
+            "file:<id> in a listing or search result. Give file_id or path, not both."
         ),
     )
     path: str | None = Field(
@@ -877,8 +910,9 @@ class TrashArgs(_ToolArgs):
         min_length=1,
         max_length=1024,
         description=(
-            "delete: the File Library path of a file, or of a folder that goes with "
-            "everything in it as one basket item (give path or file_id, not both). list: the "
+            "delete: the File Library path of a folder, which goes with everything in "
+            "it as one basket item (a file is deleted by file_id; give path or "
+            "file_id, not both). list: the "
             "original folder to list, '/' when omitted (a deleted folder's own path "
             "lists what is inside it). search: only match below this original folder."
         ),
@@ -923,8 +957,8 @@ class TrashArgs(_ToolArgs):
             raise ValueError(f"{', '.join(extra)} is not used by action {self.action!r}.")
         if self.action == "delete" and (self.path is None) == (self.file_id is None):
             raise ValueError(
-                "delete needs exactly one of file_id (one file) or path (a file, or a "
-                "folder with everything in it)."
+                "delete needs exactly one of file_id (one file) or path (a folder with "
+                "everything in it)."
             )
         if self.action == "search" and self.query is None:
             raise ValueError("search needs query.")
@@ -934,14 +968,27 @@ class TrashArgs(_ToolArgs):
 
 
 class MoveFileDirectoryArgs(_ToolArgs):
-    """Arguments for moving one file or one folder tree (archive-tools-v36)."""
+    """Arguments for moving one file or one folder tree (archive-tools-v36).
 
-    from_path: str = Field(
+    The source is ``from_path`` (a file or a folder) or ``from_file_id`` (one
+    current file), exactly one of them.
+    """
+
+    from_path: str | None = Field(
+        default=None,
         min_length=1,
         max_length=1024,
         description=(
             "The File Library path of the file or folder to move, for example "
-            "/Inbox/scan.pdf or /Inbox/Trip."
+            "/Inbox/scan.pdf or /Inbox/Trip. Give from_path or from_file_id, not both."
+        ),
+    )
+    from_file_id: int | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "Instead of from_path: the id of one current file to move, as file:<id> "
+            "in a listing or search result."
         ),
     )
     to_path: str = Field(
@@ -953,3 +1000,20 @@ class MoveFileDirectoryArgs(_ToolArgs):
             "name renames it; a file keeps its extension."
         ),
     )
+
+    @field_validator("from_file_id", mode="before")
+    @classmethod
+    def _file_id_is_a_number(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError(
+                "from_file_id must be a file id number such as 123, not true or false."
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _one_source(self) -> Self:
+        if (self.from_path is None) == (self.from_file_id is None):
+            raise ValueError(
+                "Pass exactly one of from_path (a file or folder) or from_file_id (one file)."
+            )
+        return self

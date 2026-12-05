@@ -116,6 +116,7 @@ from app.module.knowledge.exception.domain_error import (
     FileTooLargeError,
     FileVersionCleanedUpError,
     FileVersionConflictError,
+    FileVersionReplacedError,
     FolderCopyTooLargeError,
     FolderDownloadTooLargeError,
     IngestSourceStaleError,
@@ -257,7 +258,6 @@ ALLOWED_EXTENSIONS = TEXT_EXTENSIONS | DOCUMENT_EXTENSIONS | IMAGE_EXTENSIONS
 # document lifetime is serialized by one process-wide lock shared with the
 # thumbnail renderer.
 _PDFIUM_RENDER_LOCK = PDFIUM_RENDER_LOCK
-
 FOLDER_COPY_MAX_FILES = 300
 FOLDER_COPY_MAX_BYTES = 256 * 1024 * 1024
 
@@ -712,7 +712,7 @@ class FileService:
 
     @staticmethod
     def _directory_schema(folder: FolderModel) -> DirectorySchema:
-        return DirectorySchema(path=folder.path, name=folder.name, depth=folder.depth)
+        return DirectorySchema(id=folder.id, path=folder.path, name=folder.name, depth=folder.depth)
 
     def _new_storage_key(self, suffix: str) -> str:
         return self.new_storage_key(self.user_id, suffix)
@@ -3241,6 +3241,79 @@ class FileService:
         query = file_name(path)[:120]
         files = await self.file_repository.search_paths("/", query, limit)
         return [file.raw_file_path for file in files]
+
+    async def require_current_file(self, file_id: int) -> FileSchema:
+        """One current, non-deleted file by id, for a tool that changes a file.
+
+        An older version is refused with the id of the version that replaced
+        it (``file_version_replaced``); a deleted, unknown, or unpublished id
+        is ``file_not_found``. The current version is found in one recursive
+        query (``FileRepository.current_in_chain``).
+        """
+        file = await self.file_repository.get_by_id(file_id)
+        if file is None or file.staging_token is not None:
+            raise await self._missing_file(file_id)
+        if file.is_current and file.deleted_at is None:
+            return await self._file_schema(file)
+        if file.is_current:
+            raise FileRecordNotFoundError(file_id)
+        current = await self.file_repository.current_in_chain(file_id)
+        if current is None or current.deleted_at is not None:
+            raise FileRecordNotFoundError(file_id)
+        raise FileVersionReplacedError(file_id, current.id, current.raw_file_path)
+
+    async def text_edit_target(self, file_id: int) -> str:
+        """The path ``text_edit(file_id=...)`` writes: the current file's path.
+
+        An id a text job reserved and has not published yet is its job's path,
+        so an edit right after a write waits for that job and then edits the
+        version it published. An older version is refused with the current
+        version's id.
+        """
+        file = await self.file_repository.get_by_id(file_id)
+        if file is None or file.staging_token is not None:
+            job = await self._reserved_job(file_id)
+            if job is not None and job.status == INGEST_STATUS_FAILED:
+                raise ReservedFileWriteFailedError(file_id, job.path, job.error_code)
+            if job is not None and job.status in INGEST_ACTIVE_STATUSES:
+                return job.path
+            raise await self._missing_file(file_id)
+        return (await self.require_current_file(file_id)).raw_file_path
+
+    async def chunk_char_ranges(
+        self,
+        file_id: int,
+        original: str,
+    ) -> list[tuple[int, int, int]]:
+        """``(chunk, char_start, char_end)`` of one version's chunks, in order.
+
+        The ranges are offsets into ``original``, the text read_file shows for
+        that version (a plain-text file's original). Like read_file, a range
+        counts only when its slice of ``original`` holds exactly the chunk's
+        text (``verbatim_slice``); any other range is left out. A text file
+        without chunks is chunked now, as read_file would. Used only to name
+        the chunk a text_edit error points at, so any failure gives no ranges.
+        """
+        file = await self.file_repository.get_by_id(file_id)
+        if file is None or file.staging_token is not None:
+            return []
+        if file.total_chunks == 0:
+            live = await self._original_text_chunks(file)
+            if live is None:
+                return []
+            rows = [
+                (draft.index, draft.char_start, draft.char_end, draft.content)
+                for draft in live.drafts
+            ]
+        else:
+            rows = await self.chunk_repository.char_ranges(SOURCE_FILE, file_id)
+        return [
+            (index, start, end)
+            for index, start, end, content in rows
+            if start is not None
+            and end is not None
+            and verbatim_slice(original, start, end, content) is not None
+        ]
 
     async def read_original_head(self, file_id: int, limit: int) -> tuple[bytes, bool]:
         """The first ``limit`` bytes of an owned file's original and whether more follow.

@@ -20,7 +20,6 @@ from sqlalchemy import Engine, text
 from app.infrastructure.database.session import ROLE_USER
 from app.module.agent.domain.tool_catalog import (
     TOOLS_VERSION,
-    page_numbers_offered,
     tool_definitions,
 )
 from app.module.agent.service.tool_registry import AgentToolRegistry, page_attributes
@@ -478,7 +477,7 @@ def test_reindex_pages_is_owner_scoped(
 # ---------------------------------------------------------------------------
 
 
-def _agent_outcome(tools_version: str | None, arguments: dict[str, Any]) -> Any:
+def _agent_outcome(arguments: dict[str, Any]) -> Any:
     class _Files:
         async def read_chunks(self, file_id: int, *, chunk: int, chunk_range: int) -> Any:
             return FileChunksSchema(
@@ -542,28 +541,19 @@ def _agent_outcome(tools_version: str | None, arguments: dict[str, Any]) -> Any:
             {"file_id": 9, **arguments},
             call_id="call-1",
             max_chars=8000,
-            tools_version=tools_version,
         )
     )
 
 
 def test_read_file_pages_in_every_conversation() -> None:
-    assert TOOLS_VERSION == "archive-tools-v37"
-    assert page_numbers_offered(TOOLS_VERSION) and page_numbers_offered(None)
-    assert not page_numbers_offered("archive-tools-v29")
-
-    # archive-tools-v37: read_file is always the latest, so an older
-    # conversation's new reads carry the pages as well.
-    older = _agent_outcome("archive-tools-v29", {"chunk": 1, "chunk_range": 1})
-    current = _agent_outcome(TOOLS_VERSION, {"chunk": 1, "chunk_range": 1})
+    # Tools are always the latest: no frozen version gates the page attributes.
+    assert TOOLS_VERSION == "archive-tools-v38"
+    current = _agent_outcome({"chunk": 1, "chunk_range": 1})
     assert 'page="12"' in current.content and 'pages="12-13"' in current.content
-    assert older.content == current.content
-    assert [item["page_start"] for item in older.data["chunks"]] == [12, 12]
+    assert [item["page_start"] for item in current.data["chunks"]] == [12, 12]
 
-    older_grep = _agent_outcome("archive-tools-v29", {"grep": "Closing"})
-    current_grep = _agent_outcome(TOOLS_VERSION, {"grep": "Closing"})
+    current_grep = _agent_outcome({"grep": "Closing"})
     assert 'page="13"' in current_grep.content
-    assert older_grep.content == current_grep.content
 
 
 def test_page_attribute_shape_and_descriptions() -> None:
@@ -578,7 +568,7 @@ def test_page_attribute_shape_and_descriptions() -> None:
         assert "[file:id#chunk]" in definitions[name]
 
 
-def _search_outcome(tools_version: str) -> Any:
+def _search_outcome() -> Any:
     from app.module.knowledge.schema.search_schema import FileSearchResultSchema
 
     hit = FileSearchResultSchema(
@@ -617,16 +607,13 @@ def _search_outcome(tools_version: str) -> Any:
             {"query": "ledger"},
             call_id="call-1",
             max_chars=8000,
-            tools_version=tools_version,
         )
     )
 
 
-def test_search_knowledge_source_pages_are_gated() -> None:
-    frozen = _search_outcome("archive-tools-v29")
-    current = _search_outcome(TOOLS_VERSION)
-    assert frozen.status == current.status == "ok"
-    assert "pages=" not in frozen.content
+def test_search_knowledge_source_pages_in_every_conversation() -> None:
+    current = _search_outcome()
+    assert current.status == "ok"
     assert 'pages="7-8"' in current.content
-    assert current.content.replace(' pages="7-8"', "") == frozen.content
-    assert frozen.data["file_results"][0]["page_start"] == 7
+    assert 'ref="file:5 /papers/report.pdf"' in current.content
+    assert current.data["file_results"][0]["page_start"] == 7

@@ -22,7 +22,6 @@ from xml.etree.ElementTree import fromstring as parse
 import pytest
 from fastapi.testclient import TestClient
 
-from app.module.agent.domain.tool_catalog import self_timeline_paged
 from app.module.agent.test.fake_chat_generator import (
     FakeChatGenerator,
     text_result,
@@ -172,14 +171,6 @@ def test_chronological_order_is_dated_then_undated_then_life_stories() -> None:
         StoryItem(key="v-8", text="early", themes=(), weight="past", years="-900-0"),
     ]
     assert [item.key for item in chronological(items)] == ["v-8", "v-9", "v-1", "v-2", "g-1"]
-
-
-def test_only_frozen_v24_conversations_keep_the_year_paged_timeline() -> None:
-    assert self_timeline_paged("archive-tools-v24") is False
-    assert self_timeline_paged("archive-tools-v23") is False
-    assert self_timeline_paged("archive-tools-v25") is True
-    assert self_timeline_paged(None) is True
-    assert self_timeline_paged("") is True
 
 
 # --- helpers ----------------------------------------------------------------------

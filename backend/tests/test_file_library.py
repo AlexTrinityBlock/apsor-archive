@@ -174,7 +174,9 @@ def test_file_ingest_path_read_and_soft_delete(client: TestClient) -> None:
         json={"path": "/history/workshop/engines"},
     )
     assert folder.status_code == 201, folder.text
-    assert folder.json() == {
+    # Every folder carries its id (the librarian names it folder:<id>).
+    assert isinstance(folder.json()["id"], int)
+    assert {key: value for key, value in folder.json().items() if key != "id"} == {
         "path": "/history/workshop/engines",
         "name": "engines",
         "depth": 3,
@@ -194,6 +196,7 @@ def test_file_ingest_path_read_and_soft_delete(client: TestClient) -> None:
     assert workshop_listing.status_code == 200
     assert workshop_listing.json()["directories"] == [
         {
+            "id": folder.json()["id"],
             "path": "/history/workshop/engines",
             "name": "engines",
             "depth": 3,

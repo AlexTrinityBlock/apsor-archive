@@ -169,10 +169,9 @@ examples use explicit parameters; the HTTP server defaults are
 256 estimated tokens with a 32-token overlap; see `configuration.md`); existing
 files keep their chunk boundaries until their owner rebuilds the index. Past conversation messages use a separate fixed window: 256
 characters with a 32-character overlap (stride 224). The agent's tool schemas
-choose their own defaults, such as `day_range=7`; from `archive-tools-v28` an
-omitted `result_number` returns the configured number of file passages (30 by
-default) and 8 memories and summaries, while earlier conversations keep 8 for
-every kind.
+choose their own defaults, such as `day_range=7`; an omitted `result_number`
+returns the configured number of file passages (30 by default) and 8 memories
+and summaries, in every conversation.
 `history_message` takes the `id` shown on a `<history_message>` search hit and
 returns the full message plus bounded neighbours, or, with `grep`, finds words
 in past conversations (see below). For external LLM callers, the
@@ -226,9 +225,9 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
   librarian looks at the drawing again after an edit only when it chooses to.
 - `show_user_file` also shows the file to the user as the viewer card that
   `present_resource` used to return; `read_memory` takes `show_user_memory` for
-  the same memory card. `present_resource` is therefore retired: new
-  conversations no longer offer it, while conversations frozen on an earlier
-  tools version keep it, and their tool steps still render the same card.
+  the same memory card. `present_resource` is therefore retired: no
+  conversation is offered it any more, and the tool steps of conversations
+  that used it still render the same card.
   For a Markdown or plain-text file (TXT, JSON, logs, TOML, INI, and `.env`
   with its values masked) the card shows the file's first lines as live,
   selectable text, never a picture: Markdown is lightly rendered (headings,
@@ -314,8 +313,7 @@ switches to a model that cannot see images, only the image part becomes a fixed
 text note. Shared-with-me files are never visible to the agent: `read_file`
 reads through the owner's row-level-security session. Images count toward the
 context estimate by pixel area (about one token per 750 pixels).
-Conversations frozen on an earlier tools version keep their text-only image
-results. The seeded Instructions (`archive-agent-v29`, new conversations
+The seeded Instructions (`archive-agent-v29`, new conversations
 only) also tell the model not to answer from the first hit: it reads the
 neighbouring chunks (`read_file` with `chunk_range`) or messages
 (`history_message` with `message_range`) and answers only after checking that
@@ -351,8 +349,7 @@ themselves, a message is found as soon as it is saved, before the history
 indexer has run. In a librarian conversation `scope="self"` greps only her own
 past replies (from the `said_memory_since` cutoff on), labeled as her memory
 and never cited; her other memories are found with `search_knowledge`
-`scope="self"`. Conversations frozen on an earlier tools version keep their
-schema, and a grep they send is refused. The tool step lists the matching
+`scope="self"`. The tool step lists the matching
 messages with their ids and conversation titles.
 
 When a tool cannot be used for a step, the model is told so plainly instead
@@ -412,9 +409,8 @@ request and no approval (the tool description tells the model so), and the
 agent may supersede or retire only the agent memories it added itself. The
 librarians' **story memories** (the central story every account reads in its
 story language) are read-only to everyone but root: a `save_memory` that
-targets one returns the tool error `story_memory_read_only`. Conversations
-frozen before `archive-tools-v29` keep their schema; a call without `subject`
-always means `"user"`.
+targets one returns the tool error `story_memory_read_only`. A call without
+`subject` always means `"user"`.
 
 A `"user"` save is a write action. The `save_memory_requires_approval` runtime
 setting (default `true`, editable in **Settings → Agent runtime → Tool
@@ -792,6 +788,16 @@ synthesizes missing results, drops orphan results, and excludes failed assistant
 attempts. Tool calls are validated and returned as structured results; a tool
 failure never becomes an HTTP 500.
 
+Tools are always the latest (`archive-tools-v38`): every request sends the
+current tool set and definitions, whatever tools version the conversation
+froze. The stored snapshot and every stored call and result replay byte for
+byte, so an old call such as `text_edit` with the `path` of an existing file
+still replays; only a new call is checked against the current rules. Every
+tool that acts on one existing file takes its `file_id`, and every listing
+and search result names files as `file:<id> <path>` and folders as
+`folder:<id> <path>` (`read_path`, `search_knowledge`, `read_file` and its
+grep, `read_timeline`, the `trash` list and search, and move results).
+
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/api/v1/agent/conversations` | Create a conversation and its system entry |
@@ -1012,20 +1018,39 @@ knows which page snapshot was attached last.
 #### Writing text files (`text_edit`)
 
 From `archive-tools-v32` the agent can write plain-text files in your archive
-with `text_edit(path, old_str, new_str)`; the tool description is the single
-source of truth for its arguments. By default it runs without an approval step,
+with `text_edit`; the tool description is the single source of truth for its
+arguments. From `archive-tools-v38` a call names its target with exactly one of
+`file_id` (edit an existing file) or `path` (create a new file). By default it runs without an approval step,
 because every write is a new, revertible file version (the earlier one stays in
 the version history) and the card shows the result immediately; **Ask before
 writing files** in [Librarian access](#librarian-access) makes each write wait
 for your approval.
 
-- A missing file with an empty `old_str` is created with `new_str`; missing
-  folders are created with it.
-- A missing file with a non-empty `old_str` fails with "file not found" and
-  lists up to five similar paths.
-- An existing file with a non-empty `old_str` replaces it once. The text must
-  occur exactly once; the error says whether it matched zero times (quoting
-  the nearest current text verbatim) or N times.
+- `path` with an empty `old_str` creates the file with `new_str`; missing
+  folders are created with it. `path` on a file that already exists is refused
+  with `text_edit_path_exists_error`, naming the id to use (`use file_id=N`); nothing
+  is written.
+- `path` with a non-empty `old_str` and no file there fails with "file not
+  found" and lists up to five similar paths.
+- `file_id` with a non-empty `old_str` replaces it once in that file. An id of
+  an older version is refused with `file_version_replaced_error`, naming the current
+  version ("file 101 was replaced by 102; read 102 first"). A file moved after
+  the call named it is followed to its new path.
+- The text must occur exactly once. When it does not, the error only helps
+  locate it, by character offsets into the file's original text (start
+  inclusive, end exclusive) for the version it names: several matches list
+  each occurrence with 80 characters of original text before and after (the
+  first 10, plus the total); no match lists the original text of each place
+  that matches when spacing and line breaks are ignored (starting and ending
+  at word boundaries, counted up to 100 and then reported as "at least 100"),
+  or else up to three nearest similar windows. These places are a locating aid:
+  the agent reads the place before it writes a new `old_str`. A long place
+  shows only its beginning and says how many characters it leaves out, and the
+  whole error stays within the tool-result budget (at most 8,000 characters),
+  listing fewer places when needed. Each place may name the chunk that holds
+  it, a waypoint for one `read_file` call that is not a stable address; a
+  chunk whose recorded range no longer matches the text is not named. The
+  error never writes an `old_str` for the agent.
 - An existing file with an empty `old_str` is refused, so a file is never
   blindly overwritten.
 
@@ -1038,39 +1063,39 @@ in the configured storage backend, the file is re-chunked and re-embedded, and
 every step runs under the caller's RLS context. Writes to one path are
 serialized: a transaction-scoped advisory lock plus the one-active-job-per-path
 rule make a second edit wait for the first. The tool waits up to 60 seconds for
-the job and returns the file id, path, size, and a viewer card like
+the job and returns the new version as `file:<id> <path>` (the id the next edit
+takes), its version, the previous id, the size, and a viewer card like
 `read_file show_user_file=true` (an HTML or SVG file renders in that card,
 and the card names the new version); if indexing takes longer it returns
-`status="indexing"` without a card. Like the other library tools it is always
-the latest: from `archive-tools-v36` every conversation, whatever tools version
-it was frozen on, is sent the current `text_edit`, `move_file_directory`, and
-`trash` definitions. Missing folders at any depth are created with the file
+`status="indexing"` without a card. Missing folders at any depth are created with the file
 (`/A/B/C/D/note.md` creates `/A`, `/A/B`, `/A/B/C`, and `/A/B/C/D`).
 
 #### Paper basket (`trash`)
 
 From `archive-tools-v34` the agent has one `trash(action, ...)` tool, by default
 without an approval step, because nothing it can do is irreversible. `delete`
-takes exactly one of `file_id` (one file) or `path` (the file there, or a whole
-folder with everything in it as one basket entry, the same unit the File
-library's delete creates) and returns the entry's id; `list` shows
+takes exactly one of `file_id` (one file) or `path` (a whole folder with
+everything in it as one basket entry, the same unit the File library's delete
+creates) and returns the entry's id. From `archive-tools-v38` a `path` that
+names a file is refused with `trash_path_is_file_error`, naming the id to use, and an
+older version's id is refused with the current one. `list` shows
 one level of the basket by original location (`path`, default `/`), folder
-entries as `F7` and files by file id, each with its path, size, deleted time,
-and file count; `search` matches names (case-insensitive) under an optional
+entries as `F7` and files as `file:<id> <path>`, each with its size, deleted
+time, and file count; `search` matches names (case-insensitive) under an optional
 `path`; `restore` brings back a folder entry (`F…`) or a file id and reports
 where it landed. Its moves are recorded as made by the librarian in that
 conversation. It can never delete forever or empty the basket: those are
 human-only endpoints. The chat shows each call as a paper basket card with a
-link to the basket or to the restored item. Tools are always the latest for
-every conversation: `trash` is offered to conversations frozen on any earlier
-tools version too (`archive-tools-v34` is a label, not a gate). **Ask before
+link to the basket or to the restored item. **Ask before
 setting files aside** in [Librarian access](#librarian-access) makes `delete`
 and `restore` wait for your approval; `list` and `search` never ask.
 
 #### Moving files and folders (`move_file_directory`)
 
 From `archive-tools-v36` the agent can move one file, or one folder with all of
-its files and subfolders, with `move_file_directory(from_path, to_path)`.
+its files and subfolders, with `move_file_directory(from_path, to_path)`; from
+`archive-tools-v38` one file may be named by `from_file_id` instead of
+`from_path` (an older version's id is refused with the current one).
 `to_path` is the item's complete new path, not the folder to put it in (to move
 `/Inbox/scan.pdf` into `/Taxes`, pass `/Taxes/scan.pdf`); a different last name
 also renames it, and a file keeps its extension. The move reuses the File
@@ -1161,7 +1186,11 @@ Each card also carries a fingerprint of what it covers: the file ids, the
 counts, and the newest change for a move or a basket change, and for a write
 whether it creates or edits and which version. When you approve, the call
 recomputes it first; if anything changed in between, it is refused with
-`approval_stale` and nothing changes. A `text_edit` whose path still has an
+`approval_stale` and nothing changes (a write whose file got a newer version
+is refused with `file_version_replaced_error`, naming the new id; the same holds
+for a basket delete by id). An approval saved before `archive-tools-v38` runs
+in the form it was approved, even when it names an existing file by path;
+every newer approval is checked against the current rules. A `text_edit` whose path still has an
 earlier job queued or running fails with its busy error before asking, and a
 move that changes who can see files asks even with its switch off.
 
@@ -1645,7 +1674,7 @@ File Library and Memory reader rather than adding a second rendering path.
 | `read_path` | Folder branch map that opens a folder or file directly |
 | `read_memory` | Pressed-leaf memory chain with supersession neighbours |
 | `save_memory` | Wax-seal receipt with status, memory id, and superseded ids |
-| `text_edit` | Created or edited file with size, version, the replaced and new text, and the embedded viewer; an error shows the exact current text |
+| `text_edit` | Created or edited file with size, version, the replaced and new text, and the embedded viewer; an error shows the original text it points at |
 | `present_resource` | Display stand that embeds the file or memory viewer |
 
 Every panel provides loading, empty, error, and success states. Tool result

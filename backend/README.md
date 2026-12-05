@@ -562,7 +562,9 @@ a mutable chat log:
   `/api/v1/settings/providers`.
 
 Conversation creation appends one frozen `pi.system` entry with ordered prompt
-sections, the complete tool snapshot, and prompt/tools versions. The context
+sections, the complete tool snapshot, and prompt/tools versions. The snapshot
+replays verbatim, but each request is sent the current tool definitions
+(`archive-tools-v38`: tools are always the latest). The context
 builder replays entries in ascending id order, applies the newest `edits`
 (`omit`/`replace`), honors `head_entry_id`, moves tool results directly after
 their assistant call in call order, synthesizes missing results, drops orphan
@@ -1279,9 +1281,9 @@ supersession chain, timeline, chunks and embeddings, hybrid search, and
   per run, never repeated. Tool data carries them as
   `lore: [{id, title, weight, story, text, moment}]`. There is no told progress;
   a story moment advances only the bond.
-- The retired `recall_my_memories` (conversations frozen before
-  `archive-tools-v24`) reads the same pool plus her life stories for
-  `scope=story`.
+- The retired `recall_my_memories` (offered to no conversation since
+  `archive-tools-v38`; a call still runs) reads the same pool plus her life
+  stories for `scope=story`.
 - **Relationship.** Each run reads the current librarian's `companion_bond`
   once and every provider request renders it inside the trailing
   `<agent_status>` as `<relationship of="<name>" first_met_date="YYYY-MM-DD"
@@ -1398,7 +1400,7 @@ dimensions, tags, memory previews, and viewer URLs without waiting for a
 transcript refetch. Provider-facing tool content remains the separate XML
 payload in `model`.
 
-Tool names (`present_resource` is retired from `archive-tools-v26` but still runs for conversations that froze it): `search_knowledge`, `read_file`, `read_timeline`, `read_path`,
+Tool names (`present_resource` is retired from `archive-tools-v26`, offered to no conversation from `archive-tools-v38`, but a call still runs): `search_knowledge`, `read_file`, `read_timeline`, `read_path`,
 `read_memory`, `history_message`, `save_memory`, `present_resource`,
 `web_search`, `web_fetch`.
 The two web tools are read-only. They call the active `web_search` / `web_fetch`

@@ -344,6 +344,18 @@ class TrashService:
             conversation_id=conversation_id,
         )
 
+    async def file_id_at(self, path: str) -> int | None:
+        """The current file's id at a library path, or ``None`` for a folder or nothing.
+
+        The agent's ``delete`` by path is for folders: a path naming a file is
+        refused with this id so the call uses ``file_id`` instead.
+        """
+        normalized = self._directory(path)
+        if normalized == "/" or await self.folders.get_by_path(normalized) is not None:
+            return None
+        file = await self.files.get_current_by_path(normalized)
+        return file.id if file is not None else None
+
     async def move_file_to_trash(
         self,
         file_id: int,

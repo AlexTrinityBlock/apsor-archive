@@ -22,7 +22,6 @@ from sqlalchemy import Engine, text
 from app.module.agent.domain.tool_args import ReadFileArgs
 from app.module.agent.domain.tool_catalog import (
     TOOLS_VERSION,
-    page_arg_offered,
     tool_definitions,
 )
 from app.module.agent.service.tool_registry import AgentToolRegistry
@@ -76,7 +75,7 @@ def _read_file_definition(companion: bool) -> dict[str, Any]:
 
 
 def test_v31_schema_offers_page_and_keeps_the_v30_arguments() -> None:
-    assert TOOLS_VERSION == "archive-tools-v37"
+    assert TOOLS_VERSION == "archive-tools-v38"
     for companion in (False, True):
         definition = _read_file_definition(companion)
         properties = definition["function"]["parameters"]["properties"]
@@ -86,14 +85,6 @@ def test_v31_schema_offers_page_and_keeps_the_v30_arguments() -> None:
         # Without page the arguments are exactly the frozen v30 ones.
         del properties["page"]
         assert set(properties) - {"scope"} == V30_READ_FILE_ARGUMENTS
-
-
-def test_page_is_offered_from_v31_only() -> None:
-    assert page_arg_offered(None) and page_arg_offered("")
-    assert page_arg_offered("archive-tools-v31")
-    assert not page_arg_offered("archive-tools-v30")
-    assert not page_arg_offered("archive-tools-v9")
-    assert not page_arg_offered("legacy")
 
 
 # --- registry dispatch with a fake file service ---------------------------------------
@@ -191,7 +182,6 @@ def _outcome(
             {"file_id": 9, **arguments},
             call_id="call-1",
             max_chars=8000,
-            tools_version=tools_version,
         )
     )
     return outcome, files

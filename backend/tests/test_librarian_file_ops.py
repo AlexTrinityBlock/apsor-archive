@@ -1,4 +1,4 @@
-"""Librarian file operations (archive-tools-v36).
+"""Librarian file operations (archive-tools-v36; file ids from v38).
 
 Covers ``move_file_directory`` (file and folder moves through the File
 Library's own paths, recursive folder creation, merge with all-or-nothing
@@ -116,7 +116,7 @@ def _model_text(body: dict[str, Any], tool: str) -> str:
 
 
 def test_move_tool_is_in_the_catalog_and_always_the_latest() -> None:
-    assert TOOLS_VERSION == "archive-tools-v37"
+    assert TOOLS_VERSION == "archive-tools-v38"
     spec = next(spec for spec in TOOL_SPECS if spec.name == "move_file_directory")
     assert spec.requires_confirmation is False and not spec.retired
     for needle in ("complete new path", "file:<id> <new path>", "merges", "approval"):
@@ -145,6 +145,15 @@ def test_trash_delete_takes_exactly_one_of_file_id_or_path() -> None:
             TrashArgs.model_validate(invalid)
     with pytest.raises(ValidationError):
         MoveFileDirectoryArgs.model_validate({"from_path": "/a"})
+    by_id = MoveFileDirectoryArgs.model_validate({"from_file_id": 7, "to_path": "/b.md"})
+    assert by_id.from_file_id == 7 and by_id.from_path is None
+    for invalid_move in (
+        {"to_path": "/b"},
+        {"from_path": "/a", "from_file_id": 7, "to_path": "/b"},
+        {"from_file_id": 0, "to_path": "/b"},
+    ):
+        with pytest.raises(ValidationError):
+            MoveFileDirectoryArgs.model_validate(invalid_move)
 
 
 def test_which_calls_a_switch_governs() -> None:
@@ -181,6 +190,80 @@ def test_a_file_moves_into_new_folders_and_keeps_its_id_and_history(
     # The earlier version is kept: moving never touches history.
     assert client.get(f"/api/v1/files/{file_id}").json()["is_current"] is False
     assert "/Inbox/scan.md" not in _paths(client)
+
+
+def test_a_file_moves_by_its_id_and_an_older_id_names_the_current(
+    client: TestClient,
+) -> None:
+    file_id = _text(client, "/Inbox/scan.md", "first draft")
+    edited = client.put(
+        f"/api/v1/files/{file_id}/content",
+        json={"content": "second draft. A note kept for the move checks.", "expected_version": 1},
+    )
+    current_id = int(edited.json()["id"])
+    body = _turn(
+        client,
+        [
+            tool_call_result(
+                "move_file_directory",
+                {"from_file_id": file_id, "to_path": "/Archive/scan.md"},
+                call_id="c_stale",
+            ),
+            tool_call_result(
+                "move_file_directory",
+                {"from_file_id": current_id, "to_path": "/Archive/scan.md"},
+                call_id="c_move",
+            ),
+            text_result("Moved."),
+        ],
+    )
+    stale, moved = _results(body, "move_file_directory")
+    assert stale["error_code"] == "file_version_replaced_error", stale
+    assert f"read {current_id} first" in stale["detail"]
+    assert moved["status"] == "ok" and moved["file_id"] == current_id, moved
+    assert f"file:{current_id} /Archive/scan.md" in str(body["entries"])
+    assert client.get(f"/api/v1/files/{current_id}").json()["raw_file_path"] == ("/Archive/scan.md")
+
+
+def test_read_path_names_every_file_and_folder_by_id(client: TestClient) -> None:
+    file_id = _text(client, "/Desk/plan.md")
+    folder = client.post("/api/v1/folders", json={"path": "/Desk/Old"})
+    assert folder.status_code == 201, folder.text
+    folder_id = int(folder.json()["id"])
+    body = _turn(
+        client,
+        [
+            tool_call_result("read_path", {"path": "/Desk", "path_depth": 1}),
+            text_result("Listed."),
+        ],
+    )
+    model = _model_text(body, "read_path")
+    assert f'ref="file:{file_id} /Desk/plan.md"' in model
+    assert f'ref="folder:{folder_id} /Desk/Old"' in model
+    [listing] = _results(body, "read_path")
+    directory = listing["directories"][0]
+    assert directory["folder_id"] == folder_id and directory["path"] == "/Desk/Old"
+
+
+def test_the_timeline_and_search_name_files_by_id(client: TestClient) -> None:
+    created = create_text(
+        client,
+        "/Diary/harbour.md",
+        "The harbour ledger closes at dusk. A note kept for the timeline.",
+        occurred_at="2026-03-04T10:00:00+00:00",
+    )
+    file_id = int(created["id"])  # type: ignore[call-overload]
+    body = _turn(
+        client,
+        [
+            tool_call_result("read_timeline", {"year": 2026, "month": 3, "day": 4}),
+            tool_call_result("search_knowledge", {"query": "harbour ledger"}),
+            text_result("Found."),
+        ],
+    )
+    ref = f'ref="file:{file_id} /Diary/harbour.md"'
+    assert ref in _model_text(body, "read_timeline")
+    assert ref in _model_text(body, "search_knowledge")
 
 
 def test_a_folder_moves_whole_and_the_result_lists_file_ids(client: TestClient) -> None:
@@ -461,7 +544,7 @@ def test_a_write_approval_shows_the_file_and_the_change(client: TestClient) -> N
         [
             tool_call_result(
                 "text_edit",
-                {"path": "/Notes/plan.md", "old_str": "alpha", "new_str": "beta\ngamma"},
+                {"file_id": file_id, "old_str": "alpha", "new_str": "beta\ngamma"},
             ),
             text_result("Waiting."),
         ],
@@ -636,7 +719,7 @@ def test_parallel_text_edit_and_move_never_lose_the_edit(client: TestClient) -> 
                 [
                     (
                         "text_edit",
-                        {"path": "/P/a.md", "old_str": "original", "new_str": "EDITED"},
+                        {"file_id": file_id, "old_str": "original", "new_str": "EDITED"},
                     ),
                     ("move_file_directory", {"from_path": "/P", "to_path": "/Q"}),
                 ],
@@ -655,13 +738,10 @@ def test_parallel_text_edit_and_move_never_lose_the_edit(client: TestClient) -> 
     listing = client.get("/api/v1/paths", params={"path": folder}).json()["files"]
     current_id = next(item["file_id"] for item in listing if item["file_name"] == "a.md")
     current = client.get(f"/api/v1/files/{current_id}").json()
-    if edit["status"] == "ok":
-        # The edit was published as a new version wherever the file is now.
-        assert current["version"] == 2 and current["id"] != file_id
-    else:
-        # The move came first: the edit found no file at the old path.
-        assert move["status"] == "ok" and current["id"] == file_id, edit
-        assert edit["error_code"] == "text_edit_file_not_found_error", edit
+    # The edit names the file by id, so it follows a move that came first:
+    # either way it is published as a new version wherever the file is now.
+    assert edit["status"] == "ok", edit
+    assert current["version"] == 2 and current["id"] != file_id
     failed = client.get("/api/v1/files/ingest-jobs", params={"limit": 20}).json()["jobs"]
     assert all(job["status"] == "ready" for job in failed), failed
 
@@ -818,7 +898,7 @@ def test_a_write_approval_is_stale_when_the_file_got_a_new_version(client: TestC
         client,
         [
             tool_call_result(
-                "text_edit", {"path": "/Notes/plan.md", "old_str": "alpha", "new_str": "beta"}
+                "text_edit", {"file_id": file_id, "old_str": "alpha", "new_str": "beta"}
             ),
             text_result("Waiting."),
         ],
@@ -830,7 +910,38 @@ def test_a_write_approval_is_stale_when_the_file_got_a_new_version(client: TestC
     )
     assert newer.status_code == 200, newer.text
     result = _approve(client, approval["id"])
-    assert result["error_code"] == "approval_stale", result
+    # The approved id is an older version now: refused with the current id.
+    new_id = newer.json()["id"]
+    assert result["error_code"] == "file_version_replaced_error", result
+    assert f"read {new_id} first" in result["detail"], result
+    assert client.get(f"/api/v1/files/{new_id}").json()["version"] == 2
+
+
+def test_a_trash_approval_by_id_is_refused_when_the_file_got_a_new_version(
+    client: TestClient,
+) -> None:
+    """A v38 card is never a legacy approval: the stale id names the current one."""
+    file_id = _text(client, "/Notes/bin.md", "alpha")
+    _ask(client, ask_before_trash=True)
+    body = _turn(
+        client,
+        [
+            tool_call_result("trash", {"action": "delete", "file_id": file_id}),
+            text_result("Waiting."),
+        ],
+    )
+    [approval] = body["pending_approvals"]
+    assert approval["preview"]["tools_version"] == TOOLS_VERSION
+    newer = client.put(
+        f"/api/v1/files/{file_id}/content",
+        json={"content": "alpha, edited by hand.", "expected_version": 1},
+    )
+    assert newer.status_code == 200, newer.text
+    result = _approve(client, approval["id"])
+    new_id = newer.json()["id"]
+    assert result["error_code"] == "file_version_replaced_error", result
+    assert f"read {new_id} first" in result["detail"], result
+    assert client.get("/api/v1/trash").json()["entries"] == []
 
 
 def test_a_basket_approval_is_stale_when_the_folder_changed(client: TestClient) -> None:
@@ -855,14 +966,14 @@ def test_a_basket_approval_is_stale_when_the_folder_changed(client: TestClient) 
 
 
 def test_a_busy_write_fails_before_asking(client: TestClient) -> None:
-    _text(client, "/Notes/plan.md", "alpha")
+    file_id = _text(client, "/Notes/plan.md", "alpha")
     _queue_text(client, "/Notes/plan.md", "alpha, queued")
     _ask(client, ask_before_write=True)
     body = _turn(
         client,
         [
             tool_call_result(
-                "text_edit", {"path": "/Notes/plan.md", "old_str": "alpha", "new_str": "beta"}
+                "text_edit", {"file_id": file_id, "old_str": "alpha", "new_str": "beta"}
             ),
             text_result("Busy."),
         ],

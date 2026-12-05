@@ -300,7 +300,6 @@ export const chat = {
         restoreRisk: "Approving brings it back into your File library. Rejecting changes nothing.",
         approveRestore: "Restore",
       },
-      fileId: "File #{id}",
       aria: "Approval to change your files",
       approveAria: "Approve the file change for approval {id}",
       rejectAria: "Reject the file change for approval {id}",
@@ -1023,7 +1022,7 @@ export const chat = {
       version: "Version",
       oldStr: "Replaced text",
       newStr: "New text",
-      currentText: "Exact current text",
+      currentText: "Original text the error points at",
       indexingTitle: "Still indexing",
       indexingDetail:
         "The new content is saved and queued; the file appears in the library when indexing finishes.",

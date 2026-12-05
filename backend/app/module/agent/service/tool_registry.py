@@ -9,7 +9,8 @@ import logging
 import re
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from itertools import pairwise
 from pathlib import PurePosixPath
 from typing import Any
@@ -71,12 +72,11 @@ from app.module.agent.domain.tool_catalog import (
     MCP_TOOL_NAMES,
     MOVE_TOOL_NAME,
     TOOL_SPECS,
+    TOOLS_VERSION,
     TRASH_TOOL_NAME,
     ToolSpec,
-    file_top_k_configured,
-    history_grep_offered,
-    page_numbers_offered,
-    self_timeline_paged,
+    file_ref,
+    folder_ref,
     tool_catalog,
 )
 from app.module.agent.domain.tool_image_domain import (
@@ -126,7 +126,7 @@ from app.module.agent.service.file_approval import (
     trash_preview,
 )
 from app.module.agent.service.mcp_tools import mcp_run
-from app.module.agent.service.move_tool import run_move
+from app.module.agent.service.move_tool import move_source, run_move
 from app.module.agent.service.self_memory_tools import (
     is_self_scope,
     self_history_grep,
@@ -147,7 +147,9 @@ from app.module.knowledge.exception.domain_error import (
     InvalidChunkWindowError,
     KnowledgeError,
     StoryMemoryReadOnlyError,
+    TextEditAmbiguousMatchError,
     TextEditNoMatchError,
+    TextEditSpan,
 )
 from app.module.knowledge.schema.file_schema import (
     ChunkGrepHitSchema,
@@ -234,6 +236,8 @@ MCP_TOOLS_TOOL_NAME = "mcp_tools"
 MCP_SINGLE_TOOL_NAME = "mcp"
 # Verbatim current text quoted beside a text_edit "not found" error.
 TEXT_EDIT_NEAREST_LIMIT = 3_000
+# A text_edit match error (detail plus located spans) never exceeds this.
+TEXT_EDIT_ERROR_MAX_CHARS = 8_000
 TEXT_EDIT_INDEXING_NOTE = (
     "The content is saved and queued; the File Library shows it as soon as "
     "indexing finishes. A later text_edit of this file waits for it. read_file "
@@ -314,14 +318,21 @@ class AgentToolRegistry:
             )
         try:
             async with self.service_scope() as services:
+                card: dict[str, Any] | None = None
                 if isinstance(parsed, TextEditArgs):
-                    return await text_edit_preview(parsed, services), None
-                if isinstance(parsed, MoveFileDirectoryArgs):
-                    return await move_preview(parsed, services), None
-                if isinstance(parsed, TrashArgs):
-                    return await trash_preview(parsed, services), None
-        except TextEditNoMatchError as exc:
-            return None, _text_edit_no_match(name, exc, _elapsed_ms(started))
+                    card = await text_edit_preview(parsed, services)
+                elif isinstance(parsed, MoveFileDirectoryArgs):
+                    card = await move_preview(parsed, services)
+                elif isinstance(parsed, TrashArgs):
+                    card = await trash_preview(parsed, services)
+                if card is not None:
+                    # The stored approval says which rules it was made under:
+                    # one without this mark predates file ids (legacy_path).
+                    return {**card, "tools_version": TOOLS_VERSION}, None
+        except (TextEditNoMatchError, TextEditAmbiguousMatchError) as exc:
+            return None, _text_edit_match_error(
+                name, exc, _elapsed_ms(started), TEXT_EDIT_ERROR_MAX_CHARS
+            )
         except FileMoveRefusedError as exc:
             return None, _move_refused(name, exc, _elapsed_ms(started))
         except (KnowledgeError, AgentError) as exc:
@@ -400,7 +411,8 @@ class AgentToolRegistry:
             async with self.service_scope() as services:
                 if services.mover is None:
                     return False
-                planned = await services.mover.preview(parsed.from_path, parsed.to_path)
+                source = await move_source(parsed, services)
+                planned = await services.mover.preview(source, parsed.to_path)
         except (ValidationError, KnowledgeError, AgentError):
             return False
         except Exception:
@@ -468,9 +480,9 @@ class AgentToolRegistry:
         approved: bool = False,
         plot_limits: PlotLimits = DEFAULT_PLOT_LIMITS,
         companion: CompanionTurnContext | None = None,
-        tools_version: str | None = None,
         vision_enabled: bool = False,
         expected_fingerprint: str | None = None,
+        legacy_path: bool = False,
     ) -> ToolOutcome:
         """Execute one tool call and never raise for an expected failure.
 
@@ -483,10 +495,15 @@ class AgentToolRegistry:
         ``plot_limits`` carries the stored render_plot budgets; its default keeps
         direct callers on the module defaults. ``companion`` is the run's
         companion state; when present, a successful result may carry the
-        companion's own memories in one separate block. ``tools_version`` is the
-        conversation's frozen tools version; a tool whose behaviour changed
-        with its schema keeps the old behaviour for an older version (``None``
-        is the current version). ``vision_enabled`` says whether the current
+        companion's own memories in one separate block. Tools are always the
+        latest: no behaviour depends on the conversation's frozen tools
+        version. ``legacy_path`` is set only with ``approved`` when the
+        resumed approval was stored before file ids existed (its card has no
+        ``tools_version``): its ``text_edit`` or ``trash`` delete naming an
+        existing file by path runs as it was approved. Every other call, a
+        resumed v38 approval included, is checked against the current rules
+        (a path on an existing file is refused with its id, an older id with
+        the current one). ``vision_enabled`` says whether the current
         chat model accepts image input; ``read_file`` attaches an image only
         when it does.
         """
@@ -513,17 +530,6 @@ class AgentToolRegistry:
                 name,
                 "invalid_tool_arguments",
                 _format_validation(exc, name),
-                _elapsed_ms(started),
-            )
-        if (
-            isinstance(parsed, HistoryMessageArgs)
-            and parsed.grep is not None
-            and not history_grep_offered(tools_version)
-        ):
-            return _error(
-                name,
-                "invalid_tool_arguments",
-                HISTORY_GREP_UNAVAILABLE,
                 _elapsed_ms(started),
             )
         if not approved:
@@ -567,10 +573,11 @@ class AgentToolRegistry:
             )
 
         images = _ImageContext(self.tool_images, vision_enabled)
+        legacy = approved and legacy_path
         try:
             async with self.service_scope() as services:
                 if expected_fingerprint is not None and name in FILE_CHANGE_TOOLS:
-                    current = await current_fingerprint(parsed, services)
+                    current = await current_fingerprint(parsed, services, legacy_path=legacy)
                     if current is not None and current != expected_fingerprint:
                         raise AgentApprovalStaleError()
                 content, data, resource = await _dispatch(
@@ -578,8 +585,8 @@ class AgentToolRegistry:
                     parsed,
                     services,
                     plot_limits,
-                    tools_version,
                     images=images,
+                    legacy_path=legacy,
                 )
                 contributions = await _companion_contributions(
                     name,
@@ -600,8 +607,10 @@ class AgentToolRegistry:
                 str(exc),
                 _elapsed_ms(started),
             )
-        except TextEditNoMatchError as exc:
-            return _text_edit_no_match(name, exc, _elapsed_ms(started))
+        except (TextEditNoMatchError, TextEditAmbiguousMatchError) as exc:
+            return _text_edit_match_error(
+                name, exc, _elapsed_ms(started), min(max_chars, TEXT_EDIT_ERROR_MAX_CHARS)
+            )
         except FileMoveRefusedError as exc:
             return _move_refused(name, exc, _elapsed_ms(started))
         except (KnowledgeError, AgentError) as exc:
@@ -833,19 +842,20 @@ async def _dispatch(
     args: BaseModel,
     services: AgentToolServices,
     plot_limits: PlotLimits,
-    tools_version: str | None = None,
     *,
     images: _ImageContext | None = None,
+    legacy_path: bool = False,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
+    """Run one validated call; every tool is always the latest (archive-tools-v38).
+
+    ``legacy_path`` is set only when an approved call is resumed: an approval
+    made before file ids existed may name an existing file by path.
+    """
     if is_self_scope(args):
         if isinstance(args, SearchKnowledgeScopedArgs):
             return await self_search(args, services)
         if isinstance(args, ReadTimelineScopedArgs):
-            return await self_timeline(
-                args,
-                services,
-                paged=self_timeline_paged(tools_version),
-            )
+            return await self_timeline(args, services, paged=True)
         if isinstance(args, ReadMemoryScopedArgs):
             return await self_read_memory(args, services)
         if isinstance(args, HistoryMessageScopedArgs):
@@ -853,13 +863,10 @@ async def _dispatch(
                 return await self_history_grep(args, services)
             return await self_history_message(args, services)
     if name == "search_knowledge" and isinstance(args, SearchKnowledgeArgs):
-        return await _search_knowledge(args, services, tools_version)
+        return await _search_knowledge(args, services)
     if name == "recall_my_memories" and isinstance(args, RecallMyMemoriesArgs):
         return await _recall_my_memories(args, services)
     if name == "read_file" and isinstance(args, ReadFileArgs):
-        # read_file is always the latest (archive-tools-v37): every
-        # conversation is sent its current definition, so it always gets the
-        # current behaviour; stored results replay verbatim.
         return await _read_file(args, services, images)
     if name == "read_timeline" and isinstance(args, ReadTimelineArgs):
         return await _read_timeline(args, services)
@@ -874,9 +881,9 @@ async def _dispatch(
     if name == "save_memory" and isinstance(args, SaveMemoryArgs):
         return await _save_memory(args, services)
     if name == TEXT_EDIT_TOOL_NAME and isinstance(args, TextEditArgs):
-        return await _text_edit(args, services)
+        return await _text_edit(args, services, legacy_path=legacy_path)
     if name == TRASH_TOOL_NAME and isinstance(args, TrashArgs):
-        return await run_trash(args, services)
+        return await run_trash(args, services, legacy_path=legacy_path)
     if name == MOVE_TOOL_NAME and isinstance(args, MoveFileDirectoryArgs):
         return await run_move(args, services)
     if name == "present_resource" and isinstance(args, PresentResourceArgs):
@@ -897,18 +904,16 @@ async def _dispatch(
 def _search_limits(
     args: SearchKnowledgeArgs,
     services: AgentToolServices,
-    tools_version: str | None,
 ) -> tuple[int, int]:
     """Return ``(per-kind limit, file limit)`` for one search_knowledge call.
 
     An explicit ``result_number`` applies to every kind. Omitted, files use
-    the archive's configured top-k from archive-tools-v28 on; memories and
-    summaries, and every kind in an earlier conversation, use 8.
+    the archive's configured top-k; memories and summaries use 8.
     """
     if args.result_number is not None:
         return args.result_number, args.result_number
     file_limit = DEFAULT_SEARCH_RESULT_NUMBER
-    if file_top_k_configured(tools_version) and services.file_search_top_k is not None:
+    if services.file_search_top_k is not None:
         file_limit = services.file_search_top_k
     return DEFAULT_SEARCH_RESULT_NUMBER, file_limit
 
@@ -916,9 +921,8 @@ def _search_limits(
 async def _search_knowledge(
     args: SearchKnowledgeArgs,
     services: AgentToolServices,
-    tools_version: str | None = None,
 ) -> tuple[str, dict[str, Any], None]:
-    result_number, file_result_number = _search_limits(args, services, tools_version)
+    result_number, file_result_number = _search_limits(args, services)
     result = await services.search_service.search(
         args.query,
         result_number=result_number,
@@ -936,17 +940,14 @@ async def _search_knowledge(
             },
         )
     ]
-    pages = page_numbers_offered(tools_version)
     for file_result in result.file_results:
         source_attrs: dict[str, object] = {
             "kind": "file",
-            "id": file_result.file_id,
+            "ref": file_ref(file_result.file_id, file_result.raw_file_path),
             "chunk": file_result.chunk,
-            "path": file_result.raw_file_path,
             "updated": file_result.update_time.isoformat(),
+            **page_attributes(file_result.page_start, file_result.page_end),
         }
-        if pages:
-            source_attrs.update(page_attributes(file_result.page_start, file_result.page_end))
         content.append(
             _open("source", source_attrs)
             + clipped_text(file_result.content, SOURCE_EXCERPT_LIMIT)
@@ -1111,15 +1112,9 @@ async def _read_file(
     args: ReadFileArgs,
     services: AgentToolServices,
     images: _ImageContext | None = None,
-    *,
-    pages: bool = True,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
-    """Read or grep one file and, with ``show_user_file``, show its card.
-
-    ``pages`` is false for a conversation frozen before archive-tools-v30:
-    its chunks and matches keep the attributes they always had.
-    """
-    content, data, file = await _read_file_body(args, services, images, pages=pages)
+    """Read or grep one file and, with ``show_user_file``, show its card."""
+    content, data, file = await _read_file_body(args, services, images)
     if not args.show_user_file:
         return content, data, None
     if "page_status" in data:
@@ -1171,16 +1166,14 @@ async def _read_file_body(
     args: ReadFileArgs,
     services: AgentToolServices,
     images: _ImageContext | None = None,
-    *,
-    pages: bool = True,
 ) -> tuple[str, dict[str, Any], FileSchema | None]:
     """Read a chunk window, grep one file, or show an image file.
 
-    ``images`` is ``None`` for a conversation frozen before archive-tools-v26:
-    its image results stay the exact text-only window they always were.
+    Without ``images`` (a direct call with no image service) an image file
+    returns its text window only.
     """
     if args.grep is not None:
-        grep_content, grep_data = await _grep_file(args, services, pages=pages)
+        grep_content, grep_data = await _grep_file(args, services)
         return grep_content, grep_data, None
     if args.page is not None:
         location = await services.file_service.locate_page(args.file_id, args.page)
@@ -1214,7 +1207,7 @@ async def _read_file_body(
                 ),
                 "chars": item.char_count,
                 "tokens": item.token_count,
-                **(page_attributes(item.page_start, item.page_end) if pages else {}),
+                **page_attributes(item.page_start, item.page_end),
             },
         )
         + (
@@ -1229,8 +1222,7 @@ async def _read_file_body(
         _open(
             "file",
             {
-                "id": result.file_id,
-                "path": result.raw_file_path,
+                "ref": file_ref(result.file_id, result.raw_file_path),
                 "name": result.file_name,
                 "total_chunks": result.total_chunks,
                 "total_chars": result.total_chars,
@@ -1375,8 +1367,7 @@ async def _page_missing(
         _open(
             "file",
             {
-                "id": file.id,
-                "path": file.raw_file_path,
+                "ref": file_ref(file.id, file.raw_file_path),
                 "name": file.file_name,
                 "total_chunks": file.total_chunks,
                 "page": page,
@@ -1663,8 +1654,6 @@ def _render_note_data(outcome: SvgReadOutcome) -> dict[str, Any]:
 async def _grep_file(
     args: ReadFileArgs,
     services: AgentToolServices,
-    *,
-    pages: bool = True,
 ) -> tuple[str, dict[str, Any]]:
     """List the chunks of one owned file that contain ``args.grep`` literally."""
     assert args.grep is not None
@@ -1686,7 +1675,7 @@ async def _grep_file(
                     result.total_chars,
                 ),
                 "count": hit.match_count,
-                **(page_attributes(hit.page_start, hit.page_end) if pages else {}),
+                **page_attributes(hit.page_start, hit.page_end),
             },
         )
         + "".join(_open("term") + xml_text(term) + _close("term") for term in hit.terms)
@@ -1706,8 +1695,7 @@ async def _grep_file(
         _open(
             "file_grep",
             {
-                "id": result.file_id,
-                "path": result.raw_file_path,
+                "ref": file_ref(result.file_id, result.raw_file_path),
                 "name": result.file_name,
                 "total_chunks": result.total_chunks,
                 "total_chars": result.total_chars,
@@ -1782,9 +1770,11 @@ async def _read_timeline(
                 event_attributes["title"] = event.title
         if event.memory_summary_id is not None:
             event_attributes["summary_id"] = event.memory_summary_id
-        if event.file_id is not None:
+        if event.file_id is not None and event.raw_file_path is not None:
+            event_attributes["ref"] = file_ref(event.file_id, event.raw_file_path)
+        elif event.file_id is not None:
             event_attributes["file_id"] = event.file_id
-        if event.raw_file_path is not None:
+        elif event.raw_file_path is not None:
             event_attributes["path"] = event.raw_file_path
         body = clipped_text(event.content, 600)
         if event.kind == "summary":
@@ -1847,6 +1837,7 @@ async def _read_timeline(
                 "memory_summary_id": event.memory_summary_id,
                 "summary_id": event.memory_summary_id,
                 "file_id": event.file_id,
+                "raw_file_path": event.raw_file_path,
                 "content": _excerpt(event.content),
                 "view": COMPRESSED_VIEW if event.kind == "summary" else None,
                 "memory_count": event.memory_count,
@@ -1881,7 +1872,7 @@ async def _read_path(
             _empty(
                 "directory",
                 {
-                    "path": item.path,
+                    "ref": folder_ref(item.id, item.path),
                     "name": item.name,
                     "depth": item.depth,
                 },
@@ -1892,8 +1883,7 @@ async def _read_path(
             _empty(
                 "file",
                 {
-                    "id": item.file_id,
-                    "path": item.raw_file_path,
+                    "ref": file_ref(item.file_id, item.raw_file_path),
                     "name": item.file_name,
                     "total_chunks": item.total_chunks,
                     "size_bytes": item.size_bytes,
@@ -1906,7 +1896,8 @@ async def _read_path(
     data = {
         "path": result.path,
         "directories": [
-            {"path": item.path, "name": item.name, "depth": item.depth} for item in directories
+            {"folder_id": item.id, "path": item.path, "name": item.name, "depth": item.depth}
+            for item in directories
         ],
         "files": [
             {
@@ -2227,10 +2218,6 @@ async def _past_replies(
     return replies
 
 
-HISTORY_GREP_UNAVAILABLE = (
-    "grep is not available for history_message in this conversation; pass "
-    "message_id, or find past messages with search_knowledge."
-)
 HISTORY_GREP_HINT = (
     "Cite a match as [history:id]. Before answering from it, call "
     "history_message with that id as message_id and message_range 1 or 2 to "
@@ -2453,16 +2440,26 @@ async def _save_memory(
 async def _text_edit(
     args: TextEditArgs,
     services: AgentToolServices,
+    *,
+    legacy_path: bool = False,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
-    """Create or edit one plain-text file and show the new version as a card.
+    """Edit one file by id, or create one by path, and show the new version as a card.
 
     The writer stores the content, queues the ordinary durable text ingestion
     job, and waits a bounded time for it; every step runs in the owner's own
     RLS-scoped sessions, so another account's files are never visible.
+    ``legacy_path`` lets a resumed approval from before file ids name an
+    existing file by path, as it was approved.
     """
     if services.text_edit is None:
         raise AgentTextEditUnavailableError()
-    result = await services.text_edit.edit(args.path, args.old_str, args.new_str)
+    result = await services.text_edit.edit(
+        args.path,
+        args.old_str,
+        args.new_str,
+        file_id=args.file_id,
+        allow_existing_path=legacy_path,
+    )
     return _text_edit_result(result)
 
 
@@ -2470,17 +2467,31 @@ def _text_edit_result(
     result: TextEditResultSchema,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
     file = result.file
+    file_id = file.id if file is not None else result.file_id
     values = {
         "action": result.action,
         "status": result.status,
-        "path": result.path,
-        "file_id": file.id if file is not None else result.file_id,
+        "ref": file_ref(file_id, result.path) if file_id is not None else None,
+        "path": result.path if file_id is None else None,
         "version": file.version if file is not None else None,
         "previous_file_id": result.previous_file_id,
         "size_bytes": result.size_bytes,
         "job_id": result.job_id,
     }
-    data: dict[str, Any] = {key: value for key, value in values.items() if value is not None}
+    data: dict[str, Any] = {
+        key: value
+        for key, value in {
+            "action": result.action,
+            "status": result.status,
+            "path": result.path,
+            "file_id": file_id,
+            "version": file.version if file is not None else None,
+            "previous_file_id": result.previous_file_id,
+            "size_bytes": result.size_bytes,
+            "job_id": result.job_id,
+        }.items()
+        if value is not None
+    }
     if result.status != "ready" or file is None:
         content = (
             _empty("text_edit", values)
@@ -2505,23 +2516,146 @@ def _text_edit_result(
     return content, data, resource
 
 
-def _text_edit_no_match(name: str, exc: TextEditNoMatchError, duration_ms: int) -> ToolOutcome:
-    """The ordinary error plus the verbatim current text old_str probably meant."""
+def _text_edit_match_error(
+    name: str,
+    exc: TextEditNoMatchError | TextEditAmbiguousMatchError,
+    duration_ms: int,
+    budget: int,
+) -> ToolOutcome:
+    """The ordinary error plus where old_str is (or nearly is) in the original text.
+
+    Offsets are characters of the original file text of the version named on
+    the wrapper; the text shown is cut from that original, never rewritten.
+    ``chunk`` is a waypoint for one read_file call, not a stable address.
+    The whole content stays within ``budget`` characters (at most
+    ``TEXT_EDIT_ERROR_MAX_CHARS``): a long span shows only its beginning with
+    ``omitted_chars``, spans that no longer fit are left out (``listed`` says
+    how many are shown), and ``data`` carries offsets plus only the first
+    listed span's text, never a copy of every span.
+    """
+    budget = min(budget, TEXT_EDIT_ERROR_MAX_CHARS)
     outcome = _error(name, _exception_code(exc), str(exc), duration_ms)
-    if exc.nearest is None:
+    location = exc.location
+    wrapper: dict[str, object] = {}
+    if location.file_id is not None:
+        wrapper["ref"] = file_ref(location.file_id, exc.path)
+    else:
+        wrapper["path"] = exc.path
+    wrapper["version"] = location.version
+    wrapper["total_chars"] = location.total_chars
+    wrapper["offsets"] = "characters of the original file text, start inclusive, end exclusive"
+    data: dict[str, Any] = {
+        "file_id": location.file_id,
+        "version": location.version,
+        "path": exc.path,
+    }
+    spans: tuple[TextEditSpan, ...]
+    if isinstance(exc, TextEditAmbiguousMatchError):
+        element, item, key, spans = "occurrences", "occurrence", "occurrences", exc.occurrences
+        wrapper["total"] = exc.count
+        data["total"] = exc.count
+    elif exc.matches:
+        element, item, key, spans = "whitespace_matches", "match", "whitespace_matches", exc.matches
+        wrapper["total"] = exc.match_total
+        data["total"] = exc.match_total
+        if exc.match_total_capped:
+            wrapper["total_capped"] = _xml_bool(True)
+            data["total_capped"] = True
+    elif exc.candidates:
+        element, item, key, spans = "nearest", "candidate", "candidates", exc.candidates
+    else:
         return outcome
-    match = "whitespace_insensitive" if exc.whitespace_only else "similar_lines"
-    quoted = (
-        _open("current_text", {"match": match})
-        + clipped_text(exc.nearest, TEXT_EDIT_NEAREST_LIMIT)
-        + _close("current_text")
-    )
+    # Room for the error itself, the wrapper, and its closing tag.
+    room = budget - len(outcome.content) - len(_open(element, {**wrapper, "listed": 0}))
+    room -= len(_close(element))
+    shown: list[TextEditSpan] = []
+    parts: list[str] = []
+    for span in spans:
+        fitted = _fit_span(item, span, room)
+        if fitted is None:
+            break
+        part = _occurrence_element(fitted) if item == "occurrence" else _span_element(item, fitted)
+        room -= len(part)
+        shown.append(fitted)
+        parts.append(part)
+    wrapper["listed"] = len(shown)
+    located = _open(element, wrapper) + "".join(parts) + _close(element)
+    data[key] = [_span_data(span, with_text=index == 0) for index, span in enumerate(shown)]
+    data["listed"] = len(shown)
     return ToolOutcome(
-        content=outcome.content + quoted,
-        data={**outcome.data, "current_text": clip(exc.nearest, TEXT_EDIT_NEAREST_LIMIT)},
+        content=outcome.content + located,
+        data={**outcome.data, **{k: v for k, v in data.items() if v is not None}},
         status=outcome.status,
         error_code=outcome.error_code,
     )
+
+
+# A span is left out rather than shown with less original text than this.
+_SPAN_MIN_TEXT = 80
+
+
+def _fit_span(item: str, span: TextEditSpan, room: int) -> TextEditSpan | None:
+    """``span`` cut to fit ``room`` characters of markup, or ``None`` when it cannot."""
+    render = _occurrence_element if item == "occurrence" else partial(_span_element, item)
+    if len(render(span)) <= room:
+        return span
+    if item == "occurrence" or span.text is None:
+        return None
+    # Keep the beginning of the text; the rest is omitted and counted.
+    overhead = len(render(replace(span, text="", text_truncated=True, omitted_chars=0)))
+    keep = room - overhead - 16  # the larger omitted_chars number
+    if keep < _SPAN_MIN_TEXT:
+        return None
+    cut = span.text[:keep]
+    clipped = replace(
+        span,
+        text=cut,
+        text_truncated=True,
+        omitted_chars=span.omitted_chars + len(span.text) - len(cut),
+    )
+    return clipped if len(render(clipped)) <= room else None
+
+
+def _span_attributes(span: TextEditSpan) -> dict[str, object]:
+    return {"start": span.start, "end": span.end, "chunk": span.chunk}
+
+
+def _occurrence_element(span: TextEditSpan) -> str:
+    """One exact occurrence with fixed-length original text before and after it."""
+    return (
+        _open("occurrence", _span_attributes(span))
+        + _open("before")
+        + cdata_text(span.before or "")
+        + _close("before")
+        + _open("after")
+        + cdata_text(span.after or "")
+        + _close("after")
+        + _close("occurrence")
+    )
+
+
+def _span_element(name: str, span: TextEditSpan) -> str:
+    """A span of the original with the beginning of its exact text.
+
+    A clipped span says so (``text_truncated``) and how many characters of
+    the span are not shown (``omitted_chars``); its offsets still cover it all.
+    """
+    text = span.text or ""
+    attrs = _span_attributes(span)
+    if span.text_truncated:
+        attrs["text_truncated"] = _xml_bool(True)
+        attrs["omitted_chars"] = span.omitted_chars
+    return _open(name, attrs) + cdata_text(text) + _close(name)
+
+
+def _span_data(span: TextEditSpan, *, with_text: bool) -> dict[str, Any]:
+    """A span's offsets and chunk; its text only for the first listed span."""
+    values: dict[str, Any] = {"start": span.start, "end": span.end, "chunk": span.chunk}
+    if with_text and span.text is not None:
+        values["text"] = span.text
+        if span.text_truncated:
+            values["omitted_chars"] = span.omitted_chars
+    return {key: value for key, value in values.items() if value is not None}
 
 
 def _move_refused(name: str, exc: FileMoveRefusedError, duration_ms: int) -> ToolOutcome:
