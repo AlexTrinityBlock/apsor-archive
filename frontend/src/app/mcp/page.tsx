@@ -48,7 +48,7 @@ export function McpLibraryPage() {
         empty={servers.length === 0}
         emptyState={
           <EmptyState
-            icon="plug"
+            icon="workshopDoor"
             title={t("mcp.empty.title")}
             description={t("mcp.empty.description")}
             action={addButton}

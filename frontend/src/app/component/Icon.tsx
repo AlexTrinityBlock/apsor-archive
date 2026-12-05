@@ -60,7 +60,7 @@ export type IconName =
   | "key"
   | "logout"
   | "companion"
-  | "plug";
+  | "workshopDoor";
 
 const ICONS: Record<IconName, ReactNode> = {
   overview: (
@@ -370,11 +370,14 @@ const ICONS: Record<IconName, ReactNode> = {
       <path d="M17.2 14.6c1.7.6 2.7 2.2 3 4.9" />
     </>
   ),
-  plug: (
+  workshopDoor: (
+    // The Workshop door, ajar with light coming in: everything the archive ever
+    // received from outside came through it, as the MCP Library's remote tools do.
     <>
-      <path d="M9 3.5v4.5M15 3.5v4.5" />
-      <path d="M6.5 8h11v3.2a5.5 5.5 0 0 1-11 0z" />
-      <path d="M12 16.7v3.8" />
+      <path d="M5.5 21V10a6.5 6.5 0 0 1 13 0v11" />
+      <path d="M3.5 21h17" />
+      <path d="M5.5 21V10.4l4.4 2v7z" />
+      <path d="M13.2 13.2l2.6-1.2M13.6 16.2h2.8M13.2 19.2l2.6 1.2" />
     </>
   ),
   key: (
