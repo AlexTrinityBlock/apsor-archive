@@ -20,4 +20,5 @@ export interface FileChunksSchema {
   total_chars?: number | null;
   total_chunks: number;
   update_time: string;
+  verbatim?: boolean;
 }

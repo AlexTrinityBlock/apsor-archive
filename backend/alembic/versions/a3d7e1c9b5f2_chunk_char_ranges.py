@@ -1,7 +1,7 @@
 """chunk character ranges, reserved text-job file ids, and the job lease fence
 
 Revision ID: a3d7e1c9b5f2
-Revises: e6b2d9f4a8c1
+Revises: c3f7a9d2e5b8
 Create Date: 2026-12-05 22:00:00.000000
 
 Every chunk can now record where it sits in the text it was cut from:
@@ -38,7 +38,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "a3d7e1c9b5f2"
-down_revision: str | Sequence[str] | None = "e6b2d9f4a8c1"
+down_revision: str | Sequence[str] | None = "c3f7a9d2e5b8"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
