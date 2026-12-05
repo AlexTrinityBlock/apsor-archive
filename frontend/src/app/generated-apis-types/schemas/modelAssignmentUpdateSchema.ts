@@ -8,11 +8,14 @@
 /**
  * Full replacement of one account's two endpoint assignments.
  *
- * ``PUT`` requires both slots. Efforts may be empty (the provider default
- * applies). Each slot may name one optional backup endpoint (row id plus
- * model, both set or both omitted; the service enforces the pair with
- * ``422 invalid_model_assignment``). Omitting a backup clears a stored one.
- * Budget ranges match the database CHECKs. The cross-field rule
+ * ``PUT`` requires both slots' endpoint rows. A model or effort that is
+ * omitted (``null``) uses the endpoint's default, so an account follows the
+ * endpoint when root changes it; an explicit value overrides it. An effort of
+ * ``""`` omits the field explicitly even when the endpoint has a default.
+ * Each slot may name one optional backup endpoint (row id plus optional
+ * model; a backup model without an endpoint is ``422
+ * invalid_model_assignment``). Omitting a backup clears a stored one. Budget
+ * ranges match the database CHECKs. The cross-field rule
  * ``compaction_threshold_tokens < context_window_tokens`` is enforced by the
  * service so a violation keeps the documented ``422
  * invalid_model_assignment`` code instead of the request-validation ``400``.
@@ -21,22 +24,14 @@ export interface ModelAssignmentUpdateSchema {
   aux_backup_model?: string | null;
   aux_backup_provider_config_id?: number | null;
   aux_backup_reasoning_effort?: string | null;
-  /**
-     * @minLength 1
-     * @maxLength 128
-     */
-  aux_model: string;
+  aux_model?: string | null;
   /** @exclusiveMinimum 0 */
   aux_provider_config_id: number;
   aux_reasoning_effort?: string | null;
   chat_backup_model?: string | null;
   chat_backup_provider_config_id?: number | null;
   chat_backup_reasoning_effort?: string | null;
-  /**
-     * @minLength 1
-     * @maxLength 128
-     */
-  chat_model: string;
+  chat_model?: string | null;
   /** @exclusiveMinimum 0 */
   chat_provider_config_id: number;
   chat_reasoning_effort?: string | null;

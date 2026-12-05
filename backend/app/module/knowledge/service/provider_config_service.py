@@ -81,6 +81,8 @@ class _NormalizedProvider:
     dimension: int | None
     max_output_tokens: int | None
     supports_vision: bool | None = None
+    reasoning_effort: str | None = None
+    model_version: str | None = None
 
 
 class ProviderConfigService:
@@ -186,6 +188,8 @@ class ProviderConfigService:
             dimension=row.dimension,
             max_output_tokens=getattr(row, "max_output_tokens", None),
             supports_vision=getattr(row, "supports_vision", None),
+            reasoning_effort=getattr(row, "reasoning_effort", None),
+            model_version=getattr(row, "model_version", None),
             is_active=row.is_active,
             priority=row.priority,
             configured=self._row_configured(spec, row),
@@ -231,6 +235,8 @@ class ProviderConfigService:
             dimension=row.dimension,
             max_output_tokens=getattr(row, "max_output_tokens", None),
             supports_vision=getattr(row, "supports_vision", None),
+            reasoning_effort=getattr(row, "reasoning_effort", None),
+            model_version=getattr(row, "model_version", None),
             is_active=True,
             priority=row.priority,
             configured=(
@@ -412,6 +418,8 @@ class ProviderConfigService:
             # Only the chat table has the per-row output cap and vision columns.
             row_options["max_output_tokens"] = normalized.max_output_tokens
             row_options["supports_vision"] = normalized.supports_vision
+            row_options["reasoning_effort"] = normalized.reasoning_effort
+            row_options["model_version"] = normalized.model_version
         row: ProviderConfigMixin = model_factory(**row_options)
         self._apply_key(
             row=row,
@@ -446,6 +454,8 @@ class ProviderConfigService:
             # Only the chat table has the per-row output cap and vision columns.
             cast(Any, row).max_output_tokens = normalized.max_output_tokens
             cast(Any, row).supports_vision = normalized.supports_vision
+            cast(Any, row).reasoning_effort = normalized.reasoning_effort
+            cast(Any, row).model_version = normalized.model_version
         row.updated_at = utcnow()
         self._apply_key(
             row=row,
@@ -477,6 +487,12 @@ class ProviderConfigService:
         remaining = [
             item for item in await self.repository.list_active_chain(spec) if item.id != row.id
         ]
+        if spec.capability == CAPABILITY_CHAT and row.model:
+            # An account slot with a NULL model uses this endpoint's model. The
+            # foreign key sets the row id NULL on delete; copy the model first so
+            # the slot reads as "endpoint deleted" instead of "unassigned" (an
+            # auxiliary slot would otherwise start inheriting the primary).
+            await self.repository.pin_chat_assignment_model(row.id, row.model)
         await self.repository.delete(row)
         if was_active:
             # Close the priority gap so the next row becomes the primary.
@@ -679,6 +695,13 @@ class ProviderConfigService:
                 )
             supports_vision = None
 
+        reasoning_effort = self._chat_only_text(
+            spec, provider, payload.reasoning_effort, "reasoning_effort", 32
+        )
+        model_version = self._chat_only_text(
+            spec, provider, payload.model_version, "model_version", 64
+        )
+
         return _NormalizedProvider(
             provider=provider,
             label=label,
@@ -687,7 +710,33 @@ class ProviderConfigService:
             dimension=dimension,
             max_output_tokens=max_output_tokens,
             supports_vision=supports_vision,
+            reasoning_effort=reasoning_effort,
+            model_version=model_version,
         )
+
+    @staticmethod
+    def _chat_only_text(
+        spec: ProviderTableSpec,
+        provider: str,
+        value: str | None,
+        field_name: str,
+        max_length: int,
+    ) -> str | None:
+        """Trim an optional chat-only text field; blank or disabled means NULL."""
+        trimmed = (value or "").strip()
+        if spec.capability != CAPABILITY_CHAT:
+            if trimmed:
+                raise InvalidProviderConfigError(
+                    f"{field_name} is only supported by the chat capability."
+                )
+            return None
+        if provider == "none" or not trimmed:
+            return None
+        if len(trimmed) > max_length:
+            raise InvalidProviderConfigError(
+                f"{field_name} must be at most {max_length} characters."
+            )
+        return trimmed
 
     @staticmethod
     def _validate_base_url(
@@ -764,6 +813,11 @@ class ProviderConfigService:
         if row is None:
             raise ProviderNotFoundError(provider_id)
         config = self._config_from_row(spec, row, force_enabled=True)
+        if spec.capability == CAPABILITY_CHAT:
+            # Test exactly what an account using the endpoint defaults sends.
+            config = config.model_copy(
+                update={"reasoning_effort": config.default_reasoning_effort}
+            )
         started = time.perf_counter()
         # The tester seam keeps the real endpoint behaviour while allowing the
         # test suite to inject a deterministic fake (no external HTTP calls).
@@ -948,9 +1002,11 @@ class ProviderConfigService:
             enabled=force_enabled or row.is_active,
             source="database",
             row_id=row.id,
-            # Effort is supplied by the account assignment; the shared endpoint
-            # row never stores it.
+            # The effort sent is resolved per account. The row's default is
+            # carried separately so the per-user resolver can apply it to a slot
+            # whose stored effort is NULL.
             reasoning_effort=None,
+            default_reasoning_effort=getattr(row, "reasoning_effort", None),
             max_output_tokens=getattr(row, "max_output_tokens", None),
             supports_vision=getattr(row, "supports_vision", None),
         )

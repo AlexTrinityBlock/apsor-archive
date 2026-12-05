@@ -2533,6 +2533,17 @@
             ],
             "title": "Model"
           },
+          "model_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Version"
+          },
           "priority": {
             "title": "Priority",
             "type": "integer"
@@ -2540,6 +2551,17 @@
           "provider": {
             "title": "Provider",
             "type": "string"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
           }
         },
         "required": [
@@ -8051,7 +8073,7 @@
         "type": "object"
       },
       "ModelAssignmentSchema": {
-        "description": "One account assignment: stored values, effective resolution, warnings.",
+        "description": "One account assignment: stored values, effective resolution, warnings.\n\nStored ``*_model`` / ``*_reasoning_effort`` are ``None`` when the slot uses\nthe endpoint's default; ``\"\"`` is an explicit \"omit the effort\". The\n``effective_*`` fields are the values actually sent after inheritance and\nendpoint defaults (an omitted effort is ``None``).",
         "properties": {
           "aux_backup_model": {
             "anyOf": [
@@ -8522,7 +8544,7 @@
       },
       "ModelAssignmentUpdateSchema": {
         "additionalProperties": false,
-        "description": "Full replacement of one account's two endpoint assignments.\n\n``PUT`` requires both slots. Efforts may be empty (the provider default\napplies). Each slot may name one optional backup endpoint (row id plus\nmodel, both set or both omitted; the service enforces the pair with\n``422 invalid_model_assignment``). Omitting a backup clears a stored one.\nBudget ranges match the database CHECKs. The cross-field rule\n``compaction_threshold_tokens < context_window_tokens`` is enforced by the\nservice so a violation keeps the documented ``422\ninvalid_model_assignment`` code instead of the request-validation ``400``.",
+        "description": "Full replacement of one account's two endpoint assignments.\n\n``PUT`` requires both slots' endpoint rows. A model or effort that is\nomitted (``null``) uses the endpoint's default, so an account follows the\nendpoint when root changes it; an explicit value overrides it. An effort of\n``\"\"`` omits the field explicitly even when the endpoint has a default.\nEach slot may name one optional backup endpoint (row id plus optional\nmodel; a backup model without an endpoint is ``422\ninvalid_model_assignment``). Omitting a backup clears a stored one. Budget\nranges match the database CHECKs. The cross-field rule\n``compaction_threshold_tokens < context_window_tokens`` is enforced by the\nservice so a violation keeps the documented ``422\ninvalid_model_assignment`` code instead of the request-validation ``400``.",
         "properties": {
           "aux_backup_model": {
             "anyOf": [
@@ -8561,10 +8583,16 @@
             "title": "Aux Backup Reasoning Effort"
           },
           "aux_model": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Aux Model",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aux Model"
           },
           "aux_provider_config_id": {
             "exclusiveMinimum": 0.0,
@@ -8620,10 +8648,16 @@
             "title": "Chat Backup Reasoning Effort"
           },
           "chat_model": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Chat Model",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Model"
           },
           "chat_provider_config_id": {
             "exclusiveMinimum": 0.0,
@@ -8671,9 +8705,7 @@
         },
         "required": [
           "chat_provider_config_id",
-          "chat_model",
-          "aux_provider_config_id",
-          "aux_model"
+          "aux_provider_config_id"
         ],
         "title": "ModelAssignmentUpdateSchema",
         "type": "object"
@@ -9056,7 +9088,7 @@
       },
       "ProviderCreateSchema": {
         "additionalProperties": false,
-        "description": "Create one provider row; add it to the chain immediately by default.",
+        "description": "Create one provider row; add it to the chain immediately by default.\n\n``label`` is the endpoint's display name; a blank label falls back to the\nprovider id so the stored name is never empty. ``reasoning_effort`` and\n``model_version`` are chat-only; blank means \"none\".",
         "properties": {
           "activate": {
             "default": true,
@@ -9131,11 +9163,35 @@
             ],
             "title": "Model"
           },
+          "model_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Version"
+          },
           "provider": {
             "maxLength": 32,
             "minLength": 1,
             "title": "Provider",
             "type": "string"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
           },
           "supports_vision": {
             "anyOf": [
@@ -9387,6 +9443,17 @@
             ],
             "title": "Model"
           },
+          "model_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Version"
+          },
           "priority": {
             "title": "Priority",
             "type": "integer"
@@ -9394,6 +9461,17 @@
           "provider": {
             "title": "Provider",
             "type": "string"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
           },
           "source": {
             "enum": [
@@ -9606,11 +9684,35 @@
             ],
             "title": "Model"
           },
+          "model_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Version"
+          },
           "provider": {
             "maxLength": 32,
             "minLength": 1,
             "title": "Provider",
             "type": "string"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
           },
           "supports_vision": {
             "anyOf": [

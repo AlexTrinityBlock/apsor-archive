@@ -65,7 +65,8 @@ def test_new_account_inherits_the_primary_endpoint(
         aux_effort,
     ) = _assignment(owner_engine, user_id)
     assert endpoint == endpoint_id
-    assert model == "deepseek-v4-pro"
+    # A NULL model follows the endpoint's default model.
+    assert model is None
     # The auxiliary slot stays NULL so it keeps inheriting the primary row with
     # the cheap default effort; the assignment API makes it explicit later.
     assert aux_endpoint is None
