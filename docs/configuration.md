@@ -21,7 +21,8 @@ tables, so one capability can never overwrite another:
   **Reasoning effort** below); for any other model it is free text up to 32
   characters. Saving a chat endpoint tests it first (see **Endpoint save test**
   below). It has an optional `max_output_tokens`
-  cap (256–131,072) and an optional `supports_vision` override (**Image input**: automatic,
+  cap (256–131,072; empty sends the model's own maximum, see **Output limit**
+  below) and an optional `supports_vision` override (**Image input**: automatic,
   supported, or not supported). Automatic (`null`) lets the model catalog decide
   for a known model and treats an unknown model as able to see images only on an
   Anthropic endpoint; the agent's `read_file` attaches images only when
@@ -116,7 +117,7 @@ and document analysis, extraction, and vision. Root assigns both from
 **Accounts → Model** by choosing saved AI endpoints, nothing else: an account
 has no model, reasoning effort, or key of its own. The dialog shows the chosen
 endpoint's name, provider, host, model, and effort read-only, and keeps the
-optional context budget. A normal account reads the same slots from
+optional compaction threshold. A normal account reads the same slots from
 **Settings → Model**; that view is read-only.
 
 | Slot | Choice | Empty means |
@@ -186,7 +187,10 @@ clears every slot and leaves the account unassigned.
 
 The model catalog is advisory, never an allow-list. A known model may add
 prices, a tier, and a tokenizer ratio; an unknown model is accepted with
-`tier=None`, no routing, no automatic escalation, and `unpriced` cost.
+`tier=None`, no routing, no automatic escalation, and `unpriced` cost. The
+catalog knows `deepseek-v4-pro` (1M-token context, 384K output, tools, no image
+input) and `deepseek-v4-flash` (an earlier model replaced by `deepseek-flash`).
+Neither has a tier, so neither is ever an escalation target.
 
 The endpoint row owns the Fernet-encrypted key. Multiple accounts may share one
 endpoint, and rotating or clearing its key affects every account assigned to it.
@@ -222,18 +226,26 @@ rejects a bad model with 404 and a bad key with 401. Everything else switches:
 - a malformed, empty, or truncated response.
 
 Two exceptions are deliberate. A context-window or output-limit error never
-switches, because the agent compacts or retries those itself. And once any
-streamed text or reasoning has reached the reader, a later failure is not
-switched either: a second endpoint would repeat visible output, so the turn
-fails and stays retryable. Whole-call retries (the agent's short provider retry
-and the contextual-retrieval attempts) wrap the pair, so each retry starts at
-the slot's endpoint again. Agent escalation keeps the backup behind the
-escalated model, and auxiliary vision extraction uses the same pair.
+switches, because the agent recovers from those itself (see **One context
+limit and recovery** below). And once any streamed text or reasoning has
+reached the reader, a later failure is not switched either: a second endpoint
+would repeat visible output, so the agent's own transient retry takes over (see
+**Provider failures** below). Whole-call retries (the agent's transient
+retries and the contextual-retrieval attempts) wrap the pair, so each retry
+starts at the slot's endpoint again. Agent escalation keeps the backup behind
+the escalated model, and auxiliary vision extraction uses the same pair.
+
+When the backup fails too, the error names the endpoint that really failed (the
+backup), not the slot's first endpoint. Its details list the earlier
+endpoints' failures under `attempts`.
 
 Each switch logs one `provider fallback` line with the account id, slot, failed
 endpoint row id, status code, and error class, never the key, prompt, or
 response body. A provider notice for root is recorded only when the backup also
-failed, with the same rules as the global provider chain. If the slot's own
+failed (or there is no backup), with the same rules as the global provider
+chain. A rate limit or a rejected request never raises one; an insufficient
+balance, a rejected key, a missing permission, or an unknown model always does,
+because only root can fix those, and they still fail over to the backup first. If the slot's own
 endpoint becomes unusable (inactive, disabled, deleted, or keyless) while the
 backup stays usable, the backup serves the slot alone. An unusable backup is
 skipped and reported with the `backup_unusable` warning; it never degrades the
@@ -242,41 +254,192 @@ its own, it also inherits the primary backup, with that endpoint's effort. A
 backup is never implicit: no other endpoint row, no
 global chain, and no environment key is ever tried.
 
-The context window and compaction threshold are optional per-account overrides;
-a blank value inherits the deployment default from `agent_config`. The context
-window is a real outbound input budget, not model metadata. Before each provider
-call the agent estimates the request and never raises a local context error:
-over budget, it first force-compacts deterministically at 60% of the budget,
-then drops page context, then clips tool-result bodies oldest-first at 8,000,
-then 2,000, then 500 characters while keeping the `<tool_result>` envelope, and
-finally truncates only the outbound copy of the current user message (dropping
-its attachments if needed). One `ui.notice` records what the model did not see.
-The stored transcript is unchanged. There is no `agent_context_limit_exceeded`
-code.
+#### One context limit and recovery
 
-The mechanical compaction (the overflow ladder's ephemeral compaction) never
-calls a provider; the stored compaction is the assistant's own handoff note.
-Root can edit the mechanical
-instruction template in `agent_config`; the template must contain
-`{max_output_tokens}` and may use `{max_output_chars}`, `{max_items}`,
-`{max_line_chars}`, and `{max_last_user_chars}`. A template that omits the
-output bound, uses an unknown placeholder, or contains a stray brace returns
-`422 compaction_prompt_invalid` and does not save.
+The compaction threshold is the only context limit. It is an optional
+per-account override (`chat_compaction_threshold_tokens`); a blank value
+inherits `compaction_threshold_tokens` from `agent_config` (75,000 by default).
+Nothing is trimmed below it: the agent never re-clips earlier tool results,
+drops page context, or shortens the current message to make a request fit. The model's
+real context window comes from the model catalog, not from a setting. The
+assignment API warns `threshold_above_window` when the threshold is at or above
+the catalog model's context window and `long_prompt_step` when it exceeds the
+model's long-prompt pricing threshold; an unknown model gets neither warning.
+
+One tool result may put at most a quarter of the compaction threshold into
+the context, converted with the model's characters per token (at least 4,000
+characters, but never more than a quarter of the threshold). When a step runs
+several tool calls at once (a parallel batch), they split that budget evenly,
+each keeping at least the 4,000-character floor but never more than the
+one-result cap. Calls that run one at a time (with parallel tools off, and in
+the compaction turn) are not split: each gets the full one-result cap. When
+parallel tools are on, the `<agent_status>` block also states
+`parallel_tool_results_text_max_chars_total`, the total the calls of one
+parallel batch share. This cap is derived from the threshold, not a separate
+setting; a longer result is clipped with a visible `<truncated />` marker.
+
+Every "does not fit" case takes the same recovery path, the assistant's own
+compaction:
+
+1. The proactive trigger: the context passes `compaction_trigger_percent` of
+   the threshold and the assistant writes its handoff note (see **Compaction
+   and clearing** in the feature guide).
+2. A provider context-length rejection (a DeepSeek or OpenAI-compatible 400
+   about the context length, an Anthropic 400 about the context, 413
+   `request_too_large`, or an Anthropic `model_context_window_exceeded` stop).
+3. An output limit: the reasoning used the whole output budget and left no
+   answer and no tool call.
+
+For 2 and 3 the agent first appends an honest error entry to the chat, a failed
+assistant entry with the error code, detail, and provider details and
+`data.recovery = "compaction"`, shown with a **Details** block. The stream sends
+it at once as a `step_failed` event, so the live chat shows what a reload
+shows. Then the usual self-compaction runs: the request carries the provider's
+raw error in a `<provider_error>` block and, for an output limit, the step's
+cut-off thinking in an `<unfinished_thinking>` block (only its latest part
+when it is very long, up to the tool-result cap). The turn's own steps and tool
+results follow the new boundary (shortened to fit, see below), and the same run
+retries the step with a `<retry_notice>` that tells the model carried tool
+results may be shortened (a note marks each cut; the stored result is whole). Each step recovers at most once. If the compaction turn itself fails, the
+code-built fallback boundary is used, and it quotes the unfinished thinking. If
+the step fails the same way again, the run stops with the honest warning. There
+is no model escalation for these failures. With `auto_compaction_enabled` off,
+they stop with the honest warning at once.
+
+The recovery compaction is never sent on the context the provider rejected.
+Fitting counts only what a request really sends: the active segment from the
+newest compaction boundary on, without failed assistant replies; earlier
+segments are never counted or shortened. That outbound copy is shortened to
+the threshold, and after a context rejection to at most three quarters of the
+part the rejected request sent: the longest tool results are shortened first, keeping their head and tail with a
+note that the middle was left out. The unfinished thinking is trimmed to fit
+too. After the new boundary, the turn's carried steps and tool results are
+shortened to what remains below the compaction trigger. Only the outbound
+copy changes; the stored chat entries never do.
+
+An answer that has text but stops at the output limit (`finish_reason`
+`length`) is not compacted. It is stored as it is, marked
+`data.truncated = true`, and never shown as complete. The run continues it
+once: the stream sends a `step_retry` event with `kind = "continue"` and
+`discarded = false`, so the chat keeps the text, and the next step's status
+block carries a continuation notice. The continuation's assistant entry
+stores `data.continued_from_entry_id`, the cut-off entry's id, and the chat
+marks a cut-off answer "continued below" only when a later entry names it
+there. The JSON turn result's `answer`, and a saved question's answer and
+citations, join the cut-off answer and its continuation. A second cut-off
+answer in the same run is kept, marked, and ends the run.
+
+A tool call cut off at the output limit inside its arguments (for example a
+very long `text_edit` `new_str`) is not compacted and nothing of it runs or is
+saved. The agent appends an honest error entry (`data.recovery = "retry"`; the
+details name the finish reason, usage, endpoint, model, the tool, and the
+number of argument characters received) and retries the step once with a
+tool-specific notice. For `text_edit` it says to write a large file in parts:
+create the file with the first part, then add each next part by replacing a
+short unique tail of the file. For `render_plot` it asks for 50–100 points and
+a compact figure. A second cut-off stops the run with the honest output-limit
+warning.
+
+#### Output limit
+
+The archive never caps a chat reply below what the model allows. An agent chat
+call sends the endpoint's own `max_output_tokens` when it is set, otherwise the
+model catalog's maximum output. For an unknown model an OpenAI-compatible or
+DeepSeek request omits `max_tokens`, so the provider's own limit applies; the
+Anthropic Messages API requires the field, so the adapter sends 128,000 and,
+if the API rejects that as above the model's limit, retries once with the limit
+named in the error. The learned limit is remembered in the process for one
+hour per endpoint host and model, and only when the number was read from the
+error message. Clients are rebuilt for every run, so a later run on the same
+host and model reuses it; another host or another model does not. `APSOR_DEEPSEEK_MAX_TOKENS` (1,800) and
+`APSOR_ANTHROPIC_MAX_TOKENS` (2,000) still bound the short summary and
+extraction calls only.
+
+#### Provider failures
+
+A failed provider call is classified by its HTTP status first, then by the
+provider's own error type and code, into one stable code. The words that mean
+balance, key, permission, or model are read from the free message text only
+for a 401, 402, 403, 404, or 429, or when there is no status. The message of a
+400 is never read that way, because it may echo the request; the one exception
+is Anthropic's 400 "Your credit balance is too low", which is a balance error.
+
+| Code | When | Retried |
+|---|---|---|
+| `provider_insufficient_balance` | 402, a balance type or code (such as a 429 `insufficient_quota`), or Anthropic's 400 "Your credit balance is too low" | No; root tops up the account |
+| `provider_auth_failed` | 401 | No; root fixes the key |
+| `provider_permission_denied` | 403 | No; root fixes the permission |
+| `provider_model_not_found` | 404 | No; root fixes the model name |
+| `provider_invalid_request` | 400, 413, or 422 that is not about the context length | No |
+| `provider_rate_limited` | 429 | Yes |
+| `provider_overloaded` | 503, or Anthropic 529 | Yes |
+| `provider_server_error` | 500 and other 5xx | Yes |
+| `provider_timeout` | 408, or the call timed out | Yes |
+| `provider_network_error` | Connection, DNS, or TLS failure | Yes |
+| `provider_empty_response` | DeepSeek reasoned, then finished without an answer or a tool call, for a reason other than `length` | Yes |
+| `context_too_long` | The provider rejected the context length | Recovered by compaction (above) |
+| `output_limit` | The output stopped at `finish_reason` `length` | Recovered by compaction, a retry, or a continuation (above) |
+| `provider_error` | Anything else | Only when the adapter marks it retryable |
+
+A transient failure is retried up to three times with a fixed one-second wait,
+not an increasing backoff. A provider `Retry-After` of up to five seconds is
+honoured; a longer one stops the run at once. A retry after partial streaming
+discards the partial output: the stream sends a `step_retry` event (`kind`,
+`reason`, `retry`, `max_retries`, `delay_s`, `discarded`, `provider`), and the
+chat clears the partial text and shows that it is retrying. `kind` names what
+happened: `reconnect` (a transient failure retried on the same request),
+`compaction`, `tool_retry` (a cut-off tool call), or `continue` (a cut-off
+answer). The `step_failed` event (`entry_id`, `code`, `detail`, `provider`,
+`recovery`: `compaction` or `retry`) carries the stored error entry of a step
+the agent recovers from. The retried request
+carries a `<provider_error>` notice with the category and the provider's
+redacted message. After the last retry the run stops with the category's
+headline, which says who can fix it. A headline says how many times the call
+was tried only when it was retried.
+
+The failure entry stores `data.error.provider`: `category`, `status_code`,
+`error_code`, `error_type`, `message`, `request_id`, `endpoint`, `model`,
+`attempt` / `max_attempts`, `finish_reason`, `max_tokens`, `reasoning_chars`,
+`retry_after_s`, `tool`, `argument_chars`, and `attempts` (the failures of
+earlier endpoints in a backup chain), as far as they apply. Keys, bearer and
+basic values, authorization and `X-Api-Key` header values, secret-named JSON
+members such as `"api_key"`, and credentials in URLs are redacted before
+anything is stored, sent, or logged. A `token <value>` is redacted only when
+the value looks like a key (at least 20 characters with letters and digits,
+optionally after `api`, `access`, `auth`, or `bearer`), so ordinary wording
+such as "token limit exceeded" is kept. Stored and streamed messages are
+clipped to 300 characters; logged exception text is redacted but not
+shortened. The `error` SSE event carries the same
+`provider` object, and the chat shows it in a collapsible **Details** block.
+
+After a provider failure that was recovered, or that ended the run, the agent
+also appends a permanent notice to the chat (`ui.notice` with
+`data.reason = "provider_failure"`): the category, endpoint, model, status,
+provider code, redacted message, and `action` (`compaction`, `retry`, or
+`stopped`). Its `<provider_failure>` message stays in every later request, so
+the model knows what happened, and a recovery compaction carries it past the
+new boundary. It is appended and never rewritten into earlier context.
+
+#### Model escalation
 
 With `model_escalation_enabled` on, the agent may escalate at most once per run,
-one catalog tier up, on the same endpoint. It does so after a context-window
-rejection that survived one compaction, an output-limit completion that produced
-no text after its retry, three consecutive invalid-argument tool calls, an
-unusable completion, or a refusal. It never escalates on 5xx, timeout, 401/403,
-or quota errors. A `ui.notice` records `reason`, `from_model`, and `to_model`.
-An unknown model has no tier, so it never escalates.
+one catalog tier up, on the same endpoint. It does so only after three
+consecutive invalid-argument tool calls, an unusable completion, or a refusal.
+A context-window rejection or an output limit never escalates; those have only
+their one compaction recovery. It never escalates on 5xx, timeout, 401/403, or
+balance errors.
+ A `ui.notice`
+records `reason`, `from_model`, and `to_model`. An unknown model has no tier, so
+it never escalates.
+
+#### Assignment API
 
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/v1/model-assignments` | Every account's stored, effective, and warning fields (root only) |
 | `GET` | `/api/v1/model-assignments/me` | The caller's own assignment (every authenticated account) |
-| `PUT` | `/api/v1/model-assignments/{user_id}` | Check the named endpoints (probing only a never-verified one), then save the four endpoint ids and the budgets (root only) |
-| `DELETE` | `/api/v1/model-assignments/{user_id}` | Clear every slot, both backups, and the budgets (root only) |
+| `PUT` | `/api/v1/model-assignments/{user_id}` | Check the named endpoints (probing only a never-verified one), then save the four endpoint ids and the compaction threshold (root only) |
+| `DELETE` | `/api/v1/model-assignments/{user_id}` | Clear every slot, both backups, and the compaction threshold (root only) |
 | `GET` | `/api/v1/chat-endpoints` | Saved chat endpoints, host name only, never a key or full URL |
 | `GET` | `/api/v1/model-catalog` | Advisory catalog in escalation order; other model strings stay legal |
 | `GET` | `/api/v1/model-catalog/reasoning-efforts` | Documented reasoning-effort values per recognised model family (root only) |
@@ -287,10 +450,9 @@ Stable assignment errors:
 |---|---|---|
 | `409` | `model_not_assigned` | The account has no primary endpoint/model |
 | `409` | `provider_inactive` | The assigned endpoint is inactive, disabled, or keyless |
-| `422` | `invalid_model_assignment` | A named endpoint is missing, inactive, disabled, keyless, or has no model, or the budget pair is invalid |
+| `422` | `invalid_model_assignment` | A named endpoint is missing, inactive, disabled, keyless, or has no model |
 | `422` | `model_probe_failed` | A never-verified endpoint failed its one-time probe; nothing was written |
 | `422` | `endpoint_test_failed` | Saving a chat endpoint failed its connection test; nothing was saved |
-| `422` | `compaction_prompt_invalid` | The compaction template omits `{max_output_tokens}` or has an unknown placeholder |
 
 Catalog prices are informational; the existing per-account token quotas remain
 the enforcement, and there is no dollar-cost readout. `GET /api/v1/ai/status`
@@ -492,17 +654,17 @@ A fresh install imports the shipped lore files at first start
 The **Agent runtime** panel on `/settings` (root only) edits the singleton
 `agent_config` row (`id=1`). Chat endpoint and model selection are per-account
 assignments (see **Per-account model assignment**); this row carries the
-parallel-tool and per-result tool budgets, the deployment-default context
-budget, and the compaction and escalation controls. All twenty-one runtime values are stored in PostgreSQL,
-apply to new runs without a restart, and are shared by every account. An
-account's own context window and compaction threshold override these deployment
-defaults when set. The two chat-image lifetime values are also read by the
+parallel-tool budget, the deployment-default compaction threshold, and the
+compaction and escalation controls. All sixteen runtime values are stored in
+PostgreSQL, apply to new runs without a restart, and are shared by every
+account. An account's own compaction threshold overrides the deployment default
+when set. The two chat-image lifetime values are also read by the
 background cleanup loop from this row; they are not environment variables.
 
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/v1/agent/settings` | Effective config, defaults, source, `updated_at` |
-| `PUT` | `/api/v1/agent/settings` | Full replacement; all twenty-one fields are required |
+| `PUT` | `/api/v1/agent/settings` | Full replacement; all sixteen fields are required |
 | `POST` | `/api/v1/agent/settings/reset` | Persist and return the built-in defaults |
 
 The generated operations are `getAgentSettings`, `updateAgentSettings`, and
@@ -511,23 +673,19 @@ The generated operations are `getAgentSettings`, `updateAgentSettings`, and
 The read shape is `{config, defaults, source, updated_at}`, where `source` is
 `database` for a stored row or `default` when the API had to create or repair the
 row from defaults. `PUT` requires a complete snapshot: omitted fields and extra
-fields are rejected.
+fields are rejected, so sending a removed field such as `context_window_tokens`
+is `400 invalid_request`.
 
 | Field | Default | Range |
 |---|---|---|
-| `compaction_threshold_tokens` | 75,000 | 1,000–1,000,000; below the context window |
-| `context_window_tokens` | 1,000,000 | 8,000–2,000,000; deployment default budget |
+| `compaction_threshold_tokens` | 75,000 | 1,000–1,000,000; the one context limit |
 | `max_parallel_tools` | 6 | 1–24 |
-| `max_tool_result_chars` | 100,000 | 1,000–200,000 |
 | `max_page_context_chars` | 6,000 | 500–50,000 |
 | `compaction_budget_chars` | 25,000 | 8,000–40,000; characters for the mechanical parts of one compaction entry |
 | `compaction_last_user_percent` | 40 | 10–70; share of that budget kept verbatim for the latest user request (10,000 characters by default); of the rest, one third goes to the earlier-request log and two thirds bound the deterministic fallback summary (5,000 and 10,000 characters by default) |
 | `compaction_display_summary_chars` | 15,000 | 2,000–40,000; soft target of the display summary a model-written compaction shows in context; a longer summary is kept whole as the full summary in history parts (hard ceiling four times the target, at most 60,000) |
 | `compaction_trigger_percent` | 80 | 50–95; share of the compaction threshold at which the assistant is asked to write its handoff note (60,000 tokens by default), leaving room for its tool steps and the note |
-| `compaction_prompt` | built-in template | 1–20,000 characters; must contain `{max_output_tokens}` |
-| `compaction_max_output_tokens` | 2,600 | 256–16,384 |
 | `model_escalation_enabled` | `true` | boolean |
-| `agent_max_output_tokens` | 64,000 | 256–131,072 |
 | `auto_compaction_enabled` | `true` | boolean |
 | `parallel_tools_enabled` | `true` | boolean |
 | `save_memory_requires_approval` | `true` | boolean; manual approval for `save_memory` |
@@ -537,14 +695,14 @@ fields are rejected.
 | `max_plot_bytes` | 600,000 | 10,000–2,000,000; serialized figure size |
 | `max_plot_nodes` | 100,000 | 1,000–500,000; JSON nodes per figure |
 
-Pydantic and matching PostgreSQL check constraints enforce the ranges and three
-cross-field rules: the compaction threshold must stay below the model context
-window, the parallel width must not exceed tool calls per turn, and
-`max_plot_nodes` must be at least `max_plot_points`. The compaction template also
-must render with the known placeholders; literal braces are doubled, and a
-missing `{max_output_tokens}` or an unknown placeholder is rejected as
-`422 compaction_prompt_invalid` instead of `400 invalid_request`. The plot
-budgets apply to `render_plot` for every account. The app's global validation
+Pydantic and matching PostgreSQL check constraints enforce the ranges and one
+cross-field rule: `max_plot_nodes` must be at least `max_plot_points`. The
+threshold has no "below the context window" check; the model-assignment API
+warns instead (see **One context limit and recovery**). The Agent runtime panel
+shows the threshold with a meter of the handoff-note trigger
+(`compaction_trigger_percent` of the threshold) and a line that states the
+derived tool-result cap (a quarter of the compaction threshold, split evenly
+across calls that run at once). The plot budgets apply to `render_plot` for every account. The app's global validation
 envelope maps other request validation failures to `400 invalid_request` rather
 than 422.
 

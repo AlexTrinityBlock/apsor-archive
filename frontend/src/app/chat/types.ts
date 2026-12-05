@@ -19,6 +19,11 @@ import { getActiveLocale, translate, type Locale } from "../i18n";
 import { readPageNumber, viewerUrlPage } from "../viewer/component/page-target";
 import { readThumbnail, type ThumbnailInfo } from "../viewer/component/thumbnail";
 import { readPreviewTable, readPreviewText, type PreviewTable } from "./card-preview";
+import {
+  readProviderErrorDetails,
+  type FailureRecovery,
+  type ProviderErrorDetails,
+} from "./provider-error";
 import { toolResultRawText } from "./tool-raw";
 
 export type JsonRecord = Record<string, unknown>;
@@ -101,7 +106,28 @@ export interface AssistantMeta {
   readonly reasoningChars: number | null;
   /** Wall-clock thinking time in ms, when the server measured it. */
   readonly reasoningMs: number | null;
-  readonly error: { readonly code: string; readonly detail: string } | null;
+  /**
+   * The answer text was cut off at the output limit. It is a real partial
+   * answer; the next assistant entry continues it.
+   */
+  readonly truncated: boolean;
+  readonly error: {
+    readonly code: string;
+    readonly detail: string;
+    readonly provider: ProviderErrorDetails | null;
+    /**
+     * How the run recovered from this failed attempt: by compacting, by
+     * retrying the step directly (a tool call cut off at the output limit),
+     * or by continuing a cut-off answer. Null for a failure that ended it.
+     */
+    readonly recovery: FailureRecovery | null;
+  } | null;
+}
+
+function failureRecovery(value: unknown): FailureRecovery | null {
+  return value === "compaction" || value === "retry" || value === "continue"
+    ? value
+    : null;
 }
 
 export interface ToolCallMeta {
@@ -279,10 +305,21 @@ export function isCompactionTurnEntry(entry: AgentEntrySchema): boolean {
  *
  * After an automatic compaction the backend appends a copy of the person's
  * waiting message and of the page context, so the model sees them after the
- * boundary. The original stays where it was; the reading view shows it once.
+ * boundary. A compaction in the middle of a turn (the context overflowed, or
+ * the model spent its output on reasoning) also copies that turn's steps and
+ * tool results, and the record of each provider failure. The original stays
+ * where it was; the reading view shows it once.
  */
+const CARRIED_KINDS = new Set([
+  "pi.user",
+  "pi.page-context",
+  "pi.assistant",
+  "pi.tool-result",
+  "ui.notice",
+]);
+
 export function carriedFromEntryId(entry: AgentEntrySchema): number | null {
-  if (entry.kind !== "pi.user" && entry.kind !== "pi.page-context") {
+  if (!CARRIED_KINDS.has(entry.kind)) {
     return null;
   }
   return numberValue(asRecord(entry.data)?.carried_from_entry_id);
@@ -380,15 +417,40 @@ export function readAssistantMeta(entry: AgentEntrySchema): AssistantMeta {
     reasoningTruncated: data?.reasoning_truncated === true,
     reasoningChars: numberValue(data?.reasoning_chars),
     reasoningMs: numberValue(data?.reasoning_ms),
+    truncated: data?.truncated === true,
     error: errorRecord
       ? {
           code: stringValue(errorRecord.code) ?? "agent_error",
           detail:
             stringValue(errorRecord.detail) ??
             translate(getActiveLocale(), "chat.assistant.errorFallback"),
+          provider: readProviderErrorDetails(errorRecord.provider),
+          recovery: failureRecovery(data?.recovery),
         }
       : null,
   };
+}
+
+/**
+ * The ids of cut-off answers that a later assistant entry continues.
+ *
+ * The continuation stores the id of the answer it continues in
+ * `continued_from_entry_id`, so this reads stored data, never position.
+ */
+export function continuedEntryIds(
+  entries: readonly AgentEntrySchema[],
+): ReadonlySet<number> {
+  const ids = new Set<number>();
+  for (const entry of entries) {
+    if (entry.kind !== "pi.assistant") {
+      continue;
+    }
+    const from = numberValue(asRecord(entry.data)?.continued_from_entry_id);
+    if (from !== null) {
+      ids.add(from);
+    }
+  }
+  return ids;
 }
 
 export function readToolResultCallId(entry: AgentEntrySchema): string | null {
@@ -443,6 +505,8 @@ export interface RetryState {
   readonly errorCode: string | null;
   readonly errorDetail: string | null;
   readonly reason: RetryReason | null;
+  /** The provider's own error behind a failed step, when one was stored. */
+  readonly provider?: ProviderErrorDetails | null;
 }
 
 // Mirrors the backend's retryable finish reasons.
@@ -522,6 +586,7 @@ function assistantRetryState(
     retryable: true,
     lastUserText,
     errorCode: meta.error?.code ?? null,
+    provider: meta.error?.provider ?? null,
     errorDetail:
       meta.error?.detail ??
       (meta.finishReason
@@ -600,9 +665,12 @@ export function readRetryState(
   // Retry re-runs the last real message run: compaction turns, context
   // boundaries, and carried copies never decide what is retryable, and a
   // compaction step never counts as the answer to the person's message.
+  // Notices (such as the provider-failure note written after a final
+  // failure) are quiet asides, so the failure before them keeps its retry.
   const entries = allEntries.filter(
     (entry) =>
       entry.kind !== "pi.compaction" &&
+      entry.kind !== "ui.notice" &&
       !isCompactionTurnEntry(entry) &&
       !isCarriedCopy(entry),
   );
@@ -761,6 +829,46 @@ export function resourceHref(resource: ResourceMeta): string | null {
     });
   }
   return memoryReaderUrl(resource.resourceId, resource.memorySubject ?? "user");
+}
+
+/** What the run did after a provider failure that a notice records. */
+export type ProviderFailureAction = FailureRecovery | "stopped";
+
+/**
+ * A permanent `ui.notice` written after a provider failure. Its model-visible
+ * message is for the model only; the reading view renders these fields.
+ */
+export interface ProviderFailureNotice {
+  readonly category: string;
+  readonly endpoint: string | null;
+  readonly model: string | null;
+  readonly statusCode: number | null;
+  readonly errorCode: string | null;
+  readonly message: string | null;
+  /** Null when the notice does not say (an unknown or missing action). */
+  readonly action: ProviderFailureAction | null;
+}
+
+export function readProviderFailureNotice(
+  entry: AgentEntrySchema,
+): ProviderFailureNotice | null {
+  if (entry.kind !== "ui.notice") {
+    return null;
+  }
+  const data = asRecord(entry.data);
+  if (data?.reason !== "provider_failure") {
+    return null;
+  }
+  const action = data.action === "stopped" ? "stopped" : failureRecovery(data.action);
+  return {
+    category: stringValue(data.category) ?? "provider_error",
+    endpoint: stringValue(data.endpoint),
+    model: stringValue(data.model),
+    statusCode: numberValue(data.status_code),
+    errorCode: stringValue(data.error_code),
+    message: stringValue(data.message),
+    action,
+  };
 }
 
 export function noticeText(

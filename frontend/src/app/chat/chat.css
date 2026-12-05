@@ -994,7 +994,9 @@
   border-radius: 4px;
 }
 
-.chat-turn__error strong {
+/* Only a raw machine code keeps the small mono style. */
+.chat-turn__error strong:not(.chat-failure__title),
+.chat-failure__code {
   font-family: var(--mono-font-mono);
   font-size: 9px;
   letter-spacing: 0.06em;
@@ -1006,6 +1008,56 @@
   color: var(--mono-l2);
   font-size: 11px;
   line-height: 1.5;
+}
+
+.chat-failure {
+  min-width: 0;
+  flex: 1;
+}
+
+/* A failure headline is a sentence: body size, normal case, and a line height
+   that leaves room for CJK glyphs. */
+.chat-failure__title {
+  display: block;
+  color: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: normal;
+  line-height: 1.6;
+  text-transform: none;
+}
+
+.chat-turn__error .chat-failure__line,
+.chat-retry__copy .chat-failure__line {
+  margin-top: 2px;
+  color: var(--mono-l2);
+  font-size: 12.5px;
+  letter-spacing: normal;
+  line-height: 1.7;
+  text-transform: none;
+}
+
+/* A failed attempt the run recovered from: neutral, not an alarm. */
+.chat-turn__error--recovered {
+  color: var(--mono-ink);
+  background: var(--mono-card-bg);
+  border-color: var(--mono-grid);
+}
+
+.chat-turn__error--recovered > .icon {
+  color: var(--mono-muted);
+}
+
+/* An answer cut off at the output limit: an honest note, no error styling. */
+.chat-turn__truncated {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 4px 0 0;
+  color: var(--mono-muted);
+  font-size: 11.5px;
+  line-height: 1.6;
 }
 
 .chat-turn__usage {
@@ -5152,4 +5204,69 @@ ul.chat-memory-step__ids {
   .compaction-card .chat-pulse {
     animation: none;
   }
+}
+
+.chat-retry__copy .chat-failure__title {
+  line-height: 1.5;
+}
+
+/* The provider's own error behind a failed or retried step. Long messages
+   and request ids wrap anywhere so a 390 px column never overflows. */
+.chat-provider-error {
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 8px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.chat-provider-error summary {
+  cursor: pointer;
+  color: var(--mono-muted);
+}
+
+.chat-provider-error__server {
+  margin: 4px 0;
+}
+
+.chat-provider-error dl {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 0.125rem 0.75rem;
+  margin: 4px 0 0;
+}
+
+.chat-provider-error__attempt {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 0.7px dashed var(--mono-grid);
+}
+
+.chat-provider-error__attempt-title {
+  margin: 0;
+  color: var(--mono-muted);
+  font-weight: 600;
+}
+
+.chat-notice__body {
+  min-width: 0;
+  flex: 1;
+}
+
+.chat-provider-error dl > div {
+  display: contents;
+}
+
+.chat-provider-error dt {
+  color: var(--mono-muted);
+}
+
+.chat-provider-error dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--mono-font-mono);
+}
+
+.chat-turn__retrying {
+  margin: 8px 0;
 }

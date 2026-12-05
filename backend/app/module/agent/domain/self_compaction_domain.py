@@ -26,6 +26,7 @@ from app.module.agent.domain.agent_domain import (
     KIND_ASSISTANT,
     KIND_COMPACTION,
     KIND_COMPACTION_REQUEST,
+    KIND_NOTICE,
     KIND_TOOL_RESULT,
     KIND_USER,
     MIN_COMPACTION_DISPLAY_SUMMARY_CHARS,
@@ -203,6 +204,14 @@ _PENDING_TURN = (
     "it, and you will answer it then.\n"
     "\n"
 )
+_THINKING_TEXT = (
+    "Your previous step was cut off: it spent its whole output budget on "
+    "reasoning and wrote no answer and no tool call. Its unfinished thinking is "
+    "below{trimmed}. It is your own work, not the person's words. Distill it "
+    "into the note: conclusions reached, facts found with their sources, the "
+    "plan, and the next concrete step, so the step can continue without "
+    "thinking it all through again."
+)
 _RETRY_TEXT = (
     "Your previous reply was not a usable handoff note ({reason}). Reply now with "
     "the handoff note itself, as plain text without tool calls, in the six "
@@ -234,12 +243,19 @@ def render_compaction_request(
     tool_steps: int = SELF_COMPACTION_MAX_TOOL_STEPS,
     pending_user_turn: bool,
     attempt: int = 1,
+    unfinished_reasoning: str | None = None,
+    provider_notice: str | None = None,
 ) -> str:
     """Return the provider text of one compaction request (strict XML).
 
     ``pending_user_turn`` says that the person's latest message has not been
     answered yet; the agent is told to leave it for after the handoff.
     ``max_tokens`` is the output budget of the reply that holds the note.
+    ``unfinished_reasoning`` (already trimmed to its latest part) is the
+    agent's cut-off thinking from the last step, appended as a labelled
+    ``<unfinished_thinking>`` block for the note to distill.
+    ``provider_notice`` (a ``<provider_error>`` element) is the provider
+    error that made the context not fit; the agent reads it as it is.
     """
     body = (
         _REQUEST_TEXT.replace("{pending}", _PENDING_TURN if pending_user_turn else "")
@@ -255,7 +271,33 @@ def render_compaction_request(
         "output_tokens_max": max_tokens,
         "tool_steps_max": tool_steps,
     }
-    return f"<compaction_request{attributes(values)}>{xml_text(body)}</compaction_request>"
+    thinking = ""
+    if unfinished_reasoning:
+        trimmed = unfinished_reasoning.startswith(_TRIMMED_PREFIX)
+        intro = _THINKING_TEXT.replace(
+            "{trimmed}", " (only its latest part; the start was trimmed)" if trimmed else ""
+        )
+        thinking = (
+            f"\n\n{xml_text(intro)}\n<unfinished_thinking"
+            f"{attributes({'chars': len(unfinished_reasoning), 'trimmed': trimmed})}>"
+            f"{xml_text(unfinished_reasoning)}</unfinished_thinking>"
+        )
+    error = f"\n\n{provider_notice}" if provider_notice else ""
+    return (
+        f"<compaction_request{attributes(values)}>{xml_text(body)}{error}{thinking}"
+        "</compaction_request>"
+    )
+
+
+_TRIMMED_PREFIX = "[… "
+
+
+def latest_part(text: str, max_chars: int) -> str:
+    """Return the latest ``max_chars`` of ``text``, marking what was trimmed."""
+    if len(text) <= max_chars:
+        return text
+    kept = text[-max(1, max_chars) :]
+    return f"{_TRIMMED_PREFIX}{len(text) - len(kept)} earlier characters trimmed …]\n{kept}"
 
 
 def render_compaction_retry(reason: str) -> str:
@@ -411,6 +453,49 @@ def carried_user_draft(entry: TranscriptEntry) -> EntryDraft:
     )
 
 
+def carried_turn_drafts(
+    entries: Sequence[TranscriptEntry],
+    pending_entry_id: int,
+) -> list[EntryDraft]:
+    """Copy the running turn's steps and tool results past a boundary.
+
+    Used by the safety-net compaction after a provider rejected the context as
+    too long: every assistant step and tool result after the person's waiting
+    message (``pending_entry_id``) follows the boundary in order, so nothing
+    the turn already did is lost, and so does the permanent record of each
+    provider failure. Compaction-turn entries, failed replies, and other
+    notices are not copied. A copy keeps its messages (and so its
+    tool-call ids) and its data without the usage, which the original already
+    counted, and names its original in ``carried_from_entry_id``.
+    """
+    drafts: list[EntryDraft] = []
+    for entry in sorted(entries, key=lambda item: item.id):
+        if entry.id <= pending_entry_id or is_compaction_turn_entry(entry):
+            continue
+        if entry.kind == KIND_NOTICE:
+            # The permanent record of a provider failure stays in context.
+            notice = entry.data if isinstance(entry.data, Mapping) else {}
+            if notice.get("reason") != "provider_failure" or not entry.messages:
+                continue
+        elif entry.kind not in {KIND_ASSISTANT, KIND_TOOL_RESULT}:
+            continue
+        data = dict(entry.data) if isinstance(entry.data, Mapping) else {}
+        finish = str(data.get("finish_reason") or "").lower()
+        if entry.kind == KIND_ASSISTANT and (finish in ERROR_FINISH_REASONS or data.get("error")):
+            continue
+        data.pop("usage", None)
+        original = data.get(CARRIED_FROM_KEY)
+        data[CARRIED_FROM_KEY] = original if isinstance(original, int) else entry.id
+        drafts.append(
+            EntryDraft(
+                kind=entry.kind,
+                messages=[dict(message) for message in entry.messages],
+                data=data,
+            )
+        )
+    return drafts
+
+
 def is_compaction_turn_entry(entry: TranscriptEntry) -> bool:
     """Return whether an entry belongs to a compaction turn (not the boundary)."""
     if entry.kind == KIND_COMPACTION_REQUEST:
@@ -427,6 +512,7 @@ def fallback_summary(
     reason: str,
     previous_chars: int,
     recent_chars: int,
+    unfinished_reasoning: str | None = None,
 ) -> str:
     """Return the no-model summary: the previous summary and the recent turns.
 
@@ -447,15 +533,22 @@ def fallback_summary(
         clip(previous_summary_text(previous).strip(), previous_chars) if previous else ""
     )
     lines = recent_turn_lines(recent, recent_chars)
-    return "\n".join(
-        [
-            _FALLBACK_HEAD.replace("{reason}", reason),
-            "## Previous summary",
-            previous_text or "- none",
-            "## Most recent turns",
-            lines or "- none",
-        ]
-    )
+    parts = [
+        _FALLBACK_HEAD.replace("{reason}", reason),
+        "## Previous summary",
+        previous_text or "- none",
+        "## Most recent turns",
+        lines or "- none",
+    ]
+    if unfinished_reasoning:
+        # The cut-off thinking of the last step, quoted (latest part).
+        parts.extend(
+            [
+                "## Unfinished thinking of the last step (cut off at the output limit)",
+                latest_part(unfinished_reasoning, previous_chars),
+            ]
+        )
+    return "\n".join(parts)
 
 
 def compaction_turn_counts(entries: Sequence[TranscriptEntry], run_key: str) -> dict[str, int]:
@@ -501,6 +594,7 @@ __all__ = [
     "SELF_COMPACTION_PROMPT_VERSION",
     "SELF_COMPACTION_TIMEOUT_SECONDS",
     "CompactionNoteBudget",
+    "carried_turn_drafts",
     "carried_user_draft",
     "compaction_note_budget",
     "compaction_turn_counts",
@@ -510,6 +604,7 @@ __all__ = [
     "is_carried_copy",
     "is_compaction_turn_entry",
     "is_usable_handoff",
+    "latest_part",
     "min_new_context_tokens",
     "render_compaction_request",
     "render_compaction_retry",

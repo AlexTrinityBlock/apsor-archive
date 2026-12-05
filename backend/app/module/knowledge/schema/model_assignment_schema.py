@@ -37,10 +37,9 @@ class ModelAssignmentUpdateSchema(BaseModel):
     ``aux_provider_config_id`` makes the auxiliary slot inherit the primary
     endpoint; a NULL backup means "no backup", except that while the auxiliary
     slot inherits, a NULL ``aux_backup_provider_config_id`` inherits the
-    primary backup. Budget ranges match the database CHECKs. The cross-field
-    rule ``compaction_threshold_tokens < context_window_tokens`` is enforced by
-    the service so a violation keeps the documented ``422
-    invalid_model_assignment`` code instead of the request-validation ``400``.
+    primary backup. ``compaction_threshold_tokens`` (the account's one
+    total-context limit; NULL inherits the global value) matches the database
+    CHECK.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -49,7 +48,6 @@ class ModelAssignmentUpdateSchema(BaseModel):
     aux_provider_config_id: int | None = Field(default=None, gt=0)
     chat_backup_provider_config_id: int | None = Field(default=None, gt=0)
     aux_backup_provider_config_id: int | None = Field(default=None, gt=0)
-    context_window_tokens: int | None = Field(default=None, ge=8_000, le=2_000_000)
     compaction_threshold_tokens: int | None = Field(
         default=None,
         ge=1_000,
@@ -76,7 +74,6 @@ class ModelAssignmentSchema(BaseModel):
     aux_backup_provider_config_id: int | None
     aux_inherited: bool
     aux_backup_inherited: bool
-    chat_context_window_tokens: int | None
     chat_compaction_threshold_tokens: int | None
     chat_provider_label: str | None
     aux_provider_label: str | None
@@ -94,7 +91,6 @@ class ModelAssignmentSchema(BaseModel):
     effective_aux_model: str | None
     effective_aux_provider: str
     effective_aux_effort: str | None
-    effective_context_window_tokens: int | None
     effective_compaction_threshold_tokens: int | None
     chat_tier: str | None
     aux_tier: str | None

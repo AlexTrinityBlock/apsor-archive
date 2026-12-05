@@ -4,7 +4,6 @@ import asyncio
 import itertools
 import json
 import logging
-import math
 import re
 import time
 from collections.abc import AsyncIterator, Mapping, Sequence
@@ -28,7 +27,6 @@ from app.module.agent.domain.agent_domain import (
     KIND_NOTICE,
     KIND_PAGE_CONTEXT,
     KIND_RESET,
-    KIND_SYSTEM,
     KIND_TOOL_RESULT,
     KIND_USER,
     MAX_ASSISTANT_REASONING_CHARS,
@@ -57,24 +55,24 @@ from app.module.agent.domain.agent_status_domain import (
     WithheldTool,
     relationship_status,
     render_agent_status,
-    render_context_overflow_notice,
+    render_continuation_notice,
     render_invalid_arguments_notice,
-    render_output_limit_notice,
+    render_recovery_notice,
     render_tool_status,
+    render_truncated_call_notice,
     unavailable_tool_names_attribute,
 )
 from app.module.agent.domain.compaction_domain import (
-    active_context_entries,
     build_compaction_draft,
     compactable_context_entries,
     estimate_context_tokens,
     estimate_provider_context_tokens,
-    render_compaction_prompt,
 )
 from app.module.agent.domain.compaction_summary_domain import (
     FALLBACK_EMPTY,
     FALLBACK_NOT_CONFIGURED,
     FALLBACK_NOTHING_TO_SUMMARIZE,
+    FALLBACK_OUTPUT_LIMIT,
     FALLBACK_PROVIDER_ERROR,
     FALLBACK_QUOTA,
     FALLBACK_STOPPED,
@@ -108,7 +106,24 @@ from app.module.agent.domain.context_domain import (
     prefix_hash,
     render_tool_result,
 )
+from app.module.agent.domain.context_fit_domain import (
+    MIN_FITTED_CHARS,
+    fit_drafts,
+    fit_transcript,
+    sent_chars,
+)
 from app.module.agent.domain.plot_spec_domain import PlotLimits
+from app.module.agent.domain.provider_failure_domain import (
+    CODE_CONTEXT_TOO_LONG,
+    CODE_OUTPUT_LIMIT,
+    failure_code,
+    is_transient,
+    provider_error_details,
+    redact,
+    render_failure_record,
+    render_provider_error_notice,
+    retry_delay,
+)
 from app.module.agent.domain.self_compaction_domain import (
     CARRIED_FROM_KEY,
     COMPACTION_RUN_KEY,
@@ -121,6 +136,7 @@ from app.module.agent.domain.self_compaction_domain import (
     SELF_COMPACTION_MAX_TOOL_STEPS,
     SELF_COMPACTION_PROMPT_VERSION,
     SELF_COMPACTION_TIMEOUT_SECONDS,
+    carried_turn_drafts,
     carried_user_draft,
     compaction_note_budget,
     compaction_turn_counts,
@@ -129,6 +145,7 @@ from app.module.agent.domain.self_compaction_domain import (
     handoff_failure,
     is_carried_copy,
     is_compaction_turn_entry,
+    latest_part,
     min_new_context_tokens,
     render_compaction_request,
     render_compaction_retry,
@@ -149,7 +166,6 @@ from app.module.agent.domain.user_profile_domain import UserProfile
 from app.module.agent.domain.xml_domain import (
     attributes,
     clip,
-    clip_markup,
     clipped_text,
     xml_text,
 )
@@ -216,8 +232,20 @@ from app.module.agent.schema.agent_schema import (
 from app.module.agent.service.system_prompt_service import SystemPromptService
 from app.module.agent.service.tool_registry import AgentToolRegistry
 from app.module.knowledge.exception.domain_error import (
+    CATEGORY_AUTH_FAILED,
+    CATEGORY_EMPTY_RESPONSE,
+    CATEGORY_INSUFFICIENT_BALANCE,
+    CATEGORY_INVALID_REQUEST,
+    CATEGORY_MODEL_NOT_FOUND,
+    CATEGORY_NETWORK_ERROR,
+    CATEGORY_OVERLOADED,
+    CATEGORY_PERMISSION_DENIED,
+    CATEGORY_RATE_LIMITED,
+    CATEGORY_SERVER_ERROR,
+    CATEGORY_TIMEOUT,
     AiContextWindowError,
     AiNotConfiguredError,
+    AiOutputLimitError,
     AiProviderError,
 )
 from app.shared.time import utcnow
@@ -234,10 +262,13 @@ DUPLICATE_PLOT_STOP_TEXT = (
     "The chart is already visible in the chat, so I did not render another copy. "
     "If you want a different chart, describe it in your next message."
 )
-# A transient upstream outage is retried only when no text has reached the
-# client yet. Delays are deliberately short: the durable run is still
-# retryable from the UI after these automatic attempts are exhausted.
-_PROVIDER_RETRY_DELAYS_SECONDS = (1.0, 3.0)
+# A transient upstream failure (transport error, 5xx, timeout, empty reply) is
+# retried automatically, also after output began to stream: the partial step
+# was never stored, and a ``step_retry`` event tells the client to discard it.
+# Only a transient category (rate limit, overload, server error, timeout,
+# network) is retried: up to three retries, one second apart (or the provider's
+# Retry-After, up to a few seconds), then the honest failure.
+_PROVIDER_MAX_RETRIES = 3
 # Two rejected tool calls in a row get an actionable retry notice; a third one
 # switches the next provider call to text-only so the run cannot burn its whole
 # step budget on the same invalid arguments. Any other tool outcome resets the
@@ -245,16 +276,6 @@ _PROVIDER_RETRY_DELAYS_SECONDS = (1.0, 3.0)
 _INVALID_ARGUMENT_ERROR_CODES = frozenset({"invalid_tool_arguments"})
 _INVALID_ARGUMENTS_NOTICE_THRESHOLD = 2
 _INVALID_ARGUMENTS_TEXT_ONLY_THRESHOLD = 3
-# The local context-budget ladder. Each tool-result pass clips a body to the
-# next cap and re-estimates; the current user message is only touched after
-# page context is gone and tool results are as small as this ladder allows.
-_TOOL_RESULT_BODY_CAPS = (8_000, 2_000, 500)
-# Extra passes that shrink a truncated user message until the request fits.
-_USER_TRUNCATION_REFITS = 3
-_FORCED_COMPACTION_BUDGET_RATIO = 0.6
-_USER_MESSAGE_HEAD_RATIO = 0.6
-_IMAGE_OMITTED_TEXT = "[image omitted: context budget]"
-_ATTACHMENT_PART_TYPES = frozenset({"image", "image_url", "document", "input_file"})
 # ``context_used`` renders its own estimate, so the trailing status block needs
 # a bounded fixed-point pass. The digits settle after at most one change.
 _AGENT_STATUS_ESTIMATE_ATTEMPTS = 3
@@ -312,6 +333,8 @@ class _CompletionOutcome:
     # span; text, a result, or an error closes it.
     reasoning_ms: int = 0
     reasoning_since: float | None = None
+    # Provider attempts made for this step (automatic retries included).
+    attempts: int = 1
 
     def open_reasoning(self) -> None:
         if self.reasoning_since is None:
@@ -322,31 +345,6 @@ class _CompletionOutcome:
             elapsed = time.monotonic() - self.reasoning_since
             self.reasoning_ms += max(0, int(elapsed * 1000))
             self.reasoning_since = None
-
-
-@dataclass
-class _BudgetStats:
-    """What the local overflow ladder removed from one outbound request."""
-
-    dropped_messages: int = 0
-    dropped_page_contexts: int = 0
-    clipped_tool_results: int = 0
-    truncated_user_chars: int = 0
-    truncated_attachments: int = 0
-
-    def as_dict(self) -> dict[str, int]:
-        """Return the stable notice payload keys from design §6.4."""
-        return {
-            "dropped_messages": self.dropped_messages,
-            "dropped_page_contexts": self.dropped_page_contexts,
-            "clipped_tool_results": self.clipped_tool_results,
-            "truncated_user_chars": self.truncated_user_chars,
-            "truncated_attachments": self.truncated_attachments,
-        }
-
-    def lost_input(self) -> bool:
-        """Return whether any provider input was removed or shortened."""
-        return any(self.as_dict().values())
 
 
 class AgentService:
@@ -389,8 +387,11 @@ class AgentService:
         tool_images: ToolImageServiceProtocol | None = None,
         vision_override: bool | None = None,
         compaction_timeout_seconds: float = SELF_COMPACTION_TIMEOUT_SECONDS,
+        endpoint_label: str = "",
     ) -> None:
         self.repository = repository
+        # The assigned endpoint's display label, named in failure details.
+        self.endpoint_label = endpoint_label
         # The whole compaction turn (both attempts) must finish by then; the
         # deadline is checked between its steps.
         self.compaction_timeout_seconds = compaction_timeout_seconds
@@ -453,12 +454,6 @@ class AgentService:
         self._model_plan = model_plan
         self._model_status = model_status
         self._escalations = 0
-        self._budget_notice_emitted = False
-        # The largest prompt size the provider has actually reported for the
-        # current context segment. Local character estimation can undercount
-        # CJK-heavy requests, so this floor is the second opinion that cannot be
-        # ignored once a real response reports it.
-        self._prompt_token_floor = 0
 
     async def _complete_run(
         self,
@@ -1070,7 +1065,6 @@ class AgentService:
         try:
             self._companion_turn = _companion_turn(turn)
             self._companion_active = await self._current_companion_active(conversation_id)
-            self._reset_provider_prompt_floor()
             yield AgentStreamEvent(
                 "run_start",
                 {
@@ -1268,27 +1262,20 @@ class AgentService:
         conversation_id: int,
         run_id: int,
         last_entry_id: int,
-        last_compaction_entry_id: int | None,
-    ) -> tuple[ProviderContext, int, int | None]:
-        """Build and fit the outbound context before a provider call.
+    ) -> ProviderContext:
+        """Build the outbound context before a provider call.
 
-        Compaction itself runs before this, as the agent's own compaction turn
-        (``_self_compaction``). The message ladder runs after the context is
-        rebuilt and never raises a local context-limit error.
+        The context is sent as built. The only total-context control is the
+        compaction trigger (``_self_compaction_due``) that runs before this,
+        plus the one safety-net compaction after a provider rejects a request
+        as too long; nothing is clipped or dropped per request.
         """
         context = await self._context(
             conversation_id,
             last_entry_id,
             keep_plot_run_id=run_id,
         )
-        context = await self._offered_tools_only(context, run_id)
-        return await self._enforce_context_budget(
-            context,
-            conversation_id=conversation_id,
-            run_id=run_id,
-            last_entry_id=last_entry_id,
-            last_compaction_entry_id=last_compaction_entry_id,
-        )
+        return await self._offered_tools_only(context, run_id)
 
     async def _unavailable_tool_reasons(self, run_id: int) -> dict[str, str]:
         """Return the web tools this account cannot use and why, once per run.
@@ -1407,146 +1394,6 @@ class AgentService:
             cache_prefix_hash=prefix_hash(context.system_message, offered),
         )
 
-    async def _enforce_context_budget(
-        self,
-        context: ProviderContext,
-        *,
-        conversation_id: int,
-        run_id: int,
-        last_entry_id: int,
-        last_compaction_entry_id: int | None,
-    ) -> tuple[ProviderContext, int, int | None]:
-        """Run the no-error overflow ladder for one outbound request.
-
-        Order is fixed: forced compaction at 60% of the budget, page-context
-        drop, tool-result clipping oldest-first, then outbound truncation of the
-        current user message. The stored transcript is never modified; one
-        ``ui.notice`` per run records what the model did not see.
-
-        The entry check uses ``max(character estimate, reported prompt tokens)``
-        so a provider-reported overshoot makes the next step compact or clip
-        instead of repeating it. A forced compaction replaces the earlier
-        transcript with a summary, so it starts a new estimate segment and the
-        old floor is cleared. The stored transcript is unchanged.
-        """
-        budget = self.config.context_window_tokens
-        chars_per_token = self._chars_per_token()
-        if self._context_token_estimate(context) <= budget:
-            return context, last_entry_id, last_compaction_entry_id
-        target_tokens = max(1, math.floor(budget * _FORCED_COMPACTION_BUDGET_RATIO))
-        forced = await self._forced_compaction_context(
-            conversation_id,
-            last_entry_id,
-            target_tokens=target_tokens,
-            keep_plot_run_id=run_id,
-        )
-        floor_tokens = self._prompt_token_floor
-        if forced is not None:
-            context = forced
-            self._reset_provider_prompt_floor()
-            floor_tokens = 0
-        fitted, stats = _fit_provider_context(
-            context,
-            budget_tokens=budget,
-            chars_per_token=chars_per_token,
-            floor_tokens=floor_tokens,
-        )
-        if stats.lost_input() and not self._budget_notice_emitted:
-            notice = EntryDraft(
-                kind=KIND_NOTICE,
-                messages=[],
-                data={
-                    "reason": "context_budget_truncated",
-                    "budget_tokens": budget,
-                    **stats.as_dict(),
-                },
-            )
-            entries = await self.repository.append_tool_results(
-                conversation_id=conversation_id,
-                run_id=run_id,
-                drafts=[notice],
-                now=utcnow(),
-            )
-            if entries:
-                last_entry_id = entries[-1].id
-            self._budget_notice_emitted = True
-            logger.info(
-                "agent context budget applied conversation_id=%s run_id=%s "
-                "budget_tokens=%d dropped_messages=%d dropped_page_contexts=%d "
-                "clipped_tool_results=%d truncated_user_chars=%d "
-                "truncated_attachments=%d",
-                conversation_id,
-                run_id,
-                budget,
-                stats.dropped_messages,
-                stats.dropped_page_contexts,
-                stats.clipped_tool_results,
-                stats.truncated_user_chars,
-                stats.truncated_attachments,
-            )
-        return fitted, last_entry_id, last_compaction_entry_id
-
-    async def _forced_compaction_context(
-        self,
-        conversation_id: int,
-        last_entry_id: int,
-        *,
-        target_tokens: int,
-        keep_plot_run_id: int | None,
-    ) -> ProviderContext | None:
-        """Summarize the history before the current user into the outbound copy.
-
-        The overflow backstop is intentionally ephemeral: it re-projects the
-        request as "compaction summary + current user + anything after it" but
-        appends no boundary. The current turn's input therefore stays complete
-        in the outbound copy until the message ladder decides whether it must be
-        truncated, and the stored transcript is never rewritten. Persisted
-        compaction (threshold and provider-overflow) is still handled by
-        ``_compact_active_context``.
-        """
-        transcript = await self._load_transcript(conversation_id, last_entry_id)
-        active = active_context_entries(transcript)
-        current_user_index = next(
-            (
-                index
-                for index in range(len(active) - 1, -1, -1)
-                if active[index].kind == KIND_USER
-            ),
-            None,
-        )
-        if current_user_index is None:
-            return None
-        earlier = active[:current_user_index]
-        if not compactable_context_entries(earlier):
-            return None
-        current_user_id = active[current_user_index].id
-        draft = self._compaction_draft(
-            earlier,
-            reason="forced_context_budget",
-            auto=True,
-            target_tokens=target_tokens,
-            # Earlier requests reach back past older compaction boundaries; the
-            # current request follows the summary in full.
-            request_log=[entry for entry in transcript if entry.id < current_user_id],
-        )
-        system_entries = [
-            entry for entry in transcript if entry.kind == KIND_SYSTEM
-        ]
-        tail = [*system_entries, *active[current_user_index:]]
-        enriched = await self._enrich_transcript(tail)
-        # The tail may have lost a handoff, so who said each reply (and
-        # whether replies are wrapped) comes from the whole transcript.
-        tail_context = build_context(
-            enriched,
-            keep_plot_run_id=keep_plot_run_id,
-            speaker_log=transcript,
-        )
-        compaction_messages = [dict(message) for message in draft.messages]
-        return replace(
-            tail_context,
-            messages=[*compaction_messages, *tail_context.messages],
-        )
-
     def _agent_compaction_draft(
         self,
         transcript: Sequence[TranscriptEntry],
@@ -1601,6 +1448,7 @@ class AgentService:
         auto: bool,
         failure: str,
         meta: Mapping[str, Any] | None = None,
+        unfinished_reasoning: str | None = None,
     ) -> EntryDraft:
         """Build a boundary without any model: previous summary + recent turns.
 
@@ -1616,6 +1464,7 @@ class AgentService:
             reason=failure,
             previous_chars=self.config.compaction_display_summary_chars,
             recent_chars=self.config.max_compaction_summary_chars,
+            unfinished_reasoning=unfinished_reasoning,
         )
         previous = _previous_compaction(active)
         draft = build_compaction_draft(
@@ -1638,142 +1487,214 @@ class AgentService:
         )
         return _with_carried_attachments(draft, transcript)
 
-    def _compaction_draft(
-        self,
-        transcript: Sequence[TranscriptEntry],
-        *,
-        reason: str,
-        auto: bool,
-        target_tokens: int | None = None,
-        request_log: Sequence[TranscriptEntry] | None = None,
-    ) -> EntryDraft:
-        """Build one compaction entry, rendering the prompt only when forced.
-
-        Threshold, manual, and provider-overflow compaction render no template.
-        Overflow-forced compaction additionally renders the
-        operator's template and states the output cap it derived, because that
-        entry is the one created to protect the budget.
-        """
-        if target_tokens is None:
-            return build_compaction_draft(
-                transcript,
-                reason=reason,
-                auto=auto,
-                max_summary_chars=self.config.max_compaction_summary_chars,
-                max_last_user_chars=self.config.max_compaction_last_user_chars,
-                max_requests_chars=self.config.max_compaction_requests_chars,
-                request_log=request_log,
-            )
-        chars_per_token = self._chars_per_token()
-        draft = build_compaction_draft(
-            transcript,
-            reason=reason,
-            auto=auto,
-            max_summary_chars=self.config.max_compaction_summary_chars,
-            max_last_user_chars=self.config.max_compaction_last_user_chars,
-            max_requests_chars=self.config.max_compaction_requests_chars,
-            target_tokens=target_tokens,
-            chars_per_token=chars_per_token,
-            request_log=request_log,
-        )
-        rendered = render_compaction_prompt(
-            self.config.compaction_prompt,
-            max_output_tokens=self.config.compaction_max_output_tokens,
-            chars_per_token=chars_per_token,
-            max_last_user_chars=self.config.max_compaction_last_user_chars,
-        )
-        content = draft.messages[0]["content"] if draft.messages else ""
-        return replace(
-            draft,
-            messages=[{"role": "user", "content": f"{rendered}\n\n{content}"}],
-        )
-
     def _chars_per_token(self) -> float:
         """Return the current model's catalog density (2.3 when unknown)."""
         return chars_per_token_for(self._current_model)
 
-    def _note_provider_prompt_tokens(self, usage: Mapping[str, int]) -> None:
-        """Remember the prompt size a successful provider call reported.
-
-        The local estimate is character-based and necessarily approximate. Once
-        a real response says the prompt was larger, the next budget check must
-        treat that figure as a floor so an overshoot cannot be silently
-        repeated. Only integers are trusted; a missing or zero value changes
-        nothing.
-        """
-        prompt_tokens = usage.get("prompt_tokens", 0)
-        if isinstance(prompt_tokens, int) and not isinstance(prompt_tokens, bool):
-            if prompt_tokens > self._prompt_token_floor:
-                self._prompt_token_floor = prompt_tokens
-
-    def _reset_provider_prompt_floor(self) -> None:
-        """Forget a reported prompt size when a compaction starts a new segment.
-
-        A compacted request no longer replays the old transcript, so its prompt
-        size stops describing the new context. Keeping the floor would clip the
-        fresh summary and user input against a request the provider will never
-        see again.
-        """
-        self._prompt_token_floor = 0
-
-    def _context_token_estimate(self, context: ProviderContext) -> int:
-        """Return the conservative request estimate including the provider floor.
-
-        ``max(character estimate, reported prompt tokens)`` is the value every
-        budget decision uses. The character estimate stays the primary signal
-        for a new segment; the floor only wins when a provider has already
-        reported a larger request than the local ratio predicted.
-        """
-        return max(
-            estimate_provider_context_tokens(
-                context,
-                strip_image_data=True,
-                chars_per_token=self._chars_per_token(),
-            ),
-            self._prompt_token_floor,
-        )
-
-    async def _compact_active_context(
+    async def _append_cut_off_call(
         self,
-        conversation_id: int,
-        run_id: int,
+        turn: AgentTurnState,
         last_entry_id: int,
-        *,
-        reason: str,
-    ) -> tuple[ProviderContext, int] | None:
-        """Append a no-model compaction boundary after a provider overflow.
+        result: ChatResult,
+        call: ChatToolCall,
+        step: int,
+    ) -> "_StoredFailure":
+        """Store a step cut off inside a tool call's arguments, honestly.
 
-        The provider rejected the context as too long, so the agent cannot be
-        asked to write its own note in it; the boundary keeps the previous
-        summary and the most recent turns (``fallback``, ``too_long``).
+        The error entry keeps the raw details (finish reason, usage, endpoint
+        and model, the tool, and how many argument characters arrived), and a
+        permanent record tells the agent what failed; the returned notice
+        tells it how to make the call fit.
         """
-        transcript = await self._load_transcript(conversation_id, last_entry_id)
-        if not compactable_context_entries(transcript):
-            return None
-        draft = self._fallback_compaction_draft(
-            transcript,
-            reason=reason,
-            auto=True,
-            failure=FALLBACK_TOO_LONG,
+        argument_chars = len(call.raw_arguments or "")
+        details = provider_error_details(
+            AiOutputLimitError(),
+            endpoint=self.endpoint_label,
+            model=self._current_model,
+            attempt=1,
+            max_attempts=2,
+            finish_reason=result.finish_reason or "length",
+            tool=call.name,
+            argument_chars=argument_chars,
         )
-        entry = await self.repository.append_run_compaction(
-            conversation_id=conversation_id,
-            run_id=run_id,
-            draft=draft,
-            now=utcnow(),
+        detail = (
+            f"The reply was cut off at the output limit while writing the "
+            f"arguments of {call.name} ({argument_chars:,} characters received). "
+            "Nothing was run or written; the step is being tried again."
         )
-        # The persisted boundary starts a new context segment. The previous
-        # provider-reported prompt size described the hidden transcript, not the
-        # summary the next request will send.
-        self._reset_provider_prompt_floor()
-        return (
-            await self._context(
-                conversation_id,
-                entry.id,
-                keep_plot_run_id=run_id,
+        entry_id = await self._append_failure_assistant(
+            turn,
+            last_entry_id,
+            CODE_OUTPUT_LIMIT,
+            detail,
+            step,
+            usage=dict(result.usage) or None,
+            extra_data={"recovery": "retry"},
+            provider=details,
+        )
+        failed_event = _step_failed_event(entry_id, CODE_OUTPUT_LIMIT, detail, details, "retry")
+        last = await self._append_failure_record(turn, entry_id, details, action="retry")
+        return _StoredFailure(
+            last_entry_id=last,
+            details=details,
+            notice=(
+                f"{render_truncated_call_notice(call.name, argument_chars)}\n"
+                f"{render_provider_error_notice(details, retried=True)}"
             ),
-            entry.id,
+            failed_event=failed_event,
         )
+
+    async def _append_failure_record(
+        self,
+        turn: AgentTurnState,
+        last_entry_id: int,
+        details: Mapping[str, Any],
+        *,
+        action: str,
+    ) -> int:
+        """Append the permanent record of a failure that the agent keeps seeing.
+
+        A ``ui.notice`` whose one user-role message is ``<provider_failure>``:
+        failed assistant entries are left out of every later request, so this
+        record is what keeps the failure (category, endpoint and model,
+        status, provider code, redacted message, and what was done) in the
+        agent's context. It is appended, so earlier requests stay
+        byte-identical.
+        """
+        data: dict[str, Any] = {
+            "reason": "provider_failure",
+            "action": action,
+            **{
+                key: details[key]
+                for key in (
+                    "category",
+                    "endpoint",
+                    "model",
+                    "status_code",
+                    "error_code",
+                    "message",
+                    "tool",
+                )
+                if key in details
+            },
+        }
+        draft = EntryDraft(
+            kind=KIND_NOTICE,
+            messages=[
+                {"role": "user", "content": render_failure_record(details, action=action)}
+            ],
+            data=data,
+        )
+        try:
+            entries = await self.repository.append_tool_results(
+                conversation_id=turn.conversation.id,
+                run_id=turn.run.id,
+                drafts=[draft],
+                now=utcnow(),
+            )
+        except AgentRunNotActiveError:
+            return last_entry_id
+        return entries[-1].id if entries else last_entry_id
+
+    def _recovery_for(
+        self,
+        error: Exception,
+        *,
+        reasoning: str,
+        usage: dict[str, int],
+    ) -> "_Recovery":
+        """Describe a step that did not fit, for ``_recover_by_compaction``."""
+        output_limit = isinstance(error, AiOutputLimitError)
+        details = provider_error_details(
+            error,
+            endpoint=self.endpoint_label,
+            model=self._current_model,
+            attempt=1,
+            max_attempts=2,
+            finish_reason="length" if output_limit else None,
+        )
+        provider_notice = render_provider_error_notice(details, retried=True)
+        return _Recovery(
+            reason="output_limit" if output_limit else "provider_context_overflow",
+            error=error,
+            details=details,
+            provider_notice=provider_notice,
+            notice=f"{render_recovery_notice(details['category'])}\n{provider_notice}",
+            reasoning=reasoning if reasoning.strip() else None,
+            usage=dict(usage),
+        )
+
+    async def _recover_by_compaction(
+        self,
+        turn: AgentTurnState,
+        state: "_SelfCompactionState",
+        due: "_Recovery | None",
+        *,
+        step: int,
+    ) -> AsyncIterator[AgentStreamEvent]:
+        """The one recovery path for every case where the context did not fit.
+
+        ``due`` is ``None`` for the proactive compaction threshold. Otherwise
+        a step failed (the provider rejected the context as too long, or the
+        step used its whole output budget): an honest error entry with the
+        provider's redacted details is appended first, visible to the person,
+        and the compaction request carries the same details for the
+        librarian. Then the standard self-compaction runs; its input is the
+        current context plus this turn's progress, its request also carries
+        the step's cut-off thinking, and after a failure the turn's own steps
+        and tool results follow the boundary whole. The caller then retries
+        the step on the compacted context in the same run, once per step.
+        """
+        if due is not None:
+            code = failure_code(due.error)
+            detail = _recovered_detail(code)
+            entry_id = await self._append_failure_assistant(
+                turn,
+                state.last_entry_id,
+                code,
+                detail,
+                step,
+                usage=due.usage or None,
+                extra_data={"recovery": "compaction"},
+                provider=due.details,
+            )
+            yield _step_failed_event(entry_id, code, detail, due.details, "compaction")
+            state.last_entry_id = await self._append_failure_record(
+                turn, entry_id, due.details, action="compaction"
+            )
+            state.fit_chars = await self._recovery_fit_chars(turn, state, due)
+        async for event in self._self_compaction(
+            turn,
+            state,
+            reason=due.reason if due is not None else "auto_context_threshold",
+            auto=True,
+            pending_user_turn=True,
+            carry_turn=due is not None,
+            unfinished_reasoning=due.reasoning if due is not None else None,
+            provider_notice=due.provider_notice if due is not None else None,
+        ):
+            yield event
+
+    async def _recovery_fit_chars(
+        self,
+        turn: AgentTurnState,
+        state: "_SelfCompactionState",
+        due: "_Recovery",
+    ) -> int:
+        """The characters a recovery compaction's outbound context may use.
+
+        The compaction threshold, converted to characters; after the provider
+        rejected the context as too long, also at most three quarters of the
+        context it rejected, so the compaction request is always smaller.
+        """
+        threshold_chars = int(self.config.compaction_threshold_tokens * self._chars_per_token())
+        if not isinstance(due.error, AiContextWindowError):
+            return threshold_chars
+        transcript = await self._load_transcript(turn.conversation.id, state.last_entry_id)
+        # Only what the rejected request carried: the active segment without
+        # failed replies (the error entry just appended is one of those).
+        sent = sent_chars(transcript)
+        return max(MIN_FITTED_CHARS, min(threshold_chars, sent * 3 // 4))
 
     async def _self_compaction(
         self,
@@ -1784,6 +1705,9 @@ class AgentService:
         auto: bool,
         pending_user_turn: bool,
         timeout_seconds: float | None = None,
+        carry_turn: bool = False,
+        unfinished_reasoning: str | None = None,
+        provider_notice: str | None = None,
     ) -> AsyncIterator[AgentStreamEvent]:
         """Run the agent's own compaction turn and append its boundary.
 
@@ -1802,7 +1726,15 @@ class AgentService:
         With ``pending_user_turn`` the person's waiting message is not folded:
         the boundary leaves it out, and a copy of it (every message and data
         key, ``carried_from_entry_id``) follows the boundary, then the page
-        they are viewing, so the agent answers the message whole.
+        they are viewing, so the agent answers the message whole. With
+        ``carry_turn`` (the safety net after a provider overflow) the turn's
+        own steps and tool results follow them too, whether the boundary holds
+        the agent's note or the code-built fallback. ``unfinished_reasoning``
+        (a step that spent its whole output budget on reasoning) is the
+        agent's own cut-off thinking: the request carries its latest part,
+        labelled, so the note distills it; a fallback boundary quotes it.
+        ``provider_notice`` is the provider error that made the context not
+        fit, shown to the agent in the request.
         """
         run_key = uuid4().hex
         self._compaction_run_key = run_key
@@ -1816,6 +1748,9 @@ class AgentService:
                 auto=auto,
                 pending_user_turn=pending_user_turn,
                 timeout_seconds=timeout_seconds,
+                carry_turn=carry_turn,
+                unfinished_reasoning=unfinished_reasoning,
+                provider_notice=provider_notice,
             ):
                 yield event
         finally:
@@ -1831,6 +1766,9 @@ class AgentService:
         auto: bool,
         pending_user_turn: bool,
         timeout_seconds: float | None,
+        carry_turn: bool = False,
+        unfinished_reasoning: str | None = None,
+        provider_notice: str | None = None,
     ) -> AsyncIterator[AgentStreamEvent]:
         """The body of ``_self_compaction`` while its run key is active."""
         conversation_id = turn.conversation.id
@@ -1856,6 +1794,14 @@ class AgentService:
         display_chars = budget.display_chars
         max_chars = budget.max_chars
         prompt_tokens = budget.max_tokens
+        # The cut-off thinking may take one tool result's share of the
+        # threshold; its latest part is kept.
+        thinking_chars = self.config.tool_result_max_chars(chars_per_token)
+        if state.fit_chars is not None:
+            thinking_chars = min(thinking_chars, max(MIN_FITTED_CHARS, state.fit_chars // 8))
+        thinking = (
+            latest_part(unfinished_reasoning, thinking_chars) if unfinished_reasoning else None
+        )
         transcript = await self._load_transcript(conversation_id, state.last_entry_id)
         estimated = estimate_context_tokens(transcript, chars_per_token=chars_per_token)
         logger.info(
@@ -1882,6 +1828,8 @@ class AgentService:
                     max_chars=max_chars,
                     max_tokens=prompt_tokens,
                     pending_user_turn=pending_user_turn,
+                    unfinished_reasoning=thinking,
+                    provider_notice=provider_notice,
                 )
                 if attempt == 1
                 else render_compaction_retry(failure)
@@ -1972,6 +1920,7 @@ class AgentService:
                 auto=auto,
                 failure=failure,
                 meta=meta,
+                unfinished_reasoning=thinking,
             )
             status = COMPACTION_STATUS_FALLBACK
         entry = await self.repository.append_run_compaction(
@@ -1991,6 +1940,23 @@ class AgentService:
                 # The person's turn still needs the page they are viewing; the
                 # boundary folded it, so a copy follows the boundary.
                 carried_drafts.append(page)
+            if carry_turn and pending is not None:
+                # The safety net keeps what the turn already did: its steps
+                # and tool results follow the boundary, the results shortened
+                # to what remains below the compaction trigger.
+                turn_drafts = carried_turn_drafts(folded, pending.id)
+                used = sum(
+                    len(str(message.get("content") or ""))
+                    for item in (draft, *carried_drafts)
+                    for message in item.messages
+                )
+                trigger_chars = int(self.config.compaction_trigger_tokens * chars_per_token)
+                carried_drafts.extend(
+                    fit_drafts(
+                        turn_drafts,
+                        budget_chars=max(MIN_FITTED_CHARS, trigger_chars - used),
+                    )
+                )
             if carried_drafts:
                 carried = await self.repository.append_tool_results(
                     conversation_id=conversation_id,
@@ -2000,9 +1966,6 @@ class AgentService:
                 )
                 if carried:
                     state.last_entry_id = carried[-1].id
-        # The boundary starts a new context segment; the reported prompt size
-        # described the hidden transcript.
-        self._reset_provider_prompt_floor()
         logger.info(
             "agent compaction completed run_id=%s conversation_id=%s status=%s "
             "fallback_reason=%s entry_id=%s attempts=%d",
@@ -2056,27 +2019,18 @@ class AgentService:
             if self.quota is not None and not await self.quota.chat_allowed():
                 outcome.failure = FALLBACK_QUOTA
                 return
-            context = await self._context(
-                conversation_id,
-                state.last_entry_id,
-                keep_plot_run_id=run_id,
-            )
+            if state.fit_chars is None:
+                context = await self._context(
+                    conversation_id,
+                    state.last_entry_id,
+                    keep_plot_run_id=run_id,
+                )
+            else:
+                context = await self._fitted_context(
+                    conversation_id, state.last_entry_id, run_id, state.fit_chars
+                )
             context = await self._offered_tools_only(context, run_id)
             self._tools_version = context.tools_version or None
-            # The budget notice describes what the person's turn did not see,
-            # so the compaction turn fits its request without recording one.
-            notice_emitted = self._budget_notice_emitted
-            self._budget_notice_emitted = True
-            try:
-                context, state.last_entry_id, _ = await self._enforce_context_budget(
-                    context,
-                    conversation_id=conversation_id,
-                    run_id=run_id,
-                    last_entry_id=state.last_entry_id,
-                    last_compaction_entry_id=None,
-                )
-            finally:
-                self._budget_notice_emitted = notice_emitted
             # The same transcript estimate the trigger uses: past the hard
             # threshold no more tool results may join, only the note.
             text_only = step > SELF_COMPACTION_MAX_TOOL_STEPS or (
@@ -2102,18 +2056,25 @@ class AgentService:
             result = completion.result
             if result is None:
                 error = completion.error
-                outcome.failure = (
-                    FALLBACK_TOO_LONG
-                    if isinstance(error, AiContextWindowError)
-                    else FALLBACK_PROVIDER_ERROR
-                )
-                state.last_entry_id, _code, _detail = await self._append_provider_failure(
+                if isinstance(error, AiContextWindowError):
+                    outcome.failure = FALLBACK_TOO_LONG
+                elif isinstance(error, AiOutputLimitError):
+                    outcome.failure = FALLBACK_OUTPUT_LIMIT
+                else:
+                    outcome.failure = FALLBACK_PROVIDER_ERROR
+                (
+                    state.last_entry_id,
+                    _code,
+                    _detail,
+                    _provider,
+                ) = await self._append_provider_failure(
                     turn,
                     state.last_entry_id,
                     error,
                     step,
                     partial_text=completion.text,
                     extra_data={COMPACTION_RUN_KEY: run_key},
+                    attempts=completion.attempts,
                 )
                 yield AgentStreamEvent(
                     "message_end",
@@ -2248,10 +2209,6 @@ class AgentService:
         self._companion_turn = _companion_turn(turn)
         self._companion_active = await self._current_companion_active(conversation_id)
         self._relationship = await self._relationship_status(turn)
-        # The reported prompt floor is scoped to this run. A resumed approval
-        # starts a fresh loop snapshot, so it re-learns the floor from the first
-        # successful call in the resumed segment.
-        self._reset_provider_prompt_floor()
         terminal = False
         loop_started = time.monotonic()
         completed_steps = 0
@@ -2283,8 +2240,19 @@ class AgentService:
                     },
                 )
             last_compaction_entry_id: int | None = None
-            context_overflow_retried = False
+            # Every "does not fit" failure (the provider rejected the context
+            # as too long, or the step used its whole output budget) recovers
+            # the one way the threshold does: the next step starts with the
+            # agent's own compaction (``_recover_by_compaction``). Once per
+            # step: ``recovery_used`` clears only when a step completes, so a
+            # step that fails again stops with the honest warning.
+            recovery: _Recovery | None = None
+            recovery_used = False
             rendered_plot_titles: set[str] = set()
+            # An answer cut off at the output limit is continued once per run;
+            # the next assistant entry names the entry it continues.
+            continuation_used = False
+            continued_from: int | None = None
             duplicate_plot_count = 0
             invalid_arguments_streak = 0
             pending_retry_notice: str | None = None
@@ -2338,7 +2306,9 @@ class AgentService:
                     return
 
                 try:
-                    if await self._self_compaction_due(
+                    due = recovery
+                    recovery = None
+                    if due is not None or await self._self_compaction_due(
                         conversation_id,
                         last_entry_id,
                         last_compaction_entry_id,
@@ -2347,14 +2317,12 @@ class AgentService:
                         # person's turn then continues on the compacted
                         # context in this same run.
                         compaction = _SelfCompactionState(last_entry_id=last_entry_id)
-                        async for event in self._self_compaction(
-                            turn,
-                            compaction,
-                            reason="auto_context_threshold",
-                            auto=True,
-                            pending_user_turn=True,
+                        async for event in self._recover_by_compaction(
+                            turn, compaction, due, step=step
                         ):
                             yield event
+                        if due is not None:
+                            pending_retry_notice = due.notice
                         last_entry_id = compaction.last_entry_id
                         if compaction.cancelled:
                             await self._best_effort_cancel(turn, last_entry_id)
@@ -2365,15 +2333,10 @@ class AgentService:
                             )
                             return
                         last_compaction_entry_id = compaction.boundary_id
-                    (
-                        context,
-                        last_entry_id,
-                        last_compaction_entry_id,
-                    ) = await self._context_for_step(
+                    context = await self._context_for_step(
                         conversation_id,
                         run_id,
                         last_entry_id,
-                        last_compaction_entry_id,
                     )
                     self._tools_version = context.tools_version or None
                 except AgentRunNotActiveError:
@@ -2404,9 +2367,10 @@ class AgentService:
                     "message_start",
                     {"entry_id": None, "kind": KIND_ASSISTANT, "role": "assistant"},
                 )
-                output_limit_retries = 0
                 retry_usage: dict[str, int] = {}
                 retry_next_step = False
+                # A tool call cut off inside its arguments is retried once.
+                cut_call_retried = False
                 while True:
                     agent_status = self._agent_status_message(
                         context,
@@ -2425,55 +2389,71 @@ class AgentService:
                         yield event
                     result = completion.result
                     provider_error = completion.error
+                    result_reasoning = result.reasoning if result is not None else ""
+                    cut_call = _cut_off_tool_call(result) if result is not None else None
+                    if result is not None and cut_call is not None and not cut_call_retried:
+                        # Cut off while writing a tool call: nothing runs and
+                        # nothing is salvaged. No compaction: the error entry
+                        # and a tool-specific notice, then the step once more.
+                        cut_call_retried = True
+                        cut = await self._append_cut_off_call(
+                            turn, last_entry_id, result, cut_call, step
+                        )
+                        last_entry_id = cut.last_entry_id
+                        pending_retry_notice = cut.notice
+                        yield cut.failed_event
+                        yield AgentStreamEvent(
+                            "step_retry",
+                            {
+                                "kind": "tool_retry",
+                                "reason": CODE_OUTPUT_LIMIT,
+                                "retry": 1,
+                                "max_retries": 1,
+                                "delay_s": 0,
+                                "discarded": True,
+                                "provider": cut.details,
+                            },
+                        )
+                        continue
+                    if result is not None and (cut_call is not None or _hit_output_limit(result)):
+                        # Cut off at the output cap with no answer and no
+                        # complete call: the same failure the adapters raise.
+                        _merge_usage(retry_usage, result.usage)
+                        provider_error = AiOutputLimitError(
+                            reasoning_chars=len(completion.reasoning or result.reasoning),
+                        )
+                        result = None
                     if result is None:
                         if (
-                            isinstance(provider_error, AiContextWindowError)
+                            isinstance(provider_error, (AiOutputLimitError, AiContextWindowError))
+                            and cut_call is None
                             and self.config.auto_compaction_enabled
-                            and not context_overflow_retried
+                            and not recovery_used
                         ):
-                            try:
-                                compacted = await self._compact_active_context(
-                                    conversation_id,
-                                    run_id,
-                                    last_entry_id,
-                                    reason="provider_context_overflow",
-                                )
-                            except AgentRunNotActiveError:
-                                terminal = True
-                                yield AgentStreamEvent(
-                                    "run_end",
-                                    {"run_id": run_id, "status": RUN_CANCELLED},
-                                )
-                                return
-                            if compacted is not None:
-                                context_overflow_retried = True
-                                context, last_entry_id = compacted
-                                # The rebuilt context carries the full frozen
-                                # catalog; withhold the same tools again.
-                                context = await self._offered_tools_only(context, run_id)
-                                last_compaction_entry_id = last_entry_id
-                                pending_retry_notice = render_context_overflow_notice()
-                                retry_next_step = True
-                                break
-                        if isinstance(provider_error, AiContextWindowError):
-                            escalated, last_entry_id = await self._maybe_escalate(
-                                turn,
-                                "context_window",
-                                last_entry_id=last_entry_id,
+                            # It did not fit: the next step starts with the
+                            # one recovery compaction, then retries.
+                            recovery_used = True
+                            recovery = self._recovery_for(
+                                provider_error,
+                                reasoning=completion.reasoning or result_reasoning,
+                                usage=retry_usage,
                             )
-                            if escalated:
-                                retry_next_step = True
-                                break
+                            yield recovery.retry_event()
+                            retry_next_step = True
+                            break
                         (
                             last_entry_id,
                             provider_code,
                             provider_detail,
+                            provider_details,
                         ) = await self._append_provider_failure(
                             turn,
                             last_entry_id,
                             provider_error,
                             step,
                             partial_text=completion.text,
+                            attempts=completion.attempts,
+                            record=True,
                         )
                         await self._fail_run(
                             turn,
@@ -2492,7 +2472,7 @@ class AgentService:
                         )
                         yield AgentStreamEvent(
                             "error",
-                            {"code": provider_code, "detail": provider_detail},
+                            _error_event(provider_code, provider_detail, provider_details),
                         )
                         yield AgentStreamEvent(
                             "run_end",
@@ -2538,38 +2518,29 @@ class AgentService:
                     )
                     if (
                         (result.finish_reason or "").lower() == "length"
-                        and not result.text.strip()
+                        and self.config.auto_compaction_enabled
+                        and not recovery_used
                     ):
-                        # A completion cut off at the output cap produced no
-                        # visible text, so the same step can be retried once.
+                        # Cut off at the output cap after some text: the same
+                        # recovery, with the cut-off text as unfinished work.
                         _merge_usage(retry_usage, result.usage)
-                        if output_limit_retries < 1:
-                            output_limit_retries += 1
-                            pending_retry_notice = render_output_limit_notice()
-                            continue
-                        escalated, last_entry_id = await self._maybe_escalate(
-                            turn,
-                            "output_limit",
-                            last_entry_id=last_entry_id,
+                        recovery_used = True
+                        unfinished = "\n\n".join(
+                            part
+                            for part in (
+                                completion.reasoning or result.reasoning,
+                                result.text,
+                            )
+                            if part.strip()
                         )
-                        if escalated:
-                            continue
-                        async for event in self._stream_assistant_text(
-                            turn,
-                            last_entry_id,
-                            text=_output_limit_text(
-                                self.chat_generator.max_output_tokens
-                            ),
-                            step=step,
+                        recovery = self._recovery_for(
+                            AiOutputLimitError(reasoning_chars=len(unfinished)),
+                            reasoning=unfinished,
                             usage=retry_usage,
-                            cache_prefix_hash=context.cache_prefix_hash,
-                            emit_message_start=True,
-                            reasoning=completion.reasoning,
-                        ):
-                            yield event
-                        terminal = True
-                        return
-
+                        )
+                        yield recovery.retry_event()
+                        retry_next_step = True
+                        break
                     completion_error: Exception
                     if (result.finish_reason or "").lower() == "length":
                         # Non-recoverable truncation (for example visible text was
@@ -2592,6 +2563,7 @@ class AgentService:
                         last_entry_id,
                         provider_code,
                         provider_detail,
+                        provider_details,
                     ) = await self._append_provider_failure(
                         turn,
                         last_entry_id,
@@ -2599,6 +2571,9 @@ class AgentService:
                         step,
                         usage=result.usage,
                         partial_text=result.text,
+                        attempts=completion.attempts,
+                        finish_reason=result.finish_reason,
+                        record=True,
                     )
                     await self._fail_run(
                         turn,
@@ -2617,7 +2592,7 @@ class AgentService:
                     )
                     yield AgentStreamEvent(
                         "error",
-                        {"code": provider_code, "detail": provider_detail},
+                        _error_event(provider_code, provider_detail, provider_details),
                     )
                     yield AgentStreamEvent(
                         "run_end",
@@ -2631,6 +2606,7 @@ class AgentService:
                 assert finish_reason is not None
 
                 completed_steps += 1
+                recovery_used = False
                 logger.info(
                     "agent step completed run_id=%s conversation_id=%s step=%d "
                     "duration_ms=%d finish_reason=%s text_chars=%d "
@@ -2662,6 +2638,14 @@ class AgentService:
                 tool_status_record = self._tool_status_record(context, agent_status)
                 if tool_status_record is not None:
                     assistant_data["tool_status"] = tool_status_record
+                if continued_from is not None:
+                    assistant_data[CONTINUED_FROM_KEY] = continued_from
+                    continued_from = None
+                truncated = finish_reason == "length" and not result.tool_calls
+                if truncated:
+                    # Cut off at the output limit: a real partial answer, never
+                    # stored as if it were complete.
+                    assistant_data["truncated"] = True
                 try:
                     assistant_entry = await self.repository.append_assistant(
                         conversation_id=conversation_id,
@@ -2693,6 +2677,30 @@ class AgentService:
                     },
                 )
 
+                if truncated and not continuation_used:
+                    # The answer is kept as it is and continued once, with
+                    # an append-only notice in the next request's status.
+                    continuation_used = True
+                    continued_from = assistant_entry.id
+                    pending_retry_notice = render_continuation_notice()
+                    yield AgentStreamEvent(
+                        "step_retry",
+                        {
+                            "kind": "continue",
+                            "reason": CODE_OUTPUT_LIMIT,
+                            "retry": 1,
+                            "max_retries": 1,
+                            "delay_s": 0,
+                            "discarded": False,
+                            "provider": {
+                                "category": CODE_OUTPUT_LIMIT,
+                                "endpoint": self.endpoint_label,
+                                "model": self._current_model,
+                                "finish_reason": "length",
+                            },
+                        },
+                    )
+                    continue
                 if not result.tool_calls:
                     await self._complete_run(
                         conversation_id=conversation_id,
@@ -2955,15 +2963,10 @@ class AgentService:
                     # Rebuild the context first so the final call sees the tool
                     # results appended above, not the pre-step snapshot.
                     try:
-                        (
-                            context,
-                            last_entry_id,
-                            last_compaction_entry_id,
-                        ) = await self._context_for_step(
+                        context = await self._context_for_step(
                             conversation_id,
                             run_id,
                             last_entry_id,
-                            last_compaction_entry_id,
                         )
                     except AgentRunNotActiveError:
                         terminal = True
@@ -3120,7 +3123,7 @@ class AgentService:
                 call.name,
                 call.arguments,
                 call_id=call.call_id,
-                max_chars=self.config.max_tool_result_chars,
+                max_chars=self.config.tool_result_max_chars(self._chars_per_token()),
                 approved=True,
                 plot_limits=self._plot_limits(),
                 tools_version=tools_version,
@@ -3230,12 +3233,14 @@ class AgentService:
         call: ChatToolCall,
         *,
         approved: bool = False,
+        share: int = 1,
     ) -> ToolOutcome:
-        """Execute one call with the snapshot's per-result character cap.
+        """Execute one call with its share of the step's tool-result budget.
 
         ``approved`` is true only when the backend itself authorized a
         confirmation-required write for this snapshot; it never comes from the
-        model's tool arguments.
+        model's tool arguments. ``share`` is the number of calls of the step's
+        batch: together they may use one step's budget.
         """
         started = time.monotonic()
         argument_keys = ",".join(sorted(call.arguments)) or "-"
@@ -3254,7 +3259,9 @@ class AgentService:
                 call.name,
                 call.arguments,
                 call_id=call.call_id,
-                max_chars=self.config.max_tool_result_chars,
+                max_chars=self.config.tool_result_max_chars(
+                    self._chars_per_token(), share=share
+                ),
                 parse_error=call.parse_error,
                 approved=approved,
                 plot_limits=self._plot_limits(),
@@ -3300,6 +3307,7 @@ class AgentService:
                 return await self._execute_tool(
                     calls[index],
                     approved=index in approved_indices,
+                    share=len(indices),
                 )
 
         return list(await asyncio.gather(*(run(index) for index in indices)))
@@ -3324,15 +3332,18 @@ class AgentService:
         list for the bounded text-only loop breaker; ``None`` sends the normal
         snapshot.
 
-        A retryable upstream failure is retried automatically only while no
-        text delta has reached the client. Once a token has been streamed, a
-        retry could duplicate visible output, so the failure is returned and
-        the normal durable retry path takes over.
+        A retryable upstream failure is retried automatically, up to three
+        times one second apart, even when part of the reply has already
+        streamed. The
+        partial step is never stored (entries are appended only after a
+        result), so before each retry the partial text and reasoning are
+        dropped here and a ``step_retry`` event tells the client to clear
+        them. A non-retryable failure, or the last attempt's, is returned.
         """
         queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
         provider_messages = _provider_messages(context, agent_status)
         provider_tools = context.tools if tools is None else tools
-        max_attempts = len(_PROVIDER_RETRY_DELAYS_SECONDS) + 1
+        max_attempts = _PROVIDER_MAX_RETRIES + 1
 
         async def run() -> None:
             for attempt in range(1, max_attempts + 1):
@@ -3375,14 +3386,51 @@ class AgentService:
                     )
                 except AiProviderError as exc:
                     duration_ms = int((time.monotonic() - attempt_started) * 1000)
-                    if exc.retryable and not emitted and attempt < max_attempts:
-                        delay = _PROVIDER_RETRY_DELAYS_SECONDS[attempt - 1]
+                    if is_transient(exc) and attempt < max_attempts:
+                        delay = retry_delay(exc)
+                        # The partial step is discarded, never stored.
+                        outcome.text = ""
+                        outcome.reasoning = ""
+                        outcome.reasoning_ms = 0
+                        outcome.reasoning_since = None
+                        details = provider_error_details(
+                            exc,
+                            endpoint=self.endpoint_label,
+                            model=model,
+                            attempt=attempt,
+                            max_attempts=max_attempts,
+                        )
+                        await queue.put(
+                            (
+                                "retry",
+                                {
+                                    "kind": "reconnect",
+                                    "reason": details["category"],
+                                    "retry": attempt,
+                                    "max_retries": max_attempts - 1,
+                                    "delay_s": delay,
+                                    "discarded": emitted,
+                                    "provider": details,
+                                },
+                            )
+                        )
+                        # The retried request tells the agent what failed, in
+                        # the provider's words. Only the trailing, never
+                        # stored status message changes; the replayed prefix
+                        # stays byte-identical.
+                        provider_messages[-1] = {
+                            "role": "system",
+                            "content": (
+                                f"{agent_status}\n"
+                                f"{render_provider_error_notice(details, retried=True)}"
+                            ),
+                        }
                         logger.warning(
                             "provider call retry scheduled run_id=%s step=%s "
                             "provider=deepseek model=%s attempt=%d "
                             "max_attempts=%d delay_s=%s duration_ms=%d "
                             "status=%s request_id=%s error_code=%s "
-                            "error_message=%r",
+                            "error_message=%r streamed=%s",
                             run_id,
                             step,
                             model or "-",
@@ -3393,7 +3441,8 @@ class AgentService:
                             exc.status_code,
                             exc.provider_request_id or "-",
                             exc.provider_error_code or "-",
-                            str(exc),
+                            redact(str(exc), None),
+                            emitted,
                         )
                         await asyncio.sleep(delay)
                         continue
@@ -3414,11 +3463,12 @@ class AgentService:
                         exc.provider_request_id or "-",
                         type(exc).__name__,
                         exc.provider_error_code or "-",
-                        str(exc),
+                        redact(str(exc), None),
                         exc_info=(type(exc), exc, exc.__traceback__),
                     )
                     await emit_text(attribution.flush())
                     outcome.close_reasoning()
+                    outcome.attempts = attempt
                     await queue.put(("error", exc))
                     return
                 except Exception as exc:
@@ -3452,7 +3502,6 @@ class AgentService:
                     len(result.text),
                     len(result.tool_calls),
                 )
-                self._note_provider_prompt_tokens(result.usage)
                 await emit_text(attribution.flush())
                 outcome.close_reasoning()
                 cleaned = strip_speaker_attribution(result.text)
@@ -3475,6 +3524,12 @@ class AgentService:
                     yield AgentStreamEvent(
                         "reasoning_delta",
                         {"entry_id": None, "delta": payload},
+                    )
+                    continue
+                if kind == "retry":
+                    yield AgentStreamEvent(
+                        "step_retry",
+                        dict(payload) if isinstance(payload, dict) else {},
                     )
                     continue
                 if kind == "result":
@@ -3561,12 +3616,11 @@ class AgentService:
         ``context_used`` covers the complete ordered request assembled by
         ``_provider_messages``: the frozen system message, every replayed context
         message in entry order, and this trailing block. The estimate uses the
-        same chars-per-token ratio as the budget ladder and runs after chat-image
-        enrichment, so raw base64 image payloads are stripped. It is a
-        conservative estimate, not a provider-exact token count: a reported
-        prompt size from an earlier successful call in the same context segment
-        is used as a floor, so the block never claims less than the provider
-        already observed.
+        same chars-per-token ratio as the compaction trigger and runs after
+        chat-image enrichment, so raw base64 image payloads are stripped. It is
+        an estimate, not a provider-exact token count. The limit is the model's
+        own context window from the catalog (omitted for an unknown model); the
+        archive sets no per-request limit of its own.
 
         Because the block renders its own estimate, its digit count can change
         the total. A bounded fixed-point loop re-estimates after each render
@@ -3574,29 +3628,37 @@ class AgentService:
         this never calls a provider or a tokenizer.
         """
         chars_per_token = self._chars_per_token()
-        limit = self.config.context_window_tokens
+        spec = spec_for(self._current_model) if self._current_model else None
+        limit = spec.context_window_tokens if spec is not None else None
         # The agent is asked for its handoff note at the trigger, not at the
         # threshold, so that is the point the block counts down to.
         compaction_at = self.config.compaction_trigger_tokens
-        total = max(
-            estimate_provider_context_tokens(
-                context,
-                strip_image_data=True,
-                chars_per_token=chars_per_token,
-            ),
-            self._prompt_token_floor,
+        total = estimate_provider_context_tokens(
+            context,
+            strip_image_data=True,
+            chars_per_token=chars_per_token,
         )
 
         def render(used: int) -> str:
             return render_agent_status(
                 AgentStatus(
-                    tool_result_text_max_chars=self.config.max_tool_result_chars,
+                    tool_result_text_max_chars=self.config.tool_result_max_chars(
+                        chars_per_token
+                    ),
+                    parallel_tool_results_text_max_chars_total=(
+                        self.config.tool_result_max_chars(chars_per_token)
+                        if self.config.parallel_tools_enabled
+                        and self.config.max_parallel_tools > 1
+                        else None
+                    ),
                     user_viewed_app_page_text_max_chars=self.config.max_page_context_chars,
                     reply_output_max_tokens=self.chat_generator.max_output_tokens,
                     retry_notice=retry_notice,
                     context_window_used_estimated_tokens=used,
                     context_window_limit_tokens=limit,
-                    context_window_remaining_tokens=max(0, limit - used),
+                    context_window_remaining_tokens=(
+                        max(0, limit - used) if limit is not None else None
+                    ),
                     auto_compaction_threshold_tokens=compaction_at,
                     tokens_until_auto_compaction=max(0, compaction_at - used),
                     **self._tool_status_fields(context),
@@ -3607,13 +3669,10 @@ class AgentService:
 
         block = render(total)
         for _ in range(_AGENT_STATUS_ESTIMATE_ATTEMPTS):
-            with_block = max(
-                _estimated_provider_request_tokens(
-                    context,
-                    block,
-                    chars_per_token=chars_per_token,
-                ),
-                self._prompt_token_floor,
+            with_block = _estimated_provider_request_tokens(
+                context,
+                block,
+                chars_per_token=chars_per_token,
             )
             if with_block == total:
                 return block
@@ -3732,16 +3791,6 @@ class AgentService:
             "message_start",
             {"entry_id": None, "kind": KIND_ASSISTANT, "role": "assistant"},
         )
-        # The caller rebuilt the context immediately before this call, but the
-        # ladder runs here as well so a text-only answer can never exceed the
-        # local budget.
-        context, last_entry_id, _last_compaction = await self._enforce_context_budget(
-            context,
-            conversation_id=conversation_id,
-            run_id=run_id,
-            last_entry_id=last_entry_id,
-            last_compaction_entry_id=None,
-        )
         completion = _CompletionOutcome()
         agent_status = self._agent_status_message(
             context,
@@ -3770,12 +3819,14 @@ class AgentService:
                 last_entry_id,
                 provider_code,
                 provider_detail,
+                provider_details,
             ) = await self._append_provider_failure(
                 turn,
                 last_entry_id,
                 error,
                 step,
                 partial_text=completion.text,
+                attempts=completion.attempts,
             )
             await self._fail_run(
                 turn,
@@ -3789,7 +3840,7 @@ class AgentService:
             )
             yield AgentStreamEvent(
                 "error",
-                {"code": provider_code, "detail": provider_detail},
+                _error_event(provider_code, provider_detail, provider_details),
             )
             yield AgentStreamEvent(
                 "run_end",
@@ -3865,6 +3916,22 @@ class AgentService:
         enriched = await self._enrich_transcript(transcript)
         return build_context(enriched, keep_plot_run_id=keep_plot_run_id)
 
+    async def _fitted_context(
+        self,
+        conversation_id: int,
+        cutoff_entry_id: int,
+        run_id: int,
+        budget_chars: int,
+    ) -> ProviderContext:
+        """The outbound context with its longest texts shortened to fit.
+
+        Only the request copy changes; the stored entries stay whole.
+        """
+        transcript = await self._load_transcript(conversation_id, cutoff_entry_id)
+        enriched = await self._enrich_transcript(transcript)
+        fitted = fit_transcript(enriched, budget_chars=budget_chars)
+        return build_context(fitted, keep_plot_run_id=run_id)
+
     def _vision_enabled(self) -> bool:
         """Return whether the model this step calls accepts image input."""
         return model_supports_vision(
@@ -3901,10 +3968,14 @@ class AgentService:
         usage: dict[str, int] | None = None,
         partial_text: str = "",
         extra_data: Mapping[str, Any] | None = None,
+        provider: Mapping[str, Any] | None = None,
     ) -> int:
+        error: dict[str, Any] = {"code": code, "detail": detail}
+        if provider:
+            error["provider"] = dict(provider)
         data: dict[str, Any] = {
             "finish_reason": "error",
-            "error": {"code": code, "detail": detail},
+            "error": error,
             "model": self._current_model,
             "provider": turn.conversation.provider,
             "step": step,
@@ -3940,7 +4011,19 @@ class AgentService:
         usage: dict[str, int] | None = None,
         partial_text: str = "",
         extra_data: Mapping[str, Any] | None = None,
-    ) -> tuple[int, str, str]:
+        attempts: int = 1,
+        finish_reason: str | None = None,
+        record: bool = False,
+    ) -> tuple[int, str, str, dict[str, Any] | None]:
+        """Store the failed step and return its id, code, headline, and details.
+
+        The code names the true category (``output_limit``,
+        ``context_too_long``, ``provider_timeout``, ``provider_network``,
+        ``provider_unavailable``, ``provider_error``); the details are the
+        provider's own redacted error, stored on the entry so they survive a
+        reload and are shown in the failure card.
+        """
+        provider: dict[str, Any] | None = None
         if isinstance(error, AiNotConfiguredError):
             if self._model_status == "inactive":
                 code = "provider_inactive"
@@ -3954,22 +4037,9 @@ class AgentService:
             else:
                 code = "not_configured"
                 detail = "No chat provider is configured."
-        elif isinstance(error, AgentOutputLimitError):
-            code = "output_limit"
-            detail = (
-                "The model reached its output token limit while generating the response. "
-                "Ask for a smaller or simpler result (for example, fewer plot points), "
-                "then retry."
-            )
         else:
-            code = "provider_error"
-            if isinstance(error, AiProviderError) and error.retryable:
-                detail = (
-                    "The chat provider is temporarily unavailable. "
-                    "Try again in a moment."
-                )
-            else:
-                detail = "The chat provider failed."
+            code = failure_code(error)
+            detail = self._failure_headline(code, error=error, attempts=attempts)
         logger.error(
             "agent provider failure run_id=%s conversation_id=%s step=%s "
             "provider=%s model=%s error_type=%s retryable=%s status=%s "
@@ -3986,13 +4056,23 @@ class AgentService:
             or "-",
             (error.provider_error_code if isinstance(error, AiProviderError) else None)
             or "-",
-            str(error) if error is not None else "unknown",
+            redact(str(error), None) if error is not None else "unknown",
             exc_info=(
                 (type(error), error, error.__traceback__)
                 if error is not None
                 else None
             ),
         )
+        if not isinstance(error, AiNotConfiguredError):
+            provider = provider_error_details(
+                error,
+                endpoint=self.endpoint_label,
+                model=self._current_model,
+                attempt=attempts,
+                max_attempts=max(attempts, _PROVIDER_MAX_RETRIES + 1),
+                finish_reason=finish_reason
+                or ("length" if isinstance(error, AiOutputLimitError) else None),
+            )
         entry_id = await self._append_failure_assistant(
             turn,
             last_entry_id,
@@ -4002,8 +4082,63 @@ class AgentService:
             usage=usage,
             partial_text=partial_text,
             extra_data=extra_data,
+            provider=provider,
         )
-        return entry_id, code, detail
+        if record and provider:
+            # The failed entry is left out of later requests; this record is
+            # what keeps the failure in the agent's context.
+            entry_id = await self._append_failure_record(
+                turn, entry_id, provider, action="stopped"
+            )
+        return entry_id, code, detail, provider
+
+    def _failure_headline(
+        self,
+        code: str,
+        *,
+        error: BaseException | None = None,
+        attempts: int = 1,
+    ) -> str:
+        """Return the plain-language headline for one failure category.
+
+        It names the endpoint that really failed (a backup's failure names
+        the backup) and says the call was retried only when it was.
+        """
+        endpoint = _endpoint_name(
+            getattr(error, "failed_endpoint", None) or self.endpoint_label,
+            getattr(error, "failed_model", None) or self._current_model,
+        )
+        if code == CODE_OUTPUT_LIMIT:
+            cap = int(getattr(self.chat_generator, "max_output_tokens", 0) or 0)
+            spec = spec_for(self._current_model)
+            budget = f" of {cap:,} tokens" if cap > 0 else ""
+            below_model = spec is not None and 0 < cap < spec.max_output_tokens
+            advice = (
+                "Lower the endpoint's reasoning effort, or ask the root account to "
+                "raise the endpoint's output cap, which is below the model's maximum."
+                if below_model
+                else "Lower the endpoint's reasoning effort; the model's maximum "
+                "output was reached."
+            )
+            return (
+                f"The model {endpoint} used its whole output budget{budget} "
+                f"before it wrote an answer, usually on reasoning. {advice}"
+            )
+        if code == CODE_CONTEXT_TOO_LONG:
+            return (
+                f"The conversation is longer than {endpoint} accepts, even after "
+                "compaction. Start a new conversation, or ask the root account "
+                "to lower this account's compaction threshold."
+            )
+        headline = _FAILURE_HEADLINES.get(code)
+        text = (
+            headline.format(endpoint=endpoint)
+            if headline is not None
+            else f"The provider of {endpoint} failed; the details show its error."
+        )
+        if attempts > 1:
+            text += f" It was tried {attempts} times."
+        return text
 
     async def _fail_run(
         self,
@@ -4217,6 +4352,10 @@ class _SelfCompactionState:
     boundary_id: int | None = None
     cancelled: bool = False
     run_key: str | None = None
+    # After a failed step: the characters the compaction's outbound context
+    # (and the turn's carried results) must fit, so the compaction is never
+    # sent on the very context the provider rejected.
+    fit_chars: int | None = None
 
 
 @dataclass
@@ -4235,6 +4374,51 @@ class AgentCompactionStart:
     pending_user_turn: bool = False
     # ``None`` keeps the full compaction limit (the streamed run).
     timeout_seconds: float | None = None
+
+
+@dataclass(frozen=True)
+class _StoredFailure:
+    """A cut-off tool call stored honestly, and how the step is retried."""
+
+    last_entry_id: int
+    details: dict[str, Any]
+    notice: str
+    failed_event: AgentStreamEvent
+
+
+@dataclass(frozen=True)
+class _Recovery:
+    """A step that did not fit, waiting for the one recovery compaction."""
+
+    # The compaction reason: ``provider_context_overflow`` or ``output_limit``.
+    reason: str
+    error: Exception
+    # The provider's redacted error, stored on the error entry and shown.
+    details: dict[str, Any]
+    # The ``<provider_error>`` text the librarian reads in the request and
+    # in the retried step's status.
+    provider_notice: str
+    # The retried step's ``<retry_notice>`` plus the provider notice.
+    notice: str
+    # The step's cut-off thinking (and any cut-off text), if there was some.
+    reasoning: str | None
+    # Usage of the failed attempts, stored on the error entry.
+    usage: dict[str, int]
+
+    def retry_event(self) -> AgentStreamEvent:
+        """The ``step_retry`` event: the partial output is discarded."""
+        return AgentStreamEvent(
+            "step_retry",
+            {
+                "kind": "compaction",
+                "reason": self.details["category"],
+                "retry": 1,
+                "max_retries": 1,
+                "delay_s": 0,
+                "discarded": True,
+                "provider": self.details,
+            },
+        )
 
 
 @dataclass
@@ -4664,350 +4848,125 @@ def _normalize_finish(result: ChatResult) -> str | None:
     return None
 
 
-def _fit_provider_context(
-    context: ProviderContext,
-    *,
-    budget_tokens: int,
-    chars_per_token: float,
-    floor_tokens: int = 0,
-) -> tuple[ProviderContext, _BudgetStats]:
-    """Apply the message-level part of the overflow ladder to one request.
-
-    Steps, in order and each re-estimated: drop page-context messages, clip
-    tool-result bodies oldest-first at 8,000 → 2,000 → 500 characters while
-    keeping the ``<tool_result>`` envelope, then truncate only the outbound copy
-    of the current user message (head + tail with an explicit marker) and drop
-    its inline attachments. If even that cannot fit, the request keeps the
-    system prompt only. The stored transcript is never touched; this function
-    only rewrites the provider projection.
-
-    ``floor_tokens`` is the provider-reported prompt size for the current
-    context segment. It is not content and cannot be reduced here, so a request
-    whose floor already meets the budget runs every step: the ladder still
-    removes all removable input instead of silently retrying an overshoot.
-    """
-    stats = _BudgetStats()
-
-    def estimate(candidate: ProviderContext) -> int:
-        return max(
-            estimate_provider_context_tokens(
-                candidate,
-                strip_image_data=True,
-                chars_per_token=chars_per_token,
-            ),
-            floor_tokens,
-        )
-
-    current = context
-    if estimate(current) <= budget_tokens:
-        return current, stats
-
-    # Step 2: page context is optional by construction and is dropped first.
-    # The current user message is never a page snapshot even when its text
-    # happens to look like one, so it is excluded from this pass.
-    protected_index = _last_user_message_index(current.messages)
-    kept: list[dict[str, Any]] = []
-    for index, message in enumerate(current.messages):
-        if index != protected_index and _is_page_context_message(message):
-            stats.dropped_page_contexts += 1
-            continue
-        kept.append(message)
-    if stats.dropped_page_contexts:
-        current = replace(current, messages=kept)
-        if estimate(current) <= budget_tokens:
-            return current, stats
-
-    # Step 3: clip tool-result bodies oldest-first, never the envelope.
-    clipped_indices: set[int] = set()
-    for cap in _TOOL_RESULT_BODY_CAPS:
-        messages = list(current.messages)
-        changed = False
-        for index, message in enumerate(messages):
-            if message.get("role") != "tool":
-                continue
-            content = message.get("content")
-            if isinstance(content, str):
-                limited = _clip_tool_result_content(content, cap)
-                if limited != content:
-                    messages[index] = {**message, "content": limited}
-                    clipped_indices.add(index)
-                    changed = True
-                continue
-            limited_parts = _clip_tool_result_parts(content, cap)
-            if limited_parts is not None:
-                messages[index] = {**message, "content": limited_parts}
-                clipped_indices.add(index)
-                changed = True
-        if changed:
-            stats.clipped_tool_results = len(clipped_indices)
-            current = replace(current, messages=messages)
-            if estimate(current) <= budget_tokens:
-                return current, stats
-
-    # Step 3b: drop the images earlier read_file results attached, oldest
-    # first, keeping their text and a short omitted marker.
-    messages = list(current.messages)
-    for index, message in enumerate(messages):
-        if message.get("role") != "tool":
-            continue
-        dropped, count = _drop_user_attachments(message)
-        if count:
-            messages[index] = dropped
-            stats.truncated_attachments += count
-            current = replace(current, messages=messages)
-            if estimate(current) <= budget_tokens:
-                return current, stats
-            messages = list(current.messages)
-
-    # Step 4: truncate the outbound copy of the current user message. Page
-    # contexts are already gone, so the last user-role message is the turn's
-    # own input, not a dropped snapshot.
-    user_index = _last_user_message_index(current.messages)
-    original_user_chars = 0
-    if user_index is not None:
-        user_message = current.messages[user_index]
-        original_user_chars = _message_text_chars(user_message)
-        # Reserve the message envelope and keep attachments out of the text
-        # allowance: the text is fitted first, then attachments are dropped if
-        # the request is still over budget.
-        probe_content = _text_free_content(user_message.get("content"))
-        probe_message = {**user_message, "content": probe_content}
-        others = replace(
-            current,
-            messages=[
-                *current.messages[:user_index],
-                probe_message,
-                *current.messages[user_index + 1 :],
-            ],
-        )
-        allowance = max(
-            0,
-            math.floor((budget_tokens - estimate(others)) * chars_per_token) - 8,
-        )
-        truncated, truncated_chars = _truncate_user_text(user_message, allowance)
-        if truncated_chars:
-            messages = list(current.messages)
-            messages[user_index] = truncated
-            candidate = replace(current, messages=messages)
-            # The estimate rounds per message and the truncation marker has its
-            # own length, so the first fit can miss by a token or two; shrink
-            # the allowance by the measured overshoot a few times before giving
-            # up on the message.
-            for _ in range(_USER_TRUNCATION_REFITS):
-                over = estimate(candidate) - budget_tokens
-                if over <= 0 or allowance <= 0:
-                    break
-                allowance = max(0, allowance - math.ceil(over * chars_per_token) - 8)
-                truncated, truncated_chars = _truncate_user_text(user_message, allowance)
-                messages[user_index] = truncated
-                candidate = replace(current, messages=messages)
-            current = candidate
-            stats.truncated_user_chars = truncated_chars
-            if estimate(current) <= budget_tokens:
-                return current, stats
-        if estimate(current) > budget_tokens:
-            dropped, attachment_count = _drop_user_attachments(current.messages[user_index])
-            if attachment_count:
-                messages = list(current.messages)
-                messages[user_index] = dropped
-                current = replace(current, messages=messages)
-                stats.truncated_attachments += attachment_count
-                if estimate(current) <= budget_tokens:
-                    return current, stats
-
-    # Step 5: the absolute last resort. A request that cannot fit even after the
-    # user message was shortened keeps the system prompt only; the turn still
-    # runs on the provider's own terms, never on a local context error.
-    if estimate(current) > budget_tokens:
-        stats.dropped_messages += len(current.messages)
-        if user_index is not None and not stats.truncated_user_chars:
-            stats.truncated_user_chars = original_user_chars
-        current = replace(current, messages=[])
-    return current, stats
+# Plain-language headline per failure category. The ones a retry cannot fix
+# name who can fix them; the count of attempts is added only when there were
+# retries.
+_FAILURE_HEADLINES: dict[str, str] = {
+    CATEGORY_INSUFFICIENT_BALANCE: (
+        "The provider account behind {endpoint} has run out of credit. Ask the "
+        "root account to top it up, or to assign a backup endpoint."
+    ),
+    CATEGORY_AUTH_FAILED: (
+        "The provider rejected the API key of {endpoint}. Ask the root account "
+        "to fix the endpoint's key."
+    ),
+    CATEGORY_PERMISSION_DENIED: (
+        "The API key of {endpoint} is not allowed to use this model or feature. "
+        "Ask the root account to check the key's permissions."
+    ),
+    CATEGORY_MODEL_NOT_FOUND: (
+        "The provider does not know the model of {endpoint}. Ask the root "
+        "account to correct the endpoint's model name."
+    ),
+    CATEGORY_INVALID_REQUEST: (
+        "The provider of {endpoint} rejected the request as invalid. Retrying "
+        "will not help; the details show what it objected to."
+    ),
+    CATEGORY_RATE_LIMITED: (
+        "The provider of {endpoint} is rate-limiting requests. Wait a minute, "
+        "then try again."
+    ),
+    CATEGORY_OVERLOADED: (
+        "The provider of {endpoint} is overloaded. Try again in a moment."
+    ),
+    CATEGORY_SERVER_ERROR: (
+        "The provider of {endpoint} had a server error. Try again in a moment."
+    ),
+    CATEGORY_TIMEOUT: "The model {endpoint} did not answer in time. Try again in a moment.",
+    CATEGORY_EMPTY_RESPONSE: (
+        "The model {endpoint} finished without writing an answer or calling a "
+        "tool. Try again in a moment."
+    ),
+    CATEGORY_NETWORK_ERROR: (
+        "The connection to {endpoint} failed. Check the network, then try again."
+    ),
+}
 
 
-def _is_page_context_message(message: Mapping[str, Any]) -> bool:
-    content = message.get("content")
-    return (
-        message.get("role") == "user"
-        and isinstance(content, str)
-        and content.startswith("<page_context")
-        and content.endswith("</page_context>")
-    )
+# The data key of an assistant entry that continues a cut-off answer.
+CONTINUED_FROM_KEY = "continued_from_entry_id"
 
 
-def _clip_tool_result_content(content: str, cap: int) -> str:
-    """Clip a tool body while preserving the full ``<tool_result>`` envelope."""
-    opening_end = content.find(">")
-    closing_start = content.rfind("</tool_result>")
-    if not content.startswith("<tool_result") or opening_end == -1 or closing_start == -1:
-        return clip(content, cap)
-    body = content[opening_end + 1 : closing_start]
-    if len(body) <= cap:
-        return content
-    return (
-        content[: opening_end + 1]
-        + clip_markup(body, cap, reason="context_budget")
-        + content[closing_start:]
-    )
-
-
-def _clip_tool_result_parts(content: object, cap: int) -> list[Any] | None:
-    """Clip the text part of a ``[text, image]`` tool result, or ``None``."""
-    if not isinstance(content, list):
-        return None
-    changed = False
-    updated: list[Any] = []
-    for part in content:
-        if (
-            isinstance(part, dict)
-            and part.get("type") == "text"
-            and isinstance(part.get("text"), str)
-            and part["text"].startswith("<tool_result")
-        ):
-            limited = _clip_tool_result_content(part["text"], cap)
-            if limited != part["text"]:
-                updated.append({**part, "text": limited})
-                changed = True
-                continue
-        updated.append(part)
-    return updated if changed else None
-
-
-def _last_user_message_index(messages: Sequence[Mapping[str, Any]]) -> int | None:
-    for index in range(len(messages) - 1, -1, -1):
-        if messages[index].get("role") == "user":
-            return index
-    return None
-
-
-def _text_free_content(content: object) -> object:
-    """Return a message body with text and attachments removed for estimation."""
-    if isinstance(content, str):
-        return ""
-    if not isinstance(content, list):
-        return content
-    return [
-        part
-        for part in content
-        if not (
-            isinstance(part, Mapping)
-            and (
-                isinstance(part.get("text"), str)
-                or part.get("type") in _ATTACHMENT_PART_TYPES
-            )
-        )
-    ]
-
-
-def _message_text_chars(message: Mapping[str, Any]) -> int:
-    content = message.get("content")
-    if isinstance(content, str):
-        return len(content)
-    if not isinstance(content, list):
-        return 0
-    return sum(
-        len(part["text"])
-        for part in content
-        if isinstance(part, Mapping) and isinstance(part.get("text"), str)
-    )
-
-
-def _truncate_user_text(
-    message: Mapping[str, Any],
-    allowance: int,
-) -> tuple[dict[str, Any], int]:
-    """Return a copy with the user text clipped, and the original character count.
-
-    A string body gets the head/tail rule directly. A multimodal body clips its
-    text parts in order and leaves attachments for the next ladder step.
-    """
-    content = message.get("content")
-    if isinstance(content, str):
-        if len(content) <= allowance:
-            return dict(message), 0
-        return {**message, "content": _head_tail_clip(content, allowance)}, len(content)
-    if not isinstance(content, list):
-        return dict(message), 0
-    text_parts = [
-        part
-        for part in content
-        if isinstance(part, dict) and isinstance(part.get("text"), str)
-    ]
-    original_chars = sum(len(part["text"]) for part in text_parts)
-    if original_chars <= allowance:
-        return dict(message), 0
-    updated: list[Any] = []
-    remaining = allowance
-    for part in content:
-        if not isinstance(part, dict) or not isinstance(part.get("text"), str):
-            updated.append(part)
-            continue
-        if remaining <= 0:
-            updated.append({**part, "text": ""})
-            continue
-        text = part["text"]
-        if len(text) <= remaining:
-            updated.append(part)
-            remaining -= len(text)
-            continue
-        updated.append({**part, "text": _head_tail_clip(text, remaining)})
-        remaining = 0
-    return {**message, "content": updated}, original_chars
-
-
-def _drop_user_attachments(
-    message: Mapping[str, Any],
-) -> tuple[dict[str, Any], int]:
-    """Replace inline image/document parts with a short omitted marker."""
-    content = message.get("content")
-    if not isinstance(content, list):
-        return dict(message), 0
-    dropped = 0
-    updated: list[Any] = []
-    for part in content:
-        kind = part.get("type") if isinstance(part, Mapping) else None
-        if kind in _ATTACHMENT_PART_TYPES:
-            dropped += 1
-            updated.append({"type": "text", "text": _IMAGE_OMITTED_TEXT})
-            continue
-        updated.append(part)
-    if not dropped:
-        return dict(message), 0
-    return {**message, "content": updated}, dropped
-
-
-def _head_tail_clip(value: str, allowance: int) -> str:
-    """Keep the opening instruction and the closing question of a long text."""
-    if allowance <= 0:
-        return ""
-    if len(value) <= allowance:
-        return value
-    reserved = len(f"[… truncated {len(value)} characters …]")
-    if allowance <= reserved:
-        return value[:allowance]
-    remaining = allowance - reserved
-    head = int(remaining * _USER_MESSAGE_HEAD_RATIO)
-    tail = remaining - head
-    removed = max(0, len(value) - remaining)
-    marker = f"[… truncated {removed} characters …]"
-    return value[:head] + marker + (value[-tail:] if tail else "")
-
-
-def _output_limit_text(max_output_tokens: int) -> str:
-    """Explain a truncated turn without turning it into a failed run."""
-    if max_output_tokens <= 0:
+def _recovered_detail(code: str) -> str:
+    """The detail of a failed step the run recovered from by compacting."""
+    if code == CODE_CONTEXT_TOO_LONG:
         return (
-            "The response reached the provider's output limit before it could "
-            "finish, so I could not complete that request. Please ask again for a "
-            "smaller or simpler result, for example a chart with fewer points."
+            "The provider rejected the conversation as longer than its context "
+            "window. The conversation was compacted and the step tried again."
         )
     return (
-        "The response reached this turn's output budget of "
-        f"{max_output_tokens:,} tokens before it could finish, so I could not "
-        "complete that request. Please ask again for a smaller or simpler result, "
-        "for example a chart with fewer points."
+        "The model used its whole output budget before it wrote an answer. Its "
+        "unfinished thinking was compacted into the handoff note and the step "
+        "tried again."
     )
+
+
+def _step_failed_event(
+    entry_id: int,
+    code: str,
+    detail: str,
+    provider: Mapping[str, Any] | None,
+    recovery: str,
+) -> AgentStreamEvent:
+    """The stored error entry of a recovered step, so live view equals reload."""
+    return AgentStreamEvent(
+        "step_failed",
+        {
+            "entry_id": entry_id,
+            "code": code,
+            "detail": detail,
+            "provider": dict(provider) if provider else None,
+            "recovery": recovery,
+        },
+    )
+
+
+def _error_event(
+    code: str,
+    detail: str,
+    provider: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Return the ``error`` event payload, with the provider's redacted details."""
+    payload: dict[str, Any] = {"code": code, "detail": detail}
+    if provider:
+        payload["provider"] = dict(provider)
+    return payload
+
+
+def _cut_off_tool_call(result: ChatResult) -> ChatToolCall | None:
+    """The tool call a completion cut off at the output limit, if any."""
+    if (result.finish_reason or "").lower() != "length":
+        return None
+    return next((call for call in result.tool_calls if call.parse_error), None)
+
+
+def _hit_output_limit(result: ChatResult) -> bool:
+    """Whether a completion hit the output cap before an answer or a whole call.
+
+    The budget went to reasoning (no text, no call) or ran out inside a tool
+    call's arguments (every call is cut off and unparsable).
+    """
+    return (
+        (result.finish_reason or "").lower() == "length"
+        and not result.text.strip()
+        and all(call.parse_error for call in result.tool_calls)
+    )
+
+
+def _endpoint_name(label: str, model: str) -> str:
+    """Name the endpoint and model for a failure detail, never a key or URL."""
+    model_name = model or "unknown model"
+    return f'"{label}" ({model_name})' if label else model_name
 
 
 def _tool_definition_name(tool: Mapping[str, Any]) -> str | None:
@@ -5271,12 +5230,40 @@ def _in_compaction_turn(entry: AgentEntrySchema) -> bool:
     )
 
 
-def _answer_text(assistant_entries: list[AgentEntrySchema]) -> str | None:
-    for entry in reversed(assistant_entries):
-        for message in reversed(entry.model or []):
-            if message.get("role") != "assistant":
-                continue
-            content = message.get("content")
-            if isinstance(content, str) and content.strip():
-                return content
+def _entry_answer(entry: AgentEntrySchema) -> str | None:
+    for message in reversed(entry.model or []):
+        if message.get("role") != "assistant":
+            continue
+        content = message.get("content")
+        if isinstance(content, str) and content.strip():
+            return content
     return None
+
+
+def answer_entries(assistant_entries: Sequence[AgentEntrySchema]) -> list[AgentEntrySchema]:
+    """The entries that make up the final answer, oldest first.
+
+    Usually the last entry with text. An answer cut off at the output limit
+    and its continuation are two entries: the continuation names the cut-off
+    entry in ``continued_from_entry_id``, and both belong to the answer.
+    """
+    by_id = {entry.id: entry for entry in assistant_entries}
+    last = next(
+        (entry for entry in reversed(assistant_entries) if _entry_answer(entry) is not None),
+        None,
+    )
+    if last is None:
+        return []
+    chain = [last]
+    while True:
+        data = chain[0].data if isinstance(chain[0].data, dict) else {}
+        previous = by_id.get(data.get(CONTINUED_FROM_KEY))  # type: ignore[arg-type]
+        if previous is None or previous in chain or _entry_answer(previous) is None:
+            break
+        chain.insert(0, previous)
+    return chain
+
+
+def _answer_text(assistant_entries: list[AgentEntrySchema]) -> str | None:
+    parts = [_entry_answer(entry) or "" for entry in answer_entries(assistant_entries)]
+    return "".join(parts) if parts else None

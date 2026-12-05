@@ -179,7 +179,7 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
 文字、已存储原始文件、路径列表和搜索结果；其 R2 用例使用假客户端
 演练适配器，并在无网络访问的情况下检查缺失对象的转换。
 
-最新的迁移是 `d2a6f4c8b1e3`。此分支上
+最新的迁移是 `c3f7a9d2e5b8`。此分支上
 `agent_config` 之后的迁移是：
 
 - `f3c8d5a1b7e2` 删除轮次范围的工具结果预算；
@@ -321,10 +321,21 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
   新增 `companion_bond.first_met_at`，让 `companion_lore_told.source` 可记录
   `recall`，并按对话冻结的伙伴，给每条过去的助手回复盖上
   `data.speaker = {ref, name}`。
-- `d2a6f4c8b1e3`（当前 head）创建 pgvector 扩展，把 `chunk.embedding` 从 JSONB
+- `d2a6f4c8b1e3` 创建 pgvector 扩展，把 `chunk.embedding` 从 JSONB
   转为 pgvector `vector`（不是 float32 向量的值会变为 NULL 并重新嵌入），移除
   `embedding_packed` float32 副本，并新增由触发器维护、向量召回会先扫描的
   `chunk.embedding_half` halfvec 副本。
+- `c3f7a9d2e5b8`（当前 head，“单一上下文上限”；它接在 `e6b2d9f4a8c1` 之后，
+  `d2a6f4c8b1e3` 与它之间的修订位于 `backend/alembic/versions/`）让压缩阈值
+  成为唯一的上下文上限。它删除 `agent_config.context_window_tokens`、
+  `max_tool_result_chars`、`compaction_prompt`、`compaction_max_output_tokens`
+  和 `agent_max_output_tokens` 及其检查约束（包括
+  `compaction_threshold_tokens < context_window_tokens`），以及
+  `app_user.chat_context_window_tokens` 及其范围和顺序检查。降级会以之前的
+  默认值（上下文窗口 1,000,000、`max_tool_result_chars` 100,000、内置压缩
+  提示词、`compaction_max_output_tokens` 2,600、`agent_max_output_tokens`
+  64,000）和检查恢复每一列，并在需要时把已存储的阈值降到 999,000，让恢复的
+  “阈值低于窗口”检查成立。
 
 更早的时候，`e7a1c4b9d2f6` 创建了单例 `agent_config` 表并预置了
 第 `1` 行。集成测试套件在一次性 PostgreSQL 数据库上运行迁移链，

@@ -2,13 +2,15 @@ import { memo, useEffect, useState } from "react";
 
 import { Badge } from "../../component/Badge";
 import { Icon } from "../../component/Icon";
-import { useI18n, type Translate } from "../../i18n";
+import { useI18n, type Translate, type TranslationKey } from "../../i18n";
+import type { AgentStepRetryKind } from "../../../apis/agent-stream";
 import type {
   ChatStreamTool,
   ChatStreamView,
 } from "../hook/useChatStream";
 import type {
   ChatStreamCompaction,
+  ChatStreamFailure,
   ChatStreamSegment,
 } from "../hook/stream-reducer";
 import type {
@@ -18,6 +20,8 @@ import type {
 } from "../types";
 import { useLiveSpeaker } from "../hook/useLiveSpeaker";
 import { MarkdownBody } from "./MarkdownBody";
+import { FailureCard, ProviderErrorBlock } from "./ProviderErrorBlock";
+import { readProviderErrorDetails } from "../provider-error";
 import { ReplyAuthor } from "./ReplyAuthor";
 import { ThinkingBlock } from "./ThinkingBlock";
 import {
@@ -275,12 +279,56 @@ function StreamError({ stream }: { readonly stream: ChatStreamView }) {
     return null;
   }
   return (
-    <div className="chat-turn__error" role="status">
-      <Icon name="info" size={15} />
-      <div>
-        <strong>{stream.error.code}</strong>
-        <p>{stream.error.detail}</p>
-      </div>
+    <FailureCard
+      code={stream.error.code}
+      detail={stream.error.detail}
+      provider={readProviderErrorDetails(stream.error.provider)}
+    />
+  );
+}
+
+/** A stored failed attempt of a live step that the run recovered from. */
+function StreamFailure({ failure }: { readonly failure: ChatStreamFailure }) {
+  return (
+    <FailureCard
+      code={failure.code}
+      detail={failure.detail}
+      provider={readProviderErrorDetails(failure.provider)}
+      recovery={failure.recovery}
+    />
+  );
+}
+
+const RETRY_LABEL_KEYS: Readonly<Record<AgentStepRetryKind, TranslationKey>> = {
+  reconnect: "chat.streaming.retrying",
+  compaction: "chat.streaming.retryingCompaction",
+  tool_retry: "chat.streaming.retryingToolCall",
+  continue: "chat.streaming.retryingContinue",
+};
+
+/**
+ * The server is recovering from a failed attempt of this step. A discarded
+ * attempt's partial output was already cleared; the details show the
+ * provider's error. Only the wait line is announced.
+ */
+function StreamRetry({ stream }: { readonly stream: ChatStreamView }) {
+  const { t } = useI18n();
+  const retrying = stream.retrying;
+  if (!retrying || stream.status !== "running") {
+    return null;
+  }
+  const label = t(RETRY_LABEL_KEYS[retrying.kind], {
+    retry: retrying.retry,
+    max: retrying.maxRetries,
+  });
+  return (
+    <div className="chat-turn__retrying">
+      <WaitingLine
+        key={`retry-${retrying.kind}-${retrying.retry}`}
+        label={label}
+        role="status"
+      />
+      <ProviderErrorBlock details={readProviderErrorDetails(retrying.provider)} />
     </div>
   );
 }
@@ -353,7 +401,8 @@ function AnswerTurn({
     (segment) =>
       segment.text.trim().length > 0 ||
       segment.toolCalls.length > 0 ||
-      segment.reasoning.trim().length > 0,
+      segment.reasoning.trim().length > 0 ||
+      (segment.failure ?? null) !== null,
   );
   const compactions = stream.compactions ?? [];
   const answerSegments = visibleSegments.filter(
@@ -491,6 +540,9 @@ function AnswerTurn({
                     ))}
                   </div>
                 ) : null}
+                {segment.failure ? (
+                  <StreamFailure failure={segment.failure} />
+                ) : null}
               </div>
               );
             })}
@@ -538,6 +590,8 @@ function AnswerTurn({
             {pageContextLabel(stream, t)}
           </p>
         ) : null}
+
+        <StreamRetry stream={stream} />
 
         <StreamError stream={stream} />
 

@@ -190,12 +190,58 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         suggested_compaction_tokens=75_000,
         status="current",
     ),
+    # No tier: these rows never become an escalation target.
+    "deepseek-v4-pro": ModelSpec(
+        model="deepseek-v4-pro",
+        display_name="DeepSeek V4 Pro",
+        provider="deepseek",
+        tier=None,
+        context_window_tokens=1_000_000,
+        max_output_tokens=384_000,
+        prices=None,
+        chars_per_token=3.0,
+        supports_tools=True,
+        supports_vision=False,
+        suggested_compaction_tokens=75_000,
+        status="current",
+    ),
+    "deepseek-v4-flash": ModelSpec(
+        model="deepseek-v4-flash",
+        display_name="DeepSeek V4 Flash",
+        provider="deepseek",
+        tier=None,
+        context_window_tokens=1_000_000,
+        max_output_tokens=384_000,
+        prices=None,
+        chars_per_token=3.0,
+        supports_tools=True,
+        supports_vision=False,
+        suggested_compaction_tokens=75_000,
+        status="previous",
+        replacement_model="deepseek-flash",
+    ),
 }
 
 
 def spec_for(model: str) -> ModelSpec | None:
     """Return the advisory row for ``model``, or ``None`` when it is unknown."""
     return MODEL_CATALOG.get(model)
+
+
+def chat_output_cap(model: str, endpoint_cap: int | None = None) -> int | None:
+    """Return the completion-token cap one agent chat call should send.
+
+    The archive never caps a single response below what the model allows. An
+    endpoint row's explicit ``max_output_tokens`` (a root choice) wins;
+    otherwise a catalog model gets its documented maximum output. An unknown
+    model returns ``None``: the caller decides what the provider needs (an
+    OpenAI-compatible request omits the field, the Anthropic adapter sends its
+    documented fallback).
+    """
+    if endpoint_cap is not None and endpoint_cap > 0:
+        return endpoint_cap
+    spec = spec_for(model)
+    return spec.max_output_tokens if spec is not None else None
 
 
 def chars_per_token_for(model: str) -> float:
@@ -243,6 +289,7 @@ __all__ = [
     "ModelTier",
     "TaskClass",
     "chars_per_token_for",
+    "chat_output_cap",
     "model_supports_vision",
     "spec_for",
 ]

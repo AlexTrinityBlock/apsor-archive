@@ -3,7 +3,8 @@
 Thumbnails are a fixed-cost preview: the long edge is at most
 ``THUMBNAIL_MAX_EDGE`` pixels and the encoded WebP aims for
 ``THUMBNAIL_TARGET_BYTES``. Every ingestible format has one: images, PDF page
-one, and embedded Office/OpenDocument previews are decoded, while text,
+one, embedded Office/OpenDocument previews, and SVG drawings (rasterized in
+a sandboxed child process, see ``svg_rasterizer``) are decoded, while text,
 Markdown, CSV, spreadsheets, and Office files without a usable embedded preview
 get a rendered snapshot of their first lines, cells, or slide.
 
@@ -20,11 +21,14 @@ from dataclasses import dataclass
 # 3: text, Markdown, CSV, spreadsheet, DOCX, and PPTX snapshots.
 # 4: snapshots draw with WenQuanYi Micro Hei, which covers Latin, digits,
 #    punctuation, and CJK; version 3 snapshots showed boxes for Latin text.
-GENERATOR_VERSION = 4
+# 5: SVG files are rasterized instead of drawn as their first lines of text.
+GENERATOR_VERSION = 5
 MIN_READY_GENERATOR_VERSION = 2
 # Ready snapshot-format rows below this are redrawn; other formats keep
 # ``MIN_READY_GENERATOR_VERSION`` so photos and PDFs are not re-read.
 MIN_READY_SNAPSHOT_VERSION = 4
+# Ready SVG rows below this are text snapshots and are rasterized again.
+MIN_READY_SVG_VERSION = 5
 THUMBNAIL_MAX_EDGE = 320
 THUMBNAIL_FALLBACK_EDGE = 224
 THUMBNAIL_TARGET_BYTES = 12 * 1024
@@ -39,9 +43,17 @@ IMAGE_THUMBNAIL_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
 PDF_THUMBNAIL_EXTENSIONS = frozenset({".pdf"})
 OFFICE_THUMBNAIL_EXTENSIONS = frozenset({".pptx", ".docx", ".xlsx", ".xlsm"})
 OPENDOCUMENT_THUMBNAIL_EXTENSIONS = frozenset({".ods"})
+# SVG is rasterized by resvg in an isolated, resource-limited child process
+# with every external reference removed. An original over
+# ``SVG_MAX_SOURCE_BYTES`` is drawn as its first lines of text instead.
+SVG_THUMBNAIL_EXTENSIONS = frozenset({".svg"})
+SVG_MAX_SOURCE_BYTES = 2 * 1024 * 1024
+SVG_RENDER_TIMEOUT_SECONDS = 10.0
+# Render at twice the thumbnail edge, then downsample like PDF pages.
+SVG_RENDER_EDGE = THUMBNAIL_MAX_EDGE * 2
 # Formats rendered as a snapshot (after any embedded preview is tried). Markup
-# and source files (HTML, SVG, XML, CSS, JS, YAML) are drawn as their first
-# lines of text, never rendered.
+# and source files (HTML, XML, CSS, JS, YAML) are drawn as their first lines of
+# text, never rendered.
 TEXT_SNAPSHOT_EXTENSIONS = frozenset(
     {
         ".txt",
@@ -53,7 +65,6 @@ TEXT_SNAPSHOT_EXTENSIONS = frozenset(
         ".log",
         ".html",
         ".htm",
-        ".svg",
         ".xml",
         ".css",
         ".js",
@@ -79,6 +90,7 @@ THUMBNAIL_EXTENSIONS = (
     | PDF_THUMBNAIL_EXTENSIONS
     | OFFICE_THUMBNAIL_EXTENSIONS
     | OPENDOCUMENT_THUMBNAIL_EXTENSIONS
+    | SVG_THUMBNAIL_EXTENSIONS
     | SNAPSHOT_EXTENSIONS
 )
 
@@ -291,6 +303,8 @@ def has_snapshot_text(lines: list[SnapshotLine]) -> bool:
 
 def min_ready_version_for(extension: str) -> int:
     """The oldest generator whose ready thumbnail is kept for ``extension``."""
+    if extension.lower() in SVG_THUMBNAIL_EXTENSIONS:
+        return MIN_READY_SVG_VERSION
     if extension.lower() in SNAPSHOT_EXTENSIONS:
         return MIN_READY_SNAPSHOT_VERSION
     return MIN_READY_GENERATOR_VERSION

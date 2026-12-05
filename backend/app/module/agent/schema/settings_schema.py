@@ -28,10 +28,9 @@ class AgentSettingsValuesSchema(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    # The one total-context limit; a single tool result may use a quarter of it.
     compaction_threshold_tokens: int = Field(ge=1_000, le=1_000_000)
-    context_window_tokens: int = Field(ge=8_000, le=2_000_000)
     max_parallel_tools: int = Field(ge=1, le=24)
-    max_tool_result_chars: int = Field(ge=1_000, le=200_000)
     max_page_context_chars: int = Field(ge=500, le=50_000)
     # The character budget of a compaction's mechanical parts and the share
     # (percent) of it kept verbatim for the latest user request; a third of the
@@ -53,14 +52,7 @@ class AgentSettingsValuesSchema(BaseModel):
     compaction_trigger_percent: int = Field(
         ge=MIN_COMPACTION_TRIGGER_PERCENT, le=MAX_COMPACTION_TRIGGER_PERCENT
     )
-    # Operator-editable instruction text for the deterministic compaction entry.
-    # The placeholder invariant is enforced by AgentRuntimeConfig so a bad
-    # template becomes 422 compaction_prompt_invalid instead of a generic
-    # request-validation error.
-    compaction_prompt: str = Field(min_length=1, max_length=20_000)
-    compaction_max_output_tokens: int = Field(ge=256, le=16_384)
     model_escalation_enabled: bool
-    agent_max_output_tokens: int = Field(ge=256, le=131_072)
     auto_compaction_enabled: bool
     parallel_tools_enabled: bool
     save_memory_requires_approval: bool
@@ -73,10 +65,6 @@ class AgentSettingsValuesSchema(BaseModel):
     @model_validator(mode="after")
     def _cross_field_ranges(self) -> Self:
         """Enforce the invariants a single-field range cannot express."""
-        if self.compaction_threshold_tokens >= self.context_window_tokens:
-            raise ValueError(
-                "compaction_threshold_tokens must be less than context_window_tokens."
-            )
         if self.max_plot_nodes < self.max_plot_points:
             raise ValueError(
                 "max_plot_nodes must be greater than or equal to max_plot_points."

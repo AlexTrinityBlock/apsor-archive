@@ -110,11 +110,7 @@ def test_transient_provider_failure_retries_before_output(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    monkeypatch.setattr(
-        agent_service_module,
-        "_PROVIDER_RETRY_DELAYS_SECONDS",
-        (0.0,),
-    )
+    monkeypatch.setattr(agent_service_module, "retry_delay", lambda error: 0.0)
     caplog.set_level(logging.INFO)
     fake = TransientChatGenerator([text_result("Recovered after the outage.")])
     client.app.state.agent_chat_generator = fake
@@ -133,19 +129,15 @@ def test_transient_provider_failure_retries_before_output(
     assert fake.calls == 2
     assert "provider call retry scheduled" in caplog.text
     assert "status=503" in caplog.text
-    assert "attempt=1 max_attempts=2" in caplog.text
+    assert "attempt=1 max_attempts=4" in caplog.text
     assert "req-503" in caplog.text
 
 
-def test_transient_provider_failure_after_output_is_not_retried(
+def test_transient_failure_after_output_is_retried_then_fails_honestly(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        agent_service_module,
-        "_PROVIDER_RETRY_DELAYS_SECONDS",
-        (0.0,),
-    )
+    monkeypatch.setattr(agent_service_module, "retry_delay", lambda error: 0.0)
     fake = PartialThenFailChatGenerator()
     client.app.state.agent_chat_generator = fake
     conversation_id = _new_conversation(client)
@@ -159,12 +151,19 @@ def test_transient_provider_failure_after_output_is_not_retried(
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["run"]["status"] == "failed"
-    assert body["error_code"] == "provider_error"
-    assert body["assistant_entry"]["data"]["finish_reason"] == "error"
-    assert body["assistant_entry"]["data"]["partial"] is True
+    # A 503 is an overload: retried three times (four attempts), then the
+    # failure names the real category, never a generic provider error.
+    assert body["error_code"] == "provider_overloaded"
+    data = body["assistant_entry"]["data"]
+    assert data["finish_reason"] == "error"
+    # Only the last attempt's partial text is kept; the retried ones were
+    # discarded, so the text never repeats.
     assert body["assistant_entry"]["model"][0]["content"] == "partial "
     assert body["answer"] == "partial "
-    assert fake.calls == 1
+    assert data["error"]["provider"]["status_code"] == 503
+    assert data["error"]["provider"]["attempt"] == 4
+    assert data["error"]["provider"]["max_attempts"] == 4
+    assert fake.calls == 4
 
 
 def test_provider_http_error_classification_and_safe_logging(

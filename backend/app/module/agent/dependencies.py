@@ -337,26 +337,17 @@ def with_account_limits(
     base: AgentRuntimeConfig,
     assignment: ChatAssignment,
 ) -> tuple[AgentRuntimeConfig, str | None]:
-    """Apply the account's stored window/threshold over the global snapshot.
+    """Apply the account's stored compaction threshold over the global snapshot.
 
-    ``dataclasses.replace`` re-runs ``__post_init__``, so an inherited pair that
-    became invalid after a global default change is rejected rather than
-    silently shrunk. The caller logs the degradation and keeps the global
+    ``dataclasses.replace`` re-runs ``__post_init__``, so a value the snapshot
+    rejects is not used. The caller logs the degradation and keeps the global
     snapshot; the assignment read surface reports ``invalid_threshold``.
     """
-    window = assignment.context_window_tokens or base.context_window_tokens
     threshold = assignment.compaction_threshold_tokens or base.compaction_threshold_tokens
-    if window == base.context_window_tokens and threshold == base.compaction_threshold_tokens:
+    if threshold == base.compaction_threshold_tokens:
         return base, None
     try:
-        return (
-            replace(
-                base,
-                context_window_tokens=window,
-                compaction_threshold_tokens=threshold,
-            ),
-            None,
-        )
+        return replace(base, compaction_threshold_tokens=threshold), None
     except ValueError:
         logger.warning(
             "invalid account agent limits user_id=%s; using the global snapshot",
@@ -989,6 +980,7 @@ def get_agent_service(
     """
     runtime = cast(AiRuntime, request.app.state.ai_runtime)
     effective_config = config
+    endpoint_label = ""
     if assignment is None:
         chat_config = runtime.chat_config
         provider = chat_config.provider
@@ -1001,6 +993,10 @@ def get_agent_service(
         provider = user_generator.provider
         model = user_generator.model
         active_provider = user_generator.provider
+        if user_generator.provider_config_id is not None:
+            endpoint = resolve_endpoint(runtime.chat_chain, user_generator.provider_config_id)
+            # The endpoint's label names it in a failure card; never a key.
+            endpoint_label = endpoint.label if endpoint is not None else ""
         effective_config, degraded = with_account_limits(config, assignment)
         if degraded is not None:
             logger.warning(
@@ -1049,6 +1045,7 @@ def get_agent_service(
         active_provider=active_provider,
         model_plan=model_plan,
         model_status=model_status,
+        endpoint_label=endpoint_label,
         web_search_provider=_available_web_provider(
             runtime.web_search_config,
             runtime.web_search_client,

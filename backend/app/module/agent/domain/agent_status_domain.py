@@ -47,6 +47,7 @@ from datetime import UTC, date, datetime, tzinfo
 from app.module.agent.domain.xml_domain import attributes, xml_text
 
 TOOL_RESULT_TEXT_MAX_CHARS = "tool_result_text_max_chars"
+PARALLEL_TOOL_RESULTS_TEXT_MAX_CHARS_TOTAL = "parallel_tool_results_text_max_chars_total"
 USER_VIEWED_APP_PAGE_TEXT_MAX_CHARS = "user_viewed_app_page_text_max_chars"
 REPLY_OUTPUT_MAX_TOKENS = "reply_output_max_tokens"
 CONTEXT_WINDOW_USED_ESTIMATED_TOKENS = "context_window_used_estimated_tokens"
@@ -249,6 +250,10 @@ class AgentStatus:
     # The current librarian's relationship with the person, recomputed per
     # request (``None`` for the plain archive assistant).
     relationship: RelationshipStatus | None = None
+    # The characters the calls of one parallel batch share: each call gets
+    # an even share (at least a small floor). ``None`` when calls run one at
+    # a time, each with ``tool_result_text_max_chars``.
+    parallel_tool_results_text_max_chars_total: int | None = None
 
 
 def render_agent_status(status: AgentStatus) -> str:
@@ -265,6 +270,10 @@ def render_agent_status(status: AgentStatus) -> str:
     }
     if status.reply_output_max_tokens:
         values[REPLY_OUTPUT_MAX_TOKENS] = status.reply_output_max_tokens
+    if status.parallel_tool_results_text_max_chars_total is not None:
+        values[PARALLEL_TOOL_RESULTS_TEXT_MAX_CHARS_TOTAL] = (
+            status.parallel_tool_results_text_max_chars_total
+        )
     for key, value in (
         (CONTEXT_WINDOW_USED_ESTIMATED_TOKENS, status.context_window_used_estimated_tokens),
         (CONTEXT_WINDOW_LIMIT_TOKENS, status.context_window_limit_tokens),
@@ -376,23 +385,74 @@ def agent_status_guide() -> dict[str, str]:
     }
 
 
-def render_output_limit_notice() -> str:
-    """Notice for a completion truncated at the output-token cap."""
+_RECOVERY_CAUSES = {
+    "output_limit": (
+        "used the whole output budget (reply_output_max_tokens) before it wrote "
+        "an answer or a complete tool call"
+    ),
+    "context_too_long": "was rejected by the provider as longer than its context window",
+}
+
+
+def render_recovery_notice(category: str) -> str:
+    """Notice for a step retried after the one recovery compaction."""
+    cause = _RECOVERY_CAUSES.get(category, _RECOVERY_CAUSES["context_too_long"])
     return (
-        '<retry_notice reason="output_limit">The previous reply reached '
-        "reply_output_max_tokens and was cut off before any tool ran. Produce a "
-        "smaller result now: for chart data use 50-100 points and keep the figure "
-        "compact.</retry_notice>"
+        f'<retry_notice reason="{category}">Your previous attempt at this step '
+        f"{cause}. The conversation was compacted: the handoff note above "
+        "distills it, including any unfinished thinking, and this turn's own "
+        "steps and tool results follow it, long tool results possibly shortened "
+        "to fit (a note marks each cut; the stored result is whole). Continue "
+        "the step from there: answer or act directly, do not repeat work that "
+        "was already completed, and read a shortened result again only if you "
+        "need its missing part.</retry_notice>"
     )
 
 
-def render_context_overflow_notice() -> str:
-    """Notice for a request that exceeded the context window."""
+def render_truncated_call_notice(tool: str, argument_chars: int) -> str:
+    """Notice for a tool call cut off at the output limit inside its arguments.
+
+    Nothing ran and nothing was salvaged; the step is tried once more. The
+    advice depends on the tool: ``text_edit`` writes a large file in parts,
+    a chart is drawn smaller, and any other call is made smaller.
+    """
+    values = {"reason": "output_limit", "tool": tool, "argument_chars": argument_chars}
+    head = (
+        f"<retry_notice{attributes(values)}>Your previous {xml_text(tool)} call "
+        "was longer than one response: it was cut off at the output limit after "
+        f"about {argument_chars} characters of arguments, so it was not run and "
+        "nothing was written. "
+    )
+    if tool == "text_edit":
+        advice = (
+            "Write a large file in parts. Create the file with the first part "
+            "(empty old_str). Then add each next part with text_edit, replacing a "
+            "short unique tail of the file: old_str is its last lines and new_str "
+            "is those same lines followed by the next part. If old_str is not "
+            "unique you get an error and must include more context; use "
+            "read_file to see the current tail."
+        )
+    elif tool == "render_plot":
+        advice = (
+            "Produce a smaller result now: for chart data use 50-100 points and "
+            "keep the figure compact."
+        )
+    else:
+        advice = "Make the call again with much smaller arguments, in parts if needed."
+    return f"{head}{advice}</retry_notice>"
+
+
+def render_continuation_notice() -> str:
+    """Notice after an answer that was cut off at the output limit.
+
+    The cut-off text is stored as it is (marked truncated); the next step
+    continues it once, without repeating what was already written.
+    """
     return (
-        '<retry_notice reason="context_window">The previous request was larger than '
-        "the provider's context window, so older turns were replaced by a summary. "
-        "Continue from that summary; do not repeat work that was already completed."
-        "</retry_notice>"
+        '<retry_notice reason="output_limit" action="continue">Your answer was '
+        "cut off at the output limit. Continue exactly where it stopped: do not "
+        "repeat what you already wrote, do not start over, and finish the "
+        "answer.</retry_notice>"
     )
 
 
@@ -442,10 +502,11 @@ __all__ = [
     "agent_status_guide",
     "relationship_status",
     "render_agent_status",
-    "render_context_overflow_notice",
+    "render_continuation_notice",
     "render_invalid_arguments_notice",
-    "render_output_limit_notice",
+    "render_recovery_notice",
     "render_relationship",
     "render_tool_status",
+    "render_truncated_call_notice",
     "unavailable_tool_names_attribute",
 ]

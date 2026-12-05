@@ -1666,12 +1666,6 @@
         "additionalProperties": false,
         "description": "Replace the whole stored runtime configuration.",
         "properties": {
-          "agent_max_output_tokens": {
-            "maximum": 131072.0,
-            "minimum": 256.0,
-            "title": "Agent Max Output Tokens",
-            "type": "integer"
-          },
           "auto_compaction_enabled": {
             "title": "Auto Compaction Enabled",
             "type": "boolean"
@@ -1706,18 +1700,6 @@
             "title": "Compaction Last User Percent",
             "type": "integer"
           },
-          "compaction_max_output_tokens": {
-            "maximum": 16384.0,
-            "minimum": 256.0,
-            "title": "Compaction Max Output Tokens",
-            "type": "integer"
-          },
-          "compaction_prompt": {
-            "maxLength": 20000,
-            "minLength": 1,
-            "title": "Compaction Prompt",
-            "type": "string"
-          },
           "compaction_threshold_tokens": {
             "maximum": 1000000.0,
             "minimum": 1000.0,
@@ -1728,12 +1710,6 @@
             "maximum": 95.0,
             "minimum": 50.0,
             "title": "Compaction Trigger Percent",
-            "type": "integer"
-          },
-          "context_window_tokens": {
-            "maximum": 2000000.0,
-            "minimum": 8000.0,
-            "title": "Context Window Tokens",
             "type": "integer"
           },
           "max_page_context_chars": {
@@ -1766,12 +1742,6 @@
             "title": "Max Plot Points",
             "type": "integer"
           },
-          "max_tool_result_chars": {
-            "maximum": 200000.0,
-            "minimum": 1000.0,
-            "title": "Max Tool Result Chars",
-            "type": "integer"
-          },
           "model_escalation_enabled": {
             "title": "Model Escalation Enabled",
             "type": "boolean"
@@ -1787,18 +1757,13 @@
         },
         "required": [
           "compaction_threshold_tokens",
-          "context_window_tokens",
           "max_parallel_tools",
-          "max_tool_result_chars",
           "max_page_context_chars",
           "compaction_budget_chars",
           "compaction_last_user_percent",
           "compaction_display_summary_chars",
           "compaction_trigger_percent",
-          "compaction_prompt",
-          "compaction_max_output_tokens",
           "model_escalation_enabled",
-          "agent_max_output_tokens",
           "auto_compaction_enabled",
           "parallel_tools_enabled",
           "save_memory_requires_approval",
@@ -1815,12 +1780,6 @@
         "additionalProperties": false,
         "description": "One complete, validated set of agent runtime limits.\n\nEvery field is required so ``PUT /api/v1/agent/settings`` always writes a\nfull snapshot instead of silently resetting omitted fields to defaults.",
         "properties": {
-          "agent_max_output_tokens": {
-            "maximum": 131072.0,
-            "minimum": 256.0,
-            "title": "Agent Max Output Tokens",
-            "type": "integer"
-          },
           "auto_compaction_enabled": {
             "title": "Auto Compaction Enabled",
             "type": "boolean"
@@ -1855,18 +1814,6 @@
             "title": "Compaction Last User Percent",
             "type": "integer"
           },
-          "compaction_max_output_tokens": {
-            "maximum": 16384.0,
-            "minimum": 256.0,
-            "title": "Compaction Max Output Tokens",
-            "type": "integer"
-          },
-          "compaction_prompt": {
-            "maxLength": 20000,
-            "minLength": 1,
-            "title": "Compaction Prompt",
-            "type": "string"
-          },
           "compaction_threshold_tokens": {
             "maximum": 1000000.0,
             "minimum": 1000.0,
@@ -1877,12 +1824,6 @@
             "maximum": 95.0,
             "minimum": 50.0,
             "title": "Compaction Trigger Percent",
-            "type": "integer"
-          },
-          "context_window_tokens": {
-            "maximum": 2000000.0,
-            "minimum": 8000.0,
-            "title": "Context Window Tokens",
             "type": "integer"
           },
           "max_page_context_chars": {
@@ -1915,12 +1856,6 @@
             "title": "Max Plot Points",
             "type": "integer"
           },
-          "max_tool_result_chars": {
-            "maximum": 200000.0,
-            "minimum": 1000.0,
-            "title": "Max Tool Result Chars",
-            "type": "integer"
-          },
           "model_escalation_enabled": {
             "title": "Model Escalation Enabled",
             "type": "boolean"
@@ -1936,18 +1871,13 @@
         },
         "required": [
           "compaction_threshold_tokens",
-          "context_window_tokens",
           "max_parallel_tools",
-          "max_tool_result_chars",
           "max_page_context_chars",
           "compaction_budget_chars",
           "compaction_last_user_percent",
           "compaction_display_summary_chars",
           "compaction_trigger_percent",
-          "compaction_prompt",
-          "compaction_max_output_tokens",
           "model_escalation_enabled",
-          "agent_max_output_tokens",
           "auto_compaction_enabled",
           "parallel_tools_enabled",
           "save_memory_requires_approval",
@@ -9437,17 +9367,6 @@
             ],
             "title": "Chat Compaction Threshold Tokens"
           },
-          "chat_context_window_tokens": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Chat Context Window Tokens"
-          },
           "chat_pricing": {
             "anyOf": [
               {
@@ -9631,17 +9550,6 @@
             ],
             "title": "Effective Compaction Threshold Tokens"
           },
-          "effective_context_window_tokens": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Effective Context Window Tokens"
-          },
           "source": {
             "enum": [
               "account",
@@ -9680,7 +9588,6 @@
           "aux_backup_provider_config_id",
           "aux_inherited",
           "aux_backup_inherited",
-          "chat_context_window_tokens",
           "chat_compaction_threshold_tokens",
           "chat_provider_label",
           "aux_provider_label",
@@ -9698,7 +9605,6 @@
           "effective_aux_model",
           "effective_aux_provider",
           "effective_aux_effort",
-          "effective_context_window_tokens",
           "effective_compaction_threshold_tokens",
           "chat_tier",
           "aux_tier",
@@ -9714,7 +9620,7 @@
       },
       "ModelAssignmentUpdateSchema": {
         "additionalProperties": false,
-        "description": "Full replacement of one account's endpoint assignment.\n\nEvery slot is an AI endpoint row id and nothing else: the model and the\nreasoning effort are always the endpoint's own, so the request has no\nmodel, effort, or key field (sending one is ``400 invalid_request``).\n``chat_provider_config_id`` is required. A NULL\n``aux_provider_config_id`` makes the auxiliary slot inherit the primary\nendpoint; a NULL backup means \"no backup\", except that while the auxiliary\nslot inherits, a NULL ``aux_backup_provider_config_id`` inherits the\nprimary backup. Budget ranges match the database CHECKs. The cross-field\nrule ``compaction_threshold_tokens < context_window_tokens`` is enforced by\nthe service so a violation keeps the documented ``422\ninvalid_model_assignment`` code instead of the request-validation ``400``.",
+        "description": "Full replacement of one account's endpoint assignment.\n\nEvery slot is an AI endpoint row id and nothing else: the model and the\nreasoning effort are always the endpoint's own, so the request has no\nmodel, effort, or key field (sending one is ``400 invalid_request``).\n``chat_provider_config_id`` is required. A NULL\n``aux_provider_config_id`` makes the auxiliary slot inherit the primary\nendpoint; a NULL backup means \"no backup\", except that while the auxiliary\nslot inherits, a NULL ``aux_backup_provider_config_id`` inherits the\nprimary backup. ``compaction_threshold_tokens`` (the account's one\ntotal-context limit; NULL inherits the global value) matches the database\nCHECK.",
         "properties": {
           "aux_backup_provider_config_id": {
             "anyOf": [
@@ -9769,19 +9675,6 @@
               }
             ],
             "title": "Compaction Threshold Tokens"
-          },
-          "context_window_tokens": {
-            "anyOf": [
-              {
-                "maximum": 2000000.0,
-                "minimum": 8000.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Context Window Tokens"
           }
         },
         "required": [

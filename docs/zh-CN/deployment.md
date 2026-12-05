@@ -244,6 +244,13 @@ root 改名。若要自行指定密码，请使用 `--password-stdin`（在终�
 进程的内存中节流；如果 root 已被暂时锁定，等待五分钟的登录时间窗结束或运行
 `docker compose restart api` 即可解除。
 
+### 内存上限
+
+`docker-compose.yml` 将摄取用的 `worker` 限制在 2 GB（`mem_limit: 2g`），
+让单个恶意或超大的上传无法耗尽整台机器的内存；RabbitMQ 和 RustFS 也各有
+较小的上限。若 worker 在读取非常大的文档时重新启动，请在 `docker-compose.yml`
+中调高这个值，再运行一次启动命令。
+
 ### 更新
 
 请先备份（见英文指南的 [Backups](../cloudflare-tunnel.md#7-backups)）。然后拉取新

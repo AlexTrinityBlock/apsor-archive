@@ -185,26 +185,6 @@ def test_many_requests_shrink_before_any_is_folded() -> None:
     assert len(kept) + int(omitted.get("count", "0")) == 199
 
 
-def test_forced_compaction_lists_requests_from_the_whole_log_within_budget() -> None:
-    first = [_user(1, "Original goal."), _assistant(2, "Ok."), _user(3, "Second ask.")]
-    one = _as_entry(4, first)
-    earlier = [one, _tool(5), _assistant(6, "Progress.")]
-    log = [*first, *earlier]
-    draft = build_compaction_draft(
-        earlier,
-        reason="forced_context_budget",
-        auto=True,
-        target_tokens=300,
-        request_log=log,
-    )
-    content = draft.messages[0]["content"]
-    assert len(content) <= 300 * 3
-    assert _requests(content) == ["Original goal."]
-    assert _latest(content)[0] == "Second ask."
-    assert draft.data["user_request_entry_ids"] == [1]
-    assert draft.data["last_user_entry_id"] == 3
-
-
 def test_manual_compaction_carries_every_request(client: TestClient) -> None:
     client.app.state.agent_chat_generator = FakeChatGenerator.from_texts("One.", "Two.")
     created = client.post(CONVERSATIONS, json={"title": "Long task"})

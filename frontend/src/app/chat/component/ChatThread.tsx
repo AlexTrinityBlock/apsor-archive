@@ -6,6 +6,7 @@ import type { AgentEntrySchema } from "../../generated-apis-types/schemas";
 import { useI18n } from "../../i18n";
 import {
   assistantText,
+  continuedEntryIds,
   readToolResultInfo,
   readUserAttachments,
   userText,
@@ -125,6 +126,7 @@ function ThreadEntry({
   onSelectTrace,
   onOpenCitation,
   onOpenResource,
+  continued = false,
 }: {
   readonly entry: AgentEntrySchema;
   readonly toolResults: ReadonlyMap<string, ToolResultInfo>;
@@ -137,6 +139,7 @@ function ThreadEntry({
   readonly onSelectTrace?: (traceId: string) => void;
   readonly onOpenCitation?: (token: CitationToken) => void;
   readonly onOpenResource?: (resource: ResourceMeta) => void;
+  readonly continued?: boolean;
 }) {
   if (isPageContextEntry(entry)) {
     return <PageContextCard entry={entry} />;
@@ -179,6 +182,7 @@ function ThreadEntry({
           selectedTraceId={selectedTraceId}
           onSelectTrace={onSelectTrace}
           onOpenCitation={onOpenCitation}
+          continued={continued}
         />
       );
     case "pi.tool-result":
@@ -293,6 +297,8 @@ export const ChatThread = memo(function ChatThread({
     () => buildTimeline(entries, compactionRunStatuses),
     [compactionRunStatuses, entries],
   );
+  // A cut-off answer is continued below when a later entry names it.
+  const continuedIds = useMemo(() => continuedEntryIds(entries), [entries]);
 
   return (
     <div className="chat-thread">
@@ -356,6 +362,7 @@ export const ChatThread = memo(function ChatThread({
                   onSelectTrace={onSelectTrace}
                   onOpenCitation={onOpenCitation}
                   onOpenResource={onOpenResource}
+                  continued={continuedIds.has(item.entry.id)}
                 />
               </div>
             );
@@ -398,6 +405,7 @@ export const ChatThread = memo(function ChatThread({
                   selectedTraceId={selectedTraceId}
                   onSelectTrace={onSelectTrace}
                   onOpenCitation={onOpenCitation}
+                  continued={continuedIds.has(item.entry.id)}
                 />
               </div>
               {item.results.map((result) => (

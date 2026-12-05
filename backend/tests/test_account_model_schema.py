@@ -11,11 +11,6 @@ import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError
 
-from app.module.agent.domain.agent_domain import (
-    COMPACTION_MAX_OUTPUT_TOKENS,
-    DEFAULT_COMPACTION_PROMPT,
-)
-
 
 def _insert_account(engine: Engine, **values: Any) -> int:
     """Insert one account as the owning login and return its id."""
@@ -92,24 +87,19 @@ def test_accounts_store_endpoint_ids_only(owner_engine: Engine) -> None:
         assert f"{slot}_reasoning_effort" not in columns
 
 
-def test_compaction_threshold_must_be_below_context_window(owner_engine: Engine) -> None:
-    user_id = _insert_account(
-        owner_engine,
-        chat_context_window_tokens=8000,
-        chat_compaction_threshold_tokens=7000,
-    )
-
-    with pytest.raises(IntegrityError) as error:
-        with owner_engine.begin() as connection:
+def test_account_has_no_context_window_column(owner_engine: Engine) -> None:
+    """The compaction threshold is the account's only context limit."""
+    with owner_engine.begin() as connection:
+        columns = set(
             connection.execute(
                 text(
-                    "UPDATE app_user SET chat_compaction_threshold_tokens = :threshold "
-                    "WHERE id = :user_id"
-                ),
-                {"threshold": 8000, "user_id": user_id},
-            )
-
-    assert "ck_app_user_chat_context_order" in str(error.value)
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = 'app_user'"
+                )
+            ).scalars()
+        )
+    assert "chat_compaction_threshold_tokens" in columns
+    assert "chat_context_window_tokens" not in columns
 
 
 def test_deleting_a_chat_provider_nulls_both_assignment_columns(
@@ -170,9 +160,7 @@ def test_agent_config_has_the_new_columns_with_defaults(owner_engine: Engine) ->
         row = (
             connection.execute(
                 text(
-                    "SELECT model_escalation_enabled, compaction_prompt, "
-                    "compaction_max_output_tokens, agent_max_output_tokens "
-                    "FROM agent_config WHERE id = 1"
+                    "SELECT * FROM agent_config WHERE id = 1"
                 )
             )
             .mappings()
@@ -180,8 +168,12 @@ def test_agent_config_has_the_new_columns_with_defaults(owner_engine: Engine) ->
         )
 
     assert row["model_escalation_enabled"] is True
-    assert row["compaction_prompt"] == DEFAULT_COMPACTION_PROMPT
-    assert "{max_output_tokens}" in row["compaction_prompt"]
-    assert row["compaction_max_output_tokens"] == COMPACTION_MAX_OUTPUT_TOKENS
-    assert COMPACTION_MAX_OUTPUT_TOKENS == 2600
-    assert row["agent_max_output_tokens"] == 64000
+    # One context limit: the window, output, and template settings are gone.
+    for removed in (
+        "context_window_tokens",
+        "max_tool_result_chars",
+        "compaction_prompt",
+        "compaction_max_output_tokens",
+        "agent_max_output_tokens",
+    ):
+        assert removed not in row

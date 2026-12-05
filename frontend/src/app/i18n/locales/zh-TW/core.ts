@@ -307,7 +307,6 @@ export const core = {
     modelPrimaryBackup: "主要備援",
     modelAuxiliaryBackup: "輔助備援",
     modelUnassigned: "未指派",
-    modelBudgetShort: "{tokens} 內容",
     modelCompactionShort: "{tokens} 壓縮",
     modelWarningCount: "{count} 個警告",
     modelWarningCountOne: "{count} 個警告",
@@ -336,17 +335,10 @@ export const core = {
     modelSlotPrimaryDescription: "代理對話使用主要端點。",
     modelSlotAuxiliaryTitle: "輔助槽",
     modelSlotAuxiliaryDescription: "摘要、記憶、擷取與視覺使用輔助端點。",
-    modelBudgetTitle: "內容預算",
-    modelBudgetDescription:
-      "單次呼叫傳送給供應商的輸入上限，以及較舊回合被摺疊的時機。",
-    modelBudgetPercent: "內容視窗的 {percent}%",
-    modelContextWindow: "內容視窗",
-    modelContextWindowHint:
-      "8,000–2,000,000 個權杖。留空以使用部署預設值。",
+    modelBudgetTitle: "上下文上限",
+    modelBudgetDescription: "壓縮門檻是這個帳號唯一的總上下文上限：超過後，較舊的回合會被摺疊成交接筆記。模型本身的上下文視窗來自模型目錄。",
     modelCompactionThreshold: "壓縮門檻",
-    modelThresholdHint:
-      "1,000–1,000,000 個權杖；必須小於內容視窗。留空以使用部署預設值。",
-    modelThresholdOrder: "壓縮門檻必須小於內容視窗。",
+    modelThresholdHint: "1,000–1,000,000 個 token。留空以使用部署預設值。",
     modelBudgetInvalid:
       "請輸入範圍內的整數，或將欄位留空。",
     modelCostHint:
@@ -356,8 +348,7 @@ export const core = {
       "此模型不在價格目錄中：沒有層級、不會自動升級，費用顯示為未定價。",
     modelWarningFamilyMismatch:
       "此模型通常由不同的供應商系列提供；呼叫可能會失敗。",
-    modelWarningWindowAboveCatalog:
-      "內容視窗高於目錄中的模型上限。系統會保留已儲存的值。",
+    modelWarningThresholdAboveWindow: "壓縮門檻等於或高於模型的上下文視窗，壓縮可能來得太晚。",
     modelWarningLongPromptStep:
       "超過模型的長提示詞門檻後，每個權杖（包含快取讀取）的費用都會提高。",
     modelWarningAuxInherited: "輔助槽目前繼承主要端點。",
@@ -377,8 +368,7 @@ export const core = {
     modelResetting: "重設中…",
     modelSave: "儲存指派",
     modelSaving: "儲存中…",
-    modelSaveNeedsBudgetRange: "上下文視窗或壓縮門檻超出允許範圍。",
-    modelSaveNeedsBudgetOrder: "壓縮門檻必須小於上下文視窗。",
+    modelSaveNeedsBudgetRange: "壓縮門檻超出允許範圍。",
     modelBackupTitlePrimary: "主要備援（選填）",
     modelBackupTitleAuxiliary: "輔助備援（選填）",
     modelBackupDescription:
@@ -616,7 +606,6 @@ export const core = {
       warningBackupUnusable:
         "某個備援端點已停用、已刪除或沒有可用的金鑰；修正前會被略過。",
       budgetTitle: "內容預算",
-      budgetContext: "內容視窗",
       budgetThreshold: "壓縮門檻",
       budgetDefaultHint:
         "留空的預算會沿用代理執行環境設定中的部署預設值。",
@@ -626,8 +615,7 @@ export const core = {
         "此模型不在價格目錄中：沒有層級、不會自動升級，費用顯示為未定價。",
       warningFamilyMismatch:
         "此模型通常由不同的供應商系列提供；呼叫可能失敗。",
-      warningWindowAboveCatalog:
-        "內容視窗高於目錄中的模型上限。系統會保留已儲存的值。",
+      warningThresholdAboveWindow: "壓縮門檻等於或高於模型的上下文視窗，壓縮可能來得太晚。",
       warningLongPromptStep:
         "超過模型的長提示詞門檻後，每個權杖（包含快取讀取）的費用都會提高。",
       warningAuxInherited: "輔助槽目前繼承主要端點。",

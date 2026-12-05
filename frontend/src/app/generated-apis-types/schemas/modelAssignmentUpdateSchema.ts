@@ -15,10 +15,9 @@
  * ``aux_provider_config_id`` makes the auxiliary slot inherit the primary
  * endpoint; a NULL backup means "no backup", except that while the auxiliary
  * slot inherits, a NULL ``aux_backup_provider_config_id`` inherits the
- * primary backup. Budget ranges match the database CHECKs. The cross-field
- * rule ``compaction_threshold_tokens < context_window_tokens`` is enforced by
- * the service so a violation keeps the documented ``422
- * invalid_model_assignment`` code instead of the request-validation ``400``.
+ * primary backup. ``compaction_threshold_tokens`` (the account's one
+ * total-context limit; NULL inherits the global value) matches the database
+ * CHECK.
  */
 export interface ModelAssignmentUpdateSchema {
   aux_backup_provider_config_id?: number | null;
@@ -27,5 +26,4 @@ export interface ModelAssignmentUpdateSchema {
   /** @exclusiveMinimum 0 */
   chat_provider_config_id: number;
   compaction_threshold_tokens?: number | null;
-  context_window_tokens?: number | null;
 }

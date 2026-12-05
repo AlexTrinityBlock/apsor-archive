@@ -288,10 +288,11 @@ widened policy, and leave an owner-only `storage_cleanup_notice` (and a
   per capability. `web_search` and `web_fetch` are independent credentials.
 - `app_user`: one row per account. `role` is `root` or `user`; `is_active`,
   `must_change_password`, `disabled_at`, `created_by_user_id`, and the password
-  audit timestamps model the account lifecycle. The six assignment columns are
+  audit timestamps model the account lifecycle. The five assignment columns are
   the AI endpoint row ids `chat_provider_config_id`, `aux_provider_config_id`,
   `chat_backup_provider_config_id`, and `aux_backup_provider_config_id`, plus
-  `chat_context_window_tokens` and `chat_compaction_threshold_tokens`; the
+  the optional `chat_compaction_threshold_tokens` (the account's one context
+  limit); the
   model and reasoning effort always come from the endpoint row. A partial unique index enforces exactly
   one root, and usernames stay globally unique and immutable.
 - `user_profile_card`: ordered title/content cards that describe the account; the
@@ -314,9 +315,11 @@ widened policy, and leave an owner-only `storage_cleanup_notice` (and a
   (`allow`/`ask`/`off`), and `state` (`active` or `pending`); it references its
   server through the composite `(server_id, user_id)` key. Both are owner-only
   under RLS. `mcp_lan_host` is the global, root-written home-network allowlist.
-- `agent_config`: one row (`id=1`) with the validated runtime limits used by the
-  agent loop and the settings API, including the compaction template and output
-  cap plus the escalation switch.
+- `agent_config`: one row (`id=1`) with the sixteen validated runtime limits
+  used by the agent loop and the settings API, including the compaction
+  threshold (the one context limit) and the escalation switch. It holds no
+  context window, output cap, or compaction template: the model's window and
+  maximum output come from the model catalog or the endpoint row.
 - `saved_question`: the account's Q&A library. `question` is user-authored;
   `answer`, `citations`, `conversation_id`, and the run status/error fields are
   written only by an ask. `conversation_id` uses `ON DELETE SET NULL`, and

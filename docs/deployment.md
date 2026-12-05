@@ -271,6 +271,14 @@ full list. Failed sign-in attempts are throttled in the API process memory; if
 root was throttled, the lock clears after the five-minute login window or with
 `docker compose restart api`.
 
+### Memory limits
+
+`docker-compose.yml` caps the ingestion `worker` at 2 GB (`mem_limit: 2g`),
+so one hostile or huge upload cannot use the whole machine's memory; RabbitMQ
+and RustFS have their own smaller caps. If the worker restarts while it reads
+very large documents, raise the value in `docker-compose.yml` and run the start
+command again.
+
 ### Updating
 
 Make a backup first (see [Backups](cloudflare-tunnel.md#7-backups)). Then pull

@@ -245,11 +245,11 @@ agent_entry ──────┘  (source_kind = history)
   活动记录。`web_search` 和 `web_fetch` 是独立的凭据。
 - `app_user`：每个账户一行。`role` 是 `root` 或 `user`；`is_active`、
   `must_change_password`、`disabled_at`、`created_by_user_id` 以及
-  密码审计时间戳描述账户生命周期。六个分配字段是 AI 端点行 ID
+  密码审计时间戳描述账户生命周期。五个分配字段是 AI 端点行 ID
   `chat_provider_config_id`、`aux_provider_config_id`、
   `chat_backup_provider_config_id` 和 `aux_backup_provider_config_id`，
-  加上 `chat_context_window_tokens` 和
-  `chat_compaction_threshold_tokens`；模型和推理强度始终来自端点行。
+  加上可选的 `chat_compaction_threshold_tokens`（账户唯一的上下文上限）；
+  模型和推理强度始终来自端点行。
   部分唯一索引强制恰好一个 root，
   用户名保持全局唯一且不可变。
 - `user_profile_card`：描述账户的有序标题/内容卡片；完整集合会作为
@@ -271,8 +271,9 @@ agent_entry ──────┘  (source_kind = history)
   （`active` 或 `pending`），并通过复合键 `(server_id, user_id)` 引用所属服务器。
   两者在 RLS 下都只有所有者可见。`mcp_lan_host` 是全局、由 root 写入的家庭网络
   允许列表。
-- `agent_config`：一行（`id=1`），带有 agent 循环和设置 API 使用的
-  经过校验的运行时限制，包括压缩模板与输出上限，以及升级开关。
+- `agent_config`：一行（`id=1`），带有 agent 循环和设置 API 使用的十六个
+  经过校验的运行时限制，包括压缩阈值（唯一的上下文上限）与升级开关。它不保存
+  上下文窗口、输出上限或压缩模板：模型的窗口和最大输出来自模型目录或端点行。
 - `saved_question`：账户的问答库。`question` 由用户撰写；`answer`、
   `citations`、`conversation_id` 以及运行状态/错误字段只由提问写入。
   `conversation_id` 使用 `ON DELETE SET NULL`，`last_asked_at` 记录

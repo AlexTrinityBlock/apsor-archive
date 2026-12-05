@@ -23,8 +23,18 @@ function extensionOf(rawPath: string): string {
   return dot >= 0 ? name.slice(dot) : "";
 }
 
-/** Whether a library file's tile is its live text excerpt, never an image. */
-export function usesLiveText(rawPath: string): boolean {
+/**
+ * Whether a library file's tile is its live text excerpt, never an image.
+ *
+ * SVG is the one text-classified format the server rasterizes: with a server
+ * thumbnail it paints that picture, and without one (not yet backfilled, too
+ * large, or the render failed) it keeps the text excerpt. The original is
+ * never loaded into an image on the client.
+ */
+export function usesLiveText(rawPath: string, hasServerThumbnail = false): boolean {
+  if (hasServerThumbnail && extensionOf(rawPath) === ".svg") {
+    return false;
+  }
   const kind = thumbKindFor(rawPath);
   return (kind === "markdown" || kind === "text") && extensionOf(rawPath) !== ".csv";
 }

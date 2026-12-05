@@ -107,6 +107,51 @@ export interface AgentCompactionEndData {
 export interface AgentErrorData {
   readonly code: string;
   readonly detail: string;
+  /** The provider's own, redacted error, when a model call failed. */
+  readonly provider?: Record<string, unknown> | null;
+}
+
+/**
+ * How the server recovers from a failed attempt of the current step:
+ * `reconnect` re-sends it after a short wait, `compaction` compacts first,
+ * `tool_retry` re-sends it once with advice after a tool call was cut off,
+ * and `continue` keeps the cut-off answer and continues where it stopped.
+ */
+export type AgentStepRetryKind =
+  | "reconnect"
+  | "compaction"
+  | "tool_retry"
+  | "continue";
+
+/**
+ * A failed attempt of the current step is being retried. When `discarded`
+ * is true its partial output was dropped server-side and is never stored,
+ * so the client clears it too.
+ */
+export interface AgentStepRetryData {
+  /** The failure category of the attempt that failed. */
+  readonly reason: string;
+  readonly kind: AgentStepRetryKind;
+  readonly retry: number;
+  readonly max_retries: number;
+  readonly delay_s: number;
+  readonly discarded: boolean;
+  readonly provider: Record<string, unknown> | null;
+}
+
+/** How the run recovered from a failed attempt whose error entry was stored. */
+export type AgentStepRecovery = "compaction" | "retry" | "continue";
+
+/**
+ * The server stored the error entry of a failed attempt it is recovering
+ * from, so the live view shows the same card a reload shows.
+ */
+export interface AgentStepFailedData {
+  readonly entry_id: number | null;
+  readonly code: string;
+  readonly detail: string;
+  readonly provider: Record<string, unknown> | null;
+  readonly recovery: AgentStepRecovery;
 }
 
 /** One normalized event from the server-sent turn stream. */
@@ -125,6 +170,8 @@ export type AgentStreamEvent =
   | { readonly type: "run_end"; readonly data: AgentRunEndData }
   | { readonly type: "compaction_start"; readonly data: AgentCompactionStartData }
   | { readonly type: "compaction_end"; readonly data: AgentCompactionEndData }
+  | { readonly type: "step_retry"; readonly data: AgentStepRetryData }
+  | { readonly type: "step_failed"; readonly data: AgentStepFailedData }
   | { readonly type: "error"; readonly data: AgentErrorData };
 
 export interface StreamAgentMessageOptions {
@@ -373,6 +420,12 @@ function toCompactionEvent(
   };
 }
 
+/** Parse one raw SSE frame (without its blank-line delimiter) into an event. */
+export function parseAgentStreamFrame(raw: string): AgentStreamEvent | null {
+  const frame = parseFrame(raw);
+  return frame === null ? null : toStreamEvent(frame);
+}
+
 /** Normalize one SSE frame into the small event union the UI understands. */
 function toStreamEvent(frame: SseFrame): AgentStreamEvent | null {
   let parsed: unknown;
@@ -486,19 +539,90 @@ function toStreamEvent(frame: SseFrame): AgentStreamEvent | null {
     };
   }
 
-  if (frame.event === "error") {
-    return {
-      type: "error",
-      data: {
-        code: stringValue(parsed.code) ?? "agent_error",
-        detail:
-          stringValue(parsed.detail) ??
-          translate(getActiveLocale(), "chat.errors.runFailed"),
-      },
-    };
+  if (
+    frame.event === "step_retry" ||
+    frame.event === "step_failed" ||
+    frame.event === "error"
+  ) {
+    return toFailureEvent(frame.event, parsed);
   }
 
   return null;
+}
+
+const STEP_RETRY_KINDS: ReadonlySet<string> = new Set<AgentStepRetryKind>([
+  "reconnect",
+  "compaction",
+  "tool_retry",
+  "continue",
+]);
+
+/**
+ * The recovery kind of a `step_retry` frame. Older servers sent no kind:
+ * an output-limit failure was compacted, everything else reconnected.
+ */
+export function stepRetryKind(
+  kind: unknown,
+  reason: string,
+): AgentStepRetryKind {
+  if (typeof kind === "string" && STEP_RETRY_KINDS.has(kind)) {
+    return kind as AgentStepRetryKind;
+  }
+  return reason === "output_limit" ? "compaction" : "reconnect";
+}
+
+function stepRecovery(value: unknown): AgentStepRecovery {
+  return value === "compaction" || value === "continue" ? value : "retry";
+}
+
+/**
+ * A retried attempt of a step, a stored failed attempt the run recovers from,
+ * or the run's final error, with provider details.
+ */
+function toFailureEvent(
+  event: "step_retry" | "step_failed" | "error",
+  parsed: Record<string, unknown>,
+): AgentStreamEvent {
+  const provider = isRecord(parsed.provider) ? parsed.provider : null;
+  if (event === "step_failed") {
+    return {
+      type: "step_failed",
+      data: {
+        entry_id: numberValue(parsed.entry_id),
+        code: stringValue(parsed.code) ?? "provider_error",
+        detail:
+          stringValue(parsed.detail) ??
+          translate(getActiveLocale(), "chat.errors.runFailed"),
+        provider,
+        recovery: stepRecovery(parsed.recovery),
+      },
+    };
+  }
+  if (event === "step_retry") {
+    const reason = stringValue(parsed.reason) ?? "provider_error";
+    return {
+      type: "step_retry",
+      data: {
+        reason,
+        kind: stepRetryKind(parsed.kind, reason),
+        retry: numberValue(parsed.retry) ?? 1,
+        max_retries: numberValue(parsed.max_retries) ?? 1,
+        delay_s: numberValue(parsed.delay_s) ?? 0,
+        discarded: parsed.discarded === true,
+        provider,
+      },
+    };
+  }
+  return {
+    type: "error",
+    data: {
+      code: stringValue(parsed.code) ?? "agent_error",
+      detail:
+        stringValue(parsed.detail) ??
+        translate(getActiveLocale(), "chat.errors.runFailed"),
+      provider,
+    },
+  };
 }
 
 interface AgentStreamRequest {

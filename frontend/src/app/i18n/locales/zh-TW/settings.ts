@@ -58,7 +58,6 @@ export const settings = {
       number: "請輸入數字。",
       range: "請輸入 {min} 到 {max} 之間的值。",
       maxLength: "最多只能輸入 {max} 個字元。",
-      thresholdBelowContext: "必須低於模型上下文視窗（{context}）。",
       plotNodesAtLeastPoints: "必須至少等於資料點上限（{points}）。",
     },
   },
@@ -67,20 +66,25 @@ export const settings = {
     lede:
       "這些界線儲存在 PostgreSQL 中，並套用於新的執行。正在進行的執行會保留開始時的快照。",
     statusSummary:
-      "{context} 模型上下文 · {compaction} 壓縮",
-    budgetLabel: "自動壓縮閾值",
-    budgetValue: "{threshold} / {total} token",
-    budgetAria: "壓縮閾值佔模型上下文視窗的比例",
-    budgetPercent: "模型上下文視窗的 {percent}%",
-    budgetHeadroom: "上下文剩餘 {tokens} token",
+      "{compaction} token 壓縮門檻",
+    budgetLabel:
+      "交接筆記觸發點",
+    budgetValue:
+      "{trigger} / {threshold} token",
+    budgetAria:
+      "交接筆記觸發點佔壓縮門檻的比例",
+    budgetPercent:
+      "壓縮門檻的 {percent}%",
+    budgetHeadroom:
+      "留給撰寫筆記的 {tokens} token",
     groupContextSlot: "群組 01",
     groupContextTitle: "上下文預算",
     groupContextDescription:
-      "模型的輸入容量、較舊內容何時被摺疊收起，以及代理可以讀取多少頁面文字。",
+      "對話總上下文的唯一上限、較舊內容何時被摺疊收起，以及代理可以讀取多少頁面文字。",
     groupToolsSlot: "群組 02",
     groupToolsTitle: "工具執行",
     groupToolsDescription:
-      "可以同時執行多少工具，以及每個工具結果可以承載多少內容。",
+      "可以同時執行多少工具。單一工具結果最多可使用壓縮門檻的四分之一；同時執行的呼叫平均分配。",
     groupAttachmentsSlot: "群組 03",
     groupAttachmentsTitle: "對話圖片生命週期",
     groupAttachmentsDescription:
@@ -89,28 +93,18 @@ export const settings = {
     groupCompactionTitle: "壓縮細節",
     groupCompactionDescription:
       "較舊的輪次被摺疊收起時，你的館員替自己寫的交接筆記會保留多少內容。",
-    fieldContextWindowLabel: "模型上下文視窗",
-    fieldContextWindowUnit: "token",
-    fieldContextWindowHint:
-      "供應商／模型的輸入容量。DeepSeek V4.1 Flash 約可容納 1,000,000 個輸入 token。",
-    fieldThresholdLabel: "自動壓縮閾值",
+    fieldThresholdLabel: "自動壓縮門檻",
     fieldThresholdUnit: "token",
     fieldThresholdHint:
-      "當使用中的對話紀錄超過模型上下文視窗的這個比例時，自動壓縮會在下一個輪次開始前啟動。",
+      "對話總上下文的唯一上限。使用中的對話紀錄達到此值時，助理會在下一個步驟前先壓縮；低於此值時不會裁剪任何內容。請設定為低於模型的上下文視窗。",
     fieldPageContextLabel: "頁面上下文",
     fieldPageContextUnit: "字元",
     fieldPageContextHint: "單一輪次可附加的最大頁面文字量。",
-    fieldAgentMaxOutputLabel: "代理輸出上限",
-    fieldAgentMaxOutputUnit: "token",
-    fieldAgentMaxOutputHint:
-      "單次代理呼叫的最大輸出權杖數。預設 64,000；供應商列與模型上限可能再降低。",
+    toolResultDerived:
+      "單一工具結果最多可承載 {tokens} token，即壓縮門檻的四分之一。同時執行的呼叫平均分配，每個仍保有一個小的下限。更長的結果會被縮短並標示。",
     fieldParallelToolsLabel: "最大平行工具數",
     fieldParallelToolsUnit: "個工具",
     fieldParallelToolsHint: "可同時執行的工具數量。",
-    fieldToolResultCharsLabel: "每個工具結果的字元數",
-    fieldToolResultCharsUnit: "字元",
-    fieldToolResultCharsHint:
-      "每個結果會各自截斷；100k 約可容納 25 個 4 千字元的分段。",
     fieldPlotPointsLabel: "圖表資料點",
     fieldPlotPointsUnit: "點",
     fieldPlotPointsHint:
@@ -149,23 +143,9 @@ export const settings = {
     fieldTriggerPercentUnit: "% 的門檻",
     fieldTriggerPercentHint:
       "對話達到壓縮門檻的這個比例時，助理會被要求替自己寫一份交接筆記，好讓它還有空間寫筆記、存記憶與寫下交接筆記本身。50% 至 95%；預設 80%。",
-    fieldCompactionMaxOutputLabel: "壓縮輸出上限",
-    fieldCompactionMaxOutputUnit: "token",
-    fieldCompactionMaxOutputHint:
-      "決定性摘要的硬性上限。預設 2,600 個權杖；既有字元上限仍會套用。",
-    fieldCompactionPromptLabel: "壓縮提示詞範本",
-    fieldCompactionPromptUnit: "範本",
-    fieldCompactionPromptHint:
-      "必須包含 {placeholder}。允許的佔位符：{max_output_tokens}、{max_output_chars}、{max_items}、{max_line_chars}、{max_last_user_chars}。大括號若要顯示字面值必須成對。",
-    compactionPromptRequired: "壓縮提示詞不能空白。",
-    compactionPromptMax:
-      "壓縮提示詞目前為 {count} 個字元；上限為 {max}。",
-    compactionPromptPlaceholder:
-      "壓縮提示詞必須包含 {placeholder}。",
-    compactionPromptCount: "{count} / {max} 個字元",
     toggleAutoCompactionLabel: "自動壓縮",
     toggleAutoCompactionHint:
-      "達到閾值時，將較舊的輪次摺疊成摘要。",
+      "達到門檻時，將較舊的輪次摺疊成摘要。",
     toggleParallelToolsLabel: "平行工具",
     toggleParallelToolsHint:
       "讓彼此獨立的工具呼叫同時執行。",

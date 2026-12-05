@@ -5,6 +5,12 @@ import {
   TextCopyButton,
   ToolArgumentsCopy,
 } from "../../../chat/component/ToolFullRecord";
+import { ProviderErrorBlock } from "../../../chat/component/ProviderErrorBlock";
+import {
+  failureHintKey,
+  isFailureCategory,
+  readProviderErrorDetails,
+} from "../../../chat/provider-error";
 import { fullValueText } from "../../../chat/tool-raw";
 import { useI18n, type TranslationKey } from "../../../i18n";
 import { textField } from "../../trace";
@@ -47,6 +53,15 @@ export function ToolErrorPanel({ item }: PanelProps) {
         ? "chat.panels.error.runDetailFallback"
         : "chat.panels.error.detailFallback",
     );
+  // A provider failure is not a tool call: its advice is the category hint,
+  // and its evidence is the provider's own error, never tool repair advice.
+  const provider = isRunFailure
+    ? readProviderErrorDetails(item.data?.provider)
+    : null;
+  let suggestion: string | null = suggestionFor(code, t);
+  if (isRunFailure) {
+    suggestion = isFailureCategory(code) ? t(failureHintKey(code)) : null;
+  }
   const argumentEntries = item.arguments ? Object.entries(item.arguments) : [];
   const detailRef = useRef<HTMLParagraphElement>(null);
   const argumentsRef = useRef<HTMLDListElement>(null);
@@ -81,10 +96,18 @@ export function ToolErrorPanel({ item }: PanelProps) {
         {detail}
       </p>
 
-      <section className="pi-repair__section">
-        <p className="eyebrow">{t("chat.panels.error.nextStep")}</p>
-        <p>{suggestionFor(code, t)}</p>
-      </section>
+      {suggestion !== null ? (
+        <section className="pi-repair__section">
+          <p className="eyebrow">{t("chat.panels.error.nextStep")}</p>
+          <p>{suggestion}</p>
+        </section>
+      ) : null}
+
+      {provider !== null ? (
+        <section className="pi-repair__section">
+          <ProviderErrorBlock details={provider} />
+        </section>
+      ) : null}
 
       {argumentEntries.length > 0 ? (
         <section className="pi-repair__section">

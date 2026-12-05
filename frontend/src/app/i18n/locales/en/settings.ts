@@ -59,7 +59,6 @@ export const settings = {
       number: "Enter a number.",
       range: "Enter a value between {min} and {max}.",
       maxLength: "Enter {max} characters or fewer.",
-      thresholdBelowContext: "Must be lower than the model context window ({context}).",
       plotNodesAtLeastPoints: "Must be at least the data point limit ({points}).",
     },
   },
@@ -68,20 +67,25 @@ export const settings = {
     lede:
       "These bounds are stored in PostgreSQL and apply to new runs. An active run keeps the snapshot it started with.",
     statusSummary:
-      "{context} model context · {compaction} compaction",
-    budgetLabel: "Auto-compaction threshold",
-    budgetValue: "{threshold} / {total} tokens",
-    budgetAria: "Compaction threshold as a share of the model context window",
-    budgetPercent: "{percent}% of the model context window",
-    budgetHeadroom: "{tokens} tokens of context headroom",
+      "{compaction} token compaction threshold",
+    budgetLabel:
+      "Handoff note trigger",
+    budgetValue:
+      "{trigger} / {threshold} tokens",
+    budgetAria:
+      "Handoff note trigger as a share of the compaction threshold",
+    budgetPercent:
+      "{percent}% of the compaction threshold",
+    budgetHeadroom:
+      "{tokens} tokens left for writing the note",
     groupContextSlot: "Group 01",
     groupContextTitle: "Context budget",
     groupContextDescription:
-      "The model's input capacity, when older material is folded away, and how much page text the agent may read.",
+      "The one limit on the conversation's total context, when older material is folded away, and how much page text the agent may read.",
     groupToolsSlot: "Group 02",
     groupToolsTitle: "Tool execution",
     groupToolsDescription:
-      "How many tools may run at once and how much each result may carry.",
+      "How many tools may run at once. One tool result may use up to a quarter of the compaction threshold; calls that run at once split it evenly.",
     groupAttachmentsSlot: "Group 03",
     groupAttachmentsTitle: "Chat image lifetime",
     groupAttachmentsDescription:
@@ -90,28 +94,18 @@ export const settings = {
     groupCompactionTitle: "Compaction detail",
     groupCompactionDescription:
       "How much material your librarian keeps in the handoff note it writes for itself when older turns are folded away.",
-    fieldContextWindowLabel: "Model context window",
-    fieldContextWindowUnit: "tokens",
-    fieldContextWindowHint:
-      "Provider/model input capacity. DeepSeek V4.1 Flash is about 1,000,000 input tokens.",
     fieldThresholdLabel: "Auto-compaction threshold",
     fieldThresholdUnit: "tokens",
     fieldThresholdHint:
-      "Auto compaction starts before a new turn once the active transcript passes this share of the model context window.",
+      "The only limit on the conversation's total context. When the active transcript reaches it, the assistant compacts before the next step; nothing is trimmed below it. Set it below your model's context window.",
     fieldPageContextLabel: "Page context",
     fieldPageContextUnit: "chars",
     fieldPageContextHint: "Maximum page text attached to a turn.",
-    fieldAgentMaxOutputLabel: "Agent output cap",
-    fieldAgentMaxOutputUnit: "tokens",
-    fieldAgentMaxOutputHint:
-      "Maximum output tokens for one agent call. Default 64,000; the row and model caps can lower it.",
+    toolResultDerived:
+      "One tool result may carry up to {tokens} tokens: a quarter of the compaction threshold. Calls that run at once split it evenly, each keeping a small minimum. Longer results are shortened and marked.",
     fieldParallelToolsLabel: "Max parallel tools",
     fieldParallelToolsUnit: "tools",
     fieldParallelToolsHint: "Tools that may execute at the same time.",
-    fieldToolResultCharsLabel: "Chars per tool result",
-    fieldToolResultCharsUnit: "chars",
-    fieldToolResultCharsHint:
-      "Each result is clipped independently; 100k fits about 25 four-kilochar chunks.",
     fieldPlotPointsLabel: "Plot data points",
     fieldPlotPointsUnit: "points",
     fieldPlotPointsHint:
@@ -150,20 +144,6 @@ export const settings = {
     fieldTriggerPercentUnit: "% of the threshold",
     fieldTriggerPercentHint:
       "When the conversation reaches this share of the compaction threshold, the assistant is asked to write itself a handoff note, so it still has room for its notes, memories, and the note itself. 50% to 95%; default 80%.",
-    fieldCompactionMaxOutputLabel: "Compaction output cap",
-    fieldCompactionMaxOutputUnit: "tokens",
-    fieldCompactionMaxOutputHint:
-      "Hard cap on the deterministic summary. Default 2,600 tokens; the legacy character cap still applies.",
-    fieldCompactionPromptLabel: "Compaction prompt template",
-    fieldCompactionPromptUnit: "template",
-    fieldCompactionPromptHint:
-      "Must contain {placeholder}. Allowed placeholders: {max_output_tokens}, {max_output_chars}, {max_items}, {max_line_chars}, {max_last_user_chars}. Literal braces must be doubled.",
-    compactionPromptRequired: "The compaction prompt must not be empty.",
-    compactionPromptMax:
-      "The compaction prompt is {count} characters; the maximum is {max}.",
-    compactionPromptPlaceholder:
-      "The compaction prompt must contain {placeholder}.",
-    compactionPromptCount: "{count} / {max} characters",
     toggleAutoCompactionLabel: "Auto compaction",
     toggleAutoCompactionHint:
       "Fold older turns into a summary when the threshold is reached.",
