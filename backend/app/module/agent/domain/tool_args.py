@@ -112,7 +112,10 @@ class ReadFileArgs(_ToolArgs):
         description=(
             "For an image file (.jpg, .jpeg, .png, .webp): true attaches the picture "
             "itself, resized, with its indexed text; false (default) returns the "
-            "text with a small thumbnail. Ignored for other files."
+            "text with a small thumbnail. For an SVG drawing (.svg): true also "
+            "renders it and attaches the picture after the usual verbatim text, "
+            "with a <render_note>; false returns the text only. Ignored for other "
+            "files."
         ),
     )
     page: int | None = Field(

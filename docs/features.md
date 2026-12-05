@@ -205,6 +205,22 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
   it attaches the picture itself, re-encoded server-side as JPEG with the long
   side at most 1,568 pixels and about 1.2 MB, together with the file's summary
   and tags. On another file `read_image` is ignored with a short note.
+- `read_image` also works on SVG drawings (`.svg`). With `true` the result is
+  the same verbatim text as always (the source the librarian copies when it
+  edits the drawing) plus the drawing rendered as a PNG, at most 1,600 pixels
+  on the long side, on white. It is drawn from the stored file by the same
+  sandboxed resvg renderer as the File Library thumbnail: external references
+  are removed, scripts and `foreignObject` are never drawn, and only the
+  bundled fonts are used, so a render can differ slightly from a browser (no
+  CSS animation, some filters). A short render note says whether the drawing
+  rendered, or why not (a parse error with its line and column, a render
+  error, a timeout, or a file over 2 MB), how many external references were
+  skipped, how many text elements and unsupported elements it has, and whether
+  the picture came out blank. When it fails, no picture is attached and the
+  text is still there. Renders are cached for an hour, which saves rendering
+  time only: each picture the librarian attaches still adds to the
+  conversation. Without `read_image`, an SVG returns its text only, and the
+  librarian looks at the drawing again after an edit only when it chooses to.
 - `show_user_file` also shows the file to the user as the viewer card that
   `present_resource` used to return; `read_memory` takes `show_user_memory` for
   the same memory card. `present_resource` is therefore retired: new

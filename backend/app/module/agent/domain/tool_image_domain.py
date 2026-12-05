@@ -34,7 +34,17 @@ TOOL_IMAGE_RENDER_VERSION = 1
 TOOL_IMAGE_MIME_TYPE = "image/jpeg"
 TOOL_IMAGE_DATA_KEY = "image_ref"
 
-ImageVariant = Literal["full", "thumbnail"]
+# SVG drawings (read_file with read_image=true) are rendered by the knowledge
+# slice's sandboxed resvg child to PNG; see app.shared.svg_render.
+SVG_RENDER_MIME_TYPE = "image/png"
+# Rendered drawings are cached in the shared Valkey cache (memory fallback) for
+# an hour; a render larger than this is not cached and is drawn again on use.
+SVG_RENDER_CACHE_TTL_SECONDS = 3600
+SVG_RENDER_CACHE_MAX_BYTES = 1_500_000
+# A rendered PNG over this is re-encoded as JPEG within READ_IMAGE_MAX_BYTES.
+SVG_RENDER_MAX_PNG_BYTES = 3_000_000
+
+ImageVariant = Literal["full", "thumbnail", "svg"]
 ImageSource = Literal["original", "stored_thumbnail"]
 
 # Notes that replace the image part when it cannot be shown at replay. They are
@@ -94,7 +104,7 @@ class ToolImageRef:
         numbers = [raw.get(key) for key in ("width", "height", "size_bytes")]
         if not (isinstance(file_id, int) and file_id > 0):
             return None
-        if variant not in ("full", "thumbnail") or source not in (
+        if variant not in ("full", "thumbnail", "svg") or source not in (
             "original",
             "stored_thumbnail",
         ):
@@ -203,6 +213,10 @@ __all__ = [
     "READ_IMAGE_MAX_BYTES",
     "READ_IMAGE_MAX_EDGE",
     "RENDITIONS",
+    "SVG_RENDER_CACHE_MAX_BYTES",
+    "SVG_RENDER_CACHE_TTL_SECONDS",
+    "SVG_RENDER_MAX_PNG_BYTES",
+    "SVG_RENDER_MIME_TYPE",
     "TOOL_IMAGE_DATA_KEY",
     "TOOL_IMAGE_MIME_TYPE",
     "TOOL_IMAGE_NO_VISION_TEXT",

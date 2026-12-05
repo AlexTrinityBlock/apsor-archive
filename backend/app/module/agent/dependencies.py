@@ -69,6 +69,7 @@ from app.module.agent.protocol.system_prompt_cache_protocol import (
     SystemPromptCacheProtocol,
 )
 from app.module.agent.protocol.tool_image_protocol import (
+    RenderCacheProtocol,
     StoredThumbnail,
     ToolImageReaderProtocol,
 )
@@ -143,11 +144,16 @@ from app.module.knowledge.schema.trash_schema import (
     TrashSearchSchema,
 )
 from app.module.knowledge.service.file_service import FileService
+from app.module.knowledge.service.svg_rasterizer import (
+    render_svg_for_reading,
+    svg_renderer_version,
+)
 from app.module.knowledge.service.trash_service import TrashMoveOutcome, TrashService
 from app.module.mcp.dependencies import build_mcp_agent_service
 from app.module.web_research.dependencies import get_web_research_service
 from app.shared.byte_stream import StreamLimitExceeded
 from app.shared.spooled_file import SpooledFile, spool_stream
+from app.shared.svg_render import SvgRendering
 
 logger = logging.getLogger(__name__)
 
@@ -603,6 +609,21 @@ class _FileImageReader:
         except FileThumbnailNotFoundError:
             return None
         return StoredThumbnail(data=thumbnail.data, sha256=thumbnail.sha256)
+
+    async def original_hash(self, file_id: int) -> str:
+        original = await self.file_service.get_original(file_id)
+        return original.content_hash
+
+
+class _SvgRenderer:
+    """The knowledge slice's sandboxed resvg child at the agent's size tier."""
+
+    @property
+    def version(self) -> str:
+        return svg_renderer_version()
+
+    def render(self, data: bytes | None) -> SvgRendering:
+        return render_svg_for_reading(data)
 
 
 class _ToolImageReaderScope:
@@ -1073,6 +1094,8 @@ def get_agent_service(
     tool_images = ToolImageService(
         user_id=user.user_id,
         reader_scope=_ToolImageReaderScope(request, user_id=user.user_id, role=user.role),
+        svg_renderer=_SvgRenderer(),
+        render_cache=cast(RenderCacheProtocol, request.app.state.cache),
     )
     tool_registry = AgentToolRegistry(
         _ToolServiceScope(request, user_id=user.user_id, role=user.role),

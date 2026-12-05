@@ -6,17 +6,30 @@ the provider exactly the bytes it saw first (the append-only KV-cache rule).
 A small process-wide LRU keeps recent renditions so a multi-step run does not
 re-read and re-encode an original on every step; a miss simply renders again.
 
+SVG drawings (``read_file`` with ``read_image=true`` on an ``.svg``) are
+rendered by the knowledge slice's sandboxed resvg child, injected as
+``SvgRendererProtocol``. Their renders are cached in the shared JSON cache
+(Valkey, falling back to process memory) for an hour under a key with the
+renderer version, the owner, the file id, the size tier, and the content hash.
+The owner's file is always resolved first (``original_hash``, inside the
+owner's RLS session), so a cache entry is never reached for a file the caller
+cannot read. Caching saves render time only: an image attached again still
+adds its tokens to the context.
+
 Image bytes, data URLs, storage keys, and file names are never logged.
 """
 
 import asyncio
+import base64
+import binascii
 import hashlib
 import logging
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from io import BytesIO
+from typing import Any, cast
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -24,6 +37,10 @@ from app.module.agent.domain.agent_domain import TranscriptEntry
 from app.module.agent.domain.tool_image_domain import (
     IMAGE_MAX_SOURCE_BYTES,
     RENDITIONS,
+    SVG_RENDER_CACHE_MAX_BYTES,
+    SVG_RENDER_CACHE_TTL_SECONDS,
+    SVG_RENDER_MAX_PNG_BYTES,
+    SVG_RENDER_MIME_TYPE,
     TOOL_IMAGE_MIME_TYPE,
     TOOL_IMAGE_RENDER_VERSION,
     ImageSource,
@@ -34,10 +51,13 @@ from app.module.agent.domain.tool_image_domain import (
     tool_image_ref,
 )
 from app.module.agent.protocol.tool_image_protocol import (
+    RenderCacheProtocol,
+    SvgRendererProtocol,
     ToolImageReaderProtocol,
     ToolImageReaderScopeProtocol,
 )
 from app.shared.spooled_file import BinarySource, seekable_input, source_size
+from app.shared.svg_render import SVG_READ_TIER, SVG_SOURCE_MAX_BYTES, SvgRenderReport
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +144,42 @@ def _flatten(image: Image.Image) -> Image.Image:
     return image.convert("RGB")
 
 
+@dataclass(frozen=True)
+class SvgReadOutcome:
+    """One SVG read: the stored ref (``None`` without a picture) and the report."""
+
+    ref: ToolImageRef | None
+    report: SvgRenderReport
+    cached: bool
+
+
+@dataclass(frozen=True)
+class _SvgRender:
+    image: RenderedToolImage | None
+    report: SvgRenderReport
+    source_sha256: str
+
+
+def svg_tool_image(png: bytes) -> RenderedToolImage:
+    """The attached copy of a rendered drawing: the PNG itself, or JPEG if huge.
+
+    resvg's PNG is kept byte for byte (sharp lines and text). Only a PNG over
+    ``SVG_RENDER_MAX_PNG_BYTES`` (a photo-like drawing) is re-encoded through
+    the ordinary JPEG rendition.
+    """
+    if len(png) <= SVG_RENDER_MAX_PNG_BYTES:
+        with Image.open(BytesIO(png)) as opened:
+            width, height = opened.size
+        return RenderedToolImage(
+            data=png,
+            mime_type=SVG_RENDER_MIME_TYPE,
+            width=width,
+            height=height,
+            sha256=hashlib.sha256(png).hexdigest(),
+        )
+    return render_tool_image(png, RENDITIONS["full"])
+
+
 _CacheKey = tuple[int, int, str, str, str, int]
 
 
@@ -175,10 +231,18 @@ class ToolImageService:
         user_id: int,
         reader_scope: ToolImageReaderScopeProtocol | None = None,
         cache: ToolImageCache | None = None,
+        svg_renderer: SvgRendererProtocol | None = None,
+        render_cache: RenderCacheProtocol | None = None,
+        svg_cache_max_bytes: int = SVG_RENDER_CACHE_MAX_BYTES,
+        svg_cache_ttl_seconds: int = SVG_RENDER_CACHE_TTL_SECONDS,
     ) -> None:
         self.user_id = user_id
         self.reader_scope = reader_scope
         self.cache = cache if cache is not None else SHARED_TOOL_IMAGE_CACHE
+        self.svg_renderer = svg_renderer
+        self.render_cache = render_cache
+        self.svg_cache_max_bytes = svg_cache_max_bytes
+        self.svg_cache_ttl_seconds = svg_cache_ttl_seconds
 
     def _key(
         self,
@@ -263,7 +327,8 @@ class ToolImageService:
         images: dict[int, bytes | None] = {}
         misses: list[tuple[int, ToolImageRef]] = []
         for entry_id, ref in refs.items():
-            cached = self.cache.get(self._ref_key(ref))
+            # A drawing is always authorized in the owner's session first.
+            cached = None if ref.variant == "svg" else self.cache.get(self._ref_key(ref))
             if cached is not None:
                 images[entry_id] = cached.data
             else:
@@ -290,6 +355,8 @@ class ToolImageService:
         reader: ToolImageReaderProtocol,
         ref: ToolImageRef,
     ) -> bytes | None:
+        if ref.variant == "svg":
+            return await self._replay_svg(reader, ref)
         if ref.render_version != TOOL_IMAGE_RENDER_VERSION:
             logger.info(
                 "agent tool image renderer changed file_id=%s stored_version=%s",
@@ -318,6 +385,125 @@ class ToolImageService:
         self.cache.put(self._ref_key(ref), rendered)
         return rendered.data
 
+    async def render_svg(
+        self,
+        reader: ToolImageReaderProtocol,
+        *,
+        file_id: int,
+    ) -> SvgReadOutcome:
+        """Render (or reuse the cached render of) one SVG original.
+
+        The file is resolved in the owner's session before the cache is
+        consulted, so a not-found error propagates exactly like ``read_file``.
+        A drawing that does not render is a report without a ref, never an
+        exception.
+        """
+        render, cached = await self._svg(reader, file_id)
+        ref = None
+        if render.image is not None:
+            ref = ToolImageRef(
+                file_id=file_id,
+                variant="svg",
+                source="original",
+                source_sha256=render.source_sha256,
+                mime_type=render.image.mime_type,
+                width=render.image.width,
+                height=render.image.height,
+                size_bytes=len(render.image.data),
+                sha256=render.image.sha256,
+            )
+        return SvgReadOutcome(ref=ref, report=render.report, cached=cached)
+
+    async def _replay_svg(
+        self,
+        reader: ToolImageReaderProtocol,
+        ref: ToolImageRef,
+    ) -> bytes | None:
+        try:
+            render, _cached = await self._svg(reader, ref.file_id)
+        except Exception as exc:
+            logger.warning(
+                "agent tool drawing unavailable file_id=%s reason=%s",
+                ref.file_id,
+                type(exc).__name__,
+            )
+            return None
+        if render.image is None:
+            return None
+        if render.image.sha256 != ref.sha256:
+            logger.info(
+                "agent tool drawing differs from the first render file_id=%s",
+                ref.file_id,
+            )
+        return render.image.data
+
+    async def _svg(
+        self,
+        reader: ToolImageReaderProtocol,
+        file_id: int,
+    ) -> tuple[_SvgRender, bool]:
+        renderer = self.svg_renderer
+        if renderer is None:
+            raise ToolImageRenderError("svg_renderer_unavailable")
+        # Authorization first: the owner-scoped lookup raises for any file
+        # this account cannot read, before a cache key is even built.
+        content_hash = await reader.original_hash(file_id)
+        key = (
+            f"apsor:agent:svg-render:{TOOL_IMAGE_RENDER_VERSION}:{renderer.version}:"
+            f"u{self.user_id}:f{file_id}:{SVG_READ_TIER}:{content_hash}"
+        )
+        hit = await self._svg_cache_get(key)
+        if hit is not None:
+            return hit, True
+        render = await self._render_svg_original(reader, renderer, file_id)
+        await self._svg_cache_put(key, render)
+        return render, False
+
+    async def _render_svg_original(
+        self,
+        reader: ToolImageReaderProtocol,
+        renderer: SvgRendererProtocol,
+        file_id: int,
+    ) -> _SvgRender:
+        try:
+            async with reader.spool_original(file_id, max_bytes=SVG_SOURCE_MAX_BYTES) as spooled:
+                data = await asyncio.to_thread(spooled.path.read_bytes)
+                source_sha256 = spooled.sha256
+        except ToolImageRenderError as exc:
+            if exc.code != "source_too_large":
+                raise
+            return _SvgRender(None, SvgRenderReport(status="too_large_input"), "")
+        rendering = await asyncio.to_thread(renderer.render, data)
+        image = None
+        if rendering.png is not None and rendering.report.status == "ok":
+            image = await asyncio.to_thread(svg_tool_image, rendering.png)
+        return _SvgRender(image, rendering.report, source_sha256)
+
+    async def _svg_cache_get(self, key: str) -> _SvgRender | None:
+        if self.render_cache is None:
+            return None
+        try:
+            raw = await self.render_cache.get_json(key)
+        except Exception as exc:  # a cache failure is a miss
+            logger.warning("agent drawing cache read failed (%s)", type(exc).__name__)
+            return None
+        return _decode_svg_render(raw)
+
+    async def _svg_cache_put(self, key: str, render: _SvgRender) -> None:
+        """Cache a render unless it timed out or its picture is over the cap."""
+        if self.render_cache is None or render.report.status == "timeout":
+            return
+        if render.image is not None and len(render.image.data) > self.svg_cache_max_bytes:
+            return
+        try:
+            await self.render_cache.set_json(
+                key,
+                _encode_svg_render(render),
+                self.svg_cache_ttl_seconds,
+            )
+        except Exception as exc:  # caching is an optimization only
+            logger.warning("agent drawing cache write failed (%s)", type(exc).__name__)
+
     @staticmethod
     @asynccontextmanager
     async def _load(
@@ -341,12 +527,58 @@ class ToolImageService:
             yield spooled.path, spooled.sha256
 
 
+def _encode_svg_render(render: _SvgRender) -> dict[str, object]:
+    image = render.image
+    return {
+        "report": asdict(render.report),
+        "source_sha256": render.source_sha256,
+        "image": None
+        if image is None
+        else {
+            "data": base64.b64encode(image.data).decode("ascii"),
+            "mime_type": image.mime_type,
+            "width": image.width,
+            "height": image.height,
+            "sha256": image.sha256,
+        },
+    }
+
+
+def _decode_svg_render(raw: object) -> _SvgRender | None:
+    """A cached render, or ``None`` (a miss) for anything malformed."""
+    if not isinstance(raw, dict):
+        return None
+    try:
+        report = SvgRenderReport(**cast(dict[str, Any], raw["report"]))
+        source_sha256 = str(raw["source_sha256"])
+        image_data = raw.get("image")
+        image = None
+        if image_data is not None:
+            data = base64.b64decode(str(image_data["data"]), validate=True)
+            image = RenderedToolImage(
+                data=data,
+                mime_type=str(image_data["mime_type"]),
+                width=int(image_data["width"]),
+                height=int(image_data["height"]),
+                sha256=str(image_data["sha256"]),
+            )
+            if hashlib.sha256(data).hexdigest() != image.sha256:
+                return None
+    except (KeyError, TypeError, ValueError, binascii.Error):
+        return None
+    if report.status == "ok" and image is None:
+        return None
+    return _SvgRender(image, report, source_sha256)
+
+
 __all__ = [
     "DEFAULT_CACHE_BYTES",
     "SHARED_TOOL_IMAGE_CACHE",
     "RenderedToolImage",
+    "SvgReadOutcome",
     "ToolImageCache",
     "ToolImageRenderError",
     "ToolImageService",
     "render_tool_image",
+    "svg_tool_image",
 ]

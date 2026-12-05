@@ -138,6 +138,7 @@ from app.module.agent.service.self_memory_tools import (
     self_timeline,
 )
 from app.module.agent.service.tool_image_service import (
+    SvgReadOutcome,
     ToolImageRenderError,
     ToolImageService,
 )
@@ -174,6 +175,13 @@ from app.module.web_research.exception.domain_error import (
     WebUsageLimitExceededError,
 )
 from app.module.web_research.schema.web_research_schema import WebFetchResponse
+from app.shared.svg_render import (
+    SVG_EXTENSIONS,
+    SVG_READ_MAX_EDGE,
+    SVG_RENDER_TIMEOUT,
+    SVG_SOURCE_MAX_BYTES,
+    SvgRenderReport,
+)
 from app.shared.text_grep import GREP_MAX_MATCHES
 
 logger = logging.getLogger(__name__)
@@ -1084,8 +1092,8 @@ _IMAGE_NOTES = {
     ),
     "unavailable": ("The picture could not be loaded, so none is attached. Answer from the text."),
     "not_an_image": (
-        "read_image applies only to image files (.jpg, .jpeg, .png, .webp); this "
-        "file's text is returned as usual."
+        "read_image applies only to image files (.jpg, .jpeg, .png, .webp) and "
+        "SVG drawings (.svg); this file's text is returned as usual."
     ),
 }
 GREP_HINT = (
@@ -1266,7 +1274,12 @@ async def _read_file_body(
     }
     if images is None:
         return content, data, None
-    is_image = is_image_file(PurePosixPath(result.file_name).suffix)
+    suffix = PurePosixPath(result.file_name).suffix.lower()
+    if suffix in SVG_EXTENSIONS and args.read_image:
+        svg_content, svg_data, svg_file = await _svg_rendition(result.file_id, services, images)
+        data.update(svg_data)
+        return content + svg_content, data, svg_file
+    is_image = is_image_file(suffix)
     if not is_image:
         if args.read_image:
             content += _image_note("not_an_image")
@@ -1456,6 +1469,184 @@ async def _image_rendition(
         )
         return None, "unavailable"
     return ref, note
+
+
+# read_file(read_image=true) on an SVG drawing: what the <render_note> says.
+SVG_RENDER_TIMEOUT_NOTE_SECONDS = round(SVG_RENDER_TIMEOUT)
+_SVG_RENDER_FAILED = {
+    "parse_error": "The SVG could not be parsed, so no picture is attached.",
+    "render_error": "resvg could not draw this SVG, so no picture is attached.",
+    "timeout": (
+        f"Rendering took longer than {SVG_RENDER_TIMEOUT_NOTE_SECONDS} seconds and "
+        "was stopped, so no picture is attached."
+    ),
+    "too_large_input": (
+        f"The SVG is larger than {SVG_SOURCE_MAX_BYTES // (1024 * 1024)} MiB, so it "
+        "is not rendered and no picture is attached."
+    ),
+}
+SVG_TEXT_STILL_READABLE = (
+    "The text above is still readable and is the source to fix or edit "
+    "(text_edit old_str)."
+)
+SVG_RENDER_OK_NOTE = (
+    "resvg drew this SVG from the stored file, on white, at most "
+    f"{SVG_READ_MAX_EDGE} pixels on the long side. It may differ slightly from a "
+    "browser (no CSS animation, some filters). The text above is the source "
+    "for edits (text_edit old_str); the picture is only a view of it. Reading "
+    "the picture again after an edit is your choice, never automatic, and each "
+    "attached picture adds to the context."
+)
+SVG_ATTACHED_NOTE = "The rendered picture is attached right after this result."
+SVG_TEXT_FONTS_NOTE = (
+    "Text elements are drawn with the bundled fonts only, so their glyphs may "
+    "not match the fonts the SVG names."
+)
+SVG_BLANK_NOTE = (
+    'blank="true": the picture came out as one uniform colour, so nothing '
+    "visible was drawn; check the markup."
+)
+SVG_SKIPPED_NOTE = (
+    "skipped_external: references to other files or URLs were removed and not drawn."
+)
+SVG_UNSUPPORTED_NOTE = "unsupported: these elements are never drawn by resvg."
+
+
+async def _svg_rendition(
+    file_id: int,
+    services: AgentToolServices,
+    images: _ImageContext,
+) -> tuple[str, dict[str, Any], FileSchema | None]:
+    """Render an SVG file for ``read_image=true``: a ``<render_note>`` and the picture.
+
+    The text chunks are always returned before this note. The drawing is
+    rendered from the stored original by the sandboxed resvg child (cached for
+    an hour). A model that cannot see images still gets the note, so a parse
+    error with its line is reported, but no picture. Any failure keeps the
+    text and attaches nothing.
+    """
+    reader = getattr(services, "image_reader", None)
+    data: dict[str, Any] = {"read_image": True}
+    file: FileSchema | None = None
+    try:
+        file = await services.file_service.get_file(file_id)
+    except KnowledgeError:
+        file = None
+    data["thumbnail"] = (
+        file.thumbnail.model_dump(mode="json") if file is not None and file.thumbnail else None
+    )
+    if images.service is None or reader is None:
+        data.update({"image_attached": False, "image_status": "unavailable"})
+        return _image_note("unavailable"), data, file
+    try:
+        outcome = await images.service.render_svg(reader, file_id=file_id)
+    except (KnowledgeError, ToolImageRenderError, OSError) as exc:
+        logger.warning(
+            "agent read_file drawing failed file_id=%s reason=%s",
+            file_id,
+            type(exc).__name__,
+        )
+        data.update({"image_attached": False, "image_status": "unavailable"})
+        return _image_note("unavailable"), data, file
+    attach = outcome.ref is not None and images.vision_enabled
+    if not images.vision_enabled:
+        status = "no_vision"
+    elif outcome.ref is not None:
+        status = "attached"
+    else:
+        status = "unavailable"
+    content = _render_note(outcome, attached=attach)
+    if status == "no_vision":
+        content += _image_note("no_vision")
+    data.update(
+        {
+            "image_attached": attach,
+            "image_status": status,
+            "render_note": _render_note_data(outcome),
+        }
+    )
+    if attach and outcome.ref is not None:
+        data[TOOL_IMAGE_DATA_KEY] = outcome.ref.to_data()
+    return content, data, file
+
+
+def _render_note_attributes(outcome: SvgReadOutcome) -> dict[str, object]:
+    report = outcome.report
+    values: dict[str, object] = {"status": report.status}
+    if report.status == "ok":
+        values.update(
+            {
+                "renderer": report.renderer,
+                "width": report.width,
+                "height": report.height,
+                "skipped_external": report.skipped_external,
+                "text_elements": report.text_elements,
+            }
+        )
+        if report.unsupported:
+            values["unsupported"] = _unsupported_text(report)
+        if report.blank:
+            values["blank"] = _xml_bool(True)
+    if report.line is not None:
+        values["line"] = report.line
+    if report.column is not None:
+        values["column"] = report.column
+    if report.message and report.status != "ok":
+        values["message"] = report.message
+    values["cached"] = _xml_bool(outcome.cached)
+    return values
+
+
+def _unsupported_text(report: SvgRenderReport) -> str:
+    return " ".join(f"{name}:{count}" for name, count in sorted(report.unsupported.items()))
+
+
+def _render_note(outcome: SvgReadOutcome, *, attached: bool) -> str:
+    report = outcome.report
+    if report.status == "ok":
+        sentences = [SVG_RENDER_OK_NOTE]
+        if attached:
+            sentences.append(SVG_ATTACHED_NOTE)
+        if report.text_elements:
+            sentences.append(SVG_TEXT_FONTS_NOTE)
+        if report.blank:
+            sentences.append(SVG_BLANK_NOTE)
+        if report.skipped_external:
+            sentences.append(SVG_SKIPPED_NOTE)
+        if report.unsupported:
+            sentences.append(SVG_UNSUPPORTED_NOTE)
+    else:
+        failed = _SVG_RENDER_FAILED.get(report.status, _SVG_RENDER_FAILED["render_error"])
+        if report.status == "parse_error" and report.line is not None:
+            failed = (
+                f"The SVG is not well-formed XML at line {report.line}"
+                + (f", column {report.column}" if report.column is not None else "")
+                + ", so no picture is attached."
+            )
+        sentences = [failed, SVG_TEXT_STILL_READABLE]
+    return (
+        _open("render_note", _render_note_attributes(outcome))
+        + xml_text(" ".join(sentences))
+        + _close("render_note")
+    )
+
+
+def _render_note_data(outcome: SvgReadOutcome) -> dict[str, Any]:
+    report = outcome.report
+    return {
+        "status": report.status,
+        "renderer": report.renderer or None,
+        "width": report.width or None,
+        "height": report.height or None,
+        "skipped_external": report.skipped_external,
+        "text_elements": report.text_elements,
+        "unsupported": dict(report.unsupported),
+        "blank": report.blank,
+        "line": report.line,
+        "column": report.column,
+        "message": report.message or None,
+        "cached": outcome.cached,
+    }
 
 
 async def _grep_file(

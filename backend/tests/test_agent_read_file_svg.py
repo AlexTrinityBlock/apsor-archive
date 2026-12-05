@@ -1,0 +1,561 @@
+"""read_file(read_image=true) on SVG drawings: verbatim text plus a sandboxed render.
+
+The renderer is the real sandboxed resvg child; the chat provider is always a
+fake. The pure tests cover the knowledge-side report (size tier, parse error
+position, skipped references, unsupported elements, blank pictures, timeout,
+redaction) and the agent's render cache (hit, TTL, size cap, authorization
+before any lookup) on the memory fallback. The integration tests run real
+turns against the disposable database.
+"""
+
+import asyncio
+import base64
+import io
+import json
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.infrastructure.cache import memory_cache
+from app.infrastructure.cache.resilient_cache import ResilientCache
+from app.module.agent.domain.tool_image_domain import (
+    SVG_RENDER_CACHE_TTL_SECONDS,
+    TOOL_IMAGE_UNAVAILABLE_TEXT,
+)
+from app.module.agent.protocol.tool_image_protocol import StoredThumbnail
+from app.module.agent.service.tool_image_service import ToolImageService
+from app.module.agent.test.fake_chat_generator import (
+    FakeChatGenerator,
+    text_result,
+    tool_call_result,
+)
+from app.module.knowledge.exception.domain_error import FileRecordNotFoundError
+from app.module.knowledge.service.svg_rasterizer import (
+    redact_render_message,
+    render_svg_for_reading,
+)
+from app.shared.spooled_file import SpooledFile
+from app.shared.svg_render import (
+    SVG_READ_MAX_EDGE,
+    SVG_READ_MIN_EDGE,
+    SvgRendering,
+    SvgRenderReport,
+)
+from tests.conftest import UserClient
+from tests.test_agent_read_file_image import (
+    _conversation,
+    _send,
+    _tool_entry,
+    _tool_message,
+    _view_turn,
+)
+
+NS = "xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink'"
+
+
+def _svg(body: str, *, width: int = 200, height: int = 100) -> bytes:
+    return f"<svg {NS} width='{width}' height='{height}'>\n{body}\n</svg>\n".encode()
+
+
+def _drawing(label: str) -> bytes:
+    """A red box on white with a unique comment, so every test has its own bytes."""
+    return _svg(f"<!-- {label} -->\n<rect x='20' y='20' width='80' height='40' fill='#ff0000'/>")
+
+
+def _upload_svg(client: TestClient, path: str, data: bytes) -> dict[str, Any]:
+    response = client.post(
+        "/api/v1/files",
+        data={"path": path},
+        files={"file": (path.rsplit("/", 1)[-1], data, "image/svg+xml")},
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert isinstance(body, dict)
+    return body
+
+
+def _decode(data: bytes) -> Image.Image:
+    image = Image.open(io.BytesIO(data))
+    image.load()
+    return image
+
+
+# ---------------------------------------------------------------------------
+# Knowledge side: the sandboxed render and its report
+# ---------------------------------------------------------------------------
+
+
+def test_render_reports_size_and_counts() -> None:
+    rendering = render_svg_for_reading(_drawing("report"))
+    report = rendering.report
+    assert report.status == "ok"
+    assert report.renderer.startswith("resvg ")
+    assert rendering.png is not None
+    image = _decode(rendering.png)
+    assert image.format == "PNG"
+    assert (report.width, report.height) == image.size
+    # A 200 x 100 drawing is drawn at the minimum long edge.
+    assert max(image.size) == SVG_READ_MIN_EDGE
+    assert report.blank is False
+    assert report.skipped_external == 0
+    assert report.unsupported == {}
+
+
+def test_long_edge_is_at_most_1600_and_tiny_drawings_are_upscaled() -> None:
+    huge = render_svg_for_reading(
+        _svg("<rect width='5000' height='3000' fill='#00f'/>", width=5000, height=3000)
+    )
+    assert huge.report.status == "ok"
+    assert max(huge.report.width, huge.report.height) == SVG_READ_MAX_EDGE
+    assert (huge.report.width, huge.report.height) == (1600, 960)
+    middle = render_svg_for_reading(
+        _svg("<rect width='10' height='10' fill='#00f'/>", width=1000, height=500)
+    )
+    assert (middle.report.width, middle.report.height) == (1000, 500)
+    icon = render_svg_for_reading(
+        f"<svg {NS} viewBox='0 0 24 12'><rect width='12' height='12' fill='#0f0'/></svg>".encode()
+    )
+    assert (icon.report.width, icon.report.height) == (SVG_READ_MIN_EDGE, SVG_READ_MIN_EDGE // 2)
+
+
+def test_parse_error_reports_the_line_and_column() -> None:
+    rendering = render_svg_for_reading(f"<svg {NS}>\n<g>\n<rect/>\n</svg>".encode())
+    assert rendering.png is None
+    assert rendering.report.status == "parse_error"
+    assert rendering.report.line == 4
+    assert rendering.report.column is not None
+
+
+def test_external_references_are_counted_as_skipped() -> None:
+    rendering = render_svg_for_reading(
+        _svg(
+            "<rect width='50' height='50' fill='#f00'/>"
+            "<image width='10' height='10' href='https://example.com/x.png'/>"
+            "<use href='#local'/>"
+        )
+    )
+    assert rendering.report.status == "ok"
+    assert rendering.report.skipped_external == 1
+
+
+def test_script_and_foreign_object_are_reported_unsupported() -> None:
+    rendering = render_svg_for_reading(
+        _svg(
+            "<rect width='50' height='50' fill='#f00'/><text x='5' y='90'>Hi</text>"
+            "<script>alert(1)</script><script>2</script>"
+            "<foreignObject width='10' height='10'/>"
+        )
+    )
+    assert rendering.report.status == "ok"
+    assert rendering.report.unsupported == {"foreignObject": 1, "script": 2}
+    assert rendering.report.text_elements == 1
+
+
+def test_an_empty_drawing_is_blank_not_a_failure() -> None:
+    rendering = render_svg_for_reading(_svg("<g/>"))
+    assert rendering.report.status == "ok"
+    assert rendering.report.blank is True
+    assert rendering.png is not None
+
+
+def test_timeout_and_oversized_input_have_their_own_status() -> None:
+    levels = ["<g id='l0'><rect width='1' height='1'/></g>"]
+    for level in range(1, 9):
+        uses = "".join(f"<use href='#l{level - 1}' x='{index}'/>" for index in range(10))
+        levels.append(f"<g id='l{level}'>{uses}</g>")
+    fan_out = _svg("<defs>" + "".join(levels) + "</defs><use href='#l8'/>")
+    rendering = render_svg_for_reading(fan_out, timeout_seconds=0.5)
+    assert rendering.png is None
+    assert rendering.report.status in {"timeout", "render_error"}
+    assert render_svg_for_reading(None).report.status == "too_large_input"
+
+
+def test_render_error_messages_are_redacted() -> None:
+    message = redact_render_message("failed to load /home/someone/secret.png from https://x.y/z")
+    assert "/home" not in message and "https" not in message and "secret" not in message
+    assert redact_render_message("SVG has an invalid size") == "SVG has an invalid size"
+    rendering = render_svg_for_reading(f"<svg {NS} width='0' height='10'/>".encode())
+    assert rendering.report.status == "render_error"
+    assert rendering.report.message
+
+
+# ---------------------------------------------------------------------------
+# Agent side: the render cache (memory fallback of the resilient cache)
+# ---------------------------------------------------------------------------
+
+
+class _Reader:
+    """An owner-scoped reader stand-in that records what was asked."""
+
+    def __init__(self, tmp_path: Path, data: bytes, *, allowed: bool = True) -> None:
+        self.path = tmp_path / "drawing.svg"
+        self.path.write_bytes(data)
+        self.allowed = allowed
+        self.calls: list[str] = []
+
+    @asynccontextmanager
+    async def spool_original(self, file_id: int, *, max_bytes: int) -> AsyncIterator[SpooledFile]:
+        self.calls.append("spool")
+        yield SpooledFile(path=self.path, size=self.path.stat().st_size, sha256="s" * 64)
+
+    async def read_thumbnail(self, file_id: int) -> StoredThumbnail | None:
+        return None
+
+    async def original_hash(self, file_id: int) -> str:
+        self.calls.append("authorize")
+        if not self.allowed:
+            raise FileRecordNotFoundError(file_id)
+        return "h" * 64
+
+
+class _Renderer:
+    version = "fake-resvg 1"
+
+    def __init__(self, report: SvgRenderReport | None = None) -> None:
+        self.report = report
+        self.calls = 0
+
+    def render(self, data: bytes | None) -> SvgRendering:
+        self.calls += 1
+        if self.report is not None:
+            return SvgRendering(None, self.report)
+        return render_svg_for_reading(data)
+
+
+class _RecordingCache(ResilientCache):
+    def __init__(self) -> None:
+        super().__init__(primary=None)
+        self.reads: list[str] = []
+
+    async def get_json(self, key: str) -> Any:
+        self.reads.append(key)
+        return await super().get_json(key)
+
+
+def _service(
+    renderer: _Renderer,
+    cache: ResilientCache,
+    *,
+    user_id: int = 7,
+    max_bytes: int = 1_500_000,
+) -> ToolImageService:
+    return ToolImageService(
+        user_id=user_id,
+        svg_renderer=renderer,
+        render_cache=cache,
+        svg_cache_max_bytes=max_bytes,
+    )
+
+
+def test_memory_fallback_is_bounded_least_recently_used_first() -> None:
+    cache = memory_cache.MemoryCache(max_bytes=40)
+
+    async def run() -> tuple[object, object, object]:
+        await cache.set_json("a", "x" * 15, 60)
+        await cache.set_json("b", "y" * 15, 60)
+        await cache.get_json("a")  # a is now the most recently used
+        await cache.set_json("c", "z" * 15, 60)
+        await cache.set_json("huge", "w" * 100, 60)  # over the whole budget
+        return await cache.get_json("a"), await cache.get_json("b"), await cache.get_json("huge")
+
+    a, b, huge = asyncio.run(run())
+    assert a == "x" * 15
+    assert b is None
+    assert huge is None
+
+
+def test_second_read_is_a_cache_hit_until_the_ttl_passes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [1_000.0]
+    monkeypatch.setattr(memory_cache.time, "monotonic", lambda: clock[0])
+    renderer = _Renderer()
+    service = _service(renderer, ResilientCache(primary=None))
+    reader = _Reader(tmp_path, _drawing("ttl"))
+
+    first = asyncio.run(service.render_svg(reader, file_id=3))
+    second = asyncio.run(service.render_svg(reader, file_id=3))
+    assert first.cached is False and second.cached is True
+    assert first.ref is not None and second.ref == first.ref
+    assert first.ref.mime_type == "image/png"
+    assert renderer.calls == 1
+
+    clock[0] += SVG_RENDER_CACHE_TTL_SECONDS + 1
+    third = asyncio.run(service.render_svg(reader, file_id=3))
+    assert third.cached is False
+    assert renderer.calls == 2
+
+
+def test_renders_over_the_size_cap_and_timeouts_are_not_cached(tmp_path: Path) -> None:
+    renderer = _Renderer()
+    service = _service(renderer, ResilientCache(primary=None), max_bytes=100)
+    reader = _Reader(tmp_path, _drawing("cap"))
+    assert asyncio.run(service.render_svg(reader, file_id=4)).cached is False
+    assert asyncio.run(service.render_svg(reader, file_id=4)).cached is False
+    assert renderer.calls == 2
+
+    stuck = _Renderer(SvgRenderReport(status="timeout"))
+    service = _service(stuck, ResilientCache(primary=None))
+    outcome = asyncio.run(service.render_svg(reader, file_id=5))
+    assert outcome.ref is None and outcome.report.status == "timeout"
+    asyncio.run(service.render_svg(reader, file_id=5))
+    assert stuck.calls == 2
+
+
+def test_authorization_runs_before_any_cache_lookup(tmp_path: Path) -> None:
+    cache = _RecordingCache()
+    owner = _service(_Renderer(), cache, user_id=1)
+    owner_reader = _Reader(tmp_path, _drawing("authorize"))
+    asyncio.run(owner.render_svg(owner_reader, file_id=9))
+    assert owner_reader.calls[0] == "authorize"
+    reads_before = list(cache.reads)
+
+    # Another account asking for the same file id never reaches the cache,
+    # and its key could not match anyway (the owner is part of it).
+    other = _service(_Renderer(), cache, user_id=2)
+    denied = _Reader(tmp_path, _drawing("authorize"), allowed=False)
+    with pytest.raises(FileRecordNotFoundError):
+        asyncio.run(other.render_svg(denied, file_id=9))
+    assert cache.reads == reads_before
+    assert denied.calls == ["authorize"]
+    assert all(":u1:" in key for key in cache.reads)
+
+
+# ---------------------------------------------------------------------------
+# Integration: real turns, fake provider
+# ---------------------------------------------------------------------------
+
+
+def test_read_image_on_svg_returns_text_and_the_rendered_picture(client: TestClient) -> None:
+    file = _upload_svg(client, "/art/box.svg", _drawing("integration"))
+    conversation_id = _conversation(client)
+    fake, body = _view_turn(client, conversation_id, {"file_id": file["id"], "read_image": True})
+
+    data = _tool_entry(body)["data"]
+    assert data["status"] == "ok"
+    assert data["image_status"] == "attached"
+    assert data["image_attached"] is True
+    assert data["render_note"]["status"] == "ok"
+    assert data["render_note"]["cached"] is False
+    ref = data["image_ref"]
+    assert ref["variant"] == "svg" and ref["mime_type"] == "image/png"
+    assert max(ref["width"], ref["height"]) <= SVG_READ_MAX_EDGE
+    assert "base64" not in json.dumps(data)
+
+    tool = _tool_message(fake.requests[1].messages, "call_img")
+    text_part, image_part = tool["content"]
+    text = text_part["text"]
+    assert 'verbatim="true"' in text
+    assert "fill='#ff0000'" in text
+    assert '<render_note status="ok"' in text
+    assert 'renderer="resvg ' in text
+    assert 'cached="false"' in text
+    assert "source for edits" in text
+    url = image_part["image_url"]["url"]
+    assert url.startswith("data:image/png;base64,")
+    png = base64.b64decode(url.split(",", 1)[1])
+    assert _decode(png).size == (ref["width"], ref["height"])
+
+    # A later turn replays the same picture byte for byte (from the cache).
+    follow = FakeChatGenerator.from_texts("Still a box.")
+    client.app.state.agent_chat_generator = follow
+    _send(client, conversation_id, "And now?")
+    earlier = fake.requests[1].messages[:-1]
+    later = follow.requests[0].messages[: len(earlier)]
+    assert json.dumps(later, sort_keys=True) == json.dumps(earlier, sort_keys=True)
+
+    # Reading it again is served from the cache.
+    again = FakeChatGenerator(
+        [
+            tool_call_result(
+                "read_file",
+                {"file_id": file["id"], "read_image": True},
+                call_id="call_again",
+            ),
+            text_result("Same box."),
+        ]
+    )
+    client.app.state.agent_chat_generator = again
+    again_body = _send(client, conversation_id, "Look once more.")
+    assert _tool_entry(again_body)["data"]["render_note"]["cached"] is True
+    again_text = _tool_message(again.requests[1].messages, "call_again")["content"][0]["text"]
+    assert 'cached="true"' in again_text
+
+
+def test_read_image_false_on_svg_returns_text_only(client: TestClient) -> None:
+    file = _upload_svg(client, "/art/plain.svg", _drawing("text-only"))
+    conversation_id = _conversation(client)
+    fake, body = _view_turn(client, conversation_id, {"file_id": file["id"]})
+    data = _tool_entry(body)["data"]
+    assert "image_ref" not in data and "render_note" not in data
+    content = _tool_message(fake.requests[1].messages, "call_img")["content"]
+    assert isinstance(content, str)
+    assert "fill='#ff0000'" in content
+    assert "<render_note" not in content
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            "<image width='9' height='9' href='https://example.com/a.png'/>"
+            "<rect width='50' height='50' fill='#f00'/>",
+            'skipped_external="1"',
+        ),
+        (
+            "<rect width='50' height='50' fill='#f00'/><script>x()</script>"
+            "<foreignObject width='5' height='5'/>",
+            'unsupported="foreignObject:1 script:1"',
+        ),
+        ("<g/>", 'blank="true"'),
+    ],
+    ids=["external", "unsupported", "blank"],
+)
+def test_render_note_reports_what_was_skipped(
+    client: TestClient,
+    body: str,
+    expected: str,
+) -> None:
+    file = _upload_svg(client, "/art/note.svg", _svg(body))
+    conversation_id = _conversation(client)
+    fake, _body = _view_turn(client, conversation_id, {"file_id": file["id"], "read_image": True})
+    text = _tool_message(fake.requests[1].messages, "call_img")["content"][0]["text"]
+    assert expected in text
+
+
+def test_parse_error_keeps_the_text_and_attaches_nothing(client: TestClient) -> None:
+    broken = f"<svg {NS} width='10' height='10'>\n<g>\n<rect/>\n</svg>\n".encode()
+    file = _upload_svg(client, "/art/broken.svg", broken)
+    conversation_id = _conversation(client)
+    fake, body = _view_turn(client, conversation_id, {"file_id": file["id"], "read_image": True})
+    data = _tool_entry(body)["data"]
+    assert data["status"] == "ok"
+    assert data["image_attached"] is False
+    assert data["render_note"]["status"] == "parse_error"
+    assert data["render_note"]["line"] == 4
+    assert "image_ref" not in data
+    content = _tool_message(fake.requests[1].messages, "call_img")["content"]
+    assert isinstance(content, str)
+    assert '<render_note status="parse_error" line="4"' in content
+    assert "<rect/>" in content
+    assert "still readable" in content
+
+
+def test_timeout_keeps_the_text(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.module.agent import dependencies
+
+    monkeypatch.setattr(
+        dependencies,
+        "render_svg_for_reading",
+        lambda data: SvgRendering(None, SvgRenderReport(status="timeout")),
+    )
+    file = _upload_svg(client, "/art/slow.svg", _drawing("slow"))
+    conversation_id = _conversation(client)
+    fake, body = _view_turn(client, conversation_id, {"file_id": file["id"], "read_image": True})
+    data = _tool_entry(body)["data"]
+    assert data["render_note"]["status"] == "timeout"
+    assert "image_ref" not in data
+    content = _tool_message(fake.requests[1].messages, "call_img")["content"]
+    assert isinstance(content, str)
+    assert '<render_note status="timeout"' in content
+    assert "fill='#ff0000'" in content
+
+
+def test_non_vision_model_gets_the_note_without_a_picture(client: TestClient) -> None:
+    client.app.state.agent_vision_override = False
+    file = _upload_svg(client, "/art/blind.svg", _drawing("blind"))
+    conversation_id = _conversation(client)
+    fake, body = _view_turn(client, conversation_id, {"file_id": file["id"], "read_image": True})
+    data = _tool_entry(body)["data"]
+    assert data["image_status"] == "no_vision"
+    assert "image_ref" not in data
+    content = _tool_message(fake.requests[1].messages, "call_img")["content"]
+    assert isinstance(content, str)
+    assert '<render_note status="ok"' in content
+    assert 'status="no_vision"' in content
+    assert "image_url" not in json.dumps(fake.requests[1].messages)
+
+
+def test_another_account_cannot_read_a_drawing_even_when_cached(
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    alice = user_client_factory("alice")
+    bob = user_client_factory("bob")
+    file = _upload_svg(alice.client, "/art/private.svg", _drawing("private"))
+    conversation = _conversation(alice.client)
+    _view_turn(alice.client, conversation, {"file_id": file["id"], "read_image": True})
+
+    share = alice.client.post(
+        "/api/v1/shares",
+        json={"file_id": file["id"], "recipient_user_id": bob.user_id},
+    )
+    assert share.status_code == 201, share.text
+    bob_conversation = _conversation(bob.client)
+    fake, body = _view_turn(
+        bob.client, bob_conversation, {"file_id": file["id"], "read_image": True}
+    )
+    data = _tool_entry(body)["data"]
+    assert data["status"] == "error"
+    assert data["error_code"] == "file_record_not_found_error"
+    assert "image_url" not in json.dumps(fake.requests[1].messages)
+
+
+def test_a_replayed_drawing_ref_to_another_accounts_file_is_never_loaded(
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    from app.module.agent.dependencies import _SvgRenderer, _ToolImageReaderScope
+    from app.module.agent.domain.agent_domain import KIND_TOOL_RESULT, TranscriptEntry
+    from app.module.agent.domain.tool_image_domain import ToolImageRef
+
+    alice = user_client_factory("alice")
+    bob = user_client_factory("bob")
+    file = _upload_svg(alice.client, "/art/secret.svg", _drawing("secret"))
+    conversation = _conversation(alice.client)
+    _view_turn(alice.client, conversation, {"file_id": file["id"], "read_image": True})
+    ref = ToolImageRef(
+        file_id=int(file["id"]),
+        variant="svg",
+        source="original",
+        source_sha256="c" * 64,
+        mime_type="image/png",
+        width=768,
+        height=384,
+        size_bytes=1,
+        sha256="d" * 64,
+    )
+    entry = TranscriptEntry(
+        id=1,
+        kind=KIND_TOOL_RESULT,
+        messages=({"role": "tool", "tool_call_id": "c", "content": "<tool_result/>"},),
+        data={"image_ref": ref.to_data()},
+    )
+
+    class _Request:
+        def __init__(self, app: Any) -> None:
+            self.app = app
+
+    service = ToolImageService(
+        user_id=bob.user_id,
+        reader_scope=_ToolImageReaderScope(
+            _Request(bob.client.app),  # type: ignore[arg-type]
+            user_id=bob.user_id,
+            role="user",
+        ),
+        svg_renderer=_SvgRenderer(),
+        render_cache=bob.client.app.state.cache,
+    )
+
+    async def run() -> list[TranscriptEntry]:
+        return await service.enrich_transcript([entry], vision_enabled=True)
+
+    enriched = bob.client.portal.call(run)
+    assert enriched[0].messages[0]["content"][1] == {
+        "type": "text",
+        "text": TOOL_IMAGE_UNAVAILABLE_TEXT,
+    }
