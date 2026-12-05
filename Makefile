@@ -12,7 +12,7 @@ help:
 	  'make worker       Run the ingestion worker that drains queued jobs' \
 	  'make web          Run the Vite dev server' \
 	  'make build        Build the frontend into frontend/dist' \
-	  'make test         Run the backend integration suite and frontend unit tests' \
+	  'make test         Run the backend integration suite (parallel) and frontend unit tests' \
 	  'make lint         Run lint, type, architecture, security, and i18n checks (offline)' \
 	  'make audit        Audit backend and frontend dependencies (needs network)' \
 	  'make up           Build and start the production Compose stack' \

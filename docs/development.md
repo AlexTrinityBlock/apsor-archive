@@ -155,12 +155,17 @@ bandit, ESLint, TypeScript, i18n key parity, and the frontend workspace-boundary
 check. Branches follow Gitflow: `feat/*` and `fix/*` start from `develop` and
 merge back through a pull request, and `develop` merges into `main` for release.
 
-The integration suite uses one real PostgreSQL test database
-(`apsor_archive_test`, or `APSOR_TEST_DATABASE_NAME`) on the same instance
-(`127.0.0.1:55432`, or `APSOR_TEST_DATABASE_PORT` for another local pgvector
-cluster), runs sequentially, and resets every tracked table between tests. The database is built by `alembic upgrade head`,
-not `create_all`, so the `apsor_app` role, grants, and RLS policies are present
-in every request. Each test exercises the real HTTP surface and database. The multi-user tests cover the root/user lifecycle,
+The integration suite runs in parallel with pytest-xdist (`-n auto`, one
+worker per CPU core) on the same PostgreSQL instance (`127.0.0.1:55432`, or
+`APSOR_TEST_DATABASE_PORT` for another local pgvector cluster). Each run builds
+one template database with `alembic upgrade head`, not `create_all`, so the
+`apsor_app` role, grants, and RLS policies are present in every request; each
+worker clones its own database from that template, resets every tracked table
+between tests, and drops it at the end. Database names start with the
+`APSOR_TEST_DATABASE_NAME` prefix (default `apsor_archive_test`) and carry a
+per-run id, so concurrent runs and worktrees never collide. The full suite
+takes about 6 minutes on 6 cores (about 20 minutes serially with `-n 0`, 31 minutes before parallelization); run
+`uv run pytest -n 0` to debug in one process. Each test exercises the real HTTP surface and database. The multi-user tests cover the root/user lifecycle,
 forced password change, one-time temporary passwords, disable/reset session
 revocation, root-only accounts and global settings, private archive isolation
 across files, folders, memories, summaries, conversations, questions, and

@@ -1921,11 +1921,14 @@ uv run pip-audit
 PYTHONUNBUFFERED=1 uv run pytest -q 2>&1 | tee /tmp/apsor-archive-pytest.log
 ```
 
-The tests use a disposable PostgreSQL database named `apsor_archive_test` on the
-same instance. The session fixture drops and recreates its schema, runs
-`alembic upgrade head` as the owning login, and verifies the `apsor_app` role,
-grants, RLS flags, and policies before any test starts. Tests run sequentially,
-reset every tracked table between cases, and treat warnings as errors. There are
+The tests run in parallel under pytest-xdist (`-n auto --dist loadgroup` in
+`pyproject.toml`; `-n 0` runs them in one process). Each run migrates one
+disposable template database (`apsor_archive_<run>_tpl_test` on the same
+instance) with `alembic upgrade head` as the owning login and verifies the
+`apsor_app` role, grants, RLS flags, and policies; every worker clones its own
+database from it (`apsor_archive_<run>_gwN_test`), verifies it again, resets
+every tracked table between cases, and drops it at the end. Warnings are
+errors. There are
 46 collected tests:
 
 1. `tests/test_agent.py::test_agent_entry_log_tool_loop_and_cache_usage`
