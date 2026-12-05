@@ -61,6 +61,11 @@ RUN_COMPLETED = "completed"
 RUN_FAILED = "failed"
 RUN_CANCELLED = "cancelled"
 
+# ``agent_run.purpose``: a run answers a message, or is a manual compaction
+# (which Retry never re-runs).
+RUN_PURPOSE_MESSAGE = "message"
+RUN_PURPOSE_COMPACTION = "compaction"
+
 RUN_STATUSES = (
     RUN_RUNNING,
     RUN_WAITING,
@@ -112,8 +117,8 @@ COMPACTION_LAST_USER_PERCENT = 40
 MIN_COMPACTION_LAST_USER_PERCENT = 10
 MAX_COMPACTION_LAST_USER_PERCENT = 70
 # The display summary is the part of a model-written compaction summary the
-# model sees in context. The target is soft: the summariser is asked to fit
-# within it, and a longer answer is kept whole as the full summary (stored in
+# model sees in context. The target is soft: the agent is asked to fit its
+# handoff note within it, and a longer answer is kept whole as the full summary (stored in
 # parts in the conversation history) while the display summary keeps the
 # protected sections whole and shortens only the results and dead ends.
 COMPACTION_DISPLAY_SUMMARY_CHARS = 15_000

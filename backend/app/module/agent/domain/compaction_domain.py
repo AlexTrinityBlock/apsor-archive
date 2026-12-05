@@ -415,7 +415,7 @@ def build_compaction_draft(
     Omitting it preserves the original threshold-compaction output exactly.
 
     ``model_summary`` replaces the deterministic summary lines with the
-    auxiliary model's text (already fitted by the caller; clipped here again
+    caller's text (already fitted by the caller; clipped here again
     as a backstop) for a persisted compaction without ``target_tokens``.
     ``summary_meta`` (the summary source, a fallback reason, the model name) is
     merged into ``data``. The request log and the latest request stay
@@ -581,7 +581,9 @@ def _user_request_entries(
 
     Compaction boundaries do not stop the walk, so requests made before an
     earlier compaction stay listed; a reset (Clear) does, because the user
-    asked to start over. An image-only message counts as a request.
+    asked to start over. An image-only message counts as a request. A copy a
+    compaction carried past its boundary (``carried_from_entry_id``) is not a
+    new request: its original is listed.
     """
     ordered = sorted(entries, key=lambda entry: entry.id)
     start = 0
@@ -591,8 +593,15 @@ def _user_request_entries(
     return [
         entry
         for entry in ordered[start:]
-        if entry.kind == KIND_USER and (_user_text(entry).strip() or _attachment_names(entry))
+        if entry.kind == KIND_USER
+        and not _carried_copy(entry)
+        and (_user_text(entry).strip() or _attachment_names(entry))
     ]
+
+
+def _carried_copy(entry: TranscriptEntry) -> bool:
+    data = entry.data if isinstance(entry.data, dict) else {}
+    return isinstance(data.get("carried_from_entry_id"), int)
 
 
 def _attachment_names(entry: TranscriptEntry) -> list[str]:

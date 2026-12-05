@@ -34,6 +34,7 @@ AgentEntryKind = Literal[
     "ui.notice",
 ]
 AgentRunStatus = Literal["running", "waiting", "completed", "failed", "cancelled"]
+AgentRunPurpose = Literal["message", "compaction"]
 AgentApprovalStatus = Literal["pending", "approved", "rejected", "expired"]
 # ``compaction``: the model-written summary of a compacted conversation segment.
 AgentHistoryRole = Literal["user", "assistant", "compaction"]
@@ -260,6 +261,9 @@ class AgentEntryPageSchema(BaseModel):
     entries: list[AgentEntrySchema]
     next_after_id: int | None = None
     has_more: bool = False
+    # Status of every run that wrote a compaction-turn entry on this page, so
+    # a turn without a boundary reads as running, stopped, or ended early.
+    compaction_run_statuses: dict[int, AgentRunStatus] = Field(default_factory=dict)
     previous_before_id: int | None = None
     has_previous: bool = False
 
@@ -274,6 +278,8 @@ class AgentConversationDetailSchema(AgentConversationSchema):
     entries_previous_before_id: int | None = None
     entries_has_previous: bool = False
     last_page_context_key: str | None = None
+    # See ``AgentEntryPageSchema.compaction_run_statuses``.
+    compaction_run_statuses: dict[int, AgentRunStatus] = Field(default_factory=dict)
 
 
 class AgentHistoryMessageSchema(BaseModel):
@@ -315,6 +321,7 @@ class AgentRunSchema(BaseModel):
     conversation_id: int
     request_id: str | None
     user_entry_id: int
+    purpose: AgentRunPurpose = "message"
     status: AgentRunStatus
     abort_requested: bool
     last_entry_id: int | None

@@ -625,6 +625,20 @@
             ],
             "title": "Archived At"
           },
+          "compaction_run_statuses": {
+            "additionalProperties": {
+              "enum": [
+                "running",
+                "waiting",
+                "completed",
+                "failed",
+                "cancelled"
+              ],
+              "type": "string"
+            },
+            "title": "Compaction Run Statuses",
+            "type": "object"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -976,6 +990,20 @@
       "AgentEntryPageSchema": {
         "description": "Bidirectional pagination over the entry log.\n\nEntries are always returned in ascending id order. ``next_after_id`` walks\nforward, while ``previous_before_id`` walks backward into older entries.",
         "properties": {
+          "compaction_run_statuses": {
+            "additionalProperties": {
+              "enum": [
+                "running",
+                "waiting",
+                "completed",
+                "failed",
+                "cancelled"
+              ],
+              "type": "string"
+            },
+            "title": "Compaction Run Statuses",
+            "type": "object"
+          },
           "conversation_id": {
             "title": "Conversation Id",
             "type": "integer"
@@ -1527,6 +1555,15 @@
           "prompt_tokens": {
             "title": "Prompt Tokens",
             "type": "integer"
+          },
+          "purpose": {
+            "default": "message",
+            "enum": [
+              "message",
+              "compaction"
+            ],
+            "title": "Purpose",
+            "type": "string"
           },
           "request_id": {
             "anyOf": [
@@ -17934,7 +17971,7 @@
     },
     "/api/v1/agent/conversations/{conversation_id}/compact": {
       "post": {
-        "description": "Append a deterministic compaction boundary to the active context.",
+        "description": "Ask the agent to compact its context now.\n\nThe agent writes its own handoff note in a compaction run of its own\n(without a model or anything to summarize, the boundary is built by code).\nBrowsers send ``Accept: text/event-stream`` and receive the run as a\nstream, like a message turn; other clients receive the new boundary.",
         "operationId": "compactAgentConversation",
         "parameters": [
           {
@@ -17945,6 +17982,22 @@
               "title": "Conversation Id",
               "type": "integer"
             }
+          },
+          {
+            "in": "header",
+            "name": "Accept",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Accept"
+            }
           }
         ],
         "responses": {
@@ -17954,9 +18007,14 @@
                 "schema": {
                   "$ref": "#/components/schemas/AgentEntrySchema"
                 }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "The new compaction boundary as JSON, or, with Accept: text/event-stream, the compaction run as a server-sent event stream."
           },
           "422": {
             "content": {

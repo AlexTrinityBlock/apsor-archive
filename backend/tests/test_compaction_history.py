@@ -61,7 +61,7 @@ STRUCTURED_SUMMARY = (
 
 def test_prompt_asks_for_the_six_sections_in_order() -> None:
     prompt = render_compaction_request(
-        display_chars=10_000, max_chars=40_000, pending_user_turn=True
+        display_chars=10_000, max_chars=40_000, max_tokens=33_192, pending_user_turn=True
     )
     positions = [prompt.index(f"## {section}\n") for section in SUMMARY_SECTIONS]
     assert positions == sorted(positions)

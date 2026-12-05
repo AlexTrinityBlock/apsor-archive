@@ -25,6 +25,8 @@ export interface AgentRunStartData {
   readonly page_context_entry_id: number | null;
   readonly page_context_attached: boolean;
   readonly resumed: boolean;
+  /** `compaction` when the run only writes the agent's handoff note. */
+  readonly purpose: "message" | "compaction";
 }
 
 export interface AgentMessageStartData {
@@ -83,18 +85,21 @@ export interface AgentApprovalRequiredData {
   readonly requested_at: string;
 }
 
-/** The agent starts writing its own handoff note (a compaction turn). */
+/**
+ * The agent starts writing its own handoff note (a compaction turn). The run
+ * id is null when no model turn runs at all and code writes the boundary.
+ */
 export interface AgentCompactionStartData {
-  readonly compaction_run_id: string;
+  readonly compaction_run_id: string | null;
   readonly reason: string;
   readonly auto: boolean;
 }
 
 /** The compaction turn ended: its boundary, or a stop without one. */
 export interface AgentCompactionEndData {
-  readonly compaction_run_id: string;
+  readonly compaction_run_id: string | null;
   readonly entry_id: number | null;
-  /** `agent_summary` or `fallback`. */
+  /** `agent_summary`, `fallback`, or `stopped` (nothing was written). */
   readonly status: string;
   readonly fallback_reason: string | null;
 }
@@ -135,6 +140,12 @@ export interface StreamAgentMessageOptions {
 export interface StreamAgentRetryOptions {
   readonly conversationId: number;
   readonly requestId?: string;
+  readonly signal?: AbortSignal;
+  readonly onEvent: (event: AgentStreamEvent) => void;
+}
+
+export interface StreamAgentCompactionOptions {
+  readonly conversationId: number;
   readonly signal?: AbortSignal;
   readonly onEvent: (event: AgentStreamEvent) => void;
 }
@@ -335,16 +346,12 @@ function toDeltaEvent(
   };
 }
 
-/** Normalize one SSE frame into the small event union the UI understands. */
 /** Parse the start or end of the agent's own compaction turn. */
 function toCompactionEvent(
   event: "compaction_start" | "compaction_end",
   parsed: Readonly<Record<string, unknown>>,
-): AgentStreamEvent | null {
+): AgentStreamEvent {
   const runKey = stringValue(parsed.compaction_run_id);
-  if (runKey === null) {
-    return null;
-  }
   if (event === "compaction_start") {
     return {
       type: "compaction_start",
@@ -366,6 +373,7 @@ function toCompactionEvent(
   };
 }
 
+/** Normalize one SSE frame into the small event union the UI understands. */
 function toStreamEvent(frame: SseFrame): AgentStreamEvent | null {
   let parsed: unknown;
   try {
@@ -391,6 +399,7 @@ function toStreamEvent(frame: SseFrame): AgentStreamEvent | null {
         page_context_entry_id: numberValue(parsed.page_context_entry_id),
         page_context_attached: parsed.page_context_attached === true,
         resumed: parsed.resumed === true,
+        purpose: parsed.purpose === "compaction" ? "compaction" : "message",
       },
     };
   }
@@ -651,6 +660,27 @@ export async function streamAgentRetry({
     body: {
       request_id: requestId ?? createRequestId(),
     },
+    signal,
+    onEvent,
+  });
+}
+
+/**
+ * Ask the agent to compact its own context now and stream that turn.
+ *
+ * The stream carries the same events as a message turn, wrapped in
+ * `compaction_start` / `compaction_end`. When no model is usable or nothing is
+ * new since the newest boundary, code writes the boundary and the stream holds
+ * only those two events, with a null compaction run id and no run events.
+ */
+export async function streamAgentCompaction({
+  conversationId,
+  signal,
+  onEvent,
+}: StreamAgentCompactionOptions): Promise<void> {
+  await openAgentStream({
+    path: `/api/v1/agent/conversations/${conversationId}/compact`,
+    body: {},
     signal,
     onEvent,
   });

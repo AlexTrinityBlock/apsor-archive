@@ -16,21 +16,32 @@ entry of the turn carries one ``data.compaction_run_id`` so the UI can show the
 whole turn as one card. Everything here is pure.
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from app.module.agent.domain.agent_domain import (
+    ERROR_FINISH_REASONS,
     KIND_ASSISTANT,
     KIND_COMPACTION,
     KIND_COMPACTION_REQUEST,
     KIND_TOOL_RESULT,
+    KIND_USER,
+    MIN_COMPACTION_DISPLAY_SUMMARY_CHARS,
+    EntryDraft,
     TranscriptEntry,
 )
-from app.module.agent.domain.compaction_domain import recent_turn_lines
+from app.module.agent.domain.compaction_domain import (
+    CJK_CHARS_PER_ESTIMATED_TOKEN,
+    recent_turn_lines,
+)
 from app.module.agent.domain.compaction_summary_domain import (
+    FALLBACK_CONTENT_FILTER,
     FALLBACK_EMPTY,
+    FALLBACK_OUTPUT_LIMIT,
     FALLBACK_PROVIDER_ERROR,
     FALLBACK_QUOTA,
+    FALLBACK_REFUSAL,
     FALLBACK_STOPPED,
     FALLBACK_TIMEOUT,
     FALLBACK_TOO_LONG,
@@ -45,6 +56,12 @@ COMPACTION_RUN_KEY = "compaction_run_id"
 # ``data.compaction_status`` of the boundary that ends a compaction turn.
 COMPACTION_STATUS_AGENT = "agent_summary"
 COMPACTION_STATUS_FALLBACK = "fallback"
+# ``compaction_end.status`` of a turn the person stopped: no boundary, nothing
+# changed.
+COMPACTION_STATUS_STOPPED = "stopped"
+# ``data`` key of a copy a compaction carried past its boundary (the person's
+# waiting message, the page they are viewing), naming the original entry.
+CARRIED_FROM_KEY = "carried_from_entry_id"
 # The reasons a compaction turn can end without a handoff note.
 SELF_COMPACTION_FALLBACK_REASONS = (
     FALLBACK_TIMEOUT,
@@ -53,7 +70,17 @@ SELF_COMPACTION_FALLBACK_REASONS = (
     FALLBACK_STOPPED,
     FALLBACK_QUOTA,
     FALLBACK_TOO_LONG,
+    FALLBACK_OUTPUT_LIMIT,
+    FALLBACK_CONTENT_FILTER,
+    FALLBACK_REFUSAL,
 )
+# Output tokens a compaction step keeps for reasoning beyond the note itself.
+COMPACTION_REASONING_HEADROOM_TOKENS = 8_192
+# The share of the trigger a display summary may take on a small context.
+DISPLAY_SHARE_OF_TRIGGER = 0.25
+# The share of the trigger that must be new since the newest boundary before
+# another compaction starts.
+MIN_NEW_CONTEXT_SHARE = 0.25
 # Tool steps one attempt may take before it is offered no tools and must write
 # the note. Each step can add up to one tool result per call, so the cap bounds
 # how far the turn can grow past the trigger.
@@ -62,9 +89,6 @@ SELF_COMPACTION_MAX_TOOL_STEPS = 4
 SELF_COMPACTION_MAX_ATTEMPTS = 2
 # The whole turn (both attempts) must finish by then, checked between steps.
 SELF_COMPACTION_TIMEOUT_SECONDS = 300.0
-# A shorter limit for the manual compaction request, which answers one JSON
-# request and must finish inside a reverse proxy's limit (Cloudflare: 100 s).
-MANUAL_COMPACTION_TIMEOUT_SECONDS = 80.0
 # A reply shorter than this (after stripping) is not a usable handoff note.
 MIN_HANDOFF_CHARS = 20
 # The tools whose successful results the card counts.
@@ -82,18 +106,22 @@ _REQUEST_TEXT = (
     "\n"
     "{pending}"
     "Before writing, you may use your tools for at most {tool_steps} steps to "
-    "keep what matters beyond the note: save a durable fact to your own memory "
-    '(save_memory with subject "agent"), write longer working notes to a text '
-    "file (text_edit), or look up exact ids in the conversation history "
-    "(history_message). Do not start new work on the person's task, and do not "
-    "save to the person's archive. Then reply with the handoff note as plain "
-    "text, without tool calls. That reply is the note.\n"
+    "keep what matters beyond the note. Prefer two of them: save a durable fact "
+    'or result to your own memory (save_memory with subject "agent"), and look '
+    "up exact entry ids in the conversation history (history_message) so the "
+    "note can point to them. Update a file (text_edit) only when the work "
+    "already lives in the person's files, such as a document you are writing "
+    "for them; never create a new file in the archive just for this handoff. "
+    "Do not start new work on the person's task, and do not save to the "
+    "person's own memories. Then reply with the handoff note as plain text, "
+    "without tool calls. That reply is the note.\n"
     "\n"
-    "The note may point to where details live instead of copying them: a notes "
-    "file by its path, one of your own memories by its id, or a message of this "
-    "conversation as [history:<entry_id>] (any earlier message can be reopened "
-    "with history_message by its entry number, including the parts of an "
-    "earlier full summary).\n"
+    "The note may point to where details live instead of copying them: one of "
+    "your own memories by its id, a message of this conversation as "
+    "[history:<entry_id>] (any earlier message can be reopened with "
+    "history_message by its entry number, including the parts of an earlier "
+    "full summary), or a file of the person's that you have been updating, by "
+    "its path.\n"
     "\n"
     "Write exactly these six sections, in this order, each starting with its "
     "heading line written exactly as shown (in English, whatever language the "
@@ -157,11 +185,13 @@ _REQUEST_TEXT = (
     "purpose. The display version keeps the four sections above whole and only "
     "the first bullets of Progress and results and of Dead ends that fit, so put "
     "the most important results first within the target. Never write more than "
-    "{max_chars} characters."
+    "{max_chars} characters: the whole note must fit in one reply of "
+    "{max_tokens} tokens, and a note cut off at that limit is lost."
 )
 _PENDING_TURN = (
-    "Do not answer the person's latest message now. It is carried over verbatim, "
-    "and you will continue with it right after this handoff.\n"
+    "Do not answer the person's latest message now. After the handoff it "
+    "follows your note again, whole and unchanged with everything attached to "
+    "it, and you will answer it then.\n"
     "\n"
 )
 _RETRY_TEXT = (
@@ -171,6 +201,9 @@ _RETRY_TEXT = (
 )
 _RETRY_REASONS = {
     FALLBACK_EMPTY: "it was empty or too short",
+    FALLBACK_OUTPUT_LIMIT: "it was cut off at the output limit; write it shorter",
+    FALLBACK_CONTENT_FILTER: "a content filter withheld it",
+    FALLBACK_REFUSAL: "it was a refusal",
     FALLBACK_PROVIDER_ERROR: "the model call failed",
     FALLBACK_TIMEOUT: "it took too long",
     FALLBACK_TOO_LONG: "the request was too long",
@@ -188,6 +221,7 @@ def render_compaction_request(
     *,
     display_chars: int,
     max_chars: int,
+    max_tokens: int,
     tool_steps: int = SELF_COMPACTION_MAX_TOOL_STEPS,
     pending_user_turn: bool,
     attempt: int = 1,
@@ -196,17 +230,20 @@ def render_compaction_request(
 
     ``pending_user_turn`` says that the person's latest message has not been
     answered yet; the agent is told to leave it for after the handoff.
+    ``max_tokens`` is the output budget of the reply that holds the note.
     """
     body = (
         _REQUEST_TEXT.replace("{pending}", _PENDING_TURN if pending_user_turn else "")
         .replace("{tool_steps}", str(tool_steps))
         .replace("{display_chars}", str(display_chars))
         .replace("{max_chars}", str(max_chars))
+        .replace("{max_tokens}", str(max_tokens))
     )
     values = {
         "attempt": attempt,
         "display_summary_target_chars": display_chars,
         "full_summary_max_chars": max_chars,
+        "output_tokens_max": max_tokens,
         "tool_steps_max": tool_steps,
     }
     return f"<compaction_request{attributes(values)}>{xml_text(body)}</compaction_request>"
@@ -222,6 +259,119 @@ def render_compaction_retry(reason: str) -> str:
 def is_usable_handoff(text: str) -> bool:
     """Return whether a final reply can serve as the handoff note."""
     return len("".join(text.split())) >= MIN_HANDOFF_CHARS
+
+
+def handoff_failure(finish_reason: str | None, text: str) -> str | None:
+    """Return why a final reply is not a usable note, or ``None`` if it is.
+
+    Text is not enough: a reply cut off at the output cap, withheld by a
+    content filter, refused, or ended by an error finish is incomplete even
+    when it carries text.
+    """
+    finish = (finish_reason or "").lower()
+    if finish == "length":
+        return FALLBACK_OUTPUT_LIMIT
+    if finish == "content_filter":
+        return FALLBACK_CONTENT_FILTER
+    if finish == "refusal":
+        return FALLBACK_REFUSAL
+    if finish in ERROR_FINISH_REASONS:
+        return FALLBACK_PROVIDER_ERROR
+    if not is_usable_handoff(text):
+        return FALLBACK_EMPTY
+    return None
+
+
+def compaction_output_tokens(
+    max_chars: int,
+    *,
+    chars_per_token: float,
+    endpoint_cap: int,
+) -> int | None:
+    """Return the output budget of a compaction step, or ``None`` for no cap.
+
+    The note may reach ``max_chars``; at the denser of the model's ratio and
+    the CJK ratio, plus room for reasoning, that is the least the step needs.
+    An endpoint without a cap (``0``) stays uncapped; a lower endpoint cap is
+    raised for this step only.
+    """
+    if endpoint_cap <= 0:
+        return None
+    ratio = max(0.5, min(chars_per_token, CJK_CHARS_PER_ESTIMATED_TOKEN))
+    needed = math.ceil(max_chars / ratio) + COMPACTION_REASONING_HEADROOM_TOKENS
+    return max(endpoint_cap, needed)
+
+
+def effective_display_chars(
+    configured: int,
+    *,
+    trigger_tokens: int,
+    chars_per_token: float,
+) -> int:
+    """Return the display-summary target, scaled down to a small trigger.
+
+    The display summary is replayed after every boundary. On a context whose
+    trigger is small it may take at most ``DISPLAY_SHARE_OF_TRIGGER`` of the
+    trigger, so the compacted context lands well below the next trigger.
+    """
+    fitted = int(trigger_tokens * DISPLAY_SHARE_OF_TRIGGER * max(chars_per_token, 1.0))
+    return max(MIN_COMPACTION_DISPLAY_SUMMARY_CHARS, min(configured, fitted))
+
+
+def min_new_context_tokens(trigger_tokens: int) -> int:
+    """Return how much new context must follow a boundary before the next one.
+
+    A compaction must fold at least this much, so a boundary whose own size
+    is already near the trigger cannot start one compaction after another.
+    """
+    return max(1, int(trigger_tokens * MIN_NEW_CONTEXT_SHARE))
+
+
+def without_stale_compaction_turns(
+    entries: Sequence[TranscriptEntry],
+    active_run_key: str | None,
+) -> list[TranscriptEntry]:
+    """Drop the entries of every compaction turn but the one now running.
+
+    A finished turn lies before its boundary and is out of the context anyway;
+    a stopped or failed turn wrote no boundary, so its request and replies
+    would otherwise be replayed to the next run. Stored rows never change.
+    """
+    return [
+        entry
+        for entry in entries
+        if not is_compaction_turn_entry(entry) or _run_key(entry) == active_run_key
+    ]
+
+
+def _run_key(entry: TranscriptEntry) -> str | None:
+    data = entry.data if isinstance(entry.data, Mapping) else {}
+    value = data.get(COMPACTION_RUN_KEY)
+    return value if isinstance(value, str) and value else None
+
+
+def is_carried_copy(entry: TranscriptEntry) -> bool:
+    """Return whether an entry is a copy a compaction carried past its boundary."""
+    data = entry.data if isinstance(entry.data, Mapping) else {}
+    return isinstance(data.get(CARRIED_FROM_KEY), int)
+
+
+def carried_user_draft(entry: TranscriptEntry) -> EntryDraft:
+    """Copy the person's waiting message past a boundary, whole and unchanged.
+
+    The copy keeps every message and every data key (time context, companion
+    handoff and context, story moment, chat images), so the provider sees the
+    same message, and names its original in ``carried_from_entry_id``. A copy
+    of a copy names the first original.
+    """
+    data = dict(entry.data) if isinstance(entry.data, Mapping) else {}
+    original = data.get(CARRIED_FROM_KEY)
+    data[CARRIED_FROM_KEY] = original if isinstance(original, int) else entry.id
+    return EntryDraft(
+        kind=KIND_USER,
+        messages=[dict(message) for message in entry.messages],
+        data=data,
+    )
 
 
 def is_compaction_turn_entry(entry: TranscriptEntry) -> bool:
@@ -300,19 +450,28 @@ def compaction_turn_counts(entries: Sequence[TranscriptEntry], run_key: str) -> 
 
 
 __all__ = [
+    "CARRIED_FROM_KEY",
+    "COMPACTION_REASONING_HEADROOM_TOKENS",
     "COMPACTION_RUN_KEY",
     "COMPACTION_STATUS_AGENT",
     "COMPACTION_STATUS_FALLBACK",
-    "MANUAL_COMPACTION_TIMEOUT_SECONDS",
+    "COMPACTION_STATUS_STOPPED",
     "SELF_COMPACTION_FALLBACK_REASONS",
     "SELF_COMPACTION_MAX_ATTEMPTS",
     "SELF_COMPACTION_MAX_TOOL_STEPS",
     "SELF_COMPACTION_PROMPT_VERSION",
     "SELF_COMPACTION_TIMEOUT_SECONDS",
+    "carried_user_draft",
+    "compaction_output_tokens",
     "compaction_turn_counts",
+    "effective_display_chars",
     "fallback_summary",
+    "handoff_failure",
+    "is_carried_copy",
     "is_compaction_turn_entry",
     "is_usable_handoff",
+    "min_new_context_tokens",
     "render_compaction_request",
     "render_compaction_retry",
+    "without_stale_compaction_turns",
 ]

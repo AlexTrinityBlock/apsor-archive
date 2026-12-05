@@ -89,7 +89,7 @@ export const settings = {
     groupCompactionSlot: "Group 04",
     groupCompactionTitle: "Compaction detail",
     groupCompactionDescription:
-      "How much material the summarizer keeps when older turns are folded away.",
+      "How much material your librarian keeps in the handoff note it writes for itself when older turns are folded away.",
     fieldContextWindowLabel: "Model context window",
     fieldContextWindowUnit: "tokens",
     fieldContextWindowHint:

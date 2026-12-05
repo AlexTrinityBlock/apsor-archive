@@ -21,6 +21,7 @@ import { MarkdownBody } from "./MarkdownBody";
 import { ReplyAuthor } from "./ReplyAuthor";
 import { ThinkingBlock } from "./ThinkingBlock";
 import {
+  CompactionStepProse,
   CompactionTurnCard,
   compactionActionKey,
   type CompactionCardModel,
@@ -37,6 +38,9 @@ interface StreamingTurnProps {
   readonly onSelectTrace?: (traceId: string) => void;
   readonly onOpenCitation?: (token: CitationToken) => void;
   readonly onOpenResource?: (resource: ResourceMeta) => void;
+  /** Which compaction cards are open, by compaction run id. */
+  readonly expandedCompactions?: ReadonlyMap<string, boolean>;
+  readonly onCompactionExpandedChange?: (runId: string, expanded: boolean) => void;
 }
 
 function pageContextLabel(stream: ChatStreamView, t: Translate): string {
@@ -132,6 +136,18 @@ function WaitingLine({
   );
 }
 
+/** The segment whose text is the handoff note: the last one, without tools. */
+function noteSegment(
+  segments: readonly ChatStreamSegment[],
+): ChatStreamSegment | null {
+  const last = segments.at(-1);
+  return last !== undefined &&
+    last.toolCalls.length === 0 &&
+    last.text.trim().length > 0
+    ? last
+    : null;
+}
+
 /** The card model of a compaction turn as it streams. */
 function liveCompactionModel(
   compaction: ChatStreamCompaction,
@@ -141,10 +157,7 @@ function liveCompactionModel(
   const last = segments.at(-1);
   const runningTool =
     last?.toolCalls.find((tool) => tool.status === "running") ?? null;
-  const note =
-    last !== undefined && last.toolCalls.length === 0 && last.text.trim()
-      ? last.text
-      : null;
+  const note = noteSegment(segments)?.text ?? null;
   const liveLine =
     compaction.status === "running"
       ? t("chat.compaction.liveStep", {
@@ -161,7 +174,10 @@ function liveCompactionModel(
     notes: null,
     folded: null,
     createdAt: null,
-    handoff: compaction.status === "failed" ? null : note,
+    handoff:
+      compaction.status === "running" || compaction.status === "done"
+        ? note
+        : null,
     fullHandoff: null,
     prompt: null,
     fallbackSummary: null,
@@ -170,14 +186,166 @@ function liveCompactionModel(
   };
 }
 
+/** The expansion key of a live compaction card; matches the stored card. */
+function compactionKey(compaction: ChatStreamCompaction | null): string {
+  return compaction?.runId ?? "live-compaction";
+}
+
+const PENDING_COMPACTION: ChatStreamCompaction = {
+  runId: null,
+  auto: false,
+  status: "running",
+  fallbackReason: null,
+  entryId: null,
+};
+
+interface LiveCompactionCardProps {
+  readonly compaction: ChatStreamCompaction;
+  readonly segments: readonly ChatStreamSegment[];
+  readonly memoryTitles?: ReadonlyMap<number, string>;
+  readonly selectedTraceId: string | null;
+  readonly onSelectTrace?: (traceId: string) => void;
+  readonly onOpenResource?: (resource: ResourceMeta) => void;
+  readonly expandedCompactions?: ReadonlyMap<string, boolean>;
+  readonly onCompactionExpandedChange?: (runId: string, expanded: boolean) => void;
+}
+
+/**
+ * One live compaction turn: tool cards and any small muted prose between
+ * them, the same way the stored card shows its steps.
+ */
+function LiveCompactionCard({
+  compaction,
+  segments,
+  memoryTitles,
+  selectedTraceId,
+  onSelectTrace,
+  onOpenResource,
+  expandedCompactions,
+  onCompactionExpandedChange,
+}: LiveCompactionCardProps) {
+  const { t } = useI18n();
+  const key = compactionKey(compaction);
+  const note = noteSegment(segments);
+  const steps = segments.filter(
+    (segment) =>
+      segment !== note &&
+      (segment.toolCalls.length > 0 || segment.text.trim().length > 0),
+  );
+  return (
+    <CompactionTurnCard
+      model={liveCompactionModel(compaction, segments, t)}
+      memoryTitles={memoryTitles}
+      expanded={expandedCompactions?.get(key) ?? false}
+      onExpandedChange={
+        onCompactionExpandedChange
+          ? (next) => onCompactionExpandedChange(key, next)
+          : undefined
+      }
+      steps={
+        steps.length > 0 ? (
+          <div className="compaction-card__step-list chat-tool-flow">
+            {steps.map((segment) => (
+              <div className="compaction-card__step" key={segment.index}>
+                <CompactionStepProse
+                  text={segment.text}
+                  memoryTitles={memoryTitles}
+                />
+                {segment.toolCalls.map((tool) => (
+                  <StreamingToolStep
+                    key={tool.id}
+                    tool={tool}
+                    step={segment.index}
+                    selected={selectedTraceId === tool.id}
+                    onSelect={onSelectTrace}
+                    onOpenResource={onOpenResource}
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
+        ) : null
+      }
+    />
+  );
+}
+
+function StreamError({ stream }: { readonly stream: ChatStreamView }) {
+  if (!stream.error) {
+    return null;
+  }
+  return (
+    <div className="chat-turn__error" role="status">
+      <Icon name="info" size={15} />
+      <div>
+        <strong>{stream.error.code}</strong>
+        <p>{stream.error.detail}</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A manual compaction: only the compaction card, never an answer header. A
+ * placeholder card runs until the server says the turn has started.
+ */
+function CompactionOnlyTurn({
+  stream,
+  memoryTitles,
+  selectedTraceId,
+  onSelectTrace,
+  onOpenResource,
+  expandedCompactions,
+  onCompactionExpandedChange,
+}: StreamingTurnProps & { readonly selectedTraceId: string | null }) {
+  const compactions = stream.compactions ?? [];
+  const shown =
+    compactions.length > 0 || stream.error ? compactions : [PENDING_COMPACTION];
+  return (
+    <div className="chat-live-turn" aria-busy={stream.status === "running"}>
+      {shown.map((compaction) => (
+        <LiveCompactionCard
+          key={`compaction-${compactionKey(compaction)}`}
+          compaction={compaction}
+          segments={stream.segments.filter(
+            (segment) =>
+              compaction.runId !== null &&
+              segment.compactionRunId === compaction.runId,
+          )}
+          memoryTitles={memoryTitles}
+          selectedTraceId={selectedTraceId}
+          onSelectTrace={onSelectTrace}
+          onOpenResource={onOpenResource}
+          expandedCompactions={expandedCompactions}
+          onCompactionExpandedChange={onCompactionExpandedChange}
+        />
+      ))}
+      <StreamError stream={stream} />
+    </div>
+  );
+}
+
 /** The optimistic turn shown while the SSE stream is open. */
-export const StreamingTurn = memo(function StreamingTurn({
+export const StreamingTurn = memo(function StreamingTurn(
+  props: StreamingTurnProps,
+) {
+  if (props.stream.purpose === "compaction") {
+    return (
+      <CompactionOnlyTurn {...props} selectedTraceId={props.selectedTraceId ?? null} />
+    );
+  }
+  return <AnswerTurn {...props} />;
+});
+
+function AnswerTurn({
   stream,
   memoryTitles,
   selectedTraceId = null,
   onSelectTrace,
   onOpenCitation,
   onOpenResource,
+  expandedCompactions,
+  onCompactionExpandedChange,
 }: StreamingTurnProps) {
   const { t, formatNumber } = useI18n();
   const total = stream.usage.total_tokens;
@@ -255,33 +423,19 @@ export const StreamingTurn = memo(function StreamingTurn({
                 if (compaction === undefined) {
                   return null;
                 }
-                const own = visibleSegments.filter(
-                  (item) => item.compactionRunId === runId,
-                );
-                const tools = own.flatMap((item) =>
-                  item.toolCalls.map((tool) => ({ tool, step: item.index })),
-                );
                 return (
-                  <CompactionTurnCard
+                  <LiveCompactionCard
                     key={`compaction-${runId}`}
-                    model={liveCompactionModel(compaction, own, t)}
+                    compaction={compaction}
+                    segments={visibleSegments.filter(
+                      (item) => item.compactionRunId === runId,
+                    )}
                     memoryTitles={memoryTitles}
-                    steps={
-                      tools.length > 0 ? (
-                        <div className="chat-tool-flow">
-                          {tools.map(({ tool, step }) => (
-                            <StreamingToolStep
-                              key={tool.id}
-                              tool={tool}
-                              step={step}
-                              selected={selectedTraceId === tool.id}
-                              onSelect={onSelectTrace}
-                              onOpenResource={onOpenResource}
-                            />
-                          ))}
-                        </div>
-                      ) : null
-                    }
+                    selectedTraceId={selectedTraceId}
+                    onSelectTrace={onSelectTrace}
+                    onOpenResource={onOpenResource}
+                    expandedCompactions={expandedCompactions}
+                    onCompactionExpandedChange={onCompactionExpandedChange}
                   />
                 );
               }
@@ -348,9 +502,16 @@ export const StreamingTurn = memo(function StreamingTurn({
                   ),
               )
               .map((compaction) => (
-                <CompactionTurnCard
-                  key={`compaction-${compaction.runId}`}
-                  model={liveCompactionModel(compaction, [], t)}
+                <LiveCompactionCard
+                  key={`compaction-${compactionKey(compaction)}`}
+                  compaction={compaction}
+                  segments={[]}
+                  memoryTitles={memoryTitles}
+                  selectedTraceId={selectedTraceId}
+                  onSelectTrace={onSelectTrace}
+                  onOpenResource={onOpenResource}
+                  expandedCompactions={expandedCompactions}
+                  onCompactionExpandedChange={onCompactionExpandedChange}
                 />
               ))}
           </div>
@@ -378,15 +539,7 @@ export const StreamingTurn = memo(function StreamingTurn({
           </p>
         ) : null}
 
-        {stream.error ? (
-          <div className="chat-turn__error" role="status">
-            <Icon name="info" size={15} />
-            <div>
-              <strong>{stream.error.code}</strong>
-              <p>{stream.error.detail}</p>
-            </div>
-          </div>
-        ) : null}
+        <StreamError stream={stream} />
 
         {total !== undefined && total > 0 ? (
           <p className="chat-turn__usage-note">
@@ -396,4 +549,4 @@ export const StreamingTurn = memo(function StreamingTurn({
       </article>
     </div>
   );
-});
+}

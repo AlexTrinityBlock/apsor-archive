@@ -36,8 +36,16 @@ FALLBACK_EMPTY = "empty"
 FALLBACK_STOPPED = "stopped"
 FALLBACK_TOO_LONG = "too_long"
 FALLBACK_NOTHING_TO_SUMMARIZE = "nothing_to_summarize"
+# The note was cut off at the output cap, withheld by a content filter, or
+# refused by the model.
+FALLBACK_OUTPUT_LIMIT = "output_limit"
+FALLBACK_CONTENT_FILTER = "content_filter"
+FALLBACK_REFUSAL = "refusal"
 FALLBACK_REASONS = frozenset(
     {
+        FALLBACK_OUTPUT_LIMIT,
+        FALLBACK_CONTENT_FILTER,
+        FALLBACK_REFUSAL,
         FALLBACK_NOT_CONFIGURED,
         FALLBACK_QUOTA,
         FALLBACK_PROVIDER_ERROR,
@@ -121,12 +129,15 @@ def _message_text(entry: TranscriptEntry) -> str:
 
 
 __all__ = [
+    "FALLBACK_CONTENT_FILTER",
     "FALLBACK_EMPTY",
     "FALLBACK_NOTHING_TO_SUMMARIZE",
     "FALLBACK_NOT_CONFIGURED",
+    "FALLBACK_OUTPUT_LIMIT",
     "FALLBACK_PROVIDER_ERROR",
     "FALLBACK_QUOTA",
     "FALLBACK_REASONS",
+    "FALLBACK_REFUSAL",
     "FALLBACK_STOPPED",
     "FALLBACK_TIMEOUT",
     "FALLBACK_TOO_LONG",

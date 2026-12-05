@@ -13,11 +13,16 @@ import {
   type ResourceMeta,
   type ToolResultInfo,
 } from "../types";
-import { buildTimeline, type TimelineAssistantStep } from "../timeline";
+import {
+  buildTimeline,
+  type CompactionRunStatuses,
+  type TimelineAssistantStep,
+} from "../timeline";
 import { PageContextCard } from "../../agent/component/PageContextCard";
 import { isPageContextEntry } from "../../agent/page-context";
 import { AssistantEntry } from "./AssistantEntry";
 import {
+  CompactionStepProse,
   CompactionTurnCard,
   compactionModelFromTimeline,
 } from "./CompactionTurnCard";
@@ -43,6 +48,11 @@ interface ChatThreadProps {
   readonly onOpenCitation?: (token: CitationToken) => void;
   readonly onOpenResource?: (resource: ResourceMeta) => void;
   readonly highlightedEntryId?: number | null;
+  /** Run status by run id, for compaction turns without a boundary. */
+  readonly compactionRunStatuses?: CompactionRunStatuses;
+  /** Which compaction cards are open, by compaction run id. */
+  readonly expandedCompactions?: ReadonlyMap<string, boolean>;
+  readonly onCompactionExpandedChange?: (runId: string, expanded: boolean) => void;
 }
 
 function ForkEntryAction({
@@ -190,42 +200,37 @@ function ThreadEntry({
   }
 }
 
-/** A compaction turn's steps, with the usual step components and no actions. */
+/**
+ * A compaction turn's steps, rendered like the live card: tool cards plus
+ * small muted prose, with no author, model, badges, or actions.
+ */
 function CompactionSteps({
   steps,
-  toolResults,
   memoryTitles,
+  highlightedEntryId,
   selectedTraceId,
   onSelectTrace,
-  onOpenCitation,
   onOpenResource,
 }: {
   readonly steps: readonly TimelineAssistantStep[];
-  readonly toolResults: ReadonlyMap<string, ToolResultInfo>;
   readonly memoryTitles?: ReadonlyMap<number, string>;
+  readonly highlightedEntryId: number | null;
   readonly selectedTraceId?: string | null;
   readonly onSelectTrace?: (traceId: string) => void;
-  readonly onOpenCitation?: (token: CitationToken) => void;
   readonly onOpenResource?: (resource: ResourceMeta) => void;
 }) {
   return (
-    <div className="compaction-card__step-list">
+    <div className="compaction-card__step-list chat-tool-flow">
       {steps.map((step) => (
-        <div className="chat-timeline__turn" key={`compaction-step-${step.entry.id}`}>
-          <div className="chat-entry" id={`entry-${step.entry.id}`}>
-            <AssistantEntry
-              entry={step.entry}
-              toolResults={toolResults}
-              memoryTitles={memoryTitles}
-              hasToolStep={step.results.length > 0}
-              selectedTraceId={selectedTraceId}
-              onSelectTrace={onSelectTrace}
-              onOpenCitation={onOpenCitation}
-            />
-          </div>
+        <div
+          className={`${entryClassName(step.entry.id === highlightedEntryId)} compaction-card__step`}
+          id={`entry-${step.entry.id}`}
+          key={`compaction-step-${step.entry.id}`}
+        >
+          <CompactionStepProse text={step.text} memoryTitles={memoryTitles} />
           {step.results.map((result) => (
             <div
-              className="chat-entry"
+              className={entryClassName(result.entry.id === highlightedEntryId)}
               id={`entry-${result.entry.id}`}
               key={result.entry.id}
             >
@@ -248,6 +253,9 @@ function entryClassName(highlighted: boolean): string {
   return highlighted ? "chat-entry is-highlighted" : "chat-entry";
 }
 
+const NO_RUN_STATUSES: CompactionRunStatuses = {};
+const NO_EXPANDED: ReadonlyMap<string, boolean> = new Map();
+
 /** The reading view for one transcript: turns, tool steps, and context boundaries. */
 export const ChatThread = memo(function ChatThread({
   entries,
@@ -261,6 +269,9 @@ export const ChatThread = memo(function ChatThread({
   onOpenCitation,
   onOpenResource,
   highlightedEntryId = null,
+  compactionRunStatuses = NO_RUN_STATUSES,
+  expandedCompactions = NO_EXPANDED,
+  onCompactionExpandedChange,
 }: ChatThreadProps) {
   const toolResults = useMemo(() => {
     const result = new Map<string, ToolResultInfo>();
@@ -278,7 +289,10 @@ export const ChatThread = memo(function ChatThread({
 
   // Every assistant step and its immediately following tool results stay in
   // transcript order. Nothing linked is folded out of the reading view.
-  const timeline = useMemo(() => buildTimeline(entries), [entries]);
+  const timeline = useMemo(
+    () => buildTimeline(entries, compactionRunStatuses),
+    [compactionRunStatuses, entries],
+  );
 
   return (
     <div className="chat-thread">
@@ -292,20 +306,26 @@ export const ChatThread = memo(function ChatThread({
                   anchor !== null && anchor.id === highlightedEntryId,
                 )}
                 id={anchor !== null ? `entry-${anchor.id}` : undefined}
+                data-compaction-run={item.runId}
                 key={`compaction-${item.runId}`}
               >
                 <CompactionTurnCard
                   model={compactionModelFromTimeline(item)}
                   memoryTitles={memoryTitles}
+                  expanded={expandedCompactions.get(item.runId) ?? false}
+                  onExpandedChange={
+                    onCompactionExpandedChange
+                      ? (next) => onCompactionExpandedChange(item.runId, next)
+                      : undefined
+                  }
                   steps={
                     item.steps.length > 0 ? (
                       <CompactionSteps
                         steps={item.steps}
-                        toolResults={toolResults}
                         memoryTitles={memoryTitles}
+                        highlightedEntryId={highlightedEntryId}
                         selectedTraceId={selectedTraceId}
                         onSelectTrace={onSelectTrace}
-                        onOpenCitation={onOpenCitation}
                         onOpenResource={onOpenResource}
                       />
                     ) : null

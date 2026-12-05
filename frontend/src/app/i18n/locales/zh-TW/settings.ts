@@ -88,7 +88,7 @@ export const settings = {
     groupCompactionSlot: "群組 04",
     groupCompactionTitle: "壓縮細節",
     groupCompactionDescription:
-      "較舊的輪次被摺疊收起時，摘要器會保留多少內容。",
+      "較舊的輪次被摺疊收起時，你的館員替自己寫的交接筆記會保留多少內容。",
     fieldContextWindowLabel: "模型上下文視窗",
     fieldContextWindowUnit: "token",
     fieldContextWindowHint:

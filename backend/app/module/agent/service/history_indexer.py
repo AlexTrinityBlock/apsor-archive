@@ -1,7 +1,8 @@
 """Background indexer for the conversation-history flat index.
 
 New and existing ``pi.user`` / ``pi.assistant`` entries, and ``pi.compaction``
-entries whose summary the auxiliary model wrote, are discovered by id across
+entries whose summary a model wrote (the agent's own handoff note, or an older
+auxiliary-model summary), are discovered by id across
 owners using a maintenance session that returns only ids. Each owner's
 messages are then read and indexed inside that owner's RLS session. Text is cut
 into fixed 256-character windows and written through the knowledge-side
@@ -154,7 +155,7 @@ class AgentHistoryIndexer:
                         "after_id": self._after_id,
                         "limit": limit,
                         "model_source": SUMMARY_SOURCE_MODEL,
-                            "agent_source": SUMMARY_SOURCE_AGENT,
+                        "agent_source": SUMMARY_SOURCE_AGENT,
                     },
                 )
             ).mappings().all()

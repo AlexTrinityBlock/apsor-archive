@@ -232,11 +232,15 @@ def entry_index_text(
     agent's own handoff note, or an older auxiliary-model summary;
     ``is_searchable_compaction``). The replies of a compaction turn are the
     agent writing to itself; the boundary already indexes the note, so they
-    are not windowed again. Everything else is ``entry_message_text``.
+    are not windowed again. A copy of the person's message that a compaction
+    carried past its boundary (``carried_from_entry_id``) is found through its
+    original. Everything else is ``entry_message_text``.
     """
     if kind == KIND_COMPACTION and not is_searchable_compaction(data):
         return ""
     if kind == KIND_ASSISTANT and is_compaction_turn_data(data):
+        return ""
+    if isinstance(data, Mapping) and isinstance(data.get("carried_from_entry_id"), int):
         return ""
     return entry_message_text(kind, messages, data)
 

@@ -48,14 +48,30 @@ export interface ChatStreamSegment {
   readonly compactionRunId?: string | null;
 }
 
+/**
+ * Where a live compaction turn stands: `failed` fell back to the previous
+ * summary, `stopped` was stopped by the person, and `ended` ended before a
+ * boundary was written (the run failed or the connection dropped).
+ */
+export type ChatStreamCompactionStatus =
+  | "running"
+  | "done"
+  | "failed"
+  | "stopped"
+  | "ended";
+
 /** The agent's own compaction turn as it streams. */
 export interface ChatStreamCompaction {
-  readonly runId: string;
+  /** Null when code wrote the boundary without a model turn. */
+  readonly runId: string | null;
   readonly auto: boolean;
-  readonly status: "running" | "done" | "failed";
+  readonly status: ChatStreamCompactionStatus;
   readonly fallbackReason: string | null;
   readonly entryId: number | null;
 }
+
+/** Why the live view was opened: an answer, or only a compaction turn. */
+export type ChatStreamPurpose = "message" | "compaction";
 
 export interface ChatStreamView {
   readonly conversationId: number;
@@ -77,6 +93,31 @@ export interface ChatStreamView {
   readonly status: "running" | "waiting" | "done" | "failed";
   /** Compaction turns of this run, in stream order. */
   readonly compactions?: readonly ChatStreamCompaction[];
+  /** `compaction` for a manual compaction stream; defaults to `message`. */
+  readonly purpose?: ChatStreamPurpose;
+}
+
+/** Settle every compaction still running when the run ended without one. */
+function settleCompactions(
+  state: ChatStreamView,
+  status: "stopped" | "ended",
+): readonly ChatStreamCompaction[] | undefined {
+  if (!state.compactions?.some((item) => item.status === "running")) {
+    return state.compactions;
+  }
+  return state.compactions.map((item) =>
+    item.status === "running" ? { ...item, status } : item,
+  );
+}
+
+function compactionEndStatus(status: string): ChatStreamCompactionStatus {
+  if (status === "agent_summary") {
+    return "done";
+  }
+  if (status === "stopped") {
+    return "stopped";
+  }
+  return "failed";
 }
 
 /** The compaction turn still streaming, if any. */
@@ -200,10 +241,13 @@ function startAssistantSegment(
   } else if (current !== undefined && current.compactionRunId !== compactionRunId) {
     segments[segments.length - 1] = { ...current, compactionRunId };
   }
+  // The header's finish status and usage describe the answer, so a
+  // compaction step leaves them as they were.
+  const resetAnswer = fresh && compactionRunId === null;
   return {
     ...withSegments(state, segments),
-    finishReason: fresh ? null : state.finishReason,
-    usage: fresh ? {} : state.usage,
+    finishReason: resetAnswer ? null : state.finishReason,
+    usage: resetAnswer ? {} : state.usage,
     status: "running",
   };
 }
@@ -233,6 +277,10 @@ export function applyStreamEventAt(
         runId: event.data.run_id,
         pageContextEntryId: event.data.page_context_entry_id,
         pageContextAttached: event.data.page_context_attached,
+        purpose:
+          event.data.purpose === "compaction"
+            ? "compaction"
+            : (state.purpose ?? "message"),
       };
     case "message_start":
       return startAssistantSegment(state, now);
@@ -259,6 +307,10 @@ export function applyStreamEventAt(
               reasoningTokens,
             }))
           : ended.segments;
+      // A compaction step's usage and finish status are not the answer's.
+      if (ended.segments.at(-1)?.compactionRunId) {
+        return withSegments(ended, segments);
+      }
       return {
         ...withSegments(ended, segments),
         usage: event.data.usage,
@@ -322,8 +374,7 @@ export function applyStreamEventAt(
           item.runId === event.data.compaction_run_id
             ? {
                 ...item,
-                status:
-                  event.data.status === "agent_summary" ? "done" : "failed",
+                status: compactionEndStatus(event.data.status),
                 fallbackReason: event.data.fallback_reason,
                 entryId: event.data.entry_id,
               }
@@ -338,11 +389,11 @@ export function applyStreamEventAt(
       } else if (status === "waiting") {
         mapped = "waiting";
       }
-      // A compaction still open when the run ends was stopped.
-      const compactions = state.compactions?.map((item) =>
-        item.status === "running"
-          ? { ...item, status: "failed" as const, fallbackReason: "stopped" }
-          : item,
+      // A compaction still open when the run ends was stopped only when the
+      // run was cancelled; otherwise it ended before it could finish.
+      const compactions = settleCompactions(
+        state,
+        status === "cancelled" ? "stopped" : "ended",
       );
       return { ...endThinking(state, now), status: mapped, compactions };
     }
@@ -351,6 +402,7 @@ export function applyStreamEventAt(
         ...endThinking(state, now),
         error: event.data,
         status: "failed",
+        compactions: settleCompactions(state, "ended"),
       };
     default:
       return state;
@@ -363,8 +415,10 @@ export function createStreamView(
   userContent: string,
   userAttachments: readonly ChatAttachmentView[],
   pageContextKey: string | null,
+  purpose: ChatStreamPurpose = "message",
 ): ChatStreamView {
   return {
+    purpose,
     conversationId,
     userContent,
     userAttachments,
@@ -475,6 +529,8 @@ export function applyStreamEvents(
  * Settle a turn whose stream ended without `run_end`: the reader stopped it or
  * the connection dropped. Open thinking spans close, so the live panel stops
  * ticking and collapses while the transcript refetch is still in flight.
+ * `done` means the reader stopped it, so an open compaction was stopped;
+ * `failed` means the connection dropped, so it ended before it finished.
  */
 export function settleInterruptedStream(
   state: ChatStreamView,
@@ -482,5 +538,11 @@ export function settleInterruptedStream(
   now: number = Date.now(),
 ): ChatStreamView {
   const ended = endThinking(state, now);
-  return ended.status === "running" ? { ...ended, status } : ended;
+  const compactions = settleCompactions(
+    ended,
+    status === "done" ? "stopped" : "ended",
+  );
+  const settled =
+    compactions === ended.compactions ? ended : { ...ended, compactions };
+  return settled.status === "running" ? { ...settled, status } : settled;
 }

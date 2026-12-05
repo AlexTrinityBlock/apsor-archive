@@ -4,13 +4,13 @@ import { Badge } from "../../component/Badge";
 import { CopyButton } from "../../component/CopyButton";
 import { Icon } from "../../component/Icon";
 import { useI18n, type Translate, type TranslationKey } from "../../i18n";
-import type { TimelineCompaction } from "../timeline";
+import type { CompactionTurnState, TimelineCompaction } from "../timeline";
 import { assistantText, isRecord, numberValue, userText } from "../types";
 import { parseCompaction } from "./compaction-parts";
 import { MarkdownBody } from "./MarkdownBody";
 import { FullTextBlock, LazyDetails } from "./ToolFullRecord";
 
-export type CompactionCardState = "running" | "done" | "failed";
+export type CompactionCardState = CompactionTurnState;
 
 /** What the card shows, from the stored turn or from the live stream. */
 export interface CompactionCardModel {
@@ -43,12 +43,19 @@ const REASON_KEYS = {
   stopped: "chat.compaction.reasonStopped",
   quota: "chat.compaction.reasonQuota",
   too_long: "chat.compaction.reasonTooLong",
+  output_limit: "chat.compaction.reasonOutputLimit",
+  content_filter: "chat.compaction.reasonContentFilter",
+  refusal: "chat.compaction.reasonRefusal",
+  not_configured: "chat.compaction.reasonNotConfigured",
+  nothing_to_summarize: "chat.compaction.reasonNothing",
 } as const;
 
 const TITLE_KEYS: Readonly<Record<CompactionCardState, TranslationKey>> = {
   running: "chat.compaction.running",
   done: "chat.compaction.done",
   failed: "chat.compaction.failed",
+  stopped: "chat.compaction.stopped",
+  ended: "chat.compaction.ended",
 };
 
 /** Name why the handoff note could not be finished, in the reader's words. */
@@ -75,6 +82,11 @@ export function compactionActionKey(toolName: string | null): TranslationKey {
     return ACTION_KEYS[toolName];
   }
   return "chat.compaction.actionHandoff";
+}
+
+/** Nothing changed: the turn ended without a boundary. */
+function unchanged(state: CompactionCardState): boolean {
+  return state === "stopped" || state === "ended";
 }
 
 type CountBase =
@@ -126,7 +138,7 @@ export function compactionModelFromTimeline(
     handoff: done ? (summary ?? handoffText) : null,
     fullHandoff: done && shortened ? handoffText : null,
     prompt: firstRequest ? userText(firstRequest) : null,
-    fallbackSummary: done ? null : summary,
+    fallbackSummary: item.state === "failed" ? summary : null,
     modelSees: raw,
     liveLine: null,
   };
@@ -144,6 +156,10 @@ function metaItems(
   const meta: string[] = [];
   if (model.state === "failed") {
     meta.push(t("chat.compaction.failedMeta"));
+  } else if (model.state === "stopped") {
+    meta.push(t("chat.compaction.stoppedMeta"));
+  } else if (model.state === "ended") {
+    meta.push(t("chat.compaction.endedMeta"));
   } else {
     const counts: readonly [CountBase, number | null][] = [
       ["chat.compaction.steps", model.steps],
@@ -192,7 +208,8 @@ function Header({
       type="button"
       className="context-card__head compaction-card__toggle"
       aria-expanded={expanded}
-      aria-controls={bodyId}
+      // The body exists only while expanded.
+      aria-controls={expanded ? bodyId : undefined}
       title={t("chat.compaction.toggle")}
       onClick={onToggle}
     >
@@ -246,15 +263,20 @@ function TextDetails({
 }
 
 function leadText(model: CompactionCardModel, t: Translate): string {
-  if (model.state === "running") {
-    return t("chat.compaction.leadRunning");
+  switch (model.state) {
+    case "running":
+      return t("chat.compaction.leadRunning");
+    case "done":
+      return t("chat.compaction.leadDone");
+    case "stopped":
+      return t("chat.compaction.leadStopped");
+    case "ended":
+      return t("chat.compaction.leadEnded");
+    default:
+      return t("chat.compaction.leadFailed", {
+        reason: compactionReasonLabel(model.fallbackReason, t),
+      });
   }
-  if (model.state === "done") {
-    return t("chat.compaction.leadDone");
-  }
-  return t("chat.compaction.leadFailed", {
-    reason: compactionReasonLabel(model.fallbackReason, t),
-  });
 }
 
 function HandoffSection({
@@ -265,6 +287,9 @@ function HandoffSection({
   readonly memoryTitles?: ReadonlyMap<number, string>;
 }) {
   const { t } = useI18n();
+  if (unchanged(model.state)) {
+    return null;
+  }
   if (model.state === "failed") {
     return (
       <>
@@ -293,7 +318,13 @@ function HandoffSection({
         ) : null}
       </div>
       {model.handoff ? (
-        <div className="compaction-card__note">
+        // The note scrolls inside its own box, so keyboard readers can reach it.
+        <div
+          className="compaction-card__note"
+          role="region"
+          tabIndex={0}
+          aria-label={t("chat.compaction.handoff")}
+        >
           <MarkdownBody markdown={model.handoff} memoryTitles={memoryTitles} />
         </div>
       ) : (
@@ -323,6 +354,7 @@ function CardBody({
         count: formatNumber(model.modelSees.length),
       })
     : "";
+  const ranSteps = steps !== null && steps !== undefined;
   return (
     <div className="compaction-card__body" id={bodyId} data-page-context="exclude">
       <p className="context-card__lead">{leadText(model, t)}</p>
@@ -336,13 +368,13 @@ function CardBody({
           copyLabel={t("chat.compaction.copyHandoff")}
         />
       ) : null}
-      {steps ? (
+      {ranSteps ? (
         <div className="compaction-card__steps">
           <p className="context-card__label">{t("chat.compaction.steps")}</p>
           {steps}
         </div>
       ) : null}
-      {model.state === "failed" ? (
+      {model.state === "failed" || (unchanged(model.state) && ranSteps) ? (
         <p className="context-card__note">{t("chat.compaction.keptNote")}</p>
       ) : null}
       {model.prompt ? (
@@ -364,43 +396,88 @@ function CardBody({
 }
 
 /**
+ * Intermediate prose the agent wrote between its compaction steps: small and
+ * muted, with no author, model, or badges, because it is not an answer.
+ */
+export function CompactionStepProse({
+  text,
+  memoryTitles,
+  id,
+}: {
+  readonly text: string;
+  readonly memoryTitles?: ReadonlyMap<number, string>;
+  readonly id?: string;
+}) {
+  if (text.trim().length === 0) {
+    return null;
+  }
+  return (
+    <div className="compaction-card__prose" id={id}>
+      <MarkdownBody markdown={text} memoryTitles={memoryTitles} />
+    </div>
+  );
+}
+
+/**
  * The agent's own compaction turn as one collapsed card: the request it
  * received, the steps it took, and the handoff note it left itself.
+ *
+ * The expanded state may be held by the caller, keyed by the compaction run,
+ * so it survives the switch from the live card to the stored one.
  */
 export function CompactionTurnCard({
   model,
   steps,
   memoryTitles,
+  expanded: controlledExpanded,
+  onExpandedChange,
 }: {
   readonly model: CompactionCardModel;
   /** The steps, rendered by the caller with the usual step components. */
   readonly steps?: ReactNode;
   readonly memoryTitles?: ReadonlyMap<number, string>;
+  readonly expanded?: boolean;
+  readonly onExpandedChange?: (expanded: boolean) => void;
 }) {
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState(false);
+  const [localExpanded, setLocalExpanded] = useState(false);
+  const expanded = controlledExpanded ?? localExpanded;
+  // Announce a running turn and each change of state while the card is on
+  // screen, never the settled state a stored card already had when it mounted.
+  const [mountedState] = useState(model.state);
+  const announcement =
+    model.state === "running" || model.state !== mountedState
+      ? t(TITLE_KEYS[model.state])
+      : "";
   const bodyId = useId();
+  const toggle = () => {
+    const next = !expanded;
+    setLocalExpanded(next);
+    onExpandedChange?.(next);
+  };
   return (
-    <article
-      className={`context-card context-card--compaction compaction-card is-${model.state}`}
-    >
-      <span className="visually-hidden" aria-live="polite">
-        {t(TITLE_KEYS[model.state])}
-      </span>
-      <Header
-        model={model}
-        expanded={expanded}
-        bodyId={bodyId}
-        onToggle={() => setExpanded((value) => !value)}
-      />
-      {expanded ? (
-        <CardBody
+    <div className="compaction-turn">
+      <article
+        className={`context-card context-card--compaction compaction-card is-${model.state}`}
+      >
+        <span className="visually-hidden" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </span>
+        <Header
           model={model}
-          steps={steps}
-          memoryTitles={memoryTitles}
+          expanded={expanded}
           bodyId={bodyId}
+          onToggle={toggle}
         />
-      ) : null}
-    </article>
+        {expanded ? (
+          <CardBody
+            model={model}
+            steps={steps}
+            memoryTitles={memoryTitles}
+            bodyId={bodyId}
+          />
+        ) : null}
+      </article>
+    </div>
   );
 }

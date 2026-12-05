@@ -1044,12 +1044,19 @@ compaction turn appends a `pi.compaction` boundary:
   conversation history when the shortened meaning is unclear. Existing
   compaction entries are never rewritten; a new budget applies to new
   compactions only.
-- The boundary copies the latest request (and its chat images) verbatim, and
-  the newest page context of the folded segment follows the boundary, so the
-  pending turn still sees the page.
+- A message that is still waiting for its answer is never folded: the
+  boundary leaves it out, and a copy of it follows the boundary whole (every
+  word, its chat images, its time and companion context, with
+  `carried_from_entry_id` naming the original), then the newest page context.
+  The assistant answers the copy; the chat shows the message once.
+- After a boundary, at least a quarter of the trigger must be new before the
+  next compaction, so a boundary near the trigger never starts one compaction
+  after another, and on a small context the display summary is scaled down to
+  a quarter of the trigger.
 - The chat shows the whole compaction turn as one collapsed card: running,
-  done ("Tidied up the last stretch", with the steps, memories saved, notes
-  written, and turns folded), or fell back (with the reason). Expanded, it
+  done ("Tidied up the earlier conversation", with the steps, memories saved,
+  notes written, and turns folded), fell back (with the reason), stopped
+  (nothing changed), or ended before finishing. Expanded, it
   shows the handoff note with its full version, the steps the assistant took
   (the usual tool step cards), the request it received, and the exact text
   sent to the model. Older compactions without a compaction turn keep their
@@ -1059,10 +1066,12 @@ compaction turn appends a `pi.compaction` boundary:
 A stored compaction's `<summary>` is the assistant's own handoff note. The
 request (`self-compaction-v1`) tells it that the context is nearly full, that
 the message comes from the system, and, when a person's message is waiting,
-not to answer it yet. It may use its tools for at most 4 steps: save its own
-memory (`save_memory` with `subject="agent"`), write or update a notes file
-(`text_edit`), and search the conversation history (`history_message`). It
-must not start new work, and a call that would need the person's approval is
+not to answer it yet. It may use its tools for at most 4 steps, preferring to
+save its own memory (`save_memory` with `subject="agent"`) and to look up exact
+entry ids in the conversation history (`history_message`). It updates a file
+(`text_edit`) only when the work already lives in the person's files, such as
+a document it is writing for them, and never creates a new file just for the
+handoff. It must not start new work, and a call that would need the person's approval is
 refused with a tool error. A step past the cap, or one whose context already
 passes the compaction threshold, is offered no tools, so the turn cannot
 overflow. Its final text reply is the note, written in six fixed sections,
@@ -1076,9 +1085,11 @@ labels the tools gave, such as `[file:12#3]`, `[memory:7]`, `[summary:4]`,
 and an unlabelled tool result as the tool, its key argument, and the entry
 number, so it can be cited or reopened after compaction), `## Dead ends`,
 `## Open questions`, and `## Next steps` (the concrete remaining actions
-toward the completion criteria). The note may point to its notes file, its
-memory ids, and specific `[history:<entry_id>]` messages instead of copying
-them. It is asked to fit the display-summary target (see below) and to carry
+toward the completion criteria). The note may point to its own memory ids,
+specific `[history:<entry_id>]` messages, and a file of the person's it has
+been updating, instead of copying them. Every step of the turn has its own
+output budget, large enough for the longest allowed note (the request states
+it), and never lower than the endpoint's cap. It is asked to fit the display-summary target (see below) and to carry
 every section of the previous summary, with its sources, unless superseded.
 The entry records `summary_source = "agent"`, the model, `summary_prompt_version`,
 `summary_missing_sections` (advisory; the note is kept either way),
@@ -1090,14 +1101,16 @@ keeps ids, names, numbers, and quotes exactly. A longer note is never cut from
 the tail (see below); the request log and the latest request are still copied
 by code.
 
-If the reply is not a usable note (empty, or a provider error), the request is
-repeated once. If that fails too, or the turn is out of time (300 seconds,
-80 seconds for a manual compaction), out of allowance, or too long for the
-provider, the boundary keeps the previous summary and the most recent turns,
-built by code without any model call, and records
-`compaction_status = "fallback"` and `fallback_reason` (`timeout`,
-`provider_error`, `empty`, `quota`, or `too_long`). Stopping the run during the
-turn writes no boundary; the card shows it as stopped. Notes and memories saved
+If the reply is not a usable note (empty, cut off at the output limit,
+withheld by a content filter, refused, or ended by a provider error), the
+request is repeated once. If that fails too, or the turn is out of time (300
+seconds), out of allowance, or too long for the provider, the boundary keeps
+the previous summary and the most recent turns, built by code without any
+model call, and records `compaction_status = "fallback"` and
+`fallback_reason` (`timeout`, `provider_error`, `empty`, `quota`, `too_long`,
+`output_limit`, `content_filter`, or `refusal`). Stopping the run during the
+turn writes no boundary and changes nothing: the stopped turn's request and
+replies are never sent to the model again, and the card shows it as stopped. Notes and memories saved
 before a failure are kept. Older entries written by the former auxiliary-model
 summarizer (`summary_source = "auxiliary_model"`) stay readable and
 searchable, and render as before.
@@ -1110,8 +1123,14 @@ appending a boundary.
 This starts a new KV-cache lineage. The system prompt and tool snapshot stay
 frozen, and the old transcript remains readable in `/chat` and the dock.
 
-`POST .../compact` appends the same boundary manually from the current active
-context. `POST .../clear` appends `pi.reset` with a self `head_entry_id` and no
+`POST .../compact` runs the same compaction turn manually, in a run of its own
+(`purpose = "compaction"`). With `Accept: text/event-stream` the run streams
+to the chat like a message turn, with the same Stop and the same card; other
+clients receive the new boundary as JSON. Without a usable model, or with
+nothing new after the newest boundary (any entry counts, not only the
+person's messages), the boundary is built by code. Retry ignores compaction
+runs: it retries the newest message run, so a stopped manual compaction never
+re-runs a message that was already answered. `POST .../clear` appends `pi.reset` with a self `head_entry_id` and no
 provider message; the transcript is preserved but the next turn starts from an
 empty active context. Their operation ids are `compactAgentConversation` and
 `clearAgentConversation`. Both endpoints return `409 agent_conversation_busy`

@@ -17,6 +17,8 @@
 import type { AgentEntrySchema } from "../generated-apis-types/schemas";
 import {
   assistantText,
+  compactionRunId,
+  isCarriedCopy,
   isRecord,
   readAssistantMeta,
   readToolCalls,
@@ -24,6 +26,8 @@ import {
   type ToolCallMeta,
   type ToolResultInfo,
 } from "./types";
+
+export { compactionRunId } from "./types";
 
 export interface TimelineToolResult {
   readonly entry: AgentEntrySchema;
@@ -48,6 +52,25 @@ export interface TimelineEntry {
   readonly entry: AgentEntrySchema;
 }
 
+/**
+ * Where a compaction turn stands.
+ *
+ * - `running`: no boundary yet and its run is still going.
+ * - `done`: the handoff note became the boundary.
+ * - `failed`: a boundary fell back to the previous summary and recent turns.
+ * - `stopped`: the person stopped it; nothing changed.
+ * - `ended`: its run ended before a boundary was written; nothing changed.
+ */
+export type CompactionTurnState =
+  | "running"
+  | "done"
+  | "failed"
+  | "stopped"
+  | "ended";
+
+/** Run status by run id, as the transcript page reports it. */
+export type CompactionRunStatuses = Readonly<Record<string, string>>;
+
 /** One compaction turn written by the agent itself, shown as one card. */
 export interface TimelineCompaction {
   readonly kind: "compaction";
@@ -58,10 +81,10 @@ export interface TimelineCompaction {
   readonly steps: readonly TimelineAssistantStep[];
   /** The reply that became the handoff note, if one was usable. */
   readonly handoff: AgentEntrySchema | null;
-  /** The `pi.compaction` boundary, missing when the turn was stopped. */
+  /** The `pi.compaction` boundary, missing when no boundary was written. */
   readonly boundary: AgentEntrySchema | null;
-  readonly state: "done" | "failed";
-  /** Why the boundary fell back, or `stopped` when none was written. */
+  readonly state: CompactionTurnState;
+  /** Why the boundary fell back; null unless the state is `failed`. */
   readonly fallbackReason: string | null;
 }
 
@@ -70,20 +93,17 @@ export type TimelineItem =
   | TimelineEntry
   | TimelineCompaction;
 
-const COMPACTION_TURN_KINDS = new Set([
-  "pi.compaction-request",
-  "pi.assistant",
-  "pi.tool-result",
-  "pi.compaction",
-]);
-
-/** The compaction turn an entry belongs to, or null. */
-export function compactionRunId(entry: AgentEntrySchema): string | null {
-  if (!COMPACTION_TURN_KINDS.has(entry.kind) || !isRecord(entry.data)) {
-    return null;
+/** The state of a turn without a boundary, from its run's stored status. */
+export function unfinishedCompactionState(
+  runStatus: string | null | undefined,
+): CompactionTurnState {
+  if (runStatus === "running" || runStatus === "waiting") {
+    return "running";
   }
-  const value = entry.data.compaction_run_id;
-  return typeof value === "string" && value.length > 0 ? value : null;
+  if (runStatus === "cancelled") {
+    return "stopped";
+  }
+  return "ended";
 }
 
 function isEmptyStep(
@@ -108,10 +128,19 @@ function isEmptyStep(
  * step stay in the timeline as their own entries, so an orphan or a result
  * separated by a boundary is never dropped. A step with no prose, no call, and
  * no result is omitted rather than rendered as an empty bubble.
+ *
+ * Carried copies of a waiting message or page context (appended after an
+ * automatic compaction so the model reads them again) are left out: the
+ * original is already in the reading view. `runStatuses` names how the run of
+ * a compaction turn without a boundary ended.
  */
 export function buildTimeline(
-  entries: readonly AgentEntrySchema[],
+  allEntries: readonly AgentEntrySchema[],
+  runStatuses: CompactionRunStatuses = {},
 ): TimelineItem[] {
+  const entries = allEntries.some(isCarriedCopy)
+    ? allEntries.filter((entry) => !isCarriedCopy(entry))
+    : allEntries;
   const groups = new Map<string, AgentEntrySchema[]>();
   for (const entry of entries) {
     const runId = compactionRunId(entry);
@@ -149,15 +178,39 @@ export function buildTimeline(
     }
     placed.add(runId);
     flush();
-    items.push(compactionItem(runId, groups.get(runId) ?? [entry]));
+    items.push(
+      compactionItem(runId, groups.get(runId) ?? [entry], runStatuses),
+    );
   }
   flush();
   return items;
 }
 
+function compactionState(
+  entries: readonly AgentEntrySchema[],
+  boundary: AgentEntrySchema | null,
+  runStatuses: CompactionRunStatuses,
+): { readonly state: CompactionTurnState; readonly reason: string | null } {
+  if (boundary !== null) {
+    const data = isRecord(boundary.data) ? boundary.data : null;
+    if (data === null || data.compaction_status === "fallback") {
+      const reason =
+        data !== null && typeof data.fallback_reason === "string"
+          ? data.fallback_reason
+          : null;
+      return { state: "failed", reason };
+    }
+    return { state: "done", reason: null };
+  }
+  const run = entries.find((entry) => entry.by_run_id !== null)?.by_run_id;
+  const status = run === undefined || run === null ? null : runStatuses[String(run)];
+  return { state: unfinishedCompactionState(status), reason: null };
+}
+
 function compactionItem(
   runId: string,
   entries: readonly AgentEntrySchema[],
+  runStatuses: CompactionRunStatuses,
 ): TimelineCompaction {
   const boundary =
     entries.find((entry) => entry.kind === "pi.compaction") ?? null;
@@ -179,13 +232,7 @@ function compactionItem(
   const steps = groupSteps(stepEntries).filter(
     (item): item is TimelineAssistantStep => item.kind === "assistant",
   );
-  const data = boundary && isRecord(boundary.data) ? boundary.data : null;
-  const fellBack = data === null || data.compaction_status === "fallback";
-  let reason: string | null = "stopped";
-  if (data !== null) {
-    reason =
-      typeof data.fallback_reason === "string" ? data.fallback_reason : null;
-  }
+  const { state, reason } = compactionState(entries, boundary, runStatuses);
   return {
     kind: "compaction",
     runId,
@@ -193,8 +240,8 @@ function compactionItem(
     steps,
     handoff,
     boundary,
-    state: fellBack ? "failed" : "done",
-    fallbackReason: fellBack ? reason : null,
+    state,
+    fallbackReason: reason,
   };
 }
 

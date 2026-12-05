@@ -348,7 +348,13 @@ class FallbackTextGenerator:
         stream: bool = False,
         on_text_delta: TextDeltaCallback | None = None,
         on_reasoning_delta: TextDeltaCallback | None = None,
+        max_output_tokens: int | None = None,
     ) -> ChatResult:
+        # A per-call output cap is forwarded only when set, so a backup
+        # client written against the older signature keeps working.
+        extra: dict[str, Any] = (
+            {"max_output_tokens": max_output_tokens} if max_output_tokens is not None else {}
+        )
         entries = [
             (index, name, client)
             for index, (name, client) in enumerate(self._entries)
@@ -385,6 +391,7 @@ class FallbackTextGenerator:
                     on_reasoning_delta=(
                         tracked_reasoning if on_reasoning_delta is not None else None
                     ),
+                    **extra,
                 )
             except Exception as exc:
                 if _is_non_failover_chat_error(exc):

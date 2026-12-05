@@ -15,6 +15,10 @@ share of the compaction threshold at which the agent is asked, so the
 compaction turn still has room for its tool results and the note before the
 threshold itself. Every row takes the default.
 
+``agent_run`` gains ``purpose`` (``message`` or ``compaction``, default
+``message``): a manual compaction runs as its own streamed run, and Retry
+looks past such runs to the newest message run.
+
 The downgrade drops the column and removes the ``pi.compaction-request``
 entries, because the former kind CHECK cannot describe them. The compaction
 boundaries that followed them stay, so nothing a context replays from a
@@ -63,10 +67,26 @@ def upgrade() -> None:
     )
     op.drop_constraint(op.f("ck_agent_entry_kind_valid"), "agent_entry", type_="check")
     op.create_check_constraint(op.f("ck_agent_entry_kind_valid"), "agent_entry", _KIND_VALID)
+    op.add_column(
+        "agent_run",
+        sa.Column(
+            "purpose",
+            sa.String(length=16),
+            server_default="message",
+            nullable=False,
+        ),
+    )
+    op.create_check_constraint(
+        op.f("ck_agent_run_purpose_valid"),
+        "agent_run",
+        "purpose IN ('message', 'compaction')",
+    )
 
 
 def downgrade() -> None:
     """Drop the trigger share and the request entries the old CHECK rejects."""
+    op.drop_constraint(op.f("ck_agent_run_purpose_valid"), "agent_run", type_="check")
+    op.drop_column("agent_run", "purpose")
     op.execute("DELETE FROM agent_entry WHERE kind = 'pi.compaction-request'")
     op.drop_constraint(op.f("ck_agent_entry_kind_valid"), "agent_entry", type_="check")
     op.create_check_constraint(op.f("ck_agent_entry_kind_valid"), "agent_entry", _OLD_KIND_VALID)

@@ -10,7 +10,7 @@ import time
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 from uuid import uuid4
 
 from app.infrastructure.ai.model_catalog import (
@@ -23,6 +23,7 @@ from app.module.agent.domain.agent_domain import (
     KIND_ASSISTANT,
     KIND_COMPACTION,
     KIND_COMPACTION_REQUEST,
+    KIND_FULL_SUMMARY,
     KIND_NOTICE,
     KIND_PAGE_CONTEXT,
     KIND_RESET,
@@ -33,6 +34,7 @@ from app.module.agent.domain.agent_domain import (
     RUN_CANCELLED,
     RUN_COMPLETED,
     RUN_FAILED,
+    RUN_PURPOSE_COMPACTION,
     RUN_WAITING,
     AgentStreamEvent,
     ApprovalDraft,
@@ -107,20 +109,27 @@ from app.module.agent.domain.context_domain import (
 )
 from app.module.agent.domain.plot_spec_domain import PlotLimits
 from app.module.agent.domain.self_compaction_domain import (
+    CARRIED_FROM_KEY,
     COMPACTION_RUN_KEY,
     COMPACTION_STATUS_AGENT,
     COMPACTION_STATUS_FALLBACK,
-    MANUAL_COMPACTION_TIMEOUT_SECONDS,
+    COMPACTION_STATUS_STOPPED,
     SELF_COMPACTION_MAX_ATTEMPTS,
     SELF_COMPACTION_MAX_TOOL_STEPS,
     SELF_COMPACTION_PROMPT_VERSION,
     SELF_COMPACTION_TIMEOUT_SECONDS,
+    carried_user_draft,
+    compaction_output_tokens,
     compaction_turn_counts,
+    effective_display_chars,
     fallback_summary,
+    handoff_failure,
+    is_carried_copy,
     is_compaction_turn_entry,
-    is_usable_handoff,
+    min_new_context_tokens,
     render_compaction_request,
     render_compaction_retry,
+    without_stale_compaction_turns,
 )
 from app.module.agent.domain.summary_parts_domain import build_model_compaction_draft
 from app.module.agent.domain.system_entry_domain import build_system_data, build_system_model
@@ -194,6 +203,7 @@ from app.module.agent.schema.agent_schema import (
     AgentPageContextSchema,
     AgentRetrySchema,
     AgentRunSchema,
+    AgentRunStatus,
     AgentToolCatalogSchema,
     AgentToolSchema,
     AgentTurnResultSchema,
@@ -408,6 +418,9 @@ class AgentService:
         self._companion_turn: CompanionTurnContext | None = None
         # The frozen tools version of the conversation whose step is running.
         self._tools_version: str | None = None
+        # The compaction turn now running, whose entries the context keeps;
+        # the entries of every other compaction turn are never replayed.
+        self._compaction_run_key: str | None = None
         # Provider availability is resolved by the composition root from the
         # account assignment. They are safe names only; keys and base URLs never
         # reach the agent service.
@@ -719,7 +732,25 @@ class AgentService:
             entries_previous_before_id=page.previous_before_id,
             entries_has_previous=page.has_previous,
             last_page_context_key=last_page_context_key,
+            compaction_run_statuses=await self._compaction_run_statuses(page.entries),
         )
+
+    async def _compaction_run_statuses(
+        self,
+        entries: Sequence[AgentEntrySchema],
+    ) -> dict[int, AgentRunStatus]:
+        """Return the status of each run that wrote a compaction-turn entry."""
+        run_ids = sorted(
+            {
+                entry.by_run_id
+                for entry in entries
+                if entry.by_run_id is not None and _in_compaction_turn(entry)
+            }
+        )
+        if not run_ids:
+            return {}
+        statuses = await self.repository.run_statuses(run_ids)
+        return {run_id: cast(AgentRunStatus, status) for run_id, status in statuses.items()}
 
     async def list_web_sources(self, conversation_id: int) -> list[AgentWebSourceSchema]:
         """Return the short ids of every web page the conversation has seen."""
@@ -753,18 +784,22 @@ class AgentService:
                 before_id=before_id,
                 limit=limit,
             )
-            return _entry_page(
+            page = _entry_page(
                 conversation_id,
                 entries,
                 total,
                 has_previous=has_previous,
             )
-        entries, has_more = await self.repository.list_entries(
-            conversation_id,
-            after_id=after_id,
-            limit=limit,
+        else:
+            entries, has_more = await self.repository.list_entries(
+                conversation_id,
+                after_id=after_id,
+                limit=limit,
+            )
+            page = _entry_page(conversation_id, entries, total, has_more=has_more)
+        return page.model_copy(
+            update={"compaction_run_statuses": await self._compaction_run_statuses(page.entries)}
         )
-        return _entry_page(conversation_id, entries, total, has_more=has_more)
 
     async def update_conversation(
         self,
@@ -931,19 +966,17 @@ class AgentService:
             page_context_entry_id=None,
         )
 
-    async def compact_conversation(
-        self,
-        conversation_id: int,
-    ) -> AgentEntrySchema:
-        """Ask the agent to compact now and return the new boundary.
+    async def begin_compaction(self, conversation_id: int) -> "AgentCompactionStart":
+        """Start a manual compaction: a short run of its own, or a code-only boundary.
 
         The agent writes its own handoff note in a compaction turn, exactly as
-        an automatic compaction does, inside a short run of its own that is
-        consumed here (the person waits for one JSON response, so the turn
-        has a shorter deadline). Without a configured model or anything to
-        summarize, the boundary is built by code (previous summary and recent
-        turns). The new entry points its head at itself, which starts a new
-        context and KV-cache segment without changing any earlier row.
+        an automatic compaction does, inside a run whose ``purpose`` is
+        ``compaction`` (Retry never re-runs it). The run itself happens in
+        ``stream_compaction``, streamed to the chat like a message turn, so
+        the request returns as soon as the run exists. Without a configured
+        model, or with nothing after the newest boundary, the boundary is
+        built by code (previous summary and recent turns) right here and no
+        run is created.
         """
         conversation = await self.repository.get_conversation(conversation_id)
         if conversation is None:
@@ -951,26 +984,18 @@ class AgentService:
         if conversation.status != "active":
             raise AgentConversationArchivedError(conversation_id)
         await self.repository.ensure_run_can_begin(conversation_id, request_id=None)
-        rows = await self.repository.load_context_entries(
-            conversation_id,
-            cutoff_entry_id=None,
-        )
-        transcript = _transcript_from_rows(rows)
-        user_rows = [row for row in rows if row.kind == KIND_USER]
-        compactable = [
-            entry
-            for entry in compactable_context_entries(transcript)
-            if not is_compaction_turn_entry(entry)
-        ]
+        transcript = await self._load_transcript(conversation_id, None)
+        user_entries = [entry for entry in transcript if entry.kind == KIND_USER]
         configured = self._model_status == "assigned" and self.chat_generator.configured
-        if not compactable or not user_rows or not configured:
+        new_entries = _entries_after_boundary(transcript)
+        if not new_entries or not user_entries or not configured:
             draft = self._fallback_compaction_draft(
                 transcript,
                 reason="manual",
                 auto=False,
                 failure=(
                     FALLBACK_NOT_CONFIGURED
-                    if compactable and user_rows
+                    if new_entries and user_entries
                     else FALLBACK_NOTHING_TO_SUMMARIZE
                 ),
             )
@@ -979,62 +1004,138 @@ class AgentService:
                 draft=draft,
                 now=utcnow(),
             )
-            return _entry_schema(entry)
+            return AgentCompactionStart(turn=None, entry=_entry_schema(entry))
         await self._ensure_chat_allowed()
-        last_row_id = rows[-1].id
+        last_entry_id = transcript[-1].id
+        user_row = await self.repository.get_entry(user_entries[-1].id)
+        if user_row is None:
+            raise AgentRunNotFoundError()
         run = await self.repository.create_run(
             conversation_id=conversation_id,
-            user_entry_id=user_rows[-1].id,
-            last_entry_id=last_row_id,
+            user_entry_id=user_row.id,
+            last_entry_id=last_entry_id,
             request_id=None,
             now=utcnow(),
+            purpose=RUN_PURPOSE_COMPACTION,
         )
         turn = AgentTurnState(
             conversation=_conversation_schema(conversation),
             run=_run_schema(run),
-            user_entry=_entry_schema(user_rows[-1]),
-            cutoff_entry_id=last_row_id,
+            user_entry=_entry_schema(user_row),
+            cutoff_entry_id=last_entry_id,
         )
-        self._companion_turn = _companion_turn(turn)
-        self._companion_active = await self._current_companion_active(conversation_id)
-        self._reset_provider_prompt_floor()
-        state = _SelfCompactionState(last_entry_id=last_row_id)
+        return AgentCompactionStart(turn=turn, entry=None)
+
+    async def stream_compaction(
+        self,
+        start: "AgentCompactionStart",
+    ) -> AsyncIterator[AgentStreamEvent]:
+        """Run a manual compaction and yield its events, like a message turn.
+
+        A code-only boundary yields only ``compaction_start`` and
+        ``compaction_end``. A compaction run yields ``run_start``, the
+        compaction turn, and ``run_end``; a stop, a client disconnect, or an
+        unexpected error settles the run exactly as ``_run_loop`` does.
+        """
+        if start.turn is None:
+            assert start.entry is not None
+            data = start.entry.data if isinstance(start.entry.data, dict) else {}
+            yield AgentStreamEvent(
+                "compaction_start",
+                {"compaction_run_id": None, "reason": "manual", "auto": False},
+            )
+            yield AgentStreamEvent(
+                "compaction_end",
+                {
+                    "compaction_run_id": None,
+                    "entry_id": start.entry.id,
+                    "status": COMPACTION_STATUS_FALLBACK,
+                    "fallback_reason": data.get("fallback_reason"),
+                },
+            )
+            return
+        turn = start.turn
+        conversation_id = turn.conversation.id
+        run_id = turn.run.id
+        state = _SelfCompactionState(last_entry_id=turn.cutoff_entry_id)
+        terminal = False
         try:
-            async for _event in self._self_compaction(
-                turn,
-                state,
-                reason="manual",
-                auto=False,
-                pending_user_turn=False,
-                timeout_seconds=min(
-                    self.compaction_timeout_seconds,
-                    MANUAL_COMPACTION_TIMEOUT_SECONDS,
-                ),
-            ):
-                pass
-        except AgentRunNotActiveError:
-            state.cancelled = True
+            self._companion_turn = _companion_turn(turn)
+            self._companion_active = await self._current_companion_active(conversation_id)
+            self._reset_provider_prompt_floor()
+            yield AgentStreamEvent(
+                "run_start",
+                {
+                    "run_id": run_id,
+                    "user_entry_id": turn.user_entry.id,
+                    "page_context_entry_id": None,
+                    "page_context_attached": False,
+                    "resumed": False,
+                    "purpose": RUN_PURPOSE_COMPACTION,
+                },
+            )
+            try:
+                async for event in self._self_compaction(
+                    turn,
+                    state,
+                    reason="manual",
+                    auto=False,
+                    pending_user_turn=False,
+                ):
+                    yield event
+            except AgentRunNotActiveError:
+                state.cancelled = True
+            if state.cancelled or state.boundary_id is None:
+                await self._best_effort_cancel(turn, state.last_entry_id)
+                terminal = True
+                yield AgentStreamEvent("run_end", {"run_id": run_id, "status": RUN_CANCELLED})
+                return
+            await self._complete_run(
+                conversation_id=conversation_id,
+                run_id=run_id,
+                last_entry_id=state.last_entry_id,
+            )
+            start.boundary_id = state.boundary_id
+            terminal = True
+            yield AgentStreamEvent("run_end", {"run_id": run_id, "status": RUN_COMPLETED})
+        except asyncio.CancelledError:
+            await self._best_effort_cancel(turn, state.last_entry_id)
+            terminal = True
+            raise
         except Exception:
-            logger.exception("Manual compaction run %s failed", run.id)
+            logger.exception("Manual compaction run %s failed", run_id)
             await self._best_effort_fail(
                 turn,
                 state.last_entry_id,
                 "internal_error",
                 "The compaction failed.",
             )
-            raise
-        if state.cancelled or state.boundary_id is None:
-            await self._best_effort_cancel(turn, state.last_entry_id)
-            raise AgentRunNotActiveError(run.id)
-        await self.repository.complete_run(
-            conversation_id=conversation_id,
-            run_id=run.id,
-            last_entry_id=state.last_entry_id,
-            now=utcnow(),
-        )
-        boundary = await self.repository.get_entry(state.boundary_id)
+            terminal = True
+            yield AgentStreamEvent(
+                "error",
+                {"code": "internal_error", "detail": "The compaction failed."},
+            )
+            yield AgentStreamEvent("run_end", {"run_id": run_id, "status": RUN_FAILED})
+        finally:
+            if not terminal:
+                await self._best_effort_cancel(turn, state.last_entry_id)
+
+    async def finish_compaction(self, start: "AgentCompactionStart") -> AgentEntrySchema:
+        """Consume a manual compaction and return its boundary (the JSON path)."""
+        if start.turn is None:
+            assert start.entry is not None
+            return start.entry
+        failed = False
+        async for event in self.stream_compaction(start):
+            if event.event == "error":
+                failed = True
+        if start.boundary_id is None:
+            if failed:
+                raise RuntimeError("The compaction failed.")
+            raise AgentRunNotActiveError(start.turn.run.id)
+        boundary = await self.repository.get_entry(start.boundary_id)
         if boundary is None:
-            raise AgentRunNotFoundError(run.id)
+            raise AgentRunNotFoundError(start.turn.run.id)
         return _entry_schema(boundary)
 
     async def clear_conversation(self, conversation_id: int) -> AgentEntrySchema:
@@ -1055,14 +1156,31 @@ class AgentService:
         )
         return _entry_schema(entry)
 
-    async def _transcript_token_estimate(self, conversation_id: int, last_entry_id: int) -> int:
-        """Estimate the active transcript the way the compaction trigger does."""
+    async def _load_transcript(
+        self,
+        conversation_id: int,
+        cutoff_entry_id: int | None,
+    ) -> list[TranscriptEntry]:
+        """Load the transcript without the entries of stopped compaction turns.
+
+        Only the compaction turn now running (``self._compaction_run_key``)
+        keeps its request and replies; every other compaction-turn entry is
+        either before its boundary or was left by a stopped turn, and is never
+        replayed (``without_stale_compaction_turns``).
+        """
         rows = await self.repository.load_context_entries(
             conversation_id,
-            cutoff_entry_id=last_entry_id,
+            cutoff_entry_id=cutoff_entry_id,
         )
-        return estimate_context_tokens(
+        return without_stale_compaction_turns(
             _transcript_from_rows(rows),
+            self._compaction_run_key,
+        )
+
+    async def _transcript_token_estimate(self, conversation_id: int, last_entry_id: int) -> int:
+        """Estimate the active transcript the way the compaction trigger does."""
+        return estimate_context_tokens(
+            await self._load_transcript(conversation_id, last_entry_id),
             chars_per_token=self._chars_per_token(),
         )
 
@@ -1079,17 +1197,18 @@ class AgentService:
         turn has room for its tool results and the note. Nothing is compacted
         while the newest boundary is still followed only by the person's input
         (a fresh compaction already carries it), or right after this run's
-        own compaction.
+        own compaction. After a boundary, at least ``min_new_context_tokens``
+        of new context must have joined what the boundary brought (its own
+        text and the copies it carried) before the next compaction: every
+        compaction folds real progress, so a boundary near the trigger can
+        never start one compaction after another, and none is skipped for
+        good either.
         """
         if not self.config.auto_compaction_enabled:
             return False
         if last_entry_id == last_compaction_entry_id:
             return False
-        rows = await self.repository.load_context_entries(
-            conversation_id,
-            cutoff_entry_id=last_entry_id,
-        )
-        transcript = _transcript_from_rows(rows)
+        transcript = await self._load_transcript(conversation_id, last_entry_id)
         active = compactable_context_entries(transcript)
         if not any(entry.kind == KIND_USER for entry in active) and not any(
             entry.kind == KIND_COMPACTION for entry in active
@@ -1104,19 +1223,20 @@ class AgentService:
             return False
         chars_per_token = self._chars_per_token()
         trigger = self.config.compaction_trigger_tokens
-        if latest_compaction is not None and (
-            estimate_context_tokens(
-                [entry for entry in transcript if entry.id <= latest_compaction],
-                chars_per_token=chars_per_token,
-            )
-            >= trigger
-        ):
-            # The context as of the newest boundary is already past the
-            # trigger: another note cannot make it smaller, so the forced
-            # ladder (``_enforce_context_budget``) fits it instead of a
-            # compaction turn on every step.
+        current = estimate_context_tokens(transcript, chars_per_token=chars_per_token)
+        if current <= trigger:
             return False
-        return estimate_context_tokens(transcript, chars_per_token=chars_per_token) > trigger
+        if latest_compaction is None:
+            return True
+        base = estimate_context_tokens(
+            [
+                entry
+                for entry in transcript
+                if entry.id <= latest_compaction or is_carried_copy(entry)
+            ],
+            chars_per_token=chars_per_token,
+        )
+        return current - base >= min_new_context_tokens(trigger)
 
     async def _context_for_step(
         self,
@@ -1359,11 +1479,7 @@ class AgentService:
         compaction (threshold and provider-overflow) is still handled by
         ``_compact_active_context``.
         """
-        rows = await self.repository.load_context_entries(
-            conversation_id,
-            cutoff_entry_id=last_entry_id,
-        )
-        transcript = _transcript_from_rows(rows)
+        transcript = await self._load_transcript(conversation_id, last_entry_id)
         active = active_context_entries(transcript)
         current_user_index = next(
             (
@@ -1414,6 +1530,7 @@ class AgentService:
         auto: bool,
         handoff: str,
         meta: Mapping[str, Any],
+        display_chars: int,
     ) -> EntryDraft:
         """Build the boundary whose summary is the agent's own handoff note.
 
@@ -1426,7 +1543,6 @@ class AgentService:
         output. The request log and the verbatim latest request stay
         mechanical.
         """
-        display_chars = self.config.compaction_display_summary_chars
         summary, truncated = fit_model_summary(handoff, full_summary_max_chars(display_chars))
         previous = _previous_compaction(compactable_context_entries(transcript))
         draft = build_model_compaction_draft(
@@ -1606,11 +1722,7 @@ class AgentService:
         asked to write its own note in it; the boundary keeps the previous
         summary and the most recent turns (``fallback``, ``too_long``).
         """
-        rows = await self.repository.load_context_entries(
-            conversation_id,
-            cutoff_entry_id=last_entry_id,
-        )
-        transcript = _transcript_from_rows(rows)
+        transcript = await self._load_transcript(conversation_id, last_entry_id)
         if not compactable_context_entries(transcript):
             return None
         draft = self._fallback_compaction_draft(
@@ -1660,23 +1772,64 @@ class AgentService:
         ever called. Every entry of the turn carries one
         ``data.compaction_run_id``. ``state`` receives the last entry id, the
         boundary id, and whether the run was stopped (then no boundary is
-        written, because the run no longer accepts entries).
+        written, and the turn's entries are never replayed).
+
+        With ``pending_user_turn`` the person's waiting message is not folded:
+        the boundary leaves it out, and a copy of it (every message and data
+        key, ``carried_from_entry_id``) follows the boundary, then the page
+        they are viewing, so the agent answers the message whole.
         """
+        run_key = uuid4().hex
+        self._compaction_run_key = run_key
+        try:
+            async for event in self._self_compaction_turn(
+                turn,
+                state,
+                run_key=run_key,
+                reason=reason,
+                auto=auto,
+                pending_user_turn=pending_user_turn,
+                timeout_seconds=timeout_seconds,
+            ):
+                yield event
+        finally:
+            self._compaction_run_key = None
+
+    async def _self_compaction_turn(
+        self,
+        turn: AgentTurnState,
+        state: "_SelfCompactionState",
+        *,
+        run_key: str,
+        reason: str,
+        auto: bool,
+        pending_user_turn: bool,
+        timeout_seconds: float | None,
+    ) -> AsyncIterator[AgentStreamEvent]:
+        """The body of ``_self_compaction`` while its run key is active."""
         conversation_id = turn.conversation.id
         run_id = turn.run.id
-        run_key = uuid4().hex
         deadline = time.monotonic() + (
             self.compaction_timeout_seconds if timeout_seconds is None else timeout_seconds
         )
-        display_chars = self.config.compaction_display_summary_chars
-        rows = await self.repository.load_context_entries(
-            conversation_id,
-            cutoff_entry_id=state.last_entry_id,
+        chars_per_token = self._chars_per_token()
+        display_chars = effective_display_chars(
+            self.config.compaction_display_summary_chars,
+            trigger_tokens=self.config.compaction_trigger_tokens,
+            chars_per_token=chars_per_token,
         )
-        estimated = estimate_context_tokens(
-            _transcript_from_rows(rows),
-            chars_per_token=self._chars_per_token(),
+        max_chars = full_summary_max_chars(display_chars)
+        output_cap = compaction_output_tokens(
+            max_chars,
+            chars_per_token=chars_per_token,
+            endpoint_cap=int(getattr(self.chat_generator, "max_output_tokens", 0) or 0),
         )
+        # An uncapped endpoint still tells the agent the size its note needs.
+        prompt_tokens = output_cap or compaction_output_tokens(
+            max_chars, chars_per_token=chars_per_token, endpoint_cap=1
+        ) or max_chars
+        transcript = await self._load_transcript(conversation_id, state.last_entry_id)
+        estimated = estimate_context_tokens(transcript, chars_per_token=chars_per_token)
         logger.info(
             "agent compaction started run_id=%s conversation_id=%s reason=%s "
             "estimated_tokens=%d trigger_tokens=%d",
@@ -1698,7 +1851,8 @@ class AgentService:
             content = (
                 render_compaction_request(
                     display_chars=display_chars,
-                    max_chars=full_summary_max_chars(display_chars),
+                    max_chars=max_chars,
+                    max_tokens=prompt_tokens,
                     pending_user_turn=pending_user_turn,
                 )
                 if attempt == 1
@@ -1734,6 +1888,7 @@ class AgentService:
                 attempt_outcome,
                 run_key=run_key,
                 deadline=deadline,
+                output_cap=output_cap,
             ):
                 yield event
             if attempt_outcome.handoff is not None:
@@ -1757,35 +1912,35 @@ class AgentService:
                 {
                     "compaction_run_id": run_key,
                     "entry_id": None,
-                    "status": COMPACTION_STATUS_FALLBACK,
-                    "fallback_reason": FALLBACK_STOPPED,
+                    "status": COMPACTION_STATUS_STOPPED,
+                    "fallback_reason": None,
                 },
             )
             return
-        rows = await self.repository.load_context_entries(
-            conversation_id,
-            cutoff_entry_id=state.last_entry_id,
-        )
-        transcript = _transcript_from_rows(rows)
+        transcript = await self._load_transcript(conversation_id, state.last_entry_id)
+        pending = _pending_user_entry(transcript, turn.user_entry.id) if pending_user_turn else None
+        # The waiting message is never folded: it follows the boundary whole.
+        folded = [entry for entry in transcript if pending is None or entry.id != pending.id]
         meta: dict[str, Any] = {
             COMPACTION_RUN_KEY: run_key,
             "compaction_request_entry_ids": request_ids,
             "handoff_entry_id": handoff_entry_id,
-            "folded_turns": _folded_turns(transcript),
+            "folded_turns": _folded_turns(folded),
             **compaction_turn_counts(transcript, run_key),
         }
         if handoff is not None:
             draft = self._agent_compaction_draft(
-                transcript,
+                folded,
                 reason=reason,
                 auto=auto,
                 handoff=handoff,
                 meta=meta,
+                display_chars=display_chars,
             )
             status = COMPACTION_STATUS_AGENT
         else:
             draft = self._fallback_compaction_draft(
-                transcript,
+                folded,
                 reason=reason,
                 auto=auto,
                 failure=failure,
@@ -1801,14 +1956,19 @@ class AgentService:
         state.last_entry_id = entry.id
         state.boundary_id = entry.id
         if pending_user_turn:
-            page = _pending_page_context(transcript)
+            carried_drafts: list[EntryDraft] = []
+            if pending is not None:
+                carried_drafts.append(carried_user_draft(pending))
+            page = _pending_page_context(folded)
             if page is not None:
                 # The person's turn still needs the page they are viewing; the
                 # boundary folded it, so a copy follows the boundary.
+                carried_drafts.append(page)
+            if carried_drafts:
                 carried = await self.repository.append_tool_results(
                     conversation_id=conversation_id,
                     run_id=run_id,
-                    drafts=[page],
+                    drafts=carried_drafts,
                     now=utcnow(),
                 )
                 if carried:
@@ -1844,13 +2004,18 @@ class AgentService:
         *,
         run_key: str,
         deadline: float,
+        output_cap: int | None,
     ) -> AsyncIterator[AgentStreamEvent]:
         """Run one attempt of the compaction turn: tool steps, then the note.
 
         A step after ``SELF_COMPACTION_MAX_TOOL_STEPS``, or one whose context
         already passes the compaction threshold, is offered no tools, so the
         turn cannot outgrow its room. A call that would need the person's
-        approval does not run here; it gets a tool error instead.
+        approval does not run here; it gets a tool error instead. Every step
+        has the compaction output budget (``output_cap``). A reply is the
+        note only when it finished normally: one cut off at the output cap,
+        withheld by a filter, refused, or ended by an error is unusable
+        (``handoff_failure``), and so is a tool-call step that was cut off.
         """
         conversation_id = turn.conversation.id
         run_id = turn.run.id
@@ -1906,6 +2071,7 @@ class AgentService:
                 step=step,
                 agent_status=agent_status,
                 tools=[] if text_only else None,
+                max_output_tokens=output_cap,
             ):
                 yield event
             result = completion.result
@@ -1929,27 +2095,35 @@ class AgentService:
                     {"entry_id": state.last_entry_id, "usage": {}, "finish_reason": "error"},
                 )
                 return
-            finish_reason = _normalize_finish(result)
-            calls = list(result.tool_calls) if finish_reason == "tool_calls" else []
-            if text_only or not calls:
-                # No tool runs in this step; a stray call cannot run.
-                calls = []
-                result = replace(result, tool_calls=[])
-                if result.text.strip():
-                    finish_reason = "stop"
+            raw_finish = (result.finish_reason or "").lower()
+            runs_tools = _normalize_finish(result) == "tool_calls" and not text_only
+            calls = list(result.tool_calls) if runs_tools else []
+            failure: str | None = None
+            if calls:
+                finish_reason = "tool_calls"
+            else:
+                # No tool runs in this step: a stray call on a text-only step
+                # is dropped, a cut-off one makes the step unusable.
+                stray = bool(result.tool_calls) and raw_finish in {"", "stop", "tool_calls"}
+                if result.tool_calls:
+                    result = replace(result, tool_calls=[])
+                finish_reason = "stop" if stray else (raw_finish or "stop")
+                failure = handoff_failure(finish_reason, result.text)
             data = _assistant_data(
                 result,
                 turn,
                 step,
-                finish_reason or "stop",
+                finish_reason,
                 context.cache_prefix_hash,
                 model=self._current_model,
                 reasoning_ms=completion.reasoning_ms,
             )
             data[COMPACTION_RUN_KEY] = run_key
-            usable = not calls and is_usable_handoff(result.text)
+            usable = not calls and failure is None
             if usable:
                 data["compaction_handoff"] = True
+            elif failure is not None:
+                data["compaction_failure"] = failure
             entry = await self.repository.append_assistant(
                 conversation_id=conversation_id,
                 run_id=run_id,
@@ -1967,7 +2141,7 @@ class AgentService:
                 {
                     "entry_id": entry.id,
                     "usage": dict(result.usage),
-                    "finish_reason": finish_reason or "stop",
+                    "finish_reason": finish_reason,
                 },
             )
             if not calls:
@@ -1975,7 +2149,7 @@ class AgentService:
                     outcome.handoff = strip_speaker_attribution(result.text)
                     outcome.handoff_entry_id = entry.id
                 else:
-                    outcome.failure = FALLBACK_EMPTY
+                    outcome.failure = failure or FALLBACK_EMPTY
                 return
             for index, call in enumerate(calls):
                 yield AgentStreamEvent(
@@ -2056,6 +2230,9 @@ class AgentService:
         terminal = False
         loop_started = time.monotonic()
         completed_steps = 0
+        # A compaction turn moves the run's last entry on; a stop or failure
+        # in the middle of it must settle the run at that entry, not before it.
+        compaction: _SelfCompactionState | None = None
         logger.info(
             "agent run started run_id=%s conversation_id=%s provider=%s "
             "model=%s resumed=%s page_context=%s",
@@ -2077,6 +2254,7 @@ class AgentService:
                         "page_context_entry_id": turn.page_context_entry_id,
                         "page_context_attached": turn.page_context_entry_id is not None,
                         "resumed": resumed,
+                        "purpose": turn.run.purpose,
                     },
                 )
             last_compaction_entry_id: int | None = None
@@ -2174,6 +2352,10 @@ class AgentService:
                     )
                     self._tools_version = context.tools_version or None
                 except AgentRunNotActiveError:
+                    # A stop during the compaction turn: settle the run at the
+                    # newest entry it wrote (a no-op when already settled).
+                    last_entry_id = _settled_entry_id(last_entry_id, compaction)
+                    await self._best_effort_cancel(turn, last_entry_id)
                     terminal = True
                     yield AgentStreamEvent(
                         "run_end",
@@ -2795,11 +2977,13 @@ class AgentService:
                     return
 
         except asyncio.CancelledError:
+            last_entry_id = _settled_entry_id(last_entry_id, compaction)
             await self._best_effort_cancel(turn, last_entry_id)
             terminal = True
             raise
         except Exception:
             logger.exception("Agent run %s failed", run_id)
+            last_entry_id = _settled_entry_id(last_entry_id, compaction)
             await self._best_effort_fail(
                 turn,
                 last_entry_id,
@@ -2817,7 +3001,9 @@ class AgentService:
             )
         finally:
             if not terminal:
-                await self._best_effort_cancel(turn, last_entry_id)
+                await self._best_effort_cancel(
+                    turn, _settled_entry_id(last_entry_id, compaction)
+                )
 
     async def collect_turn(self, turn: AgentTurnState) -> AgentTurnResultSchema:
         """Consume a turn and return its completed durable state as JSON."""
@@ -3103,6 +3289,7 @@ class AgentService:
         step: int,
         agent_status: str,
         tools: list[dict[str, Any]] | None = None,
+        max_output_tokens: int | None = None,
     ) -> AsyncIterator[AgentStreamEvent]:
         """Run one provider call and yield transport-only text deltas.
 
@@ -3120,6 +3307,10 @@ class AgentService:
         """
         queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
         provider_messages = _provider_messages(context, agent_status)
+        # A per-call output budget (the compaction step) is sent only when set.
+        output_cap: dict[str, Any] = (
+            {"max_output_tokens": max_output_tokens} if max_output_tokens is not None else {}
+        )
         provider_tools = context.tools if tools is None else tools
         max_attempts = len(_PROVIDER_RETRY_DELAYS_SECONDS) + 1
 
@@ -3161,6 +3352,7 @@ class AgentService:
                         stream=True,
                         on_text_delta=on_delta,
                         on_reasoning_delta=on_reasoning,
+                        **output_cap,
                     )
                 except AiProviderError as exc:
                     duration_ms = int((time.monotonic() - attempt_started) * 1000)
@@ -3650,11 +3842,7 @@ class AgentService:
         *,
         keep_plot_run_id: int | None = None,
     ) -> ProviderContext:
-        rows = await self.repository.load_context_entries(
-            conversation_id,
-            cutoff_entry_id=cutoff_entry_id,
-        )
-        transcript = _transcript_from_rows(rows)
+        transcript = await self._load_transcript(conversation_id, cutoff_entry_id)
         enriched = await self._enrich_transcript(transcript)
         return build_context(enriched, keep_plot_run_id=keep_plot_run_id)
 
@@ -4012,7 +4200,20 @@ class _SelfCompactionState:
 
 
 @dataclass
+class AgentCompactionStart:
+    """A started manual compaction: a run to stream, or a code-only boundary.
+
+    ``boundary_id`` is set once the run has written its boundary.
+    """
+
+    turn: AgentTurnState | None
+    entry: AgentEntrySchema | None
+    boundary_id: int | None = None
+
+
+@dataclass
 class _CompactionAttempt:
+
     """The result of one attempt of a compaction turn."""
 
     handoff: str | None = None
@@ -4078,8 +4279,49 @@ def _pending_page_context(transcript: Sequence[TranscriptEntry]) -> EntryDraft |
     return EntryDraft(
         kind=KIND_PAGE_CONTEXT,
         messages=[dict(message) for message in page.messages],
-        data={**data, "carried_from_entry_id": page.id},
+        data={**data, CARRIED_FROM_KEY: page.id},
     )
+
+
+def _settled_entry_id(last_entry_id: int, compaction: "_SelfCompactionState | None") -> int:
+    """Return the newest entry of a run, counting a compaction turn in progress."""
+    if compaction is None:
+        return last_entry_id
+    return max(last_entry_id, compaction.last_entry_id)
+
+
+def _pending_user_entry(
+    transcript: Sequence[TranscriptEntry],
+    user_entry_id: int,
+) -> TranscriptEntry | None:
+    """Return the run's waiting message in the active context, or its carried copy.
+
+    A second compaction in the same run finds the copy the first one carried
+    past its boundary; a message already folded by an earlier boundary has no
+    entry here and is not carried again.
+    """
+    for entry in reversed(compactable_context_entries(transcript)):
+        if entry.kind != KIND_USER:
+            continue
+        data = entry.data if isinstance(entry.data, dict) else {}
+        if entry.id == user_entry_id or data.get(CARRIED_FROM_KEY) == user_entry_id:
+            return entry
+    return None
+
+
+def _entries_after_boundary(transcript: Sequence[TranscriptEntry]) -> list[TranscriptEntry]:
+    """Return what a manual compaction could fold: every entry after the boundary.
+
+    Any entry counts (the person's messages, replies, tool results, carried
+    copies), not only the person's messages, so a reply written right after
+    an automatic compaction is something to summarize.
+    """
+    return [
+        entry
+        for entry in compactable_context_entries(transcript)
+        if entry.kind not in {KIND_COMPACTION, KIND_FULL_SUMMARY, KIND_RESET}
+        and not is_compaction_turn_entry(entry)
+    ]
 
 
 def _folded_turns(transcript: Sequence[TranscriptEntry]) -> int:

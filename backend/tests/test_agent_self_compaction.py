@@ -12,8 +12,10 @@ context in the same run. Offline: scripted fake chat generators.
 """
 
 import json
+from dataclasses import replace
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
@@ -29,10 +31,14 @@ from app.module.agent.domain.agent_domain import (
 from app.module.agent.domain.compaction_domain import build_compaction_draft
 from app.module.agent.domain.self_compaction_domain import (
     SELF_COMPACTION_MAX_TOOL_STEPS,
+    compaction_output_tokens,
     compaction_turn_counts,
+    effective_display_chars,
     fallback_summary,
+    handoff_failure,
     is_compaction_turn_entry,
     is_usable_handoff,
+    min_new_context_tokens,
     render_compaction_request,
     render_compaction_retry,
 )
@@ -162,13 +168,20 @@ def test_the_trigger_asks_the_agent_and_the_turn_continues_in_the_same_run(
     assert data["summary_source"] == "agent"
     assert data["compaction_status"] == "agent_summary"
     assert data["summary_model"]
-    assert data["folded_turns"] == 3
+    # The waiting message is never folded.
+    assert data["folded_turns"] == 2
     assert data["compaction_request_entry_ids"] == [requests[0]["id"]]
     handoff = next(entry for entry in entries if entry["id"] == data["handoff_entry_id"])
     assert handoff["kind"] == KIND_ASSISTANT
     assert handoff["data"]["compaction_run_id"] == run_key
-    # The latest request is copied verbatim into the boundary.
-    assert "When was it bought?" in boundary["model"][0]["content"]
+    # The waiting message is not in the boundary: a copy of it follows the
+    # boundary whole, and the agent answers that copy.
+    assert "When was it bought?" not in boundary["model"][0]["content"]
+    (copy,) = [entry for entry in entries if entry["data"].get("carried_from_entry_id")]
+    assert copy["kind"] == KIND_USER
+    assert copy["id"] > boundary["id"]
+    assert copy["data"]["carried_from_entry_id"] == body["user_entry"]["id"]
+    assert second.count("When was it bought?") == 1
     # The answer is the person's turn, never the handoff note.
     assert body["assistant_entry"]["id"] != handoff["id"]
 
@@ -509,11 +522,17 @@ def test_an_older_auxiliary_model_compaction_still_loads_and_replays(
 
 def test_the_request_names_notes_memories_and_history_ids() -> None:
     prompt = render_compaction_request(
-        display_chars=15_000, max_chars=60_000, pending_user_turn=True
+        display_chars=15_000, max_chars=60_000, max_tokens=45_692, pending_user_turn=True
     )
     for needle in ("save_memory", "text_edit", "history_message", "[history:", "[memory:"):
         assert needle in prompt, needle
     assert 'tool_steps_max="4"' in prompt
+    assert 'output_tokens_max="45692"' in prompt
+    # Memories and history ids come first; a file only when the work already
+    # lives in the person's files, never a new file for the handoff.
+    assert "never create a new file in the archive just for this handoff" in prompt
+    assert prompt.index("save_memory") < prompt.index("text_edit")
+    assert "whole and unchanged" in prompt
     assert "attempt" in render_compaction_retry("empty")
     assert not is_usable_handoff("   ok   ")
     assert is_usable_handoff("A handoff with enough words to use.")
@@ -557,3 +576,353 @@ def test_counts_and_turn_membership_read_the_run_key() -> None:
     assert text_value.startswith("[Handoff note unavailable (timeout).")
     assert "User: q" in text_value
     assert "compaction_request" not in text_value
+
+
+# --- review fixes ----------------------------------------------------------------------
+
+
+class _StopAfterCalls(FakeChatGenerator):
+    """A fake that asks the run to stop after its n-th completion."""
+
+    def __init__(self, results: list[Any], engine: Engine, *, stop_after: int = 1) -> None:
+        super().__init__(results)
+        self._engine = engine
+        self._stop_after = stop_after
+
+    async def complete_chat(self, *args: Any, **kwargs: Any) -> Any:
+        result = await super().complete_chat(*args, **kwargs)
+        if len(self.requests) == self._stop_after:
+            with self._engine.begin() as connection:
+                connection.execute(
+                    text("UPDATE agent_run SET abort_requested = true WHERE status = 'running'")
+                )
+        return result
+
+
+def _runs(engine: Engine, conversation_id: int) -> list[dict[str, Any]]:
+    with engine.connect() as connection:
+        rows = connection.execute(
+            text(
+                "SELECT id, purpose, status, last_entry_id FROM agent_run "
+                "WHERE conversation_id = :id ORDER BY id"
+            ),
+            {"id": conversation_id},
+        ).mappings()
+        return [dict(row) for row in rows]
+
+
+def _sse_events(body: str) -> list[tuple[str, dict[str, Any]]]:
+    events: list[tuple[str, dict[str, Any]]] = []
+    for frame in body.split("\n\n"):
+        name = None
+        data = None
+        for line in frame.splitlines():
+            if line.startswith("event: "):
+                name = line[len("event: ") :]
+            elif line.startswith("data: "):
+                data = json.loads(line[len("data: ") :])
+        if name is not None and isinstance(data, dict):
+            events.append((name, data))
+    return events
+
+
+def test_the_waiting_message_is_carried_whole_with_all_its_data(client: TestClient) -> None:
+    conversation_id = _long_history(client)
+    # Longer than the boundary's verbatim share (10,000 characters).
+    long_message = "Please compare these notes carefully. " + "ledger-line " * 1_200
+    fake = FakeChatGenerator([text_result(HANDOFF), text_result("Compared.")])
+    client.app.state.agent_chat_generator = fake
+    body = _send(client, conversation_id, long_message)
+    assert body["answer"] == "Compared."
+    entries = _entries(client, conversation_id)
+    original = next(entry for entry in entries if entry["id"] == body["user_entry"]["id"])
+    (copy,) = [entry for entry in entries if entry["data"].get("carried_from_entry_id")]
+    assert copy["model"] == original["model"]
+    carried = dict(copy["data"])
+    assert carried.pop("carried_from_entry_id") == original["id"]
+    # Every data key rides along: time context, request id, companion keys.
+    assert carried == original["data"]
+    assert "time_context" in carried
+    # The answer request holds the whole message once, unclipped.
+    answer_request = _request_text(fake.requests[1])
+    assert answer_request.count(long_message.strip()) == 1
+    # The boundary itself does not fold it, clipped or otherwise.
+    boundary_text = answer_request.split("<compaction>")[-1].split("</compaction>")[0]
+    assert "ledger-line" not in boundary_text
+
+
+def test_a_cut_off_note_is_not_a_note(client: TestClient) -> None:
+    conversation_id = _long_history(client)
+    fake = FakeChatGenerator(
+        [
+            text_result(HANDOFF, finish_reason="length"),
+            text_result(HANDOFF),
+            text_result("Continued."),
+        ]
+    )
+    client.app.state.agent_chat_generator = fake
+    body = _send(client, conversation_id, "Next.")
+    assert body["answer"] == "Continued."
+    entries = _entries(client, conversation_id)
+    (boundary,) = [entry for entry in entries if entry["kind"] == KIND_COMPACTION]
+    assert boundary["data"]["compaction_status"] == "agent_summary"
+    first = next(
+        entry
+        for entry in entries
+        if entry["kind"] == KIND_ASSISTANT and entry["data"].get("compaction_failure")
+    )
+    assert first["data"]["compaction_failure"] == "output_limit"
+    assert first["data"]["finish_reason"] == "length"
+    assert "cut off at the output limit" in _request_text(fake.requests[1])
+    # The compaction steps get their own output budget, larger than this
+    # endpoint's cap; the person's turn keeps the endpoint's own.
+    assert all(
+        (request.max_output_tokens or 0) > FakeChatGenerator.max_output_tokens
+        for request in fake.requests[:2]
+    )
+    assert fake.requests[2].max_output_tokens is None
+
+
+@pytest.mark.parametrize(
+    ("finish", "reason"),
+    [("length", "output_limit"), ("content_filter", "content_filter"), ("error", "provider_error")],
+)
+def test_two_unusable_finishes_fall_back_with_the_precise_reason(
+    client: TestClient, finish: str, reason: str
+) -> None:
+    conversation_id = _long_history(client)
+    fake = FakeChatGenerator(
+        [
+            text_result(HANDOFF, finish_reason=finish),
+            text_result(HANDOFF, finish_reason=finish),
+            text_result("Continued."),
+        ]
+    )
+    client.app.state.agent_chat_generator = fake
+    _send(client, conversation_id, "Next.")
+    (boundary,) = [
+        entry for entry in _entries(client, conversation_id) if entry["kind"] == KIND_COMPACTION
+    ]
+    assert boundary["data"]["compaction_status"] == "fallback"
+    assert boundary["data"]["fallback_reason"] == reason
+
+
+def test_a_cut_off_tool_call_step_runs_no_tool(client: TestClient) -> None:
+    conversation_id = _long_history(client, room=True)
+    cut = replace(
+        tool_call_result("calculate", {"expression": "1 + 1"}, call_id="cut"),
+        finish_reason="length",
+    )
+    fake = FakeChatGenerator([cut, text_result(HANDOFF), text_result("Continued.")])
+    client.app.state.agent_chat_generator = fake
+    _send(client, conversation_id, "Next.")
+    entries = _entries(client, conversation_id)
+    assert not any(
+        entry["kind"] == KIND_TOOL_RESULT and entry["data"].get("tool_call_id") == "cut"
+        for entry in entries
+    )
+    failed = next(
+        entry
+        for entry in entries
+        if entry["kind"] == KIND_ASSISTANT and entry["data"].get("compaction_failure")
+    )
+    assert failed["data"]["compaction_failure"] == "output_limit"
+
+
+def test_manual_compaction_streams_as_a_compaction_run(
+    client: TestClient, owner_engine: Engine
+) -> None:
+    conversation_id = _conversation(client, "Find the copperkettle receipt.", "Thanks.")
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts(HANDOFF)
+    response = client.post(
+        f"{CONVERSATIONS}/{conversation_id}/compact",
+        headers={"Accept": "text/event-stream"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = _sse_events(response.text)
+    names = [name for name, _ in events]
+    assert names[0] == "run_start"
+    assert events[0][1]["purpose"] == "compaction"
+    assert "compaction_start" in names
+    end = next(data for name, data in events if name == "compaction_end")
+    assert end["status"] == "agent_summary"
+    assert isinstance(end["entry_id"], int)
+    assert events[-1] == ("run_end", {"run_id": events[0][1]["run_id"], "status": "completed"})
+    runs = _runs(owner_engine, conversation_id)
+    assert runs[-1]["purpose"] == "compaction"
+    assert runs[-1]["status"] == "completed"
+    assert all(run["purpose"] == "message" for run in runs[:-1])
+
+
+def test_a_code_only_manual_compaction_streams_only_its_boundary(client: TestClient) -> None:
+    conversation_id = _conversation(client, "Hello.")
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts(HANDOFF)
+    assert client.post(f"{CONVERSATIONS}/{conversation_id}/compact").status_code == 200
+    # Nothing is new after that boundary: no run, no model call.
+    fake = FakeChatGenerator([])
+    client.app.state.agent_chat_generator = fake
+    response = client.post(
+        f"{CONVERSATIONS}/{conversation_id}/compact",
+        headers={"Accept": "text/event-stream"},
+    )
+    assert response.status_code == 200, response.text
+    events = _sse_events(response.text)
+    assert [name for name, _ in events] == ["compaction_start", "compaction_end"]
+    assert events[1][1]["fallback_reason"] == "nothing_to_summarize"
+    assert fake.requests == []
+
+
+def test_a_stopped_manual_compaction_never_retries_an_answered_message(
+    client: TestClient, owner_engine: Engine
+) -> None:
+    conversation_id = _conversation(client, "Find the copperkettle receipt.")
+    client.app.state.agent_chat_generator = _StopAfterCalls(
+        [tool_call_result("history_message", {"grep": "copperkettle"}, call_id="h1")],
+        owner_engine,
+    )
+    stopped = client.post(f"{CONVERSATIONS}/{conversation_id}/compact")
+    assert stopped.status_code != 200
+    runs = _runs(owner_engine, conversation_id)
+    compaction_run = runs[-1]
+    assert compaction_run["purpose"] == "compaction"
+    assert compaction_run["status"] == "cancelled"
+    entries = _entries(client, conversation_id)
+    turn_entries = [entry for entry in entries if entry["data"].get("compaction_run_id")]
+    assert turn_entries
+    assert not any(entry["kind"] == KIND_COMPACTION for entry in entries)
+    # The run settled at the newest entry it wrote, not before the turn.
+    assert compaction_run["last_entry_id"] == max(entry["id"] for entry in turn_entries)
+    detail = client.get(f"{CONVERSATIONS}/{conversation_id}").json()
+    assert detail["compaction_run_statuses"] == {str(compaction_run["id"]): "cancelled"}
+
+    # Retry looks past the compaction run: the message was answered.
+    retry = client.post(
+        f"{CONVERSATIONS}/{conversation_id}/retry",
+        json={},
+        headers={"Accept": "application/json"},
+    )
+    assert retry.status_code == 409, retry.text
+    assert retry.json()["error"] == "agent_run_not_retryable"
+
+    # The next message never replays the stopped turn's request.
+    fake = FakeChatGenerator.from_texts("Here it is.")
+    client.app.state.agent_chat_generator = fake
+    assert _send(client, conversation_id, "And now?")["answer"] == "Here it is."
+    assert "<compaction_request" not in _request_text(fake.requests[0])
+
+
+def test_retry_after_a_manual_compaction_retries_the_failed_message(
+    client: TestClient,
+) -> None:
+    conversation_id = _conversation(client, "First ask.")
+    client.app.state.agent_chat_generator = FakeChatGenerator([])
+    failed = client.post(
+        f"{CONVERSATIONS}/{conversation_id}/messages",
+        json={"content": "Second ask."},
+        headers={"Accept": "application/json"},
+    )
+    assert failed.json()["run"]["status"] == "failed"
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts(HANDOFF)
+    assert client.post(f"{CONVERSATIONS}/{conversation_id}/compact").status_code == 200
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts("Second answer.")
+    retry = client.post(
+        f"{CONVERSATIONS}/{conversation_id}/retry",
+        json={},
+        headers={"Accept": "application/json"},
+    )
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["user_entry"]["id"] == failed.json()["user_entry"]["id"]
+    assert retry.json()["answer"] == "Second answer."
+
+
+def test_a_stopped_auto_compaction_is_not_replayed_by_the_next_run(
+    client: TestClient, owner_engine: Engine
+) -> None:
+    conversation_id = _long_history(client, room=True)
+    client.app.state.agent_chat_generator = _StopAfterCalls(
+        [tool_call_result("history_message", {"grep": "copperkettle"}, call_id="h1")],
+        owner_engine,
+    )
+    response = client.post(
+        f"{CONVERSATIONS}/{conversation_id}/messages",
+        json={"content": "Next."},
+        headers={"Accept": "application/json"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["run"]["status"] == "cancelled"
+    runs = _runs(owner_engine, conversation_id)
+    entries = _entries(client, conversation_id)
+    turn_ids = [entry["id"] for entry in entries if entry["data"].get("compaction_run_id")]
+    assert runs[-1]["last_entry_id"] == max(turn_ids)
+    # Retry the stopped message: the stale request never reaches the model;
+    # a new compaction turn starts with its own request instead.
+    fake = FakeChatGenerator([text_result(HANDOFF), text_result("Continued.")])
+    client.app.state.agent_chat_generator = fake
+    retry = client.post(
+        f"{CONVERSATIONS}/{conversation_id}/retry",
+        json={},
+        headers={"Accept": "application/json"},
+    )
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["answer"] == "Continued."
+    first = _request_text(fake.requests[0])
+    assert first.count("<compaction_request") == 1
+    assert "h1" not in json.dumps(fake.requests[0].messages)
+
+
+def test_manual_compaction_after_an_auto_compaction_summarizes_the_replies(
+    client: TestClient,
+) -> None:
+    conversation_id = _long_history(client)
+    client.app.state.agent_chat_generator = FakeChatGenerator(
+        [text_result(HANDOFF), text_result("It is dated 2021-06-03.")]
+    )
+    _send(client, conversation_id, "When was it bought?")
+    fake = FakeChatGenerator.from_texts(HANDOFF)
+    client.app.state.agent_chat_generator = fake
+    response = client.post(f"{CONVERSATIONS}/{conversation_id}/compact")
+    assert response.status_code == 200, response.text
+    # The reply after the boundary is something to summarize: the agent ran.
+    assert response.json()["data"]["compaction_status"] == "agent_summary"
+    assert len(fake.requests) == 1
+
+
+def test_compaction_does_not_repeat_until_new_context_has_joined(
+    client: TestClient,
+) -> None:
+    conversation_id = _long_history(client)
+    client.app.state.agent_chat_generator = FakeChatGenerator(
+        [text_result(HANDOFF), text_result("First answer.")]
+    )
+    _send(client, conversation_id, "Question one.")
+    # The boundary alone is near the small trigger: a short message adds too
+    # little new context for another compaction.
+    fake = FakeChatGenerator.from_texts("Second answer.")
+    client.app.state.agent_chat_generator = fake
+    assert _send(client, conversation_id, "Question two.")["answer"] == "Second answer."
+    assert len(fake.requests) == 1
+    # Enough new context: the next message compacts again, and makes progress.
+    fake = FakeChatGenerator([text_result(HANDOFF), text_result("Third answer.")])
+    client.app.state.agent_chat_generator = fake
+    body = _send(client, conversation_id, "Question three. " + "context " * 400)
+    assert body["answer"] == "Third answer."
+    boundaries = [
+        entry for entry in _entries(client, conversation_id) if entry["kind"] == KIND_COMPACTION
+    ]
+    assert len(boundaries) == 2
+
+
+def test_progress_and_budget_helpers() -> None:
+    assert min_new_context_tokens(60_000) == 15_000
+    # The default display target fits the default trigger unchanged ...
+    assert effective_display_chars(15_000, trigger_tokens=60_000, chars_per_token=2.3) == 15_000
+    # ... and shrinks on a small one, never below the minimum.
+    assert effective_display_chars(15_000, trigger_tokens=8_000, chars_per_token=2.3) == 4_600
+    assert effective_display_chars(15_000, trigger_tokens=800, chars_per_token=2.3) == 2_000
+    assert compaction_output_tokens(60_000, chars_per_token=2.3, endpoint_cap=0) is None
+    assert compaction_output_tokens(60_000, chars_per_token=2.3, endpoint_cap=4_096) == 45_692
+    assert compaction_output_tokens(60_000, chars_per_token=2.3, endpoint_cap=64_000) == 64_000
+    assert handoff_failure("stop", HANDOFF) is None
+    assert handoff_failure("refusal", HANDOFF) == "refusal"
+    assert handoff_failure("stop", "ok") == "empty"

@@ -203,17 +203,47 @@ async def fork_conversation(
     )
 
 
+_COMPACT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {
+        "description": (
+            "The new compaction boundary as JSON, or, with Accept: "
+            "text/event-stream, the compaction run as a server-sent event stream."
+        ),
+        "content": {
+            "text/event-stream": {"schema": {"type": "string"}},
+        },
+    }
+}
+
+
 @router.post(
     "/{conversation_id}/compact",
     response_model=AgentEntrySchema,
+    responses=_COMPACT_RESPONSES,
     operation_id="compactAgentConversation",
 )
 async def compact_conversation(
     conversation_id: int,
+    accept: Annotated[str | None, Header(alias="Accept")] = None,
     agent_service: AgentService = Depends(get_agent_service),
-) -> AgentEntrySchema:
-    """Append a deterministic compaction boundary to the active context."""
-    return await agent_service.compact_conversation(conversation_id)
+) -> Response:
+    """Ask the agent to compact its context now.
+
+    The agent writes its own handoff note in a compaction run of its own
+    (without a model or anything to summarize, the boundary is built by code).
+    Browsers send ``Accept: text/event-stream`` and receive the run as a
+    stream, like a message turn; other clients receive the new boundary.
+    """
+    start = await agent_service.begin_compaction(conversation_id)
+    if accept is not None and "text/event-stream" in accept:
+        return StreamingResponse(
+            _sse(agent_service.stream_compaction(start)),
+            media_type="text/event-stream",
+            headers=SSE_HEADERS,
+        )
+    entry = await agent_service.finish_compaction(start)
+    return JSONResponse(content=entry.model_dump(mode="json"))
+
 
 
 @router.post(

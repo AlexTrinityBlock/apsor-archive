@@ -1415,13 +1415,15 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     second_compact_body = second_compact_turn.json()
     # The person's message is saved first; the agent then writes its own
     # handoff note in the same run, and the turn continues after the boundary
-    # with a copy of the page context it folded (the same page was already in
-    # the context, so this message did not send it again).
+    # with a copy of the waiting message (never folded) and of the page
+    # context it folded (the same page was already in the context, so this
+    # message did not send it again).
     assert [entry["kind"] for entry in second_compact_body["entries"]] == [
         "pi.user",
         "pi.compaction-request",
         "pi.assistant",
         "pi.compaction",
+        "pi.user",
         "pi.page-context",
         "pi.assistant",
     ]
@@ -1430,14 +1432,17 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     )
     second_compact_user = second_compact_body["entries"][0]
     auto_compaction = second_compact_body["entries"][3]
-    carried_page_context = second_compact_body["entries"][4]
+    carried_user = second_compact_body["entries"][4]
+    carried_page_context = second_compact_body["entries"][5]
+    assert carried_user["data"]["carried_from_entry_id"] == second_compact_user["id"]
+    assert carried_user["model"] == second_compact_user["model"]
     assert second_compact_body["answer"] == "Second compact answer."
     assert auto_compaction["head_entry_id"] == auto_compaction["id"]
     assert auto_compaction["data"]["auto"] is True
     assert auto_compaction["data"]["reason"] == "auto_context_threshold"
     assert auto_compaction["data"]["summary_source"] == "agent"
     assert auto_compaction["data"]["summary_chars"] > 0
-    assert auto_compaction["data"]["last_user_entry_id"] == second_compact_user["id"]
+    assert auto_compaction["data"]["last_user_entry_id"] == first_compact_user_id
     assert auto_compaction["data"]["source_entry_ids"]
     assert first_compact_user_id in auto_compaction["data"]["source_entry_ids"]
     assert carried_page_context["data"]["carried_from_entry_id"] == auto_page_context["id"]
@@ -1450,19 +1455,21 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     assert auto_compaction["model"][0]["role"] == "user"
     assert auto_content.startswith("<compaction>")
     assert first_compact_question in auto_content
-    assert second_compact_question in auto_content
+    assert second_compact_question not in auto_content
 
     auto_request = compact_fake.requests[2]
     assert [message["role"] for message in _context_messages(auto_request)] == [
         "system",
         "user",
         "user",
+        "user",
     ]
     assert auto_request.messages[1]["content"].startswith("<compaction>")
     assert first_compact_question in auto_request.messages[1]["content"]
-    assert second_compact_question in auto_request.messages[1]["content"]
+    assert second_compact_question not in auto_request.messages[1]["content"]
+    assert second_compact_question in auto_request.messages[2]["content"]
     assert auto_page_context["model"][0]["content"].startswith("<page_context")
-    assert auto_request.messages[2]["content"] == auto_page_context["model"][0]["content"]
+    assert auto_request.messages[3]["content"] == auto_page_context["model"][0]["content"]
 
     manual_compaction = client.post(
         f"/api/v1/agent/conversations/{compact_conversation_id}/compact"
@@ -2630,6 +2637,8 @@ def test_cumulative_token_usage_does_not_abort_a_turn(
         "pi.compaction-request",
         "pi.assistant",
         "pi.compaction",
+        # The waiting message follows the boundary whole.
+        "pi.user",
         "pi.assistant",
     ]
     compaction = next(

@@ -106,6 +106,9 @@ const FALLBACK_REASON_KEYS = {
   empty: "chat.boundary.fallbackEmpty",
   nothing_to_summarize: "chat.boundary.fallbackNothing",
   too_long: "chat.boundary.fallbackTooLong",
+  output_limit: "chat.boundary.fallbackOutputLimit",
+  content_filter: "chat.boundary.fallbackContentFilter",
+  refusal: "chat.boundary.fallbackRefusal",
   stopped: "chat.boundary.fallbackStopped",
 } as const;
 

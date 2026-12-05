@@ -398,6 +398,10 @@ class AgentRunModel(Base):
             name="status_valid",
         ),
         CheckConstraint(
+            "purpose IN ('message', 'compaction')",
+            name="purpose_valid",
+        ),
+        CheckConstraint(
             "prompt_tokens >= 0 AND completion_tokens >= 0 AND total_tokens >= 0 "
             "AND cached_tokens >= 0 AND api_calls >= 0",
             name="usage_non_negative",
@@ -444,6 +448,14 @@ class AgentRunModel(Base):
     conversation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     user_entry_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # ``message`` answers a person's message; ``compaction`` is a manual
+    # compaction run, which Retry never re-runs.
+    purpose: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="message",
+        server_default="message",
+    )
     status: Mapped[str] = mapped_column(
         String(16),
         nullable=False,

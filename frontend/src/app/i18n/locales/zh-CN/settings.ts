@@ -88,7 +88,7 @@ export const settings = {
     groupCompactionSlot: "分组 04",
     groupCompactionTitle: "压缩细节",
     groupCompactionDescription:
-      "较旧的轮次被折叠收起时，摘要器会保留多少内容。",
+      "较旧的轮次被折叠收起时，你的馆员给自己写的交接笔记会保留多少内容。",
     fieldContextWindowLabel: "模型上下文窗口",
     fieldContextWindowUnit: "token",
     fieldContextWindowHint:

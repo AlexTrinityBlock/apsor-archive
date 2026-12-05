@@ -1358,12 +1358,17 @@ export const useClearAgentConversation = <TError = HTTPValidationError,
 }
 
 /**
- * Append a deterministic compaction boundary to the active context.
+ * Ask the agent to compact its context now.
+ *
+ * The agent writes its own handoff note in a compaction run of its own
+ * (without a model or anything to summarize, the boundary is built by code).
+ * Browsers send ``Accept: text/event-stream`` and receive the run as a
+ * stream, like a message turn; other clients receive the new boundary.
  * @summary Compact Conversation
  */
-export const compactAgentConversation = async (conversationId: number, options?: Parameters<typeof apiFetch>[1]): Promise<AgentEntrySchema> => {
+export const compactAgentConversation = async (conversationId: number, options?: Parameters<typeof apiFetch>[1]): Promise<AgentEntrySchema | string> => {
 
-  return apiFetch<AgentEntrySchema>(getCompactAgentConversationUrl(conversationId),
+  return apiFetch<AgentEntrySchema | string>(getCompactAgentConversationUrl(conversationId),
   {
     ...options,
     method: 'POST'

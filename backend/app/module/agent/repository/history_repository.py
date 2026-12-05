@@ -44,12 +44,17 @@ def _outside_compaction_turn() -> ColumnElement[bool]:
     """Leave out the replies of a compaction turn (the agent writing to itself).
 
     They carry ``data.compaction_run_id``; their note is searchable through the
-    compaction boundary, which carries the same key and is kept. A NULL or
-    non-object ``data`` keeps the row.
+    compaction boundary, which carries the same key and is kept. A copy a
+    compaction carried past its boundary (``data.carried_from_entry_id``) is
+    left out too: its original is found instead. A NULL or non-object
+    ``data`` keeps the row.
     """
-    return or_(
-        AgentEntryModel.kind == KIND_COMPACTION,
-        func.coalesce(AgentEntryModel.data["compaction_run_id"].astext, "") == "",
+    return and_(
+        or_(
+            AgentEntryModel.kind == KIND_COMPACTION,
+            func.coalesce(AgentEntryModel.data["compaction_run_id"].astext, "") == "",
+        ),
+        func.coalesce(AgentEntryModel.data["carried_from_entry_id"].astext, "") == "",
     )
 
 

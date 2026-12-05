@@ -264,7 +264,7 @@ test("a compaction turn becomes one item grouped by its run id", () => {
   expect(entryOf(timeline[2]).id).toBe(5);
 });
 
-test("a fell-back or stopped compaction turn is failed with its reason", () => {
+test("a fell-back compaction turn is failed with its reason", () => {
   const fellBack = buildTimeline([
     inRun(request(1), "run-b"),
     inRun(boundary(2, "pi.compaction"), "run-b", {
@@ -280,15 +280,92 @@ test("a fell-back or stopped compaction turn is failed with its reason", () => {
   expect(failed.state).toBe("failed");
   expect(failed.fallbackReason).toBe("timeout");
   expect(failed.handoff).toBeNull();
+});
 
-  const stopped = buildTimeline([inRun(request(3), "run-c")]);
-  const card = stopped[0];
-  if (card.kind !== "compaction") {
+/** The compaction card of a one-item timeline; fails for any other shape. */
+function onlyCompaction(items: readonly TimelineItem[]) {
+  const card = items.find((item) => item.kind === "compaction");
+  if (card === undefined || card.kind !== "compaction") {
     throw new Error("expected the compaction card");
   }
-  expect(card.boundary).toBeNull();
-  expect(card.state).toBe("failed");
-  expect(card.fallbackReason).toBe("stopped");
+  return card;
+}
+
+test("a turn without a boundary takes its state from its run's stored status", () => {
+  // `request()` entries carry by_run_id 1.
+  const turn = [
+    inRun(request(3), "run-c"),
+    inRun(assistant(4, "", [{ id: "call-n", name: "text_edit" }]), "run-c"),
+    inRun(toolResult(5, "call-n"), "run-c"),
+  ];
+  const running = onlyCompaction(buildTimeline(turn, { "1": "running" }));
+  expect(running.boundary).toBeNull();
+  expect(running.state).toBe("running");
+  expect(running.fallbackReason).toBeNull();
+
+  expect(onlyCompaction(buildTimeline(turn, { "1": "cancelled" })).state).toBe(
+    "stopped",
+  );
+  expect(onlyCompaction(buildTimeline(turn, { "1": "failed" })).state).toBe(
+    "ended",
+  );
+  // A reload that knows nothing about the run never claims the person stopped it.
+  const unknown = onlyCompaction(buildTimeline(turn));
+  expect(unknown.state).toBe("ended");
+  expect(unknown.fallbackReason).toBeNull();
+});
+
+test("a boundary decides the state even while the run is still going", () => {
+  const card = onlyCompaction(
+    buildTimeline(
+      [
+        inRun(request(1), "run-d"),
+        inRun(boundary(2, "pi.compaction"), "run-d", {
+          compaction_status: "agent_summary",
+        }),
+      ],
+      { "1": "running" },
+    ),
+  );
+  expect(card.state).toBe("done");
+});
+
+test("carried copies of a waiting message and its page context are hidden", () => {
+  const user: AgentEntrySchema = {
+    ...boundary(1, "pi.reset"),
+    kind: "pi.user",
+    data: {},
+    model: [{ role: "user", content: "What did Mira play?" }],
+  };
+  const page: AgentEntrySchema = {
+    ...boundary(2, "pi.reset"),
+    kind: "pi.page-context",
+    data: { key: "library" },
+  };
+  const timeline = buildTimeline([
+    user,
+    page,
+    inRun(request(3), "run-e", { auto: true }),
+    inRun(boundary(4, "pi.compaction"), "run-e", {
+      compaction_status: "agent_summary",
+    }),
+    { ...user, id: 5, commit_seq: 5, data: { carried_from_entry_id: 1 } },
+    { ...page, id: 6, commit_seq: 6, data: { key: "library", carried_from_entry_id: 2 } },
+    assistant(7, "She played the nocturne."),
+  ]);
+  expect(timeline.map((item) => item.kind)).toEqual([
+    "entry",
+    "entry",
+    "compaction",
+    "assistant",
+  ]);
+  expect(entryOf(timeline[0]).id).toBe(1);
+  expect(entryOf(timeline[1]).id).toBe(2);
+  const answer = timeline[3];
+  if (answer.kind !== "assistant") {
+    throw new Error("expected the answer");
+  }
+  expect(answer.entry.id).toBe(7);
 });
 
 test("an older compaction without a run id keeps its own boundary card", () => {
