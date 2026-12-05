@@ -224,6 +224,17 @@ class FileIngestJobModel(Base):
     # inserts its staged row with exactly this id, so ``read_file`` works on
     # it from the moment ``text_edit`` returns and keeps working afterwards.
     target_file_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # The file index profile key (``file_index_domain.profile_key``) captured
+    # at enqueue time. The worker chunks with exactly this shape, and a reader
+    # of the reserved id before indexing uses it too, so the chunk numbers
+    # shown before indexing are the numbers stored. NULL (older jobs) means
+    # the profile active when the worker runs.
+    chunk_profile: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    # A fresh token per claim: the lease fence. Every write of a running
+    # attempt (progress, staged rows, publication, failure) requires the job
+    # to still carry its own token, so a worker that lost its lease to a
+    # recovery and a second claim can no longer change the job or its file.
+    attempt_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
     source_file_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     source_kind: Mapped[str] = mapped_column(String(16), nullable=False)
     # Set only on re-ingest jobs (see ``REINGEST_MODES``).

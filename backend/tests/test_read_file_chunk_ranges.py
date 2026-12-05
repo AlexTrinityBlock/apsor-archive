@@ -1,18 +1,23 @@
-"""read_file chunk ranges and reading the latest text of a file.
+"""read_file chunk ranges, verbatim text, and reserved text-job file ids.
 
 Every read_file chunk window, page window, and grep hit states its chunk number
-out of the file's total and its character range in the file's text, plus the
-text's length. A file whose latest text the index does not hold yet (a text
-job still queued, for example right after ``text_edit``) is chunked on the fly
-by the indexer's own rules, so its numbering is the one indexing later stores.
-Files indexed before ranges were recorded read exactly as before, with ranges
-derived from their stored chunks.
+out of the file's total and its character range. For a plain-text file the
+range indexes the decoded stored original and the text shown is exactly that
+slice (``verbatim``), so it can be copied into ``text_edit`` as ``old_str``.
+An id always reads its own version; the id a text job reserves (``text_edit``
+returns it at once) reads the job's text chunked on the fly with the profile
+the job recorded, so its numbering is the one indexing later stores. The job
+lease is fenced so a retry or a stale worker never deletes or republishes a
+version another run owns. Files indexed before ranges were recorded read their
+stored chunks until the background backfill records the ranges.
 """
 
 import asyncio
+import html
 import random
+import re
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any
@@ -20,10 +25,20 @@ from typing import Any
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
+from app.infrastructure.database.session import maintenance_session, user_session
 from app.module.agent.domain.tool_catalog import TOOLS_VERSION, tool_definitions
+from app.module.agent.domain.xml_domain import cdata_text
 from app.module.agent.service.tool_registry import AgentToolRegistry, chunk_position
-from app.module.knowledge.dependencies import build_file_service, build_text_edit_service
-from app.module.knowledge.domain.chunk_range_domain import derive_char_ranges, grep_drafts
+from app.module.knowledge.dependencies import (
+    build_chunk_range_backfill,
+    build_file_service,
+    build_text_edit_service,
+)
+from app.module.knowledge.domain.chunk_range_domain import (
+    derive_char_ranges,
+    grep_drafts,
+    verbatim_snippet,
+)
 from app.module.knowledge.domain.chunking_domain import (
     CHARS,
     TOKENS,
@@ -31,8 +46,13 @@ from app.module.knowledge.domain.chunking_domain import (
     _split_long_unit,
     chunk_char_spans,
     chunk_text,
-    normalize_document_text,
+    locate_chunks,
 )
+from app.module.knowledge.exception.domain_error import (
+    FileRecordNotFoundError,
+    TextEditNoMatchError,
+)
+from app.module.knowledge.repository.ingest_job_repository import IngestJobRepository
 from app.module.knowledge.schema.file_schema import (
     ChunkGrepHitSchema,
     ChunkSchema,
@@ -59,19 +79,32 @@ def _sentences(count: int, word: str = "ledger") -> str:
 # --- the pure ranges --------------------------------------------------------------------
 
 
-def test_every_chunk_knows_its_range_in_the_normalized_text() -> None:
-    source = "  " + _sentences(120) + "\n\nA second paragraph.\r\nWith a CRLF line.  "
+def test_every_chunk_knows_its_range_in_the_original_text() -> None:
+    source = (
+        "  \x00" + _sentences(120) + "\r\n\r\nA second paragraph.\r\nWith a CRLF line.\rEnd.  "
+    )
     for unit, size, overlap in (("chars", 600, 80), ("chars", 400, 0), ("tokens", 120, 20)):
         drafts = chunk_text(source, size=size, overlap=overlap, unit=unit)  # type: ignore[arg-type]
-        normalized = normalize_document_text(source)
         assert len(drafts) > 3
         for draft in drafts:
             assert draft.char_start is not None and draft.char_end is not None
-            covered = normalized[draft.char_start : draft.char_end]
+            covered = source[draft.char_start : draft.char_end].replace("\x00", "")
             assert _compact(covered) == _compact(draft.content)
         starts = [draft.char_start for draft in drafts]
-        assert starts == sorted(set(starts)) and starts[0] == 0
-        assert drafts[-1].char_end == len(normalized)
+        # Offsets index the text as given: the leading spaces and NUL count.
+        assert starts == sorted(set(starts)) and starts[0] == 3
+        assert drafts[-1].char_end == len(source.rstrip())
+        assert source[drafts[-1].char_end - 4 : drafts[-1].char_end] == "End."
+
+
+def test_repetitive_text_is_placed_exactly() -> None:
+    source = ("abab " * 400 + "\n") * 3
+    drafts = chunk_text(source, size=300, overlap=60, unit="chars")
+    stride = [(draft.char_start, draft.char_end) for draft in drafts]
+    for draft in drafts:
+        assert _compact(source[draft.char_start : draft.char_end]) == _compact(draft.content)
+    # Every chunk starts later than the one before: no two land on one place.
+    assert [start for start, _end in stride] == sorted({start for start, _end in stride})
 
 
 def test_a_single_300kb_line_is_chunked_by_size() -> None:
@@ -90,16 +123,37 @@ def test_a_single_300kb_line_is_chunked_by_size() -> None:
 def test_ranges_derived_from_stored_chunks_are_deterministic() -> None:
     drafts = chunk_text(_sentences(80), size=500, overlap=60, unit="chars")
     contents = [(draft.index, draft.content) for draft in drafts]
-    ranges, total = derive_char_ranges(contents, "chars:500:60:v1")
+    expected = {draft.index: (draft.char_start, draft.char_end) for draft in drafts}
+    ranges = derive_char_ranges(contents, "chars:500:60:v1")
     # Sentences are joined by single spaces, which the chunks keep as single
     # line breaks, so the rebuilt text has the original coordinates.
-    assert ranges == {draft.index: (draft.char_start, draft.char_end) for draft in drafts}
-    assert total == drafts[-1].char_end
-    assert derive_char_ranges(contents, "chars:500:60:v1") == (ranges, total)
+    assert ranges == expected
+    assert derive_char_ranges(contents, "chars:500:60:v1") == ranges
     # Without a recognised profile the overlap is found by matching.
-    assert derive_char_ranges(contents, None)[0] == ranges
-    assert derive_char_ranges([], None) == ({}, None)
+    assert derive_char_ranges(contents, None) == ranges
+    assert derive_char_ranges([], None) == {}
     assert chunk_char_spans("", ["missing"]) == [None]
+    # Placed in a raw original, the ranges index that original.
+    raw = "\r\n  " + _sentences(80).replace(". ", ".\r\n")
+    raw_drafts = chunk_text(raw, size=500, overlap=60, unit="chars")
+    located = derive_char_ranges(
+        [(draft.index, draft.content) for draft in raw_drafts],
+        "chars:500:60:v1",
+        original=raw,
+    )
+    assert located == {draft.index: (draft.char_start, draft.char_end) for draft in raw_drafts}
+    assert locate_chunks(raw, ["not in it at all"]) == [None]
+
+
+def test_verbatim_snippet_is_an_exact_window() -> None:
+    original = "head  <b>x</b> &  " + "y" * 300 + "  The PLUM   tree & <i>more</i>" + "z" * 300
+    start = original.index("The PLUM") - 40
+    snippet, first, last = verbatim_snippet(original, start, len(original), ["plum"], 60)
+    assert snippet == original[first:last] and last - first == 60
+    assert "PLUM   tree" in snippet
+    # CDATA keeps it unescaped; a literal ]]> is split across two sections.
+    assert cdata_text("a<b>&c") == "<![CDATA[a<b>&c]]>"
+    assert cdata_text("x]]>y") == "<![CDATA[x]]]]><![CDATA[>y]]>"
 
 
 def test_grep_on_drafts_is_literal_and_case_insensitive() -> None:
@@ -124,7 +178,8 @@ def test_read_file_description_mentions_ranges_and_latest_text() -> None:
         if item["function"]["name"] == "read_file"
     )
     assert "chunk 3/12 · chars 4,001–6,000 of 23,456" in description
-    assert "latest text" in description and "text_edit" in description
+    assert 'verbatim="true"' in description and "CDATA" in description
+    assert "text_edit" in description and "its own version" in description
     assert 'indexed="false"' in description
 
 
@@ -345,10 +400,20 @@ def test_files_indexed_before_ranges_read_unchanged(
             {"id": file_id},
         )
     first, after = _all_chunks(client, file_id)
-    # Same chunks, numbers, and contents; the ranges are derived from them.
-    assert first["indexed"] is True
-    assert _shape(after) == _shape(before)
-    assert first["total_chars"] == before[-1]["char_end"]
+    # Same chunks and numbers; no range is rebuilt on the request path, and
+    # the stored chunk text is shown until the backfill records the ranges.
+    assert first["indexed"] is True and first["total_chars"] is None
+    assert first["verbatim"] is False
+    assert [item["chunk"] for item in after] == [item["chunk"] for item in before]
+    assert all(item["char_start"] is None for item in after)
+
+    state = client.app.state
+    backfill = build_chunk_range_backfill(state, state.db)
+    assert client.portal is not None
+    assert client.portal.call(backfill.drain) == len(before)
+    assert client.portal.call(backfill.drain) == 0  # idempotent
+    first, filled = _all_chunks(client, file_id)
+    assert _shape(filled) == _shape(before) and first["verbatim"] is True
     plain = client.get(
         "/api/v1/tools/read_file", params={"file_id": file_id, "chunk": 2, "chunk_range": 0}
     )
@@ -366,18 +431,22 @@ def test_a_queued_text_job_is_read_now_with_the_indexers_numbering(
         "/api/v1/files/text/async", json={"path": "/Notes/plan.md", "content": new_text}
     )
     assert queued.status_code == 202, queued.text
+    reserved = int(queued.json()["target_file_id"])
+    assert reserved != old_id
 
-    # Before the worker runs, the current id reads the queued text.
-    live_first, live = _all_chunks(client, old_id)
+    # The current id keeps reading its own text; citations to it stay valid.
+    old_first, old_rows = _all_chunks(client, old_id)
+    assert old_first["indexed"] is True and "first draft" in old_rows[0]["content"]
+    # Before the worker runs, the reserved id reads the queued text.
+    live_first, live = _all_chunks(client, reserved)
     assert live_first["indexed"] is False and live_first["total_chunks"] > 3
+    assert live_first["verbatim"] is True
     assert live_first["total_chars"] == len(new_text)
     assert "first draft" not in " ".join(item["content"] for item in live)
-    row = client.get(f"/api/v1/files/{old_id}")  # the row itself is unchanged
-    assert row.json()["is_current"] is True
 
     _run_worker(client)
     new_id = _current_id(client, "/Notes/plan.md")
-    assert new_id != old_id
+    assert new_id == reserved
     indexed_first, indexed = _all_chunks(client, new_id)
     assert indexed_first["indexed"] is True
     assert indexed_first["total_chunks"] == live_first["total_chunks"]
@@ -436,25 +505,33 @@ def test_read_file_right_after_text_edit_sees_the_new_text(
     assert client.portal is not None
     result = client.portal.call(writer.edit, "/Art/shapes.svg", "<svg></svg>", svg)
     assert result.status == "indexing" and result.previous_file_id == old_id
+    reserved = result.file_id
+    assert reserved is not None and reserved != old_id
 
-    window = _agent_read(client, root_account, {"file_id": old_id, "chunk": 1, "chunk_range": 0})
+    window = _agent_read(
+        client, root_account, {"file_id": reserved, "chunk": 1, "chunk_range": 0}
+    )
     assert window.status == "ok", window.content
-    assert 'indexed="false"' in window.content
+    assert 'indexed="false"' in window.content and 'verbatim="true"' in window.content
     total = window.data["total_chunks"]
     assert total > 100 and window.data["total_chars"] == len(svg)
     assert f'range="chunk 1/{total} · chars 1–' in window.content
-    assert "<rect x=" in window.content.replace("&lt;", "<")
+    # The SVG is shown as written: unescaped, inside CDATA.
+    assert "<![CDATA[<svg><rect x=" in window.content
+    old = _agent_read(client, root_account, {"file_id": old_id, "chunk": 1, "chunk_range": 0})
+    assert "<rect" not in old.content
 
-    tail = _agent_read(client, root_account, {"file_id": old_id, "grep": 'id="quince"'})
+    tail = _agent_read(client, root_account, {"file_id": reserved, "grep": 'id="quince"'})
     assert tail.status == "ok", tail.content
     assert tail.data["matches"], tail.content
     hit = tail.data["matches"][0]
     assert hit["chunk"] >= total - 2 and hit["char_end"] is not None
     assert f"of {len(svg):,}" in tail.content
 
-    live_first, live = _all_chunks(client, old_id)
+    live_first, live = _all_chunks(client, reserved)
     _run_worker(client)
     new_id = _current_id(client, "/Art/shapes.svg")
+    assert new_id == reserved
     indexed_first, indexed = _all_chunks(client, new_id)
     assert indexed_first["indexed"] is True and live_first["indexed"] is False
     assert _shape(indexed) == _shape(live)
@@ -501,7 +578,7 @@ def test_live_chunks_use_the_active_profile(client: TestClient) -> None:
         json={"path": "/Notes/profile.md", "content": content + " "},
     )
     assert queued.status_code == 202, queued.text
-    live_first, live = _all_chunks(client, file_id)
+    live_first, live = _all_chunks(client, int(queued.json()["target_file_id"]))
     assert live_first["indexed"] is False
     assert _shape(live) == _shape(stored)
     # Neighbouring ranges overlap (or touch); they never leave a gap.
@@ -626,3 +703,316 @@ def test_a_reserved_id_is_private_to_its_account(
     response = other.client.get(f"/api/v1/files/{result.file_id}/chunks/1")
     assert response.status_code == 404
     assert response.json()["error"] == "file_not_found"
+
+
+# --- verbatim text that text_edit accepts -------------------------------------------------
+
+
+def _element_text(content: str, name: str) -> list[str]:
+    """The text of every ``<name ...>`` element, CDATA joined, entities decoded."""
+    bodies = re.findall(rf"<{name}\b[^>]*>(.*?)</{name}>", content, re.DOTALL)
+    texts: list[str] = []
+    for body in bodies:
+        if body.startswith("<![CDATA["):
+            texts.append("".join(re.findall(r"<!\[CDATA\[(.*?)\]\]>", body, re.DOTALL)))
+        else:
+            texts.append(html.unescape(body))
+    return texts
+
+
+def test_text_copied_from_read_file_and_grep_works_as_old_str(
+    client: TestClient,
+    root_account: UserClient,
+) -> None:
+    long_line = "".join(
+        f"w{number:04d}" + ("   " if number % 7 == 0 else " ") for number in range(1_400)
+    )
+    content = (
+        "# Notes\r\n\r\n"
+        "  indented   line with  <b>bold</b> & more ]]> tail\n"
+        + long_line
+        + "\n"
+        + _sentences(60, "quarry")
+    )
+    created = create_text(client, "/Notes/verbatim.md", content)
+    file_id = int(created["id"])  # type: ignore[call-overload]
+    window = _agent_read(client, root_account, {"file_id": file_id, "chunk": 1, "chunk_range": 2})
+    assert window.status == "ok", window.content
+    assert 'verbatim="true"' in window.content
+    bodies = _element_text(window.content, "chunk")
+    assert len(bodies) == len(window.data["chunks"]) >= 2
+    for body, item in zip(bodies, window.data["chunks"], strict=True):
+        assert body == content[item["char_start"] : item["char_end"]]
+    # The long single line spans chunks; its double spaces survive.
+    assert "w0007   w0008" in "".join(bodies)
+    # The old cleaned chunk text would not have matched.
+    assert "<b>bold</b> & more ]]> tail" in bodies[0]
+
+    writer = _indexing_writer(client, root_account)
+    assert client.portal is not None
+    second = bodies[1]
+    edited = client.portal.call(writer.edit, "/Notes/verbatim.md", second, second + "!")
+    assert edited.status == "indexing"
+    _run_worker(client)
+
+    current = _current_id(client, "/Notes/verbatim.md")
+    grep = _agent_read(client, root_account, {"file_id": current, "grep": "<b>bold</b>"})
+    assert grep.status == "ok", grep.content
+    snippets = _element_text(grep.content, "snippet")
+    assert snippets and "<b>bold</b> & more ]]>" in snippets[0]
+    hit = grep.data["matches"][0]
+    assert hit["snippet_char_start"] is not None
+    edited = client.portal.call(writer.edit, "/Notes/verbatim.md", snippets[0], "replaced")
+    assert edited.status == "indexing"
+    _run_worker(client)
+
+    # The whitespace-collapsed text the index keeps is not the file's text.
+    try:
+        client.portal.call(writer.edit, "/Notes/verbatim.md", "w0007 w0008", "x")
+    except TextEditNoMatchError:
+        pass
+    else:  # pragma: no cover - the assertion below explains the failure
+        raise AssertionError("collapsed whitespace must not match the stored file")
+
+
+# --- the reserved id and the lease fence ---------------------------------------------------
+
+
+def _enqueue(client: TestClient, path: str, content: str) -> tuple[int, int]:
+    queued = client.post("/api/v1/files/text/async", json={"path": path, "content": content})
+    assert queued.status_code == 202, queued.text
+    body = queued.json()
+    return int(body["id"]), int(body["target_file_id"])
+
+
+def _job(client: TestClient, job_id: int) -> dict[str, Any]:
+    response = client.get(f"/api/v1/files/ingest-jobs/{job_id}")
+    assert response.status_code == 200, response.text
+    return response.json()  # type: ignore[no-any-return]
+
+
+def _file_row(owner_engine: Engine, file_id: int) -> Any:
+    with owner_engine.begin() as connection:
+        return connection.execute(
+            text("SELECT is_current, staging_token FROM file WHERE id = :id"), {"id": file_id}
+        ).one_or_none()
+
+
+def _chunk_count(owner_engine: Engine, file_id: int) -> int:
+    with owner_engine.begin() as connection:
+        return int(
+            connection.execute(
+                text("SELECT count(*) FROM chunk WHERE source_kind = 'file' AND source_id = :id"),
+                {"id": file_id},
+            ).scalar_one()
+        )
+
+
+def test_a_lost_lease_cannot_touch_the_run_that_replaced_it(
+    client: TestClient,
+    owner_engine: Engine,
+) -> None:
+    content = _sentences(90, "lantern")
+    job_id, reserved = _enqueue(client, "/Notes/lease.md", content)
+    state = client.app.state
+    worker = state.ingest_worker
+    assert client.portal is not None
+
+    async def claim_first() -> tuple[str, int, Any]:
+        async with maintenance_session(worker.session_factory) as session:
+            job = await IngestJobRepository(session).claim(job_id)
+            assert job is not None and job.attempt_token is not None
+            return job.attempt_token, job.user_id, job
+
+    token_a, user_id, job = client.portal.call(claim_first)
+
+    async def stage_first() -> None:
+        # Attempt A stages its version under the reserved id, then stalls.
+        async with user_session(worker.session_factory, user_id, "user") as session:
+            files = await build_file_service(state, session, user_id=user_id)
+            await files._ingest(
+                path=job.path,
+                original=None,
+                size_bytes=job.size_bytes,
+                content_hash="0" * 64,
+                text=content,
+                mime_type=job.mime_type,
+                storage_key=job.storage_key,
+                storage_backend=job.storage_backend,
+                occurred_at=None,
+                publish=False,
+                file_id=reserved,
+                chunk_profile=job.chunk_profile,
+                staging_token=token_a,
+            )
+
+    client.portal.call(stage_first)
+    assert _file_row(owner_engine, reserved) == (False, token_a)
+
+    async def recover() -> None:
+        async with maintenance_session(worker.session_factory) as session:
+            requeued = await IngestJobRepository(session).requeue_one(
+                job_id, stale_before=datetime.now(UTC) + timedelta(hours=1)
+            )
+            assert requeued is not None and requeued.attempt_token == token_a
+
+    client.portal.call(recover)
+    # Attempt B replaces A's never-published row under the same id.
+    client.portal.call(worker.process_job, job_id)
+    finished = _job(client, job_id)
+    assert finished["status"] == "ready" and finished["file_id"] == reserved
+    assert _file_row(owner_engine, reserved) == (True, None)
+    total = _chunks(client, reserved, 1, 0)["total_chunks"]
+    assert _chunk_count(owner_engine, reserved) == total
+
+    async def stale_attempt() -> None:
+        async with user_session(worker.session_factory, user_id, "user") as session:
+            files = await build_file_service(state, session, user_id=user_id)
+            try:
+                await files.publish_pending(reserved, staging_token=token_a)
+            except FileRecordNotFoundError:
+                pass
+            else:  # pragma: no cover
+                raise AssertionError("a stale attempt published another run's row")
+            assert await files.discard_pending(reserved, staging_token=token_a) is False
+        late = await worker.update_job(job_id, user_id, attempt_token=token_a, status="failed")
+        assert late is None
+        await worker._fail(
+            job_id,
+            user_id,
+            RuntimeError("late failure"),
+            worker._runtime(),
+            reserved,
+            attempt_token=token_a,
+        )
+
+    client.portal.call(stale_attempt)
+    assert _job(client, job_id)["status"] == "ready"
+    assert _file_row(owner_engine, reserved) == (True, None)
+
+
+def test_a_retry_after_publication_never_republishes(
+    client: TestClient,
+    owner_engine: Engine,
+) -> None:
+    job_id, reserved = _enqueue(client, "/Notes/retry.md", _sentences(40, "orchard"))
+    _run_worker(client)
+    assert _job(client, job_id)["status"] == "ready"
+
+    def fail_after_commit() -> None:
+        with owner_engine.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE file_ingest_job SET status = 'failed', error_code = 'late', "
+                    "file_id = NULL WHERE id = :id"
+                ),
+                {"id": job_id},
+            )
+
+    def versions() -> int:
+        with owner_engine.begin() as connection:
+            return int(
+                connection.execute(
+                    text("SELECT count(*) FROM file WHERE raw_file_path = '/Notes/retry.md'")
+                ).scalar_one()
+            )
+
+    # Published, then marked failed: the retry finds the version and is done.
+    fail_after_commit()
+    assert client.post(f"/api/v1/files/ingest-jobs/{job_id}/retry").status_code == 202
+    _run_worker(client)
+    retried = _job(client, job_id)
+    assert retried["status"] == "ready" and retried["file_id"] == reserved
+    assert versions() == 1 and _current_id(client, "/Notes/retry.md") == reserved
+
+    # A newer version arrives; a user retry of the old job keeps it current.
+    newer = create_text(client, "/Notes/retry.md", "A newer version of the notes.")
+    fail_after_commit()
+    assert client.post(f"/api/v1/files/ingest-jobs/{job_id}/retry").status_code == 202
+    _run_worker(client)
+    again = _job(client, job_id)
+    assert again["status"] == "ready" and again["file_id"] == reserved
+    assert _current_id(client, "/Notes/retry.md") == int(newer["id"])  # type: ignore[call-overload]
+    assert versions() == 2
+    assert _file_row(owner_engine, reserved) == (False, None)  # kept, not deleted
+    assert "orchard" in _chunks(client, reserved, 1, 0)["chunks"][0]["content"]
+
+
+def test_a_failed_writes_reserved_id_says_the_write_failed(
+    client: TestClient,
+    root_account: UserClient,
+    owner_engine: Engine,
+) -> None:
+    job_id, reserved = _enqueue(client, "/Notes/failed.md", _sentences(20))
+    with owner_engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE file_ingest_job SET status = 'failed', error_code = 'embedding_failed' "
+                "WHERE id = :id"
+            ),
+            {"id": job_id},
+        )
+    response = client.get(f"/api/v1/files/{reserved}/chunks/1")
+    assert response.status_code == 404 and response.json()["error"] == "file_not_found"
+    assert "failed" in response.json()["detail"]
+    assert "/Notes/failed.md" in response.json()["detail"]
+    agent = _agent_read(client, root_account, {"file_id": reserved, "chunk": 1})
+    assert agent.status != "ok" and "failed" in agent.content
+
+
+def test_the_reserved_id_uses_the_profile_recorded_at_enqueue(
+    client: TestClient,
+    root_account: UserClient,
+    owner_engine: Engine,
+) -> None:
+    content = _sentences(120, "willow")
+    _job_id, reserved = _enqueue(client, "/Notes/snapshot.md", content)
+    with owner_engine.begin() as connection:
+        recorded = connection.execute(
+            text("SELECT chunk_profile FROM file_ingest_job WHERE target_file_id = :id"),
+            {"id": reserved},
+        ).scalar_one()
+        # The global profile changes after the job was enqueued.
+        connection.execute(
+            text(
+                "UPDATE file_index_config SET chunk_unit = 'chars', chunk_size = 300, "
+                "chunk_overlap = 30"
+            )
+        )
+    assert recorded is not None and not recorded.startswith("chars:300:")
+    live_first, live = _all_chunks(client, reserved)
+    assert live_first["indexed"] is False
+    _run_worker(client)
+    stored_first, stored = _all_chunks(client, reserved)
+    assert stored_first["indexed"] is True
+    assert stored_first["total_chunks"] == live_first["total_chunks"]
+    assert _shape(stored) == _shape(live)
+    with owner_engine.begin() as connection:
+        profile = connection.execute(
+            text("SELECT chunk_profile FROM file WHERE id = :id"), {"id": reserved}
+        ).scalar_one()
+    assert profile == recorded
+
+    # The per-file chunk ceiling applies to live chunking too.
+    _other_job, limited = _enqueue(client, "/Notes/limited.md", content)
+    state = client.app.state
+
+    @asynccontextmanager
+    async def scope() -> Any:
+        async with state.db.user_session(root_account.user_id, root_account.role) as session:
+            files = await build_file_service(state, session, user_id=root_account.user_id)
+            files.max_chunks = 2
+            yield SimpleNamespace(file_service=files)
+
+    async def run() -> Any:
+        return await AgentToolRegistry(scope).execute(
+            "read_file",
+            {"file_id": limited, "chunk": 1},
+            call_id="call-1",
+            max_chars=60_000,
+            tools_version=TOOLS_VERSION,
+        )
+
+    assert client.portal is not None
+    refused = client.portal.call(run)
+    assert refused.status != "ok" and "chunk" in refused.content

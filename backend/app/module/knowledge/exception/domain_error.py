@@ -849,3 +849,32 @@ class FileVersionCleanedUpError(FileRecordNotFoundError):
 class StorageCleanupNoticeNotFoundError(KnowledgeError):
     def __init__(self, notice_id: int) -> None:
         super().__init__(f"Cleanup notice {notice_id} was not found.")
+
+
+class ReservedFileWriteFailedError(FileRecordNotFoundError):
+    """A file id a text job reserved, whose write failed before it was published."""
+
+    def __init__(self, file_id: int, path: str, error_code: str | None) -> None:
+        super().__init__(file_id)
+        reason = f" ({error_code})" if error_code else ""
+        self.args = (
+            f"File {file_id} does not exist: the write to {path} that reserved this id "
+            f"failed{reason}, so nothing was saved under it. Read the path's current "
+            "file or write it again.",
+        )
+
+
+class ReservedFileAlreadyPublishedError(KnowledgeError):
+    """A retried text job whose reserved id an earlier attempt already published."""
+
+    def __init__(self, file_id: int) -> None:
+        super().__init__(f"File {file_id} was already published by an earlier attempt.")
+        self.file_id = file_id
+
+
+class IngestLeaseLostError(KnowledgeError):
+    """A worker attempt whose job lease was recovered and given to another attempt."""
+
+    def __init__(self, job_id: int) -> None:
+        super().__init__(f"Ingestion job {job_id} is no longer held by this attempt.")
+        self.job_id = job_id

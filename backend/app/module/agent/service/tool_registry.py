@@ -86,8 +86,10 @@ from app.module.agent.domain.tool_image_domain import (
 from app.module.agent.domain.web_source_domain import ephemeral_refs, web_ref
 from app.module.agent.domain.xml_domain import (
     attributes,
+    cdata_text,
     clip,
     clip_markup,
+    clipped_cdata,
     clipped_text,
     xml_text,
 )
@@ -130,6 +132,7 @@ from app.module.knowledge.exception.domain_error import (
     TextEditNoMatchError,
 )
 from app.module.knowledge.schema.file_schema import (
+    ChunkGrepHitSchema,
     ChunkSchema,
     FileCardPreviewSchema,
     FilePageLocationSchema,
@@ -975,8 +978,9 @@ async def _read_file(
         except FileRecordNotFoundError:
             if data.get("indexed") is not False:
                 raise
-            # A reserved id whose version the worker has not created yet: the
-            # text is read, the card follows once the file exists.
+            # A reserved id whose version the worker has not published yet:
+            # the text is read, the card follows once the version exists, so
+            # the card never shows another version than the text returned.
             return content + _empty("not_shown_to_user", {"reason": "indexing"}), data, None
     if file.deleted_at is not None:
         return content + _empty("not_shown_to_user", {"reason": "deleted"}), data, None
@@ -984,7 +988,10 @@ async def _read_file(
         # The page's first chunk, which the window opened on.
         chunk: int | None = int(data["chunk_start"])
     else:
-        chunk = args.chunk if args.grep is None and args.chunk <= file.total_chunks else None
+        # The total the returned text used (a text file without stored
+        # chunks is chunked on the fly), so the card opens on that chunk.
+        total = int(data.get("total_chunks", file.total_chunks))
+        chunk = args.chunk if args.grep is None and args.chunk <= total else None
     resource = _file_resource(
         file,
         chunk,
@@ -1058,7 +1065,11 @@ async def _read_file_body(
                 **(page_attributes(item.page_start, item.page_end) if pages else {}),
             },
         )
-        + clipped_text(item.content, FILE_CHUNK_LIMIT)
+        + (
+            clipped_cdata(item.content, FILE_CHUNK_LIMIT)
+            if result.verbatim
+            else clipped_text(item.content, FILE_CHUNK_LIMIT)
+        )
         + _close("chunk")
         for item in result.chunks
     ]
@@ -1076,9 +1087,10 @@ async def _read_file_body(
                 # Only a page read (archive-tools-v31) renders it.
                 "page": args.page,
                 **_unindexed_attribute(result.indexed),
+                **_verbatim_attribute(result.verbatim),
             },
         )
-        + _range_note(result.total_chunks, result.total_chars)
+        + _range_note(result.total_chunks, result.total_chars, verbatim=result.verbatim)
         + "".join(chunks)
         + _close("file")
     )
@@ -1089,6 +1101,7 @@ async def _read_file_body(
         "total_chunks": result.total_chunks,
         "total_chars": result.total_chars,
         "indexed": result.indexed,
+        "verbatim": result.verbatim,
         "chunk_start": result.chunk_start,
         "chunk_end": result.chunk_end,
         "page": args.page,
@@ -1140,12 +1153,29 @@ CHUNK_RANGE_NOTE = (
     "one before it, so their character ranges overlap. No text is duplicated or "
     "missing; the next unread text starts where the last range you read ends."
 )
+VERBATIM_NOTE = (
+    "verbatim=\"true\": each chunk and snippet is the exact text of the stored "
+    "file at its character range, with every space, line break, and character "
+    "as written; text containing <, &, or ]]> is wrapped in <![CDATA[ ... ]]> "
+    "(a literal ]]> is split across two sections), so copy what is between the "
+    "markers and it matches the file exactly, for example as text_edit old_str."
+)
 
 
-def _range_note(total_chunks: int, total_chars: int | None) -> str:
-    if total_chunks < 2 or total_chars is None:
+def _range_note(total_chunks: int, total_chars: int | None, *, verbatim: bool = False) -> str:
+    notes: list[str] = []
+    if total_chunks >= 2 and total_chars is not None:
+        notes.append(CHUNK_RANGE_NOTE)
+    if verbatim:
+        notes.append(VERBATIM_NOTE)
+    if not notes:
         return ""
-    return _open("range_note") + xml_text(CHUNK_RANGE_NOTE) + _close("range_note")
+    return _open("range_note") + xml_text(" ".join(notes)) + _close("range_note")
+
+
+def _verbatim_attribute(verbatim: bool) -> dict[str, str]:
+    """``verbatim="true"`` when the text shown is the stored original's exact slices."""
+    return {"verbatim": _xml_bool(True)} if verbatim else {}
 
 
 def _window_overlaps(chunks: Sequence[ChunkSchema]) -> dict[int, int]:
@@ -1160,6 +1190,13 @@ def _window_overlaps(chunks: Sequence[ChunkSchema]) -> dict[int, int]:
         ):
             overlaps[current.chunk] = previous.char_end - current.char_start
     return overlaps
+
+
+def _snippet_attributes(hit: ChunkGrepHitSchema) -> dict[str, str] | None:
+    """``chars="1,201–1,440"``: where a verbatim snippet was cut from the file."""
+    if hit.snippet_char_start is None or hit.snippet_char_end is None:
+        return None
+    return {"chars": f"{hit.snippet_char_start + 1:,}–{hit.snippet_char_end:,}"}
 
 
 def _unindexed_attribute(indexed: bool) -> dict[str, str]:
@@ -1308,8 +1345,8 @@ async def _grep_file(
             },
         )
         + "".join(_open("term") + xml_text(term) + _close("term") for term in hit.terms)
-        + _open("snippet")
-        + xml_text(hit.snippet)
+        + _open("snippet", _snippet_attributes(hit))
+        + (cdata_text(hit.snippet) if result.verbatim else xml_text(hit.snippet))
         + _close("snippet")
         + _close("match")
         for hit in result.matches
@@ -1334,9 +1371,10 @@ async def _grep_file(
                 "matches": len(result.matches),
                 "has_more": _xml_bool(result.has_more),
                 **_unindexed_attribute(result.indexed),
+                **_verbatim_attribute(result.verbatim),
             },
         )
-        + _range_note(result.total_chunks, result.total_chars)
+        + _range_note(result.total_chunks, result.total_chars, verbatim=result.verbatim)
         + body
         + _open("grep_hint")
         + xml_text(hint)
@@ -1350,6 +1388,7 @@ async def _grep_file(
         "total_chunks": result.total_chunks,
         "total_chars": result.total_chars,
         "indexed": result.indexed,
+        "verbatim": result.verbatim,
         "grep": result.query,
         "terms": result.terms,
         "has_more": result.has_more,
@@ -1359,6 +1398,8 @@ async def _grep_file(
                 "chunk": hit.chunk,
                 "char_start": hit.char_start,
                 "char_end": hit.char_end,
+                "snippet_char_start": hit.snippet_char_start,
+                "snippet_char_end": hit.snippet_char_end,
                 "match_count": hit.match_count,
                 "terms": hit.terms,
                 "excerpt": _excerpt(hit.snippet),

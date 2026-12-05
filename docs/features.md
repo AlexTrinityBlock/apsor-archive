@@ -239,32 +239,43 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
 Every `read_file` chunk window, page window, and grep match says where it is:
 each `<chunk>` and `<match>` carries a `range` such as
 `chunk 3/12 · chars 4,001–6,000 of 23,456`, the chunk's number out of the
-file's chunks and its characters in the file's text (1-based, inclusive), and
-the result header carries `total_chars`. Neighbouring chunks overlap (each
-repeats the end of the one before), so their ranges overlap; inside one window
-a chunk says by how many characters it overlaps the previous one, and a
-one-line `<range_note>` says that no text is duplicated or missing. New and
-re-indexed chunks store their range (`chunk.char_start` / `chunk.char_end`);
-for chunks indexed earlier it is derived from the file's own stored chunks, so
-their text and numbering read exactly as before.
+file's chunks and its characters (1-based, inclusive), and the result header
+carries `total_chars`. Neighbouring chunks overlap (each repeats the end of
+the one before), so their ranges overlap; inside one window a chunk says by
+how many characters it overlaps the previous one, and a one-line
+`<range_note>` says that no text is duplicated or missing.
 
-`read_file` always reads a file's latest text. When the index does not hold it
-yet, because an upload or text job for the file's path is still queued or
-running (for example right after `text_edit` returned `status="indexing"`) or a
-text file has no chunks, the text is chunked on the spot with the indexer's own
-rules and the active index profile (unit, size, and overlap), so the chunk
-numbers and ranges are the ones indexing will store. Such a result says
-`indexed="false"`. Chunking is by size, never by lines, so a single very long
-line of minified HTML, SVG, or JSON is read in chunks like any other text.
-Binary files without extracted text keep their earlier behaviour.
+For a plain-text file (txt, md, html, svg, json, csv, code, and the other text
+formats) the range is an offset into the decoded stored original, and the
+result is `verbatim="true"`: every chunk and every grep snippet is the exact
+slice of the original at its range, with every space, line break, and long
+line as written. Text containing `<`, `&`, or `]]>` is wrapped in
+`<![CDATA[ ... ]]>` instead of being escaped (a literal `]]>` is split across
+two sections), so text copied from a read or a grep snippet works as
+`text_edit` `old_str`. A grep snippet is a fixed-width window cut from the
+original around the first hit and names its own `chars`. The index keeps its
+cleaned chunk text for embeddings and search. PDF, DOCX, PPTX, spreadsheets,
+and images keep showing their extracted text. Chunks indexed before ranges
+were recorded show only their numbers and stored text until the worker's
+background backfill records their ranges once (a plain-text file's chunks are
+located in its original); no range is ever rebuilt on a read.
 
-A text job reserves the `file.id` of the version it will publish when it is
-enqueued (`file_ingest_job.target_file_id`), and the worker publishes the
-version under exactly that id. `text_edit` therefore returns a usable
-`file_id` even with `status="indexing"`, including for a brand-new file:
-`read_file` on it reads the new text at once, and the same id and chunk
-numbers keep working after indexing. This is how a large file is written in
-parts: create it, read its last chunk, and replace a unique tail.
+A file id always reads its own version, so a citation to it stays valid after
+the file changes. A text job reserves the `file.id` of the version it will
+publish when it is enqueued (`file_ingest_job.target_file_id`) and records the
+index profile at that moment; the worker chunks with that profile and
+publishes the version under exactly that id. `text_edit` therefore returns a
+usable `file_id` even with `status="indexing"`, including for a brand-new
+file: until the worker publishes it, `read_file` on that id chunks the job's
+text on the spot with the same rules, profile, and per-file chunk limit, so
+the chunk numbers and ranges are the ones indexing will store, and says
+`indexed="false"`. A text file without stored chunks is read the same way.
+Chunking is by size, never by lines, so a single very long line of minified
+HTML, SVG, or JSON is read in chunks like any other text. If the write fails,
+its id answers `file_not_found` with a message that the write failed. The job
+lease is fenced by a per-claim token, so a retried job never deletes or
+republishes a version another attempt owns, and a retry whose version was
+already published simply finishes.
 
 An image is sent only when the assigned chat model can see images. The model
 catalog decides for a known model; an unknown model counts as able to see images

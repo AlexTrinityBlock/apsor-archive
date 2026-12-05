@@ -329,8 +329,9 @@ class ChunkSchema(BaseModel):
     # Word) the chunk's text came from; NULL when unknown.
     page_start: int | None = None
     page_end: int | None = None
-    # The half-open ``[char_start, char_end)`` range of the file's text this
-    # chunk covers (0-based); NULL when unknown.
+    # The half-open ``[char_start, char_end)`` range this chunk covers
+    # (0-based): offsets into the file's decoded original for a plain-text
+    # file, into the extracted text otherwise; NULL when unknown.
     char_start: int | None = None
     char_end: int | None = None
 
@@ -344,12 +345,17 @@ class ChunkGrepHitSchema(BaseModel):
     snippet: str
     match_count: int
     terms: list[str]
+    # For a verbatim result, the snippet is exactly ``original[start:end]``
+    # around the first hit; NULL for a whitespace-collapsed snippet.
+    snippet_char_start: int | None = None
+    snippet_char_end: int | None = None
     # The 1-based pages (PDF page, PPTX slide, DOCX page as last laid out by
     # Word) the chunk's text came from; NULL when unknown.
     page_start: int | None = None
     page_end: int | None = None
-    # The half-open ``[char_start, char_end)`` range of the file's text this
-    # chunk covers (0-based); NULL when unknown.
+    # The half-open ``[char_start, char_end)`` range this chunk covers
+    # (0-based): offsets into the file's decoded original for a plain-text
+    # file, into the extracted text otherwise; NULL when unknown.
     char_start: int | None = None
     char_end: int | None = None
 
@@ -375,6 +381,10 @@ class FileGrepSchema(BaseModel):
     # running, or a text file without stored chunks). The numbering is the
     # one the indexer will store.
     indexed: bool = True
+    # True when every chunk's content (or every snippet) is the exact slice
+    # of the file's stored original at its range: no whitespace change, no
+    # re-wrapping. A plain-text file's text copied from it matches the file.
+    verbatim: bool = False
 
 
 class FileChunksSchema(BaseModel):
@@ -398,6 +408,10 @@ class FileChunksSchema(BaseModel):
     # running, or a text file without stored chunks). The numbering is the
     # one the indexer will store.
     indexed: bool = True
+    # True when every chunk's content (or every snippet) is the exact slice
+    # of the file's stored original at its range: no whitespace change, no
+    # re-wrapping. A plain-text file's text copied from it matches the file.
+    verbatim: bool = False
 
 
 class FilePageLocationSchema(BaseModel):

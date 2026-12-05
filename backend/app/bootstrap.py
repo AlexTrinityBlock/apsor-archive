@@ -42,6 +42,7 @@ from app.module.companion.dependencies import (
 )
 from app.module.companion.service.life_story_worker import LifeStoryWorker
 from app.module.knowledge.dependencies import (
+    build_chunk_range_backfill,
     build_embedding_backfill,
     build_file_index_rebuild_worker,
     build_history_chunk_store,
@@ -54,6 +55,7 @@ from app.module.knowledge.dependencies import (
     load_ingest_runtime_config,
     reload_ai_runtime,
 )
+from app.module.knowledge.service.chunk_range_backfill import ChunkRangeBackfill
 from app.module.knowledge.service.embedding_backfill import EmbeddingBackfill
 from app.module.knowledge.service.file_index_rebuild_worker import FileIndexRebuildWorker
 from app.module.knowledge.service.ingest_job_service import IngestWorker
@@ -183,6 +185,8 @@ class BackgroundServices:
     embedding_backfill: EmbeddingBackfill | None = None
     file_index_rebuild: FileIndexRebuildWorker | None = None
     storage_cleanup: StorageCleanupWorker | None = None
+    # Fills chunk.char_start/char_end of files indexed before ranges existed.
+    chunk_range_backfill: ChunkRangeBackfill | None = None
     _tasks: list[asyncio.Task[None]] = field(default_factory=list)
 
     def _spawn(self, coroutine: Coroutine[Any, Any, None], name: str) -> None:
@@ -226,6 +230,14 @@ class BackgroundServices:
             self._spawn(
                 self.file_index_rebuild.run_forever(stop_event),
                 "file-index-rebuild",
+            )
+
+    def start_chunk_range_backfill(self, stop_event: asyncio.Event | None) -> None:
+        """Start the chunk character-range backfill loop (dedicated worker only)."""
+        if self.chunk_range_backfill is not None:
+            self._spawn(
+                self.chunk_range_backfill.run_forever(stop_event),
+                "chunk-range-backfill",
             )
 
     def start_storage_cleanup(self, stop_event: asyncio.Event | None) -> None:
@@ -281,6 +293,7 @@ async def build_background_services(state: State, settings: Settings) -> Backgro
         ),
         file_index_rebuild=build_file_index_rebuild_worker(state, database),
         storage_cleanup=build_storage_cleanup_worker(state, database),
+        chunk_range_backfill=build_chunk_range_backfill(state, database),
         embedding_backfill=(
             build_embedding_backfill(state, database)
             if settings.embedding_backfill_enabled

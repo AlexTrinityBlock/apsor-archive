@@ -121,7 +121,10 @@ def _rechunk(plan: _FilePlan) -> list[ChunkDraft]:
             for content, (first, last) in zip(plan.contents, plan.pages, strict=True)
         ],
     )
-    return chunk_with_pages(text, spans, size=plan.size, overlap=plan.overlap, unit=plan.unit)
+    drafts = chunk_with_pages(text, spans, size=plan.size, overlap=plan.overlap, unit=plan.unit)
+    # Offsets into the rebuilt text are not offsets into the stored original;
+    # the range backfill places the new chunks in the original afterwards.
+    return [draft.model_copy(update={"char_start": None, "char_end": None}) for draft in drafts]
 
 
 class FileIndexRebuildWorker:

@@ -6,7 +6,7 @@ computed, so a shared index never mixes two private archives.
 """
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from pgvector.sqlalchemy import HALFVEC, VECTOR
 from sqlalchemy import (
@@ -467,6 +467,35 @@ class ChunkRepository:
         )
         rows = (await self.session.execute(statement)).all()
         return [(int(index), str(content)) for index, content in rows]
+
+    async def fill_char_ranges(
+        self,
+        source_kind: str,
+        source_id: int,
+        ranges: Mapping[int, tuple[int, int]],
+    ) -> int:
+        """Write ``{chunk_index: (start, end)}`` into rows that have no range yet.
+
+        A row that already records a range, and a staged rebuild row, is never
+        changed, so a repeated or concurrent backfill is harmless.
+        """
+        filled = 0
+        for index, (start, end) in ranges.items():
+            result = await self.session.execute(
+                update(ChunkModel)
+                .where(
+                    ChunkModel.user_id == self.user_id,
+                    ChunkModel.source_kind == source_kind,
+                    ChunkModel.source_id == source_id,
+                    ChunkModel.chunk_index == index,
+                    ChunkModel.char_start.is_(None),
+                    ChunkModel.rebuild_job_id.is_(None),
+                )
+                .values(char_start=start, char_end=end)
+                .execution_options(synchronize_session=False)
+            )
+            filled += int(getattr(result, "rowcount", 0) or 0)
+        return filled
 
     async def max_char_end(self, source_kind: str, source_id: int) -> int | None:
         """The largest stored ``char_end`` of one source: its text's length."""

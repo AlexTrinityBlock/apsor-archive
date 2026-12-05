@@ -70,9 +70,11 @@ from app.module.knowledge.exception.domain_error import (
     IngestJobConflictError,
     IngestJobNotFoundError,
     IngestJobNotRetryableError,
+    IngestLeaseLostError,
     IngestSourceStaleError,
     InvalidPathError,
     KnowledgeError,
+    ReservedFileAlreadyPublishedError,
     SpreadsheetArchiveTooLargeError,
     TooManyChunksError,
     TreePathConflictError,
@@ -372,6 +374,7 @@ class IngestJobService:
             user_id=self.user_id,
             source_kind=INGEST_SOURCE_TEXT,
             target_file_id=await self.repository.reserve_file_id(),
+            chunk_profile=self.file_service.index_profile.profile_key,
             path=normalized,
             storage_key=storage_key,
             storage_backend=storage_backend,
@@ -504,10 +507,15 @@ class _JobProgress(IngestProgressProtocol):
         user_id: int,
         tracker: ProgressTracker,
         progress_bus: ProgressBusProtocol | None = None,
+        attempt_token: str | None = None,
     ) -> None:
         self.worker = worker
         self.job_id = job_id
         self.user_id = user_id
+        # The lease fence for every progress write; empty without a token.
+        self._fence: dict[str, Any] = (
+            {} if attempt_token is None else {"attempt_token": attempt_token}
+        )
         self.tracker = tracker
         self.progress_bus = progress_bus
         self.file_id: int | None = None
@@ -527,6 +535,7 @@ class _JobProgress(IngestProgressProtocol):
             await self.worker.update_job(
                 self.job_id,
                 self.user_id,
+                **self._fence,
                 status=INGEST_STATUS_CHUNKING,
                 stage="Splitting text into chunks",
                 progress_pct=self._raise_high_water(60),
@@ -539,7 +548,12 @@ class _JobProgress(IngestProgressProtocol):
     async def file_created(self, file_id: int) -> None:
         self.file_id = file_id
         async with self._lock:
-            await self.worker.update_job(self.job_id, self.user_id, file_id=file_id)
+            await self.worker.update_job(
+                self.job_id,
+                self.user_id,
+                **self._fence,
+                file_id=file_id,
+            )
 
     async def contextualized(self, done: int, total: int) -> None:
         """Report contextual-retrieval progress (60-80% of the bar).
@@ -554,6 +568,7 @@ class _JobProgress(IngestProgressProtocol):
             await self.worker.update_job(
                 self.job_id,
                 self.user_id,
+                **self._fence,
                 status=INGEST_STATUS_CHUNKING,
                 stage=f"Contextualizing chunks {done}/{total}",
                 progress_pct=self._raise_high_water(min(80, 60 + int(20 * ratio))),
@@ -571,6 +586,7 @@ class _JobProgress(IngestProgressProtocol):
             await self.worker.update_job(
                 self.job_id,
                 self.user_id,
+                **self._fence,
                 status=INGEST_STATUS_EMBEDDING,
                 stage=f"Embedding chunks {done}/{total}",
                 progress_pct=self._raise_high_water(min(92, start + int(span * ratio))),
@@ -596,7 +612,12 @@ class _JobProgress(IngestProgressProtocol):
                 raw = fields["progress_pct"]
                 if isinstance(raw, int):
                     fields["progress_pct"] = self._raise_high_water(raw)
-            await self.worker.update_job(self.job_id, self.user_id, **fields)
+            await self.worker.update_job(
+                self.job_id,
+                self.user_id,
+                **self._fence,
+                **fields,
+            )
 
     async def report(self) -> None:
         """Write one granular snapshot, or just refresh the lease when idle.
@@ -638,7 +659,12 @@ class _JobProgress(IngestProgressProtocol):
                     "stage_total": total if total > 0 else None,
                     "stage_unit": snapshot.unit if total > 0 else None,
                 }
-            await self.worker.update_job(self.job_id, self.user_id, **fields)
+            await self.worker.update_job(
+                self.job_id,
+                self.user_id,
+                **self._fence,
+                **fields,
+            )
 
 
 class IngestWorker:
@@ -761,6 +787,8 @@ class IngestWorker:
                 continue
             # Keep updated_at stale so the requeue query below still sees this
             # row after the staged file is removed.
+            # The job row names its own staged file, so any never-published
+            # row it names is discarded, whichever attempt staged it.
             await self._discard_staged_file(job_id, user_id, file_id, runtime)
 
         async with maintenance_session(self.session_factory) as session:
@@ -821,6 +849,7 @@ class IngestWorker:
         user_id: int,
         file_id: int,
         runtime: _WorkerRuntime,
+        attempt_token: str | None = None,
     ) -> None:
         """Remove one interrupted attempt's staged file inside the owner's RLS.
 
@@ -839,7 +868,7 @@ class IngestWorker:
                     runtime.embedding_semaphore,
                     None,
                 )
-                await file_service.discard_pending(file_id)
+                await file_service.discard_pending(file_id, staging_token=attempt_token)
         except Exception:
             logger.exception(
                 "Could not discard staged file %d during recovery",
@@ -851,6 +880,7 @@ class IngestWorker:
         user_id: int,
         file_id: int,
         runtime: _WorkerRuntime,
+        attempt_token: str | None = None,
     ) -> None:
         """Delete the staged file detached by an atomic stale-job requeue.
 
@@ -868,7 +898,7 @@ class IngestWorker:
                     runtime.embedding_semaphore,
                     None,
                 )
-                await file_service.discard_pending(file_id)
+                await file_service.discard_pending(file_id, staging_token=attempt_token)
         except Exception:
             logger.exception(
                 "Could not discard staged file %d during recovery",
@@ -1063,17 +1093,25 @@ class IngestWorker:
         self,
         job_id: int,
         user_id: int,
+        *,
+        attempt_token: str | None = None,
         **fields: Any,
     ) -> IngestJobSchema | None:
         """Apply one progress update in the job owner's scoped transaction.
 
         The compact event is published only after the scoped session commits.
         The returned schema lets callers that need the committed row reuse it;
-        existing callers may ignore the value.
+        existing callers may ignore the value. With ``attempt_token`` the
+        update is the lease fence: it is skipped unless the job still carries
+        that token, so an attempt that lost its lease changes nothing.
         """
         updated: FileIngestJobModel | None = None
         async with user_session(self.session_factory, user_id, ROLE_USER) as session:
-            job = await IngestJobRepository(session, user_id).get(job_id)
+            repository = IngestJobRepository(session, user_id)
+            if attempt_token is not None:
+                if not await repository.owns_attempt(job_id, attempt_token):
+                    return None
+            job = await repository.get(job_id)
             if job is None:
                 return None
             for name, value in fields.items():
@@ -1121,6 +1159,7 @@ class IngestWorker:
         job = await self._load_job(job_id, user_id)
         if job is None:
             return
+        attempt_token = job.attempt_token
         tracker = ProgressTracker()
         progress = _JobProgress(
             self,
@@ -1128,6 +1167,7 @@ class IngestWorker:
             user_id,
             tracker,
             self.progress_bus,
+            attempt_token,
         )
         staged_file_id: int | None = None
         source: ReingestSource | None = None
@@ -1212,7 +1252,13 @@ class IngestWorker:
                 )
 
                 async def checkpoint() -> None:
-                    """Commit staged rows and immediately restore the owner context."""
+                    """Commit staged rows and immediately restore the owner context.
+
+                    The commit is fenced: it happens only while this attempt
+                    still holds the lease, so a worker that lost it rolls its
+                    staged rows back instead of writing beside another run.
+                    """
+                    await self._require_attempt(session, job_id, user_id, attempt_token)
                     await commit_and_reapply(session, user_id, ROLE_USER)
 
                 file_schema = await file_service.ingest_extracted(
@@ -1227,7 +1273,10 @@ class IngestWorker:
                     progress=progress,
                     checkpoint=checkpoint,
                     file_id=job.target_file_id,
+                    chunk_profile=job.chunk_profile,
+                    staging_token=attempt_token,
                 )
+                await self._require_attempt(session, job_id, user_id, attempt_token)
             staged_file_id = file_schema.id
             # Extraction and thumbnails are done; drop the temporary file now.
             await spools.aclose()
@@ -1252,9 +1301,11 @@ class IngestWorker:
                     runtime.embedding_semaphore,
                     tracker,
                 )
+                await self._require_attempt(session, job_id, user_id, attempt_token)
                 await file_service.publish_pending(
                     file_schema.id,
                     expected_current_file_id=expected_current_file_id,
+                    staging_token=attempt_token,
                 )
                 ready_job = await IngestJobRepository(session, user_id).get(job_id)
                 if ready_job is not None:
@@ -1271,6 +1322,30 @@ class IngestWorker:
                     ready_schema = _to_schema(ready_job)
             if ready_schema is not None:
                 await self._publish_progress(ready_schema)
+        except ReservedFileAlreadyPublishedError as exc:
+            # An earlier attempt of this job published the reserved id and
+            # then failed before the job was marked ready. The version is
+            # there: the job is done, and its text is never published again
+            # over a newer version.
+            tracker.finish()
+            reporter.cancel()
+            with suppress(asyncio.CancelledError):
+                await reporter
+            await self._finish_published(job_id, user_id, exc.file_id, attempt_token)
+        except IngestLeaseLostError:
+            # Another attempt owns the job now; leave the job alone and drop
+            # only what this attempt staged under its own token.
+            tracker.finish()
+            reporter.cancel()
+            with suppress(asyncio.CancelledError):
+                await reporter
+            logger.warning("Ingestion job %d lost its lease; this attempt stops", job_id)
+            await self._discard_own_staging(
+                user_id,
+                progress.file_id or staged_file_id or job.target_file_id,
+                attempt_token,
+                runtime,
+            )
         except Exception as exc:
             # Stop granular writes before the terminal failure so a reporter
             # tick cannot publish parsing/chunking after the job has failed.
@@ -1285,6 +1360,7 @@ class IngestWorker:
                 exc,
                 runtime,
                 progress.file_id or staged_file_id,
+                attempt_token=attempt_token,
             )
         finally:
             await spools.aclose()
@@ -1316,6 +1392,61 @@ class IngestWorker:
                     progress.job_id,
                 )
 
+    @staticmethod
+    async def _require_attempt(
+        session: AsyncSession,
+        job_id: int,
+        user_id: int,
+        attempt_token: str | None,
+    ) -> None:
+        """Raise ``IngestLeaseLostError`` unless this attempt still holds the job.
+
+        The job row stays locked until ``session`` commits, so a recovery
+        cannot requeue the job between this check and the fenced write.
+        """
+        if attempt_token is None:
+            return
+        if not await IngestJobRepository(session, user_id).owns_attempt(job_id, attempt_token):
+            raise IngestLeaseLostError(job_id)
+
+    async def _discard_own_staging(
+        self,
+        user_id: int,
+        file_id: int | None,
+        attempt_token: str | None,
+        runtime: _WorkerRuntime,
+    ) -> None:
+        """Delete the row this attempt staged, only if it still carries its token."""
+        if file_id is None or attempt_token is None:
+            return
+        await self._discard_requeued_file(user_id, file_id, runtime, attempt_token)
+
+    async def _finish_published(
+        self,
+        job_id: int,
+        user_id: int,
+        file_id: int,
+        attempt_token: str | None,
+    ) -> None:
+        """Mark a job ready for the version an earlier attempt already published."""
+        schema = await self.update_job(
+            job_id,
+            user_id,
+            attempt_token=attempt_token,
+            status=INGEST_STATUS_READY,
+            stage="Ready",
+            progress_pct=100,
+            stage_done=None,
+            stage_total=None,
+            stage_unit=None,
+            file_id=file_id,
+            error_code=None,
+            error_detail=None,
+            finished_at=utcnow(),
+        )
+        if schema is not None:
+            await self._publish_progress(schema)
+
     async def _load_job(self, job_id: int, user_id: int) -> FileIngestJobModel | None:
         async with user_session(self.session_factory, user_id, ROLE_USER) as session:
             return await IngestJobRepository(session, user_id).get(job_id)
@@ -1327,9 +1458,16 @@ class IngestWorker:
         exc: BaseException,
         runtime: _WorkerRuntime,
         staged_file_id: int | None = None,
+        *,
+        attempt_token: str | None = None,
     ) -> None:
         job = await self._load_job(job_id, user_id)
         if job is None:
+            return
+        if attempt_token is not None and job.attempt_token != attempt_token:
+            # The lease moved to another attempt: the job and its current
+            # file are that attempt's. Only this attempt's own staging goes.
+            await self._discard_own_staging(user_id, staged_file_id, attempt_token, runtime)
             return
         file_id = job.file_id if job.file_id is not None else staged_file_id
         discarded = False
@@ -1346,7 +1484,10 @@ class IngestWorker:
                     runtime.embedding_semaphore,
                     None,
                 )
-                discarded = await file_service.discard_pending(file_id)
+                discarded = await file_service.discard_pending(
+                    file_id,
+                    staging_token=attempt_token,
+                )
         can_delete_payload = (file_id is None or discarded) and (
             job.source_kind != INGEST_SOURCE_REINGEST
         )

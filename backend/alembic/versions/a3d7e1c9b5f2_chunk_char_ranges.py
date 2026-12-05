@@ -1,26 +1,31 @@
-"""chunk character ranges and the reserved file id of a text job
+"""chunk character ranges, reserved text-job file ids, and the job lease fence
 
 Revision ID: a3d7e1c9b5f2
 Revises: e6b2d9f4a8c1
 Create Date: 2026-12-05 22:00:00.000000
 
 Every chunk can now record where it sits in the text it was cut from:
-``chunk.char_start`` / ``chunk.char_end``, the half-open character range of the
-normalized document text (both NULL when unknown). ``read_file`` shows each
-chunk as "chunk 3/12 · chars 4,001–6,000 of 23,456".
-
-Existing rows keep NULL: the range of an older file's chunk is derived at read
-time from that file's stored chunks, so this revision reads no archive content
-and needs no data step on a forced-RLS table. Re-indexed and new files store
-their ranges.
+``chunk.char_start`` / ``chunk.char_end``, a half-open character range (both
+NULL when unknown). For a plain-text file the offsets index the decoded stored
+original, so ``read_file`` shows the exact original slice. Existing rows keep
+NULL; the worker's range backfill fills them later in each owner's session,
+so this revision reads no archive content.
 
 ``file_ingest_job.target_file_id`` is the ``file.id`` a text job reserves from
 the file identity sequence when it is enqueued; the worker inserts the version
-it publishes with exactly that id. ``text_edit`` returns it at once, so the
-agent can ``read_file`` a file it just created before the worker has indexed
-it, and the same id keeps working afterwards. It has no foreign key because
-the row does not exist yet; a partial unique index keeps one job per id.
-Existing jobs keep NULL and publish under a fresh id as before.
+it publishes with exactly that id, so ``text_edit`` can return it at once. It
+has no foreign key because the row does not exist yet; a partial unique index
+keeps one job per id. ``file_ingest_job.chunk_profile`` snapshots the index
+profile at enqueue time, so the chunk numbers shown before indexing are the
+numbers stored.
+
+``file_ingest_job.attempt_token`` is a fresh token per claim, the lease fence:
+a worker attempt writes only while the job still carries its token.
+``file.staging_token`` marks a staged, never-published version with the token
+of the attempt that staged it; publication clears it, and only a row that
+still carries one may be discarded, so a retry or a stale worker never deletes
+or publishes a version another run owns. Rows an in-flight job has staged at
+upgrade time are marked ``legacy`` so recovery can still discard them.
 
 RLS policies are table-level and unchanged; the new columns inherit them and
 the existing ``apsor_app`` grants (including the file id sequence).
@@ -60,9 +65,33 @@ def upgrade() -> None:
         unique=True,
         postgresql_where=sa.text("target_file_id IS NOT NULL"),
     )
+    op.add_column(
+        "file_ingest_job",
+        sa.Column("chunk_profile", sa.String(length=48), nullable=True),
+    )
+    op.add_column(
+        "file_ingest_job",
+        sa.Column("attempt_token", sa.String(length=36), nullable=True),
+    )
+    op.add_column("file", sa.Column("staging_token", sa.String(length=36), nullable=True))
+    op.execute(
+        """
+        UPDATE file
+        SET staging_token = 'legacy'
+        WHERE is_current = false
+          AND id IN (
+            SELECT file_id FROM file_ingest_job
+            WHERE file_id IS NOT NULL
+              AND status IN ('queued', 'parsing', 'chunking', 'embedding', 'summarizing')
+          )
+        """
+    )
 
 
 def downgrade() -> None:
+    op.drop_column("file", "staging_token")
+    op.drop_column("file_ingest_job", "attempt_token")
+    op.drop_column("file_ingest_job", "chunk_profile")
     op.drop_index("uq_file_ingest_job_target_file_id", table_name="file_ingest_job")
     op.drop_column("file_ingest_job", "target_file_id")
 
