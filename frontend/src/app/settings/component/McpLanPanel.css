@@ -24,6 +24,10 @@
   align-items: end;
 }
 
+.mcp-lan__form > button {
+  min-height: 40px;
+}
+
 .mcp-lan__list {
   margin: 0;
   padding: 0;

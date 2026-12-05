@@ -181,8 +181,15 @@
   gap: 20px;
 }
 
-.mcp-panel > * + * {
-  margin-top: 16px;
+.mcp-panel .panel__body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.mcp-panel .mcp-tools,
+.mcp-panel .mcp-filter {
+  margin-top: -6px;
 }
 
 .mcp-facts {
