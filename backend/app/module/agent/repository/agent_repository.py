@@ -723,19 +723,45 @@ class AgentRepository:
         """Insert a boundary entry and point its head at itself.
 
         The self-head starts a new active context and KV-cache lineage while
-        leaving every earlier transcript row untouched.
+        leaving every earlier transcript row untouched. A draft that names its
+        own id (a model-written compaction and its full-summary parts) has its
+        ids reserved here, inside the inserting transaction, and is rendered
+        with them before anything is written; the companion entries are
+        inserted first, with the lower ids, and the boundary last.
         """
-        entry = AgentEntryModel(
-            user_id=user_id,
-            conversation_id=conversation_id,
-            commit_seq=commit_seq,
-            kind=draft.kind,
-            model=draft.messages,
-            data=draft.data,
-            created_at=now,
-        )
-        session.add(entry)
-        await session.flush()
+        drafts: list[EntryDraft] = [draft]
+        ids: list[int | None] = [None]
+        if draft.finalize is not None and draft.reserve_ids > 0:
+            reserved = [
+                int(
+                    (
+                        await session.execute(
+                            text("SELECT nextval(pg_get_serial_sequence('agent_entry', 'id'))")
+                        )
+                    ).scalar_one()
+                )
+                for _ in range(draft.reserve_ids)
+            ]
+            drafts = draft.finalize(reserved)
+            if len(drafts) != len(reserved):
+                raise ValueError("A finalized draft must use every reserved id.")
+            ids = list(reserved)
+        entry: AgentEntryModel | None = None
+        for item, entry_id in zip(drafts, ids, strict=True):
+            entry = AgentEntryModel(
+                user_id=user_id,
+                conversation_id=conversation_id,
+                commit_seq=commit_seq,
+                kind=item.kind,
+                model=item.messages,
+                data=item.data,
+                created_at=now,
+            )
+            if entry_id is not None:
+                entry.id = entry_id
+            session.add(entry)
+            await session.flush()
+        assert entry is not None
         entry.head_entry_id = entry.id
         await session.flush()
         return entry

@@ -131,16 +131,20 @@ export const settings = {
     fieldCleanupIntervalUnit: "秒",
     fieldCleanupIntervalHint:
       "Worker 检查过期暂存图片的频率。默认 900 秒。",
-    compactionBudgetLabel: "长对话的摘要大小",
+    compactionBudgetLabel: "逐字保留请求的空间",
     compactionBudgetValue: "{chars} 个字符",
     compactionBudgetHint:
-      "长对话被浓缩时，整份摘要最多可占用的空间。{min} 至 {max} 个字符；默认 {default}。",
+      "长对话被浓缩时，逐字带入的请求与备用摘要合计最多可占用的空间。{min} 至 {max} 个字符；默认 {default}。",
     compactionShareLabel: "保留给最新消息的空间",
     compactionShareValue: "{percent}% · {chars} 个字符",
     compactionShareHint:
       "这份空间中，逐字保留最新一条消息的比例。{min}% 至 {max}%；默认 {default}%。",
     compactionBudgetSummary:
-      "长对话被浓缩时，最新一条消息最多逐字保留 {latest} 个字符。之前的请求可用 {requests} 个字符，对话摘要可用 {summary} 个字符。超出的部分会被截短并加上标记，助手可以查回完整原文。",
+      "长对话被浓缩时，最新一条消息最多逐字保留 {latest} 个字符，之前的请求可用 {requests} 个字符。若没有模型能撰写摘要，机械式的备用摘要可用 {summary} 个字符。超出的部分会被截短并加上标记，助手可以查回完整原文。",
+    fieldDisplaySummaryLabel: "显示摘要目标长度",
+    fieldDisplaySummaryUnit: "字符",
+    fieldDisplaySummaryHint:
+      "长对话被浓缩后，助手看到的显示摘要大约应有多长。模型会被要求尽量控制在这个长度内；更长的摘要会完整保存在对话记录中作为完整摘要，显示摘要则保留目标、决定、未解问题与下一步，并指向其余内容。默认 15,000。",
     fieldCompactionMaxOutputLabel: "压缩输出上限",
     fieldCompactionMaxOutputUnit: "令牌",
     fieldCompactionMaxOutputHint:

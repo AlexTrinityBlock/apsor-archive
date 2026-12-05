@@ -336,6 +336,9 @@ export const chat = {
     lastUserInputEntry: "最后一条用户输入 · 条目 {id}",
     summary: "摘要",
     copySummary: "复制摘要",
+    displaySummary: "显示摘要",
+    displaySummaryShortened:
+      "显示摘要已缩短 · 完整摘要（{count} 个字符）在记录 {ids}",
     sourceModel: "摘要由辅助模型撰写",
     sourceModelNamed: "摘要由辅助模型撰写（{model}）",
     sourceMechanical: "机械式摘要（由程序生成）",

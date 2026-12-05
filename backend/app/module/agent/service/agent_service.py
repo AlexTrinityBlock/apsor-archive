@@ -39,6 +39,8 @@ from app.module.agent.domain.agent_domain import (
     ProviderContext,
     ToolOutcome,
     TranscriptEntry,
+    full_summary_max_chars,
+    full_summary_part_chars,
     parse_edits,
 )
 from app.module.agent.domain.agent_status_domain import (
@@ -106,6 +108,7 @@ from app.module.agent.domain.context_domain import (
     render_tool_result,
 )
 from app.module.agent.domain.plot_spec_domain import PlotLimits
+from app.module.agent.domain.summary_parts_domain import build_model_compaction_draft
 from app.module.agent.domain.system_entry_domain import build_system_data, build_system_model
 from app.module.agent.domain.time_context_domain import current_time_block, resolve_timezone
 from app.module.agent.domain.tool_catalog import (
@@ -1346,30 +1349,43 @@ class AgentService:
     ) -> EntryDraft:
         """Build a compaction that will be stored, its summary by the aux model.
 
-        The auxiliary model writes only the ``<summary>``, sized to the
-        summary share of the compaction budget and hard-clipped to it; the
-        request log and the verbatim latest request stay mechanical. Any
-        failure (no auxiliary model, allowance used up, provider error,
-        timeout, empty answer) falls back to the deterministic summary, so
-        compaction never fails. ``data.summary_source`` records the path and
-        ``data.summary_fallback`` the reason. No database session is open
-        during the provider call: the repository reads and writes in their
-        own short transactions before and after it.
+        The auxiliary model writes only the summary. It is asked to fit the
+        soft display-summary target (``compaction_display_summary_chars``);
+        the provider output cap and a hard character clip come from the
+        full-summary ceiling and only stop runaway output. A longer summary is
+        kept whole as the full summary, stored in parts beside the compaction,
+        and the compaction shows a display summary that keeps the protected
+        sections whole and points to the parts by id
+        (``summary_parts_domain``). The request log and the verbatim latest
+        request stay mechanical. Any failure (no auxiliary model, allowance
+        used up, provider error, timeout, empty answer) falls back to the
+        deterministic summary, so compaction never fails.
+        ``data.summary_source`` records the path and ``data.summary_fallback``
+        the reason. No database session is open during the provider call: the
+        repository reads and writes in their own short transactions before
+        and after it.
         """
         meta: dict[str, Any] = {"summary_source": SUMMARY_SOURCE_DETERMINISTIC}
         summarizer = self.compaction_summarizer
         compactable = compactable_context_entries(transcript)
+        previous = _previous_compaction(compactable)
+        if previous is not None:
+            meta["prev_summary_id"] = previous.id
         if summarizer is None:
             meta["summary_fallback"] = FALLBACK_NOT_CONFIGURED
         elif not compactable:
             meta["summary_fallback"] = FALLBACK_NOTHING_TO_SUMMARIZE
         else:
-            max_chars = self.config.max_compaction_summary_chars
-            prompt, entry_ids = summarizer_input(compactable)
+            display_chars = self.config.compaction_display_summary_chars
+            max_chars = full_summary_max_chars(display_chars)
+            prompt, entry_ids = summarizer_input(
+                compactable,
+                previous_full_summary=await self._previous_full_summary(previous),
+            )
             try:
                 text = await asyncio.wait_for(
                     summarizer.summarize(
-                        summarizer_system_prompt(max_chars),
+                        summarizer_system_prompt(display_chars, max_chars),
                         prompt,
                         max_tokens=summarizer_max_tokens(max_chars),
                     ),
@@ -1390,15 +1406,17 @@ class AgentService:
                 if not summary:
                     meta["summary_fallback"] = FALLBACK_EMPTY
                 else:
-                    return build_compaction_draft(
+                    return build_model_compaction_draft(
                         transcript,
                         reason=reason,
                         auto=auto,
-                        max_summary_chars=max_chars,
+                        full_summary=summary,
+                        display_chars=display_chars,
+                        part_chars=full_summary_part_chars(display_chars),
                         max_last_user_chars=self.config.max_compaction_last_user_chars,
                         max_requests_chars=self.config.max_compaction_requests_chars,
-                        model_summary=summary,
-                        model_summary_entry_ids=entry_ids,
+                        source_entry_ids=entry_ids,
+                        prev_summary_id=previous.id if previous is not None else None,
                         summary_meta={
                             "summary_source": SUMMARY_SOURCE_MODEL,
                             "summary_model": summarizer.model_name,
@@ -1410,6 +1428,30 @@ class AgentService:
         draft = self._compaction_draft(transcript, reason=reason, auto=auto)
         base = draft.data if isinstance(draft.data, dict) else {}
         return replace(draft, data={**base, **meta})
+
+    async def _previous_full_summary(self, previous: TranscriptEntry | None) -> str | None:
+        """Return the full summary behind a shortened previous display summary.
+
+        The summariser carries the previous summary over; when its display
+        summary was shortened, the parts stored beside it hold the whole text.
+        ``None`` keeps the display summary (a summary that was not shortened,
+        or parts that cannot be read).
+        """
+        data = previous.data if previous is not None and isinstance(previous.data, dict) else {}
+        part_ids = data.get("full_summary_part_ids")
+        if not data.get("display_summary_condensed") or not isinstance(part_ids, list):
+            return None
+        bodies: list[str] = []
+        for part_id in part_ids:
+            if not isinstance(part_id, int):
+                return None
+            row = await self.repository.get_entry(part_id)
+            data_row = row.data if row is not None and isinstance(row.data, dict) else {}
+            body = data_row.get("full_summary")
+            if not isinstance(body, str):
+                return None
+            bodies.append(body)
+        return "\n".join(bodies) or None
 
     def _compaction_draft(
         self,
@@ -3486,6 +3528,12 @@ def _context_chars(messages: Sequence[Mapping[str, Any]]) -> int:
                 elif part.get("type") == "image_url":
                     total += 32
     return total
+
+
+def _previous_compaction(entries: Sequence[TranscriptEntry]) -> TranscriptEntry | None:
+    """Return the newest compaction among the entries being compacted."""
+    compactions = [entry for entry in entries if entry.kind == KIND_COMPACTION]
+    return max(compactions, key=lambda entry: entry.id) if compactions else None
 
 
 def _transcript_from_rows(rows: list[AgentEntryModel]) -> list[TranscriptEntry]:

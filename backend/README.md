@@ -651,8 +651,9 @@ replacement rather than a patch.
 | `max_parallel_tools` | 6 | 1–24; `<= max_tool_calls_per_turn` |
 | `max_tool_result_chars` | 100,000 | 1,000–200,000 |
 | `max_page_context_chars` | 6,000 | 500–50,000 |
-| `compaction_budget_chars` | 25,000 | 8,000–40,000; total characters of one compaction entry |
-| `compaction_last_user_percent` | 40 | 10–70; share of that budget kept verbatim for the latest user request (10,000 characters by default); of the rest, one third goes to the earlier-request log and two thirds to the summary (5,000 and 10,000 characters by default) |
+| `compaction_budget_chars` | 25,000 | 8,000–40,000; characters for the mechanical parts of one compaction entry |
+| `compaction_last_user_percent` | 40 | 10–70; share of that budget kept verbatim for the latest user request (10,000 characters by default); of the rest, one third goes to the earlier-request log and two thirds bound the deterministic fallback summary (5,000 and 10,000 characters by default) |
+| `compaction_display_summary_chars` | 15,000 | 2,000–40,000; soft target of the display summary a model-written compaction shows in context; a longer summary is kept whole as the full summary in history parts (hard ceiling four times the target, at most 60,000) |
 | `compaction_prompt` | built-in template | 1–20,000 characters; must contain `{max_output_tokens}`; only the documented placeholders |
 | `compaction_max_output_tokens` | 2,600 | 256–16,384 |
 | `model_escalation_enabled` | `true` | boolean |
@@ -716,10 +717,12 @@ breaks kept) with the names of attached chat images, clipped with
 `[truncated]` only past its share. One budget sizes the whole entry:
 `compaction_last_user_percent` of `compaction_budget_chars` goes to the latest
 request (10,000 of 25,000 characters by default); of the remainder one third
-goes to the request log and two thirds to the summary (5,000 and 10,000). The
-auxiliary summariser's output cap is the summary share at the CJK estimate
-(1.6 characters per token) plus 50% headroom: 9,375 tokens for 10,000
-characters. A clipped
+goes to the request log and two thirds bound the deterministic fallback summary
+(5,000 and 10,000). A model-written summary is sized by its own soft target,
+`compaction_display_summary_chars` (default 15,000); the auxiliary
+summariser's output cap comes from the full-summary ceiling (four times the
+target, at most 60,000 characters) at the CJK estimate (1.6 characters per
+token) plus 50% headroom, capped at 32,000 tokens. A clipped
 `<request>` or `<last_user_input>` carries `truncated="true"` next to its
 `entry_id`, and the seeded Instructions tell the model to read that entry's
 full text from the conversation history (`history_message` reads any entry of
@@ -744,14 +747,29 @@ boundary or touching the stored transcript.
 Every stored compaction (threshold, provider-overflow retry, and manual)
 asks the account's auxiliary model for the `<summary>` text
 (`domain/compaction_summary_domain.py`: an English instruction that stresses
-recording every intermediate result densely and completely, filling the
-summary share and keeping the previous summary's results; the model writes in
-the user's dominant language). The input is the compacted entries (user and
+recording every intermediate result densely and completely, fitting the
+display-summary target with the protected sections complete, putting the most
+important results first, and keeping the previous summary's results; the model
+writes in the user's dominant language; `compaction-summary-v3`). The input is the compacted entries (user and
 assistant text, tool calls, tool results clipped to 3,000 characters, newest
 kept first within 150,000 characters) plus the previous `<summary>`. The call
 goes through `complete_brief` on the auxiliary slot wrapped in
-`MeteredTextGenerator`, with an output cap sized from the summary share and a
-hard, marked character clip. Missing model, quota, provider error, a
+`MeteredTextGenerator`, with an output cap and a hard, marked character clip
+sized from the full-summary ceiling, which only stops runaway output. A summary
+within the target is shown unchanged. A longer one is kept whole: it is split
+on heading and bullet boundaries into `pi.full-summary` parts (at most 16,000
+characters each, or the target when smaller; each part's text starts with a
+header naming the compaction, `part k of N`, and the previous and next part
+ids), and the compaction shows a display summary that keeps Goal and
+completion criteria, Decisions and constraints, Open questions, and Next steps
+whole and keeps whole Progress and results and Dead ends bullets from the
+start, followed by counted pointers to the part that holds the rest
+(`domain/summary_parts_domain.py`). The repository reserves the part and
+compaction ids inside the inserting transaction (`EntryDraft.reserve_ids` /
+`finalize`) so every text names real ids and nothing is rewritten. The parts
+are written before the compaction with empty `model`, so they never join a
+provider context; they are indexed, grep-able, and readable by id like the
+display summary. The next compaction reads the previous full summary. Missing model, quota, provider error, a
 60-second timeout, or an empty answer fall back to the deterministic summary;
 `data.summary_source` (`auxiliary_model` | `deterministic`),
 `data.summary_fallback`, `data.summary_model`, and `data.summary_truncated`

@@ -1114,6 +1114,7 @@
               "pi.system",
               "pi.reset",
               "pi.compaction",
+              "pi.full-summary",
               "ui.notice"
             ],
             "title": "Kind",
@@ -1179,6 +1180,28 @@
       "AgentHistoryMessageSchema": {
         "description": "One cited past message, deliberately without its neighbours.\n\nThe browser needs only enough context to label a ``[history:id]`` citation\nand link to the source conversation. It never receives a transcript window\nfrom this endpoint.",
         "properties": {
+          "compaction_entry_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compaction Entry Id"
+          },
+          "complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Complete"
+          },
           "content": {
             "title": "Content",
             "type": "string"
@@ -1200,6 +1223,57 @@
             "title": "Entry Id",
             "type": "integer"
           },
+          "full_summary_part_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Full Summary Part Ids",
+            "type": "array"
+          },
+          "next_part_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Part Id"
+          },
+          "part": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
+          "previous_part_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Part Id"
+          },
           "role": {
             "enum": [
               "user",
@@ -1208,6 +1282,21 @@
             ],
             "title": "Role",
             "type": "string"
+          },
+          "summary_view": {
+            "anyOf": [
+              {
+                "enum": [
+                  "display_summary",
+                  "full_summary"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary View"
           }
         },
         "required": [
@@ -1567,6 +1656,12 @@
             "title": "Compaction Budget Chars",
             "type": "integer"
           },
+          "compaction_display_summary_chars": {
+            "maximum": 40000.0,
+            "minimum": 2000.0,
+            "title": "Compaction Display Summary Chars",
+            "type": "integer"
+          },
           "compaction_last_user_percent": {
             "maximum": 70.0,
             "minimum": 10.0,
@@ -1654,6 +1749,7 @@
           "max_page_context_chars",
           "compaction_budget_chars",
           "compaction_last_user_percent",
+          "compaction_display_summary_chars",
           "compaction_prompt",
           "compaction_max_output_tokens",
           "model_escalation_enabled",
@@ -1702,6 +1798,12 @@
             "title": "Compaction Budget Chars",
             "type": "integer"
           },
+          "compaction_display_summary_chars": {
+            "maximum": 40000.0,
+            "minimum": 2000.0,
+            "title": "Compaction Display Summary Chars",
+            "type": "integer"
+          },
           "compaction_last_user_percent": {
             "maximum": 70.0,
             "minimum": 10.0,
@@ -1789,6 +1891,7 @@
           "max_page_context_chars",
           "compaction_budget_chars",
           "compaction_last_user_percent",
+          "compaction_display_summary_chars",
           "compaction_prompt",
           "compaction_max_output_tokens",
           "model_escalation_enabled",
@@ -16894,7 +16997,7 @@
     },
     "/api/v1/agent/history/{entry_id}": {
       "get": {
-        "description": "Return one message or compaction summary for a ``[history:id]`` citation.\n\nMissing, deleted, and another account's entries all use the same 404\ncontract, and the endpoint deliberately returns no neighbouring messages.",
+        "description": "Return one message or compaction summary for a ``[history:id]`` citation.\n\nA compaction carries its view (display summary or full-summary part) and,\nfor a part, its position and the ids of the parts around it.\n\nMissing, deleted, and another account's entries all use the same 404\ncontract, and the endpoint deliberately returns no neighbouring messages.",
         "operationId": "getAgentHistoryMessage",
         "parameters": [
           {

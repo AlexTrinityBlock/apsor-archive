@@ -431,7 +431,7 @@ coding-agent harness 的持久化逐字稿模型：對話是一份由不可變�
 
 - `agent_conversation` —— 對話記錄範圍、供應商／模型身分與中介資料。
 - `agent_entry` —— 不可變的 `pi.user`、`pi.assistant`、`pi.tool-result`、
-  `pi.page-context`、`pi.system`、`pi.reset`、`pi.compaction` 與
+  `pi.page-context`、`pi.system`、`pi.reset`、`pi.compaction`、`pi.full-summary` 與
   `ui.notice` 項目。`model` 是標準的供應商訊息文字；連結的暫存圖片會在呼叫
   供應商時具體化為 `image_url` 部分，`data` 則僅供 UI／診斷使用。
 - `agent_run` —— 單次提交的可持久化狀態（`request_id`、狀態、中止、最後
@@ -457,11 +457,39 @@ coding-agent harness 的持久化逐字稿模型：對話是一份由不可變�
 請求清單與原文保留的最新請求不會，因為它們所複製的使用者訊息早已建立索引；
 確定性的退回摘要也不會）。`search_knowledge` 命中、`history_message` grep
 相符項目，以及以 `history_message` 讀取的壓縮摘要，都會帶有
-`role="compaction"`、`view="compaction_summary"`、對話 ID，以及
+`role="compaction"`、`view="display_summary"`（`compaction-summary-v3`
+之前為 `view="compaction_summary"`）、對話 ID，以及
 `covers="first-last"`（它所摘要的項目 ID 範圍），另附一個 `<compaction_hint>`，
 告訴代理這是摘要而非逐字訊息，以及如何開啟原始訊息。相鄰項目仍只有使用者與
 助理訊息，`[history:id]` 端點會以 `role: "compaction"` 傳回該摘要，而索引器
 會在下次啟動時回填既有由模型撰寫的壓縮。這項變更不涉及任何結構描述變更。
+
+當模型的摘要超過顯示摘要目標長度（`compaction_display_summary_chars`，
+2,000–40,000，預設 15,000）時，不會從尾端截掉任何內容。自
+`compaction-summary-v3` 起，摘要模型會被告知這個目標，要求盡量在目標內寫完
+所有內容，並完整保留 Goal and completion criteria、Decisions and
+constraints、Open questions 與 Next steps，同時告知超出目標的部分只會保存在
+完整摘要中，因此最重要的結果要寫在前面。這個目標是軟性的：供應商輸出上限與
+加上標記的硬性截斷來自另一個防失控上限（目標的四倍，最多 60,000 字元）。
+較長的回答會完整保存為**完整摘要**，依標題與條目邊界（絕不在引用中間）切成
+每份最多 16,000 字元（或目標較小時為目標長度）的 `pi.full-summary` 項目。這些
+分段在同一筆交易中、緊接在壓縮之前寫入，並使用預先保留的 ID，因此之後不會
+改寫任何項目；它們的 `model` 為空，永遠不會進入供應商脈絡。每一段的文字都以
+一行標頭開始，寫出所屬的壓縮、`part k of N`，以及前一段與下一段的 ID。壓縮
+顯示的是**顯示摘要**：四個受保護的段落完整保留（只有在它們本身就超過目標時才
+各自截短並附上指標，所有標題都保留），Progress and results 與 Dead ends 則
+從開頭保留完整條目，之後各接一行計數指標，例如 `[12 more results and their
+sources: open history_message message_id=<part id> to read them in the full
+summary]`；第一行會列出所有分段。缺少六個標題的摘要會保留開頭與結尾，中間
+放一個計數指標。`<summary>` 元素帶有 `view="display_summary"`、`complete` 與
+`full_summary_ids`。顯示摘要與每一段完整摘要都是對話紀錄：會建立索引、可以
+grep，也能依 ID 讀取，並標示為 `view="display_summary"`（若它就是完整摘要則帶
+`complete="true"`，只建立一次索引）或 `view="full_summary"`（帶
+`compaction_id`、`part`、`parts`、`previous_part_id` 與 `next_part_id`）。
+`[history:id]` 端點會傳回相同欄位。之後的壓縮會讀取上一份完整摘要，而不是
+它的顯示摘要。項目 `data` 會記錄 `summary_view`、`full_summary_chars`、
+`display_summary_chars`、`display_summary_condensed`、
+`full_summary_part_ids` 與 `prev_summary_id`。
 
 第一個項目是凍結的 `pi.system` 提示詞與工具快照。脈絡建構器會以確定性
 方式重播項目：它會遵循 `head_entry_id` 與 `edits`、保留系統項目、將工具
@@ -687,8 +715,9 @@ advisory lock 加上「每個路徑只有一個進行中工作」的規則，讓
 - 整筆項目由一個字元預算決定大小。root 在「設定 → 代理執行環境」拖曳兩個
   滑桿：總大小（8,000–40,000 字元，預設 25,000），以及逐字保留最新訊息的
   比例（10–70%，預設 40%，即 10,000 字元）；頁面會即時顯示換算後的字元數。
-  其餘空間的三分之一給較早的請求、三分之二給摘要，所以摘要預設也有
-  10,000 字元。被截短的請求會在其項目編號旁標記
+  其餘空間的三分之一給較早的請求、三分之二作為機械式備用摘要的上限（預設
+  10,000 字元）。由模型撰寫的摘要另有軟性目標，即顯示摘要
+  （`compaction_display_summary_chars`，預設 15,000；見下文）。被截短的請求會在其項目編號旁標記
   `truncated="true"`，並提示助理在截短後語意不清時，先從對話記錄讀取完整
   原文。既有的壓縮項目絕不改寫；新的預算只套用於之後的壓縮。
 - 同一筆交易會依序寫入壓縮 → 頁面脈絡（當頁面重新附加時）→ 使用者，
@@ -710,13 +739,13 @@ advisory lock 加上「每個路徑只有一個進行中工作」的規則，讓
 `[summary:4]`、`[history:88]`、`[web:w3]`；對話記錄中的訊息寫成
 `[history:<entry_id>]`，沒有標籤的工具結果則寫出工具、主要參數與項目編號，
 使壓縮後仍能引用或重新開啟）、`## Dead ends`、`## Open questions`，以及
-`## Next steps`（朝完成標準前進的具體剩餘動作）。它會盡可能填滿摘要在預算
-中的份額，並連同來源保留上一份摘要的每個段落，除非已被更新的結果取代。
+`## Next steps`（朝完成標準前進的具體剩餘動作）。它被要求盡量控制在顯示摘要
+目標長度內（見下文），並連同來源保留上一份摘要的每個段落，除非已被更新的結果取代。
 項目會記錄 `summary_prompt_version` 與 `summary_missing_sections`（模型遺漏的
 標題；無論如何都會保留摘要）。新的提示詞版本只影響之後寫成的壓縮；已儲存的
 摘要永遠不會被改寫。中間結果
 被遺忘會讓助理不斷重複工作，所以越多越好。摘要使用使用者主要書寫的語言，
-並原樣保留 ID、名稱、數字與引文。摘要會在其份額處硬性截斷（並加上標記）；
+並原樣保留 ID、名稱、數字與引文。較長的摘要絕不從尾端截斷（見下文）；
 請求清單與最新請求仍由程式碼複製。這次呼叫會計入帳號的對話額度，且呼叫
 期間不持有任何資料庫工作階段。若沒有輔助模型、額度已用完、供應商失敗、
 逾時（60 秒）或回答為空，便改用確定性的摘要，因此壓縮永遠不會失敗；項目

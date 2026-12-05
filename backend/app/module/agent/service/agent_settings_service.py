@@ -108,6 +108,7 @@ def _config_from_model(row: AgentConfigModel) -> AgentRuntimeConfig:
         max_page_context_chars=row.max_page_context_chars,
         compaction_budget_chars=row.compaction_budget_chars,
         compaction_last_user_percent=row.compaction_last_user_percent,
+        compaction_display_summary_chars=row.compaction_display_summary_chars,
         model_escalation_enabled=row.model_escalation_enabled,
         compaction_prompt=row.compaction_prompt,
         compaction_max_output_tokens=row.compaction_max_output_tokens,
@@ -138,6 +139,7 @@ def _apply_config(
     row.max_page_context_chars = config.max_page_context_chars
     row.compaction_budget_chars = config.compaction_budget_chars
     row.compaction_last_user_percent = config.compaction_last_user_percent
+    row.compaction_display_summary_chars = config.compaction_display_summary_chars
     row.model_escalation_enabled = config.model_escalation_enabled
     row.compaction_prompt = config.compaction_prompt
     row.compaction_max_output_tokens = config.compaction_max_output_tokens
@@ -164,6 +166,7 @@ def _values_schema(config: AgentRuntimeConfig) -> AgentSettingsValuesSchema:
         max_page_context_chars=config.max_page_context_chars,
         compaction_budget_chars=config.compaction_budget_chars,
         compaction_last_user_percent=config.compaction_last_user_percent,
+        compaction_display_summary_chars=config.compaction_display_summary_chars,
         model_escalation_enabled=config.model_escalation_enabled,
         compaction_prompt=config.compaction_prompt,
         compaction_max_output_tokens=config.compaction_max_output_tokens,

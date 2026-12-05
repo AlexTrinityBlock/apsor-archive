@@ -29,12 +29,14 @@ AgentEntryKind = Literal[
     "pi.system",
     "pi.reset",
     "pi.compaction",
+    "pi.full-summary",
     "ui.notice",
 ]
 AgentRunStatus = Literal["running", "waiting", "completed", "failed", "cancelled"]
 AgentApprovalStatus = Literal["pending", "approved", "rejected", "expired"]
 # ``compaction``: the model-written summary of a compacted conversation segment.
 AgentHistoryRole = Literal["user", "assistant", "compaction"]
+AgentSummaryView = Literal["display_summary", "full_summary"]
 
 
 class AgentConversationCreateSchema(BaseModel):
@@ -289,6 +291,18 @@ class AgentHistoryMessageSchema(BaseModel):
     role: AgentHistoryRole
     created_at: datetime
     content: str
+    # A compaction summary only: ``display_summary`` (what the assistant saw)
+    # or ``full_summary`` (one stored part of a shortened summary's full text).
+    summary_view: AgentSummaryView | None = None
+    # A display summary: whether it is the whole summary, else its parts.
+    complete: bool | None = None
+    full_summary_part_ids: list[int] = Field(default_factory=list)
+    # A full-summary part: its compaction, position, and neighbouring parts.
+    compaction_entry_id: int | None = None
+    part: int | None = None
+    parts: int | None = None
+    previous_part_id: int | None = None
+    next_part_id: int | None = None
 
 
 class AgentRunSchema(BaseModel):

@@ -43,6 +43,7 @@ export * from './agentEntrySchemaKind';
 export * from './agentEntrySchemaModel';
 export * from './agentHistoryMessageSchema';
 export * from './agentHistoryMessageSchemaRole';
+export * from './agentHistoryMessageSchemaSummaryView';
 export * from './agentMessageCreateSchema';
 export * from './agentPageContextSchema';
 export * from './agentRetrySchema';

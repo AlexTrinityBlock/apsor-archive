@@ -390,6 +390,7 @@ def build_compaction_draft(
     model_summary: str | None = None,
     model_summary_entry_ids: Sequence[int] | None = None,
     summary_meta: Mapping[str, Any] | None = None,
+    summary_attributes: Mapping[str, object] | None = None,
 ) -> EntryDraft:
     """Build the provider message and UI data for one compaction entry.
 
@@ -417,7 +418,9 @@ def build_compaction_draft(
     as a backstop) for a persisted compaction without ``target_tokens``.
     ``summary_meta`` (the summary source, a fallback reason, the model name) is
     merged into ``data``. The request log and the latest request stay
-    mechanical either way.
+    mechanical either way. ``summary_attributes`` are rendered on the
+    ``<summary>`` element (a display summary names its view and the ids of
+    its full-summary parts).
     """
     compactable = compactable_context_entries(entries)
     requests = _user_request_entries(entries if request_log is None else request_log)
@@ -504,7 +507,9 @@ def build_compaction_draft(
         messages=[
             {
                 "role": "user",
-                "content": _compaction_content(summary, last_block, requests_block),
+                "content": _compaction_content(
+                    summary, last_block, requests_block, summary_attributes
+                ),
             }
         ],
         data={
@@ -524,14 +529,22 @@ def build_compaction_draft(
     )
 
 
-def _compaction_content(summary: str, last_block: str, requests_block: str) -> str:
+def _compaction_content(
+    summary: str,
+    last_block: str,
+    requests_block: str,
+    summary_attributes: Mapping[str, object] | None = None,
+) -> str:
     """Render the provider-visible compaction message.
 
     Earlier requests come first, then the summary, and the latest request last,
     right before the conversation continues.
     """
+    summary_open = (
+        f"<summary{attributes(summary_attributes)}>" if summary_attributes else "<summary>"
+    )
     return (
-        f"<compaction>{requests_block}<summary>{xml_text(summary)}</summary>"
+        f"<compaction>{requests_block}{summary_open}{xml_text(summary)}</summary>"
         f"{last_block}</compaction>"
     )
 
@@ -941,11 +954,12 @@ def _previous_summary(content: str) -> str:
     so only the summary part is carried forward; content without a summary
     element is returned unchanged.
     """
-    start = content.find("<summary>")
+    start = content.find("<summary")
+    opened = content.find(">", start) + 1 if start >= 0 else 0
     end = content.rfind("</summary>")
-    if start < 0 or end < start:
+    if start < 0 or opened <= 0 or end < opened:
         return content
-    inner = content[start + len("<summary>") : end]
+    inner = content[opened:end]
     return inner.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
 
