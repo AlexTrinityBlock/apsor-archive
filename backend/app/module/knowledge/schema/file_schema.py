@@ -130,6 +130,8 @@ class IngestJobSchema(BaseModel):
 
     id: int
     file_id: int | None
+    # The id a text job reserved for the file version it will publish.
+    target_file_id: int | None = None
     source_file_id: int | None
     source_kind: IngestSourceKind
     path: str
@@ -327,6 +329,11 @@ class ChunkSchema(BaseModel):
     # Word) the chunk's text came from; NULL when unknown.
     page_start: int | None = None
     page_end: int | None = None
+    # The half-open ``[char_start, char_end)`` range this chunk covers
+    # (0-based): offsets into the file's decoded original for a plain-text
+    # file, into the extracted text otherwise; NULL when unknown.
+    char_start: int | None = None
+    char_end: int | None = None
 
 
 class ChunkGrepHitSchema(BaseModel):
@@ -338,10 +345,19 @@ class ChunkGrepHitSchema(BaseModel):
     snippet: str
     match_count: int
     terms: list[str]
+    # For a verbatim result, the snippet is exactly ``original[start:end]``
+    # around the first hit; NULL for a whitespace-collapsed snippet.
+    snippet_char_start: int | None = None
+    snippet_char_end: int | None = None
     # The 1-based pages (PDF page, PPTX slide, DOCX page as last laid out by
     # Word) the chunk's text came from; NULL when unknown.
     page_start: int | None = None
     page_end: int | None = None
+    # The half-open ``[char_start, char_end)`` range this chunk covers
+    # (0-based): offsets into the file's decoded original for a plain-text
+    # file, into the extracted text otherwise; NULL when unknown.
+    char_start: int | None = None
+    char_end: int | None = None
 
 
 class FileGrepSchema(BaseModel):
@@ -357,6 +373,18 @@ class FileGrepSchema(BaseModel):
     terms: list[str]
     matches: list[ChunkGrepHitSchema]
     has_more: bool
+    # The length in characters of the text the chunks were cut from; NULL
+    # when unknown.
+    total_chars: int | None = None
+    # False when the chunks were cut just now from the file's latest text
+    # because the index does not hold that text yet (an ingestion still
+    # running, or a text file without stored chunks). The numbering is the
+    # one the indexer will store.
+    indexed: bool = True
+    # True when every chunk's content (or every snippet) is the exact slice
+    # of the file's stored original at its range: no whitespace change, no
+    # re-wrapping. A plain-text file's text copied from it matches the file.
+    verbatim: bool = False
 
 
 class FileChunksSchema(BaseModel):
@@ -372,6 +400,18 @@ class FileChunksSchema(BaseModel):
     chunk_start: int
     chunk_end: int
     chunks: list[ChunkSchema]
+    # The length in characters of the text the chunks were cut from; NULL
+    # when unknown.
+    total_chars: int | None = None
+    # False when the chunks were cut just now from the file's latest text
+    # because the index does not hold that text yet (an ingestion still
+    # running, or a text file without stored chunks). The numbering is the
+    # one the indexer will store.
+    indexed: bool = True
+    # True when every chunk's content (or every snippet) is the exact slice
+    # of the file's stored original at its range: no whitespace change, no
+    # re-wrapping. A plain-text file's text copied from it matches the file.
+    verbatim: bool = False
 
 
 class FilePageLocationSchema(BaseModel):
@@ -444,6 +484,9 @@ class TextEditResultSchema(BaseModel):
     size_bytes: int
     job_id: int
     previous_file_id: int | None = None
+    # The id of the new version: ``file.id`` when ready, and while indexing
+    # the id the job reserved for it, which read_file can already open.
+    file_id: int | None = None
     # The edited lines with a little context, verbatim (``None`` when created).
     snippet: str | None = None
     file: FileSchema | None = None

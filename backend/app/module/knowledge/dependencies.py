@@ -134,6 +134,7 @@ from app.module.knowledge.schema.memory_schema import MemoryPool, SummarySchema
 from app.module.knowledge.service.agent_memory_pool_service import AgentMemoryPoolService
 from app.module.knowledge.service.ai_service import AiService
 from app.module.knowledge.service.chunk_contextualizer import ChunkContextualizer
+from app.module.knowledge.service.chunk_range_backfill import ChunkRangeBackfill
 from app.module.knowledge.service.embedding_backfill import EmbeddingBackfill
 from app.module.knowledge.service.embedding_backfill_status import (
     EmbeddingBackfillStatusService,
@@ -471,6 +472,7 @@ async def build_file_service(
         # Tests may inject ``app.state.thumbnail_renderer`` as an offline seam.
         thumbnail_renderer=getattr(state, "thumbnail_renderer", None),
         contextualizer=contextualizer,
+        ingest_job_repository=IngestJobRepository(session, user_id),
     )
 
 
@@ -1033,6 +1035,15 @@ def build_thumbnail_backfill(
         user_id=user_id,
         regenerate=regenerate,
     )
+
+
+def build_chunk_range_backfill(state: State, database: Database) -> ChunkRangeBackfill:
+    """Compose the cross-account chunk character-range backfill (worker only)."""
+
+    async def service_factory(session: AsyncSession, owner_id: int) -> FileService:
+        return await build_file_service(state, session, user_id=owner_id)
+
+    return ChunkRangeBackfill(database=database, service_factory=service_factory)
 
 
 def build_ingest_worker(

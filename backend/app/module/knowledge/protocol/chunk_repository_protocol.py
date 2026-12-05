@@ -1,6 +1,6 @@
 """Persistence contract for chunks, n-grams, and retrieval candidates."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
@@ -108,6 +108,19 @@ class ChunkRepositoryProtocol(Protocol):
     ) -> None: ...
 
     async def get_ngram_frequencies(self, chunk_id: int) -> dict[str, int]: ...
+
+    async def source_contents(
+        self, source_kind: str, source_id: int
+    ) -> list[tuple[int, int, str]]: ...
+
+    async def max_char_end(self, source_kind: str, source_id: int) -> int | None: ...
+
+    async def fill_char_ranges(
+        self,
+        source_kind: str,
+        source_id: int,
+        ranges: Mapping[int, tuple[int, int]],
+    ) -> int: ...
 
     async def get_chunk_window(
         self,

@@ -127,6 +127,9 @@ class TextEditService:
             size_bytes=enqueued.change.size_bytes,
             job_id=job.id,
             previous_file_id=enqueued.previous_file_id,
+            # The id the job reserved for the new version: read_file opens it
+            # at once, and the published version keeps it.
+            file_id=job.target_file_id,
             snippet=enqueued.change.snippet,
         )
         if job.status != "ready" or job.file_id is None:
@@ -135,7 +138,9 @@ class TextEditService:
             tools = await self.tools(session)
             file = await tools.files.get_file(job.file_id)
             preview = await _card_preview(tools.files, file.id)
-        return result.model_copy(update={"status": "ready", "file": file, "preview": preview})
+        return result.model_copy(
+            update={"status": "ready", "file": file, "file_id": file.id, "preview": preview}
+        )
 
     async def _enqueue_once(
         self,

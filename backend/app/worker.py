@@ -100,6 +100,8 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                     if services.storage_cleanup is not None
                     else 0
                 )
+                if services.chunk_range_backfill is not None:
+                    await services.chunk_range_backfill.run_once()
                 logger.info(
                     "Worker --once finished; rebuild_jobs=%s processed=%s attachments_removed=%s "
                     "history_examined=%s history_indexed=%s thumbnails=%s "
@@ -121,6 +123,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                 services.start_embedding_backfill(stop_event)
                 services.start_file_index_rebuild(stop_event)
                 services.start_storage_cleanup(stop_event)
+                services.start_chunk_range_backfill(stop_event)
                 await services.worker.run_forever(stop_event)
         finally:
             await services.stop()

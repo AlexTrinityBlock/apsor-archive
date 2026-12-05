@@ -92,6 +92,22 @@ def clipped_text(value: object, limit: int, *, reason: str | None = None) -> str
     )
 
 
+def clipped_cdata(value: str, limit: int, *, reason: str | None = None) -> str:
+    """Verbatim element text (``cdata_text``), clipped to ``limit`` characters.
+
+    Unlike ``clipped_text`` nothing is escaped and the kept text is not
+    stripped, so it is exactly the first ``limit`` characters of ``value``; a
+    clipped value is followed by one ``<truncated .../>`` element.
+    """
+    if len(value) <= limit:
+        return cdata_text(value)
+    return cdata_text(value[: max(0, limit)]) + truncated_element(
+        limit_chars=limit,
+        original_chars=len(value),
+        reason=reason,
+    )
+
+
 _MARKUP_TOKEN = re.compile(r"<!\[CDATA\[.*?\]\]>|<[^<>]*>|[^<]+|<", re.DOTALL)
 _TAG_NAME = re.compile(r"<\s*([A-Za-z_][\w.\-]*)")
 _CLOSING_NAME = re.compile(r"<\s*/\s*([A-Za-z_][\w.\-]*)\s*>")

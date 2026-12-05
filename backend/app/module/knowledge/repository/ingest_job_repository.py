@@ -11,6 +11,7 @@ Two access modes exist:
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TypeVar
+from uuid import uuid4
 
 from sqlalchemy import Select, and_, exists, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,6 +40,8 @@ class RequeuedJob:
 
     user_id: int
     old_file_id: int | None
+    # The interrupted attempt's token: only its own staged row is discarded.
+    attempt_token: str | None = None
 
 
 class IngestJobRepository:
@@ -91,6 +94,58 @@ class IngestJobRepository:
             )
         ).limit(1)
         return (await self.session.execute(statement)).scalar_one_or_none()
+
+    async def reserve_file_id(self) -> int:
+        """Take the next ``file.id`` from its identity sequence for a future row.
+
+        The sequence is global, so the id is never handed out again; reading
+        it touches no file row and needs only the sequence grant.
+        """
+        statement = select(func.nextval(func.pg_get_serial_sequence("file", "id")))
+        return int((await self.session.execute(statement)).scalar_one())
+
+    async def for_target(self, file_id: int) -> FileIngestJobModel | None:
+        """This owner's job that reserved ``file_id``, whatever its status."""
+        if self.user_id is None:
+            raise ValueError("the job of a reserved file id is owner-scoped")
+        statement = self._scoped(
+            select(FileIngestJobModel).where(FileIngestJobModel.target_file_id == file_id)
+        ).limit(1)
+        return (await self.session.execute(statement)).scalar_one_or_none()
+
+    async def detach_file(self, file_id: int) -> None:
+        """Clear ``file_id`` on this owner's jobs that point at ``file_id``.
+
+        Deleting a staged file row would otherwise delete its job through the
+        ``ON DELETE CASCADE`` foreign key; the heartbeat is left unchanged.
+        """
+        if self.user_id is None:
+            raise ValueError("detaching a staged file is owner-scoped")
+        await self.session.execute(
+            update(FileIngestJobModel)
+            .where(
+                FileIngestJobModel.user_id == self.user_id,
+                FileIngestJobModel.file_id == file_id,
+            )
+            .values(file_id=None, updated_at=FileIngestJobModel.updated_at)
+        )
+
+    async def owns_attempt(self, job_id: int, attempt_token: str) -> bool:
+        """Lock the job and say whether attempt ``attempt_token`` still runs it.
+
+        The row lock is held until the caller's transaction ends, so a
+        recovery that would requeue the job waits for the write it fences.
+        """
+        statement = self._scoped(
+            select(FileIngestJobModel.id)
+            .where(
+                FileIngestJobModel.id == job_id,
+                FileIngestJobModel.attempt_token == attempt_token,
+                FileIngestJobModel.status.in_(INGEST_PROCESSING_STATUSES),
+            )
+            .with_for_update()
+        )
+        return (await self.session.execute(statement)).scalar_one_or_none() is not None
 
     async def lock_path(self, path: str) -> None:
         """Serialize writers of one owner's path until this transaction ends.
@@ -172,6 +227,7 @@ class IngestJobRepository:
         job.stage_total = None
         job.stage_unit = None
         job.attempts += 1
+        job.attempt_token = str(uuid4())
         job.started_at = now
         job.finished_at = None
         job.error_code = None
@@ -261,7 +317,9 @@ class IngestJobRepository:
         if job is None:
             return None
         old_file_id = job.file_id
+        old_token = job.attempt_token
         job.file_id = None
+        job.attempt_token = None
         job.status = INGEST_STATUS_QUEUED
         job.stage = "Requeued after an interrupted worker"
         job.progress_pct = 0
@@ -273,7 +331,11 @@ class IngestJobRepository:
         job.started_at = None
         job.updated_at = utcnow()
         await self.session.flush()
-        return RequeuedJob(user_id=job.user_id, old_file_id=old_file_id)
+        return RequeuedJob(
+            user_id=job.user_id,
+            old_file_id=old_file_id,
+            attempt_token=old_token,
+        )
 
     async def requeue_stale(
         self,
@@ -303,8 +365,10 @@ class IngestJobRepository:
         for job in jobs:
             # The claim that started this attempt already incremented the
             # counter. Recovery must not consume a second attempt just because
-            # the worker died before it could finish.
+            # the worker died before it could finish. The interrupted
+            # attempt loses its token, so it can no longer write.
             job.updated_at = now
+            job.attempt_token = None
             if job.attempts >= max_attempts:
                 job.status = INGEST_STATUS_FAILED
                 job.stage = "Interrupted too many times"

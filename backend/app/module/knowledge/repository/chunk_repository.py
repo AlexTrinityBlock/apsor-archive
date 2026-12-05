@@ -6,7 +6,7 @@ computed, so a shared index never mixes two private archives.
 """
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from pgvector.sqlalchemy import HALFVEC, VECTOR
 from sqlalchemy import (
@@ -327,6 +327,8 @@ class ChunkRepository:
                     token_count=chunk.token_count,
                     page_start=chunk.page_start,
                     page_end=chunk.page_end,
+                    char_start=chunk.char_start,
+                    char_end=chunk.char_end,
                     embedding=list(chunk.embedding) if chunk.embedding is not None else None,
                     embedding_model=chunk.embedding_model,
                     is_current=True,
@@ -445,6 +447,73 @@ class ChunkRepository:
             .order_by(ChunkModel.chunk_index)
         )
         return list((await self.session.execute(statement)).scalars().all())
+
+    async def source_contents(
+        self,
+        source_kind: str,
+        source_id: int,
+    ) -> list[tuple[int, int, str]]:
+        """Return one source's ``(chunk_id, chunk_index, content)`` rows in order.
+
+        Only those columns are read (never a vector), and a staged rebuild
+        row is never one of them, like a chunk window. Used to derive the
+        character ranges of chunks stored before ranges were recorded.
+        """
+        statement = (
+            select(ChunkModel.id, ChunkModel.chunk_index, ChunkModel.content)
+            .where(
+                ChunkModel.user_id == self.user_id,
+                ChunkModel.source_kind == source_kind,
+                ChunkModel.source_id == source_id,
+                ChunkModel.rebuild_job_id.is_(None),
+            )
+            .order_by(ChunkModel.chunk_index, ChunkModel.id)
+        )
+        rows = (await self.session.execute(statement)).all()
+        return [(int(chunk_id), int(index), str(content)) for chunk_id, index, content in rows]
+
+    async def fill_char_ranges(
+        self,
+        source_kind: str,
+        source_id: int,
+        ranges: Mapping[int, tuple[int, int]],
+    ) -> int:
+        """Write ``{chunk_id: (start, end)}`` into those rows if they have no range yet.
+
+        Rows are matched by id, the rows the ranges were derived from: an
+        index rebuild that re-cut the source meanwhile inserted new rows, so
+        a range is never written onto a chunk it was not computed for. A row
+        that already records a range, and a staged rebuild row, is never
+        changed, so a repeated or concurrent backfill is harmless.
+        """
+        filled = 0
+        for chunk_id, (start, end) in ranges.items():
+            result = await self.session.execute(
+                update(ChunkModel)
+                .where(
+                    ChunkModel.id == chunk_id,
+                    ChunkModel.user_id == self.user_id,
+                    ChunkModel.source_kind == source_kind,
+                    ChunkModel.source_id == source_id,
+                    ChunkModel.char_start.is_(None),
+                    ChunkModel.rebuild_job_id.is_(None),
+                )
+                .values(char_start=start, char_end=end)
+                .execution_options(synchronize_session=False)
+            )
+            filled += int(getattr(result, "rowcount", 0) or 0)
+        return filled
+
+    async def max_char_end(self, source_kind: str, source_id: int) -> int | None:
+        """The largest stored ``char_end`` of one source: its text's length."""
+        statement = select(func.max(ChunkModel.char_end)).where(
+            ChunkModel.user_id == self.user_id,
+            ChunkModel.source_kind == source_kind,
+            ChunkModel.source_id == source_id,
+            ChunkModel.rebuild_job_id.is_(None),
+        )
+        value = (await self.session.execute(statement)).scalar_one_or_none()
+        return int(value) if value is not None else None
 
     async def locate_page(
         self,

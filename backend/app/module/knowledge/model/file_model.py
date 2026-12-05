@@ -152,6 +152,12 @@ class FileModel(Base):
     # numbers; ``apsor-archive reindex-pages`` re-ingests such PDF, DOCX, and
     # PPTX files so their chunks gain pages.
     page_index_version: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    # Set while a worker's staged (never published) version waits for
+    # publication: the claiming attempt's ``file_ingest_job.attempt_token``.
+    # ``publish_pending`` clears it, and only a row that still carries a token
+    # (the caller's own, when it names one) may be discarded, so a retry or a
+    # stale worker can never delete or publish a version another run owns.
+    staging_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
