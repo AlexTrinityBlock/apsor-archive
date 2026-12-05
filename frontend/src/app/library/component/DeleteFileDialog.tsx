@@ -1,10 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 
-import { useDeleteFile } from "../../generated-apis-types/files/files";
+import { useDeleteLibrarySelection } from "../../generated-apis-types/files/files";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
-import { useToast } from "../../component/Toast";
 import { useI18n } from "../../i18n";
+import { useTrashUndo } from "../hook/useTrashUndo";
 import { LibraryDialog } from "./LibraryDialog";
 import { describeError, invalidateLibraryQueries } from "./library-utils";
 
@@ -17,8 +17,8 @@ interface DeleteFileDialogProps {
 }
 
 /**
- * Confirms the soft delete and says exactly what changes: the file disappears
- * from the current shelf and search while the version chain stays in history.
+ * Confirms moving one file to the paper basket. Nothing is erased, so the
+ * dialog stays light; the toast afterwards offers Undo.
  */
 export function DeleteFileDialog({
   fileId,
@@ -28,13 +28,14 @@ export function DeleteFileDialog({
   onDeleted,
 }: DeleteFileDialogProps) {
   const { t } = useI18n();
-  const toast = useToast();
   const queryClient = useQueryClient();
+  const announce = useTrashUndo();
 
-  const deleteMutation = useDeleteFile({
+  // The batch route returns the basket entry id, which the Undo toast needs.
+  const deleteMutation = useDeleteLibrarySelection({
     mutation: {
-      onSuccess: () => {
-        toast.success(t("library.delete.deletedToast", { name: fileName }));
+      onSuccess: (result) => {
+        announce(result, t("library.delete.deletedToast", { name: fileName }), fileName);
         invalidateLibraryQueries(queryClient, {
           paths: true,
           stats: true,
@@ -78,12 +79,11 @@ export function DeleteFileDialog({
         <Button
           variant="primary"
           size="sm"
-          className="library-delete-confirm"
-          onClick={() => deleteMutation.mutate({ fileId })}
+          onClick={() => deleteMutation.mutate({ data: { file_ids: [fileId] } })}
           disabled={pending}
         >
           {pending ? t("library.delete.pending") : t("library.delete.submit")}
-          <Icon name="history" size={15} />
+          <Icon name="paperBasket" size={15} />
         </Button>
       </div>
     </LibraryDialog>

@@ -56,6 +56,7 @@ from app.module.knowledge.model.provider_error_notice_model import (
     ProviderErrorNoticeModel,
 )
 from app.module.knowledge.model.summary_model import MemorySummaryModel
+from app.module.knowledge.model.trash_entry_model import TrashEntryModel
 
 __all__ = [
     "INGEST_ACTIVE_STATUSES",
@@ -100,6 +101,7 @@ __all__ = [
     "MemorySummaryModel",
     "ProviderConfigMixin",
     "ProviderErrorNoticeModel",
+    "TrashEntryModel",
     "WebFetchProviderConfigModel",
     "WebSearchProviderConfigModel",
 ]

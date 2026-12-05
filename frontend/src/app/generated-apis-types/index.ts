@@ -17,5 +17,6 @@ export * from './shares/shares';
 export * from './system/system';
 export * from './timeline/timeline';
 export * from './tools/tools';
+export * from './trash/trash';
 export * from './tree/tree';
 export * from './users/users';

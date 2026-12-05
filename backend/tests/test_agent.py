@@ -85,7 +85,7 @@ READ_USAGE = {
     "prompt_cache_miss_tokens": 7,
 }
 PROMPT_VERSION = "archive-agent-v34"
-TOOLS_VERSION = "archive-tools-v33"
+TOOLS_VERSION = "archive-tools-v34"
 PAGE_KEY = "/library"
 PAGE_PATH = "/library"
 PAGE_TITLE = "File Library"
@@ -101,6 +101,7 @@ TOOL_NAMES = [
     "history_message",
     "save_memory",
     "text_edit",
+    "trash",
     "calculate",
     "render_plot",
     "web_search",

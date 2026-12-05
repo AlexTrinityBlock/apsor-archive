@@ -19,6 +19,7 @@ import {
 import { readToolOutput, type ToolOutput } from "../tool-output";
 import { toolStepLabel } from "../tool-label";
 import { MemoryStepCard } from "./MemoryStepCard";
+import { TrashStepCard } from "./TrashStepCard";
 import { PlotBlock } from "./PlotBlock";
 import { PlotSummary } from "./PlotSummary";
 import { ResourceCard } from "./ResourceCard";
@@ -528,6 +529,18 @@ export function ToolStepCard(props: ToolStepCardProps) {
   if (props.meta.tool === "save_memory") {
     return (
       <MemoryStepCard
+        meta={props.meta}
+        step={props.step}
+        entryId={props.entryId}
+        callId={props.callId}
+        selected={props.selected}
+        onSelect={props.onSelect}
+      />
+    );
+  }
+  if (props.meta.tool === "trash") {
+    return (
+      <TrashStepCard
         meta={props.meta}
         step={props.step}
         entryId={props.entryId}

@@ -28,6 +28,7 @@ from app.module.agent.domain.tool_args import (
     SaveMemoryArgs,
     SearchKnowledgeScopedArgs,
     TextEditArgs,
+    TrashArgs,
     WebFetchArgs,
     WebSearchArgs,
 )
@@ -244,7 +245,15 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # account has no enabled server with a usable tool. Conversations frozen
 # earlier never list them, and a call they send anyway is refused
 # (mcp_offered).
-TOOLS_VERSION = "archive-tools-v33"
+# v34 (paper basket): trash(action, path?, query?, id?) moves a File Library
+# file or a whole folder to the paper basket (delete), browses the basket by
+# original location one level at a time (list), finds deleted names (search),
+# and restores a deleted folder (F<id>) or a deleted file id (restore),
+# reporting where it landed. It needs no approval: nothing is erased, and only
+# the person can delete forever, in the paper basket. Conversations frozen
+# earlier never list it, and a call they send anyway is refused
+# (trash_offered).
+TOOLS_VERSION = "archive-tools-v34"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
@@ -266,6 +275,9 @@ TEXT_EDIT_TOOLS_VERSION = 32
 # The first tools version that offers mcp_tools and mcp_call.
 MCP_TOOLS_VERSION = 33
 MCP_TOOL_NAMES = frozenset({"mcp_tools", "mcp_call"})
+# The first tools version that offers trash (the paper basket).
+TRASH_TOOLS_VERSION = 34
+TRASH_TOOL_NAME = "trash"
 # search_knowledge's per-kind default before archive-tools-v28, and still the
 # default for memories and summaries.
 DEFAULT_SEARCH_RESULT_NUMBER = 8
@@ -387,6 +399,19 @@ def mcp_offered(tools_version: str | None) -> bool:
         return True
     number = _tools_version_number(tools_version)
     return number is not None and number >= MCP_TOOLS_VERSION
+
+
+def trash_offered(tools_version: str | None) -> bool:
+    """Return whether trash may run at ``tools_version``.
+
+    A conversation frozen earlier never listed it, so a call it sends anyway is
+    refused. ``None`` or an empty version (a direct call) is the current
+    behaviour.
+    """
+    if not tools_version:
+        return True
+    number = _tools_version_number(tools_version)
+    return number is not None and number >= TRASH_TOOLS_VERSION
 
 
 def tool_status_explained(prompt_version: str | None) -> bool:
@@ -636,6 +661,34 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "not load. Write only what the user asked for or clearly wants."
         ),
         args_model=TextEditArgs,
+    ),
+    ToolSpec(
+        name="trash",
+        description=(
+            "The owner's paper basket for File Library files and folders. "
+            'action "delete" with path moves that file, or a whole folder with '
+            "everything in it, to the paper basket: it leaves the library, search, "
+            "and the timeline at once, but nothing is erased, and the person can "
+            "restore it or delete it forever there (you cannot delete forever). "
+            "Delete only what the user asked you to remove or clearly wants gone. "
+            'The result gives the item\'s id. action "list" shows the basket like '
+            "ls, one level of original locations at a time: path (default '/') is "
+            "an original folder; deeper folders that hold deleted items are listed "
+            "as locations, a deleted folder is one item with an id like F7, and a "
+            "deleted file shows its file id. Each item has its original path, "
+            "size, deletion time, and who deleted it; a folder also its file "
+            "count. Pass a deleted folder's original path to list what is inside "
+            'it. action "search" with query finds file and folder names that '
+            "contain the text (case-insensitive, names only, not contents), "
+            "optionally below path, including files inside deleted folders. "
+            'action "restore" with id brings back a deleted folder (F7) with '
+            "everything still in it, a deleted file, or one file out of a deleted "
+            "folder, to where it was; if that place is taken it comes back as "
+            '"name (restored).ext" beside it, and missing folders are recreated. '
+            "The result says where it landed."
+        ),
+        args_model=TrashArgs,
+        required_fields=("action",),
     ),
     ToolSpec(
         name="present_resource",

@@ -95,7 +95,7 @@ export function ToolCallCard({
         <span className="tool-step-chip__index" aria-hidden="true">
           {String(index + 1).padStart(2, "0")}
         </span>
-        <Icon name="spark" size={12} />
+        <Icon name={call.name === "trash" ? "paperBasket" : "spark"} size={12} />
         <code className="tool-step-chip__name">{toolName}</code>
         <span className="tool-step-chip__args">
           {argumentSummary(call, t("chat.tool.noArguments"))}

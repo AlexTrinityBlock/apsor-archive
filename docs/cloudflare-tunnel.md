@@ -293,7 +293,7 @@ R2 backup:
 
 - Enable bucket versioning, or run a scheduled `rclone`/S3 sync to a second
   private bucket.
-- Never add a lifecycle expiry rule to `files/`. Soft delete keeps objects, so a
+- Never add a lifecycle expiry rule to `files/`. The paper basket keeps objects until they are deleted forever, so a
   database backup can usually still resolve an older key.
 - Record the bucket name, endpoint, region, and prefix with the backup set. Do
   not record the secret access key in the database backup.

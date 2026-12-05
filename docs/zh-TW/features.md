@@ -296,7 +296,7 @@ grep 會被拒絕。工具步驟會列出命中的訊息及其 id 與對話標�
 呈現產生的收據。
 
 其他介面：`POST /api/v1/files`（多模態匯入）、`POST
-/api/v1/files/text`、`DELETE /api/v1/files/{file_id}`、`GET /api/v1/paths`、
+/api/v1/files/text`、`DELETE /api/v1/files/{file_id}`（把檔案移到紙簍）、`GET /api/v1/paths`、
 `GET /api/v1/memories`、`POST /api/v1/memories`（這兩者以及下列的編輯、
 汰除與讀取路由都接受 `?subject=user|agent`；`agent` 會列出代理自己的記憶，
 連同唯讀的故事記憶，每筆都標有 `subject` 與 `is_story`）、
@@ -430,6 +430,42 @@ ZIP，也可以**複製**項目並**貼上**到自己的檔案中。貼上的副
 | `GET` | `/api/v1/shared-with-me/{share_id}/files/{file_id}/download` | 下載共用的檔案 |
 | `GET` | `/api/v1/shared-with-me/{share_id}/download?path=` | 以 ZIP 下載共用的資料夾 |
 | `POST` | `/api/v1/shared-with-me/{share_id}/copy` | 把共用的檔案或資料夾複製到你自己的典藏 |
+
+### 紙簍
+
+從檔案庫刪除永遠不會抹除任何東西。檔案或資料夾會移到**紙簍**（`/trash`，位於側欄的檔案庫下方）：
+它會立即從檔案庫、路徑清單、搜尋、時間軸與所有代理檢索中消失，但其資料列、版本、區塊與已儲存的原始檔都會保留。
+每次移動會建立一個紙簍項目（`trash_entry`，受 RLS 保護，僅擁有者可見）：刪除的檔案是一個項目，
+刪除的資料夾是涵蓋整個子樹、可瀏覽的一個項目，同一路徑刪除兩次就是兩個項目。
+項目會記錄是誰移過來的（你，或你的館員與那段對話），而且永遠不會被自動清除。紙簍裡的項目仍計入儲存空間。
+
+- **瀏覽。** 依原本位置（預設：先列位置，再列項目，最新的在前）或最新的在前，每頁 50 個，並顯示整個紙簍的總數。
+  資料夾項目可以打開，查看其子資料夾與檔案。名稱搜尋比對檔案與資料夾名稱（不分大小寫的子字串），已刪除資料夾內部也會比對。
+- **還原。** 還原會清除刪除標記、讓該版本重新成為目前版本、將其區塊標為目前、重新建立缺少的上層資料夾，
+  並提升搜尋索引版本。若原本路徑已被占用，項目會以 `name (restored).ext`、接著 `name (restored 2).ext`
+  的名稱回來，回應會說明實際路徑。可以從資料夾項目中單獨還原一個檔案；資料夾的其餘內容仍留在紙簍。
+- **永久刪除。** 只有本人可以執行，可針對單一項目，或使用**清空紙簍**。它會硬刪除該項目所有檔案的每個版本，
+  連同區塊、嵌入向量、n-gram、摘要、縮圖與匯入工作，並在交易提交後刪除每個版本已儲存的位元組
+  （儲存失敗會記錄在日誌中，不會顯示）。清空時會送出確認對話框開啟時看到的最新項目編號，
+  因此在這段期間被放到一旁的東西都會保留。
+- 移動之後，檔案庫的提示訊息會提供**復原**，還原那次移動所建立的項目。
+
+| 方法 | 路徑 | 用途 |
+|---|---|---|
+| `POST` | `/api/v1/files/batch-delete` | 把檔案與資料夾移到紙簍；回傳 `trash_entry_ids` |
+| `DELETE` | `/api/v1/files/{file_id}` | 把一個檔案移到紙簍（`204`） |
+| `GET` | `/api/v1/trash` | 依原本位置（`view=location&location=`）或最新的在前（`view=recent`）列出一頁，以游標分頁 |
+| `GET` | `/api/v1/trash/totals` | 項目數、檔案數、位元組數、館員移入的項目數、最新項目編號 |
+| `GET` | `/api/v1/trash/search?q=` | 名稱搜尋，也比對已刪除資料夾內部 |
+| `GET` | `/api/v1/trash/entries/{entry_id}?path=` | 一個項目與其內部的一層 |
+| `POST` | `/api/v1/trash/entries/{entry_id}/restore` | 還原一個項目 |
+| `POST` | `/api/v1/trash/files/{file_id}/restore` | 從資料夾項目中還原一個檔案 |
+| `DELETE` | `/api/v1/trash/entries/{entry_id}` | 永久刪除一個項目 |
+| `POST` | `/api/v1/trash/empty` | 永久刪除編號不超過 `up_to_entry_id` 的所有項目 |
+
+錯誤：`404 trash_entry_not_found`、`404 trash_file_not_found`、
+`409 trash_entry_busy`（仍有匯入工作在處理它）、`409 trash_restore_conflict`
+與 `422 invalid_trash_request`；移動檔案館根目錄會回傳 `422 invalid_path`。
 
 ### 代理對話
 
@@ -659,6 +695,16 @@ advisory lock 加上「每個路徑只有一個進行中工作」的規則，讓
 呈現，卡片也會標示新版本）；若索引花費更久，則傳回
 `status="indexing"` 且不附卡片。凍結在較早工具版本的對話永遠不會看到或執行
 此工具。
+
+#### 紙簍（`trash`）
+
+從 `archive-tools-v34` 起，代理有一個 `trash(action, ...)` 工具，不需要核准步驟，因為它能做的事都可以復原。
+`delete` 把 `path` 上的檔案或資料夾移到紙簍並回傳其編號；`list` 依原本位置（`path`，預設 `/`）顯示紙簍的一層，
+資料夾項目以 `F7` 表示、檔案以檔案編號表示，每列附上路徑、大小、刪除時間與檔案數；
+`search` 在可選的 `path` 之下比對名稱（不分大小寫）；`restore` 還原資料夾項目（`F…`）或檔案編號，
+並說明它回到了哪裡。它的移動會記錄為館員在那段對話中所做。它永遠無法永久刪除或清空紙簍：
+那些是只有人能使用的端點。對話中每次呼叫都會顯示為紙簍卡片，附上前往紙簍或已還原項目的連結。
+凍結在較早工具版本的對話永遠看不到這個工具。
 
 #### 遠端 MCP 工具（`mcp_tools`、`mcp_call`）
 

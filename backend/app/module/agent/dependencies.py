@@ -132,6 +132,7 @@ from app.module.knowledge.dependencies import (
     build_search_service,
     build_text_edit_service,
     build_timeline_service,
+    build_trash_service,
 )
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
 from app.module.knowledge.exception.domain_error import (
@@ -141,8 +142,15 @@ from app.module.knowledge.exception.domain_error import (
     FileThumbnailNotFoundError,
 )
 from app.module.knowledge.protocol.text_generator_protocol import TextGeneratorProtocol
+from app.module.knowledge.schema.trash_schema import (
+    TrashBrowseSchema,
+    TrashMoveResultSchema,
+    TrashRestoreResultSchema,
+    TrashSearchSchema,
+)
 from app.module.knowledge.service.file_service import FileService
 from app.module.knowledge.service.metered_text_generator import MeteredTextGenerator
+from app.module.knowledge.service.trash_service import TrashService
 from app.module.mcp.dependencies import build_mcp_agent_service
 from app.module.web_research.dependencies import get_web_research_service
 from app.shared.byte_stream import StreamLimitExceeded
@@ -485,8 +493,41 @@ class _ToolServiceScope:
                     user_id=self.user_id,
                     role=self.role,
                 ),
+                trash=_AgentTrash(
+                    build_trash_service(state, session, user_id=self.user_id),
+                    conversation_id=conversation_id,
+                ),
             )
             yield services
+
+
+class _AgentTrash:
+    """The paper basket bound to one tool call: moves are the agent's, in this conversation."""
+
+    def __init__(self, trash: TrashService, *, conversation_id: int | None) -> None:
+        self.trash = trash
+        self.conversation_id = conversation_id
+
+    async def delete_path(self, path: str) -> TrashMoveResultSchema:
+        outcome = await self.trash.move_path_to_trash(
+            path,
+            deleted_by="agent",
+            conversation_id=self.conversation_id,
+        )
+        return TrashMoveResultSchema(
+            entries=outcome.entries,
+            deleted_files=len(outcome.deleted_file_ids),
+            deleted_folders=outcome.deleted_folders,
+        )
+
+    async def browse(self, path: str) -> TrashBrowseSchema:
+        return await self.trash.browse(path)
+
+    async def search(self, query: str, path: str) -> TrashSearchSchema:
+        return await self.trash.search(query, path)
+
+    async def restore(self, ref: str) -> TrashRestoreResultSchema:
+        return await self.trash.restore_ref(ref)
 
 
 class _FileImageReader:

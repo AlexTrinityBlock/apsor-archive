@@ -4868,3 +4868,58 @@ ul.chat-memory-step__ids {
   outline: 2px solid var(--accent-seal);
   outline-offset: 1px;
 }
+
+/* Paper basket tool step -------------------------------------------------- */
+
+.chat-trash-step__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.chat-trash-step__line {
+  margin: 0;
+  color: var(--mono-l2);
+}
+
+.chat-trash-step__items {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-trash-step__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  color: var(--mono-ink);
+}
+
+.chat-trash-step__name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.chat-trash-step__meta {
+  color: var(--mono-muted);
+  font-size: 12px;
+}
+
+.chat-trash-step__reassure {
+  color: var(--mono-muted);
+}
+
+.chat-trash-step__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--mono-ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

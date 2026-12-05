@@ -122,6 +122,7 @@ PRIVATE_TABLES: tuple[str, ...] = (
     "memory",
     "memory_summary",
     "saved_question",
+    "trash_entry",
     "user_profile_card",
 )
 # Private companion tables root may also read and write under the companion

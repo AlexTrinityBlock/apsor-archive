@@ -32,6 +32,12 @@ from app.module.knowledge.schema.memory_schema import (
 )
 from app.module.knowledge.schema.search_schema import SearchResponseSchema
 from app.module.knowledge.schema.timeline_schema import TimelineResponseSchema
+from app.module.knowledge.schema.trash_schema import (
+    TrashBrowseSchema,
+    TrashMoveResultSchema,
+    TrashRestoreResultSchema,
+    TrashSearchSchema,
+)
 from app.module.web_research.schema.web_research_schema import (
     WebFetchResponse,
     WebSearchResponse,
@@ -93,6 +99,23 @@ class TextEditToolServiceProtocol(Protocol):
     """
 
     async def edit(self, path: str, old_str: str, new_str: str) -> TextEditResultSchema: ...
+
+
+class TrashToolServiceProtocol(Protocol):
+    """The owner's paper basket as the agent's ``trash`` tool sees it.
+
+    The implementation is bound to the tool call's owner-scoped session and to
+    the conversation, so every move is recorded as the agent's, in this
+    conversation. Deleting forever is deliberately not part of it.
+    """
+
+    async def delete_path(self, path: str) -> TrashMoveResultSchema: ...
+
+    async def browse(self, path: str) -> TrashBrowseSchema: ...
+
+    async def search(self, query: str, path: str) -> TrashSearchSchema: ...
+
+    async def restore(self, ref: str) -> TrashRestoreResultSchema: ...
 
 
 class MemoryToolServiceProtocol(Protocol):
@@ -267,6 +290,8 @@ class AgentToolServices:
     # owner-scoped sessions because the queued job must commit before the
     # worker can publish it.
     text_edit: TextEditToolServiceProtocol | None = None
+    # The owner's paper basket (archive-tools-v34), on this tool's session.
+    trash: TrashToolServiceProtocol | None = None
     # The archive's configured number of file passages per search
     # (``file_index_config``); ``None`` falls back to the per-kind default.
     file_search_top_k: int | None = None

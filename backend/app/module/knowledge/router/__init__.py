@@ -22,6 +22,7 @@ from app.module.knowledge.router.share_router import router as share_router
 from app.module.knowledge.router.system_router import router as system_router
 from app.module.knowledge.router.timeline_router import router as timeline_router
 from app.module.knowledge.router.tool_router import router as tool_router
+from app.module.knowledge.router.trash_router import router as trash_router
 from app.module.knowledge.router.tree_router import router as tree_router
 
 router = APIRouter(prefix="/api/v1")
@@ -40,3 +41,4 @@ router.include_router(settings_router)
 router.include_router(ingest_settings_router)
 router.include_router(tool_router)
 router.include_router(share_router)
+router.include_router(trash_router)

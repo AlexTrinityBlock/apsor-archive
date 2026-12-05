@@ -13,4 +13,6 @@ export interface LibraryDeleteResultSchema {
   deleted_files: number;
   deleted_folder_paths: string[];
   deleted_folders: number;
+  /** The paper basket entries this delete created, one per selected file or top-level folder; restore them to undo the delete. */
+  trash_entry_ids?: number[];
 }

@@ -156,7 +156,6 @@ from app.module.knowledge.schema.file_schema import (
     FileTablePreviewSchema,
     FileThumbnailSchema,
     FolderMutationSchema,
-    LibraryDeleteResultSchema,
     PathFileSchema,
     PathListingSchema,
 )
@@ -168,6 +167,7 @@ from app.module.knowledge.service.card_preview import (
 )
 from app.module.knowledge.service.chunk_contextualizer import ChunkContextualizer
 from app.module.knowledge.service.docx_pages import docx_paged_text
+from app.module.knowledge.service.folder_chain import ensure_folder_chain
 from app.module.knowledge.service.indexer_service import IndexerService
 from app.module.knowledge.service.pdfium_lock import PDFIUM_RENDER_LOCK
 from app.module.knowledge.service.spreadsheet_extractor import extract_spreadsheet_text
@@ -766,8 +766,7 @@ class FileService:
             sections.append("## Visible text\n" + text.strip())
         if tables:
             sections.append(
-                "## Tables\n"
-                + "\n\n".join(table.strip() for table in tables if table.strip())
+                "## Tables\n" + "\n\n".join(table.strip() for table in tables if table.strip())
             )
         if description.strip():
             sections.append("## Visual description\n" + description.strip())
@@ -792,9 +791,7 @@ class FileService:
         source: BinarySource,
     ) -> tuple[str, str | None, list[str], str, RenderedVisionPrompt]:
         """Render up to N PDF pages and extract text, tables, and a layout note."""
-        text, summary, tags, document_type, rendered, _pieces = await self._vision_pdf_pages(
-            source
-        )
+        text, summary, tags, document_type, rendered, _pieces = await self._vision_pdf_pages(source)
         return text, summary, tags, document_type, rendered
 
     async def _vision_pdf_pages(
@@ -829,9 +826,7 @@ class FileService:
                 self.progress_tracker.begin(PHASE_PARSING, len(pages), "page")
             for number, page in enumerate(pages, start=1):
                 if not await self._vision_allowed():
-                    logger.warning(
-                        "Vision extraction stopped: chat usage allowance exhausted"
-                    )
+                    logger.warning("Vision extraction stopped: chat usage allowance exhausted")
                     break
                 vision = await self.vision_extractor.extract(
                     page,
@@ -951,9 +946,7 @@ class FileService:
         if notes_frame is None:
             return []
         return [
-            paragraph.text.strip()
-            for paragraph in notes_frame.paragraphs
-            if paragraph.text.strip()
+            paragraph.text.strip() for paragraph in notes_frame.paragraphs if paragraph.text.strip()
         ]
 
     @staticmethod
@@ -1036,9 +1029,7 @@ class FileService:
         document_type = default_document_type
         for data, mime_type in images[: self.vision_max_pages]:
             if not await self._vision_allowed():
-                logger.warning(
-                    "Vision extraction stopped: chat usage allowance exhausted"
-                )
+                logger.warning("Vision extraction stopped: chat usage allowance exhausted")
                 break
             vision = await self.vision_extractor.extract(
                 data,
@@ -1198,9 +1189,7 @@ class FileService:
                 file_name_value=file_name_value,
                 document_type="docx",
             )
-            needs_vision = (
-                force_vision or not analysis.has_meaningful_text or analysis.use_vision
-            )
+            needs_vision = force_vision or not analysis.has_meaningful_text or analysis.use_vision
             if needs_vision and self.vision_extractor.configured:
                 images = await self._run_cpu(self._docx_images, source)
                 if images:
@@ -1247,9 +1236,7 @@ class FileService:
                 file_name_value=file_name_value,
                 document_type="pptx",
             )
-            needs_vision = (
-                force_vision or not analysis.has_meaningful_text or analysis.use_vision
-            )
+            needs_vision = force_vision or not analysis.has_meaningful_text or analysis.use_vision
             if needs_vision and self.vision_extractor.configured:
                 images = await self._run_cpu(self._pptx_images, source)
                 if images:
@@ -1314,11 +1301,14 @@ class FileService:
                 system_prompt=rendered.system_prompt,
                 mode="image",
             )
-            text = self._compose_vision_text(
-                text=vision.text,
-                tables=vision.tables,
-                description=vision.description,
-            ) or vision.caption.strip()
+            text = (
+                self._compose_vision_text(
+                    text=vision.text,
+                    tables=vision.tables,
+                    description=vision.description,
+                )
+                or vision.caption.strip()
+            )
             if not text:
                 raise EmptyContentError()
             return ExtractedDocument(
@@ -1335,27 +1325,13 @@ class FileService:
 
     async def _ensure_folder_chain(self, directory: str) -> FolderModel | None:
         """Create every missing folder in ``directory`` and return the leaf folder."""
-        parent_id: int | None = None
-        current: FolderModel | None = None
-        segments = path_segments(directory)
-        for index, segment in enumerate(segments, start=1):
-            directory_path = "/" + "/".join(segments[:index])
-            folder = await self.folder_repository.get_by_path(directory_path)
-            if folder is None:
-                if await self.file_repository.get_current_by_path(directory_path) is not None:
-                    raise TreePathConflictError(directory_path)
-                folder = await self.folder_repository.add_if_absent(
-                    FolderModel(
-                        user_id=self.user_id,
-                        parent_id=parent_id,
-                        path=directory_path,
-                        name=segment,
-                        depth=index,
-                    )
-                )
-            parent_id = folder.id
-            current = folder
-        return current
+        folder, _created = await ensure_folder_chain(
+            directory,
+            user_id=self.user_id,
+            folder_repository=self.folder_repository,
+            file_repository=self.file_repository,
+        )
+        return folder
 
     async def _ensure_parent_folder(self, path: str) -> int | None:
         folder = await self._ensure_folder_chain(parent_directory(path))
@@ -1745,9 +1721,7 @@ class FileService:
         if file.is_current:
             return await self._file_schema(file)
 
-        existing = await self.file_repository.get_current_by_path_for_update(
-            file.raw_file_path
-        )
+        existing = await self.file_repository.get_current_by_path_for_update(file.raw_file_path)
         if expected_current_file_id is not None and (
             existing is None or existing.id != expected_current_file_id
         ):
@@ -2138,12 +2112,12 @@ class FileService:
         # over-long descendant fails without a partially renamed subtree.
         folder_updates: list[tuple[FolderModel, str]] = []
         for folder in sorted(folders, key=lambda item: item.depth):
-            new_path = f"{target_path}{folder.path[len(source_path):]}"
+            new_path = f"{target_path}{folder.path[len(source_path) :]}"
             self._check_path_length(new_path)
             folder_updates.append((folder, new_path))
         file_updates: list[tuple[FileModel, str]] = []
         for file in files:
-            new_path = f"{target_path}{file.raw_file_path[len(source_path):]}"
+            new_path = f"{target_path}{file.raw_file_path[len(source_path) :]}"
             self._check_path_length(new_path)
             file_updates.append((file, new_path))
 
@@ -2198,7 +2172,7 @@ class FileService:
         try:
             target_parent = await self._ensure_folder_chain(parent_directory(target_path))
             for old_folder in sorted(folders, key=lambda item: item.depth):
-                new_path = f"{target_path}{old_folder.path[len(source.path):]}"
+                new_path = f"{target_path}{old_folder.path[len(source.path) :]}"
                 self._check_path_length(new_path)
                 if old_folder.id == source.id:
                     parent = target_parent
@@ -2221,7 +2195,7 @@ class FileService:
             # Sorting by path keeps row insertion order deterministic even
             # though the source rows arrive in database order.
             for old_file in sorted(files, key=lambda item: item.raw_file_path):
-                new_path = f"{target_path}{old_file.raw_file_path[len(source.path):]}"
+                new_path = f"{target_path}{old_file.raw_file_path[len(source.path) :]}"
                 self._check_path_length(new_path)
                 if old_file.storage_key is not None:
                     # Stream the original into its copy one chunk at a time.
@@ -2563,9 +2537,7 @@ class FileService:
         """
         terms = parse_grep_terms(query)
         if not terms:
-            raise InvalidChunkWindowError(
-                "grep needs at least one term of two or more characters."
-            )
+            raise InvalidChunkWindowError("grep needs at least one term of two or more characters.")
         file = await self.file_repository.get_by_id(file_id)
         if file is None:
             raise FileRecordNotFoundError(file_id)
@@ -2575,10 +2547,7 @@ class FileService:
             terms,
             limit=limit + 1,
         )
-        hits = [
-            _grep_hit_schema(row, terms, snippet_chars)
-            for row in rows[:limit]
-        ]
+        hits = [_grep_hit_schema(row, terms, snippet_chars) for row in rows[:limit]]
         return FileGrepSchema(
             file_id=file.id,
             raw_file_path=file.raw_file_path,
@@ -2639,77 +2608,6 @@ class FileService:
             fuzzy_search=None,
             directories=directories,
             files=await self._path_file_schemas(files),
-        )
-
-    async def delete_file(self, file_id: int) -> None:
-        # DELETE only accepts a current file; a historical version id always
-        # returns 404 so an already superseded version cannot be deleted by
-        # mistake.
-        file = await self._require_current_file_for_update(file_id)
-        now = utcnow()
-        file.is_current = False
-        file.deleted_at = now
-        file.updated_at = now
-        await self.chunk_repository.mark_source_not_current(SOURCE_FILE, file.id)
-        await self._bump_index_version()
-
-    async def delete_library_selection(
-        self,
-        *,
-        file_ids: Sequence[int],
-        folder_paths: Sequence[str],
-    ) -> LibraryDeleteResultSchema:
-        """Soft-delete the selected files atomically, recursing into selected folders.
-
-        Only the topmost paths are kept for folders; subfolders are covered
-        recursively by their parent path. Folder rows are deleted outright, while
-        historical file rows and the raw bytes are always preserved.
-        """
-        normalized_folders = list(
-            dict.fromkeys(self._normalized_directory(path) for path in folder_paths)
-        )
-        unique_file_ids = list(dict.fromkeys(file_ids))
-
-        # Sort by depth first so a parent folder always precedes its subfolders,
-        # then drop the paths that are already covered.
-        top_level_folders: list[str] = []
-        for path in sorted(normalized_folders, key=lambda value: len(path_segments(value))):
-            if any(path.startswith(f"{parent}/") for parent in top_level_folders):
-                continue
-            top_level_folders.append(path)
-
-        if not unique_file_ids and not top_level_folders:
-            raise InvalidPathError("Select at least one file or folder.")
-
-        files = await self.file_repository.list_current_for_update(
-            file_ids=unique_file_ids,
-            folder_paths=top_level_folders,
-        )
-        files_by_id = {file.id: file for file in files}
-        for file_id in unique_file_ids:
-            if file_id not in files_by_id:
-                raise FileRecordNotFoundError(file_id)
-
-        folders = await self.folder_repository.list_for_update(top_level_folders)
-        found_paths = {folder.path for folder in folders}
-        for path in top_level_folders:
-            if path not in found_paths:
-                raise PathNotFoundError(path)
-
-        now = utcnow()
-        for file in files:
-            file.is_current = False
-            file.deleted_at = now
-            file.updated_at = now
-        deleted_file_ids = sorted(files_by_id)
-        await self.chunk_repository.mark_sources_not_current(SOURCE_FILE, deleted_file_ids)
-        await self.folder_repository.delete_many(folders)
-        await self._bump_index_version()
-        return LibraryDeleteResultSchema(
-            deleted_file_ids=deleted_file_ids,
-            deleted_folder_paths=top_level_folders,
-            deleted_files=len(deleted_file_ids),
-            deleted_folders=len(folders),
         )
 
     async def is_path_occupied(self, path: str) -> bool:
