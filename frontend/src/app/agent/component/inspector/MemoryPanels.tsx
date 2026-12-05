@@ -6,7 +6,12 @@ import { MemoryReferenceCopy } from "../../../component/memory/MemoryReferenceCo
 import { useReadMemory } from "../../../generated-apis-types/memories/memories";
 import type { MemorySchema } from "../../../generated-apis-types/schemas";
 import { useI18n } from "../../../i18n";
-import { numberField, recordId, textField } from "../../trace";
+import {
+  numberField,
+  recordId,
+  textField,
+  traceMemorySubject,
+} from "../../trace";
 import {
   InspectorMemoryStage,
   LivePanel,
@@ -14,11 +19,15 @@ import {
   PanelLink,
   type PanelProps,
 } from "./common";
-import { libraryMemoryUrl, memoryReaderUrl } from "../../../../lib/library-url";
+import {
+  memoryReaderUrl,
+  type MemorySubjectView,
+} from "../../../../lib/library-url";
 import {
   memorySubjectParams,
   toolMemorySubject,
 } from "../../../component/memory/subject";
+import { useResolvedMemory } from "../../../component/memory/useResolvedMemory";
 
 function idsOf(value: unknown): number[] {
   if (!Array.isArray(value)) {
@@ -48,9 +57,11 @@ function memoryIdOf(
 function LeafRef({
   memory,
   role,
+  subject,
 }: {
   readonly memory: Pick<MemorySchema, "memory_id" | "content" | "status">;
   readonly role: string;
+  readonly subject: MemorySubjectView;
 }) {
   return (
     <li className="pi-leaf-chain__leaf" data-role={role}>
@@ -60,7 +71,7 @@ function LeafRef({
         <p>{memory.content}</p>
         <div className="pi-leaf-chain__meta">
           <span className="memory-ref-inline">
-            <Link to={libraryMemoryUrl(memory.memory_id)}>
+            <Link to={memoryReaderUrl(memory.memory_id, subject)}>
               memory:{memory.memory_id}
             </Link>
             <MemoryReferenceCopy memoryId={memory.memory_id} />
@@ -75,9 +86,11 @@ function LeafRef({
 function LineageSection({
   label,
   memories,
+  subject,
 }: {
   readonly label: string;
   readonly memories: readonly MemorySchema[];
+  readonly subject: MemorySubjectView;
 }) {
   if (memories.length === 0) {
     return null;
@@ -89,7 +102,9 @@ function LineageSection({
         {memories.map((memory) => (
           <li key={memory.memory_id}>
             <span className="memory-ref-inline">
-              <Link to={libraryMemoryUrl(memory.memory_id)}>memory:{memory.memory_id}</Link>
+              <Link to={memoryReaderUrl(memory.memory_id, subject)}>
+                memory:{memory.memory_id}
+              </Link>
               <MemoryReferenceCopy memoryId={memory.memory_id} />
             </span>
             <span>{memory.content}</span>
@@ -106,10 +121,13 @@ export function ReadMemoryPanel({ item }: PanelProps) {
   const memoryId =
     memoryIdOf(item.data, item.arguments) ??
     (item.resource?.resourceType === "memory" ? item.resource.resourceId : null);
-  const query = useReadMemory(
+  // `scope="self"` reads the agent's pool; an older step without a scope is
+  // read from the person's memories first, then from the agent's.
+  const hint = traceMemorySubject(item);
+  const query = useResolvedMemory(
     memoryId ?? 0,
     { memory_range: 2, trace_history: true },
-    { query: { enabled: memoryId !== null, retry: false } },
+    { subject: hint, enabled: memoryId !== null },
   );
 
   if (item.live || item.status.toLowerCase() === "running") {
@@ -135,14 +153,12 @@ export function ReadMemoryPanel({ item }: PanelProps) {
       />
     );
   }
-  if (query.isLoading) {
-    return <InspectorMemoryStage memoryId={memoryId} />;
-  }
-  if (query.error || !query.data) {
-    return <InspectorMemoryStage memoryId={memoryId} />;
+  if (query.loading || query.error || !query.data) {
+    return <InspectorMemoryStage memoryId={memoryId} subject={hint} />;
   }
 
   const read = query.data;
+  const subject = query.subject;
   const target = read.target;
   const data = item.data;
   const neighborIds = [...idsOf(data?.neighbors_before), ...idsOf(data?.neighbors_after)];
@@ -170,7 +186,7 @@ export function ReadMemoryPanel({ item }: PanelProps) {
             iconOnly
             title={t("chat.panels.memory.copyMemoryTitle")}
           />
-          <PanelLink to={libraryMemoryUrl(target.memory_id)}>
+          <PanelLink to={memoryReaderUrl(target.memory_id, subject)}>
             {t("chat.panels.common.fullTrace")}
           </PanelLink>
         </div>
@@ -189,17 +205,20 @@ export function ReadMemoryPanel({ item }: PanelProps) {
             key={`before-${memory.memory_id}`}
             memory={memory}
             role={t("chat.panels.memory.roleEarlier")}
+            subject={subject}
           />
         ))}
         <LeafRef
           memory={target}
           role={t("chat.panels.memory.roleCurrent")}
+          subject={subject}
         />
         {read.neighbors_after.map((memory) => (
           <LeafRef
             key={`after-${memory.memory_id}`}
             memory={memory}
             role={t("chat.panels.memory.roleLater")}
+            subject={subject}
           />
         ))}
       </ul>
@@ -207,11 +226,13 @@ export function ReadMemoryPanel({ item }: PanelProps) {
       <LineageSection
         label={t("chat.panels.memory.supersedes")}
         memories={read.supersedes}
+        subject={subject}
       />
       {read.superseded_by ? (
         <LineageSection
           label={t("chat.panels.memory.supersededBy")}
           memories={[read.superseded_by]}
+          subject={subject}
         />
       ) : null}
 

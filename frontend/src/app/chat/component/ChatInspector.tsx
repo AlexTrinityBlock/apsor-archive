@@ -6,15 +6,12 @@ import { AgentInspector } from "../../agent/component/AgentInspector";
 import {
   InspectorFileStage,
   InspectorMemoryStage,
+  useTargetHref,
 } from "../../agent/component/inspector/common";
 import { useGetFile } from "../../generated-apis-types/files/files";
 import { useI18n } from "../../i18n";
 import { handleTabListKeyDown } from "../tab-keys";
-import {
-  viewerHref,
-  type ResourceTarget,
-  type WorkTraceModel,
-} from "../../agent/trace";
+import type { ResourceTarget, WorkTraceModel } from "../../agent/trace";
 
 export type InspectorTab = "telemetry" | "preview";
 
@@ -58,7 +55,8 @@ function FilePreviewTitle({ fileId, title }: { readonly fileId: number; readonly
 
 function ChatPreview({ target }: { readonly target: ResourceTarget | null }) {
   const { t } = useI18n();
-  if (!target) {
+  const href = useTargetHref(target);
+  if (!target || href === null) {
     return <PreviewEmpty />;
   }
 
@@ -92,14 +90,14 @@ function ChatPreview({ target }: { readonly target: ResourceTarget | null }) {
           </strong>
           <code>{code}</code>
         </div>
-        <Link className="text-link" to={viewerHref(target)}>
+        <Link className="text-link" to={href}>
           {openLabel}
           <Icon name="arrow-up-right" size={12} />
         </Link>
       </header>
       <div className="chat-preview__scroll">
         {isMemory ? (
-          <InspectorMemoryStage memoryId={target.id} />
+          <InspectorMemoryStage memoryId={target.id} subject={target.subject} />
         ) : (
           <InspectorFileStage fileId={target.id} chunk={target.chunk} />
         )}

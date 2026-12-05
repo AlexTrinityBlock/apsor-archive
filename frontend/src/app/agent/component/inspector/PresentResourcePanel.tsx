@@ -96,7 +96,7 @@ export function PresentResourcePanel({ item }: PanelProps) {
           />
         ) : null}
         {target.type === "memory" ? (
-          <InspectorMemoryStage memoryId={target.id} />
+          <InspectorMemoryStage memoryId={target.id} subject={target.subject} />
         ) : null}
       </div>
     </div>

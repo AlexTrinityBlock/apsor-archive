@@ -3698,5 +3698,7 @@ def test_present_resource_memory_carries_a_ui_only_excerpt(client: TestClient) -
     assert len(results) == 1
     resource = results[0]["data"]["resource"]
     assert resource["resource_type"] == "memory"
+    # The card names whose memory it shows, so the preview reads the right pool.
+    assert resource["subject"] == "user"
     assert resource["excerpt"] == "Grandma's plum jam recipe uses rock sugar and a pinch of salt."
     assert "excerpt" not in json.dumps(results[0]["model"])

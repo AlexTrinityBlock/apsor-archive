@@ -86,7 +86,9 @@ function PreservedResource({ target }: { readonly target: ResourceTarget }) {
       {target.type === "file" ? (
         <InspectorFileStage fileId={target.id} chunk={target.chunk} />
       ) : null}
-      {target.type === "memory" ? <InspectorMemoryStage memoryId={target.id} /> : null}
+      {target.type === "memory" ? (
+        <InspectorMemoryStage memoryId={target.id} subject={target.subject} />
+      ) : null}
     </section>
   );
 }

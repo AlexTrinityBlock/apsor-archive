@@ -8,7 +8,13 @@ import type {
   AgentConversationDetailSchema,
   AgentEntrySchema,
 } from "../generated-apis-types/schemas";
-import { libraryFileUrl, libraryMemoryUrl } from "../../lib/library-url";
+import {
+  libraryFileUrl,
+  libraryMemoryUrl,
+  memoryReaderUrl,
+  type MemorySubjectView,
+} from "../../lib/library-url";
+import { memorySubjectHint } from "../component/memory/subject";
 import { getActiveLocale, translate, type Locale } from "../i18n";
 import { readPageNumber, viewerUrlPage } from "../viewer/component/page-target";
 import { readThumbnail, type ThumbnailInfo } from "../viewer/component/thumbnail";
@@ -73,6 +79,12 @@ export interface ResourceMeta {
   readonly version: number | null;
   /** Size of the shown version's original in bytes; absent on older transcripts. */
   readonly sizeBytes: number | null;
+  /**
+   * The pool a memory card's memory lives in (`agent` also covers story
+   * memories). Absent on files and on older cards, which are read from the
+   * person's memories first and then the agent's.
+   */
+  readonly memorySubject: MemorySubjectView | null;
 }
 
 export interface AssistantMeta {
@@ -574,6 +586,7 @@ export function readResource(value: unknown): ResourceMeta | null {
     previewTable: readPreviewTable(record.preview_table),
     version: resourceType === "file" ? positiveInteger(record.version) : null,
     sizeBytes: resourceType === "file" ? nonNegativeInteger(record.size_bytes) : null,
+    memorySubject: resourceType === "memory" ? memorySubjectHint(record.subject) : null,
   };
 }
 
@@ -682,7 +695,7 @@ export function resourceHref(resource: ResourceMeta): string | null {
       page: resource.page,
     });
   }
-  return libraryMemoryUrl(resource.resourceId);
+  return memoryReaderUrl(resource.resourceId, resource.memorySubject ?? "user");
 }
 
 export function noticeText(
