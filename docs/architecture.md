@@ -283,11 +283,11 @@ user context exists; global config tables are read-all/root-write.
   per capability. `web_search` and `web_fetch` are independent credentials.
 - `app_user`: one row per account. `role` is `root` or `user`; `is_active`,
   `must_change_password`, `disabled_at`, `created_by_user_id`, and the password
-  audit timestamps model the account lifecycle. The eight assignment columns are
-  `chat_provider_config_id`, `chat_model`, `chat_reasoning_effort`,
-  `aux_provider_config_id`, `aux_model`, `aux_reasoning_effort` (not null,
-  default `low`), `chat_context_window_tokens`, and
-  `chat_compaction_threshold_tokens`. A partial unique index enforces exactly
+  audit timestamps model the account lifecycle. The six assignment columns are
+  the AI endpoint row ids `chat_provider_config_id`, `aux_provider_config_id`,
+  `chat_backup_provider_config_id`, and `aux_backup_provider_config_id`, plus
+  `chat_context_window_tokens` and `chat_compaction_threshold_tokens`; the
+  model and reasoning effort always come from the endpoint row. A partial unique index enforces exactly
   one root, and usernames stay globally unique and immutable.
 - `user_profile_card`: ordered title/content cards that describe the account; the
   full set is frozen into a new conversation as the `user_profile` section.

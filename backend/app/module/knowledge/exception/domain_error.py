@@ -319,6 +319,34 @@ class ModelProbeFailedError(KnowledgeError):
         self.detail = detail
 
 
+class EndpointTestFailedError(KnowledgeError):
+    """An AI endpoint failed the connection test that every save runs.
+
+    The detail carries the provider's HTTP status code and error class when
+    known, and the probe's clipped, key-redacted message. Nothing is saved.
+    """
+
+    def __init__(
+        self,
+        detail: str,
+        *,
+        status_code: int | None = None,
+        error_type: str | None = None,
+    ) -> None:
+        parts = [
+            part
+            for part in (
+                f"HTTP {status_code}" if status_code is not None else None,
+                error_type,
+            )
+            if part
+        ]
+        prefix = f" ({', '.join(parts)})" if parts else ""
+        super().__init__(f"The endpoint test failed{prefix}: {detail}")
+        self.status_code = status_code
+        self.error_type = error_type
+
+
 class ShareNotFoundError(KnowledgeError):
     """The share does not exist, or is not addressed to (or owned by) the caller."""
 

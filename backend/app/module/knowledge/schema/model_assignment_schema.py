@@ -3,17 +3,17 @@
 No schema in this module carries key material. Endpoint rows expose a host name
 only (never the full base URL) and a ``key_source`` derived from the stored
 ciphertext or the provider-scoped environment key. Assignments expose the
-stored columns, their effective resolution, and advisory warnings.
+stored endpoint ids, the endpoint values they resolve to, and advisory
+warnings. An assignment never carries a model, an effort, or a key of its own.
 """
 
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 ModelAssignmentSource = Literal["account", "unassigned"]
 EndpointKeySource = Literal["database", "environment", "none"]
-ProbePurpose = Literal["primary", "auxiliary"]
 
 
 class ModelPricingSchema(BaseModel):
@@ -28,71 +28,42 @@ class ModelPricingSchema(BaseModel):
 
 
 class ModelAssignmentUpdateSchema(BaseModel):
-    """Full replacement of one account's two endpoint assignments.
+    """Full replacement of one account's endpoint assignment.
 
-    ``PUT`` requires both slots' endpoint rows. A model or effort that is
-    omitted (``null``) uses the endpoint's default, so an account follows the
-    endpoint when root changes it; an explicit value overrides it. An effort of
-    ``""`` omits the field explicitly even when the endpoint has a default.
-    Each slot may name one optional backup endpoint (row id plus optional
-    model; a backup model without an endpoint is ``422
-    invalid_model_assignment``). Omitting a backup clears a stored one. Budget
-    ranges match the database CHECKs. The cross-field rule
-    ``compaction_threshold_tokens < context_window_tokens`` is enforced by the
-    service so a violation keeps the documented ``422
+    Every slot is an AI endpoint row id and nothing else: the model and the
+    reasoning effort are always the endpoint's own, so the request has no
+    model, effort, or key field (sending one is ``400 invalid_request``).
+    ``chat_provider_config_id`` is required. A NULL
+    ``aux_provider_config_id`` makes the auxiliary slot inherit the primary
+    endpoint; a NULL backup means "no backup", except that while the auxiliary
+    slot inherits, a NULL ``aux_backup_provider_config_id`` inherits the
+    primary backup. Budget ranges match the database CHECKs. The cross-field
+    rule ``compaction_threshold_tokens < context_window_tokens`` is enforced by
+    the service so a violation keeps the documented ``422
     invalid_model_assignment`` code instead of the request-validation ``400``.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     chat_provider_config_id: int = Field(gt=0)
-    chat_model: str | None = Field(default=None, max_length=128)
-    chat_reasoning_effort: str | None = Field(default=None, max_length=32)
-    aux_provider_config_id: int = Field(gt=0)
-    aux_model: str | None = Field(default=None, max_length=128)
-    aux_reasoning_effort: str | None = Field(default=None, max_length=32)
+    aux_provider_config_id: int | None = Field(default=None, gt=0)
+    chat_backup_provider_config_id: int | None = Field(default=None, gt=0)
+    aux_backup_provider_config_id: int | None = Field(default=None, gt=0)
     context_window_tokens: int | None = Field(default=None, ge=8_000, le=2_000_000)
     compaction_threshold_tokens: int | None = Field(
         default=None,
         ge=1_000,
         le=1_000_000,
     )
-    chat_backup_provider_config_id: int | None = Field(default=None, gt=0)
-    chat_backup_model: str | None = Field(default=None, max_length=128)
-    chat_backup_reasoning_effort: str | None = Field(default=None, max_length=32)
-    aux_backup_provider_config_id: int | None = Field(default=None, gt=0)
-    aux_backup_model: str | None = Field(default=None, max_length=128)
-    aux_backup_reasoning_effort: str | None = Field(default=None, max_length=32)
-
-    @field_validator("chat_model", "aux_model", "chat_backup_model", "aux_backup_model")
-    @classmethod
-    def _normalize_model(cls, value: str | None) -> str | None:
-        """A blank model means "use the endpoint's model"; others stay verbatim."""
-        if value is None or not value.strip():
-            return None
-        return value
-
-    @field_validator(
-        "chat_reasoning_effort",
-        "aux_reasoning_effort",
-        "chat_backup_reasoning_effort",
-        "aux_backup_reasoning_effort",
-    )
-    @classmethod
-    def _normalize_effort(cls, value: str | None) -> str | None:
-        """Trim an effort; ``null`` uses the endpoint default, ``""`` omits it."""
-        if value is None:
-            return None
-        return value.strip()
 
 
 class ModelAssignmentSchema(BaseModel):
-    """One account assignment: stored values, effective resolution, warnings.
+    """One account assignment: stored endpoint ids, resolution, warnings.
 
-    Stored ``*_model`` / ``*_reasoning_effort`` are ``None`` when the slot uses
-    the endpoint's default; ``""`` is an explicit "omit the effort". The
-    ``effective_*`` fields are the values actually sent after inheritance and
-    endpoint defaults (an omitted effort is ``None``).
+    The ``*_provider_config_id`` fields are the stored endpoint ids (NULL is
+    unassigned or inherited). ``aux_inherited`` / ``aux_backup_inherited``
+    report the inheritance. The ``effective_*`` fields are the endpoint values
+    actually sent after inheritance (an omitted effort is ``None``).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -100,19 +71,13 @@ class ModelAssignmentSchema(BaseModel):
     user_id: int
     username: str
     chat_provider_config_id: int | None
-    chat_model: str | None
-    chat_reasoning_effort: str | None
     aux_provider_config_id: int | None
-    aux_model: str | None
-    aux_reasoning_effort: str | None
+    chat_backup_provider_config_id: int | None
+    aux_backup_provider_config_id: int | None
+    aux_inherited: bool
+    aux_backup_inherited: bool
     chat_context_window_tokens: int | None
     chat_compaction_threshold_tokens: int | None
-    chat_backup_provider_config_id: int | None
-    chat_backup_model: str | None
-    chat_backup_reasoning_effort: str | None
-    aux_backup_provider_config_id: int | None
-    aux_backup_model: str | None
-    aux_backup_reasoning_effort: str | None
     chat_provider_label: str | None
     aux_provider_label: str | None
     chat_backup_provider_label: str | None
@@ -162,11 +127,13 @@ class ChatEndpointSchema(BaseModel):
     is_active: bool
     priority: int
     max_output_tokens: int | None
-    # The defaults an account slot uses when its own model or effort is unset.
-    # ``model`` above is the default model; ``reasoning_effort`` ``None`` omits
-    # the field. ``model_version`` is a note for the operator only.
+    # The model above and this effort are what every account slot naming the
+    # endpoint sends; ``reasoning_effort`` ``None`` omits the field.
+    # ``model_version`` is a note for the operator only. ``verified_at`` is
+    # when the endpoint last passed its save-time connection test.
     reasoning_effort: str | None = None
     model_version: str | None = None
+    verified_at: datetime | None = None
 
 
 class ChatEndpointListSchema(BaseModel):
@@ -200,51 +167,43 @@ class ModelCatalogListSchema(BaseModel):
     items: list[ModelCatalogEntrySchema]
 
 
-class ChatEndpointProbeSchema(BaseModel):
-    """One candidate ``(model, effort)`` pair to test against a saved row."""
+class ReasoningEffortPresetSchema(BaseModel):
+    """The documented reasoning-effort values of one model family.
 
-    model_config = ConfigDict(extra="forbid")
-
-    model: str = Field(min_length=1, max_length=128)
-    reasoning_effort: str | None = Field(default=None, max_length=32)
-    purpose: ProbePurpose = "primary"
-
-    @field_validator("model")
-    @classmethod
-    def _model_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("model must contain at least one non-whitespace character.")
-        return value
-
-    @field_validator("reasoning_effort")
-    @classmethod
-    def _normalize_effort(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        trimmed = value.strip()
-        if not trimmed:
-            return None
-        if len(trimmed) > 32:
-            raise ValueError("reasoning_effort must be at most 32 characters.")
-        return trimmed
-
-
-class ChatEndpointProbeResultSchema(BaseModel):
-    """A probe always resolves to this shape; a failure is not an HTTP error."""
+    ``pattern`` is a JavaScript-compatible regular expression matched in full
+    against the normalized model id (lower-cased, gateway ``vendor/`` prefix
+    dropped, and on ``anthropic`` everything before ``claude-`` dropped).
+    ``efforts`` is ordered from least to most reasoning and may be empty: the
+    model accepts no effort, so the field must be omitted.
+    """
 
     model_config = ConfigDict(frozen=True)
 
-    ok: bool
-    latency_ms: int
-    resolved_model: str | None
-    usage: dict[str, int]
-    detail: str | None
+    key: str
+    family: str
+    providers: list[str]
+    pattern: str
+    efforts: list[str]
+    provider_default: str | None
+    recommended: str | None
+    source_url: str
+
+
+class ReasoningEffortPresetListSchema(BaseModel):
+    """Every preset in match order, plus how each provider kind omits effort.
+
+    ``omit_disables_thinking`` lists the provider kinds whose client turns an
+    omitted effort into "thinking disabled" rather than the provider default.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    items: list[ReasoningEffortPresetSchema]
+    omit_disables_thinking: list[str]
 
 
 __all__ = [
     "ChatEndpointListSchema",
-    "ChatEndpointProbeResultSchema",
-    "ChatEndpointProbeSchema",
     "ChatEndpointSchema",
     "EndpointKeySource",
     "ModelAssignmentListSchema",
@@ -254,5 +213,6 @@ __all__ = [
     "ModelCatalogEntrySchema",
     "ModelCatalogListSchema",
     "ModelPricingSchema",
-    "ProbePurpose",
+    "ReasoningEffortPresetListSchema",
+    "ReasoningEffortPresetSchema",
 ]

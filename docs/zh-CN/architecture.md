@@ -241,11 +241,12 @@ agent_entry ──────┘  (source_kind = history)
   活动记录。`web_search` 和 `web_fetch` 是独立的凭据。
 - `app_user`：每个账户一行。`role` 是 `root` 或 `user`；`is_active`、
   `must_change_password`、`disabled_at`、`created_by_user_id` 以及
-  密码审计时间戳描述账户生命周期。八个分配字段是
-  `chat_provider_config_id`、`chat_model`、`chat_reasoning_effort`、
-  `aux_provider_config_id`、`aux_model`、`aux_reasoning_effort`（非空，
-  默认 `low`）、`chat_context_window_tokens` 和
-  `chat_compaction_threshold_tokens`。部分唯一索引强制恰好一个 root，
+  密码审计时间戳描述账户生命周期。六个分配字段是 AI 端点行 ID
+  `chat_provider_config_id`、`aux_provider_config_id`、
+  `chat_backup_provider_config_id` 和 `aux_backup_provider_config_id`，
+  加上 `chat_context_window_tokens` 和
+  `chat_compaction_threshold_tokens`；模型和推理强度始终来自端点行。
+  部分唯一索引强制恰好一个 root，
   用户名保持全局唯一且不可变。
 - `user_profile_card`：描述账户的有序标题/内容卡片；完整集合会作为
   `user_profile` 区段冻结到新对话中。

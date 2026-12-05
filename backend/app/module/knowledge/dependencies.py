@@ -1269,6 +1269,7 @@ def get_provider_config_service(
         chunk_repository_factory=ChunkRepository,
         cache=get_cache(request),
         tester=cast(ProviderTesterProtocol, tester),
+        probe=get_provider_probe(request),
     )
 
 

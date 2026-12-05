@@ -41,6 +41,7 @@ from sqlalchemy.pool import NullPool
 
 from alembic import command
 from app.bootstrap import build_state_ingest_worker
+from app.infrastructure.ai.probe import ProbeOutcome
 from app.infrastructure.config.settings import Settings
 from app.infrastructure.security.password_hasher import Argon2PasswordHasher
 from app.main import create_app
@@ -57,6 +58,7 @@ from app.module.companion.model.companion_world_model import (
     CompanionWorldDocModel,
 )
 from app.module.companion.service.seed_catalog import load_seed_bundle
+from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -1096,6 +1098,28 @@ def settings(tmp_path: Path) -> Settings:
     )
 
 
+class OfflineProviderProbe:
+    """Default endpoint probe for every test app: succeeds without any I/O.
+
+    Saving an AI endpoint runs a connection probe, so no test may reach the
+    real factory. A test that exercises a failure installs its own fake on
+    ``app.state.provider_probe``.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[int | None, str, str | None]] = []
+
+    async def probe(
+        self,
+        config: ProviderConfig,
+        *,
+        model: str,
+        reasoning_effort: str | None,
+    ) -> ProbeOutcome:
+        self.calls.append((config.row_id, model, reasoning_effort))
+        return ProbeOutcome(ok=True, latency_ms=1, resolved_model=model)
+
+
 @contextmanager
 def app_client(settings: Settings) -> Iterator[TestClient]:
     """Start the app and attach an ingestion worker as a test seam.
@@ -1107,6 +1131,7 @@ def app_client(settings: Settings) -> Iterator[TestClient]:
     """
     with TestClient(create_app(settings)) as test_client:
         state = test_client.app.state
+        state.provider_probe = OfflineProviderProbe()
         worker = test_client.portal.call(
             partial(build_state_ingest_worker, state, settings, load_config=False)
         )

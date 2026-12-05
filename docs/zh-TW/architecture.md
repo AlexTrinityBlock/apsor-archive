@@ -240,10 +240,11 @@ agent_entry ──────┘  (source_kind = history)
   使用中的資料列。`web_search` 與 `web_fetch` 是獨立的憑證。
 - `app_user`：每個帳號一列。`role` 為 `root` 或 `user`；`is_active`、
   `must_change_password`、`disabled_at`、`created_by_user_id` 與密碼稽核
-  時間戳記描述帳號生命週期。八個指派欄位是 `chat_provider_config_id`、
-  `chat_model`、`chat_reasoning_effort`、`aux_provider_config_id`、
-  `aux_model`、`aux_reasoning_effort`（非 null，預設 `low`）、
-  `chat_context_window_tokens` 與 `chat_compaction_threshold_tokens`。部分
+  時間戳記描述帳號生命週期。六個指派欄位是 AI 端點資料列 ID
+  `chat_provider_config_id`、`aux_provider_config_id`、
+  `chat_backup_provider_config_id` 與 `aux_backup_provider_config_id`，
+  加上 `chat_context_window_tokens` 與 `chat_compaction_threshold_tokens`；
+  模型與推理強度一律來自端點資料列。部分
   唯一索引會強制恰好一個 root，且使用者名稱會維持全域唯一且不可變。
 - `user_profile_card`：描述帳號的有序標題／內容卡片；整組卡片會作為
   `user_profile` 區段凍結到新對話中。

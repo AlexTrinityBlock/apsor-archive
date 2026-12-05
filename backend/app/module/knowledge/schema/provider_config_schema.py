@@ -32,11 +32,12 @@ class ProviderReadSchema(BaseModel):
     # Chat only: whether the endpoint's models accept image input. ``None``
     # means automatic (model catalog, then provider kind).
     supports_vision: bool | None = None
-    # Chat only: the default effort an account slot uses when its own effort
-    # is unset (``None`` omits the field), and a free-text model-version note
-    # that is never sent to a provider.
+    # Chat only: the effort every account slot naming the endpoint sends
+    # (``None`` omits the field), a free-text model-version note that is never
+    # sent to a provider, and when the endpoint last passed its save test.
     reasoning_effort: str | None = None
     model_version: str | None = None
+    verified_at: datetime | None = None
     is_active: bool
     priority: int
     configured: bool
@@ -79,7 +80,9 @@ class ProviderCreateSchema(BaseModel):
 
     ``label`` is the endpoint's display name; a blank label falls back to the
     provider id so the stored name is never empty. ``reasoning_effort`` and
-    ``model_version`` are chat-only; blank means "none".
+    ``model_version`` are chat-only; blank means "none". Saving a chat row
+    runs a connection test first and is refused with ``422
+    endpoint_test_failed`` when it fails.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -105,6 +108,7 @@ class ProviderUpdateSchema(BaseModel):
     never silently adds it to the chain; activation must be explicit.  When
     ``activate`` is false the row keeps its current active state and priority.
     When it is true on an inactive row, the row is appended to the chain.
+    Saving a chat row runs a connection test first, exactly like create.
     """
 
     model_config = ConfigDict(extra="forbid")

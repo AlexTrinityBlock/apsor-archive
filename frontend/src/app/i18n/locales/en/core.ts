@@ -319,56 +319,30 @@ export const core = {
     modelWarningCountOne: "{count} warning",
     modelDegradedBadge: "Degraded",
     modelDialogTitle: "Model assignment",
-    modelDialogDescription: "Choose the two AI endpoints {name} uses. Every changed connection is tested before it is saved.",
-    modelDialogHelp:
-      "Model names and effort values are free text. The catalog is advisory; the connection test is the only validation.",
+    modelDialogDescription: "Choose the AI endpoints {name} uses. Each endpoint brings its own model and reasoning effort.",
+    modelDialogHelp: "An account stores endpoints only. To change a model or effort, edit the AI endpoint in Settings → Provider registry → Chat; every account assigned to it follows.",
     modelEndpoint: "AI endpoint",
     modelEndpointPlaceholder: "Select an AI endpoint",
     modelEndpointUnavailable: "{label} (unavailable)",
-    modelEndpointVersion: "Model version: {version}",
-    modelUseEndpointDefaults: "Use this AI endpoint's model and reasoning effort",
-    modelDefaultsHint: "Follows the AI endpoint: when root changes its model or effort, this account uses the new values.",
+    modelEndpointUnusable: "This endpoint is inactive, deleted, or has no usable key. Choose another one.",
+    modelAuxSameAsPrimary: "Same as the primary endpoint",
+    modelAuxBackupSameAsPrimary: "Same as the primary backup",
+    modelVersion: "Model version",
+    modelVerified: "Verified",
+    modelNotVerified: "Not yet verified",
+    modelSaveNeedsPrimary: "Choose a primary AI endpoint.",
+    modelSaveTestsUnverified: "An endpoint here has not passed a test yet. Saving tests it first and is refused if the test fails.",
+    modelTestingAndSaving: "Testing and saving…",
     modelEffortOmitted: "Omitted (provider default)",
     modelEndpointError: "The AI endpoint list did not answer.",
     modelEndpointEmpty: "No active, keyed AI endpoint is available. Add one in Settings → Provider registry → Chat.",
     modelName: "Model",
-    modelNameHint:
-      "Free text, up to 128 characters. Known names are suggestions, not a closed list.",
-    modelOptionPrice: "${input} in · ${output} out per MTok",
-    modelUnknown:
-      "Not in the price catalog: no tier, no automatic escalation, and the cost is shown as unpriced.",
-    modelFamilyMismatch:
-      "This model is usually served by {family}; the call will probably fail.",
     modelEffort: "Reasoning effort",
-    modelEffortHint:
-      "Anything is accepted here. Test is the only validation.",
-    modelPrimaryEffortEmpty: "Leave blank to omit the field (the provider default).",
-    modelEffortHintsAnthropic:
-      "Anthropic accepts low · medium · high · xhigh · max.",
-    modelEffortHintsDeepSeek:
-      "DeepSeek accepts low · high · max; none disables thinking.",
-    modelEffortHintsOpenAI:
-      "OpenAI/GPT accepts none · minimal · low · medium · high · xhigh · max.",
-    modelEffortHintsOther:
-      "Check the provider documentation for the accepted values.",
-    modelTest: "Test",
-    modelTesting: "Testing…",
-    modelTestOk: "Connected · {latency} ms · {model}",
-    modelTestOkNoModel: "Connected · {latency} ms",
-    modelTestFailed: "Test failed",
-    modelTestError: "The connection test did not answer.",
-    modelTestHint:
-      "Test the endpoint, model, and effort before saving a change.",
-    modelTestRequired: "Test this slot to enable saving.",
     modelSlotPrimaryTitle: "Primary slot",
     modelSlotPrimaryDescription: "Agent chat uses the primary endpoint.",
     modelSlotAuxiliaryTitle: "Auxiliary slot",
     modelSlotAuxiliaryDescription:
       "Summaries, memory, ingestion, and vision use the auxiliary endpoint.",
-    modelSlotRequired: "Choose an endpoint and a model for both slots.",
-    modelAuxEffortRequired: "The auxiliary effort is required.",
-    modelAuxInherited:
-      "This account currently inherits the primary endpoint for auxiliary work. Saving writes an explicit auxiliary assignment, which needs its own test.",
     modelBudgetTitle: "Context budget",
     modelBudgetDescription:
       "The maximum input sent to the provider for one call, and when older turns are folded away.",
@@ -396,12 +370,8 @@ export const core = {
       "Above the model's long-prompt threshold every token costs more, including cache reads.",
     modelWarningAuxInherited:
       "The auxiliary slot currently inherits the primary endpoint.",
-    modelDegradedNoProvider:
-      "The primary endpoint was deleted or is invalid. Chat is unavailable until a new endpoint is assigned.",
     modelDegradedProviderInactive:
       "The assigned endpoint is inactive or has no usable key. Requests fail until it is fixed.",
-    modelDegradedAuxNoProvider:
-      "The auxiliary endpoint was deleted or is invalid. Background AI is unavailable.",
     modelDegradedInvalidThreshold:
       "The stored budget pair is not usable with the deployment defaults; the deployment budget applies.",
     modelDegradedUnknown: "The effective configuration is degraded ({reason}).",
@@ -416,15 +386,6 @@ export const core = {
     modelResetting: "Resetting…",
     modelSave: "Save assignment",
     modelSaving: "Saving…",
-    modelSaveBlocked: "Test every changed slot before saving.",
-    modelSaveNeedsPrimaryTest:
-      "The primary endpoint changed. Run Test on it before saving.",
-    modelSaveNeedsAuxTest:
-      "The auxiliary endpoint changed. Run Test on it before saving.",
-    modelSaveNeedsBothTests:
-      "Both endpoints changed. Run Test on each before saving.",
-    modelSaveNeedsPrimaryFields: "Choose a primary AI endpoint and a model.",
-    modelSaveNeedsAuxFields: "Choose an auxiliary AI endpoint and a model.",
     modelSaveNeedsBudgetRange:
       "The context window or compaction threshold is outside the allowed range.",
     modelSaveNeedsBudgetOrder:
@@ -434,16 +395,9 @@ export const core = {
     modelBackupDescription:
       "Used at once when the slot's endpoint times out, cannot connect, answers with any non-2xx status, or returns an unusable response before any output reached the reader. Leave the endpoint empty for no backup.",
     modelBackupNone: "No backup",
-    modelBackupClear: "Remove backup",
-    modelBackupAuxInherited:
-      "The auxiliary backup currently inherits the primary backup. Saving writes it explicitly, which needs its own test.",
-    modelSaveNeedsBackupFields: "A backup AI endpoint has no model. Enter one or use the endpoint's defaults.",
-    modelSaveNeedsBackupTest:
-      "A backup endpoint changed. Run Test on it before saving.",
     modelWarningBackupUnusable:
       "A backup endpoint is inactive, deleted, or has no usable key; it is skipped until it is fixed.",
     modelSaveNeedsEndpoints: "Loading AI endpoints…",
-    modelSaveWaitingForTest: "Waiting for the connection test to finish…",
     modelClose: "Close",
     modelSaveSuccess: "Model assignment saved.",
     modelResetSuccess: "Model assignment reset.",

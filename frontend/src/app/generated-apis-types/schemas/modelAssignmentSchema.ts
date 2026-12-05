@@ -8,35 +8,29 @@ import type { ModelAssignmentSchemaSource } from './modelAssignmentSchemaSource'
 import type { ModelPricingSchema } from './modelPricingSchema';
 
 /**
- * One account assignment: stored values, effective resolution, warnings.
+ * One account assignment: stored endpoint ids, resolution, warnings.
  *
- * Stored ``*_model`` / ``*_reasoning_effort`` are ``None`` when the slot uses
- * the endpoint's default; ``""`` is an explicit "omit the effort". The
- * ``effective_*`` fields are the values actually sent after inheritance and
- * endpoint defaults (an omitted effort is ``None``).
+ * The ``*_provider_config_id`` fields are the stored endpoint ids (NULL is
+ * unassigned or inherited). ``aux_inherited`` / ``aux_backup_inherited``
+ * report the inheritance. The ``effective_*`` fields are the endpoint values
+ * actually sent after inheritance (an omitted effort is ``None``).
  */
 export interface ModelAssignmentSchema {
-  aux_backup_model: string | null;
+  aux_backup_inherited: boolean;
   aux_backup_provider_config_id: number | null;
   aux_backup_provider_label: string | null;
-  aux_backup_reasoning_effort: string | null;
-  aux_model: string | null;
+  aux_inherited: boolean;
   aux_pricing: ModelPricingSchema | null;
   aux_provider_config_id: number | null;
   aux_provider_label: string | null;
-  aux_reasoning_effort: string | null;
   aux_tier: string | null;
-  chat_backup_model: string | null;
   chat_backup_provider_config_id: number | null;
   chat_backup_provider_label: string | null;
-  chat_backup_reasoning_effort: string | null;
   chat_compaction_threshold_tokens: number | null;
   chat_context_window_tokens: number | null;
-  chat_model: string | null;
   chat_pricing: ModelPricingSchema | null;
   chat_provider_config_id: number | null;
   chat_provider_label: string | null;
-  chat_reasoning_effort: string | null;
   chat_tier: string | null;
   degraded_reason: string | null;
   effective_aux_backup_effort: string | null;

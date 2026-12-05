@@ -51,9 +51,7 @@ interface AssignmentSlotProps {
 function AssignmentSlot({ slot, assignment }: AssignmentSlotProps) {
   const { t } = useI18n();
   const primary = slot === "primary";
-  const inherited = assignment.warnings.includes(
-    "aux_inherited_from_primary",
-  );
+  const inherited = assignment.aux_inherited;
   let label = assignment.chat_provider_label;
   if (!primary) {
     label = assignment.aux_provider_label;

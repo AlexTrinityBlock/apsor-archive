@@ -970,6 +970,34 @@
   margin: 0;
 }
 
+/* The chosen endpoint's model, effort, version, and test state, read-only. */
+.accounts-model__endpoint-detail {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.accounts-model__endpoint-detail div {
+  min-width: 0;
+}
+
+.accounts-model__endpoint-detail dt {
+  color: var(--mono-muted);
+  font-family: var(--mono-font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.accounts-model__endpoint-detail dd {
+  margin: 2px 0 0;
+  color: var(--mono-ink);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .accounts-model__advisory {
   display: block;
   margin: 0;
@@ -980,48 +1008,12 @@
   border-left: 2px solid var(--accent-ochre);
 }
 
-.accounts-model__test-row {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-}
 
-.accounts-model__test-hint {
-  min-width: 0;
-  color: var(--mono-muted);
-  font-size: 9.5px;
-  line-height: 1.45;
-}
 
-.accounts-model__test {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin: 0;
-  font-family: var(--mono-font-mono);
-  font-size: 10px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
 
-.accounts-model__test .icon {
-  flex: none;
-  margin-top: 2px;
-}
 
-.accounts-model__test.is-testing {
-  color: var(--mono-muted);
-}
 
-.accounts-model__test.is-ok {
-  color: var(--accent-moss);
-}
 
-.accounts-model__test.is-error {
-  color: var(--accent-seal-deep);
-}
 
 .accounts-model__degraded {
   display: flex;
@@ -1197,10 +1189,6 @@
   text-align: left;
 }
 
-.accounts-model__test-hint--required {
-  color: var(--mono-ink);
-  font-weight: 600;
-}
 
 /* --------------------------------------------------------------------------
    Responsive
@@ -1559,28 +1547,4 @@
   gap: 8px;
   padding-top: 12px;
   border-top: 0.7px solid var(--mono-grid);
-}
-
-/* "Use the endpoint's defaults" switch of one connection. */
-.accounts-model__defaults {
-  display: flex;
-  min-width: 0;
-  align-items: flex-start;
-  gap: 7px;
-  color: var(--mono-ink);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.45;
-  cursor: pointer;
-}
-
-.accounts-model__defaults input {
-  flex: none;
-  margin-top: 1px;
-  accent-color: var(--accent-moss);
-}
-
-.accounts-model__defaults:has(input:disabled) {
-  cursor: not-allowed;
-  opacity: 0.6;
 }
