@@ -1,4 +1,4 @@
-"""Consumer-owned port for the agent's two MCP meta-tools.
+"""Consumer-owned port for the agent's MCP tools.
 
 The MCP slice implements it (wired in ``dependencies.py``). Every method
 opens its own short owner-scoped transactions and makes network calls only
@@ -12,6 +12,8 @@ from app.module.mcp.schema.mcp_agent_schema import McpAgentCallResult, McpAgentS
 
 class McpAgentToolsProtocol(Protocol):
     async def catalog(self) -> list[McpAgentServer]: ...
+
+    async def listing(self, server_slug: str | None = None) -> list[McpAgentServer]: ...
 
     async def has_usable_tools(self) -> bool: ...
 

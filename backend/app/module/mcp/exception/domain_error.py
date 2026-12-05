@@ -260,11 +260,31 @@ class McpServerDisabledError(McpError):
 class McpToolPendingError(McpError):
     code = "mcp_tool_pending"
 
+    def __init__(
+        self,
+        detail: str | None = None,
+        *,
+        server_id: int | None = None,
+        server_slug: str | None = None,
+        tool: str | None = None,
+    ) -> None:
+        if detail is None and server_slug is not None and tool is not None:
+            detail = (
+                f"Tool {tool!r} on server {server_slug!r} is new or its definition changed, "
+                "so it is waiting for the person's approval. Ask the person to approve it "
+                "in the MCP Library; you cannot use it until then."
+            )
+        super().__init__(detail)
+        self.server_id = server_id
+        self.server_slug = server_slug
+        self.tool = tool
+
     @classmethod
     def default_detail(cls) -> str:
         return (
-            "This tool is new or its definition changed; the user must review it in the "
-            "MCP Library before it can be used."
+            "This tool is new or its definition changed, so it is waiting for the "
+            "person's approval. Ask the person to approve it in the MCP Library; you "
+            "cannot use it until then."
         )
 
 
@@ -282,6 +302,34 @@ class McpInvalidArgumentsError(McpError):
     def __init__(self, detail: str, *, schema_json: str) -> None:
         super().__init__(detail)
         self.schema_json = schema_json
+
+
+class McpToolChangedError(McpError):
+    """An approval named a definition that is no longer the current one."""
+
+    code = "mcp_tool_changed"
+    status = 409
+
+    @classmethod
+    def default_detail(cls) -> str:
+        return (
+            "A tool's definition changed since it was shown, or it is no longer waiting "
+            "for review. Review the current definition and approve again."
+        )
+
+
+class McpServerChangedError(McpError):
+    """The server was edited, disabled, or removed while it was being checked."""
+
+    code = "mcp_server_changed"
+    status = 409
+
+    @classmethod
+    def default_detail(cls) -> str:
+        return (
+            "The server's settings changed while its tools were being checked; "
+            "nothing was run. Try again."
+        )
 
 
 class McpRateLimitedError(McpError):
@@ -334,6 +382,8 @@ ALL_ERRORS: tuple[type[McpError], ...] = (
     McpInvalidArgumentsError,
     McpRateLimitedError,
     McpConfirmationRequiredError,
+    McpToolChangedError,
+    McpServerChangedError,
 )
 
 

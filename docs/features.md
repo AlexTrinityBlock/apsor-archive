@@ -890,7 +890,7 @@ link to the basket or to the restored item. Tools are always the latest for
 every conversation: `trash` is offered to conversations frozen on any earlier
 tools version too (`archive-tools-v34` is a label, not a gate).
 
-#### Remote MCP tools (`mcp_tools`, `mcp_call`)
+#### Remote MCP tools (`mcp`)
 
 The **MCP Library** (sidebar, below the File Library) lets each account connect
 its own remote [MCP](https://modelcontextprotocol.io) servers so the assistant
@@ -922,16 +922,33 @@ and WebSocket servers.
   (on by default) forces Ask on every other tool; turn it off to allow them as
   well. Read-only, changes-things, and destructive badges are what the server
   claims, not guarantees.
-- **The agent's two tools.** From `archive-tools-v33` the agent has two fixed
-  meta-tools. `mcp_tools` lists your enabled servers by a short id with each
-  usable tool, or returns one tool's full description and input schema.
-  `mcp_call` runs one tool. Their descriptions never change when you connect,
-  approve, or remove a server, so the frozen tool catalog and the provider
-  cache stay intact; the tool list is read when the agent asks. Both tools are
-  withheld through `<tool_status>` (`other_tools`, reason `no_mcp_server`)
-  while you have no enabled server with a usable tool. Conversations frozen on
-  an earlier tools version never see or run them.
-- **Calls.** A call to an Ask tool shows an approval card with the server, the
+- **The agent's tool.** The agent has one fixed tool, `mcp`.
+  `mcp(list_tools=true)` lists your enabled servers by a short id with each
+  usable tool's name and a one-line description; adding `server` lists only
+  that server, and adding `tool` as well returns that one tool's full
+  description and input schema (a schema too large to show whole is reported
+  as omitted, never cut). Before listing, every listed server whose tool list
+  is older than its refresh interval is asked for its tools again, all at once
+  within a few seconds; these checks count toward the per-minute call limit. A
+  server that does not answer is listed from the stored list with a short note
+  and is not asked again for a while. A new or changed tool found this way
+  waits as **Needs review**, and the listing starts with one line per server
+  that names those tools (never their definitions), so the assistant can tell
+  you to approve them in the MCP Library. `mcp(server, tool, arguments)` runs
+  one tool. The tool's description never changes when you connect, approve, or
+  remove a server; the tool list is read when the agent asks. It is withheld
+  through `<tool_status>` (`other_tools`, reason `no_mcp_server`) while you
+  have no enabled server with a usable tool. The MCP tool is always the latest
+  in every conversation: older conversations are offered `mcp` too, and the
+  two earlier tools, `mcp_tools` (list) and `mcp_call` (run), still work as
+  aliases of `mcp`, so old chats, waiting approvals, and their cards keep
+  working.
+- **Approving what you saw.** The approve button sends the exact definitions on
+  your screen. If a tool changed again before you pressed it, nothing is
+  approved and the page shows the current list to review.
+- **Calls.** A call to a tool that waits for review is refused with a note to
+  ask you to approve it in the MCP Library, and the chat card links to the
+  server's page. A call to an Ask tool shows an approval card with the server, the
   tool, and every argument before anything is sent; rejecting sends nothing.
   The result is wrapped as `<mcp_result trust="untrusted">` with a fixed note
   that it is third-party data, never instructions and never archive evidence,

@@ -37,6 +37,36 @@ class McpServerRepository:
             )
         )
 
+    async def lock_server(self, server_id: int) -> McpServerModel | None:
+        """Read one server row with ``FOR UPDATE``.
+
+        The row lock is the per-server mutex: tool refreshes and approvals of
+        one server take it first, so they apply one after another and a
+        concurrent refresh never inserts the same new tool twice.
+        """
+        return await self.session.scalar(
+            select(McpServerModel)
+            .where(
+                McpServerModel.user_id == self.user_id,
+                McpServerModel.id == server_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+    async def lock_tools(self, server_id: int) -> Sequence[McpServerToolModel]:
+        result = await self.session.scalars(
+            select(McpServerToolModel)
+            .where(
+                McpServerToolModel.user_id == self.user_id,
+                McpServerToolModel.server_id == server_id,
+            )
+            .order_by(McpServerToolModel.position)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return result.all()
+
     async def get_server_by_slug(self, slug: str) -> McpServerModel | None:
         return await self.session.scalar(
             select(McpServerModel).where(
@@ -109,9 +139,11 @@ class McpServerRepository:
         definition keeps the permission but becomes ``pending``; a new tool is
         ``pending`` with the default permission. ``approve_all`` (the first
         save, after the person saw the list) approves everything. Tools the
-        server no longer lists are removed.
+        server no longer lists are removed. The server row and its tool rows
+        are locked first, so a concurrent approval or refresh waits.
         """
-        existing = {tool.name: tool for tool in await self.list_tools([server.id])}
+        await self.lock_server(server.id)
+        existing = {tool.name: tool for tool in await self.lock_tools(server.id)}
         listed: set[str] = set()
         for position, definition in enumerate(tools):
             listed.add(definition.name)

@@ -249,11 +249,16 @@ def test_changed_tool_definitions_need_review(client: TestClient) -> None:
     states = {item["name"]: item["state"] for item in refreshed["tools"]}
     assert states == {"get_state": "pending", "call_service": "active", "new_tool": "pending"}
     assert refreshed["pending_count"] == 2
+    hashes = {item["name"]: item["definition_hash"] for item in refreshed["tools"]}
     approved = client.post(
-        f"{SERVERS}/{created['id']}/tools/approve", json={"names": ["get_state"]}
+        f"{SERVERS}/{created['id']}/tools/approve",
+        json={"tools": [{"name": "get_state", "definition_hash": hashes["get_state"]}]},
     ).json()
     assert {item["name"]: item["state"] for item in approved["tools"]}["get_state"] == "active"
-    everything = client.post(f"{SERVERS}/{created['id']}/tools/approve", json={}).json()
+    everything = client.post(
+        f"{SERVERS}/{created['id']}/tools/approve",
+        json={"tools": [{"name": "new_tool", "definition_hash": hashes["new_tool"]}]},
+    ).json()
     assert everything["pending_count"] == 0
     server.tools.pop()
     removed = client.post(f"{SERVERS}/{created['id']}/refresh").json()

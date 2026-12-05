@@ -272,6 +272,14 @@ export const mcp = {
       title: "已经允许",
       hint: "这个主机或网段已在列表中。",
     },
+    mcp_tool_changed: {
+      title: "工具在你审阅时有变更",
+      hint: "它的定义已经不同，或已经被批准。请查看当前的列表后再批准一次。",
+    },
+    mcp_server_changed: {
+      title: "服务器在检查期间有变更",
+      hint: "检查工具时它的设置被修改了。请再试一次。",
+    },
   },
   lan: {
     eyebrow: "MCP · 家庭网络",

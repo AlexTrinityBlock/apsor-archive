@@ -116,6 +116,7 @@ from app.module.agent.domain.tool_catalog import (
     PROMPT_VERSION,
     TOOLS_VERSION,
     display_arguments,
+    latest_tool_definitions,
     tool_status_explained,
 )
 from app.module.agent.domain.user_profile_domain import UserProfile
@@ -1126,7 +1127,7 @@ class AgentService:
         return unavailable
 
     async def _unavailable_mcp_reasons(self, run_id: int) -> dict[str, str]:
-        """Withhold mcp_tools and mcp_call while no MCP server is usable, once per run.
+        """Withhold the MCP tools while no MCP server is usable, once per run.
 
         The account's MCP Library is read in a short session; a lookup
         failure withholds them too, so the model is never offered a tool that
@@ -1162,8 +1163,18 @@ class AgentService:
         """Drop withheld tools from the outbound request; the transcript is unchanged.
 
         Only tools the frozen catalog actually describes are reported as
-        withheld, each with its reason, for the trailing status block.
+        withheld, each with its reason, for the trailing status block. The MCP
+        tool is always the latest: the frozen ``mcp_tools`` / ``mcp_call``
+        definitions are sent as ``mcp`` (or ``mcp`` is added), while the stored
+        snapshot and the replayed history stay verbatim.
         """
+        latest = latest_tool_definitions(context.tools)
+        if latest != context.tools:
+            context = replace(
+                context,
+                tools=latest,
+                cache_prefix_hash=prefix_hash(context.system_message, latest),
+            )
         reasons = dict(await self._unavailable_tool_reasons(run_id))
         reasons.update(await self._unavailable_mcp_reasons(run_id))
         # A run that never resolved its speaker (or a bare test service) falls
@@ -2095,7 +2106,7 @@ class AgentService:
                         # person; save_memory_requires_approval only governs
                         # memory writes.
                         if (
-                            call.name == MCP_CALL_TOOL
+                            call.name in MCP_CALL_TOOLS
                             or self.config.save_memory_requires_approval
                         ):
                             validated, validation_error = self.tool_registry.validate_arguments(
@@ -2440,6 +2451,9 @@ class AgentService:
             ),
         )
         if approved:
+            # The approved call runs under the conversation's frozen tools
+            # version, exactly as it would have in the loop.
+            tools_version = await self.repository.frozen_tools_version(approval.conversation_id)
             outcome = await self.tool_registry.execute(
                 call.name,
                 call.arguments,
@@ -2447,6 +2461,7 @@ class AgentService:
                 max_chars=self.config.max_tool_result_chars,
                 approved=True,
                 plot_limits=self._plot_limits(),
+                tools_version=tools_version,
                 companion=CompanionTurnContext(
                     conversation_id=approval.conversation_id,
                     run_id=run.id,
@@ -3559,6 +3574,10 @@ def _transcript_from_rows(rows: list[AgentEntryModel]) -> list[TranscriptEntry]:
 
 COMPANION_MEMORY_TOOL = "recall_my_memories"
 MCP_CALL_TOOL = "mcp_call"
+MCP_TOOL = "mcp"
+# Tools whose approval card previews a remote MCP call: the single mcp tool
+# and mcp_call, its alias for old history and models that still emit it.
+MCP_CALL_TOOLS = frozenset({MCP_TOOL, MCP_CALL_TOOL})
 # The approval card shows the whole call; a larger argument object is cut here.
 MCP_PREVIEW_ARGUMENT_CHARS = 16_000
 
@@ -4189,7 +4208,7 @@ def _planned_outcomes(
     return outcomes
 
 
-def _mcp_approval_preview(arguments: dict[str, Any]) -> dict[str, Any]:
+def _mcp_approval_preview(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """The MCP approval card shows the server, the tool, and every argument."""
     raw = arguments.get("arguments")
     call_arguments = raw if isinstance(raw, dict) else {}
@@ -4197,7 +4216,7 @@ def _mcp_approval_preview(arguments: dict[str, Any]) -> dict[str, Any]:
     server = arguments.get("server")
     tool = arguments.get("tool")
     return {
-        "tool": MCP_CALL_TOOL,
+        "tool": tool_name,
         "mode": "mcp_call",
         "server": server if isinstance(server, str) else "",
         "mcp_tool": tool if isinstance(tool, str) else "",
@@ -4215,8 +4234,8 @@ def _approval_preview(
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
     """Build a bounded, human-readable preview for the approval card."""
-    if tool_name == MCP_CALL_TOOL:
-        return _mcp_approval_preview(arguments)
+    if tool_name in MCP_CALL_TOOLS:
+        return _mcp_approval_preview(tool_name, arguments)
     raw_content = arguments.get("content")
     content = raw_content if isinstance(raw_content, str) else ""
     raw_supersedes = arguments.get("supersedes")
@@ -4269,8 +4288,8 @@ def _approval_required_event(approval: AgentApprovalSchema) -> AgentStreamEvent:
 
 
 def _rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:
-    if tool_name == MCP_CALL_TOOL:
-        return _mcp_rejection_outcome(approval_id)
+    if tool_name in MCP_CALL_TOOLS:
+        return _mcp_rejection_outcome(tool_name, approval_id)
     detail = "The user rejected the proposed memory action. No memory was saved or deprecated."
     return ToolOutcome(
         content=f"<error{attributes({'code': 'memory_rejected'})}>{xml_text(detail)}</error>",
@@ -4286,13 +4305,13 @@ def _rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:
     )
 
 
-def _mcp_rejection_outcome(approval_id: int) -> ToolOutcome:
+def _mcp_rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:
     detail = "The user declined this MCP tool call. Nothing was sent to the server."
     code = "mcp_call_rejected"
     return ToolOutcome(
         content=f"<error{attributes({'code': code})}>{xml_text(detail)}</error>",
         data={
-            "tool": MCP_CALL_TOOL,
+            "tool": tool_name,
             "status": "error",
             "error_code": code,
             "detail": detail,

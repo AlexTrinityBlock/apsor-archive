@@ -42,7 +42,7 @@ WEB_OFF = (
 # A real run also withholds the MCP tools while the account has no server.
 RUN_OFF = (
     '<tool_status><other_tools reason="no_mcp_server" state="off" '
-    'tools="mcp_call,mcp_tools" /><web_access reason="no_provider" state="off" '
+    'tools="mcp" /><web_access reason="no_provider" state="off" '
     'tools="web_fetch,web_search" /></tool_status>'
 )
 CATALOG = {"search_knowledge", "web_fetch", "web_search", "read_file"}
@@ -437,8 +437,7 @@ def test_run_injects_tool_status_and_stores_it_for_review(client: TestClient) ->
         # The exact message the provider received for that step, unclipped.
         assert status["agent_status"] == request.messages[-1]["content"]
         assert status["withheld"] == [
-            {"tool": "mcp_call", "group": "other_tools", "reason": "no_mcp_server"},
-            {"tool": "mcp_tools", "group": "other_tools", "reason": "no_mcp_server"},
+            {"tool": "mcp", "group": "other_tools", "reason": "no_mcp_server"},
             {"tool": "web_fetch", "group": "web_access", "reason": "no_provider"},
             {"tool": "web_search", "group": "web_access", "reason": "no_provider"},
         ]
