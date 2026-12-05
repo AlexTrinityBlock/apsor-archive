@@ -6,7 +6,15 @@
  * exposes. Tool `data` is the structured preview payload, not the XML content
  * sent to the model.
  */
-import { libraryFileUrl, libraryMemoryUrl } from "../../lib/library-url";
+import {
+  libraryFileUrl,
+  memoryReaderUrl,
+  type MemorySubjectView,
+} from "../../lib/library-url";
+import {
+  memorySubjectHint,
+  toolMemorySubject,
+} from "../component/memory/subject";
 import type { AgentEntrySchema } from "../generated-apis-types/schemas";
 import {
   assistantText,
@@ -77,6 +85,12 @@ export interface ResourceTarget {
   readonly id: number;
   readonly chunk: number | null;
   readonly title: string | null;
+  /**
+   * The pool a memory target lives in, when the source says so (`agent` also
+   * covers story memories). Unknown for citations and older cards: those are
+   * read from the person's memories first, then from the agent's.
+   */
+  readonly subject?: MemorySubjectView | null;
 }
 
 const TOOL_PHASES: Readonly<Record<string, WorkPhase>> = {
@@ -484,6 +498,7 @@ function targetFromResource(resource: ResourceMeta | null): ResourceTarget | nul
     id: resource.resourceId,
     chunk: resource.chunk,
     title: resource.title,
+    subject: resource.memorySubject,
   };
 }
 
@@ -538,6 +553,7 @@ export function itemResourceTarget(item: TraceItem): ResourceTarget | null {
           id,
           chunk: recordNumber(resource, "chunk"),
           title: recordText(resource, "title"),
+          subject: type === "memory" ? memorySubjectHint(resource?.subject) : null,
         };
       }
     }
@@ -546,9 +562,24 @@ export function itemResourceTarget(item: TraceItem): ResourceTarget | null {
     return targetFromRecord("file", data, ["file_id"]);
   }
   if (item.tool === "read_memory" || item.tool === "save_memory") {
-    return targetFromRecord("memory", data, ["memory_id"]);
+    const target = targetFromRecord("memory", data, ["memory_id"]);
+    return target ? { ...target, subject: traceMemorySubject(item) } : null;
   }
   return null;
+}
+
+/**
+ * Whose memory a read_memory or save_memory step touched: `scope="self"`
+ * reads the agent's pool, and save_memory names its subject.
+ */
+export function traceMemorySubject(
+  item: Pick<TraceItem, "tool" | "arguments" | "data">,
+): MemorySubjectView {
+  if (item.tool === "save_memory") {
+    return toolMemorySubject(item.arguments, item.data);
+  }
+  const scope = item.arguments?.scope ?? item.data?.scope;
+  return scope === "self" ? "agent" : "user";
 }
 
 /** The library or memory destination for a known target. */
@@ -556,7 +587,7 @@ export function viewerHref(target: ResourceTarget): string {
   if (target.type === "file") {
     return libraryFileUrl(target.id, "files", { chunk: target.chunk });
   }
-  return libraryMemoryUrl(target.id);
+  return memoryReaderUrl(target.id, target.subject ?? "user");
 }
 
 /** Prefer the structured target; only fall back to archive-internal URLs. */

@@ -41,6 +41,7 @@ const HTML_CARD: ResourceMeta = {
   previewTable: null,
   version: 3,
   sizeBytes: 1200,
+  memorySubject: null,
 };
 
 /** Render under the app providers with Bun's navigator pinned to English. */

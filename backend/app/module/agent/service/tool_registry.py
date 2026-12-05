@@ -2098,6 +2098,10 @@ def _memory_resource(memory: MemorySchema) -> dict[str, Any]:
         "viewer_url": f"/viewer/memory/{memory.memory_id}",
         "title": memory.title,
         "mime_type": None,
+        # UI-only: whose memory the card shows, so the preview reads it from
+        # the right pool (``user``, ``agent``, or ``story``). Older cards lack
+        # it and the browser falls back to the person's, then the agent's.
+        "subject": "story" if memory.is_story else memory.subject,
         # UI-only: a short text preview for the transcript step. The
         # model-facing XML never includes it.
         "excerpt": _excerpt(memory.content),
