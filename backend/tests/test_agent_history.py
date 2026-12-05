@@ -405,7 +405,18 @@ def test_history_message_endpoint_returns_one_owner_message(
         "role",
         "created_at",
         "content",
+        # Compaction-summary labels; empty for a message.
+        "summary_view",
+        "complete",
+        "full_summary_part_ids",
+        "compaction_entry_id",
+        "part",
+        "parts",
+        "previous_part_id",
+        "next_part_id",
     }
+    assert user_message["summary_view"] is None
+    assert user_message["full_summary_part_ids"] == []
     assert user_message["entry_id"] == int(user_entry["id"])
     assert user_message["conversation_id"] == conversation_id
     assert user_message["conversation_title"] == "Cited history"

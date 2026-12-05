@@ -234,6 +234,18 @@ function CompactionCard({ entry }: { readonly entry: AgentEntrySchema }) {
       : t("chat.boundary.lastUserInput");
   const summaryTruncated =
     data.summary_truncated === true || parts.summaryTruncated;
+  // A model summary longer than the display target: the card shows the
+  // display summary the model saw; the full summary is stored in parts.
+  const isDisplaySummary = data.summary_view === "display_summary";
+  const fullPartIds = Array.isArray(data.full_summary_part_ids)
+    ? data.full_summary_part_ids.filter(
+        (value): value is number => typeof value === "number",
+      )
+    : [];
+  const fullSummaryChars = numberValue(data.full_summary_chars);
+  const summaryLabel = isDisplaySummary
+    ? t("chat.boundary.displaySummary")
+    : t("chat.boundary.summary");
 
   return (
     <article className="context-card context-card--compaction">
@@ -271,6 +283,16 @@ function CompactionCard({ entry }: { readonly entry: AgentEntrySchema }) {
           </span>
         ) : null}
         <span>{summarySourceLabel(data, t)}</span>
+        {fullPartIds.length > 0 && fullSummaryChars !== null ? (
+          <span>
+            {t("chat.boundary.displaySummaryShortened", {
+              count: formatNumber(fullSummaryChars),
+              ids: fullPartIds
+                .map((value) => `#${formatNumber(value)}`)
+                .join(", "),
+            })}
+          </span>
+        ) : null}
       </p>
 
       {latest ? (
@@ -293,7 +315,7 @@ function CompactionCard({ entry }: { readonly entry: AgentEntrySchema }) {
           summary={
             <>
               <span>
-                {t("chat.boundary.summary")}
+                {summaryLabel}
                 {summaryTruncated ? ` · ${t("chat.boundary.truncated")}` : ""}
               </span>
               <Icon name="chevron-down" size={13} />
@@ -303,7 +325,7 @@ function CompactionCard({ entry }: { readonly entry: AgentEntrySchema }) {
           {() => (
             <FullTextBlock
               text={parts.summary ?? ""}
-              label={t("chat.boundary.summary")}
+              label={summaryLabel}
               copyLabel={t("chat.boundary.copySummary")}
             />
           )}

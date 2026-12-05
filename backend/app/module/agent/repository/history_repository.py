@@ -10,7 +10,7 @@ in the shared knowledge chunk table.
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import and_, func, literal, or_, select
+from sqlalchemy import and_, func, literal, literal_column, or_, select
 from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,6 +36,8 @@ _PART_TEXT_PATH = (
     '."content"[*] ? (@.type() == "object" && (!exists(@."type") || @."type" == "text"))'
     '."text" ? (@.type() == "string")'
 )
+# A full-summary part has no provider text; its body lives in ``data``.
+_FULL_SUMMARY_PATH = '$."full_summary" ? (@.type() == "string")'
 
 
 class AgentHistoryRepository:
@@ -264,10 +266,21 @@ class AgentHistoryRepository:
             func.jsonb_path_query_array(
                 AgentEntryModel.model,
                 literal(_STRING_CONTENT_PATH, JSONPATH),
-            ).op("||")(
+            )
+            .op("||")(
                 func.jsonb_path_query_array(
                     AgentEntryModel.model,
                     literal(_PART_TEXT_PATH, JSONPATH),
+                )
+            )
+            .op("||")(
+                # ``data`` may be NULL; ``||`` with NULL would drop every text.
+                func.coalesce(
+                    func.jsonb_path_query_array(
+                        AgentEntryModel.data,
+                        literal(_FULL_SUMMARY_PATH, JSONPATH),
+                    ),
+                    literal_column("'[]'::jsonb"),
                 )
             )
         ).table_valued("value")

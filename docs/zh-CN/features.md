@@ -431,7 +431,7 @@ Pi coding-agent harness 的持久化对话记录模型：对话是一份由不�
 
 - `agent_conversation` — 对话记录范围、提供商/模型标识和元数据。
 - `agent_entry` — 不可变的 `pi.user`、`pi.assistant`、`pi.tool-result`、
-  `pi.page-context`、`pi.system`、`pi.reset`、`pi.compaction` 和
+  `pi.page-context`、`pi.system`、`pi.reset`、`pi.compaction`、`pi.full-summary` 和
   `ui.notice` 条目。`model` 是规范的提供商消息文本；关联的临时图像会在调用
   提供商时具体化为 `image_url` 部分，`data` 仅用于 UI/诊断。
 - `agent_run` — 一次提交的持久化状态（`request_id`、状态、中止、
@@ -458,11 +458,39 @@ Pi coding-agent harness 的持久化对话记录模型：对话是一份由不�
 列表与原文保留的最新请求不会，因为它们所复制的用户消息早已建立索引；确定性的
 回退摘要也不会）。`search_knowledge` 命中、`history_message` grep 匹配项，以及
 用 `history_message` 读取的压缩摘要，都会带有 `role="compaction"`、
-`view="compaction_summary"`、对话 id，以及 `covers="first-last"`（它所摘要的
+`view="display_summary"`（`compaction-summary-v3` 之前为
+`view="compaction_summary"`）、对话 id，以及 `covers="first-last"`（它所摘要的
 条目 id 范围），另附一个 `<compaction_hint>`，告诉 Agent 这是摘要而不是逐字
 消息，以及如何打开原始消息。相邻条目仍只有用户与 assistant 消息，
 `[history:id]` 端点会以 `role: "compaction"` 返回该摘要，而索引器会在下次启动
 时回填现有由模型撰写的压缩。这项变更不涉及任何表结构变更。
+
+当模型的摘要超过显示摘要目标长度（`compaction_display_summary_chars`，
+2,000–40,000，默认 15,000）时，不会从尾部截掉任何内容。自
+`compaction-summary-v3` 起，摘要模型会被告知这个目标，要求尽量在目标内写完
+所有内容，并完整保留 Goal and completion criteria、Decisions and
+constraints、Open questions 与 Next steps，同时告知超出目标的部分只会保存在
+完整摘要中，因此最重要的结果要写在前面。这个目标是软性的：提供商输出上限与
+加上标记的硬性截断来自另一个防失控上限（目标的四倍，最多 60,000 字符）。
+较长的回答会完整保存为**完整摘要**，按标题与条目边界（绝不在引用中间）切成
+每份最多 16,000 字符（或目标较小时为目标长度）的 `pi.full-summary` 条目。这些
+分段在同一笔事务中、紧接在压缩之前写入，并使用预先保留的 id，因此之后不会
+改写任何条目；它们的 `model` 为空，永远不会进入提供商上下文。每一段的文字都以
+一行标头开始，写出所属的压缩、`part k of N`，以及前一段与后一段的 id。压缩
+显示的是**显示摘要**：四个受保护的段落完整保留（只有在它们本身就超过目标时才
+各自截短并附上指针，所有标题都保留），Progress and results 与 Dead ends 则
+从开头保留完整条目，之后各接一行计数指针，例如 `[12 more results and their
+sources: open history_message message_id=<part id> to read them in the full
+summary]`；第一行会列出所有分段。缺少六个标题的摘要会保留开头与结尾，中间
+放一个计数指针。`<summary>` 元素带有 `view="display_summary"`、`complete` 与
+`full_summary_ids`。显示摘要与每一段完整摘要都是对话记录：会建立索引、可以
+grep，也能按 id 读取，并标记为 `view="display_summary"`（若它就是完整摘要则带
+`complete="true"`，只建立一次索引）或 `view="full_summary"`（带
+`compaction_id`、`part`、`parts`、`previous_part_id` 与 `next_part_id`）。
+`[history:id]` 端点会返回相同字段。之后的压缩会读取上一份完整摘要，而不是
+它的显示摘要。条目 `data` 会记录 `summary_view`、`full_summary_chars`、
+`display_summary_chars`、`display_summary_condensed`、
+`full_summary_part_ids` 与 `prev_summary_id`。
 
 第一个条目是冻结的 `pi.system` 提示词和工具快照。上下文构建器会
 确定性地重放条目：它遵循 `head_entry_id` 和 `edits`，保留系统条目，
@@ -641,8 +669,9 @@ advisory lock 加上“每个路径只有一个进行中任务”的规则，让
 - 整个条目由一个字符预算决定大小。root 在“设置 → 代理运行环境”拖动两个
   滑块：总大小（8,000–40,000 字符，默认 25,000），以及逐字保留最新消息的
   比例（10–70%，默认 40%，即 10,000 字符）；页面会实时显示换算后的字符数。
-  其余空间的三分之一给较早的请求、三分之二给摘要，所以摘要默认也有
-  10,000 字符。被截短的请求会在其条目编号旁标记
+  其余空间的三分之一给较早的请求、三分之二作为机械式备用摘要的上限（默认
+  10,000 字符）。由模型撰写的摘要另有软性目标，即显示摘要
+  （`compaction_display_summary_chars`，默认 15,000；见下文）。被截短的请求会在其条目编号旁标记
   `truncated="true"`，并提示助手在截短后语义不清时，先从对话记录读取完整
   原文。已有的压缩条目绝不改写；新的预算只适用于之后的压缩。
 - 同一事务按压缩 → 页面上下文（当页面被重新附加时）→ 用户的顺序
@@ -664,13 +693,13 @@ advisory lock 加上“每个路径只有一个进行中任务”的规则，让
 `[summary:4]`、`[history:88]`、`[web:w3]`；对话记录中的消息写成
 `[history:<entry_id>]`，没有标签的工具结果则写出工具、主要参数与条目编号，
 使压缩后仍能引用或重新打开）、`## Dead ends`、`## Open questions`，以及
-`## Next steps`（朝完成标准前进的具体剩余动作）。它会尽可能填满摘要在预算
-中的份额，并连同来源保留上一份摘要的每个段落，除非已被更新的结果取代。
+`## Next steps`（朝完成标准前进的具体剩余动作）。它被要求尽量控制在显示摘要
+目标长度内（见下文），并连同来源保留上一份摘要的每个段落，除非已被更新的结果取代。
 条目会记录 `summary_prompt_version` 与 `summary_missing_sections`（模型遗漏的
 标题；无论如何都会保留摘要）。新的提示词版本只影响之后写成的压缩；已存储的
 摘要永远不会被改写。中间结果
 被遗忘会让助手不断重复工作，所以越多越好。摘要使用用户主要书写的语言，
-并原样保留 ID、名称、数字与引文。摘要会在其份额处硬性截断（并加上标记）；
+并原样保留 ID、名称、数字与引文。较长的摘要绝不从尾部截断（见下文）；
 请求列表与最新请求仍由代码复制。这次调用会计入账号的对话额度，且调用
 期间不持有任何数据库会话。若没有辅助模型、额度已用完、提供商失败、
 超时（60 秒）或回答为空，便改用确定性的摘要，因此压缩永远不会失败；条目

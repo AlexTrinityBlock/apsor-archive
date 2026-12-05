@@ -396,8 +396,9 @@ Agent 记事的方式和你一样。它的记忆存放在同一张记忆表中�
 | `max_parallel_tools` | 6 | 1–24 |
 | `max_tool_result_chars` | 100,000 | 1,000–200,000 |
 | `max_page_context_chars` | 6,000 | 500–50,000 |
-| `compaction_budget_chars` | 25,000 | 8,000–40,000；一个压缩条目的总字符数 |
-| `compaction_last_user_percent` | 40 | 10–70；此预算中逐字保留最新用户请求的比例（默认 10,000 字符）；其余的三分之一给较早请求列表、三分之二给摘要（默认 5,000 与 10,000 字符） |
+| `compaction_budget_chars` | 25,000 | 8,000–40,000；一个压缩条目中机械式部分的字符数 |
+| `compaction_last_user_percent` | 40 | 10–70；此预算中逐字保留最新用户请求的比例（默认 10,000 字符）；其余的三分之一给较早请求列表、三分之二作为确定性备用摘要的上限（默认 5,000 与 10,000 字符） |
+| `compaction_display_summary_chars` | 15,000 | 2,000–40,000；由模型撰写的压缩在上下文中显示的显示摘要的软性目标；较长的摘要会以完整摘要分段完整保存在对话记录中（硬性上限为目标的四倍，最多 60,000） |
 | `compaction_prompt` | 内置模板 | 1–20,000 个字符；必须包含 `{max_output_tokens}` |
 | `compaction_max_output_tokens` | 2,600 | 256–16,384 |
 | `model_escalation_enabled` | `true` | 布尔值 |

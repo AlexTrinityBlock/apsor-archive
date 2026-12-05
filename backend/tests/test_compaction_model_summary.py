@@ -128,27 +128,36 @@ def test_the_auxiliary_model_writes_the_summary(client: TestClient) -> None:
     assert entry["data"]["summary_truncated"] is False
     assert "summary_fallback" not in entry["data"]
 
+    # The summary is within the display target: shown whole, nothing else stored.
+    assert entry["data"]["summary_view"] == "display_summary"
+    assert entry["data"]["display_summary_condensed"] is False
+    assert entry["data"]["full_summary_part_ids"] == []
+    assert 'complete="true"' in entry["model"][0]["content"]
+
     (call,) = summarizer.calls
-    assert "10000 characters" in call["system"]  # the default summary share
-    assert call["max_tokens"] == summarizer_max_tokens(10_000)
+    assert "15000 characters" in call["system"]  # the default display target
+    assert "60000 characters" in call["system"]  # the full-summary ceiling
+    assert call["max_tokens"] == summarizer_max_tokens(60_000)
     assert "Find the wrench." in call["user"] and "Answer 0." in call["user"]
     assert "<transcript>" in call["user"]
 
 
-def test_the_summary_is_hard_clipped_to_its_share(client: TestClient) -> None:
+def test_only_runaway_output_is_clipped_at_the_full_summary_ceiling(
+    client: TestClient,
+) -> None:
     defaults = client.get("/api/v1/agent/settings").json()["defaults"]
     stored = client.put(
         "/api/v1/agent/settings",
-        json={**defaults, "compaction_budget_chars": 8_000, "compaction_last_user_percent": 70},
+        json={**defaults, "compaction_display_summary_chars": 2_000},
     )
     assert stored.status_code == 200, stored.text
-    client.app.state.agent_compaction_summarizer = FakeSummarizer("r" * 5_000)
+    # 4 x 2,000 = 8,000 characters is the hard ceiling.
+    client.app.state.agent_compaction_summarizer = FakeSummarizer("r" * 9_000)
     conversation_id = _conversation(client, "One.", "Two.")
     entry = _compact(client, conversation_id)
-    summary, _, latest = _parts(entry)
-    assert len(summary) == 1_600  # two thirds of 8,000 - 5,600
-    assert summary.endswith(TRUNCATION_MARKER)
+    _, _, latest = _parts(entry)
     assert entry["data"]["summary_truncated"] is True
+    assert entry["data"]["full_summary_chars"] == 8_000
     assert latest == "Two."
 
 
@@ -299,9 +308,11 @@ def test_summarizer_input_carries_results_and_the_previous_summary() -> None:
 
 
 def test_summarizer_prompt_stresses_dense_intermediate_results() -> None:
-    prompt = summarizer_system_prompt(10_000)
+    prompt = summarizer_system_prompt(10_000, 40_000)
     assert "{max_chars}" in COMPACTION_SUMMARIZER_SYSTEM_PROMPT
-    assert "10000 characters" in prompt
+    assert "{display_chars}" in COMPACTION_SUMMARIZER_SYSTEM_PROMPT
+    assert "fit everything within 10000 characters" in prompt
+    assert "Never write more than 40000 characters" in prompt
     for needle in (
         "intermediate result",
         "densest complete form",
@@ -311,6 +322,9 @@ def test_summarizer_prompt_stresses_dense_intermediate_results() -> None:
         "<previous_summary>",
         "Do not copy the user's requests word for word",
         "language the user mostly writes in",
+        "kept only in the full summary",
+        "put the most important results first within the target",
+        "Open questions, and Next steps complete",
     ):
         assert needle in prompt, needle
     # 10,000 characters of CJK at 1.6 characters per token, plus 50% headroom.

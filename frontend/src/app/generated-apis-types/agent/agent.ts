@@ -1921,6 +1921,9 @@ export const getGetAgentHistoryMessageUrl = (entryId: number,) => {
 /**
  * Return one message or compaction summary for a ``[history:id]`` citation.
  *
+ * A compaction carries its view (display summary or full-summary part) and,
+ * for a part, its position and the ids of the parts around it.
+ *
  * Missing, deleted, and another account's entries all use the same 404
  * contract, and the endpoint deliberately returns no neighbouring messages.
  * @summary Get History Message

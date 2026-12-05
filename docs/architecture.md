@@ -41,7 +41,10 @@
    hit carries the stable `agent_entry` id, which the agent expands with
    `history_message`. The model-written `<summary>` of a `pi.compaction` entry
    is windowed into the same lane and labelled as a compaction summary with
-   the entry range it covers. Deleted conversations are marked non-current and
+   the entry range it covers. When that display summary was shortened, the
+   full summary is stored as `pi.full-summary` parts in the same
+   conversation, and each part is windowed into the lane under its own id,
+   labelled with its position and the ids of the parts around it. Deleted conversations are marked non-current and
    disappear from this lane.
 
 If vector recall is unavailable, search still returns BM25 results. An

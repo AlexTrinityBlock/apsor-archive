@@ -5,6 +5,7 @@ separate projections of the same append-only entry log. This module owns the
 shared vocabulary and the validation of context edits; it performs no I/O.
 """
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -15,6 +16,11 @@ KIND_PAGE_CONTEXT = "pi.page-context"
 KIND_SYSTEM = "pi.system"
 KIND_RESET = "pi.reset"
 KIND_COMPACTION = "pi.compaction"
+# One part of the full summary behind a model-written compaction whose display
+# summary was shortened. It is history text only: ``model`` is empty, the text
+# lives in ``data``, and it is written just before its compaction boundary so
+# it never joins an active context.
+KIND_FULL_SUMMARY = "pi.full-summary"
 KIND_NOTICE = "ui.notice"
 
 ENTRY_KINDS = (
@@ -25,6 +31,7 @@ ENTRY_KINDS = (
     KIND_SYSTEM,
     KIND_RESET,
     KIND_COMPACTION,
+    KIND_FULL_SUMMARY,
     KIND_NOTICE,
 )
 
@@ -74,20 +81,50 @@ COMPACTION_THRESHOLD_TOKENS = 75_000
 # Tool output stays on its own, smaller budget: every tool result is clipped
 # independently, with no turn-wide result budget.
 MAX_TOOL_RESULT_CHARS = 100_000
-# One compaction entry is sized by a single character budget. A share of it is
-# reserved for the latest user request, copied verbatim; of the remainder one
-# third goes to the log of earlier requests and two thirds to the summary of
-# earlier turns.
-# The defaults give the latest request 10,000 characters (40% of 25,000) and
-# the request log 5,000 and the summary 10,000 (the owner's default: 10,000
-# characters of summary output and 10,000 of verbatim latest request). Root edits both on the agent
-# runtime settings; the bounds below match the ``agent_config`` CHECKs.
+# The mechanical parts of one compaction entry are sized by one character
+# budget. A share of it is reserved for the latest user request, copied
+# verbatim; of the remainder one third goes to the log of earlier requests and
+# two thirds bound the deterministic (fallback) summary.
+# The defaults give the latest request 10,000 characters (40% of 25,000), the
+# request log 5,000, and the deterministic summary 10,000. A model-written
+# summary is not sized by this budget: it has its own soft display-summary
+# target below. Root edits both on the agent runtime settings; the bounds
+# below match the ``agent_config`` CHECKs.
 COMPACTION_BUDGET_CHARS = 25_000
 MIN_COMPACTION_BUDGET_CHARS = 8_000
 MAX_COMPACTION_BUDGET_CHARS = 40_000
 COMPACTION_LAST_USER_PERCENT = 40
 MIN_COMPACTION_LAST_USER_PERCENT = 10
 MAX_COMPACTION_LAST_USER_PERCENT = 70
+# The display summary is the part of a model-written compaction summary the
+# model sees in context. The target is soft: the summariser is asked to fit
+# within it, and a longer answer is kept whole as the full summary (stored in
+# parts in the conversation history) while the display summary keeps the
+# protected sections whole and shortens only the results and dead ends.
+COMPACTION_DISPLAY_SUMMARY_CHARS = 15_000
+MIN_COMPACTION_DISPLAY_SUMMARY_CHARS = 2_000
+MAX_COMPACTION_DISPLAY_SUMMARY_CHARS = 40_000
+# The hard ceiling of a full summary only stops runaway output: four times the
+# display target, never more than 60,000 characters.
+FULL_SUMMARY_TARGET_MULTIPLIER = 4
+FULL_SUMMARY_MAX_CHARS = 60_000
+# A full summary is stored in parts of at most this many characters (or the
+# display target, when smaller), so every part reads whole through
+# ``history_message``.
+FULL_SUMMARY_PART_MAX_CHARS = 16_000
+
+
+def full_summary_max_chars(display_summary_chars: int) -> int:
+    """Return the hard character ceiling of a full summary."""
+    return min(
+        FULL_SUMMARY_MAX_CHARS,
+        display_summary_chars * FULL_SUMMARY_TARGET_MULTIPLIER,
+    )
+
+
+def full_summary_part_chars(display_summary_chars: int) -> int:
+    """Return the size of one stored full-summary part."""
+    return min(FULL_SUMMARY_PART_MAX_CHARS, display_summary_chars)
 
 
 def split_compaction_budget(budget_chars: int, last_user_percent: int) -> tuple[int, int, int]:
@@ -194,11 +231,23 @@ class ProviderContext:
 
 @dataclass(frozen=True)
 class EntryDraft:
-    """A new immutable entry before the repository assigns an id."""
+    """A new immutable entry before the repository assigns an id.
+
+    A draft whose text must name its own id (or the ids of entries written
+    with it) sets ``reserve_ids`` and ``finalize``: the repository reserves
+    that many entry ids, in ascending order, inside the inserting transaction
+    and calls ``finalize`` with them; it returns the drafts to insert with
+    those ids, in the same order, the last one being the entry itself. No
+    stored entry is ever rewritten to add an id afterwards.
+    """
 
     kind: str
     messages: list[dict[str, Any]]
     data: dict[str, Any] | list[Any] | None = None
+    reserve_ids: int = 0
+    finalize: Callable[[Sequence[int]], list["EntryDraft"]] | None = field(
+        default=None, compare=False, repr=False
+    )
 
 
 @dataclass(frozen=True)

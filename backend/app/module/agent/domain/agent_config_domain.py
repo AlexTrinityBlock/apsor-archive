@@ -16,12 +16,14 @@ from app.module.agent.domain.agent_domain import (
     CHAT_ATTACHMENT_CLEANUP_INTERVAL_SECONDS,
     CHAT_ATTACHMENT_STAGED_TTL_HOURS,
     COMPACTION_BUDGET_CHARS,
+    COMPACTION_DISPLAY_SUMMARY_CHARS,
     COMPACTION_LAST_USER_PERCENT,
     COMPACTION_MAX_OUTPUT_TOKENS,
     COMPACTION_THRESHOLD_TOKENS,
     CONTEXT_WINDOW_TOKENS,
     DEFAULT_COMPACTION_PROMPT,
     MAX_COMPACTION_BUDGET_CHARS,
+    MAX_COMPACTION_DISPLAY_SUMMARY_CHARS,
     MAX_COMPACTION_LAST_USER_PERCENT,
     MAX_PAGE_CONTEXT_CHARS,
     MAX_PARALLEL_TOOLS,
@@ -30,6 +32,7 @@ from app.module.agent.domain.agent_domain import (
     MAX_PLOT_POINTS,
     MAX_TOOL_RESULT_CHARS,
     MIN_COMPACTION_BUDGET_CHARS,
+    MIN_COMPACTION_DISPLAY_SUMMARY_CHARS,
     MIN_COMPACTION_LAST_USER_PERCENT,
     PARALLEL_TOOLS_ENABLED,
     SAVE_MEMORY_REQUIRES_APPROVAL,
@@ -49,6 +52,7 @@ class AgentRuntimeConfig:
     max_page_context_chars: int = MAX_PAGE_CONTEXT_CHARS
     compaction_budget_chars: int = COMPACTION_BUDGET_CHARS
     compaction_last_user_percent: int = COMPACTION_LAST_USER_PERCENT
+    compaction_display_summary_chars: int = COMPACTION_DISPLAY_SUMMARY_CHARS
     model_escalation_enabled: bool = True
     compaction_prompt: str = DEFAULT_COMPACTION_PROMPT
     compaction_max_output_tokens: int = COMPACTION_MAX_OUTPUT_TOKENS
@@ -93,6 +97,12 @@ class AgentRuntimeConfig:
                 self.compaction_last_user_percent,
                 MIN_COMPACTION_LAST_USER_PERCENT,
                 MAX_COMPACTION_LAST_USER_PERCENT,
+            ),
+            (
+                "compaction_display_summary_chars",
+                self.compaction_display_summary_chars,
+                MIN_COMPACTION_DISPLAY_SUMMARY_CHARS,
+                MAX_COMPACTION_DISPLAY_SUMMARY_CHARS,
             ),
             (
                 "compaction_max_output_tokens",
@@ -160,7 +170,10 @@ class AgentRuntimeConfig:
 
     @property
     def max_compaction_summary_chars(self) -> int:
-        """Characters for the summary of earlier turns."""
+        """Characters for the deterministic (fallback) summary of earlier turns.
+
+        A model-written summary uses ``compaction_display_summary_chars``.
+        """
         return split_compaction_budget(
             self.compaction_budget_chars, self.compaction_last_user_percent
         )[2]

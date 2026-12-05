@@ -131,16 +131,20 @@ export const settings = {
     fieldCleanupIntervalUnit: "秒",
     fieldCleanupIntervalHint:
       "Worker 檢查過期暫存圖片的頻率。預設 900 秒。",
-    compactionBudgetLabel: "長對話的摘要大小",
+    compactionBudgetLabel: "逐字保留請求的空間",
     compactionBudgetValue: "{chars} 個字元",
     compactionBudgetHint:
-      "長對話被濃縮時，整份摘要最多可佔用的空間。{min} 至 {max} 個字元；預設 {default}。",
+      "長對話被濃縮時，逐字帶入的請求與備用摘要合計最多可佔用的空間。{min} 至 {max} 個字元；預設 {default}。",
     compactionShareLabel: "保留給最新訊息的空間",
     compactionShareValue: "{percent}% · {chars} 個字元",
     compactionShareHint:
       "這份空間中，逐字保留最新一則訊息的比例。{min}% 至 {max}%；預設 {default}%。",
     compactionBudgetSummary:
-      "長對話被濃縮時，最新一則訊息最多逐字保留 {latest} 個字元。先前的請求可用 {requests} 個字元，對話摘要可用 {summary} 個字元。超過的部分會被截短並加上標記，助理可以查回完整原文。",
+      "長對話被濃縮時，最新一則訊息最多逐字保留 {latest} 個字元，先前的請求可用 {requests} 個字元。若沒有模型能撰寫摘要，機械式的備用摘要可用 {summary} 個字元。超過的部分會被截短並加上標記，助理可以查回完整原文。",
+    fieldDisplaySummaryLabel: "顯示摘要目標長度",
+    fieldDisplaySummaryUnit: "字元",
+    fieldDisplaySummaryHint:
+      "長對話被濃縮後，助理看到的顯示摘要大約應有多長。模型會被要求盡量控制在這個長度內；更長的摘要會完整保存在對話紀錄中作為完整摘要，顯示摘要則保留目標、決定、未解問題與下一步，並指向其餘內容。預設 15,000。",
     fieldCompactionMaxOutputLabel: "壓縮輸出上限",
     fieldCompactionMaxOutputUnit: "token",
     fieldCompactionMaxOutputHint:

@@ -135,7 +135,7 @@ class AgentEntryModel(Base):
         CheckConstraint(
             "kind IN ('pi.user', 'pi.assistant', 'pi.tool-result', "
             "'pi.page-context', 'pi.system', 'pi.reset', 'pi.compaction', "
-            "'ui.notice')",
+            "'pi.full-summary', 'ui.notice')",
             name="kind_valid",
         ),
         CheckConstraint(
