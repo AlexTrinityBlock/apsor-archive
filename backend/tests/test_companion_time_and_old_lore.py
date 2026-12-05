@@ -152,7 +152,14 @@ class _SlowWeb(FakeWebResearchService):
         self.active += 1
         self.peak = max(self.peak, self.active)
         try:
-            await asyncio.sleep(0.05)
+            # Wait until a second search has started instead of sleeping a fixed
+            # time, so a loaded machine cannot finish the first search before the
+            # second one begins. Serial execution never reaches 2 and times out
+            # after the bound, leaving peak at 1 and failing the assertion.
+            for _ in range(200):
+                if self.peak >= 2:
+                    break
+                await asyncio.sleep(0.01)
             return await super().search(query, **kwargs)
         finally:
             self.active -= 1
