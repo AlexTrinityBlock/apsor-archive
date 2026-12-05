@@ -28,6 +28,11 @@ class AgentTrashUnavailableError(AgentError):
         super().__init__("The paper basket is not available in this conversation right now.")
 
 
+class AgentFileMoveUnavailableError(AgentError):
+    def __init__(self) -> None:
+        super().__init__("Moving files is not available in this conversation right now.")
+
+
 class AgentSelfMemoryNotFoundError(AgentError):
     def __init__(self, memory_id: str) -> None:
         super().__init__(

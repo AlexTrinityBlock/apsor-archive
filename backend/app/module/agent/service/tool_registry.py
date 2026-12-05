@@ -29,6 +29,11 @@ from app.module.agent.domain.history_domain import (
     HistoryMessage,
     HistoryMessageRead,
 )
+from app.module.agent.domain.librarian_access_domain import (
+    Capability,
+    LibrarianAccess,
+    file_change_capability,
+)
 from app.module.agent.domain.plot_spec_domain import (
     DEFAULT_PLOT_LIMITS,
     PlotLimits,
@@ -42,6 +47,7 @@ from app.module.agent.domain.tool_args import (
     McpArgs,
     McpCallArgs,
     McpToolsArgs,
+    MoveFileDirectoryArgs,
     PresentResourceArgs,
     ReadFileArgs,
     ReadMemoryArgs,
@@ -62,6 +68,7 @@ from app.module.agent.domain.tool_args import (
 from app.module.agent.domain.tool_catalog import (
     DEFAULT_SEARCH_RESULT_NUMBER,
     MCP_TOOL_NAMES,
+    MOVE_TOOL_NAME,
     TOOL_SPECS,
     TRASH_TOOL_NAME,
     ToolSpec,
@@ -71,7 +78,6 @@ from app.module.agent.domain.tool_catalog import (
     page_numbers_offered,
     read_file_images_offered,
     self_timeline_paged,
-    text_edit_offered,
     tool_catalog,
 )
 from app.module.agent.domain.tool_image_domain import (
@@ -104,13 +110,20 @@ from app.module.agent.protocol.companion_protocol import (
     ContextSignal,
     OwnMemory,
 )
+from app.module.agent.protocol.librarian_access_protocol import LibrarianAccessReaderProtocol
 from app.module.agent.protocol.mcp_protocol import McpAgentToolsProtocol
 from app.module.agent.protocol.tool_service_protocol import (
     AgentToolServices,
     MemoryToolServiceProtocol,
     ToolServiceScopeProtocol,
 )
+from app.module.agent.service.file_approval import (
+    move_preview,
+    text_edit_preview,
+    trash_preview,
+)
 from app.module.agent.service.mcp_tools import mcp_run
+from app.module.agent.service.move_tool import run_move
 from app.module.agent.service.self_memory_tools import (
     is_self_scope,
     self_history_grep,
@@ -125,6 +138,7 @@ from app.module.agent.service.tool_image_service import (
 )
 from app.module.agent.service.trash_tool import run_trash
 from app.module.knowledge.exception.domain_error import (
+    FileMoveRefusedError,
     FileRecordNotFoundError,
     InvalidChunkWindowError,
     KnowledgeError,
@@ -229,6 +243,7 @@ class AgentToolRegistry:
         *,
         tool_images: ToolImageService | None = None,
         mcp: McpAgentToolsProtocol | None = None,
+        librarian_access: LibrarianAccessReaderProtocol | None = None,
     ) -> None:
         self.service_scope = service_scope
         # Renders read_file image renditions; without it images stay text only.
@@ -237,6 +252,78 @@ class AgentToolRegistry:
         # sessions, so MCP calls run outside the tool service scope and no
         # database session is held across a remote call.
         self.mcp = mcp
+        # The account's "ask before" switches for library changes
+        # (archive-tools-v36); without a reader every change is automatic.
+        self.librarian_access = librarian_access
+
+    async def current_librarian_access(self) -> LibrarianAccess:
+        """The account's switches now; a failed read asks, never skips approval."""
+        if self.librarian_access is None:
+            return LibrarianAccess()
+        try:
+            return await self.librarian_access.current()
+        except Exception:
+            logger.warning("librarian access lookup failed; library changes will ask")
+            return LibrarianAccess(
+                ask_before_write=True,
+                ask_before_move=True,
+                ask_before_trash=True,
+            )
+
+    async def _asks_before(self, name: str, arguments: Mapping[str, Any]) -> Capability | None:
+        """The switch that makes this call wait for the person, or ``None``."""
+        capability = file_change_capability(name, arguments)
+        if capability is None:
+            return None
+        access = await self.current_librarian_access()
+        return capability if access.asks(capability) else None
+
+    async def file_change_preview(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+    ) -> tuple[dict[str, Any] | None, ToolOutcome | None]:
+        """Dry-run a library change for its approval card.
+
+        Returns the preview, or the error outcome the call would end with: a
+        call that would fail anyway fails at once and never asks.
+        """
+        started = time.perf_counter()
+        spec = _SPECS.get(name)
+        if spec is None:
+            return None, None
+        try:
+            parsed = spec.args_model.model_validate(arguments)
+        except ValidationError as exc:
+            return None, _error(
+                name,
+                "invalid_tool_arguments",
+                _format_validation(exc, name),
+                _elapsed_ms(started),
+            )
+        try:
+            async with self.service_scope() as services:
+                if isinstance(parsed, TextEditArgs):
+                    return await text_edit_preview(parsed, services), None
+                if isinstance(parsed, MoveFileDirectoryArgs):
+                    return await move_preview(parsed, services), None
+                if isinstance(parsed, TrashArgs):
+                    return await trash_preview(parsed, services), None
+        except TextEditNoMatchError as exc:
+            return None, _text_edit_no_match(name, exc, _elapsed_ms(started))
+        except FileMoveRefusedError as exc:
+            return None, _move_refused(name, exc, _elapsed_ms(started))
+        except (KnowledgeError, AgentError) as exc:
+            return None, _error(name, _exception_code(exc), str(exc), _elapsed_ms(started))
+        except Exception:
+            logger.exception("Agent tool %s preview failed", name)
+            return None, _error(
+                name,
+                "tool_execution_failed",
+                "The tool could not complete.",
+                _elapsed_ms(started),
+            )
+        return None, None
 
     @staticmethod
     def catalog() -> list[dict[str, Any]]:
@@ -282,6 +369,8 @@ class AgentToolRegistry:
             except Exception:
                 logger.warning("mcp confirmation lookup failed; the call will report it")
                 return False
+        if await self._asks_before(name, arguments) is not None:
+            return True
         return self.requires_confirmation(name, arguments)
 
     async def mcp_available(self) -> bool:
@@ -408,13 +497,18 @@ class AgentToolRegistry:
                 READ_FILE_PAGE_UNAVAILABLE,
                 _elapsed_ms(started),
             )
-        if name == TEXT_EDIT_TOOL_NAME and not text_edit_offered(tools_version):
-            return _error(
-                name,
-                "tool_unavailable",
-                f"Tool {name!r} is not available in this conversation.",
-                _elapsed_ms(started),
-            )
+        if not approved:
+            capability = await self._asks_before(name, parsed.model_dump())
+            if capability is not None:
+                # The run loop pauses such a call for approval; one that arrives
+                # here unapproved anyway (a compaction turn, a direct call) is
+                # refused before anything changes.
+                return _error(
+                    name,
+                    "approval_required",
+                    _APPROVAL_REQUIRED[capability],
+                    _elapsed_ms(started),
+                )
         if name in MCP_TOOL_NAMES:
             if self.mcp is None:
                 return _error(
@@ -467,6 +561,8 @@ class AgentToolRegistry:
             )
         except TextEditNoMatchError as exc:
             return _text_edit_no_match(name, exc, _elapsed_ms(started))
+        except FileMoveRefusedError as exc:
+            return _move_refused(name, exc, _elapsed_ms(started))
         except (KnowledgeError, AgentError) as exc:
             return _error(
                 name,
@@ -727,6 +823,8 @@ async def _dispatch(
         return await _text_edit(args, services)
     if name == TRASH_TOOL_NAME and isinstance(args, TrashArgs):
         return await run_trash(args, services)
+    if name == MOVE_TOOL_NAME and isinstance(args, MoveFileDirectoryArgs):
+        return await run_move(args, services)
     if name == "present_resource" and isinstance(args, PresentResourceArgs):
         return await _present_resource(args, services)
     if name == "calculate" and isinstance(args, CalculateArgs):
@@ -2181,6 +2279,36 @@ def _text_edit_no_match(name: str, exc: TextEditNoMatchError, duration_ms: int) 
         status=outcome.status,
         error_code=outcome.error_code,
     )
+
+
+def _move_refused(name: str, exc: FileMoveRefusedError, duration_ms: int) -> ToolOutcome:
+    """A refused move: its stable code, and the paths it is about (collisions)."""
+    outcome = _error(name, exc.code, str(exc), duration_ms)
+    if not exc.paths:
+        return outcome
+    return ToolOutcome(
+        content=outcome.content,
+        data={**outcome.data, "collisions": list(exc.paths)},
+        status=outcome.status,
+        error_code=outcome.error_code,
+    )
+
+
+# Why an unapproved library change was refused, naming the person's setting.
+_APPROVAL_REQUIRED: dict[Capability, str] = {
+    "write": (
+        "The person's Librarian access setting 'Ask before writing files' is on, so "
+        "this write needs their approval in the chat. Nothing was written."
+    ),
+    "move": (
+        "The person's Librarian access setting 'Ask before moving files' is on, so "
+        "this move needs their approval in the chat. Nothing was moved."
+    ),
+    "trash": (
+        "The person's Librarian access setting 'Ask before setting files aside' is on, "
+        "so this paper-basket change needs their approval in the chat. Nothing changed."
+    ),
+}
 
 
 def _shown_file_excerpt(data: Mapping[str, Any]) -> str | None:

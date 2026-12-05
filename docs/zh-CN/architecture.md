@@ -256,6 +256,9 @@ agent_entry ──────┘  (source_kind = history)
   `user_profile` 区段冻结到新对话中。
 - `frequently_used_prompt`：用于空聊天页面的私有、账户可编辑快捷
   方式，按 `sort_order` 排序，每个账户最多 20 行。
+- `librarian_access`：账号对馆员更改文件库的可选“先询问”开关
+  （`ask_before_write`、`ask_before_move`、`ask_before_trash`）；仅所有者可见，
+  没有行就代表每个开关都关闭。
 - `agent_conversation` / `agent_entry` / `agent_run`：持久化 agent 的
   对话记录范围、不可变条目日志和每次提交的运行状态。
   `agent_commit_seq` 对在一个事务中写入的条目进行分组。页面快照是

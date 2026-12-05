@@ -4984,6 +4984,96 @@ ul.chat-memory-step__ids {
   text-underline-offset: 3px;
 }
 
+/* Library changes: approval cards (write, move, paper basket) and the Move step. */
+.chat-file-approval__facts {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.chat-file-approval__facts > div {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+
+.chat-file-approval__facts dt {
+  color: var(--mono-muted);
+  font-family: var(--mono-font-mono);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.chat-file-approval__facts dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--mono-ink);
+}
+
+.chat-file-approval__path {
+  color: var(--mono-ink);
+  font-family: var(--mono-font-mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.chat-file-approval__id {
+  color: var(--mono-muted);
+  font-family: var(--mono-font-mono);
+  font-size: 11px;
+}
+
+.chat-file-approval__line {
+  margin: 0;
+  color: var(--mono-l2);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.chat-file-approval__diff {
+  /* About sixteen lines, then its own scroll; long lines scroll sideways. */
+  max-height: 16.5em;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.chat-file-approval__diff-line {
+  display: block;
+}
+
+.chat-file-approval__diff-line.is-removed {
+  color: var(--accent-vermilion);
+}
+
+.chat-file-approval__diff-line.is-added {
+  color: var(--accent-moss);
+}
+
+.chat-file-approval__settings {
+  margin: 0;
+  font-size: 11.5px;
+}
+
+.chat-move-step.is-refused {
+  border-left-color: var(--accent-ochre);
+}
+
+@media (max-width: 560px) {
+  .chat-file-approval__route > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1px;
+  }
+}
+
+@media (pointer: coarse) {
+  .chat-file-approval .chat-approval__actions > * {
+    min-height: 44px;
+  }
+}
+
 /* MCP tool results: servers, usable tools, and tools awaiting the person's approval. */
 .chat-mcp__names {
   display: inline-flex;

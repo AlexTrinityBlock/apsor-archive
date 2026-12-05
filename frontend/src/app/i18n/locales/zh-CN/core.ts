@@ -576,6 +576,7 @@ export const core = {
     maintenance: "维护",
     language: "语言",
     appearance: "外观",
+    librarianAccess: "馆员权限",
   },
   settings: {
     model: {

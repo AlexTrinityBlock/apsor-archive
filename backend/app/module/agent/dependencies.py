@@ -44,6 +44,7 @@ from app.infrastructure.config.settings import Settings
 from app.infrastructure.database.session import Database, get_db_session
 from app.module.agent.domain.agent_config_domain import AgentRuntimeConfig
 from app.module.agent.domain.companion_persona_domain import CompanionPersona
+from app.module.agent.domain.librarian_access_domain import LibrarianAccess
 from app.module.agent.domain.self_compaction_domain import SELF_COMPACTION_TIMEOUT_SECONDS
 from app.module.agent.domain.user_profile_domain import UserProfile, UserProfileCard
 from app.module.agent.protocol.chat_attachment_service_protocol import (
@@ -83,6 +84,9 @@ from app.module.agent.repository.chat_attachment_repository import (
 from app.module.agent.repository.companion_context_repository import (
     CompanionContextRepository,
 )
+from app.module.agent.repository.librarian_access_repository import (
+    LibrarianAccessRepository,
+)
 from app.module.agent.repository.saved_question_repository import SavedQuestionRepository
 from app.module.agent.repository.system_prompt_repository import SystemPromptRepository
 from app.module.agent.repository.web_source_repository import WebSourceRepository
@@ -90,6 +94,7 @@ from app.module.agent.service.agent_service import AgentService
 from app.module.agent.service.agent_settings_service import AgentSettingsService
 from app.module.agent.service.chat_attachment_service import ChatAttachmentService
 from app.module.agent.service.history_message_service import AgentHistoryMessageService
+from app.module.agent.service.librarian_access_service import LibrarianAccessService
 from app.module.agent.service.saved_question_service import SavedQuestionService
 from app.module.agent.service.system_prompt_service import SystemPromptService
 from app.module.agent.service.tool_image_service import (
@@ -118,6 +123,7 @@ from app.module.companion.service.companion_context_contributor import (
 from app.module.companion.service.lore_recall import CompanionLoreRecall, RecalledLore
 from app.module.knowledge.dependencies import (
     build_agent_memory_pool_service,
+    build_file_move_service,
     build_file_service,
     build_memory_service,
     build_search_service,
@@ -137,7 +143,7 @@ from app.module.knowledge.schema.trash_schema import (
     TrashSearchSchema,
 )
 from app.module.knowledge.service.file_service import FileService
-from app.module.knowledge.service.trash_service import TrashService
+from app.module.knowledge.service.trash_service import TrashMoveOutcome, TrashService
 from app.module.mcp.dependencies import build_mcp_agent_service
 from app.module.web_research.dependencies import get_web_research_service
 from app.shared.byte_stream import StreamLimitExceeded
@@ -475,6 +481,7 @@ class _ToolServiceScope:
                     build_trash_service(state, session, user_id=self.user_id),
                     conversation_id=conversation_id,
                 ),
+                mover=build_file_move_service(file_service, session, user_id=self.user_id),
             )
             yield services
 
@@ -492,11 +499,29 @@ class _AgentTrash:
             deleted_by="agent",
             conversation_id=self.conversation_id,
         )
-        return TrashMoveResultSchema(
-            entries=outcome.entries,
-            deleted_files=len(outcome.deleted_file_ids),
-            deleted_folders=outcome.deleted_folders,
+        return _move_result(outcome)
+
+    async def delete_file(self, file_id: int) -> TrashMoveResultSchema:
+        outcome = await self.trash.move_file_to_trash(
+            file_id,
+            deleted_by="agent",
+            conversation_id=self.conversation_id,
         )
+        return _move_result(outcome)
+
+    async def preview_delete(
+        self,
+        *,
+        path: str | None,
+        file_id: int | None,
+    ) -> TrashMoveResultSchema:
+        if file_id is not None:
+            return await self.trash.dry_run(lambda: self.delete_file(file_id))
+        assert path is not None
+        return await self.trash.dry_run(lambda: self.delete_path(path))
+
+    async def preview_restore(self, ref: str) -> TrashRestoreResultSchema:
+        return await self.trash.dry_run(lambda: self.trash.restore_ref(ref))
 
     async def browse(self, path: str) -> TrashBrowseSchema:
         return await self.trash.browse(path)
@@ -506,6 +531,35 @@ class _AgentTrash:
 
     async def restore(self, ref: str) -> TrashRestoreResultSchema:
         return await self.trash.restore_ref(ref)
+
+
+def _move_result(outcome: TrashMoveOutcome) -> TrashMoveResultSchema:
+    return TrashMoveResultSchema(
+        entries=outcome.entries,
+        deleted_files=len(outcome.deleted_file_ids),
+        deleted_folders=outcome.deleted_folders,
+    )
+
+
+class _LibrarianAccessReader:
+    """Read the account's Librarian access switches in a short owner session."""
+
+    def __init__(self, database: Database, *, user_id: int, role: str) -> None:
+        self.database = database
+        self.user_id = user_id
+        self.role = role
+
+    async def current(self) -> LibrarianAccess:
+        async with self.database.user_session(self.user_id, self.role) as session:
+            return await LibrarianAccessRepository(session, self.user_id).get()
+
+
+def get_librarian_access_service(
+    user: UserSchema = Depends(require_authenticated),
+    session: AsyncSession = Depends(get_db_session),
+) -> LibrarianAccessService:
+    """The signed-in account's own Librarian access switches (owner-only RLS)."""
+    return LibrarianAccessService(LibrarianAccessRepository(session, user.user_id))
 
 
 class _FileImageReader:
@@ -1025,6 +1079,9 @@ def get_agent_service(
         # The account's own MCP Library; it opens its own short owner-scoped
         # sessions and never holds one across a remote call.
         mcp=build_mcp_agent_service(request.app.state, user_id=user.user_id, role=user.role),
+        # The account's own "ask before" switches, read when a file change is
+        # about to run, so a change in Settings applies to the next call.
+        librarian_access=_LibrarianAccessReader(database, user_id=user.user_id, role=user.role),
     )
     companion_observer = _CompanionRunObserver(
         database,

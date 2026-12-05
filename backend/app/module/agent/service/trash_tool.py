@@ -1,6 +1,7 @@
 """Render the agent's ``trash`` tool (archive-tools-v34): the paper basket.
 
-The tool moves File Library files and folders to the paper basket, browses it
+The tool moves File Library files and folders to the paper basket (one file
+by ``file_id``, or a file or whole folder by ``path``), browses it
 by original location, searches deleted names, and restores items. It never
 deletes forever; that is the person's decision in the paper basket page.
 Results are strict XML for the model and small dicts for the chat card.
@@ -40,8 +41,10 @@ async def run_trash(
     if services.trash is None:
         raise AgentTrashUnavailableError()
     if args.action == "delete":
+        if args.file_id is not None:
+            return _delete_result(await services.trash.delete_file(args.file_id), "file_id")
         assert args.path is not None
-        return _delete_result(await services.trash.delete_path(args.path))
+        return _delete_result(await services.trash.delete_path(args.path), "path")
     if args.action == "list":
         return _list_result(await services.trash.browse(args.path or "/"))
     if args.action == "search":
@@ -102,7 +105,10 @@ def _inside_file(file: TrashInsideFileSchema) -> str:
     )
 
 
-def _delete_result(result: TrashMoveResultSchema) -> tuple[str, dict[str, Any], None]:
+def _delete_result(
+    result: TrashMoveResultSchema,
+    by: str,
+) -> tuple[str, dict[str, Any], None]:
     content = (
         _open(
             "trash",
@@ -118,6 +124,7 @@ def _delete_result(result: TrashMoveResultSchema) -> tuple[str, dict[str, Any], 
     )
     data = {
         "action": "delete",
+        "by": by,
         "entries": [_entry_data(entry) for entry in result.entries[:CARD_ITEMS]],
         "entry_count": len(result.entries),
         "deleted_files": result.deleted_files,

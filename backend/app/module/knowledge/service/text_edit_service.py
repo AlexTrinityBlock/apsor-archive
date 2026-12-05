@@ -29,7 +29,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.module.knowledge.domain.path_domain import extension
+from app.module.knowledge.domain.path_domain import directory_chain, extension
 from app.module.knowledge.domain.text_edit_domain import (
     TEXT_EDIT_MAX_BYTES,
     TEXT_EDIT_SIMILAR_LIMIT,
@@ -47,7 +47,9 @@ from app.module.knowledge.exception.domain_error import (
 )
 from app.module.knowledge.schema.file_schema import (
     FileCardPreviewSchema,
+    FileSchema,
     IngestJobSchema,
+    TextEditPreviewSchema,
     TextEditResultSchema,
 )
 from app.module.knowledge.service.file_service import FileService
@@ -154,30 +156,7 @@ class TextEditService:
             await tools.jobs.lock_path(path)
             if await tools.jobs.active_job_for_path(path) is not None:
                 return None
-            if await tools.files.is_folder(path):
-                raise TreePathConflictError(path)
-            current = await tools.files.current_file_at(path)
-            current_text: str | None = None
-            similar: tuple[str, ...] = ()
-            if current is not None:
-                head, _more = await tools.files.read_original_head(
-                    current.id,
-                    TEXT_EDIT_MAX_BYTES + 1,
-                )
-                if len(head) > TEXT_EDIT_MAX_BYTES:
-                    raise TextEditTooLargeError(current.size_bytes, TEXT_EDIT_MAX_BYTES)
-                current_text = decode_text_original(head, path=path)
-            elif old_str:
-                similar = tuple(
-                    await tools.files.similar_file_paths(path, limit=TEXT_EDIT_SIMILAR_LIMIT)
-                )
-            change = apply_text_edit(
-                current_text,
-                old_str,
-                new_str,
-                path=path,
-                similar=similar,
-            )
+            current, change = await _decide(tools, path, old_str, new_str)
             try:
                 job = await tools.jobs.enqueue_text(
                     path=path,
@@ -193,6 +172,34 @@ class TextEditService:
                 previous_file_id=current.id if current is not None else None,
             )
 
+    async def preview(self, path: str, old_str: str, new_str: str) -> TextEditPreviewSchema:
+        """Decide one ``text_edit`` call without writing anything (the approval card).
+
+        The same rules as :meth:`edit` run on the current file in one short
+        read-only transaction, so a call that would fail raises the same
+        knowledge error here and never reaches the person as an approval.
+        """
+        normalized = FileService.normalize_path(path)
+        require_text_edit_extension(extension(normalized))
+        async with self.session_scope() as session:
+            tools = await self.tools(session)
+            current, change = await _decide(tools, normalized, old_str, new_str)
+            missing: list[str] = []
+            if current is None:
+                for directory in directory_chain(normalized)[1:]:
+                    if not await tools.files.is_folder(directory):
+                        missing.append(directory)
+        return TextEditPreviewSchema(
+            action=change.action,
+            path=normalized,
+            file_id=current.id if current is not None else None,
+            current_version=current.version if current is not None else None,
+            size_bytes=change.size_bytes,
+            lines_removed=_line_count(old_str),
+            lines_added=_line_count(new_str),
+            folders_to_create=missing,
+        )
+
     async def _await_job(self, job_id: int, deadline: float) -> IngestJobSchema:
         """Poll the job in short transactions until it ends or the deadline passes."""
         while True:
@@ -201,6 +208,43 @@ class TextEditService:
             if job.status in _TERMINAL_STATUSES or self.clock() >= deadline:
                 return job
             await self.sleep(self.poll_seconds)
+
+
+def _line_count(text: str) -> int:
+    """Lines a replaced or inserted text spans (0 for an empty string)."""
+    return len(text.splitlines()) if text else 0
+
+
+async def _decide(
+    tools: TextEditTools,
+    path: str,
+    old_str: str,
+    new_str: str,
+) -> tuple[FileSchema | None, TextEditChange]:
+    """Read the current file at ``path`` and decide the change (shared by edit and preview)."""
+    if await tools.files.is_folder(path):
+        raise TreePathConflictError(path)
+    current = await tools.files.current_file_at(path)
+    current_text: str | None = None
+    similar: tuple[str, ...] = ()
+    if current is not None:
+        head, _more = await tools.files.read_original_head(
+            current.id,
+            TEXT_EDIT_MAX_BYTES + 1,
+        )
+        if len(head) > TEXT_EDIT_MAX_BYTES:
+            raise TextEditTooLargeError(current.size_bytes, TEXT_EDIT_MAX_BYTES)
+        current_text = decode_text_original(head, path=path)
+    elif old_str:
+        similar = tuple(await tools.files.similar_file_paths(path, limit=TEXT_EDIT_SIMILAR_LIMIT))
+    change = apply_text_edit(
+        current_text,
+        old_str,
+        new_str,
+        path=path,
+        similar=similar,
+    )
+    return current, change
 
 
 async def _card_preview(files: FileService, file_id: int) -> FileCardPreviewSchema | None:

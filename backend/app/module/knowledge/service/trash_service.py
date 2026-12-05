@@ -27,7 +27,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Literal
+from typing import Literal, TypeVar
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -106,6 +106,7 @@ INSIDE_FILE_LIMIT = 500
 BROWSE_ENTRY_LIMIT = 100
 
 DeletedBy = Literal["user", "agent"]
+_T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
@@ -329,6 +330,33 @@ class TrashService:
             deleted_by=deleted_by,
             conversation_id=conversation_id,
         )
+
+    async def move_file_to_trash(
+        self,
+        file_id: int,
+        *,
+        deleted_by: DeletedBy,
+        conversation_id: int | None,
+    ) -> TrashMoveOutcome:
+        """Move one current file by id to the basket (the agent's ``delete`` by file_id)."""
+        return await self.move_to_trash(
+            file_ids=[file_id],
+            folder_paths=[],
+            deleted_by=deleted_by,
+            conversation_id=conversation_id,
+        )
+
+    async def dry_run(self, operation: Callable[[], Awaitable[_T]]) -> _T:
+        """Run one basket change inside a SAVEPOINT and roll it back.
+
+        The result says exactly what the change would do (the approval card),
+        computed by the same code that will run it, and nothing is kept. A
+        change that would fail raises the same error it raises for real.
+        """
+        async with self.trash.savepoint() as savepoint:
+            result = await operation()
+            await savepoint.rollback()
+        return result
 
     # ------------------------------------------------------------------ read
 

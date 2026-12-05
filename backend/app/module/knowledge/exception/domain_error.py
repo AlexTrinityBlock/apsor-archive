@@ -515,6 +515,20 @@ class FolderCopyTooLargeError(KnowledgeError):
         )
 
 
+class FileMoveRefusedError(KnowledgeError):
+    """A library move that was refused before anything changed.
+
+    ``code`` is a stable machine code (``move_name_taken``, ``move_root``, ...)
+    and ``paths`` lists the paths the refusal is about, for example every
+    destination name that is already taken.
+    """
+
+    def __init__(self, code: str, detail: str, *, paths: tuple[str, ...] = ()) -> None:
+        super().__init__(detail)
+        self.code = code
+        self.paths = paths
+
+
 class IngestJobNotFoundError(KnowledgeError):
     def __init__(self, job_id: int) -> None:
         super().__init__(f"Ingestion job {job_id} was not found.")

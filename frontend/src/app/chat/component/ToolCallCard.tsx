@@ -1,4 +1,4 @@
-import { Icon } from "../../component/Icon";
+import { Icon, type IconName } from "../../component/Icon";
 import { useI18n } from "../../i18n";
 import { truncate } from "../../../lib/format";
 import { formatArgumentValue } from "../format";
@@ -14,6 +14,12 @@ interface ToolCallCardProps {
   readonly selected?: boolean;
   readonly onSelect?: (callId: string) => void;
 }
+
+/** Tools with their own mark; every other tool shows the spark. */
+const TOOL_ICONS: Readonly<Partial<Record<string, IconName>>> = {
+  trash: "paperBasket",
+  move_file_directory: "move",
+};
 
 function argumentSummary(call: ToolCallMeta, noArguments: string): string {
   if (call.name === "render_plot") {
@@ -95,7 +101,7 @@ export function ToolCallCard({
         <span className="tool-step-chip__index" aria-hidden="true">
           {String(index + 1).padStart(2, "0")}
         </span>
-        <Icon name={call.name === "trash" ? "paperBasket" : "spark"} size={12} />
+        <Icon name={TOOL_ICONS[call.name] ?? "spark"} size={12} />
         <code className="tool-step-chip__name">{toolName}</code>
         <span className="tool-step-chip__args">
           {argumentSummary(call, t("chat.tool.noArguments"))}

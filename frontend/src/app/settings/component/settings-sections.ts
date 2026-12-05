@@ -31,6 +31,11 @@ export const SETTINGS_SECTIONS = [
     roles: "all",
   },
   {
+    id: "settings-librarian-access",
+    labelKey: "core.settingsNav.librarianAccess",
+    roles: "all",
+  },
+  {
     id: "settings-search-index",
     labelKey: "core.settingsNav.searchIndex",
     roles: "all",

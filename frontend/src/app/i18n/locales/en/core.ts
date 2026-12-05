@@ -602,6 +602,7 @@ export const core = {
     maintenance: "Maintenance",
     language: "Language",
     appearance: "Appearance",
+    librarianAccess: "Librarian access",
   },
   settings: {
     model: {

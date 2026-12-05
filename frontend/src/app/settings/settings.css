@@ -3131,6 +3131,37 @@
   line-height: 1.55;
 }
 
+/* Librarian access: three "ask before" switches, an intro, and a note. */
+.librarian-access {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.librarian-access__intro {
+  margin: 0;
+  color: var(--mono-l2);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.librarian-access__switches {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.librarian-access__note {
+  margin: 0;
+  padding-top: 12px;
+  color: var(--mono-l3);
+  border-top: 0.7px solid var(--mono-grid);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
 /* --- Search index tab -------------------------------------------------- */
 
 .search-index {

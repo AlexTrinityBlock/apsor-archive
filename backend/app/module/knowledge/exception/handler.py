@@ -13,6 +13,7 @@ from app.module.knowledge.exception.domain_error import (
     FileIndexRebuildNotActiveError,
     FileIndexRebuildNotFoundError,
     FileIndexUpToDateError,
+    FileMoveRefusedError,
     FileRangeNotSatisfiableError,
     FileRecordNotFoundError,
     FileStorageUnavailableError,
@@ -152,6 +153,7 @@ def register_exceptions() -> None:
         StorageCleanupNoticeNotFoundError, 404, "storage_cleanup_notice_not_found"
     )
     ExceptionRegistry.register(FolderCopyTooLargeError, 422, "folder_copy_too_large")
+    ExceptionRegistry.register(FileMoveRefusedError, 409, "file_move_refused")
     ExceptionRegistry.register(IngestJobNotFoundError, 404, "ingest_job_not_found")
     ExceptionRegistry.register(IngestJobConflictError, 409, "ingest_job_conflict")
     ExceptionRegistry.register(IngestJobNotRetryableError, 409, "ingest_job_not_retryable")

@@ -16,6 +16,7 @@ import { DiagnosticsPanel } from "./component/DiagnosticsPanel";
 import { FrequentlyUsedPromptsPanel } from "./component/FrequentlyUsedPromptsPanel";
 import { IngestRuntimeSection } from "./component/IngestRuntimeSection";
 import { LanguagePanel } from "./component/LanguagePanel";
+import { LibrarianAccessPanel } from "./component/LibrarianAccessPanel";
 import { MaintenancePanel } from "./component/MaintenancePanel";
 import { McpLanPanel } from "./component/McpLanPanel";
 import { ModelSettingsPanel } from "./component/ModelSettingsPanel";
@@ -39,6 +40,7 @@ const SECTION_PANELS: Record<SettingsSectionId, ComponentType> = {
   "settings-system-prompt": SystemPromptPanel,
   "settings-frequent-prompts": FrequentlyUsedPromptsPanel,
   "settings-model": ModelSettingsPanel,
+  "settings-librarian-access": LibrarianAccessPanel,
   "settings-search-index": SearchIndexSection,
   "settings-providers": ProviderVaultPanel,
   "settings-diagnostics": DiagnosticsPanel,

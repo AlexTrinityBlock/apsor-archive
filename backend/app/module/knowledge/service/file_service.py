@@ -506,6 +506,10 @@ class FileService:
         """Backend that a new original for this service must be written to."""
         return self.storage.default_backend
 
+    async def bump_index_version(self) -> None:
+        """Invalidate the owner's cached library listings after a tree change."""
+        await self._bump_index_version()
+
     async def _bump_index_version(self) -> None:
         """Invalidate only the acting owner's search/timeline/stats caches."""
         await self.cache.bump_version(user_version_scope(self.user_id))

@@ -3,7 +3,9 @@ import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
 import type { AgentApprovalSchema } from "../../generated-apis-types/schemas";
+import { isFileApprovalTool } from "../file-approval";
 import { isRecord, numberValue, stringValue } from "../types";
+import { FileApprovalCard } from "./FileApprovalCard";
 import { MemoryIdList } from "./MemoryStepCard";
 
 interface ApprovalStackProps {
@@ -263,6 +265,10 @@ function ApprovalCard(props: ApprovalCardProps) {
   ) {
     return <McpApprovalCard {...props} />;
   }
+  // A library change the person's Librarian access asks about.
+  if (isFileApprovalTool(props.approval.tool_name)) {
+    return <FileApprovalCard {...props} />;
+  }
   return <MemoryApprovalCard {...props} />;
 }
 
@@ -351,7 +357,8 @@ function MemoryApprovalCard({
 }
 
 /**
- * Persisted Save Memory blocks awaiting a decision, in stream order.
+ * Persisted approvals awaiting a decision (Save Memory, MCP calls, and
+ * library changes), in stream order.
  *
  * The blocks come from the durable approvals endpoint, so they reappear after
  * a reload while the run is waiting. Pressing a decision hands off to the

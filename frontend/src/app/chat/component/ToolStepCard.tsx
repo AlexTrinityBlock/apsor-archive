@@ -16,10 +16,12 @@ import {
   type ToolPreviewField,
   type ToolPreviewHit,
 } from "../tool-preview";
+import { isDeclined } from "../file-approval";
 import { readToolOutput, type ToolOutput } from "../tool-output";
 import { toolStepLabel } from "../tool-label";
 import { McpCallPreviewBody, McpListPreviewBody } from "./McpToolPreview";
 import { MemoryStepCard } from "./MemoryStepCard";
+import { MoveStepCard } from "./MoveStepCard";
 import { TrashStepCard } from "./TrashStepCard";
 import { PlotBlock } from "./PlotBlock";
 import { PlotSummary } from "./PlotSummary";
@@ -545,6 +547,35 @@ function ToolOutputBlock({
   );
 }
 
+/** The status badge; a library change the person declined reads "Declined". */
+function StepStatusBadge({
+  status,
+  declined,
+}: {
+  readonly status: string | null;
+  readonly declined: boolean;
+}) {
+  const { t } = useI18n();
+  if (declined) {
+    return <Badge tone="neutral">{t("chat.approval.files.declined")}</Badge>;
+  }
+  return (
+    <Badge tone={toolStatusTone(status)}>
+      {toolStatusLabel(status, t, t("chat.common.recorded"))}
+    </Badge>
+  );
+}
+
+function DeclinedNote() {
+  const { t } = useI18n();
+  return (
+    <p className="chat-memory-step__note" role="status">
+      <Icon name="info" size={13} />
+      {t("chat.approval.files.declinedNote")}
+    </p>
+  );
+}
+
 /** One readable tool step shared by persisted history and the live stream. */
 export function ToolStepCard(props: ToolStepCardProps) {
   // A memory write reads as its own short block: what is remembered and
@@ -573,6 +604,18 @@ export function ToolStepCard(props: ToolStepCardProps) {
       />
     );
   }
+  if (props.meta.tool === "move_file_directory") {
+    return (
+      <MoveStepCard
+        meta={props.meta}
+        step={props.step}
+        entryId={props.entryId}
+        callId={props.callId}
+        selected={props.selected}
+        onSelect={props.onSelect}
+      />
+    );
+  }
   return <GenericToolStepCard {...props} />;
 }
 
@@ -592,7 +635,9 @@ function GenericToolStepCard({
     meta.resource?.resourceType ?? null,
     t,
   );
-  const failed = isToolFailure(meta.status);
+  // A library change the person declined is not a failure: nothing changed.
+  const declined = isDeclined(meta.errorCode);
+  const failed = isToolFailure(meta.status) && !declined;
   const running =
     meta.status?.toLowerCase() === "running" ||
     meta.status?.toLowerCase() === "pending";
@@ -660,9 +705,7 @@ function GenericToolStepCard({
           </h3>
         </div>
         <span className="chat-tool-step__badges">
-          <Badge tone={toolStatusTone(meta.status)}>
-            {toolStatusLabel(meta.status, t, t("chat.common.recorded"))}
-          </Badge>
+          <StepStatusBadge status={meta.status} declined={declined} />
           {duration ? (
             <span className="chat-tool-step__duration">{duration}</span>
           ) : null}
@@ -699,6 +742,8 @@ function GenericToolStepCard({
           </span>
         ) : null}
       </p>
+
+      {declined ? <DeclinedNote /> : null}
 
       <ToolOutputBlock
         output={output}

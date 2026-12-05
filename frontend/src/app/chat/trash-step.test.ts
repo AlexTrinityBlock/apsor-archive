@@ -39,12 +39,53 @@ describe("trash step", () => {
     );
     expect(content.items).toHaveLength(1);
     expect(content.items[0]).toMatchObject({ name: "Beach", parent: "/Photos", fileCount: 12 });
-    expect(trashStepTitle(content, "done")).toBe("chat.trashStep.setOne");
+    expect(trashStepTitle(content, "done")).toBe("chat.trashStep.setFolder");
     expect(trashStepBadge(content, "done")).toEqual({
       key: "chat.trashStep.badgeSet",
       tone: "moss",
     });
     expect(trashStepLink(content)).toBe("/trash?view=location&loc=%2FPhotos&focus=9");
+  });
+
+  test("a folder delete by path reads its own title and counts", () => {
+    const content = readTrashStep(
+      { action: "delete", path: "/Work/Old drafts" },
+      {
+        action: "delete",
+        by: "path",
+        entry_count: 1,
+        deleted_files: 48,
+        deleted_folders: 6,
+        entries: [
+          {
+            entry_id: 5,
+            kind: "folder",
+            name: "Old drafts",
+            original_path: "/Work/Old drafts",
+            original_parent: "/Work",
+            file_count: 48,
+          },
+        ],
+      },
+    );
+    expect(content).toMatchObject({ byPath: true, deletedFiles: 48, deletedFolders: 6 });
+    expect(trashStepTitle(content, "done")).toBe("chat.trashStep.setFolder");
+    const running = readTrashStep({ action: "delete", path: "/Work/Old drafts" }, null);
+    expect(trashStepTitle(running, "working")).toBe("chat.trashStep.settingFolder");
+    const runningFile = readTrashStep({ action: "delete", path: "/Work/a.pdf" }, null);
+    expect(trashStepTitle(runningFile, "working")).toBe("chat.trashStep.setting");
+  });
+
+  test("a delete by file id and a declined change", () => {
+    const byId = readTrashStep({ action: "delete", file_id: 42 }, null);
+    expect(byId.fileId).toBe(42);
+    expect(byId.byPath).toBe(false);
+    expect(trashStepState("error", "declined_by_user")).toBe("declined");
+    expect(trashStepTitle(byId, "declined")).toBe("chat.trashStep.declinedTitle");
+    expect(trashStepBadge(byId, "declined")).toEqual({
+      key: "chat.trashStep.badgeDeclined",
+      tone: "neutral",
+    });
   });
 
   test("counts a list's location rows with its items", () => {

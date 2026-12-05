@@ -257,6 +257,7 @@ export * from './ingestSettingsReadSchema';
 export * from './ingestSettingsReadSchemaSource';
 export * from './ingestSettingsUpdateSchema';
 export * from './ingestSettingsValuesSchema';
+export * from './librarianAccessSchema';
 export * from './libraryDeleteResultSchema';
 export * from './libraryDeleteSchema';
 export * from './listAgentApprovalsParams';

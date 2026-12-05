@@ -76,7 +76,7 @@ def _read_file_definition(companion: bool) -> dict[str, Any]:
 
 
 def test_v31_schema_offers_page_and_keeps_the_v30_arguments() -> None:
-    assert TOOLS_VERSION == "archive-tools-v35"
+    assert TOOLS_VERSION == "archive-tools-v36"
     for companion in (False, True):
         definition = _read_file_definition(companion)
         properties = definition["function"]["parameters"]["properties"]

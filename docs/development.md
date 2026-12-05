@@ -192,7 +192,7 @@ the filename caption, stored original, path listing, and search result; its R2
 case exercises the adapter with a fake client and checks missing-object
 translation without network access.
 
-The latest migration is `c3f7a9d2e5b8`. The migrations after `agent_config` on
+The latest migration is `d4b8e2f6a9c3`. The migrations after `agent_config` on
 this branch are:
 
 - `f3c8d5a1b7e2` drops the turn-wide tool-result budget;
@@ -357,7 +357,7 @@ this branch are:
   float32 vector become NULL and are re-embedded), drops the
   `embedding_packed` float32 copy, and adds the trigger-maintained
   `chunk.embedding_half` halfvec copy that vector recall scans first.
-- `c3f7a9d2e5b8` (current head, "one context limit"; it follows
+- `c3f7a9d2e5b8` ("one context limit"; it follows
   `e6b2d9f4a8c1`, and the revisions between `d2a6f4c8b1e3` and it are in
   `backend/alembic/versions/`) makes the compaction threshold the only context
   limit. It drops `agent_config.context_window_tokens`,
@@ -370,6 +370,14 @@ this branch are:
   `compaction_max_output_tokens` 2,600, `agent_max_output_tokens` 64,000) and
   check, and lowers a stored threshold to 999,000 when needed so the restored
   threshold-below-window check holds.
+- `d4b8e2f6a9c3` (current head, "librarian access") creates the private
+  `librarian_access` table: one optional row per account (`user_id` primary
+  key, cascading with the account) with `ask_before_write`, `ask_before_move`,
+  and `ask_before_trash`, each defaulting to `false`, plus `updated_at`. It is
+  owner-only under forced RLS (`librarian_access_owner`) with grants for
+  `apsor_app`; no row is backfilled, because a missing row means every switch
+  is off. The downgrade drops the table, which restores the automatic
+  behaviour.
 
 Earlier, `e7a1c4b9d2f6` created the singleton `agent_config` table and seeded
 row `1`. The integration suite runs the migration chain on a disposable

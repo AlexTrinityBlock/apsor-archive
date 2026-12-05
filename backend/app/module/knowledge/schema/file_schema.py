@@ -250,6 +250,38 @@ class FolderMutationSchema(BaseModel):
     affected_files: int
 
 
+class MovedFileSchema(BaseModel):
+    """One file a library move carries, by id (internal; not an HTTP contract)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    file_id: int
+    from_path: str
+    to_path: str
+
+
+class FileMoveResultSchema(BaseModel):
+    """What one ``move_file_directory`` call did, or would do in a preview.
+
+    Internal to the agent tool; not an HTTP contract. ``files`` is capped
+    (``files_truncated``); the counts always cover every moved row.
+    ``merge_into`` names the existing folder a folder merged into.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: Literal["file", "folder"]
+    from_path: str
+    to_path: str
+    file_id: int | None = None
+    moved_files: int
+    moved_folders: int
+    merge_into: str | None = None
+    created_folders: list[str] = Field(default_factory=list)
+    files: list[MovedFileSchema] = Field(default_factory=list)
+    files_truncated: bool = False
+
+
 class FileMoveSchema(BaseModel):
     """Move one current file to another logical path."""
 
@@ -464,6 +496,24 @@ class FileListSchema(BaseModel):
 
     total_results: int
     files: list[PathFileSchema]
+
+
+class TextEditPreviewSchema(BaseModel):
+    """What one ``text_edit`` call would do, decided without writing (internal).
+
+    The approval card shows it when the account asks before writing files.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    action: Literal["created", "edited"]
+    path: str
+    file_id: int | None = None
+    current_version: int | None = None
+    size_bytes: int
+    lines_removed: int
+    lines_added: int
+    folders_to_create: list[str] = Field(default_factory=list)
 
 
 class TextEditResultSchema(BaseModel):

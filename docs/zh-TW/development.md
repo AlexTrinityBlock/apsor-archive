@@ -176,7 +176,7 @@ PUT／重設、驗證、後續執行使用的執行階段快照、自動與手�
 圖說、已儲存的原始檔、路徑清單與搜尋結果；其 R2 案例會以假用戶端演練
 轉接器，並在沒有網路存取的情況下檢查缺少物件的轉譯。
 
-最新的移轉是 `c3f7a9d2e5b8`。此分支上 `agent_config` 之後的移轉為：
+最新的移轉是 `d4b8e2f6a9c3`。此分支上 `agent_config` 之後的移轉為：
 
 - `f3c8d5a1b7e2` 移除整回合的工具結果預算；
 - `a6e2f9c4d1b8` 將單一結果的工具字元上限提高至 100,000；
@@ -322,7 +322,7 @@ PUT／重設、驗證、後續執行使用的執行階段快照、自動與手�
   轉為 pgvector `vector`（不是 float32 向量的值會變成 NULL 並重新嵌入），移除
   `embedding_packed` float32 副本，並新增由觸發器維護、向量召回會先掃描的
   `chunk.embedding_half` halfvec 副本。
-- `c3f7a9d2e5b8`（目前 head，「單一脈絡上限」；它接在 `e6b2d9f4a8c1` 之後，
+- `c3f7a9d2e5b8`（「單一脈絡上限」；它接在 `e6b2d9f4a8c1` 之後，
   `d2a6f4c8b1e3` 與它之間的修訂位於 `backend/alembic/versions/`）讓壓縮門檻
   成為唯一的脈絡上限。它移除 `agent_config.context_window_tokens`、
   `max_tool_result_chars`、`compaction_prompt`、`compaction_max_output_tokens`
@@ -333,6 +333,12 @@ PUT／重設、驗證、後續執行使用的執行階段快照、自動與手�
   提示詞、`compaction_max_output_tokens` 2,600、`agent_max_output_tokens`
   64,000）與檢查還原每個欄位，並在需要時把已儲存的門檻降到 999,000，讓還原的
   「門檻低於視窗」檢查成立。
+- `d4b8e2f6a9c3`（目前 head，「館員權限」）建立私有的 `librarian_access`
+  資料表：每個帳號最多一列（`user_id` 為主鍵，隨帳號一併刪除），包含
+  `ask_before_write`、`ask_before_move` 與 `ask_before_trash`（預設皆為
+  `false`）以及 `updated_at`。它受強制 RLS 保護、僅擁有者可見
+  （`librarian_access_owner`），並授權給 `apsor_app`；不回填任何資料列，因為
+  沒有資料列就代表每個開關都關閉。降級會移除該資料表，恢復自動執行的行為。
 
 更早之前，`e7a1c4b9d2f6` 建立了單例 `agent_config` 資料表並植入資料列
 `1`。整合測試套件會在可拋棄的 PostgreSQL 資料庫上執行移轉鏈，因此會

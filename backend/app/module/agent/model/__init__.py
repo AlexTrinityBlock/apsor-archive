@@ -10,6 +10,7 @@ from app.module.agent.model.agent_model import (
     AgentRunModel,
     AgentWebSourceModel,
 )
+from app.module.agent.model.librarian_access_model import LibrarianAccessModel
 from app.module.agent.model.saved_question_model import SavedQuestionModel
 from app.module.agent.model.system_prompt_model import SystemPromptSectionModel
 
@@ -22,6 +23,7 @@ __all__ = [
     "AgentEntryModel",
     "AgentRunModel",
     "AgentWebSourceModel",
+    "LibrarianAccessModel",
     "SavedQuestionModel",
     "SystemPromptSectionModel",
 ]
