@@ -1,7 +1,7 @@
 """MCP Library: per-account remote MCP servers, their tools, and the LAN allowlist
 
 Revision ID: b5d1e9a3c7f2
-Revises: ab899b4b0a17
+Revises: d5e1a7c3f9b2
 Create Date: 2026-12-05 12:00:00.000000
 
 Each account connects its own remote Streamable HTTP MCP servers.
@@ -29,7 +29,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "b5d1e9a3c7f2"
-down_revision: str | None = "ab899b4b0a17"
+down_revision: str | None = "d5e1a7c3f9b2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
