@@ -7,8 +7,8 @@ it is a standalone script so the parent can start it in isolated mode, in an
 empty working directory, with an empty environment.
 
 Before reading any input the process caps its own address space, CPU time,
-open files, and file writes, and (where the kernel allows unprivileged user
-namespaces) moves into an empty network namespace. The SVG is then parsed by
+open files, and file writes, and tries (best effort, usually refused in a
+container) to move into an empty network namespace. The SVG is then parsed by
 ``defusedxml`` (no external entities or DTD fetches), every ``href`` that is
 not a same-document fragment (``#id``) or a ``data:`` URL is removed, and the
 cleaned tree is rendered by resvg, which runs no scripts, has no network
@@ -36,7 +36,8 @@ SVG_NAMESPACE = "http://www.w3.org/2000/svg"
 XLINK_NAMESPACE = "http://www.w3.org/1999/xlink"
 
 MAX_INPUT_BYTES = 2 * 1024 * 1024
-ADDRESS_SPACE_BYTES = 1024 * 1024 * 1024
+# A render of at most 640 x 640 needs far less; this bounds a hostile file.
+ADDRESS_SPACE_BYTES = 512 * 1024 * 1024
 CPU_SECONDS = 15
 OPEN_FILES = 64
 
@@ -50,11 +51,12 @@ def _limit_resources() -> None:
 
 
 def _drop_network() -> None:
-    """Enter an empty network namespace when the kernel permits it.
+    """Try to enter an empty network namespace; best effort only.
 
-    Defence in depth only: resvg has no network client and external
-    references are removed before rendering. Containers and hardened kernels
-    usually refuse unprivileged namespaces, which is fine.
+    This is not a guarantee and nothing depends on it: resvg has no network
+    client and external references are removed before rendering. Containers
+    (Docker's default seccomp profile) and hardened kernels refuse
+    unprivileged namespaces, and the render then proceeds without one.
     """
     unshare = getattr(os, "unshare", None)
     flags = getattr(os, "CLONE_NEWUSER", 0) | getattr(os, "CLONE_NEWNET", 0)

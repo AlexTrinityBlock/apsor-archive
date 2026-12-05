@@ -185,6 +185,9 @@ services:
     build:
       context: .
     command: ["/app/backend/.venv/bin/apsor-archive", "worker"]
+    # Bounds ingestion (PDF pages, Office files, sandboxed SVG renders) so a
+    # hostile upload cannot take the whole host's memory.
+    mem_limit: 2g
     environment:
       APSOR_DATABASE_URL: postgresql+psycopg://apsor:apsor@db:5432/apsor_archive
       APSOR_CACHE_URL: redis://cache:6379/0

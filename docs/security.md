@@ -161,9 +161,13 @@
 - **SVG thumbnails** are rasterized on the server, never in the API or worker
   process itself. A short-lived child process (`python -I`, empty environment,
   empty working directory) receives at most 2 MiB on stdin and is killed after
-  10 seconds. It caps its own address space (1 GiB), CPU time, open files,
-  and file writes, and enters an empty network namespace where the kernel
-  allows unprivileged namespaces (containers usually do not). The SVG is
+  10 seconds, and each process runs at most one such child at a time. It caps
+  its own address space (512 MiB), CPU time, open files, and file writes. It
+  also tries to enter an empty network namespace, but that is best effort
+  only: Docker's default profile refuses it, so in a normal deployment the
+  child keeps the container's network, and the protection is that the
+  renderer has no network client and every external reference is removed
+  first. The worker container is capped at 2 GB. The SVG is
   parsed with `defusedxml` (no external entities), every `href` that is not a
   same-document `#fragment` or a `data:` URL is removed, because the renderer
   would otherwise read an `<image>` or `<feImage>` from any local path, such as

@@ -1,10 +1,16 @@
 """SVG thumbnails: sandboxed rasterization, fallbacks, and backfill."""
 
+import base64
 import io
+import os
 import socket
+import tempfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -23,7 +29,7 @@ from app.module.knowledge.domain.thumbnail_domain import (
     is_snapshot_format,
     min_ready_version_for,
 )
-from app.module.knowledge.service import svg_raster_child
+from app.module.knowledge.service import svg_raster_child, svg_rasterizer
 from app.module.knowledge.service.svg_rasterizer import rasterize_svg
 from app.module.knowledge.service.thumbnail_renderer import render_thumbnail
 
@@ -56,6 +62,15 @@ def _center(image: Image.Image) -> tuple[int, ...]:
 
 def _close(pixel: tuple[int, ...], expected: tuple[int, int, int]) -> bool:
     return all(abs(a - b) <= 24 for a, b in zip(pixel, expected, strict=False))
+
+
+def _relative_to_child(path: Path) -> str:
+    """A relative href that resolves to ``path`` from the child's working directory.
+
+    The child runs in a fresh directory directly under the system temporary
+    directory, so ``../`` plus the path relative to that directory reaches it.
+    """
+    return "../" + os.path.relpath(path, tempfile.gettempdir())
 
 
 @pytest.fixture
@@ -105,9 +120,13 @@ def test_exponential_use_fan_out_fails_fast_without_hanging() -> None:
     assert time.monotonic() - started < 6
 
 
-@pytest.mark.parametrize("scheme", ["absolute", "file"])
+@pytest.mark.parametrize("scheme", ["absolute", "relative", "file"])
 def test_local_files_are_never_loaded(red_png: Path, scheme: str) -> None:
-    href = str(red_png) if scheme == "absolute" else red_png.as_uri()
+    href = {
+        "absolute": str(red_png),
+        "relative": _relative_to_child(red_png),
+        "file": red_png.as_uri(),
+    }[scheme]
     for element in (
         f"<image width='100' height='50' preserveAspectRatio='none' xlink:href='{href}'/>",
         f"<image width='100' height='50' preserveAspectRatio='none' href='{href}'/>",
@@ -122,6 +141,66 @@ def test_an_entity_cannot_smuggle_a_local_path(red_png: Path) -> None:
     head = f"<!DOCTYPE svg [<!ENTITY p '{red_png}'>]>"
     body = "<image width='100' height='50' preserveAspectRatio='none' href='&p;'/>"
     assert _close(_center(rasterize_svg(_svg(body, head=head))), WHITE)
+
+
+@pytest.mark.parametrize("scheme", ["absolute", "relative", "file"])
+def test_a_nested_data_svg_cannot_load_a_local_file(red_png: Path, scheme: str) -> None:
+    # The cleaning keeps data: URLs, so an embedded SVG's own references are
+    # resvg's responsibility. Pin that it never loads them, so a renderer
+    # upgrade that starts resolving them fails here instead of leaking.
+    href = {
+        "absolute": str(red_png),
+        "relative": _relative_to_child(red_png),
+        "file": red_png.as_uri(),
+    }[scheme]
+    inner = _svg(
+        f"<image width='100' height='50' preserveAspectRatio='none' href='{href}'/>"
+        f"<image width='100' height='50' preserveAspectRatio='none' xlink:href='{href}'/>"
+    )
+    encoded = base64.b64encode(inner).decode()
+    for url in (f"data:image/svg+xml;base64,{encoded}", f"data:image/svg+xml,{quote(inner)}"):
+        outer = _svg(f"<image width='100' height='50' preserveAspectRatio='none' href='{url}'/>")
+        assert _close(_center(rasterize_svg(outer)), WHITE), (scheme, url[:30])
+
+
+def test_normal_drawings_with_text_render_under_the_memory_cap() -> None:
+    body = (
+        "<defs><linearGradient id='g'><stop offset='0' stop-color='#ff0000'/>"
+        "<stop offset='1' stop-color='#ff0000'/></linearGradient>"
+        "<filter id='b'><feGaussianBlur stdDeviation='2'/></filter></defs>"
+        "<rect width='4000' height='2000' fill='url(#g)'/>"
+        "<circle cx='600' cy='600' r='300' fill='#00ff00' filter='url(#b)'/>"
+        "<text x='100' y='1800' font-size='120'>Latin 123 與中文</text>"
+    )
+    image = rasterize_svg(_svg(body, width=4000, height=2000))
+    assert image.size == (640, 320)
+    assert _close(_center(image), RED)
+
+
+def test_at_most_one_child_runs_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_run = svg_rasterizer.subprocess.run
+    lock = threading.Lock()
+    running = 0
+    peak = 0
+
+    def counting_run(*args: Any, **kwargs: Any) -> Any:
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+        try:
+            time.sleep(0.05)
+            return real_run(*args, **kwargs)
+        finally:
+            with lock:
+                running -= 1
+
+    monkeypatch.setattr(svg_rasterizer.subprocess, "run", counting_run)
+    data = _svg("<rect width='100' height='50' fill='#ff0000'/>")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        images = list(pool.map(lambda _: rasterize_svg(data), range(4)))
+    assert len(images) == 4
+    assert peak == 1
 
 
 def test_external_entities_are_refused(red_png: Path) -> None:
