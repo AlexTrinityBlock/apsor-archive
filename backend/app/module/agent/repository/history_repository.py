@@ -10,12 +10,12 @@ in the shared knowledge chunk table.
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import and_, func, literal, literal_column, or_, select
+from sqlalchemy import ColumnElement, and_, func, literal, literal_column, or_, select
 from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.agent.domain.agent_domain import KIND_ASSISTANT, KIND_COMPACTION
-from app.module.agent.domain.compaction_summary_domain import SUMMARY_SOURCE_MODEL
+from app.module.agent.domain.compaction_summary_domain import SEARCHABLE_SUMMARY_SOURCES
 from app.module.agent.domain.history_domain import (
     HISTORY_INDEXED_KINDS,
     HISTORY_MESSAGE_KINDS,
@@ -38,6 +38,19 @@ _PART_TEXT_PATH = (
 )
 # A full-summary part has no provider text; its body lives in ``data``.
 _FULL_SUMMARY_PATH = '$."full_summary" ? (@.type() == "string")'
+
+
+def _outside_compaction_turn() -> ColumnElement[bool]:
+    """Leave out the replies of a compaction turn (the agent writing to itself).
+
+    They carry ``data.compaction_run_id``; their note is searchable through the
+    compaction boundary, which carries the same key and is kept. A NULL or
+    non-object ``data`` keeps the row.
+    """
+    return or_(
+        AgentEntryModel.kind == KIND_COMPACTION,
+        func.coalesce(AgentEntryModel.data["compaction_run_id"].astext, "") == "",
+    )
 
 
 class AgentHistoryRepository:
@@ -109,6 +122,7 @@ class AgentHistoryRepository:
                 AgentEntryModel.user_id == self.user_id,
                 AgentEntryModel.kind == KIND_ASSISTANT,
                 AgentConversationModel.deleted_at.is_(None),
+                _outside_compaction_turn(),
             )
             .order_by(AgentEntryModel.id.desc())
             .limit(limit)
@@ -151,6 +165,7 @@ class AgentHistoryRepository:
                 AgentEntryModel.user_id == self.user_id,
                 AgentEntryModel.kind == KIND_ASSISTANT,
                 AgentConversationModel.deleted_at.is_(None),
+                _outside_compaction_turn(),
                 AgentEntryModel.data["speaker"]["ref"].astext == speaker_ref,
                 AgentEntryModel.created_at >= start,
                 AgentEntryModel.created_at < end,
@@ -211,6 +226,7 @@ class AgentHistoryRepository:
                     AgentEntryModel.user_id == self.user_id,
                     AgentEntryModel.conversation_id == conversation_id,
                     AgentEntryModel.kind.in_(HISTORY_MESSAGE_KINDS),
+                    _outside_compaction_turn(),
                     AgentEntryModel.id < entry_id,
                 )
                 .order_by(AgentEntryModel.id.desc())
@@ -227,6 +243,7 @@ class AgentHistoryRepository:
                     AgentEntryModel.user_id == self.user_id,
                     AgentEntryModel.conversation_id == conversation_id,
                     AgentEntryModel.kind.in_(HISTORY_MESSAGE_KINDS),
+                    _outside_compaction_turn(),
                     AgentEntryModel.id > entry_id,
                 )
                 .order_by(AgentEntryModel.id.asc())
@@ -292,12 +309,14 @@ class AgentHistoryRepository:
             AgentEntryModel.kind.in_(HISTORY_INDEXED_KINDS),
             AgentEntryModel.model.is_not(None),
             AgentConversationModel.deleted_at.is_(None),
-            # A compaction is searchable only when the auxiliary model wrote
-            # its summary (the rows the history indexer windows).
+            # A compaction is searchable only when a model wrote its summary
+            # (the rows the history indexer windows); a compaction turn's own
+            # replies are not.
             or_(
                 AgentEntryModel.kind != KIND_COMPACTION,
-                AgentEntryModel.data["summary_source"].astext == SUMMARY_SOURCE_MODEL,
+                AgentEntryModel.data["summary_source"].astext.in_(SEARCHABLE_SUMMARY_SOURCES),
             ),
+            _outside_compaction_turn(),
             select(literal(1)).select_from(texts).where(matches).exists(),
         ]
         if exclude_conversation_id is not None:

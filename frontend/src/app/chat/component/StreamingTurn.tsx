@@ -8,6 +8,10 @@ import type {
   ChatStreamView,
 } from "../hook/useChatStream";
 import type {
+  ChatStreamCompaction,
+  ChatStreamSegment,
+} from "../hook/stream-reducer";
+import type {
   CitationToken,
   ResourceMeta,
   ToolResultMeta,
@@ -16,6 +20,11 @@ import { useLiveSpeaker } from "../hook/useLiveSpeaker";
 import { MarkdownBody } from "./MarkdownBody";
 import { ReplyAuthor } from "./ReplyAuthor";
 import { ThinkingBlock } from "./ThinkingBlock";
+import {
+  CompactionTurnCard,
+  compactionActionKey,
+  type CompactionCardModel,
+} from "./CompactionTurnCard";
 import { thinkingPinKey } from "../thinking-panel";
 import { ToolStepCard } from "./ToolStepCard";
 import { UserMarginalia } from "./UserMarginalia";
@@ -123,6 +132,44 @@ function WaitingLine({
   );
 }
 
+/** The card model of a compaction turn as it streams. */
+function liveCompactionModel(
+  compaction: ChatStreamCompaction,
+  segments: readonly ChatStreamSegment[],
+  t: Translate,
+): CompactionCardModel {
+  const last = segments.at(-1);
+  const runningTool =
+    last?.toolCalls.find((tool) => tool.status === "running") ?? null;
+  const note =
+    last !== undefined && last.toolCalls.length === 0 && last.text.trim()
+      ? last.text
+      : null;
+  const liveLine =
+    compaction.status === "running"
+      ? t("chat.compaction.liveStep", {
+          n: Math.max(1, segments.length),
+          action: t(compactionActionKey(runningTool?.name ?? null)),
+        })
+      : null;
+  return {
+    state: compaction.status,
+    auto: compaction.auto,
+    fallbackReason: compaction.fallbackReason,
+    steps: segments.length > 0 ? segments.length : null,
+    memories: null,
+    notes: null,
+    folded: null,
+    createdAt: null,
+    handoff: compaction.status === "failed" ? null : note,
+    fullHandoff: null,
+    prompt: null,
+    fallbackSummary: null,
+    modelSees: null,
+    liveLine,
+  };
+}
+
 /** The optimistic turn shown while the SSE stream is open. */
 export const StreamingTurn = memo(function StreamingTurn({
   stream,
@@ -140,15 +187,21 @@ export const StreamingTurn = memo(function StreamingTurn({
       segment.toolCalls.length > 0 ||
       segment.reasoning.trim().length > 0,
   );
-  const hasHistory = visibleSegments.length > 0;
+  const compactions = stream.compactions ?? [];
+  const answerSegments = visibleSegments.filter(
+    (segment) => !segment.compactionRunId,
+  );
+  const hasHistory = visibleSegments.length > 0 || compactions.length > 0;
   const running = stream.status === "running";
+  const compacting = compactions.some((item) => item.status === "running");
   const speaker = useLiveSpeaker();
-  const lastIndex = visibleSegments.at(-1)?.index ?? null;
+  const lastIndex = answerSegments.at(-1)?.index ?? null;
   const latest = stream.segments.at(-1);
   // Between steps the turn would otherwise sit silent: the tools have settled
   // (or a new step has begun) and nothing has streamed yet. Say so.
   const awaitingNextStep =
     running &&
+    !compacting &&
     hasHistory &&
     latest !== undefined &&
     // The newest step is still blank, so it is filtered out of the view…
@@ -187,7 +240,51 @@ export const StreamingTurn = memo(function StreamingTurn({
 
         {hasHistory ? (
           <div className="chat-timeline chat-timeline--live">
-            {visibleSegments.map((segment) => {
+            {visibleSegments.map((segment, position) => {
+              const runId = segment.compactionRunId ?? null;
+              if (runId !== null) {
+                const first = visibleSegments.findIndex(
+                  (item) => item.compactionRunId === runId,
+                );
+                if (first !== position) {
+                  return null;
+                }
+                const compaction = compactions.find(
+                  (item) => item.runId === runId,
+                );
+                if (compaction === undefined) {
+                  return null;
+                }
+                const own = visibleSegments.filter(
+                  (item) => item.compactionRunId === runId,
+                );
+                const tools = own.flatMap((item) =>
+                  item.toolCalls.map((tool) => ({ tool, step: item.index })),
+                );
+                return (
+                  <CompactionTurnCard
+                    key={`compaction-${runId}`}
+                    model={liveCompactionModel(compaction, own, t)}
+                    memoryTitles={memoryTitles}
+                    steps={
+                      tools.length > 0 ? (
+                        <div className="chat-tool-flow">
+                          {tools.map(({ tool, step }) => (
+                            <StreamingToolStep
+                              key={tool.id}
+                              tool={tool}
+                              step={step}
+                              selected={selectedTraceId === tool.id}
+                              onSelect={onSelectTrace}
+                              onOpenResource={onOpenResource}
+                            />
+                          ))}
+                        </div>
+                      ) : null
+                    }
+                  />
+                );
+              }
               const writing =
                 running &&
                 segment.index === lastIndex &&
@@ -243,6 +340,19 @@ export const StreamingTurn = memo(function StreamingTurn({
               </div>
               );
             })}
+            {compactions
+              .filter(
+                (compaction) =>
+                  !visibleSegments.some(
+                    (segment) => segment.compactionRunId === compaction.runId,
+                  ),
+              )
+              .map((compaction) => (
+                <CompactionTurnCard
+                  key={`compaction-${compaction.runId}`}
+                  model={liveCompactionModel(compaction, [], t)}
+                />
+              ))}
           </div>
         ) : null}
 

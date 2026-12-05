@@ -145,6 +145,10 @@ export const settings = {
     fieldDisplaySummaryUnit: "字符",
     fieldDisplaySummaryHint:
       "长对话被浓缩后，助手看到的显示摘要大约应有多长。模型会被要求尽量控制在这个长度内；更长的摘要会完整保存在对话记录中作为完整摘要，显示摘要则保留目标、决定、未解问题与下一步，并指向其余内容。默认 15,000。",
+    fieldTriggerPercentLabel: "交接笔记触发点",
+    fieldTriggerPercentUnit: "% 的门槛",
+    fieldTriggerPercentHint:
+      "对话达到压缩门槛的这个比例时，助手会被要求给自己写一份交接笔记，好让它还有空间写笔记、存记忆以及写下交接笔记本身。50% 至 95%；默认 80%。",
     fieldCompactionMaxOutputLabel: "压缩输出上限",
     fieldCompactionMaxOutputUnit: "令牌",
     fieldCompactionMaxOutputHint:

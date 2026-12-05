@@ -226,7 +226,7 @@ def test_forced_compaction_marks_a_clipped_latest_request() -> None:
 
 
 def test_prompt_tells_the_model_to_read_a_truncated_original() -> None:
-    assert PROMPT_VERSION == "archive-agent-v34"
+    assert PROMPT_VERSION == "archive-agent-v35"
     instructions = next(
         section["body"] for section in default_sections() if section["title"] == "Instructions"
     )

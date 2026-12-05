@@ -13,16 +13,22 @@ import {
   type ResourceMeta,
   type ToolResultInfo,
 } from "../types";
-import { buildTimeline } from "../timeline";
+import { buildTimeline, type TimelineAssistantStep } from "../timeline";
 import { PageContextCard } from "../../agent/component/PageContextCard";
 import { isPageContextEntry } from "../../agent/page-context";
 import { AssistantEntry } from "./AssistantEntry";
+import {
+  CompactionTurnCard,
+  compactionModelFromTimeline,
+} from "./CompactionTurnCard";
 import { ContextBoundaryCard } from "./ContextBoundaryCard";
 import { NoticeEntry } from "./NoticeEntry";
 import { ToolResultCard } from "./ToolResultCard";
 import { UserMarginalia } from "./UserMarginalia";
 
-const HIDDEN_KINDS = new Set(["pi.system"]);
+// A compaction request is the system's message to the agent; it is shown
+// inside its compaction card, never as a user bubble.
+const HIDDEN_KINDS = new Set(["pi.system", "pi.compaction-request"]);
 
 interface ChatThreadProps {
   readonly entries: readonly AgentEntrySchema[];
@@ -184,6 +190,60 @@ function ThreadEntry({
   }
 }
 
+/** A compaction turn's steps, with the usual step components and no actions. */
+function CompactionSteps({
+  steps,
+  toolResults,
+  memoryTitles,
+  selectedTraceId,
+  onSelectTrace,
+  onOpenCitation,
+  onOpenResource,
+}: {
+  readonly steps: readonly TimelineAssistantStep[];
+  readonly toolResults: ReadonlyMap<string, ToolResultInfo>;
+  readonly memoryTitles?: ReadonlyMap<number, string>;
+  readonly selectedTraceId?: string | null;
+  readonly onSelectTrace?: (traceId: string) => void;
+  readonly onOpenCitation?: (token: CitationToken) => void;
+  readonly onOpenResource?: (resource: ResourceMeta) => void;
+}) {
+  return (
+    <div className="compaction-card__step-list">
+      {steps.map((step) => (
+        <div className="chat-timeline__turn" key={`compaction-step-${step.entry.id}`}>
+          <div className="chat-entry" id={`entry-${step.entry.id}`}>
+            <AssistantEntry
+              entry={step.entry}
+              toolResults={toolResults}
+              memoryTitles={memoryTitles}
+              hasToolStep={step.results.length > 0}
+              selectedTraceId={selectedTraceId}
+              onSelectTrace={onSelectTrace}
+              onOpenCitation={onOpenCitation}
+            />
+          </div>
+          {step.results.map((result) => (
+            <div
+              className="chat-entry"
+              id={`entry-${result.entry.id}`}
+              key={result.entry.id}
+            >
+              <ToolResultCard
+                entry={result.entry}
+                step={step.step}
+                selectedTraceId={selectedTraceId}
+                onSelectTrace={onSelectTrace}
+                onOpenResource={onOpenResource}
+              />
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function entryClassName(highlighted: boolean): string {
   return highlighted ? "chat-entry is-highlighted" : "chat-entry";
 }
@@ -224,6 +284,36 @@ export const ChatThread = memo(function ChatThread({
     <div className="chat-thread">
       <div className="chat-thread__list">
         {timeline.map((item) => {
+          if (item.kind === "compaction") {
+            const anchor = item.boundary ?? item.requests[0] ?? null;
+            return (
+              <div
+                className={entryClassName(
+                  anchor !== null && anchor.id === highlightedEntryId,
+                )}
+                id={anchor !== null ? `entry-${anchor.id}` : undefined}
+                key={`compaction-${item.runId}`}
+              >
+                <CompactionTurnCard
+                  model={compactionModelFromTimeline(item)}
+                  memoryTitles={memoryTitles}
+                  steps={
+                    item.steps.length > 0 ? (
+                      <CompactionSteps
+                        steps={item.steps}
+                        toolResults={toolResults}
+                        memoryTitles={memoryTitles}
+                        selectedTraceId={selectedTraceId}
+                        onSelectTrace={onSelectTrace}
+                        onOpenCitation={onOpenCitation}
+                        onOpenResource={onOpenResource}
+                      />
+                    ) : null
+                  }
+                />
+              </div>
+            );
+          }
           if (item.kind === "entry") {
             if (HIDDEN_KINDS.has(item.entry.kind)) {
               return null;

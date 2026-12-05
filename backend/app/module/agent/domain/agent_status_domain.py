@@ -126,13 +126,14 @@ ATTRIBUTE_DESCRIPTIONS: tuple[tuple[str, str], ...] = (
     ),
     (
         AUTO_COMPACTION_THRESHOLD_TOKENS,
-        "When the request reaches this many tokens, older turns are replaced by a "
-        "short summary automatically before the next step.",
+        "When the request reaches this many tokens, the system asks you to write "
+        "yourself a handoff note before the next step; the conversation then "
+        "continues from that note, and earlier turns leave the context.",
     ),
     (
         TOKENS_UNTIL_AUTO_COMPACTION,
-        "How many tokens are left before that summary happens. Near zero, finish "
-        "the current step; details from early turns may soon be summarized.",
+        "How many tokens are left before that request. Near zero, finish the "
+        "current step and keep exact ids and sources at hand for the note.",
     ),
 )
 # The legacy attribute, explained in guides frozen from archive-agent-v24 to

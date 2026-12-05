@@ -30,6 +30,7 @@ AgentEntryKind = Literal[
     "pi.reset",
     "pi.compaction",
     "pi.full-summary",
+    "pi.compaction-request",
     "ui.notice",
 ]
 AgentRunStatus = Literal["running", "waiting", "completed", "failed", "cancelled"]

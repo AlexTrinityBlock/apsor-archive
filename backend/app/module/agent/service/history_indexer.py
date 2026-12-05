@@ -23,7 +23,10 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.database.session import Database
-from app.module.agent.domain.compaction_summary_domain import SUMMARY_SOURCE_MODEL
+from app.module.agent.domain.compaction_summary_domain import (
+    SUMMARY_SOURCE_AGENT,
+    SUMMARY_SOURCE_MODEL,
+)
 from app.module.agent.domain.history_domain import (
     HISTORY_INDEX_BATCH_SIZE,
     HISTORY_INDEX_INTERVAL_SECONDS,
@@ -138,7 +141,8 @@ class AgentHistoryIndexer:
                                 e.kind IN ('pi.user', 'pi.assistant', 'pi.full-summary')
                                 OR (
                                     e.kind = 'pi.compaction'
-                                    AND e.data ->> 'summary_source' = :model_source
+                                    AND e.data ->> 'summary_source'
+                                        IN (:model_source, :agent_source)
                                 )
                               )
                           AND c.deleted_at IS NULL
@@ -150,6 +154,7 @@ class AgentHistoryIndexer:
                         "after_id": self._after_id,
                         "limit": limit,
                         "model_source": SUMMARY_SOURCE_MODEL,
+                            "agent_source": SUMMARY_SOURCE_AGENT,
                     },
                 )
             ).mappings().all()

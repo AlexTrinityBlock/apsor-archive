@@ -41,6 +41,20 @@ export interface ChatStreamSegment {
   readonly reasoningMs: number;
   /** Epoch ms when the open reasoning span started; null while not thinking. */
   readonly reasoningSince: number | null;
+  /**
+   * The compaction turn this step belongs to, when the agent was writing its
+   * own handoff note; such steps render inside the compaction card.
+   */
+  readonly compactionRunId?: string | null;
+}
+
+/** The agent's own compaction turn as it streams. */
+export interface ChatStreamCompaction {
+  readonly runId: string;
+  readonly auto: boolean;
+  readonly status: "running" | "done" | "failed";
+  readonly fallbackReason: string | null;
+  readonly entryId: number | null;
 }
 
 export interface ChatStreamView {
@@ -61,6 +75,16 @@ export interface ChatStreamView {
   readonly pageContextAttached: boolean;
   readonly pageContextKey: string | null;
   readonly status: "running" | "waiting" | "done" | "failed";
+  /** Compaction turns of this run, in stream order. */
+  readonly compactions?: readonly ChatStreamCompaction[];
+}
+
+/** The compaction turn still streaming, if any. */
+export function runningCompaction(
+  state: ChatStreamView,
+): ChatStreamCompaction | null {
+  const last = state.compactions?.at(-1);
+  return last !== undefined && last.status === "running" ? last : null;
 }
 
 function upsertTool(
@@ -91,7 +115,9 @@ function upsertTool(
 }
 
 function segmentsText(segments: readonly ChatStreamSegment[]): string {
+  // The handoff note is the agent writing to itself, not the answer.
   return segments
+    .filter((segment) => !segment.compactionRunId)
     .map((segment) => segment.text)
     .filter((text) => text.length > 0)
     .join("\n\n");
@@ -168,8 +194,11 @@ function startAssistantSegment(
     current.text.length > 0 ||
     current.toolCalls.length > 0 ||
     current.reasoning.length > 0;
+  const compactionRunId = runningCompaction(state)?.runId ?? null;
   if (fresh) {
-    segments.push(emptySegment(segments.length + 1));
+    segments.push({ ...emptySegment(segments.length + 1), compactionRunId });
+  } else if (current !== undefined && current.compactionRunId !== compactionRunId) {
+    segments[segments.length - 1] = { ...current, compactionRunId };
   }
   return {
     ...withSegments(state, segments),
@@ -272,6 +301,35 @@ export function applyStreamEventAt(
     }
     case "approval_required":
       return { ...endThinking(state, now), status: "waiting" };
+    case "compaction_start":
+      return {
+        ...endThinking(state, now),
+        compactions: [
+          ...(state.compactions ?? []),
+          {
+            runId: event.data.compaction_run_id,
+            auto: event.data.auto,
+            status: "running",
+            fallbackReason: null,
+            entryId: null,
+          },
+        ],
+      };
+    case "compaction_end":
+      return {
+        ...endThinking(state, now),
+        compactions: (state.compactions ?? []).map((item) =>
+          item.runId === event.data.compaction_run_id
+            ? {
+                ...item,
+                status:
+                  event.data.status === "agent_summary" ? "done" : "failed",
+                fallbackReason: event.data.fallback_reason,
+                entryId: event.data.entry_id,
+              }
+            : item,
+        ),
+      };
     case "run_end": {
       const status = event.data.status;
       let mapped: ChatStreamView["status"] = "failed";
@@ -280,7 +338,13 @@ export function applyStreamEventAt(
       } else if (status === "waiting") {
         mapped = "waiting";
       }
-      return { ...endThinking(state, now), status: mapped };
+      // A compaction still open when the run ends was stopped.
+      const compactions = state.compactions?.map((item) =>
+        item.status === "running"
+          ? { ...item, status: "failed" as const, fallbackReason: "stopped" }
+          : item,
+      );
+      return { ...endThinking(state, now), status: mapped, compactions };
     }
     case "error":
       return {

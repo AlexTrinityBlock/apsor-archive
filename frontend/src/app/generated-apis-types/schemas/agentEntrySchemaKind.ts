@@ -17,5 +17,6 @@ export const AgentEntrySchemaKind = {
   pireset: 'pi.reset',
   picompaction: 'pi.compaction',
   'pifull-summary': 'pi.full-summary',
+  'picompaction-request': 'pi.compaction-request',
   uinotice: 'ui.notice',
 } as const;

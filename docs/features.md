@@ -678,8 +678,9 @@ The agent sees each hit as `<history_message id="...">` and calls
 `history_message` to read the full immutable entry and its neighbours.
 
 Compaction summaries live in the same `agent_entry` table as the messages and
-share this index. The `<summary>` of a `pi.compaction` entry written by the
-auxiliary model is windowed like a message (the copied request log and the
+share this index. The `<summary>` of a `pi.compaction` entry written by a
+model (the assistant's handoff note, or an older auxiliary-model summary) is
+windowed like a message (the copied request log and the
 verbatim latest request are not, because the user messages they copy are
 already indexed; a deterministic fallback summary is not either). A
 `search_knowledge` hit, a `history_message` grep match, and a `history_message`
@@ -1010,11 +1011,16 @@ and WebSocket servers.
 
 #### Compaction and clearing
 
-When `auto_compaction_enabled` is true and the estimated active context exceeds
-`compaction_threshold_tokens`, the turn appends a `pi.compaction` entry before
-the next provider call. The check runs before a new user turn and again after
-tool or page-context growth inside a running turn, so a full context compacts
-instead of failing the provider call:
+When `auto_compaction_enabled` is true and the estimated active context passes
+the trigger (`compaction_trigger_percent` of `compaction_threshold_tokens`,
+80% of 75,000 = 60,000 tokens by default), the assistant compacts its own
+context before the next provider call. There is no separate summarizer model:
+the run appends a `pi.compaction-request` entry, shaped like a user message,
+that asks the assistant for a handoff note, and the assistant answers it with
+its own model. The check runs before every provider step, so a message that
+pushes the context over the trigger is saved first, the compaction turn runs,
+and the same run then answers that message on the compacted context. The
+compaction turn appends a `pi.compaction` boundary:
 
 - The entry sets `head_entry_id` to its own id, so older entries stay immutable
   but fall outside the new active context.
@@ -1038,17 +1044,28 @@ instead of failing the provider call:
   conversation history when the shortened meaning is unclear. Existing
   compaction entries are never rewritten; a new budget applies to new
   compactions only.
-- The same transaction writes compaction → page context (when the page is
-  reattached) → user, so the model sees the summary before the new request.
-- The compaction card in the chat shows everything the model receives from
-  that entry, never visually cut (long parts scroll): the latest request, the
-  full list of earlier requests, the full summary, which path wrote the
-  summary (the auxiliary model, or the mechanical summary and why), every
-  part that was shortened with the entry number that holds its full text, and
-  the exact text sent to the model, with a copy button.
+- The boundary copies the latest request (and its chat images) verbatim, and
+  the newest page context of the folded segment follows the boundary, so the
+  pending turn still sees the page.
+- The chat shows the whole compaction turn as one collapsed card: running,
+  done ("Tidied up the last stretch", with the steps, memories saved, notes
+  written, and turns folded), or fell back (with the reason). Expanded, it
+  shows the handoff note with its full version, the steps the assistant took
+  (the usual tool step cards), the request it received, and the exact text
+  sent to the model. Older compactions without a compaction turn keep their
+  earlier card, which shows every part the model receives and which path
+  wrote the summary.
 
-A stored compaction's `<summary>` is written by the account's auxiliary
-model. From `compaction-summary-v2` it is told to write six fixed sections,
+A stored compaction's `<summary>` is the assistant's own handoff note. The
+request (`self-compaction-v1`) tells it that the context is nearly full, that
+the message comes from the system, and, when a person's message is waiting,
+not to answer it yet. It may use its tools for at most 4 steps: save its own
+memory (`save_memory` with `subject="agent"`), write or update a notes file
+(`text_edit`), and search the conversation history (`history_message`). It
+must not start new work, and a call that would need the person's approval is
+refused with a tool error. A step past the cap, or one whose context already
+passes the compaction threshold, is offered no tools, so the turn cannot
+overflow. Its final text reply is the note, written in six fixed sections,
 each under an English heading whatever language the rest uses:
 `## Goal and completion criteria` (every task still pursued, its definition
 of done, criteria added in later turns, and its status), `## Decisions and
@@ -1059,21 +1076,31 @@ labels the tools gave, such as `[file:12#3]`, `[memory:7]`, `[summary:4]`,
 and an unlabelled tool result as the tool, its key argument, and the entry
 number, so it can be cited or reopened after compaction), `## Dead ends`,
 `## Open questions`, and `## Next steps` (the concrete remaining actions
-toward the completion criteria). It is asked to fit the display-summary target
-(see below) and carries every section of the previous summary, with its
-sources, unless superseded. The entry records `summary_prompt_version` and
-`summary_missing_sections` (the headings the model left out; the summary is
-kept either way). A new prompt revision affects only compactions written
-after it; stored summaries are never rewritten. Forgotten intermediate results make the assistant
-repeat work, so more is better. It writes in the language the user mostly
-writes in and keeps ids, names, numbers, and quotes exactly. A longer summary is
-never cut from the tail (see below); the request log and the latest request
-are still copied by code. The call is metered against the account's chat
-allowance and no database session is held while it runs. If there is no
-auxiliary model, the allowance is used up, the provider fails, it times out
-(60 seconds), or the answer is empty, the deterministic summary is used
-instead, so compaction never fails; the entry records `summary_source`
-(`auxiliary_model` or `deterministic`) and, on a fallback, `summary_fallback`.
+toward the completion criteria). The note may point to its notes file, its
+memory ids, and specific `[history:<entry_id>]` messages instead of copying
+them. It is asked to fit the display-summary target (see below) and to carry
+every section of the previous summary, with its sources, unless superseded.
+The entry records `summary_source = "agent"`, the model, `summary_prompt_version`,
+`summary_missing_sections` (advisory; the note is kept either way),
+`compaction_run_id` (shared by every entry of the turn), and counts of the
+steps, tool calls, memories saved, notes written, and turns folded. A new
+prompt revision affects only compactions written after it; stored summaries
+are never rewritten. It writes in the language the person mostly writes in and
+keeps ids, names, numbers, and quotes exactly. A longer note is never cut from
+the tail (see below); the request log and the latest request are still copied
+by code.
+
+If the reply is not a usable note (empty, or a provider error), the request is
+repeated once. If that fails too, or the turn is out of time (300 seconds,
+80 seconds for a manual compaction), out of allowance, or too long for the
+provider, the boundary keeps the previous summary and the most recent turns,
+built by code without any model call, and records
+`compaction_status = "fallback"` and `fallback_reason` (`timeout`,
+`provider_error`, `empty`, `quota`, or `too_long`). Stopping the run during the
+turn writes no boundary; the card shows it as stopped. Notes and memories saved
+before a failure are kept. Older entries written by the former auxiliary-model
+summarizer (`summary_source = "auxiliary_model"`) stay readable and
+searchable, and render as before.
 The deterministic summary is bounded by `compaction_max_output_tokens` (2,600
 by default) and rendered from the root-editable `compaction_prompt`, which
 must contain `{max_output_tokens}`. The overflow ladder can also build an

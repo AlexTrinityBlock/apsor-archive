@@ -4991,4 +4991,101 @@ ul.chat-memory-step__ids {
   margin: 0;
   padding: 0;
   list-style: none;
+/* The agent's own compaction turn: one collapsed card that reads as a
+   boundary, not as a message. The whole header is the toggle. */
+.compaction-card {
+  margin: 6px 0;
+}
+
+.compaction-card__toggle {
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.compaction-card__toggle > .icon {
+  flex: none;
+  margin-top: 5px;
+  color: var(--mono-muted);
+  transition: transform 160ms var(--ease-soft);
+}
+
+.compaction-card__toggle[aria-expanded="true"] > .icon {
+  transform: rotate(180deg);
+}
+
+.compaction-card__toggle:focus-visible {
+  outline: 2px solid var(--accent-moss);
+  outline-offset: 2px;
+}
+
+.compaction-card__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--mono-ink);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.compaction-card.is-failed {
+  border-left-color: var(--accent-ochre);
+}
+
+.compaction-card.is-failed .context-card__seal {
+  color: var(--accent-ochre);
+}
+
+.compaction-card__handoff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.compaction-card__note {
+  max-height: 24rem;
+  margin-top: 4px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.compaction-card__steps {
+  margin-top: 8px;
+}
+
+.compaction-card__steps > .context-card__label {
+  margin-bottom: 4px;
+}
+
+.compaction-card__step-list,
+.compaction-card__steps > .chat-tool-flow {
+  padding-left: 12px;
+}
+
+@media (max-width: 620px) {
+  .compaction-card__toggle {
+    min-height: 56px;
+  }
+
+  .compaction-card__toggle .badge {
+    align-self: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .compaction-card__toggle > .icon {
+    transition: none;
+  }
+
+  .compaction-card .chat-pulse {
+    animation: none;
+  }
 }

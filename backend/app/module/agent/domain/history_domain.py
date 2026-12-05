@@ -35,7 +35,7 @@ from app.module.agent.domain.agent_domain import (
     KIND_USER,
 )
 from app.module.agent.domain.compaction_summary_domain import (
-    SUMMARY_SOURCE_MODEL,
+    SEARCHABLE_SUMMARY_SOURCES,
     compaction_summary_text,
 )
 from app.module.agent.domain.companion_persona_domain import strip_speaker_attribution
@@ -228,17 +228,27 @@ def entry_index_text(
 ) -> str:
     """Return the text the history indexer windows for one entry.
 
-    A compaction contributes its summary only when the auxiliary model wrote
-    it (``is_searchable_compaction``); everything else is ``entry_message_text``.
+    A compaction contributes its summary only when a model wrote it (the
+    agent's own handoff note, or an older auxiliary-model summary;
+    ``is_searchable_compaction``). The replies of a compaction turn are the
+    agent writing to itself; the boundary already indexes the note, so they
+    are not windowed again. Everything else is ``entry_message_text``.
     """
     if kind == KIND_COMPACTION and not is_searchable_compaction(data):
+        return ""
+    if kind == KIND_ASSISTANT and is_compaction_turn_data(data):
         return ""
     return entry_message_text(kind, messages, data)
 
 
 def is_searchable_compaction(data: object) -> bool:
-    """Return whether a compaction's summary was written by the auxiliary model."""
-    return isinstance(data, Mapping) and data.get("summary_source") == SUMMARY_SOURCE_MODEL
+    """Return whether a compaction's summary was written by a model."""
+    return isinstance(data, Mapping) and data.get("summary_source") in SEARCHABLE_SUMMARY_SOURCES
+
+
+def is_compaction_turn_data(data: object) -> bool:
+    """Return whether an entry's ``data`` marks it as part of a compaction turn."""
+    return isinstance(data, Mapping) and bool(data.get("compaction_run_id"))
 
 
 def compaction_coverage(data: object) -> tuple[int | None, int | None]:
@@ -363,6 +373,7 @@ __all__ = [
     "entry_index_text",
     "entry_message_text",
     "history_windows",
+    "is_compaction_turn_data",
     "is_searchable_compaction",
     "normalize_history_text",
     "summary_labels",

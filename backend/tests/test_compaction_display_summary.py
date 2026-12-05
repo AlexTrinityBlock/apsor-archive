@@ -41,6 +41,7 @@ from app.module.agent.domain.summary_parts_domain import (
     full_summary_part_bodies,
     full_summary_part_text,
 )
+from app.module.agent.test.fake_chat_generator import FakeChatGenerator
 from tests.test_agent_history import index_all
 from tests.test_compaction_history import (
     _compact,
@@ -49,7 +50,6 @@ from tests.test_compaction_history import (
     _tool_result,
     _turn,
 )
-from tests.test_compaction_model_summary import FakeSummarizer
 
 BACKEND = Path(__file__).resolve().parents[1]
 MIGRATION = "alembic/versions/d5e1a7c3f9b2_compaction_display_summary.py"
@@ -322,9 +322,8 @@ def _small_target(client: TestClient, chars: int = 2_000) -> None:
 def _long_compaction(client: TestClient) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     _small_target(client)
     summary = _summary(60).replace("Result 59: receipt 59", "Result 59: zebrawood receipt 59")
-    client.app.state.agent_compaction_summarizer = FakeSummarizer(summary)
     conversation_id = _conversation(client, "Find the receipts.", "And the amounts.")
-    entry = _compact(client, conversation_id)
+    entry = _compact(client, conversation_id, summary)
     detail = client.get(f"/api/v1/agent/conversations/{conversation_id}").json()
     parts = [item for item in detail["entries"] if item["kind"] == KIND_FULL_SUMMARY]
     return entry, parts
@@ -415,13 +414,23 @@ def test_grep_and_search_find_the_result_only_in_the_full_summary(
     assert 'view="full_summary"' in search["model"][0]["content"]
 
 
-def test_the_next_compaction_reads_the_previous_full_summary(client: TestClient) -> None:
-    entry, _ = _long_compaction(client)
+def test_the_next_compaction_sees_the_previous_display_summary_and_its_parts(
+    client: TestClient,
+) -> None:
+    entry, parts = _long_compaction(client)
     conversation_id = int(entry["conversation_id"])
-    follow = FakeSummarizer(_summary(3))
-    client.app.state.agent_compaction_summarizer = follow
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts("Answer.")
     _turn(client, conversation_id, "One more question.")
-    second = _compact(client, conversation_id)
-    (call,) = follow.calls
-    assert "zebrawood" in call["user"]  # only the full summary had it
+    generator = FakeChatGenerator.from_texts(_summary(3))
+    client.app.state.agent_chat_generator = generator
+    response = client.post(f"/api/v1/agent/conversations/{conversation_id}/compact")
+    assert response.status_code == 200, response.text
+    second = response.json()
+    # The agent answers the request in its own context, which starts with the
+    # previous display summary; that summary names every full-summary part,
+    # which the agent can open with history_message.
+    (request,) = generator.requests
+    joined = "\n".join(str(message.get("content")) for message in request.messages)
+    assert "<compaction_request" in joined
+    assert all(f"[history:{part['id']}]" in joined for part in parts)
     assert second["data"]["prev_summary_id"] == int(entry["id"])

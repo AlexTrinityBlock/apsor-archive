@@ -1115,6 +1115,7 @@
               "pi.reset",
               "pi.compaction",
               "pi.full-summary",
+              "pi.compaction-request",
               "ui.notice"
             ],
             "title": "Kind",
@@ -1686,6 +1687,12 @@
             "title": "Compaction Threshold Tokens",
             "type": "integer"
           },
+          "compaction_trigger_percent": {
+            "maximum": 95.0,
+            "minimum": 50.0,
+            "title": "Compaction Trigger Percent",
+            "type": "integer"
+          },
           "context_window_tokens": {
             "maximum": 2000000.0,
             "minimum": 8000.0,
@@ -1750,6 +1757,7 @@
           "compaction_budget_chars",
           "compaction_last_user_percent",
           "compaction_display_summary_chars",
+          "compaction_trigger_percent",
           "compaction_prompt",
           "compaction_max_output_tokens",
           "model_escalation_enabled",
@@ -1828,6 +1836,12 @@
             "title": "Compaction Threshold Tokens",
             "type": "integer"
           },
+          "compaction_trigger_percent": {
+            "maximum": 95.0,
+            "minimum": 50.0,
+            "title": "Compaction Trigger Percent",
+            "type": "integer"
+          },
           "context_window_tokens": {
             "maximum": 2000000.0,
             "minimum": 8000.0,
@@ -1892,6 +1906,7 @@
           "compaction_budget_chars",
           "compaction_last_user_percent",
           "compaction_display_summary_chars",
+          "compaction_trigger_percent",
           "compaction_prompt",
           "compaction_max_output_tokens",
           "model_escalation_enabled",

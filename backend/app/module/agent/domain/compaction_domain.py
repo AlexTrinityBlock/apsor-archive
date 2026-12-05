@@ -18,6 +18,7 @@ from app.module.agent.domain.agent_domain import (
     ERROR_FINISH_REASONS,
     KIND_ASSISTANT,
     KIND_COMPACTION,
+    KIND_COMPACTION_REQUEST,
     KIND_PAGE_CONTEXT,
     KIND_RESET,
     KIND_SYSTEM,
@@ -709,6 +710,31 @@ def _bounded_summary(
     return [], ""
 
 
+def recent_turn_lines(entries: Sequence[TranscriptEntry], max_chars: int) -> str:
+    """Render the newest entries as bounded summary lines within ``max_chars``.
+
+    Used by the no-model fallback of a compaction: the most recent turns, one
+    line each (the same lines as the deterministic summary), keeping whole
+    lines newest-first and a counted note for the older ones left out. An
+    earlier compaction is not rendered here; the caller carries its summary
+    whole.
+    """
+    candidates = [entry for entry in entries if entry.kind != KIND_COMPACTION]
+    lines = _summary_lines(candidates[-MAX_SUMMARY_ITEMS:])
+    kept: list[str] = []
+    used = 0
+    for line in reversed(lines):
+        if used + len(line) + 1 > max_chars:
+            break
+        kept.append(line)
+        used += len(line) + 1
+    kept.reverse()
+    omitted = len(candidates) - len(candidates[-MAX_SUMMARY_ITEMS:]) + len(lines) - len(kept)
+    if omitted > 0:
+        kept.insert(0, f"[{omitted} earlier entries omitted]")
+    return "\n".join(kept)
+
+
 def _summary_lines(entries: Sequence[TranscriptEntry]) -> list[str]:
     """Render selected entries into compact summary lines.
 
@@ -936,6 +962,9 @@ def _summary_line(entry: TranscriptEntry) -> str:
         return f"Page context: {key or path or 'unknown'}"
     if entry.kind == KIND_RESET:
         return f"Boundary: context cleared ({data.get('reason') or 'reset'})."
+    if entry.kind == KIND_COMPACTION_REQUEST:
+        # The system's request for a handoff note is not conversation content.
+        return ""
     if entry.kind == KIND_COMPACTION:
         previous = _previous_summary(_role_text(entry, "user"))
         if previous:
@@ -1032,6 +1061,7 @@ __all__ = [
     "compactable_context_entries",
     "estimate_context_tokens",
     "estimate_provider_context_tokens",
+    "recent_turn_lines",
     "render_compaction_prompt",
     "validate_compaction_template",
 ]

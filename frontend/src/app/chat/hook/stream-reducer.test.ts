@@ -169,3 +169,66 @@ describe("resolved approval seed", () => {
     expect(state.toolCalls).toHaveLength(0);
   });
 });
+
+describe("compaction turn in the live stream", () => {
+  const compactionStart: AgentStreamEvent = {
+    type: "compaction_start",
+    data: { compaction_run_id: "run-a", reason: "auto_context_threshold", auto: true },
+  };
+  const compactionEnd: AgentStreamEvent = {
+    type: "compaction_end",
+    data: {
+      compaction_run_id: "run-a",
+      entry_id: 9,
+      status: "agent_summary",
+      fallback_reason: null,
+    },
+  };
+
+  test("tags its steps and keeps the handoff out of the answer text", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const state = [
+      compactionStart,
+      start,
+      toolStart("m"),
+      start,
+      text("The handoff note."),
+      compactionEnd,
+      start,
+      text("The answer."),
+    ].reduce(applyStreamEvent, seed);
+    expect(state.segments.map((segment) => segment.compactionRunId ?? null)).toEqual([
+      "run-a",
+      "run-a",
+      null,
+    ]);
+    expect(state.assistantText).toBe("The answer.");
+    expect(state.compactions).toEqual([
+      { runId: "run-a", auto: true, status: "done", fallbackReason: null, entryId: 9 },
+    ]);
+  });
+
+  test("a fallback ends failed, and a run that ends mid-compaction was stopped", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const fallbackEnd: AgentStreamEvent = {
+      type: "compaction_end",
+      data: {
+        compaction_run_id: "run-a",
+        entry_id: 9,
+        status: "fallback",
+        fallback_reason: "timeout",
+      },
+    };
+    const fellBack = [compactionStart, fallbackEnd].reduce(applyStreamEvent, seed);
+    expect(fellBack.compactions?.[0]?.status).toBe("failed");
+    expect(fellBack.compactions?.[0]?.fallbackReason).toBe("timeout");
+
+    const runEnd: AgentStreamEvent = {
+      type: "run_end",
+      data: { run_id: 1, status: "cancelled" },
+    };
+    const stopped = [compactionStart, start, runEnd].reduce(applyStreamEvent, seed);
+    expect(stopped.compactions?.[0]?.status).toBe("failed");
+    expect(stopped.compactions?.[0]?.fallbackReason).toBe("stopped");
+  });
+});

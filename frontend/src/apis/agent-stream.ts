@@ -83,6 +83,22 @@ export interface AgentApprovalRequiredData {
   readonly requested_at: string;
 }
 
+/** The agent starts writing its own handoff note (a compaction turn). */
+export interface AgentCompactionStartData {
+  readonly compaction_run_id: string;
+  readonly reason: string;
+  readonly auto: boolean;
+}
+
+/** The compaction turn ended: its boundary, or a stop without one. */
+export interface AgentCompactionEndData {
+  readonly compaction_run_id: string;
+  readonly entry_id: number | null;
+  /** `agent_summary` or `fallback`. */
+  readonly status: string;
+  readonly fallback_reason: string | null;
+}
+
 export interface AgentErrorData {
   readonly code: string;
   readonly detail: string;
@@ -102,6 +118,8 @@ export type AgentStreamEvent =
   | { readonly type: "tool_end"; readonly data: AgentToolEndData }
   | { readonly type: "approval_required"; readonly data: AgentApprovalRequiredData }
   | { readonly type: "run_end"; readonly data: AgentRunEndData }
+  | { readonly type: "compaction_start"; readonly data: AgentCompactionStartData }
+  | { readonly type: "compaction_end"; readonly data: AgentCompactionEndData }
   | { readonly type: "error"; readonly data: AgentErrorData };
 
 export interface StreamAgentMessageOptions {
@@ -318,6 +336,36 @@ function toDeltaEvent(
 }
 
 /** Normalize one SSE frame into the small event union the UI understands. */
+/** Parse the start or end of the agent's own compaction turn. */
+function toCompactionEvent(
+  event: "compaction_start" | "compaction_end",
+  parsed: Readonly<Record<string, unknown>>,
+): AgentStreamEvent | null {
+  const runKey = stringValue(parsed.compaction_run_id);
+  if (runKey === null) {
+    return null;
+  }
+  if (event === "compaction_start") {
+    return {
+      type: "compaction_start",
+      data: {
+        compaction_run_id: runKey,
+        reason: stringValue(parsed.reason) ?? "auto_context_threshold",
+        auto: parsed.auto === true,
+      },
+    };
+  }
+  return {
+    type: "compaction_end",
+    data: {
+      compaction_run_id: runKey,
+      entry_id: numberValue(parsed.entry_id),
+      status: stringValue(parsed.status) ?? "fallback",
+      fallback_reason: stringValue(parsed.fallback_reason),
+    },
+  };
+}
+
 function toStreamEvent(frame: SseFrame): AgentStreamEvent | null {
   let parsed: unknown;
   try {
@@ -413,6 +461,10 @@ function toStreamEvent(frame: SseFrame): AgentStreamEvent | null {
 
   if (frame.event === "approval_required") {
     return toApprovalRequiredEvent(parsed);
+  }
+
+  if (frame.event === "compaction_start" || frame.event === "compaction_end") {
+    return toCompactionEvent(frame.event, parsed);
   }
 
   if (frame.event === "run_end") {
