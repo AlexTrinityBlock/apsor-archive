@@ -68,7 +68,6 @@ class ChatAssignment:
     user_id: int
     provider_config_id: int | None
     aux_provider_config_id: int | None
-    context_window_tokens: int | None
     compaction_threshold_tokens: int | None
     backup_provider_config_id: int | None = None
     aux_backup_provider_config_id: int | None = None
@@ -129,7 +128,6 @@ async def load_assignment(session: AsyncSession, user_id: int) -> ChatAssignment
             select(
                 AppUserModel.chat_provider_config_id,
                 AppUserModel.aux_provider_config_id,
-                AppUserModel.chat_context_window_tokens,
                 AppUserModel.chat_compaction_threshold_tokens,
                 AppUserModel.chat_backup_provider_config_id,
                 AppUserModel.aux_backup_provider_config_id,
@@ -141,13 +139,11 @@ async def load_assignment(session: AsyncSession, user_id: int) -> ChatAssignment
             user_id=user_id,
             provider_config_id=None,
             aux_provider_config_id=None,
-            context_window_tokens=None,
             compaction_threshold_tokens=None,
         )
     (
         provider_config_id,
         aux_provider_config_id,
-        context_window_tokens,
         compaction_threshold_tokens,
         backup_provider_config_id,
         aux_backup_provider_config_id,
@@ -156,7 +152,6 @@ async def load_assignment(session: AsyncSession, user_id: int) -> ChatAssignment
         user_id=user_id,
         provider_config_id=provider_config_id,
         aux_provider_config_id=aux_provider_config_id,
-        context_window_tokens=context_window_tokens,
         compaction_threshold_tokens=compaction_threshold_tokens,
         backup_provider_config_id=backup_provider_config_id,
         aux_backup_provider_config_id=aux_backup_provider_config_id,
@@ -315,13 +310,13 @@ def build_user_text_generator(
             provider_config_id=values.row_id,
         )
     backup_generator = runtime.builder.build_text_generator(backup_config)
+    primary_name = endpoint_label(slot, "primary", primary_config)
+    backup_name = endpoint_label(slot, "backup", backup_config)
     chain = FallbackTextGenerator(
-        [
-            (endpoint_label(slot, "primary", primary_config), primary_generator),
-            (endpoint_label(slot, "backup", backup_config), backup_generator),
-        ],
+        [(primary_name, primary_generator), (backup_name, backup_generator)],
         reporter=getattr(runtime, "reporter", None),
         log_context={"user_id": assignment.user_id, "slot": slot},
+        labels={primary_name: primary_config.label, backup_name: backup_config.label},
     )
     return UserGenerator(
         generator=chain,

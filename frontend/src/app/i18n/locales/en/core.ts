@@ -315,7 +315,6 @@ export const core = {
     modelPrimaryBackup: "Primary backup",
     modelAuxiliaryBackup: "Auxiliary backup",
     modelUnassigned: "Unassigned",
-    modelBudgetShort: "{tokens} ctx",
     modelCompactionShort: "{tokens} compact",
     modelWarningCount: "{count} warnings",
     modelWarningCountOne: "{count} warning",
@@ -345,18 +344,12 @@ export const core = {
     modelSlotAuxiliaryTitle: "Auxiliary slot",
     modelSlotAuxiliaryDescription:
       "Summaries, memory, ingestion, and vision use the auxiliary endpoint.",
-    modelBudgetTitle: "Context budget",
+    modelBudgetTitle: "Context limit",
     modelBudgetDescription:
-      "The maximum input sent to the provider for one call, and when older turns are folded away.",
-    modelBudgetPercent: "{percent}% of the context window",
-    modelContextWindow: "Context window",
-    modelContextWindowHint:
-      "8,000–2,000,000 tokens. Leave blank to use the deployment default.",
+      "The compaction threshold is the account's only total-context limit: past it, older turns are folded into a handoff note. The model's own context window comes from the model catalog.",
     modelCompactionThreshold: "Compaction threshold",
     modelThresholdHint:
-      "1,000–1,000,000 tokens; it must be below the context window. Leave blank to use the deployment default.",
-    modelThresholdOrder:
-      "The compaction threshold must be less than the context window.",
+      "1,000–1,000,000 tokens. Leave blank to use the deployment default.",
     modelBudgetInvalid:
       "Enter a whole number within the allowed range, or leave the field blank.",
     modelCostHint:
@@ -366,8 +359,8 @@ export const core = {
       "The model is not in the price catalog: no tier, no automatic escalation, and the cost is unpriced.",
     modelWarningFamilyMismatch:
       "The model is normally served by a different provider family; the call may fail.",
-    modelWarningWindowAboveCatalog:
-      "The context window is above the model's catalog window. The stored value is kept.",
+    modelWarningThresholdAboveWindow:
+      "The compaction threshold is at or above the model's context window, so compaction may come too late.",
     modelWarningLongPromptStep:
       "Above the model's long-prompt threshold every token costs more, including cache reads.",
     modelWarningAuxInherited:
@@ -389,9 +382,7 @@ export const core = {
     modelSave: "Save assignment",
     modelSaving: "Saving…",
     modelSaveNeedsBudgetRange:
-      "The context window or compaction threshold is outside the allowed range.",
-    modelSaveNeedsBudgetOrder:
-      "The compaction threshold must be lower than the context window.",
+      "The compaction threshold is outside the allowed range.",
     modelBackupTitlePrimary: "Primary backup (optional)",
     modelBackupTitleAuxiliary: "Auxiliary backup (optional)",
     modelBackupDescription:
@@ -638,7 +629,6 @@ export const core = {
       warningBackupUnusable:
         "A backup endpoint is inactive, deleted, or has no usable key; it is skipped until it is fixed.",
       budgetTitle: "Context budget",
-      budgetContext: "Context window",
       budgetThreshold: "Compaction threshold",
       budgetDefaultHint:
         "A blank budget inherits the deployment default from the agent runtime settings.",
@@ -648,8 +638,8 @@ export const core = {
         "The model is not in the price catalog: no tier, no automatic escalation, and the cost is shown as unpriced.",
       warningFamilyMismatch:
         "The model is normally served by a different provider family; calls may fail.",
-      warningWindowAboveCatalog:
-        "The context window is above the model's catalog window. The stored value is kept.",
+      warningThresholdAboveWindow:
+        "The compaction threshold is at or above the model's context window, so compaction may come too late.",
       warningLongPromptStep:
         "Above the model's long-prompt threshold every token costs more, including cache reads.",
       warningAuxInherited:

@@ -12,11 +12,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, text
 
 from app.infrastructure.ai.deepseek_client import DeepSeekClient, _is_context_window_error
-from app.infrastructure.ai.model_catalog import chars_per_token_for
+from app.infrastructure.ai.model_catalog import chars_per_token_for, chat_output_cap
 from app.infrastructure.config.settings import Settings
 from app.main import create_app
 from app.module.agent.domain.agent_domain import (
-    DEFAULT_COMPACTION_PROMPT,
     ProviderContext,
 )
 from app.module.agent.domain.agent_status_domain import (
@@ -29,7 +28,6 @@ from app.module.agent.domain.image_tokens_domain import UNKNOWN_IMAGE_TOKENS
 from app.module.agent.service import agent_service as agent_service_module
 from app.module.agent.service.agent_service import (
     _estimated_provider_request_tokens,
-    _output_limit_text,
     _provider_messages,
 )
 from app.module.agent.service.tool_registry import (
@@ -334,18 +332,13 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     assert settings_body["config"] == defaults
     assert defaults == {
         "compaction_threshold_tokens": 75_000,
-        "context_window_tokens": 1_000_000,
         "max_parallel_tools": 6,
-        "max_tool_result_chars": 100_000,
         "max_page_context_chars": 6_000,
         "compaction_budget_chars": 25_000,
         "compaction_last_user_percent": 40,
         "compaction_display_summary_chars": 15_000,
         "compaction_trigger_percent": 80,
-        "compaction_prompt": DEFAULT_COMPACTION_PROMPT,
-        "compaction_max_output_tokens": 2_600,
         "model_escalation_enabled": True,
-        "agent_max_output_tokens": 64_000,
         "auto_compaction_enabled": True,
         "parallel_tools_enabled": True,
         "save_memory_requires_approval": True,
@@ -356,21 +349,10 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
         "max_plot_nodes": 100_000,
     }
 
-    invalid_threshold = client.put(
-        "/api/v1/agent/settings",
-        json={
-            **defaults,
-            "context_window_tokens": 8_000,
-        },
-    )
-    assert invalid_threshold.status_code == 400
-    assert invalid_threshold.json()["error"] == "invalid_request"
-    assert "compaction_threshold_tokens" in invalid_threshold.json()["detail"]
     invalid_threshold_cap = client.put(
         "/api/v1/agent/settings",
         json={
             **defaults,
-            "context_window_tokens": 1_500_000,
             "compaction_threshold_tokens": 1_000_001,
         },
     )
@@ -427,21 +409,17 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
         in invalid_plot_relation.json()["detail"]
     )
 
-    for invalid_context_window in (7_999, 2_000_001):
-        invalid_context = client.put(
+    # The removed limits are rejected as unknown fields.
+    for removed in ("context_window_tokens", "max_tool_result_chars"):
+        unknown = client.put(
             "/api/v1/agent/settings",
-            json={
-                **defaults,
-                "context_window_tokens": invalid_context_window,
-            },
+            json={**defaults, removed: 100_000},
         )
-        assert invalid_context.status_code == 400
-        assert invalid_context.json()["error"] == "invalid_request"
-        assert "context_window_tokens" in invalid_context.json()["detail"]
+        assert unknown.status_code == 400
+        assert unknown.json()["error"] == "invalid_request"
 
     non_default_settings = {
         **defaults,
-        "context_window_tokens": 1_500_000,
         "compaction_threshold_tokens": 1_000_000,
         "max_parallel_tools": 2,
         "max_page_context_chars": 5_000,
@@ -1222,10 +1200,11 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     assert retried_body["run"]["status"] == "completed"
     assert retried_body["user_entry"]["id"] == failed_body["user_entry"]["id"]
     assert retried_body["answer"] == "The retried answer [file:1#1]."
-    assert [message["role"] for message in _context_messages(retry_fake.requests[0])] == [
-        "system",
-        "user",
-    ]
+    retry_messages = _context_messages(retry_fake.requests[0])
+    # The failed reply is left out; the permanent failure record stays.
+    assert [message["role"] for message in retry_messages] == ["system", "user", "user"]
+    assert retry_messages[-1]["content"].startswith("<provider_failure")
+    assert 'action="stopped"' in retry_messages[-1]["content"]
 
     not_retryable = client.post(
         f"/api/v1/agent/conversations/{retry_conversation_id}/retry",
@@ -1246,6 +1225,7 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
         "pi.system",
         "pi.user",
         "pi.assistant",
+        "ui.notice",
         "pi.assistant",
     ]
 
@@ -3110,17 +3090,19 @@ def test_agent_compacts_and_retries_after_provider_context_overflow(
     body = turn.json()
     assert body["run"]["status"] == "completed"
     assert body["answer"] == "Recovered after compaction."
-    assert len(fake.requests) == 2
-    retry_messages = fake.requests[1]
+    # The rejected call, the agent's own compaction turn, then the retry.
+    assert len(fake.requests) == 3
+    assert "<compaction_request" in str(fake.requests[1][-2]["content"])
+    retry_messages = fake.requests[2]
     retry_system = [
         message for message in retry_messages if message.get("role") == "system"
     ]
     assert len(retry_system) == 2
-    assert '<retry_notice reason="context_window">' in retry_system[-1]["content"]
+    assert '<retry_notice reason="context_too_long">' in retry_system[-1]["content"]
     assert any(
         isinstance(message.get("content"), str)
         and message["content"].startswith("<compaction>")
-        for message in fake.requests[1]
+        for message in fake.requests[2]
     )
     compactions = [
         entry for entry in body["entries"] if entry["kind"] == "pi.compaction"
@@ -3167,6 +3149,8 @@ def test_agent_status_system_message_exposes_runtime_limits(
     expected_keys = {
         "user_viewed_app_page_text_max_chars",
         "tool_result_text_max_chars",
+        # Parallel tools are on by default: the total one batch shares.
+        "parallel_tool_results_text_max_chars_total",
         "reply_output_max_tokens",
         "context_window_used_estimated_tokens",
         "context_window_limit_tokens",
@@ -3192,13 +3176,15 @@ def test_agent_status_system_message_exposes_runtime_limits(
     assert re.findall(r'([a-z_]+)="', relationship.group(1)) == ["conversation_count", "of"]
 
     runtime = client.get("/api/v1/agent/settings").json()["config"]
-    limit = runtime["context_window_tokens"]
+    # The limit is the model's own window from the catalog; the archive has no
+    # per-request limit of its own.
+    limit = int(first["context_window_limit_tokens"])
     # The countdown ends where the agent is asked for its handoff note.
     threshold = (
         runtime["compaction_threshold_tokens"] * runtime["compaction_trigger_percent"] // 100
     )
     used = int(first["context_window_used_estimated_tokens"])
-    assert int(first["context_window_limit_tokens"]) == limit
+    assert limit > threshold
     assert int(first["auto_compaction_threshold_tokens"]) == threshold
     assert used > 0
     assert int(first["context_window_remaining_tokens"]) == max(0, limit - used)
@@ -3624,22 +3610,24 @@ def test_context_window_error_body_is_classified() -> None:
     assert not _is_context_window_error(b'{"error":{"message":"invalid api key"}}')
 
 
-def test_agent_chat_output_budget_defaults_to_20k(settings: Settings) -> None:
-    """Long tool arguments get the chat budget, not the summary cap."""
+def test_agent_chat_sends_the_model_maximum(settings: Settings) -> None:
+    """A chat call sends the catalog maximum, never a smaller archive budget."""
+    cap = chat_output_cap("deepseek-flash")
+    assert cap is not None and cap > 20_000
     client = DeepSeekClient(
         api_key="test-key",
         base_url="https://example.invalid",
         model=settings.deepseek_model,
         timeout_seconds=1.0,
         max_tokens=settings.deepseek_max_tokens,
-        chat_max_tokens=settings.deepseek_chat_max_tokens,
+        chat_max_tokens=cap,
         temperature=0.0,
     )
 
-    assert settings.deepseek_chat_max_tokens == 20_000
+    assert not hasattr(settings, "deepseek_chat_max_tokens")
     assert settings.deepseek_max_tokens == 1800
-    assert client.max_output_tokens == 20_000
-    assert client._base_payload(None, chat=True)["max_tokens"] == 20_000
+    assert client.max_output_tokens == cap
+    assert client._base_payload(None, chat=True)["max_tokens"] == cap
     assert client._base_payload(None)["max_tokens"] == 1800
 
 
@@ -3668,15 +3656,6 @@ def test_agent_chat_output_budget_can_be_disabled(settings: Settings) -> None:
     assert "max_tokens" not in client._base_payload(None, chat=True)
     assert "max_tokens" not in omitted._base_payload(None, chat=True)
     assert client._base_payload(None)["max_tokens"] == 1800
-
-
-def test_output_limit_text_never_renders_zero_tokens() -> None:
-    """An unlimited cap is described as the provider limit, never as 0 tokens."""
-    unlimited = _output_limit_text(0)
-
-    assert "0 tokens" not in unlimited
-    assert "provider's output limit" in unlimited
-    assert "10,000 tokens" in _output_limit_text(10_000)
 
 
 def test_web_fetch_footer_warns_about_an_empty_heading_section() -> None:

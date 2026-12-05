@@ -61,20 +61,9 @@ class AppUserModel(Base):
             name="quota_non_negative",
         ),
         CheckConstraint(
-            "chat_context_window_tokens IS NULL "
-            "OR chat_context_window_tokens BETWEEN 8000 AND 2000000",
-            name="chat_context_window",
-        ),
-        CheckConstraint(
             "chat_compaction_threshold_tokens IS NULL "
             "OR chat_compaction_threshold_tokens BETWEEN 1000 AND 1000000",
             name="chat_compaction_threshold",
-        ),
-        CheckConstraint(
-            "chat_compaction_threshold_tokens IS NULL "
-            "OR chat_context_window_tokens IS NULL "
-            "OR chat_compaction_threshold_tokens < chat_context_window_tokens",
-            name="chat_context_order",
         ),
         CheckConstraint(
             "(avatar_storage_key IS NULL AND avatar_storage_backend IS NULL "
@@ -313,7 +302,6 @@ class AppUserModel(Base):
         ),
         nullable=True,
     )
-    chat_context_window_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     chat_compaction_threshold_tokens: Mapped[int | None] = mapped_column(
         Integer, nullable=True
     )

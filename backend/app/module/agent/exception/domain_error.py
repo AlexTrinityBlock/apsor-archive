@@ -117,13 +117,6 @@ class ProviderInactiveError(AgentError):
         super().__init__("The assigned chat endpoint is not active or has no usable API key.")
 
 
-class AgentInvalidCompactionPromptError(AgentError):
-    """The compaction template cannot be rendered safely."""
-
-    def __init__(self, detail: str | None = None) -> None:
-        super().__init__(detail or "The compaction prompt is invalid.")
-
-
 class AgentProviderError(AgentError):
     def __init__(self) -> None:
         super().__init__("The chat provider failed.")

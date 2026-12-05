@@ -212,12 +212,12 @@ def test_folded_requests_name_their_entry_span() -> None:
     assert len(block.findall("request")) + int(omitted.get("count", "0")) == 199
 
 
-def test_forced_compaction_marks_a_clipped_latest_request() -> None:
+def test_compaction_marks_a_clipped_latest_request() -> None:
     draft = build_compaction_draft(
         [_user(1, "goal"), _user(2, "z" * 5_000)],
-        reason="forced_context_budget",
+        reason="auto_context_threshold",
         auto=True,
-        target_tokens=600,
+        max_last_user_chars=600,
     )
     element = parse(draft.messages[0]["content"]).find("last_user_input")
     assert element is not None

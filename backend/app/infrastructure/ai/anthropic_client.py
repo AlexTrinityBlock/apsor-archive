@@ -14,8 +14,10 @@ logs a key, a prompt, or a response body.
 import asyncio
 import json
 import logging
+import re
 import time
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
@@ -25,6 +27,7 @@ from app.infrastructure.ai.http_deadline import (
     deadline_timeout,
     is_success_status,
     non_stream_deadline,
+    retry_after_seconds,
 )
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatResult,
@@ -33,6 +36,7 @@ from app.module.agent.protocol.chat_generator_protocol import (
 )
 from app.module.knowledge.exception.domain_error import (
     AiContextWindowError,
+    AiOutputLimitError,
     AiProviderError,
 )
 from app.module.knowledge.protocol.text_generator_protocol import AiCompletion
@@ -42,6 +46,22 @@ logger = logging.getLogger(__name__)
 # ``max_tokens`` is required by the Messages API. The database cap is the same
 # value, so a row cannot request more than this adapter can send.
 MAX_ANTHROPIC_OUTPUT_TOKENS = 131_072
+
+# The chat cap for a model the catalog does not know: the maximum output of
+# every current Claude model. A model with a lower limit answers 400 naming
+# it; ``complete_chat`` then retries once at that limit and remembers it.
+ANTHROPIC_UNKNOWN_MODEL_OUTPUT_TOKENS = 128_000
+
+# When a cap rejection names no usable number, the retry uses the largest
+# output every Claude model still served accepts.
+_CAP_REJECTION_FALLBACK_TOKENS = 64_000
+
+# A cap learned from a rejection is trusted for this long, then re-tried.
+_LEARNED_CAP_TTL_SECONDS = 3600.0
+# (endpoint host, model) -> (cap a 400 named, expiry on the monotonic clock).
+# Module level because clients are rebuilt for every run; keyed by host so one
+# gateway's limit never applies to another's. Only a parsed number is stored.
+_LEARNED_CAPS: dict[tuple[str, str], tuple[int, float]] = {}
 
 _ERROR_MESSAGE_LIMIT = 300
 _RETRYABLE_STATUS_CODES = frozenset({408, 425, 429, 500, 502, 503, 504, 529})
@@ -86,6 +106,49 @@ def _thinking_rejection(payload: dict[str, Any], exc: AiProviderError) -> bool:
     return "thinking" in message or "display" in message
 
 
+# The model stopped because the conversation filled its context window.
+_CONTEXT_STOP_REASON = "model_context_window_exceeded"
+
+
+def _context_stop_error(request_id: str | None) -> AiContextWindowError:
+    """The context-window stop, taken through the agent's context recovery."""
+    return AiContextWindowError(
+        "stop_reason model_context_window_exceeded",
+        provider_request_id=request_id,
+        provider_error_type=_CONTEXT_STOP_REASON,
+        provider_error_message="The model stopped: the context window is full.",
+    )
+
+
+def _cap_from_rejection(
+    payload: dict[str, Any], exc: AiProviderError
+) -> tuple[int, bool] | None:
+    """Return the lower ``max_tokens`` a 400 asked for, or ``None``.
+
+    The Messages API rejects a cap above the model's limit with a message such
+    as ``max_tokens: 200000 > 64000, which is the maximum allowed ...``. The
+    largest number below the sent cap is the limit; without one the retry uses
+    ``_CAP_REJECTION_FALLBACK_TOKENS``. A context-window error is not a cap
+    rejection. The flag says whether the cap was read from the message (only
+    such a cap is remembered).
+    """
+    if isinstance(exc, AiContextWindowError) or exc.status_code != 400:
+        return None
+    message = exc.provider_error_message or str(exc)
+    if "max_tokens" not in message.lower():
+        return None
+    sent = payload.get("max_tokens")
+    if not isinstance(sent, int):
+        return None
+    numbers = [int(raw.replace(",", "")) for raw in re.findall(r"\d[\d,]*", message)]
+    below = [value for value in numbers if 0 < value < sent]
+    if below:
+        return max(below), True
+    if sent > _CAP_REJECTION_FALLBACK_TOKENS:
+        return _CAP_REJECTION_FALLBACK_TOKENS, False
+    return None
+
+
 def _wants_summarized_thinking(model: str) -> bool:
     """Return whether ``model`` defaults to hidden thinking that can be shown."""
     name = model.strip().lower()
@@ -125,18 +188,20 @@ class AnthropicClient:
         self.base_url = base_url.rstrip("/")
         self.model_name = model
         self.timeout_seconds = timeout_seconds
-        # The shared background cap (text/JSON/vision) and the larger agent
-        # chat cap. Unlike the OpenAI-compatible client, this API cannot omit
-        # max_tokens, so an absent chat cap falls back to the shared cap.
+        # The shared background cap (text/JSON/vision) and the agent chat cap,
+        # which the provider factory resolves to the endpoint's explicit cap or
+        # the model's maximum output. This API cannot omit max_tokens, so an
+        # absent chat cap falls back to the shared cap.
         self.max_tokens = _clamp_tokens(max_tokens)
         self.chat_max_tokens = _clamp_tokens(chat_max_tokens or max_tokens)
+        # Model -> (cap, expiry) learned from a cap rejection by this client.
         self.anthropic_version = anthropic_version
         self.reasoning_effort = reasoning_effort
 
     @property
     def max_output_tokens(self) -> int:
         """The completion-token cap for one agent chat call."""
-        return self.chat_max_tokens
+        return self._chat_cap(self.model_name)
 
     @property
     def _headers(self) -> dict[str, str]:
@@ -220,7 +285,7 @@ class AnthropicClient:
         request_model = model or self.model_name
         payload: dict[str, Any] = {
             "model": request_model,
-            "max_tokens": self.chat_max_tokens,
+            "max_tokens": self._chat_cap(request_model),
             "messages": translated_messages,
             "stream": should_stream,
         }
@@ -239,26 +304,59 @@ class AnthropicClient:
             and (self.base_url.rstrip("/"), request_model) not in _THINKING_UNSUPPORTED
         ):
             payload["thinking"] = dict(_SUMMARIZED_THINKING)
-        try:
-            return await self._send_chat(
-                payload, should_stream, on_text_delta, on_reasoning_delta
-            )
-        except AiProviderError as exc:
-            if not _thinking_rejection(payload, exc):
-                raise
         # A 400 arrives before any stream event, so retrying cannot duplicate
-        # visible output. Remember the rejection for this endpoint and model.
-        _THINKING_UNSUPPORTED.add((self.base_url.rstrip("/"), request_model))
-        logger.warning(
-            "provider rejected thinking display; retrying without it "
-            "provider=anthropic model=%s status=400",
-            request_model or "-",
-        )
-        trimmed = dict(payload)
-        trimmed.pop("thinking", None)
-        return await self._send_chat(
-            trimmed, should_stream, on_text_delta, on_reasoning_delta
-        )
+        # visible output. Each recovery runs at most once and is remembered
+        # for this endpoint and model.
+        cap_retried = False
+        while True:
+            try:
+                return await self._send_chat(
+                    payload, should_stream, on_text_delta, on_reasoning_delta
+                )
+            except AiProviderError as exc:
+                rejection = None if cap_retried else _cap_from_rejection(payload, exc)
+                if rejection is not None:
+                    lower_cap, parsed = rejection
+                    cap_retried = True
+                    if parsed:
+                        # Remembered for this endpoint host and model for an hour.
+                        _LEARNED_CAPS[self._cap_key(request_model)] = (
+                            lower_cap,
+                            time.monotonic() + _LEARNED_CAP_TTL_SECONDS,
+                        )
+                    logger.warning(
+                        "provider rejected chat max_tokens; retrying at %d "
+                        "provider=anthropic model=%s status=400",
+                        lower_cap,
+                        request_model or "-",
+                    )
+                    payload = {**payload, "max_tokens": lower_cap}
+                    continue
+                if not _thinking_rejection(payload, exc):
+                    raise
+            _THINKING_UNSUPPORTED.add((self.base_url.rstrip("/"), request_model))
+            logger.warning(
+                "provider rejected thinking display; retrying without it "
+                "provider=anthropic model=%s status=400",
+                request_model or "-",
+            )
+            payload = dict(payload)
+            payload.pop("thinking", None)
+
+    def _chat_cap(self, model: str) -> int:
+        """Return the chat cap, lowered to a limit a 400 already named."""
+        key = self._cap_key(model)
+        learned = _LEARNED_CAPS.get(key)
+        if learned is not None:
+            cap, expires = learned
+            if time.monotonic() < expires:
+                return min(self.chat_max_tokens, cap)
+            _LEARNED_CAPS.pop(key, None)
+        return self.chat_max_tokens
+
+    def _cap_key(self, model: str) -> tuple[str, str]:
+        """The learned-cap key: the endpoint's host and the model."""
+        return (urlsplit(self.base_url).netloc.lower(), model)
 
     async def _send_chat(
         self,
@@ -352,6 +450,7 @@ class AnthropicClient:
                 status_code=response.status_code,
                 request_id=request_id,
                 body=response.content,
+                retry_after=response.headers.get("retry-after"),
                 started=started,
             )
         try:
@@ -486,6 +585,7 @@ class AnthropicClient:
                 status_code=response.status_code,
                 request_id=request_id,
                 body=response.content,
+                retry_after=response.headers.get("retry-after"),
                 started=started,
             )
         try:
@@ -522,6 +622,23 @@ class AnthropicClient:
                 provider_request_id=request_id,
             )
         text, tool_calls, reasoning = _parse_content_blocks(content)
+        if body.get("stop_reason") == _CONTEXT_STOP_REASON:
+            raise _context_stop_error(request_id)
+        if not text.strip() and not tool_calls and body.get("stop_reason") == "max_tokens":
+            # Thinking used the whole output budget: not an outage.
+            _log_invalid_response(
+                operation=operation,
+                call_id=call_id,
+                model=request_model,
+                stream=False,
+                response=response,
+                started=started,
+                reason="output_limit",
+            )
+            raise AiOutputLimitError(
+                reasoning_chars=len(reasoning),
+                max_tokens=payload.get("max_tokens"),
+            )
         if not text.strip() and not tool_calls:
             _log_invalid_response(
                 operation=operation,
@@ -613,6 +730,7 @@ class AnthropicClient:
                             stream=True,
                             status_code=response.status_code,
                             request_id=response_request_id,
+                            retry_after=response.headers.get("retry-after"),
                             body=body,
                             started=started,
                         )
@@ -693,6 +811,26 @@ class AnthropicClient:
             )
         text = "".join(state.text_parts)
         tool_calls = state.tool_calls
+        if state.stop_reason == _CONTEXT_STOP_REASON:
+            raise _context_stop_error(response_request_id)
+        if not text.strip() and not tool_calls and state.stop_reason == "max_tokens":
+            # Thinking used the whole output budget: not an outage.
+            logger.warning(
+                "provider response invalid provider=anthropic operation=%s "
+                "call_id=%s model=%s stream=true status=%s duration_ms=%d "
+                "request_id=%s events=%d reason=output_limit retryable=false",
+                operation,
+                call_id,
+                request_model,
+                response_status,
+                _elapsed_ms(started),
+                response_request_id or "-",
+                state.event_count,
+            )
+            raise AiOutputLimitError(
+                reasoning_chars=sum(len(part) for part in state.reasoning_parts),
+                max_tokens=payload.get("max_tokens"),
+            )
         if not text.strip() and not tool_calls:
             logger.warning(
                 "provider response invalid provider=anthropic operation=%s "
@@ -1363,6 +1501,7 @@ def _http_error(
     request_id: str | None,
     body: bytes,
     started: float,
+    retry_after: str | None = None,
 ) -> AiProviderError:
     """Classify an HTTP failure and log bounded metadata, never the body."""
     error_type, error_message, body_request_id = _error_metadata(body)
@@ -1395,7 +1534,14 @@ def _http_error(
         retryable,
     )
     if context_window:
-        return AiContextWindowError()
+        return AiContextWindowError(
+            f"HTTP {status_code}: context window exceeded",
+            status_code=status_code,
+            provider_request_id=request_id,
+            provider_error_code=error_type,
+            provider_error_type=error_type,
+            provider_error_message=error_message,
+        )
     detail = f"HTTP {status_code}"
     if error_type:
         detail += f" ({error_type})"
@@ -1409,6 +1555,7 @@ def _http_error(
         provider_error_code=error_type,
         provider_error_type=error_type,
         provider_error_message=error_message,
+        retry_after_seconds=retry_after_seconds(retry_after),
     )
 
 
@@ -1422,7 +1569,13 @@ def _stream_error(payload: dict[str, Any], request_id: str | None) -> AiProvider
         error_message = _clip_error_text(payload.get("message"))
     request_id = _clip_error_text(payload.get("request_id")) or request_id
     if error_type == "request_too_large" or _is_context_window_error(error_message):
-        return AiContextWindowError()
+        return AiContextWindowError(
+            "stream error: context window exceeded",
+            provider_request_id=request_id,
+            provider_error_code=error_type,
+            provider_error_type=error_type,
+            provider_error_message=error_message,
+        )
     retryable = error_type not in {
         "invalid_request_error",
         "authentication_error",
@@ -1585,6 +1738,7 @@ def _elapsed_ms(started: float) -> int:
 
 
 __all__ = [
+    "ANTHROPIC_UNKNOWN_MODEL_OUTPUT_TOKENS",
     "MAX_ANTHROPIC_OUTPUT_TOKENS",
     "AnthropicClient",
 ]

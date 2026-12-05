@@ -5,9 +5,9 @@ suite never reaches a real endpoint. Assignments are written through the root
 API with the provider probe seam, exactly as an operator would write them.
 """
 
+import json
 from typing import Any
 
-import pytest
 from fastapi.testclient import TestClient
 
 from app.infrastructure.ai.probe import ProbeOutcome
@@ -19,8 +19,6 @@ from app.module.agent.test.fake_chat_generator import (
 )
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
 from tests.conftest import UserClient
-
-DEFAULT_COMPACTION_PROMPT_BOUND = "{max_output_tokens}"
 
 
 class FakeProviderProbe:
@@ -98,7 +96,6 @@ def _assign(
     user_id: int,
     row_id: int,
     *,
-    window: int | None = None,
     threshold: int | None = None,
 ) -> None:
     response = client.put(
@@ -106,7 +103,6 @@ def _assign(
         json={
             "chat_provider_config_id": row_id,
             "aux_provider_config_id": row_id,
-            "context_window_tokens": window,
             "compaction_threshold_tokens": threshold,
         },
     )
@@ -288,11 +284,15 @@ def test_top_tier_primary_has_no_escalation_target(
     assert not _notices(body)
 
 
-def test_account_context_window_overrides_the_global_budget(
+def test_account_threshold_compacts_and_never_trims_the_message(
     client: TestClient,
     root_account: UserClient,
 ) -> None:
-    """The assignment's stored window drives the local budget, not the global row."""
+    """The account's threshold is the only context limit: it compacts, never trims.
+
+    A long message past a tiny threshold starts a self-compaction; the message
+    itself reaches the model whole, with no truncation notice.
+    """
     client.app.state.provider_probe = FakeProviderProbe()
     row_id = _create_chat_row(
         client,
@@ -305,7 +305,6 @@ def test_account_context_window_overrides_the_global_budget(
         client,
         root_account.user_id,
         row_id,
-        window=8_000,
         threshold=1_000,
     )
     fake = FakeChatGenerator.from_texts(
@@ -322,10 +321,13 @@ def test_account_context_window_overrides_the_global_budget(
     body = turn.json()
     assert body["run"]["status"] == "completed"
     assert body["answer"] == "Budgeted answer."
-    notices = _notices(body)
-    assert len(notices) == 1
-    assert notices[0]["data"]["reason"] == "context_budget_truncated"
-    assert notices[0]["data"]["budget_tokens"] == 8_000
+    assert not [
+        notice
+        for notice in _notices(body)
+        if notice["data"].get("reason") == "context_budget_truncated"
+    ]
+    final = json.dumps(fake.requests[-1].messages, ensure_ascii=False)
+    assert "BEGIN " + "q" * 31_900 in final
 
 
 def test_anthropic_is_an_accepted_conversation_provider(client: TestClient) -> None:
@@ -373,54 +375,31 @@ def test_inactive_endpoint_is_a_provider_configuration_error(
     assert turn.json()["error"] == "provider_inactive"
 
 
-@pytest.mark.parametrize(
-    "template",
-    [
-        "No output bound at all.",
-        "Bound by {max_output_tokens} and {unknown_placeholder}.",
-        "Bound by {max_output_tokens",
-    ],
-)
-def test_invalid_compaction_prompt_is_a_stable_422(
-    client: TestClient,
-    template: str,
-) -> None:
-    """A template the renderer cannot substitute is 422, not 400."""
+def test_settings_round_trip_has_no_removed_limits(client: TestClient) -> None:
+    """The settings surface has no context window, output, or template fields."""
     defaults = client.get("/api/v1/agent/settings").json()["defaults"]
-    response = client.put(
-        "/api/v1/agent/settings",
-        json={**defaults, "compaction_prompt": template},
-    )
-    assert response.status_code == 422, response.text
-    assert response.json()["error"] == "compaction_prompt_invalid"
-
-
-def test_settings_round_trip_includes_the_four_new_fields(client: TestClient) -> None:
-    """The settings surface reads and writes the compaction and cap fields."""
-    defaults = client.get("/api/v1/agent/settings").json()["defaults"]
-    assert defaults["compaction_prompt"].count(DEFAULT_COMPACTION_PROMPT_BOUND) == 1
-    assert defaults["compaction_max_output_tokens"] == 2_600
+    for removed in (
+        "context_window_tokens",
+        "max_tool_result_chars",
+        "compaction_prompt",
+        "compaction_max_output_tokens",
+        "agent_max_output_tokens",
+    ):
+        assert removed not in defaults
     assert defaults["model_escalation_enabled"] is True
-    assert defaults["agent_max_output_tokens"] == 64_000
 
     updated = client.put(
         "/api/v1/agent/settings",
-        json={
-            **defaults,
-            "compaction_prompt": "Summarize within {max_output_tokens} tokens.",
-            "compaction_max_output_tokens": 4_096,
-            "model_escalation_enabled": False,
-            "agent_max_output_tokens": 32_000,
-        },
+        json={**defaults, "model_escalation_enabled": False},
     )
     assert updated.status_code == 200, updated.text
     body = updated.json()["config"]
-    assert body["compaction_prompt"] == (
-        "Summarize within {max_output_tokens} tokens."
-    )
-    assert body["compaction_max_output_tokens"] == 4_096
     assert body["model_escalation_enabled"] is False
-    assert body["agent_max_output_tokens"] == 32_000
+    rejected = client.put(
+        "/api/v1/agent/settings",
+        json={**defaults, "agent_max_output_tokens": 32_000},
+    )
+    assert rejected.status_code == 400, rejected.text
 
     reset = client.post("/api/v1/agent/settings/reset")
     assert reset.status_code == 200, reset.text

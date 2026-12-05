@@ -35,6 +35,17 @@ def is_success_status(status_code: int) -> bool:
     return 200 <= status_code < 300
 
 
+def retry_after_seconds(value: str | None) -> float | None:
+    """Parse a ``Retry-After`` header given in seconds; dates are ignored."""
+    if not value:
+        return None
+    try:
+        seconds = float(value.strip())
+    except ValueError:
+        return None
+    return seconds if 0 <= seconds < 86_400 else None
+
+
 def non_stream_deadline(timeout_seconds: float) -> float:
     """Return the total deadline for one non-streaming provider call."""
     return max(1.0, float(timeout_seconds)) * NON_STREAM_DEADLINE_FACTOR
@@ -68,4 +79,5 @@ __all__ = [
     "deadline_timeout",
     "is_success_status",
     "non_stream_deadline",
+    "retry_after_seconds",
 ]

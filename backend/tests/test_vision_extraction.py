@@ -119,7 +119,6 @@ def _auxiliary_assignment(row_id: int | None) -> ChatAssignment:
         user_id=1,
         provider_config_id=None,
         aux_provider_config_id=row_id,
-        context_window_tokens=None,
         compaction_threshold_tokens=None,
     )
 

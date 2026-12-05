@@ -3,8 +3,12 @@
 import logging
 from typing import cast
 
-from app.infrastructure.ai.anthropic_client import AnthropicClient
+from app.infrastructure.ai.anthropic_client import (
+    ANTHROPIC_UNKNOWN_MODEL_OUTPUT_TOKENS,
+    AnthropicClient,
+)
 from app.infrastructure.ai.deepseek_client import DeepSeekClient, NullTextGenerator
+from app.infrastructure.ai.model_catalog import chat_output_cap
 from app.infrastructure.config.settings import Settings
 from app.infrastructure.embedding.hashing_embedder import HashingEmbedder
 from app.infrastructure.embedding.http_embedder import (
@@ -152,28 +156,36 @@ class ProviderFactory:
         ):
             return NullTextGenerator()
         if config.provider == "anthropic":
-            # ``max_tokens`` is required by the Messages API, so the row cap (or
-            # the deployment chat cap) is always passed. Base URL, model, key,
-            # version, and effort all come from the resolved configuration.
+            # ``max_tokens`` is required by the Messages API. A chat call sends
+            # the endpoint's explicit cap, else the catalog's maximum output,
+            # else the adapter's documented fallback for an unknown model (a
+            # 400 naming a lower limit is retried once at that limit). Base
+            # URL, model, key, version, and effort come from the configuration.
+            model = config.model or self.settings.anthropic_model
             return AnthropicClient(
                 api_key=config.api_key,
                 base_url=config.base_url or self.settings.anthropic_base_url,
-                model=config.model or self.settings.anthropic_model,
+                model=model,
                 timeout_seconds=self.settings.anthropic_timeout_seconds,
                 max_tokens=self.settings.anthropic_max_tokens,
                 chat_max_tokens=(
-                    config.max_output_tokens or self.settings.chat_agent_max_output_tokens
+                    chat_output_cap(model, config.max_output_tokens)
+                    or ANTHROPIC_UNKNOWN_MODEL_OUTPUT_TOKENS
                 ),
                 reasoning_effort=config.reasoning_effort,
                 anthropic_version=self.settings.anthropic_version,
             )
+        # OpenAI-compatible chat calls send the endpoint's explicit cap, else
+        # the catalog's maximum output (a provider default can be far smaller);
+        # an unknown model omits ``max_tokens`` and gets the provider's limit.
+        model = config.model or self.settings.deepseek_model
         return DeepSeekClient(
             api_key=config.api_key,
             base_url=config.base_url or self.settings.deepseek_base_url,
-            model=config.model or self.settings.deepseek_model,
+            model=model,
             timeout_seconds=self.settings.deepseek_timeout_seconds,
             max_tokens=self.settings.deepseek_max_tokens,
-            chat_max_tokens=self.settings.deepseek_chat_max_tokens,
+            chat_max_tokens=chat_output_cap(model, config.max_output_tokens),
             temperature=self.settings.deepseek_temperature,
             supports_thinking=config.provider == "deepseek",
             reasoning_effort=config.reasoning_effort,

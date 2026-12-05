@@ -192,7 +192,7 @@ the filename caption, stored original, path listing, and search result; its R2
 case exercises the adapter with a fake client and checks missing-object
 translation without network access.
 
-The latest migration is `d2a6f4c8b1e3`. The migrations after `agent_config` on
+The latest migration is `c3f7a9d2e5b8`. The migrations after `agent_config` on
 this branch are:
 
 - `f3c8d5a1b7e2` drops the turn-wide tool-result budget;
@@ -352,11 +352,24 @@ this branch are:
   lets `companion_lore_told.source` record `recall`, and stamps every past
   assistant entry with `data.speaker = {ref, name}` from its conversation's
   frozen companion.
-- `d2a6f4c8b1e3` (current head) creates the pgvector extension, converts
+- `d2a6f4c8b1e3` creates the pgvector extension, converts
   `chunk.embedding` from JSONB to pgvector `vector` (values that are not a
   float32 vector become NULL and are re-embedded), drops the
   `embedding_packed` float32 copy, and adds the trigger-maintained
   `chunk.embedding_half` halfvec copy that vector recall scans first.
+- `c3f7a9d2e5b8` (current head, "one context limit"; it follows
+  `e6b2d9f4a8c1`, and the revisions between `d2a6f4c8b1e3` and it are in
+  `backend/alembic/versions/`) makes the compaction threshold the only context
+  limit. It drops `agent_config.context_window_tokens`,
+  `max_tool_result_chars`, `compaction_prompt`, `compaction_max_output_tokens`,
+  and `agent_max_output_tokens` with their checks (including
+  `compaction_threshold_tokens < context_window_tokens`), and
+  `app_user.chat_context_window_tokens` with its range and order checks. The
+  downgrade restores every column with its former default (context window
+  1,000,000, `max_tool_result_chars` 100,000, the built-in compaction prompt,
+  `compaction_max_output_tokens` 2,600, `agent_max_output_tokens` 64,000) and
+  check, and lowers a stored threshold to 999,000 when needed so the restored
+  threshold-below-window check holds.
 
 Earlier, `e7a1c4b9d2f6` created the singleton `agent_config` table and seeded
 row `1`. The integration suite runs the migration chain on a disposable

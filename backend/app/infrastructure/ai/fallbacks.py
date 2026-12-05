@@ -38,8 +38,12 @@ from app.module.agent.protocol.chat_generator_protocol import (
 )
 from app.module.knowledge.domain.provider_config_domain import ProviderCapability
 from app.module.knowledge.exception.domain_error import (
+    CATEGORY_INVALID_REQUEST,
+    CATEGORY_RATE_LIMITED,
+    ENDPOINT_CATEGORIES,
     AiContextWindowError,
     AiNotConfiguredError,
+    AiOutputLimitError,
     AiProviderError,
     EmbeddingProviderError,
     VisionExtractionError,
@@ -67,11 +71,14 @@ from app.module.web_research.exception.domain_error import (
 
 logger = logging.getLogger(__name__)
 
-# A provider may reject the exact request (bad input or a plan/quota cap) while
-# the next provider in the chain could accept it. Those errors still fail over,
-# but they are expected client-side conditions rather than a system outage, so
-# they never create a persistent root notice.
-_EXPECTED_STATUS_CODES = frozenset({400, 402, 413, 422, 429})
+# A provider may reject the exact request (bad input or a rate limit) while the
+# next provider in the chain could accept it. Those errors still fail over, but
+# they are expected client-side conditions rather than a system outage, so they
+# never create a persistent root notice. An endpoint problem only root can fix
+# (insufficient balance, a bad key, a missing permission, an unknown model)
+# also fails over to the backup endpoint, and it does raise the root notice.
+_EXPECTED_STATUS_CODES = frozenset({400, 413, 422, 429})
+_EXPECTED_CATEGORIES = frozenset({CATEGORY_INVALID_REQUEST, CATEGORY_RATE_LIMITED})
 _EXPECTED_MARKERS = (
     "invalid request",
     "validation",
@@ -133,8 +140,14 @@ def _attempt(name: str, exc: BaseException) -> ProviderAttempt:
 
 def _is_expected_error(exc: BaseException) -> bool:
     """Whether the failure is an input/quota condition, not an outage."""
-    if isinstance(exc, AiNotConfiguredError):
+    if isinstance(exc, (AiNotConfiguredError, AiOutputLimitError)):
         return True
+    if isinstance(exc, AiProviderError):
+        category = exc.category
+        if category in ENDPOINT_CATEGORIES:
+            return False
+        if category in _EXPECTED_CATEGORIES:
+            return True
     if _status_code(exc) in _EXPECTED_STATUS_CODES:
         return True
     lowered = _detail(exc).lower()
@@ -145,7 +158,7 @@ def _is_non_failover_chat_error(exc: BaseException) -> bool:
     """Context and output limits are handled by the agent, not a backup."""
     if isinstance(exc, AiContextWindowError):
         return True
-    if type(exc).__name__ in {"AgentOutputLimitError", "AiOutputLimitError"}:
+    if isinstance(exc, AiOutputLimitError) or type(exc).__name__ == "AgentOutputLimitError":
         return True
     lowered = _detail(exc).lower()
     return any(marker in lowered for marker in _NON_FAILOVER_CHAT_MARKERS)
@@ -215,13 +228,39 @@ class FallbackTextGenerator:
         *,
         reporter: ProviderFailureReporter | None = None,
         log_context: Mapping[str, object] | None = None,
+        labels: Mapping[str, str] | None = None,
     ) -> None:
         self._entries = tuple(entries)
         self._reporter = reporter
         self._log_context = dict(log_context or {})
+        # Entry name -> the endpoint's own label, for an honest error card.
+        self._labels = dict(labels or {})
 
     def _usable(self) -> list[tuple[str, TextGeneratorProtocol]]:
         return _configured_clients(self._entries)
+
+    def _name_failure(
+        self,
+        failures: list[tuple[str, TextGeneratorProtocol, BaseException]],
+    ) -> None:
+        """Mark the raised error with the endpoint that failed and the earlier ones.
+
+        The error a chain raises is the last endpoint's; without this the
+        card would name the primary for a failure of its backup.
+        """
+        name, client, error = failures[-1]
+        if not isinstance(error, AiProviderError):
+            return
+        error.failed_endpoint = self._labels.get(name, name)
+        error.failed_model = str(getattr(client, "model_name", "") or "") or None
+        error.earlier_failures = [
+            (
+                self._labels.get(earlier, earlier),
+                str(getattr(earlier_client, "model_name", "") or "") or None,
+                earlier_error,
+            )
+            for earlier, earlier_client, earlier_error in failures[:-1]
+        ]
 
     @property
     def configured(self) -> bool:
@@ -357,6 +396,7 @@ class FallbackTextGenerator:
         if not entries:
             raise AiNotConfiguredError()
         attempts: list[ProviderAttempt] = []
+        failures: list[tuple[str, TextGeneratorProtocol, BaseException]] = []
         last_error: BaseException | None = None
         for chain_index, name, client in entries:
             emitted = False
@@ -387,11 +427,14 @@ class FallbackTextGenerator:
                     ),
                 )
             except Exception as exc:
+                failures.append((name, client, exc))
                 if _is_non_failover_chat_error(exc):
+                    self._name_failure(failures)
                     raise
                 attempts.append(_attempt(name, exc))
                 last_error = exc
                 if emitted:
+                    self._name_failure(failures)
                     # The caller already received text; a second provider would
                     # duplicate visible output, so the chain stops here.
                     await _report(
@@ -419,6 +462,7 @@ class FallbackTextGenerator:
             exc=last_error,
             attempts=attempts,
         )
+        self._name_failure(failures)
         raise last_error
 
 

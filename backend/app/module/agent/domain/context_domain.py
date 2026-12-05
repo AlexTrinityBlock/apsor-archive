@@ -621,6 +621,11 @@ def _system_content(messages: Sequence[Mapping[str, Any]]) -> str | None:
     return "\n\n".join(parts)
 
 
+def is_failed_assistant(entry: TranscriptEntry) -> bool:
+    """Return whether an assistant entry failed (it is never sent again)."""
+    return _is_failed_assistant(entry)
+
+
 def _is_failed_assistant(entry: TranscriptEntry) -> bool:
     if entry.kind != KIND_ASSISTANT:
         return False
@@ -667,6 +672,7 @@ __all__ = [
     "Speaker",
     "active_start_entry_id",
     "build_context",
+    "is_failed_assistant",
     "prefix_hash",
     "render_tool_result",
     "speakers_labeled",

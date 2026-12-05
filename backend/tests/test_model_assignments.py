@@ -145,7 +145,6 @@ def _payload(
     *,
     primary_backup_id: int | None = None,
     auxiliary_backup_id: int | None = None,
-    window: int | None = None,
     threshold: int | None = None,
 ) -> dict[str, Any]:
     return {
@@ -153,7 +152,6 @@ def _payload(
         "aux_provider_config_id": auxiliary_id,
         "chat_backup_provider_config_id": primary_backup_id,
         "aux_backup_provider_config_id": auxiliary_backup_id,
-        "context_window_tokens": window,
         "compaction_threshold_tokens": threshold,
     }
 
@@ -165,7 +163,7 @@ def _stored_assignment(engine: Engine, user_id: int) -> tuple[Any, ...]:
                 text(
                     "SELECT chat_provider_config_id, aux_provider_config_id, "
                     "chat_backup_provider_config_id, aux_backup_provider_config_id, "
-                    "chat_context_window_tokens, chat_compaction_threshold_tokens "
+                    "chat_compaction_threshold_tokens "
                     "FROM app_user WHERE id = :user_id"
                 ),
                 {"user_id": user_id},
@@ -269,7 +267,7 @@ def test_assignment_uses_the_endpoint_model_and_effort(
     # Both endpoints passed their save-time test; no provider is called again.
     assert probe.calls == []
     assert _stored_assignment(owner_engine, target.user_id) == (
-        primary_id, auxiliary_id, None, None, None, None,
+        primary_id, auxiliary_id, None, None, None,
     )
 
 
@@ -379,9 +377,9 @@ def test_an_unverified_endpoint_is_probed_once_then_stamped(
     assert probe.calls == [(shared_id, "deepseek-flash", "low")]
     assert _verified_at(owner_engine, shared_id) is not None
 
-    again = client.put(url, json=_payload(shared_id, shared_id, window=90_000, threshold=85_000))
+    again = client.put(url, json=_payload(shared_id, shared_id, threshold=85_000))
     assert again.status_code == 200, again.text
-    assert again.json()["chat_context_window_tokens"] == 90_000
+    assert again.json()["chat_compaction_threshold_tokens"] == 85_000
     assert len(probe.calls) == 1
 
 
@@ -410,19 +408,20 @@ def test_failed_probe_of_an_unverified_endpoint_keeps_the_stored_row(
     assert _verified_at(owner_engine, legacy_id) is None
 
 
-def test_budget_order_violation_is_rejected(
+def test_removed_context_window_field_is_rejected(
     client: TestClient,
     user_client_factory: Any,
 ) -> None:
+    """The threshold is the only context limit; a window field is unknown."""
     shared_id = _create_chat_row(client, label="shared")
     target: UserClient = user_client_factory()
 
     response = client.put(
         f"/api/v1/model-assignments/{target.user_id}",
-        json=_payload(shared_id, window=90_000, threshold=90_000),
+        json={**_payload(shared_id), "context_window_tokens": 90_000},
     )
-    assert response.status_code == 422, response.text
-    assert response.json()["error"] == "invalid_model_assignment"
+    assert response.status_code == 400, response.text
+    assert response.json()["error"] == "invalid_request"
 
 
 def test_null_auxiliary_inherits_the_primary_endpoint_and_backup(
@@ -469,7 +468,6 @@ def test_reset_clears_every_assignment_column(
             auxiliary_id,
             primary_backup_id=auxiliary_id,
             auxiliary_backup_id=primary_id,
-            window=120_000,
             threshold=100_000,
         ),
     )
@@ -480,10 +478,10 @@ def test_reset_clears_every_assignment_column(
     body = reset.json()
     assert body["chat_provider_config_id"] is None
     assert body["aux_provider_config_id"] is None
-    assert body["chat_context_window_tokens"] is None
+    assert body["chat_compaction_threshold_tokens"] is None
     assert body["source"] == "unassigned"
     assert body["warnings"] == []
-    assert _stored_assignment(owner_engine, target.user_id) == (None,) * 6
+    assert _stored_assignment(owner_engine, target.user_id) == (None,) * 5
 
 
 def test_deleting_an_endpoint_unassigns_its_slots(
@@ -585,7 +583,6 @@ def _assignment(**values: Any) -> ChatAssignment:
         "user_id": 1,
         "provider_config_id": 7,
         "aux_provider_config_id": None,
-        "context_window_tokens": None,
         "compaction_threshold_tokens": None,
     }
     base.update(values)

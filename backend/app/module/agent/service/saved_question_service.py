@@ -30,7 +30,7 @@ from app.module.agent.schema.saved_question_schema import (
     SavedQuestionReadSchema,
     SavedQuestionUpdateSchema,
 )
-from app.module.agent.service.agent_service import AgentService
+from app.module.agent.service.agent_service import AgentService, answer_entries
 from app.shared.time import utcnow
 
 TITLE_MAX_CHARS = 80
@@ -129,7 +129,10 @@ class SavedQuestionService:
         row = await self.repository.record_ask(
             question_id,
             answer=result.answer,
-            citations=_citations_from(result.assistant_entry),
+            citations=_citations_from(
+                answer_entries([e for e in result.entries if e.kind == "pi.assistant"])
+                or ([result.assistant_entry] if result.assistant_entry else [])
+            ),
             conversation_id=conversation.id,
             run_status=result.run.status,
             error_code=result.error_code,
@@ -150,14 +153,20 @@ def _conversation_title(question: str) -> str:
     return title or "Saved question"
 
 
-def _citations_from(assistant_entry: AgentEntrySchema | None) -> list[str]:
-    """Read citation tokens from the final assistant entry's UI data."""
-    if assistant_entry is None or not isinstance(assistant_entry.data, dict):
-        return []
-    value = assistant_entry.data.get("citations")
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, str)]
+def _citations_from(answer: list[AgentEntrySchema]) -> list[str]:
+    """Read citation tokens from the answer entries' UI data, in order, once each.
+
+    A cut-off answer and its continuation are two entries; both count.
+    """
+    citations: list[str] = []
+    for entry in answer:
+        value = entry.data.get("citations") if isinstance(entry.data, dict) else None
+        if not isinstance(value, list):
+            continue
+        for item in value:
+            if isinstance(item, str) and item not in citations:
+                citations.append(item)
+    return citations
 
 
 def _read_schema(row: SavedQuestionModel) -> SavedQuestionReadSchema:

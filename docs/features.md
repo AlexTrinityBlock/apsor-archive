@@ -34,12 +34,12 @@ result carries its source, chunk number, and time.
 - **The agent has one workspace.** Chat is a three-panel desk: a collapsible
   conversation drawer, the streaming transcript, and a tool inspector with a
   draggable, persisted split. There is no second composer or command palette.
-- **Agent limits are database-backed.** The step and tool caps, parallel width,
-  result budgets, and compaction controls live in one validated `agent_config`
-  row and apply to new runs without a restart. Each account's primary model and
-  context budget are separate assignments: the context window is a real
-  per-account input budget, not model metadata, and the agent enforces it
-  locally instead of failing the turn.
+- **Agent limits are database-backed.** The parallel width, compaction
+  controls, and plot budgets live in one validated `agent_config` row and apply
+  to new runs without a restart. The compaction threshold is the one context
+  limit, with an optional per-account override: nothing is trimmed below it,
+  and a request that still does not fit, or a reply that runs out of output,
+  is recovered by the assistant's own compaction instead of failing the turn.
 - **Chat models are assigned per account.** Root links each account to a saved
   AI endpoint for agent chat and a second one for summaries, memory, ingestion,
   and vision, with an optional backup endpoint for each. An account stores
@@ -253,8 +253,7 @@ prompt cache survives. If the file can no longer be read, or the account
 switches to a model that cannot see images, only the image part becomes a fixed
 text note. Shared-with-me files are never visible to the agent: `read_file`
 reads through the owner's row-level-security session. Images count toward the
-context budget by pixel area (about one token per 750 pixels), and the overflow
-ladder drops tool images, oldest first, before it shortens the current message.
+context estimate by pixel area (about one token per 750 pixels).
 Conversations frozen on an earlier tools version keep their text-only image
 results. The seeded Instructions (`archive-agent-v29`, new conversations
 only) also tell the model not to answer from the first hit: it reads the
@@ -774,8 +773,14 @@ written at conversation creation and frozen into that thread. The four defaults
 are seeded as ordinary rows; Settings lets the root account edit, delete, or
 reorder every row for the whole deployment. The event names are
 `run_start`, `message_start`, `message_delta`, `reasoning_delta`, `message_end`,
-`tool_start`, `tool_end`, `approval_required`, `run_end`, and `error`.
-`reasoning_delta` carries provider reasoning text that arrived before the
+`tool_start`, `tool_end`, `approval_required`, `step_retry`, `step_failed`,
+`run_end`, and `error`. `step_retry` names its `kind` (`reconnect`,
+`compaction`, `tool_retry`, or `continue`) and tells the client whether to
+discard a step's partial output (`discarded`) before an automatic retry;
+`continue` keeps the text. `step_failed` (`entry_id`, `code`, `detail`,
+`provider`, `recovery`) carries the stored error entry of a step the agent
+recovers from, so the live chat equals a reload. `error` carries the redacted
+provider details (see **When a step fails**). `reasoning_delta` carries provider reasoning text that arrived before the
 corresponding answer or tool call and is never merged into `message_delta`. `run_start` reports
 `page_context_entry_id` (or `null`), `page_context_attached`, and `resumed` so
 the client can mark whether a new snapshot was written and whether the stream
@@ -804,23 +809,31 @@ SSE responses set `Cache-Control: no-cache, no-transform` and
 seconds without an event so proxies and tunnels keep a quiet turn open.
 
 Each conversation allows one active run at a time. The defaults allow 6
-parallel tools, 75,000 tokens of active context before auto compaction, and
-100,000 result characters per tool. There is no step cap, tool-call cap, or
-cumulative per-turn token ceiling; a turn ends only on a final answer, a user
-cancellation, or a provider failure. The effective context window is the
-deployment default (1,000,000) unless the
-account assigns its own budget; it is the real outbound input budget enforced by
-the local overflow ladder, and the compaction threshold must stay below it. The
-budget estimate weights CJK characters at roughly 1.6 characters per token while
-ASCII text keeps the model catalog ratio, and the largest successful
-provider-reported `prompt_tokens` in the current context segment is used as a
-floor. `context_window_used_estimated_tokens` in the provider-only status block is therefore
-conservative, not a provider-exact token count. Each
-result is clipped independently at that per-result cap with a visible
-`<truncated />` element (the XML stays well-formed); there is no turn-wide result budget or second summarization
-call. A 100,000-character cap spans roughly twenty-five chunks of the 4,000-character `legacy` profile.
-These are runtime settings, not code constants; see **Agent runtime settings**
-above. Eligible tool calls start together and execute through `asyncio.gather`
+parallel tools and 75,000 tokens of active context before compaction. There is
+no step cap, tool-call cap, or cumulative per-turn token ceiling; a turn ends
+only on a final answer, a user cancellation, or a provider failure that its
+recovery could not fix. The compaction threshold (the deployment default unless
+the account assigns its own) is the one context limit; nothing is trimmed below
+it. The context estimate weights CJK characters at roughly 1.6 characters per
+token while ASCII text keeps the model catalog ratio, and the largest
+successful provider-reported `prompt_tokens` in the current context segment is
+used as a floor. `context_window_used_estimated_tokens` in the provider-only
+status block is therefore conservative, not a provider-exact token count; its
+`context_window_limit_tokens` is the model's context window from the model
+catalog and is absent for an unknown model. One tool result may use at most a
+quarter of the threshold, converted with the model's characters per token (at
+least 4,000 characters, but never more than a quarter of the threshold). The
+calls of a parallel batch split it evenly, each keeping at least the
+4,000-character floor but never more than the one-result cap; calls that run
+one at a time (parallel tools off, and the compaction turn) are not split and
+each gets the full cap. With parallel tools on, the status block also states
+`parallel_tool_results_text_max_chars_total`, the total one parallel batch
+shares. A longer result
+is clipped with a visible `<truncated />` element (the XML stays well-formed).
+This cap is derived, not a setting, and there is no turn-wide result budget or
+second summarization call.
+The other limits are runtime settings, not code constants; see **Agent runtime
+settings** in the configuration guide. Eligible tool calls start together and execute through `asyncio.gather`
 when parallel tools are enabled. Result persistence and `tool_end` order follow
 assistant call order, not completion order. When parallel tools are disabled,
 execution is sequential and the events report `parallel=false`.
@@ -831,11 +844,66 @@ failed/cancelled assistant answer, a trailing hard-limit tool result
 (`step_limit`, `token_limit`, `tool_call_limit`, or
 `tool_result_budget_exhausted`), or the last stream failed before an assistant
 entry was recorded. Retry starts a new run for the same user entry; the UI does
-not append a second message and disables the action while a stream is active. A
-retry can still be rejected by the provider if even the overflow ladder cannot
-fit the request. The endpoint returns `409 agent_run_not_retryable` when the latest run
+not append a second message and disables the action while a stream is active.
+The endpoint returns `409 agent_run_not_retryable` when the latest run
 is completed or otherwise not failed/cancelled; the UI refetches the transcript
 after that error so a stale Retry action disappears.
+
+#### When a step fails
+
+A chat call never gets an output limit below the model's own: it sends the
+endpoint's `max_output_tokens` when set, otherwise the model catalog's maximum
+output (an unknown model leaves the limit to the provider). A failure is told
+honestly, with a plain headline and a collapsible **Details** block (provider,
+HTTP status, error code and type, the provider's message with keys and tokens
+redacted, request id, endpoint, model, attempt), in English, Traditional
+Chinese, and Simplified Chinese. When a backup endpoint also failed, the error
+names the backup, the endpoint that really failed, and the details list the
+earlier endpoints' failures. A headline mentions the number of tries only when
+the call was retried.
+
+- **A temporary provider problem** (rate limited, overloaded, server error,
+  timeout, network error, or a DeepSeek reply that thought but then finished
+  with no answer) is retried up to three times, one second apart, or
+  after the provider's own `Retry-After` when it is five seconds or less. If
+  part of the reply had already streamed, the chat clears it and shows that it
+  is retrying; the retried request tells the assistant what went wrong. After
+  the last retry the run stops with the problem's headline.
+- **A problem only root can fix** (insufficient balance, a rejected key, a
+  missing permission, an unknown model) or a rejected request is not retried;
+  the headline says who can fix it. The slot's backup endpoint, when set, is
+  still tried first.
+- **A request that is too long for the model, or a reply that ran out of
+  output** (the thinking used the whole output budget and left no answer and
+  no tool call) gets one recovery. The chat shows the error entry first; then
+  the assistant writes its own handoff note, as at the compaction threshold,
+  seeing the provider's error and, for a cut-off reply, its unfinished
+  thinking; then the same run retries the step on the compacted context. The
+  note is never requested on the context the provider rejected: the copy sent
+  out is shortened first (longest tool results first, keeping head and tail),
+  and the stored chat never changes. The retried step is told that carried
+  tool results may be shortened (a note marks each cut; the stored result is
+  whole). If the step fails the same way again, the
+  run stops with the honest warning. There is no model escalation for these.
+  With automatic compaction off, it stops at once.
+- **An answer cut off in the middle of its text** is kept as it is and marked
+  as cut off, never shown as complete. The run continues it once, and the chat
+  keeps the text. The continuation stores `data.continued_from_entry_id` (the
+  cut-off entry's id), and the chat marks the cut-off answer "continued below"
+  only when a later entry names it there. The JSON turn result's `answer`, and
+  a saved question's answer and citations, join the cut-off answer and its
+  continuation. A second cut-off answer is kept, marked, and ends the run.
+- **A tool call cut off inside its arguments** (for example a very long file
+  write) does not run and is not compacted. The chat shows the error entry and
+  the step is retried once with advice for that tool: `text_edit` writes a
+  large file in parts (create it with the first part, then add each next part
+  by replacing a short unique tail of the file), and `render_plot` draws 50–100
+  points. A second cut-off stops the run.
+
+After a recovered or final provider failure, the chat also keeps a permanent
+notice with the category, endpoint, model, status, provider code, redacted
+message, and what happened next (compaction, retry, or stopped). The
+assistant sees it in every later request, also after a compaction.
 
 #### Human approval for `save_memory`
 
@@ -1102,6 +1170,24 @@ keeps ids, names, numbers, and quotes exactly. A longer note is never cut from
 the tail (see below); the request log and the latest request are still copied
 by code.
 
+The same compaction turn also recovers a step the provider rejected as too
+long, or one that ran out of output (see **When a step fails**). The error
+entry comes first, the request then carries the provider's error in a
+`<provider_error>` block and, for an output limit, the step's cut-off thinking
+in an `<unfinished_thinking>` block, and the turn's own steps and tool results
+follow the boundary so the retried step can continue from them; its retry
+notice says that carried tool results may be shortened (a note marks each cut;
+the stored result is whole). The request is never sent on the context the
+provider rejected. Fitting counts only what a request really sends: the active
+segment from the newest compaction boundary on, without failed assistant
+replies; earlier segments are never counted or shortened. That outbound copy
+is shortened to the threshold, and after a context rejection to at most three
+quarters of the part the rejected request sent (longest tool results first,
+head and tail kept with a note); the unfinished thinking is trimmed to fit, and
+the carried steps and results are shortened to what remains below the
+compaction trigger. Stored entries never change.
+
+
 If the reply is not a usable note (empty, cut off at the output limit,
 withheld by a content filter, refused, or ended by a provider error), the
 request is repeated once. If that fails too, or the turn is out of time (300
@@ -1115,11 +1201,10 @@ replies are never sent to the model again, and the card shows it as stopped. Not
 before a failure are kept. Older entries written by the former auxiliary-model
 summarizer (`summary_source = "auxiliary_model"`) stay readable and
 searchable, and render as before.
-The deterministic summary is bounded by `compaction_max_output_tokens` (2,600
-by default) and rendered from the root-editable `compaction_prompt`, which
-must contain `{max_output_tokens}`. The overflow ladder can also build an
-ephemeral, deterministic compaction for one outbound request without
-appending a boundary.
+The code-built fallback summary is bounded by its share of the compaction
+budget (10,000 characters by default); there is no separate template or output
+setting for it. When the compaction was a recovery from an output limit, the
+fallback boundary also quotes the unfinished thinking.
 
 This starts a new KV-cache lineage. The system prompt and tool snapshot stay
 frozen, and the old transcript remains readable in `/chat` and the dock.
@@ -1523,7 +1608,7 @@ avatar and fall back to initials.
 
 Each card also summarizes the account's model assignment. Root opens **Model**
 next to the token quotas to pick the primary and auxiliary AI endpoints (listed
-by name) and the optional context budget, or to reset the assignment. The
+by name) and the optional compaction threshold, or to reset the assignment. The
 dialog has only endpoint pickers: it shows each chosen endpoint's model and
 reasoning effort read-only, and changing either means editing the endpoint,
 which every account assigned to it follows. The auxiliary slot may stay **Same

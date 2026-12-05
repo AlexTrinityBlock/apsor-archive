@@ -17,7 +17,6 @@ from app.module.agent.exception.domain_error import (
     AgentError,
     AgentForkEntryInvalidError,
     AgentHistoryMessageNotFoundError,
-    AgentInvalidCompactionPromptError,
     AgentInvalidEntryError,
     AgentInvalidSystemPromptError,
     AgentNotConfiguredError,
@@ -84,11 +83,6 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(AgentNotConfiguredError, 503, "agent_not_configured")
     ExceptionRegistry.register(ModelNotAssignedError, 409, "model_not_assigned")
     ExceptionRegistry.register(ProviderInactiveError, 409, "provider_inactive")
-    ExceptionRegistry.register(
-        AgentInvalidCompactionPromptError,
-        422,
-        "compaction_prompt_invalid",
-    )
     ExceptionRegistry.register(
         AgentUsageLimitExceededError,
         429,

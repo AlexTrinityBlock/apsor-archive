@@ -102,7 +102,6 @@ def _assignment(**overrides: Any) -> ChatAssignment:
         "user_id": 42,
         "provider_config_id": 1,
         "aux_provider_config_id": None,
-        "context_window_tokens": None,
         "compaction_threshold_tokens": None,
     }
     values.update(overrides)

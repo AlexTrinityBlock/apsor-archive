@@ -208,6 +208,13 @@ function persistedToolItem(
   };
 }
 
+/** The provider's own, redacted error stored on a failed step, if any. */
+function storedProvider(entry: AgentEntrySchema): JsonRecord | null {
+  const error = isRecord(entry.data) ? entry.data.error : null;
+  const provider = isRecord(error) ? error.provider : null;
+  return isRecord(provider) ? provider : null;
+}
+
 function assistantTraceItem(
   entry: AgentEntrySchema,
   step: number,
@@ -223,7 +230,9 @@ function assistantTraceItem(
     step,
     status: error ? "error" : (meta.finishReason ?? "recorded"),
     arguments: null,
-    data: error ? { code: error.code, detail: error.detail } : null,
+    data: error
+      ? { code: error.code, detail: error.detail, provider: storedProvider(entry) }
+      : null,
     durationMs: null,
     errorCode: error?.code ?? null,
     detail: errorMeta(meta),
@@ -395,7 +404,11 @@ function liveItems(stream: ChatStreamView | null): TraceItem[] {
       step: null,
       status: "error",
       arguments: null,
-      data: { code: stream.error.code, detail: stream.error.detail },
+      data: {
+        code: stream.error.code,
+        detail: stream.error.detail,
+        provider: stream.error.provider ?? null,
+      },
       durationMs: null,
       errorCode: stream.error.code,
       detail: stream.error.detail,
