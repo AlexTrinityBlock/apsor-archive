@@ -1,0 +1,76 @@
+.mcp-lan {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: var(--content-max-form);
+}
+
+.mcp-lan__intro,
+.mcp-lan__empty {
+  margin: 0;
+  color: var(--body);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.mcp-lan__empty {
+  color: var(--mono-muted);
+}
+
+.mcp-lan__form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+
+.mcp-lan__form > button {
+  min-height: 40px;
+}
+
+.mcp-lan__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 0.7px solid var(--mono-grid);
+  border-radius: var(--radius-sm);
+}
+
+.mcp-lan__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+}
+
+.mcp-lan__item + .mcp-lan__item {
+  border-top: 0.7px solid var(--mono-grid);
+}
+
+.mcp-lan__copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.mcp-lan__copy code {
+  color: var(--mono-ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.mcp-lan__note,
+.mcp-lan__copy time {
+  color: var(--mono-muted);
+  font-size: 12px;
+}
+
+@media (max-width: 600px) {
+  .mcp-lan__form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

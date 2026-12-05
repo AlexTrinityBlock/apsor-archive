@@ -1114,6 +1114,7 @@
               "pi.system",
               "pi.reset",
               "pi.compaction",
+              "pi.full-summary",
               "ui.notice"
             ],
             "title": "Kind",
@@ -1179,6 +1180,28 @@
       "AgentHistoryMessageSchema": {
         "description": "One cited past message, deliberately without its neighbours.\n\nThe browser needs only enough context to label a ``[history:id]`` citation\nand link to the source conversation. It never receives a transcript window\nfrom this endpoint.",
         "properties": {
+          "compaction_entry_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compaction Entry Id"
+          },
+          "complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Complete"
+          },
           "content": {
             "title": "Content",
             "type": "string"
@@ -1200,6 +1223,57 @@
             "title": "Entry Id",
             "type": "integer"
           },
+          "full_summary_part_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Full Summary Part Ids",
+            "type": "array"
+          },
+          "next_part_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Part Id"
+          },
+          "part": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
+          "previous_part_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Part Id"
+          },
           "role": {
             "enum": [
               "user",
@@ -1208,6 +1282,21 @@
             ],
             "title": "Role",
             "type": "string"
+          },
+          "summary_view": {
+            "anyOf": [
+              {
+                "enum": [
+                  "display_summary",
+                  "full_summary"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary View"
           }
         },
         "required": [
@@ -1567,6 +1656,12 @@
             "title": "Compaction Budget Chars",
             "type": "integer"
           },
+          "compaction_display_summary_chars": {
+            "maximum": 40000.0,
+            "minimum": 2000.0,
+            "title": "Compaction Display Summary Chars",
+            "type": "integer"
+          },
           "compaction_last_user_percent": {
             "maximum": 70.0,
             "minimum": 10.0,
@@ -1654,6 +1749,7 @@
           "max_page_context_chars",
           "compaction_budget_chars",
           "compaction_last_user_percent",
+          "compaction_display_summary_chars",
           "compaction_prompt",
           "compaction_max_output_tokens",
           "model_escalation_enabled",
@@ -1702,6 +1798,12 @@
             "title": "Compaction Budget Chars",
             "type": "integer"
           },
+          "compaction_display_summary_chars": {
+            "maximum": 40000.0,
+            "minimum": 2000.0,
+            "title": "Compaction Display Summary Chars",
+            "type": "integer"
+          },
           "compaction_last_user_percent": {
             "maximum": 70.0,
             "minimum": 10.0,
@@ -1789,6 +1891,7 @@
           "max_page_context_chars",
           "compaction_budget_chars",
           "compaction_last_user_percent",
+          "compaction_display_summary_chars",
           "compaction_prompt",
           "compaction_max_output_tokens",
           "model_escalation_enabled",
@@ -7579,6 +7682,68 @@
         "title": "ListResponseSchema[FrequentlyUsedPromptReadSchema]",
         "type": "object"
       },
+      "ListResponseSchema_McpLanHostSchema_": {
+        "properties": {
+          "items_per_page": {
+            "title": "Items Per Page",
+            "type": "integer"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/McpLanHostSchema"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "start_index": {
+            "title": "Start Index",
+            "type": "integer"
+          },
+          "total_results": {
+            "title": "Total Results",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_results",
+          "start_index",
+          "items_per_page",
+          "resources"
+        ],
+        "title": "ListResponseSchema[McpLanHostSchema]",
+        "type": "object"
+      },
+      "ListResponseSchema_McpServerSchema_": {
+        "properties": {
+          "items_per_page": {
+            "title": "Items Per Page",
+            "type": "integer"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/McpServerSchema"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "start_index": {
+            "title": "Start Index",
+            "type": "integer"
+          },
+          "total_results": {
+            "title": "Total Results",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_results",
+          "start_index",
+          "items_per_page",
+          "resources"
+        ],
+        "title": "ListResponseSchema[McpServerSchema]",
+        "type": "object"
+      },
       "ListResponseSchema_MemorySchema_": {
         "properties": {
           "items_per_page": {
@@ -7693,6 +7858,1089 @@
           "password"
         ],
         "title": "LoginSchema",
+        "type": "object"
+      },
+      "McpConfigParseRequestSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "config_json": {
+            "maxLength": 65536,
+            "title": "Config Json",
+            "type": "string"
+          }
+        },
+        "required": [
+          "config_json"
+        ],
+        "title": "McpConfigParseRequestSchema",
+        "type": "object"
+      },
+      "McpConfigParseSchema": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/McpParsedEntrySchema"
+            },
+            "title": "Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "McpConfigParseSchema",
+        "type": "object"
+      },
+      "McpConnectionInputSchema": {
+        "additionalProperties": false,
+        "description": "A server as the form or a pasted configuration describes it.\n\nWith ``config_json`` the backend parses the configuration itself (the\nclient's preview is never trusted): ``config_entry`` picks the server,\n``placeholder_values`` fills placeholder headers by header name, and\nlocal command (stdio), SSE, and WebSocket entries are refused.",
+        "properties": {
+          "api_key_header": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key Header"
+          },
+          "auth_kind": {
+            "default": "none",
+            "enum": [
+              "none",
+              "bearer",
+              "api_key_header",
+              "custom"
+            ],
+            "title": "Auth Kind",
+            "type": "string"
+          },
+          "config_entry": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Entry"
+          },
+          "config_json": {
+            "anyOf": [
+              {
+                "maxLength": 65536,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Json"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "headers": {
+            "items": {
+              "$ref": "#/components/schemas/McpHeaderInputSchema"
+            },
+            "maxItems": 16,
+            "title": "Headers",
+            "type": "array"
+          },
+          "placeholder_values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 16,
+            "title": "Placeholder Values",
+            "type": "object"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "McpConnectionInputSchema",
+        "type": "object"
+      },
+      "McpHeaderInputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "default": "",
+            "maxLength": 4096,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "McpHeaderInputSchema",
+        "type": "object"
+      },
+      "McpLanHostCreateSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "pattern": {
+            "maxLength": 253,
+            "minLength": 1,
+            "title": "Pattern",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "title": "McpLanHostCreateSchema",
+        "type": "object"
+      },
+      "McpLanHostSchema": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "pattern": {
+            "title": "Pattern",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "pattern",
+          "note",
+          "created_at"
+        ],
+        "title": "McpLanHostSchema",
+        "type": "object"
+      },
+      "McpParsedEntrySchema": {
+        "properties": {
+          "header_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Header Names",
+            "type": "array"
+          },
+          "ignored_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ignored Keys",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "placeholder_headers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Placeholder Headers",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "stdio",
+              "sse",
+              "ws",
+              "unsupported",
+              "missing_url"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "name",
+          "status",
+          "url",
+          "header_names",
+          "placeholder_headers",
+          "ignored_keys"
+        ],
+        "title": "McpParsedEntrySchema",
+        "type": "object"
+      },
+      "McpServerDetailSchema": {
+        "properties": {
+          "ask_before_changes": {
+            "title": "Ask Before Changes",
+            "type": "boolean"
+          },
+          "auth_kind": {
+            "enum": [
+              "none",
+              "bearer",
+              "api_key_header",
+              "custom"
+            ],
+            "title": "Auth Kind",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "display_url": {
+            "title": "Display Url",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "header_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Header Names",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
+          },
+          "key_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Hint"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "last_test_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Test Status"
+          },
+          "last_tested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Tested At"
+          },
+          "pending_count": {
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "protocol_era": {
+            "enum": [
+              "modern",
+              "legacy"
+            ],
+            "title": "Protocol Era",
+            "type": "string"
+          },
+          "protocol_version": {
+            "title": "Protocol Version",
+            "type": "string"
+          },
+          "server_info": {
+            "additionalProperties": true,
+            "title": "Server Info",
+            "type": "object"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "tool_count": {
+            "title": "Tool Count",
+            "type": "integer"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/McpToolSchema"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "tools_refreshed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Refreshed At"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "display_name",
+          "url",
+          "display_url",
+          "auth_kind",
+          "header_names",
+          "key_hint",
+          "enabled",
+          "ask_before_changes",
+          "protocol_era",
+          "protocol_version",
+          "server_info",
+          "last_tested_at",
+          "last_test_status",
+          "last_error_code",
+          "tools_refreshed_at",
+          "tool_count",
+          "pending_count",
+          "created_at",
+          "updated_at",
+          "instructions",
+          "tools"
+        ],
+        "title": "McpServerDetailSchema",
+        "type": "object"
+      },
+      "McpServerPatchSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "ask_before_changes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ask Before Changes"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          }
+        },
+        "title": "McpServerPatchSchema",
+        "type": "object"
+      },
+      "McpServerSchema": {
+        "properties": {
+          "ask_before_changes": {
+            "title": "Ask Before Changes",
+            "type": "boolean"
+          },
+          "auth_kind": {
+            "enum": [
+              "none",
+              "bearer",
+              "api_key_header",
+              "custom"
+            ],
+            "title": "Auth Kind",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "display_url": {
+            "title": "Display Url",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "header_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Header Names",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "key_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Hint"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "last_test_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Test Status"
+          },
+          "last_tested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Tested At"
+          },
+          "pending_count": {
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "protocol_era": {
+            "enum": [
+              "modern",
+              "legacy"
+            ],
+            "title": "Protocol Era",
+            "type": "string"
+          },
+          "protocol_version": {
+            "title": "Protocol Version",
+            "type": "string"
+          },
+          "server_info": {
+            "additionalProperties": true,
+            "title": "Server Info",
+            "type": "object"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "tool_count": {
+            "title": "Tool Count",
+            "type": "integer"
+          },
+          "tools_refreshed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Refreshed At"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "display_name",
+          "url",
+          "display_url",
+          "auth_kind",
+          "header_names",
+          "key_hint",
+          "enabled",
+          "ask_before_changes",
+          "protocol_era",
+          "protocol_version",
+          "server_info",
+          "last_tested_at",
+          "last_test_status",
+          "last_error_code",
+          "tools_refreshed_at",
+          "tool_count",
+          "pending_count",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "McpServerSchema",
+        "type": "object"
+      },
+      "McpTestRequestSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "api_key_header": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key Header"
+          },
+          "auth_kind": {
+            "default": "none",
+            "enum": [
+              "none",
+              "bearer",
+              "api_key_header",
+              "custom"
+            ],
+            "title": "Auth Kind",
+            "type": "string"
+          },
+          "config_entry": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Entry"
+          },
+          "config_json": {
+            "anyOf": [
+              {
+                "maxLength": 65536,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Json"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "headers": {
+            "items": {
+              "$ref": "#/components/schemas/McpHeaderInputSchema"
+            },
+            "maxItems": 16,
+            "title": "Headers",
+            "type": "array"
+          },
+          "placeholder_values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 16,
+            "title": "Placeholder Values",
+            "type": "object"
+          },
+          "server_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Id"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "McpTestRequestSchema",
+        "type": "object"
+      },
+      "McpTestResultSchema": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "display_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Url"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "protocol_era": {
+            "anyOf": [
+              {
+                "enum": [
+                  "modern",
+                  "legacy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol Era"
+          },
+          "protocol_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol Version"
+          },
+          "server_info": {
+            "additionalProperties": true,
+            "title": "Server Info",
+            "type": "object"
+          },
+          "skipped_tools": {
+            "default": 0,
+            "title": "Skipped Tools",
+            "type": "integer"
+          },
+          "tool_count": {
+            "default": 0,
+            "title": "Tool Count",
+            "type": "integer"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/McpTestToolSchema"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "truncated_tools": {
+            "default": false,
+            "title": "Truncated Tools",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "McpTestResultSchema",
+        "type": "object"
+      },
+      "McpTestToolSchema": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "destructive": {
+            "title": "Destructive",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "read_only": {
+            "title": "Read Only",
+            "type": "boolean"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "description",
+          "read_only",
+          "destructive"
+        ],
+        "title": "McpTestToolSchema",
+        "type": "object"
+      },
+      "McpToolApprovalSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Names"
+          }
+        },
+        "title": "McpToolApprovalSchema",
+        "type": "object"
+      },
+      "McpToolPermissionSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "permission": {
+            "enum": [
+              "allow",
+              "ask",
+              "off"
+            ],
+            "title": "Permission",
+            "type": "string"
+          }
+        },
+        "required": [
+          "permission"
+        ],
+        "title": "McpToolPermissionSchema",
+        "type": "object"
+      },
+      "McpToolSchema": {
+        "properties": {
+          "allow_available": {
+            "title": "Allow Available",
+            "type": "boolean"
+          },
+          "annotations": {
+            "additionalProperties": true,
+            "title": "Annotations",
+            "type": "object"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "destructive": {
+            "title": "Destructive",
+            "type": "boolean"
+          },
+          "effective_permission": {
+            "enum": [
+              "allow",
+              "ask",
+              "off"
+            ],
+            "title": "Effective Permission",
+            "type": "string"
+          },
+          "input_schema": {
+            "additionalProperties": true,
+            "title": "Input Schema",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "permission": {
+            "enum": [
+              "allow",
+              "ask",
+              "off"
+            ],
+            "title": "Permission",
+            "type": "string"
+          },
+          "read_only": {
+            "title": "Read Only",
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "pending"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "description",
+          "input_schema",
+          "annotations",
+          "read_only",
+          "destructive",
+          "permission",
+          "effective_permission",
+          "allow_available",
+          "state"
+        ],
+        "title": "McpToolSchema",
         "type": "object"
       },
       "MemoryCreateSchema": {
@@ -14526,6 +15774,102 @@
         ]
       }
     },
+    "/api/v1/admin/mcp/lan-hosts": {
+      "get": {
+        "operationId": "listMcpLanHosts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponseSchema_McpLanHostSchema_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Mcp Lan Hosts",
+        "tags": [
+          "mcp"
+        ]
+      },
+      "post": {
+        "description": "Allow MCP servers on one local host name, address, or private network.",
+        "operationId": "createMcpLanHost",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpLanHostCreateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpLanHostSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Mcp Lan Host",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/api/v1/admin/mcp/lan-hosts/{host_id}": {
+      "delete": {
+        "operationId": "deleteMcpLanHost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "host_id",
+            "required": true,
+            "schema": {
+              "title": "Host Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Mcp Lan Host",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
     "/api/v1/agent/approvals/{approval_id}/approve": {
       "post": {
         "description": "Execute the approved write once and resume the waiting run.",
@@ -15653,7 +16997,7 @@
     },
     "/api/v1/agent/history/{entry_id}": {
       "get": {
-        "description": "Return one message or compaction summary for a ``[history:id]`` citation.\n\nMissing, deleted, and another account's entries all use the same 404\ncontract, and the endpoint deliberately returns no neighbouring messages.",
+        "description": "Return one message or compaction summary for a ``[history:id]`` citation.\n\nA compaction carries its view (display summary or full-summary part) and,\nfor a part, its position and the ids of the parts around it.\n\nMissing, deleted, and another account's entries all use the same 404\ncontract, and the endpoint deliberately returns no neighbouring messages.",
         "operationId": "getAgentHistoryMessage",
         "parameters": [
           {
@@ -18835,6 +20179,488 @@
         "summary": "Get Health",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/api/v1/mcp/config/parse": {
+      "post": {
+        "description": "Read a pasted ``.mcp.json`` without connecting or executing anything.",
+        "operationId": "parseMcpConfig",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpConfigParseRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpConfigParseSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Parse Mcp Config",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/api/v1/mcp/servers": {
+      "get": {
+        "description": "List the acting account's MCP servers.",
+        "operationId": "listMcpServers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponseSchema_McpServerSchema_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Mcp Servers",
+        "tags": [
+          "mcp"
+        ]
+      },
+      "post": {
+        "description": "Test the connection server-side and save it only when it passes.",
+        "operationId": "createMcpServer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpConnectionInputSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServerDetailSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Mcp Server",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/api/v1/mcp/servers/test": {
+      "post": {
+        "description": "Connect, finish the MCP handshake, and list tools without saving.",
+        "operationId": "testMcpConnection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpTestRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpTestResultSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Mcp Connection",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/api/v1/mcp/servers/{server_id}": {
+      "delete": {
+        "description": "Delete a server, its tools, and its stored keys.",
+        "operationId": "deleteMcpServer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "title": "Server Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Mcp Server",
+        "tags": [
+          "mcp"
+        ]
+      },
+      "get": {
+        "operationId": "getMcpServer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "title": "Server Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServerDetailSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Mcp Server",
+        "tags": [
+          "mcp"
+        ]
+      },
+      "patch": {
+        "description": "Rename, enable or disable, or change \"ask before tools that change things\".",
+        "operationId": "patchMcpServer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "title": "Server Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpServerPatchSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServerDetailSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Mcp Server",
+        "tags": [
+          "mcp"
+        ]
+      },
+      "put": {
+        "description": "Replace the connection; it is tested again and saved only when it passes.",
+        "operationId": "updateMcpServer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "title": "Server Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpConnectionInputSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServerDetailSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Mcp Server",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/api/v1/mcp/servers/{server_id}/refresh": {
+      "post": {
+        "description": "Test a saved server again and reload its tools; changed tools need review.",
+        "operationId": "refreshMcpServer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "title": "Server Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServerDetailSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Mcp Server",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/api/v1/mcp/servers/{server_id}/tools/approve": {
+      "post": {
+        "description": "Approve new or changed tool definitions so the assistant may use them.",
+        "operationId": "approveMcpTools",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "title": "Server Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpToolApprovalSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServerDetailSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Mcp Tools",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/api/v1/mcp/servers/{server_id}/tools/{tool_name}/permission": {
+      "put": {
+        "description": "Set one tool to Allow, Ask, or Off.",
+        "operationId": "setMcpToolPermission",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "title": "Server Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tool_name",
+            "required": true,
+            "schema": {
+              "title": "Tool Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpToolPermissionSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServerDetailSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Mcp Tool Permission",
+        "tags": [
+          "mcp"
         ]
       }
     },

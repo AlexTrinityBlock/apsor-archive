@@ -7,6 +7,7 @@ import { settings as enSettings } from "./en/settings";
 import { systemPrompt as enSystemPrompt } from "./en/systemPrompt";
 import { companion as enCompanion } from "./en/companion";
 import { companionAdmin as enCompanionAdmin } from "./en/companionAdmin";
+import { mcp as enMcp } from "./en/mcp";
 
 import { core as zhTwCore } from "./zh-TW/core";
 import { chat as zhTwChat } from "./zh-TW/chat";
@@ -17,6 +18,7 @@ import { settings as zhTwSettings } from "./zh-TW/settings";
 import { systemPrompt as zhTwSystemPrompt } from "./zh-TW/systemPrompt";
 import { companion as zhTwCompanion } from "./zh-TW/companion";
 import { companionAdmin as zhTwCompanionAdmin } from "./zh-TW/companionAdmin";
+import { mcp as zhTwMcp } from "./zh-TW/mcp";
 
 import { core as zhCnCore } from "./zh-CN/core";
 import { chat as zhCnChat } from "./zh-CN/chat";
@@ -27,6 +29,7 @@ import { settings as zhCnSettings } from "./zh-CN/settings";
 import { systemPrompt as zhCnSystemPrompt } from "./zh-CN/systemPrompt";
 import { companion as zhCnCompanion } from "./zh-CN/companion";
 import { companionAdmin as zhCnCompanionAdmin } from "./zh-CN/companionAdmin";
+import { mcp as zhCnMcp } from "./zh-CN/mcp";
 
 /** The locales the archive interface can render. */
 export const LOCALES = ["en", "zh-TW", "zh-CN"] as const;
@@ -48,6 +51,7 @@ export interface TranslationDictionary {
   readonly systemPrompt: typeof enSystemPrompt;
   readonly companion: typeof enCompanion;
   readonly companionAdmin: typeof enCompanionAdmin;
+  readonly mcp: typeof enMcp;
 }
 
 /** Namespaces are separate files so surface agents can fill them independently. */
@@ -64,6 +68,7 @@ export const NAMESPACES = [
   "systemPrompt",
   "companion",
   "companionAdmin",
+  "mcp",
 ] as const satisfies readonly Namespace[];
 
 /**
@@ -82,6 +87,7 @@ export const dictionaries = {
     systemPrompt: enSystemPrompt,
     companion: enCompanion,
     companionAdmin: enCompanionAdmin,
+    mcp: enMcp,
   },
   "zh-TW": {
     core: zhTwCore,
@@ -93,6 +99,7 @@ export const dictionaries = {
     systemPrompt: zhTwSystemPrompt,
     companion: zhTwCompanion,
     companionAdmin: zhTwCompanionAdmin,
+    mcp: zhTwMcp,
   },
   "zh-CN": {
     core: zhCnCore,
@@ -104,6 +111,7 @@ export const dictionaries = {
     systemPrompt: zhCnSystemPrompt,
     companion: zhCnCompanion,
     companionAdmin: zhCnCompanionAdmin,
+    mcp: zhCnMcp,
   },
 } satisfies Record<Locale, Record<Namespace, unknown>>;
 

@@ -536,8 +536,8 @@ The tables are:
 
 - `agent_conversation` — transcript scope, provider/model identity, and metadata.
 - `agent_entry` — immutable `pi.user`, `pi.assistant`, `pi.tool-result`,
-  `pi.page-context`, `pi.system`, `pi.reset`, `pi.compaction`, and `ui.notice`
-  entries. `model` is the canonical provider message text; linked temporary
+  `pi.page-context`, `pi.system`, `pi.reset`, `pi.compaction`, `pi.full-summary`,
+  and `ui.notice` entries. `model` is the canonical provider message text; linked temporary
   images are materialized as `image_url` parts at provider-call time, and `data`
   is UI/diagnostics only.
 - `agent_run` — durable state for one submission (`request_id`, status, abort,
@@ -567,13 +567,47 @@ auxiliary model is windowed like a message (the copied request log and the
 verbatim latest request are not, because the user messages they copy are
 already indexed; a deterministic fallback summary is not either). A
 `search_knowledge` hit, a `history_message` grep match, and a `history_message`
-read of one carry `role="compaction"`, `view="compaction_summary"`, the
+read of one carry `role="compaction"`, `view="display_summary"`
+(`view="compaction_summary"` before `compaction-summary-v3`), the
 conversation id, and `covers="first-last"` (the entry ids it summarizes), plus
 one `<compaction_hint>` that tells the agent the item is a summary, not a
 verbatim message, and how to open the original messages. Neighbours stay
 user and assistant messages, the `[history:id]` endpoint returns the summary
 with `role: "compaction"`, and the indexer backfills existing model-written
 compactions on its next start. No schema change is involved.
+
+When the model's summary is longer than the display-summary target
+(`compaction_display_summary_chars`, 2,000–40,000, default 15,000), nothing is
+cut from its tail. From `compaction-summary-v3` the summariser is told the
+target, asked to fit everything within it with Goal and completion criteria,
+Decisions and constraints, Open questions, and Next steps complete, and told
+that anything beyond it is kept only in the full summary, so the most
+important results come first. The target is soft: the provider output cap and
+a marked hard clip come from a separate runaway ceiling (four times the
+target, at most 60,000 characters). A longer answer is stored whole as the
+**full summary**, split on heading and bullet boundaries (never inside a
+citation) into `pi.full-summary` entries of at most 16,000 characters (or the
+target, when smaller). The parts are written in the same transaction just
+before the compaction, with reserved ids, so no entry is rewritten later;
+their `model` is empty, so they never join a provider context. Each part's
+text starts with a header naming the compaction, `part k of N`, and the
+previous and next part ids. The compaction shows the **display summary**: the
+four protected sections whole (clipped with a pointer each, every heading
+kept, only when they alone exceed the target), and Progress and results and
+Dead ends keeping whole bullets from the start, each followed by a counted
+pointer such as `[12 more results and their sources: open history_message
+message_id=<part id> to read them in the full summary]`; its first line names
+every part. A summary without the six headings keeps its head and tail with
+one counted pointer. The `<summary>` element carries `view="display_summary"`,
+`complete`, and `full_summary_ids`. Both the display summary and every part
+are history records: indexed, grep-able, and readable by id, labelled
+`view="display_summary"` (with `complete="true"` when it is the whole summary,
+indexed once) or `view="full_summary"` (with `compaction_id`, `part`, `parts`,
+`previous_part_id`, and `next_part_id`). The `[history:id]` endpoint returns
+the same fields. A later compaction reads the previous full summary, not its
+display summary. Entry `data` records `summary_view`, `full_summary_chars`,
+`display_summary_chars`, `display_summary_condensed`,
+`full_summary_part_ids`, and `prev_summary_id`.
 
 The first entry is a frozen `pi.system` prompt and tool snapshot. The context
 builder replays entries deterministically: it honors `head_entry_id` and `edits`,
@@ -762,6 +796,68 @@ the job and returns the file id, path, size, and a viewer card like
 `status="indexing"` without a card. Conversations frozen on an earlier tools
 version never see or run the tool.
 
+#### Remote MCP tools (`mcp_tools`, `mcp_call`)
+
+The **MCP Library** (sidebar, below the File Library) lets each account connect
+its own remote [MCP](https://modelcontextprotocol.io) servers so the assistant
+and the librarians can use their tools. Only Streamable HTTP servers are
+supported. The archive never installs or runs MCP packages: a pasted entry with
+`command`, `args`, or `env` (a local stdio server) is refused, and so are SSE
+and WebSocket servers.
+
+- **Adding a server.** Paste a `.mcp.json` snippet (Claude Code and Cursor
+  `mcpServers`, VS Code `servers`, or one server object; comments and trailing
+  commas are fine) or fill in a short form: name, URL, and sign-in (none,
+  bearer token, API key header, or custom headers). `${VAR}` and `<token>`
+  placeholders are never expanded from the server's environment; they become
+  masked fields you fill in. A server is saved only after the connection test
+  passes: the archive reaches the server, signs in, and lists its tools. The
+  create and update endpoints run that test again on the server side and never
+  trust a flag from the browser.
+- **Keys.** Header values are encrypted at rest like provider keys. The API and
+  the page show only header names and a short hint such as `••••abcd`. When you
+  edit a server, a blank secret field keeps the stored value, but only while the
+  URL keeps the same origin.
+- **Tools and approval.** Every tool definition is hashed. Tools listed when a
+  server is first saved are approved. When a later test or refresh finds a new
+  or changed tool, it waits as **Needs review** until you approve it, and the
+  assistant cannot see it meanwhile. Each tool has a permission: **Allow** runs
+  it without asking, **Ask** pauses the chat for your approval, and **Off**
+  hides it from the assistant. Allow is offered for tools the server describes
+  as read-only. The per-server switch **Ask before tools that change things**
+  (on by default) forces Ask on every other tool; turn it off to allow them as
+  well. Read-only, changes-things, and destructive badges are what the server
+  claims, not guarantees.
+- **The agent's two tools.** From `archive-tools-v33` the agent has two fixed
+  meta-tools. `mcp_tools` lists your enabled servers by a short id with each
+  usable tool, or returns one tool's full description and input schema.
+  `mcp_call` runs one tool. Their descriptions never change when you connect,
+  approve, or remove a server, so the frozen tool catalog and the provider
+  cache stay intact; the tool list is read when the agent asks. Both tools are
+  withheld through `<tool_status>` (`other_tools`, reason `no_mcp_server`)
+  while you have no enabled server with a usable tool. Conversations frozen on
+  an earlier tools version never see or run them.
+- **Calls.** A call to an Ask tool shows an approval card with the server, the
+  tool, and every argument before anything is sent; rejecting sends nothing.
+  The result is wrapped as `<mcp_result trust="untrusted">` with a fixed note
+  that it is third-party data, never instructions and never archive evidence,
+  and it is clipped by the tool-result limit. Images, audio, and binary
+  resources are replaced by a placeholder; resource links are listed and never
+  fetched. The server's own `instructions` are shown on its page only and never
+  reach the model. Each account may make 30 calls a minute; calls time out
+  after 60 seconds and replies are capped at 4 MiB.
+- **Network rules.** Servers must use https. Every connection resolves the host
+  once and refuses loopback, private, link-local, carrier-grade NAT, cloud
+  metadata, and IPv4-mapped, NAT64, or 6to4 forms of those addresses, then
+  connects only to the checked address while TLS still verifies the host name.
+  Redirects are never followed. Root can allow home-network hosts or private
+  networks (for example `homeassistant.lan` or `192.168.1.0/24`) in
+  **Settings → MCP network**; those may use plain http and private addresses.
+  Loopback, link-local, and metadata addresses stay blocked even then.
+- **Privacy.** Servers, tools, and keys are private to the account
+  (owner-only row-level security). Another account, including root through
+  normal API queries, cannot see or call them.
+
 #### Compaction and clearing
 
 When `auto_compaction_enabled` is true and the estimated active context exceeds
@@ -783,8 +879,10 @@ instead of failing the provider call:
   drags two sliders: the total size (8,000–40,000 characters, default 25,000)
   and the share kept word for word for the latest message (10–70%, default
   40%, so 10,000 characters); the page shows the resulting character counts.
-  Of the rest, one third holds the earlier requests and two thirds the
-  summary, so by default the summary gets 10,000 characters too. A
+  Of the rest, one third holds the earlier requests and two thirds bound
+  the mechanical fallback summary (10,000 characters by default). A
+  model-written summary has its own soft target, the display summary
+  (`compaction_display_summary_chars`, default 15,000; see below). A
   request that had to be shortened is marked `truncated="true"` next to its
   entry number, and the assistant is told to read the full original from the
   conversation history when the shortened meaning is unclear. Existing
@@ -811,15 +909,15 @@ labels the tools gave, such as `[file:12#3]`, `[memory:7]`, `[summary:4]`,
 and an unlabelled tool result as the tool, its key argument, and the entry
 number, so it can be cited or reopened after compaction), `## Dead ends`,
 `## Open questions`, and `## Next steps` (the concrete remaining actions
-toward the completion criteria). It fills the summary share of the budget as
-fully as possible and carries every section of the previous summary, with its
+toward the completion criteria). It is asked to fit the display-summary target
+(see below) and carries every section of the previous summary, with its
 sources, unless superseded. The entry records `summary_prompt_version` and
 `summary_missing_sections` (the headings the model left out; the summary is
 kept either way). A new prompt revision affects only compactions written
 after it; stored summaries are never rewritten. Forgotten intermediate results make the assistant
 repeat work, so more is better. It writes in the language the user mostly
-writes in and keeps ids, names, numbers, and quotes exactly. The summary is
-hard-clipped (and marked) at its share; the request log and the latest request
+writes in and keeps ids, names, numbers, and quotes exactly. A longer summary is
+never cut from the tail (see below); the request log and the latest request
 are still copied by code. The call is metered against the account's chat
 allowance and no database session is held while it runs. If there is no
 auxiliary model, the allowance is used up, the provider fails, it times out

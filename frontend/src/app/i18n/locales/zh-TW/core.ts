@@ -32,6 +32,7 @@ export const core = {
     collapseRail: "收合導覽側欄",
     chat: "對話",
     library: "檔案庫",
+    mcpLibrary: "MCP 工具庫",
     timeline: "時間軸",
     memory: "記憶",
     search: "搜尋",
@@ -608,6 +609,7 @@ export const core = {
       "只儲存在這個瀏覽器，並立即生效。不會改變你的夥伴設定；關閉上班模式後，圖書館員會原樣回來。",
   },
   settingsNav: {
+    mcpLan: "MCP 網路",
     aria: "設定區段",
     title: "設定",
     sectionCount: "{count} 個區段",

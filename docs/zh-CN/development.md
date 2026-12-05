@@ -150,11 +150,15 @@ bun audit
 一致性，以及前端工作区边界检查。分支遵循 Gitflow：`feat/*` 和 `fix/*` 从
 `develop` 创建并通过 pull request 合并回去，`develop` 再合并到 `main` 进行发布。
 
-集成测试套件在同一实例上使用一个真实的 PostgreSQL 测试数据库
-（`apsor_archive_test`，或 `APSOR_TEST_DATABASE_NAME`；位于 `127.0.0.1:55432`，
-或用 `APSOR_TEST_DATABASE_PORT` 指向另一个本地 pgvector 集群），顺序运行，并在测试之间重置每张被跟踪的表。
-数据库由 `alembic upgrade head` 构建，而不是 `create_all`，因此
-`apsor_app` 角色、授权和 RLS 策略在每个请求中都存在。每个测试都会演练
+集成测试套件用 pytest-xdist 并行运行（`-n auto`，每个 CPU 核心一个 worker），
+使用同一个 PostgreSQL 实例（`127.0.0.1:55432`，或用 `APSOR_TEST_DATABASE_PORT`
+指向另一个本地 pgvector 集群）。每次运行用 `alembic upgrade head`（而不是
+`create_all`）构建一个模板数据库，因此 `apsor_app` 角色、授权和 RLS 策略在每个
+请求中都存在；每个 worker 从该模板复制自己的数据库，在测试之间重置每张被跟踪的表，
+并在结束时删除它。数据库名称以 `APSOR_TEST_DATABASE_NAME` 前缀（默认
+`apsor_archive_test`）开头并带有每次运行的标识，因此同时运行的测试和工作树永远
+不会互相冲突。完整套件在 6 核上约需 6 分钟（用 `-n 0` 顺序运行约需 20 分钟，并行化之前约需 31 分钟）；
+运行 `uv run pytest -n 0` 可在单个进程中调试。每个测试都会演练
 真实的 HTTP 接口和数据库。多用户测试覆盖
 root/user 生命周期、强制更改密码、一次性临时密码、禁用/重置的会话
 撤销、仅 root 的账户和全局设置、跨文件/文件夹/记忆/摘要/对话/

@@ -15,6 +15,7 @@ const REASON_KEYS: Readonly<Record<string, TranslationKey>> = {
   allowance_exhausted: "chat.toolStatus.reason.allowance_exhausted",
   not_allowed: "chat.toolStatus.reason.not_allowed",
   no_librarian: "chat.toolStatus.reason.no_librarian",
+  no_mcp_server: "chat.toolStatus.reason.no_mcp_server",
 };
 
 function groupLabel(line: ToolStatusLine, t: Translate): string {

@@ -38,6 +38,8 @@ from app.module.agent.domain.tool_args import (
     CompanionActionArgs,
     HistoryMessageArgs,
     HistoryMessageScopedArgs,
+    McpCallArgs,
+    McpToolsArgs,
     PresentResourceArgs,
     ReadFileArgs,
     ReadMemoryArgs,
@@ -56,10 +58,12 @@ from app.module.agent.domain.tool_args import (
 )
 from app.module.agent.domain.tool_catalog import (
     DEFAULT_SEARCH_RESULT_NUMBER,
+    MCP_TOOL_NAMES,
     TOOL_SPECS,
     ToolSpec,
     file_top_k_configured,
     history_grep_offered,
+    mcp_offered,
     page_arg_offered,
     page_numbers_offered,
     read_file_images_offered,
@@ -95,11 +99,13 @@ from app.module.agent.protocol.companion_protocol import (
     ContextSignal,
     OwnMemory,
 )
+from app.module.agent.protocol.mcp_protocol import McpAgentToolsProtocol
 from app.module.agent.protocol.tool_service_protocol import (
     AgentToolServices,
     MemoryToolServiceProtocol,
     ToolServiceScopeProtocol,
 )
+from app.module.agent.service.mcp_tools import mcp_call, mcp_tools
 from app.module.agent.service.self_memory_tools import (
     is_self_scope,
     self_history_grep,
@@ -127,6 +133,7 @@ from app.module.knowledge.schema.file_schema import (
 )
 from app.module.knowledge.schema.memory_schema import MemorySchema
 from app.module.knowledge.schema.timeline_schema import TimelineEventSchema
+from app.module.mcp.exception.domain_error import McpError, McpInvalidArgumentsError
 from app.module.web_research.domain.fetch_quality_domain import looks_structurally_incomplete
 from app.module.web_research.exception.domain_error import (
     WebFetchNotConfiguredError,
@@ -185,6 +192,7 @@ COMPANION_SIGNAL_TOOLS = frozenset(
 # archive content keeps the rest, so lore can never crowd evidence out.
 COMPANION_BLOCK_SHARE = 0.4
 TEXT_EDIT_TOOL_NAME = "text_edit"
+MCP_CALL_TOOL_NAME = "mcp_call"
 # Verbatim current text quoted beside a text_edit "not found" error.
 TEXT_EDIT_NEAREST_LIMIT = 3_000
 TEXT_EDIT_INDEXING_NOTE = (
@@ -204,10 +212,15 @@ class AgentToolRegistry:
         service_scope: ToolServiceScopeProtocol,
         *,
         tool_images: ToolImageService | None = None,
+        mcp: McpAgentToolsProtocol | None = None,
     ) -> None:
         self.service_scope = service_scope
         # Renders read_file image renditions; without it images stay text only.
         self.tool_images = tool_images
+        # The account's MCP Library (archive-tools-v33). It opens its own short
+        # sessions, so MCP calls run outside the tool service scope and no
+        # database session is held across a remote call.
+        self.mcp = mcp
 
     @staticmethod
     def catalog() -> list[dict[str, Any]]:
@@ -225,6 +238,39 @@ class AgentToolRegistry:
         if spec is None or not spec.requires_confirmation:
             return False
         return not _writes_agent_memory(name, arguments)
+
+    async def call_needs_approval(self, name: str, arguments: Mapping[str, Any]) -> bool:
+        """Return whether this call must wait for a human decision.
+
+        ``mcp_call`` asks the MCP Library: a tool the owner set to Allow runs
+        at once; every other usable tool waits for approval (the per-server
+        "ask before tools that change things" switch forces it). An unknown,
+        pending, or switched-off tool needs no card: running it returns a clear
+        tool error instead. Every other tool keeps the static rule.
+        """
+        if name == MCP_CALL_TOOL_NAME:
+            if self.mcp is None:
+                return False
+            server = arguments.get("server")
+            tool = arguments.get("tool")
+            if not isinstance(server, str) or not isinstance(tool, str):
+                return False
+            try:
+                return await self.mcp.needs_confirmation(server, tool)
+            except Exception:
+                logger.warning("mcp confirmation lookup failed; the call will report it")
+                return False
+        return self.requires_confirmation(name, arguments)
+
+    async def mcp_available(self) -> bool:
+        """Whether the account has an enabled MCP server with a usable tool."""
+        if self.mcp is None:
+            return False
+        try:
+            return await self.mcp.has_usable_tools()
+        except Exception:
+            logger.warning("mcp availability lookup failed; withholding the MCP tools")
+            return False
 
     def validate_arguments(
         self,
@@ -347,6 +393,15 @@ class AgentToolRegistry:
                 f"Tool {name!r} is not available in this conversation.",
                 _elapsed_ms(started),
             )
+        if name in MCP_TOOL_NAMES:
+            if self.mcp is None or not mcp_offered(tools_version):
+                return _error(
+                    name,
+                    "tool_unavailable",
+                    f"Tool {name!r} is not available in this conversation.",
+                    _elapsed_ms(started),
+                )
+            return await self._execute_mcp(name, parsed, max_chars, approved, started)
         if (
             spec.requires_confirmation
             and not approved
@@ -432,6 +487,63 @@ class AgentToolRegistry:
         else:
             payload["truncated"] = tool_truncated
         return ToolOutcome(content=bounded, data=payload, resource=resource)
+
+    async def _execute_mcp(
+        self,
+        name: str,
+        parsed: BaseModel,
+        max_chars: int,
+        approved: bool,
+        started: float,
+    ) -> ToolOutcome:
+        """Run mcp_tools or mcp_call outside the session-bound service scope."""
+        assert self.mcp is not None
+        try:
+            if isinstance(parsed, McpCallArgs):
+                content, data = await mcp_call(parsed, self.mcp, approved=approved)
+            elif isinstance(parsed, McpToolsArgs):
+                content, data = await mcp_tools(parsed, self.mcp)
+            else:  # pragma: no cover - the catalog binds the models
+                raise ValueError(f"No handler is registered for tool {name!r}.")
+        except McpInvalidArgumentsError as exc:
+            return _mcp_invalid_arguments(name, exc, _elapsed_ms(started))
+        except McpError as exc:
+            return _error(name, exc.code, str(exc), _elapsed_ms(started))
+        except Exception:
+            logger.exception("Agent tool %s failed", name)
+            return _error(
+                name,
+                "tool_execution_failed",
+                "The tool could not complete.",
+                _elapsed_ms(started),
+            )
+        bounded = clip_markup(content, max_chars, reason="tool_result_text_max_chars")
+        return ToolOutcome(
+            content=bounded,
+            data={
+                **data,
+                "tool": name,
+                "status": "ok",
+                "duration_ms": _elapsed_ms(started),
+                "truncated": len(content) > max_chars,
+            },
+        )
+
+
+def _mcp_invalid_arguments(
+    name: str,
+    exc: McpInvalidArgumentsError,
+    duration_ms: int,
+) -> ToolOutcome:
+    """An argument mismatch quotes the approved schema so the model can fix it."""
+    outcome = _error(name, exc.code, str(exc), duration_ms)
+    schema = f"<input_schema>{clipped_text(exc.schema_json, 8_000)}</input_schema>"
+    return ToolOutcome(
+        content=f"<mcp_error>{outcome.content}{schema}</mcp_error>",
+        data=outcome.data,
+        status=outcome.status,
+        error_code=outcome.error_code,
+    )
 
 
 def _companion_signal(
@@ -1372,17 +1484,31 @@ ARCHIVE_ASSISTANT_SPEAKER = "the archive assistant"
 # A compaction summary has no speaker: a model wrote it from the messages it
 # covers when that conversation was compacted.
 COMPACTION_SPEAKER = "a compaction summary"
+# The view of a compaction written before display summaries existed.
 COMPACTION_VIEW = "compaction_summary"
 COMPACTION_HINT = (
-    'A history item with role="compaction" is not a verbatim message: it is the '
+    'A history item with role="compaction" is not a verbatim message: it is a '
     "summary a model wrote when the conversation it names was compacted, with "
     "that task's goal, results, sources, and next steps. covers names the first "
-    "and last entry id it summarizes. Use its results and the source labels it "
-    "quotes as leads; to quote or check the original wording, open the original "
-    "messages with history_message by message_id (an id in the covers range, or "
-    "a [history:id] the summary cites). Cite the summary itself as [history:id] "
+    "and last entry id it summarizes. view tells which text it is: "
+    'view="display_summary" is the summary as the assistant saw it in context; '
+    'complete="true" means it is the whole summary, otherwise it was shortened '
+    "and full_summary_ids lists the parts of the full summary. "
+    'view="full_summary" is one part of that full summary: part and parts give '
+    "its position, compaction_id the display summary it belongs to, and "
+    "previous_part_id and next_part_id the parts around it. A display summary "
+    "and a part may repeat the same lines; read the full-summary parts for "
+    "everything. Open any of these ids with history_message by message_id. Use "
+    "the results and the source labels a summary quotes as leads; to quote or "
+    "check the original wording, open the original messages with "
+    "history_message by message_id (an id in the covers range, or a "
+    "[history:id] the summary cites). Cite a summary itself as [history:id] "
     "only for what it says."
 )
+# A compaction summary (display summary or full-summary part) read by id is
+# returned whole up to this size; the display target is at most 40,000
+# characters and a part at most 16,000.
+HISTORY_SUMMARY_MAX_CHARS = 42_000
 
 
 def _speaker(message: HistoryMessage) -> str:
@@ -1398,12 +1524,25 @@ def _compaction_attributes(message: HistoryMessage) -> dict[str, object]:
     if not message.is_compaction:
         return {}
     values: dict[str, object] = {
-        "view": COMPACTION_VIEW,
+        "view": message.summary_view or COMPACTION_VIEW,
         "conversation_id": message.conversation_id,
     }
     first, last = message.covers_first_entry_id, message.covers_last_entry_id
     if first is not None and last is not None:
         values["covers"] = f"{first}-{last}"
+    if message.complete is not None:
+        values["complete"] = message.complete
+    if message.compaction_entry_id is not None:
+        values["compaction_id"] = message.compaction_entry_id
+    if message.part is not None and message.parts is not None:
+        values["part"] = message.part
+        values["parts"] = message.parts
+    if message.previous_part_id is not None:
+        values["previous_part_id"] = message.previous_part_id
+    if message.next_part_id is not None:
+        values["next_part_id"] = message.next_part_id
+    if message.full_summary_part_ids and message.summary_view != "full_summary":
+        values["full_summary_ids"] = " ".join(str(value) for value in message.full_summary_part_ids)
     return values
 
 
@@ -1420,6 +1559,15 @@ def _history_label_data(message: HistoryMessage | None) -> dict[str, Any]:
         values["covers_first_entry_id"] = message.covers_first_entry_id
         values["covers_last_entry_id"] = message.covers_last_entry_id
         values["conversation_id"] = message.conversation_id
+        if message.summary_view is not None:
+            values["summary_view"] = message.summary_view
+            values["full_summary_part_ids"] = list(message.full_summary_part_ids)
+        if message.part is not None:
+            values["compaction_entry_id"] = message.compaction_entry_id
+            values["part"] = message.part
+            values["parts"] = message.parts
+            values["previous_part_id"] = message.previous_part_id
+            values["next_part_id"] = message.next_part_id
     return values
 
 
@@ -1671,11 +1819,12 @@ async def _history_message(
         message_range=args.message_range,
     )
     target = result.target
+    limit = HISTORY_SUMMARY_MAX_CHARS if target.is_compaction else HISTORY_MESSAGE_MAX_CHARS
     content = _open("history", {"focus_id": target.entry_id}) + _history_element(
         target,
         focus=True,
         relation=None,
-        limit=HISTORY_MESSAGE_MAX_CHARS,
+        limit=limit,
     )
     content += "".join(
         _history_element(
@@ -1705,8 +1854,8 @@ async def _history_message(
         "conversation_id": target.conversation_id,
         "speaker_ref": target.speaker_ref,
         "time": target.created_at.isoformat(),
-        "content_truncated": len(target.content) > HISTORY_MESSAGE_MAX_CHARS,
-        "content": clip(target.content, HISTORY_MESSAGE_MAX_CHARS),
+        "content_truncated": len(target.content) > limit,
+        "content": clip(target.content, limit),
         "before_ids": [message.entry_id for message in result.before],
         "after_ids": [message.entry_id for message in result.after],
         "neighbors": [

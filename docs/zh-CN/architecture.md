@@ -36,7 +36,9 @@
    并集，并保留前 15 名。无论档案历史开关如何，历史窗口始终纳入。每个命中都
    带有稳定的 `agent_entry` id，Agent 会用 `history_message` 展开它。
    `pi.compaction` 条目中由模型撰写的 `<summary>` 也会切成窗口放进同一条通道，
-   并标记为压缩摘要及其覆盖的条目范围。已删除的对话会被标记为非当前，并从
+   并标记为压缩摘要及其覆盖的条目范围。若该显示摘要被缩短，完整摘要会以
+   `pi.full-summary` 分段保存在同一个对话中，每一段以自己的 id 切成窗口放进
+   这条通道，并标记其位置与前后分段的 id。已删除的对话会被标记为非当前，并从
    这条通道消失。
 
 如果向量召回不可用，搜索仍然返回 BM25 结果。嵌入失败绝不会丢失段落：
@@ -205,7 +207,7 @@ agent_entry ──────┘  (source_kind = history)
 ```
 
 下面的私有档案表携带 `user_id bigint NOT NULL`。例外是全局配置表
-（`agent_config`、`ingest_config`、`system_prompt_section` 和四张
+（`agent_config`、`ingest_config`、`system_prompt_section`、`mcp_lan_host` 和四张
 提供商表），它们是共享部署配置；以及认证表（`app_user`、
 `user_session`），它们保存身份而不是档案内容。私有表中的父/子链接
 使用复合 `(id, user_id)` 外键，因此一行无法指向另一个账户的谱系。
@@ -256,6 +258,14 @@ agent_entry ──────┘  (source_kind = history)
 - `agent_approval`：针对需要确认的写入的持久化待处理/已批准/已拒绝/
   已过期人工决定，带有经过校验的参数、安全预览，以及用于恢复等待
   运行的循环快照。
+- `mcp_server` / `mcp_server_tool`：账号的远程 MCP 服务器及每台服务器列出的
+  工具。服务器行保存网址、加密的标头映射、标头名称、密钥提示、协商出的协议
+  世代与版本、最近的测试结果，以及服务器自己的 `instructions`（只显示给所有者，
+  绝不发送给模型）。工具行保存定义、其 SHA-256 `definition_hash`、
+  `approved_hash`、所有者设置的 `permission`（`allow`/`ask`/`off`）与 `state`
+  （`active` 或 `pending`），并通过复合键 `(server_id, user_id)` 引用所属服务器。
+  两者在 RLS 下都只有所有者可见。`mcp_lan_host` 是全局、由 root 写入的家庭网络
+  允许列表。
 - `agent_config`：一行（`id=1`），带有 agent 循环和设置 API 使用的
   经过校验的运行时限制，包括压缩模板与输出上限，以及升级开关。
 - `saved_question`：账户的问答库。`question` 由用户撰写；`answer`、

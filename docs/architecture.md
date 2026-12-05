@@ -41,7 +41,10 @@
    hit carries the stable `agent_entry` id, which the agent expands with
    `history_message`. The model-written `<summary>` of a `pi.compaction` entry
    is windowed into the same lane and labelled as a compaction summary with
-   the entry range it covers. Deleted conversations are marked non-current and
+   the entry range it covers. When that display summary was shortened, the
+   full summary is stored as `pi.full-summary` parts in the same
+   conversation, and each part is windowed into the lane under its own id,
+   labelled with its position and the ids of the parts around it. Deleted conversations are marked non-current and
    disappear from this lane.
 
 If vector recall is unavailable, search still returns BM25 results. An
@@ -242,7 +245,7 @@ agent_entry ──────┘  (source_kind = history)
 
 The private archive tables below carry `user_id bigint NOT NULL`. The exceptions
 are the global config tables (`agent_config`, `ingest_config`,
-`system_prompt_section`, and the four provider tables), which are shared
+`system_prompt_section`, `mcp_lan_host`, and the four provider tables), which are shared
 deployment configuration, and the auth tables (`app_user`, `user_session`),
 which hold identity rather than archive content.
 Parent/child links in private tables use composite `(id, user_id)` foreign keys,
@@ -297,6 +300,15 @@ user context exists; global config tables are read-all/root-write.
 - `agent_approval`: durable pending/approved/rejected/expired human decisions for
   confirmation-required writes, with validated arguments, a safe preview, and
   the loop snapshot used to resume the waiting run.
+- `mcp_server` / `mcp_server_tool`: the account's remote MCP servers and the
+  tools each one lists. A server row holds the URL, the encrypted header map,
+  the header names, a key hint, the negotiated protocol era and version, the
+  last test result, and the server's own `instructions` (shown to the owner,
+  never to the model). A tool row stores the definition, its SHA-256
+  `definition_hash`, the `approved_hash`, the owner's `permission`
+  (`allow`/`ask`/`off`), and `state` (`active` or `pending`); it references its
+  server through the composite `(server_id, user_id)` key. Both are owner-only
+  under RLS. `mcp_lan_host` is the global, root-written home-network allowlist.
 - `agent_config`: one row (`id=1`) with the validated runtime limits used by the
   agent loop and the settings API, including the compaction template and output
   cap plus the escalation switch.

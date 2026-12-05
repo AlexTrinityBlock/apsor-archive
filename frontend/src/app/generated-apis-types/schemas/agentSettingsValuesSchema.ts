@@ -34,6 +34,11 @@ export interface AgentSettingsValuesSchema {
      */
   compaction_budget_chars: number;
   /**
+     * @minimum 2000
+     * @maximum 40000
+     */
+  compaction_display_summary_chars: number;
+  /**
      * @minimum 10
      * @maximum 70
      */

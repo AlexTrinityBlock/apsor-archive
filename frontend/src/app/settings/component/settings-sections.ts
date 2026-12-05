@@ -56,6 +56,11 @@ export const SETTINGS_SECTIONS = [
     roles: "root",
   },
   {
+    id: "settings-mcp-network",
+    labelKey: "core.settingsNav.mcpLan",
+    roles: "root",
+  },
+  {
     id: "settings-maintenance",
     labelKey: "core.settingsNav.maintenance",
     roles: "root",

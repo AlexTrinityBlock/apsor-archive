@@ -18,12 +18,12 @@ describe("settings sections", () => {
       "settings-appearance",
     ]);
     const root = selectSettingsSections(true);
-    expect(root).toHaveLength(11);
+    expect(root).toHaveLength(12);
     expect(root.at(-2)?.id).toBe("settings-language");
     expect(root.at(-1)).toEqual({
       id: "settings-appearance",
       labelKey: "core.settingsNav.appearance",
-      index: "11",
+      index: "12",
     });
   });
 

@@ -3,7 +3,7 @@
 from datetime import datetime
 
 from app.infrastructure.database.session import Database
-from app.module.agent.domain.agent_domain import KIND_COMPACTION, KIND_USER
+from app.module.agent.domain.agent_domain import KIND_COMPACTION, KIND_FULL_SUMMARY, KIND_USER
 from app.module.agent.domain.companion_persona_domain import entry_speaker
 from app.module.agent.domain.history_domain import (
     COMPACTION_ROLE,
@@ -14,6 +14,7 @@ from app.module.agent.domain.history_domain import (
     HistoryMessageRead,
     compaction_coverage,
     entry_message_text,
+    summary_labels,
 )
 from app.module.agent.exception.domain_error import AgentHistoryMessageNotFoundError
 from app.module.agent.model.agent_model import AgentConversationModel, AgentEntryModel
@@ -22,7 +23,7 @@ from app.shared.text_grep import GREP_MAX_MATCHES, grep_hit, parse_grep_terms
 
 
 def _message(entry: AgentEntryModel, conversation: AgentConversationModel) -> HistoryMessage:
-    if entry.kind == KIND_COMPACTION:
+    if entry.kind in (KIND_COMPACTION, KIND_FULL_SUMMARY):
         first, last = compaction_coverage(entry.data)
         return HistoryMessage(
             entry_id=entry.id,
@@ -30,9 +31,10 @@ def _message(entry: AgentEntryModel, conversation: AgentConversationModel) -> Hi
             conversation_title=conversation.title,
             role=COMPACTION_ROLE,
             created_at=entry.created_at,
-            content=entry_message_text(entry.kind, entry.model),
+            content=entry_message_text(entry.kind, entry.model, entry.data),
             covers_first_entry_id=first,
             covers_last_entry_id=last,
+            **summary_labels(entry.kind, entry.data),
         )
     role = "user" if entry.kind == KIND_USER else "assistant"
     speaker = entry_speaker(entry.data) if role == "assistant" else None
