@@ -48,6 +48,22 @@ class FileModel(Base):
             unique=True,
             postgresql_where=text("is_current AND deleted_at IS NULL"),
         ),
+        ForeignKeyConstraint(
+            ["trash_entry_id", "user_id"],
+            ["trash_entry.id", "trash_entry.user_id"],
+            name="fk_file_trash_entry_user",
+            ondelete="SET NULL (trash_entry_id)",
+        ),
+        Index(
+            "ix_file_user_id_trash_entry_id",
+            "user_id",
+            "trash_entry_id",
+            postgresql_where=text("trash_entry_id IS NOT NULL"),
+        ),
+        CheckConstraint(
+            "trash_entry_id IS NULL OR deleted_at IS NOT NULL",
+            name="trash_entry_deleted_only",
+        ),
         Index("ix_file_updated_at", "updated_at"),
         Index("ix_file_user_id_updated_at", "user_id", "updated_at"),
         Index(
@@ -143,3 +159,6 @@ class FileModel(Base):
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The paper basket entry this deleted version belongs to (a file entry, or
+    # the folder entry it was deleted with). NULL for live and historical rows.
+    trash_entry_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

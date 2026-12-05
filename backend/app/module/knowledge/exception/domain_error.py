@@ -524,3 +524,38 @@ class TextEditIngestFailedError(KnowledgeError):
             "previous version."
         )
         self.error_code = error_code
+
+
+class TrashEntryNotFoundError(KnowledgeError):
+    def __init__(self, entry_id: int) -> None:
+        super().__init__(f"Paper basket item F{entry_id} was not found.")
+
+
+class TrashFileNotFoundError(KnowledgeError):
+    def __init__(self, file_id: int) -> None:
+        super().__init__(f"File {file_id} is not in the paper basket.")
+
+
+class TrashEntryBusyError(KnowledgeError):
+    def __init__(self) -> None:
+        super().__init__(
+            "A file in this paper basket item is still being indexed; try again when "
+            "its ingestion job has finished."
+        )
+
+
+class TrashRestoreConflictError(KnowledgeError):
+    def __init__(self, path: str) -> None:
+        super().__init__(f"No free name was found to restore {path}.")
+
+
+class TrashChangedError(KnowledgeError):
+    def __init__(self) -> None:
+        super().__init__(
+            "The paper basket changed since the confirmation opened; review it and try again."
+        )
+
+
+class InvalidTrashRequestError(KnowledgeError):
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)

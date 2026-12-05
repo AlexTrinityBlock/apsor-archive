@@ -770,3 +770,70 @@ class McpCallArgs(_ToolArgs):
                 f"arguments are {size} characters as JSON; the maximum is {MCP_ARGUMENTS_MAX_CHARS}"
             )
         return value
+
+
+TRASH_ID_PATTERN = r"^[Ff]?[1-9][0-9]{0,18}$"
+_TRASH_FIELDS: dict[str, frozenset[str]] = {
+    "delete": frozenset({"path"}),
+    "list": frozenset({"path"}),
+    "search": frozenset({"query", "path"}),
+    "restore": frozenset({"id"}),
+}
+
+
+class TrashArgs(_ToolArgs):
+    """Arguments for the paper basket tool (archive-tools-v34)."""
+
+    action: Literal["delete", "list", "search", "restore"] = Field(
+        description=(
+            "delete moves the file or folder at path to the paper basket; list shows "
+            "the basket at one original location; search finds names; restore brings "
+            "back one item by id."
+        ),
+    )
+    path: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=1024,
+        description=(
+            "delete: the File Library path of the file or folder to move. list: the "
+            "original folder to list, '/' when omitted (a deleted folder's own path "
+            "lists what is inside it). search: only match below this original folder."
+        ),
+    )
+    query: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+        description="search only: text to find in file and folder names, case-insensitive.",
+    )
+    id: str | None = Field(
+        default=None,
+        pattern=TRASH_ID_PATTERN,
+        description=(
+            "restore only: a deleted file's id such as 123, or a deleted folder's id "
+            "such as F7, exactly as list or search shows it."
+        ),
+    )
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _id_text(cls, value: object) -> object:
+        if isinstance(value, int) and not isinstance(value, bool):
+            return str(value)
+        return value
+
+    @model_validator(mode="after")
+    def _fields_for_action(self) -> Self:
+        allowed = _TRASH_FIELDS[self.action]
+        given = {name for name in ("path", "query", "id") if getattr(self, name) is not None}
+        extra = sorted(given - allowed)
+        if extra:
+            raise ValueError(f"{', '.join(extra)} is not used by action {self.action!r}.")
+        if self.action == "delete" and self.path is None:
+            raise ValueError("delete needs path.")
+        if self.action == "search" and self.query is None:
+            raise ValueError("search needs query.")
+        if self.action == "restore" and self.id is None:
+            raise ValueError("restore needs id.")
+        return self

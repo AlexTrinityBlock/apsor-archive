@@ -4,7 +4,8 @@ import type { ResourceMeta } from "./types";
 /**
  * The heading for a tool step in the transcript.
  *
- * Most tools keep their technical name. `present_resource` is the exception:
+ * Most tools keep their technical name. `trash` reads as "Paper basket", and
+ * `present_resource` is the other exception:
  * its raw name says nothing about the file or memory the reader just received,
  * so the heading names the presented resource instead.
  */
@@ -20,6 +21,9 @@ export function toolStepLabel(
     if (resourceType === "file") {
       return t("chat.resource.presentedFile");
     }
+  }
+  if (tool === "trash") {
+    return t("chat.trashStep.label");
   }
   return tool ?? t("chat.tool.resultFallback");
 }

@@ -381,7 +381,8 @@ rows and their cards keep rendering. The expanded inspector still renders the
 resulting receipt after a write.
 
 Additional surfaces: `POST /api/v1/files` (multimodal intake), `POST
-/api/v1/files/text`, `DELETE /api/v1/files/{file_id}`, `GET /api/v1/paths`,
+/api/v1/files/text`, `DELETE /api/v1/files/{file_id}` (moves the file to the
+paper basket), `GET /api/v1/paths`,
 `GET /api/v1/memories`, `POST /api/v1/memories` (both, and the edit,
 retire, and read routes below, take `?subject=user|agent`; `agent` lists the
 agent's own memories together with the read-only story memories, each marked
@@ -539,6 +540,66 @@ archive is indexed there.
 | `GET` | `/api/v1/shared-with-me/{share_id}/files/{file_id}/download` | Download a shared file |
 | `GET` | `/api/v1/shared-with-me/{share_id}/download?path=` | Download a shared folder as a ZIP |
 | `POST` | `/api/v1/shared-with-me/{share_id}/copy` | Copy a shared file or folder into your own archive |
+
+### Paper basket
+
+Deleting from the File library never erases anything. A file or folder moves to
+the **Paper basket** (`/trash`, in the sidebar below the File library): it
+leaves the Library, path listings, search, the timeline, and every agent
+retrieval at once, but its rows, versions, chunks, and stored originals stay.
+Each move creates one basket entry (`trash_entry`, owner-only under RLS): a
+deleted file is one entry, a deleted folder is one browsable entry for its whole
+subtree, and the same path deleted twice is two entries. An entry records who
+moved it (you, or your librarian and the conversation) and is never purged
+automatically. Items in the basket still count toward storage.
+
+- **Browse.** By original location (the default: locations first, then entries,
+  newest first) or newest first, 50 per page, with totals for the whole basket.
+  A folder entry opens to show its subfolders and files. The name search matches
+  file and folder names (case-insensitive substring), inside deleted folders too.
+- **Restore.** Restoring clears the delete flags, makes the version current
+  again, marks its chunks current, recreates missing parent folders, and bumps
+  the search index version. A folder is never a conflict: a restored folder
+  merges into a folder that already exists at its path, so restoring one file
+  and later the rest of its folder puts everything back in the same place. Only
+  a file whose path is taken comes back as `name (restored).ext`, then
+  `name (restored 2).ext` (the name is shortened to fit the 1,024-character path
+  limit), and the response reports the actual path and how many files were
+  renamed; a folder whose own path is held by a file comes back as
+  `name (restored)`. A restore that races an upload to the same path moves on to
+  the next free name. One file can be restored out of a folder entry; the rest
+  of the folder stays in the basket.
+- **Delete forever.** Only the person can do it, per entry or with **Empty paper
+  basket**. It hard-deletes every version of the entry's files with their
+  chunks, embeddings, n-grams, summaries, thumbnails, and ingestion jobs, then
+  deletes the stored bytes of every version after the transaction commits (a
+  storage failure is logged, not shown). A permanent delete never removes an
+  older version that is still the history of a live file or of another basket
+  entry. Emptying sends the newest deletion time and the entry count seen when
+  the confirmation opened: anything set aside later is kept, and if more entries
+  match than the person confirmed, nothing is deleted (`409 trash_changed`) and
+  the dialog asks again.
+- After a move, the File library toast offers **Undo**, which restores the
+  entries that move created.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/api/v1/files/batch-delete` | Move files and folders to the paper basket; returns `trash_entry_ids` |
+| `DELETE` | `/api/v1/files/{file_id}` | Move one file to the paper basket (`204`) |
+| `GET` | `/api/v1/trash` | One page by original location (`view=location&location=`) or newest first (`view=recent`), cursor-paginated |
+| `GET` | `/api/v1/trash/totals` | Entries, files, bytes, entries moved by the librarian, newest deletion time |
+| `GET` | `/api/v1/trash/search?q=` | Name search, inside deleted folders too |
+| `GET` | `/api/v1/trash/entries/{entry_id}?path=` | One entry and one level inside it |
+| `POST` | `/api/v1/trash/entries/{entry_id}/restore` | Restore an entry |
+| `POST` | `/api/v1/trash/files/{file_id}/restore` | Restore one file out of a folder entry |
+| `DELETE` | `/api/v1/trash/entries/{entry_id}` | Delete one entry forever |
+| `POST` | `/api/v1/trash/empty` | Delete forever every entry deleted up to `deleted_through`, when no more than `expected_entries` match |
+
+Errors: `404 trash_entry_not_found`, `404 trash_file_not_found`,
+`409 trash_entry_busy` (an ingestion job is still running for it),
+`409 trash_restore_conflict`, `409 trash_changed` (the basket changed while
+the empty confirmation was open), and `422 invalid_trash_request`; moving the
+archive root returns `422 invalid_path`.
 
 ### Agent conversations
 
@@ -812,6 +873,22 @@ the job and returns the file id, path, size, and a viewer card like
 and the card names the new version); if indexing takes longer it returns
 `status="indexing"` without a card. Conversations frozen on an earlier tools
 version never see or run the tool.
+
+#### Paper basket (`trash`)
+
+From `archive-tools-v34` the agent has one `trash(action, ...)` tool, without an
+approval step, because nothing it can do is irreversible. `delete` moves the
+file or folder at `path` to the paper basket and returns its id; `list` shows
+one level of the basket by original location (`path`, default `/`), folder
+entries as `F7` and files by file id, each with its path, size, deleted time,
+and file count; `search` matches names (case-insensitive) under an optional
+`path`; `restore` brings back a folder entry (`F…`) or a file id and reports
+where it landed. Its moves are recorded as made by the librarian in that
+conversation. It can never delete forever or empty the basket: those are
+human-only endpoints. The chat shows each call as a paper basket card with a
+link to the basket or to the restored item. Tools are always the latest for
+every conversation: `trash` is offered to conversations frozen on any earlier
+tools version too (`archive-tools-v34` is a label, not a gate).
 
 #### Remote MCP tools (`mcp_tools`, `mcp_call`)
 

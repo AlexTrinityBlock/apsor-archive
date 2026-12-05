@@ -53,6 +53,7 @@ from app.module.agent.domain.tool_args import (
     SearchKnowledgeArgs,
     SearchKnowledgeScopedArgs,
     TextEditArgs,
+    TrashArgs,
     WebFetchArgs,
     WebSearchArgs,
 )
@@ -60,6 +61,7 @@ from app.module.agent.domain.tool_catalog import (
     DEFAULT_SEARCH_RESULT_NUMBER,
     MCP_TOOL_NAMES,
     TOOL_SPECS,
+    TRASH_TOOL_NAME,
     ToolSpec,
     file_top_k_configured,
     history_grep_offered,
@@ -118,6 +120,7 @@ from app.module.agent.service.tool_image_service import (
     ToolImageRenderError,
     ToolImageService,
 )
+from app.module.agent.service.trash_tool import run_trash
 from app.module.knowledge.exception.domain_error import (
     FileRecordNotFoundError,
     InvalidChunkWindowError,
@@ -663,6 +666,8 @@ async def _dispatch(
         return await _save_memory(args, services)
     if name == TEXT_EDIT_TOOL_NAME and isinstance(args, TextEditArgs):
         return await _text_edit(args, services)
+    if name == TRASH_TOOL_NAME and isinstance(args, TrashArgs):
+        return await run_trash(args, services)
     if name == "present_resource" and isinstance(args, PresentResourceArgs):
         return await _present_resource(args, services)
     if name == "calculate" and isinstance(args, CalculateArgs):
@@ -1780,11 +1785,7 @@ async def _history_grep(
         + _open("grep_hint")
         + xml_text(hint)
         + _close("grep_hint")
-        + (
-            _compaction_hint()
-            if any(hit.message.is_compaction for hit in result.matches)
-            else ""
-        )
+        + (_compaction_hint() if any(hit.message.is_compaction for hit in result.matches) else "")
         + _close("history_grep")
     )
     data = {

@@ -178,7 +178,7 @@ uv run python -m script.migrate_storage_to_r2 --delete-local
 `--copy` 會上傳並驗證大小與 SHA-256，然後將對應的 `file` 與可重試的
 `file_ingest_job` 資料列標記為 `storage_backend='r2'`。請將 PostgreSQL
 傾印、資料目錄備份與 R2 儲存桶內容一起保存為同一組備份。請以版本控制或
-物件同步工作來備份儲存桶；軟刪除的檔案仍保留其物件。
+物件同步工作來備份儲存桶；紙簍裡的檔案在被永久刪除前仍保留其物件。
 
 ### Cloudflare Tunnel
 

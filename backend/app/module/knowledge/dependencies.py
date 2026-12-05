@@ -123,6 +123,7 @@ from app.module.knowledge.repository.provider_config_repository import (
 )
 from app.module.knowledge.repository.stats_repository import StatsRepository
 from app.module.knowledge.repository.summary_repository import SummaryRepository
+from app.module.knowledge.repository.trash_repository import TrashRepository
 from app.module.knowledge.schema.memory_schema import MemoryPool, SummarySchema
 from app.module.knowledge.service.agent_memory_pool_service import AgentMemoryPoolService
 from app.module.knowledge.service.ai_service import AiService
@@ -175,6 +176,7 @@ from app.module.knowledge.service.summary_service import SummaryService
 from app.module.knowledge.service.text_edit_service import TextEditService, TextEditTools
 from app.module.knowledge.service.thumbnail_backfill import FileThumbnailBackfill
 from app.module.knowledge.service.timeline_service import TimelineService
+from app.module.knowledge.service.trash_service import TrashPurgeService, TrashService
 
 
 def get_cache(request: Request) -> CacheProtocol:
@@ -1492,6 +1494,45 @@ class AuthAccountDirectory:
             )
             for user in users
         }
+
+
+def build_trash_service(state: State, session: AsyncSession, *, user_id: int) -> TrashService:
+    """Compose one owner's paper basket on the caller's session."""
+    return TrashService(
+        user_id=user_id,
+        trash_repository=TrashRepository(session, user_id),
+        file_repository=FileRepository(session, user_id),
+        folder_repository=FolderRepository(session, user_id),
+        chunk_repository=ChunkRepository(session, user_id),
+        cache=cast(CacheProtocol, state.cache),
+    )
+
+
+def get_trash_service(
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+    user: UserSchema = Depends(require_authenticated),
+) -> TrashService:
+    """The signed-in account's paper basket on the request transaction."""
+    return build_trash_service(request.app.state, session, user_id=user.user_id)
+
+
+def get_trash_purge_service(
+    request: Request,
+    user: UserSchema = Depends(require_authenticated),
+) -> TrashPurgeService:
+    """Permanent deletion in its own owner-scoped transaction, bytes after commit."""
+    state = request.app.state
+    database = cast(Database, state.db)
+
+    async def build(session: AsyncSession) -> TrashService:
+        return build_trash_service(state, session, user_id=user.user_id)
+
+    return TrashPurgeService(
+        session_scope=lambda: database.user_session(user.user_id, user.role),
+        build_trash=build,
+        storage=cast(FileStorageProtocol, state.storage),
+    )
 
 
 def get_file_share_service(

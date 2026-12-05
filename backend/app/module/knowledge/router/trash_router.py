@@ -1,0 +1,127 @@
+"""HTTP adapters for the paper basket (deleted files and folders).
+
+Every route is the signed-in person's own basket. Restoring is shared with the
+agent's ``trash`` tool; deleting forever and emptying the basket exist only
+here, for the person, never as an agent tool.
+"""
+
+from fastapi import APIRouter, Depends, Query, status
+
+from app.module.knowledge.dependencies import get_trash_purge_service, get_trash_service
+from app.module.knowledge.domain.trash_domain import TRASH_PAGE_MAX, TRASH_PAGE_SIZE
+from app.module.knowledge.schema.trash_schema import (
+    TrashEmptySchema,
+    TrashEntryDetailSchema,
+    TrashListSchema,
+    TrashPurgeResultSchema,
+    TrashRestoreResultSchema,
+    TrashSearchSchema,
+    TrashTotalsSchema,
+    TrashView,
+)
+from app.module.knowledge.service.trash_service import TrashPurgeService, TrashService
+
+router = APIRouter(prefix="/trash", tags=["trash"])
+
+
+@router.get("", response_model=TrashListSchema, operation_id="listTrash")
+async def list_trash(
+    view: TrashView = Query(default="location"),
+    location: str = Query(default="/", max_length=1024),
+    cursor: int | None = Query(default=None, ge=1),
+    limit: int = Query(default=TRASH_PAGE_SIZE, ge=1, le=TRASH_PAGE_MAX),
+    trash_service: TrashService = Depends(get_trash_service),
+) -> TrashListSchema:
+    """One page of the basket: by original location (with deeper locations) or newest first."""
+    return await trash_service.list_entries(
+        view=view,
+        location=location,
+        cursor=cursor,
+        limit=limit,
+    )
+
+
+@router.get("/totals", response_model=TrashTotalsSchema, operation_id="getTrashTotals")
+async def get_trash_totals(
+    trash_service: TrashService = Depends(get_trash_service),
+) -> TrashTotalsSchema:
+    """Whole-basket counts, read again when the empty confirmation opens."""
+    return await trash_service.totals()
+
+
+@router.get("/search", response_model=TrashSearchSchema, operation_id="searchTrash")
+async def search_trash(
+    q: str = Query(min_length=1, max_length=120),
+    path: str = Query(default="/", max_length=1024),
+    trash_service: TrashService = Depends(get_trash_service),
+) -> TrashSearchSchema:
+    """Case-insensitive name matches, including files and folders inside deleted folders."""
+    return await trash_service.search(q, path)
+
+
+@router.get(
+    "/entries/{entry_id}",
+    response_model=TrashEntryDetailSchema,
+    operation_id="getTrashEntry",
+)
+async def get_trash_entry(
+    entry_id: int,
+    path: str = Query(default="/", max_length=1024),
+    trash_service: TrashService = Depends(get_trash_service),
+) -> TrashEntryDetailSchema:
+    """One entry; a deleted folder at one level (``path`` relative to the folder)."""
+    return await trash_service.entry_detail(entry_id, path)
+
+
+@router.post(
+    "/entries/{entry_id}/restore",
+    response_model=TrashRestoreResultSchema,
+    operation_id="restoreTrashEntry",
+)
+async def restore_trash_entry(
+    entry_id: int,
+    trash_service: TrashService = Depends(get_trash_service),
+) -> TrashRestoreResultSchema:
+    """Restore a whole entry; a taken path comes back as ``name (restored)``."""
+    return await trash_service.restore_entry(entry_id)
+
+
+@router.post(
+    "/files/{file_id}/restore",
+    response_model=TrashRestoreResultSchema,
+    operation_id="restoreTrashFile",
+)
+async def restore_trash_file(
+    file_id: int,
+    trash_service: TrashService = Depends(get_trash_service),
+) -> TrashRestoreResultSchema:
+    """Restore one deleted file, also a single file out of a deleted folder."""
+    return await trash_service.restore_file(file_id)
+
+
+@router.delete(
+    "/entries/{entry_id}",
+    response_model=TrashPurgeResultSchema,
+    status_code=status.HTTP_200_OK,
+    operation_id="deleteTrashEntryForever",
+)
+async def delete_trash_entry_forever(
+    entry_id: int,
+    purge_service: TrashPurgeService = Depends(get_trash_purge_service),
+) -> TrashPurgeResultSchema:
+    """Erase one entry: every version of its files, their index, and the stored bytes."""
+    return await purge_service.purge_entry(entry_id)
+
+
+@router.post(
+    "/empty",
+    response_model=TrashPurgeResultSchema,
+    status_code=status.HTTP_200_OK,
+    operation_id="emptyTrash",
+)
+async def empty_trash(
+    payload: TrashEmptySchema,
+    purge_service: TrashPurgeService = Depends(get_trash_purge_service),
+) -> TrashPurgeResultSchema:
+    """Erase every entry deleted up to ``deleted_through``; later arrivals are kept."""
+    return await purge_service.empty(payload.deleted_through, payload.expected_entries)

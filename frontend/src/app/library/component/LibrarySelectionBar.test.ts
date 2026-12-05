@@ -77,8 +77,8 @@ describe("LibrarySelectionBar", () => {
     expect(buttonFor(markup, "Clear selection")).toContain(
       'title="Clear selection (Esc)"',
     );
-    // The Delete key is not wired, so Delete claims no shortcut.
-    expect(buttonFor(markup, "Delete")).toContain('title="Delete"');
+    // The Delete key is not wired, so "Move to paper basket" claims no shortcut.
+    expect(buttonFor(markup, "Move to paper basket")).toContain('title="Move to paper basket"');
   });
 
   test("disables Move with an explanation when folders are selected", () => {

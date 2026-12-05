@@ -197,7 +197,7 @@ uv run python -m script.migrate_storage_to_r2 --delete-local
 and retryable `file_ingest_job` rows as `storage_backend='r2'`. Keep the
 PostgreSQL dump, the data-directory backup, and the R2 bucket contents together
 as one backup set. Back up the bucket with versioning or an object-sync job;
-soft-deleted files keep their objects.
+files in the paper basket keep their objects until they are deleted forever.
 
 ### Cloudflare Tunnel
 

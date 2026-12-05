@@ -26,6 +26,7 @@ from app.module.knowledge.dependencies import (
     get_app_settings,
     get_file_service,
     get_ingest_job_service,
+    get_trash_service,
     get_upload_file_service,
 )
 from app.module.knowledge.domain.thumbnail_domain import thumbnail_version
@@ -47,6 +48,7 @@ from app.module.knowledge.schema.file_schema import (
 )
 from app.module.knowledge.service.file_service import FileOriginal, FileService
 from app.module.knowledge.service.ingest_job_service import IngestJobService
+from app.module.knowledge.service.trash_service import TrashService
 from app.shared.byte_stream import STREAM_CHUNK_BYTES, ByteStream
 from app.shared.spooled_file import bounded_chunks
 
@@ -370,12 +372,23 @@ async def reingest_file(
 )
 async def delete_library_selection(
     payload: LibraryDeleteSchema,
-    file_service: FileService = Depends(get_file_service),
+    trash_service: TrashService = Depends(get_trash_service),
 ) -> LibraryDeleteResultSchema:
-    """Soft-delete selected files and recursively soft-delete folder contents."""
-    return await file_service.delete_library_selection(
+    """Move selected files and whole folders to the paper basket.
+
+    Each selected file and each top-level folder becomes one basket entry
+    (``trash_entry_ids``); restore them to undo. Nothing is erased.
+    """
+    outcome = await trash_service.move_to_trash(
         file_ids=payload.file_ids,
         folder_paths=payload.folder_paths,
+    )
+    return LibraryDeleteResultSchema(
+        deleted_file_ids=outcome.deleted_file_ids,
+        deleted_folder_paths=outcome.deleted_folder_paths,
+        deleted_files=len(outcome.deleted_file_ids),
+        deleted_folders=outcome.deleted_folders,
+        trash_entry_ids=[entry.id for entry in outcome.entries],
     )
 
 
@@ -564,8 +577,8 @@ async def download_file(
 @router.delete("/{file_id}", status_code=status.HTTP_204_NO_CONTENT, operation_id="deleteFile")
 async def delete_file(
     file_id: int,
-    file_service: FileService = Depends(get_file_service),
+    trash_service: TrashService = Depends(get_trash_service),
 ) -> Response:
-    """Soft-delete a leaf file and hide its branch and chunks."""
-    await file_service.delete_file(file_id)
+    """Move one current file to the paper basket; its chunks leave search."""
+    await trash_service.move_to_trash(file_ids=[file_id], folder_paths=[])
     return Response(status_code=status.HTTP_204_NO_CONTENT)

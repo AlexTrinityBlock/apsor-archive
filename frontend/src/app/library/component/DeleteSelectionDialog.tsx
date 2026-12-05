@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import type {
@@ -9,8 +9,8 @@ import type {
 import { useDeleteLibrarySelection } from "../../generated-apis-types/files/files";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
-import { useToast } from "../../component/Toast";
 import { useI18n } from "../../i18n";
+import { useTrashUndo } from "../hook/useTrashUndo";
 import { LibraryDialog } from "./LibraryDialog";
 import { describeError, invalidateLibraryQueries } from "./library-utils";
 
@@ -24,12 +24,9 @@ interface DeleteSelectionDialogProps {
 }
 
 /**
- * Confirms one atomic batch soft delete.
- *
- * Folder deletion is recursive, so the dialog spells out that every current
- * file and subfolder below the selected branches disappears from listings
- * while earlier versions and stored original bytes remain readable by id. A
- * folder selection requires an explicit acknowledgement before submitting.
+ * Confirms moving a selection to the paper basket in one atomic step. Each
+ * selected file or folder becomes its own basket item, and the toast offers
+ * Undo, so no acknowledgement is needed: nothing is erased.
  */
 export function DeleteSelectionDialog({
   files,
@@ -38,9 +35,8 @@ export function DeleteSelectionDialog({
   onDeleted,
 }: DeleteSelectionDialogProps) {
   const { t, formatNumber } = useI18n();
-  const toast = useToast();
   const queryClient = useQueryClient();
-  const [acknowledged, setAcknowledged] = useState(false);
+  const announce = useTrashUndo();
 
   const hasFolders = folders.length > 0;
   const total = files.length + folders.length;
@@ -48,35 +44,18 @@ export function DeleteSelectionDialog({
   const deleteMutation = useDeleteLibrarySelection({
     mutation: {
       onSuccess: (result) => {
-        let fileDetail: string | null = null;
-        if (result.deleted_files > 0) {
-          fileDetail = t(
-            result.deleted_files === 1
-              ? "library.units.fileOne"
-              : "library.units.fileOther",
-            { count: formatNumber(result.deleted_files) },
-          );
-        }
-        let folderDetail: string | null = null;
-        if (result.deleted_folders > 0) {
-          folderDetail = t(
-            result.deleted_folders === 1
-              ? "library.units.folderOne"
-              : "library.units.folderOther",
-            { count: formatNumber(result.deleted_folders) },
-          );
-        }
-        const detail = [fileDetail, folderDetail]
-          .filter((part): part is string => part !== null)
-          .join(" · ");
-        const deletedTotal = result.deleted_files + result.deleted_folders;
-        toast.success(
+        const moved = result.trash_entry_ids?.length ?? 0;
+        const single = files.length + folders.length === 1;
+        const singleName = single ? (files[0]?.file_name ?? folders[0]?.name ?? null) : null;
+        announce(
+          result,
           t(
-            deletedTotal === 1
+            moved === 1
               ? "library.batchDelete.deletedToastOne"
               : "library.batchDelete.deletedToastOther",
-            { count: formatNumber(deletedTotal), detail },
+            { count: formatNumber(moved) },
           ),
+          singleName,
         );
         invalidateLibraryQueries(queryClient, {
           paths: true,
@@ -92,7 +71,7 @@ export function DeleteSelectionDialog({
 
   const pending = deleteMutation.isPending;
   const error = deleteMutation.error ? describeError(deleteMutation.error) : null;
-  const canSubmit = total > 0 && (!hasFolders || acknowledged);
+  const canSubmit = total > 0;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -165,37 +144,11 @@ export function DeleteSelectionDialog({
         ) : null}
 
         <div className="library-batch-delete__warning">
-          <p className="library-batch-delete__warning-title">
+          <p className="library-folder-delete__warning-text">
             <Icon name="info" size={14} />
-            {t("library.batchDelete.warningTitle")}
+            {t("library.batchDelete.warningRoot")}
           </p>
-          <ul className="library-batch-delete__warning-list">
-            <li>
-              {hasFolders
-                ? t("library.batchDelete.warningRecursive")
-                : t("library.batchDelete.warningFiles")}
-            </li>
-            <li>{t("library.batchDelete.warningHistory")}</li>
-            <li>{t("library.batchDelete.warningRoot")}</li>
-          </ul>
         </div>
-
-        {hasFolders ? (
-          <label className="library-checkbox library-batch-delete__ack">
-            <input
-              type="checkbox"
-              checked={acknowledged}
-              onChange={(event) => setAcknowledged(event.target.checked)}
-              disabled={pending}
-            />
-            <span className="library-checkbox__box" aria-hidden="true">
-              <Icon name="check" size={12} />
-            </span>
-            <span className="library-batch-delete__ack-text">
-              {t("library.batchDelete.ack")}
-            </span>
-          </label>
-        ) : null}
 
         {error ? (
           <p className="library-form__error" role="alert">
@@ -220,13 +173,12 @@ export function DeleteSelectionDialog({
             type="submit"
             variant="primary"
             size="sm"
-            className="library-delete-confirm"
             disabled={pending || !canSubmit}
           >
             {pending
               ? t("library.batchDelete.pending")
               : t("library.batchDelete.submit")}
-            <Icon name="trash" size={15} />
+            <Icon name="paperBasket" size={15} />
           </Button>
         </div>
       </form>

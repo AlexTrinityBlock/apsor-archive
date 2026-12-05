@@ -23,6 +23,11 @@ class AgentTextEditUnavailableError(AgentError):
         super().__init__("Writing files is not available in this conversation right now.")
 
 
+class AgentTrashUnavailableError(AgentError):
+    def __init__(self) -> None:
+        super().__init__("The paper basket is not available in this conversation right now.")
+
+
 class AgentSelfMemoryNotFoundError(AgentError):
     def __init__(self, memory_id: str) -> None:
         super().__init__(

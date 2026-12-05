@@ -115,7 +115,7 @@ class FileRepository:
         """Lock the selected current files and every current file under the selected folders."""
         conditions: list[ColumnElement[bool]] = [FileModel.id.in_(file_ids)] if file_ids else []
         conditions.extend(
-            FileModel.raw_file_path.startswith(f"{folder.rstrip('/')}/")
+            FileModel.raw_file_path.startswith(f"{folder.rstrip('/')}/", autoescape=True)
             for folder in folder_paths
         )
         if not conditions:
@@ -157,7 +157,7 @@ class FileRepository:
             FileModel.user_id == self.user_id,
             FileModel.is_current.is_(True),
             FileModel.deleted_at.is_(None),
-            FileModel.raw_file_path.startswith(prefix),
+            FileModel.raw_file_path.startswith(prefix, autoescape=True),
             func.strpos(func.substr(FileModel.raw_file_path, len(prefix) + 1), "/") == 0,
         )
         statement = statement.order_by(FileModel.file_name)
@@ -171,7 +171,7 @@ class FileRepository:
                 FileModel.user_id == self.user_id,
                 FileModel.is_current.is_(True),
                 FileModel.deleted_at.is_(None),
-                FileModel.raw_file_path.startswith(scoped_prefix),
+                FileModel.raw_file_path.startswith(scoped_prefix, autoescape=True),
                 or_(
                     FileModel.raw_file_path.ilike(f"%{query}%"),
                     func.similarity(FileModel.raw_file_path, query) > 0.12,
@@ -213,7 +213,7 @@ class FileRepository:
             FileModel.user_id == self.user_id,
             FileModel.is_current.is_(True),
             FileModel.deleted_at.is_(None),
-            FileModel.raw_file_path.startswith(prefix),
+            FileModel.raw_file_path.startswith(prefix, autoescape=True),
             func.strpos(func.substr(FileModel.raw_file_path, len(prefix) + 1), "/") == 0,
         )
         return int((await self.session.execute(statement)).scalar_one())

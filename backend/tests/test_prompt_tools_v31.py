@@ -69,8 +69,8 @@ def _all_seed_text() -> str:
 
 def test_versions() -> None:
     assert PROMPT_VERSION == "archive-agent-v34"
-    # TOOLS_VERSION moved on to archive-tools-v33 (MCP tools); no prompt change.
-    assert TOOLS_VERSION == "archive-tools-v33"
+    # TOOLS_VERSION moved on to archive-tools-v34 (MCP tools, then trash); no prompt change.
+    assert TOOLS_VERSION == "archive-tools-v34"
 
 
 def test_seed_names_no_retired_tool_and_no_argument() -> None:

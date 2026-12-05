@@ -8,6 +8,7 @@ import { systemPrompt as enSystemPrompt } from "./en/systemPrompt";
 import { companion as enCompanion } from "./en/companion";
 import { companionAdmin as enCompanionAdmin } from "./en/companionAdmin";
 import { mcp as enMcp } from "./en/mcp";
+import { trash as enTrash } from "./en/trash";
 
 import { core as zhTwCore } from "./zh-TW/core";
 import { chat as zhTwChat } from "./zh-TW/chat";
@@ -19,6 +20,7 @@ import { systemPrompt as zhTwSystemPrompt } from "./zh-TW/systemPrompt";
 import { companion as zhTwCompanion } from "./zh-TW/companion";
 import { companionAdmin as zhTwCompanionAdmin } from "./zh-TW/companionAdmin";
 import { mcp as zhTwMcp } from "./zh-TW/mcp";
+import { trash as zhTwTrash } from "./zh-TW/trash";
 
 import { core as zhCnCore } from "./zh-CN/core";
 import { chat as zhCnChat } from "./zh-CN/chat";
@@ -30,6 +32,7 @@ import { systemPrompt as zhCnSystemPrompt } from "./zh-CN/systemPrompt";
 import { companion as zhCnCompanion } from "./zh-CN/companion";
 import { companionAdmin as zhCnCompanionAdmin } from "./zh-CN/companionAdmin";
 import { mcp as zhCnMcp } from "./zh-CN/mcp";
+import { trash as zhCnTrash } from "./zh-CN/trash";
 
 /** The locales the archive interface can render. */
 export const LOCALES = ["en", "zh-TW", "zh-CN"] as const;
@@ -52,6 +55,7 @@ export interface TranslationDictionary {
   readonly companion: typeof enCompanion;
   readonly companionAdmin: typeof enCompanionAdmin;
   readonly mcp: typeof enMcp;
+  readonly trash: typeof enTrash;
 }
 
 /** Namespaces are separate files so surface agents can fill them independently. */
@@ -69,6 +73,7 @@ export const NAMESPACES = [
   "companion",
   "companionAdmin",
   "mcp",
+  "trash",
 ] as const satisfies readonly Namespace[];
 
 /**
@@ -88,6 +93,7 @@ export const dictionaries = {
     companion: enCompanion,
     companionAdmin: enCompanionAdmin,
     mcp: enMcp,
+    trash: enTrash,
   },
   "zh-TW": {
     core: zhTwCore,
@@ -100,6 +106,7 @@ export const dictionaries = {
     companion: zhTwCompanion,
     companionAdmin: zhTwCompanionAdmin,
     mcp: zhTwMcp,
+    trash: zhTwTrash,
   },
   "zh-CN": {
     core: zhCnCore,
@@ -112,6 +119,7 @@ export const dictionaries = {
     companion: zhCnCompanion,
     companionAdmin: zhCnCompanionAdmin,
     mcp: zhCnMcp,
+    trash: zhCnTrash,
   },
 } satisfies Record<Locale, Record<Namespace, unknown>>;
 

@@ -304,6 +304,13 @@ class LibraryDeleteResultSchema(BaseModel):
     deleted_folder_paths: list[str]
     deleted_files: int
     deleted_folders: int
+    trash_entry_ids: list[int] = Field(
+        default_factory=list,
+        description=(
+            "The paper basket entries this delete created, one per selected file or "
+            "top-level folder; restore them to undo the delete."
+        ),
+    )
 
 
 class ChunkSchema(BaseModel):

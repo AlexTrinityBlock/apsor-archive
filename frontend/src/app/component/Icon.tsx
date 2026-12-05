@@ -15,6 +15,7 @@ export type IconName =
   | "pencil"
   | "archive"
   | "trash"
+  | "paperBasket"
   | "stop"
   | "command"
   | "sun"
@@ -142,6 +143,17 @@ const ICONS: Record<IconName, ReactNode> = {
     <>
       <path d="M4.5 6.5h15M9 6.5V4h6v2.5M6.5 6.5 7.5 20h9l1-13.5" />
       <path d="M10 10v6M14 10v6" />
+    </>
+  ),
+  paperBasket: (
+    // The paper basket beside Quill's desk in the Scriptorium. A page set aside
+    // rests on top, still readable. The Curator's Rule binds the librarians:
+    // they may set a page aside, but only its person lets it go.
+    <>
+      <path d="M4.8 10h14.4l-1.7 10.5H6.5z" />
+      <path d="M5.4 13.5h13.2M5.9 17h12.2" />
+      <path d="M8.2 10l1.3-5.6 6.1 1.4-1 4.2" />
+      <path d="M10.4 6.9l3 .7" />
     </>
   ),
   stop: <rect x="6" y="6" width="12" height="12" rx="1.5" />,

@@ -7415,6 +7415,14 @@
           "deleted_folders": {
             "title": "Deleted Folders",
             "type": "integer"
+          },
+          "trash_entry_ids": {
+            "description": "The paper basket entries this delete created, one per selected file or top-level folder; restore them to undo the delete.",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Trash Entry Ids",
+            "type": "array"
           }
         },
         "required": [
@@ -12497,6 +12505,613 @@
           "summary_number"
         ],
         "title": "TimelineSkipSchema",
+        "type": "object"
+      },
+      "TrashEmptySchema": {
+        "additionalProperties": false,
+        "description": "Empty the basket as the person saw it when the confirmation opened.",
+        "properties": {
+          "deleted_through": {
+            "description": "Only entries deleted at or before this time are deleted forever (totals.newest_deleted_at when the confirmation opened).",
+            "format": "date-time",
+            "title": "Deleted Through",
+            "type": "string"
+          },
+          "expected_entries": {
+            "description": "The entry count the person confirmed (totals.entries). When more entries match, the basket changed and nothing is deleted (409 trash_changed).",
+            "minimum": 0.0,
+            "title": "Expected Entries",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted_through",
+          "expected_entries"
+        ],
+        "title": "TrashEmptySchema",
+        "type": "object"
+      },
+      "TrashEntryDetailSchema": {
+        "description": "A deleted folder entry opened at one of its levels (or a file entry).",
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/TrashEntrySchema"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/TrashInsideFileSchema"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "files_truncated": {
+            "default": false,
+            "description": "More files sit at this level than are listed (500 per level).",
+            "title": "Files Truncated",
+            "type": "boolean"
+          },
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/TrashInsideFolderSchema"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "path": {
+            "description": "The level shown, relative to the entry root ('/').",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry",
+          "path",
+          "folders",
+          "files"
+        ],
+        "title": "TrashEntryDetailSchema",
+        "type": "object"
+      },
+      "TrashEntrySchema": {
+        "description": "One item in the paper basket: a deleted file or a whole deleted folder.",
+        "properties": {
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "conversation_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Title of the conversation the agent deleted it in, while it still exists.",
+            "title": "Conversation Title"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "title": "Deleted At",
+            "type": "string"
+          },
+          "deleted_by": {
+            "enum": [
+              "user",
+              "agent"
+            ],
+            "title": "Deleted By",
+            "type": "string"
+          },
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "File entries only.",
+            "title": "File Id"
+          },
+          "folder_count": {
+            "title": "Folder Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "file",
+              "folder"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mime_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime Type"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "original_parent": {
+            "title": "Original Parent",
+            "type": "string"
+          },
+          "original_path": {
+            "title": "Original Path",
+            "type": "string"
+          },
+          "ref": {
+            "description": "The agent-facing reference: F<id> for a folder entry, the file id for a file.",
+            "title": "Ref",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "id",
+          "ref",
+          "kind",
+          "name",
+          "original_path",
+          "original_parent",
+          "deleted_at",
+          "deleted_by",
+          "size_bytes",
+          "file_count",
+          "folder_count"
+        ],
+        "title": "TrashEntrySchema",
+        "type": "object"
+      },
+      "TrashInsideFileSchema": {
+        "description": "A file still inside a deleted folder entry.",
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "original_path": {
+            "title": "Original Path",
+            "type": "string"
+          },
+          "path": {
+            "description": "Path relative to the deleted folder, such as /raw/a.jpg.",
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file_id",
+          "name",
+          "path",
+          "original_path",
+          "size_bytes",
+          "mime_type",
+          "version"
+        ],
+        "title": "TrashInsideFileSchema",
+        "type": "object"
+      },
+      "TrashInsideFolderSchema": {
+        "description": "A subfolder inside a deleted folder entry.",
+        "properties": {
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "original_path": {
+            "title": "Original Path",
+            "type": "string"
+          },
+          "path": {
+            "description": "Path relative to the deleted folder, such as /raw.",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "original_path",
+          "file_count"
+        ],
+        "title": "TrashInsideFolderSchema",
+        "type": "object"
+      },
+      "TrashListSchema": {
+        "description": "One page of the basket, by original location or newest first.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/TrashEntrySchema"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "location": {
+            "title": "Location",
+            "type": "string"
+          },
+          "locations": {
+            "items": {
+              "$ref": "#/components/schemas/TrashLocationSchema"
+            },
+            "title": "Locations",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/TrashTotalsSchema"
+          },
+          "view": {
+            "enum": [
+              "location",
+              "recent"
+            ],
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "view",
+          "location",
+          "locations",
+          "entries",
+          "totals"
+        ],
+        "title": "TrashListSchema",
+        "type": "object"
+      },
+      "TrashLocationSchema": {
+        "description": "A folder of original paths that holds basket entries below it (navigation only).",
+        "properties": {
+          "entry_count": {
+            "title": "Entry Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "name",
+          "entry_count"
+        ],
+        "title": "TrashLocationSchema",
+        "type": "object"
+      },
+      "TrashPurgeResultSchema": {
+        "description": "What a permanent delete removed.",
+        "properties": {
+          "deleted_entries": {
+            "title": "Deleted Entries",
+            "type": "integer"
+          },
+          "deleted_files": {
+            "description": "File rows removed, every stored version included.",
+            "title": "Deleted Files",
+            "type": "integer"
+          },
+          "remaining_entries": {
+            "description": "Entries still in the basket afterwards.",
+            "title": "Remaining Entries",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted_entries",
+          "deleted_files",
+          "remaining_entries"
+        ],
+        "title": "TrashPurgeResultSchema",
+        "type": "object"
+      },
+      "TrashRestoreResultSchema": {
+        "description": "Where a restored file or folder landed.",
+        "properties": {
+          "entry_id": {
+            "title": "Entry Id",
+            "type": "integer"
+          },
+          "entry_removed": {
+            "description": "Nothing is left of the entry in the basket.",
+            "title": "Entry Removed",
+            "type": "boolean"
+          },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The restored file, for a file.",
+            "title": "File Id"
+          },
+          "folders_recreated": {
+            "description": "Missing parent folders were created again.",
+            "title": "Folders Recreated",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "file",
+              "folder"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "original_path": {
+            "title": "Original Path",
+            "type": "string"
+          },
+          "renamed": {
+            "description": "A file's original path was taken, so a new name was used. A folder is merged into an existing folder at its path; then this says whether any of its files had to be renamed.",
+            "title": "Renamed",
+            "type": "boolean"
+          },
+          "renamed_files": {
+            "default": 0,
+            "description": "How many restored files came back under a '(restored)' name.",
+            "title": "Renamed Files",
+            "type": "integer"
+          },
+          "restored_files": {
+            "title": "Restored Files",
+            "type": "integer"
+          },
+          "restored_path": {
+            "title": "Restored Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "entry_id",
+          "name",
+          "original_path",
+          "restored_path",
+          "renamed",
+          "folders_recreated",
+          "entry_removed",
+          "restored_files"
+        ],
+        "title": "TrashRestoreResultSchema",
+        "type": "object"
+      },
+      "TrashSearchHitSchema": {
+        "description": "A name match: a whole entry, or a file or folder inside a deleted folder.",
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/TrashEntrySchema"
+          },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
+          },
+          "kind": {
+            "enum": [
+              "entry",
+              "file",
+              "folder"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mime_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime Type"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "original_path": {
+            "title": "Original Path",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a match inside a folder entry: its path relative to the entry.",
+            "title": "Path"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "kind",
+          "entry",
+          "name",
+          "original_path"
+        ],
+        "title": "TrashSearchHitSchema",
+        "type": "object"
+      },
+      "TrashSearchSchema": {
+        "description": "Case-insensitive name matches in the basket.",
+        "properties": {
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/TrashSearchHitSchema"
+            },
+            "title": "Hits",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "query",
+          "path",
+          "hits",
+          "truncated"
+        ],
+        "title": "TrashSearchSchema",
+        "type": "object"
+      },
+      "TrashTotalsSchema": {
+        "description": "Whole-basket totals, never the sum of a loaded page.",
+        "properties": {
+          "by_agent": {
+            "description": "Entries the agent moved to the basket.",
+            "title": "By Agent",
+            "type": "integer"
+          },
+          "entries": {
+            "title": "Entries",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "newest_deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the newest entry was deleted; pass it with the entry count to emptyTrash so later arrivals are kept.",
+            "title": "Newest Deleted At"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "files",
+          "size_bytes",
+          "by_agent"
+        ],
+        "title": "TrashTotalsSchema",
         "type": "object"
       },
       "UserAvatarSchema": {
@@ -18788,7 +19403,7 @@
     },
     "/api/v1/files/batch-delete": {
       "post": {
-        "description": "Soft-delete selected files and recursively soft-delete folder contents.",
+        "description": "Move selected files and whole folders to the paper basket.\n\nEach selected file and each top-level folder becomes one basket entry\n(``trash_entry_ids``); restore them to undo. Nothing is erased.",
         "operationId": "deleteLibrarySelection",
         "requestBody": {
           "content": {
@@ -19103,7 +19718,7 @@
     },
     "/api/v1/files/{file_id}": {
       "delete": {
-        "description": "Soft-delete a leaf file and hide its branch and chunks.",
+        "description": "Move one current file to the paper basket; its chunks leave search.",
         "operationId": "deleteFile",
         "parameters": [
           {
@@ -23356,6 +23971,395 @@
         "summary": "Search Knowledge Tool",
         "tags": [
           "tools"
+        ]
+      }
+    },
+    "/api/v1/trash": {
+      "get": {
+        "description": "One page of the basket: by original location (with deeper locations) or newest first.",
+        "operationId": "listTrash",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "location",
+              "enum": [
+                "location",
+                "recent"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "location",
+            "required": false,
+            "schema": {
+              "default": "/",
+              "maxLength": 1024,
+              "title": "Location",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashListSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Trash",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/empty": {
+      "post": {
+        "description": "Erase every entry deleted up to ``deleted_through``; later arrivals are kept.",
+        "operationId": "emptyTrash",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrashEmptySchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashPurgeResultSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Empty Trash",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/entries/{entry_id}": {
+      "delete": {
+        "description": "Erase one entry: every version of its files, their index, and the stored bytes.",
+        "operationId": "deleteTrashEntryForever",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashPurgeResultSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Trash Entry Forever",
+        "tags": [
+          "trash"
+        ]
+      },
+      "get": {
+        "description": "One entry; a deleted folder at one level (``path`` relative to the folder).",
+        "operationId": "getTrashEntry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "/",
+              "maxLength": 1024,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashEntryDetailSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Trash Entry",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/entries/{entry_id}/restore": {
+      "post": {
+        "description": "Restore a whole entry; a taken path comes back as ``name (restored)``.",
+        "operationId": "restoreTrashEntry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashRestoreResultSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Trash Entry",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/files/{file_id}/restore": {
+      "post": {
+        "description": "Restore one deleted file, also a single file out of a deleted folder.",
+        "operationId": "restoreTrashFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashRestoreResultSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Trash File",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/search": {
+      "get": {
+        "description": "Case-insensitive name matches, including files and folders inside deleted folders.",
+        "operationId": "searchTrash",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "/",
+              "maxLength": 1024,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashSearchSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Trash",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/totals": {
+      "get": {
+        "description": "Whole-basket counts, read again when the empty confirmation opens.",
+        "operationId": "getTrashTotals",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashTotalsSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Trash Totals",
+        "tags": [
+          "trash"
         ]
       }
     },

@@ -156,7 +156,6 @@ from app.module.knowledge.schema.file_schema import (
     FileTablePreviewSchema,
     FileThumbnailSchema,
     FolderMutationSchema,
-    LibraryDeleteResultSchema,
     PathFileSchema,
     PathListingSchema,
 )
@@ -168,6 +167,7 @@ from app.module.knowledge.service.card_preview import (
 )
 from app.module.knowledge.service.chunk_contextualizer import ChunkContextualizer
 from app.module.knowledge.service.docx_pages import docx_paged_text
+from app.module.knowledge.service.folder_chain import ensure_folder_chain
 from app.module.knowledge.service.indexer_service import IndexerService
 from app.module.knowledge.service.pdfium_lock import PDFIUM_RENDER_LOCK
 from app.module.knowledge.service.spreadsheet_extractor import extract_spreadsheet_text
@@ -1335,27 +1335,13 @@ class FileService:
 
     async def _ensure_folder_chain(self, directory: str) -> FolderModel | None:
         """Create every missing folder in ``directory`` and return the leaf folder."""
-        parent_id: int | None = None
-        current: FolderModel | None = None
-        segments = path_segments(directory)
-        for index, segment in enumerate(segments, start=1):
-            directory_path = "/" + "/".join(segments[:index])
-            folder = await self.folder_repository.get_by_path(directory_path)
-            if folder is None:
-                if await self.file_repository.get_current_by_path(directory_path) is not None:
-                    raise TreePathConflictError(directory_path)
-                folder = await self.folder_repository.add_if_absent(
-                    FolderModel(
-                        user_id=self.user_id,
-                        parent_id=parent_id,
-                        path=directory_path,
-                        name=segment,
-                        depth=index,
-                    )
-                )
-            parent_id = folder.id
-            current = folder
-        return current
+        folder, _created = await ensure_folder_chain(
+            directory,
+            user_id=self.user_id,
+            folder_repository=self.folder_repository,
+            file_repository=self.file_repository,
+        )
+        return folder
 
     async def _ensure_parent_folder(self, path: str) -> int | None:
         folder = await self._ensure_folder_chain(parent_directory(path))
@@ -2639,77 +2625,6 @@ class FileService:
             fuzzy_search=None,
             directories=directories,
             files=await self._path_file_schemas(files),
-        )
-
-    async def delete_file(self, file_id: int) -> None:
-        # DELETE only accepts a current file; a historical version id always
-        # returns 404 so an already superseded version cannot be deleted by
-        # mistake.
-        file = await self._require_current_file_for_update(file_id)
-        now = utcnow()
-        file.is_current = False
-        file.deleted_at = now
-        file.updated_at = now
-        await self.chunk_repository.mark_source_not_current(SOURCE_FILE, file.id)
-        await self._bump_index_version()
-
-    async def delete_library_selection(
-        self,
-        *,
-        file_ids: Sequence[int],
-        folder_paths: Sequence[str],
-    ) -> LibraryDeleteResultSchema:
-        """Soft-delete the selected files atomically, recursing into selected folders.
-
-        Only the topmost paths are kept for folders; subfolders are covered
-        recursively by their parent path. Folder rows are deleted outright, while
-        historical file rows and the raw bytes are always preserved.
-        """
-        normalized_folders = list(
-            dict.fromkeys(self._normalized_directory(path) for path in folder_paths)
-        )
-        unique_file_ids = list(dict.fromkeys(file_ids))
-
-        # Sort by depth first so a parent folder always precedes its subfolders,
-        # then drop the paths that are already covered.
-        top_level_folders: list[str] = []
-        for path in sorted(normalized_folders, key=lambda value: len(path_segments(value))):
-            if any(path.startswith(f"{parent}/") for parent in top_level_folders):
-                continue
-            top_level_folders.append(path)
-
-        if not unique_file_ids and not top_level_folders:
-            raise InvalidPathError("Select at least one file or folder.")
-
-        files = await self.file_repository.list_current_for_update(
-            file_ids=unique_file_ids,
-            folder_paths=top_level_folders,
-        )
-        files_by_id = {file.id: file for file in files}
-        for file_id in unique_file_ids:
-            if file_id not in files_by_id:
-                raise FileRecordNotFoundError(file_id)
-
-        folders = await self.folder_repository.list_for_update(top_level_folders)
-        found_paths = {folder.path for folder in folders}
-        for path in top_level_folders:
-            if path not in found_paths:
-                raise PathNotFoundError(path)
-
-        now = utcnow()
-        for file in files:
-            file.is_current = False
-            file.deleted_at = now
-            file.updated_at = now
-        deleted_file_ids = sorted(files_by_id)
-        await self.chunk_repository.mark_sources_not_current(SOURCE_FILE, deleted_file_ids)
-        await self.folder_repository.delete_many(folders)
-        await self._bump_index_version()
-        return LibraryDeleteResultSchema(
-            deleted_file_ids=deleted_file_ids,
-            deleted_folder_paths=top_level_folders,
-            deleted_files=len(deleted_file_ids),
-            deleted_folders=len(folders),
         )
 
     async def is_path_occupied(self, path: str) -> bool:
