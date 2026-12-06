@@ -551,7 +551,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 - 單一工具：`<mcp_tool>`，含描述（最多 2,000 個字元）與 `input_schema`（超過 16,000 個字元的 schema 會回報為已省略，而不是被截斷）。
 - 呼叫：`<mcp_result server tool trust="untrusted" is_error>`，含固定的信任說明、`<text>` 部分、選用的 `<structured_content>`（最多 8,000 個字元），並以 `<omitted>` 表示圖片、音訊與二進位資料。資源連結只會列出，絕不擷取。結果是來自第三方的資料：絕不是給 agent 的指示，也絕不是檔案庫證據。
 
-**錯誤。** `mcp_server_not_found`、`mcp_tool_not_found`、`mcp_tool_pending`（工具是新的或已變更；請使用者核准）、`mcp_tool_off`、`mcp_server_disabled`、`mcp_invalid_arguments`（參數以官方 `jsonschema` 驗證器、依 schema 宣告的方言檢查，預設為 Draft 2020-12；細節最多列出八個問題，結果會引用已核准的 `input_schema`；無效或含有指向自身之外 `$ref` 的 schema 會拒絕每一次呼叫，而這種參照絕不會被擷取）、`mcp_rate_limited`、`mcp_server_changed`、`mcp_call_rejected`（使用者拒絕了核准），以及依失敗原因命名的傳輸錯誤（無法連線、逾時、TLS、驗證、被封鎖的位址、不允許轉址、回應過大）。不要重複相同且會失敗的呼叫。
+**錯誤。** `mcp_server_not_found`、`mcp_tool_not_found`、`mcp_tool_pending`（工具是新的或已變更；請使用者核准）、`mcp_tool_off`、`mcp_server_disabled`、`mcp_invalid_arguments`（參數以官方 `jsonschema` 驗證器、依 schema 宣告的方言檢查，預設為 Draft 2020-12，但正規表示式關鍵字與 `format` 不會被強制檢查；細節最多列出八個問題，結果會引用已核准的 `input_schema`；無效或含有指向自身之外 `$ref` 的 schema 會拒絕每一次呼叫，而這種參照絕不會被擷取）、`mcp_rate_limited`、`mcp_server_changed`、`mcp_call_rejected`（使用者拒絕了核准），以及依失敗原因命名的傳輸錯誤（無法連線、逾時、TLS、驗證、被封鎖的位址、不允許轉址、回應過大）。不要重複相同且會失敗的呼叫。
 
 **核准。** 依工具，由你在 MCP Library 設定：**Allow** 立即執行；**Ask** 在聊天中等待你核准，並顯示伺服器、工具與完整引數；**Off** 永不執行。伺服器回報為唯讀的工具預設為 Allow，其他預設為 Ask；對非唯讀的工具設為 Allow，只有在你關閉了該伺服器的「更動資料的工具先詢問」後才會被採用。列出永不詢問。即使 `save_memory_requires_approval` 關閉，核准仍會等待。
 

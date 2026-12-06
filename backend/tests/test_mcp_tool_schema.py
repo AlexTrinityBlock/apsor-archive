@@ -6,14 +6,16 @@ nothing from jsonschema's ``repr``-based messages reaches the detail. A remote
 """
 
 import socket
+import time
 import urllib.request
 from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
+from jsonschema.validators import validator_for
 from referencing.exceptions import Unresolvable
 
-from app.module.mcp.domain.tool_domain import argument_errors
+from app.module.mcp.domain.tool_domain import _argument_validator, argument_errors
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -87,19 +89,92 @@ def test_keywords_the_old_subset_skipped_are_now_checked() -> None:
     schema = {
         "type": "object",
         "properties": {
-            "code": {"type": "string", "pattern": "^[A-Z]+$"},
             "choice": {"oneOf": [{"type": "string"}, {"type": "integer"}]},
             "items": {"type": "array", "minItems": 2, "uniqueItems": True},
         },
     }
 
-    errors = argument_errors(schema, {"code": "abc", "choice": [], "items": [1]})
+    errors = argument_errors(schema, {"choice": [], "items": [1]})
 
     assert errors == [
-        'arguments.code: does not match the pattern "^[A-Z]+$"',
         "arguments.choice: must match exactly one allowed form",
         "arguments.items: fewer than 2 items",
     ]
+
+
+def test_a_catastrophic_pattern_is_not_run() -> None:
+    # ``^(a+)+$`` against 64 a's and a "!" would backtrack for far longer than
+    # any test timeout under ``re``; skipped, it returns at once.
+    schema = {
+        "type": "object",
+        "properties": {"code": {"type": "string", "pattern": "^(a+)+$"}},
+    }
+    started = time.perf_counter()
+
+    errors = argument_errors(schema, {"code": "a" * 64 + "!"})
+
+    assert errors == []
+    assert time.perf_counter() - started < 1.0
+
+
+def test_pattern_properties_are_ignored() -> None:
+    schema = {
+        "type": "object",
+        "patternProperties": {"^(a+)+$": {"type": "integer"}},
+    }
+    started = time.perf_counter()
+
+    assert argument_errors(schema, {"a" * 64 + "!": "x", "aaa": "not an integer"}) == []
+    assert time.perf_counter() - started < 1.0
+
+
+def test_additional_properties_ignore_pattern_properties_as_before() -> None:
+    # Develop judged ``additionalProperties: false`` against ``properties``
+    # alone; a key that only a pattern would admit is still an extra.
+    schema = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "patternProperties": {"^(a+)+$": {}},
+        "additionalProperties": False,
+    }
+
+    assert argument_errors(schema, {"name": "x", "a" * 64 + "!": 1}) == [
+        f"arguments.{'a' * 64}!: not an argument of this tool"
+    ]
+
+
+def test_additional_properties_schema_still_applies_to_extras() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "additionalProperties": {"type": "integer"},
+    }
+
+    assert argument_errors(schema, {"name": "x", "count": 2}) == []
+    assert argument_errors(schema, {"name": "x", "count": "two"}) == [
+        "arguments.count: expected integer"
+    ]
+
+
+def test_format_is_not_asserted() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"when": {"type": "string", "format": "date-time"}},
+    }
+
+    assert argument_errors(schema, {"when": "not a date"}) == []
+    assert _argument_validator(schema).format_checker is None
+
+
+def test_the_regex_free_validator_does_not_change_jsonschema_globally() -> None:
+    argument_errors({"type": "object", "properties": {"x": {"pattern": "^a$"}}}, {"x": "b"})
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {"x": {"pattern": "^a$"}},
+    }
+
+    assert validator_for(schema) is Draft202012Validator
+    assert not Draft202012Validator(schema).is_valid({"x": "b"})
 
 
 def test_messages_do_not_echo_the_argument_value() -> None:

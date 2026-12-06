@@ -130,7 +130,12 @@
   (Draft 2020-12 by default). Its reference registry has no retrieval
   function, so a `$ref` resolves only inside the schema and a schema can never
   make the archive fetch a URL; a schema that is invalid or refers outside
-  itself refuses the call. Results are wrapped as untrusted third-party data,
+  itself refuses the call. Regex keywords (`pattern`, `patternProperties`, and
+  `unevaluatedProperties`, which depends on them) and `format` are not
+  enforced, and `additionalProperties` is judged against `properties` alone:
+  Python's regular expressions have no time limit, so a pattern from an
+  untrusted server could backtrack for minutes and stall the archive for every
+  account. The server still judges its own arguments. Results are wrapped as untrusted third-party data,
   binary content is dropped, links are never fetched, and server instructions
   never reach the model. A call to any tool the owner did not set to Allow waits for approval
   with every argument shown. Residual risk: an MCP server the owner trusts

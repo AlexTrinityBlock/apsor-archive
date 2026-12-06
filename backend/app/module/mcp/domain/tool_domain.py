@@ -10,15 +10,16 @@ Annotations such as ``readOnlyHint`` are hints from the server, never proof.
 import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
 from itertools import islice
 from typing import Any, Literal, cast
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
 from jsonschema.protocols import Validator
-from jsonschema.validators import validator_for
+from jsonschema.validators import extend, validator_for
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
@@ -235,19 +236,80 @@ _INVALID_SCHEMA = "arguments: the tool's input schema is not a valid JSON Schema
 _TOO_DEEP = "arguments: nested too deeply to check"
 
 
+# -- regex keywords are not enforced -------------------------------------------
+#
+# The schema comes from an untrusted MCP server and the instance from the
+# model. Python's ``re`` has no timeout, so a pattern such as ``^(a+)+$``
+# against a long string would backtrack for minutes on the event loop and stall
+# every account. The earlier validator never checked regex keywords, and the
+# server still judges its own arguments, so the validator class is extended
+# (``jsonschema.validators.extend``, which replaces a keyword's callable) to:
+#
+# * skip ``pattern`` and ``patternProperties`` entirely;
+# * judge ``additionalProperties`` against ``properties`` alone, without the
+#   ``patternProperties`` regexes jsonschema would otherwise run on each key;
+# * skip ``unevaluatedProperties``, whose bookkeeping also runs those regexes.
+#
+# ``format`` stays unenforced as well: no format checker is passed, so
+# jsonschema treats ``format`` as an annotation. ``check_schema`` still
+# compiles each pattern (the meta-schema's ``regex`` format), which matches
+# nothing and so cannot backtrack.
+
+
+def _not_enforced(
+    validator: Validator, value: object, instance: object, schema: Mapping[str, Any]
+) -> Iterator[ValidationError]:
+    del validator, value, instance, schema
+    return iter(())
+
+
+def _additional_properties(
+    validator: Validator, value: object, instance: object, schema: Mapping[str, Any]
+) -> Iterator[ValidationError]:
+    """jsonschema's ``additionalProperties``, with ``patternProperties`` ignored."""
+    if not isinstance(instance, dict):
+        return
+    extras = _extra_keys(schema, instance)
+    if isinstance(value, dict):
+        for extra in extras:
+            yield from validator.descend(instance[extra], value, path=extra)
+    elif value is False and extras:
+        yield ValidationError("additional properties are not allowed")
+
+
+_REGEX_FREE_KEYWORDS = {
+    "pattern": _not_enforced,
+    "patternProperties": _not_enforced,
+    "unevaluatedProperties": _not_enforced,
+    "additionalProperties": _additional_properties,
+}
+
+
+@cache
+def _regex_free(validator_class: type[Validator]) -> type[Validator]:
+    # No ``version``: the extended class must not register itself for a
+    # ``$schema`` URI and change ``validator_for`` for the rest of the process.
+    return cast(
+        "type[Validator]",
+        extend(validator_class, validators=_REGEX_FREE_KEYWORDS),
+    )
+
+
 def _argument_validator(schema: Mapping[str, Any]) -> Validator:
     """Build the validator for an approved input schema.
 
     The dialect comes from ``$schema`` and defaults to Draft 2020-12, the MCP
-    default. The registry is an empty ``referencing.Registry`` with no
-    ``retrieve`` function, so a ``$ref`` resolves only inside the schema
-    document (and the bundled meta-schemas); a remote reference raises
-    ``Unresolvable`` instead of being downloaded. Without an explicit registry,
-    jsonschema would fall back to fetching the URL.
+    default, with the regex keywords left unenforced (see above). The registry
+    is an empty ``referencing.Registry`` with no ``retrieve`` function, so a
+    ``$ref`` resolves only inside the schema document (and the bundled
+    meta-schemas); a remote reference raises ``Unresolvable`` instead of being
+    downloaded. Without an explicit registry, jsonschema would fall back to
+    fetching the URL. No ``format_checker`` is given, so ``format`` is not
+    asserted.
     """
-    validator_class = validator_for(schema, default=Draft202012Validator)
-    validator_class.check_schema(schema)
-    return cast(Validator, validator_class(schema, registry=Registry()))
+    dialect = validator_for(schema, default=Draft202012Validator)
+    dialect.check_schema(schema)
+    return _regex_free(dialect)(schema, registry=Registry())
 
 
 def _path(parts: Sequence[object]) -> str:
@@ -265,15 +327,10 @@ def _reportable(error: ValidationError) -> bool:
 
 
 def _extra_keys(schema: Mapping[str, Any], instance: Mapping[str, Any]) -> list[str]:
+    """Keys not named in ``properties``; ``patternProperties`` is not consulted."""
     properties = schema.get("properties")
     known = properties if isinstance(properties, dict) else {}
-    patterns = schema.get("patternProperties")
-    regexes = list(patterns) if isinstance(patterns, dict) else []
-    return [
-        str(key)
-        for key in instance
-        if key not in known and not any(re.search(regex, str(key)) for regex in regexes)
-    ]
+    return [str(key) for key in instance if key not in known]
 
 
 def _describe(error: ValidationError) -> list[str]:
@@ -308,7 +365,6 @@ def _describe(error: ValidationError) -> list[str]:
         "exclusiveMinimum": f"{path}: must be above {value}",
         "exclusiveMaximum": f"{path}: must be below {value}",
         "multipleOf": f"{path}: must be a multiple of {value}",
-        "pattern": f"{path}: does not match the pattern {_clip(value, 100)}",
         "minItems": f"{path}: fewer than {value} items",
         "maxItems": f"{path}: more than {value} items",
         "uniqueItems": f"{path}: items must be unique",
@@ -335,7 +391,9 @@ def _clip(value: object, limit: int) -> str:
 def argument_errors(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> list[str]:
     """Check arguments against the approved input schema with ``jsonschema``.
 
-    Every keyword of the declared dialect is checked. A type mismatch hides the
+    Every keyword of the declared dialect is checked except the regex keywords
+    (``pattern``, ``patternProperties``, ``unevaluatedProperties``) and
+    ``format``, which are never enforced. A type mismatch hides the
     other problems of the same value, as before, and the report is bounded by
     ``_MAX_ERRORS``, ``_MAX_DEPTH``, and ``_MAX_ITEMS``. A schema that is not
     valid JSON Schema, or that refers outside itself, fails the call closed.
