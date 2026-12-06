@@ -9,6 +9,7 @@ Annotations such as ``readOnlyHint`` are hints from the server, never proof.
 
 import hashlib
 import json
+import logging
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
@@ -18,6 +19,10 @@ from itertools import islice
 from typing import Any, Literal, cast
 
 from jsonschema import Draft202012Validator
+
+# jsonschema's own JSON equality (``1`` is not ``true``), the one its ``enum``
+# and ``const`` use; it has no public name.
+from jsonschema._utils import equal as json_equal
 from jsonschema.exceptions import SchemaError, ValidationError
 from jsonschema.protocols import Validator
 from jsonschema.validators import extend, validator_for
@@ -36,6 +41,8 @@ _ANNOTATION_KEYS = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWo
 Permission = Literal["allow", "ask", "off"]
 ToolState = Literal["active", "pending"]
 PERMISSIONS: tuple[Permission, ...] = ("allow", "ask", "off")
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -230,11 +237,11 @@ _MAX_DEPTH = 8
 _MAX_ITEMS = 100
 # Errors examined before giving up on finding more reportable ones.
 _MAX_SCANNED_ERRORS = 200
-# Units of work one check may spend: one per keyword evaluated, plus one per
-# ``_CHEAP_COMPARISONS_PER_UNIT`` ``enum`` entries compared or item pairs
-# ``uniqueItems`` compares (a plain equality is far cheaper than a keyword).
-# About 100 ms at most; a check that runs out is abandoned and the arguments go
-# to the server unchecked.
+# Units of work one check may spend: one per keyword evaluated and one per
+# error it yields, plus one per ``_CHEAP_COMPARISONS_PER_UNIT`` JSON values
+# those passes compare or render (visiting a value is far cheaper than a
+# keyword); see ``_WorkBudget``. A check that runs out is abandoned and the
+# arguments go to the server unchecked.
 _WORK_BUDGET = 5_000
 _CHEAP_COMPARISONS_PER_UNIT = 16
 _KEY_CHARS = 64
@@ -264,29 +271,113 @@ _TOO_DEEP = "arguments: nested too deeply to check"
 # * ``format`` is an annotation only: no format checker is passed.
 #   ``check_schema`` compiles each pattern (the meta-schema's ``regex``
 #   format), which matches nothing and so cannot backtrack.
-# * Work is metered. Every keyword charges a shared budget; ``enum`` charges
-#   for each entry it compares and ``uniqueItems`` for each pair, and it looks
-#   at no more than ``_MAX_ITEMS`` items. ``$ref`` fan-out (two references to
-#   a definition that again holds two references, and so on) would otherwise
-#   grow exponentially. Arguments with a longer array are not checked.
+# * Work is metered (``_WorkBudget``). Every keyword evaluated and every error
+#   it yields charge a shared budget, sized by the JSON values involved:
+#   ``enum`` and ``const`` by the schema value they compare, ``uniqueItems`` by
+#   its item count (at most ``_MAX_ITEMS``) times the array, and a new error by
+#   the value it is about, since jsonschema renders that value into its message.
+#   At most ``_MAX_ERRORS`` messages are phrased.
+#   ``$ref`` fan-out (two references to a definition that again holds two
+#   references, and so on) would otherwise grow exponentially in time and in
+#   collected errors. Arguments with a longer array are not checked.
+# * ``required``, ``enum``, and ``const`` are rewritten so that their errors
+#   quote neither the arguments nor the schema value; ``required`` names only
+#   the one property its error is about.
 
 
 class _WorkBudgetExceeded(Exception):
     """The check spent its work budget; the server judges the arguments."""
 
 
-_remaining_work: ContextVar[list[int] | None] = ContextVar("_remaining_work", default=None)
+@dataclass
+class _WorkBudget:
+    """The work one argument check may still do, in units."""
+
+    remaining: int
+    # JSON value counts by ``id``. The schema and the arguments outlive the
+    # check, so an id names the same value for the whole check.
+    sizes: dict[int, int]
+
+    def spend(self, units: int) -> None:
+        self.remaining -= units
+        if self.remaining < 0:
+            raise _WorkBudgetExceeded
+
+    def size_units(self, value: object) -> int:
+        """Units for one pass over ``value``: its JSON values, sixteen a unit.
+
+        The count stops once it is past what the budget could still pay, so
+        counting never costs more than the units it charges.
+        """
+        count = self.sizes.get(id(value))
+        if count is None:
+            limit = (self.remaining + 1) * _CHEAP_COMPARISONS_PER_UNIT
+            count = 0
+            pending = [value]
+            while pending and count <= limit:
+                current = pending.pop()
+                count += 1
+                if isinstance(current, list):
+                    pending.extend(current)
+                elif isinstance(current, dict):
+                    pending.extend(current.values())
+            if not pending:
+                self.sizes[id(value)] = count
+        return count // _CHEAP_COMPARISONS_PER_UNIT
+
+    def charge_keyword(self, keyword: str, value: object, instance: object) -> None:
+        units = 1
+        if keyword in ("enum", "const"):
+            # Equality never visits more of the arguments than the value holds.
+            units += self.size_units(value)
+        if keyword == "uniqueItems" and isinstance(instance, list):
+            # Each item may be compared with every other one: half the item
+            # count times one pass over the whole array.
+            units += min(len(instance), _MAX_ITEMS) * self.size_units(instance) // 2
+        self.spend(units)
+
+    def charge_error(self, error: ValidationError, instance: object) -> None:
+        units = 1
+        if not isinstance(error.validator, str):
+            # A new error, not one passed up from a nested value (those carry
+            # their keyword already): its message may render ``instance``.
+            units += self.size_units(instance)
+        self.spend(units)
+
+
+_work_budget: ContextVar[_WorkBudget | None] = ContextVar("_work_budget", default=None)
 
 KeywordCheck = Callable[[Validator, Any, Any, Mapping[str, Any]], Iterator[ValidationError]]
 
 
-def _spend(units: int) -> None:
-    remaining = _remaining_work.get()
-    if remaining is None:
+def _required(
+    validator: Validator, value: object, instance: object, schema: Mapping[str, Any]
+) -> Iterator[ValidationError]:
+    """jsonschema's ``required``; the error message is the missing name alone."""
+    del schema
+    if not (validator.is_type(instance, "object") and isinstance(value, list)):
         return
-    remaining[0] -= units
-    if remaining[0] < 0:
-        raise _WorkBudgetExceeded
+    for name in value:
+        if name not in cast("dict[str, Any]", instance):
+            yield ValidationError(str(name))
+
+
+def _enum(
+    validator: Validator, value: object, instance: object, schema: Mapping[str, Any]
+) -> Iterator[ValidationError]:
+    """jsonschema's ``enum`` with JSON equality, without quoting either side."""
+    del validator, schema
+    if isinstance(value, list) and not any(json_equal(each, instance) for each in value):
+        yield ValidationError("not one of the allowed values")
+
+
+def _const(
+    validator: Validator, value: object, instance: object, schema: Mapping[str, Any]
+) -> Iterator[ValidationError]:
+    """jsonschema's ``const`` with JSON equality, without quoting either side."""
+    del validator, schema
+    if not json_equal(instance, value):
+        yield ValidationError("not the expected value")
 
 
 def _not_enforced(
@@ -336,14 +427,14 @@ def _metered(keyword: str, check: KeywordCheck) -> KeywordCheck:
     def run(
         validator: Validator, value: Any, instance: Any, schema: Mapping[str, Any]
     ) -> Iterator[ValidationError]:
-        units = 1
-        if keyword == "enum" and isinstance(value, list):
-            units += len(value) // _CHEAP_COMPARISONS_PER_UNIT
-        if keyword == "uniqueItems" and isinstance(instance, list):
-            instance = instance[:_MAX_ITEMS]
-            units += len(instance) * len(instance) // _CHEAP_COMPARISONS_PER_UNIT
-        _spend(units)
-        yield from check(validator, value, instance, schema)
+        budget = _work_budget.get()
+        if budget is None:
+            yield from check(validator, value, instance, schema)
+            return
+        budget.charge_keyword(keyword, value, instance)
+        for error in check(validator, value, instance, schema):
+            budget.charge_error(error, instance)
+            yield error
 
     return run
 
@@ -358,8 +449,12 @@ def _bounded(validator_class: type[Validator]) -> type[Validator]:
             "unevaluatedProperties": _not_enforced,
             "additionalProperties": _additional_properties,
             "propertyNames": _property_names,
+            "enum": _enum,
+            "const": _const,
         }
     )
+    if "required" in keywords:  # Draft 3 spells it inside ``properties``.
+        keywords["required"] = _required
     # No ``version``: the extended class must not register itself for a
     # ``$schema`` URI and change ``validator_for`` for the rest of the process.
     return cast(
@@ -437,13 +532,12 @@ def _describe(error: ValidationError) -> list[str]:
         if isinstance(value, list):
             return [f"{path}: expected one of {', '.join(map(str, value))}"]
         return [f"{path}: expected {value}"]
-    if keyword == "required" and isinstance(instance, dict) and isinstance(value, list):
-        return [f"{path}.{_key(key)}: required" for key in value if key not in instance]
+    if keyword == "required":
+        # ``_required`` puts the one missing name in the message.
+        return [f"{path}.{_key(error.message)}: required"]
     if keyword == "additionalProperties" and isinstance(instance, dict):
-        return [
-            f"{path}.{_key(key)}: not an argument of this tool"
-            for key in _extra_keys(error.schema, instance)
-        ]
+        extras = islice(_extra_keys(error.schema, instance), _MAX_ERRORS)
+        return [f"{path}.{_key(key)}: not an argument of this tool" for key in extras]
     if keyword == "propertyNames":
         # ``_property_names`` already phrased the problem in these words.
         return [f"{path}: property name {error.message}"]
@@ -496,12 +590,22 @@ def argument_errors(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> 
     """
     instance = dict(arguments)
     if _has_long_array(instance):
+        logger.info(
+            "mcp argument check skipped: reason=long_array item_limit=%d arguments=%d",
+            _MAX_ITEMS,
+            len(instance),
+        )
         return []
-    token = _remaining_work.set([_WORK_BUDGET])
+    token = _work_budget.set(_WorkBudget(remaining=_WORK_BUDGET, sizes={}))
     try:
         validator = _argument_validator(dict(schema))
         found = list(islice(validator.iter_errors(instance), _MAX_SCANNED_ERRORS))
     except _WorkBudgetExceeded:
+        logger.info(
+            "mcp argument check skipped: reason=work_budget budget=%d arguments=%d",
+            _WORK_BUDGET,
+            len(instance),
+        )
         return []
     except Unresolvable:
         return [_UNRESOLVABLE_REF]
@@ -510,16 +614,20 @@ def argument_errors(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> 
     except RecursionError:
         return [_TOO_DEEP]
     finally:
-        _remaining_work.reset(token)
+        _work_budget.reset(token)
     reportable = [error for error in found if _reportable(error)]
     mistyped = {tuple(error.absolute_path) for error in reportable if error.validator == "type"}
     errors: list[str] = []
+    seen: set[str] = set()
     for error in reportable:
         if error.validator != "type" and tuple(error.absolute_path) in mistyped:
             continue
         for message in _describe(error):
-            if message not in errors:
+            if message not in seen:
+                seen.add(message)
                 errors.append(message)
+        if len(errors) >= _MAX_ERRORS:
+            break
     return errors[:_MAX_ERRORS]
 
 

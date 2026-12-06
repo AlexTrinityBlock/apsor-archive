@@ -5,8 +5,11 @@ nothing from jsonschema's ``repr``-based messages reaches the detail. A remote
 ``$ref`` is never fetched.
 """
 
+import gc
+import logging
 import socket
 import time
+import tracemalloc
 import urllib.request
 from typing import Any
 
@@ -249,9 +252,17 @@ def test_arguments_with_an_array_over_a_hundred_items_are_left_to_the_server() -
 def _assert_fast(schema: dict[str, Any], arguments: dict[str, Any]) -> list[str]:
     assert len(canonical_json(schema).encode()) <= SCHEMA_MAX_BYTES
     assert len(canonical_json(arguments)) <= 32_000
-    started = time.perf_counter()
-    errors = argument_errors(schema, arguments)
-    assert time.perf_counter() - started < 0.5
+    # Freeze what earlier tests left on the heap, so that a full garbage
+    # collection over the whole test process is not timed as the check's work.
+    gc.collect()
+    gc.freeze()
+    try:
+        started = time.perf_counter()
+        errors = argument_errors(schema, arguments)
+        elapsed = time.perf_counter() - started
+    finally:
+        gc.unfreeze()
+    assert elapsed < 0.5
     return errors
 
 
@@ -289,6 +300,73 @@ def test_ref_fan_out_is_bounded() -> None:
     }
 
     assert _assert_fast(schema, {"x": 1}) == []
+
+
+def _fan_out(leaf: dict[str, Any], levels: int) -> dict[str, Any]:
+    """A schema whose ``x`` reaches ``leaf`` along 2^levels ``anyOf`` paths."""
+    definitions: dict[str, Any] = {f"d{levels}": leaf}
+    for index in range(levels):
+        definitions[f"d{index}"] = {"anyOf": [{"$ref": f"#/$defs/d{index + 1}"}] * 2}
+    return {"$defs": definitions, "type": "object", "properties": {"x": {"$ref": "#/$defs/d0"}}}
+
+
+def test_a_long_required_list_reports_eight_names_without_quadratic_work() -> None:
+    # Took 3.5 s: every error re-listed every missing name.
+    schema = {"type": "object", "required": [f"r{index}" for index in range(1_800)]}
+
+    assert _assert_fast(schema, {}) == [f"arguments.r{index}: required" for index in range(8)]
+
+
+def test_errors_collected_under_ref_fan_out_are_charged() -> None:
+    # Unmetered errors grew to gigabytes: each of 2^13 leaves missed 1,800 names.
+    schema = _fan_out({"required": [f"r{index}" for index in range(1_800)]}, 13)
+
+    assert _assert_fast(schema, {"x": {}}) == []
+    tracemalloc.start()
+    try:
+        argument_errors(schema, {"x": {}})
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 32 * 1024 * 1024
+
+
+@pytest.mark.parametrize("keyword", ["const", "enum"])
+def test_large_const_and_enum_values_are_charged_by_size(keyword: str) -> None:
+    # Took a second: every leaf compared a 1,500-key object in full.
+    value = {f"k{index}": 0 for index in range(1_500)}
+    arguments = {"x": {**value, "k1499": 1}}
+    leaf = {"const": value} if keyword == "const" else {"enum": [value]}
+
+    assert _assert_fast(_fan_out(leaf, 13), arguments) == []
+
+
+@pytest.mark.parametrize("leaf", [{"const": 0}, {"enum": [0]}, {"type": "string"}])
+def test_errors_about_large_arguments_are_charged_by_size(leaf: dict[str, Any]) -> None:
+    # jsonschema renders the judged value into each message it builds.
+    arguments = {"x": {f"k{index}": "v" for index in range(2_500)}}
+
+    assert _assert_fast(_fan_out(leaf, 13), arguments) == []
+
+
+def test_unique_items_over_large_items_is_charged_by_size() -> None:
+    items = [{**{f"k{key}": 0 for key in range(28)}, "z": index} for index in range(100)]
+
+    assert _assert_fast(_fan_out({"uniqueItems": True}, 10), {"x": items}) == []
+
+
+def test_skipping_the_check_logs_only_counts(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="app.module.mcp.domain.tool_domain")
+    secret = "do-not-log-this"
+
+    argument_errors(_fan_out({"type": "string"}, 22), {"x": 1, secret: secret})
+    argument_errors({"type": "object"}, {secret: [secret] * 101})
+
+    lines = [record.getMessage() for record in caplog.records]
+    assert lines == [
+        "mcp argument check skipped: reason=work_budget budget=5000 arguments=2",
+        "mcp argument check skipped: reason=long_array item_limit=100 arguments=1",
+    ]
 
 
 def test_values_deeper_than_eight_levels_are_not_judged() -> None:
