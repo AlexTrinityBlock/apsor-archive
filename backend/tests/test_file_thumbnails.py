@@ -541,6 +541,39 @@ def test_backfill_redraws_older_ready_snapshots_but_keeps_older_photos(
     assert client.portal.call(backfill.count_candidates) == 0
 
 
+@pytest.mark.usefixtures("vision")
+def test_backfill_refreshes_an_outdated_row_from_an_identical_file(
+    client: TestClient,
+    owner_engine: Engine,
+) -> None:
+    # A copy whose own row predates MIN_READY_GENERATOR_VERSION, beside a
+    # byte-identical file with a current thumbnail: the reuse path must
+    # replace the old row, not report success and leave it for every scan.
+    renderer = _CountingRenderer()
+    client.app.state.thumbnail_renderer = renderer
+    fresh = _upload(client, "/photos/a.png", _png(200, 100), "image/png")
+    stale = _upload(client, "/photos/b.png", _png(200, 100), "image/png")
+    with owner_engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE file_thumbnail SET generator_version = 1, width = 1 "
+                "WHERE file_id = :id"
+            ),
+            {"id": int(stale["id"])},
+        )
+    calls = renderer.calls
+    backfill = build_thumbnail_backfill(client.app.state, client.app.state.db)
+    assert client.portal.call(backfill.count_candidates) == 1
+    assert client.portal.call(backfill.drain) == 1
+    assert renderer.calls == calls
+    rows = _thumbnail_rows(owner_engine)
+    assert rows[int(stale["id"])]["generator_version"] == GENERATOR_VERSION
+    assert rows[int(stale["id"])]["generator_version"] == (
+        rows[int(fresh["id"])]["generator_version"]
+    )
+    assert client.portal.call(backfill.count_candidates) == 0
+
+
 def test_min_ready_version_is_stricter_for_snapshot_formats() -> None:
     assert min_ready_version_for(".MD") == MIN_READY_SNAPSHOT_VERSION
     assert min_ready_version_for(".xlsx") == MIN_READY_SNAPSHOT_VERSION
