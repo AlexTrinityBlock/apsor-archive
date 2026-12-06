@@ -150,14 +150,16 @@
   array of more than 300 items skips that meta-schema check, because the
   check is not metered, but its arguments are still checked within the
   budget; if such a schema has keyword values that cannot be evaluated, its
-  arguments go to the server unchecked rather than being refused. The slowest
-  schemas and arguments we found within the size limits take about 0.1 s and
-  a few megabytes on a schema's first check, most of it the meta-schema
-  check, and about 0.03 s once that verdict is cached or skipped (medians;
-  single runs on a heavily loaded host reached 0.25 s). Skipped arguments go
-  to the server unchecked, the server still judges its own arguments, and the
-  skip is logged with counts only. The check runs after the database
-  transaction that loaded the tool has closed.
+  arguments go to the server unchecked rather than being refused, but a
+  malformed keyword that jsonschema can still evaluate may reject arguments.
+  Arguments with a number too large to compare are also left to the server.
+  The slowest schemas and arguments we found within the size limits take
+  about 0.1 s and a few megabytes on a schema's first check, most of it the
+  meta-schema check, and about 0.03 s once that verdict is cached or skipped
+  (medians; single runs on a heavily loaded host reached 0.25 s). Skipped
+  arguments go to the server unchecked, the server still judges its own
+  arguments, and the skip is logged with counts only. The check runs after
+  the database transaction that loaded the tool has closed.
   Results are wrapped as untrusted third-party data, binary content is
   dropped, links are never fetched, and server instructions never reach the
   model. A call to any tool the owner did not set to Allow waits for approval

@@ -453,6 +453,57 @@ def test_keywords_applied_to_every_key_are_charged_per_key(leaf: dict[str, Any])
     assert _assert_fast(_fan_out(leaf, 12, "allOf"), arguments) == []
 
 
+# Over the meta-check's array limit, so a malformed keyword value is evaluated.
+_UNCHECKED = {"x-pad": [0] * 301}
+
+
+def test_a_string_enum_is_charged_by_length() -> None:
+    # Took 0.31 s: an 11 KB string iterated character by character per leaf.
+    schema = {**_fan_out({"enum": "abc" * 3_800}, 13), **_UNCHECKED}
+
+    assert _assert_fast(schema, {"x": "z" * 15_000}) == []
+
+
+@pytest.mark.parametrize("names", ["string", "list"])
+def test_names_inside_a_mapping_are_charged_by_length(names: str) -> None:
+    # Took 0.18 s with a 14 KB string: ``dependentRequired`` lists are free.
+    leaf: dict[str, Any]
+    if names == "string":
+        letters = "abcdefghijklmnopqrstuvwxyz"
+        leaf = {"dependentRequired": {"a": letters * 540}}
+        value = dict.fromkeys(letters, 0)
+    else:
+        listed = [str(index) for index in range(1_900)]
+        leaf = {"dependentRequired": {"0": listed}}
+        value = dict.fromkeys(listed, 0)
+
+    assert _assert_fast({**_fan_out(leaf, 13, "allOf"), **_UNCHECKED}, {"x": value}) == []
+
+
+def test_a_number_too_large_for_a_float_leaves_the_arguments_to_the_server(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # ``multipleOf`` divides as floats: 10**4000 raised OverflowError.
+    caplog.set_level(logging.INFO, logger="app.module.mcp.domain.tool_domain")
+    schema = {"type": "object", "properties": {"x": {"type": "number", "multipleOf": 0.5}}}
+
+    assert argument_errors(schema, {"x": 10**4000}) == []
+    assert [record.getMessage() for record in caplog.records] == [
+        "mcp argument check skipped: reason=arithmetic nodes=6 arguments=1"
+    ]
+
+
+@pytest.mark.parametrize("dialect", ["multipleOf", "divisibleBy"])
+def test_a_zero_divisor_in_an_unchecked_schema_leaves_the_arguments_to_the_server(
+    dialect: str,
+) -> None:
+    schema: dict[str, Any] = {"type": "object", "properties": {"x": {dialect: 0}}, **_UNCHECKED}
+    if dialect == "divisibleBy":
+        schema["$schema"] = "http://json-schema.org/draft-03/schema#"
+
+    assert argument_errors(schema, {"x": 5}) == []
+
+
 @pytest.mark.parametrize(
     "schema",
     [

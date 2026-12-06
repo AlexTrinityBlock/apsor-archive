@@ -379,6 +379,14 @@ class _WorkBudget:
                 units += value.count("/")
             else:
                 units += self.schema_nodes
+        if isinstance(value, str):
+            # A string where a list belongs (``enum``, ``required``) is
+            # iterated character by character.
+            units += len(value) // _CHEAP_COMPARISONS_PER_UNIT
+        elif isinstance(value, dict) and keyword not in ("enum", "const"):
+            # Names listed inside a mapping, as in ``dependentRequired``.
+            nested = sum(len(each) for each in value.values() if isinstance(each, (list, str)))
+            units += nested // _CHEAP_COMPARISONS_PER_UNIT
         if keyword in _MEMBERWISE_KEYWORDS and isinstance(instance, (list, dict)):
             # One descent per item or key, even into an empty ``{}``.
             units += len(instance)
@@ -708,6 +716,10 @@ def argument_errors(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> 
         # Only a schema that was never meta-checked should get here: its
         # keyword values may have the wrong shape for jsonschema's code.
         return _skipped("schema_unchecked", nodes=nodes, longest_array=longest)
+    except ArithmeticError:
+        # A number too large for a float (``multipleOf`` against 10**4000) or
+        # a zero divisor in an unchecked schema: the server judges it.
+        return _skipped("arithmetic", nodes=nodes, arguments=len(instance))
     finally:
         _work_budget.reset(token)
     reportable = [error for error in found if _reportable(error)]
