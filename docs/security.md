@@ -109,11 +109,17 @@
   exception to "no per-user provider keys": the keys belong to services the
   account itself chose, are never shared with other accounts, and are never
   used for the archive's own models. The archive never installs or runs MCP
-  packages; only remote Streamable HTTP servers are accepted. Outbound
+  packages; only remote Streamable HTTP servers are accepted. The protocol
+  itself (version negotiation, sessions, JSON-RPC, SSE) is the official MCP
+  Python SDK (`mcp`), pinned and hash-locked so it appears in the SBOM and in
+  dependency audits; the archive supplies only the HTTP client the SDK runs
+  on, and that client enforces the rules that follow. Outbound
   connections are checked at DNS time and pinned: loopback, private,
   link-local, carrier-grade NAT, metadata, and IPv4-mapped, NAT64, or 6to4
-  forms of them are refused, TLS still verifies the host name, redirects are
-  never followed, and `HTTP(S)_PROXY` variables are ignored. Root may allow
+  forms of them are refused, TLS still verifies the host name, requests go
+  only to the saved URL, redirects are never followed (not even the
+  same-origin ones the SDK would accept), replies are cut off past 4 MiB, and
+  `HTTP(S)_PROXY` variables are ignored. Root may allow
   named home-network hosts or private networks in the global `mcp_lan_host`
   table (read by every account, written only by root); loopback, link-local,
   and metadata addresses stay blocked even then. Tool definitions are hashed,

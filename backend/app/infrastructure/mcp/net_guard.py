@@ -1,6 +1,7 @@
 """Resolve-time address checks and a connection pinned to the vetted address.
 
-The MCP client never lets httpx resolve a host name on its own. The guard
+The MCP client never lets httpx2 (the HTTP stack of the official MCP SDK)
+resolve a host name on its own. The guard
 resolves it once, refuses the whole request if any resolved address is not
 allowed (see ``address_domain``), and builds a transport whose network backend
 can only open a TCP connection to that one vetted address. The URL keeps the
@@ -17,8 +18,8 @@ from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
 import certifi
-import httpcore
-import httpx
+import httpcore2
+import httpx2
 
 from app.module.mcp.domain.address_domain import (
     IpAddress,
@@ -37,7 +38,7 @@ from app.module.mcp.exception.domain_error import (
 )
 
 Resolver = Callable[[str, int], Awaitable[tuple[IpAddress, ...]]]
-TransportFactory = Callable[[str, IpAddress, ssl.SSLContext | None], httpx.AsyncBaseTransport]
+TransportFactory = Callable[[str, IpAddress, ssl.SSLContext | None], httpx2.AsyncBaseTransport]
 
 
 async def system_resolver(host: str, port: int) -> tuple[IpAddress, ...]:
@@ -59,29 +60,29 @@ async def system_resolver(host: str, port: int) -> tuple[IpAddress, ...]:
     return tuple(addresses)
 
 
-class PinnedNetworkBackend(httpcore.AsyncNetworkBackend):
+class PinnedNetworkBackend(httpcore2.AsyncNetworkBackend):
     """Open TCP connections only to the one address the guard vetted."""
 
     def __init__(
         self,
         host: str,
         address: IpAddress,
-        inner: httpcore.AsyncNetworkBackend | None = None,
+        inner: httpcore2.AsyncNetworkBackend | None = None,
     ) -> None:
         self._host = normalize_host(host)
         self._address = str(address)
-        self._inner = inner or httpcore.AnyIOBackend()
+        self._inner = inner or httpcore2.AnyIOBackend()
 
     async def connect_tcp(
         self,
         host: str,
         port: int,
-        timeout: float | None = None,  # noqa: ASYNC109 - httpcore signature
+        timeout: float | None = None,  # noqa: ASYNC109 - httpcore2 signature
         local_address: str | None = None,
         socket_options: Iterable[Any] | None = None,
-    ) -> httpcore.AsyncNetworkStream:
+    ) -> httpcore2.AsyncNetworkStream:
         if normalize_host(host) != self._host:
-            raise httpcore.ConnectError("Connection to an unvetted host was refused.")
+            raise httpcore2.ConnectError("Connection to an unvetted host was refused.")
         return await self._inner.connect_tcp(
             self._address,
             port,
@@ -93,10 +94,10 @@ class PinnedNetworkBackend(httpcore.AsyncNetworkBackend):
     async def connect_unix_socket(
         self,
         path: str,
-        timeout: float | None = None,  # noqa: ASYNC109 - httpcore signature
+        timeout: float | None = None,  # noqa: ASYNC109 - httpcore2 signature
         socket_options: Iterable[Any] | None = None,
-    ) -> httpcore.AsyncNetworkStream:
-        raise httpcore.ConnectError("Unix sockets are not allowed.")
+    ) -> httpcore2.AsyncNetworkStream:
+        raise httpcore2.ConnectError("Unix sockets are not allowed.")
 
     async def sleep(self, seconds: float) -> None:
         await self._inner.sleep(seconds)
@@ -107,8 +108,8 @@ def default_ssl_context() -> ssl.SSLContext:
     return ssl.create_default_context(cafile=certifi.where())
 
 
-class PinnedTransport(httpx.AsyncHTTPTransport):
-    """An httpx transport whose connection pool uses the pinned backend."""
+class PinnedTransport(httpx2.AsyncHTTPTransport):
+    """An httpx2 transport whose connection pool uses the pinned backend."""
 
     def __init__(
         self,
@@ -116,11 +117,11 @@ class PinnedTransport(httpx.AsyncHTTPTransport):
         address: IpAddress,
         ssl_context: ssl.SSLContext | None = None,
         *,
-        inner_backend: httpcore.AsyncNetworkBackend | None = None,
+        inner_backend: httpcore2.AsyncNetworkBackend | None = None,
     ) -> None:
         context = ssl_context or default_ssl_context()
         super().__init__(verify=context, trust_env=False, retries=0)
-        self._pool = httpcore.AsyncConnectionPool(
+        self._pool = httpcore2.AsyncConnectionPool(
             ssl_context=context,
             max_connections=4,
             max_keepalive_connections=2,
@@ -134,12 +135,12 @@ def pinned_transport(
     host: str,
     address: IpAddress,
     ssl_context: ssl.SSLContext | None,
-) -> httpx.AsyncBaseTransport:
+) -> httpx2.AsyncBaseTransport:
     return PinnedTransport(host, address, ssl_context)
 
 
 async def vet_destination(
-    url: httpx.URL,
+    url: httpx2.URL,
     patterns: tuple[LanPattern, ...],
     resolver: Resolver,
 ) -> tuple[str, IpAddress]:

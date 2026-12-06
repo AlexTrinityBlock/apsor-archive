@@ -1,14 +1,15 @@
 """Plain data exchanged between the MCP Library and its HTTP client.
 
-The client speaks two protocol eras over Streamable HTTP:
+The client is the official MCP Python SDK over Streamable HTTP, which speaks
+two protocol eras and negotiates between them:
 
 * ``modern`` (2026-07-28, stateless): every request carries its protocol
   version in ``_meta``; ``server/discover`` replaces the handshake.
-* ``legacy`` (2025-03-26 through 2025-11-25): an ``initialize`` handshake,
+* ``legacy`` (2024-11-05 through 2025-11-25): an ``initialize`` handshake,
   ``notifications/initialized``, and an optional ``Mcp-Session-Id``.
 
-Only POST is used. No GET stream, subscription, sampling, elicitation, or
-roots capability is offered: the client advertises empty capabilities.
+No sampling, elicitation, or roots capability is offered: the SDK's defaults
+advertise none and refuse such requests from a server.
 """
 
 from collections.abc import Mapping
@@ -20,8 +21,6 @@ from app.module.mcp.domain.tool_domain import NormalizedTools
 
 ProtocolEra = Literal["modern", "legacy"]
 
-MODERN_PROTOCOL_VERSION = "2026-07-28"
-LEGACY_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-11-25", "2025-06-18", "2025-03-26")
 CLIENT_NAME = "apsor-archive"
 CLIENT_VERSION = "1.0"
 
@@ -50,8 +49,6 @@ class McpEndpoint:
     url: str
     headers: Mapping[str, str] = field(default_factory=dict)
     lan_patterns: tuple[LanPattern, ...] = ()
-    # Identifies a cached legacy session (account, server, configuration).
-    session_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -96,7 +93,6 @@ class McpCallRequest:
     protocol_version: str
     tool: str
     arguments: Mapping[str, Any]
-    header_params: tuple[tuple[str, str], ...] = ()
     timeout_seconds: float = CALL_TIMEOUT_SECONDS
 
 
@@ -108,11 +104,9 @@ __all__ = [
     "CLIENT_VERSION",
     "CONNECT_TIMEOUT_SECONDS",
     "INSTRUCTIONS_MAX_CHARS",
-    "LEGACY_PROTOCOL_VERSIONS",
     "LIST_REFRESH_TIMEOUT_SECONDS",
     "MAX_RESPONSE_BYTES",
     "MAX_SERVERS_PER_ACCOUNT",
-    "MODERN_PROTOCOL_VERSION",
     "TEST_TOTAL_TIMEOUT_SECONDS",
     "TOOL_REFRESH_DEFAULT_SECONDS",
     "TOOL_REFRESH_MAX_SECONDS",

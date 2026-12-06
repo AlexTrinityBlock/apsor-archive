@@ -14,6 +14,12 @@ def configure_logging(*, debug: bool) -> None:
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
+    # The MCP SDK's HTTP stack logs full URLs at INFO and the SDK logs whole
+    # JSON-RPC messages at DEBUG; the MCP client logs host, method, status and
+    # timing itself.
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
+    logging.getLogger("httpcore2").setLevel(logging.WARNING)
+    logging.getLogger("mcp").setLevel(logging.WARNING)
     _reenable_application_loggers()
     logging.getLogger(__name__).info(
         "logging configured level=%s debug=%s format=text",

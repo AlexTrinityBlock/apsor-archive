@@ -1,16 +1,29 @@
-"""A minimal Streamable HTTP MCP client (JSON-RPC 2.0 over POST).
+"""The MCP Library's Streamable HTTP client, built on the official MCP Python SDK.
 
-Only what the MCP Library needs: discover a server (``server/discover`` for
-the stateless 2026-07-28 protocol, falling back to the ``initialize``
-handshake of 2025-03-26 through 2025-11-25), page through ``tools/list``, and
-run ``tools/call``. A reply may be one JSON document or a per-request SSE
-stream; notifications and server requests inside the stream are skipped.
+The protocol is entirely the SDK's (``mcp``, modelcontextprotocol/python-sdk):
+era negotiation (``server/discover`` for 2026-07-28 with the ``initialize``
+handshake as the fallback), sessions, JSON-RPC, SSE, paging and tool calls.
+This module only supplies the HTTP client the SDK runs on and maps SDK results
+and errors to the library's domain types. SDK calls, as documented at
+https://py.sdk.modelcontextprotocol.io/:
 
-Safety properties:
+* ``streamable_http_client(url, http_client=...)`` and ``Client(transport)``
+  ("Bring your own httpx2.AsyncClient", client/transports/);
+* ``Client(..., mode="auto" | "legacy" | "2026-07-28")`` (protocol-versions/);
+* ``client.protocol_version``, ``server_info``, ``server_capabilities``,
+  ``instructions`` and ``client.list_tools(cursor=...)`` (client/ and
+  advanced/pagination/);
+* ``client.session.call_tool(..., allow_input_required=True)``, the documented
+  way to receive an ``InputRequiredResult`` instead of answering it, after
+  listing the tool so its ``x-mcp-header`` arguments are mirrored
+  (advanced/header-parameters/ and the ``ClientSession.call_tool`` reference).
+
+Safety properties, all carried by the ``httpx2.AsyncClient`` handed to the SDK:
 
 * every connection goes through ``net_guard`` (resolve once, check every
   address, pin it; https unless root allowlisted the LAN host);
-* redirects are refused, proxies from the environment are ignored;
+* redirects are refused, including the same-origin 307/308 the SDK would
+  otherwise follow, and proxies from the environment are ignored;
 * every reply is read incrementally and abandoned past ``MAX_RESPONSE_BYTES``;
 * every request is bounded by per-phase timeouts and an overall deadline;
 * header values are secrets: they are sent only to the saved URL and are
@@ -18,16 +31,20 @@ Safety properties:
 """
 
 import asyncio
-import json
 import logging
 import ssl
 import time
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
-import httpx
+import httpx2
+from mcp import Client, MCPError
+from mcp.client.streamable_http import streamable_http_client
+from mcp.types import CallToolResult, Implementation, InputRequiredResult
+from mcp_types import REQUEST_TIMEOUT, UNSUPPORTED_PROTOCOL_VERSION
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+from pydantic import ValidationError
 
 from app.infrastructure.mcp.net_guard import (
     Resolver,
@@ -42,9 +59,7 @@ from app.module.mcp.domain.protocol_domain import (
     CLIENT_VERSION,
     CONNECT_TIMEOUT_SECONDS,
     INSTRUCTIONS_MAX_CHARS,
-    LEGACY_PROTOCOL_VERSIONS,
     MAX_RESPONSE_BYTES,
-    MODERN_PROTOCOL_VERSION,
     TEST_TOTAL_TIMEOUT_SECONDS,
     McpCallRequest,
     McpCallResult,
@@ -54,13 +69,7 @@ from app.module.mcp.domain.protocol_domain import (
     McpProbeResult,
     ProtocolEra,
 )
-from app.module.mcp.domain.tool_domain import (
-    MAX_LIST_PAGES,
-    MAX_TOOLS,
-    encode_header_value,
-    header_value,
-    normalize_tools,
-)
+from app.module.mcp.domain.tool_domain import MAX_LIST_PAGES, MAX_TOOLS, normalize_tools
 from app.module.mcp.exception.domain_error import (
     McpAuthFailedError,
     McpError,
@@ -79,50 +88,109 @@ from app.module.mcp.exception.domain_error import (
 
 logger = logging.getLogger(__name__)
 
-_ACCEPT = "application/json, text/event-stream"
-_ERROR_BODY_BYTES = 65_536
-_LEGACY_SESSION_TTL_SECONDS = 300.0
-_MAX_CACHED_SESSIONS = 256
-_RPC_METHOD_NOT_FOUND = -32601
-_RPC_UNSUPPORTED_VERSION = -32022
-_FALLBACK_STATUSES = frozenset({400, 404, 405, 406, 415, 422})
+_T = TypeVar("_T")
+_CLIENT_INFO = Implementation(name=CLIENT_NAME, version=CLIENT_VERSION)
 
 
-class _RpcError(Exception):
-    def __init__(self, code: int | None, message: str, data: object = None) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.data = data
+class _Guard:
+    """What the HTTP layer saw during one operation.
+
+    The SDK may swallow an exception raised inside its transport tasks (it
+    turns a broken SSE stream into a synthesized JSON-RPC error, for
+    example), so a refusal is recorded here and wins over whatever the SDK
+    reports afterwards.
+    """
+
+    def __init__(self) -> None:
+        self.error: McpError | None = None
+        self.post_status: int | None = None
+        self.phase = "connect"
+
+    def fail(self, error: McpError) -> McpError:
+        if self.error is None:
+            self.error = error
+        return self.error
 
 
-class _HttpStatusError(Exception):
-    def __init__(self, status: int, document: object = None) -> None:
-        super().__init__(f"HTTP {status}")
-        self.status = status
-        self.document = document
+class _CappedStream(httpx2.AsyncByteStream):
+    """A reply body that is abandoned once it passes the byte cap."""
+
+    def __init__(self, inner: httpx2.AsyncByteStream, limit: int, guard: _Guard) -> None:
+        self._inner = inner
+        self._limit = limit
+        self._guard = guard
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        total = 0
+        async for chunk in self._inner:
+            total += len(chunk)
+            if total > self._limit:
+                raise self._guard.fail(McpTooLargeError())
+            yield chunk
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
 
 
-@dataclass(frozen=True)
-class _Reply:
-    result: dict[str, Any]
-    session_id: str | None
+class _GuardedTransport(httpx2.AsyncBaseTransport):
+    """Wraps the pinned transport: saved URL only, no redirects, capped replies."""
 
+    def __init__(
+        self,
+        inner: httpx2.AsyncBaseTransport,
+        *,
+        url: httpx2.URL,
+        limit: int,
+        guard: _Guard,
+    ) -> None:
+        self._inner = inner
+        self._url = url
+        self._limit = limit
+        self._guard = guard
 
-@dataclass
-class _Session:
-    era: ProtocolEra
-    version: str
-    session_id: str | None = None
-    expires_at: float = 0.0
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        if request.url != self._url:
+            # The SDK only ever addresses the saved URL; anything else would
+            # carry the header secrets somewhere they were not configured for.
+            raise self._guard.fail(McpRedirectNotAllowedError())
+        started = time.monotonic()
+        response = await self._inner.handle_async_request(request)
+        status = response.status_code
+        logger.info(
+            "mcp http host=%s method=%s status=%d duration_ms=%d",
+            request.url.host,
+            request.method,
+            status,
+            int((time.monotonic() - started) * 1000),
+        )
+        if request.method == "POST":
+            self._guard.post_status = status
+        refusal: McpError | None = None
+        if 300 <= status < 400:
+            refusal = McpRedirectNotAllowedError(http_status=status)
+        elif status in {401, 403}:
+            refusal = McpAuthFailedError(http_status=status)
+        else:
+            length = response.headers.get("content-length", "")
+            if length.isdigit() and int(length) > self._limit:
+                refusal = McpTooLargeError()
+        if refusal is not None:
+            await response.aclose()
+            raise self._guard.fail(refusal)
+        stream = response.stream
+        if not isinstance(stream, httpx2.AsyncByteStream):  # pragma: no cover - async transport
+            await response.aclose()
+            raise self._guard.fail(McpUnreachableError())
+        return httpx2.Response(
+            status,
+            headers=response.headers,
+            stream=_CappedStream(stream, self._limit, self._guard),
+            extensions=response.extensions,
+            request=request,
+        )
 
-
-def _client_meta(version: str) -> dict[str, Any]:
-    return {
-        "io.modelcontextprotocol/protocolVersion": version,
-        "io.modelcontextprotocol/clientInfo": {"name": CLIENT_NAME, "version": CLIENT_VERSION},
-        "io.modelcontextprotocol/clientCapabilities": {},
-    }
+    async def aclose(self) -> None:
+        await self._inner.aclose()
 
 
 def _is_tls_failure(exc: BaseException) -> bool:
@@ -140,97 +208,77 @@ def _is_tls_failure(exc: BaseException) -> bool:
 
 
 def _map_transport_error(exc: Exception) -> McpError:
-    if isinstance(exc, httpx.TimeoutException):
+    if isinstance(exc, httpx2.TimeoutException):
         return McpTimeoutError()
-    if isinstance(exc, httpx.UnsupportedProtocol | httpx.InvalidURL):
+    if isinstance(exc, httpx2.UnsupportedProtocol | httpx2.InvalidURL):
         return McpUrlInvalidError()
-    if isinstance(exc, httpx.ConnectError) and _is_tls_failure(exc):
+    if isinstance(exc, httpx2.ConnectError) and _is_tls_failure(exc):
         return McpTlsError()
     return McpUnreachableError()
 
 
-def _rpc_error(document: object) -> _RpcError | None:
-    if not isinstance(document, dict):
-        return None
-    error = document.get("error")
-    if not isinstance(error, dict):
-        return None
-    code = error.get("code")
-    message = error.get("message")
-    return _RpcError(
-        code if isinstance(code, int) else None,
-        " ".join(str(message).split())[:300] if message is not None else "",
-        error.get("data"),
-    )
+def _leaves(exc: BaseException) -> Iterator[BaseException]:
+    if isinstance(exc, BaseExceptionGroup):
+        for inner in exc.exceptions:
+            yield from _leaves(inner)
+    else:
+        yield exc
 
 
-async def _read_capped(response: httpx.Response, limit: int) -> bytes:
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in response.aiter_bytes():
-        total += len(chunk)
-        if total > limit:
-            raise McpTooLargeError()
-        chunks.append(chunk)
-    return b"".join(chunks)
+def _status_error(status: int) -> McpError:
+    if status >= 500:
+        return McpUnreachableError(
+            "The server answered with an internal error.", http_status=status
+        )
+    return McpNotMcpError(http_status=status)
 
 
-def _matching(document: object, request_id: int) -> dict[str, Any] | None:
-    """Return the JSON-RPC response for ``request_id`` (a batch is searched)."""
-    candidates = document if isinstance(document, list) else [document]
-    for item in candidates:
-        if (
-            isinstance(item, dict)
-            and item.get("id") == request_id
-            and ("result" in item or "error" in item)
-        ):
-            return item
+def _rpc_detail(error: MCPError) -> str:
+    message = " ".join(str(error.message).split())[:300] or "no message"
+    return f"The server returned an error ({error.code}): {message}"
+
+
+def _domain_error(exc: Exception, guard: _Guard) -> McpError | None:
+    """Translate whatever the SDK raised into the library's stable error codes."""
+    if guard.error is not None:
+        return guard.error
+    leaves = list(_leaves(exc))
+    for leaf in leaves:
+        if isinstance(leaf, McpError):
+            return leaf
+    for leaf in leaves:
+        if isinstance(leaf, TimeoutError):
+            return McpTimeoutError()
+        if isinstance(leaf, httpx2.HTTPError):
+            return _map_transport_error(leaf)
+        if isinstance(leaf, MCPError):
+            return _mcp_error(leaf, guard)
+        if isinstance(leaf, ValidationError):
+            return McpNotMcpError("The server's reply is not valid MCP.")
+        if isinstance(leaf, RuntimeError):
+            if guard.phase == "connect":
+                # ``initialize`` or ``adopt`` found no protocol version in common.
+                return McpProtocolUnsupportedError()
+            if guard.phase == "call":
+                return McpProtocolError("The tool's result does not match its output schema.")
     return None
 
 
-async def _read_sse(response: httpx.Response, request_id: int, limit: int) -> dict[str, Any]:
-    """Read SSE events until the response for ``request_id`` arrives."""
-    total = 0
-    buffer = b""
-    data_lines: list[str] = []
-
-    def dispatch() -> dict[str, Any] | None:
-        if not data_lines:
-            return None
-        payload = "\n".join(data_lines)
-        data_lines.clear()
-        try:
-            document = json.loads(payload)
-        except json.JSONDecodeError:
-            return None
-        return _matching(document, request_id)
-
-    async for chunk in response.aiter_bytes():
-        total += len(chunk)
-        if total > limit:
-            raise McpTooLargeError()
-        buffer += chunk
-        while True:
-            newline = buffer.find(b"\n")
-            if newline < 0:
-                break
-            line = buffer[:newline].rstrip(b"\r").decode("utf-8", errors="replace")
-            buffer = buffer[newline + 1 :]
-            if line == "":
-                found = dispatch()
-                if found is not None:
-                    return found
-            elif line.startswith("data:"):
-                value = line[5:]
-                data_lines.append(value[1:] if value.startswith(" ") else value)
-    found = dispatch()
-    if found is not None:
-        return found
-    raise McpNotMcpError("The event stream ended without a response.")
+def _mcp_error(error: MCPError, guard: _Guard) -> McpError:
+    if error.code == REQUEST_TIMEOUT:
+        return McpTimeoutError()
+    status = guard.post_status
+    if status is not None and status >= 400:
+        return _status_error(status)
+    if guard.phase == "connect":
+        if error.code == UNSUPPORTED_PROTOCOL_VERSION:
+            return McpProtocolUnsupportedError()
+        return McpNotMcpError(http_status=status)
+    return McpProtocolError(_rpc_detail(error))
 
 
 class McpHttpClient:
-    """Process-wide MCP client; one short-lived httpx client per operation."""
+    """Process-wide MCP client; one short-lived SDK ``Client`` per operation."""
 
     def __init__(
         self,
@@ -244,8 +292,6 @@ class McpHttpClient:
         self._transport_factory = transport_factory or pinned_transport
         self._ssl_context = ssl_context
         self._max_bytes = max_response_bytes
-        self._sessions: dict[str, _Session] = {}
-        self._next_id = 0
 
     # -- public API ------------------------------------------------------------
 
@@ -257,49 +303,63 @@ class McpHttpClient:
     ) -> McpProbeResult:
         """Discover the server and list its tools within one deadline."""
         started = time.monotonic()
-        try:
-            async with asyncio.timeout(timeout_seconds):
-                async with self._http(endpoint, read_timeout=timeout_seconds) as http:
-                    session = await self._discover(http, endpoint)
-                    discovery = session[0]
-                    state = session[1]
-                    try:
-                        raw_tools, ttl_ms = await self._list_tools(http, endpoint, state)
-                    finally:
-                        if state.era == "legacy" and state.session_id:
-                            await self._end_session(http, endpoint, state)
-        except TimeoutError as exc:
-            raise McpTimeoutError() from exc
+
+        async def action(client: Client, guard: _Guard) -> McpProbeResult:
+            version = client.protocol_version
+            era: ProtocolEra = "modern" if version in MODERN_PROTOCOL_VERSIONS else "legacy"
+            if client.server_capabilities.tools is None:
+                raise McpToolsUnsupportedError()
+            discovery = McpDiscovery(
+                era=era,
+                protocol_version=version,
+                server_info=_server_info(client.server_info),
+                instructions=_instructions(client.instructions),
+            )
+            guard.phase = "list"
+            raw_tools, ttl_ms = await _list_tools(client)
+            return McpProbeResult(
+                discovery=discovery,
+                tools=normalize_tools(raw_tools),
+                ttl_seconds=ttl_ms // 1000 if ttl_ms > 0 else None,
+            )
+
+        result = await self._run(endpoint, "auto", timeout_seconds, action)
         logger.info(
             "mcp probe host=%s era=%s version=%s tools=%d duration_ms=%d",
-            httpx.URL(endpoint.url).host,
-            discovery.era,
-            discovery.protocol_version,
-            len(raw_tools),
+            httpx2.URL(endpoint.url).host,
+            result.discovery.era,
+            result.discovery.protocol_version,
+            len(result.tools.tools),
             int((time.monotonic() - started) * 1000),
         )
-        ttl_seconds = (
-            int(ttl_ms // 1000) if isinstance(ttl_ms, int | float) and ttl_ms > 0 else None
-        )
-        return McpProbeResult(
-            discovery=discovery,
-            tools=normalize_tools(raw_tools),
-            ttl_seconds=ttl_seconds,
-        )
+        return result
 
     async def call_tool(self, endpoint: McpEndpoint, request: McpCallRequest) -> McpCallResult:
         """Run one tool and return its content (binary parts are dropped)."""
         timeout = min(max(request.timeout_seconds, 1.0), CALL_MAX_TIMEOUT_SECONDS)
         started = time.monotonic()
-        try:
-            async with asyncio.timeout(timeout):
-                async with self._http(endpoint, read_timeout=timeout) as http:
-                    result = await self._call(http, endpoint, request)
-        except TimeoutError as exc:
-            raise McpTimeoutError() from exc
+        # A modern server is called at the version it was discovered with, with
+        # no negotiation traffic; a legacy one needs its handshake first.
+        modern = request.era == "modern" and request.protocol_version in MODERN_PROTOCOL_VERSIONS
+        mode = request.protocol_version if modern else "legacy"
+
+        async def action(client: Client, guard: _Guard) -> McpCallResult:
+            guard.phase = "list"
+            await _list_until(client, request.tool)
+            guard.phase = "call"
+            reply = await client.session.call_tool(
+                request.tool, dict(request.arguments), allow_input_required=True
+            )
+            if isinstance(reply, InputRequiredResult):
+                raise McpInputRequiredUnsupportedError()
+            if not isinstance(reply, CallToolResult):  # pragma: no cover - no extensions
+                raise McpNotMcpError("The server's tool result is not valid.")
+            return _call_result(reply.model_dump(by_alias=True, mode="json", exclude_none=True))
+
+        result = await self._run(endpoint, mode, timeout, action)
         logger.info(
             "mcp call host=%s era=%s is_error=%s parts=%d duration_ms=%d",
-            httpx.URL(endpoint.url).host,
+            httpx2.URL(endpoint.url).host,
             request.era,
             result.is_error,
             len(result.parts),
@@ -309,416 +369,106 @@ class McpHttpClient:
 
     # -- transport -------------------------------------------------------------
 
-    @asynccontextmanager
-    async def _http(
+    async def _run(
         self,
         endpoint: McpEndpoint,
-        *,
+        mode: str,
+        deadline_seconds: float,
+        action: Callable[[Client, _Guard], Awaitable[_T]],
+    ) -> _T:
+        guard = _Guard()
+        try:
+            async with asyncio.timeout(deadline_seconds):
+                async with self._client(endpoint, mode, deadline_seconds, guard) as client:
+                    return await action(client, guard)
+        except Exception as exc:
+            mapped = _domain_error(exc, guard)
+            if mapped is None or mapped is exc:
+                raise
+            raise mapped from exc
+
+    @asynccontextmanager
+    async def _client(
+        self,
+        endpoint: McpEndpoint,
+        mode: str,
         read_timeout: float,
-    ) -> AsyncIterator[httpx.AsyncClient]:
-        url = httpx.URL(endpoint.url)
+        guard: _Guard,
+    ) -> AsyncIterator[Client]:
+        url = httpx2.URL(endpoint.url)
         host, address = await vet_destination(url, endpoint.lan_patterns, self._resolver)
-        transport = self._transport_factory(host, address, self._ssl_context)
-        timeout = httpx.Timeout(
+        transport = _GuardedTransport(
+            self._transport_factory(host, address, self._ssl_context),
+            url=url,
+            limit=self._max_bytes,
+            guard=guard,
+        )
+        timeout = httpx2.Timeout(
             connect=CONNECT_TIMEOUT_SECONDS,
             read=read_timeout,
             write=CONNECT_TIMEOUT_SECONDS * 2,
             pool=CONNECT_TIMEOUT_SECONDS,
         )
-        async with httpx.AsyncClient(
+        async with httpx2.AsyncClient(
             transport=transport,
+            headers=dict(endpoint.headers),
             timeout=timeout,
             follow_redirects=False,
             trust_env=False,
         ) as http:
-            yield http
-
-    def _request_id(self) -> int:
-        self._next_id = (self._next_id + 1) % 1_000_000_000
-        return self._next_id
-
-    def _headers(
-        self,
-        endpoint: McpEndpoint,
-        *,
-        method: str,
-        state: _Session | None,
-        extra: Mapping[str, str] | None = None,
-    ) -> dict[str, str]:
-        headers = dict(endpoint.headers)
-        headers["Accept"] = _ACCEPT
-        headers["Content-Type"] = "application/json"
-        if state is not None:
-            if state.era == "modern":
-                headers["MCP-Protocol-Version"] = state.version
-                headers["Mcp-Method"] = method
-            else:
-                headers["MCP-Protocol-Version"] = state.version
-                if state.session_id:
-                    headers["Mcp-Session-Id"] = state.session_id
-        if extra:
-            headers.update(extra)
-        return headers
-
-    async def _post(
-        self,
-        http: httpx.AsyncClient,
-        endpoint: McpEndpoint,
-        payload: dict[str, Any],
-        headers: dict[str, str],
-    ) -> _Reply | None:
-        """POST one JSON-RPC message; ``None`` for an accepted notification."""
-        request_id = payload.get("id")
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        try:
-            async with http.stream("POST", endpoint.url, content=body, headers=headers) as response:
-                status = response.status_code
-                if 300 <= status < 400:
-                    raise McpRedirectNotAllowedError(http_status=status)
-                if status in {401, 403}:
-                    raise McpAuthFailedError(http_status=status)
-                if request_id is None:
-                    if status in {200, 202, 204}:
-                        return None
-                    raise _HttpStatusError(status)
-                if status >= 400:
-                    document: object = None
-                    try:
-                        raw = await _read_capped(response, _ERROR_BODY_BYTES)
-                        document = json.loads(raw) if raw else None
-                    except (McpTooLargeError, json.JSONDecodeError, UnicodeDecodeError):
-                        document = None
-                    raise _HttpStatusError(status, document)
-                content_type = (
-                    response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-                )
-                if status == 202 or content_type not in {"application/json", "text/event-stream"}:
-                    raise McpNotMcpError(http_status=status)
-                if content_type == "application/json":
-                    raw = await _read_capped(response, self._max_bytes)
-                    try:
-                        parsed = json.loads(raw)
-                    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-                        raise McpNotMcpError(http_status=status) from exc
-                    document_reply = _matching(parsed, int(request_id))
-                    if document_reply is None:
-                        raise McpNotMcpError(http_status=status)
-                else:
-                    document_reply = await _read_sse(response, int(request_id), self._max_bytes)
-                session_id = response.headers.get("mcp-session-id")
-        except McpError:
-            raise
-        except (_HttpStatusError, _RpcError):
-            raise
-        except httpx.HTTPError as exc:
-            raise _map_transport_error(exc) from exc
-        error = _rpc_error(document_reply)
-        if error is not None:
-            raise error
-        result = document_reply.get("result")
-        if not isinstance(result, dict):
-            raise McpNotMcpError(http_status=status)
-        return _Reply(result=result, session_id=session_id.strip() if session_id else None)
-
-    async def _rpc(
-        self,
-        http: httpx.AsyncClient,
-        endpoint: McpEndpoint,
-        state: _Session,
-        method: str,
-        params: dict[str, Any],
-        *,
-        extra_headers: Mapping[str, str] | None = None,
-    ) -> _Reply:
-        payload_params = dict(params)
-        if state.era == "modern":
-            payload_params["_meta"] = _client_meta(state.version)
-        payload = {
-            "jsonrpc": "2.0",
-            "id": self._request_id(),
-            "method": method,
-            "params": payload_params,
-        }
-        headers = self._headers(endpoint, method=method, state=state, extra=extra_headers)
-        reply = await self._post(http, endpoint, payload, headers)
-        if reply is None:  # pragma: no cover - a request always has an id
-            raise McpNotMcpError()
-        if state.era == "modern" and reply.result.get("resultType") == "input_required":
-            raise McpInputRequiredUnsupportedError()
-        return reply
-
-    # -- discovery -------------------------------------------------------------
-
-    async def _discover(
-        self,
-        http: httpx.AsyncClient,
-        endpoint: McpEndpoint,
-    ) -> tuple[McpDiscovery, _Session]:
-        modern = _Session(era="modern", version=MODERN_PROTOCOL_VERSION)
-        try:
-            reply = await self._rpc(http, endpoint, modern, "server/discover", {})
-        except _HttpStatusError as exc:
-            modern_error = _rpc_error(exc.document)
-            if modern_error is not None and modern_error.code == _RPC_UNSUPPORTED_VERSION:
-                return await self._legacy_after_refusal(http, endpoint, modern_error)
-            if exc.status in _FALLBACK_STATUSES:
-                return await self._initialize(http, endpoint)
-            raise _status_error(exc.status) from exc
-        except _RpcError as exc:
-            if exc.code == _RPC_UNSUPPORTED_VERSION:
-                return await self._legacy_after_refusal(http, endpoint, exc)
-            # A legacy server answers an unknown pre-initialize method with
-            # "method not found", "invalid request", or a session error.
-            return await self._initialize(http, endpoint)
-        except McpNotMcpError:
-            return await self._initialize(http, endpoint)
-        result = reply.result
-        versions = _string_list(
-            result.get("supportedVersions")
-            or result.get("protocolVersions")
-            or result.get("versions")
-        )
-        if versions and MODERN_PROTOCOL_VERSION not in versions:
-            if any(version in LEGACY_PROTOCOL_VERSIONS for version in versions):
-                return await self._initialize(http, endpoint)
-            raise McpProtocolUnsupportedError()
-        _require_tools(result.get("capabilities"))
-        return (
-            McpDiscovery(
-                era="modern",
-                protocol_version=MODERN_PROTOCOL_VERSION,
-                server_info=_server_info(result),
-                instructions=_instructions(result),
-            ),
-            modern,
-        )
-
-    async def _legacy_after_refusal(
-        self,
-        http: httpx.AsyncClient,
-        endpoint: McpEndpoint,
-        error: _RpcError,
-    ) -> tuple[McpDiscovery, _Session]:
-        data = error.data if isinstance(error.data, dict) else {}
-        supported = _string_list(data.get("supported"))
-        if supported and not any(version in LEGACY_PROTOCOL_VERSIONS for version in supported):
-            raise McpProtocolUnsupportedError()
-        return await self._initialize(http, endpoint)
-
-    async def _initialize(
-        self,
-        http: httpx.AsyncClient,
-        endpoint: McpEndpoint,
-    ) -> tuple[McpDiscovery, _Session]:
-        state = _Session(era="legacy", version=LEGACY_PROTOCOL_VERSIONS[0])
-        payload = {
-            "jsonrpc": "2.0",
-            "id": self._request_id(),
-            "method": "initialize",
-            "params": {
-                "protocolVersion": LEGACY_PROTOCOL_VERSIONS[0],
-                "capabilities": {},
-                "clientInfo": {"name": CLIENT_NAME, "version": CLIENT_VERSION},
-            },
-        }
-        headers = self._headers(endpoint, method="initialize", state=None)
-        try:
-            reply = await self._post(http, endpoint, payload, headers)
-        except _HttpStatusError as exc:
-            raise _status_error(exc.status) from exc
-        except _RpcError as exc:
-            raise McpProtocolUnsupportedError() from exc
-        if reply is None:  # pragma: no cover - a request always has an id
-            raise McpNotMcpError()
-        result = reply.result
-        version = result.get("protocolVersion")
-        if not isinstance(version, str) or version not in LEGACY_PROTOCOL_VERSIONS:
-            raise McpProtocolUnsupportedError()
-        _require_tools(result.get("capabilities"), required=True)
-        state.version = version
-        state.session_id = reply.session_id
-        notification = {"jsonrpc": "2.0", "method": "notifications/initialized"}
-        try:
-            await self._post(
-                http,
-                endpoint,
-                notification,
-                self._headers(endpoint, method="notifications/initialized", state=state),
+            sdk_transport = streamable_http_client(
+                endpoint.url, http_client=http, max_sse_event_size=self._max_bytes
             )
-        except _HttpStatusError:
-            # Some servers answer the notification with an error status; the
-            # session still works, so the handshake continues.
-            pass
-        return (
-            McpDiscovery(
-                era="legacy",
-                protocol_version=version,
-                server_info=_server_info(result),
-                instructions=_instructions(result),
-            ),
-            state,
+            async with Client(
+                sdk_transport,
+                mode=mode,
+                read_timeout_seconds=read_timeout,
+                client_info=_CLIENT_INFO,
+                cache=None,
+            ) as client:
+                yield client
+
+
+async def _list_tools(client: Client) -> tuple[list[object], int]:
+    """Every page of ``tools/list`` within the caps, and the first page's TTL."""
+    tools: list[object] = []
+    cursor: str | None = None
+    ttl_ms = 0
+    for page in range(MAX_LIST_PAGES):
+        result = await client.list_tools(cursor=cursor)
+        if page == 0:
+            ttl_ms = result.ttl_ms
+        tools.extend(
+            tool.model_dump(by_alias=True, mode="json", exclude_none=True) for tool in result.tools
         )
-
-    async def _end_session(
-        self,
-        http: httpx.AsyncClient,
-        endpoint: McpEndpoint,
-        state: _Session,
-    ) -> None:
-        """Best-effort DELETE of a legacy session (405 is a valid answer)."""
-        try:
-            await http.delete(
-                endpoint.url,
-                headers=self._headers(endpoint, method="", state=state),
-            )
-        except httpx.HTTPError:
-            logger.info("mcp session end failed host=%s", httpx.URL(endpoint.url).host)
-
-    # -- tools -----------------------------------------------------------------
-
-    async def _list_tools(
-        self,
-        http: httpx.AsyncClient,
-        endpoint: McpEndpoint,
-        state: _Session,
-    ) -> tuple[list[object], object]:
-        tools: list[object] = []
-        cursor: str | None = None
-        ttl_ms: object = None
-        for page in range(MAX_LIST_PAGES):
-            params: dict[str, Any] = {} if cursor is None else {"cursor": cursor}
-            try:
-                reply = await self._rpc(http, endpoint, state, "tools/list", params)
-            except _HttpStatusError as exc:
-                raise _status_error(exc.status) from exc
-            except _RpcError as exc:
-                raise McpProtocolError(_rpc_detail(exc)) from exc
-            listed = reply.result.get("tools")
-            if not isinstance(listed, list):
-                raise McpNotMcpError("The server's tool list is not valid.")
-            if page == 0:
-                ttl_ms = reply.result.get("ttlMs")
-            tools.extend(listed)
-            next_cursor = reply.result.get("nextCursor")
-            if not isinstance(next_cursor, str) or not next_cursor or len(tools) > MAX_TOOLS:
-                break
-            cursor = next_cursor
-        return tools, ttl_ms
-
-    async def _call(
-        self,
-        http: httpx.AsyncClient,
-        endpoint: McpEndpoint,
-        request: McpCallRequest,
-    ) -> McpCallResult:
-        extra: dict[str, str] = {}
-        params = {"name": request.tool, "arguments": dict(request.arguments)}
-        if request.era == "modern":
-            state = _Session(era="modern", version=request.protocol_version)
-            extra["Mcp-Name"] = encode_header_value(request.tool)
-            for argument, header in request.header_params:
-                if argument in request.arguments:
-                    value = header_value(request.arguments[argument])
-                    if value is not None:
-                        extra[f"Mcp-Param-{header}"] = value
-            reply = await self._call_once(http, endpoint, state, params, extra)
-            return _call_result(reply.result)
-        state = await self._legacy_session(http, endpoint)
-        try:
-            reply = await self._call_once(http, endpoint, state, params, extra)
-        except _SessionExpiredError:
-            self._forget(endpoint)
-            state = await self._legacy_session(http, endpoint)
-            reply = await self._call_once(http, endpoint, state, params, extra)
-        return _call_result(reply.result)
-
-    async def _call_once(
-        self,
-        http: httpx.AsyncClient,
-        endpoint: McpEndpoint,
-        state: _Session,
-        params: dict[str, Any],
-        extra: Mapping[str, str],
-    ) -> _Reply:
-        try:
-            return await self._rpc(http, endpoint, state, "tools/call", params, extra_headers=extra)
-        except _HttpStatusError as exc:
-            if exc.status == 404 and state.era == "legacy" and state.session_id:
-                raise _SessionExpiredError() from exc
-            raise _status_error(exc.status) from exc
-        except _RpcError as exc:
-            raise McpProtocolError(_rpc_detail(exc)) from exc
-
-    async def _legacy_session(self, http: httpx.AsyncClient, endpoint: McpEndpoint) -> _Session:
-        key = endpoint.session_key
-        now = time.monotonic()
-        if key is not None:
-            cached = self._sessions.get(key)
-            if cached is not None and cached.expires_at > now:
-                return cached
-        _discovery, state = await self._initialize(http, endpoint)
-        state.expires_at = now + _LEGACY_SESSION_TTL_SECONDS
-        if key is not None:
-            if len(self._sessions) >= _MAX_CACHED_SESSIONS:
-                self._sessions = {
-                    name: value for name, value in self._sessions.items() if value.expires_at > now
-                }
-                while len(self._sessions) >= _MAX_CACHED_SESSIONS:
-                    self._sessions.pop(next(iter(self._sessions)))
-            self._sessions[key] = state
-        return state
-
-    def _forget(self, endpoint: McpEndpoint) -> None:
-        if endpoint.session_key is not None:
-            self._sessions.pop(endpoint.session_key, None)
+        if not result.next_cursor or len(tools) > MAX_TOOLS:
+            break
+        cursor = result.next_cursor
+    return tools, ttl_ms
 
 
-class _SessionExpiredError(Exception):
-    """A legacy server answered 404 for our session: initialize again once."""
+async def _list_until(client: Client, name: str) -> None:
+    """List pages until ``name`` appears, so the SDK knows its schemas."""
+    cursor: str | None = None
+    for _page in range(MAX_LIST_PAGES):
+        result = await client.list_tools(cursor=cursor)
+        if not result.next_cursor or any(tool.name == name for tool in result.tools):
+            return
+        cursor = result.next_cursor
 
 
-def _status_error(status: int) -> McpError:
-    if status >= 500:
-        return McpUnreachableError(
-            "The server answered with an internal error.", http_status=status
-        )
-    return McpNotMcpError(http_status=status)
-
-
-def _rpc_detail(error: _RpcError) -> str:
-    code = f" ({error.code})" if error.code is not None else ""
-    message = error.message or "no message"
-    return f"The server returned an error{code}: {message}"
-
-
-def _string_list(value: object) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, str)]
-
-
-def _require_tools(capabilities: object, *, required: bool = False) -> None:
-    if isinstance(capabilities, dict):
-        if "tools" not in capabilities:
-            raise McpToolsUnsupportedError()
-    elif required:
-        raise McpNotMcpError("The server did not describe its capabilities.")
-
-
-def _server_info(result: Mapping[str, Any]) -> dict[str, Any]:
-    info = result.get("serverInfo")
-    if not isinstance(info, dict):
+def _server_info(info: Implementation | None) -> dict[str, Any]:
+    if info is None:
         return {}
     clean: dict[str, Any] = {}
     for key in ("name", "title", "version"):
-        value = info.get(key)
+        value = getattr(info, key, None)
         if isinstance(value, str) and value.strip():
             clean[key] = value.strip()[:200]
     return clean
 
 
-def _instructions(result: Mapping[str, Any]) -> str | None:
-    value = result.get("instructions")
+def _instructions(value: str | None) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
     return value.strip()[:INSTRUCTIONS_MAX_CHARS]

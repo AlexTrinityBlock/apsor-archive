@@ -1,8 +1,10 @@
-"""The minimal MCP client against an in-process fake server (no sockets).
+"""The SDK-based MCP client against an in-process fake server (no sockets).
 
-Both protocol eras, JSON and SSE replies, pagination, auth failure, refused
-redirects, blocked addresses (including DNS answers that point at private,
-IPv4-mapped, or NAT64 addresses), the size cap, timeouts, and tool calls.
+The official MCP SDK speaks the protocol; these tests drive it through the
+guarded httpx2 client. Both protocol eras, JSON and SSE replies, pagination,
+auth failure, refused redirects (even same-origin ones the SDK would follow),
+blocked addresses (including DNS answers that point at private, IPv4-mapped,
+or NAT64 addresses), the size cap, timeouts, and tool calls.
 """
 
 import asyncio
@@ -17,6 +19,7 @@ from app.module.mcp.exception.domain_error import (
     McpAuthFailedError,
     McpBlockedAddressError,
     McpHttpsRequiredError,
+    McpInputRequiredUnsupportedError,
     McpNotMcpError,
     McpProtocolError,
     McpRedirectNotAllowedError,
@@ -66,7 +69,8 @@ def test_legacy_fallback_handshake(era: str, mode: str) -> None:
     assert server.deleted == 1
 
 
-def test_pagination_and_tool_caps() -> None:
+@pytest.mark.parametrize(("era", "skipped"), [("modern", 3), ("legacy", 4)])
+def test_pagination_and_tool_caps(era: str, skipped: int) -> None:
     tools = [tool(f"t{index}") for index in range(25)]
     tools.append(tool("bad name!"))
     tools.append({"name": "big", "inputSchema": {"type": "object", "description": "x" * 20_000}})
@@ -77,10 +81,12 @@ def test_pagination_and_tool_caps() -> None:
             "inputSchema": {"type": "object", "properties": {"a": {"x-mcp-header": "bad header"}}},
         }
     )
-    server = FakeMcpServer(tools=tools, page_size=7)
+    server = FakeMcpServer(era=era, tools=tools, page_size=7)
     result = asyncio.run(server.client().probe(endpoint()))
     assert len(result.tools.tools) == 25
-    assert result.tools.skipped == 4
+    # On 2026-07-28 the SDK itself drops the tool with the invalid
+    # x-mcp-header annotation (a spec MUST); the normaliser skips the rest.
+    assert result.tools.skipped == skipped
     assert sum(1 for body in server.bodies if body["method"] == "tools/list") == 5
 
 
@@ -123,6 +129,29 @@ def test_redirect_is_never_followed() -> None:
         asyncio.run(server.client().probe(endpoint()))
     assert len(server.requests) == 1
     assert all(request.url.host == "mcp.example.com" for request in server.requests)
+
+
+def test_same_origin_redirect_is_refused_too() -> None:
+    # The SDK follows a same-origin 307/308 (a trailing-slash fix, say); the
+    # guarded transport refuses it before the SDK sees it.
+    server = FakeMcpServer(behaviour="redirect", redirect_to=URL + "/")
+    with pytest.raises(McpRedirectNotAllowedError) as caught:
+        asyncio.run(server.client().probe(endpoint()))
+    assert caught.value.http_status == 307
+    assert [str(request.url) for request in server.requests] == [URL]
+
+
+def test_undeclared_oversize_stream_is_cut_off_incrementally() -> None:
+    server = FakeMcpServer(behaviour="huge_stream")
+    with pytest.raises(McpTooLargeError):
+        asyncio.run(server.client(max_response_bytes=50_000).probe(endpoint(), timeout_seconds=5))
+
+
+def test_declared_oversize_reply_is_refused_before_reading() -> None:
+    server = FakeMcpServer(behaviour="huge")
+    with pytest.raises(McpTooLargeError):
+        asyncio.run(server.client(max_response_bytes=50_000).probe(endpoint()))
+    assert len(server.requests) == 1
 
 
 @pytest.mark.parametrize("mode", ["json", "sse"])
@@ -223,7 +252,7 @@ def test_tool_call_parts(era: str) -> None:
     version = "2026-07-28" if era == "modern" else "2025-06-18"
     result = asyncio.run(
         client.call_tool(
-            endpoint(session_key="k"),
+            endpoint(),
             McpCallRequest(
                 era=era,  # type: ignore[arg-type]
                 protocol_version=version,
@@ -238,13 +267,24 @@ def test_tool_call_parts(era: str) -> None:
     assert result.parts[2].uri == "https://example.com/doc"
     assert result.structured_content == {"state": "on"}
     headers = server.calls[0]["headers"]
+    methods = [body.get("method") for body in server.bodies]
     if era == "modern":
+        # A stored modern server is called at its version with no negotiation.
+        assert methods == ["tools/list", "tools/call"]
         assert headers["mcp-name"] == "get_state"
         assert headers["mcp-method"] == "tools/call"
+    else:
+        assert methods == ["initialize", "notifications/initialized", "tools/list", "tools/call"]
+        assert server.deleted == 1
 
 
 def test_modern_header_params_and_non_ascii_names() -> None:
-    server = FakeMcpServer()
+    schema = {
+        "type": "object",
+        "properties": {"entity": {"type": "string", "x-mcp-header": "Entity"}},
+        "required": ["entity"],
+    }
+    server = FakeMcpServer(tools=[tool("other"), tool("get_state", schema=schema)], page_size=1)
     asyncio.run(
         server.client().call_tool(
             endpoint(),
@@ -253,26 +293,50 @@ def test_modern_header_params_and_non_ascii_names() -> None:
                 protocol_version="2026-07-28",
                 tool="get_state",
                 arguments={"entity": "客廳"},
-                header_params=(("entity", "Entity"),),
             ),
         )
     )
+    # The SDK mirrors the annotated argument once it has listed the tool,
+    # so the listing walks pages until the tool appears.
+    assert [body["method"] for body in server.bodies] == ["tools/list", "tools/list", "tools/call"]
     assert server.calls[0]["headers"]["mcp-param-entity"].startswith("=?base64?")
 
 
-def test_legacy_session_is_reused_and_renewed_once() -> None:
+def test_each_legacy_call_runs_its_own_session() -> None:
     server = FakeMcpServer(era="legacy")
     client = server.client()
     request = McpCallRequest(
         era="legacy", protocol_version="2025-06-18", tool="get_state", arguments={"entity": "a"}
     )
-    asyncio.run(client.call_tool(endpoint(session_key="k"), request))
-    asyncio.run(client.call_tool(endpoint(session_key="k"), request))
-    assert server.initialized == 1
-    server.expire_session_once = True
-    asyncio.run(client.call_tool(endpoint(session_key="k"), request))
+    asyncio.run(client.call_tool(endpoint(), request))
+    asyncio.run(client.call_tool(endpoint(), request))
     assert server.initialized == 2
-    assert len(server.calls) == 3
+    assert server.deleted == 2
+    assert len(server.calls) == 2
+    server.expire_session_once = True
+    with pytest.raises(McpNotMcpError) as caught:
+        asyncio.run(client.call_tool(endpoint(), request))
+    assert caught.value.http_status == 404
+
+
+def test_input_required_is_refused() -> None:
+    server = FakeMcpServer(call_result={"resultType": "input_required", "requestState": "opaque"})
+    with pytest.raises(McpInputRequiredUnsupportedError):
+        asyncio.run(
+            server.client().call_tool(
+                endpoint(),
+                McpCallRequest(
+                    era="modern", protocol_version="2026-07-28", tool="get_state", arguments={}
+                ),
+            )
+        )
+    assert len(server.calls) == 1
+
+
+def test_list_ttl_becomes_seconds() -> None:
+    server = FakeMcpServer(ttl_ms=90_500)
+    result = asyncio.run(server.client().probe(endpoint()))
+    assert result.ttl_seconds == 90
 
 
 def test_tool_protocol_error_is_reported() -> None:
@@ -289,8 +353,10 @@ def test_tool_protocol_error_is_reported() -> None:
     assert "-32603" in str(caught.value)
 
 
-def test_headers_are_sent_only_as_configured() -> None:
-    server = FakeMcpServer()
-    asyncio.run(server.client().probe(endpoint(headers={"X-API-Key": "k-123"})))
+def test_headers_are_sent_only_as_configured(caplog: pytest.LogCaptureFixture) -> None:
+    server = FakeMcpServer(era="legacy")
+    with caplog.at_level("DEBUG"):
+        asyncio.run(server.client().probe(endpoint(headers={"X-API-Key": "k-123"})))
     assert all(request.headers["x-api-key"] == "k-123" for request in server.requests)
-    assert all(request.url.host == "mcp.example.com" for request in server.requests)
+    assert all(str(request.url) == URL for request in server.requests)
+    assert "k-123" not in caplog.text

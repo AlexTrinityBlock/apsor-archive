@@ -13,8 +13,8 @@ import ipaddress
 import ssl
 from pathlib import Path
 
-import httpcore
-import httpx
+import httpcore2
+import httpx2
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -90,7 +90,7 @@ async def _exchange(tmp_path: Path, url_host: str) -> tuple[list[str], list[str]
     status: int | None = None
     try:
         transport = PinnedTransport(url_host, LOOPBACK, client_context)
-        async with httpx.AsyncClient(transport=transport, trust_env=False) as client:
+        async with httpx2.AsyncClient(transport=transport, trust_env=False) as client:
             response = await client.get(f"https://{url_host}:{port}/mcp")
             status = response.status_code
     finally:
@@ -107,14 +107,14 @@ def test_pinned_connection_keeps_sni_and_certificate_checks(tmp_path: Path) -> N
 
 
 def test_certificate_for_another_name_is_rejected(tmp_path: Path) -> None:
-    with pytest.raises(httpx.ConnectError) as caught:
+    with pytest.raises(httpx2.ConnectError) as caught:
         asyncio.run(_exchange(tmp_path, "other.example.com"))
     assert isinstance(_map_transport_error(caught.value), McpTlsError)
 
 
 def test_backend_refuses_unvetted_hosts() -> None:
     backend = PinnedNetworkBackend(HOST, LOOPBACK)
-    with pytest.raises(httpcore.ConnectError):
+    with pytest.raises(httpcore2.ConnectError):
         asyncio.run(backend.connect_tcp("evil.example.com", 443))
-    with pytest.raises(httpcore.ConnectError):
+    with pytest.raises(httpcore2.ConnectError):
         asyncio.run(backend.connect_unix_socket("/tmp/socket"))
