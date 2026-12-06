@@ -2871,7 +2871,12 @@ class FileService:
             ],
         )
 
-    async def _verbatim_original(self, file: FileModel) -> str | None:
+    async def _verbatim_original(
+        self,
+        file: FileModel,
+        *,
+        include_deleted: bool = False,
+    ) -> str | None:
         """A plain-text file's decoded original, for verbatim slices; else ``None``.
 
         Only text formats qualify (the index holds extracted text for the
@@ -2880,7 +2885,7 @@ class FileService:
         """
         if file.extension not in TEXT_EXTENSIONS or not file.storage_key:
             return None
-        if file.deleted_at is not None:
+        if file.deleted_at is not None and not include_deleted:
             return None
         try:
             data = await self._read_whole_object(
@@ -3032,7 +3037,9 @@ class FileService:
             # An original that cannot be read now is retried on a later
             # scan. A version that never stored one (``storage_key`` NULL)
             # is placed in the rebuilt text below, like a non-text file.
-            original = await self._verbatim_original(file)
+            # A file in the paper basket keeps its original until it is
+            # purged, so its ranges are recorded now, ready for a restore.
+            original = await self._verbatim_original(file, include_deleted=True)
             if original is None:
                 return 0
         ranges = await self._run_cpu(

@@ -1116,11 +1116,12 @@ def test_one_failing_file_does_not_stall_the_backfill(
     assert client.portal.call(backfill.drain) == 0  # the broken file is skipped, not retried
 
 
-def test_a_file_in_the_paper_basket_waits_and_is_filled_after_restore(
+def test_a_file_in_the_paper_basket_is_filled_and_restores_verbatim(
     client: TestClient,
     owner_engine: Engine,
 ) -> None:
     file_id = int(create_text(client, "/Notes/basket.md", _sentences(30, "willow"))["id"])  # type: ignore[call-overload]
+    _first, before = _all_chunks(client, file_id)
     _clear_ranges(owner_engine, file_id)
     deleted = client.post("/api/v1/files/batch-delete", json={"file_ids": [file_id]})
     assert deleted.status_code == 200, deleted.text
@@ -1128,17 +1129,24 @@ def test_a_file_in_the_paper_basket_waits_and_is_filled_after_restore(
     state = client.app.state
     backfill = build_chunk_range_backfill(state, state.db)
     assert client.portal is not None
-    # Deleted: not a candidate, so it never joins the skip set.
-    assert client.portal.call(backfill.drain) == 0
+    # Its original is kept in the basket, so the ranges are recorded now.
+    assert client.portal.call(backfill.drain) == len(before)
     assert file_id not in backfill._skipped
+    with owner_engine.begin() as connection:
+        missing = connection.execute(
+            text(
+                "SELECT count(*) FROM chunk WHERE source_kind = 'file' AND source_id = :id "
+                "AND char_start IS NULL"
+            ),
+            {"id": file_id},
+        ).scalar_one()
+    assert missing == 0
 
     restored = client.post(f"/api/v1/trash/entries/{entry_id}/restore")
     assert restored.status_code == 200, restored.text
-    # The same process fills it on its next scan, without a restart.
-    assert client.portal.call(backfill.drain) > 0
     first, rows = _all_chunks(client, file_id)
     assert first["verbatim"] is True
-    assert all(row["char_start"] is not None for row in rows)
+    assert _shape(rows) == _shape(before)
 
 
 def test_a_text_version_without_a_stored_original_is_placed_in_its_chunks(
