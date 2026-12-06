@@ -75,10 +75,29 @@ describe("parseCsv", () => {
     ]);
   });
 
-  test("allows whitespace before an opening quote", () => {
-    const table = parseCsv('first,second\na, "b,c"');
+  test("follows RFC 4180: a quote opens a field only right after the delimiter", () => {
+    // Matches the backend chat mini-table, which reads CSV the same way.
+    expect(parseCsv('first,second\na,"b,c"').rows).toEqual([["a", "b,c"]]);
+    expect(parseCsv('first,second,third\na, "b,c"').rows).toEqual([["a", ' "b', 'c"']]);
+  });
 
-    expect(table.rows).toEqual([["a", "b,c"]]);
+  test("detects tabs, strips a BOM, and skips blank rows", () => {
+    const table = parseCsv("\uFEFFname\tage\n\n  \t \nAda\t36\n");
+
+    expect(table.headers).toEqual(["name", "age"]);
+    expect(table.rows).toEqual([["Ada", "36"]]);
+  });
+
+  test("keeps the row and column display limits", () => {
+    const header = Array.from({ length: 45 }, (_, index) => `c${index}`).join(",");
+    const row = Array.from({ length: 45 }, () => "x").join(",");
+    const table = parseCsv([header, ...Array.from({ length: 502 }, () => row)].join("\n"));
+
+    expect(table.headers).toHaveLength(40);
+    expect(table.rows).toHaveLength(500);
+    expect(table.rows[0]).toHaveLength(40);
+    expect(table.totalRows).toBe(502);
+    expect(table.truncated).toBe(true);
   });
 });
 

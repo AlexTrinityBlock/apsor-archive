@@ -47,7 +47,7 @@ It does not own backend behavior, database migrations, API schemas, or deploymen
 - `src/app/accounts/page.tsx` — root-only account directory, usage cards, impersonation action, and one-time temporary-password dialogs.
 - `src/app/storage-cleanup/` — root-only Storage cleanup: per-account counts and sizes (never names), the empty-basket and prune-versions panels with preview, the password confirmation, live run progress, and the audit history. `src/app/chat/cleaned-up.ts` makes a chat card that names a removed version say so instead of offering a retry.
 - `src/app/settings/component/settings-sections.ts` — role-filtered Settings tab registry.
-- `src/app/viewer/component/viewer-utils.ts` — deliberate text/binary viewer fetch exception; URLs still come from generated helpers.
+- `src/app/viewer/component/viewer-utils.ts` — deliberate text/binary viewer fetch exception; URLs still come from generated helpers. `parseCsv` reads CSV with Papa Parse (RFC 4180, delimiter auto-detected among comma, semicolon, and tab) and bounds the sheet to 500 rows and 40 columns.
 - `src/app/component/markdown/useMarkdownMath.ts` — the one math setup for every `ReactMarkdown` renderer: normalizes delimiters with `src/lib/markdown-math.ts` and lazy-loads `remark-math`, `rehype-katex`, and the KaTeX stylesheet/fonts (`math-plugins.ts`) only when a document contains math. Options live in `math-config.ts` (`singleDollarTextMath: false`, `trust: false`, bounded `maxSize`/`maxExpand`).
 - `scripts/check-i18n.ts` — locale key-parity check against English.
 - `scripts/check-boundaries.ts` — cross-workspace import check for `src/app/`.
