@@ -152,7 +152,7 @@ SQL, before any limit:
 - The agent's `scope="self"` reads go through `AgentMemoryPoolService`, which
   returns the account's `agent` rows plus the `story` rows of its story
   language. While a librarian speaks, it also includes her life stories and her
-  own past replies. It ranks them like archive search: exact cosine top-128
+  own past replies. It ranks them like archive search: exact dot-product top-256
   candidates, in-memory BM25 over those candidates, and reciprocal rank fusion,
   keeping the top `limit` rows with no similarity gate (there is no separate
   lexical SQL lane).
@@ -179,10 +179,10 @@ SQL, before any limit:
   were skipped. A **complete** read (`complete=true`, used by the human Timeline
   page) returns the whole window with no sampling.
 - **Related memories** (`RelatedMemoryService`) suggest memories related to a
-  memory or file by reusing what ingestion already stored: cosine similarity
-  against the stored embedding (the "similar" lane: the top 40 of the 128 cosine
-  candidates, with no similarity filter) and BM25 computed in memory
-  over 128 cosine memory candidates using the source's 12 most frequent terms
+  memory or file by reusing what ingestion already stored: vector similarity
+  against the stored embedding (the "similar" lane: the top 40 of the 256
+  vector candidates, with no similarity filter) and BM25 computed in memory
+  over 256 vector memory candidates using the source's 12 most frequent terms
   (the "keyword" lane), fused with reciprocal rank fusion, plus a bonus when both appear in a
   summary. No AI provider is called and no embedding quota is spent. The
   source and its supersession chain are excluded.
@@ -376,8 +376,8 @@ them searchable again.
   compactions. It never indexes tool results, page context, system prompts, chat
   image bytes, the copied request log, or fallback summaries. A soft-deleted
   conversation's windows are marked non-current.
-- **Search.** `search_knowledge` returns up to 15 history windows (cosine recall
-  of 128, in-memory BM25, reciprocal rank fusion, with no similarity gate), each as `<history_message id="...">`.
+- **Search.** `search_knowledge` returns up to 16 history windows (vector recall
+  of 256, in-memory BM25, reciprocal rank fusion, with no similarity gate), each as `<history_message id="...">`.
 - **Reads.** The read-only `history_message` tool opens one entry in full (with
   a few neighbours), or finds literal text across entries with `grep`. A
   `[history:id]` citation can be opened in the interface.

@@ -53,13 +53,13 @@ RRF_K = 60.0
 MAX_LIMIT = 20
 LANE_DEPTH = 40
 # Cosine candidates the keyword lane reranks in memory.
-KEYWORD_CANDIDATES = 128
+KEYWORD_CANDIDATES = 256
 KEYWORD_TERMS = 12
 FILE_VECTOR_CHUNKS = 8
 CHAIN_LIMIT = 20
 NEARBY_DAYS = 7
 TIME_TIE_BREAK = 0.002
-RELATED_CACHE_NAMESPACE = "related_v2"
+RELATED_CACHE_NAMESPACE = "related_v3"
 REASON_ORDER: tuple[RelatedReason, ...] = ("similar", "keyword", "summary", "nearby")
 
 

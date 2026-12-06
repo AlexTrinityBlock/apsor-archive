@@ -6,7 +6,6 @@ Lexical scoring happens in memory over the recalled candidates
 (``domain/candidate_bm25_domain.py``); no inverted index is stored.
 """
 
-import math
 from collections.abc import Mapping, Sequence
 
 from pgvector.sqlalchemy import HALFVEC
@@ -19,7 +18,6 @@ from sqlalchemy import (
     cast,
     delete,
     func,
-    literal,
     null,
     or_,
     select,
@@ -773,22 +771,22 @@ class ChunkRepository:
     ) -> Select[int, str, float]:
         """Score ``rows`` on ``embedding`` and rank them.
 
-        The scoring rule of record: ``1 - (embedding <=> query)`` on fp16 unit
-        vectors,
-        rows of another dimension and NaN scores (zero vectors) never score,
-        and ties keep ``id`` order.
+        The scoring rule of record: the dot product ``-(embedding <#> query)``
+        of fp16 unit vectors (equal to their cosine up to fp16 rounding, and
+        cheaper: no norms). Rows of another dimension never score; a zero
+        vector scores 0. Ties keep ``id`` order.
         """
         vector = select(cast(bindparam("query", query.vector, type_=String), HALFVEC()))
         score = case(
             (
                 func.vector_dims(ChunkModel.embedding) == query.dimension,
-                1.0 - ChunkModel.embedding.op("<=>", return_type=Float)(vector.scalar_subquery()),
+                -ChunkModel.embedding.op("<#>", return_type=Float)(vector.scalar_subquery()),
             ),
             else_=null(),
         )
         candidates = rows.subquery("vector_rows")
-        # MATERIALIZED fences the score: the NaN filter below cannot be pushed
-        # into a scan of the whole table, so ``<=>`` runs on the given rows only.
+        # MATERIALIZED fences the score: the filter below cannot be pushed into
+        # a scan of the whole table, so ``<#>`` runs on the given rows only.
         scored = (
             select(ChunkModel.id, ChunkModel.source_kind, score.label("score"))
             .select_from(candidates.join(ChunkModel, ChunkModel.id == candidates.c.id))
@@ -798,10 +796,7 @@ class ChunkRepository:
         )
         return (
             select(scored.c.id, scored.c.source_kind, scored.c.score)
-            .where(
-                scored.c.score.is_not(None),
-                scored.c.score != literal(math.nan, Float),
-            )
+            .where(scored.c.score.is_not(None))
             .order_by(scored.c.score.desc(), scored.c.id)
             .limit(limit)
         )

@@ -19,10 +19,11 @@ The literal written to PostgreSQL spells the fp16 values exactly, so the
 ``halfvec`` input parses them without a second rounding, and the stored row is
 the same on every path (ORM write, query literal, test oracle).
 
-The score of record is ``1 - (embedding <=> query)`` over the scanned rows.
-Rows of another dimension and rows whose score is NaN (a zero vector) never
-score; a row must score strictly above the similarity floor; ties keep ``id``
-order.
+The score of record is the dot product ``-(embedding <#> query)`` over the
+scanned rows. Both sides are unit vectors, so it equals their cosine up to the
+fp16 rounding of the norms (about ``1e-3``) and skips computing the norms. Rows
+of another dimension never score; a zero vector scores 0. There is no
+similarity threshold; ties keep ``id`` order.
 """
 
 import math

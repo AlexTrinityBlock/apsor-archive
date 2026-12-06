@@ -1153,7 +1153,7 @@ and `web_fetch_provider_config` store one saved provider per row.
   or `custom`), `chunk_unit` (`tokens` or `chars`), `chunk_size` (64 to 2048
   tokens, or 1000 to 20000 characters), `chunk_overlap` (at most half the size),
   `file_search_top_k` (1 to 30), and the memory and summary counterparts
-  `memory_search_top_k` and `summary_search_top_k` (1 to 30, default 30, kept by
+  `memory_search_top_k` and `summary_search_top_k` (1 to 30, default 16, kept by
   every preset). A file whose `chunk_profile` differs from this
   profile is flagged out of date until rebuilt.
 

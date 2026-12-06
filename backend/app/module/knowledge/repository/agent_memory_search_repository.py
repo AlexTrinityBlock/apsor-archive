@@ -28,7 +28,7 @@ _VECTOR_SQL = text(
     SELECT scored.memory_id, scored.content, scored.score FROM (
         SELECT c.source_id AS memory_id,
                c.content AS content,
-               1 - (c.embedding <=> CAST(:query AS halfvec)) AS score
+               -(c.embedding <#> CAST(:query AS halfvec)) AS score
         FROM chunk c
         JOIN memory m ON m.id = c.source_id
         WHERE c.embedding IS NOT NULL

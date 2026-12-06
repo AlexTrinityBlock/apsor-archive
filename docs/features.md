@@ -57,7 +57,7 @@ result carries its source, chunk number, and time.
 - **Memories are linear and traceable.** A new belief can supersede an old one.
   The old memory leaves the search surface but stays readable through its chain.
 - **Search is vector-first and hybrid.** The query is embedded and the closest
-  128 chunks of each kind (file, memory, summary) by exact cosine similarity
+  256 chunks of each kind (file, memory, summary) by exact vector similarity (dot product of unit vectors)
   become that kind's candidates; BM25 over CJK
   bigrams and Latin words is then computed in memory over only those
   candidates, and the two orders are fused with reciprocal rank fusion. Nothing
@@ -65,8 +65,8 @@ result carries its source, chunk number, and time.
   built-in local model or an external API); a chunk waiting for its embedding
   is not searchable until the worker's backfill embeds it. Results are
   de-duplicated and fused, with the reason recorded. Past conversation messages
-  are also indexed as raw 256-character windows; a separate cosine → BM25 → RRF
-  lane returns the best 15 windows, and the agent can expand any hit by its
+  are also indexed as raw 256-character windows; a separate vector → BM25 → RRF
+  lane returns the best 16 windows, and the agent can expand any hit by its
   stable message id.
 - **File chunks carry their context.** When a file is ingested by the worker,
   the account's auxiliary model writes a short context (at most 100 tokens) for
@@ -154,7 +154,7 @@ for an LLM to use in sequence.
 
 | Tool | Endpoint | What it returns |
 |---|---|---|
-| `search_knowledge` | `GET /api/v1/search?query=&result_number=2` | Top results per archive source kind: exact cosine top-128 candidates, in-memory BM25 over them, fused with RRF; plus the top 15 past-conversation windows |
+| `search_knowledge` | `GET /api/v1/search?query=&result_number=2` | Top results per archive source kind: exact dot-product top-256 candidates, in-memory BM25 over them, fused with RRF; plus the top 16 past-conversation windows |
 | `read_file` | `GET /api/v1/files/{file_id}/chunks/{chunk}?chunk_range=1` | A 1-based chunk window |
 | `read_timeline` | `GET /api/v1/timeline?year=&month=&day=&day_range=1` | Sparse by default: up to five sampled events per kind, density, and skip counts; `complete=true` returns the whole window |
 | `read_path` | `GET /api/v1/paths?path=/history&path_depth=1&fuzzy_search=` | Directories and files, or fuzzy path matches |
@@ -177,7 +177,7 @@ examples use explicit parameters; the HTTP server defaults are
 files keep their chunk boundaries until their owner rebuilds the index. Past conversation messages use a separate fixed window: 256
 characters with a 32-character overlap (stride 224). The agent's tool schemas
 choose their own defaults, such as `day_range=7`; an omitted `result_number`
-returns the configured number of file passages, memories, and summaries (30
+returns the configured number of file passages, memories, and summaries (16
 each by default; Settings, Search index), in every conversation.
 `history_message` takes the `id` shown on a `<history_message>` search hit and
 returns the full message plus bounded neighbours, or, with `grep`, finds words

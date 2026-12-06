@@ -85,7 +85,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
 | `query` | string | 是 | 1 至 200 個字元 |
-| `result_number` | integer | 否 | 1 至 30。省略時：檔案、記憶與摘要各使用其設定的數量（設定、搜尋索引：`file_search_top_k`、`memory_search_top_k`、`summary_search_top_k`；記憶與摘要預設 30）。明確傳入的值適用於每個種類。每個種類各自是一個候選池，也不會依相似度截斷，因此只有在該種類的分塊較少時才會回傳較少。對話視窗另外限制（前 15 筆）。 |
+| `result_number` | integer | 否 | 1 至 30。省略時：檔案、記憶與摘要各使用其設定的數量（設定、搜尋索引：`file_search_top_k`、`memory_search_top_k`、`summary_search_top_k`；檔案在 `precise` 預設組合下、記憶與摘要預設 16）。明確傳入的值適用於每個種類。每個種類各自是一個候選池，也不會依相似度截斷，因此只有在該種類的分塊較少時才會回傳較少。對話視窗另外限制（前 16 筆）。 |
 | `include_superseded` | boolean | 否 | `false`。也搜尋舊的檔案版本，以及已被取代或已棄用的記憶。不影響對話歷史。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
 

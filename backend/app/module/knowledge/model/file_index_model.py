@@ -95,10 +95,10 @@ class FileIndexConfigModel(Base):
     chunk_overlap: Mapped[int] = mapped_column(Integer, nullable=False)
     file_search_top_k: Mapped[int] = mapped_column(Integer, nullable=False)
     memory_search_top_k: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=30, server_default=text("30")
+        Integer, nullable=False, default=16, server_default=text("16")
     )
     summary_search_top_k: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=30, server_default=text("30")
+        Integer, nullable=False, default=16, server_default=text("16")
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

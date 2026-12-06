@@ -27,7 +27,7 @@ export type FileIndexField =
   | "summary_search_top_k";
 
 /** Memories and summaries a search keeps when the server sends no value. */
-export const DEFAULT_KIND_TOP_K = 30;
+export const DEFAULT_KIND_TOP_K = 16;
 
 export interface FileIndexRange {
   readonly min: number;

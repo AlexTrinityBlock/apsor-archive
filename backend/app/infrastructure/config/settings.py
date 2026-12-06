@@ -191,7 +191,7 @@ class Settings(BaseSettings):
     rabbitmq_max_dispatch_retries: int = 20
 
     # Cosine candidates per search; BM25 reranks them in memory.
-    search_candidate_limit: int = 128
+    search_candidate_limit: int = 256
     search_vector_scan_limit: int = 20_000
     timeline_max_day_range: int = 366
 
