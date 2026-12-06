@@ -151,6 +151,16 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 </details>
 
 <details>
+<summary><b>不付费给 API，也能按“意思”搜索吗？</b></summary>
+
+可以。在 `.env` 的 `COMPOSE_FILE` 中加入 `docker-compose.local-embedding.yml`，
+就能开启可选的本地嵌入模型。它在你的 CPU 上运行，占用约 550 MB 内存，
+不需要密钥，也不会把数据发送出去。在我们的测试中，搜索效果与 OpenAI 的小型嵌入模型
+一样好。不主动开启就不会启用。详见
+[本地嵌入模型](docs/zh-CN/configuration.md#本地嵌入模型可选)。
+</details>
+
+<details>
 <summary><b>怎么备份？</b></summary>
 
 备份 PostgreSQL 数据库（`docker compose exec -T db pg_dump -U apsor -Fc apsor_archive > backup.dump`），
