@@ -359,6 +359,59 @@ fit.
   full transcript.
 - **Fork** copies entries up to a chosen point into a new conversation.
 
+### 4.6 Watching a compaction happen
+
+A compaction can take a while: the model reads a nearly full context, may
+think, may use its tools, and then writes a note of up to 15,000 characters.
+The chat shows the whole turn live over the same stream as the person's
+message, so it never looks frozen.
+
+The stream carries the turn between `compaction_start` and `compaction_end`.
+Inside it, each step streams like any reply (`message_start`,
+`reasoning_delta`, `message_delta`, `tool_start`, `tool_end`, `message_end`),
+and one more transport-only event says where the turn stands. Nothing of it
+is stored.
+
+| Event | Fields |
+| --- | --- |
+| `compaction_start` | `compaction_run_id`, `reason`, `auto`, and the turn's limits: `max_attempts` (2), `max_tool_steps` (4), `timeout_s` (300), `estimated_tokens`, `trigger_tokens` |
+| `compaction_progress` | `compaction_run_id`, `phase`, `attempt`, `max_attempts`, `step` (1-based within the attempt, `null` while saving), `max_tool_steps`, `tools_offered`, `remaining_s`, `retry_reason` (why the previous attempt was unusable, on the first step of a second attempt), `fallback`, `fallback_reason` |
+| `compaction_end` | `compaction_run_id`, `entry_id`, `status` (`agent_summary`, `fallback`, `stopped`, or `ended`), `fallback_reason` |
+
+`compaction_progress` is sent before each step's `message_start` and once
+more before the boundary is written. Its `phase` is `working` (a step that may
+still use tools, or write the note at once), `writing_note` (a step offered no
+tools that must write the note), or `saving` (the boundary is being written:
+the note, or the code-built fallback when `fallback` is true). A code-only
+boundary (no model usable, or nothing new) sends only `compaction_start` and
+`compaction_end`, with a null run id. Older clients ignore the event.
+
+In the chat the turn is one card in the reply, in the same quiet boundary
+style as a stored compaction:
+
+- **While it runs** the card is open. Its header reads "Summarizing the
+  conversation…" with the small pulse, and a status line says what the agent
+  is doing (reading the conversation, thinking, saving a memory, looking back
+  through the conversation, writing the handoff note, saving it), the step
+  against the budget ("Step 2 of 4") while tools are offered, the try ("Try 2
+  of 2") when the note is asked for again, how many characters of the note are
+  written, and the elapsed time. Below it are the steps in the usual tool step
+  cards, the current thinking in the usual thinking panel, and the note itself
+  as it streams, in a scroll box that follows its end with the live caret
+  unless the reader scrolls up in it.
+- **When it is done** the card closes into the ordinary compaction card ("Summarized the
+  conversation", with the steps and how long it took), and the reply
+  continues below it. A reader who opened or closed the card keeps that
+  choice, also after the stream ends and the stored card takes over.
+- **A fallback** says "Couldn't summarize the conversation" with the
+  "Fell back" badge, that the previous summary and the recent turns are kept,
+  and why (for example "Because it ran out of time"). **Stop** says "Stopped
+  summarizing" and that nothing changed. A turn that ended before its boundary
+  says so the same way.
+
+The pulse and the caret stop moving when the reader asks for reduced motion;
+the note box jumps to its end instead of scrolling smoothly.
+
 ## 5. History and retrieval of earlier context
 
 A boundary hides earlier entries from the active context, so Apsor Archive makes

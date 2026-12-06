@@ -1830,9 +1830,19 @@ class AgentService:
             estimated,
             self.config.compaction_trigger_tokens,
         )
+        budget_seconds = max(0.0, deadline - time.monotonic())
         yield AgentStreamEvent(
             "compaction_start",
-            {"compaction_run_id": run_key, "reason": reason, "auto": auto},
+            {
+                "compaction_run_id": run_key,
+                "reason": reason,
+                "auto": auto,
+                "max_attempts": SELF_COMPACTION_MAX_ATTEMPTS,
+                "max_tool_steps": SELF_COMPACTION_MAX_TOOL_STEPS,
+                "timeout_s": round(budget_seconds),
+                "estimated_tokens": estimated,
+                "trigger_tokens": self.config.compaction_trigger_tokens,
+            },
         )
         handoff: str | None = None
         handoff_entry_id: int | None = None
@@ -1881,6 +1891,8 @@ class AgentService:
                 attempt_outcome,
                 run_key=run_key,
                 deadline=deadline,
+                attempt=attempt,
+                retry_reason=None if attempt == 1 else failure,
             ):
                 yield event
             if attempt_outcome.handoff is not None:
@@ -1909,6 +1921,18 @@ class AgentService:
                 },
             )
             return
+        # The note is finished (or the code-built fallback replaces it); only
+        # the boundary remains to be written.
+        yield _compaction_progress_event(
+            run_key,
+            phase=COMPACTION_PHASE_SAVING,
+            attempt=len(request_ids),
+            step=None,
+            tools_offered=False,
+            deadline=deadline,
+            fallback=handoff is None,
+            fallback_reason=None if handoff is not None else failure,
+        )
         transcript = await self._load_transcript(conversation_id, state.last_entry_id)
         pending = _pending_user_entry(transcript, turn.user_entry.id) if pending_user_turn else None
         # The waiting message is never folded: it follows the boundary whole.
@@ -2011,8 +2035,14 @@ class AgentService:
         *,
         run_key: str,
         deadline: float,
+        attempt: int = 1,
+        retry_reason: str | None = None,
     ) -> AsyncIterator[AgentStreamEvent]:
         """Run one attempt of the compaction turn: tool steps, then the note.
+
+        Before each step a transport-only ``compaction_progress`` event names
+        the attempt and step and whether tools are still offered, so the chat
+        can show the turn's progress; nothing of it is stored.
 
         A step after ``SELF_COMPACTION_MAX_TOOL_STEPS``, or one whose context
         already passes the compaction threshold, is offered no tools, so the
@@ -2054,6 +2084,15 @@ class AgentService:
                 >= self.config.compaction_threshold_tokens
             )
             agent_status = self._agent_status_message(context, retry_notice=None)
+            yield _compaction_progress_event(
+                run_key,
+                phase=COMPACTION_PHASE_NOTE if text_only else COMPACTION_PHASE_WORKING,
+                attempt=attempt,
+                step=step,
+                tools_offered=not text_only,
+                deadline=deadline,
+                retry_reason=retry_reason if step == 1 else None,
+            )
             yield AgentStreamEvent(
                 "message_start",
                 {"entry_id": None, "kind": KIND_ASSISTANT, "role": "assistant"},
@@ -4465,6 +4504,45 @@ class _CompactionAttempt:
     handoff: str | None = None
     handoff_entry_id: int | None = None
     failure: str = FALLBACK_EMPTY
+
+
+# ``compaction_progress`` phases: a step that may still use tools (or write the
+# note at once), a step offered no tools that must write the note, and the
+# boundary being written after the note (or after the code-built fallback).
+COMPACTION_PHASE_WORKING = "working"
+COMPACTION_PHASE_NOTE = "writing_note"
+COMPACTION_PHASE_SAVING = "saving"
+
+
+def _compaction_progress_event(
+    run_key: str,
+    *,
+    phase: str,
+    attempt: int,
+    step: int | None,
+    tools_offered: bool,
+    deadline: float,
+    retry_reason: str | None = None,
+    fallback: bool = False,
+    fallback_reason: str | None = None,
+) -> AgentStreamEvent:
+    """Where a compaction turn stands, for the live chat only (never stored)."""
+    return AgentStreamEvent(
+        "compaction_progress",
+        {
+            "compaction_run_id": run_key,
+            "phase": phase,
+            "attempt": attempt,
+            "max_attempts": SELF_COMPACTION_MAX_ATTEMPTS,
+            "step": step,
+            "max_tool_steps": SELF_COMPACTION_MAX_TOOL_STEPS,
+            "tools_offered": tools_offered,
+            "remaining_s": max(0, round(deadline - time.monotonic())),
+            "retry_reason": retry_reason,
+            "fallback": fallback,
+            "fallback_reason": fallback_reason,
+        },
+    )
 
 
 # A compaction turn that ends for one of these reasons is not asked again.

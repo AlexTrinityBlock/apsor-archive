@@ -93,6 +93,35 @@ export interface AgentCompactionStartData {
   readonly compaction_run_id: string | null;
   readonly reason: string;
   readonly auto: boolean;
+  /** Tool steps the turn may take before only the note is asked for. */
+  readonly max_tool_steps?: number | null;
+  /** Seconds the turn has before the code-built fallback is used. */
+  readonly timeout_s?: number | null;
+}
+
+/**
+ * Where a compaction turn stands: `working` is a step that may still use
+ * tools (or write the note at once), `writing_note` a step offered no tools
+ * that must write the note, and `saving` the boundary being written after
+ * the note, or after the code-built fallback when `fallback` is true.
+ */
+export type AgentCompactionPhase = "working" | "writing_note" | "saving";
+
+/** Sent before each step of a compaction turn and once before its boundary. */
+export interface AgentCompactionProgressData {
+  readonly compaction_run_id: string | null;
+  readonly phase: AgentCompactionPhase;
+  readonly attempt: number;
+  readonly max_attempts: number;
+  /** 1-based step within the attempt; null while saving. */
+  readonly step: number | null;
+  readonly max_tool_steps: number;
+  readonly tools_offered: boolean;
+  readonly remaining_s: number | null;
+  /** Why the previous attempt was unusable, on the first step of a retry. */
+  readonly retry_reason: string | null;
+  readonly fallback: boolean;
+  readonly fallback_reason: string | null;
 }
 
 /** The compaction turn ended: its boundary, or a stop without one. */
@@ -169,6 +198,10 @@ export type AgentStreamEvent =
   | { readonly type: "approval_required"; readonly data: AgentApprovalRequiredData }
   | { readonly type: "run_end"; readonly data: AgentRunEndData }
   | { readonly type: "compaction_start"; readonly data: AgentCompactionStartData }
+  | {
+      readonly type: "compaction_progress";
+      readonly data: AgentCompactionProgressData;
+    }
   | { readonly type: "compaction_end"; readonly data: AgentCompactionEndData }
   | { readonly type: "step_retry"; readonly data: AgentStepRetryData }
   | { readonly type: "step_failed"; readonly data: AgentStepFailedData }
@@ -393,11 +426,17 @@ function toDeltaEvent(
   };
 }
 
-/** Parse the start or end of the agent's own compaction turn. */
+const COMPACTION_PHASES: ReadonlySet<string> = new Set<AgentCompactionPhase>([
+  "working",
+  "writing_note",
+  "saving",
+]);
+
+/** Parse the start, progress, or end of the agent's own compaction turn. */
 function toCompactionEvent(
-  event: "compaction_start" | "compaction_end",
+  event: "compaction_start" | "compaction_progress" | "compaction_end",
   parsed: Readonly<Record<string, unknown>>,
-): AgentStreamEvent {
+): AgentStreamEvent | null {
   const runKey = stringValue(parsed.compaction_run_id);
   if (event === "compaction_start") {
     return {
@@ -406,6 +445,31 @@ function toCompactionEvent(
         compaction_run_id: runKey,
         reason: stringValue(parsed.reason) ?? "auto_context_threshold",
         auto: parsed.auto === true,
+        max_tool_steps: numberValue(parsed.max_tool_steps),
+        timeout_s: numberValue(parsed.timeout_s),
+      },
+    };
+  }
+  if (event === "compaction_progress") {
+    const phase = stringValue(parsed.phase);
+    const attempt = numberValue(parsed.attempt);
+    if (phase === null || !COMPACTION_PHASES.has(phase) || attempt === null) {
+      return null;
+    }
+    return {
+      type: "compaction_progress",
+      data: {
+        compaction_run_id: runKey,
+        phase: phase as AgentCompactionPhase,
+        attempt,
+        max_attempts: numberValue(parsed.max_attempts) ?? attempt,
+        step: numberValue(parsed.step),
+        max_tool_steps: numberValue(parsed.max_tool_steps) ?? 0,
+        tools_offered: parsed.tools_offered === true,
+        remaining_s: numberValue(parsed.remaining_s),
+        retry_reason: stringValue(parsed.retry_reason),
+        fallback: parsed.fallback === true,
+        fallback_reason: stringValue(parsed.fallback_reason),
       },
     };
   }
@@ -525,7 +589,11 @@ function toStreamEvent(frame: SseFrame): AgentStreamEvent | null {
     return toApprovalRequiredEvent(parsed);
   }
 
-  if (frame.event === "compaction_start" || frame.event === "compaction_end") {
+  if (
+    frame.event === "compaction_start" ||
+    frame.event === "compaction_progress" ||
+    frame.event === "compaction_end"
+  ) {
     return toCompactionEvent(frame.event, parsed);
   }
 
@@ -793,7 +861,8 @@ export async function streamAgentRetry({
  * Ask the agent to compact its own context now and stream that turn.
  *
  * The stream carries the same events as a message turn, wrapped in
- * `compaction_start` / `compaction_end`. When no model is usable or nothing is
+ * `compaction_start` / `compaction_end`, with a `compaction_progress` before
+ * each step and before the boundary is written. When no model is usable or nothing is
  * new since the newest boundary, code writes the boundary and the stream holds
  * only those two events, with a null compaction run id and no run events.
  */

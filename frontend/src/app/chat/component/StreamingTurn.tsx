@@ -27,9 +27,16 @@ import { ThinkingBlock } from "./ThinkingBlock";
 import {
   CompactionStepProse,
   CompactionTurnCard,
-  compactionActionKey,
   type CompactionCardModel,
 } from "./CompactionTurnCard";
+import {
+  compactionActivity,
+  compactionActivityKey,
+  compactionRetry,
+  compactionStepPosition,
+  liveNoteText,
+  splitCompactionSegments,
+} from "../compaction-live";
 import { thinkingPinKey } from "../thinking-panel";
 import { ToolStepCard } from "./ToolStepCard";
 import { UserMarginalia } from "./UserMarginalia";
@@ -140,16 +147,35 @@ function WaitingLine({
   );
 }
 
-/** The segment whose text is the handoff note: the last one, without tools. */
-function noteSegment(
+/** The live status items of a running compaction turn, in reading order. */
+function liveCompactionMeta(
+  compaction: ChatStreamCompaction,
   segments: readonly ChatStreamSegment[],
-): ChatStreamSegment | null {
-  const last = segments.at(-1);
-  return last !== undefined &&
-    last.toolCalls.length === 0 &&
-    last.text.trim().length > 0
-    ? last
-    : null;
+  note: string | null,
+  t: Translate,
+  formatNumber: (value: number) => string,
+): string[] {
+  const meta = [t(compactionActivityKey(compactionActivity(compaction, segments)))];
+  const position = compactionStepPosition(compaction, segments);
+  if (position !== null) {
+    meta.push(
+      position.max === null
+        ? t("chat.compaction.stepNumber", { n: position.step })
+        : t("chat.compaction.stepOf", { n: position.step, max: position.max }),
+    );
+  }
+  const retry = compactionRetry(compaction);
+  if (retry !== null) {
+    meta.push(
+      t("chat.compaction.attemptOf", { n: retry.attempt, max: retry.max }),
+    );
+  }
+  if (note !== null) {
+    meta.push(
+      t("chat.compaction.noteChars", { count: formatNumber(note.length) }),
+    );
+  }
+  return meta;
 }
 
 /** The card model of a compaction turn as it streams. */
@@ -157,18 +183,10 @@ function liveCompactionModel(
   compaction: ChatStreamCompaction,
   segments: readonly ChatStreamSegment[],
   t: Translate,
+  formatNumber: (value: number) => string,
 ): CompactionCardModel {
-  const last = segments.at(-1);
-  const runningTool =
-    last?.toolCalls.find((tool) => tool.status === "running") ?? null;
-  const note = noteSegment(segments)?.text ?? null;
-  const liveLine =
-    compaction.status === "running"
-      ? t("chat.compaction.liveStep", {
-          n: Math.max(1, segments.length),
-          action: t(compactionActionKey(runningTool?.name ?? null)),
-        })
-      : null;
+  const running = compaction.status === "running";
+  const note = liveNoteText(splitCompactionSegments(segments));
   return {
     state: compaction.status,
     auto: compaction.auto,
@@ -178,15 +196,20 @@ function liveCompactionModel(
     notes: null,
     folded: null,
     createdAt: null,
-    handoff:
-      compaction.status === "running" || compaction.status === "done"
-        ? note
-        : null,
+    handoff: running || compaction.status === "done" ? note : null,
     fullHandoff: null,
     prompt: null,
     fallbackSummary: null,
     modelSees: null,
-    liveLine,
+    liveMeta: running
+      ? liveCompactionMeta(compaction, segments, note, t, formatNumber)
+      : [],
+    startedAt: compaction.startedAt ?? null,
+    endedAt: compaction.endedAt ?? null,
+    writing:
+      running &&
+      note !== null &&
+      compactionActivity(compaction, segments).kind === "writing",
   };
 }
 
@@ -201,7 +224,34 @@ const PENDING_COMPACTION: ChatStreamCompaction = {
   status: "running",
   fallbackReason: null,
   entryId: null,
+  startedAt: null,
+  endedAt: null,
+  progress: null,
 };
+
+/** One step's live thinking, in the same panel a reply's thinking uses. */
+function LiveStepThinking({
+  segment,
+  running,
+}: {
+  readonly segment: ChatStreamSegment;
+  readonly running: boolean;
+}) {
+  if (segment.reasoning.trim().length === 0) {
+    return null;
+  }
+  // No pin key: the stored compaction card shows no thinking to carry a
+  // reader's toggle over to.
+  return (
+    <ThinkingBlock
+      text={segment.reasoning}
+      tokens={segment.reasoningTokens}
+      thinking={running && segment.reasoningSince !== null}
+      durationMs={segment.reasoningMs}
+      thinkingSince={segment.reasoningSince}
+    />
+  );
+}
 
 interface LiveCompactionCardProps {
   readonly compaction: ChatStreamCompaction;
@@ -216,7 +266,12 @@ interface LiveCompactionCardProps {
 
 /**
  * One live compaction turn: tool cards and any small muted prose between
- * them, the same way the stored card shows its steps.
+ * them, the same way the stored card shows its steps, then the current
+ * step's thinking and the handoff note as it streams.
+ *
+ * It is open while it runs, so the note is seen being written, and closes
+ * into the ordinary compaction card when it settles; a reader's own toggle
+ * (kept by compaction run) always wins.
  */
 function LiveCompactionCard({
   compaction,
@@ -228,29 +283,31 @@ function LiveCompactionCard({
   expandedCompactions,
   onCompactionExpandedChange,
 }: LiveCompactionCardProps) {
-  const { t } = useI18n();
+  const { t, formatNumber } = useI18n();
   const key = compactionKey(compaction);
-  const note = noteSegment(segments);
-  const steps = segments.filter(
-    (segment) =>
-      segment !== note &&
-      (segment.toolCalls.length > 0 || segment.text.trim().length > 0),
-  );
+  const running = compaction.status === "running";
+  const { steps, current } = splitCompactionSegments(segments);
   return (
     <CompactionTurnCard
-      model={liveCompactionModel(compaction, segments, t)}
+      model={liveCompactionModel(compaction, segments, t, formatNumber)}
       memoryTitles={memoryTitles}
-      expanded={expandedCompactions?.get(key) ?? false}
+      expanded={expandedCompactions?.get(key) ?? running}
       onExpandedChange={
         onCompactionExpandedChange
           ? (next) => onCompactionExpandedChange(key, next)
           : undefined
+      }
+      thinking={
+        current !== null ? (
+          <LiveStepThinking segment={current} running={running} />
+        ) : null
       }
       steps={
         steps.length > 0 ? (
           <div className="compaction-card__step-list chat-tool-flow">
             {steps.map((segment) => (
               <div className="compaction-card__step" key={segment.index}>
+                <LiveStepThinking segment={segment} running={running} />
                 <CompactionStepProse
                   text={segment.text}
                   memoryTitles={memoryTitles}

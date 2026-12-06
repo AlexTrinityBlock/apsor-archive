@@ -1021,3 +1021,118 @@ def test_progress_and_budget_helpers() -> None:
     assert handoff_failure("stop", HANDOFF) is None
     assert handoff_failure("refusal", HANDOFF) == "refusal"
     assert handoff_failure("stop", "ok") == "empty"
+
+
+# --- live progress over the stream ------------------------------------------------------
+
+
+def _stream_message(
+    client: TestClient, conversation_id: int, content: str
+) -> list[tuple[str, dict[str, Any]]]:
+    response = client.post(
+        f"{CONVERSATIONS}/{conversation_id}/messages",
+        json={"content": content},
+        headers={"Accept": "text/event-stream"},
+    )
+    assert response.status_code == 200, response.text
+    return _sse_events(response.text)
+
+
+def _compaction_slice(
+    events: list[tuple[str, dict[str, Any]]],
+) -> list[tuple[str, dict[str, Any]]]:
+    names = [name for name, _ in events]
+    return events[names.index("compaction_start") : names.index("compaction_end") + 1]
+
+
+def test_an_auto_compaction_streams_its_progress_note_and_tool_steps(
+    client: TestClient,
+) -> None:
+    conversation_id = _long_history(client, room=True)
+    client.app.state.agent_chat_generator = FakeChatGenerator(
+        [
+            tool_call_result(
+                "save_memory",
+                {"content": "Copperkettle receipt is in file 9.", "subject": "agent"},
+                call_id="call_mem",
+                reasoning="Keep where the receipt is.",
+            ),
+            text_result(HANDOFF),
+            text_result("Done."),
+        ]
+    )
+    events = _stream_message(client, conversation_id, "Keep going.")
+    turn = _compaction_slice(events)
+    names = [name for name, _ in turn]
+    start = turn[0][1]
+    assert start["auto"] is True
+    assert start["max_tool_steps"] == SELF_COMPACTION_MAX_TOOL_STEPS
+    assert start["max_attempts"] == 2
+    assert start["timeout_s"] > 0
+    assert start["estimated_tokens"] >= start["trigger_tokens"] > 0
+    progress = [data for name, data in turn if name == "compaction_progress"]
+    assert [(item["phase"], item["attempt"], item["step"]) for item in progress] == [
+        ("working", 1, 1),
+        ("working", 1, 2),
+        ("saving", 1, None),
+    ]
+    assert all(item["compaction_run_id"] == start["compaction_run_id"] for item in progress)
+    assert progress[0]["tools_offered"] is True
+    assert progress[0]["retry_reason"] is None
+    assert progress[-1]["fallback"] is False
+    assert progress[-1]["fallback_reason"] is None
+    # Each step announces itself before its own message starts: the thinking,
+    # the tool step, then the note streamed as text deltas.
+    first_step = names.index("compaction_progress")
+    assert names[first_step + 1] == "message_start"
+    assert names.index("reasoning_delta") < names.index("tool_start")
+    assert names.index("tool_start") < names.index("tool_end")
+    note_step = [index for index, name in enumerate(names) if name == "compaction_progress"][1]
+    assert names.index("tool_end") < note_step
+    note = "".join(data["delta"] for name, data in turn[note_step:] if name == "message_delta")
+    assert note == HANDOFF
+    assert names[-2:] == ["compaction_progress", "compaction_end"]
+    assert turn[-1][1]["status"] == "agent_summary"
+    # The person's answer streams after the boundary, in the same run.
+    after = events[events.index(turn[-1]) + 1 :]
+    assert "".join(data["delta"] for name, data in after if name == "message_delta") == "Done."
+    assert after[-1][0] == "run_end"
+
+
+def test_a_retried_and_fallen_back_compaction_says_so_while_it_streams(
+    client: TestClient,
+) -> None:
+    conversation_id = _long_history(client)
+    client.app.state.agent_chat_generator = FakeChatGenerator(
+        [text_result(""), text_result("  "), text_result("Continued.")]
+    )
+    turn = _compaction_slice(_stream_message(client, conversation_id, "Next."))
+    progress = [data for name, data in turn if name == "compaction_progress"]
+    # Past the threshold no tools are offered: every step must write the note.
+    assert [(item["phase"], item["attempt"], item["step"]) for item in progress] == [
+        ("writing_note", 1, 1),
+        ("writing_note", 2, 1),
+        ("saving", 2, None),
+    ]
+    assert progress[0]["tools_offered"] is False
+    assert progress[1]["retry_reason"] == "empty"
+    assert progress[-1]["fallback"] is True
+    assert progress[-1]["fallback_reason"] == "empty"
+    end = turn[-1][1]
+    assert (end["status"], end["fallback_reason"]) == ("fallback", "empty")
+
+
+def test_a_manual_compaction_streams_the_same_progress(client: TestClient) -> None:
+    conversation_id = _conversation(client, "Find the copperkettle receipt.", "Thanks.")
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts(HANDOFF)
+    response = client.post(
+        f"{CONVERSATIONS}/{conversation_id}/compact",
+        headers={"Accept": "text/event-stream"},
+    )
+    assert response.status_code == 200, response.text
+    turn = _compaction_slice(_sse_events(response.text))
+    assert turn[0][1]["auto"] is False
+    phases = [data["phase"] for name, data in turn if name == "compaction_progress"]
+    assert phases[0] in {"working", "writing_note"}
+    assert phases[-1] == "saving"
+    assert "".join(data["delta"] for name, data in turn if name == "message_delta") == HANDOFF

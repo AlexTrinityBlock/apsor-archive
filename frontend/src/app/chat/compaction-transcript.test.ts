@@ -69,7 +69,7 @@ test("the transcript leaves out the compaction turn and carried copies", () => {
   expect(text).toBe(
     [
       "User: What did Mira play?",
-      "(Tidied up the earlier conversation)",
+      "(Summarized the conversation)",
       "Assistant: The nocturne.",
     ].join("\n\n"),
   );

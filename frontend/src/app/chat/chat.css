@@ -4827,8 +4827,10 @@ ul.chat-memory-step__ids {
   }
 }
 
-/* A blinking caret marks where the live answer is still being written. */
-.chat-turn__bubble.is-writing .chat-markdown > :last-child::after {
+/* A blinking caret marks where the live answer, or the handoff note of a
+   running compaction, is still being written. */
+.chat-turn__bubble.is-writing .chat-markdown > :last-child::after,
+.compaction-card__note.is-writing .chat-markdown > :last-child::after {
   display: inline-block;
   width: 0.45em;
   height: 1.05em;
@@ -5289,6 +5291,11 @@ ul.chat-memory-step__ids {
   margin-top: 8px;
 }
 
+/* The running step's thinking, between the steps and the note. */
+.compaction-card__thinking {
+  margin-top: 8px;
+}
+
 .compaction-card__steps > .context-card__label {
   margin-bottom: 4px;
 }
@@ -5336,7 +5343,8 @@ ul.chat-memory-step__ids {
     transition: none;
   }
 
-  .compaction-card .chat-pulse {
+  .compaction-card .chat-pulse,
+  .compaction-card__note.is-writing .chat-markdown > :last-child::after {
     animation: none;
   }
 }

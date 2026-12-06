@@ -74,7 +74,7 @@ stateDiagram-v2
 
 ### 流式（SSE）或 JSON
 
-`messages` 与 `retry` 端点默认返回 `text/event-stream`；如果请求带有 `Accept: application/json`，客户端则在运行完成后一次性得到结果。事件：`run_start`、`message_start`、`message_delta`、`reasoning_delta`、`message_end`、`tool_start`、`tool_end`、`approval_required`、`step_retry`、`run_end`、`error`（压缩轮另有 `compaction_start` 与 `compaction_end`）。助手的 delta 仅用于传输：助手条目在 `message_end` 才存入。`reasoning_delta` 在供应商返回思考文本时承载这些文本；它只供显示，以有上限的长度存在 `data`，绝不会发回给供应商。响应会禁用代理服务器（proxy）的缓冲。
+`messages` 与 `retry` 端点默认返回 `text/event-stream`；如果请求带有 `Accept: application/json`，客户端则在运行完成后一次性得到结果。事件：`run_start`、`message_start`、`message_delta`、`reasoning_delta`、`message_end`、`tool_start`、`tool_end`、`approval_required`、`step_retry`、`run_end`、`error`（压缩轮另有 `compaction_start`、`compaction_progress` 与 `compaction_end`；见[记忆与对话上下文](memory-and-context.md#46-看着压缩进行)）。助手的 delta 仅用于传输：助手条目在 `message_end` 才存入。`reasoning_delta` 在供应商返回思考文本时承载这些文本；它只供显示，以有上限的长度存在 `data`，绝不会发回给供应商。响应会禁用代理服务器（proxy）的缓冲。
 
 ### 中断运行的恢复
 

@@ -1329,10 +1329,13 @@ compaction turn appends a `pi.compaction` boundary:
   next compaction, so a boundary near the trigger never starts one compaction
   after another, and on a small context the display summary is scaled down to
   a quarter of the trigger.
-- The chat shows the whole compaction turn as one collapsed card: running,
-  done ("Tidied up the earlier conversation", with the steps, memories saved,
-  notes written, and turns folded), fell back (with the reason), stopped
-  (nothing changed), or ended before finishing. Expanded, it
+- The chat shows the whole compaction turn as one card. While it runs the
+  card is open and live ("Summarizing the conversation…"): what the agent is
+  doing, the step against its budget, the elapsed time, its tool steps and
+  thinking, and the handoff note streaming as it is written. It then closes
+  into the collapsed card: done ("Summarized the conversation", with the
+  steps, memories saved, notes written, and turns folded), fell back (with the
+  reason), stopped (nothing changed), or ended before finishing. Expanded, it
   shows the handoff note with its full version, the steps the assistant took
   (the usual tool step cards), the request it received, and the exact text
   sent to the model. Older compactions without a compaction turn keep their

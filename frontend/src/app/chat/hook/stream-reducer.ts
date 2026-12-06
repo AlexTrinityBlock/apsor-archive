@@ -3,6 +3,7 @@
  * state; everything here is deterministic so it can be tested with bun:test.
  */
 import type {
+  AgentCompactionPhase,
   AgentStepRecovery,
   AgentStepRetryKind,
   AgentStreamEvent,
@@ -79,6 +80,22 @@ export type ChatStreamCompactionStatus =
   | "stopped"
   | "ended";
 
+/** The latest `compaction_progress` of a live compaction turn. */
+export interface ChatStreamCompactionProgress {
+  readonly phase: AgentCompactionPhase;
+  readonly attempt: number;
+  readonly maxAttempts: number;
+  /** 1-based step within the attempt; null while the boundary is saved. */
+  readonly step: number | null;
+  readonly maxToolSteps: number;
+  readonly toolsOffered: boolean;
+  /** Why the previous attempt was unusable, on the first step of a retry. */
+  readonly retryReason: string | null;
+  /** The code-built fallback replaces the note (only while saving). */
+  readonly fallback: boolean;
+  readonly fallbackReason: string | null;
+}
+
 /** The agent's own compaction turn as it streams. */
 export interface ChatStreamCompaction {
   /** Null when code wrote the boundary without a model turn. */
@@ -87,6 +104,12 @@ export interface ChatStreamCompaction {
   readonly status: ChatStreamCompactionStatus;
   readonly fallbackReason: string | null;
   readonly entryId: number | null;
+  /** Epoch ms of `compaction_start`, for the elapsed time while it runs. */
+  readonly startedAt?: number | null;
+  /** Epoch ms of `compaction_end`, for how long it took. */
+  readonly endedAt?: number | null;
+  /** Where the turn stands; absent until the server reports progress. */
+  readonly progress?: ChatStreamCompactionProgress | null;
 }
 
 /** A failed attempt of the current step that the server is retrying. */
@@ -136,12 +159,13 @@ export interface ChatStreamView {
 function settleCompactions(
   state: ChatStreamView,
   status: "stopped" | "ended",
+  now: number,
 ): readonly ChatStreamCompaction[] | undefined {
   if (!state.compactions?.some((item) => item.status === "running")) {
     return state.compactions;
   }
   return state.compactions.map((item) =>
-    item.status === "running" ? { ...item, status } : item,
+    item.status === "running" ? { ...item, status, endedAt: now } : item,
   );
 }
 
@@ -451,9 +475,34 @@ export function applyStreamEventAt(
             status: "running",
             fallbackReason: null,
             entryId: null,
+            startedAt: now,
+            endedAt: null,
+            progress: null,
           },
         ],
       };
+    case "compaction_progress": {
+      const data = event.data;
+      const progress: ChatStreamCompactionProgress = {
+        phase: data.phase,
+        attempt: data.attempt,
+        maxAttempts: data.max_attempts,
+        step: data.step,
+        maxToolSteps: data.max_tool_steps,
+        toolsOffered: data.tools_offered,
+        retryReason: data.retry_reason,
+        fallback: data.fallback,
+        fallbackReason: data.fallback_reason,
+      };
+      return {
+        ...clearRetry(state),
+        compactions: (state.compactions ?? []).map((item) =>
+          item.runId === data.compaction_run_id && item.status === "running"
+            ? { ...item, progress }
+            : item,
+        ),
+      };
+    }
     case "compaction_end":
       return {
         ...endThinking(state, now),
@@ -464,6 +513,7 @@ export function applyStreamEventAt(
                 status: compactionEndStatus(event.data.status),
                 fallbackReason: event.data.fallback_reason,
                 entryId: event.data.entry_id,
+                endedAt: now,
               }
             : item,
         ),
@@ -481,6 +531,7 @@ export function applyStreamEventAt(
       const compactions = settleCompactions(
         state,
         status === "cancelled" ? "stopped" : "ended",
+        now,
       );
       return {
         ...endThinking(clearRetry(state), now),
@@ -493,7 +544,7 @@ export function applyStreamEventAt(
         ...endThinking(clearRetry(state), now),
         error: event.data,
         status: "failed",
-        compactions: settleCompactions(state, "ended"),
+        compactions: settleCompactions(state, "ended", now),
       };
     default:
       return state;
@@ -632,6 +683,7 @@ export function settleInterruptedStream(
   const compactions = settleCompactions(
     ended,
     status === "done" ? "stopped" : "ended",
+    now,
   );
   const settled =
     compactions === ended.compactions ? ended : { ...ended, compactions };
