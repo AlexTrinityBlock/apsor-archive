@@ -247,6 +247,16 @@ root 改名。若要自行指定密码，请使用 `--password-stdin`（在终�
 登录时间窗结束后解除。由于时间窗按地址分开计算，陌生人从其他地址造成的失败
 永远不会把你锁在门外。
 
+如果要在时间窗结束前解除登录锁定，请从 Valkey 删除限流键（这只会移除所有限流
+时间窗，不影响其他数据）：
+
+```bash
+docker compose exec cache sh -c "valkey-cli --scan --pattern 'apsor:login-throttle*' | xargs -r valkey-cli del"
+```
+
+如果尝试发生时 Valkey 正好停机，时间窗会改存在 API 进程中；运行
+`docker compose restart api` 即可清除。
+
 ### 内存上限
 
 `docker-compose.yml` 将摄取用的 `worker` 限制在 2 GB（`mem_limit: 2g`），

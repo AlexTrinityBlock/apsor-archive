@@ -245,6 +245,16 @@ docker compose exec api apsor-archive reset-root-password
 在五分鐘的登入時間窗結束後解除。由於時間窗依位址分開計算，陌生人從其他位址
 造成的失敗永遠不會把你鎖在門外。
 
+若要在時間窗結束前解除登入鎖定，請從 Valkey 刪除節流鍵（這只會移除所有節流
+時間窗，不影響其他資料）：
+
+```bash
+docker compose exec cache sh -c "valkey-cli --scan --pattern 'apsor:login-throttle*' | xargs -r valkey-cli del"
+```
+
+若嘗試發生時 Valkey 正好停擺，時間窗會改存在 API 程序中；執行
+`docker compose restart api` 即可清除。
+
 ### 記憶體上限
 
 `docker-compose.yml` 將匯入用的 `worker` 限制在 2 GB（`mem_limit: 2g`），

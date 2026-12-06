@@ -274,6 +274,16 @@ username in Valkey (see [Security](security.md)); a lock clears after the
 five-minute login window. Because the window is per address, a stranger's
 failures from another address never lock you out.
 
+To lift a sign-in lock before the window ends, delete the throttle keys from
+Valkey (this removes every throttle window and nothing else):
+
+```bash
+docker compose exec cache sh -c "valkey-cli --scan --pattern 'apsor:login-throttle*' | xargs -r valkey-cli del"
+```
+
+If Valkey was down when the attempts were made, the windows live in the API
+process instead; `docker compose restart api` clears those.
+
 ### Memory limits
 
 `docker-compose.yml` caps the ingestion `worker` at 2 GB (`mem_limit: 2g`),

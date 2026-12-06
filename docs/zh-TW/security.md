@@ -102,19 +102,27 @@
   步驟是專用的非超級使用者執行階段登入，加上分開的維護憑證。
 - 正式 Compose 檔案不發佈任何主機連接埠；Cloudflare Tunnel 連到 Caddy，
   Caddy 再連到 API。
-- **登入節流。** 密碼錯誤的次數以 `limits` 函式庫的移動時間窗
+- **登入節流。** 密碼嘗試次數以 `limits` 函式庫的移動時間窗
   （`MovingWindowRateLimiter`）記在 Valkey 中，因此所有 API 程序共用同一份
-  計數，每個鍵也會自行過期。時間窗依用戶端位址與使用者名稱分開計算：在
-  `APSOR_LOGIN_WINDOW_MINUTES`（預設 5）分鐘內失敗 `APSOR_LOGIN_ATTEMPT_LIMIT`
-  次（預設 10）後，會回應 `429 login_throttled`，直到時間窗移過為止；成功登入
-  則會清除計數。結束模擬工作階段與確認儲存空間清理各自使用獨立的計數，上限
-  相同。若無法連上 Valkey，節流會改用程序內的記憶體時間窗，與快取的做法一致：
-  Valkey 是可拋棄的，它停擺時既不會把所有帳號鎖在門外（fail closed），也不會
-  停止節流（fail open）。我們刻意不設只看使用者名稱的上限：不論位址的計數器會
-  讓任何人都能鎖住任何帳號（包括 root），而這正是依位址分開計數所要防止的
-  阻斷服務。分散式猜測則由各位址的時間窗、至少 10 個字元的密碼與 Argon2 的
-  運算成本來限制；若需要更多防護，可在 Tunnel 前加上 Cloudflare 的速率限制
-  規則。
+  計數，每個鍵也會自行過期。每次嘗試都會在查詢帳號與 Argon2 驗證之前以原子
+  操作（`hit`）計入，因此並行請求無法驗證超過上限的密碼次數。時間窗依用戶端
+  位址與使用者名稱分開計算：在 `APSOR_LOGIN_WINDOW_MINUTES`（預設 5）分鐘內
+  嘗試 `APSOR_LOGIN_ATTEMPT_LIMIT` 次（預設 10）後，之後的嘗試會回應
+  `429 login_throttled`，直到時間窗移過為止；輸入正確密碼則會清除計數。IPv4
+  位址（包括對應到 IPv4 的 IPv6 位址）各自一個時間窗；IPv6 位址則擴大到其
+  /64，也就是一個用戶通常分配到的區塊，因此在其中輪換位址毫無幫助。結束模擬
+  工作階段與確認儲存空間清理各自使用獨立的計數，上限相同。若無法連上
+  Valkey，節流會改用程序內的記憶體時間窗，與快取的做法一致：Valkey 是可拋棄
+  的，它停擺時既不會把所有帳號鎖在門外（fail closed），也不會停止節流
+  （fail open）。失敗後 15 秒內不再嘗試 Valkey（每次呼叫 Valkey 最多等待
+  0.5 秒），且每次停擺與每次恢復各記錄一次。Valkey 以 `allkeys-lru` 執行，
+  記憶體吃緊時可能在時間窗結束前淘汰節流鍵；這些鍵相對於 256 MB 的上限非常
+  小，但請把節流視為煞車，而非保證。我們刻意不設只看使用者名稱的上限：不論
+  位址的計數器會讓任何人都能鎖住任何帳號（包括 root），而這正是依位址分開
+  計算所要防止的阻斷服務。分散式猜測則由各位址的時間窗（每 5 分鐘 10 次猜測
+  就需要另一個 IPv4 位址或另一個 IPv6 /64）、至少 10 個字元的密碼與 Argon2
+  的運算成本來限制；若需要更多防護，可在 Tunnel 前加上 Cloudflare 的速率限制
+  規則。[部署](deployment.md)說明如何提前解除鎖定。
 - **未知的使用者名稱與錯誤密碼花費相同時間。** 每次登入都會執行一次 Argon2
   驗證：對帳號的雜湊，或在使用者名稱不存在時，對一個以相同參數只建立一次的
   固定假雜湊。兩者都回應 `401 invalid_credentials`，因此回應內容與耗時都不會
@@ -130,7 +138,8 @@
      （`APSOR_CADDY_TRUSTED_PROXIES=private_ranges`），並只從
      `CF-Connecting-IP` 讀取訪客位址（`client_ip_headers`）。
   3. Caddy 以這一個位址取代 `X-Forwarded-For`
-     （`header_up X-Forwarded-For {client_ip}`），而不是在後面附加。
+     （`header_up X-Forwarded-For {client_ip}`），而不是在後面附加，並移除
+     api 從不讀取的 `CF-Connecting-IP`（`header_up -CF-Connecting-IP`）。
   4. Uvicorn 的 `ProxyHeadersMiddleware` 只接受 `FORWARDED_ALLOW_IPS` 中對端
      送來的 `X-Forwarded-For`。api 不發佈連接埠，只有 Compose 網路中的容器能
      連到它；因為 Caddy 容器的位址在啟動時才指派，清單使用私有位址範圍。
@@ -143,6 +152,17 @@
   送到 uvicorn 的標頭。Compose 網路上的程序仍可向 api 宣稱任意位址；該網路
   屬於下方所述受信任主機的範圍。若不透過 Compose 執行 API，uvicorn 維持預設，
   只信任迴路位址。
+
+  信任這些轉送點的影響：
+  - Caddy 的存取記錄（`caddy-logs` 磁碟區中的 `access.log`，每 100 MiB 輪替、
+    保留五個檔案、最多七天）與 uvicorn 的存取記錄，現在記下的是每位訪客的
+    真實位址，而不是 Tunnel 的位址。請把它們視為個人資料，並縮短保留期限。
+  - Uvicorn 也會採用同一批對端送來的 `X-Forwarded-Proto`，因此透過 HTTPS 連到
+    Cloudflare 的請求，在應用程式中會顯示為 `https`。
+  - `FORWARDED_ALLOW_IPS` 假設 Docker 分配的是 RFC 1918 網段（其預設值）。若
+    daemon 的 `default-address-pools` 使用其他範圍，api 就不再信任 Caddy，所有
+    訪客又會共用 Caddy 的位址；請把該網段加入 `docker-compose.yml` 的
+    `FORWARDED_ALLOW_IPS`。
 - 路徑會拒絕穿越區段、反斜線、控制字元與過長的值。上傳上限為 10 MB，
   且僅限於副檔名允許清單。
 - 來自檔案與記憶的 HTML 會透過 React 以文字呈現。代理 Markdown 使用

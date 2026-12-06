@@ -136,22 +136,33 @@
   non-superuser runtime login plus a separate maintenance credential.
 - The production Compose file publishes no host port; Cloudflare Tunnel reaches
   Caddy, and Caddy reaches the API.
-- **Sign-in throttle.** Failed passwords are counted with the `limits` library's
-  moving window (`MovingWindowRateLimiter`) in Valkey, so every API process
-  shares one count and each key expires on its own. The window is per client
-  address and username: `APSOR_LOGIN_ATTEMPT_LIMIT` failures (default 10) within
-  `APSOR_LOGIN_WINDOW_MINUTES` (default 5) answer `429 login_throttled` until
-  the window moves on, and a successful sign-in clears it. Stopping an
-  impersonation and confirming a storage cleanup use their own buckets with the
-  same limit. If Valkey cannot be reached, the throttle falls back to an
-  in-process memory window, as the cache does: Valkey is disposable, so its
-  outage neither locks every account out (fail closed) nor stops throttling
-  (fail open). There is deliberately no username-only limit: a counter that
-  ignores the address lets anyone lock any account, root included, which is
-  the denial of service the per-address key prevents. Distributed guessing is
-  bounded instead by the per-address windows, the 10-character password
-  minimum, and Argon2's cost; add a Cloudflare rate-limiting rule in front of
-  the tunnel if you need more.
+- **Sign-in throttle.** Password attempts are counted with the `limits`
+  library's moving window (`MovingWindowRateLimiter`) in Valkey, so every API
+  process shares one count and each key expires on its own. Each attempt is
+  counted atomically (`hit`) before the account lookup and the Argon2 check, so
+  concurrent requests cannot verify more passwords than the limit allows. The
+  window is per client address and username: after `APSOR_LOGIN_ATTEMPT_LIMIT`
+  attempts (default 10) within `APSOR_LOGIN_WINDOW_MINUTES` (default 5), further
+  attempts answer `429 login_throttled` until the window moves on, and a
+  correct password clears it. An IPv4 address (including an IPv4-mapped IPv6
+  address) is one window; an IPv6 address is widened to its /64, the block one
+  subscriber usually receives, so rotating addresses inside it gains nothing.
+  Stopping an impersonation and confirming a storage cleanup use their own
+  buckets with the same limit. If Valkey cannot be reached, the throttle falls
+  back to an in-process memory window, as the cache does: Valkey is disposable,
+  so its outage neither locks every account out (fail closed) nor stops
+  throttling (fail open). After a failure it leaves Valkey alone for 15 seconds
+  (each Valkey call waits at most 0.5 seconds), and it logs each outage and
+  each recovery once. Valkey runs with `allkeys-lru`, so under memory pressure
+  it may evict a throttle key before its window ends; the keys are tiny next to
+  the 256 MB cap, but treat the throttle as a brake, not a guarantee. There is
+  deliberately no username-only limit: a counter that ignores the address lets
+  anyone lock any account, root included, which is the denial of service the
+  per-address key prevents. Distributed guessing is bounded instead by the
+  per-address windows (every 10 guesses per 5 minutes need another IPv4
+  address or another IPv6 /64), the 10-character password minimum, and
+  Argon2's cost; add a Cloudflare rate-limiting rule in front of the tunnel if
+  you need more. [Deployment](deployment.md) shows how to lift a lock early.
 - **Unknown usernames cost the same as wrong passwords.** Sign-in runs one
   Argon2 verify on every attempt: against the account's hash, or for an unknown
   username against a fixed dummy hash built once with the same parameters. Both
@@ -169,7 +180,9 @@
      (`APSOR_CADDY_TRUSTED_PROXIES=private_ranges`) and reads the visitor
      address from `CF-Connecting-IP` alone (`client_ip_headers`).
   3. Caddy replaces `X-Forwarded-For` with that one address
-     (`header_up X-Forwarded-For {client_ip}`) instead of extending it.
+     (`header_up X-Forwarded-For {client_ip}`) instead of extending it, and
+     drops `CF-Connecting-IP` (`header_up -CF-Connecting-IP`), which the api
+     never reads.
   4. Uvicorn's `ProxyHeadersMiddleware` honors `X-Forwarded-For` only from a
      peer listed in `FORWARDED_ALLOW_IPS`. The api publishes no port, so only
      Compose-network containers reach it; the list is the private address
@@ -185,6 +198,18 @@
   Compose network can still claim any address to the api; that network is
   inside the trusted host boundary below. Running the API without Compose
   keeps uvicorn's default, which trusts only loopback.
+
+  Consequences of trusting these hops:
+  - Caddy's access log (`access.log` in the `caddy-logs` volume, rolled at
+    100 MiB, five files, kept seven days) and uvicorn's access log now record
+    each visitor's real address rather than the tunnel's. Treat them as
+    personal data and keep the retention short.
+  - Uvicorn also honors `X-Forwarded-Proto` from the same peers, so a request
+    that reached Cloudflare over HTTPS reports `https` to the app.
+  - `FORWARDED_ALLOW_IPS` assumes Docker hands out RFC 1918 networks, its
+    default. If the daemon's `default-address-pools` uses other ranges, the api
+    no longer trusts Caddy and every visitor shares Caddy's address again; add
+    that pool to `FORWARDED_ALLOW_IPS` in `docker-compose.yml`.
 - Paths reject traversal segments, backslashes, control characters, and
   over-long values. Uploads are capped at 10 MB and restricted to an extension
   allowlist.

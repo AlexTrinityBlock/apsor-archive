@@ -57,9 +57,9 @@ be able to choose it. Each hop passes it on as follows:
 
 | Hop | What it trusts | What it forwards |
 |---|---|---|
-| Cloudflare edge | Nothing from the client | `CF-Connecting-IP`: the address that connected to the edge, set by Cloudflare. Its `X-Forwarded-For` keeps the client's own value and appends to it, so it is not used. |
+| Cloudflare edge | (the visitor's connection) | `CF-Connecting-IP`, which Cloudflare documents as the client address connecting to Cloudflare and recommends for the visitor IP. Its `X-Forwarded-For` keeps any value the client sent and appends to it, so it is not used. |
 | `cloudflared` | (passes the request through) | The same headers |
-| Caddy | Peers in `APSOR_CADDY_TRUSTED_PROXIES` (`private_ranges`: only `cloudflared` and sibling containers can reach it), and from them only `CF-Connecting-IP` (`client_ip_headers`) | `X-Forwarded-For` replaced by that single address (`header_up X-Forwarded-For {client_ip}`) |
+| Caddy | Peers in `APSOR_CADDY_TRUSTED_PROXIES` (`private_ranges`: only `cloudflared` and sibling containers can reach it), and from them only `CF-Connecting-IP` (`client_ip_headers`) | `X-Forwarded-For` replaced by that single address (`header_up X-Forwarded-For {client_ip}`); `CF-Connecting-IP` removed |
 | uvicorn | `X-Forwarded-For` only from peers in `FORWARDED_ALLOW_IPS` (the private ranges of the Compose network; the api publishes no port) | `request.client.host` = the visitor |
 
 A spoofed `X-Forwarded-For` sent by a browser never wins: Caddy reads the
