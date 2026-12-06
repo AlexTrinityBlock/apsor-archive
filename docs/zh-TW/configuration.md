@@ -313,6 +313,21 @@ Anthropic `/v1/messages` 回傳相同的兩種內容類型，錯誤模型回傳 
 檢索的嘗試）包住這一對端點，所以每次重試都會再從插槽的端點開始。代理升級會把備援保留在升級後的模型之後，輔助的視覺擷取
 也使用同一對端點。
 
+Anthropic 介接器透過官方的 `anthropic` Python SDK（`AsyncAnthropic.messages.create`，
+串流或非串流）呼叫 Messages API，並關閉 SDK 自身的重試（`max_retries=0`）、
+不跟隨重新導向，因此失敗的端點只會嘗試一次就交給備援，金鑰也永遠不會送到
+重新導向的目標。金鑰與改用 SDK 之前一樣放在 `X-Api-Key` 標頭中送出，做法是
+API 版本遷移指南所記載的 `auth` 掛鉤；SDK 預設的 `Authorization: Bearer` 標頭
+永遠不會送出，因此只讀取 `X-Api-Key` 的自訂 Anthropic 相容端點仍可運作，而
+Claude API 兩者都接受。SDK 的 `X-Stainless-*` 遙測標頭會被省略，環境變數
+`ANTHROPIC_CUSTOM_HEADERS` 則會被移除並忽略。是否切換由 SDK 的型別化錯誤決定：
+`APITimeoutError` 與 `APIConnectionError` 是逾時或傳輸錯誤（底層原因為逾時、
+網路或協定錯誤時可重試），`APIStatusError` 是非 2xx 狀態（或串流中的 `error`
+事件）。413 `request_too_large` 錯誤表示請求超過 API 接受的最大位元組數；它與
+訊息指出提示詞過長的 400 一樣走脈絡視窗的路徑，因為縮短脈絡就是復原的方法。
+停止原因 `model_context_window_exceeded`，以及既無文字也無工具呼叫的
+`max_tokens`，則是脈絡與輸出上限的情況。這些都不會切換。
+
 備援也失敗時，錯誤會指出真正失敗的端點（備援），而不是插槽的第一個端點。
 其細節會在 `attempts` 中列出先前各端點的失敗。
 

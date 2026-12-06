@@ -18,7 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
-from app.infrastructure.ai import anthropic_client, deepseek_client, http_deadline
+from app.infrastructure.ai import deepseek_client, http_deadline
 from app.infrastructure.ai.anthropic_client import AnthropicClient
 from app.infrastructure.ai.deepseek_client import DeepSeekClient, NullTextGenerator
 from app.infrastructure.ai.fallbacks import FallbackTextGenerator, FallbackVisionExtractor
@@ -38,6 +38,7 @@ from app.module.knowledge.exception.domain_error import (
     VisionExtractionError,
 )
 from app.module.knowledge.protocol.vision_extractor_protocol import VisionDocument
+from tests.anthropic_transport import install_anthropic_transport
 from tests.conftest import UserClient
 from tests.test_model_assignments import _create_chat_row, _payload
 
@@ -496,7 +497,8 @@ def test_anthropic_non_2xx_switches_to_backup(monkeypatch: pytest.MonkeyPatch) -
         del args
         return real_client(transport=httpx.MockTransport(handler), **kwargs)
 
-    monkeypatch.setattr(anthropic_client.httpx, "AsyncClient", factory)
+    monkeypatch.setattr(deepseek_client.httpx, "AsyncClient", factory)
+    install_anthropic_transport(monkeypatch, handler)
     primary = AnthropicClient(
         api_key="test-key",
         base_url=f"https://{PRIMARY_HOST}",

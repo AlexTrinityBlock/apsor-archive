@@ -1,21 +1,25 @@
 """Offline contract tests for the native Anthropic Messages adapter.
 
-Every request goes through ``httpx.MockTransport``; no test opens a socket. The
-cases cover request translation, the named-event SSE parser, usage buckets,
-effort placement, error mapping, and the vision extractor wrapper.
+The adapter runs on the official ``anthropic`` SDK, which is built on ``httpx2``;
+every request goes through ``httpx2.MockTransport`` (imported as ``httpx``) and
+no test opens a socket. The cases cover request translation, the SDK's typed
+stream events, usage buckets, effort placement, the mapping of SDK exceptions
+onto the failover errors, and the vision extractor wrapper.
 """
 
 import asyncio
 import base64
 import json
+import logging
+import os
 from collections.abc import Callable
 from typing import Any, Literal
 
-import httpx
+import httpx2 as httpx
 import pytest
 
 from app.infrastructure.ai import anthropic_client
-from app.infrastructure.ai.anthropic_client import AnthropicClient, _messages_url
+from app.infrastructure.ai.anthropic_client import AnthropicClient, _sdk_base_url
 from app.infrastructure.ai.anthropic_vision import (
     VISION_DOCUMENT_MAX_TOKENS,
     VISION_DOCUMENT_USER_PROMPT,
@@ -25,24 +29,20 @@ from app.infrastructure.ai.anthropic_vision import (
 )
 from app.module.knowledge.exception.domain_error import (
     AiContextWindowError,
+    AiOutputLimitError,
     AiProviderError,
     VisionExtractionError,
 )
 from app.module.knowledge.protocol.vision_extractor_protocol import VisionDocument
+from tests.anthropic_transport import install_anthropic_transport
 
 
 def _install_transport(
     monkeypatch: pytest.MonkeyPatch,
     handler: Callable[[httpx.Request], httpx.Response],
 ) -> None:
-    """Route the client's per-call AsyncClient through a MockTransport."""
-    real_client = httpx.AsyncClient
-
-    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        del args
-        return real_client(transport=httpx.MockTransport(handler), **kwargs)
-
-    monkeypatch.setattr(anthropic_client.httpx, "AsyncClient", factory)
+    """Route the SDK client's requests through ``httpx2.MockTransport``."""
+    install_anthropic_transport(monkeypatch, handler)
 
 
 def _make_client(**overrides: Any) -> AnthropicClient:
@@ -90,9 +90,7 @@ def _message_body(
 
 
 def _sse(events: list[tuple[str, dict[str, Any]]]) -> str:
-    return "".join(
-        f"event: {name}\ndata: {json.dumps(payload)}\n\n" for name, payload in events
-    )
+    return "".join(f"event: {name}\ndata: {json.dumps(payload)}\n\n" for name, payload in events)
 
 
 def _streaming_response(text: str) -> httpx.Response:
@@ -136,7 +134,10 @@ def test_complete_text_non_streaming(monkeypatch: pytest.MonkeyPatch) -> None:
         "cached_tokens": 0,
     }
     assert str(calls[0].url) == "https://api.anthropic.com/v1/messages"
+    # The key travels as X-Api-Key, never as a bearer token or in the URL.
     assert calls[0].headers["x-api-key"] == "test-key"
+    assert "authorization" not in calls[0].headers
+    assert "test-key" not in str(calls[0].url)
     assert calls[0].headers["anthropic-version"] == "2026-10-21"
     assert calls[0].headers["content-type"] == "application/json"
     payload = _request_json(calls[0])
@@ -242,6 +243,10 @@ def test_complete_chat_streaming_named_events(monkeypatch: pytest.MonkeyPatch) -
                 "type": "message_start",
                 "message": {
                     "id": "msg_stream",
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [],
+                    "stop_reason": None,
                     "model": "claude-haiku-5-5",
                     "usage": {
                         "input_tokens": 10,
@@ -373,6 +378,10 @@ def test_text_callback_forces_streaming(monkeypatch: pytest.MonkeyPatch) -> None
                 "type": "message_start",
                 "message": {
                     "id": "msg_stream",
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [],
+                    "stop_reason": None,
                     "model": "claude-haiku-5-5",
                     "usage": {"input_tokens": 2, "output_tokens": 0},
                 },
@@ -492,9 +501,7 @@ def test_system_messages_are_hoisted_and_sampling_controls_absent(
     )
 
     payload = _request_json(calls[0])
-    assert payload["system"] == [
-        {"type": "text", "text": "Frozen prompt\n\nAgent status block"}
-    ]
+    assert payload["system"] == [{"type": "text", "text": "Frozen prompt\n\nAgent status block"}]
     assert [message["role"] for message in payload["messages"]] == ["user"]
     for key in ("temperature", "top_p", "top_k"):
         assert key not in payload
@@ -544,9 +551,7 @@ def test_complete_chat_sends_output_config_effort(
     _install_transport(monkeypatch, handler)
     client = _make_client(reasoning_effort="medium")
 
-    asyncio.run(
-        client.complete_chat([{"role": "user", "content": "Question"}], [])
-    )
+    asyncio.run(client.complete_chat([{"role": "user", "content": "Question"}], []))
 
     payload = _request_json(calls[0])
     assert payload["output_config"] == {"effort": "medium"}
@@ -579,9 +584,7 @@ def test_probe_uses_candidate_model_effort_and_small_cap(
     assert payload["max_tokens"] == 16
     assert payload["output_config"] == {"effort": "high"}
     assert payload["system"] == "You are a connection test."
-    assert payload["messages"] == [
-        {"role": "user", "content": "Reply with the single word OK."}
-    ]
+    assert payload["messages"] == [{"role": "user", "content": "Reply with the single word OK."}]
 
 
 # ---------------------------------------------------------------------------
@@ -725,6 +728,10 @@ def test_stream_error_event_maps_to_domain_error(
                 "type": "message_start",
                 "message": {
                     "id": "msg_stream",
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [],
+                    "stop_reason": None,
                     "model": "claude-haiku-5-5",
                     "usage": {"input_tokens": 3, "output_tokens": 0},
                 },
@@ -769,6 +776,10 @@ def test_missing_message_stop_is_a_retryable_truncated_stream(
                 "type": "message_start",
                 "message": {
                     "id": "msg_stream",
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [],
+                    "stop_reason": None,
                     "model": "claude-haiku-5-5",
                     "usage": {"input_tokens": 3, "output_tokens": 0},
                 },
@@ -838,6 +849,10 @@ def test_empty_streaming_completion_is_retryable(
                 "type": "message_start",
                 "message": {
                     "id": "msg_stream",
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [],
+                    "stop_reason": None,
                     "model": "claude-haiku-5-5",
                     "usage": {"input_tokens": 3, "output_tokens": 0},
                 },
@@ -885,8 +900,21 @@ def test_empty_streaming_completion_is_retryable(
         ),
     ],
 )
-def test_messages_url_resolution(base_url: str, expected: str) -> None:
-    assert _messages_url(base_url) == expected
+def test_messages_url_resolution(
+    monkeypatch: pytest.MonkeyPatch, base_url: str, expected: str
+) -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json=_message_body([{"type": "text", "text": "OK"}]))
+
+    _install_transport(monkeypatch, handler)
+    asyncio.run(_make_client(base_url=base_url).complete_text("System", "User"))
+
+    # The SDK appends ``/v1/messages`` to the root ``_sdk_base_url`` returns.
+    assert str(calls[0].url) == expected
+    assert _sdk_base_url(base_url) + "/v1/messages" == expected
 
 
 def test_deepseek_compatible_base_url_is_used_on_the_wire(
@@ -1223,9 +1251,7 @@ def test_vision_extractor_wraps_provider_errors(monkeypatch: pytest.MonkeyPatch)
     )
 
     with pytest.raises(VisionExtractionError) as info:
-        asyncio.run(
-            extractor.extract(b"image", "image/png", system_prompt="Prompt")
-        )
+        asyncio.run(extractor.extract(b"image", "image/png", system_prompt="Prompt"))
 
     assert "Vision extraction failed" in str(info.value)
 
@@ -1337,3 +1363,613 @@ def test_unrelated_400_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
             )
         )
     assert len(calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# Failover triggers through the SDK: one attempt each, typed mapping
+# ---------------------------------------------------------------------------
+
+
+def _failure(kind: str) -> Callable[[httpx.Request], httpx.Response]:
+    def fail(request: httpx.Request) -> httpx.Response:
+        if kind == "timeout":
+            raise httpx.ReadTimeout("read timed out", request=request)
+        if kind == "connect":
+            raise httpx.ConnectError("connection refused", request=request)
+        if kind == "malformed":
+            return httpx.Response(200, json={"unexpected": True})
+        if kind == "not_json":
+            return httpx.Response(200, text="<html>gateway</html>")
+        if kind == "redirect":
+            return httpx.Response(302, headers={"location": "https://elsewhere.example.com"})
+        status = int(kind)
+        return httpx.Response(status, json={"error": {"message": f"failure {status}"}})
+
+    return fail
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["timeout", "connect", "malformed", "not_json", "redirect", "401", "404", "429", "500", "529"],
+)
+@pytest.mark.parametrize("stream", [False, True])
+def test_failover_triggers_raise_once_without_sdk_retries(
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    stream: bool,
+) -> None:
+    calls: list[httpx.Request] = []
+    fail = _failure(kind)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return fail(request)
+
+    _install_transport(monkeypatch, handler)
+
+    with pytest.raises(AiProviderError) as info:
+        asyncio.run(
+            _make_client().complete_chat([{"role": "user", "content": "Hi"}], [], stream=stream)
+        )
+
+    # max_retries=0: the backup endpoint takes over, the SDK never retries,
+    # and a redirect is never followed to another host.
+    assert len(calls) == 1
+    assert calls[0].url.host == "api.anthropic.com"
+    assert not isinstance(info.value, AiContextWindowError)
+    if kind in {"timeout", "connect"}:
+        assert info.value.retryable is True
+        assert info.value.provider_error_type == (
+            "ReadTimeout" if kind == "timeout" else "ConnectError"
+        )
+    elif kind == "redirect":
+        assert info.value.status_code == 302
+
+
+def test_non_stream_total_deadline_is_a_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(anthropic_client, "non_stream_deadline", lambda _timeout: 0.05)
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        # A queued request whose keep-alives never reach a read timeout.
+        await asyncio.sleep(2)
+        return httpx.Response(200, json=_message_body([{"type": "text", "text": "late"}]))
+
+    _install_transport(monkeypatch, handler)
+
+    with pytest.raises(AiProviderError) as info:
+        asyncio.run(_make_client().complete_text("System", "User"))
+
+    assert info.value.retryable is True
+    assert info.value.provider_error_type == "TimeoutError"
+
+
+class _PingOnlyStream(httpx.AsyncByteStream):
+    async def __aiter__(self) -> Any:
+        start = {
+            "type": "message_start",
+            "message": {
+                "id": "msg_ping",
+                "type": "message",
+                "role": "assistant",
+                "content": [],
+                "model": "claude-haiku-5-5",
+                "stop_reason": None,
+                "usage": {"input_tokens": 1, "output_tokens": 0},
+            },
+        }
+        yield f"event: message_start\ndata: {json.dumps(start)}\n\n".encode()
+        for _ in range(20):
+            await asyncio.sleep(0.2)
+            yield b'event: ping\ndata: {"type": "ping"}\n\n'
+
+
+def test_ping_only_stream_trips_the_idle_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The SDK drops ``ping`` events, so they never move the idle deadline.
+    _install_transport(
+        monkeypatch,
+        lambda _request: httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=_PingOnlyStream()
+        ),
+    )
+
+    with pytest.raises(AiProviderError) as info:
+        asyncio.run(
+            _make_client(timeout_seconds=1.0).complete_chat(
+                [{"role": "user", "content": "Hi"}], [], stream=True
+            )
+        )
+
+    assert info.value.retryable is True
+    assert "no progress" in (info.value.provider_error_message or "")
+
+
+def _stream_with(blocks: list[tuple[str, dict[str, Any]]], stop_reason: str) -> str:
+    start = {
+        "type": "message_start",
+        "message": {
+            "id": "msg_s",
+            "type": "message",
+            "role": "assistant",
+            "content": [],
+            "model": "claude-haiku-5-5",
+            "stop_reason": None,
+            "usage": {"input_tokens": 1, "output_tokens": 0},
+        },
+    }
+    end: list[tuple[str, dict[str, Any]]] = [
+        (
+            "message_delta",
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": stop_reason},
+                "usage": {"output_tokens": 3},
+            },
+        ),
+        ("message_stop", {"type": "message_stop"}),
+    ]
+    return _sse([("message_start", start), *blocks, *end])
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_stop_reasons_map_to_context_and_output_limit(
+    monkeypatch: pytest.MonkeyPatch, stream: bool
+) -> None:
+    def respond(stop_reason: str) -> Callable[[httpx.Request], httpx.Response]:
+        if stream:
+            return lambda _request: _streaming_response(_stream_with([], stop_reason))
+        return lambda _request: httpx.Response(200, json=_message_body([], stop_reason=stop_reason))
+
+    _install_transport(monkeypatch, respond("model_context_window_exceeded"))
+    with pytest.raises(AiContextWindowError):
+        asyncio.run(
+            _make_client().complete_chat([{"role": "user", "content": "Hi"}], [], stream=stream)
+        )
+
+    _install_transport(monkeypatch, respond("max_tokens"))
+    with pytest.raises(AiOutputLimitError):
+        asyncio.run(
+            _make_client().complete_chat([{"role": "user", "content": "Hi"}], [], stream=stream)
+        )
+
+
+def test_streamed_tool_input_keeps_the_model_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    raw = '{"query": "cats", "limit": 3}'
+    blocks: list[tuple[str, dict[str, Any]]] = [
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "tool_use", "id": "toolu_1", "name": "s", "input": {}},
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "input_json_delta", "partial_json": raw[:10]},
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "input_json_delta", "partial_json": raw[10:]},
+            },
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+    ]
+    _install_transport(
+        monkeypatch, lambda _request: _streaming_response(_stream_with(blocks, "tool_use"))
+    )
+
+    result = asyncio.run(
+        _make_client().complete_chat([{"role": "user", "content": "Hi"}], [], stream=True)
+    )
+
+    call = result.tool_calls[0]
+    assert call.arguments == {"query": "cats", "limit": 3}
+    # Replayed history stays byte-identical to what the model produced.
+    assert call.raw_arguments == raw
+    assert result.raw_assistant_message["tool_calls"][0]["function"]["arguments"] == raw
+
+
+def test_sdk_client_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    built: list[dict[str, Any]] = []
+    sent: list[httpx.Request] = []
+    real = anthropic_client.AsyncAnthropic
+
+    def spy(**kwargs: Any) -> Any:
+        built.append(kwargs)
+        return real(**kwargs)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json=_message_body([{"type": "text", "text": "OK"}]))
+
+    monkeypatch.setattr(anthropic_client, "AsyncAnthropic", spy)
+    _install_transport(monkeypatch, handler)
+    # An ambient credential never replaces the endpoint row's key.
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "ambient-token")
+
+    asyncio.run(_make_client(timeout_seconds=7.0).probe())
+
+    assert built[0]["max_retries"] == 0
+    assert built[0]["timeout"] == 7.0
+    assert built[0]["api_key"] == "test-key"
+    assert built[0]["base_url"] == "https://api.anthropic.com"
+    assert sent[0].headers["x-api-key"] == "test-key"
+    assert "authorization" not in sent[0].headers
+    assert _request_json(sent[0])["max_tokens"] == 16
+
+
+# ---------------------------------------------------------------------------
+# Review fixes: wire headers, raw stream events, callbacks, transport causes
+# ---------------------------------------------------------------------------
+
+
+def _text_stream(text: str) -> str:
+    blocks: list[tuple[str, dict[str, Any]]] = [
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "text", "text": ""},
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": text},
+            },
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+    ]
+    return _stream_with(blocks, "end_turn")
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_wire_headers_send_x_api_key_only(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, stream: bool
+) -> None:
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        if stream:
+            return _streaming_response(_text_stream("OK"))
+        return httpx.Response(200, json=_message_body([{"type": "text", "text": "OK"}]))
+
+    _install_transport(monkeypatch, handler)
+    # The SDK would merge this variable into every request. Startup (the
+    # module import) removes it once, with a warning that names only the
+    # variable.
+    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "X-Injected: yes")
+    with caplog.at_level(logging.WARNING, logger=anthropic_client.logger.name):
+        anthropic_client._scrub_custom_headers_env()
+    assert "ANTHROPIC_CUSTOM_HEADERS" not in os.environ
+    assert "ignoring ANTHROPIC_CUSTOM_HEADERS" in caplog.text
+    assert "X-Injected" not in caplog.text
+
+    asyncio.run(
+        _make_client().complete_chat([{"role": "user", "content": "Hi"}], [], stream=stream)
+    )
+
+    headers = sent[0].headers
+    assert headers["x-api-key"] == "test-key"
+    assert "authorization" not in headers
+    assert "x-injected" not in headers
+    assert not [name for name in headers if name.lower().startswith("x-stainless")]
+    assert headers["anthropic-version"] == "2026-10-21"
+
+
+def test_production_http_client_does_not_follow_redirects() -> None:
+    client = anthropic_client._http_client("test-key")
+    try:
+        assert client.follow_redirects is False
+    finally:
+        asyncio.run(client.aclose())
+
+
+def _tool_stream(raw: str, *, text: str = "") -> str:
+    blocks: list[tuple[str, dict[str, Any]]] = []
+    index = 0
+    if text:
+        blocks += [
+            (
+                "content_block_start",
+                {
+                    "type": "content_block_start",
+                    "index": 0,
+                    "content_block": {"type": "text", "text": ""},
+                },
+            ),
+            (
+                "content_block_delta",
+                {
+                    "type": "content_block_delta",
+                    "index": 0,
+                    "delta": {"type": "text_delta", "text": text},
+                },
+            ),
+            ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        ]
+        index = 1
+    blocks += [
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": index,
+                "content_block": {
+                    "type": "tool_use",
+                    "id": "toolu_bad",
+                    "name": "search_knowledge",
+                    "input": {},
+                },
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": index,
+                "delta": {"type": "input_json_delta", "partial_json": raw},
+            },
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": index}),
+    ]
+    return _stream_with(blocks, "tool_use")
+
+
+def test_invalid_streamed_tool_json_is_a_correctable_parse_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = '{"query": "cats"} trailing'
+    _install_transport(
+        monkeypatch,
+        lambda _request: _streaming_response(_tool_stream(raw, text="Looking.")),
+    )
+    deltas: list[str] = []
+
+    async def collect(piece: str) -> None:
+        deltas.append(piece)
+
+    result = asyncio.run(
+        _make_client().complete_chat(
+            [{"role": "user", "content": "Hi"}], [], stream=True, on_text_delta=collect
+        )
+    )
+
+    assert deltas == ["Looking."]
+    assert result.text == "Looking."
+    call = result.tool_calls[0]
+    assert call.call_id == "toolu_bad"
+    assert call.arguments == {}
+    assert call.parse_error is not None
+    assert "not valid JSON" in call.parse_error
+    assert call.raw_arguments == raw
+
+
+class _CallbackFailure(Exception):
+    pass
+
+
+@pytest.mark.parametrize(
+    "error", [_CallbackFailure("ui gone"), ValueError("bad"), TimeoutError("slow")]
+)
+@pytest.mark.parametrize("kind", ["text", "reasoning"])
+def test_callback_exceptions_propagate_unchanged(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, kind: str
+) -> None:
+    blocks: list[tuple[str, dict[str, Any]]] = [
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "thinking_delta", "thinking": "Hmm"},
+            },
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 1,
+                "content_block": {"type": "text", "text": ""},
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 1,
+                "delta": {"type": "text_delta", "text": "Hi"},
+            },
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": 1}),
+    ]
+    _install_transport(
+        monkeypatch,
+        lambda _request: _streaming_response(_stream_with(blocks, "end_turn")),
+    )
+
+    async def fail(_piece: str) -> None:
+        raise error
+
+    callbacks = {"on_text_delta": fail} if kind == "text" else {"on_reasoning_delta": fail}
+    with pytest.raises(type(error)) as info:
+        asyncio.run(
+            _make_client().complete_chat(
+                [{"role": "user", "content": "Hi"}], [], stream=True, **callbacks
+            )
+        )
+
+    assert info.value is error
+    assert not isinstance(info.value, AiProviderError)
+
+
+class _DroppedStream(httpx.AsyncByteStream):
+    async def __aiter__(self) -> Any:
+        body = _text_stream("partial")
+        # Everything up to the text delta, then the connection resets.
+        cut = body.index("event: content_block_stop")
+        yield body[:cut].encode()
+        raise httpx.ReadError("connection reset by peer")
+
+
+def test_connection_dropped_mid_stream_is_a_retryable_network_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_transport(
+        monkeypatch,
+        lambda _request: httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=_DroppedStream()
+        ),
+    )
+    deltas: list[str] = []
+
+    async def collect(piece: str) -> None:
+        deltas.append(piece)
+
+    with pytest.raises(AiProviderError) as info:
+        asyncio.run(
+            _make_client().complete_chat(
+                [{"role": "user", "content": "Hi"}], [], stream=True, on_text_delta=collect
+            )
+        )
+
+    assert deltas == ["partial"]
+    assert not isinstance(info.value, AiContextWindowError)
+    assert info.value.retryable is True
+    assert info.value.provider_error_type == "ReadError"
+
+
+def test_non_transport_connection_cause_is_not_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.UnsupportedProtocol("unsupported scheme", request=request)
+
+    _install_transport(monkeypatch, handler)
+
+    with pytest.raises(AiProviderError) as info:
+        asyncio.run(_make_client().complete_text("System", "User"))
+
+    assert info.value.retryable is False
+    assert info.value.provider_error_type == "UnsupportedProtocol"
+
+
+def test_sdk_debug_logging_stays_capped(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.infrastructure.logger.logging import configure_logging
+
+    root = logging.getLogger()
+    saved_handlers, saved_level = list(root.handlers), root.level
+    names = ("anthropic", "httpx2", "httpcore2")
+    saved = {name: logging.getLogger(name).level for name in names}
+    # What ``import anthropic`` does when ANTHROPIC_LOG=debug is set.
+    monkeypatch.setenv("ANTHROPIC_LOG", "debug")
+    for name in names:
+        logging.getLogger(name).setLevel(logging.DEBUG)
+    try:
+        configure_logging(debug=True)
+        for name in names:
+            assert logging.getLogger(name).getEffectiveLevel() == logging.WARNING
+    finally:
+        root.handlers[:] = saved_handlers
+        root.setLevel(saved_level)
+        for name, level in saved.items():
+            logging.getLogger(name).setLevel(level)
+
+
+def test_server_tool_input_never_becomes_a_client_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    blocks: list[tuple[str, dict[str, Any]]] = [
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {
+                    "type": "server_tool_use",
+                    "id": "srvtoolu_1",
+                    "name": "web_search",
+                    "input": {},
+                },
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "input_json_delta", "partial_json": '{"query": "cats"}'},
+            },
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 1,
+                "content_block": {"type": "text", "text": ""},
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 1,
+                "delta": {"type": "text_delta", "text": "Found cats."},
+            },
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": 1}),
+    ]
+    _install_transport(
+        monkeypatch,
+        lambda _request: _streaming_response(_stream_with(blocks, "end_turn")),
+    )
+
+    result = asyncio.run(
+        _make_client().complete_chat([{"role": "user", "content": "Hi"}], [], stream=True)
+    )
+
+    assert result.tool_calls == []
+    assert result.text == "Found cats."
+
+
+def test_non_stream_status_error_is_not_chained(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_transport(
+        monkeypatch,
+        lambda _request: httpx.Response(
+            500,
+            headers={"request-id": "req_500"},
+            json={
+                "type": "error",
+                "error": {"type": "api_error", "message": "boom"},
+                "request_id": "req_500",
+            },
+        ),
+    )
+
+    with pytest.raises(AiProviderError) as info:
+        asyncio.run(_make_client().complete_text("System", "User"))
+
+    assert info.value.provider_request_id == "req_500"
+    assert info.value.__cause__ is None
+    assert info.value.__suppress_context__ is True

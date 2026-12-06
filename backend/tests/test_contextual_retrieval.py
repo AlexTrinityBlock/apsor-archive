@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import DBAPIError
 
-from app.infrastructure.ai import anthropic_client, deepseek_client
+from app.infrastructure.ai import deepseek_client
 from app.infrastructure.ai.anthropic_client import AnthropicClient
 from app.infrastructure.ai.deepseek_client import DeepSeekClient
 from app.infrastructure.config.settings import Settings
@@ -44,6 +44,7 @@ from app.module.knowledge.protocol.text_generator_protocol import AiCompletion
 from app.module.knowledge.service.chunk_contextualizer import ChunkContextualizer
 from app.module.knowledge.service.indexer_service import IndexerService
 from app.module.knowledge.service.metered_text_generator import MeteredTextGenerator
+from tests.anthropic_transport import install_anthropic_transport
 from tests.conftest import UserClient, rls_connection
 from tests.helpers import create_memory, create_text
 
@@ -411,13 +412,7 @@ def test_anthropic_brief_call_caps_tokens_at_low_effort(
             },
         )
 
-    real_client = httpx.AsyncClient
-
-    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        del args
-        return real_client(transport=httpx.MockTransport(handler), **kwargs)
-
-    monkeypatch.setattr(anthropic_client.httpx, "AsyncClient", factory)
+    install_anthropic_transport(monkeypatch, handler)
     client = AnthropicClient(
         api_key="test-key",
         base_url="https://api.anthropic.com",

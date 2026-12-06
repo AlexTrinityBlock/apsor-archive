@@ -13,12 +13,13 @@ from typing import Any
 import httpx
 import pytest
 
-from app.infrastructure.ai import anthropic_client, deepseek_client
+from app.infrastructure.ai import deepseek_client
 from app.infrastructure.ai.probe import ProbeOutcome, ProviderProbe
 from app.infrastructure.ai.provider_factory import ProviderFactory
 from app.infrastructure.config.settings import Settings
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
 from app.module.knowledge.protocol.text_generator_protocol import AiCompletion
+from tests.anthropic_transport import install_anthropic_transport
 
 
 def _install_transport(
@@ -125,7 +126,7 @@ def test_probe_success_uses_the_candidate_anthropic_model_and_effort(
             },
         )
 
-    _install_transport(monkeypatch, anthropic_client, handler)
+    install_anthropic_transport(monkeypatch, handler)
     factory = ProviderFactory(
         Settings(anthropic_api_key="sk-ant-probe-1234", anthropic_timeout_seconds=5.0)
     )
