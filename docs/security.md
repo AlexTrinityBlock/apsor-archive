@@ -281,7 +281,9 @@ keys either.
 1. Stop the services that use the key, leaving the database running:
    `docker compose stop api worker`.
 2. Clear every stored key as the database owner login (`apsor` in the
-   shipped Compose file), which bypasses row-level security:
+   shipped Compose file). It is a superuser (or has BYPASSRLS), which these
+   FORCE ROW LEVEL SECURITY tables require; ownership alone would update
+   nothing:
 
    ```bash
    docker compose exec -T db psql -U apsor -d apsor_archive <<'SQL'

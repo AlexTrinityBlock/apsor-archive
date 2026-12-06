@@ -217,7 +217,8 @@ salt 停止会挡下整个档案库，而不只是 AI 功能。无法恢复原�
 
 1. 停止使用密钥的服务，让数据库继续运行：`docker compose stop api worker`。
 2. 以数据库所有者登录（随附的 Compose 文件中为 `apsor`）清除每个已存储的
-   密钥，该登录会绕过行级安全：
+   密钥。该登录是超级用户（或具有 BYPASSRLS），这些启用 FORCE ROW LEVEL
+   SECURITY 的表需要如此；仅是所有者的话，更新不会影响任何行：
 
    ```bash
    docker compose exec -T db psql -U apsor -d apsor_archive <<'SQL'

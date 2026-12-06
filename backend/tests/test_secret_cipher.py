@@ -402,6 +402,15 @@ def test_lost_salt_stops_every_start_until_the_salt_is_restored(
                 ).scalar_one()
                 == 0
             )
+        assert (
+            connection.execute(
+                text(
+                    "SELECT count(*) FROM mcp_server WHERE headers_encrypted IS NOT NULL "
+                    "OR key_hint IS NOT NULL"
+                )
+            ).scalar_one()
+            == 0
+        )
 
 
 def test_concurrent_starts_both_stop_on_a_lost_salt(

@@ -51,7 +51,7 @@ from app.module.mcp.model.mcp_model import McpServerModel
 
 logger = logging.getLogger(__name__)
 
-# A fixed 64-bit key for the session-level advisory lock around building the
+# A fixed 64-bit key for the transaction-level advisory lock around building the
 # cipher and rotating ("APSRKEY1" in ASCII).
 SECRET_KEY_LOCK_KEY = 0x415053524B455931
 SECRET_KEY_LOCK_TIMEOUT_SECONDS = 60
