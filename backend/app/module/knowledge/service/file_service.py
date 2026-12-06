@@ -3011,7 +3011,8 @@ class FileService:
 
         A plain-text file's chunks are located in its decoded original, so
         their ranges index the original like new chunks do; other files'
-        chunks are placed in the text rebuilt from them. Only rows still
+        chunks, and a text version that never stored an original, are placed
+        in the text rebuilt from them. Only rows still
         without a range are written. Returns how many rows were filled.
         """
         file = await self.file_repository.get_by_id(file_id)
@@ -3027,7 +3028,10 @@ class FileService:
             chunk_ids.setdefault(index, chunk_id)
         contents = [(index, content) for _chunk_id, index, content in rows]
         original: str | None = None
-        if file.extension in TEXT_EXTENSIONS:
+        if file.extension in TEXT_EXTENSIONS and file.storage_key:
+            # An original that cannot be read now is retried on a later
+            # scan. A version that never stored one (``storage_key`` NULL)
+            # is placed in the rebuilt text below, like a non-text file.
             original = await self._verbatim_original(file)
             if original is None:
                 return 0
