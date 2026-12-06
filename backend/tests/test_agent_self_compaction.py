@@ -52,6 +52,17 @@ from tests.test_agent_history import index_all
 
 CONVERSATIONS = "/api/v1/agent/conversations"
 
+
+@pytest.fixture(autouse=True)
+def _realistic_reported_usage(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Report each request's size as its input tokens, as a real provider does.
+
+    The context measure starts from the newest reported input count, so the
+    long histories these tests build must be reported at their real size.
+    """
+    monkeypatch.setattr(FakeChatGenerator, "report_request_tokens", True)
+
+
 HANDOFF = (
     "## Goal and completion criteria\n"
     "- Find the copperkettle receipt; done when its date is listed. Status: in progress\n"

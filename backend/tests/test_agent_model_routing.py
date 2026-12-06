@@ -252,6 +252,54 @@ def test_refusal_escalates_once_to_the_next_catalog_tier(
     }
 
 
+def test_escalated_reply_records_the_endpoint_and_model_that_served_it(
+    client: TestClient,
+    root_account: UserClient,
+) -> None:
+    """The stored reply names the escalated model, so the next measure of the
+    primary model never reuses its reported input count as a baseline."""
+    client.app.state.provider_probe = FakeProviderProbe()
+    row_id = _create_chat_row(
+        client,
+        label="primary",
+        model="claude-haiku-5-5",
+        provider="anthropic",
+        base_url="https://api.anthropic.com",
+    )
+    _assign(client, root_account.user_id, row_id)
+    haiku = FakeChatGenerator(
+        [
+            text_result("I cannot help with that.", finish_reason="refusal"),
+            text_result("Second turn."),
+        ]
+    )
+    sonnet = FakeChatGenerator.from_texts("Escalated answer.")
+    _install_builder(
+        client, RecordingBuilder({"claude-haiku-5-5": haiku, "claude-sonnet-5-5": sonnet})
+    )
+
+    conversation = _new_conversation(client)
+    first = _send(client, int(conversation["id"]))
+    assert first.status_code == 200, first.text
+    second = _send(client, int(conversation["id"]), "Again.")
+    assert second.status_code == 200, second.text
+
+    rows = (
+        client.get(f"/api/v1/agent/conversations/{conversation['id']}")
+        .json()["entries"]
+    )
+    served = [
+        entry["data"]["served_by"]
+        for entry in rows
+        if entry["kind"] == "pi.assistant" and "served_by" in (entry.get("data") or {})
+    ]
+    endpoint = f"primary_primary:row={row_id}:anthropic"
+    assert served == [
+        {"endpoint": endpoint, "model": "claude-sonnet-5-5"},
+        {"endpoint": endpoint, "model": "claude-haiku-5-5"},
+    ]
+
+
 def test_top_tier_primary_has_no_escalation_target(
     client: TestClient,
     root_account: UserClient,

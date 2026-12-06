@@ -122,13 +122,20 @@
 
 ### 4.1 上限
 
-只有**一个**上下文上限，即**压缩阈值**（`agent_config.compaction_threshold_tokens`，默认 75,000 个估算 token，范围 1,000 到 1,000,000）。账号可以用 `app_user.chat_compaction_threshold_tokens` 覆盖。root 也可以编辑**触发百分比**（`compaction_trigger_percent`，50 到 95，默认 80）：当估算的上下文超过阈值的这个比例（默认为 60,000 token）时，会请代理写交接笔记，让笔记有足够的空间写出来。模型本身的窗口来自模型目录，只在状态块中报告；阈值不会被悄悄调低。
+只有**一个**上下文上限，即**压缩阈值**（`agent_config.compaction_threshold_tokens`，默认 75,000 个 token，范围 1,000 到 1,000,000）。账号可以用 `app_user.chat_compaction_threshold_tokens` 覆盖。root 也可以编辑**触发百分比**（`compaction_trigger_percent`，50 到 95，默认 80）：当测得的上下文超过阈值的这个比例（默认为 60,000 token）时，会请代理写交接笔记，让笔记有足够的空间写出来。模型本身的窗口来自模型目录，只在状态块中报告；阈值不会被悄悄调低。
 
-估算是确定性的且离线进行。非 CJK 文本使用模型的每 token 字符数比例，CJK 文本每 token 按 1.6 个字符计，图片按像素大小计算，绝不使用其 base64 长度。估算值为 `max(字符估算, 供应商最近报告的 prompt token 数)`，因此报告的超出量会在下一步触发压缩。单个工具结果的上限为阈值的四分之一（至少 4,000 字符）。
+上下文以供应商自己报告的数字来测量（`backend/app/module/agent/service/context_token_meter.py`）：
+
+- **基准。** 当前上下文段中最新一次完成的模型调用，由供应商报告的输入 token 数：该回复 `data.usage` 中的 `prompt_tokens`；对 Anthropic 而言，它已经把缓存读取与缓存创建的 token 加到未缓存的输入上。只有下一次由同一个端点、同一个模型回答时才使用它：每条回复都记录由哪个端点与模型回答，因此切换到备用端点、模型升级或重新分配之后，会改为计算整个请求。
+- **增量。** 只有该次调用之后追加的内容（它自己的回复、工具结果、新消息）会另外计算，并使用供应商的官方计数器。Anthropic 端点通过官方 SDK 使用 Messages API 的 token 计数端点（`messages.count_tokens`，免费的调用，上限 5 秒，使用同一把密钥、不跟随重定向、不发送 SDK 遥测标头）。提供 `deepseek-*` 模型的 `deepseek` 端点则使用 DeepSeek 随开放权重发布的 `tokenizer.json`，由 Hugging Face 官方的 `tokenizers` 库在事件循环之外读取（每 1,000 字符约 0.5 毫秒）。镜像构建时会从固定的版本下载这个文件并检查其 SHA-256；它绝不提交进仓库，也绝不在运行时下载。该次调用之后加入的每张图片（粘贴的聊天图片，或代理人打开的图片）都按像素大小计算。
+- **没有官方计数器。** OpenAI 兼容网关或未知模型只对增量沿用确定性的离线估算：非 CJK 文本使用模型的每 token 字符数比例，CJK 文本每 token 按 1.6 个字符计，图片按像素大小计算，绝不使用其 base64 长度。这类网关可能只报告未缓存的输入，因此这个总数绝不低于整个请求的估算。官方供应商报告的数字则照原样采信。
+- **尚无基准**（第一次调用、压缩改写上下文后的第一次调用，或上一次由其他端点或模型回答）：整个请求以官方计数器计算，没有计数器时则以估算计算。
+
+若计数器失败（网络、超时、主要端点无法使用，或在镜像之外缺少 tokenizer 文件），该次运行的其余部分都改用估算，只记录一条仅写出错误类型的警告，轮次照常继续。计数绝不改变发送的内容，因此只追加的上下文及其缓存都不受影响。再次压缩前所需的增长（见 4.5）也以同样方式计算，作为边界之后加入内容的一个片段。单个工具结果的上限为阈值的四分之一（至少 4,000 字符）。
 
 ### 4.2 代理自己写交接笔记（自我压缩）
 
-压缩由主代理在自己的模型上亲自完成，绝不使用另一个摘要模型（`backend/app/module/agent/domain/self_compaction_domain.py`，`AgentService._self_compaction`）。在供应商步骤之前，当估算超过触发点时，运行会：
+压缩由主代理在自己的模型上亲自完成，绝不使用另一个摘要模型（`backend/app/module/agent/domain/self_compaction_domain.py`，`AgentService._self_compaction`）。在供应商步骤之前，当测得的上下文超过触发点时，运行会：
 
 1. 追加一条 `pi.compaction-request` 条目，这是系统撰写、用户角色的消息，读起来就像对话中一个普通的回合。它与代理看到的其他系统撰写消息形状相同（一个 `<compaction_request>` 元素包着一段平实的第二人称正文），开头先说明为什么现在要写笔记：“Before we go on: this conversation has nearly filled your context, so please pause here and write yourself a handoff note.”手动压缩会说是用户要求的，恢复则会说上一步放不下。它会说明这条消息来自系统、不是来自用户；如果用户的消息正在等待，会请代理先不要回答。
 2. 让代理最多使用四个步骤的工具（`SELF_COMPACTION_MAX_TOOL_STEPS`），例如用 `save_memory` 与 `subject="agent"` 保存持久的事实、用 `history_message` 找出确切的条目编号，或用 `text_edit` 处理已存在于用户文件中的工作。超过上限后不再提供工具。

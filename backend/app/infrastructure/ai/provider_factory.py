@@ -189,6 +189,7 @@ class ProviderFactory:
             temperature=self.settings.deepseek_temperature,
             supports_thinking=config.provider == "deepseek",
             reasoning_effort=config.reasoning_effort,
+            official_tokenizer=config.provider == "deepseek",
         )
 
     def build_embedder(self, config: ProviderConfig) -> EmbedderProtocol:

@@ -2,7 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 TextDeltaCallback = Callable[[str], Awaitable[None]]
 
@@ -31,6 +31,11 @@ class ChatResult:
     # Provider-reported reasoning/thinking text for this completion. Empty when
     # the provider returned none; it is never synthesized or inferred.
     reasoning: str = ""
+    # Which endpoint of a backup chain answered and the model it was asked
+    # for; set by ``FallbackTextGenerator``. Empty from a single client, which
+    # is always the slot's primary endpoint asked for the requested model.
+    endpoint: str = ""
+    endpoint_model: str = ""
 
 
 class ChatGeneratorProtocol(Protocol):
@@ -57,3 +62,34 @@ class ChatGeneratorProtocol(Protocol):
         on_text_delta: TextDeltaCallback | None = None,
         on_reasoning_delta: TextDeltaCallback | None = None,
     ) -> ChatResult: ...
+
+
+@runtime_checkable
+class ContextTokenCounterProtocol(Protocol):
+    """Optional official input-token counting on a chat client.
+
+    A client implements this only when its provider publishes an official
+    counter. Both methods return ``None`` when this endpoint and model have no
+    official counter, so the caller keeps the character estimate; any other
+    failure raises and the caller falls back to the estimate for that call.
+    Counting never changes what a later ``complete_chat`` sends.
+    """
+
+    async def count_input_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+    ) -> int | None:
+        """Count a whole request: the messages ``complete_chat`` would receive."""
+        ...
+
+    async def count_appended_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+    ) -> int | None:
+        """Count messages appended to an already-counted request."""
+        ...

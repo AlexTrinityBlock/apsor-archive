@@ -42,19 +42,40 @@ RUN apt-get update \
     && apt-get install --no-install-recommends -y ca-certificates fonts-wqy-microhei \
     && rm -rf /var/lib/apt/lists/*
 
+# DeepSeek's published tokenizer, read by the official `tokenizers` library to
+# count a deepseek-* request before compaction (app/infrastructure/ai/
+# token_counting.py). It is the tokenizer.json of DeepSeek-V4.1-Flash-1017,
+# the model the API's `deepseek-flash` name serves; DeepSeek-V4-Pro-0813 has
+# the same vocabulary and merges. Fetched from a pinned revision, verified by
+# SHA-256, never committed, and never fetched at runtime. --chmod also applies
+# to the created folders, so 555 keeps them traversable for the app user.
+ARG DEEPSEEK_TOKENIZER_REPO=deepseek-ai/DeepSeek-V4.1-Flash-1017
+ARG DEEPSEEK_TOKENIZER_REVISION=08c8657f02291e11b6f6b63e0e16014f8e748518
+ADD --chmod=555 --checksum=sha256:c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b \
+    https://huggingface.co/${DEEPSEEK_TOKENIZER_REPO}/resolve/${DEEPSEEK_TOKENIZER_REVISION}/tokenizer.json \
+    /opt/apsor/tokenizers/deepseek-v4/tokenizer.json
+
 COPY backend/pyproject.toml backend/uv.lock backend/README.md ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY backend/ ./
 RUN uv sync --frozen --no-dev
+# The project is an editable install, so UV_COMPILE_BYTECODE covers only the
+# dependencies. /app is root-owned and the app user cannot cache .pyc files at
+# runtime, so the project's own code is compiled here.
+RUN python -m compileall -q /app/backend/app
 
 COPY --from=web /app/frontend/dist /app/frontend/dist
 COPY LICENSE THIRD_PARTY_NOTICES.md /app/
 
+# /app stays root-owned and read-only to the app user: nothing writes there at
+# runtime (all bytecode is compiled at build, archive bytes and the first-run
+# password file live under /data, temporary files under /tmp). Only /data is
+# handed to the app user, so no layer duplicates the whole tree.
 RUN groupadd --gid 10001 app \
     && useradd --uid 10001 --gid app --create-home --shell /usr/sbin/nologin app \
     && mkdir -p /data \
-    && chown -R app:app /app /data
+    && chown app:app /data
 USER app
 
 # Put the project venv on PATH so host commands such as
