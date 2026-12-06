@@ -238,9 +238,12 @@ What to back up: PostgreSQL holds only ciphertexts. Keep `data/.secret_key`
 for the default path, or the passphrase together with
 `data/.secret_key_salt` for the passphrase path, in the same backup set but
 stored apart from the database dump. The salt is not secret, but without it
-the passphrase cannot rebuild the key: a start with a missing salt file writes
-a new salt, and keys saved under the old one can no longer be decrypted and
-must be entered again.
+the passphrase cannot rebuild the key. A start with a missing salt file writes
+a new one and logs a warning; if stored secrets then fail to decrypt, that
+start stops with an error naming the passphrase and the salt file, so restore
+the original `data/.secret_key_salt` (or re-enter the keys after removing the
+stale ones). A later start with the new salt only logs the undecryptable count
+at ERROR.
 
 Earlier releases turned a passphrase into the key with a single unsalted
 SHA-256. On the passphrase path that legacy key stays in a `MultiFernet` as a
@@ -253,3 +256,9 @@ update is a compare-and-set on the old ciphertext, so a concurrent change is
 never overwritten, and only counts are logged. Rows already on the Argon2id
 key are left alone, so the rotation happens once per row. The Fernet-key and
 key-file paths have no legacy key and never rotate.
+
+Rotation is one-way: to roll back to an earlier release, restore the database
+dump taken before the upgrade or re-enter the provider keys. Database dumps
+taken before the upgrade still hold the legacy unsalted ciphertexts; retire
+them once the upgrade is settled, or change the passphrase (and re-enter the
+keys) if it may have leaked.

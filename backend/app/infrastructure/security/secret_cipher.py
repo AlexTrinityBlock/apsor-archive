@@ -21,6 +21,7 @@ a ``MultiFernet`` on the passphrase path, so old ciphertexts still decrypt;
 import base64
 import binascii
 import hashlib
+import logging
 import os
 import secrets
 from pathlib import Path
@@ -29,6 +30,8 @@ from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 
 from app.infrastructure.config.settings import Settings
+
+logger = logging.getLogger(__name__)
 
 KEY_FILE_NAME = ".secret_key"
 SALT_FILE_NAME = ".secret_key_salt"
@@ -64,10 +67,17 @@ class SecretCipher:
     ``legacy_keys`` decrypt only: every new ciphertext uses ``key``.
     """
 
-    def __init__(self, key: bytes, *, legacy_keys: tuple[bytes, ...] = ()) -> None:
+    def __init__(
+        self,
+        key: bytes,
+        *,
+        legacy_keys: tuple[bytes, ...] = (),
+        created_salt: bool = False,
+    ) -> None:
         self._primary = Fernet(key)
         self._fernet = MultiFernet([self._primary, *(Fernet(item) for item in legacy_keys)])
         self._has_legacy_keys = bool(legacy_keys)
+        self._created_salt = created_salt
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "SecretCipher":
@@ -78,10 +88,11 @@ class SecretCipher:
                 fernet_key = _as_fernet_key(raw)
                 if fernet_key is not None:
                     return cls(fernet_key)
-                salt = load_or_create_salt(settings.data_dir)
+                salt, created = load_or_create_salt(settings.data_dir)
                 return cls(
                     derive_passphrase_key(raw, salt),
                     legacy_keys=(legacy_passphrase_key(raw),),
+                    created_salt=created,
                 )
 
         settings.data_dir.mkdir(parents=True, exist_ok=True)
@@ -98,6 +109,15 @@ class SecretCipher:
     def has_legacy_keys(self) -> bool:
         """Whether stored ciphertexts may still need :meth:`rotate`."""
         return self._has_legacy_keys
+
+    @property
+    def created_salt(self) -> bool:
+        """Whether this process wrote a new passphrase salt file.
+
+        Stored ciphertexts that no key decrypts right after a new salt mean the
+        original salt file is missing, not that the rows are corrupt.
+        """
+        return self._created_salt
 
     def encrypt(self, plaintext: str) -> str:
         return self._fernet.encrypt(plaintext.encode("utf-8")).decode("ascii")
@@ -153,16 +173,19 @@ def legacy_passphrase_key(passphrase: str) -> bytes:
     return base64.urlsafe_b64encode(digest)
 
 
-def load_or_create_salt(data_dir: Path) -> bytes:
+def load_or_create_salt(data_dir: Path) -> tuple[bytes, bool]:
     """Read the passphrase salt, or create it once with mode 0600.
 
-    The file holds the base64 of 16 random bytes. The API and the worker share
-    the data directory and may start together, so the salt is written to a
-    private temporary file and hard-linked into place: the link either
-    succeeds whole or finds the other process's finished file.
+    Returns the salt and whether this call created the file. The file holds
+    the base64 of 16 random bytes. The API and the worker share the data
+    directory and may start together, so the salt is written to a private
+    temporary file and hard-linked into place: the link either succeeds whole
+    or finds the other process's finished file. The directory is fsynced after
+    the link so the new name survives a crash.
     """
     data_dir.mkdir(parents=True, exist_ok=True)
     salt_path = data_dir / SALT_FILE_NAME
+    created = False
     if not salt_path.exists():
         encoded = base64.b64encode(secrets.token_bytes(SALT_BYTES))
         temporary = data_dir / f"{SALT_FILE_NAME}.{os.getpid()}.{secrets.token_hex(4)}"
@@ -176,15 +199,32 @@ def load_or_create_salt(data_dir: Path) -> bytes:
                 os.link(temporary, salt_path)
             except FileExistsError:
                 pass
+            else:
+                created = True
         finally:
             temporary.unlink(missing_ok=True)
+        _fsync_directory(data_dir)
+        if created:
+            logger.warning(
+                "created data/%s; restore the original if keys were saved under "
+                "this passphrase before",
+                SALT_FILE_NAME,
+            )
     try:
         salt = base64.b64decode(salt_path.read_bytes().strip(), validate=True)
     except (binascii.Error, ValueError) as exc:
         raise SecretCipherError(f"{SALT_FILE_NAME} is not valid base64.") from exc
     if len(salt) < SALT_BYTES:
         raise SecretCipherError(f"{SALT_FILE_NAME} must hold at least {SALT_BYTES} bytes.")
-    return salt
+    return salt, created
+
+
+def _fsync_directory(directory: Path) -> None:
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def _as_fernet_key(raw: str) -> bytes | None:

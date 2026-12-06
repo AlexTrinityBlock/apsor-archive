@@ -64,7 +64,7 @@ from app.module.knowledge.service.provider_error_notice_service import (
 )
 from app.module.knowledge.service.storage_cleanup_service import StorageCleanupWorker
 from app.module.knowledge.service.thumbnail_backfill import FileThumbnailBackfill
-from app.secret_rotation import rotate_stored_secrets
+from app.secret_rotation import SecretKeyMismatchError, rotate_stored_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -113,14 +113,22 @@ async def _initialize_root_account(state: State, settings: Settings) -> None:
 async def _rotate_legacy_secrets(state: State, cipher: SecretCipher) -> None:
     """Re-encrypt legacy passphrase-key ciphertexts under the Argon2id key.
 
-    A no-op for a Fernet key or the key file. A failure is logged and startup
-    continues: the cipher still decrypts the legacy ciphertexts, and the next
-    start tries again.
+    A no-op for a Fernet key or the key file. A new salt that cannot decrypt
+    the stored secrets stops the start. Any other failure is logged and
+    startup continues: the cipher still decrypts the legacy ciphertexts, and
+    the next start tries again. Only the exception type is logged: a database
+    error message can carry the statement parameters, which are ciphertexts.
     """
     try:
         await rotate_stored_secrets(state.db, cipher)
-    except Exception:
-        logger.exception("secret key rotation failed; legacy ciphertexts still decrypt")
+    except SecretKeyMismatchError:
+        raise
+    except Exception as exc:
+        # No traceback or message: either could carry ciphertext parameters.
+        logger.error(
+            "secret key rotation failed error=%s; legacy ciphertexts still decrypt",
+            type(exc).__name__,
+        )
 
 
 async def _seed_companion_world(state: State) -> None:

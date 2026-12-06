@@ -179,8 +179,8 @@ RustFS container reads its pair as Docker secrets. All of them run as uid
 `sudo chgrp` command). Buckets stay private: no presigned URLs, no public
 access, and no lifecycle expiry on `files/`. `data/.secret_key` is the Fernet
 master key and remains local; back it up separately from PostgreSQL. With a
-passphrase in `APSOR_SECRET_KEY`, back up `data/.secret_key_salt` with the
-passphrase instead. Back up
+passphrase in `APSOR_SECRET_KEY`, back up the passphrase and the salt file,
+`data/.secret_key_salt`. Back up
 the `apsor-archive_rustfs-data` volume (or the external bucket) with the
 database as one backup set.
 

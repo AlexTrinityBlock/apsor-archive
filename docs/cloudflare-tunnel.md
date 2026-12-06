@@ -157,7 +157,9 @@ defaults). The bucket stays private: do not
 enable public access or presigned URLs, and do not add a lifecycle expiry rule
 for `files/`. Keep the Fernet key (`/data/.secret_key` in the container,
 `data/.secret_key` on the host) on local storage and back it up; it
-is the master key for provider credentials.
+is the master key for provider credentials. With a passphrase in
+`APSOR_SECRET_KEY` there is no key file: back up the passphrase and the salt
+file, `data/.secret_key_salt`, which sits in the same place.
 
 For a trial with no object store at all, choose `local`. To move
 existing local bytes to R2, follow the maintenance procedure in
@@ -279,7 +281,8 @@ from that tab.
 ## 7. Backups
 
 The backup set is PostgreSQL, the host `./data` directory (local
-originals and `.secret_key`), the private R2 bucket contents, and the external
+originals and `.secret_key`, or `.secret_key_salt` for a passphrase), the
+private R2 bucket contents, and the external
 `.secrets/r2.env` credentials. Keep them together and verify a restore before
 relying on them.
 
@@ -428,7 +431,8 @@ bytes until the new version and the R2 copies are verified.
    pg_restore -l apsor-pre-upgrade-$(date +%F).sql.gz > /dev/null
    ```
 
-3. Back up the data directory and copy `.secret_key` separately:
+3. Back up the data directory and copy `.secret_key` (or `.secret_key_salt`
+   for a passphrase) separately:
 
    ```bash
    sudo tar czf apsor-pre-upgrade-data-$(date +%F).tar.gz -C data .

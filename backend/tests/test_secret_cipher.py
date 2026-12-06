@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import hashlib
+import logging
 import stat
 from collections.abc import Callable
 from pathlib import Path
@@ -12,16 +13,22 @@ from cryptography.fernet import Fernet, InvalidToken
 from pydantic import SecretStr
 from sqlalchemy import Engine, text
 
+from app import bootstrap
 from app.infrastructure.config.settings import Settings
 from app.infrastructure.database.session import Database
 from app.infrastructure.security.secret_cipher import (
+    KDF_ITERATIONS,
+    KDF_LANES,
+    KDF_LENGTH,
+    KDF_MEMORY_COST_KIB,
+    SALT_BYTES,
     SALT_FILE_NAME,
     SecretCipher,
     SecretCipherError,
     derive_passphrase_key,
     load_or_create_salt,
 )
-from app.secret_rotation import rotate_stored_secrets
+from app.secret_rotation import SecretKeyMismatchError, rotate_stored_secrets
 from tests.conftest import UserClient, app_client
 
 PASSPHRASE = "a long family passphrase for the archive"
@@ -88,12 +95,49 @@ def test_passphrase_uses_argon2id_with_a_persistent_salt(settings: Settings) -> 
     assert list(settings.data_dir.iterdir()) == [salt_path]
 
 
-def test_salt_differs_between_deployments(tmp_path: Path) -> None:
-    first = load_or_create_salt(tmp_path / "one")
-    second = load_or_create_salt(tmp_path / "two")
+def test_kdf_parameters_and_known_answer() -> None:
+    # The constants are the documented values; changing any of them changes
+    # every derived key and strands the stored secrets.
+    assert (KDF_LENGTH, KDF_ITERATIONS, KDF_LANES, KDF_MEMORY_COST_KIB, SALT_BYTES) == (
+        32,
+        3,
+        4,
+        2**16,
+        16,
+    )
+    # Generated once with cryptography's Argon2id and cross-checked with
+    # argon2-cffi's hash_secret_raw (type ID, same parameters).
+    assert (
+        derive_passphrase_key("known-answer passphrase", bytes(range(16)))
+        == b"0YZrNA4qs7Kx0EMkuJnHtAew9A9h50rHR__8OsHUIro="
+    )
+
+
+def test_salt_differs_between_deployments(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING):
+        first, created_first = load_or_create_salt(tmp_path / "one")
+    second, _ = load_or_create_salt(tmp_path / "two")
+    caplog.clear()
+    again, created_again = load_or_create_salt(tmp_path / "one")
 
     assert first != second
-    assert load_or_create_salt(tmp_path / "one") == first
+    assert (again, created_first, created_again) == (first, True, False)
+    assert caplog.records == []
+
+
+def test_creating_the_salt_warns_to_restore_the_original(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        cipher = SecretCipher.from_settings(_with_secret(settings, PASSPHRASE))
+
+    assert cipher.created_salt is True
+    assert any(
+        record.levelno == logging.WARNING
+        and "created data/.secret_key_salt; restore the original" in record.getMessage()
+        for record in caplog.records
+    )
+    assert SecretCipher.from_settings(_with_secret(settings, PASSPHRASE)).created_salt is False
 
 
 def test_corrupt_salt_file_fails_loudly(settings: Settings) -> None:
@@ -132,6 +176,15 @@ def test_legacy_ciphertext_decrypts_and_rotates_to_the_argon2id_key(
     with pytest.raises(InvalidToken):
         Fernet(_legacy_key(PASSPHRASE)).decrypt(rotated.encode("ascii"))
     assert cipher.rotate(rotated) is None
+
+
+class _Capture(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(logging.DEBUG)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
 
 
 def _insert_legacy_rows(
@@ -200,10 +253,29 @@ def test_startup_rotates_every_legacy_ciphertext_once(
         stranger_token=stranger_token,
     )
     configured = _with_secret(settings, PASSPHRASE)
+    # An existing salt: an undecryptable row is then logged, not fatal.
+    load_or_create_salt(configured.data_dir)
 
-    with app_client(configured) as test_client:
-        cipher = test_client.app.state.secret_cipher
-        assert cipher.decrypt(provider_token) == "sk-provider"
+    # The app configures logging at startup, so capture the rotation logger
+    # with a handler of its own rather than through caplog.
+    rotation_logger = logging.getLogger("app.secret_rotation")
+    capture = _Capture()
+    rotation_logger.addHandler(capture)
+    try:
+        with app_client(configured) as test_client:
+            cipher = test_client.app.state.secret_cipher
+            assert cipher.decrypt(provider_token) == "sk-provider"
+    finally:
+        rotation_logger.removeHandler(capture)
+
+    messages = [record.getMessage() for record in capture.records]
+    assert any("rotated=2" in message for message in messages)
+    assert any(
+        record.levelno == logging.ERROR and "undecryptable=1" in record.getMessage()
+        for record in capture.records
+    )
+    for token in (provider_token, mcp_token, stranger_token):
+        assert all(token not in message for message in messages)
 
     new_key = Fernet(_salt_key(configured))
     stored_provider = _stored(
@@ -230,3 +302,64 @@ def test_startup_rotates_every_legacy_ciphertext_once(
         _stored(owner_engine, "web_search_provider_config", "api_key_ciphertext", provider_id)
         == stored_provider
     )
+
+
+def test_new_salt_that_cannot_decrypt_stored_secrets_stops_startup(
+    settings: Settings,
+    owner_engine: Engine,
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    member = user_client_factory()
+    configured = _with_secret(settings, PASSPHRASE)
+    original = SecretCipher.from_settings(configured)
+    provider_token = original.encrypt("sk-saved")
+    _insert_legacy_rows(
+        owner_engine,
+        owner_id=member.user_id,
+        provider_token=provider_token,
+        mcp_token=original.encrypt("{}"),
+        stranger_token=original.encrypt("{}"),
+    )
+    # The operator restored the database but not the salt file.
+    (configured.data_dir / SALT_FILE_NAME).unlink()
+
+    async def start() -> None:
+        database = Database(configured.database_url)
+        try:
+            state = type("State", (), {"db": database})()
+            await bootstrap._rotate_legacy_secrets(
+                state,  # type: ignore[arg-type]
+                SecretCipher.from_settings(configured),
+            )
+        finally:
+            await database.dispose()
+
+    with pytest.raises(SecretKeyMismatchError) as raised:
+        asyncio.run(start())
+
+    message = str(raised.value)
+    assert "APSOR_SECRET_KEY" in message
+    assert ".secret_key_salt" in message
+    assert "decrypt 3 stored secret(s)" in message
+    assert provider_token not in message
+    assert PASSPHRASE not in message
+
+
+def test_rotation_failure_logs_only_the_exception_type(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def failing(*_: object) -> None:
+        raise RuntimeError("[parameters: ('gAAAAAsecret-ciphertext', 1)]")
+
+    monkeypatch.setattr(bootstrap, "rotate_stored_secrets", failing)
+    cipher = SecretCipher(Fernet.generate_key())
+    state = type("State", (), {"db": None})()
+
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(bootstrap._rotate_legacy_secrets(state, cipher))  # type: ignore[arg-type]
+    records = [record for record in caplog.records if record.name == "app.bootstrap"]
+
+    assert [record.getMessage() for record in records] == [
+        "secret key rotation failed error=RuntimeError; legacy ciphertexts still decrypt"
+    ]
+    assert all(record.exc_info is None for record in records)

@@ -18,6 +18,10 @@ RLS is respected as everywhere else:
 Every update is a compare-and-set on the old ciphertext, so a value the owner
 changes meanwhile, or that the other process already rotated, is never
 overwritten. Logs carry counts only, never a ciphertext or a plaintext.
+
+Rows that no known key decrypts are logged at ERROR. When this process has just
+created the salt file, such rows mean the original salt (or the passphrase) is
+wrong, so :class:`SecretKeyMismatchError` stops the start instead.
 """
 
 import logging
@@ -35,6 +39,10 @@ from app.module.knowledge.model.provider_config_model import PROVIDER_CONFIG_MOD
 from app.module.mcp.model.mcp_model import McpServerModel
 
 logger = logging.getLogger(__name__)
+
+
+class SecretKeyMismatchError(RuntimeError):
+    """A new salt file cannot decrypt the stored secrets; startup must stop."""
 
 
 @dataclass
@@ -72,11 +80,20 @@ async def rotate_stored_secrets(database: Database, cipher: SecretCipher) -> Rot
                 McpServerModel.headers_encrypted,
                 report,
             )
-    if report.rotated or report.undecryptable:
-        logger.info(
-            "secret key rotation rotated=%d undecryptable=%d",
-            report.rotated,
+    if report.rotated:
+        logger.info("secret key rotation rotated=%d", report.rotated)
+    if report.undecryptable:
+        if cipher.created_salt:
+            raise SecretKeyMismatchError(
+                "APSOR_SECRET_KEY and the newly created data/.secret_key_salt cannot "
+                f"decrypt {report.undecryptable} stored secret(s) "
+                f"(rotated={report.rotated}). Restore the original "
+                "data/.secret_key_salt or check the passphrase, then restart."
+            )
+        logger.error(
+            "secret key rotation undecryptable=%d rotated=%d",
             report.undecryptable,
+            report.rotated,
         )
     return report
 
