@@ -475,6 +475,14 @@ browsing, selected explicitly with `view=list`.
   `.yml`, `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.xls`, `.xlsm`, `.ods`,
   `.jpg`, `.jpeg`, `.png`, or `.webp`. The dialog also supports a 2 MB
   plain-text creation. Dropped files are never opened or executed.
+- **Text encodings.** A plain-text upload with a byte-order mark is decoded
+  in that Unicode encoding (UTF-8, UTF-16, or UTF-32) and the mark is dropped.
+  Without a mark, a NUL byte in the first 8 KiB rejects the file as binary,
+  valid UTF-8 is always read as UTF-8, other bytes are detected with
+  `charset-normalizer` (for example GBK, Big5, or Shift-JIS), and bytes no
+  encoding fits are read as latin-1. Indexed text is never re-decoded: a
+  file indexed before this rule changes only when it is uploaded again or
+  reindexed.
 - **Clipboard paste** uploads files through the same intake path. When the
   clipboard name already exists in the target folder, the paste gets the first
   free ` (n)` suffix (`image (1).png`) instead of silently becoming a new
