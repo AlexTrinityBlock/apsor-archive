@@ -470,6 +470,34 @@ class ChunkRepository:
         rows = (await self.session.execute(statement)).all()
         return [(int(index), start, end, content) for index, start, end, content in rows]
 
+    async def page_rows(
+        self,
+        source_kind: str,
+        source_id: int,
+    ) -> list[tuple[int, str, int | None, int | None]]:
+        """One source's ``(chunk_index, content, page_start, page_end)`` rows in order.
+
+        What a reader needs to place every chunk in the source's text; a
+        staged rebuild row is never one of them, like a chunk window.
+        """
+        statement = (
+            select(
+                ChunkModel.chunk_index,
+                ChunkModel.content,
+                ChunkModel.page_start,
+                ChunkModel.page_end,
+            )
+            .where(
+                ChunkModel.user_id == self.user_id,
+                ChunkModel.source_kind == source_kind,
+                ChunkModel.source_id == source_id,
+                ChunkModel.rebuild_job_id.is_(None),
+            )
+            .order_by(ChunkModel.chunk_index, ChunkModel.id)
+        )
+        rows = (await self.session.execute(statement)).all()
+        return [(int(index), str(content), first, last) for index, content, first, last in rows]
+
     async def max_char_end(self, source_kind: str, source_id: int) -> int | None:
         """The largest stored ``char_end`` of one source: its text's length."""
         statement = select(func.max(ChunkModel.char_end)).where(

@@ -48,6 +48,13 @@ from app.module.knowledge.domain.chunking_domain import (
     reassemble_chunks,
 )
 from app.module.knowledge.domain.file_index_domain import SearchLimits
+from app.module.knowledge.domain.file_text_domain import (
+    ChunkRow,
+    ChunkSpan,
+    FileText,
+    build_file_text,
+    seams,
+)
 from app.module.knowledge.domain.grep_domain import grep_hit
 from app.module.knowledge.domain.ingest_progress_domain import (
     PHASE_CHUNKING,
@@ -165,6 +172,7 @@ from app.module.knowledge.repository.ingest_job_repository import IngestJobRepos
 from app.module.knowledge.schema.file_schema import (
     ChunkGrepHitSchema,
     ChunkSchema,
+    ChunkSpanSchema,
     DirectorySchema,
     FileCardPreviewSchema,
     FileChunksSchema,
@@ -173,6 +181,7 @@ from app.module.knowledge.schema.file_schema import (
     FilePreviewTextSchema,
     FileSchema,
     FileTablePreviewSchema,
+    FileTextReadSchema,
     FileThumbnailSchema,
     FolderMutationSchema,
     PathFileSchema,
@@ -212,6 +221,7 @@ from app.shared.spooled_file import (
     source_size,
     spool_stream,
 )
+from app.shared.text.read_slice import read_text
 from app.shared.text.windows import WINDOW_SHAPE, WINDOW_STRIDE_CHARS
 from app.shared.time import utcnow
 
@@ -419,6 +429,89 @@ def _range_start(char_range: CharRange | None) -> int | None:
 
 def _range_end(char_range: CharRange | None) -> int | None:
     return char_range[1] if char_range is not None else None
+
+
+def _span_schema(span: ChunkSpan) -> ChunkSpanSchema:
+    return ChunkSpanSchema(
+        chunk=span.chunk,
+        offset_start=span.start,
+        offset_end=span.end,
+        page_start=span.page_start,
+        page_end=span.page_end,
+    )
+
+
+def _live_file_text(live: _LiveText) -> FileText:
+    """Text not indexed yet, with the windows cut from it now (always verbatim)."""
+    return FileText(
+        text=live.text,
+        spans=tuple(
+            ChunkSpan(draft.index, draft.char_start, draft.char_end)
+            for draft in live.drafts
+            if draft.char_start is not None and draft.char_end is not None
+        ),
+        verbatim=True,
+    )
+
+
+def file_text_read(
+    *,
+    file_id: int,
+    raw_file_path: str,
+    file_name: str,
+    file_text: FileText,
+    total_chunks: int,
+    indexed: bool,
+    offset: int | None,
+    chunk: int | None,
+    length: int,
+) -> FileTextReadSchema:
+    """Slice a file's text from ``offset`` or from chunk ``chunk``'s first character."""
+    chunk_span = None
+    if chunk is not None:
+        if chunk < 1 or chunk > total_chunks:
+            raise InvalidChunkWindowError(
+                f"chunk {chunk} is outside this file's chunks 1-{total_chunks} "
+                f"({len(file_text.text):,} chars); read by offset (0 to "
+                f"{len(file_text.text):,}) instead."
+            )
+        located = file_text.chunk_span(chunk)
+        if located is None:
+            raise InvalidChunkWindowError(
+                f"chunk {chunk} could not be placed in this file's text; read it by offset instead."
+            )
+        chunk_span = _span_schema(located)
+        offset = located.start
+    if offset is None:
+        raise InvalidChunkWindowError("Pass exactly one of offset and chunk.")
+    read = read_text(file_text.text, offset=offset, length=length)
+    found = seams(file_text.spans, read.offset_start, read.offset_end)
+    return FileTextReadSchema(
+        file_id=file_id,
+        raw_file_path=raw_file_path,
+        file_name=file_name,
+        total_chunks=total_chunks,
+        indexed=indexed,
+        verbatim=file_text.verbatim,
+        text=read.text,
+        total_chars=read.total_chars,
+        offset_start=read.offset_start,
+        offset_end=read.offset_end,
+        show_char_length=read.show_char_length,
+        requested_char_length=read.requested_char_length,
+        truncated=read.truncated,
+        next_offset=read.next_offset,
+        notes=list(read.notes),
+        spans=[_span_schema(span) for span in found.spans],
+        seam_offsets=list(found.seam_offsets),
+        overlap_prev_chars=found.overlap_prev_chars,
+        overlap_next_chars=found.overlap_next_chars,
+        chunk_start=found.chunk_start,
+        chunk_end=found.chunk_end,
+        page_start=found.page_start,
+        page_end=found.page_end,
+        chunk_span=chunk_span,
+    )
 
 
 def _check_chunk(chunk: int, total: int) -> None:
@@ -2842,6 +2935,79 @@ class FileService:
                 for draft in drafts[start - 1 : end]
             ],
         )
+
+    async def read_text(
+        self,
+        file_id: int,
+        *,
+        offset: int | None = None,
+        chunk: int | None = None,
+        length: int,
+    ) -> FileTextReadSchema:
+        """Read one contiguous slice of a file version's text.
+
+        Exactly one of ``offset`` (a character index into the file's text)
+        and ``chunk`` (start at that chunk's first character) places the
+        read; ``length`` characters are returned at most (clamped to
+        ``READ_MAX_CHARS``). The text is the same one for every way in, so a
+        chunk's ``offset_start`` read again with ``offset`` gives the same
+        characters. A reserved id of a text job reads the job's text, and a
+        text file without chunks its original, cut now as the indexer would.
+        """
+        if (offset is None) == (chunk is None):
+            raise InvalidChunkWindowError("Pass exactly one of offset and chunk.")
+        target, file_text, total_chunks, indexed = await self._file_text(file_id)
+        return file_text_read(
+            file_id=target.id,
+            raw_file_path=target.raw_file_path,
+            file_name=target.file_name,
+            file_text=file_text,
+            total_chunks=total_chunks,
+            indexed=indexed,
+            offset=offset,
+            chunk=chunk,
+            length=length,
+        )
+
+    async def chunk_offsets(self, file_id: int) -> dict[int, ChunkSpanSchema]:
+        """Every located chunk's span in the file's text, by chunk number.
+
+        The coordinates ``read_text`` uses, so a grep match can say where its
+        chunk sits in the same text an offset read slices.
+        """
+        _target, file_text, _total, _indexed = await self._file_text(file_id)
+        return {span.chunk: _span_schema(span) for span in file_text.spans}
+
+    async def _file_text(
+        self,
+        file_id: int,
+    ) -> tuple[FileModel | _ReservedFile, FileText, int, bool]:
+        """A file version's text and its chunks' spans, total chunks, and ``indexed``."""
+        file = await self.file_repository.get_by_id(file_id)
+        if file is None or file.staging_token is not None:
+            reserved = await self._reserved_file(file_id)
+            if reserved is None:
+                raise await self._missing_file(file_id)
+            view, live = reserved
+            return view, _live_file_text(live), len(live.drafts), False
+        if file.total_chunks == 0:
+            original_live = await self._original_text_chunks(file)
+            if original_live is None:
+                raise InvalidChunkWindowError("This file has no text.")
+            return file, _live_file_text(original_live), len(original_live.drafts), False
+        rows = [
+            ChunkRow(index, content, first, last)
+            for index, content, first, last in await self.chunk_repository.page_rows(
+                SOURCE_FILE, file_id
+            )
+        ]
+        original = await self._verbatim_original(file)
+        file_text = await self._run_cpu(
+            partial(build_file_text, original=original),
+            rows,
+            file.chunk_profile,
+        )
+        return file, file_text, file.total_chunks, True
 
     async def _verbatim_original(
         self,
