@@ -1,9 +1,23 @@
-"""DeepSeek chat-completions client (OpenAI-compatible).
+"""DeepSeek and OpenAI-compatible chat completions through the official SDK.
 
 The same client implements the knowledge slice's small text/JSON protocol and the
-agent slice's message-list chat protocol. Streaming tool-call arguments are
-accumulated by index and only parsed after the stream completes; partial JSON is
-never persisted.
+agent slice's message-list chat protocol. Every request goes through
+``openai.AsyncOpenAI.chat.completions`` exactly as the SDK README shows
+(https://github.com/openai/openai-python); DeepSeek documents the same SDK with
+its own ``base_url`` (https://api-docs.deepseek.com/). The SDK builds the
+request, parses the SSE stream, and raises its typed exceptions; this module
+maps those onto the archive's provider errors:
+
+* ``openai.APIStatusError`` (any non-2xx status) becomes ``AiProviderError``, or
+  ``AiContextWindowError`` when the provider says the prompt is too long;
+* ``openai.APIConnectionError`` / ``APITimeoutError`` (transport failures,
+  also raised while a stream is consumed) and the total/idle deadlines become a
+  network ``AiProviderError``;
+* a 2xx answer without a usable choice is a malformed response;
+* ``finish_reason == "length"`` with no output is ``AiOutputLimitError``.
+
+Streaming tool-call arguments are accumulated by index and only parsed after
+the stream completes; partial JSON is never persisted.
 """
 
 import asyncio
@@ -15,14 +29,20 @@ from typing import Any
 from uuid import uuid4
 
 import httpx
+import httpx2
+import openai
+from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletion, ChatCompletionChunk, ChatCompletionMessage
+from openai.types.chat.chat_completion import Choice
+from openai.types.chat.chat_completion_chunk import Choice as ChunkChoice
+from openai.types.chat.chat_completion_chunk import ChoiceDelta
 
 from app.infrastructure.ai.http_deadline import (
-    StreamIdleWatch,
     deadline_timeout,
-    is_success_status,
     non_stream_deadline,
     retry_after_seconds,
 )
+from app.infrastructure.ai.openai_sdk import OMIT_SDK_HEADERS, async_openai
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatResult,
     ChatToolCall,
@@ -61,7 +81,10 @@ def _reasoning_field(message: dict[str, Any]) -> str:
 
     DeepSeek and most OpenAI-compatible servers name the field
     ``reasoning_content``; several gateways (OpenRouter, vLLM, Ollama) name it
-    ``reasoning``. The first non-empty string wins.
+    ``reasoning``. The first non-empty string wins. Neither is an OpenAI field,
+    so the SDK keeps it in ``model_extra`` (README "Undocumented response
+    properties"); DeepSeek reads ``delta.reasoning_content`` the same way
+    (https://api-docs.deepseek.com/guides/thinking_mode).
     """
     for key in ("reasoning_content", "reasoning"):
         value = message.get(key)
@@ -70,8 +93,42 @@ def _reasoning_field(message: dict[str, Any]) -> str:
     return ""
 
 
+def _create_arguments(payload: dict[str, Any]) -> dict[str, Any]:
+    """Turn one request payload into ``chat.completions.create`` arguments.
+
+    Every key except ``thinking`` is a documented ``create`` parameter
+    (``model``, ``messages``, ``temperature``, ``max_tokens``,
+    ``reasoning_effort``, ``response_format``, ``tools``, ``tool_choice``,
+    ``stream``, ``stream_options``). ``thinking`` is DeepSeek's switch, which its
+    documentation passes through the SDK as ``extra_body={"thinking": ...}``
+    (https://api-docs.deepseek.com/guides/thinking_mode). The payload dict
+    stays the single description of the request, so the retry paths below
+    edit it exactly as before and the provider sees the same JSON body.
+    ``extra_headers`` removes the SDK's fingerprint headers (``openai_sdk``).
+    """
+    arguments = dict(payload)
+    arguments["extra_headers"] = OMIT_SDK_HEADERS
+    thinking = arguments.pop("thinking", None)
+    if thinking is not None:
+        arguments["extra_body"] = {"thinking": thinking}
+    return arguments
+
+
+def _to_dict(value: object) -> dict[str, Any] | None:
+    """Return an SDK model as the dict the provider sent (``to_dict()``).
+
+    ``to_dict`` keeps only the fields present in the response and every extra
+    field, so DeepSeek's ``reasoning_content`` and ``prompt_cache_hit_tokens``
+    survive. Serialization warnings are off: the SDK does not validate
+    responses, and a wrongly typed field is reported by the callers' checks.
+    """
+    if isinstance(value, openai.BaseModel):
+        return value.to_dict(warnings=False)
+    return None
+
+
 class DeepSeekClient:
-    """The only place that knows the DeepSeek HTTP contract."""
+    """The only place that knows the OpenAI-compatible chat contract."""
 
     configured = True
 
@@ -109,12 +166,13 @@ class DeepSeekClient:
         # field and let the provider default apply"; it is never validated here.
         self.reasoning_effort = reasoning_effort
 
-    @property
-    def _headers(self) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
+    def _client(self) -> AsyncOpenAI:
+        """Build the SDK client for one call (see ``openai_sdk``)."""
+        return async_openai(
+            api_key=self.api_key,
+            base_url=self.base_url,
+            timeout_seconds=self.timeout_seconds,
+        )
 
     @property
     def max_output_tokens(self) -> int:
@@ -186,9 +244,12 @@ class DeepSeekClient:
         effort = self._effective_effort(reasoning_effort, model or self.model_name)
         if effort is not None:
             # The modern OpenAI-style field replaces the legacy switch: sending
-            # both would make some gateways reject the request.
+            # both would make some gateways reject the request. DeepSeek accepts
+            # ``reasoning_effort`` as an ordinary SDK argument.
             payload["reasoning_effort"] = effort
         elif self.supports_thinking:
+            # On a ``deepseek`` endpoint an empty effort turns thinking off;
+            # DeepSeek's thinking is on by default.
             payload["thinking"] = {"type": "disabled"}
         return payload
 
@@ -215,6 +276,52 @@ class DeepSeekClient:
             "provider=deepseek model=%s status=400",
             model or "-",
         )
+
+    def _retry_payload(
+        self,
+        payload: dict[str, Any],
+        exc: openai.BadRequestError,
+        *,
+        allow_cap_drop: bool,
+    ) -> dict[str, Any] | None:
+        """Return the payload to resend after a 400, or ``None`` to fail.
+
+        A 400 naming ``reasoning_effort`` is resent without it; on a chat call
+        a 400 naming ``max_tokens`` is resent without the cap. Each field can
+        only be removed once, so a call sends at most three requests.
+        """
+        body = exc.response.content
+        if self._effort_rejection(payload, exc.status_code, body):
+            return self._without_effort(payload)
+        if allow_cap_drop and self._chat_cap_rejection(payload, exc.status_code, body):
+            self._note_chat_cap_fallback(str(payload.get("model") or self.model_name))
+            return _payload_without_max_tokens(payload)
+        return None
+
+    async def _create(
+        self,
+        client: AsyncOpenAI,
+        payload: dict[str, Any],
+        *,
+        allow_cap_drop: bool,
+    ) -> tuple[Any, dict[str, Any]]:
+        """Send one non-streaming request; return the raw response and payload.
+
+        ``with_raw_response`` (README "Accessing raw response data") keeps the
+        response headers for the request id logged with every call.
+        """
+        while True:
+            try:
+                raw = await client.chat.completions.with_raw_response.create(
+                    **_create_arguments(payload)
+                )
+            except openai.BadRequestError as exc:
+                retry = self._retry_payload(payload, exc, allow_cap_drop=allow_cap_drop)
+                if retry is None:
+                    raise
+                payload = retry
+                continue
+            return raw, payload
 
     async def _complete(
         self,
@@ -257,23 +364,21 @@ class DeepSeekClient:
         try:
             async with (
                 asyncio.timeout(non_stream_deadline(self.timeout_seconds)),
-                httpx.AsyncClient(timeout=self.timeout_seconds) as client,
+                self._client() as client,
             ):
-                response = await client.post(
-                    f"{self.base_url}/chat/completions",
-                    headers=self._headers,
-                    json=payload,
-                )
-                if self._effort_rejection(payload, response.status_code, response.content):
-                    payload = self._without_effort(payload)
-                    response = await client.post(
-                        f"{self.base_url}/chat/completions",
-                        headers=self._headers,
-                        json=payload,
-                    )
-        except (httpx.HTTPError, TimeoutError) as exc:
+                raw, payload = await self._create(client, payload, allow_cap_drop=False)
+        except openai.APIStatusError as exc:
+            raise _status_error(
+                exc,
+                operation=operation,
+                call_id=call_id,
+                model=request_model,
+                stream=False,
+                started=started,
+            ) from None
+        except (openai.APIConnectionError, TimeoutError) as exc:
             raise _network_error(
-                exc if isinstance(exc, httpx.HTTPError) else deadline_timeout(),
+                exc if isinstance(exc, openai.APIConnectionError) else deadline_timeout(),
                 operation=operation,
                 call_id=call_id,
                 model=request_model,
@@ -281,26 +386,13 @@ class DeepSeekClient:
                 started=started,
             ) from exc
 
+        response = raw.http_response
         request_id = _response_request_id(response)
-        if not is_success_status(response.status_code):
-            # The raw body is never logged. A bounded provider error code and
-            # message are logged so an operator can classify the failure.
-            raise _http_error(
-                operation=operation,
-                call_id=call_id,
-                model=request_model,
-                stream=False,
-                status_code=response.status_code,
-                request_id=request_id,
-                body=response.content,
-                retry_after=response.headers.get("retry-after"),
-                started=started,
-            )
-        try:
-            body = response.json()
-            choice = body["choices"][0]
-            text = choice["message"]["content"]
-        except (KeyError, IndexError, TypeError, ValueError) as exc:
+        completion = _parse_completion(raw)
+        choice = _first_choice(completion)
+        message = getattr(choice, "message", None)
+        raw_message = _to_dict(message) if isinstance(message, ChatCompletionMessage) else None
+        if completion is None or choice is None or raw_message is None:
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
@@ -314,9 +406,10 @@ class DeepSeekClient:
                 "malformed completion response",
                 status_code=response.status_code,
                 provider_request_id=request_id,
-            ) from exc
+            )
+        text = raw_message.get("content")
         if not isinstance(text, str) or not text.strip():
-            output_limit = choice.get("finish_reason") == "length"
+            output_limit = choice.finish_reason == "length"
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
@@ -335,11 +428,10 @@ class DeepSeekClient:
                 provider_request_id=request_id,
             )
 
-        usage = _normalize_usage(body.get("usage")) if isinstance(body, dict) else {}
-        response_model = body.get("model") if isinstance(body, dict) else None
+        usage = _normalize_usage(_to_dict(completion.usage))
         result = AiCompletion(
             text=text.strip(),
-            model=str(response_model or request_model),
+            model=str(_response_model(completion) or request_model),
             usage=usage,
         )
         _log_request_completed(
@@ -459,68 +551,38 @@ class DeepSeekClient:
             temperature=self.temperature,
             timeout_seconds=self.timeout_seconds,
         )
-        fallback_used = False
+        had_cap = "max_tokens" in payload
         try:
             async with (
                 asyncio.timeout(non_stream_deadline(self.timeout_seconds)),
-                httpx.AsyncClient(timeout=self.timeout_seconds) as client,
+                self._client() as client,
             ):
-                response = await client.post(
-                    f"{self.base_url}/chat/completions",
-                    headers=self._headers,
-                    json=payload,
-                )
-                if self._effort_rejection(payload, response.status_code, response.content):
-                    payload = self._without_effort(payload)
-                    response = await client.post(
-                        f"{self.base_url}/chat/completions",
-                        headers=self._headers,
-                        json=payload,
-                    )
-                if self._chat_cap_rejection(
-                    payload,
-                    response.status_code,
-                    response.content,
-                ):
-                    fallback_used = True
-                    self._note_chat_cap_fallback(model)
-                    payload = _payload_without_max_tokens(payload)
-                    response = await client.post(
-                        f"{self.base_url}/chat/completions",
-                        headers=self._headers,
-                        json=payload,
-                    )
-        except (httpx.HTTPError, TimeoutError) as exc:
+                raw, payload = await self._create(client, payload, allow_cap_drop=True)
+        except openai.APIStatusError as exc:
+            raise _status_error(
+                exc,
+                operation=operation,
+                call_id=call_id,
+                model=model,
+                stream=stream,
+                started=started,
+            ) from None
+        except (openai.APIConnectionError, TimeoutError) as exc:
             raise _network_error(
-                exc if isinstance(exc, httpx.HTTPError) else deadline_timeout(),
+                exc if isinstance(exc, openai.APIConnectionError) else deadline_timeout(),
                 operation=operation,
                 call_id=call_id,
                 model=model,
                 stream=stream,
                 started=started,
             ) from exc
+        response = raw.http_response
         request_id = _response_request_id(response)
-        if not is_success_status(response.status_code):
-            raise _http_error(
-                operation=operation,
-                call_id=call_id,
-                model=model,
-                stream=stream,
-                status_code=response.status_code,
-                request_id=request_id,
-                body=response.content,
-                retry_after=response.headers.get("retry-after"),
-                started=started,
-            )
-        if fallback_used:
+        if had_cap and "max_tokens" not in payload:
             self._chat_cap_rejected = True
-        try:
-            body = response.json()
-            choice = body["choices"][0]
-            if not isinstance(choice, dict):
-                raise AiProviderError("malformed chat response")
-            message = choice.get("message") or {}
-        except (KeyError, IndexError, TypeError, ValueError) as exc:
+        completion = _parse_completion(raw)
+        choice = _first_choice(completion)
+        if completion is None or choice is None:
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
@@ -534,8 +596,9 @@ class DeepSeekClient:
                 "malformed chat response",
                 status_code=response.status_code,
                 provider_request_id=request_id,
-            ) from exc
-        if not isinstance(message, dict):
+            )
+        raw_message = {} if choice.message is None else _to_dict(choice.message)
+        if raw_message is None:
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
@@ -550,6 +613,7 @@ class DeepSeekClient:
                 status_code=response.status_code,
                 provider_request_id=request_id,
             )
+        message = raw_message
 
         text = message.get("content")
         if text is None:
@@ -570,11 +634,12 @@ class DeepSeekClient:
                 provider_request_id=request_id,
             )
         tool_calls = _parse_tool_calls(message.get("tool_calls"))
+        provider_finish = choice.finish_reason
         if not text.strip() and not tool_calls:
             reasoning_text = _reasoning_field(message)
             # Only a ``length`` stop is the output limit. Reasoning followed
             # by a normal stop and nothing else is a glitch: retried.
-            output_limit = choice.get("finish_reason") == "length"
+            output_limit = provider_finish == "length"
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
@@ -592,15 +657,15 @@ class DeepSeekClient:
                     max_tokens=payload.get("max_tokens"),
                 )
             raise AiEmptyResponseError(
-                finish_reason=str(choice.get("finish_reason") or "") or None,
+                finish_reason=str(provider_finish or "") or None,
                 reasoning_chars=len(reasoning_text),
                 status_code=response.status_code,
                 provider_request_id=request_id,
             )
-        finish_reason = str(choice.get("finish_reason") or ("tool_calls" if tool_calls else "stop"))
-        usage = _normalize_usage(body.get("usage"))
+        finish_reason = str(provider_finish or ("tool_calls" if tool_calls else "stop"))
+        usage = _normalize_usage(_to_dict(completion.usage))
         reasoning = _reasoning_field(message)
-        response_model = body.get("model") or payload.get("model") or self.model_name
+        response_model = _response_model(completion) or payload.get("model") or self.model_name
         result = ChatResult(
             text=text,
             tool_calls=tool_calls,
@@ -661,107 +726,130 @@ class DeepSeekClient:
             timeout_seconds=self.timeout_seconds,
         )
 
-        fallback_used = False
-        saw_done = False
-        idle = StreamIdleWatch(self.timeout_seconds)
+        had_cap = "max_tokens" in payload
+        # The SDK's per-read timeout restarts on every byte, and DeepSeek keeps
+        # a queued stream open with ``: keep-alive`` comments, which the SDK's
+        # SSE decoder skips. A stream must therefore also deliver a chunk
+        # within ``timeout_seconds`` of the last one (or of the request), even
+        # while keep-alives continue, so a queued request still fails over.
+        idle_limit = max(1.0, float(self.timeout_seconds))
+        last_progress = time.monotonic()
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            async with self._client() as client:
                 while True:
-                    async with client.stream(
-                        "POST",
-                        f"{self.base_url}/chat/completions",
-                        headers=self._headers,
-                        json=payload,
-                    ) as response:
-                        response_status = response.status_code
-                        response_request_id = _response_request_id(response)
-                        response_content_type = response.headers.get("content-type")
-                        if not is_success_status(response.status_code):
-                            body = await response.aread()
-                            if self._effort_rejection(
-                                payload,
-                                response.status_code,
-                                body,
-                            ):
-                                payload = self._without_effort(payload)
-                                continue
-                            if self._chat_cap_rejection(
-                                payload,
-                                response.status_code,
-                                body,
-                            ):
-                                fallback_used = True
-                                self._note_chat_cap_fallback(request_model)
-                                payload = _payload_without_max_tokens(payload)
-                                continue
-                            raise _http_error(
-                                operation=operation,
-                                call_id=call_id,
-                                model=request_model,
-                                stream=True,
-                                status_code=response.status_code,
-                                request_id=response_request_id,
-                                retry_after=response.headers.get("retry-after"),
-                                body=body,
-                                started=started,
-                            )
-                        async for raw_line in response.aiter_lines():
-                            line = raw_line.strip()
-                            if not line or line.startswith(":"):
-                                # A keep-alive is not progress: a queued
-                                # request must still fail over in time.
-                                idle.check()
-                                continue
-                            if not line.startswith("data:"):
-                                idle.check()
-                                continue
-                            idle.progress()
-                            data = line[5:].strip()
-                            if data == "[DONE]":
-                                saw_done = True
-                                break
-                            try:
-                                chunk = json.loads(data)
-                            except json.JSONDecodeError:
-                                continue
-                            if not isinstance(chunk, dict):
-                                continue
-                            chunk_count += 1
-                            if first_chunk_ms is None:
-                                first_chunk_ms = _elapsed_ms(started)
-                            chunk_usage = chunk.get("usage")
-                            if isinstance(chunk_usage, dict):
-                                usage = _normalize_usage(chunk_usage)
-                            chunk_model = chunk.get("model")
-                            if isinstance(chunk_model, str) and chunk_model:
-                                model_name = chunk_model
-                            choices = chunk.get("choices")
-                            if not isinstance(choices, list) or not choices:
-                                continue
-                            choice = choices[0]
-                            if not isinstance(choice, dict):
-                                continue
-                            delta = choice.get("delta")
-                            if not isinstance(delta, dict):
-                                delta = {}
-                            reasoning_piece = _reasoning_field(delta)
-                            if reasoning_piece:
-                                reasoning_parts.append(reasoning_piece)
-                                if on_reasoning_delta is not None:
-                                    await on_reasoning_delta(reasoning_piece)
-                            piece = delta.get("content")
-                            if isinstance(piece, str) and piece:
-                                content_parts.append(piece)
-                                if on_text_delta is not None:
-                                    await on_text_delta(piece)
-                            raw_calls = delta.get("tool_calls")
-                            if isinstance(raw_calls, list):
-                                _accumulate_tool_calls(call_slots, raw_calls)
-                            reason = choice.get("finish_reason")
-                            if isinstance(reason, str) and reason:
-                                finish_reason = reason
+                    try:
+                        # ``with_streaming_response`` (README) exposes the
+                        # response headers; ``parse()`` returns the SDK's
+                        # ``AsyncStream`` of typed ``ChatCompletionChunk``.
+                        async with client.chat.completions.with_streaming_response.create(
+                            **_create_arguments(payload)
+                        ) as response:
+                            response_status = response.status_code
+                            response_request_id = _response_request_id(response.http_response)
+                            response_content_type = response.headers.get("content-type")
+                            chunks = aiter(await response.parse())
+                            while True:
+                                remaining = idle_limit - (time.monotonic() - last_progress)
+                                try:
+                                    async with asyncio.timeout(max(0.0, remaining)):
+                                        chunk = await anext(chunks)
+                                except StopAsyncIteration:
+                                    break
+                                except TimeoutError as exc:
+                                    raise _network_error(
+                                        httpx.ReadTimeout(
+                                            "stream made no progress within the timeout"
+                                        ),
+                                        operation=operation,
+                                        call_id=call_id,
+                                        model=request_model,
+                                        stream=True,
+                                        started=started,
+                                    ) from exc
+                                except (openai.APIStatusError, openai.APIConnectionError):
+                                    raise
+                                except openai.APIError as exc:
+                                    # An ``error`` object inside the stream.
+                                    raise _stream_error_event(
+                                        exc,
+                                        operation=operation,
+                                        call_id=call_id,
+                                        model=request_model,
+                                        status_code=response_status,
+                                        request_id=response_request_id,
+                                        started=started,
+                                    ) from exc
+                                except ValueError as exc:
+                                    # A ``data:`` line that is not JSON. The
+                                    # SDK's iterator ends with the error, so
+                                    # the stream cannot be resumed; an event
+                                    # without data (``event: ping``) is
+                                    # reported under its own reason.
+                                    raise _malformed_stream(
+                                        operation=operation,
+                                        call_id=call_id,
+                                        model=request_model,
+                                        status_code=response_status,
+                                        request_id=response_request_id,
+                                        chunks=chunk_count,
+                                        started=started,
+                                        empty_event=_is_empty_event_error(exc),
+                                    ) from exc
+                                last_progress = time.monotonic()
+                                if not isinstance(chunk, ChatCompletionChunk):
+                                    continue
+                                chunk_count += 1
+                                if first_chunk_ms is None:
+                                    first_chunk_ms = _elapsed_ms(started)
+                                chunk_usage = _to_dict(chunk.usage)
+                                if chunk_usage is not None:
+                                    usage = _normalize_usage(chunk_usage)
+                                chunk_model = chunk.model
+                                if isinstance(chunk_model, str) and chunk_model:
+                                    model_name = chunk_model
+                                choices = chunk.choices
+                                if not isinstance(choices, list) or not choices:
+                                    continue
+                                choice = choices[0]
+                                if not isinstance(choice, ChunkChoice):
+                                    continue
+                                delta = choice.delta
+                                if isinstance(delta, ChoiceDelta):
+                                    reasoning_piece = _reasoning_field(delta.model_extra or {})
+                                    if reasoning_piece:
+                                        reasoning_parts.append(reasoning_piece)
+                                        if on_reasoning_delta is not None:
+                                            await on_reasoning_delta(reasoning_piece)
+                                    piece = delta.content
+                                    if isinstance(piece, str) and piece:
+                                        content_parts.append(piece)
+                                        if on_text_delta is not None:
+                                            await on_text_delta(piece)
+                                    raw_calls = delta.tool_calls
+                                    if isinstance(raw_calls, list):
+                                        _accumulate_tool_calls(
+                                            call_slots,
+                                            [_to_dict(call) or call for call in raw_calls],
+                                        )
+                                reason = choice.finish_reason
+                                if isinstance(reason, str) and reason:
+                                    finish_reason = reason
                         break
-        except httpx.HTTPError as exc:
+                    except openai.BadRequestError as exc:
+                        retry = self._retry_payload(payload, exc, allow_cap_drop=True)
+                        if retry is None:
+                            raise
+                        payload = retry
+        except openai.APIStatusError as exc:
+            raise _status_error(
+                exc,
+                operation=operation,
+                call_id=call_id,
+                model=request_model,
+                stream=True,
+                started=started,
+            ) from None
+        except openai.APIConnectionError as exc:
             raise _network_error(
                 exc,
                 operation=operation,
@@ -770,20 +858,23 @@ class DeepSeekClient:
                 stream=True,
                 started=started,
             ) from exc
-        if fallback_used:
+        if had_cap and "max_tokens" not in payload:
             self._chat_cap_rejected = True
 
         text = "".join(content_parts)
         if (
             call_slots
-            and not saw_done
             and not finish_reason
             and not content_parts
             and not reasoning_parts
+            and not _streamed_tool_calls_complete(call_slots)
         ):
             # The connection closed before the provider finished and before any
             # output reached the caller: partial tool-call arguments are not a
             # normal answer, so the call fails (and may switch to a backup).
+            # The SDK consumes ``data: [DONE]`` itself, so a clean end cannot
+            # be told apart from a closed connection; tool calls that all
+            # carry a name and a complete JSON object are a tool-call finish.
             logger.warning(
                 "provider response invalid provider=deepseek operation=%s "
                 "call_id=%s model=%s stream=true status=%s duration_ms=%d "
@@ -1071,7 +1162,7 @@ def _log_invalid_response(
     call_id: str,
     model: str,
     stream: bool,
-    response: httpx.Response,
+    response: httpx2.Response,
     started: float,
     reason: str,
 ) -> None:
@@ -1089,6 +1180,122 @@ def _log_invalid_response(
         response.headers.get("content-type", "-"),
         len(response.content),
         reason,
+    )
+
+
+def _parse_completion(raw: Any) -> ChatCompletion | None:
+    """Return the SDK's parsed completion, or ``None`` for a malformed body.
+
+    ``parse()`` raises ``ValueError`` for a JSON content type whose body is
+    not JSON, and returns the body text for a non-JSON content type.
+    """
+    try:
+        completion = raw.parse()
+    except ValueError:
+        return None
+    return completion if isinstance(completion, ChatCompletion) else None
+
+
+def _first_choice(completion: ChatCompletion | None) -> Choice | None:
+    """Return the first typed choice, or ``None`` when there is none."""
+    if completion is None:
+        return None
+    choices = completion.choices
+    if not isinstance(choices, list) or not choices:
+        return None
+    choice = choices[0]
+    return choice if isinstance(choice, Choice) else None
+
+
+def _response_model(completion: ChatCompletion) -> str | None:
+    model = completion.model
+    return model if isinstance(model, str) and model else None
+
+
+def _status_error(
+    exc: openai.APIStatusError,
+    *,
+    operation: str,
+    call_id: str,
+    model: str,
+    stream: bool,
+    started: float,
+) -> AiProviderError:
+    """Classify the SDK's non-2xx exception; the SDK has read the body."""
+    response = exc.response
+    return _http_error(
+        operation=operation,
+        call_id=call_id,
+        model=model,
+        stream=stream,
+        status_code=exc.status_code,
+        request_id=_response_request_id(response),
+        body=response.content,
+        retry_after=response.headers.get("retry-after"),
+        started=started,
+    )
+
+
+def _stream_error_event(
+    exc: openai.APIError,
+    *,
+    operation: str,
+    call_id: str,
+    model: str,
+    status_code: int | None,
+    request_id: str | None,
+    started: float,
+) -> AiProviderError:
+    """Classify an ``error`` object the provider sent inside a 2xx stream."""
+    error = exc.body if isinstance(exc.body, dict) else {"message": exc.message}
+    return _http_error(
+        operation=operation,
+        call_id=call_id,
+        model=model,
+        stream=True,
+        status_code=status_code or 200,
+        request_id=request_id,
+        body=json.dumps({"error": error}, ensure_ascii=False).encode("utf-8"),
+        started=started,
+    )
+
+
+def _is_empty_event_error(exc: ValueError) -> bool:
+    """Return whether the SDK failed on an SSE event that carried no data."""
+    return isinstance(exc, json.JSONDecodeError) and not exc.doc.strip()
+
+
+def _malformed_stream(
+    *,
+    operation: str,
+    call_id: str,
+    model: str,
+    status_code: int | None,
+    request_id: str | None,
+    chunks: int,
+    started: float,
+    empty_event: bool = False,
+) -> AiProviderError:
+    """Fail a stream whose ``data:`` line is not JSON."""
+    reason = "empty_stream_event" if empty_event else "malformed_stream"
+    logger.warning(
+        "provider response invalid provider=deepseek operation=%s "
+        "call_id=%s model=%s stream=true status=%s duration_ms=%d "
+        "request_id=%s chunks=%d reason=%s retryable=true",
+        operation,
+        call_id,
+        model or "-",
+        status_code,
+        _elapsed_ms(started),
+        request_id or "-",
+        chunks,
+        reason,
+    )
+    return AiProviderError(
+        "malformed stream (an event without data)" if empty_event else "malformed stream",
+        status_code=status_code,
+        retryable=True,
+        provider_request_id=request_id,
     )
 
 
@@ -1158,8 +1365,17 @@ def _http_error(
     )
 
 
+_RETRYABLE_TRANSPORT_ERRORS = (
+    httpx2.TimeoutException,
+    httpx2.NetworkError,
+    httpx2.RemoteProtocolError,
+    httpx.TimeoutException,
+)
+_TIMEOUT_ERRORS = (httpx2.TimeoutException, httpx.TimeoutException)
+
+
 def _network_error(
-    exc: httpx.HTTPError,
+    exc: BaseException,
     *,
     operation: str,
     call_id: str,
@@ -1167,14 +1383,26 @@ def _network_error(
     stream: bool,
     started: float,
 ) -> AiProviderError:
-    retryable = isinstance(
-        exc,
-        (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError),
-    )
-    classification = (
-        "timeout" if isinstance(exc, httpx.TimeoutException) else "network_error"
-    )
-    message = _clip_error_text(str(exc))
+    """Classify a transport failure or an expired total/idle deadline.
+
+    The SDK raises ``APIConnectionError`` (``APITimeoutError`` for a timeout)
+    with the underlying HTTPX2 exception as ``__cause__`` (README "Handling
+    errors"); the cause names the failure exactly as before. A deadline is
+    passed in as an ``httpx.ReadTimeout`` (``http_deadline``).
+    """
+    source: BaseException = exc
+    if isinstance(exc, openai.APIConnectionError) and isinstance(
+        exc.__cause__, (httpx2.HTTPError, httpx.HTTPError)
+    ):
+        source = exc.__cause__
+    if source is exc and isinstance(exc, openai.APIConnectionError):
+        timeout = isinstance(exc, openai.APITimeoutError)
+        retryable = timeout
+    else:
+        timeout = isinstance(source, _TIMEOUT_ERRORS)
+        retryable = isinstance(source, _RETRYABLE_TRANSPORT_ERRORS)
+    classification = "timeout" if timeout else "network_error"
+    message = _clip_error_text(str(source))
     logger.warning(
         "provider request failed provider=deepseek operation=%s call_id=%s "
         "model=%s stream=%s status=network_error duration_ms=%d "
@@ -1184,20 +1412,20 @@ def _network_error(
         model or "-",
         stream,
         _elapsed_ms(started),
-        type(exc).__name__,
+        type(source).__name__,
         message or "-",
         classification,
         retryable,
     )
     return AiProviderError(
-        f"network error ({type(exc).__name__}): {message or 'no detail'}",
+        f"network error ({type(source).__name__}): {message or 'no detail'}",
         retryable=retryable,
-        provider_error_type=type(exc).__name__,
+        provider_error_type=type(source).__name__,
         provider_error_message=message,
     )
 
 
-def _response_request_id(response: httpx.Response) -> str | None:
+def _response_request_id(response: httpx2.Response) -> str | None:
     for header in ("x-request-id", "x-ds-request-id", "cf-ray"):
         value = response.headers.get(header)
         if value:
@@ -1400,6 +1628,19 @@ def _accumulate_tool_calls(
         arguments_piece = function.get("arguments")
         if isinstance(arguments_piece, str):
             slot["arguments"] += arguments_piece
+
+
+def _streamed_tool_calls_complete(slots: dict[int, dict[str, str]]) -> bool:
+    """Return whether every streamed tool call has a name and whole arguments."""
+    for slot in slots.values():
+        # Empty arguments mean the arguments never arrived: a provider sends
+        # ``"{}"`` explicitly for a tool without parameters.
+        if not slot["name"] or not slot["arguments"].strip():
+            return False
+        _, parse_error = _parse_arguments(slot["arguments"])
+        if parse_error is not None:
+            return False
+    return True
 
 
 def _build_streamed_tool_calls(slots: dict[int, dict[str, str]]) -> list[ChatToolCall]:

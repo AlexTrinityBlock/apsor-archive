@@ -14,9 +14,9 @@ def configure_logging(*, debug: bool) -> None:
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
-    # The anthropic SDK logs request options (prompts) at DEBUG; its HTTP
-    # layer is httpx2/httpcore2. Keep them quiet even in debug mode.
-    for name in ("anthropic", "httpx2", "httpcore2"):
+    # The anthropic and openai SDKs log request options (prompts) at DEBUG;
+    # their HTTP layer is httpx2/httpcore2. Keep them quiet even in debug mode.
+    for name in ("anthropic", "openai", "httpx2", "httpcore2"):
         logging.getLogger(name).setLevel(logging.WARNING)
     _reenable_application_loggers()
     logging.getLogger(__name__).info(

@@ -230,7 +230,8 @@ blink 会漏掉较多相关项目。完整数字见[分块与检索](./chunks-an
 取值的下拉菜单，并标出推荐值；未识别的模型则得到带建议的自由文本字段。
 如果保存的值不在识别模型的文档所列范围内，会以
 `422 invalid_provider_config` 拒绝。力度留空会省略该字段，由提供商应用
-自己的默认值；在 DeepSeek 端点上，客户端此时会关闭思考。
+自己的默认值；在 DeepSeek 端点上，客户端此时会关闭思考（通过 SDK 的
+`extra_body` 发送 DeepSeek 的 `thinking: {"type": "disabled"}`）。
 
 | 提供商种类 | 模型 | 力度 | 提供商默认值 |
 | --- | --- | --- | --- |
@@ -300,6 +301,41 @@ Anthropic `/v1/messages` 返回相同的两种内容类型，错误模型返回 
 - 任何非 2xx 状态码，包括 3xx、400、401、403、404、408、409、429 和所有
   5xx；
 - 格式错误、为空或被截断的响应。
+
+DeepSeek 和所有 OpenAI 兼容端点（聊天、文档视觉和嵌入）都通过官方的
+[`openai` Python SDK](https://github.com/openai/openai-python) 调用，方式与
+DeepSeek 自己的 API 文档相同：用端点的 `base_url` 和密钥创建 `AsyncOpenAI`。
+SDK 的自动重试已关闭（`max_retries=0`），让切换保持立即，也不会跟随重定向。
+它的异常对应到上面的列表：`APITimeoutError` 和 `APIConnectionError` 是超时和
+传输错误，`APIStatusError` 是任何非 2xx 状态码；SDK 无法读成响应的 2xx 正文
+属于格式错误，流中不是 JSON 的一行或流内的 `error` 对象也是。
+`finish_reason` 为 `length` 且没有答案的响应是输出上限错误，消息指出上下文
+长度的状态码则是上下文窗口错误。
+
+部分流式细节与 SDK 取代的手写客户端不同：
+
+- 流中不是 JSON 的一行现在会让整个调用失败，即使文本已经到达读者（之前的
+  客户端会跳过它）。在任何输出之前由备用接手；有输出之后则由 Agent 自己的
+  重试接手。
+- 没有数据的事件（例如 `event: ping` 后接一个空行）以相同方式失败，并报告为
+  没有数据的事件。SDK 的流会在错误处结束，因此无法跳过。
+- SDK 会自行处理 `data: [DONE]`，所以以工具调用结束、但没有 `finish_reason`
+  的流：每个工具调用都有名称，且参数不为空、是完整的 JSON 对象时（没有参数
+  的工具会发送 `{}`），视为工具调用的回答，否则视为被截断。
+- 同样的原因，在工具调用开始之前就正常关闭的流，无法与完成的回答区分：没有
+  `[DONE]` 也没有 `finish_reason` 时，目前收到的文本就被当作回答。
+
+只有端点行会配置提供商。SDK 自己的环境变量（`OPENAI_API_KEY`、
+`OPENAI_ADMIN_KEY`、`OPENAI_BASE_URL`、`OPENAI_ORG_ID`、`OPENAI_PROJECT_ID`
+和 `OPENAI_CUSTOM_HEADERS`）会在 api 和 worker 进程启动时移除，并记录一条列出
+其名称的警告；每个请求只带端点行的密钥作为唯一的 `Authorization` 标头，且不带
+组织或项目标头。SDK 的 `X-Stainless-*` 标头描述主机（操作系统、架构、Python
+运行时与版本、SDK 版本）以及请求的重试次数与读取超时，会从每个请求中移除。
+聊天请求只保留 `X-Stainless-Raw-Response: true` 或 `stream`，这是 SDK 自己用来
+返回原始响应的开关。
+没有密钥的端点（例如本地嵌入服务）会收到
+`Authorization: Bearer EMPTY`，因为 SDK 必须有密钥；`EMPTY` 是 vLLM 为不需要
+密钥的服务器记载的占位值。
 
 有两个刻意的例外。上下文窗口或输出上限错误永不切换，因为 Agent 会自行
 恢复（见下文 **单一上下文上限与恢复**）。而一旦任何流式文本或推理已经到达

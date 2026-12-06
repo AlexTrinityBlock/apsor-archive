@@ -5,19 +5,19 @@ database. No live archive or provider is contacted.
 """
 
 import asyncio
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, text
 from starlette.datastructures import State
 
-from app.infrastructure.ai import vision_client
 from app.infrastructure.ai.vision_client import DeepSeekVisionClient
 from app.infrastructure.database.session import Database
 from app.infrastructure.security.password_hasher import Argon2PasswordHasher
@@ -76,6 +76,7 @@ from app.module.web_research.schema.web_research_schema import (
 from app.module.web_research.service.web_research_service import WebResearchService
 from tests.conftest import TEST_DATABASE_URL, UserClient
 from tests.helpers import create_memory
+from tests.openai_transport import install_openai_transport
 
 ACCOUNTS_URL = "/api/v1/accounts"
 CATEGORY_ORDER = ["chat", "embedding", "web_search", "web_fetch"]
@@ -935,16 +936,13 @@ def test_vision_client_captures_provider_usage(monkeypatch: Any) -> None:
         },
     }
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        del request
-        return httpx.Response(200, json=body)
+    requests: list[httpx2.Request] = []
 
-    real_client = httpx.AsyncClient
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(200, json=body)
 
-    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        return real_client(transport=httpx.MockTransport(handler), **kwargs)
-
-    monkeypatch.setattr(vision_client.httpx, "AsyncClient", factory)
+    install_openai_transport(monkeypatch, handler)
     client = DeepSeekVisionClient(
         api_key="test-key",
         base_url="https://vision.example",
@@ -965,6 +963,13 @@ def test_vision_client_captures_provider_usage(monkeypatch: Any) -> None:
         "completion_tokens": 7,
         "total_tokens": 28,
     }
+    # One SDK request with DeepSeek's thinking switch carried in the body.
+    assert len(requests) == 1
+    assert str(requests[0].url) == "https://vision.example/chat/completions"
+    sent = json.loads(requests[0].content)
+    assert sent["thinking"] == {"type": "disabled"}
+    assert sent["response_format"] == {"type": "json_object"}
+    assert sent["max_tokens"] == 700
 
 
 # ---------------------------------------------------------------------------

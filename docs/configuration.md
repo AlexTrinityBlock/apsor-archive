@@ -285,7 +285,8 @@ recommended one marked, and an unrecognised model gets a free-text field with
 suggestions. A save with a value the recognised model does not document is
 rejected with `422 invalid_provider_config`. Leaving the effort empty omits the
 field, so the provider applies its own default; on a DeepSeek endpoint the
-client then turns thinking off.
+client then turns thinking off (it sends DeepSeek's
+`thinking: {"type": "disabled"}` through the SDK's `extra_body`).
 
 | Provider kind | Models | Efforts | Provider default |
 | --- | --- | --- | --- |
@@ -363,6 +364,48 @@ rejects a bad model with 404 and a bad key with 401. Everything else switches:
 - any non-2xx status, including 3xx, 400, 401, 403, 404, 408, 409, 429, and
   every 5xx;
 - a malformed, empty, or truncated response.
+
+DeepSeek and every OpenAI-compatible endpoint (chat, document vision, and
+embeddings) are called through the official
+[`openai` Python SDK](https://github.com/openai/openai-python), the same way
+DeepSeek's own API documentation does: `AsyncOpenAI` with the endpoint's
+`base_url` and key. The SDK's automatic retries are off (`max_retries=0`) so the
+switch stays immediate, and redirects are not followed. Its exceptions map onto
+the list above: `APITimeoutError` and `APIConnectionError` are the timeout and
+transport cases, `APIStatusError` is any non-2xx status, and a 2xx body the SDK
+cannot read as a completion is malformed, as is a stream line that is not JSON
+or an `error` object inside a stream. A response whose `finish_reason` is
+`length` with no answer is the output-limit error, and a status whose message
+names the context length is the context-window error.
+
+Some stream details differ from the hand-written client the SDK replaced:
+
+- A stream line that is not JSON now fails the whole call, even after text
+  has reached the reader (the earlier client skipped it). Before any output
+  the backup takes over; after output the agent's own retry does.
+- An event without data (for example `event: ping` followed by a blank line)
+  fails the same way, reported as an event without data. The SDK's stream
+  ends at the error, so it cannot be skipped.
+- The SDK consumes `data: [DONE]` itself, so a stream that ends with tool calls
+  but no `finish_reason` is treated as a tool-call answer when every tool call
+  has a name and non-empty arguments that are a complete JSON object (a tool
+  without parameters is sent `{}`), and as truncated otherwise.
+- For the same reason, a stream that closes cleanly before a tool call has
+  begun cannot be told from a finished answer: without `[DONE]` or a
+  `finish_reason`, the text received so far is taken as the answer.
+
+Only the endpoint row configures a provider. The SDK's own environment
+variables (`OPENAI_API_KEY`, `OPENAI_ADMIN_KEY`, `OPENAI_BASE_URL`,
+`OPENAI_ORG_ID`, `OPENAI_PROJECT_ID`, and `OPENAI_CUSTOM_HEADERS`) are removed
+from the api and worker processes at start, with a warning that names them;
+every request carries the row's key as its only `Authorization` header and no
+organization or project header. The SDK's `X-Stainless-*` headers, which
+describe the host (operating system, architecture, Python runtime and version,
+SDK version) and the request's retry count and read timeout, are removed from
+every request. Chat requests keep only `X-Stainless-Raw-Response: true` or
+`stream`, the SDK's own switch for returning the raw response. An endpoint without a key, such as the local
+embedding service, is sent `Authorization: Bearer EMPTY`, because the SDK
+requires a key; `EMPTY` is the placeholder vLLM documents for keyless servers.
 
 Two exceptions are deliberate. A context-window or output-limit error never
 switches, because the agent recovers from those itself (see **One context

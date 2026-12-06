@@ -235,7 +235,8 @@ blink 會漏掉較多相關項目。完整數字請見[分塊與檢索](./chunks
 列出其值的下拉選單，並標示建議值；不認得的模型則得到附有建議的自由文字
 欄位。若儲存的值不在認得模型的文件所列範圍內，會以
 `422 invalid_provider_config` 拒絕。力度留空會省略該欄位，由供應商套用
-自己的預設值；在 DeepSeek 端點上，用戶端此時會關閉思考。
+自己的預設值；在 DeepSeek 端點上，用戶端此時會關閉思考（透過 SDK 的
+`extra_body` 送出 DeepSeek 的 `thinking: {"type": "disabled"}`）。
 
 | 供應商種類 | 模型 | 力度 | 供應商預設值 |
 | --- | --- | --- | --- |
@@ -305,6 +306,41 @@ Anthropic `/v1/messages` 回傳相同的兩種內容類型，錯誤模型回傳 
 - 任何非 2xx 狀態碼，包括 3xx、400、401、403、404、408、409、429 與所有
   5xx；
 - 格式錯誤、空白或被截斷的回應。
+
+DeepSeek 與所有 OpenAI 相容端點（聊天、文件視覺與嵌入）都透過官方的
+[`openai` Python SDK](https://github.com/openai/openai-python) 呼叫，方式與
+DeepSeek 自己的 API 文件相同：以端點的 `base_url` 與金鑰建立 `AsyncOpenAI`。
+SDK 的自動重試已關閉（`max_retries=0`），讓切換保持立即，也不會跟隨重新導向。
+它的例外對應到上面的清單：`APITimeoutError` 與 `APIConnectionError` 是逾時與
+傳輸錯誤，`APIStatusError` 是任何非 2xx 狀態碼；SDK 無法讀成回應的 2xx 本文
+屬於格式錯誤，串流中不是 JSON 的一行或串流內的 `error` 物件也是。
+`finish_reason` 為 `length` 且沒有答案的回應是輸出上限錯誤，訊息指出脈絡長度
+的狀態碼則是脈絡視窗錯誤。
+
+部分串流細節與 SDK 取代的手寫用戶端不同：
+
+- 串流中不是 JSON 的一行現在會讓整個呼叫失敗，即使文字已經抵達讀者（先前的
+  用戶端會略過它）。在任何輸出之前由備援接手；有輸出之後則由代理自己的重試
+  接手。
+- 沒有資料的事件（例如 `event: ping` 後接一個空白行）以相同方式失敗，並回報為
+  沒有資料的事件。SDK 的串流會在錯誤處結束，因此無法略過。
+- SDK 會自行處理 `data: [DONE]`，所以以工具呼叫結束、但沒有 `finish_reason`
+  的串流：每個工具呼叫都有名稱，且引數不是空的、是完整的 JSON 物件時（沒有
+  參數的工具會送出 `{}`），視為工具呼叫的回答，否則視為被截斷。
+- 同樣的原因，在工具呼叫開始之前就正常關閉的串流，無法與完成的回答區分：沒有
+  `[DONE]` 也沒有 `finish_reason` 時，目前收到的文字就被當成回答。
+
+只有端點資料列會設定供應商。SDK 自己的環境變數（`OPENAI_API_KEY`、
+`OPENAI_ADMIN_KEY`、`OPENAI_BASE_URL`、`OPENAI_ORG_ID`、`OPENAI_PROJECT_ID`
+與 `OPENAI_CUSTOM_HEADERS`）會在 api 與 worker 程序啟動時移除，並記錄一則列出
+其名稱的警告；每個請求只帶資料列的金鑰作為唯一的 `Authorization` 標頭，且不帶
+組織或專案標頭。SDK 的 `X-Stainless-*` 標頭描述主機（作業系統、架構、Python
+執行環境與版本、SDK 版本）以及請求的重試次數與讀取逾時，會從每個請求中移除。
+聊天請求只保留 `X-Stainless-Raw-Response: true` 或 `stream`，這是 SDK 自己用來
+回傳原始回應的開關。
+沒有金鑰的端點（例如本機嵌入服務）會收到
+`Authorization: Bearer EMPTY`，因為 SDK 必須有金鑰；`EMPTY` 是 vLLM 為不需
+金鑰的伺服器記載的佔位值。
 
 有兩個刻意的例外。脈絡視窗或輸出上限錯誤永不切換，因為代理會自行復原
 （見下文 **單一脈絡上限與復原**）。而一旦任何串流文字或推理已抵達讀者，之後

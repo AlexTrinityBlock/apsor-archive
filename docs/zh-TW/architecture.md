@@ -70,7 +70,7 @@ Apsor Archive 是為家庭或小型團隊打造的私人記憶之家。你放入
 | 快取 | Valkey／相容於 Redis，附記憶體內備援 |
 | 佇列提示 | RabbitMQ（`apsor.ingest`），選用 |
 | 檢索 | 精確的 pgvector 內積召回（本機嵌入模型或 OpenAI 相容的嵌入 API）、對 CJK 雙字組與拉丁詞做記憶體內 BM25、RRF |
-| AI | DeepSeek `deepseek-flash`、Anthropic Claude，或任何 OpenAI 相容的聊天端點 |
+| AI | DeepSeek `deepseek-flash`、Anthropic Claude，或任何 OpenAI 相容的聊天端點；DeepSeek 與 OpenAI 相容的聊天、視覺與嵌入呼叫使用官方的 `openai` Python SDK |
 | 前端 | React 19、TypeScript、Vite、React Router、React Query、Orval |
 | 部署 | 搭配 Caddy 與 Cloudflare Tunnel 的 Docker Compose，或連接埠 8080 的家用網路模式 |
 

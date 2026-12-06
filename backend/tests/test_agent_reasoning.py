@@ -1,7 +1,8 @@
 """Provider reasoning capture, its UI/transcript projection, and SSE ordering.
 
-The provider tests use ``httpx.MockTransport`` only. The agent tests drive the
-real turn loop through ``FakeChatGenerator``; no live provider is contacted.
+The provider tests use ``httpx.MockTransport`` (``httpx2.MockTransport``
+behind the official openai SDK) only. The agent tests drive the real turn loop
+through ``FakeChatGenerator``; no live provider is contacted.
 """
 
 import asyncio
@@ -10,6 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -24,21 +26,19 @@ from app.module.agent.test.fake_chat_generator import (
     tool_call_result,
 )
 from tests.anthropic_transport import install_anthropic_transport
+from tests.openai_transport import install_openai_transport
 
 
 def _install_transport(
     monkeypatch: pytest.MonkeyPatch,
     module: Any,
-    handler: Callable[[httpx.Request], httpx.Response],
+    handler: Callable[[Any], Any],
 ) -> None:
     """Route a client's per-call AsyncClient through a MockTransport."""
-    real_client = httpx.AsyncClient
-
-    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        del args
-        return real_client(transport=httpx.MockTransport(handler), **kwargs)
-
-    monkeypatch.setattr(module.httpx, "AsyncClient", factory)
+    if module is deepseek_client:
+        install_openai_transport(monkeypatch, handler)
+        return
+    install_anthropic_transport(monkeypatch, handler)
 
 
 def _deepseek_client() -> DeepSeekClient:
@@ -96,7 +96,7 @@ def test_deepseek_non_streaming_captures_reasoning_and_usage(
     _install_transport(
         monkeypatch,
         deepseek_client,
-        lambda request: httpx.Response(
+        lambda request: httpx2.Response(
             200,
             json=_deepseek_body(reasoning="Think first.", reasoning_tokens=7),
         ),
@@ -131,7 +131,7 @@ def test_deepseek_streaming_captures_reasoning_before_text(
     _install_transport(
         monkeypatch,
         deepseek_client,
-        lambda request: httpx.Response(
+        lambda request: httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
             text="\n\n".join(lines) + "\n\n",
@@ -173,7 +173,7 @@ def test_deepseek_without_reasoning_stays_empty(
     _install_transport(
         monkeypatch,
         deepseek_client,
-        lambda request: httpx.Response(200, json=_deepseek_body()),
+        lambda request: httpx2.Response(200, json=_deepseek_body()),
     )
 
     result = asyncio.run(
@@ -553,7 +553,7 @@ def test_openai_compatible_reasoning_field_streams_incrementally(
     _install_transport(
         monkeypatch,
         deepseek_client,
-        lambda request: httpx.Response(
+        lambda request: httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
             text="\n\n".join(lines) + "\n\n",

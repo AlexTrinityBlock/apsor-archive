@@ -103,7 +103,7 @@ See [Storage](./storage.md), [Background work](./background-work.md), and
 | Cache | Valkey / Redis-compatible, with a memory fallback |
 | Queue hint | RabbitMQ (`apsor.ingest`), optional |
 | Retrieval | Exact pgvector dot-product recall (a local embedding model or an OpenAI-compatible embedding API), in-memory BM25 over CJK bigrams and Latin words, RRF |
-| AI | DeepSeek `deepseek-flash`, Anthropic Claude, or any OpenAI-compatible chat endpoint |
+| AI | DeepSeek `deepseek-flash`, Anthropic Claude, or any OpenAI-compatible chat endpoint; DeepSeek, OpenAI-compatible chat, vision, and embedding calls use the official `openai` Python SDK |
 | Frontend | React 19, TypeScript, Vite, React Router, React Query, Orval |
 | Deploy | Docker Compose with Caddy and Cloudflare Tunnel, or home-network mode on port 8080 |
 

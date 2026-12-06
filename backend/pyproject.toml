@@ -22,9 +22,12 @@ dependencies = [
     "defusedxml>=0.7.1",
     "fastapi>=0.121.0",
     "httpx>=0.28.1",
-    # The anthropic SDK's HTTP layer; imported directly for its auth hook and
-    # transport error types.
+    # The official anthropic and openai SDKs' transport. Adapters import it for
+    # the auth hook and to classify transport errors, and tests mock it, so it
+    # is a direct dependency. Starlette's TestClient also prefers it over plain
+    # httpx, which the test configuration requires.
     "httpx2>=2.13.1",
+    "openai>=3.65.0",
     "openpyxl>=3.1.5",
     "pgvector==0.5.1",
     "pillow>=13.0.0",
@@ -58,9 +61,6 @@ packages = ["app"]
 [dependency-groups]
 dev = [
     "bandit[toml]>=1.8.6",
-    # Starlette's TestClient prefers httpx2 and warns on plain httpx, which the
-    # test configuration turns into an error.
-    "httpx2>=2.13.1",
     "import-linter>=2.17",
     "mypy>=1.18.0",
     "pip-audit>=2.9.0",
