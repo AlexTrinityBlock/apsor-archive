@@ -85,7 +85,7 @@
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
 | `query` | string | 是 | 1 至 200 个字符 |
-| `result_number` | integer | 否 | 1 至 30。省略时：文件、记忆与摘要各使用其配置的数量（设置、搜索索引：`file_search_top_k`、`memory_search_top_k`、`summary_search_top_k`；文件在 `precise` 预设下、记忆与摘要默认 16）。显式传入的值适用于每个种类。每个种类各自是一个候选池，也不会按相似度截断，因此只有在该种类的分块较少时才会返回较少。对话窗口另外限制（前 16 条）。 |
+| `result_number` | integer | 否 | 1 至候选池大小（`search_candidate_limit`，默认 256）；更大的值最多返回候选池大小的条数。省略时：文件、记忆与摘要各使用其配置的数量（设置、搜索索引：`file_search_top_k`、`memory_search_top_k`、`summary_search_top_k`；文件在 `precise` 预设下、记忆与摘要默认 16）。显式传入的值适用于每个种类，包括过去的对话窗口。每个种类各自是一个候选池，也不会按相似度截断，因此只有在该种类的分块较少时才会返回较少。省略时，对话窗口保留前 16 条。 |
 | `include_superseded` | boolean | 否 | `false`。也搜索旧的文件版本，以及已被取代或已弃用的记忆。不影响对话历史。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
 

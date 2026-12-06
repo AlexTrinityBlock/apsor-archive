@@ -15,7 +15,8 @@ from app.module.knowledge.domain.file_index_domain import (
     DEFAULT_PROFILE,
     PRESETS,
     TOKEN_SIZE_RANGE,
-    TOP_K_RANGE,
+    TOP_K_FIELDS,
+    TOP_K_MIN,
     FileIndexProfile,
     RebuildEstimateInputs,
     estimate_rebuild,
@@ -26,6 +27,7 @@ from app.module.knowledge.exception.domain_error import (
     FileIndexRebuildNotActiveError,
     FileIndexRebuildNotFoundError,
     FileIndexUpToDateError,
+    SearchTopKAbovePoolError,
 )
 from app.module.knowledge.model.file_index_model import (
     REBUILD_CANCELLED,
@@ -63,12 +65,21 @@ from app.shared.time import utcnow
 class FileIndexSettingsService:
     """Root-only read and write of the global file index profile."""
 
-    def __init__(self, repository: FileIndexConfigRepositoryProtocol) -> None:
+    def __init__(
+        self,
+        repository: FileIndexConfigRepositoryProtocol,
+        *,
+        pool_size: int,
+    ) -> None:
         self.repository = repository
+        # The search candidate pool: the upper bound of every result count.
+        self.pool_size = pool_size
 
     async def get_settings(self) -> FileIndexSettingsReadSchema:
         row = await self.repository.get_singleton()
-        return _settings_schema(self.profile_of(row), row.updated_at if row else None)
+        return _settings_schema(
+            self.profile_of(row), row.updated_at if row else None, self.pool_size
+        )
 
     @staticmethod
     def profile_of(row: FileIndexConfigModel | None) -> FileIndexProfile:
@@ -97,6 +108,9 @@ class FileIndexSettingsService:
         return await self._save(DEFAULT_PROFILE)
 
     async def _save(self, profile: FileIndexProfile) -> FileIndexSettingsReadSchema:
+        for name in TOP_K_FIELDS:
+            if getattr(profile, name) > self.pool_size:
+                raise SearchTopKAbovePoolError(name, self.pool_size)
         row = await self.repository.get_singleton() or FileIndexConfigModel(id=1)
         now = utcnow()
         row.preset = profile.preset
@@ -108,12 +122,13 @@ class FileIndexSettingsService:
         row.summary_search_top_k = profile.summary_search_top_k
         row.updated_at = now
         await self.repository.save(row)
-        return _settings_schema(profile, now)
+        return _settings_schema(profile, now, self.pool_size)
 
 
 def _settings_schema(
     profile: FileIndexProfile,
     updated_at: datetime | None,
+    pool_size: int,
 ) -> FileIndexSettingsReadSchema:
     presets = [
         FileIndexPresetSchema(
@@ -135,8 +150,8 @@ def _settings_schema(
             token_size_max=TOKEN_SIZE_RANGE[1],
             char_size_min=CHAR_SIZE_RANGE[0],
             char_size_max=CHAR_SIZE_RANGE[1],
-            top_k_min=TOP_K_RANGE[0],
-            top_k_max=TOP_K_RANGE[1],
+            top_k_min=TOP_K_MIN,
+            top_k_max=pool_size,
         ),
         profile_key=profile.profile_key,
         updated_at=updated_at,

@@ -25,8 +25,9 @@ class FileIndexSettingsValuesSchema(BaseModel):
 
     Ranges: tokens 64-2048 or characters 1000-20000 for ``chunk_size``;
     ``chunk_overlap`` at most half of ``chunk_size``; ``file_search_top_k``,
-    ``memory_search_top_k``, and ``summary_search_top_k`` 1-30 (results of
-    each kind a search keeps from the top of the RRF order). A named preset
+    ``memory_search_top_k``, and ``summary_search_top_k`` from 1 up to the
+    search candidate pool (``limits.top_k_max``; results of each kind a search
+    keeps from the top of the RRF order). A named preset
     must carry exactly its own chunk values and file top-k; the memory and
     summary limits are independent of presets.
     """
@@ -37,9 +38,9 @@ class FileIndexSettingsValuesSchema(BaseModel):
     chunk_unit: FileIndexUnit
     chunk_size: int = Field(ge=64, le=20_000)
     chunk_overlap: int = Field(ge=0, le=10_000)
-    file_search_top_k: int = Field(ge=1, le=30)
-    memory_search_top_k: int = Field(default=DEFAULT_MEMORY_TOP_K, ge=1, le=30)
-    summary_search_top_k: int = Field(default=DEFAULT_SUMMARY_TOP_K, ge=1, le=30)
+    file_search_top_k: int = Field(ge=1)
+    memory_search_top_k: int = Field(default=DEFAULT_MEMORY_TOP_K, ge=1)
+    summary_search_top_k: int = Field(default=DEFAULT_SUMMARY_TOP_K, ge=1)
 
     @model_validator(mode="after")
     def _valid_profile(self) -> Self:

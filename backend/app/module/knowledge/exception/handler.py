@@ -47,6 +47,7 @@ from app.module.knowledge.exception.domain_error import (
     PathNotFoundError,
     ProviderNotFoundError,
     ProviderNoticeNotFoundError,
+    SearchTopKAbovePoolError,
     SharedCopyTooLargeError,
     ShareLimitReachedError,
     ShareNotFoundError,
@@ -115,6 +116,7 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(VisionExtractionError, 502, "vision_extraction_failed")
     ExceptionRegistry.register(TooManyChunksError, 422, "too_many_chunks")
     ExceptionRegistry.register(InvalidQueryError, 422, "invalid_query")
+    ExceptionRegistry.register(SearchTopKAbovePoolError, 400, "invalid_request")
     ExceptionRegistry.register(InvalidChunkWindowError, 422, "invalid_chunk_window")
     ExceptionRegistry.register(InvalidTimelineRangeError, 422, "invalid_timeline_range")
     ExceptionRegistry.register(MemoryAlreadyDeprecatedError, 409, "memory_already_deprecated")

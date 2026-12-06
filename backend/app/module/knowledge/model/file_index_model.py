@@ -75,15 +75,15 @@ class FileIndexConfigModel(Base):
             name="chunk_overlap_range",
         ),
         CheckConstraint(
-            "file_search_top_k BETWEEN 1 AND 30",
+            "file_search_top_k >= 1",
             name="file_search_top_k_range",
         ),
         CheckConstraint(
-            "memory_search_top_k BETWEEN 1 AND 30",
+            "memory_search_top_k >= 1",
             name="memory_search_top_k_range",
         ),
         CheckConstraint(
-            "summary_search_top_k BETWEEN 1 AND 30",
+            "summary_search_top_k >= 1",
             name="summary_search_top_k_range",
         ),
     )
