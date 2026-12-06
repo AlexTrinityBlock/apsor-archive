@@ -196,10 +196,14 @@
 
 **嵌入模型是必需的。** 搜索先按语义召回，因此部署需要一个可用的嵌入器。请从两种方式中择一：
 
-- **内置的本地模型。** 可选的 `docker-compose.local-embedding.yml` 覆盖文件会通过 OpenVINO 在 CPU 上运行 `bekko-embedding-v1-a8m`（384 维），作为 Compose 网络上兼容 OpenAI 的 `embedding` 服务；不需要密钥，也不需要外部服务（见[配置](./configuration.md)）。
-- **外部的 OpenAI 兼容嵌入 API**，例如 `text-embedding-3-small`（1,536 维），在设置 -> 供应商 -> 嵌入中配置，或使用 `APSOR_EMBEDDING_*` 环境变量。
+- **内置的小型模型（默认）。** `docker-compose.yml` 会运行 `blink-multilingual-64M`（256 维，静态词元嵌入模型），
+  作为 Compose 网络上兼容 OpenAI 的 `embedding` 服务；不需要密钥，也不需要外部服务。可选的
+  `docker-compose.embedding-a8m.yml` 覆盖文件会换成更强的 `bekko-embedding-v1-a8m`（384 维，用 OpenVINO 在 CPU 上运行）；
+  见[配置](./configuration.md)。
+- **外部的 OpenAI 兼容嵌入 API**，例如 `text-embedding-3-small`（1,536 维），在设置 -> 供应商注册表 -> 嵌入中配置，
+  或写在 `.secrets/openai.env`，并用 `docker-compose.embedding-external.yml` 关闭本地服务。
 
-`APSOR_EMBEDDING_PROVIDER` 为 `hashing`（代码默认）、`openai`（任何 OpenAI 兼容的端点，包含本地模型）或 `none`；也可在设置页把选择存入数据库。**带符号特征哈希**嵌入器是确定性的、离线的、384 维，不需要密钥：每个词元（CJK 双字组、拉丁词、拉丁三字符序列）以 BLAKE2b 哈希到 384 个桶之一，摘要中的一个比特决定正负号，最后向量做 L2 归一化。它是词汇式而非语义式（`car` 与 `automobile` 是不同的词元），因此只是薄弱的默认值，**不建议使用**；设为 `none`，或任何无法生成查询向量的情况，搜索都不会返回任何结果。更换模型后，请在设置页执行 **重新嵌入整个文件库**（`POST /api/v1/settings/providers/embedding/reindex`）；在此之前，旧维度的行不会被计分，因此无法被搜索到。
+`APSOR_EMBEDDING_PROVIDER` 为 `hashing`（代码默认）、`openai`（任何 OpenAI 兼容的端点，包含内置模型）或 `none`；也可在设置页把选择存入数据库。**带符号特征哈希**嵌入器是确定性的、离线的、384 维，不需要密钥：每个词元（CJK 双字组、拉丁词、拉丁三字符序列）以 BLAKE2b 哈希到 384 个桶之一，摘要中的一个比特决定正负号，最后向量做 L2 归一化。它是词汇式而非语义式（`car` 与 `automobile` 是不同的词元），因此只是薄弱的默认值，**不建议使用**；设为 `none`，或任何无法生成查询向量的情况，搜索都不会返回任何结果。更换模型后，请在设置页执行 **重新嵌入整个文件库**（`POST /api/v1/settings/providers/embedding/reindex`）；在此之前，旧维度的行不会被计分，因此无法被搜索到。
 
 **存储。** `chunk.embedding` 是没有固定维度的 pgvector `vector`（float32），因此更换模型期间可以并存不同维度的行；召回时按 `vector_dims` 筛选。`chunk.embedding_half` 是由 `trg_chunk_embedding_halfvec` 触发器保持同步的 fp16 副本（以 2 的幂缩放；当向量大小超出安全范围时为 `NULL`）。应用绝不写入它。
 
@@ -282,6 +286,18 @@ flowchart LR
 |---|---|---|---|
 | 本地 `bekko-embedding-v1-a8m` | 60.7 | 59.2 | -1.4（[-4.5, +1.6]） |
 | OpenAI `text-embedding-3-small` | 63.7 | 62.0 | -1.7（[-3.7, +0.4]） |
+
+第二次评估（200 条真实查询、nDCG@10、相同流程）比较了默认的小型模型与更强的本地模型：
+
+| 设置 | nDCG@10 | 前 128 名的候选召回率 |
+|---|---|---|
+| 存储的 BM25 表（旧设计） | 63.2 | 未测量 |
+| `bekko-embedding-v1-a8m` | 63.1 | 92.3% |
+| `blink-multilingual-64M`（默认） | 58.6（比 a8m 低 4.4，95% 置信区间 [-7.0, -1.8]） | 88.9% |
+
+候选召回率统计直接相关的项目有多少进入前 128 名。用 RRF 融合对 a8m 比仅用 BM25 重新排序高 +2.6
+（置信区间 [+0.2, +5.1]），对 blink 则没有差异（-0.1），因为它的向量顺序几乎没有加分。实际上第一条结果的质量差不多，
+但当答案需要多份文件时，blink 会漏掉较多相关项目。这点重要时，请选 a8m 或外部 API。
 
 不经 BM25 重新排序的纯向量顺序明显较差（低 5.7 至 15 分），这就是保留内存中 BM25 的原因。代价是：语义召回漏掉的段落，无法靠精确的关键词命中救回来，而且嵌入模型成了必要条件。
 

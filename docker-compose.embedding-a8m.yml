@@ -1,0 +1,25 @@
+# Embedding option: the stronger local model bekko-embedding-v1-a8m (MIT license,
+# 384 dimensions) on the CPU with OpenVINO, instead of the default
+# blink-multilingual-64M. Better search ranking (about 4 nDCG@10 points in our
+# judged evaluation) for more memory (about 550-750 MB) and much slower
+# re-embedding.
+#
+# Turn it on in .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml
+# then `docker compose up -d --build`. An embedding provider chosen in Settings
+# still takes precedence. After switching models, root runs "Re-embed library"
+# once.
+services:
+  embedding:
+    build:
+      context: ./docker/embedding
+      dockerfile: Dockerfile.a8m
+    mem_limit: 1g
+
+  api:
+    environment: &a8m-embedding-env
+      APSOR_EMBEDDING_MODEL: bekko-embedding-v1-a8m
+      APSOR_EMBEDDING_DIMENSION: "384"
+
+  worker:
+    environment: *a8m-embedding-env

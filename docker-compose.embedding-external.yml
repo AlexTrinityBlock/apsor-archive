@@ -1,0 +1,27 @@
+# Embedding option: no local model. The `embedding` service is not started and
+# the APSOR_EMBEDDING_* defaults are removed, so you must configure an external
+# OpenAI-compatible embedding API yourself, either:
+#   - in Settings -> Provider registry -> Embedding (recommended; the key is
+#     stored encrypted in the database), or
+#   - in .secrets/openai.env with APSOR_EMBEDDING_PROVIDER, _BASE_URL, _MODEL,
+#     _DIMENSION, and _API_KEY (the file is mounted read-only).
+# Until one is configured, search returns nothing and uploads wait to be
+# embedded.
+#
+# Turn it on in .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-external.yml
+# then `docker compose up -d`. After switching models, root runs "Re-embed
+# library" once.
+services:
+  embedding:
+    profiles: ["local-embedding-off"]
+
+  api:
+    environment: &no-embedding-env
+      APSOR_EMBEDDING_PROVIDER: !reset null
+      APSOR_EMBEDDING_BASE_URL: !reset null
+      APSOR_EMBEDDING_MODEL: !reset null
+      APSOR_EMBEDDING_DIMENSION: !reset null
+
+  worker:
+    environment: *no-embedding-env

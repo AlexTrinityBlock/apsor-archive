@@ -106,15 +106,19 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 先用 `docker compose exec api apsor-archive show-initial-root-password` 显示第一个 root 密码，
 再打开 <http://localhost:8080>，以 `root` 登录并设置新密码，然后到**设置**里添加聊天用的 AI 供应商。
 
-**选择搜索如何理解“意思”。**搜索需要嵌入模型，二选一：
+**选择搜索如何理解“意思”。**搜索需要嵌入模型，而且默认就会运行一个，三选一：
 
-- **(a) 内置本地模型。**不需要密钥，数据不会离开你的机器。在 `.env` 中设置
-  `COMPOSE_FILE=docker-compose.yml:docker-compose.local-embedding.yml`
+- **默认：什么都不用做。**一个小型本地模型（blink-multilingual-64M，约 235 MiB 内存）
+  会随整套服务启动。不需要密钥，构建完成后不需要网络，数据不会离开你的机器。
+- **更强的本地模型。**在 `.env` 中设置
+  `COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml`
   （在家使用时再加上 `docker-compose.local.yml`），然后运行 `docker compose up -d --build`。
-- **(b) 外部嵌入 API。**任何兼容 OpenAI 的 API 都可以，例如 OpenAI `text-embedding-3-small`。
-  以 root 身份在**设置 → 供应商注册表 → 嵌入**中添加，或在 `.env` 中设置 `APSOR_EMBEDDING_*` 变量。
+  它占用约 550-750 MB 内存，在我们的 200 条查询测试中 nDCG@10 高约 4 分。
+- **外部 API。**在 `COMPOSE_FILE` 中加入 `docker-compose.embedding-external.yml` 以关闭本地模型，
+  再以 root 身份在**设置 → 供应商注册表 → 嵌入**中添加任何兼容 OpenAI 的嵌入 API
+  （或写在 `.secrets/openai.env`）。
 
-无论哪一种，更换后都要运行一次**重新嵌入文件库**。详见
+在设置中选定的供应商始终优先。更换模型后，请运行一次**重新嵌入文件库**。详见
 [选择嵌入模型](docs/zh-CN/configuration.md#选择嵌入模型)。
 
 **安全地放上互联网：**在设置向导中粘贴 Cloudflare Tunnel 令牌，然后执行 `docker compose up -d --build`。
@@ -131,7 +135,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 | `APSOR_PUBLIC_HOST` | 大家在浏览器里输入的网址 | 由设置向导询问 |
 | `APSOR_STORAGE_BACKEND` | 原始文件存放在哪里：内置 RustFS、Cloudflare R2、任何 S3，或本地磁盘 | `auto`（新安装为 RustFS） |
 | AI 供应商 | 对话模型（DeepSeek、Claude、任何兼容 OpenAI 的 API） | 在**设置**页面配置，不写在文件里 |
-| 嵌入模型 | 搜索如何理解“意思”：内置本地模型或外部 API | 二选一，见[快速开始](#快速开始) |
+| 嵌入模型 | 搜索如何理解“意思”：默认内置本地模型、更强的本地模型，或外部 API | 开箱即用，见[快速开始](#快速开始) |
 | 伙伴 | 选哪位图书馆员、多大、多透明 | 每个人在**伙伴**页面自己设置 |
 
 其他配置请见 [docs/zh-CN/configuration.md](docs/zh-CN/configuration.md)。
@@ -158,17 +162,16 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 <summary><b>它使用哪些 AI 模型？</b></summary>
 
 你添加的那些：对话可以用 DeepSeek、Anthropic Claude 或任何兼容 OpenAI 的端点；
-搜索另外需要嵌入模型：使用内置本地嵌入模型，或任何兼容 OpenAI 的嵌入 API，二者择一。
+搜索另外需要嵌入模型：默认的本地模型、更强的本地模型，或任何兼容 OpenAI 的嵌入 API。
 每个账号都可以指派自己的聊天模型。
 </details>
 
 <details>
 <summary><b>不付费给 API，也能按“意思”搜索吗？</b></summary>
 
-可以。在 `.env` 的 `COMPOSE_FILE` 中加入 `docker-compose.local-embedding.yml`，
-就能使用内置的本地嵌入模型。它在你的 CPU 上运行，占用约 550 MB 内存，
-不需要密钥，也不会把数据发送出去。在我们的测试中，搜索效果与 OpenAI 的小型嵌入模型
-一样好。不用它的话，就改为配置外部嵌入 API。详见
+可以。默认的服务已经内置一个小型本地嵌入模型（blink-multilingual-64M）。
+它在你的 CPU 上运行，占用约 235 MiB 内存，不需要密钥，也不会把数据发送出去。
+想要更好的召回，可在 `.env` 的 `COMPOSE_FILE` 中加入 `docker-compose.embedding-a8m.yml`。详见
 [选择嵌入模型](docs/zh-CN/configuration.md#选择嵌入模型)。
 </details>
 
