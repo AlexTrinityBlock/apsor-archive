@@ -29,6 +29,8 @@ dependencies = [
     # dependency. Starlette's TestClient also prefers it over plain httpx,
     # which the test configuration requires.
     "httpx2>=2.13.1",
+    # IDNA 2008 / UTS #46 host mapping for the shared address policy.
+    "idna>=3.20",
     # Official MCP Python SDK: the MCP Library's protocol client.
     "limits>=5",
     "mcp>=2.3.0",

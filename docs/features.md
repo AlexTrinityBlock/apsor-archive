@@ -1291,8 +1291,9 @@ and WebSocket servers.
   reach the model. Each account may make 30 calls a minute; calls time out
   after 60 seconds and replies are capped at 4 MiB.
 - **Network rules.** Servers must use https. Every connection resolves the host
-  once and refuses loopback, private, link-local, carrier-grade NAT, cloud
-  metadata, and IPv4-mapped, NAT64, or 6to4 forms of those addresses, then
+  once and refuses loopback, private, link-local, site-local, carrier-grade
+  NAT, cloud metadata, and IPv4-mapped, NAT64, 6to4, or Teredo forms of those
+  addresses, then
   connects only to the checked address while TLS still verifies the host name.
   Redirects are never followed. Root can allow home-network hosts or private
   networks (for example `homeassistant.lan` or `192.168.1.0/24`) in

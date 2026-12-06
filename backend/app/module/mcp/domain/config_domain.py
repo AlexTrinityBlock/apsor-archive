@@ -14,12 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 from urllib.parse import SplitResult, urlsplit, urlunsplit
 
-from app.module.mcp.domain.address_domain import (
-    is_blocked_hostname,
-    looks_like_legacy_ipv4,
-    normalize_host,
-    parse_ip,
-)
+from app.module.mcp.domain.address_domain import is_refused_host
 from app.module.mcp.exception.domain_error import (
     McpBlockedAddressError,
     McpHeaderInvalidError,
@@ -29,6 +24,7 @@ from app.module.mcp.exception.domain_error import (
     McpTransportUnsupportedError,
     McpUrlInvalidError,
 )
+from app.shared.net.address_policy import canonical_host
 
 CONFIG_MAX_CHARS = 65_536
 URL_MAX_CHARS = 2_048
@@ -293,10 +289,13 @@ def validate_url(raw: str) -> tuple[str, SplitResult]:
         raise McpUrlInvalidError("The server URL must start with https://.")
     if parts.username is not None or parts.password is not None:
         raise McpUrlInvalidError("The server URL must not contain a user name or password.")
-    host = normalize_host(parts.hostname or "")
+    try:
+        host = canonical_host(parts.hostname or "")
+    except ValueError as exc:
+        raise McpUrlInvalidError("The server URL host is not a valid address or name.") from exc
     if not host:
         raise McpUrlInvalidError("The server URL must include a host name.")
-    if is_blocked_hostname(host) or (parse_ip(host) is None and looks_like_legacy_ipv4(host)):
+    if is_refused_host(host):
         raise McpBlockedAddressError()
     if port is not None and port == (443 if scheme == "https" else 80):
         port = None

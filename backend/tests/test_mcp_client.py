@@ -3,8 +3,9 @@
 The official MCP SDK speaks the protocol; these tests drive it through the
 guarded httpx2 client. Both protocol eras, JSON and SSE replies, pagination,
 auth failure, refused redirects (even same-origin ones the SDK would follow),
-blocked addresses (including DNS answers that point at private, IPv4-mapped,
-or NAT64 addresses), the size cap, timeouts, and tool calls.
+blocked addresses (including DNS answers that point at private, site-local,
+or IPv4-mapped, NAT64, 6to4, or Teredo-wrapped private addresses), the size
+cap, timeouts, and tool calls.
 """
 
 import asyncio
@@ -35,6 +36,7 @@ from app.module.mcp.exception.domain_error import (
     McpTooLargeError,
     McpToolsUnsupportedError,
     McpUnreachableError,
+    McpUrlInvalidError,
 )
 from tests.mcp_fake import FakeMcpServer, tool
 
@@ -190,6 +192,13 @@ def test_timeout() -> None:
         "::ffff:127.0.0.1",  # IPv4-mapped IPv6
         "64:ff9b::7f00:1",  # NAT64 of 127.0.0.1
         "2002:7f00:1::",  # 6to4 of 127.0.0.1
+        "fec0::1",  # deprecated IPv6 site-local
+        "64:ff9b::a00:1",  # NAT64 of 10.0.0.1
+        "64:ff9b:1::c0a8:105",  # local-use NAT64 (RFC 8215) of 192.168.1.5
+        "2002:c0a8:105::",  # 6to4 of 192.168.1.5
+        "2001:0:4136:e378:8000:63bf:3f57:fefa",  # Teredo, client 192.168.1.5
+        "2001:0:4136:e378:8000:63bf:80ff:fffe",  # Teredo, client 127.0.0.1
+        "2002:808:808::",  # 6to4 is never public, even around a public IPv4
     ],
 )
 def test_dns_answers_to_private_addresses_are_blocked(address: str) -> None:
@@ -213,6 +222,16 @@ def test_ip_literal_urls_are_checked_without_dns() -> None:
     server = FakeMcpServer()
     with pytest.raises(McpBlockedAddressError):
         asyncio.run(server.client().probe(endpoint("https://10.0.0.8/mcp")))
+
+
+@pytest.mark.parametrize("url", ["https://１２７.０.０.１/mcp", "https://[::1/mcp"])
+def test_unparseable_urls_map_to_url_invalid(url: str) -> None:
+    # A row saved before hosts were canonicalised must fail cleanly, never
+    # with a raw httpx.InvalidURL.
+    server = FakeMcpServer()
+    with pytest.raises(McpUrlInvalidError):
+        asyncio.run(server.client().probe(endpoint(url)))
+    assert server.requests == []
 
 
 def test_plain_http_needs_the_lan_allowlist() -> None:
@@ -243,6 +262,47 @@ def test_lan_allowlist_opens_private_addresses_and_http() -> None:
                     endpoint("http://homeassistant.lan/mcp", lan_patterns=by_name)
                 )
             )
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "fec0::1",
+        "64:ff9b::c0a8:114",
+        "2001:0:4136:e378:8000:63bf:3f57:feeb",  # Teredo, client 192.168.1.20
+    ],
+)
+def test_lan_allowlisted_name_still_reaches_wrapped_private_addresses(address: str) -> None:
+    server = FakeMcpServer()
+    by_name = (parse_lan_pattern("homeassistant.lan"),)
+    result = asyncio.run(
+        server.client((ipaddress.ip_address(address),)).probe(
+            endpoint("http://homeassistant.lan:8123/mcp", lan_patterns=by_name)
+        )
+    )
+    assert result.tools.tools
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "::ffff:127.0.0.1",
+        "64:ff9b::7f00:1",
+        "2002:7f00:1::",
+        "2001:0:4136:e378:8000:63bf:80ff:fffe",  # Teredo, client 127.0.0.1
+        "64:ff9b::a9fe:a9fe",  # NAT64 of 169.254.169.254
+    ],
+)
+def test_lan_allowlisted_name_never_reaches_wrapped_loopback(address: str) -> None:
+    server = FakeMcpServer()
+    by_name = (parse_lan_pattern("homeassistant.lan"),)
+    with pytest.raises(McpBlockedAddressError):
+        asyncio.run(
+            server.client((ipaddress.ip_address(address),)).probe(
+                endpoint("http://homeassistant.lan/mcp", lan_patterns=by_name)
+            )
+        )
+    assert server.requests == []
 
 
 def test_lan_patterns_refuse_unusable_entries() -> None:
@@ -284,6 +344,21 @@ def test_tool_call_parts(era: str) -> None:
     else:
         assert methods == ["initialize", "notifications/initialized", "tools/list", "tools/call"]
         assert server.deleted == 1
+
+
+def test_invalid_a_label_host_is_refused_cleanly() -> None:
+    # An xn-- label that is not a valid A-label is refused by vetting as an
+    # invalid URL before any request, never as a raw idna.IDNAError.
+    server = FakeMcpServer()
+    with pytest.raises(McpUrlInvalidError):
+        asyncio.run(server.client().probe(endpoint("https://xn--zz.example/mcp")))
+    assert server.requests == []
+
+
+def test_log_host_uses_the_ascii_raw_host() -> None:
+    assert http_client._log_host("https://xn--zz.example/mcp") == "xn--zz.example"
+    assert http_client._log_host("https://xn--fa-hia.example/mcp") == "xn--fa-hia.example"
+    assert http_client._log_host("https://１２７.０.０.１/mcp") == "?"
 
 
 def test_modern_header_params_and_non_ascii_names() -> None:

@@ -203,7 +203,7 @@ class _GuardedTransport(httpx2.AsyncBaseTransport):
         status = response.status_code
         logger.info(
             "mcp http host=%s method=%s status=%d duration_ms=%d",
-            request.url.host,
+            _log_host(request.url),
             request.method,
             status,
             int((time.monotonic() - started) * 1000),
@@ -287,6 +287,19 @@ def _is_tls_failure(exc: BaseException) -> bool:
     return False
 
 
+def _log_host(url: str | httpx2.URL) -> str:
+    """The ASCII host for a log line, never raising.
+
+    ``raw_host`` is the ASCII name httpx2 connects with; ``URL.host`` decodes
+    ``xn--`` labels, which the idna package refuses for an invalid A-label.
+    """
+    try:
+        parsed = url if isinstance(url, httpx2.URL) else httpx2.URL(url)
+    except httpx2.InvalidURL:
+        return "?"
+    return parsed.raw_host.decode("ascii", "replace")
+
+
 def _map_transport_error(exc: Exception) -> McpError:
     if isinstance(exc, httpx2.TimeoutException):
         return McpTimeoutError()
@@ -333,7 +346,10 @@ def _domain_error(exc: Exception, guard: _Guard) -> McpError:
     for leaf in leaves:
         if isinstance(leaf, TimeoutError):
             return McpTimeoutError()
-        if isinstance(leaf, httpx2.HTTPError):
+        # InvalidURL is not an HTTPError: a URL httpx2 cannot parse (for
+        # example a row saved before hosts were canonicalised) is an invalid
+        # URL, never a raw exception.
+        if isinstance(leaf, httpx2.HTTPError | httpx2.InvalidURL):
             return _map_transport_error(leaf)
         if isinstance(leaf, MCPError):
             return _mcp_error(leaf, guard)
@@ -443,7 +459,7 @@ class McpHttpClient:
         result = await self._run(endpoint, "auto", timeout_seconds, action)
         logger.info(
             "mcp probe host=%s era=%s version=%s tools=%d duration_ms=%d",
-            httpx2.URL(endpoint.url).host,
+            _log_host(endpoint.url),
             result.discovery.era,
             result.discovery.protocol_version,
             len(result.tools.tools),
@@ -476,7 +492,7 @@ class McpHttpClient:
         result = await self._run(endpoint, mode, timeout, action)
         logger.info(
             "mcp call host=%s era=%s is_error=%s parts=%d duration_ms=%d",
-            httpx2.URL(endpoint.url).host,
+            _log_host(endpoint.url),
             request.era,
             result.is_error,
             len(result.parts),
@@ -522,7 +538,7 @@ class McpHttpClient:
             # closing must never turn its answer into a retryable error.
             logger.info(
                 "mcp session close failed host=%s error=%s",
-                httpx2.URL(endpoint.url).host,
+                _log_host(endpoint.url),
                 type(exc).__name__,
             )
         if outcome:
