@@ -28,7 +28,6 @@ from sqlalchemy.orm import defer
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Select
 
-from app.module.knowledge.domain.grep_domain import LIKE_ESCAPE, escape_like
 from app.module.knowledge.domain.vector_recall_domain import (
     VectorQuery,
     prepare_query,
@@ -517,8 +516,9 @@ class ChunkRepository:
     ) -> list[ChunkModel]:
         """Return one source's chunks containing any of ``needles``.
 
-        Each needle is a literal, case-insensitive substring: ``%``, ``_``, and
-        the escape character are escaped, and every pattern is a bound
+        Each needle is a literal, case-insensitive substring: SQLAlchemy's
+        ``icontains(..., autoescape=True)`` escapes ``%``, ``_``, and the escape
+        character, and every pattern is a bound
         parameter of one ``ILIKE ... OR ILIKE ...`` predicate, so a model can
         neither inject SQL nor turn a term into a wildcard. The
         ``(user_id, source_kind, source_id)`` index narrows the scan to one
@@ -528,10 +528,7 @@ class ChunkRepository:
         if not needles:
             return []
         matches = or_(
-            *(
-                ChunkModel.content.ilike("%" + escape_like(needle) + "%", escape=LIKE_ESCAPE)
-                for needle in needles
-            )
+            *(ChunkModel.content.icontains(needle, autoescape=True) for needle in needles)
         )
         statement = (
             select(ChunkModel)
@@ -738,9 +735,7 @@ class ChunkRepository:
             .order_by(ChunkModel.id)
             .limit(scan_limit)
         )
-        return await self._vector_results(
-            self._ranked_vector_scores(scan, query, limit)
-        )
+        return await self._vector_results(self._ranked_vector_scores(scan, query, limit))
 
     async def _vector_results(self, statement: Select[int, str, float]) -> list[VectorCandidate]:
         rows = await self.session.execute(statement)

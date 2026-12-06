@@ -21,15 +21,13 @@ from app.module.agent.domain.history_domain import (
     HISTORY_MESSAGE_KINDS,
 )
 from app.module.agent.model.agent_model import AgentConversationModel, AgentEntryModel
-from app.shared.text_grep import LIKE_ESCAPE, like_pattern
 
 # The provider-facing text of a user or assistant message, as
 # ``entry_message_text`` reads it: a string ``content``, or the ``text`` of
 # each text part (a part with no ``type`` or ``type: "text"``). Tool calls,
 # tool-call arguments, image parts, and UI-only ``data`` are never searched.
 _STRING_CONTENT_PATH = (
-    '$[*] ? (@."role" == "user" || @."role" == "assistant")'
-    '."content" ? (@.type() == "string")'
+    '$[*] ? (@."role" == "user" || @."role" == "assistant")."content" ? (@.type() == "string")'
 )
 _PART_TEXT_PATH = (
     '$[*] ? (@."role" == "user" || @."role" == "assistant")'
@@ -268,8 +266,9 @@ class AgentHistoryRepository:
     ) -> list[tuple[AgentEntryModel, AgentConversationModel]]:
         """Return the newest live messages whose text contains any of ``needles``.
 
-        Each needle is a literal, case-insensitive substring: ``%``, ``_``, and
-        the escape character are escaped, and every pattern is a bound
+        Each needle is a literal, case-insensitive substring: SQLAlchemy's
+        ``icontains(..., autoescape=True)`` escapes ``%``, ``_``, and the escape
+        character, and every pattern is a bound
         parameter of one ``ILIKE ... OR ILIKE ...`` predicate over the message
         text extracted from the immutable ``model`` JSON, so a model can
         neither inject SQL nor turn a term into a wildcard. Only user and
@@ -306,9 +305,7 @@ class AgentHistoryRepository:
                 )
             )
         ).table_valued("value")
-        matches = or_(
-            *(texts.c.value.ilike(like_pattern(needle), escape=LIKE_ESCAPE) for needle in needles)
-        )
+        matches = or_(*(texts.c.value.icontains(needle, autoescape=True) for needle in needles))
         filters = [
             AgentEntryModel.user_id == self.user_id,
             AgentEntryModel.kind.in_(HISTORY_INDEXED_KINDS),

@@ -119,7 +119,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 |---|---|---|---|
 | `path` | string | 否 | `"/"`（檔案庫根目錄）；1 至 1024 個字元 |
 | `path_depth` | integer | 否 | 2；1 至 10（1 只列出直接子項） |
-| `fuzzy_search` | string | 否 | 最多 128 個字元；要在 `path` 之下比對的部分檔案路徑或名稱。此模式不列出資料夾。 |
+| `fuzzy_search` | string | 否 | 最多 128 個字元；要在 `path` 之下比對的部分檔案路徑或名稱；`%` 與 `_` 依字面比對。此模式不列出資料夾。 |
 
 **結果。** `<path value="/Garden">`，其下有 `<directory ref="folder:3 /Garden/2024" name depth />` 與 `<file ref="file:10 /Garden/notes.md" name total_chunks size_bytes />` 子元素，各最多 100 個。
 

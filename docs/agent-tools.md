@@ -120,7 +120,7 @@ Other errors are named after the domain failure in snake case (for example `file
 |---|---|---|---|
 | `path` | string | no | `"/"` (the library root); 1 to 1024 characters |
 | `path_depth` | integer | no | 2; 1 to 10 (1 lists direct children) |
-| `fuzzy_search` | string | no | up to 128 characters; part of a file path or name to match under `path`. Folders are not listed in this mode. |
+| `fuzzy_search` | string | no | up to 128 characters; part of a file path or name to match under `path`; `%` and `_` match literally. Folders are not listed in this mode. |
 
 **Result.** `<path value="/Garden">` with `<directory ref="folder:3 /Garden/2024" name depth />` and `<file ref="file:10 /Garden/notes.md" name total_chunks size_bytes />` children, at most 100 of each.
 

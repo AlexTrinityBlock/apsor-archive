@@ -77,19 +77,18 @@ class UserRepository:
     ) -> tuple[list[AppUserModel], int]:
         """Active accounts whose username or display name contains ``query``.
 
-        ``query`` is matched literally: ``%``, ``_``, and ``\\`` are escaped so
+        ``query`` is matched literally (SQLAlchemy ``icontains`` with
+        ``autoescape=True`` escapes ``%``, ``_``, and the escape character), so
         a search cannot become a wildcard enumeration. Exact and prefix
         username matches sort first.
         """
-        escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        pattern = f"%{escaped}%"
         lowered = query.lower()
         conditions = (
             AppUserModel.is_active.is_(True),
             AppUserModel.id != exclude_user_id,
             or_(
-                AppUserModel.username.ilike(pattern, escape="\\"),
-                AppUserModel.display_name.ilike(pattern, escape="\\"),
+                AppUserModel.username.icontains(query, autoescape=True),
+                AppUserModel.display_name.icontains(query, autoescape=True),
             ),
         )
         total = int(

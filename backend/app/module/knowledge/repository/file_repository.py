@@ -217,7 +217,7 @@ class FileRepository:
                 FileModel.deleted_at.is_(None),
                 FileModel.raw_file_path.startswith(scoped_prefix, autoescape=True),
                 or_(
-                    FileModel.raw_file_path.ilike(f"%{query}%"),
+                    FileModel.raw_file_path.icontains(query, autoescape=True),
                     func.similarity(FileModel.raw_file_path, query) > 0.12,
                 ),
             )

@@ -197,9 +197,9 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
   (at most 200 characters). Space-separated terms are OR'd, a double-quoted
   phrase stays one term, duplicates and terms shorter than two characters are
   dropped, and at most eight terms are kept. Each term is a literal,
-  case-insensitive substring (`%`, `_`, and `\` are escaped and every pattern
-  is a bound parameter of one `ILIKE ... OR ILIKE ...` query, so nothing is a
-  wildcard), scoped to the file id under the owner's row-level security. It
+  case-insensitive substring (SQLAlchemy's `icontains(..., autoescape=True)`
+  escapes `%`, `_`, and the escape character, and every pattern is a bound
+  parameter of one `ILIKE ... OR ILIKE ...` query, so nothing is a wildcard), scoped to the file id under the owner's row-level security. It
   lists at most 20 matching chunks in chunk order, each with its chunk number,
   the terms that hit, a match count, and a snippet around the first hit, plus
   `has_more` when more chunks match. The model cites a match as
@@ -344,7 +344,7 @@ follows the same rules: space-separated terms are OR'd, a double-quoted phrase
 stays one term, duplicates and terms shorter than two characters are dropped,
 at most eight terms are kept, and each term is a literal, case-insensitive
 substring matched by one parameterised `ILIKE ... OR ILIKE ...` query with
-`%`, `_`, and `\` escaped. It searches the text of the account's own user and
+`%`, `_`, and the escape character escaped by SQLAlchemy's `autoescape`. It searches the text of the account's own user and
 assistant messages (never tool calls, tool results, page context, system
 prompts, or image parts) in conversations that are not deleted, leaving out
 the conversation that is asking, under the owner's row-level security. It

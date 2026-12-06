@@ -119,7 +119,7 @@
 |---|---|---|---|
 | `path` | string | 否 | `"/"`（文件库根目录）；1 至 1024 个字符 |
 | `path_depth` | integer | 否 | 2；1 至 10（1 只列出直接子项） |
-| `fuzzy_search` | string | 否 | 最多 128 个字符；要在 `path` 之下匹配的部分文件路径或名称。此模式不列出文件夹。 |
+| `fuzzy_search` | string | 否 | 最多 128 个字符；要在 `path` 之下匹配的部分文件路径或名称；`%` 与 `_` 按字面匹配。此模式不列出文件夹。 |
 
 **结果。** `<path value="/Garden">`，其下有 `<directory ref="folder:3 /Garden/2024" name depth />` 与 `<file ref="file:10 /Garden/notes.md" name total_chunks size_bytes />` 子元素，各最多 100 个。
 
