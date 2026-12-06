@@ -256,7 +256,8 @@ recommended one marked, and an unrecognised model gets a free-text field with
 suggestions. A save with a value the recognised model does not document is
 rejected with `422 invalid_provider_config`. Leaving the effort empty omits the
 field, so the provider applies its own default; on a DeepSeek endpoint the
-client then turns thinking off.
+client then turns thinking off (it sends DeepSeek's
+`thinking: {"type": "disabled"}` through the SDK's `extra_body`).
 
 | Provider kind | Models | Efforts | Provider default |
 | --- | --- | --- | --- |
@@ -334,6 +335,19 @@ rejects a bad model with 404 and a bad key with 401. Everything else switches:
 - any non-2xx status, including 3xx, 400, 401, 403, 404, 408, 409, 429, and
   every 5xx;
 - a malformed, empty, or truncated response.
+
+DeepSeek and every OpenAI-compatible endpoint (chat, document vision, and
+embeddings) are called through the official
+[`openai` Python SDK](https://github.com/openai/openai-python), the same way
+DeepSeek's own API documentation does: `AsyncOpenAI` with the endpoint's
+`base_url` and key. The SDK's automatic retries are off (`max_retries=0`) so the
+switch stays immediate, and redirects are not followed. Its exceptions map onto
+the list above: `APITimeoutError` and `APIConnectionError` are the timeout and
+transport cases, `APIStatusError` is any non-2xx status, and a 2xx body the SDK
+cannot read as a completion is malformed, as is a stream line that is not JSON
+or an `error` object inside a stream. A response whose `finish_reason` is
+`length` with no answer is the output-limit error, and a status whose message
+names the context length is the context-window error.
 
 Two exceptions are deliberate. A context-window or output-limit error never
 switches, because the agent recovers from those itself (see **One context

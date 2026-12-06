@@ -215,7 +215,8 @@ blink 會漏掉較多相關項目。完整數字請見[分塊與檢索](./chunks
 列出其值的下拉選單，並標示建議值；不認得的模型則得到附有建議的自由文字
 欄位。若儲存的值不在認得模型的文件所列範圍內，會以
 `422 invalid_provider_config` 拒絕。力度留空會省略該欄位，由供應商套用
-自己的預設值；在 DeepSeek 端點上，用戶端此時會關閉思考。
+自己的預設值；在 DeepSeek 端點上，用戶端此時會關閉思考（透過 SDK 的
+`extra_body` 送出 DeepSeek 的 `thinking: {"type": "disabled"}`）。
 
 | 供應商種類 | 模型 | 力度 | 供應商預設值 |
 | --- | --- | --- | --- |
@@ -285,6 +286,16 @@ Anthropic `/v1/messages` 回傳相同的兩種內容類型，錯誤模型回傳 
 - 任何非 2xx 狀態碼，包括 3xx、400、401、403、404、408、409、429 與所有
   5xx；
 - 格式錯誤、空白或被截斷的回應。
+
+DeepSeek 與所有 OpenAI 相容端點（聊天、文件視覺與嵌入）都透過官方的
+[`openai` Python SDK](https://github.com/openai/openai-python) 呼叫，方式與
+DeepSeek 自己的 API 文件相同：以端點的 `base_url` 與金鑰建立 `AsyncOpenAI`。
+SDK 的自動重試已關閉（`max_retries=0`），讓切換保持立即，也不會跟隨重新導向。
+它的例外對應到上面的清單：`APITimeoutError` 與 `APIConnectionError` 是逾時與
+傳輸錯誤，`APIStatusError` 是任何非 2xx 狀態碼；SDK 無法讀成回應的 2xx 本文
+屬於格式錯誤，串流中不是 JSON 的一行或串流內的 `error` 物件也是。
+`finish_reason` 為 `length` 且沒有答案的回應是輸出上限錯誤，訊息指出脈絡長度
+的狀態碼則是脈絡視窗錯誤。
 
 有兩個刻意的例外。脈絡視窗或輸出上限錯誤永不切換，因為代理會自行復原
 （見下文 **單一脈絡上限與復原**）。而一旦任何串流文字或推理已抵達讀者，之後

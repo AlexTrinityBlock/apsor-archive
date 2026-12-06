@@ -137,7 +137,11 @@ never on a context-window or output-limit error. An unusable primary with a
 usable backup is served by the backup alone. Non-streaming calls also have a
 total deadline of five times the provider timeout, and a stream that sends only
 keep-alives or pings for longer than the provider timeout fails
-(`app/infrastructure/ai/http_deadline.py`). An inherited auxiliary slot runs
+(`app/infrastructure/ai/http_deadline.py`). DeepSeek and OpenAI-compatible
+calls (chat, vision, embeddings) go through the official `openai` SDK
+(`app/infrastructure/ai/openai_sdk.py`) with `max_retries=0`; the SDK's
+`APITimeoutError`, `APIConnectionError`, and `APIStatusError` are the
+timeout, transport, and non-2xx triggers above. An inherited auxiliary slot runs
 with the primary endpoint's effort; to run background work at a lower effort,
 create a second endpoint with that effort and assign it as the auxiliary. A new
 account is assigned the lowest active non-`none` chat endpoint as its primary at

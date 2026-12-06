@@ -7,10 +7,10 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from app.infrastructure.ai import deepseek_client as deepseek_client_module
 from app.infrastructure.ai.deepseek_client import (
     DeepSeekClient,
     _bounded_argument_detail,
@@ -30,6 +30,7 @@ from app.module.knowledge.exception.domain_error import (
     AiContextWindowError,
     AiProviderError,
 )
+from tests.openai_transport import install_openai_transport
 
 
 class TransientChatGenerator(FakeChatGenerator):
@@ -222,20 +223,22 @@ def test_provider_http_error_classification_and_safe_logging(
 
 
 class _FakeResponse:
-    """Minimal httpx non-streaming response for one scripted reply."""
+    """One scripted non-streaming JSON reply."""
 
     def __init__(self, status_code: int, payload: dict[str, Any]) -> None:
         self.status_code = status_code
-        self._payload = payload
-        self.headers: dict[str, str] = {}
         self.content = json.dumps(payload).encode("utf-8")
 
-    def json(self) -> dict[str, Any]:
-        return self._payload
+    def to_httpx2(self) -> httpx2.Response:
+        return httpx2.Response(
+            self.status_code,
+            headers={"content-type": "application/json"},
+            content=self.content,
+        )
 
 
 class _FakeStreamResponse:
-    """Minimal streaming response; errors expose a body, success yields SSE lines."""
+    """One scripted streaming reply; errors carry a body, success SSE lines."""
 
     def __init__(
         self,
@@ -248,70 +251,15 @@ class _FakeStreamResponse:
         self.status_code = status_code
         self._body = body
         self._lines = lines
-        self.headers = {"content-type": content_type}
+        self._content_type = content_type
 
-    async def aread(self) -> bytes:
-        return self._body
-
-    async def aiter_lines(self) -> Any:
-        for line in self._lines:
-            yield line
-
-
-class _FakeStreamContext:
-    def __init__(self, response: _FakeStreamResponse) -> None:
-        self._response = response
-
-    async def __aenter__(self) -> _FakeStreamResponse:
-        return self._response
-
-    async def __aexit__(self, *exc: object) -> bool:
-        return False
-
-
-class _FakeAsyncClient:
-    """Return scripted responses and record every JSON payload sent."""
-
-    def __init__(
-        self,
-        responses: list[_FakeResponse | _FakeStreamResponse],
-        requests: list[dict[str, Any]],
-    ) -> None:
-        self._responses = responses
-        self._requests = requests
-
-    async def __aenter__(self) -> "_FakeAsyncClient":
-        return self
-
-    async def __aexit__(self, *exc: object) -> bool:
-        return False
-
-    async def post(
-        self,
-        url: str,
-        *,
-        headers: dict[str, str],
-        json: dict[str, Any],
-    ) -> _FakeResponse:
-        del url, headers
-        self._requests.append(dict(json))
-        response = self._responses.pop(0)
-        assert isinstance(response, _FakeResponse)
-        return response
-
-    def stream(
-        self,
-        method: str,
-        url: str,
-        *,
-        headers: dict[str, str],
-        json: dict[str, Any],
-    ) -> _FakeStreamContext:
-        del method, url, headers
-        self._requests.append(dict(json))
-        response = self._responses.pop(0)
-        assert isinstance(response, _FakeStreamResponse)
-        return _FakeStreamContext(response)
+    def to_httpx2(self) -> httpx2.Response:
+        content = self._body + "".join(f"{line}\n\n" for line in self._lines).encode()
+        return httpx2.Response(
+            self.status_code,
+            headers={"content-type": self._content_type},
+            content=content,
+        )
 
 
 def _chat_client(*, chat_max_tokens: int) -> DeepSeekClient:
@@ -345,11 +293,13 @@ def _install_fake_client(
     responses: list[_FakeResponse | _FakeStreamResponse],
     requests: list[dict[str, Any]],
 ) -> None:
-    monkeypatch.setattr(
-        deepseek_client_module.httpx,
-        "AsyncClient",
-        lambda **kwargs: _FakeAsyncClient(responses, requests),
-    )
+    """Answer each SDK request with the next scripted reply; record its JSON."""
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(json.loads(request.content))
+        return responses.pop(0).to_httpx2()
+
+    install_openai_transport(monkeypatch, handler)
 
 
 def test_chat_400_max_tokens_retries_once_without_the_cap(

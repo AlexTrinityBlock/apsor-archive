@@ -14,6 +14,11 @@ def configure_logging(*, debug: bool) -> None:
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
+    # The OpenAI SDK's transport and its own debug log, which would record
+    # request options (prompts) when the process runs at DEBUG.
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
+    logging.getLogger("httpcore2").setLevel(logging.WARNING)
+    logging.getLogger("openai").setLevel(logging.WARNING)
     _reenable_application_loggers()
     logging.getLogger(__name__).info(
         "logging configured level=%s debug=%s format=text",
