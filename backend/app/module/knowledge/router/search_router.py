@@ -12,7 +12,7 @@ router = APIRouter(prefix="/search", tags=["search"])
 @router.get("", response_model=SearchResponseSchema, operation_id="searchKnowledge")
 async def search_knowledge(
     query: str = Query(min_length=1, max_length=200),
-    result_number: int = Query(default=2, ge=1, le=20),
+    result_number: int = Query(default=2, ge=1),
     include_history: bool = False,
     search_service: SearchService = Depends(get_search_service),
 ) -> SearchResponseSchema:

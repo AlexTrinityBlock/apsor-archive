@@ -377,7 +377,8 @@ them searchable again.
   image bytes, the copied request log, or fallback summaries. A soft-deleted
   conversation's windows are marked non-current.
 - **Search.** `search_knowledge` returns up to 16 history windows (vector recall
-  of 256, in-memory BM25, reciprocal rank fusion, with no similarity gate), each as `<history_message id="...">`.
+  of the shared candidate pool, 256 by default, in-memory BM25, reciprocal rank fusion, with no similarity gate), each as `<history_message id="...">`;
+  an explicit `result_number` caps them like every other kind.
 - **Reads.** The read-only `history_message` tool opens one entry in full (with
   a few neighbours), or finds literal text across entries with `grep`. A
   `[history:id]` citation can be opened in the interface.

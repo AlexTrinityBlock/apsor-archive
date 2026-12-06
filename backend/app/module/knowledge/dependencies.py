@@ -1610,9 +1610,12 @@ async def get_shared_with_me_service(
 
 def get_file_index_settings_service(
     session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_app_settings),
 ) -> FileIndexSettingsService:
     """Read (any account) or write (root, enforced by RLS and the router)."""
-    return FileIndexSettingsService(FileIndexConfigRepository(session))
+    return FileIndexSettingsService(
+        FileIndexConfigRepository(session), pool_size=settings.search_candidate_limit
+    )
 
 
 async def get_file_index_rebuild_service(

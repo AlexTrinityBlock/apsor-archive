@@ -179,7 +179,7 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
 文字、已存储原始文件、路径列表和搜索结果；其 R2 用例使用假客户端
 演练适配器，并在无网络访问的情况下检查缺失对象的转换。
 
-最新的迁移是 `c5f2a8d1e7b3`。此分支上
+最新的迁移是 `e3a7c9b5d2f1`。此分支上
 `agent_config` 之后的迁移是：
 
 - `f3c8d5a1b7e2` 删除轮次范围的工具结果预算；
@@ -349,7 +349,8 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
 - `f3a8c1e6b2d9`（“删除 chunk_ngram”；它接在 `e7c2a9d4f1b6` 之后）删除存储的 BM25 倒排表 `chunk_ngram`，连同其索引、RLS 策略和外键，因为检索现在以向量优先，BM25 改在内存中对向量候选计算。`chunk` 上的 `ix_chunk_user_current_kind_cover` 索引保留。降级会重建一张空的 `chunk_ngram`，不会重建 gram，因此降级后的版本需要重新索引；
 - `a4c9e2f7b1d8`（“fp16 单位嵌入”；它接在 `f3a8c1e6b2d9` 之后）把 `chunk.embedding` 改为 pgvector `halfvec`，存放经 L2 归一化并舍入为 fp16 的嵌入，以 `l2_normalize(embedding)::halfvec` 转换既有的行，并移除 `embedding_half` 副本、`trg_chunk_embedding_halfvec` 触发器及其函数。降级会依 fp16 的值加上该副本与触发器，还原 float32 的 `vector` 列；
 - `b8e1d4a6c2f9`（“记忆与摘要搜索 top-k”；它接在 `a4c9e2f7b1d8` 之后）为 `file_index_config` 新增 `memory_search_top_k` 与 `summary_search_top_k`，各有服务器默认值 30 与 1 到 30 的检查约束。降级会移除这两个列；
-- `c5f2a8d1e7b3`（当前 head，“默认搜索 top-k 16”；它接在 `b8e1d4a6c2f9` 之后）把仍保有旧默认值的已存储数据行（文件段落数为 30 的 `precise`，以及记忆与摘要的 top-k 30）改为 16，并把 `memory_search_top_k` 与 `summary_search_top_k` 的服务器默认值设为 16。降级会反向还原。
+- `c5f2a8d1e7b3`（“默认搜索 top-k 16”；它接在 `b8e1d4a6c2f9` 之后）把仍保有旧默认值的已存储数据行（文件段落数为 30 的 `precise`，以及记忆与摘要的 top-k 30）改为 16，并把 `memory_search_top_k` 与 `summary_search_top_k` 的服务器默认值设为 16。降级会反向还原；
+- `e3a7c9b5d2f1`（当前 head，“top-k 以候选池为上限”；它接在 `c5f2a8d1e7b3` 之后）把 `file_index_config` 上三个 `*_search_top_k_range` 检查约束放宽为只要求 `>= 1`，因为上限现在是搜索候选池，由 API 强制执行。降级会把大于 30 的值夹到 30，并还原 `BETWEEN 1 AND 30`。
 
 更早的时候，`e7a1c4b9d2f6` 创建了单例 `agent_config` 表并预置了
 第 `1` 行。集成测试套件在一次性 PostgreSQL 数据库上运行迁移链，

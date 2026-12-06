@@ -122,6 +122,13 @@ class TooManyChunksError(KnowledgeError):
         super().__init__(f"Document produced {count} chunks; the limit is {limit}.")
 
 
+class SearchTopKAbovePoolError(KnowledgeError):
+    """A configured result count is larger than the search candidate pool."""
+
+    def __init__(self, field: str, pool: int) -> None:
+        super().__init__(f"{field} must be between 1 and {pool} (the candidate pool).")
+
+
 class InvalidQueryError(KnowledgeError):
     def __init__(self, detail: str) -> None:
         super().__init__(detail)

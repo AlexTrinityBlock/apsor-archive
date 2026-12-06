@@ -935,6 +935,9 @@ async def _search_knowledge(
         include_history=args.include_superseded,
         file_result_number=file_result_number,
         summary_result_number=summary_result_number,
+        # An explicit result_number caps the past-conversation windows too;
+        # omitted, history keeps its own default (HISTORY_RESULT_LIMIT).
+        history_result_number=args.result_number,
     )
     content: list[str] = [
         _empty(

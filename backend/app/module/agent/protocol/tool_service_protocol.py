@@ -55,6 +55,7 @@ class SearchToolServiceProtocol(Protocol):
         include_history: bool,
         file_result_number: int | None = None,
         summary_result_number: int | None = None,
+        history_result_number: int | None = None,
     ) -> SearchResponseSchema: ...
 
 

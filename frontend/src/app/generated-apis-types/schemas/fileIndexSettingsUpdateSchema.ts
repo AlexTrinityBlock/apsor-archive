@@ -22,20 +22,11 @@ export interface FileIndexSettingsUpdateSchema {
      */
   chunk_size: number;
   chunk_unit: FileIndexSettingsUpdateSchemaChunkUnit;
-  /**
-     * @minimum 1
-     * @maximum 30
-     */
+  /** @minimum 1 */
   file_search_top_k: number;
-  /**
-     * @minimum 1
-     * @maximum 30
-     */
+  /** @minimum 1 */
   memory_search_top_k?: number;
   preset: FileIndexSettingsUpdateSchemaPreset;
-  /**
-     * @minimum 1
-     * @maximum 30
-     */
+  /** @minimum 1 */
   summary_search_top_k?: number;
 }

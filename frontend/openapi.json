@@ -6066,14 +6066,12 @@
             "type": "string"
           },
           "file_search_top_k": {
-            "maximum": 30.0,
             "minimum": 1.0,
             "title": "File Search Top K",
             "type": "integer"
           },
           "memory_search_top_k": {
             "default": 16,
-            "maximum": 30.0,
             "minimum": 1.0,
             "title": "Memory Search Top K",
             "type": "integer"
@@ -6090,7 +6088,6 @@
           },
           "summary_search_top_k": {
             "default": 16,
-            "maximum": 30.0,
             "minimum": 1.0,
             "title": "Summary Search Top K",
             "type": "integer"
@@ -6108,7 +6105,7 @@
       },
       "FileIndexSettingsValuesSchema": {
         "additionalProperties": false,
-        "description": "One complete file index profile.\n\nRanges: tokens 64-2048 or characters 1000-20000 for ``chunk_size``;\n``chunk_overlap`` at most half of ``chunk_size``; ``file_search_top_k``,\n``memory_search_top_k``, and ``summary_search_top_k`` 1-30 (results of\neach kind a search keeps from the top of the RRF order). A named preset\nmust carry exactly its own chunk values and file top-k; the memory and\nsummary limits are independent of presets.",
+        "description": "One complete file index profile.\n\nRanges: tokens 64-2048 or characters 1000-20000 for ``chunk_size``;\n``chunk_overlap`` at most half of ``chunk_size``; ``file_search_top_k``,\n``memory_search_top_k``, and ``summary_search_top_k`` from 1 up to the\nsearch candidate pool (``limits.top_k_max``; results of each kind a search\nkeeps from the top of the RRF order). A named preset\nmust carry exactly its own chunk values and file top-k; the memory and\nsummary limits are independent of presets.",
         "properties": {
           "chunk_overlap": {
             "maximum": 10000.0,
@@ -6131,14 +6128,12 @@
             "type": "string"
           },
           "file_search_top_k": {
-            "maximum": 30.0,
             "minimum": 1.0,
             "title": "File Search Top K",
             "type": "integer"
           },
           "memory_search_top_k": {
             "default": 16,
-            "maximum": 30.0,
             "minimum": 1.0,
             "title": "Memory Search Top K",
             "type": "integer"
@@ -6155,7 +6150,6 @@
           },
           "summary_search_top_k": {
             "default": 16,
-            "maximum": 30.0,
             "minimum": 1.0,
             "title": "Summary Search Top K",
             "type": "integer"
@@ -22816,7 +22810,6 @@
             "required": false,
             "schema": {
               "default": 2,
-              "maximum": 20,
               "minimum": 1,
               "title": "Result Number",
               "type": "integer"
