@@ -132,12 +132,20 @@
   make the archive fetch a URL; a schema that is invalid or refers outside
   itself refuses the call. Regex keywords (`pattern`, `patternProperties`, and
   `unevaluatedProperties`, which depends on them) and `format` are not
-  enforced, and `additionalProperties` is judged against `properties` alone:
-  Python's regular expressions have no time limit, so a pattern from an
-  untrusted server could backtrack for minutes and stall the archive for every
-  account. The server still judges its own arguments. Results are wrapped as untrusted third-party data,
-  binary content is dropped, links are never fetched, and server instructions
-  never reach the model. A call to any tool the owner did not set to Allow waits for approval
+  enforced: Python's regular expressions have no time limit, so a pattern from
+  an untrusted server could backtrack for minutes and stall the archive for
+  every account. `additionalProperties` is judged against `properties` only
+  when the schema has no `patternProperties`; beside them it is not judged,
+  because the patterns that decide which keys they admit never run. The check
+  itself is bounded too: arguments holding an array of more than 100 items are
+  not checked, and a check that would spend more than a fixed work budget
+  (about a tenth of a second; it charges every keyword, every `enum` entry
+  compared, and every `uniqueItems` pair) is abandoned. Such arguments go to
+  the server unchecked, and the server still judges its own arguments. The
+  check runs after the database transaction that loaded the tool has closed.
+  Results are wrapped as untrusted third-party data, binary content is
+  dropped, links are never fetched, and server instructions never reach the
+  model. A call to any tool the owner did not set to Allow waits for approval
   with every argument shown. Residual risk: an MCP server the owner trusts
   can still return misleading text, and an allowed read-only tool can still
   receive whatever arguments the model chooses; set tools to Ask or Off when

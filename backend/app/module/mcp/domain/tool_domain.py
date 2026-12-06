@@ -10,7 +10,8 @@ Annotations such as ``readOnlyHint`` are hints from the server, never proof.
 import hashlib
 import json
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import cache
 from itertools import islice
@@ -221,13 +222,22 @@ def effective_permission(
 # -- argument validation (the official ``jsonschema`` package) -----------------
 
 # Report at most this many problems, only for values nested at most
-# ``_MAX_DEPTH`` levels below the arguments object, and only for the first
-# ``_MAX_ITEMS`` entries of an array, as the earlier validator did.
+# ``_MAX_DEPTH`` levels below the arguments object, as the earlier validator did.
 _MAX_ERRORS = 8
 _MAX_DEPTH = 8
+# Arguments holding an array longer than this are not checked at all (the
+# server still judges them); the earlier validator judged only this many items.
 _MAX_ITEMS = 100
 # Errors examined before giving up on finding more reportable ones.
 _MAX_SCANNED_ERRORS = 200
+# Units of work one check may spend: one per keyword evaluated, plus one per
+# ``_CHEAP_COMPARISONS_PER_UNIT`` ``enum`` entries compared or item pairs
+# ``uniqueItems`` compares (a plain equality is far cheaper than a keyword).
+# About 100 ms at most; a check that runs out is abandoned and the arguments go
+# to the server unchecked.
+_WORK_BUDGET = 5_000
+_CHEAP_COMPARISONS_PER_UNIT = 16
+_KEY_CHARS = 64
 _UNRESOLVABLE_REF = (
     "arguments: the tool's input schema refers to a definition outside the schema, "
     "which is never fetched"
@@ -236,24 +246,47 @@ _INVALID_SCHEMA = "arguments: the tool's input schema is not a valid JSON Schema
 _TOO_DEEP = "arguments: nested too deeply to check"
 
 
-# -- regex keywords are not enforced -------------------------------------------
+# -- what the validator does not run ------------------------------------------
 #
 # The schema comes from an untrusted MCP server and the instance from the
-# model. Python's ``re`` has no timeout, so a pattern such as ``^(a+)+$``
-# against a long string would backtrack for minutes on the event loop and stall
-# every account. The earlier validator never checked regex keywords, and the
-# server still judges its own arguments, so the validator class is extended
-# (``jsonschema.validators.extend``, which replaces a keyword's callable) to:
+# model, and the check runs on the event loop. The validator class is extended
+# (``jsonschema.validators.extend``, which replaces a keyword's callable, or
+# wraps it by delegating to ``OldValidator.VALIDATORS[keyword]``) so that a
+# check can never stall the process:
 #
-# * skip ``pattern`` and ``patternProperties`` entirely;
-# * judge ``additionalProperties`` against ``properties`` alone, without the
-#   ``patternProperties`` regexes jsonschema would otherwise run on each key;
-# * skip ``unevaluatedProperties``, whose bookkeeping also runs those regexes.
-#
-# ``format`` stays unenforced as well: no format checker is passed, so
-# jsonschema treats ``format`` as an annotation. ``check_schema`` still
-# compiles each pattern (the meta-schema's ``regex`` format), which matches
-# nothing and so cannot backtrack.
+# * Regex keywords never run. Python's ``re`` has no timeout, so a pattern such
+#   as ``^(a+)+$`` against a long string would backtrack for minutes.
+#   ``pattern``, ``patternProperties``, and ``unevaluatedProperties`` (whose
+#   bookkeeping runs the ``patternProperties`` regexes) are skipped, as the
+#   earlier validator skipped them. ``additionalProperties`` is judged against
+#   ``properties`` only when the schema has no ``patternProperties``; with
+#   them, which keys they admit is unknown, so it is not judged at all.
+# * ``format`` is an annotation only: no format checker is passed.
+#   ``check_schema`` compiles each pattern (the meta-schema's ``regex``
+#   format), which matches nothing and so cannot backtrack.
+# * Work is metered. Every keyword charges a shared budget; ``enum`` charges
+#   for each entry it compares and ``uniqueItems`` for each pair, and it looks
+#   at no more than ``_MAX_ITEMS`` items. ``$ref`` fan-out (two references to
+#   a definition that again holds two references, and so on) would otherwise
+#   grow exponentially. Arguments with a longer array are not checked.
+
+
+class _WorkBudgetExceeded(Exception):
+    """The check spent its work budget; the server judges the arguments."""
+
+
+_remaining_work: ContextVar[list[int] | None] = ContextVar("_remaining_work", default=None)
+
+KeywordCheck = Callable[[Validator, Any, Any, Mapping[str, Any]], Iterator[ValidationError]]
+
+
+def _spend(units: int) -> None:
+    remaining = _remaining_work.get()
+    if remaining is None:
+        return
+    remaining[0] -= units
+    if remaining[0] < 0:
+        raise _WorkBudgetExceeded
 
 
 def _not_enforced(
@@ -266,8 +299,15 @@ def _not_enforced(
 def _additional_properties(
     validator: Validator, value: object, instance: object, schema: Mapping[str, Any]
 ) -> Iterator[ValidationError]:
-    """jsonschema's ``additionalProperties``, with ``patternProperties`` ignored."""
+    """jsonschema's ``additionalProperties`` without the regexes.
+
+    With a non-empty ``patternProperties`` the keyword is not judged, since the
+    patterns that decide which keys are additional never run.
+    """
     if not isinstance(instance, dict):
+        return
+    patterns = schema.get("patternProperties")
+    if isinstance(patterns, dict) and patterns:
         return
     extras = _extra_keys(schema, instance)
     if isinstance(value, dict):
@@ -277,21 +317,57 @@ def _additional_properties(
         yield ValidationError("additional properties are not allowed")
 
 
-_REGEX_FREE_KEYWORDS = {
-    "pattern": _not_enforced,
-    "patternProperties": _not_enforced,
-    "unevaluatedProperties": _not_enforced,
-    "additionalProperties": _additional_properties,
-}
+def _property_names(
+    validator: Validator, value: object, instance: object, schema: Mapping[str, Any]
+) -> Iterator[ValidationError]:
+    """jsonschema's ``propertyNames``, reporting the problem against the key."""
+    del schema
+    if not isinstance(instance, dict):
+        return
+    for key in instance:
+        for problem in validator.descend(instance=key, schema=value):
+            described = _describe(problem)
+            detail = described[0].removeprefix("arguments: ") if described else "not allowed"
+            yield ValidationError(detail, path=[key])
+            break
+
+
+def _metered(keyword: str, check: KeywordCheck) -> KeywordCheck:
+    def run(
+        validator: Validator, value: Any, instance: Any, schema: Mapping[str, Any]
+    ) -> Iterator[ValidationError]:
+        units = 1
+        if keyword == "enum" and isinstance(value, list):
+            units += len(value) // _CHEAP_COMPARISONS_PER_UNIT
+        if keyword == "uniqueItems" and isinstance(instance, list):
+            instance = instance[:_MAX_ITEMS]
+            units += len(instance) * len(instance) // _CHEAP_COMPARISONS_PER_UNIT
+        _spend(units)
+        yield from check(validator, value, instance, schema)
+
+    return run
 
 
 @cache
-def _regex_free(validator_class: type[Validator]) -> type[Validator]:
+def _bounded(validator_class: type[Validator]) -> type[Validator]:
+    keywords: dict[str, KeywordCheck] = dict(validator_class.VALIDATORS)
+    keywords.update(
+        {
+            "pattern": _not_enforced,
+            "patternProperties": _not_enforced,
+            "unevaluatedProperties": _not_enforced,
+            "additionalProperties": _additional_properties,
+            "propertyNames": _property_names,
+        }
+    )
     # No ``version``: the extended class must not register itself for a
     # ``$schema`` URI and change ``validator_for`` for the rest of the process.
     return cast(
         "type[Validator]",
-        extend(validator_class, validators=_REGEX_FREE_KEYWORDS),
+        extend(
+            validator_class,
+            validators={keyword: _metered(keyword, check) for keyword, check in keywords.items()},
+        ),
     )
 
 
@@ -299,35 +375,48 @@ def _argument_validator(schema: Mapping[str, Any]) -> Validator:
     """Build the validator for an approved input schema.
 
     The dialect comes from ``$schema`` and defaults to Draft 2020-12, the MCP
-    default, with the regex keywords left unenforced (see above). The registry
-    is an empty ``referencing.Registry`` with no ``retrieve`` function, so a
-    ``$ref`` resolves only inside the schema document (and the bundled
-    meta-schemas); a remote reference raises ``Unresolvable`` instead of being
-    downloaded. Without an explicit registry, jsonschema would fall back to
-    fetching the URL. No ``format_checker`` is given, so ``format`` is not
-    asserted.
+    default, bounded as described above. The registry is an empty
+    ``referencing.Registry`` with no ``retrieve`` function, so a ``$ref``
+    resolves only inside the schema document (and the bundled meta-schemas); a
+    remote reference raises ``Unresolvable`` instead of being downloaded.
+    Without an explicit registry, jsonschema would fall back to fetching the
+    URL. No ``format_checker`` is given, so ``format`` is not asserted.
     """
     dialect = validator_for(schema, default=Draft202012Validator)
     dialect.check_schema(schema)
-    return _regex_free(dialect)(schema, registry=Registry())
+    return _bounded(dialect)(schema, registry=Registry())
+
+
+def _has_long_array(value: object) -> bool:
+    pending = [value]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, list):
+            if len(current) > _MAX_ITEMS:
+                return True
+            pending.extend(current)
+        elif isinstance(current, dict):
+            pending.extend(current.values())
+    return False
+
+
+def _key(part: object) -> str:
+    return str(part)[:_KEY_CHARS]
 
 
 def _path(parts: Sequence[object]) -> str:
     rendered = "arguments"
     for part in parts:
-        rendered += f"[{part}]" if isinstance(part, int) else f".{part}"
+        rendered += f"[{part}]" if isinstance(part, int) else f".{_key(part)}"
     return rendered
 
 
 def _reportable(error: ValidationError) -> bool:
-    parts = list(error.absolute_path)
-    if len(parts) > _MAX_DEPTH:
-        return False
-    return not any(isinstance(part, int) and part >= _MAX_ITEMS for part in parts)
+    return len(error.absolute_path) <= _MAX_DEPTH
 
 
 def _extra_keys(schema: Mapping[str, Any], instance: Mapping[str, Any]) -> list[str]:
-    """Keys not named in ``properties``; ``patternProperties`` is not consulted."""
+    """Keys not named in ``properties``."""
     properties = schema.get("properties")
     known = properties if isinstance(properties, dict) else {}
     return [str(key) for key in instance if key not in known]
@@ -349,12 +438,15 @@ def _describe(error: ValidationError) -> list[str]:
             return [f"{path}: expected one of {', '.join(map(str, value))}"]
         return [f"{path}: expected {value}"]
     if keyword == "required" and isinstance(instance, dict) and isinstance(value, list):
-        return [f"{path}.{key}: required" for key in value if key not in instance]
+        return [f"{path}.{_key(key)}: required" for key in value if key not in instance]
     if keyword == "additionalProperties" and isinstance(instance, dict):
         return [
-            f"{path}.{key}: not an argument of this tool"
+            f"{path}.{_key(key)}: not an argument of this tool"
             for key in _extra_keys(error.schema, instance)
         ]
+    if keyword == "propertyNames":
+        # ``_property_names`` already phrased the problem in these words.
+        return [f"{path}: property name {error.message}"]
     messages: dict[object, str] = {
         "enum": f"{path}: must be one of {_clip(value, 200)}",
         "const": f"{path}: must equal {_clip(value, 100)}",
@@ -393,25 +485,34 @@ def argument_errors(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> 
 
     Every keyword of the declared dialect is checked except the regex keywords
     (``pattern``, ``patternProperties``, ``unevaluatedProperties``) and
-    ``format``, which are never enforced. A type mismatch hides the
-    other problems of the same value, as before, and the report is bounded by
-    ``_MAX_ERRORS``, ``_MAX_DEPTH``, and ``_MAX_ITEMS``. A schema that is not
-    valid JSON Schema, or that refers outside itself, fails the call closed.
+    ``format``, which are never enforced; ``additionalProperties`` is not
+    judged beside ``patternProperties``. A type mismatch hides the other
+    problems of the same value, as before, and the report is bounded by
+    ``_MAX_ERRORS`` and ``_MAX_DEPTH``. Arguments with an array over
+    ``_MAX_ITEMS`` entries, or whose check would exceed ``_WORK_BUDGET``, are
+    returned unchecked (no errors) for the server to judge. A schema that is
+    not valid JSON Schema, or that refers outside itself, fails the call
+    closed.
     """
     instance = dict(arguments)
+    if _has_long_array(instance):
+        return []
+    token = _remaining_work.set([_WORK_BUDGET])
     try:
         validator = _argument_validator(dict(schema))
         found = list(islice(validator.iter_errors(instance), _MAX_SCANNED_ERRORS))
+    except _WorkBudgetExceeded:
+        return []
     except Unresolvable:
         return [_UNRESOLVABLE_REF]
     except SchemaError:
         return [_INVALID_SCHEMA]
     except RecursionError:
         return [_TOO_DEEP]
+    finally:
+        _remaining_work.reset(token)
     reportable = [error for error in found if _reportable(error)]
-    mistyped = {
-        tuple(error.absolute_path) for error in reportable if error.validator == "type"
-    }
+    mistyped = {tuple(error.absolute_path) for error in reportable if error.validator == "type"}
     errors: list[str] = []
     for error in reportable:
         if error.validator != "type" and tuple(error.absolute_path) in mistyped:

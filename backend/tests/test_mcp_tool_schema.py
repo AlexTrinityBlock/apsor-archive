@@ -15,7 +15,12 @@ from jsonschema import Draft202012Validator
 from jsonschema.validators import validator_for
 from referencing.exceptions import Unresolvable
 
-from app.module.mcp.domain.tool_domain import _argument_validator, argument_errors
+from app.module.mcp.domain.tool_domain import (
+    SCHEMA_MAX_BYTES,
+    _argument_validator,
+    argument_errors,
+    canonical_json,
+)
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -51,8 +56,8 @@ def test_messages_keep_the_adapter_shape() -> None:
 
     assert errors == [
         "arguments.count: above the maximum 3",
-        "arguments.mode: must be one of [\"fast\",\"slow\"]",
-        "arguments.kind: must equal \"note\"",
+        'arguments.mode: must be one of ["fast","slow"]',
+        'arguments.kind: must equal "note"',
         "arguments.tags[1]: expected string",
         "arguments.title: required",
         "arguments.extra: not an argument of this tool",
@@ -128,18 +133,52 @@ def test_pattern_properties_are_ignored() -> None:
     assert time.perf_counter() - started < 1.0
 
 
-def test_additional_properties_ignore_pattern_properties_as_before() -> None:
-    # Develop judged ``additionalProperties: false`` against ``properties``
-    # alone; a key that only a pattern would admit is still an extra.
+@pytest.mark.parametrize("additional", [False, {"type": "integer"}])
+def test_additional_properties_is_not_judged_beside_pattern_properties(
+    additional: object,
+) -> None:
+    # The patterns never run, so which keys they admit is unknown; a key the
+    # server's pattern would accept must not be refused here.
     schema = {
         "type": "object",
         "properties": {"name": {"type": "string"}},
-        "patternProperties": {"^(a+)+$": {}},
+        "patternProperties": {"^x-": {"type": "string"}},
+        "additionalProperties": additional,
+    }
+
+    assert argument_errors(schema, {"name": "x", "x-trace": "abc", "other": "y"}) == []
+
+
+def test_additional_properties_without_patterns_is_still_judged() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "patternProperties": {},
         "additionalProperties": False,
     }
 
-    assert argument_errors(schema, {"name": "x", "a" * 64 + "!": 1}) == [
-        f"arguments.{'a' * 64}!: not an argument of this tool"
+    assert argument_errors(schema, {"name": "x", "other": 1}) == [
+        "arguments.other: not an argument of this tool"
+    ]
+
+
+def test_long_key_names_are_clipped() -> None:
+    schema = {"type": "object", "properties": {}, "additionalProperties": False}
+    key = "k" * 500
+
+    assert argument_errors(schema, {key: 1}) == [
+        f"arguments.{'k' * 64}: not an argument of this tool"
+    ]
+
+
+def test_property_name_problems_are_reported_against_the_key() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"tags": {"type": "object", "propertyNames": {"maxLength": 3}}},
+    }
+
+    assert argument_errors(schema, {"tags": {"ok": 1, "toolong": 2}}) == [
+        "arguments.tags.toolong: property name longer than 3 characters"
     ]
 
 
@@ -198,13 +237,58 @@ def test_errors_are_bounded_in_number() -> None:
     assert len(errors) == 8
 
 
-def test_only_the_first_hundred_items_are_judged() -> None:
+def test_arguments_with_an_array_over_a_hundred_items_are_left_to_the_server() -> None:
     schema = {"type": "object", "properties": {"xs": {"items": {"type": "integer"}}}}
-    values: list[object] = [1] * 100 + ["late"]
+    values: list[object] = [1] * 99 + ["late"]
 
+    assert argument_errors(schema, {"xs": values}) == ["arguments.xs[99]: expected integer"]
+    values.append(2)
     assert argument_errors(schema, {"xs": values}) == []
-    values[3] = "early"
-    assert argument_errors(schema, {"xs": values}) == ["arguments.xs[3]: expected integer"]
+
+
+def _assert_fast(schema: dict[str, Any], arguments: dict[str, Any]) -> list[str]:
+    assert len(canonical_json(schema).encode()) <= SCHEMA_MAX_BYTES
+    assert len(canonical_json(arguments)) <= 32_000
+    started = time.perf_counter()
+    errors = argument_errors(schema, arguments)
+    assert time.perf_counter() - started < 0.5
+    return errors
+
+
+def test_unique_items_over_a_large_array_does_no_quadratic_work() -> None:
+    # Took seconds unbounded: an O(n^2) comparison of unhashable items.
+    schema = {"type": "object", "properties": {"x": {"uniqueItems": True}}}
+
+    assert _assert_fast(schema, {"x": [[]] * 7_000}) == []
+    assert _assert_fast(schema, {"x": [[]] * 100}) == ["arguments.x: items must be unique"]
+
+
+def test_a_large_enum_over_many_values_is_bounded() -> None:
+    # Took seconds unbounded: every value compared with thousands of entries.
+    enum = list(range(2_500))
+    flat = {"type": "object", "properties": {"x": {"items": {"enum": enum}}}}
+    nested = {"type": "object", "properties": {"x": {"items": {"items": {"enum": enum}}}}}
+
+    assert _assert_fast(flat, {"x": [-1] * 7_000}) == []
+    assert _assert_fast(nested, {"x": [[-1] * 100] * 60}) == []
+
+
+def test_ref_fan_out_is_bounded() -> None:
+    # Each definition refers twice to the next: 2^22 evaluations unbounded.
+    definitions: dict[str, Any] = {
+        f"d{index}": {
+            "anyOf": [{"$ref": f"#/$defs/d{index + 1}"}, {"$ref": f"#/$defs/d{index + 1}"}]
+        }
+        for index in range(22)
+    }
+    definitions["d22"] = {"type": "string"}
+    schema = {
+        "$defs": definitions,
+        "type": "object",
+        "properties": {"x": {"$ref": "#/$defs/d0"}},
+    }
+
+    assert _assert_fast(schema, {"x": 1}) == []
 
 
 def test_values_deeper_than_eight_levels_are_not_judged() -> None:
