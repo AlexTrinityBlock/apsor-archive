@@ -47,8 +47,32 @@ describe("readSseStream", () => {
     expect(frames).toEqual([{ event: "x", data: "y" }]);
   });
 
-  test("dispatches an unterminated trailing event when the stream closes", async () => {
-    expect(await collect(["event: end\ndata: z"])).toEqual([{ event: "end", data: "z" }]);
+  test("drops an unterminated trailing event, as the spec requires", async () => {
+    expect(await collect(["event: ok\ndata: y\n\nevent: end\ndata: z"])).toEqual([
+      { event: "ok", data: "y" },
+    ]);
+  });
+
+  test("rejects with the body's error, such as an abort", async () => {
+    const abort = new DOMException("The operation was aborted.", "AbortError");
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode("data: first\n\n"));
+      },
+      pull(controller) {
+        controller.error(abort);
+      },
+    });
+    const frames: SseFrame[] = [];
+    let caught: unknown = null;
+    try {
+      await readSseStream(body, (frame) => frames.push(frame));
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBe(abort);
+    expect(frames).toEqual([{ event: "message", data: "first" }]);
   });
 });
 

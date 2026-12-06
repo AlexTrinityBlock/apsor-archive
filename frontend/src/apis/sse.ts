@@ -1,15 +1,18 @@
 /**
  * Shared Server-Sent Events framing for the fetch-based streams.
  *
- * The agent turn stream and the ingestion progress stream are POST or
- * cookie-authenticated fetches, so they cannot use the browser `EventSource`.
- * Both read their response body here and hand the bytes to
- * `eventsource-parser`, which implements the WHATWG framing rules (BOM strip,
- * `\r`, `\n`, and `\r\n` line endings, comments, `id`, and `retry`). Callers
- * only see the event name and data; neither server stream sends `id` or
- * `retry`, and reconnection stays with each caller.
+ * The agent turn stream and the ingestion progress stream use `fetch`, not the
+ * browser `EventSource`: an agent turn POSTs a JSON body, every failure must
+ * be read from the HTTP status into `ApiError` (and a `401` dispatches the
+ * unauthorized event), and an `AbortController` cancels the request. Both read
+ * their response body here through `eventsource-parser`, which implements the
+ * WHATWG framing rules (BOM strip, `\r`, `\n`, and `\r\n` line endings,
+ * comments, `id`, and `retry`). Callers only see the event name and data;
+ * neither server stream sends `id` or `retry`, and reconnection stays with
+ * each caller.
  */
 import { createParser, type EventSourceMessage } from "eventsource-parser";
+import { EventSourceParserStream } from "eventsource-parser/stream";
 
 /** One dispatched SSE event: its name (default `message`) and joined data. */
 export interface SseFrame {
@@ -39,32 +42,27 @@ export function parseSseFrame(raw: string): SseFrame | null {
 /**
  * Read an SSE response body to its end, calling `onFrame` for each event.
  *
- * A trailing event the server did not terminate with a blank line is still
- * dispatched when the stream closes. Aborting the request rejects the pending
- * read, and the reader lock is always released.
+ * Both servers end every event with a blank line, so an event left
+ * unterminated at the end of the stream comes only from a mid-frame
+ * disconnect and is dropped, as the spec requires. Aborting the request errors
+ * the body; the error flows through the pipe and rejects the pending read.
  */
 export async function readSseStream(
   body: ReadableStream<Uint8Array>,
   onFrame: (frame: SseFrame) => void,
 ): Promise<void> {
-  const parser = createParser({
-    onEvent(message) {
-      onFrame(toFrame(message));
-    },
-  });
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
+  const reader = body
+    .pipeThrough(new TextDecoderStream())
+    .pipeThrough(new EventSourceParserStream())
+    .getReader();
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) {
-        break;
+        return;
       }
-      parser.feed(decoder.decode(value, { stream: true }));
+      onFrame(toFrame(value));
     }
-    // A closing blank line dispatches an event the server left unterminated,
-    // which the spec alone would discard.
-    parser.feed(`${decoder.decode()}\n\n`);
   } finally {
     reader.releaseLock();
   }
