@@ -316,14 +316,11 @@ def _fan_out(leaf: dict[str, Any], levels: int, combinator: str = "anyOf") -> di
 
 
 def test_a_long_required_list_reports_eight_names_without_quadratic_work() -> None:
-    # 1,800 names took 3.5 s: every error re-listed every missing name. Such a
-    # list is now over the schema's array limit and is not checked at all.
-    names = [f"r{index}" for index in range(1_800)]
+    # Took 3.5 s: every error re-listed every missing name. The list is over
+    # the meta-check's array limit, so only the arguments are checked.
+    schema = {"type": "object", "required": [f"r{index}" for index in range(1_800)]}
 
-    assert _assert_fast({"type": "object", "required": names[:300]}, {}) == [
-        f"arguments.r{index}: required" for index in range(8)
-    ]
-    assert _assert_fast({"type": "object", "required": names}, {}) == []
+    assert _assert_fast(schema, {}) == [f"arguments.r{index}: required" for index in range(8)]
 
 
 def test_errors_collected_under_ref_fan_out_are_charged() -> None:
@@ -364,36 +361,96 @@ def test_unique_items_over_large_items_is_charged_by_size() -> None:
     assert _assert_fast(_fan_out({"uniqueItems": True}, 10), {"x": items}) == []
 
 
-_NAMES = 300
+def _keywordless(kind: str, count: int) -> tuple[dict[str, Any], object]:
+    """A leaf of ``count`` subschemas with no keyword of their own, and a value."""
+    keys = {f"k{index}": 0 for index in range(count)}
+    leaves: dict[str, tuple[dict[str, Any], object]] = {
+        "properties": ({"properties": {key: {} for key in keys}}, keys),
+        "properties-true": ({"properties": dict.fromkeys(keys, True)}, keys),
+        "allOf": ({"allOf": [{}] * count}, 1),
+        "prefixItems": ({"prefixItems": [{}] * count}, [0] * 100),
+        "dependentSchemas": ({"dependentSchemas": {key: {} for key in keys}}, keys),
+    }
+    return leaves[kind]
 
 
+@pytest.mark.parametrize("count", [300, 1_000], ids=["meta-checked", "over-the-limit"])
 @pytest.mark.parametrize(
-    ("leaf", "value"),
-    [
-        ({"properties": {f"k{i}": {} for i in range(_NAMES)}}, {f"k{i}": 0 for i in range(_NAMES)}),
-        (
-            {"properties": {f"k{i}": True for i in range(_NAMES)}},
-            {f"k{i}": 0 for i in range(_NAMES)},
-        ),
-        ({"allOf": [{}] * _NAMES}, 1),
-        ({"prefixItems": [{}] * _NAMES}, [0] * 100),
-        (
-            {"dependentSchemas": {f"k{i}": {} for i in range(_NAMES)}},
-            {f"k{i}": 0 for i in range(_NAMES)},
-        ),
-    ],
-    ids=["properties", "properties-true", "allOf", "prefixItems", "dependentSchemas"],
+    "kind", ["properties", "properties-true", "allOf", "prefixItems", "dependentSchemas"]
 )
-def test_subschemas_without_keywords_are_charged(leaf: dict[str, Any], value: object) -> None:
+def test_subschemas_without_keywords_are_charged(kind: str, count: int) -> None:
     # Took 3.4-3.8 s: an empty ``{}`` has no keyword of its own to charge.
+    leaf, value = _keywordless(kind, count)
+
     assert _assert_fast(_fan_out(leaf, 12, "allOf"), {"x": value}) == []
 
 
-def test_a_schema_with_too_many_subschemas_is_not_checked() -> None:
-    # The meta-schema check alone took a second and is not metered.
+def test_thousands_of_empty_subschemas_stay_within_the_budget() -> None:
+    # The meta-schema check alone took a second; it is skipped, and the
+    # ``allOf`` charges one unit per subschema, more than the whole budget.
     schema = {"type": "object", "allOf": [{}] * 5_000, "required": ["x"]}
 
     assert _assert_fast(schema, {}) == []
+
+
+def test_a_large_schema_still_checks_the_arguments() -> None:
+    # Over the meta-check's limit: a tool with 200 described properties.
+    schema = {
+        "type": "object",
+        "properties": {
+            f"p{index}": {"type": "string", "description": "d" * 40} for index in range(200)
+        },
+        "required": ["p0"],
+    }
+
+    assert _assert_fast(schema, {"p0": 5, "p1": "ok"}) == ["arguments.p0: expected string"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"type": "frob"},
+        {"required": 5},
+        {"properties": [1]},
+        {"minimum": "x"},
+        {"maxLength": "x"},
+        {"anyOf": {"a": 1}},
+        {"$ref": 5},
+    ],
+    ids=str,
+)
+def test_an_unchecked_malformed_schema_leaves_the_arguments_to_the_server(
+    bad: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="app.module.mcp.domain.tool_domain")
+    padding: dict[str, Any] = {f"pad{index}": {} for index in range(450)}
+    schema = {"type": "object", "properties": {"x": bad, **padding}}
+
+    for value in (1, "a", {"b": 2}, [1]):
+        assert argument_errors(schema, {"x": value}) == []
+    assert all("reason=schema_unchecked" in record.getMessage() for record in caplog.records)
+
+
+def test_long_pointers_and_anchors_are_charged() -> None:
+    deep: dict[str, Any] = {"type": "string"}
+    for _ in range(900):
+        deep = {"a": deep}
+    pointer = _fan_out({"$ref": "#/$defs/deep" + "/a" * 900}, 12, "allOf")
+    pointer["$defs"]["deep"] = deep
+    anchor = _fan_out({"$ref": "#leaf"}, 12, "allOf")
+    anchor["$defs"]["leaf"] = {"$anchor": "leaf", "type": "string"}
+    anchor["$defs"]["ids"] = {"allOf": [{"$id": f"urn:s{index}"} for index in range(400)]}
+
+    assert _assert_fast(pointer, {"x": 1}) == []
+    assert _assert_fast(anchor, {"x": 1}) == []
+
+
+@pytest.mark.parametrize("leaf", [{"additionalProperties": {}}, {"propertyNames": {}}])
+def test_keywords_applied_to_every_key_are_charged_per_key(leaf: dict[str, Any]) -> None:
+    # Took 3.2-3.5 s: an empty ``{}`` applied to 3,000 keys at every leaf.
+    arguments = {"x": {f"k{index}": 0 for index in range(3_000)}}
+
+    assert _assert_fast(_fan_out(leaf, 12, "allOf"), arguments) == []
 
 
 @pytest.mark.parametrize(
@@ -410,7 +467,14 @@ def test_a_schema_with_too_many_subschemas_is_not_checked() -> None:
 )
 def test_a_long_unsortable_array_skips_the_meta_schema_check(schema: dict[str, Any]) -> None:
     # Took 1.6-1.9 s: the meta-schema's ``uniqueItems`` compared every pair.
-    assert _assert_fast(schema, {"x": "neither"}) == []
+    # The ``type`` list cannot be evaluated either; the ``enum`` is checked.
+    errors = _assert_fast(schema, {"x": "neither"})
+
+    if "$schema" in schema:
+        assert len(errors) == 1
+        assert errors[0].startswith('arguments.x: must be one of ["",0,1,2,')
+    else:
+        assert errors == []
 
 
 def test_a_schema_over_the_byte_limit_is_not_checked() -> None:
@@ -446,14 +510,14 @@ def test_skipping_the_check_logs_only_counts(caplog: pytest.LogCaptureFixture) -
 
     argument_errors(_fan_out({"type": "string"}, 22), {"x": 1, secret: secret})
     argument_errors({"type": "object"}, {secret: [secret] * 101})
-    argument_errors({"type": "object", "allOf": [{}] * 600}, {secret: secret})
+    unchecked = {"type": "object", "properties": {"x": {"type": "frob"}}, "allOf": [{}] * 600}
+    argument_errors(unchecked, {"x": 1, secret: secret})
 
     lines = [record.getMessage() for record in caplog.records]
     assert lines == [
         "mcp argument check skipped: reason=work_budget budget=5000 arguments=2",
         "mcp argument check skipped: reason=long_array item_limit=100 arguments=1",
-        "mcp argument check skipped: reason=schema_size nodes=603 node_limit=400"
-        " longest_array=600 array_limit=300",
+        "mcp argument check skipped: reason=schema_unchecked nodes=606 longest_array=600",
     ]
 
 

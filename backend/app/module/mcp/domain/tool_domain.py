@@ -19,7 +19,7 @@ from itertools import islice
 from typing import Any, Literal, cast
 
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError, ValidationError
+from jsonschema.exceptions import SchemaError, UnknownType, ValidationError
 from jsonschema.protocols import Validator
 from jsonschema.validators import extend, validator_for
 from referencing import Registry
@@ -244,11 +244,33 @@ _CHEAP_COMPARISONS_PER_UNIT = 16
 # in the schema (an empty ``{}`` subschema), and the meta-schemas' own
 # ``uniqueItems`` compares every pair of an array it cannot sort. A schema
 # with more values, or a longer array (at most about 45,000 pairs), than these
-# is not checked at all; at the limits a first check takes about 0.1 s.
-# Verdicts are cached for ``_CHECKED_SCHEMAS`` schemas.
+# is not meta-checked (its arguments are still validated, within the work
+# budget); at the limits a first meta-check takes about 0.1 s. Verdicts are
+# cached for ``_CHECKED_SCHEMAS`` schemas.
 _MAX_SCHEMA_NODES = 400
 _MAX_SCHEMA_ARRAY = 300
 _CHECKED_SCHEMAS = 256
+# Keywords that apply one subschema to every item or key of the arguments.
+_MEMBERWISE_KEYWORDS = frozenset(
+    {
+        "additionalItems",
+        "additionalProperties",
+        "contains",
+        "items",
+        "propertyNames",
+        "unevaluatedItems",
+    }
+)
+# What jsonschema may raise on keyword values of the wrong shape, in a schema
+# that was never meta-checked.
+_MALFORMED_SCHEMA_ERRORS = (
+    SchemaError,
+    UnknownType,
+    TypeError,
+    ValueError,
+    LookupError,
+    AttributeError,
+)
 _KEY_CHARS = 64
 _UNRESOLVABLE_REF = (
     "arguments: the tool's input schema refers to a definition outside the schema, "
@@ -279,8 +301,10 @@ _TOO_DEEP = "arguments: nested too deeply to check"
 # * Work is metered (``_WorkBudget``). Every keyword evaluated and every error
 #   it yields charge a shared budget, sized by the JSON values involved:
 #   ``enum`` and ``const`` by the schema value they compare, any other keyword
-#   by the subschemas or names its value lists, ``uniqueItems`` by its item
-#   count (at most ``_MAX_ITEMS``) times the array, and a new error by the
+#   by the subschemas or names its value lists, a keyword applied to every
+#   item or key by the arguments' length, ``$ref`` by its pointer segments or,
+#   for an anchor or URI, by the whole schema it may crawl, ``uniqueItems`` by
+#   its item count (at most ``_MAX_ITEMS``) times the array, and a new error by the
 #   value it is about, since jsonschema renders that value into its message.
 #   At most ``_MAX_ERRORS`` messages are phrased. ``$ref`` fan-out (two
 #   references to a definition that again holds two references, and so on)
@@ -289,7 +313,9 @@ _TOO_DEEP = "arguments: nested too deeply to check"
 # * The schema itself is checked against its meta-schema (``check_schema``)
 #   only when it holds at most ``_MAX_SCHEMA_NODES`` JSON values and no array
 #   over ``_MAX_SCHEMA_ARRAY`` items, and the verdict is cached per canonical
-#   schema, so an approved schema is checked once.
+#   schema, so an approved schema is checked once. A larger schema still
+#   validates the arguments; if its keyword values have shapes jsonschema
+#   cannot evaluate, the arguments go to the server unchecked.
 # * ``required`` is rewritten so that each error carries only the one missing
 #   name, which the detail names without parsing jsonschema's ``repr`` text.
 
@@ -303,6 +329,8 @@ class _WorkBudget:
     """The work one argument check may still do, in units."""
 
     remaining: int
+    # JSON values in the whole schema.
+    schema_nodes: int
     # JSON value counts by ``id``. The schema and the arguments outlive the
     # check, so an id names the same value for the whole check.
     sizes: dict[int, int]
@@ -343,6 +371,17 @@ class _WorkBudget:
             # One per subschema or name the keyword may visit, even an empty
             # ``{}`` that has no keyword of its own to charge.
             units += len(value)
+        elif keyword in ("$ref", "$dynamicRef") and isinstance(value, str):
+            # ``referencing`` walks a JSON pointer one segment at a time, and
+            # resolves anything else (an anchor, a URI) by crawling the whole
+            # schema for identifiers.
+            if value.startswith("#/") or value == "#":
+                units += value.count("/")
+            else:
+                units += self.schema_nodes
+        if keyword in _MEMBERWISE_KEYWORDS and isinstance(instance, (list, dict)):
+            # One descent per item or key, even into an empty ``{}``.
+            units += len(instance)
         if keyword == "uniqueItems" and isinstance(instance, list):
             # Each item may be compared with every other one: half the item
             # count times one pass over the whole array.
@@ -616,37 +655,46 @@ def argument_errors(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> 
     ``format``, which are never enforced; ``additionalProperties`` is not
     judged beside ``patternProperties``. A type mismatch hides the other
     problems of the same value, as before, and the report is bounded by
-    ``_MAX_ERRORS`` and ``_MAX_DEPTH``. Arguments with an array over
-    ``_MAX_ITEMS`` entries, a schema over ``SCHEMA_MAX_BYTES``, over
-    ``_MAX_SCHEMA_NODES`` JSON values, or with an array over
-    ``_MAX_SCHEMA_ARRAY`` items, or a check that would exceed ``_WORK_BUDGET``
-    are returned unchecked (no errors) for the server to judge, with a
-    counts-only log line. A schema that is not valid JSON Schema, or that
-    refers outside itself, fails the call closed.
+    ``_MAX_ERRORS`` and ``_MAX_DEPTH``.
+
+    A schema over ``_MAX_SCHEMA_NODES`` JSON values or with an array over
+    ``_MAX_SCHEMA_ARRAY`` items is not checked against its meta-schema, but
+    the arguments are still validated against it. Arguments with an array
+    over ``_MAX_ITEMS`` entries, a schema over ``SCHEMA_MAX_BYTES``, a check
+    that would exceed ``_WORK_BUDGET``, or an unchecked schema that
+    jsonschema cannot evaluate are returned unchecked (no errors) for the
+    server to judge, with a counts-only log line. A meta-checked schema that
+    is not valid JSON Schema, or any schema that refers outside itself, fails
+    the call closed.
     """
     instance = dict(arguments)
     if _has_long_array(instance):
         return _skipped("long_array", item_limit=_MAX_ITEMS, arguments=len(instance))
-    nodes, longest = _json_shape(schema)
-    if nodes > _MAX_SCHEMA_NODES or longest > _MAX_SCHEMA_ARRAY:
-        return _skipped(
-            "schema_size",
-            nodes=nodes,
-            node_limit=_MAX_SCHEMA_NODES,
-            longest_array=longest,
-            array_limit=_MAX_SCHEMA_ARRAY,
-        )
-    canonical_schema = canonical_json(schema)
+    try:
+        canonical_schema = canonical_json(schema)
+    except RecursionError:
+        return [_TOO_DEEP]
     schema_bytes = len(canonical_schema.encode("utf-8"))
     if schema_bytes > SCHEMA_MAX_BYTES:
         return _skipped("schema_bytes", schema_bytes=schema_bytes, byte_limit=SCHEMA_MAX_BYTES)
-    try:
-        problem = _schema_problem(canonical_schema)
-    except RecursionError:
-        return [_TOO_DEEP]
-    if problem is not None:
-        return [problem]
-    token = _work_budget.set(_WorkBudget(remaining=_WORK_BUDGET, sizes={}))
+    nodes, longest = _json_shape(schema)
+    meta_checked = nodes <= _MAX_SCHEMA_NODES and longest <= _MAX_SCHEMA_ARRAY
+    if meta_checked:
+        try:
+            problem = _schema_problem(canonical_schema)
+        except RecursionError:
+            return [_TOO_DEEP]
+        if problem is not None:
+            return [problem]
+    else:
+        logger.debug(
+            "mcp schema meta-check skipped: nodes=%d node_limit=%d longest_array=%d array_limit=%d",
+            nodes,
+            _MAX_SCHEMA_NODES,
+            longest,
+            _MAX_SCHEMA_ARRAY,
+        )
+    token = _work_budget.set(_WorkBudget(remaining=_WORK_BUDGET, schema_nodes=nodes, sizes={}))
     try:
         validator = _argument_validator(dict(schema))
         found = list(islice(validator.iter_errors(instance), _MAX_SCANNED_ERRORS))
@@ -656,6 +704,10 @@ def argument_errors(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> 
         return [_UNRESOLVABLE_REF]
     except RecursionError:
         return [_TOO_DEEP]
+    except _MALFORMED_SCHEMA_ERRORS:
+        # Only a schema that was never meta-checked should get here: its
+        # keyword values may have the wrong shape for jsonschema's code.
+        return _skipped("schema_unchecked", nodes=nodes, longest_array=longest)
     finally:
         _work_budget.reset(token)
     reportable = [error for error in found if _reportable(error)]
