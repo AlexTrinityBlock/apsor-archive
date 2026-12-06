@@ -64,7 +64,11 @@ from app.module.knowledge.service.provider_error_notice_service import (
 )
 from app.module.knowledge.service.storage_cleanup_service import StorageCleanupWorker
 from app.module.knowledge.service.thumbnail_backfill import FileThumbnailBackfill
-from app.secret_rotation import SecretKeyMismatchError, rotate_stored_secrets
+from app.secret_rotation import (
+    SecretKeyMismatchError,
+    rotate_stored_secrets,
+    secret_key_lock,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -81,8 +85,11 @@ async def open_process_state(state: State, settings: Settings) -> None:
     state.progress_bus = build_progress_bus(settings.cache_url)
     state.storage = build_file_storage(settings)
     await _initialize_root_account(state, settings)
-    cipher = SecretCipher.from_settings(settings)
-    await _rotate_legacy_secrets(state, cipher)
+    # The API and the worker build the cipher (which may create the key or
+    # salt file) and judge the stored secrets one at a time.
+    async with secret_key_lock(state.db):
+        cipher = SecretCipher.from_settings(settings)
+        await _rotate_legacy_secrets(state, cipher)
     notice_service = ProviderErrorNoticeService(state.db.session_factory)
     runtime = AiRuntime(
         builder=ProviderFactory(settings),
@@ -114,7 +121,7 @@ async def _rotate_legacy_secrets(state: State, cipher: SecretCipher) -> None:
     """Re-encrypt legacy passphrase-key ciphertexts under the Argon2id key.
 
     A no-op for a Fernet key or the key file. A new salt that cannot decrypt
-    the stored secrets stops the start. Any other failure is logged and
+    any stored secret is removed again and stops the start. Any other failure is logged and
     startup continues: the cipher still decrypts the legacy ciphertexts, and
     the next start tries again. Only the exception type is logged: a database
     error message can carry the statement parameters, which are ciphertexts.

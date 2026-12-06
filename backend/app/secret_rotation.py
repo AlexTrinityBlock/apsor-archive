@@ -3,65 +3,157 @@
 Only the passphrase path of ``APSOR_SECRET_KEY`` has a legacy key (see
 ``app.infrastructure.security.secret_cipher``); a Fernet key and the generated
 key file never rotate. The API and the worker both call
-:func:`rotate_stored_secrets` from ``open_process_state`` after migrations.
-A ciphertext that already uses the current key is left alone, so once every
-row is rotated a later start only reads the encrypted columns.
+:func:`rotate_stored_secrets` from ``open_process_state`` after migrations,
+inside :func:`secret_key_lock`, which also covers building the cipher, so the
+two processes never create or judge a salt file at the same time.
+
+A pass first counts every stored ciphertext by the key that decrypts it, and
+writes nothing. Only then does it decide:
+
+* **Lost salt.** This process just created the salt file, at least one row is
+  stored, and no row decrypts under any key. The new salt file is removed and
+  :class:`SecretKeyMismatchError` stops the start, so every restart stops the
+  same way until the operator restores the original salt file. Nothing was
+  encrypted under the removed salt, so no row is stranded.
+* **Otherwise** legacy-key rows are rotated with ``MultiFernet.rotate`` and
+  rows no key decrypts (for example ones saved under an earlier
+  ``APSOR_SECRET_KEY``) are left untouched and logged at ERROR.
 
 RLS is respected as everywhere else:
 
-* the four provider tables are global configuration, rotated in one
+* the four provider tables are global configuration, read and rotated in a
   ``system_session`` (root role, root-write policies);
 * ``mcp_server`` rows are owner-only: a ``maintenance_session`` only lists
-  the owners that have encrypted headers, and each owner's rows are then
-  rotated in that owner's ``user_session``.
+  the owners that have encrypted headers, and each owner's rows are then read
+  and rotated in that owner's ``user_session``.
 
 Every update is a compare-and-set on the old ciphertext, so a value the owner
-changes meanwhile, or that the other process already rotated, is never
-overwritten. Logs carry counts only, never a ciphertext or a plaintext.
-
-Rows that no known key decrypts are logged at ERROR. When this process has just
-created the salt file, such rows mean the original salt (or the passphrase) is
-wrong, so :class:`SecretKeyMismatchError` stops the start instead.
+changes meanwhile is never overwritten. Logs carry counts only, never a
+ciphertext or a plaintext.
 """
 
 import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
 from app.infrastructure.database.session import Database
-from app.infrastructure.security.secret_cipher import SecretCipher, SecretCipherError
+from app.infrastructure.security.secret_cipher import SecretCipher, SecretCipherError, TokenKey
 from app.module.auth.model.auth_model import AppUserModel
 from app.module.knowledge.model.provider_config_model import PROVIDER_CONFIG_MODELS
 from app.module.mcp.model.mcp_model import McpServerModel
 
 logger = logging.getLogger(__name__)
 
+# A fixed 64-bit key for the session-level advisory lock around building the
+# cipher and rotating ("APSRKEY1" in ASCII).
+SECRET_KEY_LOCK_KEY = 0x415053524B455931
+
+_IdColumn = InstrumentedAttribute[int]
+_ValueColumn = InstrumentedAttribute[str | None]
+_Visitor = Callable[[AsyncSession, _IdColumn, _ValueColumn], Awaitable[None]]
+
 
 class SecretKeyMismatchError(RuntimeError):
-    """A new salt file cannot decrypt the stored secrets; startup must stop."""
+    """A new salt file cannot decrypt any stored secret; startup must stop."""
 
 
 @dataclass
 class RotationReport:
-    """How many stored ciphertexts one pass rewrote or could not decrypt."""
+    """Counts of stored ciphertexts by key, and how many one pass rotated."""
 
-    rotated: int = 0
+    current: int = 0
+    legacy: int = 0
     undecryptable: int = 0
+    rotated: int = 0
+
+
+@asynccontextmanager
+async def secret_key_lock(database: Database) -> AsyncIterator[None]:
+    """Serialize salt creation and rotation between the API and the worker."""
+    async with database.engine.connect() as connection:
+        await connection.execute(
+            text("SELECT pg_advisory_lock(:key)"), {"key": SECRET_KEY_LOCK_KEY}
+        )
+        await connection.commit()
+        try:
+            yield
+        finally:
+            await connection.execute(
+                text("SELECT pg_advisory_unlock(:key)"), {"key": SECRET_KEY_LOCK_KEY}
+            )
+            await connection.commit()
 
 
 async def rotate_stored_secrets(database: Database, cipher: SecretCipher) -> RotationReport:
-    """Rewrite every legacy-key ciphertext under the cipher's current key."""
+    """Count stored ciphertexts, stop on a lost salt, else rotate legacy rows."""
     report = RotationReport()
     if not cipher.has_legacy_keys:
         return report
+
+    async def count(session: AsyncSession, id_column: _IdColumn, column: _ValueColumn) -> None:
+        for _, ciphertext in await _encrypted_rows(session, id_column, column):
+            key = cipher.key_for(str(ciphertext))
+            if key is TokenKey.CURRENT:
+                report.current += 1
+            elif key is TokenKey.LEGACY:
+                report.legacy += 1
+            else:
+                report.undecryptable += 1
+
+    await _visit_encrypted_columns(database, count)
+
+    if cipher.created_salt and report.undecryptable and not (report.current or report.legacy):
+        cipher.discard_created_salt()
+        raise SecretKeyMismatchError(
+            f"APSOR_SECRET_KEY cannot decrypt any of the {report.undecryptable} stored "
+            "secret(s) with a newly created data/.secret_key_salt, which was removed "
+            "again. Restore the original data/.secret_key_salt or check the "
+            "passphrase, then restart."
+        )
+
+    if report.legacy:
+
+        async def rotate(session: AsyncSession, id_column: _IdColumn, column: _ValueColumn) -> None:
+            for row_id, ciphertext in await _encrypted_rows(session, id_column, column):
+                try:
+                    rotated = cipher.rotate(str(ciphertext))
+                except SecretCipherError:
+                    continue
+                if rotated is None:
+                    continue
+                result = await session.execute(
+                    update(id_column.class_)
+                    .where(id_column == row_id, column == ciphertext)
+                    .values({column.key: rotated})
+                    .execution_options(synchronize_session=False)
+                )
+                report.rotated += int(getattr(result, "rowcount", 0) or 0)
+
+        await _visit_encrypted_columns(database, rotate)
+        logger.info("secret key rotation rotated=%d", report.rotated)
+
+    if report.undecryptable:
+        logger.error(
+            "secret key rotation undecryptable=%d current=%d legacy=%d rotated=%d",
+            report.undecryptable,
+            report.current,
+            report.legacy,
+            report.rotated,
+        )
+    return report
+
+
+async def _visit_encrypted_columns(database: Database, visit: _Visitor) -> None:
     async with database.system_session() as session:
         for model in PROVIDER_CONFIG_MODELS:
             table: Any = model
-            await _rotate_column(session, cipher, table.id, table.api_key_ciphertext, report)
+            await visit(session, table.id, table.api_key_ciphertext)
     async with database.maintenance_session() as session:
         owners = (
             await session.execute(
@@ -73,53 +165,11 @@ async def rotate_stored_secrets(database: Database, cipher: SecretCipher) -> Rot
         ).all()
     for user_id, role in owners:
         async with database.user_session(int(user_id), str(role)) as session:
-            await _rotate_column(
-                session,
-                cipher,
-                McpServerModel.id,
-                McpServerModel.headers_encrypted,
-                report,
-            )
-    if report.rotated:
-        logger.info("secret key rotation rotated=%d", report.rotated)
-    if report.undecryptable:
-        if cipher.created_salt:
-            raise SecretKeyMismatchError(
-                "APSOR_SECRET_KEY and the newly created data/.secret_key_salt cannot "
-                f"decrypt {report.undecryptable} stored secret(s) "
-                f"(rotated={report.rotated}). Restore the original "
-                "data/.secret_key_salt or check the passphrase, then restart."
-            )
-        logger.error(
-            "secret key rotation undecryptable=%d rotated=%d",
-            report.undecryptable,
-            report.rotated,
-        )
-    return report
+            await visit(session, McpServerModel.id, McpServerModel.headers_encrypted)
 
 
-async def _rotate_column(
-    session: AsyncSession,
-    cipher: SecretCipher,
-    id_column: InstrumentedAttribute[int],
-    value_column: InstrumentedAttribute[str | None],
-    report: RotationReport,
-) -> None:
-    rows = (
-        await session.execute(select(id_column, value_column).where(value_column.is_not(None)))
-    ).all()
-    for row_id, ciphertext in rows:
-        try:
-            rotated = cipher.rotate(str(ciphertext))
-        except SecretCipherError:
-            report.undecryptable += 1
-            continue
-        if rotated is None:
-            continue
-        result = await session.execute(
-            update(id_column.class_)
-            .where(id_column == row_id, value_column == ciphertext)
-            .values({value_column.key: rotated})
-            .execution_options(synchronize_session=False)
-        )
-        report.rotated += int(getattr(result, "rowcount", 0) or 0)
+async def _encrypted_rows(
+    session: AsyncSession, id_column: _IdColumn, column: _ValueColumn
+) -> list[Any]:
+    result = await session.execute(select(id_column, column).where(column.is_not(None)))
+    return list(result.all())

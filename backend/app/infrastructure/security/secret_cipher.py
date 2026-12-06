@@ -24,6 +24,7 @@ import hashlib
 import logging
 import os
 import secrets
+from enum import Enum
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
@@ -61,6 +62,14 @@ class SecretCipherError(Exception):
     """Raised when a stored secret cannot be decrypted."""
 
 
+class TokenKey(Enum):
+    """Which key, if any, decrypts a stored ciphertext."""
+
+    CURRENT = "current"
+    LEGACY = "legacy"
+    NONE = "none"
+
+
 class SecretCipher:
     """A small wrapper around Fernet with a local master-key fallback.
 
@@ -72,12 +81,12 @@ class SecretCipher:
         key: bytes,
         *,
         legacy_keys: tuple[bytes, ...] = (),
-        created_salt: bool = False,
+        created_salt_path: Path | None = None,
     ) -> None:
         self._primary = Fernet(key)
         self._fernet = MultiFernet([self._primary, *(Fernet(item) for item in legacy_keys)])
         self._has_legacy_keys = bool(legacy_keys)
-        self._created_salt = created_salt
+        self._created_salt_path = created_salt_path
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "SecretCipher":
@@ -92,7 +101,7 @@ class SecretCipher:
                 return cls(
                     derive_passphrase_key(raw, salt),
                     legacy_keys=(legacy_passphrase_key(raw),),
-                    created_salt=created,
+                    created_salt_path=settings.data_dir / SALT_FILE_NAME if created else None,
                 )
 
         settings.data_dir.mkdir(parents=True, exist_ok=True)
@@ -117,7 +126,33 @@ class SecretCipher:
         Stored ciphertexts that no key decrypts right after a new salt mean the
         original salt file is missing, not that the rows are corrupt.
         """
-        return self._created_salt
+        return self._created_salt_path is not None
+
+    def discard_created_salt(self) -> None:
+        """Remove the salt file this process created, so a restart stops too.
+
+        Only call this before anything was encrypted under the new key.
+        """
+        if self._created_salt_path is None:
+            return
+        self._created_salt_path.unlink(missing_ok=True)
+        _fsync_directory(self._created_salt_path.parent)
+        self._created_salt_path = None
+
+    def key_for(self, ciphertext: str) -> TokenKey:
+        """Report whether the current key, a legacy key, or no key decrypts it."""
+        token = ciphertext.encode("ascii", errors="replace")
+        try:
+            self._primary.decrypt(token)
+        except (InvalidToken, ValueError):
+            pass
+        else:
+            return TokenKey.CURRENT
+        try:
+            self._fernet.decrypt(token)
+        except (InvalidToken, ValueError):
+            return TokenKey.NONE
+        return TokenKey.LEGACY
 
     def encrypt(self, plaintext: str) -> str:
         return self._fernet.encrypt(plaintext.encode("utf-8")).decode("ascii")

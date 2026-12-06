@@ -239,11 +239,17 @@ for the default path, or the passphrase together with
 `data/.secret_key_salt` for the passphrase path, in the same backup set but
 stored apart from the database dump. The salt is not secret, but without it
 the passphrase cannot rebuild the key. A start with a missing salt file writes
-a new one and logs a warning; if stored secrets then fail to decrypt, that
-start stops with an error naming the passphrase and the salt file, so restore
-the original `data/.secret_key_salt` (or re-enter the keys after removing the
-stale ones). A later start with the new salt only logs the undecryptable count
-at ERROR.
+a new one and logs a warning, then counts the stored secrets before changing
+any. If at least one secret is stored and none of them decrypts under any key,
+the salt is lost: the start removes the salt file it just wrote and stops with
+an error that names the passphrase and the salt file. Because the new salt is
+removed, every restart (Compose restarts the services) stops the same way
+until the original `data/.secret_key_salt` is restored or the passphrase is
+corrected. The API and the worker take this decision one at a time, so neither
+keeps running on a salt the other removed. If some secrets decrypt and others
+do not (for example rows saved under an earlier `APSOR_SECRET_KEY`), the start
+continues: the legacy rows are rotated, the others are left untouched, and only
+their count is logged at ERROR; re-enter those keys.
 
 Earlier releases turned a passphrase into the key with a single unsalted
 SHA-256. On the passphrase path that legacy key stays in a `MultiFernet` as a

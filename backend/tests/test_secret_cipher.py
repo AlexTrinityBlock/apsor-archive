@@ -253,8 +253,9 @@ def test_startup_rotates_every_legacy_ciphertext_once(
         stranger_token=stranger_token,
     )
     configured = _with_secret(settings, PASSPHRASE)
-    # An existing salt: an undecryptable row is then logged, not fatal.
-    load_or_create_salt(configured.data_dir)
+    # The real upgrade: no salt file yet, legacy rows, and one stale row that
+    # no key decrypts (saved under some earlier APSOR_SECRET_KEY).
+    assert not (configured.data_dir / SALT_FILE_NAME).exists()
 
     # The app configures logging at startup, so capture the rotation logger
     # with a handler of its own rather than through caplog.
@@ -276,6 +277,7 @@ def test_startup_rotates_every_legacy_ciphertext_once(
     )
     for token in (provider_token, mcp_token, stranger_token):
         assert all(token not in message for message in messages)
+    assert (configured.data_dir / SALT_FILE_NAME).is_file()
 
     new_key = Fernet(_salt_key(configured))
     stored_provider = _stored(
@@ -304,7 +306,7 @@ def test_startup_rotates_every_legacy_ciphertext_once(
     )
 
 
-def test_new_salt_that_cannot_decrypt_stored_secrets_stops_startup(
+def test_lost_salt_stops_every_start_until_the_salt_is_restored(
     settings: Settings,
     owner_engine: Engine,
     user_client_factory: Callable[..., UserClient],
@@ -313,36 +315,48 @@ def test_new_salt_that_cannot_decrypt_stored_secrets_stops_startup(
     configured = _with_secret(settings, PASSPHRASE)
     original = SecretCipher.from_settings(configured)
     provider_token = original.encrypt("sk-saved")
-    _insert_legacy_rows(
+    ids = _insert_legacy_rows(
         owner_engine,
         owner_id=member.user_id,
         provider_token=provider_token,
         mcp_token=original.encrypt("{}"),
         stranger_token=original.encrypt("{}"),
     )
+    salt_path = configured.data_dir / SALT_FILE_NAME
+    original_salt = salt_path.read_bytes()
+    columns = [
+        ("web_search_provider_config", "api_key_ciphertext"),
+        ("mcp_server", "headers_encrypted"),
+        ("mcp_server", "headers_encrypted"),
+    ]
+
+    def snapshot() -> list[str]:
+        return [
+            _stored(owner_engine, table, column, row_id)
+            for (table, column), row_id in zip(columns, ids, strict=True)
+        ]
+
+    before = snapshot()
     # The operator restored the database but not the salt file.
-    (configured.data_dir / SALT_FILE_NAME).unlink()
+    salt_path.unlink()
 
-    async def start() -> None:
-        database = Database(configured.database_url)
-        try:
-            state = type("State", (), {"db": database})()
-            await bootstrap._rotate_legacy_secrets(
-                state,  # type: ignore[arg-type]
-                SecretCipher.from_settings(configured),
-            )
-        finally:
-            await database.dispose()
-
-    with pytest.raises(SecretKeyMismatchError) as raised:
-        asyncio.run(start())
+    for _ in range(2):  # a restart (restart: unless-stopped) stops again
+        with pytest.raises(SecretKeyMismatchError) as raised, app_client(configured):
+            pass
+        assert not salt_path.exists()
+        assert snapshot() == before
 
     message = str(raised.value)
     assert "APSOR_SECRET_KEY" in message
     assert ".secret_key_salt" in message
-    assert "decrypt 3 stored secret(s)" in message
+    assert "any of the 3 stored secret(s)" in message
     assert provider_token not in message
     assert PASSPHRASE not in message
+
+    salt_path.write_bytes(original_salt)
+    with app_client(configured) as test_client:
+        assert test_client.app.state.secret_cipher.decrypt(provider_token) == "sk-saved"
+    assert snapshot() == before
 
 
 def test_rotation_failure_logs_only_the_exception_type(
