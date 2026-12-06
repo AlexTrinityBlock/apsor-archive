@@ -82,6 +82,12 @@ dev = [
     "ruff>=0.14.0",
 ]
 
+[tool.uv]
+# regex arrives through tavily-python -> tiktoken. Its newest release was only
+# hours old when this lock was taken, so the previous release is pinned as a
+# supply-chain precaution; move it forward once a release has aged.
+constraint-dependencies = ["regex==2026.12.2"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py313"

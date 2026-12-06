@@ -23,6 +23,7 @@ hand-rolled adapter made:
 """
 
 import hashlib
+import json
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -114,8 +115,7 @@ class TavilyWebClient:
             raise WebProviderError("Tavily API key is not configured.")
         started = time.perf_counter()
         logger.info(
-            "tavily search started depth=%s max_results=%d "
-            "include_domains=%d exclude_domains=%d",
+            "tavily search started depth=%s max_results=%d include_domains=%d exclude_domains=%d",
             search_depth,
             max_results,
             len(include_domains),
@@ -229,15 +229,8 @@ class TavilyWebClient:
                 type(exc).__name__,
             )
             raise WebProviderError("network error") from exc
-        except (ValueError, AttributeError) as exc:
-            # The SDK decodes the body with ``response.json()`` (a ValueError for
-            # malformed JSON or bytes) and then calls ``.get`` on it, which fails
-            # for a JSON value that is not an object.
-            logger.warning(
-                "tavily response invalid endpoint=%s error=malformed_json",
-                path,
-            )
-            raise WebProviderError("malformed JSON response") from exc
+        # The response hook has already refused a body that is not a JSON
+        # object, so the SDK's own decoding cannot fail here.
         if not isinstance(body, dict):
             logger.warning("tavily response invalid endpoint=%s error=non_object", path)
             raise WebProviderError("malformed JSON response")
@@ -291,6 +284,26 @@ class TavilyWebClient:
             raise WebProviderAuthenticationError(self.provider, status)
         _cap_response(response, limit_bytes if status == 200 else _ERROR_BODY_LIMIT_BYTES)
         if status == 200:
+            # Read (through the cap) and check the body here, so the SDK's
+            # ``response.json()`` and ``.get`` only ever see a JSON object;
+            # httpx keeps the bytes it read for the SDK.
+            raw = await response.aread()
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                logger.warning(
+                    "tavily response invalid endpoint=%s body_bytes=%d error=malformed_json",
+                    path,
+                    len(raw),
+                )
+                raise WebProviderError("malformed JSON response") from None
+            if not isinstance(parsed, dict):
+                logger.warning(
+                    "tavily response invalid endpoint=%s body_bytes=%d error=non_object",
+                    path,
+                    len(raw),
+                )
+                raise WebProviderError("malformed JSON response")
             return
         # Keep only the redacted, truncated snippet; the error envelope must
         # never carry headers or keys.
@@ -441,3 +454,11 @@ def _url_digest(url: str) -> str:
 
 def _elapsed_ms(started: float) -> int:
     return max(0, int((time.perf_counter() - started) * 1_000))
+
+
+__all__ = [
+    "DEFAULT_BASE_URL",
+    "EXTRACT_RESPONSE_LIMIT_BYTES",
+    "SEARCH_RESPONSE_LIMIT_BYTES",
+    "TavilyWebClient",
+]

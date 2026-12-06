@@ -180,9 +180,7 @@ def test_single_long_line_is_hard_wrapped_into_contiguous_pages() -> None:
 
     responses = asyncio.run(_read_all_pages(service))
     wrapped = "\n".join(response.content for response in responses)
-    expected_lines = [
-        document[start : start + 800] for start in range(0, len(document), 800)
-    ]
+    expected_lines = [document[start : start + 800] for start in range(0, len(document), 800)]
     expected = "\n".join(expected_lines)
 
     assert len(responses) > 1

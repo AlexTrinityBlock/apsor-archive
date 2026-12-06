@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator, Callable
 
 import httpx
 import pytest
+from tavily import AsyncTavilyClient
 
 from app.infrastructure.web.tavily_client import (
     EXTRACT_RESPONSE_LIMIT_BYTES,
@@ -336,3 +337,15 @@ def test_success_logs_carry_only_the_url_digest(caplog: pytest.LogCaptureFixture
     assert PAGE not in caplog.text
     assert KEY not in caplog.text
     assert BASE_URL not in caplog.text
+
+
+def test_an_attribute_error_from_a_bug_is_not_disguised(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def broken(*args: object, **kwargs: object) -> object:
+        raise AttributeError("a bug, not a provider reply")
+
+    monkeypatch.setattr(AsyncTavilyClient, "search", broken)
+
+    with pytest.raises(AttributeError, match="a bug"):
+        _search(_client(lambda request: httpx.Response(200, json=_search_body())))
