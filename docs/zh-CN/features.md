@@ -1279,7 +1279,7 @@ id 及其最新答案。
 
 UI 使用生成的 Orval hooks 处理对话元数据和生命周期，并使用一个小的
 `agent-stream.ts` 客户端处理 `text/event-stream`，因为生成的 hooks
-解析普通 JSON 响应。Markdown 使用 `skipHtml` 和 KaTeX 数学公式（见查看器一节）渲染；引用会解析到
+解析普通 JSON 响应。它与文件导入进度流都通过共享的 `src/apis/sse.ts` 读取器，以 `eventsource-parser` 解析事件帧。Markdown 使用 `skipHtml` 和 KaTeX 数学公式（见查看器一节）渲染；引用会解析到
 文件库预览或记忆阅读器。已保存的问题仍可在 `/questions` 用于后续
 agent 轮次。
 

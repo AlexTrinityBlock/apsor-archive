@@ -1272,7 +1272,7 @@ hook，並提供建立、列出、分頁、編輯、刪除與提問動作。每�
 
 UI 會使用產生的 Orval hook 來處理對話中介資料與生命週期，並使用小型
 `agent-stream.ts` 用戶端處理 `text/event-stream`，因為產生的 hook 會
-解析一般的 JSON 回應。Markdown 會以 `skipHtml` 與 KaTeX 數學式（見檢視器一節）呈現；引用會解析至檔案庫
+解析一般的 JSON 回應。它與檔案匯入進度串流都透過共用的 `src/apis/sse.ts` 讀取器，以 `eventsource-parser` 解析事件框。Markdown 會以 `skipHtml` 與 KaTeX 數學式（見檢視器一節）呈現；引用會解析至檔案庫
 預覽或記憶閱讀器。儲存的問題仍可在 `/questions` 供之後的代理回合使用。
 
 側欄是分組的，而不是平鋪的。典藏工作區會先出現（對話、檔案庫、時間軸、

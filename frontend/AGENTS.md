@@ -38,6 +38,7 @@ It does not own backend behavior, database migrations, API schemas, or deploymen
 - `src/apis/fetch-client.ts` — shared JSON mutator and `ApiError` contract.
 - `src/apis/agent-stream.ts` — the deliberate SSE exception for agent turns.
 - `src/apis/ingest-stream.ts` — the fetch-based SSE transport for durable ingestion progress, with polling fallback outside the stream.
+- `src/apis/sse.ts` — the one SSE reader both streams share; framing is `eventsource-parser`'s `createParser`. Do not add another frame parser.
 - `src/app/auth/AuthProvider.tsx` / `AuthGate.tsx` / `RequireRoot.tsx` — session state, impersonation transitions, first-run and forced-change gates, root route guard.
 - `src/app/auth/component/ChangePasswordScreen.tsx` — non-dismissible forced password change.
 - `src/app/auth/component/ImpersonateUserDialog.tsx` — root-only searchable user switcher with focus trap and busy blocking.

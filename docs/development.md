@@ -459,6 +459,7 @@ frontend/
     dashboard/ search/ timeline/ about/ ...
   src/apis/fetch-client.ts      the only JSON mutator
   src/apis/agent-stream.ts      SSE transport for agent turns
+  src/apis/sse.ts               shared SSE framing (eventsource-parser)
   src/lib/                      formatting and safe highlighting
   src/styles/                   paper / night archive tokens
   scripts/                      PDF.js asset copy, i18n parity, workspace boundaries

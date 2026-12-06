@@ -27,7 +27,8 @@ build, so they ship with the rest of the bundle.
 src/
   main.tsx                      browser entry; global CSS, providers, router
   apis/fetch-client.ts          JSON fetch mutator; throws ApiError
-  apis/agent-stream.ts          SSE parser for agent turns
+  apis/agent-stream.ts          SSE transport for agent turns
+  apis/sse.ts                   shared SSE framing (eventsource-parser)
   app/
     providers.tsx               app-wide providers; i18n outermost
     router.tsx                  lazy route table, auth gate, redirects
