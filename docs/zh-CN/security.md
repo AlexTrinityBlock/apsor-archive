@@ -162,3 +162,37 @@ canvas。UI 从不使用
   永远不会成为容器环境变量。存储桶是私有的，没有预签名或公开 URL。
 - 摘要和 agent 轮次会发生 AI 调用。如果提供商失败，API 会返回稳定
   的错误，而不是编造答案。
+
+## 提供商密钥加密
+
+提供商与端点密钥，以及 MCP 标头值，都以 Fernet 令牌（PyCA `cryptography`）
+存储。主密钥来自以下三种来源之一：
+
+- **生成的密钥文件（默认）。** 未设置 `APSOR_SECRET_KEY` 时，第一次启动会把
+  随机的 Fernet 密钥写入 `data/.secret_key`（Docker 中为 `/data/.secret_key`，
+  权限 `0600`），之后每次启动都读取它。
+- **Fernet 密钥。** `APSOR_SECRET_KEY` 中的有效 Fernet 密钥（32 字节的
+  url-safe base64）会原样使用，不经任何推导。
+- **口令。** `APSOR_SECRET_KEY` 的其他任何值，都用 `cryptography` 的 Argon2id
+  延展，这是其 Fernet 指南为密码规定的做法
+  （[Using passwords with Fernet](https://cryptography.io/en/latest/fernet/#using-passwords-with-fernet)）：
+  输出 32 字节、3 次迭代与 64 MiB 内存（该页引用 RFC 9106 给内存受限应用的
+  数值）、4 条 lane，以及 16 字节的随机 salt
+  （[Argon2id 参考文档](https://cryptography.io/en/latest/hazmat/primitives/key-derivation-functions/#argon2id)
+  要求 16 字节以上的随机 salt）。第一次启动会把 salt 以 base64 编码写入
+  `data/.secret_key_salt`（权限 `0600`）；API 与 worker 共用它，每次启动都会
+  从相同的口令与 salt 推导出相同的密钥。
+
+需要备份的内容：PostgreSQL 只保存密文。默认路径请保存 `data/.secret_key`；
+口令路径请一起保存口令与 `data/.secret_key_salt`。两者都放在同一组备份中，
+但与数据库转储分开存放。salt 不是机密，但没有它就无法用口令重建密钥：salt
+文件丢失时启动会写入新的 salt，以旧 salt 保存的密钥将无法解密，必须重新输入。
+
+较早的版本以单次、无 salt 的 SHA-256 把口令转成密钥。在口令路径上，这把旧
+密钥会留在 `MultiFernet` 中作为只用于解密的回退，因此旧密文与恢复的较旧备份
+仍可解密。随后每次 API 与 worker 启动都会用 `MultiFernet.rotate` 改写每个
+未使用 Argon2id 密钥的密文：四个提供商表在 root 的 `system_session` 中处理；
+`mcp_server` 行则先由 `maintenance_session` 只列出所有者 id，再在各所有者
+自己的 `user_session` 中处理。每次更新都是针对旧密文的比较并设置，因此不会
+覆盖同时发生的变更，日志也只记录数量。已使用 Argon2id 密钥的行不会再被改动，
+所以每行只会轮换一次。Fernet 密钥与密钥文件路径没有旧密钥，永远不需要轮换。

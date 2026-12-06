@@ -14,7 +14,8 @@ remote bytes match the local content hash.
 
 ``--delete-local`` is never implied. It verifies the remote object and every
 mapped database row before unlinking one local key, and it never touches
-``data/.secret_key`` or any file that is not referenced by a storage row.
+``data/.secret_key``, ``data/.secret_key_salt``, or any file that is not
+referenced by a storage row.
 """
 
 from __future__ import annotations
@@ -164,8 +165,8 @@ def _local_path(data_dir: Path, key: str) -> Path:
     candidate = (root / key).resolve()
     if candidate == root or not candidate.is_relative_to(root):
         raise MigrationFailure(f"Storage key escapes the data directory: {key}")
-    if candidate == (root / ".secret_key").resolve():
-        raise MigrationFailure("Refusing to operate on the archive master key.")
+    if candidate in {(root / ".secret_key").resolve(), (root / ".secret_key_salt").resolve()}:
+        raise MigrationFailure("Refusing to operate on the archive master key or its salt.")
     return candidate
 
 

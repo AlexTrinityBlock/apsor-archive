@@ -163,3 +163,39 @@ canvas。UI 永遠不會使用
   且永遠不會成為容器環境變數。儲存桶是私人的，沒有預先簽署或公開 URL。
 - AI 呼叫會發生在摘要與代理回合。若供應商失敗，API 會傳回穩定的錯誤，
   而不是編造答案。
+
+## 供應商金鑰加密
+
+供應商與端點金鑰，以及 MCP 標頭值，都以 Fernet 權杖（PyCA `cryptography`）
+儲存。主金鑰來自以下三種來源之一：
+
+- **產生的金鑰檔案（預設）。** 未設定 `APSOR_SECRET_KEY` 時，第一次啟動會把
+  隨機的 Fernet 金鑰寫入 `data/.secret_key`（Docker 中為 `/data/.secret_key`，
+  權限 `0600`），之後每次啟動都讀取它。
+- **Fernet 金鑰。** `APSOR_SECRET_KEY` 中的有效 Fernet 金鑰（32 位元組的
+  url-safe base64）會原樣使用，不經任何推導。
+- **通關密語。** `APSOR_SECRET_KEY` 的其他任何值，都以 `cryptography` 的
+  Argon2id 延展，這是其 Fernet 指南為密碼規定的作法
+  （[Using passwords with Fernet](https://cryptography.io/en/latest/fernet/#using-passwords-with-fernet)）：
+  輸出 32 位元組、3 次迭代與 64 MiB 記憶體（該頁引用 RFC 9106 給記憶體受限
+  應用程式的數值）、4 條 lane，以及 16 位元組的隨機 salt
+  （[Argon2id 參考文件](https://cryptography.io/en/latest/hazmat/primitives/key-derivation-functions/#argon2id)
+  要求 16 位元組以上的隨機 salt）。第一次啟動會把 salt 以 base64 編碼寫入
+  `data/.secret_key_salt`（權限 `0600`）；API 與 worker 共用它，每次啟動都會
+  從相同的通關密語與 salt 推導出相同的金鑰。
+
+需要備份的內容：PostgreSQL 只保存密文。預設路徑請保存 `data/.secret_key`；
+通關密語路徑請一起保存通關密語與 `data/.secret_key_salt`。兩者都放在同一組
+備份中，但與資料庫傾印分開存放。salt 不是祕密，但沒有它就無法以通關密語重建
+金鑰：salt 檔案遺失時啟動會寫入新的 salt，以舊 salt 儲存的金鑰將無法解密，
+必須重新輸入。
+
+較早的版本以單次、無 salt 的 SHA-256 把通關密語轉成金鑰。在通關密語路徑上，
+這把舊金鑰會留在 `MultiFernet` 中作為只供解密的備援，因此舊密文與還原的較舊
+備份仍可解密。接著每次 API 與 worker 啟動都會以 `MultiFernet.rotate` 改寫
+每個未使用 Argon2id 金鑰的密文：四個供應商資料表在 root 的 `system_session`
+中處理；`mcp_server` 資料列則先由 `maintenance_session` 只列出擁有者 id，再在
+各擁有者自己的 `user_session` 中處理。每次更新都是針對舊密文的比較後設定，
+因此不會覆蓋同時發生的變更，日誌也只記錄數量。已使用 Argon2id 金鑰的資料列
+不會再被改動，所以每列只會輪替一次。Fernet 金鑰與金鑰檔案路徑沒有舊金鑰，
+永遠不需要輪替。

@@ -74,7 +74,9 @@ The bucket stays private; do not enable public access or presigned URLs, and do
 not add a lifecycle expiry rule for `files/`. Back up `.secrets/r2.env`
 separately from the bucket: it is required for restores and for the storage
 migration CLI. `data/.secret_key` remains the Fernet master key for provider
-credentials and is not an R2 secret.
+credentials and is not an R2 secret. With a passphrase in `APSOR_SECRET_KEY`,
+`data/.secret_key_salt` holds the Argon2id salt instead; back it up with the
+passphrase.
 
 ## RustFS and other S3-compatible stores
 

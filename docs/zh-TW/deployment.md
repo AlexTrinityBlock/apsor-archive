@@ -161,6 +161,8 @@ secrets 讀取自己的金鑰組。它們都以 uid `10001` 執行，因此這�
 `10001` 與權限 `640`（精靈會印出 `sudo chgrp` 指令）。儲存桶保持私人：沒有
 預先簽署 URL、沒有公開存取，且 `files/` 沒有生命週期到期設定。
 `data/.secret_key` 是 Fernet 主金鑰，只留在本機；請與 PostgreSQL 分開備份。
+若 `APSOR_SECRET_KEY` 是通關密語，則改為把 `data/.secret_key_salt` 與通關密語
+一起備份。
 請把 `apsor-archive_rustfs-data` 磁碟區（或外部儲存桶）與資料庫一起備份為
 同一組備份。
 

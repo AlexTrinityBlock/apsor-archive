@@ -212,3 +212,44 @@
   variables. Buckets are private, with no presigned or public URLs.
 - AI calls happen for summaries and agent turns. If the provider fails, the API
   returns a stable error instead of inventing an answer.
+
+## Provider-key encryption
+
+Provider and endpoint keys and MCP header values are stored as Fernet tokens
+(PyCA `cryptography`). The master key comes from one of three sources:
+
+- **Generated key file (default).** With `APSOR_SECRET_KEY` unset, the first
+  start writes a random Fernet key to `data/.secret_key` (`/data/.secret_key`
+  in Docker, mode `0600`) and every later start reads it.
+- **Fernet key.** A valid Fernet key in `APSOR_SECRET_KEY` (32 url-safe base64
+  bytes) is used as is, with no derivation.
+- **Passphrase.** Any other `APSOR_SECRET_KEY` value is stretched with
+  `cryptography`'s Argon2id, as its Fernet guide prescribes for passwords
+  ([Using passwords with Fernet](https://cryptography.io/en/latest/fernet/#using-passwords-with-fernet)):
+  a 32-byte output, 3 passes and 64 MiB of memory (the RFC 9106 values that
+  page gives for memory-constrained applications), 4 lanes, and a 16-byte
+  random salt (the [Argon2id reference](https://cryptography.io/en/latest/hazmat/primitives/key-derivation-functions/#argon2id)
+  asks for a random salt of 16 bytes or more). The first start writes the salt,
+  base64 encoded, to `data/.secret_key_salt` (mode `0600`); the API and the
+  worker share it, and every start derives the same key from the same
+  passphrase and salt.
+
+What to back up: PostgreSQL holds only ciphertexts. Keep `data/.secret_key`
+for the default path, or the passphrase together with
+`data/.secret_key_salt` for the passphrase path, in the same backup set but
+stored apart from the database dump. The salt is not secret, but without it
+the passphrase cannot rebuild the key: a start with a missing salt file writes
+a new salt, and keys saved under the old one can no longer be decrypted and
+must be entered again.
+
+Earlier releases turned a passphrase into the key with a single unsalted
+SHA-256. On the passphrase path that legacy key stays in a `MultiFernet` as a
+decrypt-only fallback, so old ciphertexts and restored older backups still
+decrypt. Every API and worker start then rewrites each ciphertext that does
+not use the Argon2id key with `MultiFernet.rotate`: the four provider tables
+in a root `system_session`, and `mcp_server` rows in each owner's own
+`user_session` after a `maintenance_session` lists only the owner ids. Each
+update is a compare-and-set on the old ciphertext, so a concurrent change is
+never overwritten, and only counts are logged. Rows already on the Argon2id
+key are left alone, so the rotation happens once per row. The Fernet-key and
+key-file paths have no legacy key and never rotate.

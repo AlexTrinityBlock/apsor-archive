@@ -53,10 +53,19 @@ secret or a global runtime setting. The API never returns a plaintext key: the
 browser receives only a hint such as `...14f8`. `APSOR_SECRET_KEY` supplies the
 Fernet master key. If it is unset, a `0600` key file is created at
 `data/.secret_key` (or `/data/.secret_key` in Docker), so encrypted values
-survive restarts. `APSOR_TAVILY_API_KEY` is an optional environment fallback
-for both web capabilities. An Exa key can live in the gitignored
-`.secrets/exa.env` as `EXA_API_KEY` (or as `APSOR_EXA_API_KEY`); the encrypted
-provider row still wins. The same `APSOR_DEEPSEEK_API_KEY` used for chat is the
+survive restarts. A Fernet key in `APSOR_SECRET_KEY` is used unchanged. Any
+other value is treated as a passphrase and stretched with Argon2id from PyCA
+`cryptography` (64 MiB, 3 passes, 4 lanes) and a random 16-byte salt that the
+first start writes to `data/.secret_key_salt` (mode `0600`). The same
+passphrase and salt file always give the same key, so the deployment restarts
+normally; keep the salt file with the passphrase, because a lost salt file
+makes the stored keys unreadable. Earlier releases derived the passphrase
+key with one unsalted SHA-256. Those ciphertexts still decrypt, and every API
+and worker start re-encrypts any that remain under the Argon2id key. See
+[Security](security.md#provider-key-encryption). `APSOR_TAVILY_API_KEY` is an
+optional environment fallback for both web capabilities. An Exa key can live in
+the gitignored `.secrets/exa.env` as `EXA_API_KEY` (or as
+`APSOR_EXA_API_KEY`); the encrypted provider row still wins. The same `APSOR_DEEPSEEK_API_KEY` used for chat is the
 environment fallback for the DeepSeek web search and web fetch provider, so no
 separate web credential is needed. An Anthropic key can live in
 `.secrets/anthropic.env` as `ANTHROPIC_API_KEY` (or as

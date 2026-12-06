@@ -74,7 +74,9 @@ disclosure after a fix is available.
   them in plaintext, or place them in a URL. Keys in `.secrets/*.env` are
   plaintext files and need strict permissions.
 - Back up PostgreSQL and `data/.secret_key` separately; without the key,
-  encrypted provider credentials cannot be recovered. If R2 is used, include
+  encrypted provider credentials cannot be recovered. A passphrase in
+  `APSOR_SECRET_KEY` is stretched with Argon2id and a salt stored in
+  `data/.secret_key_salt`; back up that file with the passphrase. If R2 is used, include
   the bucket backup and `.secrets/r2.env` in the recovery set.
 - Keep the tunnel token in `secrets/cf_token.txt` and R2 credentials in
   `.secrets/r2.env`, consumed as files. Do not put either in container

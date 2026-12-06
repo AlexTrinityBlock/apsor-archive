@@ -64,6 +64,7 @@ from app.module.knowledge.service.provider_error_notice_service import (
 )
 from app.module.knowledge.service.storage_cleanup_service import StorageCleanupWorker
 from app.module.knowledge.service.thumbnail_backfill import FileThumbnailBackfill
+from app.secret_rotation import rotate_stored_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +82,7 @@ async def open_process_state(state: State, settings: Settings) -> None:
     state.storage = build_file_storage(settings)
     await _initialize_root_account(state, settings)
     cipher = SecretCipher.from_settings(settings)
+    await _rotate_legacy_secrets(state, cipher)
     notice_service = ProviderErrorNoticeService(state.db.session_factory)
     runtime = AiRuntime(
         builder=ProviderFactory(settings),
@@ -106,6 +108,19 @@ async def _initialize_root_account(state: State, settings: Settings) -> None:
         await auto_initialize_root(state.db, settings)
     except Exception:
         logger.exception("root auto-initialization failed; the web setup form stays available")
+
+
+async def _rotate_legacy_secrets(state: State, cipher: SecretCipher) -> None:
+    """Re-encrypt legacy passphrase-key ciphertexts under the Argon2id key.
+
+    A no-op for a Fernet key or the key file. A failure is logged and startup
+    continues: the cipher still decrypts the legacy ciphertexts, and the next
+    start tries again.
+    """
+    try:
+        await rotate_stored_secrets(state.db, cipher)
+    except Exception:
+        logger.exception("secret key rotation failed; legacy ciphertexts still decrypt")
 
 
 async def _seed_companion_world(state: State) -> None:

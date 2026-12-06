@@ -1,0 +1,232 @@
+"""The provider-key cipher: Fernet keys, the key file, and the Argon2id passphrase path."""
+
+import asyncio
+import base64
+import hashlib
+import stat
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from cryptography.fernet import Fernet, InvalidToken
+from pydantic import SecretStr
+from sqlalchemy import Engine, text
+
+from app.infrastructure.config.settings import Settings
+from app.infrastructure.database.session import Database
+from app.infrastructure.security.secret_cipher import (
+    SALT_FILE_NAME,
+    SecretCipher,
+    SecretCipherError,
+    derive_passphrase_key,
+    load_or_create_salt,
+)
+from app.secret_rotation import rotate_stored_secrets
+from tests.conftest import UserClient, app_client
+
+PASSPHRASE = "a long family passphrase for the archive"
+
+
+def _with_secret(settings: Settings, value: str | None) -> Settings:
+    secret = SecretStr(value) if value is not None else None
+    return settings.model_copy(update={"secret_key": secret})
+
+
+def _legacy_key(passphrase: str) -> bytes:
+    """The pre-Argon2id derivation, rebuilt here independently of the app."""
+    return base64.urlsafe_b64encode(hashlib.sha256(passphrase.encode("utf-8")).digest())
+
+
+def _salt_key(settings: Settings, passphrase: str = PASSPHRASE) -> bytes:
+    salt = base64.b64decode((settings.data_dir / SALT_FILE_NAME).read_bytes().strip())
+    return derive_passphrase_key(passphrase, salt)
+
+
+def test_fernet_key_setting_is_used_unchanged(settings: Settings) -> None:
+    key = Fernet.generate_key()
+    cipher = SecretCipher.from_settings(_with_secret(settings, key.decode("ascii")))
+
+    token = cipher.encrypt("sk-fernet")
+
+    assert Fernet(key).decrypt(token.encode("ascii")) == b"sk-fernet"
+    assert cipher.has_legacy_keys is False
+    assert not (settings.data_dir / SALT_FILE_NAME).exists()
+    assert not (settings.data_dir / ".secret_key").exists()
+
+
+def test_key_file_is_created_once_and_reused(settings: Settings) -> None:
+    first = SecretCipher.from_settings(_with_secret(settings, None))
+    key_path = settings.data_dir / ".secret_key"
+    key = key_path.read_bytes().strip()
+    token = first.encrypt("sk-file")
+
+    second = SecretCipher.from_settings(_with_secret(settings, "   "))
+
+    assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
+    assert Fernet(key).decrypt(token.encode("ascii")) == b"sk-file"
+    assert second.decrypt(token) == "sk-file"
+    assert second.has_legacy_keys is False
+    assert not (settings.data_dir / SALT_FILE_NAME).exists()
+
+
+def test_passphrase_uses_argon2id_with_a_persistent_salt(settings: Settings) -> None:
+    configured = _with_secret(settings, PASSPHRASE)
+    first = SecretCipher.from_settings(configured)
+    salt_path = settings.data_dir / SALT_FILE_NAME
+    salt_text = salt_path.read_bytes()
+    token = first.encrypt("sk-passphrase")
+
+    restarted = SecretCipher.from_settings(configured)
+
+    assert stat.S_IMODE(salt_path.stat().st_mode) == 0o600
+    assert len(base64.b64decode(salt_text.strip())) == 16
+    assert salt_path.read_bytes() == salt_text
+    assert restarted.decrypt(token) == "sk-passphrase"
+    assert Fernet(_salt_key(settings)).decrypt(token.encode("ascii")) == b"sk-passphrase"
+    with pytest.raises(InvalidToken):
+        Fernet(_legacy_key(PASSPHRASE)).decrypt(token.encode("ascii"))
+    assert list(settings.data_dir.iterdir()) == [salt_path]
+
+
+def test_salt_differs_between_deployments(tmp_path: Path) -> None:
+    first = load_or_create_salt(tmp_path / "one")
+    second = load_or_create_salt(tmp_path / "two")
+
+    assert first != second
+    assert load_or_create_salt(tmp_path / "one") == first
+
+
+def test_corrupt_salt_file_fails_loudly(settings: Settings) -> None:
+    (settings.data_dir / SALT_FILE_NAME).write_bytes(b"not base64!\n")
+
+    with pytest.raises(SecretCipherError):
+        SecretCipher.from_settings(_with_secret(settings, PASSPHRASE))
+
+
+def test_wrong_passphrase_cannot_decrypt(settings: Settings) -> None:
+    token = SecretCipher.from_settings(_with_secret(settings, PASSPHRASE)).encrypt("sk-x")
+    legacy_token = Fernet(_legacy_key(PASSPHRASE)).encrypt(b"sk-old").decode("ascii")
+
+    wrong = SecretCipher.from_settings(_with_secret(settings, "a different passphrase"))
+
+    with pytest.raises(SecretCipherError):
+        wrong.decrypt(token)
+    with pytest.raises(SecretCipherError):
+        wrong.decrypt(legacy_token)
+    with pytest.raises(SecretCipherError):
+        wrong.rotate(legacy_token)
+
+
+def test_legacy_ciphertext_decrypts_and_rotates_to_the_argon2id_key(
+    settings: Settings,
+) -> None:
+    legacy_token = Fernet(_legacy_key(PASSPHRASE)).encrypt(b"sk-old").decode("ascii")
+    cipher = SecretCipher.from_settings(_with_secret(settings, PASSPHRASE))
+
+    assert cipher.has_legacy_keys is True
+    assert cipher.decrypt(legacy_token) == "sk-old"
+    rotated = cipher.rotate(legacy_token)
+
+    assert rotated is not None
+    assert Fernet(_salt_key(settings)).decrypt(rotated.encode("ascii")) == b"sk-old"
+    with pytest.raises(InvalidToken):
+        Fernet(_legacy_key(PASSPHRASE)).decrypt(rotated.encode("ascii"))
+    assert cipher.rotate(rotated) is None
+
+
+def _insert_legacy_rows(
+    engine: Engine,
+    *,
+    owner_id: int,
+    provider_token: str,
+    mcp_token: str,
+    stranger_token: str,
+) -> tuple[int, int, int]:
+    with engine.begin() as connection:
+        connection.execute(text("SELECT set_config('app.user_role', 'root', true)"))
+        provider_id = connection.execute(
+            text(
+                "INSERT INTO web_search_provider_config ("
+                "provider, label, base_url, api_key_ciphertext, is_active, priority"
+                ") VALUES ('tavily', 'Search', 'https://search.example.com', :token, true, 0) "
+                "RETURNING id"
+            ),
+            {"token": provider_token},
+        ).scalar_one()
+        connection.execute(
+            text("SELECT set_config('app.user_id', :uid, true)"), {"uid": str(owner_id)}
+        )
+        mcp_ids = [
+            connection.execute(
+                text(
+                    "INSERT INTO mcp_server ("
+                    "user_id, slug, display_name, url, auth_kind, headers_encrypted, "
+                    "protocol_era, protocol_version"
+                    ") VALUES (:uid, :slug, 'Notes', 'https://mcp.example.com/mcp', "
+                    "'bearer', :token, 'modern', '2025-06-18') RETURNING id"
+                ),
+                {"uid": owner_id, "slug": slug, "token": token},
+            ).scalar_one()
+            for slug, token in (("notes", mcp_token), ("stranger", stranger_token))
+        ]
+    return int(provider_id), int(mcp_ids[0]), int(mcp_ids[1])
+
+
+def _stored(engine: Engine, table: str, column: str, row_id: int) -> str:
+    with engine.connect() as connection:
+        return str(
+            connection.execute(
+                text(f"SELECT {column} FROM {table} WHERE id = :id"),  # nosec B608 - test-fixed names
+                {"id": row_id},
+            ).scalar_one()
+        )
+
+
+def test_startup_rotates_every_legacy_ciphertext_once(
+    settings: Settings,
+    owner_engine: Engine,
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    member = user_client_factory()
+    legacy = Fernet(_legacy_key(PASSPHRASE))
+    provider_token = legacy.encrypt(b"sk-provider").decode("ascii")
+    mcp_token = legacy.encrypt(b'{"Authorization": "Bearer x"}').decode("ascii")
+    stranger_token = Fernet(Fernet.generate_key()).encrypt(b"other").decode("ascii")
+    provider_id, mcp_id, stranger_id = _insert_legacy_rows(
+        owner_engine,
+        owner_id=member.user_id,
+        provider_token=provider_token,
+        mcp_token=mcp_token,
+        stranger_token=stranger_token,
+    )
+    configured = _with_secret(settings, PASSPHRASE)
+
+    with app_client(configured) as test_client:
+        cipher = test_client.app.state.secret_cipher
+        assert cipher.decrypt(provider_token) == "sk-provider"
+
+    new_key = Fernet(_salt_key(configured))
+    stored_provider = _stored(
+        owner_engine, "web_search_provider_config", "api_key_ciphertext", provider_id
+    )
+    stored_mcp = _stored(owner_engine, "mcp_server", "headers_encrypted", mcp_id)
+    assert new_key.decrypt(stored_provider.encode("ascii")) == b"sk-provider"
+    assert new_key.decrypt(stored_mcp.encode("ascii")) == b'{"Authorization": "Bearer x"}'
+    for value in (stored_provider, stored_mcp):
+        with pytest.raises(InvalidToken):
+            legacy.decrypt(value.encode("ascii"))
+    assert _stored(owner_engine, "mcp_server", "headers_encrypted", stranger_id) == stranger_token
+
+    async def rerun() -> tuple[int, int]:
+        database = Database(configured.database_url)
+        try:
+            report = await rotate_stored_secrets(database, SecretCipher.from_settings(configured))
+        finally:
+            await database.dispose()
+        return report.rotated, report.undecryptable
+
+    assert asyncio.run(rerun()) == (0, 1)
+    assert (
+        _stored(owner_engine, "web_search_provider_config", "api_key_ciphertext", provider_id)
+        == stored_provider
+    )

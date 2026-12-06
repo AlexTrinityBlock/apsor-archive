@@ -295,7 +295,8 @@ history.
 It must be readable by container uid `10001`. The bucket (`apsor-archive` in the
 deployment) is private: no presigned URLs, no public access, and no lifecycle
 expiry on `files/`. `data/.secret_key` remains local and must be backed up with
-the database.
+the database (with a passphrase in `APSOR_SECRET_KEY`, back up
+`data/.secret_key_salt` instead).
 
 Move local bytes to R2 with `backend/script/migrate_storage_to_r2.py` while the
 API and worker are stopped:

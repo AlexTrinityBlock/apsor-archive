@@ -43,7 +43,15 @@
 傳回明文金鑰：瀏覽器只會收到例如 `...14f8` 的提示。`APSOR_SECRET_KEY`
 提供 Fernet 主金鑰。若未設定，會在 `data/.secret_key`（Docker 中為
 `/data/.secret_key`）建立 `0600` 權限的金鑰檔案，因此加密值能承受重新
-啟動。`APSOR_TAVILY_API_KEY` 是兩種網路能力可選的環境備援。Exa 金鑰可以
+啟動。`APSOR_SECRET_KEY` 若是 Fernet 金鑰，會原樣使用。其他任何值都視為
+通關密語，以 PyCA `cryptography` 的 Argon2id（64 MiB、3 次迭代、4 條
+lane）加上隨機 16 位元組 salt 延展；salt 由第一次啟動寫入
+`data/.secret_key_salt`（權限 `0600`）。相同的通關密語與 salt 檔案永遠得到
+相同的金鑰，因此部署可以正常重新啟動；請把 salt 檔案與通關密語一起保存，
+遺失 salt 檔案會讓已儲存的金鑰無法讀取。較早的版本以單次、無 salt
+的 SHA-256 推導通關密語金鑰。這些密文仍可解密，而每次 API 與 worker 啟動
+都會把剩下的密文改以 Argon2id 金鑰重新加密。詳見
+[安全性](security.md#供應商金鑰加密)。`APSOR_TAVILY_API_KEY` 是兩種網路能力可選的環境備援。Exa 金鑰可以
 放在已列入 gitignore 的 `.secrets/exa.env` 中，名為 `EXA_API_KEY`（或
 `APSOR_EXA_API_KEY`）；加密的供應商資料列仍然優先。對話所用的同一個
 `APSOR_DEEPSEEK_API_KEY` 也是 DeepSeek 網路搜尋與網路取得供應商的環境備援，
