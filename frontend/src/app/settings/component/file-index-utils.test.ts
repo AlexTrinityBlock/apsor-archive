@@ -34,7 +34,7 @@ const PRESETS: FileIndexPresetSchema[] = [
     chunk_unit: "tokens",
     chunk_size: 256,
     chunk_overlap: 32,
-    file_search_top_k: 30,
+    file_search_top_k: 16,
     profile_key: "tokens:256:32:c1+e1",
   },
   {
@@ -82,7 +82,7 @@ const BASE_DRAFT = draftFromValues({
   chunk_unit: "tokens",
   chunk_size: 256,
   chunk_overlap: 32,
-  file_search_top_k: 30,
+  file_search_top_k: 16,
   memory_search_top_k: 20,
   summary_search_top_k: 12,
 });
@@ -98,7 +98,7 @@ describe("file index utils", () => {
       chunk_unit: "tokens",
       chunk_size: 256,
       chunk_overlap: 32,
-      file_search_top_k: 30,
+      file_search_top_k: 16,
       memory_search_top_k: 20,
       summary_search_top_k: 12,
     });
@@ -129,7 +129,7 @@ describe("file index utils", () => {
     ).toEqual(["memory_search_top_k", "summary_search_top_k"]);
   });
 
-  test("presets keep the memory and summary limits; missing values default to 30", () => {
+  test("presets keep the memory and summary limits; missing values default to 16", () => {
     const balanced = draftFromPreset(PRESETS[1], BASE_DRAFT);
     expect(balanced.file_search_top_k).toBe("8");
     expect(balanced.memory_search_top_k).toBe("20");
@@ -140,10 +140,10 @@ describe("file index utils", () => {
       chunk_unit: "tokens",
       chunk_size: 256,
       chunk_overlap: 32,
-      file_search_top_k: 30,
+      file_search_top_k: 16,
     });
-    expect(legacy.memory_search_top_k).toBe("30");
-    expect(legacy.summary_search_top_k).toBe("30");
+    expect(legacy.memory_search_top_k).toBe("16");
+    expect(legacy.summary_search_top_k).toBe("16");
   });
 
   test("job progress and polling", () => {

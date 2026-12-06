@@ -69,7 +69,7 @@ Apsor Archive 是為家庭或小型團隊打造的私人記憶之家。你放入
 | 儲存 | PostgreSQL 17 搭配 pgvector（fp16 `halfvec` 嵌入，不使用近似索引），並以 `pg_trgm` 進行路徑模糊搜尋；原始位元組位於 RustFS（預設）、Cloudflare R2、任何 S3 相容儲存桶或本機磁碟 |
 | 快取 | Valkey／相容於 Redis，附記憶體內備援 |
 | 佇列提示 | RabbitMQ（`apsor.ingest`），選用 |
-| 檢索 | 精確的 pgvector 餘弦召回（本機嵌入模型或 OpenAI 相容的嵌入 API）、對 CJK 雙字組與拉丁詞做記憶體內 BM25、RRF |
+| 檢索 | 精確的 pgvector 內積召回（本機嵌入模型或 OpenAI 相容的嵌入 API）、對 CJK 雙字組與拉丁詞做記憶體內 BM25、RRF |
 | AI | DeepSeek `deepseek-flash`、Anthropic Claude，或任何 OpenAI 相容的聊天端點 |
 | 前端 | React 19、TypeScript、Vite、React Router、React Query、Orval |
 | 部署 | 搭配 Caddy 與 Cloudflare Tunnel 的 Docker Compose，或連接埠 8080 的家用網路模式 |
@@ -127,7 +127,7 @@ Apsor Archive 是為家庭或小型團隊打造的私人記憶之家。你放入
 
 ## 檢索簡述
 
-搜尋以向量優先，分三個步驟找出段落。查詢只嵌入一次，並以 PostgreSQL 內的精確餘弦掃描（pgvector，不使用近似索引）為每個來源種類各自召回最接近的 128 個目前段落。接著只對這些段落，在記憶體內以 CJK 雙字組與拉丁單字計算 **BM25** 關鍵字評分（BM25 依段落的字詞與查詢的吻合程度排序）；資料庫中不儲存任何關鍵字索引。最後，**倒數排名融合**（RRF）合併向量順序與 BM25 順序，每種來源各自保留一份前段名單，讓摘要不會被檔案分塊擠掉。另一條通道以 256 字元視窗，對對話歷史做相同的處理。嵌入模型是必要的：沒有查詢向量時搜尋不會回傳任何結果，而嵌入失敗的分塊雖會立即儲存，卻要等 worker 的 `EmbeddingBackfill` 迴圈補上向量後才能被搜尋到。細節與設計理由：[分塊與檢索](./chunks-and-retrieval.md)。
+搜尋以向量優先，分三個步驟找出段落。查詢只嵌入一次，並以 PostgreSQL 內的精確內積掃描（pgvector，不使用近似索引）為每個來源種類各自召回最接近的 256 個目前段落。接著只對這些段落，在記憶體內以 CJK 雙字組與拉丁單字計算 **BM25** 關鍵字評分（BM25 依段落的字詞與查詢的吻合程度排序）；資料庫中不儲存任何關鍵字索引。最後，**倒數排名融合**（RRF）合併向量順序與 BM25 順序，每種來源各自保留一份前段名單，讓摘要不會被檔案分塊擠掉。另一條通道以 256 字元視窗，對對話歷史做相同的處理。嵌入模型是必要的：沒有查詢向量時搜尋不會回傳任何結果，而嵌入失敗的分塊雖會立即儲存，卻要等 worker 的 `EmbeddingBackfill` 迴圈補上向量後才能被搜尋到。細節與設計理由：[分塊與檢索](./chunks-and-retrieval.md)。
 
 ### 檔案片段的情境式檢索
 

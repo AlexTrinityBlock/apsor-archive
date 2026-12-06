@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 POOL_RRF_K = 60
 POOL_LANE_LIMIT = 50
 # Cosine candidates reranked by in-memory BM25.
-POOL_RECALL_LIMIT = 128
+POOL_RECALL_LIMIT = 256
 QUERY_MAX_CHARS = 2_000
 
 

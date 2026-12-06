@@ -46,8 +46,8 @@ TOP_K_RANGE: Final = (1, 30)
 # Frozen conversations from before the configurable top-k keep this default.
 LEGACY_TOP_K: Final = 8
 # Memories and summaries a search keeps by default.
-DEFAULT_MEMORY_TOP_K: Final = 30
-DEFAULT_SUMMARY_TOP_K: Final = 30
+DEFAULT_MEMORY_TOP_K: Final = 16
+DEFAULT_SUMMARY_TOP_K: Final = 16
 TOP_K_FIELDS: Final = ("file_search_top_k", "memory_search_top_k", "summary_search_top_k")
 
 
@@ -130,7 +130,7 @@ class _PresetValues:
 
 
 PRESETS: Final[dict[str, _PresetValues]] = {
-    PRESET_PRECISE: _PresetValues("tokens", 256, 32, 30),
+    PRESET_PRECISE: _PresetValues("tokens", 256, 32, 16),
     PRESET_BALANCED: _PresetValues("tokens", 256, 32, 8),
     PRESET_LEGACY: _PresetValues("chars", 4_000, 500, LEGACY_TOP_K),
 }

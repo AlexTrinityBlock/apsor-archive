@@ -75,7 +75,7 @@ POOL_KINDS = KNOWLEDGE_SOURCE_KINDS
 HISTORY_SOURCE_KINDS = (SOURCE_HISTORY,)
 # Vector-first retrieval changes every ranking; the namespace bump retires the
 # cached responses of the stored-index ranking immediately.
-SEARCH_CACHE_NAMESPACE = "search_v4"
+SEARCH_CACHE_NAMESPACE = "search_v5"
 # Each archive pool and the history recall get their own session.
 SEARCH_LANES = len(POOL_KINDS) + 1
 
@@ -248,7 +248,7 @@ class SearchService:
         embedding: list[float] | None,
         terms: list[str],
     ) -> tuple[list[HistorySearchResultSchema], int]:
-        """Recall 128 history windows, BM25-score them in memory, keep the top 15.
+        """Recall 256 history windows, BM25-score them in memory, keep the top 16.
 
         No similarity threshold: the RRF order decides. Deleted conversations
         are excluded because their chunks are marked non-current.
