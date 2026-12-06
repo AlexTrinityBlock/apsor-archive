@@ -688,3 +688,16 @@ def test_an_invalid_schema_fails_closed() -> None:
     assert argument_errors(schema, {"n": 1}) == [
         "arguments: the tool's input schema is not a valid JSON Schema"
     ]
+
+
+@pytest.mark.parametrize("dialect", [[], {}, ["x"], True, 5], ids=repr)
+def test_a_non_string_dialect_fails_closed(dialect: object) -> None:
+    # ``validator_for`` raised TypeError and ``check_schema`` AttributeError.
+    _schema_problem.cache_clear()
+    schema = {"$schema": dialect, "type": "object"}
+
+    for _ in range(2):
+        assert argument_errors(schema, {}) == [
+            "arguments: the tool's input schema is not a valid JSON Schema"
+        ]
+    assert _schema_problem.cache_info().currsize == 0

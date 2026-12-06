@@ -692,6 +692,11 @@ def argument_errors(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> 
             problem = _schema_problem(canonical_schema)
         except RecursionError:
             return [_TOO_DEEP]
+        except _MALFORMED_SCHEMA_ERRORS:
+            # A ``$schema`` that is not a string breaks ``validator_for`` or
+            # ``check_schema`` itself. The exception is not cached; the next
+            # call reaches the same verdict.
+            return [_INVALID_SCHEMA]
         if problem is not None:
             return [problem]
     else:
