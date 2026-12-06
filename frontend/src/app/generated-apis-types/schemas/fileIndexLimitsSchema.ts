@@ -6,10 +6,6 @@
  */
 
 export interface FileIndexLimitsSchema {
-  char_size_max: number;
-  char_size_min: number;
-  token_size_max: number;
-  token_size_min: number;
   top_k_max: number;
   top_k_min: number;
 }

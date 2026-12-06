@@ -1,4 +1,4 @@
-"""Consumer-owned contracts for the file index profile and rebuild jobs."""
+"""Consumer-owned contracts for the search result counts and rebuild jobs."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -7,6 +7,7 @@ from typing import Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.module.knowledge.domain.file_index_domain import SearchLimits
 from app.module.knowledge.model.file_index_model import (
     FileIndexConfigModel,
     FileIndexRebuildJobModel,
@@ -22,7 +23,6 @@ class EstimateCounts:
     source_chars: int
     large_files: int
     large_file_chars: int
-    sample: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,8 @@ class AccountIndexStatus:
 class FileIndexConfigRepositoryProtocol(Protocol):
     async def get_singleton(self) -> FileIndexConfigModel | None: ...
 
+    async def get_limits(self) -> SearchLimits: ...
+
     async def save(self, config: FileIndexConfigModel) -> FileIndexConfigModel: ...
 
 
@@ -49,15 +51,14 @@ class FileIndexRepositoryProtocol(Protocol):
 
     async def count_files(self) -> int: ...
 
-    async def count_outdated(self, target_profile: str) -> int: ...
+    async def count_outdated(self) -> int: ...
 
-    async def count_target_files(self, scope: str, target_profile: str, after_id: int) -> int: ...
+    async def count_target_files(self, scope: str, after_id: int) -> int: ...
 
     async def next_target_file_ids(
         self,
         *,
         scope: str,
-        target_profile: str,
         after_id: int,
         limit: int,
     ) -> list[int]: ...
@@ -66,7 +67,6 @@ class FileIndexRepositoryProtocol(Protocol):
         self,
         *,
         scope: str,
-        target_profile: str,
         large_file_chars: int,
     ) -> EstimateCounts: ...
 
@@ -103,7 +103,7 @@ class FileIndexJobQueueProtocol(Protocol):
 
     async def account_ids(self) -> list[tuple[int, str]]: ...
 
-    async def account_statuses(self, target_profile: str) -> list[AccountIndexStatus]: ...
+    async def account_statuses(self) -> list[AccountIndexStatus]: ...
 
 
 FileIndexRepositoryFactory = Callable[[AsyncSession, int], FileIndexRepositoryProtocol]

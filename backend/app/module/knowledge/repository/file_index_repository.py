@@ -1,4 +1,4 @@
-"""Persistence for the file index profile and per-account rebuild jobs.
+"""Persistence for the search result counts and per-account rebuild jobs.
 
 ``FileIndexConfigRepository`` reads and writes the global singleton (RLS:
 read-all, root-write). ``FileIndexRepository`` is bound to one owner and runs
@@ -15,13 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.module.knowledge.domain.file_index_domain import (
-    DEFAULT_PROFILE,
-    FileIndexProfile,
+    DEFAULT_SEARCH_LIMITS,
+    SearchLimits,
 )
 from app.module.knowledge.model.chunk_model import SOURCE_FILE, ChunkModel
 from app.module.knowledge.model.file_index_model import (
     REBUILD_ACTIVE_STATUSES,
     REBUILD_SCOPE_ALL,
+    REBUILD_SCOPE_OUTDATED,
     FileIndexConfigModel,
     FileIndexRebuildJobModel,
 )
@@ -30,32 +31,28 @@ from app.module.knowledge.protocol.file_index_protocol import (
     AccountIndexStatus,
     EstimateCounts,
 )
+from app.shared.text.windows import WINDOW_SHAPE
 
 SINGLETON_ID = 1
-_SAMPLE_CHUNKS = 200
 
 
-def profile_from_row(row: FileIndexConfigModel | None) -> FileIndexProfile:
-    """Return the stored profile, or the built-in default without a row."""
+def limits_from_row(row: FileIndexConfigModel | None) -> SearchLimits:
+    """Return the stored result counts, or the built-in defaults without a row."""
     if row is None:
-        return DEFAULT_PROFILE
+        return DEFAULT_SEARCH_LIMITS
     try:
-        return FileIndexProfile(
-            preset=row.preset,
-            chunk_unit="tokens" if row.chunk_unit == "tokens" else "chars",
-            chunk_size=row.chunk_size,
-            chunk_overlap=row.chunk_overlap,
+        return SearchLimits(
             file_search_top_k=row.file_search_top_k,
             memory_search_top_k=row.memory_search_top_k,
             summary_search_top_k=row.summary_search_top_k,
         )
     except ValueError:
-        return DEFAULT_PROFILE
+        return DEFAULT_SEARCH_LIMITS
 
 
-async def load_file_index_profile(session: AsyncSession) -> FileIndexProfile:
-    """Read the global profile in any session (the table is read-all)."""
-    return profile_from_row(await FileIndexConfigRepository(session).get_singleton())
+async def load_search_limits(session: AsyncSession) -> SearchLimits:
+    """Read the global result counts in any session (the table is read-all)."""
+    return await FileIndexConfigRepository(session).get_limits()
 
 
 class FileIndexConfigRepository:
@@ -66,6 +63,9 @@ class FileIndexConfigRepository:
 
     async def get_singleton(self) -> FileIndexConfigModel | None:
         return await self.session.get(FileIndexConfigModel, SINGLETON_ID)
+
+    async def get_limits(self) -> SearchLimits:
+        return limits_from_row(await self.get_singleton())
 
     async def save(self, config: FileIndexConfigModel) -> FileIndexConfigModel:
         self.session.add(config)
@@ -89,13 +89,14 @@ class FileIndexRepository:
             FileModel.deleted_at.is_(None),
         ]
 
-    def _scope_filter(self, scope: str, target_profile: str) -> list[ColumnElement[bool]]:
+    def _scope_filter(self, scope: str) -> list[ColumnElement[bool]]:
+        """``outdated``: files not cut into windows yet; ``all``: every file."""
         if scope == REBUILD_SCOPE_ALL:
             return []
         return [
             or_(
                 FileModel.chunk_profile.is_(None),
-                FileModel.chunk_profile != target_profile,
+                FileModel.chunk_profile != WINDOW_SHAPE,
             )
         ]
 
@@ -103,17 +104,17 @@ class FileIndexRepository:
         statement = select(func.count(FileModel.id)).where(*self._current_files())
         return int((await self.session.execute(statement)).scalar_one())
 
-    async def count_outdated(self, target_profile: str) -> int:
+    async def count_outdated(self) -> int:
         statement = select(func.count(FileModel.id)).where(
             *self._current_files(),
-            *self._scope_filter("outdated", target_profile),
+            *self._scope_filter(REBUILD_SCOPE_OUTDATED),
         )
         return int((await self.session.execute(statement)).scalar_one())
 
-    async def count_target_files(self, scope: str, target_profile: str, after_id: int) -> int:
+    async def count_target_files(self, scope: str, after_id: int) -> int:
         statement = select(func.count(FileModel.id)).where(
             *self._current_files(),
-            *self._scope_filter(scope, target_profile),
+            *self._scope_filter(scope),
             FileModel.id > after_id,
         )
         return int((await self.session.execute(statement)).scalar_one())
@@ -122,7 +123,6 @@ class FileIndexRepository:
         self,
         *,
         scope: str,
-        target_profile: str,
         after_id: int,
         limit: int,
     ) -> list[int]:
@@ -130,7 +130,7 @@ class FileIndexRepository:
             select(FileModel.id)
             .where(
                 *self._current_files(),
-                *self._scope_filter(scope, target_profile),
+                *self._scope_filter(scope),
                 FileModel.id > after_id,
             )
             .order_by(FileModel.id)
@@ -142,14 +142,13 @@ class FileIndexRepository:
         self,
         *,
         scope: str,
-        target_profile: str,
         large_file_chars: int,
     ) -> EstimateCounts:
         """Aggregate sizes of the files a rebuild would visit (counts only).
 
         ``large_file_chars`` classifies a file as too large for contextual
         retrieval by its current text length, a threshold the caller derives
-        from the target profile and the per-file context limit.
+        from the window stride and the per-file context limit.
         """
         per_file = (
             select(
@@ -169,7 +168,7 @@ class FileIndexRepository:
                 ChunkModel.source_kind == SOURCE_FILE,
                 ChunkModel.is_current.is_(True),
                 *self._current_files(),
-                *self._scope_filter(scope, target_profile),
+                *self._scope_filter(scope),
             )
             .group_by(ChunkModel.source_id)
             .subquery()
@@ -187,24 +186,11 @@ class FileIndexRepository:
                 )
             )
         ).one()
-        sample_statement = (
-            select(ChunkModel.content)
-            .where(
-                ChunkModel.user_id == self.user_id,
-                ChunkModel.source_kind == SOURCE_FILE,
-                ChunkModel.is_current.is_(True),
-            )
-            .order_by(ChunkModel.id.desc())
-            .limit(_SAMPLE_CHUNKS)
-        )
-        rows = (await self.session.execute(sample_statement)).scalars()
-        sample = tuple(str(value) for value in rows)
         return EstimateCounts(
             files=int(row[0]),
             source_chars=int(row[1]),
             large_files=int(row[2]),
             large_file_chars=int(row[3]),
-            sample=sample,
         )
 
     async def lock_current_file(self, file_id: int) -> FileModel | None:
@@ -364,7 +350,7 @@ class FileIndexJobQueue:
         rows = await self.session.execute(text("SELECT id, role FROM app_user ORDER BY id"))
         return [(int(row[0]), str(row[1] or "user")) for row in rows.all()]
 
-    async def account_statuses(self, target_profile: str) -> list[AccountIndexStatus]:
+    async def account_statuses(self) -> list[AccountIndexStatus]:
         """Per-account counts and job status; never paths or content."""
         rows = await self.session.execute(
             text(
@@ -390,7 +376,7 @@ class FileIndexJobQueue:
                 ORDER BY u.id
                 """
             ),
-            {"target": target_profile},
+            {"target": WINDOW_SHAPE},
         )
         return [
             AccountIndexStatus(
@@ -411,6 +397,6 @@ __all__ = [
     "FileIndexConfigRepository",
     "FileIndexJobQueue",
     "FileIndexRepository",
-    "load_file_index_profile",
-    "profile_from_row",
+    "limits_from_row",
+    "load_search_limits",
 ]

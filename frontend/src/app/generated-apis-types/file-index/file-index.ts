@@ -512,7 +512,7 @@ export const getGetFileIndexSettingsUrl = () => {
 }
 
 /**
- * Return the file chunking profile, its presets, and the editing limits.
+ * Return the search result counts, their defaults, and their limits.
  * @summary Get File Index Settings
  */
 export const getFileIndexSettings = async ( options?: Parameters<typeof apiFetch>[1]): Promise<FileIndexSettingsReadSchema> => {
@@ -613,7 +613,7 @@ export const getUpdateFileIndexSettingsUrl = () => {
 }
 
 /**
- * Replace the profile; existing files keep their chunks until rebuilt.
+ * Replace the result counts; the next search uses them.
  * @summary Update File Index Settings
  */
 export const updateFileIndexSettings = async (fileIndexSettingsUpdateSchema: FileIndexSettingsUpdateSchema, options?: Parameters<typeof apiFetch>[1]): Promise<FileIndexSettingsReadSchema> => {
@@ -876,7 +876,7 @@ export const useStartFileIndexRebuildAll = <TError = unknown,
 }
 
 /**
- * Restore the recommended (precise) preset.
+ * Restore the default result counts (16 of each kind).
  * @summary Reset File Index Settings
  */
 export const resetFileIndexSettings = async ( options?: Parameters<typeof apiFetch>[1]): Promise<FileIndexSettingsReadSchema> => {

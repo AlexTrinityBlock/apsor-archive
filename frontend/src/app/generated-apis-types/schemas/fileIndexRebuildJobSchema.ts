@@ -26,6 +26,5 @@ export interface FileIndexRebuildJobSchema {
   scope: FileIndexRebuildJobSchemaScope;
   started_at: string | null;
   status: FileIndexRebuildJobSchemaStatus;
-  target_profile: string;
   updated_at: string;
 }

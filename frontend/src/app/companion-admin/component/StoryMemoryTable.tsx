@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Loader } from "../../component/Loader";
+import { MEMORY_CONTENT_LIMIT } from "../../component/memory/write-memory";
 import { useToast } from "../../component/Toast";
 import {
   useCreateCompanionStoryMemoryAdmin,
@@ -20,7 +21,6 @@ import { useAdminRefresh } from "../hook/useAdminRefresh";
 
 type Locale = "en" | "zh-TW" | "zh-CN";
 const LOCALES: readonly Locale[] = ["en", "zh-TW", "zh-CN"];
-const TEXT_MAX = 8000;
 
 /** Run one story-memory change: toast, then refresh every admin query. */
 function useStoryRunner() {
@@ -87,7 +87,7 @@ function StoryMemoryForm({
           className="textarea"
           rows={6}
           value={text}
-          maxLength={TEXT_MAX}
+          maxLength={MEMORY_CONTENT_LIMIT}
           onChange={(event) => {
             setText(event.target.value);
             setError(null);
@@ -97,7 +97,7 @@ function StoryMemoryForm({
         <small>
           {t("companionAdmin.storyMemories.textHint", {
             count: formatNumber(text.length),
-            max: formatNumber(TEXT_MAX),
+            max: formatNumber(MEMORY_CONTENT_LIMIT),
           })}
         </small>
       </label>

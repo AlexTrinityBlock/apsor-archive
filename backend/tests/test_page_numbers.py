@@ -130,7 +130,7 @@ def test_pptx_spans_cover_each_slide_with_content() -> None:
     assert text_value == FileService._pptx_text(deck)
     assert [span.first for span in spans] == [1, 2, 3]
     assert text_value[spans[1].start :].startswith("[Slide 2]")
-    drafts = chunk_with_pages(text_value, spans, size=400, overlap=40, unit="chars")
+    drafts = chunk_with_pages(text_value, spans)
     mid_slide = [
         draft
         for draft in drafts
@@ -174,8 +174,8 @@ def test_docx_explicit_and_rendered_breaks_and_no_breaks() -> None:
 def test_chunk_mapping_records_ranges_across_page_breaks() -> None:
     pdf = _three_page_pdf()
     text_value, spans = FileService._pdf_paged_text(pdf)
-    drafts = chunk_with_pages(text_value, spans, size=600, overlap=80, unit="chars")
-    plain = chunk_with_pages(text_value, (), size=600, overlap=80, unit="chars")
+    drafts = chunk_with_pages(text_value, spans)
+    plain = chunk_with_pages(text_value, ())
     # Pages never change chunk boundaries or content.
     assert [draft.content for draft in drafts] == [draft.content for draft in plain]
     assert all(draft.page_start is None for draft in plain)
@@ -192,10 +192,10 @@ def test_chunk_mapping_records_ranges_across_page_breaks() -> None:
     assert starts == sorted(starts)
 
 
-def test_token_chunks_and_unlocatable_content() -> None:
+def test_window_pages_and_unlocatable_content() -> None:
     text_value = "Alpha one. " * 30 + "\n\n" + "Beta two. " * 30
     spans = [PageSpan(0, 330, 1, 1), PageSpan(332, len(text_value), 2, 2)]
-    drafts = chunk_with_pages(text_value, spans, size=40, overlap=8, unit="tokens")
+    drafts = chunk_with_pages(text_value, spans)
     assert {draft.page_start for draft in drafts} == {1, 2}
     ranges = chunk_page_ranges(text_value, spans, ["Alpha one.", "never present", "Beta two."])
     assert ranges == [PageRange(1, 1), None, PageRange(2, 2)]
@@ -204,12 +204,12 @@ def test_token_chunks_and_unlocatable_content() -> None:
 def test_spans_survive_a_rechunk_from_stored_chunks() -> None:
     pdf = _three_page_pdf()
     text_value, spans = FileService._pdf_paged_text(pdf)
-    old = chunk_with_pages(text_value, spans, size=500, overlap=60, unit="chars")
-    merged = reassemble_chunks([draft.content for draft in old], unit="chars", overlap=60)
+    old = chunk_with_pages(text_value, spans)
+    merged = reassemble_chunks([draft.content for draft in old], windowed=True)
     carried = spans_from_chunks(
         merged, [(draft.content, draft.page_start, draft.page_end) for draft in old]
     )
-    rebuilt = chunk_with_pages(merged, carried, size=900, overlap=100, unit="chars")
+    rebuilt = chunk_with_pages(merged, carried)
     assert all(draft.page_start is not None for draft in rebuilt)
     assert rebuilt[0].page_start == 1 and rebuilt[-1].page_end == 4
 
@@ -547,7 +547,7 @@ def _agent_outcome(arguments: dict[str, Any]) -> Any:
 
 def test_read_file_pages_in_every_conversation() -> None:
     # Tools are always the latest: no frozen version gates the page attributes.
-    assert TOOLS_VERSION == "archive-tools-v38"
+    assert TOOLS_VERSION == "archive-tools-v39"
     current = _agent_outcome({"chunk": 1, "chunk_range": 1})
     assert 'page="12"' in current.content and 'pages="12-13"' in current.content
     assert [item["page_start"] for item in current.data["chunks"]] == [12, 12]

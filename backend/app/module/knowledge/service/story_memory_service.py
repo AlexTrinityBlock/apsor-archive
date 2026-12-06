@@ -3,8 +3,9 @@
 Story memories are global rows (``user_id IS NULL``) in one ``locale``. Every
 account reads the rows of its ``app_user.story_locale`` through its agent
 memory pool; nobody but root writes them (RLS ``memory_story_root_write``).
-An edit is in place: the row keeps its id, its chunk is replaced and
-re-embedded, and every account sees the new text at once. Retiring a row
+A story memory is cut into the archive's windows like every memory, as
+ownerless chunks. An edit is in place: the row keeps its id, its windows are
+replaced and re-embedded, and every account sees the new text at once. Retiring a row
 takes it out of every account's look-ups; retiring it again brings it back.
 
 ``seed_if_empty`` imports the shipped lore files once on a fresh install
@@ -15,7 +16,7 @@ the memory table is the only source of story text.
 from collections.abc import Mapping, Sequence
 from datetime import timedelta
 
-from app.module.knowledge.domain.chunking_domain import ChunkDraft
+from app.module.knowledge.domain.chunking_domain import ChunkDraft, chunk_text
 from app.module.knowledge.exception.domain_error import (
     InvalidQueryError,
     MemoryNotFoundError,
@@ -35,7 +36,6 @@ from app.module.knowledge.protocol.chunk_repository_protocol import ChunkReposit
 from app.module.knowledge.schema.memory_schema import MemorySchema
 from app.module.knowledge.service.indexer_service import IndexerService
 from app.module.knowledge.service.memory_service import MemoryService
-from app.shared.text.ngram import term_frequencies
 from app.shared.time import utcnow
 
 STORY_TITLE_LIMIT = 120
@@ -138,10 +138,10 @@ class StoryMemoryService:
             ),
             locale=locale,
         )
-        await self.indexer.index_single(
+        await self.indexer.index_chunks(
             source_kind=SOURCE_STORY_MEMORY,
             source_id=memory.id,
-            content=content,
+            drafts=chunk_text(content),
         )
         return MemoryService._to_schema(memory)
 
@@ -161,10 +161,10 @@ class StoryMemoryService:
             memory.content = content
             await self.repository.save(memory)
             await self.chunk_repository.mark_source_not_current(SOURCE_STORY_MEMORY, memory.id)
-            await self.indexer.index_single(
+            await self.indexer.index_chunks(
                 source_kind=SOURCE_STORY_MEMORY,
                 source_id=memory.id,
-                content=content,
+                drafts=chunk_text(content),
             )
             if memory.status != MEMORY_ACTIVE:
                 await self.chunk_repository.mark_source_not_current(SOURCE_STORY_MEMORY, memory.id)
@@ -185,9 +185,11 @@ class StoryMemoryService:
             memory.deprecated_at = None
             memory.deprecated_reason = None
             memory.superseded_by_id = None
-            # Only the newest chunk set is the current text; reviving every old
-            # chunk would bring back the texts earlier edits replaced.
-            await self.chunk_repository.mark_latest_source_current(SOURCE_STORY_MEMORY, memory.id)
+            # Only the newest window set is the current text; reviving every
+            # old window would bring back the texts earlier edits replaced.
+            await self.chunk_repository.mark_latest_source_current(
+                SOURCE_STORY_MEMORY, memory.id, chunk_count=len(chunk_text(memory.content))
+            )
         await self.repository.save(memory)
         return MemoryService._to_schema(memory)
 
@@ -225,20 +227,7 @@ class StoryMemoryService:
                     ),
                     locale=locale,
                 )
-                sources.append(
-                    (
-                        SOURCE_STORY_MEMORY,
-                        memory.id,
-                        [
-                            ChunkDraft(
-                                index=1,
-                                content=content,
-                                char_count=len(content),
-                                token_count=sum(term_frequencies(content).values()),
-                            )
-                        ],
-                    )
-                )
+                sources.append((SOURCE_STORY_MEMORY, memory.id, chunk_text(content)))
         if sources:
             await self.indexer.index_many_sources(sources, defer_embeddings=True)
         return len(sources)

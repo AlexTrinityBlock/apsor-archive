@@ -301,7 +301,7 @@ export function SearchPage() {
               >
                 {data.memory_results.map((result, index) => (
                   <MemoryResultCard
-                    key={result.memory_id}
+                    key={result.chunk_id}
                     result={result}
                     query={data.query}
                     rank={index + 1}

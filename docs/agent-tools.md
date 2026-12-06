@@ -41,6 +41,7 @@ Sixteen tools are offered.
 | `history_message` | Conversation history | No | No |
 | `read_timeline` | Memories and timeline | No | No |
 | `read_memory` | Memories and timeline | No | No |
+| `read_summary` | Memories and timeline | No | No |
 | `save_memory` | Memories and timeline | Writes memories, not files | Yes for `subject: "user"` (root setting); never for `subject: "agent"` |
 | `text_edit` | Changing the library | Yes (new file or new version) | Yes, if "ask before writing" is on |
 | `move_file_directory` | Changing the library | Yes (paths only) | Yes, if "ask before moving" is on; always when access to shared files would change |
@@ -86,15 +87,15 @@ Other errors are named after the domain failure in snake case (for example `file
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
 | `query` | string | yes | 1 to 200 characters |
-| `result_number` | integer | no | 1 up to the candidate pool (`search_candidate_limit`, 256 by default); a larger value returns at most the pool. Omitted: files, memories, and summaries each use their configured number (Settings, Search index: `file_search_top_k`, `memory_search_top_k`, `summary_search_top_k`; 16 by default for files with `precise`, memories, and summaries). An explicit value applies to every kind, past conversation windows included. Each kind is its own candidate pool and nothing is cut by similarity, so a kind returns fewer only when it has fewer chunks. Omitted, conversation windows keep the top 16. |
+| `result_number` | integer | no | 1 up to the candidate pool (`search_candidate_limit`, 256 by default); a larger value returns at most the pool. Omitted: files, memories, and summaries each use their configured number (Settings, Search index: `file_search_top_k`, `memory_search_top_k`, `summary_search_top_k`; 16 each by default). An explicit value applies to every kind, past conversation windows included. Each kind is its own candidate pool and nothing is cut by similarity, so a kind returns fewer only when it has fewer chunks. Omitted, conversation windows keep the top 16. |
 | `include_superseded` | boolean | no | `false`. Also search older file versions and superseded or deprecated memories. Does not affect conversation history. |
 | `scope` | `"archive"` or `"self"` | no | `"archive"` |
 
 **Result.** A `<result_counts files memories summaries history_messages />` element, then one `<source>` per hit:
 
 - `<source kind="file" ref="file:10 /path" chunk="2" updated=".." page="12">` with up to 1,200 characters of the passage. `page="N"` (or `pages="N-M"`) appears for PDF, DOCX, and PPTX when the page is known.
-- `<source kind="memory" id="7" title=".." updated="..">`.
-- `<source kind="summary" id start end view="compressed" memory_count>`: a summary is a compressed view, never the original.
+- `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`: one 256-character window of memory 7 (`chunk` is the window number, `memory_chars` the whole memory's length). Several windows of one memory may appear; open the whole memory with `read_memory`.
+- `<source kind="summary" id chunk summary_chars start end view="compressed" memory_count>`: one 256-character window of a summary, a compressed view, never the original (`summary_chars` is the whole summary's length). Open the whole summary with `read_summary`.
 - `<history_message id="123" chunk score role speaker>`: a raw 256-character window of a past conversation message; open the full message with `history_message`.
 
 **Errors.** `invalid_tool_arguments` only. With `scope: "self"`, a missing memory pool is reported as `agent_self_scope_unavailable_error`.
@@ -107,7 +108,7 @@ Other errors are named after the domain failure in snake case (for example `file
 ```xml
 <result_counts files="2" memories="1" summaries="0" history_messages="1" />
 <source kind="file" ref="file:10 /Garden/notes.md" chunk="2" updated="2026-04-02T09:00:00">...planted the plum tree by the fence...</source>
-<source kind="memory" id="7" title="Plum tree" updated="2026-04-03T10:00:00">...</source>
+<source kind="memory" id="7" title="Plum tree" chunk="1" memory_chars="180" updated="2026-04-03T10:00:00">...</source>
 ```
 
 ### `read_path`
@@ -250,9 +251,25 @@ For a **plain-text file** (txt, md, html, svg, json, csv, code) the result has `
 | `show_user_memory` | boolean | no | `false`. Also show the memory to the person as a viewer card. |
 | `scope` | `"archive"` or `"self"` | no | `"archive"` |
 
-**Result.** `<memory id title status updated>` (content up to 4,000 characters), `<neighbor>` elements, `<superseded_by>`, and `<supersedes>` elements.
+**Result.** `<memory id title status updated>` with the whole memory (up to 8,000 characters, the longest a memory can be), `<neighbor>` elements, `<superseded_by>`, and `<supersedes>` elements (each clipped to 4,000 characters).
 
 **Errors.** `memory_not_found_error`; `invalid_tool_arguments` (a non-numeric id with `scope: "archive"`).
+
+**Approval.** No.
+
+### `read_summary`
+
+**Purpose.** Read one whole periodic summary by its id. A `search_knowledge` summary hit is only a 256-character window of it.
+
+**When to use.** When a summary window is not enough and the whole compressed overview matters. For exact wording, read the memories themselves with `read_memory`, or with `read_timeline` over the summary's period.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `summary_id` | integer | yes | The `id` of a `<source kind="summary">` hit. |
+
+**Result.** `<summary id start end view="compressed" memory_count themes>` with a `<compressed_view>` marker and the whole summary text (at most 4,000 characters).
+
+**Errors.** `summary_not_found_error` (also for another account's summary); `invalid_tool_arguments`.
 
 **Approval.** No.
 

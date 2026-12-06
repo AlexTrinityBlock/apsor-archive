@@ -118,8 +118,9 @@ event happened; it defaults to now). Nothing is deleted when a fact changes.
   both directions (at most 20 memories) and also returns up to 10 neighbours on
   each side of the memory in time (`memory_range`). Deprecated memories are
   never returned by ordinary search but can always be opened by id.
-- **Editing in place** (the Memory page) replaces the content, marks the old
-  chunk non-current and indexes the new text. A deprecated memory stays
+- **Editing in place** (the Memory page) replaces the content, marks every
+  old window non-current and writes the new text's windows, in one
+  transaction. A deprecated memory stays
   deprecated and out of search.
 - Other `source` values record where a memory came from: `manual`, `ai`, or
   `import`.
@@ -132,15 +133,17 @@ after:   memory 3 (deprecated)  memory 5 (deprecated)   memory 9 (active)
 
 ### 2.5 How each subject is indexed and kept apart in search
 
-Every memory is chunked and embedded by the same `IndexerService` used for
-files (only `chunk` rows are written; there is no stored keyword index). The `chunk.source_kind` records which pool a
-chunk belongs to:
+Every memory is cut into the archive's 256-character windows (32 overlapping,
+the same `text_windows` rule files and conversation history use) and embedded
+by the same `IndexerService` used for files (only `chunk` rows are written;
+there is no stored keyword index). A memory of at most 256 characters is one
+window. The `chunk.source_kind` records which pool a window belongs to:
 
 | Memory subject | `chunk.source_kind` | Chunk owner |
 |---|---|---|
 | `user` | `memory` | the owner |
 | `agent` | `agent_memory` | the owner |
-| `story` | `story_memory` | none (ownerless chunks) |
+| `story` | `story_memory` | none (ownerless windows, one set per story memory) |
 
 Other kinds that share the table are `file`, `summary` and `history`
 (`backend/app/module/knowledge/model/chunk_model.py`). Separation is done in
@@ -153,16 +156,21 @@ SQL, before any limit:
   returns the account's `agent` rows plus the `story` rows of its story
   language. While a librarian speaks, it also includes her life stories and her
   own past replies. It ranks them like archive search: exact dot-product top-256
-  candidates, in-memory BM25 over those candidates, and reciprocal rank fusion,
-  keeping the top `limit` rows with no similarity gate (there is no separate
-  lexical SQL lane).
+  candidate windows, in-memory BM25 over those candidates, and reciprocal rank
+  fusion, keeping the top `limit` windows with no similarity gate (there is no
+  separate lexical SQL lane).
+- A search hit, in the archive and in `scope="self"`, is one window: several
+  windows of one memory may appear, each naming its memory and window number.
+  The agent reads the whole memory with `read_memory`. The librarian's
+  involuntary recall surfaces whole memories, each ranked by its best window.
 - The embedding backfill and provider reindex treat the ownerless story chunks
   as one more "owner", processed in a root system session.
 
 ### 2.6 Summaries, the timeline, and related memories
 
 - **Summaries** (`memory_summary`) are derived views over a run of the person's
-  memories, indexed as `summary` chunks. A summary is created automatically
+  memories, indexed as `summary` windows like every other text (a search hit is
+  one window; the agent reads the whole summary with `read_summary`). A summary is created automatically
   once enough memories are unsummarized (default threshold 10, the
   `auto_summary_threshold` setting) or on request. It records its period,
   `memory_count`, `source_memory_ids`, `themes`, and the `generator`:

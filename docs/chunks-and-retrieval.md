@@ -35,10 +35,15 @@ into small passages called **chunks**, stores each passage with a vector that
 represents its meaning, and at question time fetches only the few passages that
 look relevant.
 
-**Why overlapping pieces?** A sentence that straddles a cut would otherwise be
+**Why overlapping pieces?** A phrase that straddles a cut would otherwise be
 split in half and become hard to find. Each chunk therefore starts with the
-tail of the previous one (the *overlap*), so every sentence appears whole in at
-least one chunk.
+last 32 characters of the previous one (the *overlap*), so any phrase of up to
+32 characters appears whole in at least one chunk.
+
+**One shape for everything.** Files, memories (the person's, the agent's, and
+the story memories), and past conversation messages are all cut the same way:
+windows of 256 characters, each repeating the last 32 characters of the one
+before. Nothing about the shape is configurable.
 
 **Two ways to judge a passage.**
 
@@ -53,9 +58,9 @@ least one chunk.
   time, only over the passages the meaning search already recalled, so no
   keyword index is stored.
 
-**Worked example.** Take a 30-page PDF of about 9,000 words. With the default
-profile (256 estimated tokens per chunk, 32 of them overlapping) it becomes
-roughly 40 to 50 chunks. One of them contains: "The Ford was repaired in March
+**Worked example.** Take a 30-page PDF of about 9,000 words, roughly 55,000
+characters. Cut into 256-character windows with a stride of 224 it becomes
+about 245 chunks. One of them contains: "The Ford was repaired in March
 after the gearbox failed." The archive stores:
 
 1. the text itself (`chunk.content`);
@@ -117,74 +122,89 @@ instead. All of them write through one path, `IndexerService`
 one chunking and embedding pipeline.
 
 A file whose text produces more chunks than `max_chunks_per_file` (default
-4,000, `TooManyChunksError`) is refused.
+10,000, `TooManyChunksError`) is refused. A 2 MiB text file is about 9,400
+windows.
 
 ## The chunker
 
-**What this is.** The chunker (`chunk_text` in
-`backend/app/module/knowledge/domain/chunking_domain.py`) cuts normalized text
-into chunks of a fixed size with a fixed overlap. It is deterministic: the same
-text and settings always give the same chunks.
+**What this is.** One function cuts every indexed text: `text_windows` in
+`backend/app/shared/text/windows.py`. It is deterministic: the same text always
+gives the same windows. The constants `WINDOW_CHARS = 256`,
+`WINDOW_OVERLAP_CHARS = 32`, and `WINDOW_STRIDE_CHARS = 224` are defined there
+and nowhere else.
 
-**Normalization.** Before cutting, `normalize_document_text` turns `\r\n` and
+**Normalization.** Before cutting, `normalize_window_text` turns `\r\n` and
 lone `\r` into `\n`, removes NUL characters, and trims outer whitespace.
 
-**Algorithm.** Sentences (ending in `. ! ? ;`, the CJK `。！？；`, or a newline)
-are packed into a chunk until the next sentence would overflow the size. A
-single sentence longer than the size is cut. Each following chunk starts with
-the measured tail of the previous one (the overlap). Memories and summaries are
-not cut: each is stored as one chunk (`index_single`).
+**Algorithm.** The normalized text is walked in steps of 224 characters; each
+window is the next 256 characters, so neighbouring windows share 32. A text of
+at most 256 characters is one window, and the last window is emitted only when
+the previous one did not reach the end. A window is an exact slice of the
+normalized text: no sentence logic, no stripping, no token estimate. A
+whitespace-only window is dropped and the 1-based numbers count only the
+windows kept.
 
-**Units.** Size and overlap are measured either in *characters* or in
-*estimated tokens*. The estimator (`backend/app/shared/text/token_estimate.py`)
-is offline and needs no tokenizer download: one CJK ideograph, kana, or hangul
-syllable is one token; a run of Latin letters or digits is one token per started
-group of four characters; any other non-whitespace character is one token;
-whitespace is free.
+**Who calls it.** Every indexed text goes through it the same way (cut, build
+drafts, write chunks, replace on edit):
 
-**Presets.** The profile is one global setting managed by root
-(`file_index_config`, `backend/app/module/knowledge/domain/file_index_domain.py`).
+| Text | Caller | What is kept besides the window |
+|---|---|---|
+| File | `chunk_text` (`chunking_domain.py`), via `chunk_with_pages` | character range in the original (`char_start`, `char_end`) and pages |
+| Memory, agent memory, story memory | `MemoryService`, `StoryMemoryService` (both through `chunk_text`) | the memory id; story windows have no owner |
+| Periodic summary | `SummaryService` (through `chunk_text`) | the summary id |
+| Past conversation message | `AgentHistoryIndexer` (through `chunk_text`) | the `agent_entry` id |
 
-| Preset | Unit | Size / overlap | File passages per search (`file_search_top_k`) |
-|---|---|---|---|
-| `precise` (default) | estimated tokens | 256 / 32 | 16 |
-| `balanced` | estimated tokens | 256 / 32 | 8 |
-| `legacy` | characters | 4,000 / 500 | 8 |
-| `custom` | tokens 64 to 2,048, or characters 1,000 to 20,000 | overlap 0 to half the size | 1 up to the candidate pool (256 by default) |
-
-`precise` and `balanced` share one chunk shape and differ only in how many file
-passages a search returns, so switching between them never needs a rebuild.
-
-Two more root settings in the same row, `memory_search_top_k` and
-`summary_search_top_k` (1 up to the candidate pool, default 16 each), set how many memories and
-summaries a search returns. They belong to no preset: switching presets keeps
-them, and "reset" restores 16. Every count is bounded by the candidate pool
+**Search result counts.** The only chunk-related setting is how many results of
+each kind a search keeps, one global row managed by root (`file_index_config`,
+`backend/app/module/knowledge/domain/file_index_domain.py`):
+`file_search_top_k`, `memory_search_top_k`, and `summary_search_top_k` (1 up to
+the candidate pool, default 16 each); "reset" restores 16. Every count is bounded by the candidate pool
 (`search_candidate_limit`, 256 by default): the settings API reports the bound
 as `limits.top_k_max`, and saving a larger value returns `400 invalid_request`.
 If the pool is made smaller, every bound shrinks with it, and a stored count
 above the pool simply returns at most the pool, because a kind cannot return
 more than it recalled.
 
-**Profile key and versions.** Every file version records the shape its chunks
-were built with in `file.chunk_profile`, for example `chars:4000:500:c1` or
-`tokens:256:32:c1+e1`. `c1` is `CHUNKER_VERSION` (bump it when `chunk_text`
-output changes for the same input) and `e1` is `ESTIMATOR_VERSION` (bump it when
-the token rules change). A token profile carries both because the estimator
-decides the boundaries. A file whose key differs from the current profile is
-"out of date"; nothing rewrites it silently.
+**Shape key.** Every file version records the shape its chunks were cut
+with in `file.chunk_profile`: `WINDOW_SHAPE`, currently `windows:256:32:w1`
+(`w1` is `WINDOW_VERSION`; bump it when `text_windows` output changes for the
+same input). A file with any other key (for example `chars:4000:500:c1` or
+`tokens:256:32:c1+e1`, the shapes before the windows) is "out of date" until it
+is re-cut.
 
-**Explicit per-account rebuild.** Only the owner (or root, queueing one job per
-account) can rebuild, through `file_index_rebuild_job`
-(`queued, running, paused, cancelling, cancelled, completed, failed`). The
-worker (`backend/app/module/knowledge/service/file_index_rebuild_worker.py`)
-works file by file and never holds a database session across a model or
-embedding call:
+**Re-cutting older indexes automatically.** The dedicated worker's
+`WindowReindexWorker`
+(`backend/app/module/knowledge/service/window_reindex_worker.py`) brings every
+index cut before the windows to the window shape, with search working
+throughout:
+
+- **Memories** (all three kinds) are re-cut one memory per transaction: the
+  memory row is locked, its old chunks are marked non-current, and its windows
+  are written before the commit, so a search sees either the old chunk or the
+  new windows. A memory is old-shape while it has a current chunk longer than
+  256 characters, so the data itself is the to-do list and a restart carries
+  on. Each account's memories run in its own session; the ownerless story
+  memories in a root system session.
+- **Files** are re-cut by the durable rebuild below: the worker queues an
+  `outdated` rebuild with `requested_by = 'system'` for every account that
+  still has an out-of-date file, at start and then at most once a day. A
+  system rebuild never calls a model: each new window keeps the context of the
+  old chunk it overlaps most.
+
+**Per-account rebuild.** Besides the automatic system jobs, the owner (or root,
+queueing one job per account) can start a rebuild, through
+`file_index_rebuild_job`
+(`queued, running, paused, cancelling, cancelled, completed, failed`;
+`requested_by` is `self`, `root`, or `system`). The worker
+(`backend/app/module/knowledge/service/file_index_rebuild_worker.py`) works file
+by file and never holds a database session across a model or embedding call:
 
 1. **Plan**: read the file's current chunk texts.
-2. **Chunk and contextualize**: rebuild the text from the old chunks
+2. **Cut and contextualize**: rebuild the text from the old chunks
    (`reassemble_chunks` removes the overlap they were built with, so no
-   re-extraction and no vision calls), re-chunk it with the new profile, and
-   write contexts with the account's auxiliary model.
+   re-extraction and no vision calls), cut it into windows, and give each
+   window its context: carried from the old chunks in a `system` job, written by
+   the account's auxiliary model in a `self` or `root` job.
 3. **Stage**: write the new chunks through `IndexerService` with
    `is_current = false` and `chunk.rebuild_job_id` set to the job. Every search
    ignores them.
@@ -194,7 +214,8 @@ embedding call:
 
 Search therefore keeps working: each file is wholly old or wholly new. A spent
 chat or embedding allowance pauses the job before the file is touched, and the
-owner can resume or cancel it. Pages and character ranges are carried over from
+owner can resume or cancel it; the worker requeues a paused `system` job by
+itself at its next daily pass. Pages and character ranges are carried over from
 the old chunks. A copy of a file is rebuilt the same way, from stored chunks.
 
 ## The `chunk` table
@@ -210,11 +231,11 @@ all sources
 | `source_kind` | What `source_id` points to | Notes |
 |---|---|---|
 | `file` | `file.id` (one version) | The only kind with context, pages, and staged rebuild rows. |
-| `memory` | `memory.id` with `subject = 'user'` | One chunk per memory. |
-| `summary` | `memory_summary.id` | One chunk per summary. |
+| `memory` | `memory.id` with `subject = 'user'` | The memory's 256-character windows. |
+| `summary` | `memory_summary.id` | The summary's 256-character windows. |
 | `history` | `agent_entry.id` | A 256-character window of a past message. |
-| `agent_memory` | `memory.id` with `subject = 'agent'` | The account's own agent memories; never in archive search. |
-| `story_memory` | `memory.id` with `subject = 'story'` | Global story memories; `user_id IS NULL`; never in archive search. |
+| `agent_memory` | `memory.id` with `subject = 'agent'` | Windows of the account's own agent memories; never in archive search. |
+| `story_memory` | `memory.id` with `subject = 'story'` | Windows of the global story memories, one set per memory; `user_id IS NULL`; never in archive search. |
 
 Main columns:
 
@@ -260,11 +281,14 @@ covers, so the agent can report "chunk 3 of 12, characters 4,001 to 6,000 of
 - New chunks get their range **while they are cut**, never searched for
   afterwards, so repeated text is placed exactly (`RawOffsets` maps positions in
   the normalized text back to the raw text).
-- `read_file` shows the original slice (a *verbatim read*), not the cleaned chunk
-  text kept for embeddings, but only when `verbatim_slice` confirms that the
-  slice holds exactly the chunk's non-whitespace characters. A range that does
-  not match (a re-chunked file, a changed original) is never shown as if it were
-  the chunk.
+- `read_file` shows the original slice (a *verbatim read*), not the normalized
+  window text kept for embeddings, but only when `verbatim_slice` confirms that
+  the slice holds exactly the chunk's non-whitespace characters. A range that
+  does not match (a re-cut file, a changed original) is never shown as if it
+  were the chunk.
+- Stored windows are placed exactly: each is expected one stride after the
+  previous window. Chunks of an older shape are placed by matching their
+  non-whitespace characters.
 - **Older chunks** were stored before ranges existed (and chunks re-cut from
   rebuilt text by a rebuild or a copy start without them). The worker's
   `ChunkRangeBackfill` loop
@@ -300,11 +324,9 @@ came from, so an answer can say "p. 12" and the viewer can open at that page.
 Extraction returns the text plus `PageSpan` ranges (character offsets and the
 page they came from) and never changes the text, so chunk boundaries and
 embeddings are the same as without pages
-(`backend/app/module/knowledge/domain/page_span_domain.py`). After chunking,
-each chunk is located in that text in order, ignoring whitespace (the chunker
-re-joins sentences), and gets the pages its characters overlap; a chunk that
-crosses a page break records the range. A chunk that cannot be located keeps
-`NULL`.
+(`backend/app/module/knowledge/domain/page_span_domain.py`). After cutting,
+each window gets the pages its characters overlap; a window that crosses a page
+break records the range. A chunk that cannot be located keeps `NULL`.
 
 `file.page_index_version` is stamped with `PAGE_INDEX_VERSION` (currently `1`)
 for every version ingested with page awareness. Files ingested earlier have no
@@ -353,7 +375,11 @@ current file chunks and re-embeds just those chunks (see
 
 **Cost.** One request per chunk, with input of roughly the chunk plus four
 neighbours plus about 250 tokens of instructions. A file therefore costs roughly
-five times its own length in input tokens. This trade-off is intentional.
+five times its own length in input tokens. With 256-character windows a file
+makes about one request per 224 characters, about 2.3 times as many requests as
+the former default shape (256 estimated tokens, about 515 characters per chunk),
+each with a smaller input. The automatic re-cut of older files makes no
+requests: it carries the old contexts. This trade-off is intentional.
 
 ## Embeddings
 
@@ -437,11 +463,10 @@ spaces.
 ## Conversation-history windows
 
 **What this is.** The agent can recall what was said in earlier conversations.
-Each user or assistant message longer than the window is cut into fixed
-256-character windows that overlap by 32 characters (stride 224); a message at
-or below 256 characters is one window
-(`backend/app/shared/retrieval.py`,
-`backend/app/module/agent/domain/history_domain.py`). They are stored as
+Each user or assistant message is cut into the archive's windows (256
+characters, 32 overlapping, stride 224; `backend/app/shared/text/windows.py`); a
+message at or below 256 characters is one window
+(`backend/app/module/agent/domain/history_domain.py` builds the text). They are stored as
 `chunk` rows with `source_kind = 'history'` and `source_id` = the immutable
 `agent_entry` id, and they get embeddings like everything else. The raw text is stored with no XML tags; the id envelope is
 added only when results are shown to the model.
@@ -485,7 +510,7 @@ flowchart LR
    limits.
    Any file, memory, summary, or folder change bumps the version, and so does an
    embedding backfill that makes pending chunks searchable, so an old result can
-   never be served after a change. Namespace `search_v5`; the TTL is
+   never be served after a change. Namespace `search_v6`; the TTL is
    `cache_ttl_seconds` (default 120). A cached payload that no longer validates
    counts as a miss.
 2. **Terms.** The query is normalized like indexed text and cut into unique CJK
@@ -523,7 +548,16 @@ flowchart LR
    there is no "nothing found" cutoff, and the outcome no longer depends on an
    embedding model's similarity baseline.
 8. **Deduplicate and hydrate.** Chunks are de-duplicated by id and joined with
-   their file, memory, or summary row. Each result's `matched_by` is
+   their file, memory, or summary row. A memory hit is one window, exactly like
+   a file or history hit: several windows of one memory can appear, each with
+   its `memory_id`, window number `chunk`, `chunk_id`, and `memory_chars` (the
+   whole memory's length). Nothing collapses them per memory; the agent opens
+   the whole memory with `read_memory`. Because each pool holds 256 windows, a
+   long memory takes several places in the memory pool, just as a long file
+   does in the file pool. A summary hit is a window the same way, with its
+   `memory_summary_id`, `chunk`, `chunk_id`, and `summary_chars`; the agent
+   opens the whole summary with `read_summary`, and the search page's summary
+   card loads it when expanded. Each result's `matched_by` is
    `["vector"]` when only the meaning recall found it and `["text", "vector"]`
    when the keywords matched too. The search statistics report
    `vector_candidates` (the candidates recalled) and `text_candidates` (the
@@ -540,8 +574,8 @@ Everything happens in one SQL statement
 (`ChunkRepository.vector_candidates`,
 `backend/app/module/knowledge/repository/chunk_repository.py`):
 
-1. Scan the owner's matching rows in `id` order, at most
-   `APSOR_SEARCH_VECTOR_SCAN_LIMIT` (default 20,000).
+1. Scan every matching row of the owner. There is no scan cap, so the newest
+   windows are always considered.
 2. Score each as `-(embedding <#> query)`, the pgvector dot product, on the fp16
    unit vectors, skipping rows of another dimension. Because every stored and
    query vector is an L2-unit vector, the dot product equals the cosine up to fp16
@@ -663,8 +697,8 @@ by `file_id`:
 - **Page location.** `page` (1-based page, slide, or DOCX page) finds the first
   chunk that covers it and starts the window there; with `show_user_file` the
   viewer opens at that page. `page` and `grep` cannot be combined.
-- **Unindexed text.** A text file whose job has not published yet is chunked on
-  the fly with the same chunker, so it can still be read and grepped.
+- **Unindexed text.** A text file whose job has not published yet is cut on
+  the fly into the same windows, so it can still be read and grepped.
 
 The practical routine is: search, open the best hit with a window of a couple of
 neighbouring chunks, and grep the file when a name or number needs to be located
@@ -673,8 +707,8 @@ citation stays `[file:id#chunk]`.
 
 ## Glossary
 
-- **Chunk**: one overlapping passage of text with its own embedding.
-- **Overlap**: the tail of one chunk repeated at the start of the next.
+- **Chunk / window**: one 256-character passage of text with its own embedding.
+- **Overlap**: the last 32 characters of one window repeated at the start of the next.
 - **Embedding / vector**: a list of numbers representing meaning; compared by
   dot product (equal to cosine similarity for unit vectors).
 - **BM25**: a keyword scoring formula that favours rare matching terms and

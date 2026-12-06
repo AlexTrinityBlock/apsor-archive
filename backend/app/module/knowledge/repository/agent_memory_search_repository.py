@@ -1,7 +1,8 @@
 """Retrieval over the agent's memory pool: its own memories and its story memories.
 
-One SQL statement: cosine recall, which also returns each memory's text so the
-service can rerank the candidates with in-memory BM25. The pool predicate is
+One SQL statement: cosine recall over the pool's memory windows, which also
+returns each window's text and number so the service can rerank the
+candidates with in-memory BM25. The pool predicate is
 applied in the statement, before the ordering and the limit:
 
 - ``agent_memory`` chunks of this owner whose memory is the owner's own
@@ -25,8 +26,9 @@ from app.module.knowledge.protocol.agent_memory_protocol import PoolHit
 
 _VECTOR_SQL = text(
     """
-    SELECT scored.memory_id, scored.content, scored.score FROM (
+    SELECT scored.memory_id, scored.chunk, scored.content, scored.score FROM (
         SELECT c.source_id AS memory_id,
+               c.chunk_index AS chunk,
                c.content AS content,
                -(c.embedding <#> CAST(:query AS halfvec)) AS score
         FROM chunk c
@@ -47,7 +49,7 @@ _VECTOR_SQL = text(
     )
     ) scored
     WHERE scored.score >= :min_similarity
-    ORDER BY scored.score DESC, scored.memory_id
+    ORDER BY scored.score DESC, scored.memory_id, scored.chunk
     LIMIT :limit
     """
 )
@@ -81,7 +83,7 @@ class AgentMemorySearchRepository:
             },
         )
         return [
-            PoolHit(int(row.memory_id), float(row.score), str(row.content))
+            PoolHit(int(row.memory_id), float(row.score), str(row.content), int(row.chunk))
             for row in rows
             if row.score is not None
         ]

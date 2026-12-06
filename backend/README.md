@@ -1414,6 +1414,7 @@ entries, 50 timeline events).
 | `read_timeline` | `events[].content`, `events[].summary_id`, nullable `events[].viewer_url` |
 | `read_path` | `directories[]`, `files[].viewer_url` |
 | `read_memory` | `target` preview, `neighbors[]` previews, plus the id lists |
+| `read_summary` | `memory_summary_id`, `view`, `memory_count`, `source_memory_ids`, `themes`, `period_start`/`period_end`, `excerpt` |
 | `history_message` | `message_id`, `conversation_id/title`, `role`, `content`, `before_ids`/`after_ids`, `neighbors[]` previews |
 | `history_message` (v27 grep) | `grep`, `terms`, `has_more`, `matches[].message_id/conversation_id/conversation_title/role/speaker/time/match_count/terms/excerpt`; with `scope="self"` only her own replies, plus `scope` and `companion` |
 | `save_memory` | `mode` (`save`/`deprecate`), `memory` preview, `supersedes[]`, or `memory_ids[]` + `deprecated[]` + `reason` for a direct deprecation |
@@ -1431,7 +1432,7 @@ transcript refetch. Provider-facing tool content remains the separate XML
 payload in `model`.
 
 Tool names (`present_resource` is retired from `archive-tools-v26`, offered to no conversation from `archive-tools-v38`, but a call still runs): `search_knowledge`, `read_file`, `read_timeline`, `read_path`,
-`read_memory`, `history_message`, `save_memory`, `present_resource`,
+`read_memory`, `read_summary`, `history_message`, `save_memory`, `present_resource`,
 `web_search`, `web_fetch`.
 The two web tools are read-only. They call the active `web_search` / `web_fetch`
 provider, cite the URL and retrieval time, and never send archive-private

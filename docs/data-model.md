@@ -366,10 +366,9 @@ folder (tree, parent_id)         file (one row per version)
     `is_current`, `deleted_at` (soft delete), `trash_entry_id`.
   - Derived: `ai_summary`, `ai_tags`, `document_type`, `extraction_method`,
     `total_chunks`.
-  - Indexing state: `chunk_profile` (the chunk shape the current chunks were
-    built with, for example `tokens:256:32:c1+e1`; a value different from the
-    global `file_index_config` marks the index out of date until its owner
-    rebuilds it), `page_index_version` (NULL means the chunks predate page
+  - Indexing state: `chunk_profile` (the shape the current chunks were cut
+    with: `windows:256:32:w1`; any other value marks a file cut before the
+    windows, out of date until a rebuild re-cuts it), `page_index_version` (NULL means the chunks predate page
     numbers), `staging_token` (set while a worker's not-yet-published version
     waits; it fences retries and stale workers).
   - Vision: `vision_prompt_sha256`, `vision_prompt_mode` (`image` or
@@ -562,8 +561,7 @@ file_index_rebuild_job <--rebuild_job_id-- chunk (staged chunks, not current)
     attempt must still carry it, so a worker that lost its lease cannot change
     the job or its file), `base_file_id` and `base_known` (the current file at
     the path when the job was queued; the job publishes only if that is still
-    true), `chunk_profile` (the chunk shape captured at enqueue time),
-    `target_file_id` (the file id a text job reserved so the agent can read the
+    true), `target_file_id` (the file id a text job reserved so the agent can read the
     new file before the worker creates its row).
 - **Invariants:** only **one active job per `(user_id, path)`** (a partial unique
   index over the five in-progress statuses); at most one active re-ingest per
@@ -574,13 +572,14 @@ file_index_rebuild_job <--rebuild_job_id-- chunk (staged chunks, not current)
 
 ### `file_index_rebuild_job`
 
-- **Purpose:** re-cut an account's current files into the configured chunk
-  profile (see `file_index_config`), run by the worker, for example after the
-  owner or root changes chunk size.
-- **Access:** owner only (a request may be made by the owner or by root on the
-  owner's behalf, recorded in `requested_by`: `self` or `root`).
+- **Purpose:** re-cut an account's current files into the archive's windows,
+  run by the worker, for example for files cut before the windows existed.
+- **Access:** owner only (a request may be made by the owner, by root on the
+  owner's behalf, or by the worker's automatic re-index, recorded in
+  `requested_by`: `self`, `root`, or `system`; a `system` job carries the old
+  contexts and makes no model calls).
 - **Columns:** `status` (`queued`, `running`, `paused`, `cancelling`, `cancelled`,
-  `completed`, `failed`), `scope` (`outdated` or `all`), `target_profile`,
+  `completed`, `failed`), `scope` (`outdated` or `all`),
   `cancel_requested`, `cursor_file_id` (resume point), counters (`files_total`,
   `files_done`, `files_skipped`, `chunks_written`, `contexts_generated`,
   `contexts_missing`), `estimate` (JSON), `error_code`, `attempts`,
@@ -1148,16 +1147,13 @@ and `web_fetch_provider_config` store one saved provider per row.
 
 ### `file_index_config`
 
-- **Purpose:** the singleton (`id = 1`) that sets how file text is chunked and how
-  many file passages a search returns: `preset` (`precise`, `balanced`, `legacy`,
-  or `custom`), `chunk_unit` (`tokens` or `chars`), `chunk_size` (64 to 2048
-  tokens, or 1000 to 20000 characters), `chunk_overlap` (at most half the size),
-  `file_search_top_k` (1 up to the candidate pool), and the memory and summary counterparts
-  `memory_search_top_k` and `summary_search_top_k` (1 up to the candidate pool, default 16, kept by
-  every preset); the check constraints require only a value of at least 1, and the
-  API enforces the upper bound, the candidate pool (`search_candidate_limit`, 256
-  by default). A file whose `chunk_profile` differs from this
-  profile is flagged out of date until rebuilt.
+- **Purpose:** the singleton (`id = 1`) that sets how many results of each kind
+  a search returns: `file_search_top_k`, `memory_search_top_k`, and
+  `summary_search_top_k` (1 up to the candidate pool, default 16 each); the
+  check constraints require only a value of at least 1, and the API enforces the
+  upper bound, the candidate pool (`search_candidate_limit`, 256 by default).
+  The chunk shape is not stored here: every text is cut into the same
+  256-character windows.
 
 ### `system_prompt_section`
 

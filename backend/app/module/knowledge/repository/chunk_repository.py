@@ -116,12 +116,16 @@ class ChunkRepository:
             .values(is_current=True, updated_at=func.now())
         )
 
-    async def mark_latest_source_current(self, source_kind: str, source_id: int) -> None:
-        """Make only the newest chunk of each ordinal of one source current again.
+    async def mark_latest_source_current(
+        self, source_kind: str, source_id: int, *, chunk_count: int
+    ) -> None:
+        """Make the newest window set of one source current again.
 
-        A restore must not revive the chunks earlier edits replaced: an edit
-        inserts a new chunk set and retires the old one, so the newest row per
-        ``chunk_index`` is the indexed form of the source's current text.
+        A restore must not revive the windows earlier edits replaced: an edit
+        inserts a new set and retires the old one, so the newest row of each
+        ``chunk_index`` up to ``chunk_count`` (the number of windows the
+        source's current text is cut into) is that text's index. A longer
+        older set's higher indexes stay retired.
         """
         newest = (
             select(func.max(ChunkModel.id))
@@ -130,6 +134,7 @@ class ChunkRepository:
                 ChunkModel.source_kind == source_kind,
                 ChunkModel.source_id == source_id,
                 ChunkModel.rebuild_job_id.is_(None),
+                ChunkModel.chunk_index <= chunk_count,
             )
             .group_by(ChunkModel.chunk_index)
         )
@@ -709,7 +714,6 @@ class ChunkRepository:
         embedding: Sequence[float],
         *,
         limit: int,
-        scan_limit: int,
         include_history: bool = False,
         source_kinds: Sequence[str] | None = None,
     ) -> list[VectorCandidate]:
@@ -719,24 +723,20 @@ class ChunkRepository:
         returned, and callers rerank them.
 
         One statement, on this session (so the owner's RLS context applies)
-        and without an approximate index: the owner's matching rows in ``id``
-        order up to ``scan_limit`` are scored on their fp16 unit vectors
-        against the query prepared the same way (``vector_recall_domain``) and
-        ranked by score, then ``id``.
+        and without an approximate index: every matching row of the owner is
+        scored on its fp16 unit vector against the query prepared the same way
+        (``vector_recall_domain``) and ranked by score, then ``id``. There is
+        no scan cap, so the newest windows are never left out.
         """
         if limit <= 0:
             return []
         query = prepare_query(embedding)
         if query is None:
             return []
-        scan = (
-            select(ChunkModel.id)
-            .where(*self._vector_scan_filters(include_history, source_kinds))
-            .order_by(ChunkModel.id)
-            .limit(scan_limit)
-        )
         return await self._vector_results(
-            self._ranked_vector_scores(scan, query, limit)
+            self._ranked_vector_scores(
+                self._vector_scan_filters(include_history, source_kinds), query, limit
+            )
         )
 
     async def _vector_results(self, statement: Select[int, str, float]) -> list[VectorCandidate]:
@@ -762,11 +762,11 @@ class ChunkRepository:
 
     def _ranked_vector_scores(
         self,
-        rows: Select[int],
+        filters: Sequence[ColumnElement[bool]],
         query: VectorQuery,
         limit: int,
     ) -> Select[int, str, float]:
-        """Score ``rows`` on ``embedding`` and rank them.
+        """Score the chunks matching ``filters`` on ``embedding`` and rank them.
 
         The scoring rule of record: the dot product ``-(embedding <#> query)``
         of fp16 unit vectors (equal to their cosine up to fp16 rounding, and
@@ -781,13 +781,12 @@ class ChunkRepository:
             ),
             else_=null(),
         )
-        candidates = rows.subquery("vector_rows")
-        # MATERIALIZED fences the score: the filter below cannot be pushed into
-        # a scan of the whole table, so ``<#>`` runs on the given rows only.
+        # One pass over ``chunk``. MATERIALIZED fences the score: the score
+        # filter below cannot be pushed into the scan, so ``<#>`` runs once per
+        # matching row.
         scored = (
             select(ChunkModel.id, ChunkModel.source_kind, score.label("score"))
-            .select_from(candidates.join(ChunkModel, ChunkModel.id == candidates.c.id))
-            .where(ChunkModel.user_id == self.user_id)
+            .where(*filters)
             .cte("vector_scored")
             .prefix_with("MATERIALIZED")
         )

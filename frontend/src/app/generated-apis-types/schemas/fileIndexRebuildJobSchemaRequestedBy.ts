@@ -11,4 +11,5 @@ export type FileIndexRebuildJobSchemaRequestedBy = typeof FileIndexRebuildJobSch
 export const FileIndexRebuildJobSchemaRequestedBy = {
   self: 'self',
   root: 'root',
+  system: 'system',
 } as const;

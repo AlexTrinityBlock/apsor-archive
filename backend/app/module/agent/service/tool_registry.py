@@ -55,6 +55,7 @@ from app.module.agent.domain.tool_args import (
     ReadMemoryArgs,
     ReadMemoryScopedArgs,
     ReadPathArgs,
+    ReadSummaryArgs,
     ReadTimelineArgs,
     ReadTimelineScopedArgs,
     RecallMyMemoriesArgs,
@@ -159,7 +160,7 @@ from app.module.knowledge.schema.file_schema import (
     FileSchema,
     TextEditResultSchema,
 )
-from app.module.knowledge.schema.memory_schema import MemorySchema
+from app.module.knowledge.schema.memory_schema import MemorySchema, SummarySchema
 from app.module.knowledge.schema.timeline_schema import TimelineEventSchema
 from app.module.mcp.exception.domain_error import (
     McpError,
@@ -175,6 +176,7 @@ from app.module.web_research.exception.domain_error import (
     WebUsageLimitExceededError,
 )
 from app.module.web_research.schema.web_research_schema import WebFetchResponse
+from app.shared.memory_limits import MEMORY_CONTENT_MAX_CHARS
 from app.shared.svg_render import (
     SVG_EXTENSIONS,
     SVG_READ_MAX_EDGE,
@@ -189,7 +191,9 @@ logger = logging.getLogger(__name__)
 ERROR_DETAIL_LIMIT = 500
 SOURCE_EXCERPT_LIMIT = 1_200
 FILE_CHUNK_LIMIT = 4_000
-MEMORY_CONTENT_LIMIT = 4_000
+# A memory beside the one asked for (a neighbour, a chain link, a retired
+# row) is clipped; the memory itself renders whole (MEMORY_CONTENT_MAX_CHARS).
+MEMORY_EXCERPT_LIMIT = 4_000
 WEB_FETCH_PREVIEW_LIMIT = 6_000
 MAX_LISTED_ENTRIES = 100
 MAX_TIMELINE_EVENTS = 50
@@ -222,6 +226,7 @@ COMPANION_SIGNAL_TOOLS = frozenset(
     {
         "read_file",
         "read_memory",
+        "read_summary",
         "read_timeline",
         "present_resource",
         "web_fetch",
@@ -874,6 +879,8 @@ async def _dispatch(
         return await _read_path(args, services)
     if name == "read_memory" and isinstance(args, ReadMemoryArgs):
         return await _read_memory(args, services)
+    if name == "read_summary" and isinstance(args, ReadSummaryArgs):
+        return await _read_summary(args, services)
     if name == "history_message" and isinstance(args, HistoryMessageArgs):
         if args.grep is not None:
             return await _history_grep(args, services)
@@ -971,6 +978,8 @@ async def _search_knowledge(
                     "kind": "memory",
                     "id": memory_result.memory_id,
                     "title": memory_result.title,
+                    "chunk": memory_result.chunk,
+                    "memory_chars": memory_result.memory_chars,
                     "updated": memory_result.update_time.isoformat(),
                 },
             )
@@ -1011,6 +1020,8 @@ async def _search_knowledge(
                 {
                     "kind": "summary",
                     "id": summary_result.memory_summary_id,
+                    "chunk": summary_result.chunk,
+                    "summary_chars": summary_result.summary_chars,
                     "start": coverage_start,
                     "end": coverage_end,
                     "view": COMPRESSED_VIEW,
@@ -1045,6 +1056,7 @@ async def _search_knowledge(
             {
                 "memory_id": item.memory_id,
                 "title": item.title,
+                "chunk": item.chunk,
                 "score": item.score,
                 "excerpt": _excerpt(item.content),
                 "viewer_url": _memory_viewer_url(item.memory_id),
@@ -1054,6 +1066,7 @@ async def _search_knowledge(
         "summary_results": [
             {
                 "memory_summary_id": item.memory_summary_id,
+                "chunk": item.chunk,
                 "score": item.score,
                 "excerpt": _excerpt(item.content),
                 "view": COMPRESSED_VIEW,
@@ -1933,7 +1946,7 @@ async def _read_memory(
         memory_range=args.memory_range,
         trace_history=args.trace_history,
     )
-    content = _memory_element("memory", result.target)
+    content = _memory_element("memory", result.target, limit=MEMORY_CONTENT_MAX_CHARS)
     content += "".join(
         _memory_element("neighbor", item)
         for item in [*result.neighbors_before, *result.neighbors_after]
@@ -1960,6 +1973,51 @@ async def _read_memory(
         return content, data, None
     resource = _memory_resource(result.target)
     return content + _shown_element(resource), {**data, "resource": resource}, resource
+
+
+async def _read_summary(
+    args: ReadSummaryArgs,
+    services: AgentToolServices,
+) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
+    """One whole periodic summary, marked as a compressed view."""
+    summary = await services.summary_service.get_summary(int(args.summary_id))
+    data = {
+        "memory_summary_id": summary.memory_summary_id,
+        "view": COMPRESSED_VIEW,
+        "memory_count": summary.memory_count,
+        "source_memory_ids": list(summary.source_memory_ids),
+        "themes": list(summary.themes),
+        "period_start": summary.period_start.isoformat(),
+        "period_end": summary.period_end.isoformat(),
+        "excerpt": _excerpt(summary.content),
+    }
+    return _summary_element(summary), data, None
+
+
+def _summary_element(summary: SummarySchema) -> str:
+    """The whole summary text with its period, themes, and compressed-view marker."""
+    coverage_start = summary.period_start.isoformat()
+    coverage_end = summary.period_end.isoformat()
+    return (
+        _open(
+            "summary",
+            {
+                "id": summary.memory_summary_id,
+                "start": coverage_start,
+                "end": coverage_end,
+                "view": COMPRESSED_VIEW,
+                "memory_count": summary.memory_count,
+                "themes": ", ".join(summary.themes) or None,
+            },
+        )
+        + _compressed_view(
+            coverage_start=coverage_start,
+            coverage_end=coverage_end,
+            memory_count=summary.memory_count,
+        )
+        + xml_text(summary.content)
+        + _close("summary")
+    )
 
 
 HISTORY_NEIGHBOR_EXCERPT_LIMIT = 2_000
@@ -2410,7 +2468,7 @@ async def _save_memory(
                     "reason": item.deprecated_reason,
                 },
             )
-            + clipped_text(item.content, MEMORY_CONTENT_LIMIT)
+            + clipped_text(item.content, MEMORY_EXCERPT_LIMIT)
             + _close("deprecated")
             for item in deprecated
         )
@@ -2430,7 +2488,7 @@ async def _save_memory(
         source="ai",
         auto_summary=False,
     )
-    content = _memory_element("saved", result.memory)
+    content = _memory_element("saved", result.memory, limit=MEMORY_CONTENT_MAX_CHARS)
     if result.deprecated:
         content += _empty(
             "deprecated_memories",
@@ -3306,7 +3364,7 @@ def _timeline_viewer_url(event: TimelineEventSchema) -> str | None:
     return None
 
 
-def _memory_element(name: str, memory: MemorySchema) -> str:
+def _memory_element(name: str, memory: MemorySchema, *, limit: int = MEMORY_EXCERPT_LIMIT) -> str:
     return (
         _open(
             name,
@@ -3317,7 +3375,7 @@ def _memory_element(name: str, memory: MemorySchema) -> str:
                 "updated": memory.update_time.isoformat(),
             },
         )
-        + clipped_text(memory.content, MEMORY_CONTENT_LIMIT)
+        + clipped_text(memory.content, limit)
         + _close(name)
     )
 

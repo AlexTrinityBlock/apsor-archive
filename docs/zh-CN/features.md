@@ -137,10 +137,10 @@ Agent 工具与 `/api/v1/tools/read_timeline` 始终使用稀疏默认值；时�
 持久化档案 agent 暴露十个模型工具：上述六个加上
 `present_resource`、`web_search`、`web_fetch` 和 `history_message`。HTTP 示例使用
 显式参数；HTTP 服务器默认值是 `result_number=2`、`chunk_range=1`、
-`day_range=1`、`path_depth=1` 和 `memory_range=0`。文件文本按搜索索引
-设置分段（默认为 256 个估算词元、32 个词元重叠；见 `configuration.md`）；
-现有文件在所有者重建索引之前保留其分段边界。过去的对话消息使用另一种固定窗口：256 字符、32 字符重叠（步幅
-224）。Agent 的工具架构会选择自己的默认值，例如 `day_range=7`；在每个对话中，
+`day_range=1`、`path_depth=1` 和 `memory_range=0`。每一种被索引的文本（文件、
+记忆、代理与故事记忆、定期摘要，以及过去的对话消息）都切成相同的固定窗口：256 字符、
+32 字符重叠（步幅 224）；见 `chunks-and-retrieval.md`。记忆的搜索命中是一个窗口；
+Agent 用 `read_memory` 读取整条记忆。Agent 的工具架构会选择自己的默认值，例如 `day_range=7`；在每个对话中，
 省略 `result_number` 时都会取回设置的文件段落、记忆与摘要数量（默认各 16；设置、搜索索引）。`history_message` 接受 `<history_message>` 搜索命中上
 显示的 `id`，并返回完整消息以及有界的相邻消息；或者搭配 `grep`，在过去的对话中查找文字（见下文）。对于外部 LLM 调用者，单独的 `/api/v1/tools/*`
 外观会把相同的服务渲染为紧凑 XML；持久化 agent 通过自己的注册表
@@ -218,10 +218,10 @@ PDF、DOCX、PPTX、电子表格和图片仍显示提取出的文本。在记录
 
 文件 id 始终读取它自己的版本，因此文件变更后，引用该 id 仍然有效。文本任务在
 排队时就会预留它将发布的版本的 `file.id`（`file_ingest_job.target_file_id`），
-并记录当时的索引配置；工作器以该配置切分，并以完全相同的 id 发布该版本。
+工作器把它切成档案库的窗口，并以完全相同的 id 发布该版本。
 因此即使 `status="indexing"`，`text_edit` 也会返回可用的 `file_id`，连全新文件
-也一样：在工作器发布之前，对该 id 调用 `read_file` 会当场以相同的规则、配置和
-每文件分块上限切分任务中的文本，因此分块编号和范围就是索引后会保存的那些，并标明
+也一样：在工作器发布之前，对该 id 调用 `read_file` 会当场把任务中的文本切成相同的窗口，
+并套用相同的每文件分块上限，因此分块编号和范围就是索引后会保存的那些，并标明
 `indexed="false"`。没有已保存分块的文本文件也以相同方式读取。切分按大小而不是按行，
 所以单独一行极长的压缩 HTML、SVG 或 JSON 也会像其他文本一样分块读取。若写入
 失败，该 id 会返回 `file_not_found`，并说明写入已失败。任务租约以每次领取的

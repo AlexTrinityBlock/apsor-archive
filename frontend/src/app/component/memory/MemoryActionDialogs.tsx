@@ -13,6 +13,7 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import type { MemorySubjectView } from "../../../lib/library-url";
 import { invalidateMemorySurfaces } from "./query";
 import { memorySubjectParams } from "./subject";
+import { MEMORY_CONTENT_LIMIT } from "./write-memory";
 import "./memory-shared.css";
 
 /** The subset of a memory needed by the edit and deprecate dialogs. */
@@ -120,7 +121,7 @@ export function MemoryEditDialog({
               setContent(event.target.value);
               setError(null);
             }}
-            maxLength={8000}
+            maxLength={MEMORY_CONTENT_LIMIT}
             rows={8}
             data-autofocus
             disabled={mutation.isPending}

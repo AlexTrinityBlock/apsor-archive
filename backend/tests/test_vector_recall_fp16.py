@@ -186,15 +186,11 @@ def test_edge_vectors_and_ties_match_the_oracle(
             production = ChunkRepository(session, alice.user_id)
             reference = ReferenceChunkRepository(session, alice.user_id)
             for query in queries:
-                for limit, scan_limit in ((1, 20_000), (200, 20_000), (231, 20_000), (50, 97)):
-                    options: dict[str, Any] = {
-                        "limit": limit,
-                        "scan_limit": scan_limit,
-                        "source_kinds": None,
-                    }
+                for limit in (1, 50, 200, 231):
+                    options: dict[str, Any] = {"limit": limit, "source_kinds": None}
                     expected = await reference.vector_candidates(query, **options)
                     actual = await production.vector_candidates(query, **options)
-                    assert actual == expected, (limit, scan_limit, query[:2])
+                    assert actual == expected, (limit, query[:2])
                     checked += len(expected)
         return checked
 
@@ -212,7 +208,7 @@ def test_vector_scan_only_sees_the_session_owner(
     alice_ids = set(_insert_vectors(owner_engine, alice.user_id, [shared] * 3, source_base=1))
     bob_ids = set(_insert_vectors(owner_engine, bob.user_id, [shared] * 3, source_base=1))
     database = cast(Database, alice.client.app.state.db)
-    options: dict[str, Any] = {"limit": 10, "scan_limit": 1000, "source_kinds": None}
+    options: dict[str, Any] = {"limit": 10, "source_kinds": None}
 
     async def scan() -> tuple[set[int], set[int], set[int]]:
         async with database.user_session(alice.user_id, "user") as session:

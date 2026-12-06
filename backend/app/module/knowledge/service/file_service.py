@@ -47,12 +47,7 @@ from app.module.knowledge.domain.chunking_domain import (
     chunk_text,
     reassemble_chunks,
 )
-from app.module.knowledge.domain.file_index_domain import (
-    FileIndexProfile,
-    ParsedProfileKey,
-    parse_profile_key,
-    profile_key,
-)
+from app.module.knowledge.domain.file_index_domain import SearchLimits
 from app.module.knowledge.domain.grep_domain import grep_hit
 from app.module.knowledge.domain.ingest_progress_domain import (
     PHASE_CHUNKING,
@@ -217,6 +212,7 @@ from app.shared.spooled_file import (
     source_size,
     spool_stream,
 )
+from app.shared.text.windows import WINDOW_SHAPE, WINDOW_STRIDE_CHARS
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -417,14 +413,6 @@ class _ReservedFile:
     updated_at: datetime
 
 
-def _chunk_shape(profile_key_value: str | None, profile: FileIndexProfile) -> ParsedProfileKey:
-    """The chunk shape a stored profile key names, else the active profile's."""
-    parsed = parse_profile_key(profile_key_value)
-    if parsed is not None:
-        return parsed
-    return ParsedProfileKey(profile.chunk_unit, profile.chunk_size, profile.chunk_overlap)
-
-
 def _range_start(char_range: CharRange | None) -> int | None:
     return char_range[0] if char_range is not None else None
 
@@ -456,7 +444,7 @@ class FileService:
         vision_description_language: str,
         vision_image_prompt: str,
         vision_document_prompt: str,
-        index_profile: FileIndexProfile,
+        search_limits: SearchLimits,
         max_chunks: int,
         max_upload_bytes: int,
         max_text_bytes: int,
@@ -496,7 +484,7 @@ class FileService:
                 mode="document",
             ),
         }
-        self.index_profile = index_profile
+        self.search_limits = search_limits
         self.max_chunks = max_chunks
         self.max_upload_bytes = max_upload_bytes
         self.max_text_bytes = max_text_bytes
@@ -1234,7 +1222,7 @@ class FileService:
                 1,
                 min(
                     SPREADSHEET_MAX_TEXT_CHARS,
-                    (max(1, self.max_chunks) - 1) * self.index_profile.approx_chars_per_chunk,
+                    (max(1, self.max_chunks) - 1) * WINDOW_STRIDE_CHARS,
                 ),
             )
             text = await self._run_cpu(
@@ -1514,7 +1502,6 @@ class FileService:
         page_spans: Sequence[PageSpan] = (),
         page_index_version: int | None = PAGE_INDEX_VERSION,
         file_id: int | None = None,
-        chunk_profile: str | None = None,
         staging_token: str | None = None,
         text_is_original: bool = True,
     ) -> FileSchema:
@@ -1539,14 +1526,10 @@ class FileService:
         """
         if file_id is not None:
             await self._claim_reserved_id(file_id)
-        shape = _chunk_shape(chunk_profile, self.index_profile)
         drafts = await self._run_cpu(
             chunk_with_pages,
             text,
             page_spans,
-            size=shape.size,
-            overlap=shape.overlap,
-            unit=shape.unit,
             on_progress=self._chunk_progress_callback(),
         )
         if not drafts:
@@ -1603,7 +1586,7 @@ class FileService:
                 is_current=publish,
                 staging_token=None if publish else (staging_token or str(uuid4())),
                 total_chunks=len(drafts),
-                chunk_profile=profile_key(shape.unit, shape.size, shape.overlap),
+                chunk_profile=WINDOW_SHAPE,
                 page_index_version=page_index_version,
                 created_at=timestamp,
                 updated_at=timestamp,
@@ -1836,16 +1819,13 @@ class FileService:
         progress: IngestProgressProtocol | None = None,
         checkpoint: IngestCheckpoint | None = None,
         file_id: int | None = None,
-        chunk_profile: str | None = None,
         staging_token: str | None = None,
     ) -> FileSchema:
         """Persist an already-extracted document through the shared pipeline.
 
         ``file_id`` is the id a text job reserved for this version; the row is
         inserted with it so a reader that already holds the id keeps it.
-        ``chunk_profile`` is the profile key the job recorded at enqueue time;
-        the text is chunked with exactly that shape, so the numbers a reader
-        saw before indexing are the ones stored. ``staging_token`` marks a
+        ``staging_token`` marks a
         staged (``publish=False``) row as this attempt's own.
         """
         return await self._ingest(
@@ -1870,7 +1850,6 @@ class FileService:
             checkpoint=checkpoint,
             page_spans=extracted.page_spans,
             file_id=file_id,
-            chunk_profile=chunk_profile,
             staging_token=staging_token,
         )
 
@@ -2570,14 +2549,9 @@ class FileService:
 
     @staticmethod
     def _merge_chunk_contents(chunks: list[ChunkModel], chunk_profile: str | None) -> str:
-        """Rebuild text by removing the overlap the chunks were built with."""
+        """Rebuild text by removing the overlap the chunks were cut with."""
         contents = [chunk.content for chunk in chunks if chunk.is_current]
-        parsed = parse_profile_key(chunk_profile)
-        return reassemble_chunks(
-            contents,
-            unit=parsed.unit if parsed is not None else None,
-            overlap=parsed.overlap if parsed is not None else None,
-        )
+        return reassemble_chunks(contents, windowed=chunk_profile == WINDOW_SHAPE)
 
     async def move_file(self, file_id: int, *, path: str) -> FileSchema:
         """Move one current file in place, preserving its identity and chunks."""
@@ -2756,8 +2730,8 @@ class FileService:
         result is ``verbatim``), never the cleaned chunk text the index keeps.
 
         An id always reads its own version. An id a text job reserved
-        (``text_edit`` returns it at once) reads that job's text, cut now by
-        the indexer's rules with the job's profile, until the worker publishes
+        (``text_edit`` returns it at once) reads that job's text, cut now into
+        the same windows the indexer writes, until the worker publishes
         the version under the same id; a text file without chunks reads its
         stored original the same way.
         """
@@ -2905,9 +2879,9 @@ class FileService:
 
         ``text_edit`` returns the id of the version its job will publish before
         the worker has published it; until then the id resolves through the
-        job (owner-scoped, like every job read) and its stored payload,
-        chunked with the index profile the job recorded at enqueue time, the
-        one the worker uses. A failed job's id says the write failed.
+        job (owner-scoped, like every job read) and its stored payload, cut
+        into the same windows the worker writes. A failed job's id says the
+        write failed.
         """
         job = await self._reserved_job(file_id)
         if job is None:
@@ -2923,8 +2897,7 @@ class FileService:
             backend=job.storage_backend,
             file_id=file_id,
         )
-        shape = _chunk_shape(job.chunk_profile, self.index_profile)
-        live = None if data is None else await self._text_chunks(data, shape)
+        live = None if data is None else await self._text_chunks(data)
         if live is None:
             return None
         view = _ReservedFile(
@@ -2965,9 +2938,9 @@ class FileService:
         )
         if data is None:
             return None
-        return await self._text_chunks(data, _chunk_shape(None, self.index_profile))
+        return await self._text_chunks(data)
 
-    async def _text_chunks(self, data: bytes, shape: ParsedProfileKey) -> _LiveText | None:
+    async def _text_chunks(self, data: bytes) -> _LiveText | None:
         """Decode and chunk text exactly as the indexer does for a text file.
 
         The per-file chunk ceiling applies too: text the indexer would refuse
@@ -2978,13 +2951,7 @@ class FileService:
             text = await self._run_cpu(self._decode_text, data)
         except EmptyContentError:
             return None
-        drafts = await self._run_cpu(
-            chunk_text,
-            text,
-            size=shape.size,
-            overlap=shape.overlap,
-            unit=shape.unit,
-        )
+        drafts = await self._run_cpu(chunk_text, text)
         if len(drafts) > self.max_chunks:
             raise TooManyChunksError(len(drafts), self.max_chunks)
         return _LiveText(text=text, drafts=drafts)

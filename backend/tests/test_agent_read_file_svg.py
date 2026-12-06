@@ -262,7 +262,7 @@ def test_replayed_data_urls_name_the_bytes_actually_sent() -> None:
 
 
 def test_read_file_is_always_the_latest_definition() -> None:
-    assert TOOLS_VERSION == "archive-tools-v38"
+    assert TOOLS_VERSION == "archive-tools-v39"
     current = next(t for t in tool_definitions() if t["function"]["name"] == "read_file")
     frozen = [
         {"type": "function", "function": {"name": "read_file", "description": "old"}},
@@ -692,7 +692,7 @@ def test_the_render_note_survives_result_clipping(
     async def run() -> Any:
         return await registry.execute(
             "read_file",
-            {"file_id": file["id"], "read_image": True, "chunk_range": 5},
+            {"file_id": file["id"], "read_image": True, "chunk_range": 25},
             call_id="c",
             max_chars=4_000,
             vision_enabled=True,

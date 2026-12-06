@@ -40,6 +40,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | `history_message` | 對話歷史 | 否 | 否 |
 | `read_timeline` | 記憶與時間軸 | 否 | 否 |
 | `read_memory` | 記憶與時間軸 | 否 | 否 |
+| `read_summary` | 記憶與時間軸 | 否 | 否 |
 | `save_memory` | 記憶與時間軸 | 寫入記憶，不寫檔案 | `subject: "user"` 會（root 設定）；`subject: "agent"` 永不 |
 | `text_edit` | 更動檔案庫 | 是（新檔案或新版本） | 會，若開啟「寫入前詢問」 |
 | `move_file_directory` | 更動檔案庫 | 是（只改路徑） | 會，若開啟「移動前詢問」；若會改變共享檔案的存取權則一律詢問 |
@@ -85,15 +86,15 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
 | `query` | string | 是 | 1 至 200 個字元 |
-| `result_number` | integer | 否 | 1 至候選池大小（`search_candidate_limit`，預設 256）；更大的值最多回傳候選池大小的筆數。省略時：檔案、記憶與摘要各使用其設定的數量（設定、搜尋索引：`file_search_top_k`、`memory_search_top_k`、`summary_search_top_k`；檔案在 `precise` 預設組合下、記憶與摘要預設 16）。明確傳入的值適用於每個種類，包括過去的對話視窗。每個種類各自是一個候選池，也不會依相似度截斷，因此只有在該種類的分塊較少時才會回傳較少。省略時，對話視窗保留前 16 筆。 |
+| `result_number` | integer | 否 | 1 至候選池大小（`search_candidate_limit`，預設 256）；更大的值最多回傳候選池大小的筆數。省略時：檔案、記憶與摘要各使用其設定的數量（設定、搜尋索引：`file_search_top_k`、`memory_search_top_k`、`summary_search_top_k`；預設各 16）。明確傳入的值適用於每個種類，包括過去的對話視窗。每個種類各自是一個候選池，也不會依相似度截斷，因此只有在該種類的分塊較少時才會回傳較少。省略時，對話視窗保留前 16 筆。 |
 | `include_superseded` | boolean | 否 | `false`。也搜尋舊的檔案版本，以及已被取代或已棄用的記憶。不影響對話歷史。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
 
 **結果。** 一個 `<result_counts files memories summaries history_messages />` 元素，接著每個命中一個 `<source>`：
 
 - `<source kind="file" ref="file:10 /path" chunk="2" updated=".." page="12">`，含最多 1,200 個字元的段落。對 PDF、DOCX、PPTX，在頁碼已知時會出現 `page="N"`（或 `pages="N-M"`）。
-- `<source kind="memory" id="7" title=".." updated="..">`。
-- `<source kind="summary" id start end view="compressed" memory_count>`：摘要是壓縮檢視，絕不是原文。
+- `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`：記憶 7 的一個 256 字元視窗（`chunk` 是視窗編號，`memory_chars` 是整則記憶的長度）。同一則記憶的多個視窗可能同時出現；以 `read_memory` 開啟整則記憶。
+- `<source kind="summary" id chunk summary_chars start end view="compressed" memory_count>`：摘要的一個 256 字元視窗；摘要是壓縮檢視，絕不是原文（`summary_chars` 是整份摘要的長度）。以 `read_summary` 開啟整份摘要。
 - `<history_message id="123" chunk score role speaker>`：過去對話訊息的一個 256 字元原始視窗；用 `history_message` 開啟完整訊息。
 
 **錯誤。** 僅 `invalid_tool_arguments`。使用 `scope: "self"` 時，缺少記憶池會回報為 `agent_self_scope_unavailable_error`。
@@ -106,7 +107,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 ```xml
 <result_counts files="2" memories="1" summaries="0" history_messages="1" />
 <source kind="file" ref="file:10 /Garden/notes.md" chunk="2" updated="2026-04-02T09:00:00">...planted the plum tree by the fence...</source>
-<source kind="memory" id="7" title="Plum tree" updated="2026-04-03T10:00:00">...</source>
+<source kind="memory" id="7" title="Plum tree" chunk="1" memory_chars="180" updated="2026-04-03T10:00:00">...</source>
 ```
 
 ### `read_path`
@@ -249,9 +250,25 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | `show_user_memory` | boolean | 否 | `false`。同時以檢視卡片向使用者顯示該記憶。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
 
-**結果。** `<memory id title status updated>`（內容最多 4,000 個字元）、`<neighbor>` 元素、`<superseded_by>` 與 `<supersedes>` 元素。
+**結果。** `<memory id title status updated>` 附上整則記憶（最多 8,000 個字元，即記憶的長度上限）、`<neighbor>` 元素、`<superseded_by>` 與 `<supersedes>` 元素（各自截至 4,000 個字元）。
 
 **錯誤。** `memory_not_found_error`；`invalid_tool_arguments`（`scope: "archive"` 卻給非數字的 id）。
+
+**核准。** 否。
+
+### `read_summary`
+
+**用途。** 依 id 讀取一整份定期摘要。`search_knowledge` 的摘要命中只是其中一個 256 字元視窗。
+
+**何時使用。** 摘要視窗不夠用、需要整份壓縮概覽時。若需要確切措辭，請以 `read_memory` 讀取記憶本身，或對摘要期間呼叫 `read_timeline`。
+
+| 參數 | 型別 | 必填 | 預設值／範圍 |
+|---|---|---|---|
+| `summary_id` | 整數 | 是 | `<source kind="summary">` 命中的 `id`。 |
+
+**結果。** `<summary id start end view="compressed" memory_count themes>`，附上 `<compressed_view>` 標記與整份摘要文字（最多 4,000 個字元）。
+
+**錯誤。** `summary_not_found_error`（另一個帳號的摘要也是如此）；`invalid_tool_arguments`。
 
 **核准。** 否。
 

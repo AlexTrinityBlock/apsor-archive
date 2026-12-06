@@ -142,10 +142,10 @@ class FileModel(Base):
         nullable=False, default=True, server_default=text("true")
     )
     total_chunks: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    # The chunk shape this version's current chunks were built with, for
-    # example ``tokens:256:32:c1+e1`` (see ``file_index_domain.profile_key``).
-    # A key different from the global ``file_index_config`` marks the file's
-    # index out of date until its owner rebuilds it.
+    # The shape this version's current chunks were cut with:
+    # ``app.shared.text.windows.WINDOW_SHAPE`` (``windows:256:32:w1``). Any
+    # other key (or NULL) is a shape from before the windows; the worker's
+    # automatic index rebuild re-cuts such a file.
     chunk_profile: Mapped[str | None] = mapped_column(String(48), nullable=True)
     # The page mapper version (``page_span_domain.PAGE_INDEX_VERSION``) this
     # version's chunks were cut with. NULL means the chunks predate page

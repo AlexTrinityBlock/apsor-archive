@@ -58,15 +58,17 @@ def _chunks(client: TestClient, file_id: int) -> list[dict[str, Any]]:
     detail = client.get(f"/api/v1/files/{file_id}")
     assert detail.status_code == 200, detail.text
     total = int(detail.json()["total_chunks"])
-    assert total <= 26
-    response = client.get(
-        f"/api/v1/files/{file_id}/chunks/1",
-        params={"chunk_range": 25},
-    )
-    assert response.status_code == 200, response.text
-    chunks = response.json()["chunks"]
-    assert len(chunks) == total
-    return chunks
+    by_number: dict[int, dict[str, Any]] = {}
+    # One read returns at most 51 windows (chunk ± 25), so page through.
+    for center in range(1, total + 1, 26):
+        response = client.get(
+            f"/api/v1/files/{file_id}/chunks/{center}",
+            params={"chunk_range": 25},
+        )
+        assert response.status_code == 200, response.text
+        by_number.update({int(item["chunk"]): item for item in response.json()["chunks"]})
+    assert sorted(by_number) == list(range(1, total + 1))
+    return [by_number[number] for number in sorted(by_number)]
 
 
 def _content(client: TestClient, file_id: int) -> bytes:
