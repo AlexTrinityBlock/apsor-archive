@@ -194,8 +194,8 @@ class StoryMemoryService:
     async def seed_if_empty(self, stories: Mapping[str, Sequence[tuple[str, str]]]) -> int:
         """Import ``{locale: [(title, content), ...]}`` once, when no story row exists.
 
-        Rows keep the given order on the timeline. Their text and n-grams are
-        indexed now; the embedding backfill fills the vectors.
+        Rows keep the given order on the timeline. Their text is
+        stored now; the embedding backfill fills the vectors.
         """
         # API and worker may both start at once: the transaction-scoped lock
         # makes the second one wait, then see the first one's rows.

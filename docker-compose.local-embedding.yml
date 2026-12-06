@@ -1,8 +1,10 @@
-# Optional: a local embedding model instead of a paid embedding API.
+# One of the two embedding options (search needs an embedding model): the
+# built-in local model. Without this file, configure an external embedding API
+# instead (Settings -> Providers -> Embedding, or APSOR_EMBEDDING_* in .env).
 #
 # Turn it on by adding this file to COMPOSE_FILE in .env, for example
 #   COMPOSE_FILE=docker-compose.yml:docker-compose.local-embedding.yml
-# then `docker compose up -d --build`. Without this file nothing changes.
+# then `docker compose up -d --build`.
 #
 # The `embedding` service runs bekko-embedding-v1-a8m (MIT license, 384
 # dimensions) on the CPU. It is reachable only on the Compose network, publishes

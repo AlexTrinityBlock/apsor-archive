@@ -132,15 +132,15 @@ after:   memory 3 (deprecated)  memory 5 (deprecated)   memory 9 (active)
 
 ### 2.5 How each subject is indexed and kept apart in search
 
-Every memory is chunked, embedded and added to the BM25 term index by the same
-`IndexerService` used for files. The `chunk.source_kind` records which pool a
+Every memory is chunked and embedded by the same `IndexerService` used for
+files (only `chunk` rows are written; there is no stored keyword index). The `chunk.source_kind` records which pool a
 chunk belongs to:
 
 | Memory subject | `chunk.source_kind` | Chunk owner |
 |---|---|---|
 | `user` | `memory` | the owner |
 | `agent` | `agent_memory` | the owner |
-| `story` | `story_memory` | none (ownerless chunks and n-gram rows) |
+| `story` | `story_memory` | none (ownerless chunks) |
 
 Other kinds that share the table are `file`, `summary` and `history`
 (`backend/app/module/knowledge/model/chunk_model.py`). Separation is done in
@@ -152,7 +152,10 @@ SQL, before any limit:
 - The agent's `scope="self"` reads go through `AgentMemoryPoolService`, which
   returns the account's `agent` rows plus the `story` rows of its story
   language. While a librarian speaks, it also includes her life stories and her
-  own past replies.
+  own past replies. It ranks them like archive search: exact cosine top-128
+  candidates, in-memory BM25 over those candidates, reciprocal rank fusion, and
+  it keeps a row only if its BM25 score is positive or its cosine is at least
+  0.12 (there is no separate lexical SQL lane).
 - The embedding backfill and provider reindex treat the ownerless story chunks
   as one more "owner", processed in a root system session.
 
@@ -177,8 +180,9 @@ SQL, before any limit:
   page) returns the whole window with no sampling.
 - **Related memories** (`RelatedMemoryService`) suggest memories related to a
   memory or file by reusing what ingestion already stored: cosine similarity
-  against the stored embedding and BM25 over the source's most frequent n-gram
-  terms, fused with reciprocal rank fusion, plus a bonus when both appear in a
+  against the stored embedding (the "similar" lane) and BM25 computed in memory
+  over 128 cosine memory candidates using the source's 12 most frequent terms
+  (the "keyword" lane), fused with reciprocal rank fusion, plus a bonus when both appear in a
   summary. No AI provider is called and no embedding quota is spent. The
   source and its supersession chain are excluded.
 
@@ -372,7 +376,8 @@ them searchable again.
   image bytes, the copied request log, or fallback summaries. A soft-deleted
   conversation's windows are marked non-current.
 - **Search.** `search_knowledge` returns up to 15 history windows (cosine recall
-  of 128, BM25, reciprocal rank fusion), each as `<history_message id="...">`.
+  of 128, in-memory BM25, reciprocal rank fusion; a window is kept if its BM25
+  is positive or its cosine is at least 0.4), each as `<history_message id="...">`.
 - **Reads.** The read-only `history_message` tool opens one entry in full (with
   a few neighbours), or finds literal text across entries with `grep`. A
   `[history:id]` citation can be opened in the interface.
@@ -406,7 +411,7 @@ the new text, and existing ones keep theirs.
 - **RLS (row-level security)**: PostgreSQL filtering that decides which rows a
   database role may see.
 - **BM25**: a keyword-ranking formula that scores how well a text matches search
-  terms.
+  terms; here it is computed in memory over the vector candidates of one search.
 - **RRF (reciprocal rank fusion)**: a way of merging several ranked lists.
 - **Supersede**: replace a memory with a newer one while keeping the old one
   readable.

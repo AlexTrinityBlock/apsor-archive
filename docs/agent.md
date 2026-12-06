@@ -90,7 +90,7 @@ The agent is offered sixteen tools (`backend/app/module/agent/domain/tool_catalo
 
 **Archive reading**
 
-- `search_knowledge` - hybrid search (meaning plus keywords) over files, memories, summaries and past conversation windows; `scope="self"` searches the agent's own memories.
+- `search_knowledge` - vector-first hybrid search (meaning, re-ranked with keywords) over files, memories, summaries and past conversation windows; `scope="self"` searches the agent's own memories.
 - `read_path` - lists one library folder; every entry shows its id.
 - `read_file` - reads one file by `file_id`: chunk windows, `grep`, page numbers, `show_user_file` (viewer card), and `read_image` (attaches a picture; see [SVG rendering](#svg-rendering-for-read_image)).
 - `read_timeline` - reads memories and file events by period.

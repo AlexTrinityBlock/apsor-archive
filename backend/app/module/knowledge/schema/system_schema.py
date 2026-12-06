@@ -41,8 +41,8 @@ class HealthSchema(BaseModel):
 class EmbeddingBackfillStatusSchema(BaseModel):
     """Root-only view of chunks still waiting for an embedding.
 
-    ``pending_chunks`` counts rows whose text is indexed (keyword search works)
-    but whose vector is still missing; the worker fills them in automatically.
+    ``pending_chunks`` counts rows whose text is stored but whose vector is
+    still missing (not searchable yet); the worker fills them in automatically.
     ``worker_state`` is what the dedicated worker last published: ``running``,
     ``idle``, ``paused`` (provider failure; resumes at ``resume_at``),
     ``disabled`` (no embedding provider), or ``unknown`` (no report yet).

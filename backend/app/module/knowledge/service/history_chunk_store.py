@@ -3,7 +3,7 @@
 The agent history indexer discovers immutable messages and builds fixed text
 windows. This adapter deletes the previous windows for one entry and hands the
 new drafts to the shared ``IndexerService``, so history uses the same chunk
-schema, BM25 n-grams, embedding batches, and retry behaviour as files, memories,
+schema, embedding batches, and retry behaviour as files, memories,
 and summaries.
 """
 

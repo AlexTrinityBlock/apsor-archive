@@ -27,7 +27,7 @@ tables, so one capability can never overwrite another:
   for a known model and treats an unknown model as able to see images only on an
   Anthropic endpoint; the agent's `read_file` attaches images only when
   the assigned model can see them.
-- **Embedding** — `embedding_provider_config`: offline `hashing`, `openai`, or
+- **Embedding** — `embedding_provider_config`: `hashing` (offline, weak, not recommended), `openai`, or
   `openai-compatible`. Several rows may form one chain, but every active row
   must use the same model and dimension.
 - **Web search** — `web_search_provider_config`: Tavily, Exa, or DeepSeek.
@@ -109,10 +109,17 @@ resolve all:
 | `POST` | `/api/v1/system/provider-notices/{notice_id}/resolve` | Resolve one notice |
 | `POST` | `/api/v1/system/provider-notices/resolve-all` | Resolve every open notice |
 
-### Local embedding model (optional)
+### Choose an embedding model
 
-Search by meaning normally needs an embedding API. Instead, you can run a small
-embedding model on your own machine. It is off unless you turn it on.
+Search needs an embedding model. A search turns your question into a vector,
+recalls the 128 closest passages (`APSOR_SEARCH_CANDIDATE_LIMIT`), scores those
+passages by words in memory, and merges the two rankings. Without an embedding
+model, search returns nothing. A passage whose embedding is still pending (an
+outage or a spent allowance) cannot be found until the worker's embedding
+backfill fills it. Choose one of the two options below.
+
+**Option A: the built-in local model.** It runs on your own machine, needs no
+key, and sends nothing out.
 
 1. In `.env`, add the override file to `COMPOSE_FILE` (keep any file you
    already use, separated by `:`):
@@ -124,7 +131,7 @@ embedding model on your own machine. It is off unless you turn it on.
 
 2. Run `docker compose up -d --build`. The first build downloads about 165 MB
    of model files.
-3. If **Settings → Embedding** lists an active provider, remove it, because a
+3. If **Settings → Provider registry → Embedding** lists an active provider, remove it, because a
    provider chosen in Settings wins over this default. Then run
    **Re-embed library** once.
 
@@ -135,22 +142,47 @@ the CPU with OpenVINO. It answers only inside the Compose network, publishes no
 port, needs no key, and sends nothing to the internet. The model files are
 fetched from a pinned revision when the image is built and checked by SHA-256.
 
+**Option B: an external embedding API.** Any OpenAI-compatible
+`/v1/embeddings` endpoint works, for example OpenAI `text-embedding-3-small`.
+Either:
+
+- as root, open **Settings → Provider registry → Embedding**, add the endpoint, model,
+  dimension, and key, and activate it (the database row wins over environment
+  defaults); or
+- set the environment variables in `.env` (the dimension must match the model):
+
+  ```bash
+  APSOR_EMBEDDING_PROVIDER=openai
+  APSOR_EMBEDDING_BASE_URL=https://api.openai.com/v1
+  APSOR_EMBEDDING_MODEL=text-embedding-3-small
+  APSOR_EMBEDDING_DIMENSION=1536
+  APSOR_EMBEDDING_API_KEY=<your key>
+  ```
+
+Then run `docker compose up -d --build` and **Re-embed library** once.
+
+The built-in offline `hashing` embedder is only the code default so that a bare
+install starts. It matches words, not meaning, and measured clearly worse, so it
+is not recommended.
+
 What to expect on a 6-core home server:
 
-| | Local model | Built-in default (hashing) |
+| | Local model (A) | External API (B) |
 |---|---|---|
-| Memory | about 550 MB in use, capped at 1 GB | none |
-| One search | about 5–10 ms | under 1 ms |
-| Indexing | about 25 chunks per second | instant |
-| Search quality | on our test set, as good as OpenAI `text-embedding-3-small` | below plain word search |
+| Memory | about 550 MB in use, capped at 1 GB; about 765 MB image | none extra |
+| One search | about 5–10 ms to embed the query | one network call |
+| Indexing | about 25 chunks per second | limited by the provider |
+| Cost and privacy | free, nothing leaves your machine | paid, passages go to the provider |
 
-The test set is about 500 real searches from our own archive, mostly in
-Traditional Chinese, scored by which results the answers went on to cite.
-Your results may differ.
+Quality was judged on 200 real queries (nDCG@10, graded by an LLM). The local
+model scored 59.2 and OpenAI `text-embedding-3-small` scored 62.0, both within
+noise of the former stored word index (60.7 and 63.7). Your results may differ.
+Because the stored word index is gone, the database is smaller; it was usually
+the largest object in it.
 
-To turn it off, remove the file from `COMPOSE_FILE`, run
-`docker compose up -d --build --remove-orphans`, choose another embedding
-provider if you want one, and run **Re-embed library** again.
+To switch between the options, change `COMPOSE_FILE` (and run
+`docker compose up -d --build --remove-orphans`) or the Settings provider, then
+run **Re-embed library** again.
 
 ### Per-account model assignment
 
@@ -801,7 +833,7 @@ process owns the queue.
 
 The worker writes a short retrieval context (at most 100 output tokens) for
 every chunk of a newly ingested file with the account's auxiliary chat model,
-and embeds and keyword-indexes `context + chunk`. The chunk text itself is never
+and embeds `context + chunk` (the words of the context also count in the in-memory word scoring). The chunk text itself is never
 changed, and only file chunks are affected. See
 [Contextual retrieval for file chunks](./architecture.md#contextual-retrieval-for-file-chunks).
 

@@ -102,7 +102,6 @@ PRIVATE_TABLES: tuple[str, ...] = (
     "agent_run",
     "agent_web_source",
     "chunk",
-    "chunk_ngram",
     "companion",
     "companion_bond",
     "companion_frame",
@@ -155,10 +154,10 @@ COMPANION_ADMIN_READ_TABLES: tuple[str, ...] = ("companion", "companion_preferen
 # ``app.share_scope = 'recipient'`` marker (``{table}_share_read``).
 SHARE_READ_TABLES: tuple[str, ...] = ("file", "folder")
 # The one shared-read exception besides file shares: the global story memories
-# (``memory.subject = 'story'``, ``user_id IS NULL``) and their chunks and grams
+# (``memory.subject = 'story'``, ``user_id IS NULL``) and their chunks
 # are readable by every signed-in account (``{table}_story_read``, SELECT only)
 # and writable only by root (``{table}_story_root_write``).
-STORY_TABLES: tuple[str, ...] = ("chunk", "chunk_ngram", "memory")
+STORY_TABLES: tuple[str, ...] = ("chunk", "memory")
 # ``file_share`` is owner-managed plus a recipient read of rows addressed to them.
 SHARE_RECIPIENT_TABLES: tuple[str, ...] = ("file_share",)
 GLOBAL_TABLES: tuple[str, ...] = (

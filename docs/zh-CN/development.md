@@ -179,7 +179,7 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
 文字、已存储原始文件、路径列表和搜索结果；其 R2 用例使用假客户端
 演练适配器，并在无网络访问的情况下检查缺失对象的转换。
 
-最新的迁移是 `d4b8e2f6a9c3`。此分支上
+最新的迁移是 `f3a8c1e6b2d9`。此分支上
 `agent_config` 之后的迁移是：
 
 - `f3c8d5a1b7e2` 删除轮次范围的工具结果预算；
@@ -336,7 +336,7 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
   提示词、`compaction_max_output_tokens` 2,600、`agent_max_output_tokens`
   64,000）和检查恢复每一列，并在需要时把已存储的阈值降到 999,000，让恢复的
   “阈值低于窗口”检查成立。
-- `d4b8e2f6a9c3`（当前 head，“馆员权限”；它接在分块字符范围
+- `d4b8e2f6a9c3`（“馆员权限”；它接在分块字符范围
   `a3d7e1c9b5f2` 之后）创建私有的 `librarian_access`
   表：每个账号最多一行（`user_id` 为主键，随账号一并删除），包含
   `ask_before_write`、`ask_before_move` 和 `ask_before_trash`（默认均为
@@ -345,7 +345,8 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
   没有行就代表每个开关都关闭。它也为 `file_ingest_job` 加上移动的发布防护：
   `base_file_id`（任务排入时该路径上的当前文件，路径空着时为 NULL；没有外键）和
   `base_known`（默认 `false`，因此较旧的任务不受检查）。降级会删除该表和这两个
-  列，恢复自动执行的行为。
+  列，恢复自动执行的行为；
+- `f3a8c1e6b2d9`（当前 head，“删除 chunk_ngram”；它接在 `e7c2a9d4f1b6` 之后）删除存储的 BM25 倒排表 `chunk_ngram`，连同其索引、RLS 策略和外键，因为检索现在以向量优先，BM25 改在内存中对余弦候选计算。`chunk` 上的 `ix_chunk_user_current_kind_cover` 索引保留。降级会重建一张空的 `chunk_ngram`，不会重建 gram，因此降级后的版本需要重新索引。
 
 更早的时候，`e7a1c4b9d2f6` 创建了单例 `agent_config` 表并预置了
 第 `1` 行。集成测试套件在一次性 PostgreSQL 数据库上运行迁移链，
@@ -366,7 +367,7 @@ backend/
     shared/                     error registry and list envelope
     infrastructure/             config, database, cache, embeddings, AI, web, files
     module/knowledge/
-      domain/                   chunking, n-grams, BM25 terms, timeline, summary
+      domain/                   chunking, index terms, in-memory BM25, timeline, summary
       model/                    SQLAlchemy models incl. ingest jobs/config
       repository/               persistence, retrieval, and job-queue queries
       service/                  orchestration, indexing, ingest jobs/settings

@@ -27,7 +27,7 @@ const TERMS: readonly { term: string; plain: TranslationKey; detail: Translation
     detail: "insights.about.tech.thumbDetail",
   },
   {
-    term: "BM25 + embeddings",
+    term: "Embeddings + BM25",
     plain: "insights.about.tech.searchPlain",
     detail: "insights.about.tech.searchDetail",
   },

@@ -166,7 +166,7 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 領取最舊的排隊工作：已
 
 ### 4.6 嵌入補齊
 
-*做什麼。* 嵌入供應商當機、額度用盡、拒絕金鑰，或帳號額度已花完時，匯入仍會成功：chunk 保留文字與 n-gram，`embedding` 為 NULL（仍可用關鍵字找到）。這個迴圈在供應商與帳號允許時立刻補上這些待處理 chunk 的向量，讓東西不會悄悄遺失。*節奏。* 每批 32 個；有進展時連續處理，閒置或斷路器開啟時休眠 30 秒。*失敗處理*（`backend/app/module/knowledge/domain/embedding_backfill_domain.py`）：系統性錯誤（帳務、配額、驗證、速率限制、當機、網路）會開啟**全域斷路器**，以指數退避 30 秒、60 秒、120 秒……最長 30 分鐘，且絕不記到某一列頭上。歸咎於文字本身的錯誤（HTTP 400、413、422）會逐個 chunk 重試，並累計在 `chunk.embedding_failures`；累計到 5 次就不再重試。嵌入供應商設定變更時，或 root 按下重試時（`POST /system/embedding-backfill/retry`；提示透過 Valkey 傳遞，所以 API 能通知 worker），斷路器會立刻關閉。迴圈會在 Valkey 發布一筆小型狀態紀錄（TTL 24 小時），供 `GET /system/embedding-backfill` 使用。含脈絡的 chunk 以與匯入時相同的組合文字嵌入。重建用的暫存列會被排除。*RLS。* 維護連線只回傳擁有者 id（無擁有者的故事記憶 chunk 算作多一位「擁有者」，在 root 系統連線內處理）；chunk 的讀寫在各擁有者的連線內，以短的、各自提交的批次進行。*當機。* `embedding IS NULL` 就是待辦清單。關閉開關：`APSOR_EMBEDDING_BACKFILL_ENABLED`。
+*做什麼。* 嵌入供應商當機、額度用盡、拒絕金鑰，或帳號額度已花完時，匯入仍會成功：chunk 保留文字，`embedding` 為 NULL。由於檢索以向量優先，待處理的 chunk 在這個迴圈嵌入它之前無法被搜尋；迴圈會在供應商與帳號允許時立刻補上向量，讓東西不會悄悄遺失。*節奏。* 每批 32 個；有進展時連續處理，閒置或斷路器開啟時休眠 30 秒。*失敗處理*（`backend/app/module/knowledge/domain/embedding_backfill_domain.py`）：系統性錯誤（帳務、配額、驗證、速率限制、當機、網路）會開啟**全域斷路器**，以指數退避 30 秒、60 秒、120 秒……最長 30 分鐘，且絕不記到某一列頭上。歸咎於文字本身的錯誤（HTTP 400、413、422）會逐個 chunk 重試，並累計在 `chunk.embedding_failures`；累計到 5 次就不再重試。嵌入供應商設定變更時，或 root 按下重試時（`POST /system/embedding-backfill/retry`；提示透過 Valkey 傳遞，所以 API 能通知 worker），斷路器會立刻關閉。迴圈會在 Valkey 發布一筆小型狀態紀錄（TTL 24 小時），供 `GET /system/embedding-backfill` 使用。含脈絡的 chunk 以與匯入時相同的組合文字嵌入。重建用的暫存列會被排除。*RLS。* 維護連線只回傳擁有者 id（無擁有者的故事記憶 chunk 算作多一位「擁有者」，在 root 系統連線內處理）；chunk 的讀寫在各擁有者的連線內，以短的、各自提交的批次進行。*當機。* `embedding IS NULL` 就是待辦清單。關閉開關：`APSOR_EMBEDDING_BACKFILL_ENABLED`。
 
 ### 4.7 檔案索引重建 worker
 
@@ -242,7 +242,7 @@ SVG 檔是 XML，原則上可以參照其他檔案或執行腳本，繪製器也
 
 供應商（聊天、視覺、嵌入）是別人的伺服器，會以很無聊的方式出問題：額度用完、速率限制、當機、金鑰錯誤。設計原則是：**供應商的問題只會延遲聰明的部分，絕不會遺失檔案。**
 
-- **嵌入。** 嵌入失敗會讓 chunk 保留文字與 n-gram，向量為 NULL；檔案是 `ready`，可用關鍵字搜尋。嵌入補齊（4.6）之後再補上向量。唯一會讓嚴格 worker 工作失敗的嵌入錯誤，是工作途中嵌入模型或維度被更換（`EmbeddingConfigurationChangedError`），因為那會讓 chunk 混在一起。
+- **嵌入。** 嵌入失敗會讓 chunk 保留文字，向量為 NULL；檔案是 `ready`，但其 chunk 要等嵌入補齊（4.6）補上向量後才能被搜尋。唯一會讓嚴格 worker 工作失敗的嵌入錯誤，是工作途中嵌入模型或維度被更換（`EmbeddingConfigurationChangedError`），因為那會讓 chunk 混在一起。
 - **脈絡檢索。** 若沒有輔助模型、額度已用盡、供應商在有限次重試後仍持續失敗，或檔案的 chunk 數超過 `APSOR_CONTEXTUAL_RETRIEVAL_MAX_CHUNKS`（2,000），chunk 就在沒有脈絡的情況下建立索引。它絕不會讓工作失敗。
 - **給維運者的通知。** 整條供應商鏈都失敗時，`ProviderErrorNoticeService`（`backend/app/module/knowledge/service/provider_error_notice_service.py`）會在自己的短系統連線內，把一列經過清理的資料寫入 `provider_error_notice`，所以呼叫端絕不佔用連線。通知在未解決且 15 分鐘內看到的情況下，以 `(capability, operation, error_code)` 去重；憑證與授權標頭會被遮蔽；這個資料表絕不儲存提示詞、文件或檔案庫內容。root 在系統通知面板看得到它們，並可從那裡重試嵌入補齊。
 - **聊天端點**在逾時、傳輸錯誤、非 2xx 回應或格式錯誤的回應發生於任何串流輸出之前時，會切換到各自明確指定的備援端點（見 [architecture](./architecture.md)）。

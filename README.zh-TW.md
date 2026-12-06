@@ -104,7 +104,18 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 ```
 
 先用 `docker compose exec api apsor-archive show-initial-root-password` 顯示第一組 root 密碼，
-再打開 <http://localhost:8080>，以 `root` 登入並設定新密碼，然後到**設定**裡加入 AI 供應商，就完成了。
+再打開 <http://localhost:8080>，以 `root` 登入並設定新密碼，然後到**設定**裡加入對話用的 AI 供應商。
+
+**選擇搜尋如何理解「意思」。**搜尋需要嵌入模型，二選一：
+
+- **(a) 內建本機模型。**不需要金鑰，資料不會離開你的機器。在 `.env` 設定
+  `COMPOSE_FILE=docker-compose.yml:docker-compose.local-embedding.yml`
+  （在家使用時再加上 `docker-compose.local.yml`），然後執行 `docker compose up -d --build`。
+- **(b) 外部嵌入 API。**任何相容 OpenAI 的 API 都可以，例如 OpenAI `text-embedding-3-small`。
+  以 root 身分在**設定 → 供應商登錄 → 嵌入**加入，或在 `.env` 設定 `APSOR_EMBEDDING_*` 變數。
+
+無論哪一種，更換後都要執行一次**重新嵌入檔案庫**。詳見
+[選擇嵌入模型](docs/zh-TW/configuration.md#選擇嵌入模型)。
 
 **安全地放上網路：**在設定精靈裡貼上 Cloudflare Tunnel 權杖，然後執行 `docker compose up -d --build`。
 不需要開放任何埠，詳見 [Cloudflare Tunnel 指南](docs/cloudflare-tunnel.md)（英文）。
@@ -119,7 +130,8 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 | --- | --- | --- |
 | `APSOR_PUBLIC_HOST` | 大家在瀏覽器輸入的網址 | 由設定精靈詢問 |
 | `APSOR_STORAGE_BACKEND` | 原始檔案放在哪裡：內建 RustFS、Cloudflare R2、任何 S3，或本機磁碟 | `auto`（新安裝為 RustFS） |
-| AI 供應商 | 對話與嵌入模型（DeepSeek、Claude、任何相容 OpenAI 的 API） | 在**設定**頁面設定，不寫在檔案裡 |
+| AI 供應商 | 對話模型（DeepSeek、Claude、任何相容 OpenAI 的 API） | 在**設定**頁面設定，不寫在檔案裡 |
+| 嵌入模型 | 搜尋如何理解「意思」：內建本機模型或外部 API | 二選一，見[快速開始](#快速開始) |
 | 夥伴 | 選哪位圖書館員、多大、多透明 | 每個人在**夥伴**頁面自己設定 |
 
 其他設定請見 [docs/zh-TW/configuration.md](docs/zh-TW/configuration.md)。
@@ -146,18 +158,18 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 <summary><b>它使用哪些 AI 模型？</b></summary>
 
 你加入的那些：對話可以用 DeepSeek、Anthropic Claude 或任何相容 OpenAI 的端點；
-也可以另外加入嵌入模型，讓搜尋能理解「意思」。沒有嵌入金鑰時，仍然可以依字詞搜尋。
-每個帳號都可以指派自己的模型。
+搜尋另外需要嵌入模型：使用內建本機模型，或任何相容 OpenAI 的嵌入 API，二者擇一。
+每個帳號都可以指派自己的對話模型。
 </details>
 
 <details>
 <summary><b>不付費給 API，也能依「意思」搜尋嗎？</b></summary>
 
 可以。在 `.env` 的 `COMPOSE_FILE` 加入 `docker-compose.local-embedding.yml`，
-就能開啟選用的本機嵌入模型。它在你的 CPU 上執行，使用約 550 MB 記憶體，
+就能使用內建的本機嵌入模型。它在你的 CPU 上執行，使用約 550 MB 記憶體，
 不需要金鑰，也不會把資料送出去。在我們的測試中，搜尋效果和 OpenAI 的小型嵌入模型
-一樣好。沒有主動開啟就不會啟用。詳見
-[本機嵌入模型](docs/zh-TW/configuration.md#本機嵌入模型選用)。
+一樣好。不用它的話，就改設定外部嵌入 API。詳見
+[選擇嵌入模型](docs/zh-TW/configuration.md#選擇嵌入模型)。
 </details>
 
 <details>
@@ -170,7 +182,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 <details>
 <summary><b>AI 額度用完會怎樣？</b></summary>
 
-上傳照常運作，也能依字詞搜尋。缺少的嵌入會在額度恢復後自動補上。
+上傳照常運作，但嵌入還沒完成的段落暫時搜尋不到。缺少的嵌入會在額度恢復後自動補上。
 </details>
 
 ## 延伸閱讀

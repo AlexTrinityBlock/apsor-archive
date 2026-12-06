@@ -4,7 +4,7 @@ One short context (at most 100 output tokens) is generated per file chunk
 from the document path, up to two chunks before and two after, and the chunk
 itself; a single-chunk file gets a document-summary context instead. The
 contexts are stored beside the untouched chunk text and prepended to it for
-embedding and keyword indexing (see ``contextual_retrieval_domain``).
+embedding and lexical reranking (see ``contextual_retrieval_domain``).
 
 Context generation is best effort. An unconfigured auxiliary slot, a spent
 chat allowance, or a provider failure after bounded retries leaves the

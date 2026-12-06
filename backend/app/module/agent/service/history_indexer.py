@@ -6,7 +6,7 @@ auxiliary-model summary), are discovered by id across
 owners using a maintenance session that returns only ids. Each owner's
 messages are then read and indexed inside that owner's RLS session. Text is cut
 into fixed 256-character windows and written through the knowledge-side
-``HistoryChunkStore``, so the shared chunk/BM25/embedding pipeline is reused.
+``HistoryChunkStore``, so the shared chunk/embedding pipeline is reused.
 
 The indexer is in-memory cursor based. On process start it rescans from id 0;
 already-indexed entries are skipped, so a restart is safe and a first deployment

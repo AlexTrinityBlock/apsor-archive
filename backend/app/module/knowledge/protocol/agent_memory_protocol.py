@@ -9,16 +9,15 @@ from app.module.knowledge.model.memory_model import MemoryModel
 
 @dataclass(frozen=True)
 class PoolHit:
-    """One memory of the agent pool with its lane score."""
+    """One memory of the agent pool with its cosine score and text."""
 
     memory_id: int
     score: float
+    text: str = ""
 
 
 class AgentMemorySearchRepositoryProtocol(Protocol):
-    """Lexical and vector lanes over one account's agent memory pool."""
-
-    async def text_hits(self, grams: list[str], *, limit: int) -> list[PoolHit]: ...
+    """Cosine recall over one account's agent memory pool."""
 
     async def vector_hits(
         self,

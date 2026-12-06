@@ -416,7 +416,7 @@ table fallback and is only used when selected explicitly.
   and its current file paths, keep file ids/versions/chunks, and remap a browse
   URL that pointed inside the old subtree. An open preview keeps its file id.
 - **Copy folders** — `copyFolder` clones the subtree, files, stored originals,
-  chunks, embeddings, and ngrams without re-embedding. The browser stays in the
+  chunks and embeddings without re-embedding. The browser stays in the
   current folder and the toast reports the cloned folder and file counts. The
   backend rejects a copy over its file/byte ceiling with
   `folder_copy_too_large` before creating anything.

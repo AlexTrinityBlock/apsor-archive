@@ -1220,21 +1220,23 @@ supersession chain, timeline, chunks and embeddings, hybrid search, and
   row and every account of that language sees it at once. Root may add and
   retire (or restore) fragments.
 - **Chunks.** `agent` rows index as `chunk.source_kind = 'agent_memory'`
-  (owner rows); `story` rows as `'story_memory'` with `chunk.user_id IS NULL`
-  and `chunk_ngram.user_id IS NULL` (`fk_chunk_ngram_chunk_id` ties each gram
-  to its chunk). Archive search lists its kinds (`file`, `memory`, `summary`,
+  (owner rows); `story` rows as `'story_memory'` with `chunk.user_id IS NULL`.
+  Archive search lists its kinds (`file`, `memory`, `summary`,
   `history`) and filters its owner, so neither pool reaches it. The embedding
   backfill embeds pending story chunks in a root system session, charged to no
   account; a provider change reindexes them with everything else.
-- **Self look-ups in SQL.** `AgentMemorySearchRepository` runs one statement per
-  lane (BM25-style n-gram lane, exact float32 cosine lane) with the pool
+- **Self look-ups in SQL.** `AgentMemorySearchRepository` runs one exact
+  float32 cosine statement (top 128 candidates) with the pool
   predicate `(subject='agent' AND user_id=<account>) OR (subject='story' AND
   locale=<account's story_locale>)`, active rows and current chunks only,
-  before the limit; `AgentMemoryPoolService` fuses the lanes by reciprocal rank.
+  before the limit; `AgentMemoryPoolService` then computes BM25 in memory over
+  those candidates and fuses the vector and positive-BM25 orders by reciprocal
+  rank, keeping a row only if its BM25 is positive or its cosine is at least
+  0.12 (there is no separate lexical SQL lane).
   Neighbours, timeline pages, and reads use the same predicate
   (`MemoryRepository(subject="agent")`).
 - **RLS.** Owner policies are unchanged. `memory_story_read`,
-  `chunk_story_read`, and `chunk_ngram_story_read` (SELECT, any signed-in
+  and `chunk_story_read` (SELECT, any signed-in
   account) expose only ownerless story rows; `*_story_root_write` lets only a
   root transaction write them. This is the one shared read besides file shares;
   no owner row becomes visible to another account.
@@ -1273,7 +1275,7 @@ supersession chain, timeline, chunks and embeddings, hybrid search, and
 - **Involuntary recall.** While a librarian speaks, the context contributor may
   offer pool memories in one `<librarian_memories owner="<name>">` block (each
   `<librarian_memory id title story moment>`): a self query in the user's
-  words (lexical + vector), a paced story moment every
+  words (cosine, then in-memory BM25 and RRF), a paced story moment every
   `story_moment_every_runs` completed runs (the pool memory closest to the
   message), and topical recall beside a page context, attachment names, or a
   `read_file` / `read_memory` / `read_timeline` / `web_fetch` result (vector lane
@@ -1584,7 +1586,7 @@ history:
   text-only row without an original is promoted by rebuilding its text from the
   current chunks and storing that as the copy's original, so `has_original`
   becomes true.
-- Chunks, char/token counts, embeddings, embedding model, and n-grams are
+- Chunks, char/token counts, embeddings, and embedding model are
   cloned from the source's current chunks. The embedding provider is not
   called, and `total_chunks` is the number of cloned current chunks.
 - `ai_summary`, `ai_tags`, `document_type`, and `extraction_method` are copied.
@@ -1808,7 +1810,8 @@ Impersonation adds `cannot_impersonate_self` (409), `cannot_impersonate_root`
 
 Alembic owns the schema. The initial migration creates `pg_trgm` and six archive
 tables: `file`, `folder`, `chunk`, `chunk_ngram`, `memory`, and
-`memory_summary` (plus Alembic's own `alembic_version`). Later migrations add
+`memory_summary` (plus Alembic's own `alembic_version`; `chunk_ngram` was
+dropped later by `f3a8c1e6b2d9`). Later migrations add
 provider settings, the retired standalone media tables, document analysis
 fields, account/session auth (`app_user`,
 `user_session`), the agent tables (`agent_conversation`,
@@ -2017,6 +2020,13 @@ and seeds row `id=1` with the defaults. Later migrations in order:
   built-in compaction prompt, `compaction_max_output_tokens` 2,600,
   `agent_max_output_tokens` 64,000) and checks, and clamps a stored threshold to
   999,000 so the restored threshold-below-window check holds.
+- `f3a8c1e6b2d9` ("drop chunk_ngram", after `e7c2a9d4f1b6`) drops the stored
+  BM25 inverted table `chunk_ngram` with its indexes, RLS policies
+  (`chunk_ngram_owner`, `chunk_ngram_story_read`,
+  `chunk_ngram_story_root_write`), and foreign keys. Retrieval is vector-first:
+  cosine recalls the candidates and BM25 is computed in memory over them.
+  `ix_chunk_user_current_kind_cover` stays for the owner's current-chunk count.
+  The downgrade recreates an empty table; a downgraded release needs a re-index.
 
 The page-context migration names both existing constraints through `op.f(...)`.
 That matters on a real database: the constraint names must be the exact
@@ -2059,7 +2069,7 @@ app/
     exception/             stable auth/account errors
     dependencies.py        composition root
   module/knowledge/
-    domain/                chunking, n-grams, timeline, summary, ingest config
+    domain/                chunking, index terms, in-memory BM25, timeline, summary, ingest config
     model/                 SQLAlchemy models (files, chunks, ingest jobs/config)
     repository/            SQL, retrieval, and job-queue queries
     service/               orchestration, indexing, ingest jobs/settings

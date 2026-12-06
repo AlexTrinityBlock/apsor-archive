@@ -44,7 +44,6 @@ from app.module.knowledge.model.memory_model import (
     MEMORY_STATUSES,
     MemoryModel,
 )
-from app.module.knowledge.model.ngram_model import ChunkNgramModel
 from app.module.knowledge.model.provider_config_model import (
     ChatProviderConfigModel,
     EmbeddingProviderConfigModel,
@@ -92,7 +91,6 @@ __all__ = [
     "Base",
     "ChatProviderConfigModel",
     "ChunkModel",
-    "ChunkNgramModel",
     "EmbeddingProviderConfigModel",
     "FileIndexConfigModel",
     "FileIndexRebuildJobModel",

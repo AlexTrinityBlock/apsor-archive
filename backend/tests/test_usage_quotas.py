@@ -983,9 +983,6 @@ class _FakeChunkRepository:
         self.chunks.append(chunk)
         return chunk
 
-    async def add_ngrams(self, chunk_id: int, frequencies: dict[str, int]) -> None:
-        del chunk_id, frequencies
-
 
 class _FakeEmbedder:
     model_name = "fake-embedding"
@@ -1272,7 +1269,7 @@ def test_search_query_embedding_obeys_the_allowance(
     root_account: UserClient,
     owner_engine: Engine,
 ) -> None:
-    """Denied queries stay keyword-only; an allowed query records once."""
+    """A denied query is never embedded; an allowed query records usage once."""
     create_memory(
         client,
         "The wrench is a hand tool used for chassis repair.",
@@ -1329,7 +1326,8 @@ def test_search_query_embedding_obeys_the_allowance(
         denied_embedder,
         denied_quota,
     )
-    assert has_results is True
+    # Retrieval is vector-first: without a query vector nothing is recalled.
+    assert has_results is False
     assert calls == 0
     assert recorded == []
 
@@ -1346,12 +1344,13 @@ def test_search_query_embedding_obeys_the_allowance(
         client.app.state.db,
         root_account.user_id,
     )
-    has_results, calls, _recorded = run_search(
+    _has_results, calls, _recorded = run_search(
         allowed_query,
         allowed_embedder,
         allowed_quota,
     )
-    assert has_results is True
+    # The fake 3-dimensional query vector matches no stored 384-dimensional
+    # vector, so only the embedding call and its recorded usage are checked.
     assert calls == 1
     assert _read_user_columns(
         owner_engine, root_account.user_id, "embedding_characters"

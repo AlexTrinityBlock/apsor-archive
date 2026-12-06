@@ -1056,13 +1056,6 @@ def test_backfill_never_writes_onto_chunks_re_cut_meanwhile(
             parameters = {"id": file_id}
             connection.execute(
                 text(
-                    "DELETE FROM chunk_ngram WHERE chunk_id IN (SELECT id FROM chunk "
-                    "WHERE source_kind = 'file' AND source_id = :id)"
-                ),
-                parameters,
-            )
-            connection.execute(
-                text(
                     "UPDATE chunk SET id = id + 1000000 "
                     "WHERE source_kind = 'file' AND source_id = :id"
                 ),
