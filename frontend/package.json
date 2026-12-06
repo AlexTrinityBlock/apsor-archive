@@ -34,7 +34,7 @@
     "papaparse": "^5.7.1",
     "pdfjs-dist": "6.3.289",
     "plotly.js-dist-min": "^4.3.0",
-    "pptxviewjs": "^1.1.9",
+    "pptxviewjs": "^1.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "10.1.0",
