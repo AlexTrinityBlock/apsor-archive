@@ -44,7 +44,7 @@ export function WriteMemoryDialog({
   afterSave,
   onClose,
 }: WriteMemoryDialogProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp, formatNumber } = useI18n();
   const apiErrorMessage = useApiErrorMessage();
   const navigate = useNavigate();
   const toast = useToast();
@@ -90,7 +90,7 @@ export function WriteMemoryDialog({
   const handleSaved = (result: MemorySaveSchema) => {
     invalidateAfterMemorySave(queryClient);
     const memoryId = result.memory.memory_id;
-    const message = savedMemoryMessage(t, memoryId, result.deprecated.length);
+    const message = savedMemoryMessage(t, tp, memoryId, result.deprecated.length);
     const openSaved = () =>
       navigate(libraryMemoryUrl(memoryId), { state: memorySaveReceipt(result) });
     onClose();

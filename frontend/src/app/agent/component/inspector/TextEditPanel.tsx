@@ -1,6 +1,5 @@
 import { Icon } from "../../../component/Icon";
 import { useI18n } from "../../../i18n";
-import { formatBytes } from "../../../../lib/format";
 import { libraryFileUrl } from "../../../../lib/library-url";
 import { fileRefText } from "../../../chat/file-ref";
 import { textEditLocatedText } from "../../text-edit-error";
@@ -41,7 +40,7 @@ function ChangeBlock({ label, value }: { readonly label: string; readonly value:
 
 /** `text_edit`: what was replaced, the new version, and the file itself. */
 export function TextEditPanel({ item }: PanelProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, formatBytes } = useI18n();
   const data = item.data;
   const path = textField(data, "path") ?? textField(item.arguments, "path");
   const oldStr = textField(item.arguments, "old_str");

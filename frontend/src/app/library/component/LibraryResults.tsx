@@ -5,7 +5,6 @@ import type {
   PathFileSchema,
   PathListingSchema,
 } from "../../generated-apis-types/schemas";
-import { formatBytes } from "../../../lib/format";
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
@@ -137,7 +136,7 @@ export function LibraryResults({
   onRequestMove,
   onRequestDelete,
 }: LibraryResultsProps) {
-  const { t, formatDateTime, formatNumber } = useI18n();
+  const { t, formatDateTime, formatNumber, formatBytes } = useI18n();
   const folders = query ? [] : listing.directories;
   const [dragKeys, setDragKeys] = useState<ReadonlySet<SelectionKey>>(
     () => new Set<SelectionKey>(),

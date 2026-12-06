@@ -21,7 +21,6 @@ import {
   librarySharedUrl,
   type LibrarySharedRoute,
 } from "../../../lib/library-url";
-import { formatBytes } from "../../../lib/format";
 import { useAuth } from "../../auth/AuthProvider";
 import { ContextMenu, type ContextMenuItem } from "../../component/ContextMenu";
 import {
@@ -379,7 +378,7 @@ function useSharedMenu() {
 }
 
 function SharedIndex({ query: shared }: { readonly query: SharedIndexQuery }) {
-  const { t, formatDate } = useI18n();
+  const { t, formatDate, formatBytes } = useI18n();
   const navigate = useNavigate();
   const menu = useSharedMenu();
   const items = shared.data?.items ?? [];
@@ -453,7 +452,7 @@ function SharedBrowser({
   readonly shareId: number;
   readonly query: SharedBrowserQuery;
 }) {
-  const { t, formatDate } = useI18n();
+  const { t, formatDate, formatBytes } = useI18n();
   const navigate = useNavigate();
   const menu = useSharedMenu();
   const data = listing.data;

@@ -1,4 +1,4 @@
-import type { Translate } from "../../i18n";
+import type { Translate, TranslatePlural } from "../../i18n";
 
 /** The two independently editable vision prompt modes. */
 export const VISION_PROMPT_MODES = ["image", "document"] as const;
@@ -89,6 +89,7 @@ export function validateVisionPrompt(
   maxChars: number,
   requiredKeys: readonly string[],
   t: Translate,
+  tp: TranslatePlural,
   formatNumber: (value: number) => string,
 ): string | null {
   const trimmed = value.trim();
@@ -101,13 +102,8 @@ export function validateVisionPrompt(
     });
   }
   const missing = missingVisionPromptKeys(trimmed, requiredKeys);
-  if (missing.length === 1) {
-    return t("settings.visionPrompts.errors.missingKeysOne", {
-      keys: missing[0],
-    });
-  }
-  if (missing.length > 1) {
-    return t("settings.visionPrompts.errors.missingKeys", {
+  if (missing.length > 0) {
+    return tp("settings.visionPrompts.errors.missingKeys", missing.length, {
       keys: missing.join(", "),
     });
   }

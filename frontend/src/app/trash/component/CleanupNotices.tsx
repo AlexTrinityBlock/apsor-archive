@@ -8,15 +8,11 @@ import {
 } from "../../generated-apis-types/trash/trash";
 import type { StorageCleanupNoticeSchema } from "../../generated-apis-types/schemas";
 import { useI18n } from "../../i18n";
-import { formatBytes } from "../../../lib/format";
 
 const VISIBLE = 3;
 
 function noticeKey(notice: StorageCleanupNoticeSchema) {
-  if (notice.action === "empty_basket") {
-    return notice.items === 1 ? "trash.notice.basketOne" : "trash.notice.basketOther";
-  }
-  return notice.items === 1 ? "trash.notice.versionsOne" : "trash.notice.versionsOther";
+  return notice.action === "empty_basket" ? "trash.notice.basket" : "trash.notice.versions";
 }
 
 /**
@@ -24,7 +20,7 @@ function noticeKey(notice: StorageCleanupNoticeSchema) {
  * the owner's own notice rows. Dismissing one hides it for good.
  */
 export function CleanupNotices() {
-  const { t, formatNumber, formatDate } = useI18n();
+  const { t, formatDate, formatBytes, tp } = useI18n();
   const queryClient = useQueryClient();
   const notices = useListStorageCleanupNotices({ query: { staleTime: 60_000 } });
   const dismiss = useDismissStorageCleanupNotice({
@@ -45,8 +41,7 @@ export function CleanupNotices() {
         <li key={notice.id} className="trash-notice">
           <Icon name="info" size={14} />
           <span className="trash-notice__text">
-            {t(noticeKey(notice), {
-              count: formatNumber(notice.items),
+            {tp(noticeKey(notice), notice.items, {
               date: formatDate(notice.created_at),
             })}
             <span className="trash-muted trash-notice__size">

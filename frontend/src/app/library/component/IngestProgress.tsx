@@ -1,4 +1,4 @@
-import { useI18n, type I18nContextValue } from "../../i18n";
+import { useI18n, type I18nContextValue, type PluralKey } from "../../i18n";
 import {
   INGEST_STAGE_KEYS,
   type IngestStage,
@@ -22,37 +22,14 @@ export interface IngestProgressProps {
   readonly className?: string;
 }
 
-interface UnitKey {
-  readonly one: `library.ingest.unit.${IngestStageUnit}One`;
-  readonly other: `library.ingest.unit.${IngestStageUnit}Other`;
-}
-
-const UNIT_KEYS: Record<IngestStageUnit, UnitKey> = {
-  page: {
-    one: "library.ingest.unit.pageOne",
-    other: "library.ingest.unit.pageOther",
-  },
-  chunk: {
-    one: "library.ingest.unit.chunkOne",
-    other: "library.ingest.unit.chunkOther",
-  },
-  sheet: {
-    one: "library.ingest.unit.sheetOne",
-    other: "library.ingest.unit.sheetOther",
-  },
-  paragraph: {
-    one: "library.ingest.unit.paragraphOne",
-    other: "library.ingest.unit.paragraphOther",
-  },
-  image: {
-    one: "library.ingest.unit.imageOne",
-    other: "library.ingest.unit.imageOther",
-  },
-  slide: {
-    one: "library.ingest.unit.slideOne",
-    other: "library.ingest.unit.slideOther",
-  },
-};
+const UNIT_KEYS = {
+  page: "library.ingest.unit.page",
+  chunk: "library.ingest.unit.chunk",
+  sheet: "library.ingest.unit.sheet",
+  paragraph: "library.ingest.unit.paragraph",
+  image: "library.ingest.unit.image",
+  slide: "library.ingest.unit.slide",
+} as const satisfies Record<IngestStageUnit, PluralKey>;
 
 function clampPercent(value: number): number {
   if (!Number.isFinite(value)) {
@@ -79,7 +56,7 @@ export function IngestProgress({
   label,
   className,
 }: IngestProgressProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp, formatNumber } = useI18n();
   const isReady = stage === "ready";
   const isFailed = stage === "failed";
   const resolution = resolveIngestProgress({
@@ -112,6 +89,7 @@ export function IngestProgress({
       stageName,
       percentText,
       t,
+      tp,
       formatNumber,
     );
   } else if (hasCounts) {
@@ -179,10 +157,10 @@ function stageCountLabel(
   stageName: string,
   percentText: string,
   t: I18nContextValue["t"],
+  tp: I18nContextValue["tp"],
   formatNumber: I18nContextValue["formatNumber"],
 ): string {
-  const keys = UNIT_KEYS[count.unit];
-  const unit = t(count.total === 1 ? keys.one : keys.other);
+  const unit = tp(UNIT_KEYS[count.unit], count.total);
   const measured = t("library.ingest.stageCount", {
     done: formatNumber(count.done),
     total: formatNumber(count.total),

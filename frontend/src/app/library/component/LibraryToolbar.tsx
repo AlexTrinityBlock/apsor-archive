@@ -63,7 +63,7 @@ function StatusLine({
   LibraryToolbarProps,
   "activeQuery" | "folderCount" | "fileCount" | "loading" | "settling"
 >) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp } = useI18n();
   if (loading) {
     return (
       <span className="library-status library-status--busy">
@@ -81,27 +81,15 @@ function StatusLine({
   if (activeQuery) {
     return (
       <span className="library-status">
-        {t(
-          fileCount === 1
-            ? "library.toolbar.matchStatusOne"
-            : "library.toolbar.matchStatusOther",
-          { count: formatNumber(fileCount), query: activeQuery },
-        )}
+        {tp("library.toolbar.matchStatus", fileCount, { query: activeQuery })}
       </span>
     );
   }
   return (
     <span className="library-status">
-      {t(
-        folderCount === 1
-          ? "library.units.folderOne"
-          : "library.units.folderOther",
-        { count: formatNumber(folderCount) },
-      )}
+      {tp("library.units.folder", folderCount)}
       {" · "}
-      {t(fileCount === 1 ? "library.units.fileOne" : "library.units.fileOther", {
-        count: formatNumber(fileCount),
-      })}
+      {tp("library.units.file", fileCount)}
     </span>
   );
 }

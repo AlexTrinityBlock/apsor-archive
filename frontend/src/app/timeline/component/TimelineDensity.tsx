@@ -2,7 +2,7 @@ import { useMemo } from "react";
 
 import type { TimelineResponseSchema } from "../../generated-apis-types/schemas";
 
-import { useI18n, type Translate, type TranslationKey } from "../../i18n";
+import { useI18n, type Translate, type TranslatePlural } from "../../i18n";
 
 import {
   addDays,
@@ -40,51 +40,18 @@ function densityTier(ratio: number): "quiet" | "mid" | "peak" {
   return "quiet";
 }
 
-function densityBarLabel(
-  bar: DensityBar,
-  t: Translate,
-  formatNumber: (value: number) => string,
-): string {
+function densityBarLabel(bar: DensityBar, t: Translate, tp: TranslatePlural): string {
   return [
-    countLabel(
-      t,
-      formatNumber,
-      bar.memoryCount,
-      "insights.timeline.counts.memoryOne",
-      "insights.timeline.counts.memoryOther",
-    ),
-    countLabel(
-      t,
-      formatNumber,
-      bar.summaryCount,
-      "insights.timeline.counts.summaryOne",
-      "insights.timeline.counts.summaryOther",
-    ),
-    countLabel(
-      t,
-      formatNumber,
-      bar.fileCount,
-      "insights.timeline.counts.fileUpdateOne",
-      "insights.timeline.counts.fileUpdateOther",
-    ),
+    tp("insights.timeline.counts.memory", bar.memoryCount),
+    tp("insights.timeline.counts.summary", bar.summaryCount),
+    tp("insights.timeline.counts.fileUpdate", bar.fileCount),
   ].join(t("insights.timeline.density.listSeparator"));
 }
 
-function countLabel(
-  t: Translate,
-  formatNumber: (value: number) => string,
-  count: number,
-  oneKey: TranslationKey,
-  otherKey: TranslationKey,
-): string {
-  return t(count === 1 ? oneKey : otherKey, {
-    count: formatNumber(count),
-  });
-}
 
 /** The 68px hairline density strip; each stem is one active day in the API window. */
 export function TimelineDensity({ data, anchor, onAnchorChange }: TimelineDensityProps) {
-  const { t, locale, formatNumber, formatDate } = useI18n();
+  const { t, locale, formatNumber, formatDate, tp } = useI18n();
   const shortDate = useMemo(
     () => new Intl.DateTimeFormat(locale, { day: "2-digit", month: "short" }),
     [locale],
@@ -237,7 +204,7 @@ export function TimelineDensity({ data, anchor, onAnchorChange }: TimelineDensit
               bar.canAnchor
                 ? t("insights.timeline.density.tooltip", {
                     date: formatDate(bar.day),
-                    composition: densityBarLabel(bar, t, formatNumber),
+                    composition: densityBarLabel(bar, t, tp),
                   })
                 : t("insights.timeline.density.tooltipOutside", {
                     date: formatDate(bar.day),
@@ -247,11 +214,11 @@ export function TimelineDensity({ data, anchor, onAnchorChange }: TimelineDensit
               bar.canAnchor
                 ? t("insights.timeline.density.setAnchor", {
                     date: formatDate(bar.day),
-                    composition: densityBarLabel(bar, t, formatNumber),
+                    composition: densityBarLabel(bar, t, tp),
                   })
                 : t("insights.timeline.density.setAnchorOutside", {
                     date: formatDate(bar.day),
-                    composition: densityBarLabel(bar, t, formatNumber),
+                    composition: densityBarLabel(bar, t, tp),
                   })
             }
             aria-current={bar.date === anchorKey ? "date" : undefined}
@@ -289,36 +256,18 @@ export function TimelineDensity({ data, anchor, onAnchorChange }: TimelineDensit
             className="timeline-density__swatch timeline-density__swatch--memory"
             aria-hidden="true"
           />
-          {countLabel(
-            t,
-            formatNumber,
-            totals.memories,
-            "insights.timeline.counts.memoryOne",
-            "insights.timeline.counts.memoryOther",
-          )}
+          {tp("insights.timeline.counts.memory", totals.memories)}
         </span>
         <span className="timeline-density__legend-item">
           <i
             className="timeline-density__swatch timeline-density__swatch--summary"
             aria-hidden="true"
           />
-          {countLabel(
-            t,
-            formatNumber,
-            totals.summaries,
-            "insights.timeline.counts.summaryOne",
-            "insights.timeline.counts.summaryOther",
-          )}
+          {tp("insights.timeline.counts.summary", totals.summaries)}
         </span>
         <span className="timeline-density__legend-item">
           <i className="timeline-density__swatch timeline-density__swatch--file" aria-hidden="true" />
-          {countLabel(
-            t,
-            formatNumber,
-            totals.files,
-            "insights.timeline.counts.fileUpdateOne",
-            "insights.timeline.counts.fileUpdateOther",
-          )}
+          {tp("insights.timeline.counts.fileUpdate", totals.files)}
         </span>
         {hasUnanchorableBars ? (
           <span className="timeline-density__anchor-note">

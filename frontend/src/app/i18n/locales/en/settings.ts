@@ -264,7 +264,7 @@ export const settings = {
     errors: {
       required: "The prompt cannot be empty.",
       maxLength: "The prompt must be {max} characters or fewer.",
-      missingKeys: "The prompt is missing required JSON keys: {keys}.",
+      missingKeysOther: "The prompt is missing required JSON keys: {keys}.",
       missingKeysOne: "The prompt is missing the required JSON key: {keys}.",
     },
   },

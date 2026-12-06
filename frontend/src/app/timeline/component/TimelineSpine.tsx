@@ -72,17 +72,6 @@ const KIND_PILL_KEYS: Record<
   file_update: "insights.timeline.spine.kindFileUpdate",
 };
 
-function countLabel(
-  t: Translate,
-  formatNumber: (value: number) => string,
-  count: number,
-  oneKey: TranslationKey,
-  otherKey: TranslationKey,
-): string {
-  return t(count === 1 ? oneKey : otherKey, {
-    count: formatNumber(count),
-  });
-}
 
 function eventKey(event: TimelineEventSchema): string {
   const source = event.memory_id ?? event.memory_summary_id ?? event.file_id ?? "sample";
@@ -291,35 +280,17 @@ function EventCard({
 }
 
 function SkipRow({ skip }: { readonly skip: TimelineSkipSchema }) {
-  const { t, formatNumber, formatDateTime } = useI18n();
+  const { t, formatDateTime, tp } = useI18n();
   const total = skip.memory_number + skip.summary_number + skip.file_number;
   const composition = [
     skip.memory_number > 0
-      ? countLabel(
-          t,
-          formatNumber,
-          skip.memory_number,
-          "insights.timeline.counts.memoryOne",
-          "insights.timeline.counts.memoryOther",
-        )
+      ? tp("insights.timeline.counts.memory", skip.memory_number)
       : null,
     skip.summary_number > 0
-      ? countLabel(
-          t,
-          formatNumber,
-          skip.summary_number,
-          "insights.timeline.counts.summaryOne",
-          "insights.timeline.counts.summaryOther",
-        )
+      ? tp("insights.timeline.counts.summary", skip.summary_number)
       : null,
     skip.file_number > 0
-      ? countLabel(
-          t,
-          formatNumber,
-          skip.file_number,
-          "insights.timeline.counts.fileOne",
-          "insights.timeline.counts.fileOther",
-        )
+      ? tp("insights.timeline.counts.file", skip.file_number)
       : null,
   ]
     .filter(Boolean)
@@ -329,13 +300,7 @@ function SkipRow({ skip }: { readonly skip: TimelineSkipSchema }) {
       className="timeline-skip"
       role="note"
       aria-label={t("insights.timeline.spine.skipAria", {
-        events: countLabel(
-          t,
-          formatNumber,
-          total,
-          "insights.timeline.counts.eventOne",
-          "insights.timeline.counts.eventOther",
-        ),
+        events: tp("insights.timeline.counts.event", total),
         composition,
         from: formatDateTime(skip.from_time),
         to: formatDateTime(skip.to_time),
@@ -344,44 +309,21 @@ function SkipRow({ skip }: { readonly skip: TimelineSkipSchema }) {
       <span className="timeline-skip__rule" aria-hidden="true" />
       <div className="timeline-skip__body">
         <span className="timeline-skip__count">
-          {t(
-            total === 1
-              ? "insights.timeline.spine.skipOmittedOne"
-              : "insights.timeline.spine.skipOmittedOther",
-            { count: formatNumber(total) },
-          )}
+          {tp("insights.timeline.spine.skipOmitted", total)}
         </span>
         {skip.memory_number > 0 ? (
           <span className="timeline-skip__kind timeline-skip__kind--memory">
-            {countLabel(
-              t,
-              formatNumber,
-              skip.memory_number,
-              "insights.timeline.counts.memoryOne",
-              "insights.timeline.counts.memoryOther",
-            )}
+            {tp("insights.timeline.counts.memory", skip.memory_number)}
           </span>
         ) : null}
         {skip.summary_number > 0 ? (
           <span className="timeline-skip__kind timeline-skip__kind--summary">
-            {countLabel(
-              t,
-              formatNumber,
-              skip.summary_number,
-              "insights.timeline.counts.summaryOne",
-              "insights.timeline.counts.summaryOther",
-            )}
+            {tp("insights.timeline.counts.summary", skip.summary_number)}
           </span>
         ) : null}
         {skip.file_number > 0 ? (
           <span className="timeline-skip__kind timeline-skip__kind--file">
-            {countLabel(
-              t,
-              formatNumber,
-              skip.file_number,
-              "insights.timeline.counts.fileOne",
-              "insights.timeline.counts.fileOther",
-            )}
+            {tp("insights.timeline.counts.file", skip.file_number)}
           </span>
         ) : null}
         <span className="timeline-skip__range">
@@ -442,7 +384,7 @@ function WindowBody({
 }
 
 function WindowBreak({ window }: { readonly window: TimelineWindowView }) {
-  const { t, formatNumber } = useI18n();
+  const { tp } = useI18n();
   return (
     <div
       className="timeline-window-break"
@@ -453,13 +395,7 @@ function WindowBreak({ window }: { readonly window: TimelineWindowView }) {
       <span className="timeline-window-break__label">{window.label}</span>
       <span className="timeline-window-break__range">{window.rangeLabel}</span>
       <span className="timeline-window-break__count">
-        {countLabel(
-          t,
-          formatNumber,
-          window.data.total,
-          "insights.timeline.counts.eventOne",
-          "insights.timeline.counts.eventOther",
-        )}
+        {tp("insights.timeline.counts.event", window.data.total)}
       </span>
       <span className="timeline-window-break__rule" aria-hidden="true" />
     </div>

@@ -1,7 +1,6 @@
 import { Badge } from "../../component/Badge";
 import type { StorageAccountUsageSchema } from "../../generated-apis-types/schemas";
 import { useI18n } from "../../i18n";
-import { formatBytes } from "../../../lib/format";
 
 /**
  * Per-account reclaimable storage: counts and sizes only. On a phone each row
@@ -12,7 +11,7 @@ export function UsageTable({
 }: {
   readonly accounts: readonly StorageAccountUsageSchema[];
 }) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, formatBytes } = useI18n();
   return (
     <table className="cleanup-table">
       <caption className="visually-hidden">{t("trash.admin.table.caption")}</caption>

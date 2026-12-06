@@ -10,7 +10,12 @@ import {
 import { Badge } from "../../component/Badge";
 import { CopyButton } from "../../component/CopyButton";
 import { Icon } from "../../component/Icon";
-import { useI18n, type Translate, type TranslationKey } from "../../i18n";
+import {
+  useI18n,
+  type Translate,
+  type TranslatePlural,
+  type TranslationKey,
+} from "../../i18n";
 import { isNearBottom } from "../scroll-follow";
 import { splitThinkingDuration } from "../thinking-panel";
 import type { CompactionTurnState, TimelineCompaction } from "../timeline";
@@ -95,16 +100,6 @@ type CountBase =
   | "chat.compaction.notes"
   | "chat.compaction.folded";
 
-function plural(
-  t: Translate,
-  base: CountBase,
-  count: number,
-  formatNumber: (value: number) => string,
-): string {
-  const key = `${base}${count === 1 ? "One" : "Other"}` as TranslationKey;
-  return t(key, { count: formatNumber(count) });
-}
-
 function storedStepCount(item: TimelineCompaction): number | null {
   const total = item.steps.length + (item.handoff ? 1 : 0);
   return total > 0 ? total : null;
@@ -171,7 +166,7 @@ function useSecondTicker(active: boolean): number {
 function metaItems(
   model: CompactionCardModel,
   t: Translate,
-  formatNumber: (value: number) => string,
+  tp: TranslatePlural,
   formatDateTime: (value: string) => string,
   now: number,
 ): string[] {
@@ -207,7 +202,7 @@ function metaItems(
     ];
     for (const [base, count] of counts) {
       if (count !== null && count > 0) {
-        meta.push(plural(t, base, count, formatNumber));
+        meta.push(tp(base, count));
       }
     }
   }
@@ -247,9 +242,9 @@ function Header({
   readonly bodyId: string;
   readonly onToggle: () => void;
 }) {
-  const { t, formatNumber, formatDateTime } = useI18n();
+  const { t, tp, formatDateTime } = useI18n();
   const now = useSecondTicker(model.state === "running" && model.startedAt !== null);
-  const meta = metaItems(model, t, formatNumber, formatDateTime, now);
+  const meta = metaItems(model, t, tp, formatDateTime, now);
   return (
     <button
       type="button"

@@ -30,7 +30,6 @@ import {
 import type { BadgeTone } from "../type/ui";
 import {
   basename,
-  formatBytes,
   truncate,
 } from "../../lib/format";
 import { libraryFileUrl, libraryMemoryUrl } from "../../lib/library-url";
@@ -128,6 +127,7 @@ function buildStatCards(
   stats: StatsSchema | undefined,
   t: Translate,
   formatNumber: (value: number) => string,
+  formatBytes: (value: number) => string,
 ): readonly StatCardData[] {
   const deprecated = stats
     ? Math.max(0, stats.memory_count - stats.active_memory_count)
@@ -494,7 +494,7 @@ function RecentFilesPanel({
   readonly onRetry: () => void;
   readonly retrying: boolean;
 }) {
-  const { t, formatDateTime, formatNumber, formatRelative } = useI18n();
+  const { t, formatDateTime, formatNumber, formatRelative, formatBytes } = useI18n();
   let body: ReactNode;
   if (loading) {
     body = <FileRowsSkeleton />;
@@ -743,7 +743,7 @@ function RecentTimelinePanel({
  * and path-listing endpoints.
  */
 export function DashboardPage() {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, formatBytes } = useI18n();
 
   const statsQuery = useGetStats({ query: { staleTime: 30_000 } });
   const healthQuery = useGetHealth({
@@ -851,7 +851,7 @@ export function DashboardPage() {
             </div>
           ) : null}
           <div className="stats-cards-grid">
-            {buildStatCards(stats, t, formatNumber).map((stat, index) => (
+            {buildStatCards(stats, t, formatNumber, formatBytes).map((stat, index) => (
               <StatCard
                 key={stat.label}
                 label={stat.label}

@@ -2,7 +2,6 @@ import { Suspense, type ReactNode } from "react";
 import { lazyRetry } from "../../component/chunk-error";
 
 import type { FileSchema } from "../../generated-apis-types/schemas";
-import { formatBytes } from "../../../lib/format";
 import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
 import { useCitedChunkTarget } from "../hook/useChunkPages";
@@ -40,7 +39,7 @@ const XlsxView = lazyRetry(() =>
 );
 
 function UnsupportedViewer({ file }: { readonly file: FileSchema }) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, formatBytes } = useI18n();
   return (
     <section className="viewer-unsupported">
       <span className="viewer-unsupported__mark" aria-hidden="true">

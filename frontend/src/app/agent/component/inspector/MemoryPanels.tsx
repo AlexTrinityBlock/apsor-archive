@@ -249,7 +249,7 @@ export function ReadMemoryPanel({ item }: PanelProps) {
 
 /** `save_memory`: a wax-seal receipt for an appended memory. */
 export function SaveMemoryPanel({ item }: PanelProps) {
-  const { t, formatDateTime, formatNumber } = useI18n();
+  const { t, formatDateTime, tp } = useI18n();
   const data = item.data;
   const deprecating = data?.mode === "deprecate";
   const receipt = (data?.memory ?? null) as Record<string, unknown> | null;
@@ -298,12 +298,7 @@ export function SaveMemoryPanel({ item }: PanelProps) {
         <div className="pi-seal-receipt__body">
           <p className="eyebrow">{t("chat.panels.memory.ledgerEyebrow")}</p>
           <h3>
-            {t(
-              deprecated.length === 1
-                ? "chat.panels.memory.deprecatedOne"
-                : "chat.panels.memory.deprecatedOther",
-              { count: formatNumber(deprecated.length) },
-            )}
+            {tp("chat.panels.memory.deprecated", deprecated.length)}
           </h3>
           <blockquote>{t("chat.panels.memory.noReplacement")}</blockquote>
           <ul className="pi-seal-receipt__list">

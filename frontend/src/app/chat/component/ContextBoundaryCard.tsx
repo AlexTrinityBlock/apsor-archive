@@ -1,7 +1,7 @@
 import { Badge } from "../../component/Badge";
 import { Icon } from "../../component/Icon";
 import type { AgentEntrySchema } from "../../generated-apis-types/schemas";
-import { useI18n, type Translate } from "../../i18n";
+import { useI18n, type Translate, type TranslatePlural } from "../../i18n";
 import { isRecord, numberValue, stringValue, userText } from "../types";
 import { parseCompaction, type CompactionParts } from "./compaction-parts";
 import { FullTextBlock, LazyDetails } from "./ToolFullRecord";
@@ -63,15 +63,11 @@ function sourceMetaLabel(
   count: number,
   range: { readonly first: number; readonly last: number } | null,
   t: Translate,
+  tp: TranslatePlural,
   formatNumber: (value: number) => string,
 ): string {
   if (range === null) {
-    return t(
-      count === 1
-        ? "chat.boundary.foldedOne"
-        : "chat.boundary.foldedOther",
-      { count: formatNumber(count) },
-    );
+    return tp("chat.boundary.folded", count);
   }
   if (count === 1) {
     return t("chat.boundary.entryOne", { id: formatNumber(range.first) });
@@ -215,7 +211,7 @@ function RequestLog({
 }
 
 function CompactionCard({ entry }: { readonly entry: AgentEntrySchema }) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp, formatNumber } = useI18n();
   const data = isRecord(entry.data) ? entry.data : {};
   const auto = data.auto === true;
   const reason = reasonLabel(stringValue(data.reason), t);
@@ -228,7 +224,7 @@ function CompactionCard({ entry }: { readonly entry: AgentEntrySchema }) {
   const lastUserEntryId = numberValue(data.last_user_entry_id);
   const sourceMeta =
     sourceCount !== null
-      ? sourceMetaLabel(sourceCount, sourceRange, t, formatNumber)
+      ? sourceMetaLabel(sourceCount, sourceRange, t, tp, formatNumber)
       : null;
   const raw = userText(entry);
   const parts = parseCompaction(raw);

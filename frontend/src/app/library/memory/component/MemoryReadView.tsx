@@ -95,15 +95,11 @@ function MiniList({ memories }: { readonly memories: readonly MemorySchema[] }) 
 }
 
 function SaveReceipt({ receipt }: { readonly receipt: MemorySaveReceipt }) {
-  const { t, formatDate, formatNumber } = useI18n();
+  const { t, formatDate, formatNumber, tp } = useI18n();
   const count = receipt.deprecated.length;
   let copy = t("memory.reader.saveReceipt.noDeprecated");
-  if (count === 1) {
-    copy = t("memory.reader.saveReceipt.deprecatedOne");
-  } else if (count > 1) {
-    copy = t("memory.reader.saveReceipt.deprecatedOther", {
-      count: formatNumber(count),
-    });
+  if (count > 0) {
+    copy = tp("memory.reader.saveReceipt.deprecated", count);
   }
 
   return (

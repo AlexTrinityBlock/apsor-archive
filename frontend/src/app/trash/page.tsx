@@ -16,7 +16,6 @@ import {
 } from "../generated-apis-types/trash/trash";
 import type { TrashSearchHitSchema } from "../generated-apis-types/schemas";
 import { useI18n } from "../i18n";
-import { formatBytes } from "../../lib/format";
 import { CleanupNotices } from "./component/CleanupNotices";
 import { EmptyBasketDialog } from "./component/EmptyBasketDialog";
 import {
@@ -66,7 +65,7 @@ function rememberView(view: TrashView): void {
  * automatically; Delete forever and Empty are the person's own steps.
  */
 export function TrashPage() {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, formatBytes } = useI18n();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const state = useMemo(() => readTrashUrl(params, storedView()), [params]);

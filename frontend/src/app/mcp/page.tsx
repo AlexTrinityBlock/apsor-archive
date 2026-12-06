@@ -68,7 +68,7 @@ export function McpLibraryPage() {
 }
 
 function ServerRow({ server }: { readonly server: McpServerSchema }) {
-  const { t, formatNumber, formatRelative, formatDateTime } = useI18n();
+  const { t, formatRelative, formatDateTime, tp } = useI18n();
   const { toggle, pending } = useServerToggle();
   const health = serverHealth(server);
   const count = server.tool_count;
@@ -83,9 +83,7 @@ function ServerRow({ server }: { readonly server: McpServerSchema }) {
         <span className="mcp-row__meta">
           <span className="mcp-row__url">{server.display_url}</span>
           <span>
-            {t(count === 1 ? "mcp.row.toolCountOne" : "mcp.row.toolCountOther", {
-              count: formatNumber(count),
-            })}
+            {tp("mcp.row.toolCount", count)}
           </span>
           {server.last_tested_at ? (
             <time dateTime={server.last_tested_at} title={formatDateTime(server.last_tested_at)}>
@@ -99,9 +97,7 @@ function ServerRow({ server }: { readonly server: McpServerSchema }) {
           <HealthPill health={health} errorCode={server.last_error_code} />
           {server.pending_count > 0 ? (
             <span className="mcp-row__pending">
-              {t(server.pending_count === 1 ? "mcp.row.pendingOne" : "mcp.row.pendingOther", {
-                count: formatNumber(server.pending_count),
-              })}
+              {tp("mcp.row.pending", server.pending_count)}
             </span>
           ) : null}
         </span>

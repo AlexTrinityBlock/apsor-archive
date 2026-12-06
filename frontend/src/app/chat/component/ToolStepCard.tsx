@@ -3,7 +3,7 @@ import { useRef, type ReactNode } from "react";
 import { Badge } from "../../component/Badge";
 import { Icon } from "../../component/Icon";
 import { MemoryReferenceCopy } from "../../component/memory/MemoryReferenceCopy";
-import { useI18n, type Translate } from "../../i18n";
+import { useI18n, type Translate, type TranslatePlural } from "../../i18n";
 import { memoryReference } from "../../../lib/memory-reference";
 import { formatArgumentValue } from "../format";
 import { fullValueText } from "../tool-raw";
@@ -123,19 +123,14 @@ function SearchPreview({
 }: {
   readonly preview: Extract<ToolPreview, { kind: "search" }>;
 }) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, tp } = useI18n();
   const visible = preview.hits.slice(0, VISIBLE_ITEMS);
   const rest = preview.hits.slice(VISIBLE_ITEMS);
   return (
     <section className="chat-tool-step__preview">
       <p className="chat-tool-step__preview-label">
         <span>
-          {t(
-            preview.total === 1
-              ? "chat.timeline.searchResultsOne"
-              : "chat.timeline.searchResultsOther",
-            { count: formatNumber(preview.total) },
-          )}
+          {tp("chat.timeline.searchResults", preview.total)}
         </span>
         {preview.truncated ? (
           <span>{t("chat.timeline.truncated")}</span>
@@ -233,18 +228,13 @@ function ExcerptsPreview({
 }: {
   readonly preview: Extract<ToolPreview, { kind: "excerpts" }>;
 }) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, tp } = useI18n();
   const visible = preview.items.slice(0, VISIBLE_ITEMS);
   const rest = preview.items.slice(VISIBLE_ITEMS);
   return (
     <section className="chat-tool-step__preview">
       <p className="chat-tool-step__preview-label">
-        {t(
-          preview.total === 1
-            ? "chat.timeline.matchOne"
-            : "chat.timeline.matchOther",
-          { count: formatNumber(preview.total) },
-        )}
+        {tp("chat.timeline.match", preview.total)}
       </p>
       <ExcerptList items={visible} />
       {rest.length > 0 ? (
@@ -377,36 +367,24 @@ function FieldList({
 
 function collectionCount(
   collection: ToolPreviewCollection,
-  t: Translate,
-  formatNumber: (value: number) => string,
+  tp: TranslatePlural,
 ): string {
-  const singular =
-    collection.unit === "fields"
-      ? "chat.timeline.fieldCountOne"
-      : "chat.timeline.itemCountOne";
-  const plural =
-    collection.unit === "fields"
-      ? "chat.timeline.fieldCountOther"
-      : "chat.timeline.itemCountOther";
-  return t(collection.count === 1 ? singular : plural, {
-    count: formatNumber(collection.count),
-  });
+  return tp(
+    collection.unit === "fields" ? "chat.timeline.fieldCount" : "chat.timeline.itemCount",
+    collection.count,
+  );
 }
 
 /** A short, non-interactive hint for the details disclosure. */
 function detailsHint(
   preview: ToolPreview,
   t: Translate,
+  tp: TranslatePlural,
   formatNumber: (value: number) => string,
 ): string | null {
   switch (preview.kind) {
     case "search":
-      return t(
-        preview.total === 1
-          ? "chat.timeline.searchResultsOne"
-          : "chat.timeline.searchResultsOther",
-        { count: formatNumber(preview.total) },
-      );
+      return tp("chat.timeline.searchResults", preview.total);
     case "fetch":
       if (preview.page === null) {
         return null;
@@ -420,29 +398,16 @@ function detailsHint(
             page: formatNumber(preview.page),
           });
     case "excerpts":
-      return t(
-        preview.total === 1
-          ? "chat.timeline.matchOne"
-          : "chat.timeline.matchOther",
-        { count: formatNumber(preview.total) },
-      );
+      return tp("chat.timeline.match", preview.total);
     case "mcpList": {
       if (preview.pendingCount > 0) {
-        const key =
-          preview.pendingCount === 1
-            ? "chat.mcp.awaitingApprovalOne"
-            : "chat.mcp.awaitingApprovalOther";
-        return t(key, { count: formatNumber(preview.pendingCount) });
+        return tp("chat.mcp.awaitingApproval", preview.pendingCount);
       }
-      const key =
-        preview.toolCount === 1
-          ? "chat.mcp.toolCountOne"
-          : "chat.mcp.toolCountOther";
-      return t(key, { count: formatNumber(preview.toolCount) });
+      return tp("chat.mcp.toolCount", preview.toolCount);
     }
     case "mcpCall":
       return preview.pending
-        ? t("chat.mcp.awaitingApprovalOne", { count: formatNumber(1) })
+        ? tp("chat.mcp.awaitingApproval", 1)
         : null;
     default:
       return null;
@@ -454,11 +419,11 @@ function CollectionList({
 }: {
   readonly collections: readonly ToolPreviewCollection[];
 }) {
-  const { t, formatNumber } = useI18n();
+  const { tp } = useI18n();
   return (
     <p className="chat-tool-step__collections">
       {collections.map((collection) => {
-        const count = collectionCount(collection, t, formatNumber);
+        const count = collectionCount(collection, tp);
         return (
           <span key={collection.key}>
             <code>{collection.key}</code>
@@ -628,7 +593,7 @@ function GenericToolStepCard({
   onSelect,
   onOpenResource,
 }: ToolStepCardProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp, formatNumber } = useI18n();
   const argumentsRef = useRef<HTMLDivElement>(null);
   const toolName = toolStepLabel(
     meta.tool,
@@ -646,7 +611,7 @@ function GenericToolStepCard({
   const preview: ToolPreview = output.presented
     ? { kind: "none" }
     : buildToolPreview(meta.tool, meta.data);
-  const hint = detailsHint(preview, t, formatNumber);
+  const hint = detailsHint(preview, t, tp, formatNumber);
   const argumentsList = meta.arguments ? Object.entries(meta.arguments) : [];
   const argumentPairs =
     meta.tool === "render_plot"

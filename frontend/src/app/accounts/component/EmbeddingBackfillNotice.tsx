@@ -25,7 +25,7 @@ export function hasBackfillNews(status: EmbeddingBackfillStatusSchema): boolean 
  * its own; "Retry now" only shortens the wait after a recharge or a key fix.
  */
 export function EmbeddingBackfillNotice() {
-  const { t, formatNumber, formatDateTime } = useI18n();
+  const { t, formatDateTime, tp } = useI18n();
   const queryClient = useQueryClient();
   const toast = useToast();
   const apiErrorMessage = useApiErrorMessage();
@@ -56,9 +56,8 @@ export function EmbeddingBackfillNotice() {
         <div className="system-notice__heading">
           <p className="mono-label">{t("settings.providers.capabilityEmbedding")}</p>
           <p>
-            {t("core.notices.embeddings.pending", {
-              count: formatNumber(status.pending_chunks),
-              accounts: formatNumber(status.pending_accounts),
+            {tp("core.notices.embeddings.pending", status.pending_chunks, {
+              archives: tp("core.notices.embeddings.archives", status.pending_accounts),
             })}
           </p>
           <p className="system-notice__code">
@@ -76,16 +75,12 @@ export function EmbeddingBackfillNotice() {
           </p>
           {status.allowance_blocked_accounts > 0 ? (
             <p className="system-notices__quiet">
-              {t("core.notices.embeddings.allowanceBlocked", {
-                count: formatNumber(status.allowance_blocked_accounts),
-              })}
+              {tp("core.notices.embeddings.allowanceBlocked", status.allowance_blocked_accounts)}
             </p>
           ) : null}
           {status.abandoned_chunks > 0 ? (
             <p className="system-notices__quiet">
-              {t("core.notices.embeddings.abandoned", {
-                count: formatNumber(status.abandoned_chunks),
-              })}
+              {tp("core.notices.embeddings.abandoned", status.abandoned_chunks)}
             </p>
           ) : null}
         </div>

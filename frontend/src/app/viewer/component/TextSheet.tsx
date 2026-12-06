@@ -183,17 +183,12 @@ function TextBody({ mode, content, wrap, fileName }: TextBodyProps) {
 }
 
 function SourceNotice({ chunkCount }: { readonly chunkCount: number }) {
-  const { t, formatNumber } = useI18n();
+  const { tp } = useI18n();
   return (
     <div className="viewer-notice" role="note">
       <Icon name="info" size={16} />
       <p>
-        {t(
-          chunkCount === 1
-            ? "library.viewer.text.sourceNoticeOne"
-            : "library.viewer.text.sourceNoticeOther",
-          { count: formatNumber(chunkCount) },
-        )}
+        {tp("library.viewer.text.sourceNotice", chunkCount)}
       </p>
     </div>
   );

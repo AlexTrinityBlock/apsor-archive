@@ -69,8 +69,10 @@ small context provider, a dot-path translator, and `Intl` formatters.
 app/i18n/
   I18nProvider.tsx      locale state, persistence, document lang, useI18n()
   locale.ts             detection, storage key, native option labels
-  translate.ts          lookup -> English fallback -> key, {name} interpolation
-  format.ts             formatDate / formatDateTime / formatNumber / formatRelative
+  translate.ts          lookup -> English fallback -> key, {name} interpolation,
+                        counted copy (tp) through Intl.PluralRules
+  format.ts             formatDate / formatDateTime / formatNumber / formatRelative /
+                        formatBytes for the active locale
   errors.ts             stable backend code -> core.errors.* mapping
   status.ts             service-state values (ok, degraded, configured, ...)
   locales/

@@ -9,7 +9,6 @@ import type {
   StorageCleanupPreviewSchema,
 } from "../../generated-apis-types/schemas";
 import { useApiErrorMessage, useI18n } from "../../i18n";
-import { formatBytes } from "../../../lib/format";
 import {
   EMPTY_FORM,
   MAX_KEEP_VERSIONS,
@@ -38,7 +37,7 @@ export function CleanupOptionPanel({
   readonly busy: boolean;
   readonly onRun: (preview: StorageCleanupPreviewSchema, done: () => void) => void;
 }) {
-  const { t, formatNumber, formatDateTime } = useI18n();
+  const { t, formatNumber, formatDateTime, formatBytes } = useI18n();
   const apiErrorMessage = useApiErrorMessage();
   const accountId = useId();
   const daysId = useId();
