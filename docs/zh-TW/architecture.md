@@ -2,6 +2,65 @@
 
 [English](../architecture.md) · **繁體中文** · [简体中文](../zh-CN/architecture.md)
 
+## Apsor Archive 是什麼
+
+Apsor Archive 是為家庭或小型團隊打造的私人記憶之家。你放入檔案（照片、PDF、筆記、試算表）並寫下記憶。系統會讀取它們、切成小段可搜尋的段落，讓你用日常語言搜尋或提問。AI 圖書館員會根據你自己的資料回答，並指出用了哪些段落。它執行在你掌控的機器上，每個帳號都有自己的私人典藏，設計上沒有任何隱藏之處：[延伸閱讀](#延伸閱讀)中連結的文件會說明每個資料表、工作與工具。
+
+本頁是整套系統的前門：呈現整體樣貌，追蹤一次請求與一次上傳在系統中的流程，說明各元件及其職責，介紹程式碼的組織方式，並簡述安全模型。每個較深入的主題都有各自的文件。
+
+## 整體樣貌
+
+```text
+ 瀏覽器（React 單頁應用程式）
+        │  HTTPS
+        ▼
+ Cloudflare Tunnel ──▶ Caddy（反向代理）        （家用網路：瀏覽器 ──▶ Caddy／連接埠 8080）
+                          │
+                          ▼
+              ┌──────────────────────┐        ┌────────────────────────┐
+              │ api  (FastAPI)       │        │ worker                 │
+              │  /api/v1  + SPA      │        │  匯入工作、補填迴圈、
+              │  代理執行、搜尋      │        │  清理、歷史索引器
+              └─┬──────┬──────┬────┬─┘        └─┬──────┬──────┬────┬───┘
+                │      │      │    │            │      │      │    │
+                ▼      ▼      ▼    ▼            ▼      ▼      ▼    ▼
+         PostgreSQL  Valkey  RabbitMQ  物件儲存     （兩個程序共用這四者）
+         （事實來源、 （快取、  （喚醒    （原始位元組：
+          RLS、        進度匯流排） 提示）  RustFS / R2 / S3 / 本機磁碟）
+          pgvector）
+
+   api 與 worker ──▶ AI 供應商（聊天、嵌入、網路搜尋／擷取、MCP 伺服器）
+```
+
+- **PostgreSQL 是事實來源。** 帳號、中繼資料、擷取的文字、向量、記憶、對話與可持久化的工作佇列都在這裡。
+- **Valkey 是可拋棄的。** 它負責快取並傳遞進度事件；遺失它不會失去任何永久資料。
+- **RabbitMQ 只是提醒。** 它讓 worker 快速醒來；唯一的工作帳本是 PostgreSQL 中的工作資料表，所以訊息遺失也無妨。
+- **物件儲存存放原始位元組**，絕不放在 PostgreSQL。
+- **worker 是獨立的程序**，負責耗時的工作，讓請求保持快速。
+
+詳情：[儲存](./storage.md)與[背景工作](./background-work.md)。
+
+## 一次請求：提出問題
+
+1. 瀏覽器帶著工作階段 cookie，把問題送到 `/api/v1`。
+2. 驗證相依項查詢 cookie（`user_session` 中只存權杖的 SHA-256 雜湊），找出帳號及其角色。
+3. 請求以不可登入的 `apsor_app` 角色開啟資料庫交易，並為該交易設定 `app.user_id` / `app.user_role`。從此刻起，PostgreSQL 本身只會顯示呼叫者自己的資料列。
+4. 路由器驗證輸入並呼叫服務。服務決定該做什麼，並呼叫儲存庫執行 SQL。
+5. 對於代理問題，API 會啟動一次**代理執行**：儲存問題，然後在帳號的聊天模型與工具（搜尋典藏、讀取檔案、儲存記憶……）之間循環。搜尋結合關鍵字與向量比對。執行過程不會在整個生命週期中持有請求範圍的資料庫工作階段。事件會即時串流回瀏覽器。
+6. 回答會引用段落（`[file:id#chunk]`），並儲存在對話逐字稿中。
+
+請見[代理](./agent.md)與[分塊與檢索](./chunks-and-retrieval.md)。
+
+## 一次上傳：新增檔案
+
+1. 瀏覽器把檔案 POST 到 `POST /api/v1/files/async`。內容以 1 MiB 為單位讀取，並在串流期間執行上傳上限。
+2. API 以不透明的金鑰（`users/{user_id}/files/{2 hex}/{32 hex}{ext}`；可見的檔案庫路徑不在金鑰中）把位元組寫入物件儲存，並在 PostgreSQL 建立一筆可持久化的 `file_ingest_job` 資料列。接著向 RabbitMQ 發出喚醒提示並立即回應。
+3. **worker** 領取工作（特權維護工作階段可以跨帳號領取工作，之後切換到工作擁有者的情境），擷取文字（PDF、DOCX、PPTX、試算表、帶視覺辨識的圖片等），切成分塊，可選擇請輔助模型為每個分塊寫一段簡短情境，計算嵌入，並寫入 `chunk` 與 `chunk_ngram` 資料列。
+4. 只有在工作發布時，新的檔案版本才會成為目前版本。進度透過 Valkey 事件顯示在瀏覽器中。
+5. 若出錯（例如嵌入供應商額度用完），文字與關鍵字索引仍會儲存，向量稍後由補填迴圈補上。
+
+請見[儲存](./storage.md)、[背景工作](./background-work.md)與[分塊與檢索](./chunks-and-retrieval.md)。
+
 ## 技術堆疊
 
 | 層次 | 選擇 |
@@ -9,124 +68,76 @@
 | API | Python 3.13、FastAPI、SQLAlchemy 2 async、Alembic、psycopg 3 |
 | 儲存 | PostgreSQL 17 搭配 pgvector（`vector`/`halfvec` 嵌入，不使用近似索引），並以 `pg_trgm` 進行路徑模糊搜尋；原始位元組位於 RustFS（預設）、Cloudflare R2、任何 S3 相容儲存桶或本機磁碟 |
 | 快取 | Valkey／相容於 Redis，附記憶體內備援 |
+| 佇列提示 | RabbitMQ（`apsor.ingest`），選用 |
 | 檢索 | CJK 雙字組 + 拉丁詞元 n-gram、BM25、精確的 pgvector 餘弦召回（帶符號雜湊或託管的嵌入模型）、RRF |
-| AI | DeepSeek `deepseek-flash`、Anthropic Claude，或任何 OpenAI 相容的對話端點 |
+| AI | DeepSeek `deepseek-flash`、Anthropic Claude，或任何 OpenAI 相容的聊天端點 |
 | 前端 | React 19、TypeScript、Vite、React Router、React Query、Orval |
-| 部署 | Docker Compose（Caddy + Cloudflare Tunnel），或使用 `uv` 的裸機部署 |
+| 部署 | 搭配 Caddy 與 Cloudflare Tunnel 的 Docker Compose，或連接埠 8080 的家用網路模式 |
 
-## 檢索如何運作
+## 元件與各自的職責
 
-1. **正規化** 使用 NFKC 與小寫。標點會變成空白。
-2. **建立索引** 重疊的 CJK 雙字組、拉丁詞彙與拉丁三字元序列。每個分塊會
-   儲存一份唯一的 n-gram 清單與詞頻。
-3. **BM25** 為候選項目評分（`k1=1.2`、`b=0.75`）。像 `automobile ford`
-   這樣的聯集查詢會自然偏好同時包含兩個詞的分塊。
-4. **向量召回** 會把查詢向量與已儲存的分塊向量比對；這些向量以 pgvector 存放在
-   PostgreSQL 中，召回是在資料庫內的精確掃描，不使用近似索引。預設的嵌入器是
-   離線、384 維的帶符號特徵雜湊模型，不需要金鑰。託管的 OpenAI 相容模型，例如
-   `text-embedding-3-small`（1536 維），能提供語意召回，因此搜尋 `car` 也會找到
-   `automobile`。如果你有 API 金鑰，在家使用時建議選擇託管模型；雜湊則是不需要
-   金鑰的選項。請見[我需要嵌入模型的金鑰嗎](#我需要嵌入模型的金鑰嗎)。
-5. **融合** 使用倒數排名融合。每種典藏來源種類會保留自己的前
-   `result_number` 名，因此摘要不會被檔案分塊擠掉。
-6. **去重** 依分塊 ID，然後補齊檔案、記憶或摘要資料列。
-7. **對話歷史** 走另一條扁平索引通道。每則超過 256 字元的使用者或助理訊息
-   會切成 256 字元、32 字元重疊（步幅 224）的視窗。查詢嵌入會依餘弦相似度
-   取前 128 個視窗；BM25 為每個召回的視窗評分；倒數排名融合會重新排序聯集，
-   並保留前 15 名。無論典藏歷史開關為何，歷史視窗一律納入。每個命中結果都
-   帶有穩定的 `agent_entry` ID，代理會以 `history_message` 展開它。
-   `pi.compaction` 項目中由模型撰寫的 `<summary>`（助理自己的交接筆記） 也會切成視窗放進同一條通道，
-   並標示為壓縮摘要及其涵蓋的項目範圍。若該顯示摘要被縮短，完整摘要會以
-   `pi.full-summary` 分段保存在同一個對話中，每一段以自己的 ID 切成視窗放進
-   這條通道，並標示其位置與前後分段的 ID。已刪除的對話會被標記為非目前，並從
-   這條通道消失。
+| 元件 | 負責 |
+|---|---|
+| `frontend/` SPA | 英文、繁體中文與簡體中文介面；透過 React Query 與由 `frontend/openapi.json` 產生並提交的 Orval 用戶端處理伺服器狀態。在 Docker 映像檔內編譯。 |
+| `api`（`backend/app/main.py`） | 驗證、帳號、`/api/v1` 路由、SPA 後備（API 路由優先）、檔案與記憶寫入、搜尋、持久化代理、設定。 |
+| `worker`（`apsor-archive worker`、`backend/app/worker.py`） | 可持久化匯入工作的預設處理者，另外執行嵌入、縮圖、分塊範圍、索引重建、儲存清理、對話附件清理、歷史索引器與夥伴生平故事等迴圈。`APSOR_INGEST_WORKER_ENABLED=true` 會在 API 內執行相同的迴圈，供單一程序開發使用。 |
+| PostgreSQL | 每一項持久的事實、列級安全性、向量、工作佇列。 |
+| Valkey | 快取、進度事件、SVG 繪製快取。可拋棄。 |
+| RabbitMQ | 低延遲的工作喚醒。絕不是第二本帳本。 |
+| 物件儲存 | 原始位元組與對話附件。 |
+| Caddy + Cloudflare Tunnel | 終止 TLS 的入口，不需開放連接埠；Caddy 代理到 `api`。 |
 
-若向量召回無法使用，搜尋仍會傳回 BM25 結果。嵌入失敗絕不會遺失段落：
-當供應商額度用完（例如 OpenAI 的 `insufficient_quota`）、拒絕金鑰、無法連線，
-或帳號的嵌入用量額度已用完時，每一條匯入路徑（可持久化的 worker 工作、同步
-文字、Markdown 編輯、記憶、摘要與對話歷史）仍會儲存分塊的文字與 n-gram，
-讓關鍵字搜尋立刻找得到，並把向量標為*待補*（`embedding IS NULL`）。專屬
-worker 的 `EmbeddingBackfill` 迴圈（`APSOR_EMBEDDING_BACKFILL_ENABLED`，預設
-開啟）會自動補上待補的向量：
+兩個程序都在 `backend/app/bootstrap.py` 中建立共用資源（資料庫、快取、進度匯流排、儲存、密鑰加密器、AI 執行階段），並透過 `app.state` 提供。
 
-- 供應商錯誤（帳務、額度、驗證、速率限制、服務中斷）會讓迴圈以指數退避暫停，
-  最長 30 分鐘，而且不會算到段落頭上。退避結束後會自動恢復；嵌入供應商設定
-  變更時，或 root 在儲值後於系統通知按下**立即重試**時，會立刻恢復。
-- 嵌入用量額度已用完的帳號會先略過，直到 root 提高額度或週期重置；補嵌入
-  和其他嵌入一樣會記錄用量。
-- 被供應商以輸入錯誤拒絕的段落（HTTP 400/413/422）會單獨重試，最多五次，
-  之後只保留關鍵字搜尋。
+## 程式碼配置：垂直切片
 
-root 可以在系統通知看到待補數量、worker 狀態與下次重試時間
-（`GET /api/v1/system/embedding-backfill`；`POST
-/api/v1/system/embedding-backfill/retry`）。只有在可持久化工作進行中，供應商
-重新載入後會改變模型或維度時，該工作才會失敗，避免同一個檔案混用兩種向量空間。
+後端程式碼依功能分組，而不是依技術層次。`backend/app/module/` 下的每個切片（`knowledge`、`agent`、`auth`、`companion`、`mcp`、`prompt`、`web_research`）都有相同的資料夾：`router`、`schema`、`service`、`repository`、`model`、`domain`、`protocol`、`exception`，以及 `dependencies.py`。
+
+```text
+請求 ─▶ router ─▶ service ─▶ repository ─▶ PostgreSQL
+        (HTTP)    (規則)      (SQL)
+                   │
+                   └─▶ domain（純函式）／ protocols（轉接器）
+```
+
+- **router** 只處理 HTTP。**service** 持有規則，絕不匯入 FastAPI。**repository** 負責 SQL。**domain** 模組是純邏輯。
+- 每個切片自行組裝自己的相依項。跨切片的接線只發生在 `dependencies.py`（以及入口層的 `bootstrap.py`）。
+- `backend/app/infrastructure/` 放轉接器（資料庫工作階段、快取、檔案、佇列、AI 供應商、安全性、MCP 用戶端）；`backend/app/shared/` 放小型純輔助函式。
+- `uv run lint-imports` 會強制執行 `backend/pyproject.toml` 中的契約：服務、領域、協定與儲存庫不匯入網頁框架；領域是純的；服務透過協定存取持久層與轉接器；任何切片都不會深入另一個切片的內部。前端則由 `bun run check:boundaries` 強制執行工作區邊界。
+
+完整的專案結構與檢查項目請見[開發](./development.md)。
+
+## 安全模型簡述
+
+簡單來說：一個 root 帳號管理人員與全域設定，每個帳號都有自己的私人典藏，而資料庫本身會拒絕把一個帳號的資料列顯示給另一個帳號。
+
+- **一個 root，多個帳號。** 只存在一個 `root` 帳號（由部分唯一索引強制）；其他人都是一般 `user`。root 管理帳號與全域執行設定，但**不是**資料超級使用者，無法透過一般 API 查詢讀取其他帳號的典藏。
+- **工作階段。** 密碼以 Argon2 雜湊。工作階段權杖只以 SHA-256 雜湊存在 `user_session`；cookie 為 HttpOnly、SameSite=Lax，並在 HTTPS 後方設為 Secure。
+- **列級安全性（RLS）作為後盾。** 每個私有資料列都帶有 `user_id`，複合 `(id, user_id)` 外鍵讓關聯留在同一個帳號內，`apsor_app` 角色上強制的 RLS 即使在服務忘了加篩選時，也會拒絕跨帳號讀寫。驗證資料表不在 RLS 內（登入發生在使用者存在之前）；全域設定資料表為人人可讀、root 可寫。請見[資料模型](./data-model.md)。
+- **加密的供應商金鑰。** 儲存在資料庫中的 API 金鑰會加密保存（Fernet），絕不記錄、絕不以明文回傳，也絕不放進 URL。R2 憑證以唯讀方式掛載，不會成為環境變數。
+- **受信任的復原。** root 可以重設密碼，也可以明確地模擬某個帳號。模擬是可見的，使用有標記的目標工作階段，結束時需要 root 密碼。請把 root 視為最高信任的憑證；RLS 不是對抗惡意 root 的保護。
+- **狹窄且有文件記載的例外。** 與指名帳號唯讀共享單一檔案或資料夾子樹（`file_share`，只在「與我共享」服務內讀取）；圖書館員的全域故事記憶（每個已登入帳號可讀，只有 root 可寫）；帶有加密靜態標頭的每帳號 MCP 伺服器；夥伴管理（root 可看夥伴資料表，並有存取記錄，絕不包含典藏資料表）；以及儲存清理（root 只看到每帳號的計數）。其他典藏資料表都沒有共享或管理政策。
+- **AI 端點是每帳號指派。** 帳號被指派 AI 端點（`chat_provider_config` 的資料列）；模型、推理強度與金鑰都在端點上，由 root 全域管理。
+
+完整模型與威脅說明請見[安全性與隱私](./security.md)。
+
+## 語言政策
+
+英文為標準版本：程式碼、註解、文件、提交訊息與 pull request 都以英文撰寫。介面與每份文件都提供完整的繁體中文（zh-TW）與簡體中文（zh-CN）翻譯，並與英文來源一起更新。使用者的典藏內容、檔案名稱、引用與模型輸出絕不翻譯。
+
+## 檢索簡述
+
+搜尋以三個步驟找出段落。文字經正規化後，以 CJK 雙字組與拉丁單字建立索引，供 **BM25** 關鍵字評分使用（BM25 依段落的字詞與查詢的吻合程度排序）。每個分塊也有一個以 pgvector 存在 PostgreSQL 的嵌入向量，召回是在資料庫內的精確掃描（不使用近似索引）。最後，**倒數排名融合**（RRF）合併關鍵字與向量的排名，每種來源各自保留一份前段名單，讓摘要不會被檔案分塊擠掉。另一條通道以 256 字元視窗搜尋對話歷史。若向量召回無法使用，仍會傳回 BM25 結果；嵌入失敗絕不會遺失段落：其文字與 n-gram 會立即儲存，向量稍後由 worker 的 `EmbeddingBackfill` 迴圈補上。詳情：[分塊與檢索](./chunks-and-retrieval.md)。
 
 ### 檔案片段的情境式檢索
 
-從文件中段切出的片段，常常缺少說明它在講什麼的字詞。情境式檢索（contextual
-retrieval）**只針對檔案片段**解決這個問題：
-
-1. 切分片段後，可持久化 worker 會請帳號的**輔助**聊天模型（與撰寫標題、摘要
-   相同的指派；沒有全域或環境變數的備援）為每個片段產生一段簡短情境。提示詞
-   包含檔案路徑、最多前兩個片段、片段本身，以及最多後兩個片段。只有一個片段
-   的檔案則改為整份文件的簡短摘要。情境用來定位片段（哪份文件、哪個段落、
-   「它」指的是誰或什麼、日期），而不是重述片段內容，並以文件本身的語言撰寫。
-2. 每次請求的輸出上限為 **100 個 token**，並要求一到三句話。OpenAI 相容端點
-   會以關閉推理的方式呼叫；Anthropic 端點使用最低的推理強度（`low`）。被上限
-   截斷的回覆會修剪到最後一個完整句子。提示詞把固定指示與文件路徑放在最前面，
-   讓支援前綴快取的供應商能在同一檔案的多個片段之間重複使用。
-3. 情境存放在 `chunk.context`；`chunk.content` 永遠不會改變，因此顯示、引用、
-   `read_file` 與 grep 看到的都是原始文字。嵌入、BM25 n-gram 與 BM25 文件長度
-   都以 `context + "\n\n" + content` 建立，所以向量與關鍵字搜尋都能比對到只出現
-   在情境中的字詞。嵌入補齊與嵌入重建索引也使用同樣的組合文字。
-4. 呼叫以 worker 內所有工作共用的有限並行數執行，並以指數退避重試。若帳號沒有
-   指派輔助模型、聊天額度已用盡、檔案片段數超過上限，或呼叫仍然失敗，該片段會
-   保持 `context IS NULL`，並和以前完全一樣以純文字嵌入。產生情境永遠不會讓匯入
-   失敗。用量會計入帳號的聊天 token 額度。
-5. 進度會在嵌入之前以 `chunking` 狀態顯示為「Contextualizing chunks n/total」
-   （60–80 %）。
-
-請求路徑的寫入（貼上的文字、Markdown 編輯、複製）不會呼叫模型，因此不含情境。
-既有片段不會在讀取或部署時被改寫。若要補上缺少的情境，請執行
-[設定](./configuration.md#情境式檢索) 中說明的明確指令。
-
-**成本。** 每個片段是一次請求，輸入大約是片段本身加上最多四個相鄰片段（約為
-片段大小的五倍，再加上約 250 個 token 的指示），輸出最多 100 個 token。以預設
-256 個詞元的段落來說，每個片段約 1,500 個輸入 token；由於段落小、呼叫次數
-多很多，一個檔案的輸入 token 仍大約是其長度的五倍。worker 也會相應變慢；這是
-刻意的取捨。
+從文件中段切出的分塊，常缺少點明主題的字詞。僅針對檔案分塊，worker 可以請帳號的輔助聊天模型為每個分塊寫一段簡短情境（輸出最多 100 個 token），並存入 `chunk.context`。原始的 `chunk.content` 絕不改變；嵌入與關鍵字索引由情境加內容建立。它絕不會讓匯入失敗。完整說明請見[分塊與檢索](./chunks-and-retrieval.md)；補填指令請見[設定](./configuration.md#情境式檢索)。
 
 ### 檔案片段的頁碼
 
-每個檔案片段都可以記錄其文字來自原始文件的哪些頁，存放在
-`chunk.page_start` / `chunk.page_end`（從 1 起算，含頭尾）：
+來自 PDF、PPTX 投影片與 DOCX 檔案的檔案分塊，可以記錄其文字所屬的頁碼（`chunk.page_start` / `chunk.page_end`，從 1 起算）。代理結果與引用標籤會顯示頁碼，開啟被引用的檔案時檢視器會從該頁開始。完整說明請見[分塊與檢索](./chunks-and-retrieval.md)；重新索引較舊檔案的說明請見[設定](./configuration.md#頁碼重新索引)。
 
-| 格式 | 「頁」指的是 |
-|---|---|
-| PDF（文字層） | PDF 頁面；沒有文字的頁面仍保留其頁碼 |
-| 掃描 PDF（視覺） | 產生該段視覺文字、表格或版面說明的那一個渲染頁面 |
-| PPTX | 投影片編號 |
-| DOCX | Word 上一次排版時的頁面（`w:lastRenderedPageBreak`）；檔案沒有排版分頁標記時，改用作者明確插入的分頁符號。這是近似值，因為其他渲染器的分頁可能不同 |
-| 其他格式 | 沒有頁碼（`NULL`） |
-
-擷取會傳回文字以及每一頁的字元範圍；擷取出的文字完全不變，因此片段邊界與嵌入
-都和以前一樣。切片之後，系統會依序在該文字中定位每個片段（忽略空白，因為切片器
-會重新接合句子），並記錄片段字元所涵蓋的頁面；跨越分頁的片段會記錄範圍。無法
-定位的片段保持 `NULL`。兩種分頁標記都沒有的 DOCX 檔案也保持 `NULL`。檔案索引重建
-與檔案複製會從已儲存的片段重新切片，因此會把舊片段的頁碼帶到新片段。
-
-代理的結果會顯示頁碼：在每個對話中，`search_knowledge` 的檔案
-`<source>`、`read_file` 的 `<chunk>`，以及 `read_file` grep 的 `<match>` 會帶有
-`page="12"` 或 `pages="3-4"`（已儲存的結果保持原本的位元組）。引用標籤仍是
-`[file:id#chunk]`；代理可以在標籤旁提及頁碼。在聊天中，檔案引用標籤與「引用」分頁
-會顯示「第 12 頁」／「第 3–4 頁」，開啟被引用的 PDF、PPTX 或 DOCX 時，檢視器會從
-該頁開始（DOCX 會捲動到檢視器排版出的對應頁面，盡力而為）。沒有頁碼時，檢視器
-照舊開啟。
-
-`file.page_index_version` 會標記每個以頁碼感知方式匯入的檔案版本。較早匯入的
-檔案在重新匯入前沒有頁碼；明確的 `apsor-archive reindex-pages` 指令會排入這些
-重新匯入（請見 [設定](./configuration.md#頁碼重新索引)）。
+## 嵌入常見問題
 
 ### 我需要嵌入模型的金鑰嗎
 
@@ -172,143 +183,15 @@ token -> BLAKE2b -> bucket 0..383 + sign(+1/-1) -> accumulate -> normalize
   處理精確詞彙，但查詢措辭會有影響。
 - **確定性。** 相同的文字永遠產生相同的向量，這讓匯入與測試可重現。
 
-### 向量搜尋如何儲存與掃描
+## 資料模型簡述
 
-以下適用於所有嵌入器，不論是雜湊或託管模型。
+結構描述遵循三條規則：來源中繼資料放在其所屬資料表，統一的 chunk 資料表只存來源鍵，且每個私有資料列都恰好有一位擁有者。檔案、資料夾、記憶、摘要與代理歷史項目都餵入同一個 `chunk` 資料表（`chunk_ngram` 是關鍵字索引）。應用程式共有 57 個資料表。私有資料表帶有 `user_id` 並強制列級安全性；全域設定資料表為人人可讀、root 可寫；驗證資料表（`app_user`、`user_session`）位於 RLS 之外，因為登入發生在使用者情境存在之前。唯一僅限 root 的資料表是 `storage_cleanup_run`。每個資料表及其存取類別都記載於[資料模型](./data-model.md)。
 
-- **儲存在 pgvector。** 每個分塊的嵌入是 `chunk.embedding` 中的 pgvector
-  `vector`（float32）。維度跟隨設定的模型：雜湊嵌入器為 384，
-  `text-embedding-3-small` 為 1536。更換模型後，舊維度的資料列會被向量搜尋略過
-  （文字搜尋仍找得到），直到 **重新嵌入檔案庫** 更新它們為止。
-- **個人規模的精確掃描。** 召回會依 `id` 順序掃描擁有者最多 20,000 個向量
-  （`APSOR_SEARCH_VECTOR_SCAN_LIMIT`），全程在單一 SQL 陳述式中完成，且不使用
-  近似索引（HNSW 或 IVFFlat）。掃描先為觸發器維護的 fp16 副本
-  （`chunk.embedding_half`，以 2 的冪次縮放）評分，並保留一份可證明涵蓋精確
-  前幾名所有資料列的候選清單；只有這些資料列會以精確的 float32 餘弦（`<=>`）
-  重新評分並排序，因此結果與精確的完整掃描相同。邊界的證明位於
-  `backend/app/module/knowledge/domain/vector_recall_domain.py`。檔案庫與對話
-  歷史的向量掃描會與 BM25 並行，各自使用帶有同一擁有者 RLS 情境的短期工作
-  階段。在大得多的語料規模下，近似索引或託管的向量儲存會以精確度換取速度；
-  `EmbedderProtocol` 邊界維持不變。
+## 原始位元組簡述
 
+原始位元組不會存放在 PostgreSQL 中。它們位於本機磁碟、私人 Cloudflare R2 儲存桶，或 S3 相容儲存桶（預設為 RustFS），由 `file.storage_backend` 依檔案選擇。儲存金鑰是不透明的，因此可見的檔案庫路徑可以改變而不動到位元組；擷取出的分塊及其 n-gram 則留在 PostgreSQL。包含版本、紙簍、清除與清理在內的細節，請見[儲存](./storage.md)。
 
-## 資料模型
-
-結構描述遵循三項規則：來源中介資料留在其擁有的資料表中，統一的分塊資料表
-只儲存來源鍵，且每個私人資料列恰好帶著一個擁有者。
-
-```text
-file ─────────────┐
-folder ───────────┤
-memory ───────────┼──> chunk ──> chunk_ngram
-memory_summary ───┤
-agent_entry ──────┘  (source_kind = history)
-```
-
-下列私人典藏資料表帶有 `user_id bigint NOT NULL`。例外是全域設定資料表
-（`agent_config`、`ingest_config`、`system_prompt_section`、`mcp_lan_host` 與四張供應商
-資料表），它們是共用的部署設定，以及驗證資料表（`app_user`、
-`user_session`），它們保存的是身分而非典藏內容。私人資料表中的父／子
-連結使用複合 `(id, user_id)` 外鍵，因此資料列無法指向另一個帳號的系譜。
-`apsor_app` 角色上的強制 PostgreSQL 資料列級安全性是資料庫層的後盾；
-請求交易會在一次交易期間設定 `app.user_id`。驗證資料表刻意留在 RLS
-之外，因為登入與工作階段查詢發生在使用者脈絡存在之前；全域設定資料表
-則是全體可讀／root 可寫。
-`storage_cleanup_run` 是唯一僅限 root 的資料表（儲存清理的稽核紀錄，只有 root
-交易能讀寫）；其各帳號計數與刪除都在各擁有者自己的 RLS 工作階段中執行，永遠
-不透過放寬的政策，並留下僅擁有者可見的 `storage_cleanup_notice`（以及每個
-被清除版本的 `storage_cleanup_tombstone`）。
-
-- `file`：每個版本一列。`is_current` 與 `deleted_at` 是軟狀態；ID 永遠
-  不會重複使用。檔案葉不會在資料夾資料表中重複：它們的位置是
-  `raw_file_path`。`storage_backend` 會為原始位元組記錄 `local`、`r2` 或 `s3`，
-  且只有在 `storage_key` 為 null 時才為 null。
-- `folder`：明確的資料夾紀錄（`parent_id`、`path`、`name`、`depth`）。
-  空資料夾與資料夾身分會獨立於檔案存活。唯一性是依帳號區分：
-  `(user_id, path)`。
-- `chunk`：`(source_kind, source_id, chunk_index)`，附帶可選的 pgvector
-  `vector` 嵌入，以及由觸發器維護的 `halfvec` 副本。`source_kind` 是 `file`、`memory`、`summary` 或 `history`；歷史分塊的
-  `source_id` 是不可變的 `agent_entry` ID，內容是一個原始的 256 字元視窗。
-- `chunk_ngram`：BM25 使用的倒排索引。
-- `memory`：線性時間軸，附自動產生的 `title`、`supersedes_ids`、
-  `superseded_by_id`、`status=active|deprecated`，以及直接汰除的來源資訊
-  `deprecated_at` / `deprecated_reason`。已汰除的資料列必須有後繼者或
-  `deprecated_at` 時間戳記。
-- `memory_summary`：期間、來源記憶 ID、主題、產生器與模型。
-- `chat_provider_config` / `embedding_provider_config` /
-  `web_search_provider_config` / `web_fetch_provider_config`：每個儲存的
-  供應商一列，附加密的 API 金鑰、安全提示，以及模型／基礎 URL／維度。
-  `chat_provider_config` 另外儲存選用的 `max_output_tokens`，並接受
-  `anthropic`、`deepseek`、`openai-compatible` 與 `none`；對話資料列是
-  帳號所指派的端點。`is_active` 上的部分唯一索引會強制每種能力只有一個
-  使用中的資料列。`web_search` 與 `web_fetch` 是獨立的憑證。
-- `app_user`：每個帳號一列。`role` 為 `root` 或 `user`；`is_active`、
-  `must_change_password`、`disabled_at`、`created_by_user_id` 與密碼稽核
-  時間戳記描述帳號生命週期。五個指派欄位是 AI 端點資料列 ID
-  `chat_provider_config_id`、`aux_provider_config_id`、
-  `chat_backup_provider_config_id` 與 `aux_backup_provider_config_id`，
-  加上選用的 `chat_compaction_threshold_tokens`（帳號唯一的脈絡上限）；
-  模型與推理強度一律來自端點資料列。部分
-  唯一索引會強制恰好一個 root，且使用者名稱會維持全域唯一且不可變。
-- `user_profile_card`：描述帳號的有序標題／內容卡片；整組卡片會作為
-  `user_profile` 區段凍結到新對話中。
-- `frequently_used_prompt`：供空白對話頁使用的私人、帳號可編輯捷徑，依
-  `sort_order` 排序，每帳號上限為 20 列。
-- `librarian_access`：帳號對館員變更檔案庫的選用「先詢問」開關
-  （`ask_before_write`、`ask_before_move`、`ask_before_trash`）；僅擁有者可見，
-  沒有資料列就代表每個開關都關閉。
-- `agent_conversation` / `agent_entry` / `agent_run`：常駐代理的對話記錄
-  範圍、不可變的項目記錄，以及每次提交的執行狀態。`agent_commit_seq` 會
-  將同一交易中寫入的項目分組。頁面快照是同一份記錄中的
-  `pi.page-context` 項目，而不是另一張資料表。
-- `agent_approval`：針對需要確認的寫入，保存可持久化的待處理／已核准／
-  已拒絕／已過期人工決定，附經驗證的引數、安全預覽，以及用來恢復等待中
-  執行的迴圈快照。
-- `mcp_server` / `mcp_server_tool`：帳號的遠端 MCP 伺服器及每台伺服器列出的
-  工具。伺服器資料列保存網址、加密的標頭對照表、標頭名稱、金鑰提示、協商出的
-  協定世代與版本、最近的測試結果，以及伺服器自己的 `instructions`（只顯示給
-  擁有者，絕不傳給模型）。工具資料列保存定義、其 SHA-256 `definition_hash`、
-  `approved_hash`、擁有者設定的 `permission`（`allow`/`ask`/`off`）與 `state`
-  （`active` 或 `pending`），並透過複合鍵 `(server_id, user_id)` 參照所屬伺服器。
-  兩者在 RLS 下都只有擁有者可見。`mcp_lan_host` 是全域、由 root 寫入的家用網路
-  允許清單。
-- `agent_config`：一列（`id=1`），帶有代理迴圈與設定 API 使用的十六個
-  經驗證執行階段限制，包含壓縮門檻（唯一的脈絡上限）與升級開關。它不保存
-  脈絡視窗、輸出上限或壓縮範本：模型的視窗與最大輸出來自模型目錄或端點
-  資料列。
-- `saved_question`：帳號的問答庫。`question` 由使用者撰寫；`answer`、
-  `citations`、`conversation_id` 與執行狀態／錯誤欄位只會由提問寫入。
-  `conversation_id` 使用 `ON DELETE SET NULL`，而 `last_asked_at` 會記錄
-  最近一次嘗試。
-- `file_ingest_job`：可持久化的匯入佇列。它儲存來源種類、路徑、酬載鍵與
-  後端、狀態／階段、`progress_pct`、分塊計數、有上限的錯誤欄位，以及嘗試
-  次數／時間戳記。每個帳號的每個路徑只能有一個使用中的工作。工作會指向
-  其暫存檔案、在失敗時清除該連結，且檔案與分塊只會在工作發佈它們時才
-  成為目前版本。
-- `file_thumbnail`：每個檔案版本一張極小的 WebP，以 `file_id` 為鍵，帶有
-  `status`（`ready`、`none` 或 `failed`）、像素尺寸、SHA-256、產生器版本與
-  嘗試次數。它會隨其檔案一併串聯刪除。
-- `companion` / `companion_frame` / `companion_preference`：帳號的自訂對話
-  夥伴、每個動作經編碼的 AVIF（或 WebP）影格及其位置、大小與 SHA-256，以及
-  帳號的夥伴選擇、是否顯示、動態程度與位置。
-- `companion_story` / `companion_bond`：帳號依語言覆寫的夥伴人設，以及完成的
-  執行與對話次數，和初次相遇的時間。
-- `memory.subject` 把同一張記憶表分成三類：`user`（典藏）、`agent`（帳號自己的
-  代理記憶，由該帳號所有圖書館員與一般助理共用），以及 `story`（圖書館員的中央
-  故事：`user_id IS NULL` 並帶有 `locale` 的全域資料列，該故事語言的每個帳號都能
-  讀取，只有 root 能寫入）。它們的分塊使用同樣的 `chunk` / `chunk_ngram` 資料表，
-  `source_kind = 'agent_memory'` 或 `'story_memory'`；典藏搜尋會列出自己的種類並
-  篩選擁有者，因此永遠看不到這兩類。代理的 `scope="self"` 查詢在每條通道上執行
-  一個 SQL 陳述式，條件為 `(subject = 'agent' AND user_id = <account>) OR
-  (subject = 'story' AND locale = <account's story_locale>)`，並在套用上限之前
-  篩選。
-- `ingest_config`：一列（`id=1`），帶有經驗證的 worker 輪詢、擷取、
-  進行中工作、嵌入與分塊大小設定。它不是分塊來源；佇列會參照最終發佈
-  的檔案。
-
-原始位元組不會存放在 PostgreSQL 中。它們位於本機磁碟、私人 R2 儲存桶，或
-S3 相容儲存桶（預設為 RustFS），由 `storage_backend` 依檔案選擇；擷取出的分塊及其 n-gram 則留在
-PostgreSQL。
+### 串流與記憶體使用
 
 上傳與下載以 1 MiB 的區塊串流原始位元組，而不是把整個檔案載入記憶體。
 `POST /files/async`、已棄用的同步 `POST /files`、對話圖片與夥伴影格都逐塊讀取
@@ -333,5 +216,20 @@ upload，任何失敗、拒絕或被取消的請求都會中止該 multipart upl
 上傳上限約束）、以內嵌方式送給視覺供應商的圖片，以及附在 agent 回合中的對話
 圖片。
 
-程式碼、註解與文件以英文撰寫，英文為標準版本。介面與本 README 也提供完整的
-繁體中文與簡體中文翻譯，並與英文來源一起更新。
+## 延伸閱讀
+
+| 文件 | 內容 |
+|---|---|
+| [資料模型](./data-model.md) | 每個資料表，分組並附上存取類別（RLS、驗證、全域設定、共享故事資料列、共享）。 |
+| [分塊與檢索](./chunks-and-retrieval.md) | 文字如何變成帶有字元範圍與頁碼的分塊、情境式檢索、嵌入，以及 BM25 + 向量 + RRF 搜尋。 |
+| [記憶與情境](./memory-and-context.md) | 統一的記憶資料表、摘要、時間軸、代理逐字稿、僅附加的情境與壓縮。 |
+| [儲存](./storage.md) | 檔案庫路徑與儲存金鑰、後端、版本、資料夾、紙簍、清除、清理、共享與對話附件。 |
+| [代理](./agent.md) | 執行迴圈、工具目錄、`file_id` 定址、核准與圖書館員權限、網路與 MCP。 |
+| [代理工具](./agent-tools.md) | 每個代理工具的完整參考：參數、結果、錯誤碼、核准與範例。 |
+| [背景工作](./background-work.md) | 匯入工作、worker 與每個背景迴圈、RabbitMQ、Valkey 快取與 SVG 沙箱。 |
+| [功能詳解](./features.md) | 產品逐頁的功能。 |
+| [設定](./configuration.md) | 供應商、每個帳號的模型、代理與匯入設定。 |
+| [部署](./deployment.md) | 一步步安裝、家用網路、儲存、更新。 |
+| [開發](./development.md) | 本機環境、檢查、專案結構。 |
+| [安全性與隱私](./security.md) | 帳號隔離、金鑰與有文件記載的例外。 |
+| [Cloudflare Tunnel](../cloudflare-tunnel.md) | 不開放連接埠即可發布典藏（英文）。 |

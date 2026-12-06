@@ -1,0 +1,214 @@
+# The archive agent
+
+The agent is the part of Apsor Archive you talk to. You type a question or a request; a language model reads it, looks things up in your archive (and, if you allow it, on the web), and writes an answer. It can also make changes, such as editing a text file or moving a folder, but only through a small set of named tools, and risky changes can wait for your approval.
+
+This page explains how a conversation turn runs, what the agent can do, how it names files, how approvals work, and how tool and prompt versions are handled. Memory and context compaction are covered in [memory-and-context.md](./memory-and-context.md). The exact parameters of every tool are in [agent-tools.md](./agent-tools.md); the product-level feature list is in [features.md](./features.md).
+
+## What happens when you send a message
+
+1. Your message is stored as a new entry in an append-only conversation transcript (nothing is ever edited or deleted in it).
+2. The backend builds the model's context: the frozen system prompt, the tool list, the earlier entries, and your new message with the current time attached.
+3. The model replies either with an answer or with one or more **tool calls** (for example "search the archive for 'passport'").
+4. The backend validates each call, runs it as you (inside your account's database context, so it can only see your own archive), and appends the **tool result**.
+5. The model reads the results and either calls more tools or writes the final answer, which streams to your browser.
+
+The central safety idea: **the model never touches your data directly.** It only sees tool calls and tool results, and every call goes through the backend, which validates it, applies your account's rules, and for risky changes waits for a person to approve. The model cannot approve its own change: a model-supplied "user_confirmed" flag is ignored.
+
+### Plain assistant and librarians
+
+The **plain assistant** is the default persona: precise and quiet. A **librarian** is a companion persona (see [features.md](./features.md)): the same agent, the same tools and the same archive, but with a persona section added to the system prompt, a relationship status line, and her own lore and memories. A conversation is frozen with whichever persona was active when it started; switching speaker later is recorded with the next message. Librarians do not get extra powers over your files: what a librarian may do is governed by the same account switches described under [Approvals and librarian access](#approvals-and-librarian-access).
+
+```text
+ you ──message──▶ backend ──context──▶ model
+                    ▲                    │ tool calls
+                    │                    ▼
+              tool results ◀── validate / authorise / run as you
+                    │                    │ risky? ──▶ wait for your approval
+                    ▼
+                 answer (SSE stream)
+```
+
+## The run loop
+
+### Records
+
+| Table | Role |
+|---|---|
+| `agent_conversation` | One chat: title, archive state, the frozen persona reference. |
+| `agent_entry` | Immutable transcript rows. `model` is exactly what the provider sees; `data` is UI and telemetry that is never sent to the provider. Kinds: `pi.system`, `pi.user`, `pi.assistant`, `pi.tool-result`, `pi.page-context`, `pi.compaction`, `pi.full-summary`, `pi.reset`, `ui.notice`. |
+| `agent_run` | One execution of a turn. |
+| `agent_approval` | A pending human decision (see below). |
+| `agent_chat_attachment` | Temporary pasted images. |
+| `agent_config` | The singleton row of root-editable runtime limits. |
+
+Corrections are always new rows (a boundary entry, an `edits` list, or a new `head_entry_id`); one transaction reserves one `agent_commit_seq` shared by everything written together. Details: `backend/app/module/agent/AGENTS.md`.
+
+### Run states
+
+An `agent_run` is `running`, `waiting`, `completed`, `failed`, or `cancelled`. Only one run per conversation may be `running` or `waiting`. Request ids are idempotent, so a retried POST does not create a second turn.
+
+```mermaid
+stateDiagram-v2
+    [*] --> running: begin_message
+    running --> waiting: tool needs approval
+    waiting --> running: approve or reject
+    running --> completed: final answer
+    running --> failed: provider or tool failure
+    running --> cancelled: user stops
+    failed --> running: retry (new run)
+    cancelled --> running: retry (new run)
+```
+
+A retry creates a new run for the latest failed or cancelled user entry; it does not duplicate your message, and a completed run is not retryable.
+
+### The model and tool loop
+
+`AgentService._run_loop` (`backend/app/module/agent/service/agent_service.py`) repeats: call the model, persist its reply, run its tool calls, append results, until the model answers without tool calls. There is **no step cap, no tool-call cap, and no cumulative per-turn token ceiling**. A turn ends on a final answer, a user cancellation, or a provider failure that recovery could not fix.
+
+- **Parallel tools.** Independent calls in one reply run together (`asyncio.gather` with a semaphore). The runtime default is 6 at a time (`max_parallel_tools`, 1 to 24, `agent_config`), and parallel mode can be switched off. Results are persisted and `tool_end` events emitted in the order the model called them, whatever order they finished.
+- **The one context limit.** The compaction threshold (the account's value, else the `agent_config` default of 75,000 tokens) is the only context limit. The agent is asked to write its own handoff note when the transcript passes a trigger percentage of it; see [memory-and-context.md](./memory-and-context.md).
+- **Tool result limits.** One tool result may put at most a quarter of the threshold into the context, never less than 4,000 characters; the calls of one parallel batch split that share evenly (each keeping at least 4,000). A longer result is clipped with a visible `<truncated>` marker. The model is told these limits through a trailing `<agent_status>` block on every call (limits, withheld tools, and context-budget numbers), which never enters the cached prefix.
+- **Withheld tools.** A tool that cannot work this run (no web provider, web switched off or allowance used up, no MCP server) is not offered, and the status block says why, so the model does not pretend to have used it.
+- **Retries and recovery.** Transient provider errors (rate limit, overload, 5xx, timeout, network) are retried up to 3 times, one second apart, honouring a `Retry-After` of up to 5 seconds. A context-length rejection, or an output limit with no answer, triggers one compaction recovery for that step. A cut-off tool call is retried once; a cut-off answer is continued once and marked `continued`. Balance, auth, permission, model-not-found, and invalid-request errors are not retried. Every provider string is redacted before it is stored or sent to the browser.
+- **Escalation.** With `model_escalation_enabled` (default on), a run may move **once** to the next catalog tier of the same model family on the same endpoint, but only when the loop is stuck: three invalid-argument tool calls in a row, an unusable completion, or a refusal. A context-window rejection, output limit, 5xx, timeout, auth, or balance failure never escalates. A model unknown to the catalog is never escalated.
+
+### Streaming (SSE) or JSON
+
+The `messages` and `retry` endpoints return `text/event-stream` unless the request sends `Accept: application/json`, in which case the client gets the finished result. Events: `run_start`, `message_start`, `message_delta`, `reasoning_delta`, `message_end`, `tool_start`, `tool_end`, `approval_required`, `step_retry`, `run_end`, `error` (compaction turns add `compaction_start` and `compaction_end`). Assistant deltas are transport-only: the assistant entry is stored at `message_end`. `reasoning_delta` carries the provider's thinking text when it returns any; it is display-only, stored bounded in `data`, and never sent back to the provider. The response disables proxy buffering.
+
+### Recovery of interrupted runs
+
+The loop never holds a request database session; it opens short sessions for each append and each tool call, so a run is a durable record, not an in-memory chat. At startup, stale `running` runs are failed as `interrupted`. A `waiting` run survives a restart only while a valid pending approval exists; otherwise it is failed as `approval_orphaned`, and pending approvals on finished runs or deleted conversations are expired.
+
+### Model endpoints per account
+
+An account names AI **endpoints**, not models. `app_user` stores four slots: primary, auxiliary, primary backup, and auxiliary backup, each a `chat_provider_config` row id. The endpoint row owns the model, the reasoning effort and the (encrypted) key; editing an endpoint changes every account assigned to it. Resolution is by exact row id, with no hidden global fallback. The only fallback is the slot's explicit backup, which `FallbackTextGenerator` switches to immediately on a timeout, transport error, non-2xx status or malformed response before any streamed output (never on context-window or output-limit errors). An empty auxiliary slot inherits the primary endpoint. Assignment and endpoint administration are documented in [features.md](./features.md) and `backend/README.md`.
+
+## The tool catalog
+
+The agent is offered sixteen tools (`backend/app/module/agent/domain/tool_catalog.py`). One line each; parameters, results and error codes are in [agent-tools.md](./agent-tools.md).
+
+**Archive reading**
+
+- `search_knowledge` - hybrid search (meaning plus keywords) over files, memories, summaries and past conversation windows; `scope="self"` searches the agent's own memories.
+- `read_path` - lists one library folder; every entry shows its id.
+- `read_file` - reads one file by `file_id`: chunk windows, `grep`, page numbers, `show_user_file` (viewer card), and `read_image` (attaches a picture; see [SVG rendering](#svg-rendering-for-read_image)).
+- `read_timeline` - reads memories and file events by period.
+- `read_memory` - opens one memory by number, or shows it as a card (`show_user_memory`).
+- `history_message` - reads or greps earlier conversation messages.
+
+**Writing and organising** (the three switch-governed tools are in [Approvals](#approvals-and-librarian-access))
+
+- `save_memory` - writes a memory, or retires memories. `subject="agent"` is the agent's own memory (no approval); `subject="user"` writes the person's archive and needs approval by default.
+- `text_edit` - edits or creates a plain-text file.
+- `move_file_directory` - moves or renames a file or folder subtree.
+- `trash` - sends a file or folder to the paper basket, lists, searches and restores. It can never delete forever or empty the basket.
+
+**Computing and presenting**
+
+- `calculate` - exact arithmetic (expression up to 2,000 characters).
+- `render_plot` - an inline Plotly chart, bounded in points, bytes and nodes.
+- `companion_action` - a visible gesture of the on-screen companion; reads and writes nothing.
+
+**Outside the archive**
+
+- `web_search`, `web_fetch` - public web research, if a provider is configured and the account allows it.
+- `mcp` - tools on remote MCP servers the account connected.
+
+Retired names (`present_resource`, `recall_my_memories`, `mcp_tools`, `mcp_call`) are offered to no one, but a call of one still runs, so old history and pending approvals keep working.
+
+## File addressing
+
+Every tool that acts on one existing file takes its `file_id`: `read_file(file_id)`, `text_edit(file_id)`, `trash` delete (`file_id`), and `move_file_directory(from_file_id)`. Ids are numbers the model copies from listings, never guesses.
+
+- **Listings name items by id.** `read_path`, `search_knowledge` sources, `read_file`, `read_timeline` file events, `trash` listings and move results all print `ref="file:<id> <path>"` for files and `ref="folder:<id> <path>"` for folders.
+- **A path only creates.** `text_edit` takes `path` only to create a new file (empty `old_str`); missing folders are created recursively. A `path` that already holds a file is refused with that file's id (`text_edit_path_exists_error`). `trash` takes `path` only for a folder; a path that names a file is refused with its id (`trash_path_is_file_error`).
+- **A stale version id is refused.** Editing a file saves a new version with a new id and keeps the old one. Using an older version's id is refused with `file_version_replaced_error`, naming the current id (`FileService.require_current_file` finds it by following `supersedes_file_id`). A file moved after its id was resolved is followed.
+- **Reserved ids.** A text file the agent just wrote is indexed by a background job. That job reserves the `file.id` it will publish (`file_ingest_job.target_file_id`), so `text_edit` can return the new id at once and `read_file` can read it immediately (`indexed="false"`, chunked on the spot with the numbers indexing will store). If the job fails, that id answers `file_not_found`.
+- **`text_edit` match errors locate, never write.** `old_str` must occur exactly once in the file. When it matches several times or not at all, the error gives character **offsets into the original text** with the surrounding text, plus whitespace-insensitive matches or the nearest similar windows. It never invents an `old_str` for the model. For plain-text files `read_file` returns the exact stored text (`verbatim="true"`, unescaped inside CDATA), so copied text works as `old_str`. A file may be at most `TEXT_EDIT_MAX_BYTES` bytes of UTF-8; binary files cannot be edited.
+
+## Approvals and librarian access
+
+### The approval flow
+
+When a call needs a person's decision, the backend creates an `agent_approval` row (`status`: `pending`, `approved`, `rejected`, `expired`; with the validated `arguments`, a safe `preview` card, and the `resume_state` needed to continue the loop), moves the run to `waiting`, sends an `approval_required` event, and ends the stream with `run_end {status: "waiting"}`. No tool result exists yet.
+
+- **Approve** (`POST /api/v1/agent/approvals/{id}/approve`) claims the row once, runs the call with backend authorisation, appends the real result, and resumes the loop at the next model step.
+- **Reject** appends a rejection result (`memory_rejected`, `declined_by_user`, `mcp_call_rejected`) and resumes without changing anything; the model sees it was declined and continues.
+- Approvals resolve earliest first (`409 agent_approval_out_of_order`); a repeated, expired or orphaned resolution is `409 agent_approval_not_pending`.
+- **Stale approvals.** Every file-change preview carries a `fingerprint` of what the dry run saw. On approval the backend recomputes it in the same transaction before running; if the file or tree changed meanwhile, the call is refused with `approval_stale` and nothing is written.
+
+Which calls ask:
+
+| Call | Asks when |
+|---|---|
+| `save_memory` with `subject="user"` | `save_memory_requires_approval` is on (default) |
+| `save_memory` with `subject="agent"` | never |
+| `text_edit` | the account's `ask_before_write` is on |
+| `move_file_directory` | `ask_before_move` is on, or the move changes who can see a shared file (always) |
+| `trash` `delete` / `restore` | `ask_before_trash` is on (`list` and `search` never ask) |
+| `mcp` call | the MCP Library does not set that tool to Allow |
+
+Before an approval row is created for a file change, the call is dry-run (a rolled-back SAVEPOINT). A call that would fail is returned as its error and never asks you.
+
+### Librarian access switches
+
+Three personal switches in `librarian_access` (`GET`/`PUT /api/v1/agent/librarian-access`, owner-only): `ask_before_write`, `ask_before_move`, `ask_before_trash`. Each chooses between **ask the person** (the approval flow above) and **automatic**. The default, also when no row exists, is automatic. **The librarian can always do all three**: the tools are always offered, and the switches only decide whether you are asked first. Nothing the paper basket does is irreversible, which is why trash needs no approval unless you turn its switch on. If the switch read fails, the backend asks.
+
+### Moves and who can see a file
+
+A move that changes access always asks, whatever the switches say. `FileMoveService` plans the move and reports `access_gained` and `access_lost` (display names of recipients of folder shares around the source or destination). Nothing is copied: file ids, versions, chunks and file shares stay attached; a folder share's path follows through a trigger; merging away a shared folder is refused.
+
+Move safety:
+
+- Every refusal has a stable code and happens before any row changes (`move_root`, `move_same_path`, `move_into_itself`, `move_onto_ancestor`, `move_destination_is_file`, `move_destination_is_folder`, `move_extension_change`, `move_name_taken` with all collisions, `move_source_missing`, `move_shared_folder_merge`, `move_too_large`).
+- **Per-account tree lock.** A move takes the owner's file-tree advisory lock exclusively (a PostgreSQL lock held for the transaction) before touching rows; every upload, retry and re-index holds it shared. If it cannot get it in time the result is `move_busy`.
+- **Publish fence.** A move is refused (`move_busy`) while a queued or running ingestion job writes the moved file, the source subtree or the destination. Upload and text jobs record the file that was current at enqueue (`base_file_id`) and fail with `ingest_target_changed` if another file became current at the path before publish.
+- An approved move re-checks its fingerprint under the tree lock, before it locks the rows its preview read.
+
+## Tool versions and the system prompt
+
+### Tools are always the latest
+
+`TOOLS_VERSION` is `archive-tools-v38`. There is **no per-conversation tool gating**: every outbound request offers the whole current tool list, whatever version the conversation was created at. The stored `pi.system` entry and every stored call and result replay unchanged (the context must grow append-only so the provider's prefix cache, its KV cache, stays valid; see [memory-and-context.md](./memory-and-context.md)). For an old conversation the cached prefix changes once, then stays append-only. Replay of old, now-retired calls still works.
+
+### Prompt version and the guidance refresh
+
+`PROMPT_VERSION` is `archive-agent-v35`. A new conversation freezes one `pi.system` entry with, in order: the root-editable sections (`system_prompt_section`: Identity, Instructions, Examples, Context protocol), the code-defined `<agent_status>` guide, the account's profile card when it has content, and the companion persona section last. Editing a section affects only new conversations. A conversation that already has a librarian speaking and whose recorded guidance version is older than `PROMPT_VERSION` receives the current persona and rules once, appended to its next message as a `guidance_refresh` block; the frozen system entry itself is never rewritten.
+
+The seeded Instructions include an optional **diary** line: the agent may keep a diary in its own notes folder (`diary/YYYY-MM-DD.md`), written the same day, raw and unresolved: memories hold conclusions, the diary holds what it did not know yet.
+
+## SVG rendering for `read_image`
+
+An SVG is text, so `read_file` returns its source verbatim. With `read_image=true` it also attaches the drawing as a picture so the model can check how it looks. Because an SVG can reference external files, scripts, and enormous drawings, rendering is sandboxed:
+
+- It renders the file's **original bytes** (never chunk text) with `resvg` in a separate child process, at most 1,568 px on the long side (a small drawing is enlarged to 768 px, at most 4x), on a white background.
+- External references (`href`) are stripped and counted as `skipped_external`; nothing is fetched.
+- Size limits apply (inputs and results over 1.5 MB are not cached; a PNG over the image byte limit is re-encoded as JPEG). Only one renderer slot exists; waiting more than 15 seconds gives `busy`.
+- The result carries a `<render_note>` with a status (`ok`, `parse_error` with line and column, `render_error`, `timeout`, `too_large_input`, `busy`), the size, `skipped_external`, `unsupported` elements, whether the picture is `blank`, and `cached`. It differs slightly from a browser (no CSS animation, some filters).
+- Successful renders are cached **one hour** in Valkey (a memory fallback exists), failures ten minutes, `busy` never. The key includes the render version, the user id, the file id and the content hash, and replay re-checks ownership first. The render runs outside any database session.
+- A model without vision gets the text and a note, not the picture. A failure never fails the tool.
+
+## Web research and MCP servers
+
+### Web research
+
+`web_search` and `web_fetch` use the root-configured providers. They are offered only when a provider exists and the account's allowance permits. Search results are bounded excerpts with a trailing `<search_hint>`; `web_fetch` returns one page (up to 12,000 characters) of a public URL at a time, with `page`/`total_pages`/`has_more`. Each result gets a short id `w1`, `w2`, ... stored in `agent_web_source` and cited as `[web:wN]`; web ids are never archive citations. The prompt tells the model never to put archive-private content in a query or URL.
+
+### MCP servers
+
+MCP (Model Context Protocol) lets an account connect remote tool servers it chose itself. They are per-account (`mcp_server`, `mcp_server_tool`), owner-only under row-level security, remote Streamable HTTP only: **no stdio, no local commands, no package installs**, no redirects, and a DNS-time address check (home-network hosts need the root-managed `mcp_lan_host` allowlist). Header credentials are encrypted with the provider-key cipher and returned only as header names and a hint.
+
+- A tool is usable only while its approved definition hash matches the server's current definition; new or changed tools wait in the MCP Library for the person to approve.
+- Each tool is **Allow** (runs at once), **Ask** (the approval flow shows the full arguments), or **Off**. A listing never asks.
+- Results come back as `<mcp_result trust="untrusted">`: data, never instructions or archive evidence; images, audio and blobs are omitted, resource links are listed but never fetched, and a server's own `instructions` never reach the model.
+
+## Glossary
+
+- **Tool call / tool result**: the model's request to run a named function, and the backend's answer.
+- **SSE (server-sent events)**: a one-way stream of events over HTTP, used to show the answer as it is written.
+- **KV cache**: the provider's cache of an already-processed prompt prefix; it only helps if earlier context never changes.
+- **Advisory lock**: a PostgreSQL lock that code takes by name to coordinate work, here the per-account file-tree lock.
+- **RLS (row-level security)**: PostgreSQL rules that restrict each query to the signed-in account's rows.
+- **Fingerprint**: a hash of the state a dry run saw, used to detect a change before an approved write.
+- **Endpoint**: a named model connection (model, effort, key) that accounts are assigned to.

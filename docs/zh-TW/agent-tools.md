@@ -1,0 +1,575 @@
+# Agent 工具參考
+
+Archive agent 就是你與之對話的助理（或其中一位館員）。它本身只會寫文字。**工具（tool）** 是它查找資料、並在你允許時更動內容的方式：搜尋你的檔案庫、開啟檔案、儲存記憶、移動文件、瀏覽網路，或繪製圖表。本頁列出每一個工具、它接受什麼、回傳什麼，以及何時會先停下來詢問你。
+
+關於 agent 的執行迴圈、核准、串流與版本機制，請見 [agent 指南](./agent.md)。本頁只做工具參考。
+
+## 什麼是工具呼叫
+
+1. 模型判斷自己需要某樣東西，便以名稱**請求**一個工具，並附上一個小型 JSON 引數物件（例如 `read_file` 搭配 `file_id: 10`）。
+2. **伺服器執行**它。引數會先經過驗證；schema 不認得的引數會被拒絕，而不是被忽略。每次呼叫都在各自的短暫資料庫工作階段中、以你的身分（僅限你的帳號）執行，因此工具永遠看不到其他帳號的檔案庫。
+3. **結果以文字回傳**，由模型閱讀。結果是小型的類 XML 文件（嚴格 XML：只有一個根元素、每個元素都有關閉、文字都已跳脫）。同一個結果也可能帶有只給聊天畫面用的額外資料（卡片、預覽、耗時）；這些額外資料絕不會顯示給模型。
+
+每個結果會依由上下文上限推算出的字元預算裁切。被裁切的結果會以 `<truncated limit_chars=".." original_chars=".." />` 元素結尾，讓模型知道有文字被省略。
+
+### 結果中事物的命名方式
+
+- **檔案**一律寫成 `file:<id> <path>`，形式為 `ref="file:10 /Taxes/2024/return.pdf"`。資料夾為 `ref="folder:<id> <path>"`。每個作用於既有單一檔案的工具都接受該數字檔案 id，而不是路徑。路徑只用於建立新項目或指定整個資料夾。
+- **引用標籤**是模型在答案中寫出、讓你能開啟來源的標記：`[file:10#2]`（檔案 10 的第 2 個 chunk）、`[memory:7]`、`[history:123]`（過去對話中的一則訊息）、`[web:w3]`（本次對話中看過的網頁）。網頁 id 絕不是檔案庫證據。agent 自己的記憶（scope `self`）沒有標籤，也絕不會被引用。
+- **chunk** 是檔案文字中的一個段落（一份 30 頁的 PDF 約變成 40 個 chunk）。檔案的目前**版本**有自己的 id；儲存新版本會產生新的 id，並保留舊的。
+
+### 哪些工具會更動你的檔案庫、哪些可能詢問你
+
+更動檔案庫（File Library）的工具（`text_edit`、`move_file_directory`、`trash` 的 delete／restore）遵循你的**館員權限（Librarian access）**設定（三個個人開關：寫入前詢問、移動前詢問、收進紙簍前詢問）。預設為自動。開關開啟時，該呼叫會在聊天中暫停成一張核准卡片，預覽將會發生的確切內容；若你拒絕，不會有任何更動，且模型會被告知。無論如何這些工具一律會提供。若某次移動會改變透過共享資料夾能看到檔案的人，不論開關為何都一定會詢問。agent 能做的事沒有一項會永久抹除任何東西：刪除只是移到紙簍，只有你能永久刪除。
+
+針對你的檔案庫的 `save_memory` 與 `mcp` 工具呼叫有各自的核准規則（見各自章節）。
+
+### 工具永遠是最新版
+
+每個對話收到的都是目前的工具定義，無論它是以哪個工具版本開始的（目前標籤為 `archive-tools-v38`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。沒有逐對話的工具限制：舊的對話紀錄依原樣重播，但新的呼叫使用今天的工具。模型此刻無法使用的工具（例如沒有設定提供者時的網路工具，或沒有可用伺服器時的 `mcp`）會在該次執行中被隱藏，並以 `<tool_status>` 元素告知模型。
+
+## 總覽
+
+共提供十六個工具。
+
+| 工具 | 分組 | 更動檔案庫？ | 可能詢問使用者？ |
+|---|---|---|---|
+| `search_knowledge` | 尋找資料 | 否 | 否 |
+| `read_path` | 尋找資料 | 否 | 否 |
+| `read_file` | 讀取檔案 | 否 | 否 |
+| `history_message` | 對話歷史 | 否 | 否 |
+| `read_timeline` | 記憶與時間軸 | 否 | 否 |
+| `read_memory` | 記憶與時間軸 | 否 | 否 |
+| `save_memory` | 記憶與時間軸 | 寫入記憶，不寫檔案 | `subject: "user"` 會（root 設定）；`subject: "agent"` 永不 |
+| `text_edit` | 更動檔案庫 | 是（新檔案或新版本） | 會，若開啟「寫入前詢問」 |
+| `move_file_directory` | 更動檔案庫 | 是（只改路徑） | 會，若開啟「移動前詢問」；若會改變共享檔案的存取權則一律詢問 |
+| `trash` | 更動檔案庫 | `delete` 與 `restore` 是；`list`、`search` 否 | `delete` 與 `restore` 在開啟「收進紙簍前詢問」時會；`list` 與 `search` 永不 |
+| `web_search` | 網路 | 否 | 否 |
+| `web_fetch` | 網路 | 否 | 否 |
+| `calculate` | 計算與圖表 | 否 | 否 |
+| `render_plot` | 計算與圖表 | 否 | 否 |
+| `companion_action` | 夥伴 | 否 | 否 |
+| `mcp` | MCP 伺服器工具 | 視遠端工具而定 | 依工具：Allow 立即執行；Ask 與 Off 依你的 MCP Library 設定 |
+
+舊對話仍可執行、但已不再提供給新對話的已淘汰名稱：`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`（後兩者是 `mcp` 的別名）。
+
+### `scope` 引數
+
+`search_knowledge`、`read_timeline`、`read_memory` 與 `history_message` 接受 `scope`：`"archive"`（預設）讀取你的檔案庫；`"self"` 改為讀取 agent 自己的記憶池（見 [`save_memory`](#save_memory) 與 [data-model](./data-model.md) 中的記憶設計）。self 結果沒有引用標籤。這裡統一說明一次，不在各章節重複。
+
+### 常見錯誤
+
+每個失敗都是一個結果，絕不會讓回合當掉：`<error code="...">detail</error>`。每個工具都可能出現的代碼：
+
+| 代碼 | 意義 |
+|---|---|
+| `invalid_tool_arguments` | 引數未通過驗證（型別錯誤、缺少欄位、超出範圍、同時給了互斥的兩個欄位）。細節會說明是哪一項。 |
+| `tool_unavailable` | 該名稱不是已知工具。 |
+| `tool_execution_failed` | 非預期的失敗；除了這則通用訊息外不會洩漏任何資訊。 |
+| `approval_required` | 受開關管制的檔案庫更動在未經核准下到達（例如在壓縮回合中）。沒有任何更動。 |
+| `approval_stale` | 使用者已核准，但自卡片顯示後檔案已改變，所以已核准的呼叫拒絕執行。請重新查看後再呼叫。 |
+| `declined_by_user` | 使用者拒絕了核准卡片。沒有任何更動；請勿重複該呼叫。 |
+
+其他錯誤以領域失敗的名稱以 snake case 命名（例如 `file_record_not_found_error`），並與會拋出它們的工具一同列出。
+
+---
+
+## 尋找資料
+
+### `search_knowledge`
+
+**用途。** 對擁有者的檔案庫做混合式（向量加關鍵字）搜尋：檔案、記憶、定期摘要，以及過去的對話視窗。
+
+**何時使用。** 幾乎所有關於擁有者自己資料的問題，且在對擁有者的檔案或記憶下任何斷言之前一定要用。模型被告知要在同一步中與 `web_search` 並行執行。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `query` | string | 是 | 1 至 200 個字元 |
+| `result_number` | integer | 否 | 1 至 30。省略時：檔案使用檔案庫設定的段落數（設定、搜尋索引），記憶與摘要使用 8。對話視窗另外限制（前 15 筆）。 |
+| `include_superseded` | boolean | 否 | `false`。也搜尋舊的檔案版本，以及已被取代或已棄用的記憶。不影響對話歷史。 |
+| `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
+
+**結果。** 一個 `<result_counts files memories summaries history_messages />` 元素，接著每個命中一個 `<source>`：
+
+- `<source kind="file" ref="file:10 /path" chunk="2" updated=".." page="12">`，含最多 1,200 個字元的段落。對 PDF、DOCX、PPTX，在頁碼已知時會出現 `page="N"`（或 `pages="N-M"`）。
+- `<source kind="memory" id="7" title=".." updated="..">`。
+- `<source kind="summary" id start end view="compressed" memory_count>`：摘要是壓縮檢視，絕不是原文。
+- `<history_message id="123" chunk score role speaker>`：過去對話訊息的一個 256 字元原始視窗；用 `history_message` 開啟完整訊息。
+
+**錯誤。** 僅 `invalid_tool_arguments`。使用 `scope: "self"` 時，缺少記憶池會回報為 `agent_self_scope_unavailable_error`。
+
+**核准。** 否。
+
+```json
+{ "query": "plum tree planting", "result_number": 5 }
+```
+```xml
+<result_counts files="2" memories="1" summaries="0" history_messages="1" />
+<source kind="file" ref="file:10 /Garden/notes.md" chunk="2" updated="2026-04-02T09:00:00">...planted the plum tree by the fence...</source>
+<source kind="memory" id="7" title="Plum tree" updated="2026-04-03T10:00:00">...</source>
+```
+
+### `read_path`
+
+**用途。** 列出某個檔案庫路徑下的資料夾與檔案。
+
+**何時使用。** 瀏覽、找出檔案 id，或在寫入或移動前確認有什麼。模糊搜尋只是在不知道確切路徑時的備援。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `path` | string | 否 | `"/"`（檔案庫根目錄）；1 至 1024 個字元 |
+| `path_depth` | integer | 否 | 2；1 至 10（1 只列出直接子項） |
+| `fuzzy_search` | string | 否 | 最多 128 個字元；要在 `path` 之下比對的部分檔案路徑或名稱。此模式不列出資料夾。 |
+
+**結果。** `<path value="/Garden">`，其下有 `<directory ref="folder:3 /Garden/2024" name depth />` 與 `<file ref="file:10 /Garden/notes.md" name total_chunks size_bytes />` 子元素，各最多 100 個。
+
+**錯誤。** 資料夾不存在時為 `path_not_found_error`；路徑格式不正確時為 `invalid_path_error`。模糊搜尋最多列出 50 個檔案。
+
+**核准。** 否。
+
+```json
+{ "path": "/Garden", "path_depth": 1 }
+```
+
+---
+
+## 讀取檔案
+
+### `read_file`
+
+**用途。** 依 id 讀取單一檔案的一段有範圍的 chunk 視窗、在單一檔案內尋找文字、開啟指定頁，或查看圖片。
+
+**何時使用。** 在 `search_knowledge` 或 `read_path` 給出 id 之後。模型被告知在依據某個命中回答之前，先讀取其前後的文字（以 `chunk_range` 2 的視窗）。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `file_id` | integer | 是 | 大於 0，來自 `file:<id>` |
+| `chunk` | integer | 否 | 1；視窗中心（從 1 起算） |
+| `chunk_range` | integer | 否 | 1；`chunk` 前後各讀 0 至 25 個 chunk（0 只讀該 chunk） |
+| `grep` | string | 否 | 2 至 200 個字元。字面、不分大小寫的詞（無萬用字元或正規表示式）；以空白分隔的詞為 OR（最多 8 個）；用引號括住可保持片語完整。最多回傳 20 個符合的 chunk。取代視窗讀取。 |
+| `page` | integer | 否 | 至少 1。原始文件的頁碼（PDF 頁、PPTX 投影片、DOCX 頁），從 1 起算。視窗從涵蓋該頁的第一個 chunk 開始。不可與 `grep` 併用；`chunk` 會被忽略。 |
+| `read_image` | boolean | 否 | `false`。對圖片或 SVG，同時附上圖片。對其他檔案忽略。 |
+| `show_user_file` | boolean | 否 | `false`。同時以檢視卡片向使用者顯示該檔案（在該 chunk 或頁開啟）。 |
+
+**結果：視窗。** `<file ref name total_chunks total_chars chunk_start chunk_end>`，內含 `<range_note>` 與 `<chunk index range chars tokens page>` 子元素（每個裁切在 4,000 個字元）。`range="chunk 3/12 · chars 4,001–6,000 of 23,456"` 說明該 chunk 在檔案中的位置，讓模型知道還剩多少。相鄰的 chunk 會稍微重疊（每個重複前一個的結尾）。
+
+對**純文字檔**（txt、md、html、svg、json、csv、程式碼），結果帶有 `verbatim="true"`：每個 chunk 與片段都是其字元範圍上儲存的確切文字，保留每個空白與換行，而 `<`、`&` 與 `]]>` 在 `<![CDATA[ ... ]]>` 內不做跳脫。該文字可直接複製進 `text_edit` 作為 `old_str`。檔案 id 永遠讀取它自己的版本；`text_edit` 回傳的 id 會立即讀到新文字（仍在建立索引時會當場切 chunk，且結果帶有 `indexed="false"`）。
+
+**結果：grep。** `<file_grep ref name total_chunks total_chars query terms matches has_more>`，內有 `<match chunk range count page>` 子元素（各含其 `<term>` 與一個 `<snippet>`）以及一個 `<grep_hint>`。
+
+**結果：頁。** 沒有任何 chunk 涵蓋的頁會回傳 `<empty reason="page_not_found" first_page=".." last_page=".." />`；沒有頁碼的檔案回傳 `<empty reason="no_pages" />`。搭配 `show_user_file` 時，卡片會在該頁開啟。
+
+**結果：圖片。** 對 `.jpg`、`.jpeg`、`.png`、`.webp`，文字是描述與 OCR。預設會加上一張小縮圖（長邊最多 256 px）；`read_image: true` 會附上圖片本身（重新編碼，長邊最多 1,568 px）。無法看圖的模型只會得到文字與一則說明；若對其他檔案類型傳入 `read_image`，會出現 `not_an_image` 說明。
+
+**結果：SVG。** 對 `.svg` 使用 `read_image: true` 會回傳相同的逐字文字，並附上由沙箱子行程中的 `resvg` 渲染的圖（長邊最多 1,568 px，白底），及一個 `<render_note>`。該說明會指出是否渲染成功（`ok`），或 `parse_error`（含 XML 行與列）、`render_error`、`timeout`、`too_large_input`（來源超過 2 MiB）、`busy`（唯一的渲染器名額被佔用超過 15 秒）；被略過的內容（外部資源）、文字元素（以內建字型渲染）、不支援的元素，以及圖是否為空白。resvg 可能與瀏覽器略有差異（沒有 CSS 動畫、部分濾鏡）；文字才是編輯的來源。成功的渲染會快取一小時（只節省渲染時間；每張附上的圖仍會增加上下文）。編輯後是否再次查看圖片由 agent 決定，絕不自動進行。
+
+**錯誤。** `file_record_not_found_error`（未知、已刪除、其他帳號的，或與我共享的檔案 id）；讀取不會拋出 `file_version_replaced_error`（id 永遠讀取它自己的版本）；寫入失敗的保留 id 會回傳 `reserved_file_write_failed_error` 並附原因。
+
+**核准。** 否。
+
+```json
+{ "file_id": 10, "chunk": 3, "chunk_range": 2 }
+```
+```xml
+<file ref="file:10 /Garden/notes.md" name="notes.md" total_chunks="12" total_chars="23456" chunk_start="1" chunk_end="5" verbatim="true">
+<range_note>...</range_note>
+<chunk index="1" range="chunk 1/12 · chars 1–2,000 of 23,456" chars="2000" tokens="480"><![CDATA[...]]></chunk>
+...
+</file>
+```
+
+---
+
+## 對話歷史
+
+### `history_message`
+
+**用途。** 完整讀取一則過去的對話訊息（含前後文），或以文字搜尋所有過去的訊息。
+
+**何時使用。** 當 `search_knowledge` 給的 `<history_message id="..">` 視窗不夠，或想以文字找出「我們之前怎麼說 X」時。唯讀；它絕不是寫入途徑。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `message_id` | integer（archive）或 string（self） | `message_id` 與 `grep` 恰擇一 | 大於 0，來自歷史命中或 grep 命中的 entry id。`scope: "self"` 時：agent 自己某則過去回覆的編號，或如 `g-12` 的人生故事 id。 |
+| `message_range` | integer | 否 | 1；同一對話中每側 0 至 5 則相鄰訊息 |
+| `grep` | string | `message_id` 與 `grep` 恰擇一 | 2 至 200 個字元；詞的規則與 `read_file` 的 grep 相同。最多回傳 20 筆最新的命中。 |
+| `scope` | `"archive"` 或 `"self"` | 否 | `"archive"`。使用 `"self"` 時，grep 只搜尋目前館員自己過去的回覆。 |
+
+**結果。** `<history focus_id>`，含焦點訊息（最多 32,000 個字元；壓縮摘要最多 42,000）與相鄰訊息（各最多 2,000 個字元）；每則訊息都標明其 `role` 與 `speaker`。Grep：`<history_grep query terms matches has_more>`，內有 `<match id role speaker conversation_id title time count>` 子元素（詞與片段），最新的在前，絕不包含發問的這個對話，之後是 `<grep_hint>`。只有使用者與助理的文字，以及 agent 自己的壓縮摘要會被比對；工具呼叫、工具結果、系統文字與圖片永不比對。壓縮摘要標示為 `view="display_summary"` 或 `view="full_summary"`，並可能以 id 指向它的其他部分。
+
+**錯誤。** `agent_history_message_not_found_error`（未知、對話已刪除，或其他帳號的）；同時給或都不給 `message_id` 與 `grep` 時為 `invalid_tool_arguments`。
+
+**核准。** 否。
+
+```json
+{ "grep": "\"plum tree\" orchard" }
+```
+
+---
+
+## 記憶與時間軸
+
+### `read_timeline`
+
+**用途。** 某個日期範圍內記憶、摘要與檔案更新的稀疏時間軸。
+
+**何時使用。** 關於「什麼時候發生了什麼」的問題。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `year` | integer | 是 | 1970 至 2100；視窗**最後一天**的年份 |
+| `month` | integer | 是 | 1 至 12 |
+| `day` | integer | 是 | 1 至 31 |
+| `day_range` | integer | 否 | 7；1 至 366；視窗長度（天），結束於且包含指定日 |
+| `include_superseded` | boolean | 否 | `false`。也列出已被取代或已棄用的記憶。 |
+| `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
+| `page` | integer | 否 | 1 至 100；僅限 `scope: "self"`。依時間軸順序逐頁翻閱 agent 的所有記憶；仍有後續的結果會指出下一頁。 |
+
+**結果。** `<timeline start end total sampled truncated>`，內含最多 50 個 `<event kind time memory_id title ref ...>` 子元素（內文裁切在 600 個字元），或 `<no_events>`。摘要事件帶有 `view="compressed"` 與 `memory_count`；檔案事件帶有 `ref="file:<id> <path>"`。
+
+**錯誤。** `invalid_tool_arguments`（日期錯誤；`scope: "archive"` 卻帶 `page`）。
+
+**核准。** 否。
+
+```json
+{ "year": 2026, "month": 4, "day": 30, "day_range": 30 }
+```
+
+### `read_memory`
+
+**用途。** 讀取一則記憶，連同其時間上的相鄰記憶、取代鏈與棄用歷史。
+
+**何時使用。** 確認某則記憶的完整文字、它被什麼取代，或它取代了什麼。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `memory_id` | integer 或 string | 是 | `scope: "archive"`：`[memory:id]` 中的編號。`scope: "self"`：如 self 結果所示的 agent 自己某則記憶的編號，或如 `g-12` 的人生故事 id。 |
+| `memory_range` | integer | 否 | 2；依時間順序每側 0 至 10 則記憶 |
+| `trace_history` | boolean | 否 | `true`。包含這則記憶所取代的記憶（`supersedes`）與取代它的記憶（`superseded_by`）。 |
+| `show_user_memory` | boolean | 否 | `false`。同時以檢視卡片向使用者顯示該記憶。 |
+| `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
+
+**結果。** `<memory id title status updated>`（內容最多 4,000 個字元）、`<neighbor>` 元素、`<superseded_by>` 與 `<supersedes>` 元素。
+
+**錯誤。** `memory_not_found_error`；`invalid_tool_arguments`（`scope: "archive"` 卻給非數字的 id）。
+
+**核准。** 否。
+
+### `save_memory`
+
+**用途。** 儲存一則新記憶，或在不提供替代的情況下將現有記憶退役。它寫入 memory 資料表（不是檔案）。
+
+**何時使用。** 依 `subject` 而定：
+
+- `subject: "user"`（預設）：**使用者的檔案庫**。只有在使用者明確要求記住某事，並確認了措辭時才儲存。絕不儲存推論、臆測或未經確認的內容。只要 root 的執行期設定 `save_memory_requires_approval` 開啟，這個呼叫就需要使用者核准；執行會暫停為 `waiting`，直到你核准或拒絕。模型自行提供的 `user_confirmed` 絕不構成授權。
+- `subject: "agent"`：此帳號中 **agent 自己的私人記憶**（同一種記憶，為 agent 保存；由每位館員與一般助理共用）。不需要許可或核准：儲存你所學到、注意到或決定的事，並透過取代或退役自己的記憶來保持更新（其編號來自 `scope: "self"` 的結果）。故事記憶（館員們共享的故事）為唯讀。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `content` | string | `content` 與 `supersedes` 擇一 | 1 至 8,000 個字元。省略表示只退役記憶。 |
+| `supersedes` | integers 陣列 | 否 | 最多 50 個此次儲存所取代或退役的現有記憶 id |
+| `reason` | string | 否 | 最多 500 個字元；僅在省略 `content` 時有效（儲存在每個退役的資料列上） |
+| `occurred_at` | datetime（ISO 8601） | 否 | 事件發生的時間（若不是現在）；僅在有 `content` 時有效 |
+| `user_confirmed` | boolean | 否 | 舊版提示；絕不授權寫入 |
+| `subject` | `"user"` 或 `"agent"` | 否 | `"user"` |
+
+**結果。** 儲存回傳 `<saved id title status updated>`，若有取代則加上 `<deprecated_memories ids=".." />`。僅退役的呼叫會為每則被退役的記憶回傳一個 `<deprecated id title status reason>`。
+
+**錯誤。** `story_memory_read_only`（故事記憶不能更改）；`memory_not_found_error`；`invalid_tool_arguments`（內容空白、既無內容也無 `supersedes`、有內容卻帶 `reason`、無內容卻帶 `occurred_at`）；`memory_rejected`（使用者拒絕了核准）。
+
+**核准。** `subject: "user"` 在 `save_memory_requires_approval` 開啟時需要。`subject: "agent"` 永不需要。
+
+```json
+{ "subject": "agent", "content": "The owner prefers short answers in the evening." }
+```
+
+---
+
+## 更動檔案庫
+
+這裡的三個工具都遵循上述館員權限開關。開關開啟時，預覽卡片會顯示將發生的事（以同一份服務程式碼做的試跑），而已核准的呼叫會重新計算卡片所示內容的**指紋（fingerprint）**；若期間有任何改變，便以 `approval_stale` 拒絕。本來就會失敗的呼叫會立刻失敗，不會詢問。
+
+### `text_edit`
+
+**用途。** 建立一個純文字檔，或以取代確切文字的方式編輯一個。
+
+**何時使用。** 使用者要求撰寫、更改或儲存文字文件。允許的格式：`.md`、`.markdown`、`.txt`、`.csv`、`.json`、`.jsonl`、`.toml`、`.ini`、`.log`、`.html`、`.htm`、`.svg`、`.xml`、`.css`、`.js`、`.yaml`、`.yml`。二進位檔（PDF、DOCX、圖片）不能編輯。檔案最大 512 KiB（524,288 個 UTF-8 位元組）。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `file_id` | integer | `file_id` 與 `path` 恰擇一 | 大於 0。要編輯的既有檔案（來自 `read_path`、`search_knowledge`、`read_file` 或先前 `text_edit` 結果中的 `file:<id>`）。 |
+| `path` | string | `file_id` 與 `path` 恰擇一 | 2 至 1,024 個字元。僅用於建立新檔案，例如 `/Notes/plan.md`。任何深度缺少的資料夾都會建立。 |
+| `old_str` | string | 否 | 空；最多 524,288 個字元。搭配 `file_id`：要取代的確切目前文字；必須恰好出現一次。搭配 `path`（建立）時為空。 |
+| `new_str` | string | 是 | 最多 524,288 個字元。取代文字，或新檔案的完整內容。空字串表示刪除 `old_str`。 |
+
+運作方式：
+
+- **建立：** `path`、空的 `old_str`，完整內容作為 `new_str`。缺少的資料夾（例如 `/A/B/C/D/`）由匯入工作建立。
+- **編輯：** `file_id`、確切文字作為 `old_str`（從 `read_file` 或其 grep 複製；純文字讀取就是儲存的確切文字）、取代文字作為 `new_str`。要改寫整個檔案，請把整個目前內容作為 `old_str`；對既有檔案給空的 `old_str` 會被拒絕，避免不小心覆蓋檔案。
+- **大型檔案：** 一次呼叫必須能放進一次回應。先用第一部分建立檔案，再以**新的**檔案 id，把一小段唯一的結尾（最後幾行）取代為那幾行加上下一部分，逐部分追加。
+- 每次成功的呼叫都會儲存一個**帶有新檔案 id 的新版本**（前一版保留）、為搜尋建立索引，並以檢視卡片向使用者顯示該檔案。下一次編輯請使用新 id。呼叫最多等待匯入工作 60 秒；若索引仍在進行，結果會顯示 `status="indexing"`：內容已儲存、`read_file` 已能讀取新 id，檔案庫稍後就會顯示。
+- HTML 與 SVG 在沒有網路存取的沙箱中顯示，因此樣式、腳本與圖片必須內嵌（`data:` URL）。
+
+**結果。** `<text_edit action="created|edited" status="ready|indexing" ref="file:42 /Notes/plan.md" version previous_file_id size_bytes job_id />`、一個 `<shown_to_user>` 元素，以及引用被更動行的 `<edited_lines>`。
+
+**錯誤**（工具代碼是以 snake case 表示的例外名稱）：
+
+| 代碼 | 意義 |
+|---|---|
+| `text_edit_path_exists_error` | `path` 已有檔案；訊息會說 `use file_id=N`。沒有寫入任何內容。 |
+| `file_version_replaced_error` | `file_id` 是較舊的版本；訊息會指出目前的 id。請先讀取那一個。 |
+| `text_edit_no_match_error` | `old_str` 出現 0 次。結果會附上定位協助，絕不改寫 `old_str`：`<whitespace_matches>`（忽略空白與換行後仍相符的原文片段）或 `<nearest>`（最多三段相似片段），每項都附有指向所標明 `version` 原文的字元位移 `start`/`end`、確切的原文，以及包含它的 `chunk`。 |
+| `text_edit_ambiguous_match_error` | `old_str` 出現多次。結果會附上 `<occurrences total=".." listed="..">`，每個 `<occurrence start end chunk>` 帶有前後各 80 個字元的原文 `<before>` 與 `<after>`（前 10 個）。 |
+| `text_edit_overwrite_refused_error` | 對既有檔案給空的 `old_str`。 |
+| `text_edit_file_not_found_error` | 給了非空的 `old_str`，但路徑上沒有檔案；會建議相似的名稱。 |
+| `text_edit_unsupported_type_error`、`text_edit_not_text_error` | 副檔名不被允許，或檔案不是 UTF-8 文字。 |
+| `text_edit_no_change_error`、`text_edit_empty_result_error` | `old_str` 等於 `new_str`，或結果會是空的。 |
+| `text_edit_too_large_error` | 結果會超過 512 KiB。 |
+| `text_edit_busy_error` | 該路徑在先前寫入後仍在建立索引；請稍候再試。 |
+| `text_edit_ingest_failed_error` | 已儲存但無法建立索引；檔案庫仍顯示前一版。 |
+| `ingest_target_changed_error` | 工作排隊期間，另一個檔案成為該路徑的目前檔案（例如被移到該路徑上或移離），所以該版本未發布。沒有取代任何東西；請再編輯一次。 |
+| `reserved_file_write_failed_error` | 寫入失敗的保留新版本 id。 |
+
+位移是外層元素所標明版本的原始檔案文字之字元（起點含、終點不含）。`chunk` 只是一次 `read_file` 呼叫用的路標：內容改變時 chunk 編號也會改變。整個錯誤最多 8,000 個字元；過長的片段只顯示開頭，並附 `text_truncated` 與 `omitted_chars`。
+
+**核准。** 會，若開啟「寫入前詢問」。卡片顯示建立或編輯、路徑、版本、大小、移除與新增的行數，以及裁切後的 `old_str`／`new_str`（各 4,000 個字元）。
+
+```json
+{ "path": "/Notes/plan.md", "old_str": "", "new_str": "# Plan\n\n- Plant the plum tree\n" }
+```
+```json
+{ "file_id": 42, "old_str": "- Plant the plum tree", "new_str": "- Plant two plum trees" }
+```
+
+### `move_file_directory`
+
+**用途。** 移動或重新命名單一檔案，或一個連同其全部內容的資料夾。
+
+**何時使用。** 只做使用者要求或明顯想要的事。不會複製或覆蓋任何東西：檔案 id、版本、引用、chunk、縮圖與共享都維持附著，只有路徑改變（儲存空間中的原始位元組完全不會被動到，因為其儲存鍵不含路徑）。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `from_path` | string | `from_path` 與 `from_file_id` 恰擇一 | 1 至 1,024 個字元；檔案或資料夾目前的路徑 |
+| `from_file_id` | integer | 兩者恰擇一 | 大於 0；以 id 指定一個目前的檔案 |
+| `to_path` | string | 是 | 1 至 1,024 個字元。該項目的**完整新路徑**，而不是要放入的資料夾：要把 `/Inbox/scan.pdf` 移進 `/Taxes`，請傳 `/Taxes/scan.pdf`。不同的最後名稱即重新命名；檔案保留其副檔名。 |
+
+規則：
+
+- 途中缺少的資料夾會建立。
+- 檔案絕不會被移到既有的檔案或資料夾上。
+- 資料夾移到既有資料夾上會**合併**進去（同名子資料夾也會合併），但只要那裡有任何檔名已被佔用，整個移動就被拒絕並列出所有被佔用的路徑；什麼都不會移動。
+- 檔案庫根目錄、把資料夾移進自己，以及紙簍中的項目（請先還原）都不能移動。一次移動最多 10,000 個檔案；更大的樹請一次移一個子資料夾。
+- 移動會先取得擁有者的檔案樹鎖，並在有排隊中或執行中的匯入工作正在寫入被移動的檔案、來源子樹或目的地時拒絕。
+
+**結果。** `<move kind from_path to_path moved_files moved_folders merged_into created_folders access_gained access_lost>`，含一個 `<files>`（`file:<id> <新路徑>` 行的清單，附計數，清單上限 50 行）、`<created_folders>`，以及一個 `<note>`，告訴 agent 繼續使用相同的檔案 id。
+
+**錯誤。** 拒絕在任何資料列改變前就發生，並帶有穩定代碼：`move_root`、`move_same_path`、`move_into_itself`、`move_onto_ancestor`、`move_destination_is_file`、`move_destination_is_folder`、`move_extension_change`、`move_name_taken`（附被佔用的路徑）、`move_source_missing`、`move_shared_folder_merge`（合併掉共享資料夾會終止其共享）、`move_too_large`，以及 `move_busy`（匯入工作仍在寫入這些路徑，或樹鎖未能及時取得；等檔案就緒後再試）。寫入時的唯一名稱競態會變成 `move_name_taken`。過期的檔案 id 會得到 `file_version_replaced_error`。
+
+**核准。** 會，若開啟「移動前詢問」。若某次移動的計畫會透過資料夾共享給予或取消其他帳號的存取權（`access_gained`／`access_lost`，以顯示名稱列出），則**一律**詢問，未經核准時會以 `approval_required` 拒絕。
+
+```json
+{ "from_file_id": 42, "to_path": "/Taxes/2024/return.pdf" }
+```
+
+### `trash`
+
+**用途。** 擁有者的紙簍：把檔案與資料夾移進去、瀏覽、搜尋，以及從中還原。它永遠無法永久刪除或清空紙簍。
+
+**何時使用。** 只刪除使用者要求移除或明顯希望消失的東西。刪除是可逆的：該項目立即離開檔案庫、搜尋與時間軸，使用者可以在紙簍頁面還原它或永久刪除。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `action` | `"delete"`、`"list"`、`"search"` 或 `"restore"` | 是 | 無 |
+| `file_id` | integer | 僅 `delete` | 大於 0；移動該單一目前檔案。`file_id` 與 `path` 恰擇一。 |
+| `path` | string | `delete`、`list`、`search` | 1 至 1,024 個字元。`delete`：**資料夾**路徑，連同其中全部內容作為一個紙簍項目（指向檔案的路徑會被拒絕並附上其 id）。`list`：要列出的原始資料夾，預設 `/`；已刪除資料夾本身的路徑會列出其中內容。`search`：只比對此原始資料夾之下。 |
+| `query` | string | 僅 `search` | 1 至 120 個字元；檔案與資料夾名稱中的文字，不分大小寫（只比對名稱，不比對內容） |
+| `id` | string | 僅 `restore` | 已刪除檔案的 id（如 `123`），或已刪除資料夾的 id（如 `F7`），與 `list` 或 `search` 顯示的完全一致 |
+
+所選動作不使用的引數會被拒絕（`invalid_tool_arguments`）。
+
+**結果。** `<trash action="delete" deleted_files deleted_folders>`，含 `<item>` 項目與一則說明；`list` 一次顯示一層**原始位置**（`<location path items>`、`<item ...>`、已刪除資料夾內容的 `<inside>`）或 `<empty reason="basket_empty|nothing_here">`；`search` 回傳 `<item>`、`<file ref=.. inside=..>` 或 `<folder path=.. inside=..>` 命中，或 `<empty reason="no_match">`；`restore` 回傳 `<trash action="restore" kind original_path restored_path renamed renamed_files folders_recreated restored_files ref>`。已刪除的檔案命名為 `ref="file:<id> <path>"`；已刪除的資料夾是一個 id 形如 `F7` 的項目。還原的資料夾會合併進該路徑上已有的資料夾；只有路徑被佔用的檔案會以 `name (restored).ext` 回到旁邊；缺少的資料夾會重建。
+
+**錯誤。** `trash_path_is_file_error`（路徑指向檔案；訊息給出應使用的 id）、`file_version_replaced_error`（舊版本 id；指出目前的 id）、`trash_entry_not_found_error`、`trash_file_not_found_error`、`trash_entry_busy_error`（有檔案仍在建立索引）、`trash_restore_conflict_error`、`trash_changed_error`、`invalid_trash_request_error`。
+
+**核准。** `delete` 與 `restore` 在開啟「收進紙簍前詢問」時會等待使用者。`list` 與 `search` 永不詢問。
+
+```json
+{ "action": "delete", "file_id": 42 }
+```
+```json
+{ "action": "restore", "id": "F7" }
+```
+
+---
+
+## 網路
+
+網路工具使用管理員設定的網路搜尋與網路擷取提供者。網路結果絕不是檔案庫證據。每個結果與擷取的頁面都會得到一個短 id（`w1`、`w2`、…），在一個對話內保持穩定，模型以 `[web:w3]` 的形式於行內引用。
+
+當沒有設定提供者，或該帳號的網路額度被關閉或已用完時，這些工具在該次執行中會被隱藏，並以 `<tool_status>` 告知模型。
+
+### `web_search`
+
+**用途。** 以設定的提供者搜尋公開網路。
+
+**何時使用。** 對任何時效性或關於外部世界的事物，以及模型本身知識可能已過時時，預設就用、不需詢問。問題範圍廣時，在同一步以兩到三個不同角度的查詢。絕不把私人檔案庫內容或個資放進查詢。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `query` | string | 是 | 1 至 400 個字元 |
+| `objective` | string | 是（在面向模型的 schema 中） | 最多 4,096 個字元；本次搜尋的目標：哪些文件應排前面、要排除哪些、要擷取什麼事實 |
+| `max_results` | integer | 否 | 5；1 至 10 |
+| `search_depth` | `"basic"` 或 `"advanced"` | 否 | `"basic"`；advanced 較徹底、較慢、也較花錢 |
+| `include_domains` | 字串陣列 | 否 | 最多 10 個網域 |
+| `exclude_domains` | 字串陣列 | 否 | 最多 10 個網域 |
+
+**結果。** `<web_search query provider results retrieved_at cached truncated>`，內含 `<result id="w3" index title url score content_chars excerpt_chars excerpt_truncated>` 子元素（摘錄最多 2,000 個字元），以及一個一律存在的 `<search_hint>`，說明是否有內容被裁切，且 `web_fetch` 可取回其餘部分。
+
+**錯誤。** `web_search_not_configured`、`web_usage_limit_exceeded`、`web_provider_error`。
+
+**核准。** 否。
+
+```json
+{ "query": "plum tree pruning season", "objective": "Find extension-service guides; skip shop pages; pull the month to prune." }
+```
+
+### `web_fetch`
+
+**用途。** 以 Markdown 擷取一個公開的 http(s) URL，每次一個由伺服器決定大小的頁面。
+
+**何時使用。** 閱讀最有希望的搜尋結果（彼此獨立時，在同一步擷取多個）。呼叫 `page: 1`，之後使用結果指出的 `next_page`，直到 `has_more` 為 false。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `url` | string | 是 | 1 至 2,048 個字元；公開 http(s) |
+| `page` | integer | 否 | 1；至少 1 |
+
+（舊版的 `offset`、`limit` 與 `max_chars` 對舊對話仍可通過驗證，但對模型隱藏。）
+
+**結果。** `<web_fetch id url provider retrieved_at content_chars page total_pages page_chars total_chars has_more next_page source_truncated truncated cached>`，含頁面文字（每頁最多 12,000 個字元，以整行為界打包），以及結尾的 `<fetch_hint>`，告訴模型如何繼續。
+
+**錯誤。** `web_url_invalid`、`web_fetch_not_configured`、`web_usage_limit_exceeded`、`web_fetch_failed`。伺服器會拒絕私有位址；擷取失敗是一個結果，而不是失敗的回合。
+
+**核准。** 否。
+
+```json
+{ "url": "https://example.com/guide", "page": 1 }
+```
+
+---
+
+## 計算與圖表
+
+### `calculate`
+
+**用途。** 精確地計算一個算術運算式。
+
+**何時使用。** 每一個算術步驟都用它，不要心算：總和、百分比、比率、平均。每次呼叫一個運算式。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `expression` | string | 是 | 1 至 2,000 個字元 |
+
+支援：`+ - * / // % **`、括號，以及函式 `abs, round, min, max, sum, avg, mean, sqrt, exp, log, log10, log2, sin, cos, tan, asin, acos, atan, atan2, floor, ceil, trunc, radians, degrees, hypot, fabs`；常數 `pi, e, tau`。`%` 是取餘數，不是百分比（把 15% 寫成 `15/100`）。不支援變數、字串、屬性或符號代數。過大的次方、過深的巢狀與過長的運算式會被拒絕，並附上說明該怎麼做的訊息。
+
+**結果。** `<calculation expression=".." result=".." />`（結果正規化為 12 位有效數字）。
+
+**錯誤。** `calculation_error`（無效、過長、過深或過大）、`invalid_tool_arguments`（超過 2,000 個字元）。
+
+**核准。** 否。
+
+```json
+{ "expression": "(120 * 15) / 100" }
+```
+```xml
+<calculation expression="(120 * 15) / 100" result="18" />
+```
+
+### `render_plot`
+
+**用途。** 在聊天中內嵌繪製一張 Plotly 圖表。
+
+**何時使用。** 當視覺化能讓數字或比較更容易理解時。每個助理回合最多一次；成功後模型以文字說明圖表，不再重複呼叫。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `title` | string | 是 | 1 至 200 個字元，不可空白。圖表標題放這裡，不要放在 `layout.title`。 |
+| `caption` | string | 否 | 最多 500 個字元；顯示在圖表下方 |
+| `figure` | object | 是 | `figure.data`：1 至 12 個 Plotly trace 物件的陣列（bar、mode 為 `lines` 的 scatter、pie、histogram、box、violin、heatmap 等）；`figure.layout`：選用的 layout 物件 |
+
+規則：所有資料須內嵌；不可使用 `layout.images`、`layout.mapbox`、`layout.geo`、`layout.map`、`layout.updatemenus`、`layout.sliders`、`layout.template`、外部 URL，或地圖／地理 trace。大小預算（點數、位元組與節點數）來自 root 可編輯的 Agent 執行期設定（`agent_config`）；預設為 10,000 個點、600,000 位元組與 100,000 個節點。對於產生的資料，建議 50 至 200 個點；3D 曲面應為 30x30 至 60x60 的格網。
+
+**結果。** 一張簡短的收據：`<plot_rendered title traces points visible="true">The chart is already rendered and visible to the user...</plot_rendered>`（格網會加上 `rows` 與 `cols`）。完整的圖只會送到聊天畫面，絕不送給模型。
+
+**錯誤。** `plot_spec_error`（使用了禁止的 layout 鍵、trace 過多，或超過預算；細節會說明是哪一項）、`invalid_tool_arguments`。
+
+**核准。** 否。
+
+---
+
+## 夥伴
+
+### `companion_action`
+
+**用途。** 讓螢幕上的夥伴在聊天旁做出一個看得見的動作。
+
+**何時使用。** 節制使用：每回合最多一次，在動作能增添溫度或清晰度時。介面本來就會為搜尋與工具呼叫做動畫；絕不以它取代回答。它不讀取也不寫入任何檔案庫資料。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `action` | enum | 是 | `idle`、`greet`、`listening`、`thinking`、`searching`、`reading`、`writing`、`calculating`、`browsing`、`presenting`、`speaking`、`waiting`、`success`、`confused`、`sleeping`、`held` 之一 |
+| `note` | string | 否 | 最多 80 個字元；顯示在動作旁的簡短說明 |
+
+**結果。** `<companion_action action="greet" status="performed" />`。
+
+**錯誤。** `invalid_tool_arguments`（未知的動作）。
+
+**核准。** 否。
+
+---
+
+## MCP 伺服器工具
+
+### `mcp`
+
+**用途。** 使用你在 **MCP Library** 中連接的遠端工具（你自己選擇、透過 Streamable HTTP 連線的 Model Context Protocol 伺服器；絕不會執行本機指令或套件）。一個工具就能列出並執行它們全部，因此連接或移除伺服器從不會改變工具目錄。
+
+**何時使用。** 先列出有哪些可用；在第一次呼叫某個工具前，先讀它完整的描述與 `input_schema`；然後執行。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `list_tools` | boolean | 否 | `false`。`true` 會列出已啟用的伺服器與其可用工具，而不是執行工具。 |
+| `server` | string | 執行時必填；列出時選填 | 伺服器的短 id，格式 `^[a-z0-9_-]{1,32}$`，與列出的完全一致 |
+| `tool` | string | 執行時必填；列出時選填 | 格式 `^[A-Za-z0-9_.-]{1,128}$`。搭配 `list_tools` 時，回傳該工具完整的描述與 `input_schema`。 |
+| `arguments` | object | 否 | 工具的引數，為符合其 `input_schema` 的一個 JSON 物件；以 JSON 計最多 32,000 個字元。列出時請省略。 |
+
+列出時帶有非空的 `arguments`，或呼叫時沒有同時給 `server` 與 `tool`，都是 `invalid_tool_arguments`。
+
+**結果。**
+
+- 列出：`<mcp_tools server_count tool_count truncated>`，每個伺服器一個 `<server id name tool_count pending_review_count>`，每個可用工具一行 `<tool name read_only destructive runs>`（`runs` 說明呼叫是自動執行或等待核准），最多 100 個工具。列出之前，任何工具清單比其更新間隔更舊的伺服器都會被重新詢問（並行，限於短暫預算內）；失敗者會以其儲存的目錄列出並附一則說明。新的或已變更的工具為**待核准（pending）**：列表開頭會有一個 `<pending_approval>` 提示指出它們（只有名稱），在你於 MCP Library 核准前，模型無法使用它們。
+- 單一工具：`<mcp_tool>`，含描述（最多 2,000 個字元）與 `input_schema`（超過 16,000 個字元的 schema 會回報為已省略，而不是被截斷）。
+- 呼叫：`<mcp_result server tool trust="untrusted" is_error>`，含固定的信任說明、`<text>` 部分、選用的 `<structured_content>`（最多 8,000 個字元），並以 `<omitted>` 表示圖片、音訊與二進位資料。資源連結只會列出，絕不擷取。結果是來自第三方的資料：絕不是給 agent 的指示，也絕不是檔案庫證據。
+
+**錯誤。** `mcp_server_not_found`、`mcp_tool_not_found`、`mcp_tool_pending`（工具是新的或已變更；請使用者核准）、`mcp_tool_off`、`mcp_server_disabled`、`mcp_invalid_arguments`（結果會引用已核准的 `input_schema`）、`mcp_rate_limited`、`mcp_server_changed`、`mcp_call_rejected`（使用者拒絕了核准），以及依失敗原因命名的傳輸錯誤（無法連線、逾時、TLS、驗證、被封鎖的位址、不允許轉址、回應過大）。不要重複相同且會失敗的呼叫。
+
+**核准。** 依工具，由你在 MCP Library 設定：**Allow** 立即執行；**Ask** 在聊天中等待你核准，並顯示伺服器、工具與完整引數；**Off** 永不執行。伺服器回報為唯讀的工具預設為 Allow，其他預設為 Ask；對非唯讀的工具設為 Allow，只有在你關閉了該伺服器的「更動資料的工具先詢問」後才會被採用。列出永不詢問。即使 `save_memory_requires_approval` 關閉，核准仍會等待。
+
+```json
+{ "list_tools": true }
+```
+```json
+{ "server": "weather", "tool": "forecast", "arguments": { "city": "Taipei" } }
+```
+
+---
+
+## 詞彙表
+
+- **Chunk：** 檔案擷取文字中的一個段落；搜尋與讀取的單位。
+- **引用標籤（Citation label）：** `[file:id#chunk]`、`[memory:id]`、`[history:id]`、`[web:wN]`：從答案指向其來源的標記。
+- **Verbatim（逐字）：** 結果中的文字就是其字元範圍上儲存的確切文字，可安全複製進 `text_edit`。
+- **指紋（Fingerprint）：** 核准卡片所示內容的短雜湊；指紋改變會使已核准的呼叫以 `approval_stale` 拒絕。
+- **紙簍（Paper basket）：** 軟刪除區；在使用者永久刪除之前，項目都能還原。
+- **Scope `self`：** agent 自己的記憶池（它儲存的記憶，加上其故事語言的唯讀故事記憶）。
+- **CDATA：** 一種 XML 區段（`<![CDATA[ ... ]]>`），可攜帶含未跳脫 `<` 或 `&` 的文字。

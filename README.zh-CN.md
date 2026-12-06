@@ -170,7 +170,14 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 | [部署](docs/zh-CN/deployment.md) | 一步步安装、家庭网络、Cloudflare Tunnel、存储、更新 |
 | [配置](docs/zh-CN/configuration.md) | 提供商、每个账号的模型、Agent 与摄取设置 |
 | [功能详解](docs/zh-CN/features.md) | 文件库、记忆、对话、已保存的问题、账号 |
-| [系统架构](docs/zh-CN/architecture.md) | 技术栈、检索如何工作、数据模型 |
+| [系统架构](docs/zh-CN/architecture.md) | 整体面貌、组件、安全模型，以及深入文档的导览 |
+| [数据模型](docs/zh-CN/data-model.md) | 每个数据表与谁能读取 |
+| [分块与检索](docs/zh-CN/chunks-and-retrieval.md) | 文本如何变成可搜索的段落，以及搜索如何排名 |
+| [记忆与上下文](docs/zh-CN/memory-and-context.md) | 记忆、摘要、时间线，以及代理如何保留上下文 |
+| [存储](docs/zh-CN/storage.md) | 文件存放的位置、版本、纸篮、清理、共享 |
+| [代理](docs/zh-CN/agent.md) | 运行循环、审批与图书馆员权限 |
+| [代理工具](docs/zh-CN/agent-tools.md) | 每个代理工具的参数、结果与错误 |
+| [后台工作](docs/zh-CN/background-work.md) | 摄取任务、worker 与每个后台循环 |
 | [安全与隐私](docs/zh-CN/security.md) | 账号隔离、密钥、伙伴故事的例外 |
 | [开发](docs/zh-CN/development.md) | 本地环境、检查、项目结构 |
 | [图书馆员的世界](backend/app/module/companion/lore/zh-CN/world.md) | 伙伴背后的世界观 |

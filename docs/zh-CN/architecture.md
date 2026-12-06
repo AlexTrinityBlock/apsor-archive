@@ -2,131 +2,142 @@
 
 [English](../architecture.md) · [繁體中文](../zh-TW/architecture.md) · **简体中文**
 
+## Apsor Archive 是什么
+
+Apsor Archive 是为家庭或小型团队打造的私人记忆之家。你放入文件（照片、PDF、笔记、电子表格）并写下记忆。系统会读取它们、切成小段可搜索的段落，让你用日常语言搜索或提问。AI 图书馆员会根据你自己的资料回答，并指出用了哪些段落。它运行在你掌控的机器上，每个账号都有自己的私人档案，设计上没有任何隐藏之处：[延伸阅读](#延伸阅读)中链接的文档会说明每个数据表、任务与工具。
+
+本页是整套系统的前门：展示整体面貌，追踪一次请求与一次上传在系统中的流程，说明各组件及其职责，介绍代码的组织方式，并简述安全模型。每个更深入的主题都有各自的文档。
+
+## 整体面貌
+
+```text
+ 浏览器（React 单页应用）
+        │  HTTPS
+        ▼
+ Cloudflare Tunnel ──▶ Caddy（反向代理）        （家庭网络：浏览器 ──▶ Caddy／端口 8080）
+                          │
+                          ▼
+              ┌──────────────────────┐        ┌────────────────────────┐
+              │ api  (FastAPI)       │        │ worker                 │
+              │  /api/v1  + SPA      │        │  摄取任务、补填循环、
+              │  代理运行、搜索      │        │  清理、历史索引器
+              └─┬──────┬──────┬────┬─┘        └─┬──────┬──────┬────┬───┘
+                │      │      │    │            │      │      │    │
+                ▼      ▼      ▼    ▼            ▼      ▼      ▼    ▼
+         PostgreSQL  Valkey  RabbitMQ  对象存储     （两个进程共用这四者）
+         （事实来源、 （缓存、  （唤醒    （原始字节：
+          RLS、        进度总线） 提示）  RustFS / R2 / S3 / 本地磁盘）
+          pgvector）
+
+   api 与 worker ──▶ AI 提供商（聊天、嵌入、网络搜索／抓取、MCP 服务器）
+```
+
+- **PostgreSQL 是事实来源。** 账号、元数据、提取的文本、向量、记忆、对话与可持久化的任务队列都在这里。
+- **Valkey 是可丢弃的。** 它负责缓存并传递进度事件；丢失它不会失去任何永久数据。
+- **RabbitMQ 只是提醒。** 它让 worker 快速醒来；唯一的任务账本是 PostgreSQL 中的任务表，所以消息丢失也无妨。
+- **对象存储存放原始字节**，绝不放在 PostgreSQL。
+- **worker 是独立的进程**，负责耗时的工作，让请求保持快速。
+
+详情：[存储](./storage.md)与[后台工作](./background-work.md)。
+
+## 一次请求：提出问题
+
+1. 浏览器带着会话 cookie，把问题发到 `/api/v1`。
+2. 认证依赖项查询 cookie（`user_session` 中只存令牌的 SHA-256 哈希），找出账号及其角色。
+3. 请求以不可登录的 `apsor_app` 角色开启数据库事务，并为该事务设置 `app.user_id` / `app.user_role`。从此刻起，PostgreSQL 本身只会显示调用者自己的数据行。
+4. 路由器校验输入并调用服务。服务决定该做什么，并调用仓库执行 SQL。
+5. 对于代理问题，API 会启动一次**代理运行**：保存问题，然后在账号的聊天模型与工具（搜索档案、读取文件、保存记忆……）之间循环。搜索结合关键字与向量匹配。运行过程不会在整个生命周期中持有请求范围的数据库会话。事件会实时流式返回浏览器。
+6. 回答会引用段落（`[file:id#chunk]`），并保存在对话记录中。
+
+请见[代理](./agent.md)与[分块与检索](./chunks-and-retrieval.md)。
+
+## 一次上传：添加文件
+
+1. 浏览器把文件 POST 到 `POST /api/v1/files/async`。内容以 1 MiB 为单位读取，并在流式传输期间执行上传上限。
+2. API 以不透明的键（`users/{user_id}/files/{2 hex}/{32 hex}{ext}`；可见的文件库路径不在键中）把字节写入对象存储，并在 PostgreSQL 创建一条可持久化的 `file_ingest_job` 数据行。接着向 RabbitMQ 发出唤醒提示并立即返回。
+3. **worker** 领取任务（特权维护会话可以跨账号领取任务，之后切换到任务所有者的上下文），提取文本（PDF、DOCX、PPTX、电子表格、带视觉识别的图片等），切成分块，可选择请辅助模型为每个分块写一段简短上下文，计算嵌入，并写入 `chunk` 与 `chunk_ngram` 数据行。
+4. 只有在任务发布时，新的文件版本才会成为当前版本。进度通过 Valkey 事件显示在浏览器中。
+5. 若出错（例如嵌入提供商额度用完），文本与关键字索引仍会保存，向量稍后由补填循环补上。
+
+请见[存储](./storage.md)、[后台工作](./background-work.md)与[分块与检索](./chunks-and-retrieval.md)。
+
 ## 技术栈
 
-| 层 | 选择 |
+| 层次 | 选择 |
 |---|---|
 | API | Python 3.13、FastAPI、SQLAlchemy 2 async、Alembic、psycopg 3 |
 | 存储 | PostgreSQL 17 搭配 pgvector（`vector`/`halfvec` 嵌入，不使用近似索引），并以 `pg_trgm` 进行路径模糊搜索；原始字节位于 RustFS（默认）、Cloudflare R2、任何 S3 兼容存储桶或本地磁盘 |
-| 缓存 | Valkey / Redis 兼容，带内存回退 |
-| 检索 | CJK 二元组 + 拉丁词元 n-gram、BM25、精确的 pgvector 余弦召回（带符号哈希或托管的嵌入模型）、RRF |
+| 缓存 | Valkey／兼容 Redis，附内存内回退 |
+| 队列提示 | RabbitMQ（`apsor.ingest`），可选 |
+| 检索 | CJK 双字组 + 拉丁词元 n-gram、BM25、精确的 pgvector 余弦召回（带符号哈希或托管的嵌入模型）、RRF |
 | AI | DeepSeek `deepseek-flash`、Anthropic Claude，或任何 OpenAI 兼容的聊天端点 |
 | 前端 | React 19、TypeScript、Vite、React Router、React Query、Orval |
-| 部署 | Docker Compose（Caddy + Cloudflare Tunnel），或使用 `uv` 的裸机 |
+| 部署 | 搭配 Caddy 与 Cloudflare Tunnel 的 Docker Compose，或端口 8080 的家庭网络模式 |
 
-## 检索如何工作
+## 组件与各自的职责
 
-1. **规范化**：使用 NFKC 并转为小写。标点变成空白。
-2. **索引** 重叠的 CJK 二元组、拉丁词和拉丁三元组。每个分块存储
-   一个唯一的 n-gram 列表及其词频。
-3. **BM25** 对候选打分（`k1=1.2`、`b=0.75`）。像
-   `automobile ford` 这样的并集查询会自然偏向同时包含两个词的分块。
-4. **向量召回** 会把查询向量与已存储的分块向量比对；这些向量以 pgvector 存放在
-   PostgreSQL 中，召回是在数据库内的精确扫描，不使用近似索引。默认的嵌入器是
-   离线、384 维的带符号特征哈希模型，不需要密钥。托管的 OpenAI 兼容模型，例如
-   `text-embedding-3-small`（1536 维），能提供语义召回，因此搜索 `car` 也会找到
-   `automobile`。如果你有 API 密钥，在家使用时推荐选择托管模型；哈希则是不需要
-   密钥的选项。请见[我需要嵌入模型密钥吗？](#我需要嵌入模型密钥吗)。
-5. **融合**：使用倒数排名融合。每种档案来源类型保留自己的顶部
-   `result_number`，因此摘要不会被文件分块挤掉。
-6. **去重**：按分块 id 去重，然后填充文件、记忆或摘要行。
-7. **对话历史**：走另一条扁平索引通道。每条超过 256 字符的用户或 assistant
-   消息会被切成 256 字符、32 字符重叠（步幅 224）的窗口。查询嵌入按余弦
-   相似度取前 128 个窗口；BM25 为每个召回的窗口评分；倒数排名融合会重新排序
-   并集，并保留前 15 名。无论档案历史开关如何，历史窗口始终纳入。每个命中都
-   带有稳定的 `agent_entry` id，Agent 会用 `history_message` 展开它。
-   `pi.compaction` 条目中由模型撰写的 `<summary>`（助手自己的交接笔记）也会切成窗口放进同一条通道，
-   并标记为压缩摘要及其覆盖的条目范围。若该显示摘要被缩短，完整摘要会以
-   `pi.full-summary` 分段保存在同一个对话中，每一段以自己的 id 切成窗口放进
-   这条通道，并标记其位置与前后分段的 id。已删除的对话会被标记为非当前，并从
-   这条通道消失。
+| 组件 | 负责 |
+|---|---|
+| `frontend/` SPA | 英文、繁体中文与简体中文界面；通过 React Query 与由 `frontend/openapi.json` 生成并提交的 Orval 客户端处理服务器状态。在 Docker 镜像内编译。 |
+| `api`（`backend/app/main.py`） | 认证、账号、`/api/v1` 路由、SPA 回退（API 路由优先）、文件与记忆写入、搜索、持久化代理、设置。 |
+| `worker`（`apsor-archive worker`、`backend/app/worker.py`） | 可持久化摄取任务的默认处理者，另外运行嵌入、缩略图、分块范围、索引重建、存储清理、对话附件清理、历史索引器与伙伴生平故事等循环。`APSOR_INGEST_WORKER_ENABLED=true` 会在 API 内运行相同的循环，供单进程开发使用。 |
+| PostgreSQL | 每一项持久的事实、行级安全、向量、任务队列。 |
+| Valkey | 缓存、进度事件、SVG 渲染缓存。可丢弃。 |
+| RabbitMQ | 低延迟的任务唤醒。绝不是第二本账本。 |
+| 对象存储 | 原始字节与对话附件。 |
+| Caddy + Cloudflare Tunnel | 终止 TLS 的入口，无需开放端口；Caddy 代理到 `api`。 |
 
-如果向量召回不可用，搜索仍然返回 BM25 结果。嵌入失败绝不会丢失段落：
-当提供方额度用完（例如 OpenAI 的 `insufficient_quota`）、拒绝密钥、无法连接，
-或账号的嵌入用量额度已用完时，每一条摄取路径（持久化 worker 任务、同步文本、
-Markdown 编辑、记忆、摘要和对话历史）仍会保存分块的文本和 n-gram，让关键词
-搜索立即能找到，并把向量标为*待补*（`embedding IS NULL`）。专用 worker 的
-`EmbeddingBackfill` 循环（`APSOR_EMBEDDING_BACKFILL_ENABLED`，默认开启）会自动
-补上待补的向量：
+两个进程都在 `backend/app/bootstrap.py` 中创建共用资源（数据库、缓存、进度总线、存储、密钥加密器、AI 运行时），并通过 `app.state` 提供。
 
-- 提供方错误（计费、额度、认证、速率限制、服务中断）会让循环以指数退避暂停，
-  最长 30 分钟，而且不会算到段落头上。退避结束后会自动恢复；嵌入提供方配置
-  变更时，或 root 在充值后于系统通知按下**立即重试**时，会立即恢复。
-- 嵌入用量额度已用完的账号会先跳过，直到 root 提高额度或周期重置；补嵌入
-  和其他嵌入一样会记录用量。
-- 被提供方以输入错误拒绝的段落（HTTP 400/413/422）会单独重试，最多五次，
-  之后只保留关键词搜索。
+## 代码布局：垂直切片
 
-root 可以在系统通知中看到待补数量、worker 状态和下次重试时间
-（`GET /api/v1/system/embedding-backfill`；`POST
-/api/v1/system/embedding-backfill/retry`）。只有在持久化任务进行中，提供方
-重新加载后会改变模型或维度时，该任务才会失败，避免同一个文件混用两种向量空间。
+后端代码按功能分组，而不是按技术层次。`backend/app/module/` 下的每个切片（`knowledge`、`agent`、`auth`、`companion`、`mcp`、`prompt`、`web_research`）都有相同的文件夹：`router`、`schema`、`service`、`repository`、`model`、`domain`、`protocol`、`exception`，以及 `dependencies.py`。
+
+```text
+请求 ─▶ router ─▶ service ─▶ repository ─▶ PostgreSQL
+        (HTTP)    (规则)      (SQL)
+                   │
+                   └─▶ domain（纯函数）／ protocols（适配器）
+```
+
+- **router** 只处理 HTTP。**service** 持有规则，绝不导入 FastAPI。**repository** 负责 SQL。**domain** 模块是纯逻辑。
+- 每个切片自行组装自己的依赖项。跨切片的接线只发生在 `dependencies.py`（以及入口层的 `bootstrap.py`）。
+- `backend/app/infrastructure/` 放适配器（数据库会话、缓存、文件、队列、AI 提供商、安全、MCP 客户端）；`backend/app/shared/` 放小型纯辅助函数。
+- `uv run lint-imports` 会强制执行 `backend/pyproject.toml` 中的契约：服务、领域、协议与仓库不导入 Web 框架；领域是纯的；服务通过协议访问持久层与适配器；任何切片都不会深入另一个切片的内部。前端则由 `bun run check:boundaries` 强制执行工作区边界。
+
+完整的项目结构与检查项目请见[开发](./development.md)。
+
+## 安全模型简述
+
+简单来说：一个 root 账号管理人员与全局设置，每个账号都有自己的私人档案，而数据库本身会拒绝把一个账号的数据行显示给另一个账号。
+
+- **一个 root，多个账号。** 只存在一个 `root` 账号（由部分唯一索引强制）；其他人都是普通 `user`。root 管理账号与全局运行设置，但**不是**数据超级用户，无法通过普通 API 查询读取其他账号的档案。
+- **会话。** 密码以 Argon2 哈希。会话令牌只以 SHA-256 哈希存在 `user_session`；cookie 为 HttpOnly、SameSite=Lax，并在 HTTPS 后方设为 Secure。
+- **行级安全（RLS）作为后盾。** 每个私有数据行都带有 `user_id`，复合 `(id, user_id)` 外键让关联留在同一个账号内，`apsor_app` 角色上强制的 RLS 即使在服务忘了加过滤时，也会拒绝跨账号读写。认证数据表不在 RLS 内（登录发生在用户存在之前）；全局配置数据表为所有人可读、root 可写。请见[数据模型](./data-model.md)。
+- **加密的提供商密钥。** 保存在数据库中的 API 密钥会加密存放（Fernet），绝不记录、绝不以明文返回，也绝不放进 URL。R2 凭据以只读方式挂载，不会成为环境变量。
+- **受信任的恢复。** root 可以重置密码，也可以明确地模拟某个账号。模拟是可见的，使用有标记的目标会话，结束时需要 root 密码。请把 root 视为最高信任的凭据；RLS 不是对抗恶意 root 的保护。
+- **狭窄且有文档记载的例外。** 与指名账号只读共享单个文件或文件夹子树（`file_share`，只在“与我共享”服务内读取）；图书馆员的全局故事记忆（每个已登录账号可读，只有 root 可写）；带有加密静态标头的每账号 MCP 服务器；伙伴管理（root 可看伙伴数据表，并有访问记录，绝不包含档案数据表）；以及存储清理（root 只看到每账号的计数）。其他档案数据表都没有共享或管理策略。
+- **AI 端点是每账号指派。** 账号被指派 AI 端点（`chat_provider_config` 的数据行）；模型、推理强度与密钥都在端点上，由 root 全局管理。
+
+完整模型与威胁说明请见[安全与隐私](./security.md)。
+
+## 语言政策
+
+英语为规范版本：代码、注释、文档、提交信息与 pull request 都以英语编写。界面与每份文档都提供完整的繁体中文（zh-TW）与简体中文（zh-CN）翻译，并与英文源一起更新。用户的档案内容、文件名、引用与模型输出绝不翻译。
+
+## 检索简述
+
+搜索以三个步骤找出段落。文本经规范化后，以 CJK 双字组与拉丁单词建立索引，供 **BM25** 关键字评分使用（BM25 依段落的词与查询的吻合程度排序）。每个分块也有一个以 pgvector 存在 PostgreSQL 的嵌入向量，召回是在数据库内的精确扫描（不使用近似索引）。最后，**倒数排名融合**（RRF）合并关键字与向量的排名，每种来源各自保留一份前段名单，让摘要不会被文件分块挤掉。另一条通道以 256 字符窗口搜索对话历史。若向量召回不可用，仍会返回 BM25 结果；嵌入失败绝不会丢失段落：其文本与 n-gram 会立即保存，向量稍后由 worker 的 `EmbeddingBackfill` 循环补上。详情：[分块与检索](./chunks-and-retrieval.md)。
 
 ### 文件片段的上下文检索
 
-从文档中段切出的片段，常常缺少说明它在讲什么的词语。上下文检索（contextual
-retrieval）**只针对文件片段**解决这个问题：
-
-1. 切分片段后，持久化 worker 会请账户的**辅助**聊天模型（与撰写标题、摘要
-   相同的分配；没有全局或环境变量的回退）为每个片段生成一段简短上下文。提示词
-   包含文件路径、最多前两个片段、片段本身，以及最多后两个片段。只有一个片段
-   的文件则改为整份文档的简短摘要。上下文用来定位片段（哪份文档、哪个章节、
-   “它”指的是谁或什么、日期），而不是复述片段内容，并以文档本身的语言撰写。
-2. 每次请求的输出上限为 **100 个 token**，并要求一到三句话。OpenAI 兼容端点
-   会以关闭推理的方式调用；Anthropic 端点使用最低的推理强度（`low`）。被上限
-   截断的回复会修剪到最后一个完整句子。提示词把固定指示和文件路径放在最前面，
-   让支持前缀缓存的提供方能在同一文件的多个片段之间复用。
-3. 上下文存放在 `chunk.context`；`chunk.content` 永远不会改变，因此显示、引用、
-   `read_file` 和 grep 看到的都是原始文本。嵌入、BM25 n-gram 和 BM25 文档长度
-   都以 `context + "\n\n" + content` 构建，所以向量和关键词搜索都能匹配到只出现
-   在上下文中的词语。嵌入补齐和嵌入重建索引也使用同样的组合文本。
-4. 调用以 worker 内所有任务共享的有限并发数执行，并以指数退避重试。若账户没有
-   分配辅助模型、聊天额度已用尽、文件片段数超过上限，或调用仍然失败，该片段会
-   保持 `context IS NULL`，并和以前完全一样以纯文本嵌入。生成上下文永远不会让
-   摄取失败。用量会计入账户的聊天 token 额度。
-5. 进度会在嵌入之前以 `chunking` 状态显示为“Contextualizing chunks n/total”
-   （60–80 %）。
-
-请求路径的写入（粘贴的文本、Markdown 编辑、复制）不会调用模型，因此不含上下文。
-已有片段不会在读取或部署时被改写。若要补上缺少的上下文，请运行
-[配置](./configuration.md#上下文检索) 中说明的显式命令。
-
-**成本。** 每个片段是一次请求，输入大约是片段本身加上最多四个相邻片段（约为
-片段大小的五倍，再加上约 250 个 token 的指示），输出最多 100 个 token。以默认
-256 个词元的段落来说，每个片段约 1,500 个输入 token；由于段落小、调用次数
-多很多，一个文件的输入 token 仍大约是其长度的五倍。worker 也会相应变慢；这是
-有意的取舍。
+从文档中段切出的分块，常缺少点明主题的词。仅针对文件分块，worker 可以请账号的辅助聊天模型为每个分块写一段简短上下文（输出最多 100 个 token），并存入 `chunk.context`。原始的 `chunk.content` 绝不改变；嵌入与关键字索引由上下文加内容构建。它绝不会让摄取失败。完整说明请见[分块与检索](./chunks-and-retrieval.md)；补填命令请见[配置](./configuration.md#上下文检索)。
 
 ### 文件片段的页码
 
-每个文件片段都可以记录其文字来自原始文档的哪些页，存放在
-`chunk.page_start` / `chunk.page_end`（从 1 开始，含首尾）：
+来自 PDF、PPTX 幻灯片与 DOCX 文件的文件分块，可以记录其文本所属的页码（`chunk.page_start` / `chunk.page_end`，从 1 起算）。代理结果与引用标签会显示页码，打开被引用的文件时查看器会从该页开始。完整说明请见[分块与检索](./chunks-and-retrieval.md)；重新索引较旧文件的说明请见[配置](./configuration.md#页码重新索引)。
 
-| 格式 | “页”指的是 |
-|---|---|
-| PDF（文字层） | PDF 页面；没有文字的页面仍保留其页码 |
-| 扫描 PDF（视觉） | 产生该段视觉文字、表格或版面说明的那一个渲染页面 |
-| PPTX | 幻灯片编号 |
-| DOCX | Word 上一次排版时的页面（`w:lastRenderedPageBreak`）；文件没有排版分页标记时，改用作者显式插入的分页符。这是近似值，因为其他渲染器的分页可能不同 |
-| 其他格式 | 没有页码（`NULL`） |
-
-提取会返回文字以及每一页的字符范围；提取出的文字完全不变，因此片段边界和嵌入
-都与以前一样。切片之后，系统会依序在该文字中定位每个片段（忽略空白，因为切片器
-会重新拼接句子），并记录片段字符所覆盖的页面；跨越分页的片段会记录范围。无法
-定位的片段保持 `NULL`。两种分页标记都没有的 DOCX 文件也保持 `NULL`。文件索引重建
-和文件复制会从已存储的片段重新切片，因此会把旧片段的页码带到新片段。
-
-代理的结果会显示页码：在每个对话中，`search_knowledge` 的文件
-`<source>`、`read_file` 的 `<chunk>`，以及 `read_file` grep 的 `<match>` 会带有
-`page="12"` 或 `pages="3-4"`（已存储的结果保持原有的字节）。引用标签仍是
-`[file:id#chunk]`；代理可以在标签旁提及页码。在聊天中，文件引用标签和“引用”分页
-会显示“第 12 页”／“第 3–4 页”，打开被引用的 PDF、PPTX 或 DOCX 时，查看器会从
-该页开始（DOCX 会滚动到查看器排版出的对应页面，尽力而为）。没有页码时，查看器
-照旧打开。
-
-`file.page_index_version` 会标记每个以页码感知方式导入的文件版本。较早导入的
-文件在重新导入前没有页码；显式的 `apsor-archive reindex-pages` 命令会排入这些
-重新导入（参见 [配置](./configuration.md#页码重新索引)）。
+## 嵌入常见问题
 
 ### 我需要嵌入模型密钥吗？
 
@@ -174,142 +185,15 @@ token -> BLAKE2b -> bucket 0..383 + sign(+1/-1) -> accumulate -> normalize
 - **确定性的。** 相同的文本总是产生相同的向量，这使得摄取和测试
   可复现。
 
-### 向量搜索如何存储与扫描
+## 数据模型简述
 
-以下适用于所有嵌入器，无论是哈希还是托管模型。
+模式遵循三条规则：来源元数据放在其所属数据表，统一的 chunk 数据表只存来源键，且每个私有数据行都恰好有一位所有者。文件、文件夹、记忆、摘要与代理历史条目都喂入同一个 `chunk` 数据表（`chunk_ngram` 是关键字索引）。应用共有 57 个数据表。私有数据表带有 `user_id` 并强制行级安全；全局配置数据表为所有人可读、root 可写；认证数据表（`app_user`、`user_session`）位于 RLS 之外，因为登录发生在用户上下文存在之前。唯一仅限 root 的数据表是 `storage_cleanup_run`。每个数据表及其访问类别都记载于[数据模型](./data-model.md)。
 
-- **存储在 pgvector。** 每个分块的嵌入是 `chunk.embedding` 中的 pgvector
-  `vector`（float32）。维度跟随配置的模型：哈希嵌入器为 384，
-  `text-embedding-3-small` 为 1536。更换模型后，旧维度的行会被向量搜索跳过
-  （文本搜索仍能找到），直到 **重新嵌入文件库** 更新它们为止。
-- **在个人规模下进行精确扫描。** 召回按 `id` 顺序扫描所有者最多 20,000 个向量
-  （`APSOR_SEARCH_VECTOR_SCAN_LIMIT`），全程在一条 SQL 语句中完成，且不使用
-  近似索引（HNSW 或 IVFFlat）。扫描先为触发器维护的 fp16 副本
-  （`chunk.embedding_half`，按 2 的幂缩放）评分，并保留一份可证明包含精确
-  前几名全部行的候选清单；只有这些行会用精确的 float32 余弦（`<=>`）重新评分
-  并排序，因此结果与精确的完整扫描相同。边界的证明位于
-  `backend/app/module/knowledge/domain/vector_recall_domain.py`。档案库与对话
-  历史的向量扫描与 BM25 并发执行，各自使用带有同一所有者 RLS 上下文的短期
-  会话。在大得多的语料上，近似索引或托管的向量存储会以精确度换取速度；
-  `EmbedderProtocol` 边界保持不变。
+## 原始字节简述
 
-## 数据模型
+原始字节不会存放在 PostgreSQL 中。它们位于本地磁盘、私有 Cloudflare R2 存储桶，或 S3 兼容存储桶（默认为 RustFS），由 `file.storage_backend` 按文件选择。存储键是不透明的，因此可见的文件库路径可以改变而不动到字节；提取出的分块及其 n-gram 则留在 PostgreSQL。包含版本、纸篓、清除与清理在内的细节，请见[存储](./storage.md)。
 
-架构遵循三条规则：源元数据存放在其所属表中，统一的分块表只存储
-源键，每条私有行恰好携带一个所有者。
-
-```text
-file ─────────────┐
-folder ───────────┤
-memory ───────────┼──> chunk ──> chunk_ngram
-memory_summary ───┤
-agent_entry ──────┘  (source_kind = history)
-```
-
-下面的私有档案表携带 `user_id bigint NOT NULL`。例外是全局配置表
-（`agent_config`、`ingest_config`、`system_prompt_section`、`mcp_lan_host` 和四张
-提供商表），它们是共享部署配置；以及认证表（`app_user`、
-`user_session`），它们保存身份而不是档案内容。私有表中的父/子链接
-使用复合 `(id, user_id)` 外键，因此一行无法指向另一个账户的谱系。
-`apsor_app` 角色上的强制 PostgreSQL 行级安全是数据库兜底；请求事务
-在一个事务期间设置 `app.user_id`。认证表刻意留在 RLS 之外，因为
-登录和会话查找发生在用户上下文存在之前；全局配置表是读全部/root 写。
-`storage_cleanup_run` 是唯一仅限 root 的表（存储清理的审计记录，只有 root
-事务能读写）；其各账户计数与删除都在各所有者自己的 RLS 会话中执行，永远
-不通过放宽的策略，并留下仅所有者可见的 `storage_cleanup_notice`（以及每个
-被清除版本的 `storage_cleanup_tombstone`）。
-
-- `file`：每个版本一行。`is_current` 和 `deleted_at` 是软状态；id
-  永远不会被复用。文件叶不会在文件夹表中重复：它们的位置是
-  `raw_file_path`。`storage_backend` 记录原始字节的 `local`、`r2` 或 `s3`，
-  并且当且仅当 `storage_key` 为 null 时为 null。
-- `folder`：显式的文件夹记录（`parent_id`、`path`、`name`、
-  `depth`）。空文件夹和文件夹身份独立于文件而存在。唯一性按账户：
-  `(user_id, path)`。
-- `chunk`：`(source_kind, source_id, chunk_index)`，带有一个可选的
-  pgvector `vector` 嵌入，以及由触发器维护的 `halfvec` 副本。`source_kind` 是 `file`、`memory`、`summary` 或 `history`；
-  历史分块的 `source_id` 是不可变的 `agent_entry` id，内容是一个原始的
-  256 字符窗口。
-- `chunk_ngram`：BM25 使用的倒排索引。
-- `memory`：线性时间线，带有自动生成的 `title`、`supersedes_ids`、
-  `superseded_by_id`、`status=active|deprecated`，以及直接停用的来源
-  信息 `deprecated_at` / `deprecated_reason`。已弃用的行必须有一个
-  后继者或一个 `deprecated_at` 时间戳。
-- `memory_summary`：周期、源记忆 id、主题、生成器和模型。
-- `chat_provider_config` / `embedding_provider_config` /
-  `web_search_provider_config` / `web_fetch_provider_config`：每个
-  已保存提供商一行，带有加密的 API 密钥、安全提示，以及模型/基础
-  URL/维度。`chat_provider_config` 还存储可选的 `max_output_tokens`，
-  并接受 `anthropic`、`deepseek`、`openai-compatible` 和 `none`；聊天行
-  是账户所分配的端点。`is_active` 上的部分唯一索引强制每种能力只有一行
-  活动记录。`web_search` 和 `web_fetch` 是独立的凭据。
-- `app_user`：每个账户一行。`role` 是 `root` 或 `user`；`is_active`、
-  `must_change_password`、`disabled_at`、`created_by_user_id` 以及
-  密码审计时间戳描述账户生命周期。五个分配字段是 AI 端点行 ID
-  `chat_provider_config_id`、`aux_provider_config_id`、
-  `chat_backup_provider_config_id` 和 `aux_backup_provider_config_id`，
-  加上可选的 `chat_compaction_threshold_tokens`（账户唯一的上下文上限）；
-  模型和推理强度始终来自端点行。
-  部分唯一索引强制恰好一个 root，
-  用户名保持全局唯一且不可变。
-- `user_profile_card`：描述账户的有序标题/内容卡片；完整集合会作为
-  `user_profile` 区段冻结到新对话中。
-- `frequently_used_prompt`：用于空聊天页面的私有、账户可编辑快捷
-  方式，按 `sort_order` 排序，每个账户最多 20 行。
-- `librarian_access`：账号对馆员更改文件库的可选“先询问”开关
-  （`ask_before_write`、`ask_before_move`、`ask_before_trash`）；仅所有者可见，
-  没有行就代表每个开关都关闭。
-- `agent_conversation` / `agent_entry` / `agent_run`：持久化 agent 的
-  对话记录范围、不可变条目日志和每次提交的运行状态。
-  `agent_commit_seq` 对在一个事务中写入的条目进行分组。页面快照是
-  同一日志中的 `pi.page-context` 条目，而不是单独的表。
-- `agent_approval`：针对需要确认的写入的持久化待处理/已批准/已拒绝/
-  已过期人工决定，带有经过校验的参数、安全预览，以及用于恢复等待
-  运行的循环快照。
-- `mcp_server` / `mcp_server_tool`：账号的远程 MCP 服务器及每台服务器列出的
-  工具。服务器行保存网址、加密的标头映射、标头名称、密钥提示、协商出的协议
-  世代与版本、最近的测试结果，以及服务器自己的 `instructions`（只显示给所有者，
-  绝不发送给模型）。工具行保存定义、其 SHA-256 `definition_hash`、
-  `approved_hash`、所有者设置的 `permission`（`allow`/`ask`/`off`）与 `state`
-  （`active` 或 `pending`），并通过复合键 `(server_id, user_id)` 引用所属服务器。
-  两者在 RLS 下都只有所有者可见。`mcp_lan_host` 是全局、由 root 写入的家庭网络
-  允许列表。
-- `agent_config`：一行（`id=1`），带有 agent 循环和设置 API 使用的十六个
-  经过校验的运行时限制，包括压缩阈值（唯一的上下文上限）与升级开关。它不保存
-  上下文窗口、输出上限或压缩模板：模型的窗口和最大输出来自模型目录或端点行。
-- `saved_question`：账户的问答库。`question` 由用户撰写；`answer`、
-  `citations`、`conversation_id` 以及运行状态/错误字段只由提问写入。
-  `conversation_id` 使用 `ON DELETE SET NULL`，`last_asked_at` 记录
-  最近一次尝试。
-- `file_ingest_job`：持久化摄取队列。它存储源类型、路径、负载键和
-  后端、状态/阶段、`progress_pct`、分块计数、有界错误字段以及尝试/
-  时间戳。每个账户的一条路径只能有一个活动任务。任务指向其暂存
-  文件，失败时清除该链接，并且只有任务发布文件时，文件及其分块才会
-  成为当前。
-- `file_thumbnail`：每个文件版本一张极小的 WebP，以 `file_id` 为键，带有
-  `status`（`ready`、`none` 或 `failed`）、像素尺寸、SHA-256、生成器版本和
-  尝试次数。它会随其文件一起级联删除。
-- `companion` / `companion_frame` / `companion_preference`：账户的自定义聊天
-  伙伴、每个动作经编码的 AVIF（或 WebP）帧及其位置、大小和 SHA-256，以及账户
-  的伙伴选择、是否显示、动态程度和位置。
-- `companion_story` / `companion_bond`：账户按语言覆写的伙伴人设，以及完成的
-  运行与对话次数，和初次相遇的时间。
-- `memory.subject` 把同一张记忆表分成三类：`user`（档案）、`agent`（账户自己的
-  Agent 记忆，由该账户所有图书馆员与普通助手共用），以及 `story`（图书馆员的中央
-  故事：`user_id IS NULL` 并带有 `locale` 的全局行，该故事语言的每个账户都能
-  读取，只有 root 能写入）。它们的分块使用同样的 `chunk` / `chunk_ngram` 表，
-  `source_kind = 'agent_memory'` 或 `'story_memory'`；档案搜索会列出自己的种类并
-  过滤所有者，因此永远看不到这两类。Agent 的 `scope="self"` 查询在每条通道上执行
-  一条 SQL 语句，条件为 `(subject = 'agent' AND user_id = <account>) OR
-  (subject = 'story' AND locale = <account's story_locale>)`，并在应用上限之前
-  过滤。
-- `ingest_config`：一行（`id=1`），带有经过校验的 worker 轮询、
-  提取、在途、嵌入和分块大小设置。它不是分块来源；队列引用最终
-  发布的文件。
-
-原始字节不存储在 PostgreSQL 中。它们位于本地磁盘、私有 R2 存储桶，或
-S3 兼容存储桶（默认为 RustFS）中，由每个文件的 `storage_backend` 选择；提取的分块及其 n-gram
-保留在 PostgreSQL 中。
+### 流式传输与内存使用
 
 上传与下载以 1 MiB 的分块流式传输原始字节，而不是把整个文件加载到内存。
 `POST /files/async`、已弃用的同步 `POST /files`、聊天图像与伙伴帧都逐块读取
@@ -334,5 +218,20 @@ upload，任何失败、拒绝或被取消的请求都会中止该 multipart upl
 上传上限约束）、以内联方式发送给视觉提供方的图像，以及附在 agent 回合中的聊天
 图像。
 
-代码、注释和文档以英语编写，英语为规范版本。界面和本 README 也提供完整的
-繁体中文与简体中文翻译，并与英文源一起更新。
+## 延伸阅读
+
+| 文档 | 内容 |
+|---|---|
+| [数据模型](./data-model.md) | 每个数据表，分组并附上访问类别（RLS、认证、全局配置、共享故事数据行、共享）。 |
+| [分块与检索](./chunks-and-retrieval.md) | 文本如何变成带有字符范围与页码的分块、上下文检索、嵌入，以及 BM25 + 向量 + RRF 搜索。 |
+| [记忆与上下文](./memory-and-context.md) | 统一的记忆数据表、摘要、时间线、代理记录、仅追加的上下文与压缩。 |
+| [存储](./storage.md) | 文件库路径与存储键、后端、版本、文件夹、纸篓、清除、清理、共享与对话附件。 |
+| [代理](./agent.md) | 运行循环、工具目录、`file_id` 寻址、审批与图书馆员权限、网络与 MCP。 |
+| [代理工具](./agent-tools.md) | 每个代理工具的完整参考：参数、结果、错误码、审批与示例。 |
+| [后台工作](./background-work.md) | 摄取任务、worker 与每个后台循环、RabbitMQ、Valkey 缓存与 SVG 沙箱。 |
+| [功能详解](./features.md) | 产品逐页的功能。 |
+| [配置](./configuration.md) | 提供商、每个账号的模型、代理与摄取设置。 |
+| [部署](./deployment.md) | 一步步安装、家庭网络、存储、更新。 |
+| [开发](./development.md) | 本地环境、检查、项目结构。 |
+| [安全与隐私](./security.md) | 账号隔离、密钥与有文档记载的例外。 |
+| [Cloudflare Tunnel](../cloudflare-tunnel.md) | 无需开放端口即可发布档案（英文）。 |
