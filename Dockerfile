@@ -64,10 +64,14 @@ RUN uv sync --frozen --no-dev
 COPY --from=web /app/frontend/dist /app/frontend/dist
 COPY LICENSE THIRD_PARTY_NOTICES.md /app/
 
+# /app stays root-owned and read-only to the app user: nothing writes there at
+# runtime (bytecode is compiled at build, archive bytes and the first-run
+# password file live under /data, temporary files under /tmp). Only /data is
+# handed to the app user, so no layer duplicates the whole tree.
 RUN groupadd --gid 10001 app \
     && useradd --uid 10001 --gid app --create-home --shell /usr/sbin/nologin app \
     && mkdir -p /data \
-    && chown -R app:app /app /data
+    && chown app:app /data
 USER app
 
 # Put the project venv on PATH so host commands such as
