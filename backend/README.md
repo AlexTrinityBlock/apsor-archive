@@ -1739,8 +1739,8 @@ Host commands in `app/root_cli.py` (run inside the API container):
   generated password is printed once on stdout and forces a change; a password
   read from stdin must pass the login policy and is not forced. Exits 1 when no
   root exists. Status text goes to stderr and the audit log line never contains
-  the password. The login throttle is process-local, so the command cannot
-  clear it in a running API.
+  the password. The command does not clear the login throttle; its window
+  (per client address and username, in Valkey) expires on its own.
 
 All three use an ordinary `apsor_app` public session: auth tables are outside
 row-level security, so no owner or maintenance session is needed.

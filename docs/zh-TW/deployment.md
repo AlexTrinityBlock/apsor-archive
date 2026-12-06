@@ -207,7 +207,9 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 
 接著打開 `http://localhost:8080`（或 `http://<那個名稱>:8080`）。覆寫檔
 `docker-compose.local.yml` 會關閉 Tunnel 連接器，並讓登入 Cookie 在一般 HTTP 下也能運作。
-想換埠號，在 `.env` 設定 `APSOR_LOCAL_PORT`。凡是會從網際網路連進來的部署，都請改用 Cloudflare Tunnel。
+想換埠號，在 `.env` 設定 `APSOR_LOCAL_PORT`。它也會讓 Caddy 不信任任何轉送標頭，
+因此登入節流看到的是每個瀏覽器自己的位址，網路上也沒有人能冒用別人的位址。
+凡是會從網際網路連進來的部署，都請改用 Cloudflare Tunnel。
 
 ### Root 帳號
 
@@ -239,8 +241,9 @@ docker compose exec api apsor-archive reset-root-password
 可同時替 root 改名。若要自行指定密碼，請使用 `--password-stdin`（在終端機上會
 詢問兩次，或從管線讀取一行）；自訂密碼至少需要 10 個字元，且不會被要求變更。
 執行 `apsor-archive reset-root-password --help` 可查看完整選項。登入失敗次數
-是在 API 行程的記憶體中節流；若 root 已被暫時鎖住，等待五分鐘的登入時間窗
-結束或執行 `docker compose restart api` 即可解除。
+會依瀏覽器位址與使用者名稱在 Valkey 中節流（見[安全性](security.md)）；鎖定會
+在五分鐘的登入時間窗結束後解除。由於時間窗依位址分開計算，陌生人從其他位址
+造成的失敗永遠不會把你鎖在門外。
 
 ### 記憶體上限
 

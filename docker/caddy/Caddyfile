@@ -1,7 +1,16 @@
 {
 	admin off
 	servers {
-		trusted_proxies static private_ranges
+		# Which peers Caddy believes about the visitor's address. Compose sets
+		# APSOR_CADDY_TRUSTED_PROXIES: `private_ranges` behind the tunnel (only
+		# cloudflared and sibling containers can reach this port), loopback only
+		# for the home-network install (LAN browsers connect here directly and
+		# must not be able to name their own address). Unset trusts nobody.
+		trusted_proxies static {$APSOR_CADDY_TRUSTED_PROXIES}
+		# From a trusted peer, take the visitor address from Cloudflare's
+		# CF-Connecting-IP, one value Cloudflare sets itself, never from the
+		# client-extendable X-Forwarded-For.
+		client_ip_headers CF-Connecting-IP
 	}
 }
 
@@ -24,6 +33,9 @@
 	}
 
 	reverse_proxy api:8000 {
+		# Replace, never extend, X-Forwarded-For: the api sees exactly the one
+		# address Caddy resolved above, and nothing a browser wrote.
+		header_up X-Forwarded-For {client_ip}
 		# Chat responses are Server-Sent Events; never buffer them.
 		flush_interval -1
 	}

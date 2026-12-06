@@ -1,4 +1,4 @@
-"""Password hashing and session token contracts."""
+"""Password hashing, session token, and login throttle contracts."""
 
 from typing import Protocol
 
@@ -8,8 +8,30 @@ class PasswordHasherProtocol(Protocol):
 
     def verify(self, password_hash: str, password: str) -> bool: ...
 
+    def dummy_hash(self) -> str:
+        """A fixed hash, built once with the same parameters, that matches no password.
+
+        Verifying against it for an unknown username makes that path cost the
+        same Argon2 work as a wrong password for a real account.
+        """
+        ...
+
 
 class SessionTokenProtocol(Protocol):
     def generate(self) -> str: ...
 
     def hash(self, token: str) -> str: ...
+
+
+class LoginThrottleProtocol(Protocol):
+    """A shared failed-password window keyed by a tuple of identifiers.
+
+    The service chooses the identifiers (purpose, client address, account); the
+    adapter owns the storage, the limit, and the window length.
+    """
+
+    async def is_blocked(self, *identifiers: str) -> bool: ...
+
+    async def record_failure(self, *identifiers: str) -> None: ...
+
+    async def clear(self, *identifiers: str) -> None: ...

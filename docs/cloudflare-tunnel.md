@@ -50,6 +50,26 @@ this stack. The separate `worker` service owns the ingestion queue, so exactly
 one process drains jobs. No service publishes a host port; the tunnel is the
 only ingress.
 
+### Visitor address
+
+The sign-in throttle needs each visitor's own address, and a visitor must not
+be able to choose it. Each hop passes it on as follows:
+
+| Hop | What it trusts | What it forwards |
+|---|---|---|
+| Cloudflare edge | Nothing from the client | `CF-Connecting-IP`: the address that connected to the edge, set by Cloudflare. Its `X-Forwarded-For` keeps the client's own value and appends to it, so it is not used. |
+| `cloudflared` | (passes the request through) | The same headers |
+| Caddy | Peers in `APSOR_CADDY_TRUSTED_PROXIES` (`private_ranges`: only `cloudflared` and sibling containers can reach it), and from them only `CF-Connecting-IP` (`client_ip_headers`) | `X-Forwarded-For` replaced by that single address (`header_up X-Forwarded-For {client_ip}`) |
+| uvicorn | `X-Forwarded-For` only from peers in `FORWARDED_ALLOW_IPS` (the private ranges of the Compose network; the api publishes no port) | `request.client.host` = the visitor |
+
+A spoofed `X-Forwarded-For` sent by a browser never wins: Caddy reads the
+address only from `CF-Connecting-IP`, which Cloudflare sets itself, and Caddy
+overwrites the header uvicorn reads. The home-network
+override (`docker-compose.local.yml`) has no Cloudflare hop and lets browsers
+reach Caddy directly, so it sets `APSOR_CADDY_TRUSTED_PROXIES` to loopback only
+and Caddy uses each connection's own address. See [Security](security.md) for
+the throttle itself.
+
 ## Prerequisites
 
 - A domain managed by Cloudflare.
@@ -343,9 +363,13 @@ provider keys cannot be recovered.
   root is outside the RLS threat model. PostgreSQL forced RLS on `apsor_app` is
   the data boundary for normal request paths; do not grant that role
   `BYPASSRLS`, superuser, login, or another role.
-- Temporary passwords are shown once and are never logged. Login throttling is
-  in-memory and assumes one API process; do not scale to multiple API replicas
-  without moving the throttle to Valkey.
+- Temporary passwords are shown once and are never logged. Login throttling
+  lives in Valkey and is keyed by visitor address and username, so it is shared
+  by every API process and one visitor's failures never lock out another.
+- Do not publish Caddy's or the API's port in this stack, and never set
+  `FORWARDED_ALLOW_IPS` to `*`: both trust forwarding headers only because
+  nothing outside the Compose network can reach them (see
+  [Visitor address](#visitor-address)).
 
 ## 9. Operations
 

@@ -20,6 +20,7 @@ dependencies = [
     "defusedxml>=0.7.1",
     "fastapi>=0.121.0",
     "httpx>=0.28.1",
+    "limits>=5",
     "openpyxl>=3.1.5",
     "pgvector==0.5.1",
     "pillow>=13.0.0",

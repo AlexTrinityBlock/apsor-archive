@@ -229,7 +229,9 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 Open `http://localhost:8080` (or `http://<that name>:8080`). The override
 (`docker-compose.local.yml`) switches the tunnel connector off and lets the
 session cookie work over plain HTTP. Set `APSOR_LOCAL_PORT` in `.env` to use a
-different port. Use the Cloudflare Tunnel for anything reachable from the
+different port. It also tells Caddy to trust no forwarding headers, so the
+sign-in throttle sees each browser's own address and nobody on the network can
+claim another one. Use the Cloudflare Tunnel for anything reachable from the
 internet.
 
 ### Root account
@@ -267,9 +269,10 @@ session root started, and re-enables root if it was disabled. Add
 yourself, use `--password-stdin` (it prompts twice on a terminal or reads one
 line from a pipe); a chosen password must have at least 10 characters and is
 not forced to change. Run `apsor-archive reset-root-password --help` for the
-full list. Failed sign-in attempts are throttled in the API process memory; if
-root was throttled, the lock clears after the five-minute login window or with
-`docker compose restart api`.
+full list. Failed sign-in attempts are throttled per browser address and
+username in Valkey (see [Security](security.md)); a lock clears after the
+five-minute login window. Because the window is per address, a stranger's
+failures from another address never lock you out.
 
 ### Memory limits
 

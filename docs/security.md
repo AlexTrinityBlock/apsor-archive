@@ -135,9 +135,56 @@
   rotate credentials after exposure. A future hardening step is a dedicated
   non-superuser runtime login plus a separate maintenance credential.
 - The production Compose file publishes no host port; Cloudflare Tunnel reaches
-  Caddy, and Caddy reaches the API. Login throttling is in-memory and therefore
-  single-process; run one API process, or move the throttle to Valkey before
-  scaling out.
+  Caddy, and Caddy reaches the API.
+- **Sign-in throttle.** Failed passwords are counted with the `limits` library's
+  moving window (`MovingWindowRateLimiter`) in Valkey, so every API process
+  shares one count and each key expires on its own. The window is per client
+  address and username: `APSOR_LOGIN_ATTEMPT_LIMIT` failures (default 10) within
+  `APSOR_LOGIN_WINDOW_MINUTES` (default 5) answer `429 login_throttled` until
+  the window moves on, and a successful sign-in clears it. Stopping an
+  impersonation and confirming a storage cleanup use their own buckets with the
+  same limit. If Valkey cannot be reached, the throttle falls back to an
+  in-process memory window, as the cache does: Valkey is disposable, so its
+  outage neither locks every account out (fail closed) nor stops throttling
+  (fail open). There is deliberately no username-only limit: a counter that
+  ignores the address lets anyone lock any account, root included, which is
+  the denial of service the per-address key prevents. Distributed guessing is
+  bounded instead by the per-address windows, the 10-character password
+  minimum, and Argon2's cost; add a Cloudflare rate-limiting rule in front of
+  the tunnel if you need more.
+- **Unknown usernames cost the same as wrong passwords.** Sign-in runs one
+  Argon2 verify on every attempt: against the account's hash, or for an unknown
+  username against a fixed dummy hash built once with the same parameters. Both
+  answer `401 invalid_credentials`, so neither the response nor its timing
+  reveals which usernames exist.
+- **The client address comes only from trusted hops.** The throttle keys on
+  the address uvicorn reports, which must be the visitor, not Caddy, and must
+  not be something the visitor wrote. Behind the tunnel the chain is
+  Cloudflare → `cloudflared` → Caddy → uvicorn:
+  1. Cloudflare sets `CF-Connecting-IP` to the address that connected to its
+     edge. Cloudflare recommends it over `X-Forwarded-For`, which it only
+     appends to, so its left part is whatever the client sent.
+  2. Caddy publishes no port in this stack, so only `cloudflared` and sibling
+     containers reach it. It trusts those peers
+     (`APSOR_CADDY_TRUSTED_PROXIES=private_ranges`) and reads the visitor
+     address from `CF-Connecting-IP` alone (`client_ip_headers`).
+  3. Caddy replaces `X-Forwarded-For` with that one address
+     (`header_up X-Forwarded-For {client_ip}`) instead of extending it.
+  4. Uvicorn's `ProxyHeadersMiddleware` honors `X-Forwarded-For` only from a
+     peer listed in `FORWARDED_ALLOW_IPS`. The api publishes no port, so only
+     Compose-network containers reach it; the list is the private address
+     ranges because Caddy's container address is assigned at start. Never set
+     it to `*`.
+
+  In the home-network install (`docker-compose.local.yml`) browsers reach
+  Caddy directly on port 8080 from private addresses, so Caddy trusts only its
+  own loopback (`127.0.0.1/32 ::1/128`): it ignores every forwarding header and
+  uses the connection's address. A header a client sends therefore never
+  becomes its address: Caddy either takes the value from Cloudflare or from the
+  TCP connection, and always overwrites what reaches uvicorn. A process on the
+  Compose network can still claim any address to the api; that network is
+  inside the trusted host boundary below. Running the API without Compose
+  keeps uvicorn's default, which trusts only loopback.
 - Paths reject traversal segments, backslashes, control characters, and
   over-long values. Uploads are capped at 10 MB and restricted to an extension
   allowlist.

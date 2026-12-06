@@ -100,8 +100,46 @@
   为任何共享主机设置强数据库/缓存密码，并在暴露后轮换凭据。未来的
   加固步骤是专用的非超级用户运行时登录加上单独的维护凭据。
 - 生产 Compose 文件不发布任何主机端口；Cloudflare Tunnel 连接到 Caddy，
-  Caddy 再连接到 API。登录限流在内存中，因此是单进程的；请运行一个
-  API 进程，或在横向扩展前把限流迁移到 Valkey。
+  Caddy 再连接到 API。
+- **登录限流。** 密码错误的次数用 `limits` 库的移动时间窗
+  （`MovingWindowRateLimiter`）记录在 Valkey 中，因此所有 API 进程共用同一份
+  计数，每个键也会自行过期。时间窗按客户端地址和用户名分开计算：在
+  `APSOR_LOGIN_WINDOW_MINUTES`（默认 5）分钟内失败 `APSOR_LOGIN_ATTEMPT_LIMIT`
+  次（默认 10）后，会返回 `429 login_throttled`，直到时间窗移过为止；成功登录
+  会清除计数。结束模拟会话和确认存储清理各自使用独立的计数，上限相同。如果
+  无法连接 Valkey，限流会改用进程内的内存时间窗，与缓存的做法一致：Valkey 是
+  可丢弃的，它停机时既不会把所有账户锁在门外（fail closed），也不会停止限流
+  （fail open）。我们刻意不设只看用户名的上限：不区分地址的计数器会让任何人
+  都能锁住任何账户（包括 root），而这正是按地址分开计数要防止的拒绝服务。
+  分布式猜测则由各地址的时间窗、至少 10 个字符的密码和 Argon2 的计算成本来
+  限制；如需更多防护，可在 Tunnel 前添加 Cloudflare 的速率限制规则。
+- **未知用户名与错误密码耗时相同。** 每次登录都会执行一次 Argon2 验证：针对
+  账户的哈希，或在用户名不存在时，针对一个以相同参数只创建一次的固定假哈希。
+  两者都返回 `401 invalid_credentials`，因此响应内容和耗时都不会透露哪些用户名
+  存在。
+- **客户端地址只来自受信任的转发节点。** 限流按 uvicorn 报告的地址计算，它必须
+  是访客本人，而不是 Caddy，也不能是访客自己写入的值。在 Tunnel 后面，链路是
+  Cloudflare → `cloudflared` → Caddy → uvicorn：
+  1. Cloudflare 把 `CF-Connecting-IP` 设为连接到其边缘节点的地址。Cloudflare
+     建议使用它而不是 `X-Forwarded-For`；后者只会被追加，左侧部分是客户端自行
+     发送的内容。
+  2. 在这个栈中 Caddy 不发布任何端口，只有 `cloudflared` 和同一网络的容器能
+     连接它。Caddy 信任这些对端（`APSOR_CADDY_TRUSTED_PROXIES=private_ranges`），
+     并且只从 `CF-Connecting-IP` 读取访客地址（`client_ip_headers`）。
+  3. Caddy 用这一个地址替换 `X-Forwarded-For`
+     （`header_up X-Forwarded-For {client_ip}`），而不是在后面追加。
+  4. Uvicorn 的 `ProxyHeadersMiddleware` 只接受 `FORWARDED_ALLOW_IPS` 中对端
+     发送的 `X-Forwarded-For`。api 不发布端口，只有 Compose 网络中的容器能连接
+     它；由于 Caddy 容器的地址在启动时才分配，列表使用私有地址范围。绝对不要
+     设为 `*`。
+
+  在家庭网络安装（`docker-compose.local.yml`）中，浏览器以私有地址直接连接
+  Caddy 的 8080 端口，因此 Caddy 只信任自己的回环地址（`127.0.0.1/32 ::1/128`）：
+  它忽略所有转发标头，改用连接本身的地址。因此客户端发送的标头永远不会成为它的
+  地址：Caddy 的值不是来自 Cloudflare 就是来自 TCP 连接，并且一定会覆盖发送到
+  uvicorn 的标头。Compose 网络上的进程仍可向 api 声称任意地址；该网络属于下方
+  所述受信任主机的范围。如果不通过 Compose 运行 API，uvicorn 保持默认，只信任
+  回环地址。
 - 路径会拒绝遍历段、反斜杠、控制字符和过长的值。上传限制为 10 MB，
   并受扩展名允许列表限制。
 - 来自文件和记忆的 HTML 通过 React 作为文本渲染。Agent Markdown

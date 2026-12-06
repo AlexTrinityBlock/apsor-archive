@@ -101,8 +101,48 @@
   共用主機設定高強度的資料庫／快取密碼，並在暴露後輪替憑證。未來的強化
   步驟是專用的非超級使用者執行階段登入，加上分開的維護憑證。
 - 正式 Compose 檔案不發佈任何主機連接埠；Cloudflare Tunnel 連到 Caddy，
-  Caddy 再連到 API。登入節流是記憶體內實作，因此僅限單一程序；請執行一個
-  API 程序，或在擴充前將節流移至 Valkey。
+  Caddy 再連到 API。
+- **登入節流。** 密碼錯誤的次數以 `limits` 函式庫的移動時間窗
+  （`MovingWindowRateLimiter`）記在 Valkey 中，因此所有 API 程序共用同一份
+  計數，每個鍵也會自行過期。時間窗依用戶端位址與使用者名稱分開計算：在
+  `APSOR_LOGIN_WINDOW_MINUTES`（預設 5）分鐘內失敗 `APSOR_LOGIN_ATTEMPT_LIMIT`
+  次（預設 10）後，會回應 `429 login_throttled`，直到時間窗移過為止；成功登入
+  則會清除計數。結束模擬工作階段與確認儲存空間清理各自使用獨立的計數，上限
+  相同。若無法連上 Valkey，節流會改用程序內的記憶體時間窗，與快取的做法一致：
+  Valkey 是可拋棄的，它停擺時既不會把所有帳號鎖在門外（fail closed），也不會
+  停止節流（fail open）。我們刻意不設只看使用者名稱的上限：不論位址的計數器會
+  讓任何人都能鎖住任何帳號（包括 root），而這正是依位址分開計數所要防止的
+  阻斷服務。分散式猜測則由各位址的時間窗、至少 10 個字元的密碼與 Argon2 的
+  運算成本來限制；若需要更多防護，可在 Tunnel 前加上 Cloudflare 的速率限制
+  規則。
+- **未知的使用者名稱與錯誤密碼花費相同時間。** 每次登入都會執行一次 Argon2
+  驗證：對帳號的雜湊，或在使用者名稱不存在時，對一個以相同參數只建立一次的
+  固定假雜湊。兩者都回應 `401 invalid_credentials`，因此回應內容與耗時都不會
+  透露哪些使用者名稱存在。
+- **用戶端位址只來自受信任的轉送點。** 節流依 uvicorn 回報的位址計算，這必須
+  是訪客本人，而不是 Caddy，也不能是訪客自己寫進去的值。在 Tunnel 後方，
+  鏈路是 Cloudflare → `cloudflared` → Caddy → uvicorn：
+  1. Cloudflare 把 `CF-Connecting-IP` 設為連到其邊緣節點的位址。Cloudflare
+     建議使用它而非 `X-Forwarded-For`；後者只會被附加，左側部分是用戶端自行
+     送出的內容。
+  2. 在這個堆疊中 Caddy 不發佈任何連接埠，只有 `cloudflared` 與同一網路的
+     容器能連到它。Caddy 信任這些對端
+     （`APSOR_CADDY_TRUSTED_PROXIES=private_ranges`），並只從
+     `CF-Connecting-IP` 讀取訪客位址（`client_ip_headers`）。
+  3. Caddy 以這一個位址取代 `X-Forwarded-For`
+     （`header_up X-Forwarded-For {client_ip}`），而不是在後面附加。
+  4. Uvicorn 的 `ProxyHeadersMiddleware` 只接受 `FORWARDED_ALLOW_IPS` 中對端
+     送來的 `X-Forwarded-For`。api 不發佈連接埠，只有 Compose 網路中的容器能
+     連到它；因為 Caddy 容器的位址在啟動時才指派，清單使用私有位址範圍。
+     絕對不要設成 `*`。
+
+  在家用網路安裝（`docker-compose.local.yml`）中，瀏覽器以私有位址直接連到
+  Caddy 的 8080 埠，因此 Caddy 只信任自己的迴路位址（`127.0.0.1/32 ::1/128`）：
+  它忽略所有轉送標頭，改用連線本身的位址。因此用戶端送出的標頭永遠不會成為
+  它的位址：Caddy 的值不是來自 Cloudflare 就是來自 TCP 連線，並且一定會覆寫
+  送到 uvicorn 的標頭。Compose 網路上的程序仍可向 api 宣稱任意位址；該網路
+  屬於下方所述受信任主機的範圍。若不透過 Compose 執行 API，uvicorn 維持預設，
+  只信任迴路位址。
 - 路徑會拒絕穿越區段、反斜線、控制字元與過長的值。上傳上限為 10 MB，
   且僅限於副檔名允許清單。
 - 來自檔案與記憶的 HTML 會透過 React 以文字呈現。代理 Markdown 使用

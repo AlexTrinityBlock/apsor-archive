@@ -5,10 +5,12 @@ from typing import cast
 from fastapi import Depends, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import State
 
 from app.infrastructure.config.settings import Settings
 from app.infrastructure.database.session import Database, get_db_session
 from app.infrastructure.security.initial_password_file import InitialRootPasswordFile
+from app.infrastructure.security.login_throttle import LimitsLoginThrottle
 from app.infrastructure.security.password_hasher import Argon2PasswordHasher
 from app.infrastructure.security.session_token import SessionTokenGenerator
 from app.module.auth.exception.domain_error import SetupAlreadyCompleteError
@@ -35,20 +37,25 @@ def get_cookie_token(
     return request.cookies.get(settings.cookie_name)
 
 
-def build_auth_service(session: AsyncSession, settings: Settings) -> AuthService:
+def get_login_throttle(state: State) -> LimitsLoginThrottle:
+    """The process-wide failed-password window built by ``bootstrap``."""
+    return cast(LimitsLoginThrottle, state.login_throttle)
+
+
+def build_auth_service(session: AsyncSession, state: State) -> AuthService:
     """Build the auth service on an explicit session.
 
     Streaming routes use this with a short-lived public session so they do not
     pin the request transaction for the lifetime of an SSE response.
     """
+    settings = cast(Settings, state.settings)
     return AuthService(
         user_repository=UserRepository(session),
         session_repository=SessionRepository(session),
         password_hasher=Argon2PasswordHasher(),
         token_generator=SessionTokenGenerator(),
         session_ttl_hours=settings.session_ttl_hours,
-        login_attempt_limit=settings.login_attempt_limit,
-        login_window_minutes=settings.login_window_minutes,
+        login_throttle=get_login_throttle(state),
         initial_password_store=build_initial_password_store(settings),
     )
 
@@ -94,7 +101,7 @@ def get_auth_service(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ) -> AuthService:
-    return build_auth_service(session, get_auth_settings(request))
+    return build_auth_service(session, request.app.state)
 
 
 class ChatProviderDefaults:

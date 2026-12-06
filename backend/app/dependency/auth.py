@@ -52,9 +52,8 @@ async def require_stateless_authenticated(
     stream opens its own owner-scoped short transactions for every turn/tool.
     """
     database = cast(Database, request.app.state.db)
-    settings = get_auth_settings(request)
     async with database.public_session() as session:
-        user = await build_auth_service(session, settings).resolve_session(token)
+        user = await build_auth_service(session, request.app.state).resolve_session(token)
     if not user.is_active:
         raise AccountDisabledError()
     if user.must_change_password:
