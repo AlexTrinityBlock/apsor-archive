@@ -63,8 +63,8 @@ audit:
 	  reqs=$$(uv export --project "$$project" --frozen --no-emit-project --quiet) || exit 1; \
 	  printf '%s\n' "$$reqs" \
 	    | uv run --project backend pip-audit --disable-pip --require-hashes -r /dev/stdin || exit 1; \
-	  cpu=$$(uv export --project "$$project" --frozen --no-hashes --no-emit-project --quiet \
-	    | grep -E '^(torch|torchvision)==' | sed 's/+cpu//'); \
+	  cpu=$$(printf '%s\n' "$$reqs" | grep -E '^(torch|torchvision)==' \
+	    | sed -e 's/+cpu//' -e 's/ *\\$$//'); \
 	  if [ -n "$$cpu" ]; then \
 	    printf '%s\n' "$$cpu" \
 	      | uv run --project backend pip-audit --disable-pip --no-deps -r /dev/stdin || exit 1; \
