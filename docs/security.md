@@ -195,7 +195,8 @@
     change, impersonation stop, and the root-password confirmations answer
     `429 login_throttled` at once instead of waiting. A cheap check of the
     queue comes before any window is touched, so a request refused for depth
-    costs the address nothing. Password change also has its own window per
+    usually costs the address nothing (one that passes the cheap check and is
+    refused by the pool's own check has already spent its windows). Password change also has its own window per
     address and account (the per-username limit), cleared by a correct
     current password.
 
@@ -203,7 +204,9 @@
   (`init-root`, `reset-root-password`), startup (the dummy hash and the
   first-run root account), root's account create and password reset, and the
   new password's hash once a password change has verified the current one.
-  None of it is reachable by an anonymous visitor. A burst spread over many
+  None of it is reachable by an anonymous visitor, except the first-run
+  `/auth/setup` form, which answers only while no account exists; create root
+  before exposing the instance. A burst spread over many
   addresses can still reach the queue cap and turn sign-ins away for a
   moment, but it does not stall other requests; add a Cloudflare
   rate-limiting rule on the sign-in path if that matters.
