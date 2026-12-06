@@ -116,40 +116,63 @@ recalls the 128 closest passages (`APSOR_SEARCH_CANDIDATE_LIMIT`), scores those
 passages by words in memory, and merges the two rankings. Without an embedding
 model, search returns nothing. A passage whose embedding is still pending (an
 outage or a spent allowance) cannot be found until the worker's embedding
-backfill fills it. Choose one of the two options below.
+backfill fills it. There are three setups, and the first needs nothing from you.
 
-**Option A: the built-in local model.** It runs on your own machine, needs no
-key, and sends nothing out.
+**Default: the built-in small model.** `docker-compose.yml` already runs an
+`embedding` service with
+[blink-multilingual-64M](https://huggingface.co/blink-ai/blink-multilingual-64M)
+(MIT license, 256 dimensions, many languages including Chinese and English).
+It is a static token-embedding model: a text's vector is the mean of its token
+vectors (unknown tokens are skipped), then L2-normalized, the same as model2vec.
+It is served with numpy from float16 weights, uses about 235 MiB of memory
+(capped at 512 MiB), and re-embeds thousands of chunks per second. It answers
+only inside the Compose network, publishes no port, needs no key, and needs no
+internet after the image is built. Compose gives the API and the worker
+`APSOR_EMBEDDING_PROVIDER=openai`, `APSOR_EMBEDDING_BASE_URL=http://embedding:8000/v1`,
+`APSOR_EMBEDDING_MODEL=blink-multilingual-64M`, and
+`APSOR_EMBEDDING_DIMENSION=256`. There is nothing to configure: run
+`docker compose up -d --build`.
+
+**Stronger local model: bekko-embedding-v1-a8m.** If you can spare about 1 GB of
+memory and slower indexing, swap the service for
+[bekko-embedding-v1-a8m](https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m)
+(MIT license, 384 dimensions, OpenVINO on the CPU).
 
 1. In `.env`, add the override file to `COMPOSE_FILE` (keep any file you
    already use, separated by `:`):
 
    ```bash
-   COMPOSE_FILE=docker-compose.yml:docker-compose.local-embedding.yml
-   # at home: docker-compose.yml:docker-compose.local.yml:docker-compose.local-embedding.yml
+   COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml
+   # at home: docker-compose.yml:docker-compose.local.yml:docker-compose.embedding-a8m.yml
    ```
 
 2. Run `docker compose up -d --build`. The first build downloads about 165 MB
-   of model files.
-3. If **Settings → Provider registry → Embedding** lists an active provider, remove it, because a
-   provider chosen in Settings wins over this default. Then run
-   **Re-embed library** once.
+   of model files, fetched from a pinned revision and checked by SHA-256.
+3. If **Settings → Provider registry → Embedding** lists an active provider,
+   remove it (see the precedence note below). Then run **Re-embed library**
+   once.
 
-The `embedding` service runs
-[bekko-embedding-v1-a8m](https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m)
-(MIT license, 384 dimensions, many languages including Chinese and English) on
-the CPU with OpenVINO. It answers only inside the Compose network, publishes no
-port, needs no key, and sends nothing to the internet. The model files are
-fetched from a pinned revision when the image is built and checked by SHA-256.
+It uses about 550-750 MB of memory (capped at 1 GB) and re-embeds about 25
+chunks per second. It also answers only inside the Compose network, needs no
+key, and sends nothing to the internet.
 
-**Option B: an external embedding API.** Any OpenAI-compatible
+**An external embedding API, local model off.** Any OpenAI-compatible
 `/v1/embeddings` endpoint works, for example OpenAI `text-embedding-3-small`.
-Either:
+Add `docker-compose.embedding-external.yml` to `COMPOSE_FILE`:
 
-- as root, open **Settings → Provider registry → Embedding**, add the endpoint, model,
-  dimension, and key, and activate it (the database row wins over environment
-  defaults); or
-- set the environment variables in `.env` (the dimension must match the model):
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-external.yml
+```
+
+It keeps the `embedding` service from starting (a Compose profile) and removes
+the `APSOR_EMBEDDING_*` defaults (`!reset`). You must then configure the API,
+either:
+
+- as root, open **Settings → Provider registry → Embedding**, add the endpoint,
+  model, dimension, and key, and activate it (recommended; the key is stored
+  encrypted); or
+- put the variables in `.secrets/openai.env`, which is mounted read-only into
+  the containers (the dimension must match the model):
 
   ```bash
   APSOR_EMBEDDING_PROVIDER=openai
@@ -159,28 +182,40 @@ Either:
   APSOR_EMBEDDING_API_KEY=<your key>
   ```
 
-Then run `docker compose up -d --build` and **Re-embed library** once.
+  Setting `APSOR_EMBEDDING_*` in the root `.env` does **not** work: that file
+  is only Compose's own variable file and never reaches the containers.
 
-The built-in offline `hashing` embedder is only the code default so that a bare
-install starts. It matches words, not meaning, and measured clearly worse, so it
-is not recommended.
+Until the API is configured, search returns nothing and uploads wait to be
+embedded.
+
+Then run `docker compose up -d --build`.
+
+**Precedence.** A provider chosen in **Settings → Provider registry →
+Embedding** always wins over the Compose defaults. After you switch models by
+any route, root runs **Re-embed library** once so existing chunks get vectors
+from the new model.
+
+The built-in offline `hashing` embedder is only the code default for a bare
+install outside Compose. It matches words, not meaning, and measured clearly
+worse, so it is not recommended.
 
 What to expect on a 6-core home server:
 
-| | Local model (A) | External API (B) |
-|---|---|---|
-| Memory | about 550 MB in use, capped at 1 GB; about 765 MB image | none extra |
-| One search | about 5–10 ms to embed the query | one network call |
-| Indexing | about 25 chunks per second | limited by the provider |
-| Cost and privacy | free, nothing leaves your machine | paid, passages go to the provider |
+| | Default (blink) | a8m local model | External API |
+|---|---|---|---|
+| Memory | about 235 MiB, capped at 512 MiB | about 550-750 MB, capped at 1 GB | none extra |
+| Dimensions | 256 | 384 | set by the model |
+| Indexing | thousands of chunks per second | about 25 chunks per second | limited by the provider |
+| Cost and privacy | free, nothing leaves your machine | free, nothing leaves your machine | paid, passages go to the provider |
 
-Quality was judged on 200 real queries (nDCG@10, graded by an LLM). The local
-model scored 59.2 and OpenAI `text-embedding-3-small` scored 62.0, both within
-noise of the former stored word index (60.7 and 63.7). Your results may differ.
-Because the stored word index is gone, the database is smaller; it was usually
-the largest object in it.
+Quality was judged on 200 real queries (nDCG@10, graded by an LLM). With the
+same pipeline, a8m scored 63.1 and the default blink model scored 58.6, which
+is 4.4 lower (95% CI -7.0 to -1.8). In practice the first result is about as
+good, but blink misses somewhat more related items when an answer needs several
+documents. See [Chunks and retrieval](./chunks-and-retrieval.md#design-rationale)
+for the full numbers. Your results may differ.
 
-To switch between the options, change `COMPOSE_FILE` (and run
+To switch between the setups, change `COMPOSE_FILE` (and run
 `docker compose up -d --build --remove-orphans`) or the Settings provider, then
 run **Re-embed library** again.
 

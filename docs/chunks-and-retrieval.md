@@ -353,16 +353,18 @@ passages with similar meaning have a high cosine similarity (the angle between
 their vectors is small).
 
 **An embedding model is required.** Search recalls by meaning first, so a
-deployment needs a working embedder. Choose one of two ways:
+deployment needs a working embedder. Choose one of these ways:
 
-- **The built-in local model.** The opt-in `docker-compose.local-embedding.yml`
-  override runs `bekko-embedding-v1-a8m` (384 dimensions) on the CPU with
-  OpenVINO as an OpenAI-compatible `embedding` service on the Compose network;
-  it needs no key and no external service (see
-  [Configuration](./configuration.md)).
+- **The built-in small model (default).** `docker-compose.yml` runs
+  `blink-multilingual-64M` (256 dimensions, a static token-embedding model) as
+  an OpenAI-compatible `embedding` service on the Compose network; it needs no
+  key and no external service. The optional `docker-compose.embedding-a8m.yml`
+  override swaps in the stronger `bekko-embedding-v1-a8m` (384 dimensions,
+  OpenVINO on the CPU); see [Configuration](./configuration.md).
 - **An external OpenAI-compatible embedding API**, such as
   `text-embedding-3-small` (1,536 dimensions), configured in Settings ->
-  Providers -> Embedding or with the `APSOR_EMBEDDING_*` environment variables.
+  Provider registry -> Embedding or in `.secrets/openai.env`, with
+  `docker-compose.embedding-external.yml` switching the local service off.
 
 `APSOR_EMBEDDING_PROVIDER` is `hashing` (code default), `openai` (any
 OpenAI-compatible endpoint, including the local model), or `none`; the Settings
@@ -569,6 +571,22 @@ noise of the stored-table hybrid:
 |---|---|---|---|
 | Local `bekko-embedding-v1-a8m` | 60.7 | 59.2 | -1.4 ([-4.5, +1.6]) |
 | OpenAI `text-embedding-3-small` | 63.7 | 62.0 | -1.7 ([-3.7, +0.4]) |
+
+A second judged run (200 real queries, nDCG@10, same pipeline) compared the
+default small model with the stronger local one:
+
+| Setup | nDCG@10 | Candidate recall in the top 128 |
+|---|---|---|
+| Stored BM25 table (old design) | 63.2 | not measured |
+| `bekko-embedding-v1-a8m` | 63.1 | 92.3% |
+| `blink-multilingual-64M` (default) | 58.6 (-4.4 vs a8m, 95% CI [-7.0, -1.8]) | 88.9% |
+
+Candidate recall counts the directly relevant items that reach the top 128.
+Fusing with RRF beat a BM25-only rerank by +2.6 for a8m (CI [+0.2, +5.1]) but
+made no difference for blink (-0.1), because its vector order adds little. In
+practice the first result is about as good, but blink misses somewhat more
+related items when an answer needs several documents. Choose a8m or an external
+API when that matters.
 
 Pure vector order without the BM25 rerank was clearly worse (5.7 to 15 points
 lower), which is why the in-memory BM25 stays. The trade-off is that a passage

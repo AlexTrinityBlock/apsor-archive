@@ -99,33 +99,52 @@
 搜尋需要嵌入模型。一次搜尋會把你的問題轉成向量，找出最接近的 128 個段落
 （`APSOR_SEARCH_CANDIDATE_LIMIT`），在記憶體內以字詞替這些段落評分，再把兩種排名合併。
 沒有嵌入模型時，搜尋不會有任何結果。嵌入尚未完成的段落（服務中斷或額度用完）
-在 worker 的嵌入補齊作業填好之前，無法被搜尋到。請從下列兩個選項中擇一。
+在 worker 的嵌入補齊作業填好之前，無法被搜尋到。共有三種設定，第一種不需要你做任何事。
 
-**選項 A：內建本機模型。**在你自己的機器上執行，不需要金鑰，也不會把資料送出去。
+**預設：內建的小型模型。**`docker-compose.yml` 已經執行一個 `embedding` 服務，使用
+[blink-multilingual-64M](https://huggingface.co/blink-ai/blink-multilingual-64M)
+（MIT 授權、256 維，支援中文、英文等多種語言）。它是靜態的詞元嵌入模型：文字的向量是
+其詞元向量的平均值（未知詞元會略過），再做 L2 正規化，與 model2vec 相同。它以 numpy
+用 float16 權重提供服務，使用約 235 MiB 記憶體（上限 512 MiB），每秒可重新嵌入數千個分塊。
+它只在 Compose 網路內回應，不開放任何連接埠、不需要金鑰，映像檔建置完成後也不需要網路。
+Compose 會替 API 與 worker 設定 `APSOR_EMBEDDING_PROVIDER=openai`、
+`APSOR_EMBEDDING_BASE_URL=http://embedding:8000/v1`、
+`APSOR_EMBEDDING_MODEL=blink-multilingual-64M` 與 `APSOR_EMBEDDING_DIMENSION=256`。
+不需要任何設定：執行 `docker compose up -d --build` 即可。
+
+**較強的本機模型：bekko-embedding-v1-a8m。**如果你能多給約 1 GB 記憶體，並接受較慢的建立索引速度，
+可以把服務換成
+[bekko-embedding-v1-a8m](https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m)
+（MIT 授權、384 維，以 OpenVINO 在 CPU 上執行）。
 
 1. 在 `.env` 的 `COMPOSE_FILE` 加入這個覆寫檔（原本已在用的檔案要保留，以 `:` 分隔）：
 
    ```bash
-   COMPOSE_FILE=docker-compose.yml:docker-compose.local-embedding.yml
-   # 家用網路：docker-compose.yml:docker-compose.local.yml:docker-compose.local-embedding.yml
+   COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml
+   # 家用網路：docker-compose.yml:docker-compose.local.yml:docker-compose.embedding-a8m.yml
    ```
 
-2. 執行 `docker compose up -d --build`。第一次建置會下載約 165 MB 的模型檔。
-3. 如果 **設定 → 供應商登錄 → 嵌入** 裡有使用中的供應商，請把它移除，因為在設定頁選的供應商
-   會優先於這個預設值。然後執行一次 **重新嵌入檔案庫**。
+2. 執行 `docker compose up -d --build`。第一次建置會下載約 165 MB 的模型檔，
+   從固定版本取得並以 SHA-256 檢查。
+3. 如果 **設定 → 供應商登錄 → 嵌入** 裡有使用中的供應商，請把它移除（見下方的優先順序說明）。
+   然後執行一次 **重新嵌入檔案庫**。
 
-`embedding` 服務會以 OpenVINO 在 CPU 上執行
-[bekko-embedding-v1-a8m](https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m)
-（MIT 授權、384 維，支援中文、英文等多種語言）。它只在 Compose 網路內回應，
-不開放任何連接埠、不需要金鑰，也不會把任何資料送上網路。模型檔在建置映像檔時
-從固定版本下載，並以 SHA-256 檢查。
+它使用約 550–750 MB 記憶體（上限 1 GB），重新嵌入時每秒約 25 個分塊。它同樣只在 Compose 網路內回應，
+不需要金鑰，也不會把任何資料送上網路。
 
-**選項 B：外部嵌入 API。**任何相容 OpenAI 的 `/v1/embeddings` 端點都可以，
-例如 OpenAI `text-embedding-3-small`。二選一：
+**外部嵌入 API，關閉本機模型。**任何相容 OpenAI 的 `/v1/embeddings` 端點都可以，
+例如 OpenAI `text-embedding-3-small`。把 `docker-compose.embedding-external.yml` 加入 `COMPOSE_FILE`：
+
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-external.yml
+```
+
+它會讓 `embedding` 服務不啟動（以 Compose profile 實現），並移除 `APSOR_EMBEDDING_*` 預設值（`!reset`）。
+接著你必須設定該 API，二選一：
 
 - 以 root 身分開啟 **設定 → 供應商登錄 → 嵌入**，加入端點、模型、維度與金鑰並啟用
-  （資料庫中的資料列會優先於環境預設值）；或
-- 在 `.env` 設定環境變數（維度必須與模型相符）：
+  （建議使用；金鑰會加密儲存）；或
+- 把變數放進 `.secrets/openai.env`，它會以唯讀方式掛載進容器（維度必須與模型相符）：
 
   ```bash
   APSOR_EMBEDDING_PROVIDER=openai
@@ -135,26 +154,33 @@
   APSOR_EMBEDDING_API_KEY=<你的金鑰>
   ```
 
-接著執行 `docker compose up -d --build`，並執行一次 **重新嵌入檔案庫**。
+  把 `APSOR_EMBEDDING_*` 寫在根目錄的 `.env` **沒有用**：那個檔案只是 Compose 自己的變數檔，
+  不會傳進容器。
 
-內建的離線 `hashing` 嵌入器只是程式碼預設值，讓全新安裝也能啟動。它比對的是字詞而不是
+在設定好 API 之前，搜尋不會有任何結果，上傳的檔案也會等待嵌入。
+
+接著執行 `docker compose up -d --build`。
+
+**優先順序。**在 **設定 → 供應商登錄 → 嵌入** 選的供應商，一律優先於 Compose 預設值。
+無論用哪種方式切換模型，root 都要執行一次 **重新嵌入檔案庫**，讓現有分塊取得新模型的向量。
+
+內建的離線 `hashing` 嵌入器只是在 Compose 之外的全新安裝所用的程式碼預設值。它比對的是字詞而不是
 意思，實測明顯較差，因此不建議使用。
 
 在 6 核心的家用伺服器上，大約會是這樣：
 
-| | 本機模型（A） | 外部 API（B） |
-|---|---|---|
-| 記憶體 | 使用約 550 MB，上限 1 GB；映像檔約 765 MB | 不需額外記憶體 |
-| 一次搜尋 | 嵌入查詢約 5–10 毫秒 | 一次網路呼叫 |
-| 建立索引 | 每秒約 25 個分塊 | 受供應商限制 |
-| 費用與隱私 | 免費，資料不會離開你的機器 | 付費，段落會送給供應商 |
+| | 預設（blink） | a8m 本機模型 | 外部 API |
+|---|---|---|---|
+| 記憶體 | 約 235 MiB，上限 512 MiB | 約 550–750 MB，上限 1 GB | 不需額外記憶體 |
+| 維度 | 256 | 384 | 由模型決定 |
+| 建立索引 | 每秒數千個分塊 | 每秒約 25 個分塊 | 受供應商限制 |
+| 費用與隱私 | 免費，資料不會離開你的機器 | 免費，資料不會離開你的機器 | 付費，段落會送給供應商 |
 
-品質以 200 個真實查詢評估（nDCG@10，由 LLM 評分）：本機模型得 59.2，OpenAI
-`text-embedding-3-small` 得 62.0，兩者都與先前儲存的字詞索引（60.7 與 63.7）
-在誤差範圍內。你的結果可能不同。由於不再儲存字詞索引，資料庫變小了；它先前通常是
-資料庫裡最大的物件。
+品質以 200 個真實查詢評估（nDCG@10，由 LLM 評分）：在相同流程下，a8m 得 63.1，預設的 blink 模型得 58.6，
+低了 4.4（95% 信賴區間 -7.0 至 -1.8）。實際上第一筆結果的品質差不多，但當答案需要多份文件時，
+blink 會漏掉較多相關項目。完整數字請見[分塊與檢索](./chunks-and-retrieval.md)。你的結果可能不同。
 
-要在兩個選項之間切換，請修改 `COMPOSE_FILE`（並執行
+要在這幾種設定之間切換，請修改 `COMPOSE_FILE`（並執行
 `docker compose up -d --build --remove-orphans`）或設定頁的供應商，然後再執行一次
 **重新嵌入檔案庫**。
 

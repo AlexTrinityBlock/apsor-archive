@@ -122,17 +122,24 @@ Print the first root password with
 <http://localhost:8080>, sign in as `root`, choose a new password, and add a chat
 AI provider in **Settings**.
 
-**Choose how search understands meaning.** Search needs an embedding model; pick
-one of two ways:
+**Choose how search understands meaning.** Search needs an embedding model, and
+one runs by default; pick one of three options:
 
-- **(a) Built-in local model.** No key, nothing leaves your machine. In `.env`,
-  set `COMPOSE_FILE=docker-compose.yml:docker-compose.local-embedding.yml`
-  (at home, add `docker-compose.local.yml` too), then run `docker compose up -d --build`.
-- **(b) An external embedding API.** Any OpenAI-compatible one, such as OpenAI
-  `text-embedding-3-small`. As root, add it in **Settings → Provider
-  registry → Embedding**, or set the `APSOR_EMBEDDING_*` variables in `.env`.
+- **Default: nothing to do.** A small local model (blink-multilingual-64M, about
+  235 MiB of memory) starts with the stack. No key, no internet after the build,
+  nothing leaves your machine.
+- **Stronger local model.** In `.env`, set
+  `COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml` (at home,
+  add `docker-compose.local.yml` too), then run `docker compose up -d --build`.
+  It uses about 550-750 MB of memory and scores about 4 nDCG@10 points higher on
+  our 200-query test.
+- **External API.** Add `docker-compose.embedding-external.yml` to `COMPOSE_FILE`
+  to turn the local model off, then, as root, add any OpenAI-compatible
+  embedding API in **Settings → Provider registry → Embedding** (or in
+  `.secrets/openai.env`).
 
-Either way, run **Re-embed the library** once after changing it. Details:
+A provider chosen in Settings always wins. After changing models, run
+**Re-embed the library** once. Details:
 [Choose an embedding model](docs/configuration.md#choose-an-embedding-model).
 
 **Put it on the internet safely:** paste a Cloudflare Tunnel token during setup
@@ -150,7 +157,7 @@ The setup wizard writes everything for you. The few settings worth knowing:
 | `APSOR_PUBLIC_HOST` | The address people type in the browser | asked by the wizard |
 | `APSOR_STORAGE_BACKEND` | Where original files live: bundled RustFS, Cloudflare R2, any S3, or local disk | `auto` (RustFS for new installs) |
 | AI providers | Chat models (DeepSeek, Claude, any OpenAI-compatible API) | set in **Settings**, not in files |
-| Embedding model | How search understands meaning: the built-in local model or an external API | choose one, see [Quick start](#quick-start) |
+| Embedding model | How search understands meaning: a built-in local model by default, a stronger local one, or an external API | works out of the box, see [Quick start](#quick-start) |
 | Companion | Which librarian, how large, how transparent | set by each person on the **Companion** page |
 
 Everything else: [docs/configuration.md](docs/configuration.md).
@@ -179,19 +186,18 @@ PostgreSQL on your machine. See [docs/deployment.md](docs/deployment.md).
 <summary><b>Which AI models does it use?</b></summary>
 
 The ones you add: DeepSeek, Anthropic Claude, or any OpenAI-compatible endpoint
-for chat, plus an embedding model for search: either the built-in local model
-or any OpenAI-compatible embedding API. Search needs one of them. Each account
-can be assigned its own chat model.
+for chat, plus an embedding model for search: the default local model, a
+stronger local one, or any OpenAI-compatible embedding API. Each account can be
+assigned its own chat model.
 </details>
 
 <details>
 <summary><b>Can search by meaning work without a paid API?</b></summary>
 
-Yes. Add `docker-compose.local-embedding.yml` to `COMPOSE_FILE` in `.env` to use
-the built-in local embedding model. It runs on your CPU, uses about 550 MB of
-memory, needs no key, and sends nothing out. On our tests it searches as well as
-OpenAI's small embedding model. Without it, set up an external embedding API
-instead. See
+Yes. The default stack already runs a small local embedding model
+(blink-multilingual-64M). It runs on your CPU, uses about 235 MiB of memory,
+needs no key, and sends nothing out. For better recall, add
+`docker-compose.embedding-a8m.yml` to `COMPOSE_FILE` in `.env`. See
 [Choose an embedding model](docs/configuration.md#choose-an-embedding-model).
 </details>
 

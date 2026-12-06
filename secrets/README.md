@@ -13,7 +13,9 @@ There are two secret locations:
   key pair.
 - `.secrets/` holds application env files that the API and worker read
   themselves: `deepseek.env`, `anthropic.env`, `openai.env`, `r2.env`, `s3.env`,
-  and the optional `exa.env`. Compose mounts `.secrets/` read-only, so these
+  and the optional `exa.env`. `openai.env` can also carry the external embedding
+  API (`APSOR_EMBEDDING_PROVIDER`, `_BASE_URL`, `_MODEL`, `_DIMENSION`, `_API_KEY`)
+  when `docker-compose.embedding-external.yml` is used. Compose mounts `.secrets/` read-only, so these
   values never become container environment variables.
 
 The contents of both directories are gitignored (this README is the tracked

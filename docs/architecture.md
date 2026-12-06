@@ -244,22 +244,28 @@ re-indexing older files is described in
 ### Do I need an embedding model?
 
 Yes. Search is vector first, so every chunk needs an embedding and a search
-without a query vector returns nothing. You choose one of two ways.
+without a query vector returns nothing. Compose already runs one for you.
 
-**The built-in local model.** An opt-in Compose override runs
-`bekko-embedding-v1-a8m` (384 dimensions) on the CPU, with no key and no
-external service. Add it to `COMPOSE_FILE` in `.env`:
+**Default: the built-in small model.** `docker-compose.yml` runs an `embedding`
+service with `blink-multilingual-64M` (MIT license, 256 dimensions, about 235
+MiB of memory). It needs no key, no host port, and no internet after the image
+build, so `docker compose up -d --build` is enough.
+
+**Stronger local model.** Add the a8m override to `COMPOSE_FILE` in `.env` to
+swap in `bekko-embedding-v1-a8m` (384 dimensions, OpenVINO on the CPU, about
+550-750 MB of memory, about 25 chunks per second when re-embedding):
 
 ```bash
-COMPOSE_FILE=docker-compose.yml:docker-compose.local-embedding.yml
+COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml
 docker compose up -d --build
 ```
 
-See [Configuration](./configuration.md) for the details and the home-network
-variant.
-
-**An external OpenAI-compatible embedding API.** Set it in Settings -> Providers
--> Embedding, or with `APSOR_EMBEDDING_*` environment variables:
+**An external OpenAI-compatible embedding API.** Add
+`docker-compose.embedding-external.yml` to `COMPOSE_FILE` to stop the local
+service and drop its defaults, then configure the API in Settings -> Provider
+registry -> Embedding (recommended; the key is stored encrypted) or in
+`.secrets/openai.env`, which is mounted read-only. `APSOR_EMBEDDING_*` in the
+root `.env` does not reach the containers.
 
 ```bash
 mkdir -p .secrets
@@ -274,6 +280,10 @@ chmod 755 .secrets
 sudo chgrp 10001 .secrets/openai.env
 chmod 640 .secrets/openai.env
 ```
+
+Until the API is configured, search returns nothing and uploads wait to be
+embedded. A provider chosen in Settings always takes precedence over Compose
+defaults. See [Configuration](./configuration.md#choose-an-embedding-model).
 
 After changing the embedding model, open Settings and run **Re-embed library**
 (or call `POST /api/v1/settings/providers/embedding/reindex`) so existing chunks
