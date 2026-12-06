@@ -193,7 +193,9 @@ file links into the File Library preview modal and memory links into the memory
 reader.
 
 From `archive-tools-v26` the agent's `read_file` takes three more optional
-arguments beside `file_id`, `chunk`, and `chunk_range`:
+arguments beside `file_id` and its reading arguments (`offset`, `chunk`,
+`page`, and `show_char_length`; `chunk_range` was removed in
+`archive-tools-v40`):
 
 - `grep` finds words inside that one file instead of reading a window
   (at most 200 characters). Space-separated terms are OR'd, a double-quoted
@@ -205,7 +207,8 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
   lists at most 20 matching chunks in chunk order, each with its chunk number,
   the terms that hit, a match count, and a snippet around the first hit, plus
   `has_more` when more chunks match. The model cites a match as
-  `[file:id#chunk]` and opens it with `chunk` and `chunk_range`.
+  `[file:id#chunk]` and opens it with `chunk`, or reads around it with
+  `offset` (each match carries its chunk's `offset_start` and `offset_end`).
 - `read_image` applies to the account's own image files (`.jpg`, `.jpeg`,
   `.png`, `.webp`). By default (`false`) an image file returns its usual text
   window (vision description and OCR) plus a small thumbnail of at most 256
@@ -263,29 +266,31 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
   text** (the default, the whole file) and **Citations** (the passage the
   agent cited).
 
-Every `read_file` chunk window, page window, and grep match says where it is:
-each `<chunk>` and `<match>` carries a `range` such as
-`chunk 3/12 · chars 4,001–6,000 of 23,456`, the chunk's number out of the
-file's chunks and its characters (1-based, inclusive), and the result header
-carries `total_chars`. Neighbouring chunks overlap (each repeats the end of
-the one before), so their ranges overlap; inside one window a chunk says by
-how many characters it overlaps the previous one, and a one-line
-`<range_note>` says that no text is duplicated or missing.
+Every `read_file` read is one contiguous slice of the file's text, at most
+4,000 characters (`show_char_length`), and says where it is: `offset_start` and
+`offset_end` (0-based character offsets, the end exclusive), `total_chars`,
+`truncated`, and `next_offset` to continue from. A read starts at an `offset`, at
+a chunk's first character (`chunk`), or at a page's first chunk (`page`). The
+text is never repeated at a chunk boundary: neighbouring windows overlap by
+exactly 32 characters, and a `<seams>` element states that as coordinates only
+(the chunks the read touches with their offsets and pages, the chunk starts
+inside it, and how many of its characters the chunk before and after also
+hold). Every grep match carries its chunk's `offset_start` and `offset_end` in
+the same text.
 
 For a plain-text file (txt, md, html, svg, json, csv, code, and the other text
-formats) the range is an offset into the decoded stored original, and the
-result is `verbatim="true"`: every chunk and every grep snippet is the exact
-slice of the original at its range, with every space, line break, and long
-line as written. Text containing `<`, `&`, or `]]>` is wrapped in
-`<![CDATA[ ... ]]>` instead of being escaped (a literal `]]>` is split across
-two sections), so text copied from a read or a grep snippet works as
-`text_edit` `old_str`. A grep snippet is a fixed-width window cut from the
-original around the first hit and names its own `chars`. The index keeps its
-cleaned chunk text for embeddings and search. PDF, DOCX, PPTX, spreadsheets,
-and images keep showing their extracted text. Chunks indexed before ranges
-were recorded show only their numbers and stored text until the worker's
-background backfill records their ranges once (a plain-text file's chunks are
-located in its original); no range is ever rebuilt on a read.
+formats) the text is the decoded stored original, and the result is
+`verbatim="true"`: the read and every grep snippet are exact slices of the
+original, with every space, line break, and long line as written. Text
+containing `<`, `&`, or `]]>` is wrapped in `<![CDATA[ ... ]]>` instead of being
+escaped (a literal `]]>` is split across two sections), so text copied from a
+read or a grep snippet works as `text_edit` `old_str`. A grep snippet is a
+fixed-width window cut from the original around the first hit and names its own
+`chars`. The index keeps its cleaned chunk text for embeddings and search. PDF,
+DOCX, PPTX, spreadsheets, and images read their extracted text, rebuilt from the
+file's windows on every read. A read places every chunk again (in the original,
+or in the rebuilt text) rather than trusting stored ranges, so chunks indexed
+before ranges were recorded read the same way.
 
 A file id always reads its own version, so a citation to it stays valid after
 the file changes. A text job reserves the `file.id` of the version it will
@@ -324,7 +329,7 @@ reads through the owner's row-level-security session. Images count toward the
 context estimate by pixel area (about one token per 750 pixels).
 The seeded Instructions (`archive-agent-v29`, new conversations
 only) also tell the model not to answer from the first hit: it reads the
-neighbouring chunks (`read_file` with `chunk_range`) or messages
+text around the passage (`read_file` with `offset`) or messages
 (`history_message` with `message_range`) and answers only after checking that
 conditions, exceptions, continuing paragraphs, lists, tables, or footnotes
 around the passage do not change the answer. The chat shows a small thumbnail chip on the tool step that says

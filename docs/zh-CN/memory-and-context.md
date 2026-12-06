@@ -53,7 +53,7 @@
 - **取代（Supersede）。** 以 `supersedes=[3, 5]` 保存记忆，会创建新行，其 `supersedes_ids = [3, 5]`。记忆 3 与 5 变成 `deprecated`，其 `superseded_by_id` 指向新行，它们的搜索 chunk被标记为非当前（`is_current = false`）。旧行的文本仍可阅读。
 - **不取代的退役。** 调用 `save_memory` 时不给 `content`，只给 `supersedes`（可选择附上 `reason`），会直接让这些行失效：写入 `deprecated_at` 与 `deprecated_reason`，不新增任何行。整批会先全部验证，因此只要有一个 id 过期，所有行都保持有效。
 - **来源规则。** 已失效的行必须有后继者或 `deprecated_at`（`deprecated_has_provenance`）。
-- **读取历史。** 带 `trace_history` 的 `read_memory` 会双向遍历取代链（最多 20 条记忆），并返回该记忆在时间上前后各最多 10 条的相邻记忆（`memory_range`）。已失效的记忆不会出现在普通搜索结果中，但永远可以按 id 打开。
+- **读取历史。** 带 `trace_history` 的 `read_memory` 会双向遍历取代链（最多 20 条记忆），`memory_walk` 另外加上时间上单侧最多 10 条的相邻记忆（负数较早、正数较新）。每条记忆每次最多读 4,000 字符，请求的那条从 `offset` 开始。已失效的记忆不会出现在普通搜索结果中，但永远可以按 id 打开。
 - **原地编辑**（记忆页面）会替换内容、将每个旧窗口标记为非当前并写入新文本的窗口，全在一个事务中完成。已失效的记忆仍保持失效，也不在搜索中。
 - `source` 的其他值记录记忆的来源：`manual`、`ai` 或 `import`。
 

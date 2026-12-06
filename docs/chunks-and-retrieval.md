@@ -685,17 +685,21 @@ Search returns passages; to read around a hit the agent uses the `read_file`
 tool (the full tool surface is in [The agent](./agent.md)). It addresses a file
 by `file_id`:
 
-- **Chunk window.** `chunk` plus `chunk_range` (0 to 25 neighbours each side)
-  returns the numbered chunks in order. Each carries its position
-  ("chunk 3/12, chars ...") and, when known, its pages. When every chunk of the
-  window has a verified range, the text is the verbatim original slice.
+- **Contiguous read.** One slice of the file's text of at most 4,000
+  characters (`show_char_length`), starting at a character `offset` or at a
+  chunk's first character (`chunk`). It reports `offset_start`, `offset_end`
+  (exclusive), `total_chars`, `truncated`, and `next_offset`, and a `<seams>`
+  element gives the chunks it touches, with their offsets and pages, as
+  coordinates; the 32-character overlap is never repeated in the text. A
+  plain-text file's text is its decoded original (`verbatim="true"`); any other
+  file's is rebuilt from its windows on every read.
 - **Grep within a file.** `grep` finds literal, case-insensitive terms
   (2 to 200 characters, at most 8 space-separated terms, quotes keep a phrase
   whole) inside that one file, and returns up to 20 matching chunk numbers with
   the matched terms and a 240-character snippet cut verbatim from the original.
   It is not a regular expression.
 - **Page location.** `page` (1-based page, slide, or DOCX page) finds the first
-  chunk that covers it and starts the window there; with `show_user_file` the
+  chunk that covers it and starts the read there; with `show_user_file` the
   viewer opens at that page. `page` and `grep` cannot be combined.
 - **Unindexed text.** A text file whose job has not published yet is cut on
   the fly into the same windows, so it can still be read and grepped.

@@ -53,7 +53,7 @@
 - **取代（Supersede）。** 以 `supersedes=[3, 5]` 儲存記憶，會建立新列，其 `supersedes_ids = [3, 5]`。記憶 3 與 5 變成 `deprecated`，其 `superseded_by_id` 指向新列，它們的搜尋區塊（chunk）被標示為非現行（`is_current = false`）。舊列的文字仍可閱讀。
 - **不取代的退役。** 呼叫 `save_memory` 時不給 `content`，只給 `supersedes`（可選擇附上 `reason`），會直接讓這些列失效：寫入 `deprecated_at` 與 `deprecated_reason`，不新增任何列。整批會先全部驗證，因此只要有一個 id 過期，所有列都維持有效。
 - **來源規則。** 已失效的列必須有後繼者或 `deprecated_at`（`deprecated_has_provenance`）。
-- **讀取歷史。** 帶 `trace_history` 的 `read_memory` 會雙向走訪取代鏈（最多 20 則記憶），並回傳該記憶在時間上前後各最多 10 則的鄰近記憶（`memory_range`）。已失效的記憶不會出現在一般搜尋結果中，但永遠可以依 id 開啟。
+- **讀取歷史。** 帶 `trace_history` 的 `read_memory` 會雙向走訪取代鏈（最多 20 則記憶），`memory_walk` 另外加上時間上單側最多 10 則的鄰近記憶（負數較早、正數較新）。每則記憶每次最多讀 4,000 字元，要求的那則從 `offset` 開始。已失效的記憶不會出現在一般搜尋結果中，但永遠可以依 id 開啟。
 - **就地編輯**（記憶頁面）會在同一個交易中取代內容、將每個舊視窗標示為非現行，並寫入新文字的視窗。已失效的記憶仍維持失效，也不在搜尋中。
 - `source` 的其他值記錄記憶的來源：`manual`、`ai` 或 `import`。
 

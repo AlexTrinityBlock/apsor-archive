@@ -115,8 +115,10 @@ event happened; it defaults to now). Nothing is deleted when a fact changes.
 - **Provenance rule.** A deprecated row must have either a successor or a
   `deprecated_at` (`deprecated_has_provenance`).
 - **Reading history.** `read_memory` with `trace_history` walks the chain in
-  both directions (at most 20 memories) and also returns up to 10 neighbours on
-  each side of the memory in time (`memory_range`). Deprecated memories are
+  both directions (at most 20 memories); `memory_walk` adds up to 10 neighbours
+  in time on one side (negative earlier, positive newer). Each memory is read
+  at most 4,000 characters at a time, the asked-for one from `offset`.
+  Deprecated memories are
   never returned by ordinary search but can always be opened by id.
 - **Editing in place** (the Memory page) replaces the content, marks every
   old window non-current and writes the new text's windows, in one

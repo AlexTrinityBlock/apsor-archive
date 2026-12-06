@@ -65,7 +65,7 @@ Every failure is a result, never a crashed turn: `<error code="...">detail</erro
 
 | Code | Meaning |
 |---|---|
-| `invalid_tool_arguments` | The arguments did not validate (wrong type, missing field, out of bounds, both of two exclusive fields). The detail says which. |
+| `invalid_tool_arguments` | The arguments did not validate (wrong type, missing field, out of bounds, an argument a tool no longer takes). The detail says which, and for a removed argument what replaces it. A few conflicts have their own code instead, listed with their tool (for example `offset_chunk_conflict` on `read_file`, `memory_id_type_error` on `read_memory`). |
 | `tool_unavailable` | The name is not a known tool. |
 | `tool_execution_failed` | Unexpected failure; nothing leaks beyond this generic message. |
 | `approval_required` | A switch-governed library change arrived without approval (for example during a compaction turn). Nothing changed. |
@@ -139,25 +139,67 @@ Other errors are named after the domain failure in snake case (for example `file
 
 ### `read_file`
 
-**Purpose.** Read a bounded window of chunks of one file by its id, find words inside one file, open a given page, or look at an image.
+**Purpose.** Read one contiguous slice of one file's text by its id, find words inside one file, open a given page, or look at an image.
 
-**When to use.** After `search_knowledge` or `read_path` gave an id. The model is told to read the text just before and after a hit (a window with `chunk_range` 2) before answering from it.
+**When to use.** After `search_knowledge` or `read_path` gave an id. The model is told to read the text just before and after a hit before answering from it: a read with a smaller `offset`, or one that continues at `next_offset`.
 
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
 | `file_id` | integer | yes | greater than 0, from `file:<id>` |
-| `chunk` | integer | no | 1; 1-based centre of the window |
-| `chunk_range` | integer | no | 1; 0 to 25 chunks before and after `chunk` (0 reads only that chunk) |
-| `grep` | string | no | 2 to 200 characters. Literal, case-insensitive terms (no wildcards or regex); space-separated terms are OR'd (at most 8); quote a phrase to keep it whole. Returns at most 20 matching chunks. Replaces the window read. |
-| `page` | integer | no | at least 1. The 1-based page of the original (PDF page, PPTX slide, DOCX page). The window starts at the first chunk covering it. Not together with `grep`; `chunk` is ignored. |
+| `offset` | integer | no | 0-based character index into the file's text to start at (characters, not bytes). A negative value reads from 0 with the note `offset_clamped`. Not with `chunk`, `page`, or `grep`. |
+| `chunk` | integer | no | 1-based chunk number, as in `[file:id#chunk]`: start at that chunk's first character. With no `offset`, `chunk`, or `page` the read starts at chunk 1. Not with `offset`, `page`, or `grep`. |
+| `page` | integer | no | at least 1. The 1-based page of the original (PDF page, PPTX slide, DOCX page): start at the first chunk covering it. Not with `offset`, `chunk`, or `grep`. |
+| `show_char_length` | integer | no | 4,000; at least 1, at most 4,000 (a larger value is clamped and reported). How many characters to return, in every reading mode. Not with `grep`. |
+| `grep` | string | no | 2 to 200 characters. Literal, case-insensitive terms (no wildcards or regex); space-separated terms are OR'd (at most 8); quote a phrase to keep it whole. Returns at most 20 matching chunks instead of a read. |
 | `read_image` | boolean | no | `false`. For an image or SVG, also attach the picture. Ignored for other files. |
-| `show_user_file` | boolean | no | `false`. Also show the file to the person as a viewer card (opening at the chunk or page). |
+| `show_user_file` | boolean | no | `false`. Also show the file to the person as a viewer card (opening where the read starts, or at the page). |
 
-**Result: a window.** `<file ref name total_chunks total_chars chunk_start chunk_end>` with a `<range_note>` and `<chunk index range chars tokens page>` children (each clipped at 4,000 characters). `range="chunk 3/12 · chars 4,001–6,000 of 23,456"` says where the chunk is in the file so the model knows how much is left. Neighbouring chunks overlap a little (each repeats the end of the one before).
+`chunk_range` was removed in archive-tools-v40; a call that still sends it is refused with a message that says what replaces it.
 
-For a **plain-text file** (txt, md, html, svg, json, csv, code) the result has `verbatim="true"`: every chunk and snippet is the exact stored text at its character range, with every space and line break, `<`, `&`, and `]]>` unescaped inside `<![CDATA[ ... ]]>`. That text can be copied straight into `text_edit` as `old_str`. A file id always reads its own version; the id that `text_edit` returns reads the new text at once (while it is still being indexed it is chunked on the spot and the result has `indexed="false"`).
+**The file's text.** Every way in reads the same text, so a chunk's `offset_start` read again with `offset` gives the same characters:
 
-**Result: grep.** `<file_grep ref name total_chunks total_chars query terms matches has_more>` with `<match chunk range count page>` children (each with its `<term>`s and a `<snippet>`) and a `<grep_hint>`.
+- a **plain-text file** (txt, md, html, svg, json, csv, code): its stored original, decoded. The result has `verbatim="true"`: the text and every grep snippet are exactly the stored text, with every space and line break, and `<`, `&`, and `]]>` unescaped inside `<![CDATA[ ... ]]>`. That text can be copied straight into `text_edit` as `old_str`.
+- **any other file** (PDF, DOCX, PPTX, XLSX, images): the extracted text. It is not stored on its own; it is rebuilt from the file's 256-character windows on every read, which gives back the text the windows were cut from.
+
+A file id always reads its own version, so its offsets never move; the id that `text_edit` returns reads the new text at once (while it is still being indexed it is chunked on the spot and the result has `indexed="false"`).
+
+**Result: a read.** One `<file>` element:
+
+- `ref`, `name`, and `mode` (`offset`, `chunk`, or `page`);
+- the shared coordinate attributes:
+  - `unit="chars"` and `total_chars`;
+  - `offset_start` and `offset_end`, the end exclusive;
+  - `show_char_length` (characters returned) and `requested_char_length` (characters asked for);
+  - `truncated` (more text follows) and `next_offset`, which equals `offset_end` while `truncated` and is absent at the end;
+  - `note`, when one applies;
+- `total_chunks`, `chunk_start`/`chunk_end` (the chunks the read touches), `page` (the page asked for), and `read_pages` (the pages the read covers);
+- the children `<read_note>`, `<seams>`, and `<text>`.
+
+The text is one slice of the file's text and is never repeated at a chunk boundary. Neighbouring windows overlap by exactly 32 characters, and `<seams>` reports that as coordinates only:
+
+- `spans="2:224-480@p1 3:448-704@p1-2 …"`: every chunk the read touches, as `chunk:start-end`, with its page;
+- `seam_offsets`: the chunk starts inside the read;
+- `overlap_prev_chars`: how many characters of the read the chunk that starts before it also holds;
+- `overlap_next_chars`: the same for the chunk that runs past its end.
+
+The tool data also carries `chunk_span`, the range of the chunk (or page's first chunk) a chunk or page read started at.
+
+**Edge cases.**
+
+| Case | Behaviour |
+|---|---|
+| `offset` at or past the end | Empty text, `truncated="false"`, no `next_offset`, `note="offset_past_end"`. Not an error. |
+| `offset` below 0 | Read from 0, `note="offset_clamped"`. |
+| `show_char_length` over 4,000 | Clamped to 4,000; `requested_char_length` keeps the value asked for. |
+| `show_char_length` 0 or less | `invalid_tool_arguments`. |
+| `offset` with `chunk` | `offset_chunk_conflict`. |
+| `page` with `offset` | `page_offset_conflict`. |
+| `page` with `chunk` | `page_chunk_conflict`. |
+| `grep` with `offset`, `chunk`, or `page` | `grep_place_conflict`. |
+| `grep` with `show_char_length` | `grep_show_char_length_conflict`. |
+| `chunk` outside the file's chunks | `invalid_chunk_window_error`, naming the file's chunk count and length. |
+
+**Result: grep.** `<file_grep ref name mode="grep" unit total_chunks total_chars query terms matches has_more>` with a `<grep_note>` and `<match chunk offset_start offset_end count page>` children (each with its `<term>`s and a `<snippet>`), and a `<grep_hint>`. `offset_start`/`offset_end` place the match's chunk in the same text a read slices; read around it with `offset`.
 
 **Result: a page.** A page no chunk covers returns `<empty reason="page_not_found" first_page=".." last_page=".." />`; a file without page numbers returns `<empty reason="no_pages" />`. With `show_user_file`, the card opens at that page.
 
@@ -165,18 +207,18 @@ For a **plain-text file** (txt, md, html, svg, json, csv, code) the result has `
 
 **Result: SVG.** `read_image: true` on a `.svg` returns the same verbatim text and attaches the drawing rendered by `resvg` in a sandboxed child process (long side at most 1,568 px, on white), with a `<render_note>`. The note says whether it rendered (`ok`), or `parse_error` (with the XML line and column), `render_error`, `timeout`, `too_large_input` (source over 2 MiB), or `busy` (the one renderer slot was occupied for more than 15 seconds); what was skipped (external resources), text elements (rendered with bundled fonts), unsupported elements, and whether the drawing is blank. resvg may differ slightly from a browser (no CSS animation, some filters); the text is the source for edits. Successful renders are cached for one hour (a saving of render time only; every attached picture still adds to the context). Reading the picture again after an edit is the agent's choice, never automatic.
 
-**Errors.** `file_record_not_found_error` (unknown, deleted, another account's, or a shared-with-me file id); `file_version_replaced_error` is not raised for reads (an id always reads its own version); a reserved id whose write failed gives `reserved_file_write_failed_error` with the reason.
+**Errors.** The conflict codes above; `file_record_not_found_error` (unknown, deleted, another account's, or a shared-with-me file id); `file_version_replaced_error` is not raised for reads (an id always reads its own version); a reserved id whose write failed gives `reserved_file_write_failed_error` with the reason.
 
 **Approval.** No.
 
 ```json
-{ "file_id": 10, "chunk": 3, "chunk_range": 2 }
+{ "file_id": 10, "chunk": 3, "show_char_length": 600 }
 ```
 ```xml
-<file ref="file:10 /Garden/notes.md" name="notes.md" total_chunks="12" total_chars="23456" chunk_start="1" chunk_end="5" verbatim="true">
-<range_note>...</range_note>
-<chunk index="1" range="chunk 1/12 · chars 1–2,000 of 23,456" chars="2000" tokens="480"><![CDATA[...]]></chunk>
-...
+<file ref="file:10 /Garden/notes.md" name="notes.md" mode="chunk" unit="chars" total_chars="23456" offset_start="448" offset_end="1048" show_char_length="600" requested_char_length="600" truncated="true" next_offset="1048" total_chunks="105" chunk_start="2" chunk_end="5" verbatim="true">
+<read_note>...</read_note>
+<seams spans="2:224-480 3:448-704 4:672-928 5:896-1152" seam_offsets="672 896" overlap_prev_chars="32" overlap_next_chars="152"/>
+<text><![CDATA[...]]></text>
 </file>
 ```
 
@@ -239,21 +281,35 @@ For a **plain-text file** (txt, md, html, svg, json, csv, code) the result has `
 
 ### `read_memory`
 
-**Purpose.** Read one memory with its neighbours in time, its supersession chain, and its deprecation history.
+**Purpose.** Read one memory with its supersession chain and, on request, its neighbours in time.
 
-**When to use.** To check a memory's full text, what replaced it, or what it replaced.
+**When to use.** To check a memory's full text, what replaced it, or what it replaced. A search hit is one 256-character window of a memory; this reads the memory itself.
 
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
-| `memory_id` | integer or string | yes | `scope: "archive"`: the number in `[memory:id]`. `scope: "self"`: the number of one of the agent's own memories as a self result shows it, or a life-story id such as `g-12`. |
-| `memory_range` | integer | no | 2; 0 to 10 memories on each side in time order |
-| `trace_history` | boolean | no | `true`. Include the memories this one replaced (`supersedes`) and the one that replaced it (`superseded_by`). |
+| `memory_id` | integer | yes | `scope: "archive"`: the number in `[memory:id]`. `scope: "self"`: the number of one of the agent's own memories, or of a story memory, as a self result shows it. Only a JSON integer: a string (`"12"`, `"g-12"`), a boolean, or a fraction is refused with `memory_id_type_error` before any conversion, and the message says what to pass. |
+| `offset` | integer | no | 0. Character index into this memory's text to start at; a negative value reads from 0. Only the asked-for memory: neighbours and chain links always start at 0. |
+| `show_char_length` | integer | no | 4,000; at least 1, at most 4,000 (clamped). The most characters of each memory returned. |
+| `memory_walk` | integer | no | 0; −10 to 10. Neighbours in time order: a negative number reads that many earlier memories, a positive number that many newer ones, 0 none. Both sides take two calls. |
+| `trace_history` | boolean | no | `true`, in both scopes. Include the memories this one replaced (`supersedes`) and the one that replaced it (`superseded_by`). |
 | `show_user_memory` | boolean | no | `false`. Also show the memory to the person as a viewer card. |
 | `scope` | `"archive"` or `"self"` | no | `"archive"` |
 
-**Result.** `<memory id title status updated>` with the whole memory (up to 8,000 characters, the longest a memory can be), `<neighbor>` elements, `<superseded_by>`, and `<supersedes>` elements (each clipped to 4,000 characters).
+`memory_walk` replaced `memory_range` in archive-tools-v40, on purpose under a new name: `memory_range=3` read three memories on each side, so a signed value under the old name would have silently returned half. A call that still sends `memory_range` is refused with a message that names `memory_walk` and explains the sign. A life story (an id such as `g-12`) is read with `history_message`, `scope: "self"`.
 
-**Errors.** `memory_not_found_error`; `invalid_tool_arguments` (a non-numeric id with `scope: "archive"`).
+**Result.** Every memory returned carries `id`, `kind`, `title`, `status`, `time`, `total_chars`, and `truncated`.
+
+- `kind` is `memory` (a memory of the archive, or one the agent saved itself) or `story` (a story memory).
+- The asked-for memory (`<memory>`; `<agent_memory focus="true">` in scope self) also carries the shared coordinate attributes: `mode="offset"`, `unit`, `offset_start`, `offset_end`, `show_char_length`, `requested_char_length`, and `next_offset`.
+- Neighbours (`<neighbor>`; `<agent_memory>` in scope self) carry `direction="before"` or `"after"`.
+- The archive read also lists `<superseded_by>` and `<supersedes>` elements.
+- Each memory is clipped at `show_char_length` on its own. A truncated memory is read on with `offset=next_offset`, and a truncated neighbour by its own id.
+- At most a target and 10 neighbours, so 11 × 4,000 = 44,000 characters per call.
+
+**Errors.**
+- `memory_id_type_error`.
+- `memory_not_found`: the detail names the scope and the id. If the same account has that id in the other scope (an agent memory asked for in the archive, or the reverse), it names that scope.
+- `invalid_tool_arguments`: for example, `memory_walk` out of bounds or the removed `memory_range`.
 
 **Approval.** No.
 

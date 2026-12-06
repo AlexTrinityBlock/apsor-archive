@@ -64,7 +64,7 @@
 
 | 代码 | 含义 |
 |---|---|
-| `invalid_tool_arguments` | 参数未通过验证（类型错误、缺少字段、超出范围、同时给了互斥的两个字段）。详情会说明是哪一项。 |
+| `invalid_tool_arguments` | 参数未通过验证（类型错误、缺少字段、超出范围、工具已不再接受的参数）。详情会说明是哪一项；若是已移除的参数，也会说明用什么取代。少数冲突改用自己的代码，列在各自的工具下（例如 `read_file` 的 `offset_chunk_conflict`、`read_memory` 的 `memory_id_type_error`）。 |
 | `tool_unavailable` | 该名称不是已知工具。 |
 | `tool_execution_failed` | 意外失败；除了这条通用消息外不会泄露任何信息。 |
 | `approval_required` | 受开关管控的文件库更改在未经批准下到达（例如在压缩轮中）。没有任何更改。 |
@@ -138,25 +138,67 @@
 
 ### `read_file`
 
-**用途。** 按 id 读取单个文件的一段有范围的 chunk 窗口、在单个文件内查找文本、打开指定页，或查看图片。
+**用途。** 按 id 读取单个文件文本中连续的一段、在单个文件内查找文本、打开指定页，或查看图片。
 
-**何时使用。** 在 `search_knowledge` 或 `read_path` 给出 id 之后。模型被告知在依据某个命中回答之前，先读取其前后的文本（以 `chunk_range` 2 的窗口）。
+**何时使用。** 在 `search_knowledge` 或 `read_path` 给出 id 之后。模型被告知在依据某个命中回答之前，先读取其前后的文本：以较小的 `offset` 读取，或从 `next_offset` 接着读。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
 | `file_id` | integer | 是 | 大于 0，来自 `file:<id>` |
-| `chunk` | integer | 否 | 1；窗口中心（从 1 起算） |
-| `chunk_range` | integer | 否 | 1；`chunk` 前后各读 0 至 25 个 chunk（0 只读该 chunk） |
-| `grep` | string | 否 | 2 至 200 个字符。字面、不区分大小写的词（无通配符或正则表达式）；以空格分隔的词为 OR（最多 8 个）；用引号括住可保持短语完整。最多返回 20 个匹配的 chunk。取代窗口读取。 |
-| `page` | integer | 否 | 至少 1。原始文档的页码（PDF 页、PPTX 幻灯片、DOCX 页），从 1 起算。窗口从覆盖该页的第一个 chunk 开始。不可与 `grep` 同时使用；`chunk` 会被忽略。 |
+| `offset` | integer | 否 | 从 0 起算、在文件文本中开始读取的字符索引（以字符计，不是字节）。负值会从 0 读起，并带 `offset_clamped` 说明。不可与 `chunk`、`page` 或 `grep` 并用。 |
+| `chunk` | integer | 否 | 从 1 起算的 chunk 编号，如 `[file:id#chunk]` 中所示：从该 chunk 的第一个字符开始。若 `offset`、`chunk`、`page` 都未给，从 chunk 1 开始。不可与 `offset`、`page` 或 `grep` 并用。 |
+| `page` | integer | 否 | 至少 1。原始文档的页码（PDF 页、PPTX 幻灯片、DOCX 页），从 1 起算：从覆盖该页的第一个 chunk 开始。不可与 `offset`、`chunk` 或 `grep` 并用。 |
+| `show_char_length` | integer | 否 | 4,000；至少 1，最多 4,000（较大的值会被钳制并报告）。在每种读取方式下要返回的字符数。不可与 `grep` 并用。 |
+| `grep` | string | 否 | 2 至 200 个字符。字面、不区分大小写的词（无通配符或正则表达式）；以空格分隔的词为 OR（最多 8 个）；用引号括住可保持短语完整。返回最多 20 个匹配的 chunk，而不是一段读取。 |
 | `read_image` | boolean | 否 | `false`。对图片或 SVG，同时附上图片。对其他文件忽略。 |
-| `show_user_file` | boolean | 否 | `false`。同时以查看卡片向用户显示该文件（在该 chunk 或页打开）。 |
+| `show_user_file` | boolean | 否 | `false`。同时以查看卡片向用户显示该文件（在读取开始处或该页打开）。 |
 
-**结果：窗口。** `<file ref name total_chunks total_chars chunk_start chunk_end>`，内含 `<range_note>` 与 `<chunk index range chars tokens page>` 子元素（每个裁剪在 4,000 个字符）。`range="chunk 3/12 · chars 4,001–6,000 of 23,456"` 说明该 chunk 在文件中的位置，让模型知道还剩多少。相邻的 chunk 会稍微重叠（每个重复前一个的结尾）。
+`chunk_range` 已在 archive-tools-v40 移除；仍发送它的调用会被拒绝，消息会说明用什么取代。
 
-对**纯文本文件**（txt、md、html、svg、json、csv、代码），结果带有 `verbatim="true"`：每个 chunk 与片段都是其字符范围上存储的确切文本，保留每个空格与换行，而 `<`、`&` 与 `]]>` 在 `<![CDATA[ ... ]]>` 内不做转义。该文本可直接复制进 `text_edit` 作为 `old_str`。文件 id 永远读取它自己的版本；`text_edit` 返回的 id 会立即读到新文本（仍在建立索引时会当场切 chunk，且结果带有 `indexed="false"`）。
+**文件的文本。** 每种读取方式读的都是同一份文本，所以把某个 chunk 的 `offset_start` 再以 `offset` 读一次，会得到相同的字符：
 
-**结果：grep。** `<file_grep ref name total_chunks total_chars query terms matches has_more>`，内有 `<match chunk range count page>` 子元素（各含其 `<term>` 与一个 `<snippet>`）以及一个 `<grep_hint>`。
+- **纯文本文件**（txt、md、html、svg、json、csv、代码）：其存储的原始文件，经解码。结果带有 `verbatim="true"`：文本与每个 grep 片段都与存储的文本完全相同，保留每个空格与换行，而 `<`、`&` 与 `]]>` 在 `<![CDATA[ ... ]]>` 内不做转义。该文本可直接复制进 `text_edit` 作为 `old_str`。
+- **其他文件**（PDF、DOCX、PPTX、XLSX、图片）：提取出的文本。它不单独存储；每次读取时都从文件的 256 字符窗口重建，得回切出这些窗口的那份文本。
+
+文件 id 永远读取它自己的版本，所以它的 offset 永远不会移动；`text_edit` 返回的 id 会立即读到新文本（仍在建立索引时会当场切 chunk，且结果带有 `indexed="false"`）。
+
+**结果：一段读取。** 一个 `<file>` 元素：
+
+- `ref`、`name` 与 `mode`（`offset`、`chunk` 或 `page`）；
+- 共用的坐标属性：
+  - `unit="chars"` 与 `total_chars`；
+  - `offset_start` 与 `offset_end`，结尾不含；
+  - `show_char_length`（返回的字符数）与 `requested_char_length`（请求的字符数）；
+  - `truncated`（后面还有文本）与 `next_offset`，在 `truncated` 时等于 `offset_end`，读到结尾时不出现；
+  - `note`，有适用的说明时；
+- `total_chunks`、`chunk_start`／`chunk_end`（读取触及的 chunk）、`page`（请求的页）与 `read_pages`（读取覆盖的页）；
+- 子元素 `<read_note>`、`<seams>` 与 `<text>`。
+
+文本是文件文本中的一段，在 chunk 边界上绝不重复。相邻窗口恰好重叠 32 个字符，`<seams>` 只以坐标报告这一点：
+
+- `spans="2:224-480@p1 3:448-704@p1-2 …"`：读取触及的每个 chunk，写成 `chunk:start-end`，附上其页码；
+- `seam_offsets`：落在读取范围内的 chunk 起点；
+- `overlap_prev_chars`：读取中有多少字符也包含在起点早于它的那个 chunk 里；
+- `overlap_next_chars`：对延伸超过其结尾的那个 chunk 的相同数字。
+
+工具数据也带有 `chunk_span`，即 chunk 或页读取开始处那个 chunk（或该页第一个 chunk）的范围。
+
+**边界情况。**
+
+| 情况 | 行为 |
+|---|---|
+| `offset` 位于结尾或超过结尾 | 空文本、`truncated="false"`、没有 `next_offset`、`note="offset_past_end"`。不是错误。 |
+| `offset` 小于 0 | 从 0 读起，`note="offset_clamped"`。 |
+| `show_char_length` 超过 4,000 | 钳制为 4,000；`requested_char_length` 保留请求的值。 |
+| `show_char_length` 为 0 或更小 | `invalid_tool_arguments`。 |
+| `offset` 与 `chunk` 并用 | `offset_chunk_conflict`。 |
+| `page` 与 `offset` 并用 | `page_offset_conflict`。 |
+| `page` 与 `chunk` 并用 | `page_chunk_conflict`。 |
+| `grep` 与 `offset`、`chunk` 或 `page` 并用 | `grep_place_conflict`。 |
+| `grep` 与 `show_char_length` 并用 | `grep_show_char_length_conflict`。 |
+| `chunk` 超出文件的 chunk | `invalid_chunk_window_error`，并说明文件的 chunk 数与长度。 |
+
+**结果：grep。** `<file_grep ref name mode="grep" unit total_chunks total_chars query terms matches has_more>`，内有一个 `<grep_note>` 与 `<match chunk offset_start offset_end count page>` 子元素（各含其 `<term>` 与一个 `<snippet>`），以及一个 `<grep_hint>`。`offset_start`／`offset_end` 把匹配处的 chunk 定位在读取所切的同一份文本中；用 `offset` 读取其前后。
 
 **结果：页。** 没有任何 chunk 覆盖的页会返回 `<empty reason="page_not_found" first_page=".." last_page=".." />`；没有页码的文件返回 `<empty reason="no_pages" />`。搭配 `show_user_file` 时，卡片会在该页打开。
 
@@ -164,18 +206,18 @@
 
 **结果：SVG。** 对 `.svg` 使用 `read_image: true` 会返回相同的逐字文本，并附上由沙箱子进程中的 `resvg` 渲染的图（长边最多 1,568 px，白底），及一个 `<render_note>`。该说明会指出是否渲染成功（`ok`），或 `parse_error`（含 XML 行与列）、`render_error`、`timeout`、`too_large_input`（来源超过 2 MiB）、`busy`（唯一的渲染器名额被占用超过 15 秒）；被跳过的内容（外部资源）、文本元素（以内置字体渲染）、不支持的元素，以及图是否为空白。resvg 可能与浏览器略有差异（没有 CSS 动画、部分滤镜）；文本才是编辑的来源。成功的渲染会缓存一小时（只节省渲染时间；每张附上的图仍会增加上下文）。编辑后是否再次查看图片由代理决定，绝不自动进行。
 
-**错误。** `file_record_not_found_error`（未知、已删除、其他账号的，或与我共享的文件 id）；读取不会抛出 `file_version_replaced_error`（id 永远读取它自己的版本）；写入失败的保留 id 会返回 `reserved_file_write_failed_error` 并附原因。
+**错误。** 上列的冲突代码；`file_record_not_found_error`（未知、已删除、其他账号的，或与我共享的文件 id）；读取不会抛出 `file_version_replaced_error`（id 永远读取它自己的版本）；写入失败的保留 id 会返回 `reserved_file_write_failed_error` 并附原因。
 
 **批准。** 否。
 
 ```json
-{ "file_id": 10, "chunk": 3, "chunk_range": 2 }
+{ "file_id": 10, "chunk": 3, "show_char_length": 600 }
 ```
 ```xml
-<file ref="file:10 /Garden/notes.md" name="notes.md" total_chunks="12" total_chars="23456" chunk_start="1" chunk_end="5" verbatim="true">
-<range_note>...</range_note>
-<chunk index="1" range="chunk 1/12 · chars 1–2,000 of 23,456" chars="2000" tokens="480"><![CDATA[...]]></chunk>
-...
+<file ref="file:10 /Garden/notes.md" name="notes.md" mode="chunk" unit="chars" total_chars="23456" offset_start="448" offset_end="1048" show_char_length="600" requested_char_length="600" truncated="true" next_offset="1048" total_chunks="105" chunk_start="2" chunk_end="5" verbatim="true">
+<read_note>...</read_note>
+<seams spans="2:224-480 3:448-704 4:672-928 5:896-1152" seam_offsets="672 896" overlap_prev_chars="32" overlap_next_chars="152"/>
+<text><![CDATA[...]]></text>
 </file>
 ```
 
@@ -238,21 +280,35 @@
 
 ### `read_memory`
 
-**用途。** 读取一条记忆，连同其时间上的相邻记忆、取代链与弃用历史。
+**用途。** 读取一条记忆，连同其取代链，以及（请求时）其时间上的相邻记忆。
 
-**何时使用。** 确认某条记忆的完整文本、它被什么取代，或它取代了什么。
+**何时使用。** 确认某条记忆的完整文本、它被什么取代，或它取代了什么。搜索命中是某条记忆的一个 256 字符窗口；这个工具读的是记忆本身。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
-| `memory_id` | integer 或 string | 是 | `scope: "archive"`：`[memory:id]` 中的编号。`scope: "self"`：如 self 结果所示的代理自己某条记忆的编号，或如 `g-12` 的人生故事 id。 |
-| `memory_range` | integer | 否 | 2；按时间顺序每侧 0 至 10 条记忆 |
-| `trace_history` | boolean | 否 | `true`。包含这条记忆所取代的记忆（`supersedes`）与取代它的记忆（`superseded_by`）。 |
+| `memory_id` | integer | 是 | `scope: "archive"`：`[memory:id]` 中的编号。`scope: "self"`：如 self 结果所示，代理自己某条记忆或某条故事记忆的编号。只接受 JSON 整数：字符串（`"12"`、`"g-12"`）、布尔值或小数会在任何转换之前以 `memory_id_type_error` 拒绝，消息会说明该传什么。 |
+| `offset` | integer | 否 | 0。在这条记忆文本中开始读取的字符索引；负值从 0 读起。只作用于请求的那条记忆：相邻记忆与取代链一律从 0 开始。 |
+| `show_char_length` | integer | 否 | 4,000；至少 1，最多 4,000（会钳制）。每条记忆最多返回的字符数。 |
+| `memory_walk` | integer | 否 | 0；−10 至 10。按时间顺序的相邻记忆：负数读取那么多条较早的记忆，正数读取那么多条较新的记忆，0 则不读。两侧都要时需调用两次。 |
+| `trace_history` | boolean | 否 | `true`，两种 scope 皆然。包含这条记忆所取代的记忆（`supersedes`）与取代它的记忆（`superseded_by`）。 |
 | `show_user_memory` | boolean | 否 | `false`。同时以查看卡片向用户显示该记忆。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
 
-**结果。** `<memory id title status updated>` 附上整条记忆（最多 8,000 个字符，即记忆的长度上限）、`<neighbor>` 元素、`<superseded_by>` 与 `<supersedes>` 元素（各自截至 4,000 个字符）。
+`memory_walk` 在 archive-tools-v40 取代了 `memory_range`，刻意换了新名称：`memory_range=3` 会在每侧各读三条记忆，若沿用旧名称改成有正负号的值，会默默只返回一半。仍发送 `memory_range` 的调用会被拒绝，消息会说明 `memory_walk` 并解释正负号。人生故事（如 `g-12` 的 id）以 `history_message`、`scope: "self"` 读取。
 
-**错误。** `memory_not_found_error`；`invalid_tool_arguments`（`scope: "archive"` 却给非数字的 id）。
+**结果。** 每条返回的记忆都带有 `id`、`kind`、`title`、`status`、`time`、`total_chars` 与 `truncated`。
+
+- `kind` 为 `memory`（档案中的记忆，或代理自己存的记忆）或 `story`（故事记忆）。
+- 请求的那条记忆（`<memory>`；在 scope self 中为 `<agent_memory focus="true">`）另外带有共用的坐标属性：`mode="offset"`、`unit`、`offset_start`、`offset_end`、`show_char_length`、`requested_char_length` 与 `next_offset`。
+- 相邻记忆（`<neighbor>`；在 scope self 中为 `<agent_memory>`）带有 `direction="before"` 或 `"after"`。
+- 档案读取也会列出 `<superseded_by>` 与 `<supersedes>` 元素。
+- 每条记忆各自在 `show_char_length` 处裁剪。被截断的记忆以 `offset=next_offset` 接着读，被截断的相邻记忆则以它自己的 id 读取。
+- 最多一条目标与 10 条相邻记忆，所以每次调用最多 11 × 4,000 = 44,000 个字符。
+
+**错误。**
+- `memory_id_type_error`。
+- `memory_not_found`：详情会说明 scope 与 id。若同一账号在另一个 scope 有这个 id（在档案中请求代理记忆，或反之），会说明是那个 scope。
+- `invalid_tool_arguments`：例如 `memory_walk` 超出范围，或已移除的 `memory_range`。
 
 **批准。** 否。
 
