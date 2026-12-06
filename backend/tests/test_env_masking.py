@@ -108,6 +108,33 @@ def test_a_commented_out_multiline_value_is_masked_to_its_closing_quote() -> Non
     ]
 
 
+def test_doubled_and_spaced_comment_markers_are_masked_too() -> None:
+    # An editor's toggle-comment on a commented line gives ``##`` or ``# #``.
+    text = "## K1=secret1\n# # K2=secret2\n  #  #  # K3=secret3\n## plain note"
+    masked = mask_env_text(text)
+    for secret in ("secret1", "secret2", "secret3"):
+        assert secret not in masked
+    assert masked.splitlines() == [
+        "## K1=" + ENV_MASK,
+        "# # K2=" + ENV_MASK,
+        "  #  #  # K3=" + ENV_MASK,
+        "## plain note",
+    ]
+
+
+def test_a_doubly_commented_multiline_pem_is_masked() -> None:
+    text = f'## OLD="{PEM_BEGIN}\n## MIIEsecretbody\n# # moresecret==\n## {PEM_END}"\n## note'
+    masked = mask_env_text(text)
+    _assert_no_secret(masked)
+    assert masked.splitlines() == [
+        "## OLD=" + ENV_MASK,
+        "## " + ENV_MASK,
+        "# # " + ENV_MASK,
+        "## " + ENV_MASK,
+        "## note",
+    ]
+
+
 def test_a_commented_out_value_never_closed_masks_the_rest_of_its_run() -> None:
     text = f'# OLD="{PEM_BEGIN}\n# MIIEsecretbody\n# moresecret==\n\n# after the run'
     masked = mask_env_text(text)

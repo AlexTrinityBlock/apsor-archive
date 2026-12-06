@@ -222,15 +222,26 @@ def _env_value_span(lines: list[str], start: int, key: str, value: str) -> int |
     return None
 
 
+# The comment marker of a line: indentation and one or more ``#``, optionally
+# spaced (``##`` or ``# #`` from an editor's toggle-comment on a comment).
+_COMMENT_PREFIX = re.compile(r"^\s*#(?:\s*#)*")
+
+
+def _comment_prefix_end(line: str) -> int:
+    match = _COMMENT_PREFIX.match(line)
+    return 0 if match is None else match.end()
+
+
 def _commented_line(line: str, masked_body: str) -> str:
-    """``line``'s indentation and ``#`` followed by ``masked_body``."""
-    return line[: line.index("#") + 1] + masked_body
+    """``line``'s whole comment marker followed by ``masked_body``."""
+    return line[: _comment_prefix_end(line)] + masked_body
 
 
 def _mask_comment_run(run: list[str]) -> list[str]:
     """Mask the commented-out assignments of consecutive ``#`` lines.
 
-    One leading ``#`` is stripped from each line and the bodies are read as
+    The whole comment marker (``#``, ``##``, ``# #``) is stripped from each
+    line and the bodies are read as
     ``.env`` text. A body with the ``[export ]KEY=`` shape is an assignment:
     its span is the shortest slice of bodies, from that line on, that
     python-dotenv parses to exactly that one key (one line, or up to the
@@ -238,7 +249,7 @@ def _mask_comment_run(run: list[str]) -> list[str]:
     every continuation line is masked; an assignment no slice closes masks
     itself and the rest of the run. Every other body (prose) stays.
     """
-    bodies = [line.lstrip()[1:] for line in run]
+    bodies = [line[_comment_prefix_end(line) :] for line in run]
     out: list[str] = []
     index = 0
     while index < len(run):
