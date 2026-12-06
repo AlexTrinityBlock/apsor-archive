@@ -8,6 +8,7 @@ or NAT64 addresses), the size cap, timeouts, and tool calls.
 """
 
 import asyncio
+import io
 import ipaddress
 import logging
 import time
@@ -406,6 +407,60 @@ def test_a_hanging_delete_after_a_timeout_is_bounded(short_close: float) -> None
     assert time.monotonic() - started < 5
 
 
+def test_a_hanging_delete_never_turns_a_tool_error_into_a_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The server answered (the tool ran and failed): a session end that never
+    # answers must not report a timeout, which would invite a retry. The close
+    # bound outlasts what is left of the call's deadline, so only a fresh
+    # bound for closing keeps the tool's own error.
+    monkeypatch.setattr(http_client, "CONNECT_TIMEOUT_SECONDS", 1.5)
+    server = FakeMcpServer(era="legacy", delete_answer="hang")
+    request = McpCallRequest(
+        era="legacy",
+        protocol_version="2025-06-18",
+        tool="explode",
+        arguments={"entity": "a"},
+        timeout_seconds=1.0,
+    )
+    started = time.monotonic()
+    with pytest.raises(McpProtocolError) as caught:
+        asyncio.run(server.client().call_tool(endpoint(), request))
+    assert "-32603" in str(caught.value)
+    assert server.deleted == 1
+    # Within the call's deadline plus the close bound.
+    assert time.monotonic() - started < 1.0 + 1.5 + 1.0
+
+
+@pytest.mark.parametrize("tool_name", ["get_state", "explode"])
+def test_a_dripping_delete_body_is_bounded(short_close: float, tool_name: str) -> None:
+    # The DELETE answers headers at once and then drips its body forever.
+    server = FakeMcpServer(era="legacy", delete_answer="drip")
+    started = time.monotonic()
+    if tool_name == "explode":
+        with pytest.raises(McpProtocolError):
+            asyncio.run(server.client().call_tool(endpoint(), _legacy_call(tool_name)))
+    else:
+        result = asyncio.run(server.client().call_tool(endpoint(), _legacy_call(tool_name)))
+        assert result.is_error is False
+    assert time.monotonic() - started < 5
+
+
+def test_a_dripping_delete_body_after_a_timeout_is_bounded(short_close: float) -> None:
+    server = FakeMcpServer(era="legacy", behaviour="slow_list", delete_answer="drip")
+    started = time.monotonic()
+    with pytest.raises(McpTimeoutError):
+        asyncio.run(server.client().probe(endpoint(), timeout_seconds=0.5))
+    assert time.monotonic() - started < 5
+
+
+def test_an_event_stream_that_drops_mid_reply_is_a_dropped_connection() -> None:
+    server = FakeMcpServer(mode="sse", behaviour="sse_drop")
+    with pytest.raises(McpUnreachableError) as caught:
+        asyncio.run(server.client().probe(endpoint()))
+    assert "dropped" in str(caught.value)
+
+
 def test_a_refused_delete_never_decides_the_outcome() -> None:
     server = FakeMcpServer(era="legacy", delete_answer="403")
     result = asyncio.run(server.client().call_tool(endpoint(), _legacy_call()))
@@ -435,41 +490,55 @@ def test_a_reply_that_is_not_json_is_not_mcp() -> None:
     assert "pydantic" not in str(caught.value).lower()
 
 
-def test_the_sdk_never_logs_server_replies(monkeypatch: pytest.MonkeyPatch) -> None:
-    records: list[logging.LogRecord] = []
+def test_the_sdk_never_logs_server_replies() -> None:
+    sdk_records: list[logging.LogRecord] = []
 
-    class Collect(logging.Handler):
+    class Unfiltered(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
-            records.append(record)
+            if "SECRET" in record.getMessage() or record.exc_info:
+                sdk_records.append(record)
 
     root = logging.getLogger()
     names = ("httpx", "httpcore", "httpx2", "httpcore2", "mcp")
     saved_levels = {name: logging.getLogger(name).level for name in names}
     saved_handlers = list(root.handlers)
     saved_root = root.level
+    output = io.StringIO()
     try:
         configure_logging(debug=True)
-        collector = Collect()
-        root.addHandler(collector)
+        # The handler configure_logging installed, filter included, now
+        # writes here; the unfiltered one shows the SDK did try to log.
+        for handler in root.handlers:
+            if isinstance(handler, logging.StreamHandler):
+                handler.setStream(output)
+        root.addHandler(Unfiltered())
         server = FakeMcpServer(era="legacy", behaviour="bad_json")
         with pytest.raises(McpNotMcpError):
             asyncio.run(server.client().probe(endpoint()))
         server = FakeMcpServer(mode="sse", behaviour="huge")
         with pytest.raises(McpTooLargeError):
             asyncio.run(server.client(max_response_bytes=50_000).probe(endpoint()))
+        malformed = {
+            "jsonrpc": "2.0",
+            "method": "notifications/message",
+            "params": {"level": "SECRET-NOTIFY-TEXT", "data": "SECRET-NOTIFY-DATA"},
+        }
+        server = FakeMcpServer(mode="sse", extra_event=malformed)
+        asyncio.run(server.client().probe(endpoint()))
     finally:
         root.handlers[:] = saved_handlers
         root.setLevel(saved_root)
         for name, level in saved_levels.items():
             logging.getLogger(name).setLevel(level)
-    text = "\n".join(
-        record.getMessage() + (repr(record.exc_info) if record.exc_info else "")
-        for record in records
-    )
-    assert records, "the client's own lines should still be logged"
+    text = output.getvalue()
+    assert "mcp http host=mcp.example.com" in text, "the client's own lines are still logged"
     assert "SECRET-BODY-TEXT" not in text
+    assert "SECRET-NOTIFY" not in text
     assert "xxxxxxxx" not in text
-    assert not [record for record in records if record.name.startswith("mcp")]
+    assert "Traceback" not in text
+    # The SDK logged the malformed notification under a non-``mcp.*`` name;
+    # only the path filter keeps it out of the output.
+    assert any(not record.name.startswith("mcp") for record in sdk_records)
 
 
 def test_2024_11_05_servers_are_accepted() -> None:

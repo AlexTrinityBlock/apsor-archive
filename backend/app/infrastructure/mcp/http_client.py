@@ -107,6 +107,11 @@ _CLIENT_INFO = Implementation(name=CLIENT_NAME, version=CLIENT_VERSION)
 # The SDK's synthesized JSON-RPC errors for a reply that is not MCP at all.
 _NOT_MCP_MESSAGES = ("Unexpected content type", "server answered a request with 202")
 _SESSION_TERMINATED = "Session terminated"
+# The SDK's CONNECTION_CLOSED messages for an event stream that dropped before
+# the reply (as opposed to one it could not parse).
+_STREAM_DROPPED = ("SSE stream ended", "SSE stream ended and reconnection")
+# A session-close reply is never used; it only has to be drained.
+_CLOSE_BODY_BYTES = 65_536
 _STREAM_CLOSED = (anyio.ClosedResourceError, anyio.BrokenResourceError, anyio.EndOfStream)
 
 
@@ -194,12 +199,7 @@ class _GuardedTransport(httpx2.AsyncBaseTransport):
         if post:
             response = await self._inner.handle_async_request(request)
         else:
-            # The SDK's best-effort DELETE on close gets its own short bound.
-            try:
-                async with asyncio.timeout(CONNECT_TIMEOUT_SECONDS):
-                    response = await self._inner.handle_async_request(request)
-            except TimeoutError as exc:
-                raise httpx2.ReadTimeout("closing the session timed out", request=request) from exc
+            response = await self._buffered(request)
         status = response.status_code
         logger.info(
             "mcp http host=%s method=%s status=%d duration_ms=%d",
@@ -230,6 +230,41 @@ class _GuardedTransport(httpx2.AsyncBaseTransport):
             status,
             headers=response.headers,
             stream=_CappedStream(stream, self._limit, self._guard, record=post),
+            extensions=response.extensions,
+            request=request,
+        )
+
+    async def _buffered(self, request: httpx2.Request) -> httpx2.Response:
+        """The SDK's best-effort DELETE on close: headers and body, bounded.
+
+        The whole exchange, body included, runs inside one short timeout and
+        a small size cap, so a server that drips its reply cannot hold the
+        operation open after the result is known.
+        """
+        try:
+            async with asyncio.timeout(CONNECT_TIMEOUT_SECONDS):
+                response = await self._inner.handle_async_request(request)
+                try:
+                    body = bytearray()
+                    stream = response.stream
+                    if isinstance(stream, httpx2.AsyncByteStream):
+                        async for chunk in stream:
+                            body.extend(chunk)
+                            if len(body) > _CLOSE_BODY_BYTES:
+                                raise McpTooLargeError()
+                finally:
+                    await response.aclose()
+        except TimeoutError as exc:
+            raise httpx2.ReadTimeout("closing the session timed out", request=request) from exc
+        headers = [
+            (name, value)
+            for name, value in response.headers.multi_items()
+            if name.lower() not in {"content-length", "transfer-encoding"}
+        ]
+        return httpx2.Response(
+            response.status_code,
+            headers=headers,
+            content=bytes(body),
             extensions=response.extensions,
             request=request,
         )
@@ -337,6 +372,10 @@ def _mcp_error(error: MCPError, guard: _Guard) -> McpError:
     if code == INVALID_REQUEST and message == _SESSION_TERMINATED:
         return McpUnreachableError(
             "The server ended the session before the request finished.", http_status=status
+        )
+    if code == CONNECTION_CLOSED and message.startswith(_STREAM_DROPPED):
+        return McpUnreachableError(
+            "The connection dropped before the server finished its reply.", http_status=status
         )
     if code in {PARSE_ERROR, CONNECTION_CLOSED} or (
         code == INVALID_REQUEST and message.startswith(_NOT_MCP_MESSAGES)
@@ -455,30 +494,40 @@ class McpHttpClient:
         action: Callable[[Client, _Guard], Awaitable[_T]],
     ) -> _T:
         guard = _Guard(deadline_seconds)
+        # What the action itself produced: its result, or its error already
+        # mapped. Either one is final; closing the session cannot change it.
         outcome: list[_T] = []
+        failure: list[tuple[McpError, Exception]] = []
         try:
             async with asyncio.timeout(deadline_seconds) as deadline:
                 async with self._client(endpoint, mode, deadline_seconds, guard) as client:
-                    outcome.append(await action(client, guard))
-                    # The result is in hand: closing the session (the SDK's
-                    # DELETE) gets its own short bound, never the call's.
+                    try:
+                        outcome.append(await action(client, guard))
+                    except Exception as exc:
+                        failure.append((_domain_error(exc, guard), exc))
+                    # Closing the session (the SDK's DELETE) gets a fresh short
+                    # bound in both cases, never what is left of the call's.
                     loop = asyncio.get_running_loop()
                     deadline.reschedule(loop.time() + CONNECT_TIMEOUT_SECONDS)
         except Exception as exc:
-            if outcome:
-                # A tool that ran may have had side effects: a failure while
-                # closing must never turn its result into a retryable error.
-                logger.info(
-                    "mcp session close failed host=%s error=%s",
-                    httpx2.URL(endpoint.url).host,
-                    type(exc).__name__,
-                )
-                return outcome[0]
-            mapped = _domain_error(exc, guard)
-            if mapped is exc:
-                raise
-            raise mapped from exc
-        return outcome[0]
+            if not outcome and not failure:
+                mapped = _domain_error(exc, guard)
+                if mapped is exc:
+                    raise
+                raise mapped from exc
+            # A tool that ran may have had side effects: a failure while
+            # closing must never turn its answer into a retryable error.
+            logger.info(
+                "mcp session close failed host=%s error=%s",
+                httpx2.URL(endpoint.url).host,
+                type(exc).__name__,
+            )
+        if outcome:
+            return outcome[0]
+        mapped, cause = failure[0]
+        if mapped is cause:
+            raise mapped
+        raise mapped from cause
 
     @asynccontextmanager
     async def _client(

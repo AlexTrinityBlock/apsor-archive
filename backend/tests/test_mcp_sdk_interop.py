@@ -56,10 +56,15 @@ def _run(test: Callable[[McpHttpClient, list[httpx2.Request]], Awaitable[Any]]) 
             seen.append(request)
             return await super().handle_async_request(request)
 
-    def factory(_host: str, _address: object, _ctx: object) -> httpx2.AsyncBaseTransport:
+    resolved: list[tuple[str, int]] = []
+    pinned: list[tuple[str, object]] = []
+
+    def factory(host: str, address: object, _ctx: object) -> httpx2.AsyncBaseTransport:
+        pinned.append((host, address))
         return Recording(app=app)
 
-    async def resolver(_host: str, _port: int) -> tuple[Any, ...]:
+    async def resolver(host: str, port: int) -> tuple[Any, ...]:
+        resolved.append((host, port))
         return (PUBLIC_IP,)
 
     client = McpHttpClient(resolver=resolver, transport_factory=factory)
@@ -68,7 +73,12 @@ def _run(test: Callable[[McpHttpClient, list[httpx2.Request]], Awaitable[Any]]) 
         async with server.session_manager.run():
             return await test(client, seen)
 
-    return asyncio.run(main())
+    result = asyncio.run(main())
+    # Each test runs one operation: it resolved the name once through the
+    # guard and pinned the transport to the vetted address.
+    assert resolved == [("mcp.example.com", 443)]
+    assert pinned == [("mcp.example.com", PUBLIC_IP)]
+    return result
 
 
 def test_probe_negotiates_the_modern_era_with_the_sdk_server() -> None:
