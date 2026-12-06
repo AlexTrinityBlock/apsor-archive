@@ -139,12 +139,8 @@ def endpoint_for(
     url: str,
     headers: Mapping[str, str],
     patterns: tuple[LanPattern, ...],
-    *,
-    session_key: str | None = None,
 ) -> McpEndpoint:
-    return McpEndpoint(
-        url=url, headers=dict(headers), lan_patterns=patterns, session_key=session_key
-    )
+    return McpEndpoint(url=url, headers=dict(headers), lan_patterns=patterns)
 
 
 __all__ = [

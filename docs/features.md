@@ -1298,6 +1298,14 @@ and WebSocket servers.
   networks (for example `homeassistant.lan` or `192.168.1.0/24`) in
   **Settings → MCP network**; those may use plain http and private addresses.
   Loopback, link-local, and metadata addresses stay blocked even then.
+- **Protocol.** The archive speaks MCP through the official MCP Python SDK
+  (`mcp`), so it follows the protocol as the SDK updates. A connection test
+  tries the stateless 2026-07-28 protocol (`server/discover`) first and falls
+  back to the `initialize` handshake of versions 2024-11-05 through
+  2025-11-25. A call to a 2026-07-28 server lists the tools and runs the call
+  with no handshake; a call to an older server opens its own short session
+  (handshake, tool list, call) and closes it afterwards. A tool call that asks
+  for more input in the middle (`input_required`) is refused.
 - **Privacy.** Servers, tools, and keys are private to the account
   (owner-only row-level security). Another account, including root through
   normal API queries, cannot see or call them.

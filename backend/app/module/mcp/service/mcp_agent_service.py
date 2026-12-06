@@ -36,7 +36,6 @@ from app.module.mcp.domain.tool_domain import (
     argument_errors,
     canonical_json,
     effective_permission,
-    header_params,
     is_destructive,
     is_read_only,
 )
@@ -103,7 +102,6 @@ class _CallPlan:
     updated_at: datetime
     stale: bool
     approved_hash: str
-    input_schema: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -349,12 +347,7 @@ class McpAgentService:
     async def _refresh_listed(
         self, target: _RefreshTarget, patterns: tuple[LanPattern, ...]
     ) -> None:
-        endpoint = endpoint_for(
-            target.url,
-            target.headers,
-            patterns,
-            session_key=f"{self.user_id}:{target.server_id}:{target.updated_at.isoformat()}",
-        )
+        endpoint = endpoint_for(target.url, target.headers, patterns)
         try:
             await self._refresh_server(target, endpoint)
         except McpError as exc:
@@ -394,15 +387,9 @@ class McpAgentService:
         if not self.rate_limiter.acquire(self.user_id):
             raise McpRateLimitedError()
         patterns = await self._lan_patterns()
-        endpoint = endpoint_for(
-            plan.url,
-            plan.headers,
-            patterns,
-            session_key=f"{self.user_id}:{plan.server_id}:{plan.updated_at.isoformat()}",
-        )
+        endpoint = endpoint_for(plan.url, plan.headers, patterns)
         if plan.stale:
             await self._refresh(plan, endpoint)
-        params = (header_params(plan.input_schema) or ()) if plan.era == "modern" else ()
         result = await self.connector.call_tool(
             endpoint,
             McpCallRequest(
@@ -410,7 +397,6 @@ class McpAgentService:
                 protocol_version=plan.version,
                 tool=plan.tool,
                 arguments=arguments,
-                header_params=params,
             ),
         )
         return _agent_result(plan, result)
@@ -464,7 +450,6 @@ class McpAgentService:
                 updated_at=server.updated_at,
                 stale=_is_stale(server),
                 approved_hash=tool.approved_hash,
-                input_schema=dict(tool.input_schema),
             )
 
     async def _refresh(self, plan: _CallPlan, endpoint: McpEndpoint) -> None:

@@ -21,12 +21,16 @@ dependencies = [
     "cryptography>=50.0.2",
     "defusedxml>=0.7.1",
     "fastapi>=0.121.0",
+    "httpcore2>=2.13.1",
     "httpx>=0.28.1",
-    # The official anthropic and openai SDKs' transport. Adapters import it for
-    # the auth hook and to classify transport errors, and tests mock it, so it
-    # is a direct dependency. Starlette's TestClient also prefers it over plain
-    # httpx, which the test configuration requires.
+    # The official anthropic, openai and MCP SDKs' transport. Adapters import
+    # it for the Anthropic auth hook, to classify transport errors, and for the
+    # MCP client's network guard, and tests mock it, so it is a direct
+    # dependency. Starlette's TestClient also prefers it over plain httpx,
+    # which the test configuration requires.
     "httpx2>=2.13.1",
+    # Official MCP Python SDK: the MCP Library's protocol client.
+    "mcp>=2.3.0",
     "openai>=3.65.0",
     "openpyxl>=3.1.5",
     "pgvector==0.5.1",
