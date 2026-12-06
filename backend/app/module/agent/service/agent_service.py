@@ -1223,7 +1223,7 @@ class AgentService:
         self,
         transcript: Sequence[TranscriptEntry],
         *,
-        run_id: int | None,
+        run_id: int,
         fitted: bool = False,
     ) -> ContextMeasure:
         """Measure an active transcript: provider baseline plus the counted delta.
@@ -1233,9 +1233,11 @@ class AgentService:
         appended since, counted by the endpoint's official counter (Anthropic
         token counting, DeepSeek's tokenizer) or estimated; without a baseline
         the whole request is counted the same way. ``run_id`` renders the
-        context as ``_context_for_step`` does. A ``fitted`` request (the
-        compaction turn's shortened retry) is counted whole, unshortened,
-        because the baseline describes another text; that never undercounts.
+        context as ``_context_for_step`` does, with the tools this run
+        offers (``_offered_tools_only``), so withheld tools are not counted.
+        A ``fitted`` request (the compaction turn's shortened retry) is
+        counted whole, unshortened, because the baseline describes another
+        text; that never undercounts.
         A counter failure uses the estimate and never fails the turn.
         """
         return await self._token_meter.measure(
@@ -1245,14 +1247,20 @@ class AgentService:
             chars_per_token=self._chars_per_token(),
             keep_plot_run_id=run_id,
             use_baseline=not fitted,
+            offered_tools=lambda context: self._offered_tool_list(context, run_id),
         )
+
+    async def _offered_tool_list(
+        self, context: ProviderContext, run_id: int
+    ) -> list[dict[str, Any]]:
+        return (await self._offered_tools_only(context, run_id)).tools
 
     async def _measure_context(
         self,
         conversation_id: int,
         last_entry_id: int,
         *,
-        run_id: int | None,
+        run_id: int,
         fitted: bool = False,
     ) -> ContextMeasure:
         """Measure the active transcript ending at ``last_entry_id``."""
@@ -1268,7 +1276,7 @@ class AgentService:
         last_entry_id: int,
         last_compaction_entry_id: int | None,
         *,
-        run_id: int | None,
+        run_id: int,
     ) -> bool:
         """Return whether the agent should write its handoff note before this step.
 

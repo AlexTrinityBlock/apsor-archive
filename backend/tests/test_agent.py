@@ -3485,9 +3485,8 @@ def test_agent_status_is_last_in_the_exact_request_order(
     # adds only what joined since (this fake has no official counter, so the
     # reply and the tool result are estimated). Without an official counter it
     # is never below the whole-request estimate, which wins over this fake's
-    # tiny reported usage. The trailing block is added on top. The floor is
-    # taken over the stored tool snapshot, which still lists the withheld web
-    # tools, so it errs high by their schemas.
+    # tiny reported usage. The floor counts the tools the request offers, so
+    # the withheld web tools are not in it. The trailing block is added on top.
     reported = tool_call_result("calculate", {}).usage["prompt_tokens"]
     whole = estimate_provider_context_tokens(
         ProviderContext(
@@ -3504,9 +3503,9 @@ def test_agent_status_is_last_in_the_exact_request_order(
     )
     assert whole > baseline_plus_delta
     attributes = _agent_status_attributes(second)
-    block = estimate_messages_tokens([second.messages[-1]], chars_per_token=chars_per_token)
-    used = int(attributes["context_window_used_estimated_tokens"])
-    assert whole + block <= used < whole + block + 3_000
+    assert int(attributes["context_window_used_estimated_tokens"]) == (
+        whole + estimate_messages_tokens([second.messages[-1]], chars_per_token=chars_per_token)
+    )
 
 
 def test_agent_status_estimate_uses_the_exact_provider_order(

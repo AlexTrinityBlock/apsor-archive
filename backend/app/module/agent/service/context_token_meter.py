@@ -23,6 +23,10 @@ falls back to the estimate, logs one WARNING per error type with the type name
 only, and that counter is not asked again for the rest of the run (one meter
 lives as long as one ``AgentService``, which drives one run). Counting never
 fails a turn and never changes what is sent.
+
+The whole-request count and the floor use the tools the request really
+offers (``offered_tools``), not the stored snapshot, so tools withheld this
+run are not counted.
 """
 
 import hashlib
@@ -30,7 +34,7 @@ import json
 import logging
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from app.module.agent.domain.agent_domain import ProviderContext, TranscriptEntry
@@ -47,6 +51,9 @@ from app.module.agent.domain.context_count_domain import (
 from app.module.agent.protocol.chat_generator_protocol import ContextTokenCounterProtocol
 
 logger = logging.getLogger(__name__)
+
+# Returns the tool definitions a request built from ``context`` is sent with.
+OfferedTools = Callable[[ProviderContext], Awaitable[list[dict[str, Any]]]]
 
 # Counts are reused while the same content is measured again (the trigger, the
 # status block, and the compaction turn all measure the same transcript).
@@ -104,6 +111,7 @@ class ContextTokenMeter:
         chars_per_token: float,
         keep_plot_run_id: int | None = None,
         use_baseline: bool = True,
+        offered_tools: OfferedTools | None = None,
     ) -> ContextMeasure:
         """Measure the active context of ``entries`` (see the module docstring)."""
         if not entries:
@@ -114,6 +122,11 @@ class ContextTokenMeter:
             keep_plot_run_id=keep_plot_run_id,
             use_baseline=use_baseline,
         )
+        if offered_tools is not None:
+            # The baseline was split on the stored snapshot (the prefix check);
+            # only the whole count and the floor use the offered tools.
+            offered = await offered_tools(plan.context)
+            plan = replace(plan, context=replace(plan.context, tools=offered))
         model = answering.model or None
         if plan.baseline_tokens is not None:
             baseline = plan.baseline_tokens + plan.appended_image_tokens

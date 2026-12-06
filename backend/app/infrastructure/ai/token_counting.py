@@ -23,9 +23,12 @@ file counts text identically for every current ``deepseek-*`` model.
 
 A request is rendered to text that approximates how DeepSeek-V4.1's published
 encoding frames a conversation (``encoding/README.md`` in the same
-repository): the BOS token, then each message in order behind its turn token, ``<｜System｜>`` (also
-mid-conversation), ``<｜User｜>``, or ``<｜Assistant｜>``, each assistant turn
-closed by the EOS token. Tool definitions, tool calls, and tool results are
+repository): the BOS token, then the system prompt as raw text with no turn
+token (``<｜System｜>`` is only the thinking-mode prefix, which the API adds
+itself and this rendering does not count), then each later message in order
+behind ``<｜User｜>`` or ``<｜Assistant｜>``, each assistant turn closed by the
+EOS token. A system message later in the conversation is counted the same
+way, as raw text. Tool definitions, tool calls, and tool results are
 counted as their JSON and text; the provider's own tool framing adds a few
 tokens per call that this rendering does not reproduce. The rendering is used
 only for counting and never changes what is sent.
@@ -47,7 +50,6 @@ DEEPSEEK_TOKENIZER_PATH = Path("/opt/apsor/tokenizers/deepseek-v4/tokenizer.json
 
 DEEPSEEK_BOS = "<｜begin▁of▁sentence｜>"
 DEEPSEEK_EOS = "<｜end▁of▁sentence｜>"
-DEEPSEEK_SYSTEM = "<｜System｜>"
 DEEPSEEK_USER = "<｜User｜>"
 DEEPSEEK_ASSISTANT = "<｜Assistant｜>"
 
@@ -190,7 +192,8 @@ def deepseek_request_text(
         role = message.get("role")
         text = message_text(message)
         if role == "system":
-            out.append(f"{DEEPSEEK_SYSTEM}{text}")
+            # The system prompt follows BOS as raw text, with no turn token.
+            out.append(text)
         elif role == "assistant":
             out.append(f"{DEEPSEEK_ASSISTANT}{text}{DEEPSEEK_EOS}")
         else:

@@ -253,7 +253,14 @@ def slot_endpoints(
 
 def endpoint_label(slot: AssignmentSlot, role: str, config: ProviderConfig) -> str:
     """Name one chain entry for logs and notices: slot, role, row, provider."""
-    return f"{slot}_{role}:row={config.row_id}:{config.provider}"
+    return chain_entry_name(slot, role, config.row_id, config.provider)
+
+
+def chain_entry_name(
+    slot: AssignmentSlot, role: str, row_id: int | None, provider: str | None
+) -> str:
+    """The ``endpoint_label`` of a row known only by its id and provider."""
+    return f"{slot}_{role}:row={row_id}:{provider}"
 
 
 def build_user_text_generator(
@@ -338,6 +345,7 @@ __all__ = [
     "UserGenerator",
     "backup_values",
     "build_user_text_generator",
+    "chain_entry_name",
     "endpoint_effort",
     "endpoint_label",
     "load_assignment",

@@ -13,6 +13,7 @@ a tiny ``tokenizer.json`` built in the test.
 import asyncio
 import json
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,6 @@ from app.infrastructure.ai.token_counting import (
     DEEPSEEK_ASSISTANT,
     DEEPSEEK_BOS,
     DEEPSEEK_EOS,
-    DEEPSEEK_SYSTEM,
     DEEPSEEK_USER,
 )
 from app.module.agent.domain.agent_domain import (
@@ -480,6 +480,44 @@ def test_images_referenced_after_the_baseline_are_charged_by_size() -> None:
     assert measure.tokens == 4_321 + 17 + tool_image + chat_image
 
 
+def test_whole_count_and_floor_use_the_offered_tools() -> None:
+    """Tools withheld this run are neither counted nor part of the floor."""
+    entries = [_system(), _user(2, "hello")]
+
+    async def nothing_offered(context: Any) -> list[dict[str, Any]]:
+        return []
+
+    def measure(counter: _Counter | None, offered: Any) -> ContextMeasure:
+        return asyncio.run(
+            ContextTokenMeter().measure(
+                entries,
+                counter=counter,
+                answering=PRIMARY,
+                chars_per_token=RATIO,
+                offered_tools=offered,
+            )
+        )
+
+    counter = _Counter(whole=900)
+    measure(counter, nothing_offered)
+    assert counter.whole_calls[0][1] == []
+
+    floor_entries = _with_baseline(prompt_tokens=5)
+    floored = asyncio.run(
+        ContextTokenMeter().measure(
+            floor_entries,
+            counter=None,
+            answering=PRIMARY,
+            chars_per_token=RATIO,
+            offered_tools=nothing_offered,
+        )
+    )
+    without_tools = estimate_provider_context_tokens(
+        replace(_plan(floor_entries).context, tools=[]), chars_per_token=RATIO
+    )
+    assert floored.tokens == without_tools < _whole_estimate(floor_entries)
+
+
 def test_a_fitted_request_is_counted_whole() -> None:
     counter = _Counter(whole=900)
 
@@ -677,7 +715,7 @@ def _tiny_tokenizer(path: Path) -> Path:
     tokenizer = Tokenizer(models.WordLevel(vocab, unk_token="[UNK]"))
     tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
     tokenizer.add_special_tokens(
-        [DEEPSEEK_BOS, DEEPSEEK_EOS, DEEPSEEK_SYSTEM, DEEPSEEK_USER, DEEPSEEK_ASSISTANT]
+        [DEEPSEEK_BOS, DEEPSEEK_EOS, DEEPSEEK_USER, DEEPSEEK_ASSISTANT]
     )
     target = path / "tokenizer.json"
     tokenizer.save(str(target))
@@ -707,8 +745,9 @@ def test_deepseek_counts_with_its_tokenizer(tmp_path: Path) -> None:
         {"role": "assistant", "content": "receipt"},
     ]
 
-    # BOS, then <System> hello, <User> hello world, <Assistant> receipt <EOS>.
-    assert asyncio.run(client.count_input_tokens(messages, [])) == 1 + 2 + 3 + 3
+    # BOS, then the raw system prompt hello, <User> hello world,
+    # <Assistant> receipt <EOS>.
+    assert asyncio.run(client.count_input_tokens(messages, [])) == 1 + 1 + 3 + 3
     # An appended slice repeats neither the BOS nor the tools.
     assert asyncio.run(client.count_appended_tokens(messages[1:])) == 3 + 3
 

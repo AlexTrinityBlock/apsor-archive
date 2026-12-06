@@ -607,10 +607,17 @@ def test_escalated_client_keeps_the_backup_behind_it() -> None:
         primary_model="deepseek-flash",
         escalation_model="deepseek-pro",
         backup=backup,  # type: ignore[arg-type]
+        backup_row_id=2,
+        backup_provider="deepseek",
         user_id=42,
     )
     escalated = plan.generator_for("deepseek-pro")
     assert isinstance(escalated, FallbackTextGenerator)
+    # Both entries carry the account chain's full names.
+    assert [name for name, _client in escalated._entries] == [
+        "primary_primary:row=1:deepseek",
+        "primary_backup:row=2:deepseek",
+    ]
     assert runtime.builder.configs[0].model == "deepseek-pro"
 
     without_backup = replace(plan, backup=None)

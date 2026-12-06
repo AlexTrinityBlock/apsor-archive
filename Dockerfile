@@ -60,12 +60,16 @@ RUN uv sync --frozen --no-dev --no-install-project
 
 COPY backend/ ./
 RUN uv sync --frozen --no-dev
+# The project is an editable install, so UV_COMPILE_BYTECODE covers only the
+# dependencies. /app is root-owned and the app user cannot cache .pyc files at
+# runtime, so the project's own code is compiled here.
+RUN python -m compileall -q /app/backend/app
 
 COPY --from=web /app/frontend/dist /app/frontend/dist
 COPY LICENSE THIRD_PARTY_NOTICES.md /app/
 
 # /app stays root-owned and read-only to the app user: nothing writes there at
-# runtime (bytecode is compiled at build, archive bytes and the first-run
+# runtime (all bytecode is compiled at build, archive bytes and the first-run
 # password file live under /data, temporary files under /tmp). Only /data is
 # handed to the app user, so no layer duplicates the whole tree.
 RUN groupadd --gid 10001 app \

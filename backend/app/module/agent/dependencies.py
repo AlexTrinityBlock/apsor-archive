@@ -35,6 +35,7 @@ from app.infrastructure.ai.user_models import (
     ChatAssignment,
     UserGenerator,
     build_user_text_generator,
+    chain_entry_name,
     endpoint_label,
     load_assignment,
     resolve_endpoint,
@@ -249,7 +250,10 @@ class AgentModelPlan:
     # client keeps it behind the new model so a failing escalation still
     # switches to the backup (which keeps its own configured model).
     backup: TextGeneratorProtocol | None = None
-    backup_label: str = "primary_backup"
+    # The backup row, so the escalated chain names it exactly as the
+    # account's own chain does (``primary_backup:row=N:provider``).
+    backup_row_id: int | None = None
+    backup_provider: str | None = None
     user_id: int | None = None
 
     def next_model(self, current_model: str) -> str | None:
@@ -269,7 +273,12 @@ class AgentModelPlan:
             FallbackTextGenerator(
                 [
                     (endpoint_label("primary", "primary", config), escalated),
-                    (self.backup_label, self.backup),
+                    (
+                        chain_entry_name(
+                            "primary", "backup", self.backup_row_id, self.backup_provider
+                        ),
+                        self.backup,
+                    ),
                 ],
                 reporter=getattr(self.runtime, "reporter", None),
                 log_context={"user_id": self.user_id, "slot": "primary"},
@@ -338,9 +347,8 @@ def get_agent_model_plan(
         primary_model=generator.model,
         escalation_model=escalation_model,
         backup=generator.backup_generator,
-        backup_label=(
-            f"primary_backup:row={generator.backup_provider_config_id}:{generator.backup_provider}"
-        ),
+        backup_row_id=generator.backup_provider_config_id,
+        backup_provider=generator.backup_provider,
         user_id=assignment.user_id,
     )
 
