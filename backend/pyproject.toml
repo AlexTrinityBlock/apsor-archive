@@ -29,8 +29,11 @@ dependencies = [
     # dependency. Starlette's TestClient also prefers it over plain httpx,
     # which the test configuration requires.
     "httpx2>=2.13.1",
-    # Official MCP Python SDK: the MCP Library's protocol client.
+    # Official JSON Schema validator for MCP tool arguments; ``referencing``
+    # supplies the retrieval-free registry that keeps every $ref local.
+    "jsonschema>=4.26.0",
     "limits>=5",
+    # Official MCP Python SDK: the MCP Library's protocol client.
     "mcp>=2.3.0",
     "openai>=3.65.0",
     "openpyxl>=3.1.5",
@@ -47,9 +50,12 @@ dependencies = [
     "python-multipart>=0.0.20",
     "python-pptx>=1.0.2",
     "redis>=6.4.0",
+    "referencing>=0.37.0",
     "resvg-py>=0.5.0",
     "simpleeval>=1.0.8",
     "sqlalchemy[asyncio]>=2.0.44",
+    # Official Tavily SDK, run on our own capped httpx client.
+    "tavily-python>=0.8.5",
     "uvicorn[standard]>=0.38.0",
 ]
 

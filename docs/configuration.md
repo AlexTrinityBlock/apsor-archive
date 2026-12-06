@@ -679,6 +679,21 @@ under the `providers` cache scope; provider writes invalidate them. `web_fetch`
 rejects non-HTTP(S), credentials in the URL, `localhost`/`.local`/`.internal`,
 and private or special-use IP literals.
 
+The Tavily adapter calls the official `tavily-python` SDK
+(`AsyncTavilyClient.search` and `AsyncTavilyClient.extract`), pinned and
+hash-locked like every other dependency, and hands it the archive's own HTTP
+client. The key always comes from the configured provider row:
+`TAVILY_API_KEY`, `TAVILY_PROJECT`, `TAVILY_ORG_ID`, and the
+`TAVILY_HTTP(S)_PROXY` variables the SDK would read are ignored, and the SDK's
+`X-Client-Source` telemetry header is not sent. A reply is cut off past 2 MB
+for a search, 5 MB for an extraction, and 4 KB for an error body, counted while
+it streams; the request asks for an uncompressed reply and a compressed one is
+refused. Every request uses the configured `web_search_timeout_seconds` or
+`web_fetch_timeout_seconds`, while an extraction asks Tavily to finish within
+40 seconds; nothing is retried and redirects are not followed. The Exa adapter
+keeps the archive's own HTTP client, with the same caps, because the official
+`exa-py` async client cannot be given a client that enforces them.
+
 `web_fetch` caches the complete extracted document once per URL for one hour, so
 paging never calls the provider again. A structurally suspicious extraction (a
 heading immediately followed by a same-or-higher heading, or a document ending

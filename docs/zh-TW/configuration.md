@@ -567,6 +567,17 @@ balance is too low」，它屬於餘額錯誤。
 會拒絕非 HTTP(S)、URL 中含憑證、`localhost`/`.local`/`.internal`，以及
 私有或特殊用途的 IP 字面值。
 
+Tavily 轉接器呼叫官方的 `tavily-python` SDK（`AsyncTavilyClient.search` 與
+`AsyncTavilyClient.extract`），與其他相依套件一樣固定版本並以雜湊鎖定，並把
+典藏自己的 HTTP 用戶端交給它。金鑰一律來自設定好的供應商資料列：SDK 原本會讀取的
+`TAVILY_API_KEY`、`TAVILY_PROJECT`、`TAVILY_ORG_ID` 與 `TAVILY_HTTP(S)_PROXY`
+變數都會被忽略，SDK 的 `X-Client-Source` 遙測標頭也不會送出。回應在串流時計算
+大小，搜尋超過 2 MB、擷取超過 5 MB、錯誤內容超過 4 KB 即中止；請求會要求未壓縮
+的回應，壓縮過的回應會被拒絕。每個請求都使用設定的 `web_search_timeout_seconds`
+或 `web_fetch_timeout_seconds`，而擷取會要求 Tavily 在 40 秒內完成；不會重試，
+也不跟隨轉址。Exa 轉接器維持使用典藏自己的 HTTP 用戶端與相同的上限，因為官方
+`exa-py` 的非同步用戶端無法接受一個會執行這些上限的用戶端。
+
 `web_fetch` 會為每個 URL 快取完整的擷取文件一次，為期一小時，因此翻頁
 永遠不會再次呼叫供應商。結構可疑的擷取結果（標題後面緊接著同級或更高級的
 標題，或文件以標題結尾）不會被快取，因此之後的頁面請求會重新查詢供應商，

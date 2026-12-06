@@ -12,7 +12,15 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from itertools import islice
+from typing import Any, Literal, cast
+
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError, ValidationError
+from jsonschema.protocols import Validator
+from jsonschema.validators import validator_for
+from referencing import Registry
+from referencing.exceptions import Unresolvable
 
 TOOL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 HEADER_TOKEN = re.compile(r"^[A-Za-z0-9-]{1,64}$")
@@ -209,90 +217,151 @@ def effective_permission(
     return "ask"
 
 
-# -- argument validation (a deliberately small JSON Schema subset) -------------
+# -- argument validation (the official ``jsonschema`` package) -----------------
 
-_JSON_TYPES: dict[str, tuple[type, ...]] = {
-    "object": (dict,),
-    "array": (list,),
-    "string": (str,),
-    "boolean": (bool,),
-    "null": (type(None),),
-}
+# Report at most this many problems, only for values nested at most
+# ``_MAX_DEPTH`` levels below the arguments object, and only for the first
+# ``_MAX_ITEMS`` entries of an array, as the earlier validator did.
 _MAX_ERRORS = 8
+_MAX_DEPTH = 8
+_MAX_ITEMS = 100
+# Errors examined before giving up on finding more reportable ones.
+_MAX_SCANNED_ERRORS = 200
+_UNRESOLVABLE_REF = (
+    "arguments: the tool's input schema refers to a definition outside the schema, "
+    "which is never fetched"
+)
+_INVALID_SCHEMA = "arguments: the tool's input schema is not a valid JSON Schema"
+_TOO_DEEP = "arguments: nested too deeply to check"
 
 
-def _type_matches(value: object, expected: str) -> bool:
-    if expected == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
-    if expected == "number":
-        return isinstance(value, int | float) and not isinstance(value, bool)
-    types = _JSON_TYPES.get(expected)
-    return True if types is None else isinstance(value, types)
+def _argument_validator(schema: Mapping[str, Any]) -> Validator:
+    """Build the validator for an approved input schema.
+
+    The dialect comes from ``$schema`` and defaults to Draft 2020-12, the MCP
+    default. The registry is an empty ``referencing.Registry`` with no
+    ``retrieve`` function, so a ``$ref`` resolves only inside the schema
+    document (and the bundled meta-schemas); a remote reference raises
+    ``Unresolvable`` instead of being downloaded. Without an explicit registry,
+    jsonschema would fall back to fetching the URL.
+    """
+    validator_class = validator_for(schema, default=Draft202012Validator)
+    validator_class.check_schema(schema)
+    return cast(Validator, validator_class(schema, registry=Registry()))
 
 
-def _check(value: object, schema: object, path: str, errors: list[str], depth: int) -> None:
-    if len(errors) >= _MAX_ERRORS or depth > 8 or not isinstance(schema, dict):
-        return
-    expected = schema.get("type")
-    if isinstance(expected, str):
-        if not _type_matches(value, expected):
-            errors.append(f"{path}: expected {expected}")
-            return
-    elif isinstance(expected, list) and expected:
-        if not any(isinstance(item, str) and _type_matches(value, item) for item in expected):
-            errors.append(f"{path}: expected one of {', '.join(map(str, expected))}")
-            return
-    enum = schema.get("enum")
-    if isinstance(enum, list) and value not in enum:
-        errors.append(f"{path}: must be one of {canonical_json(enum)[:200]}")
-    if "const" in schema and value != schema["const"]:
-        errors.append(f"{path}: must equal {canonical_json(schema['const'])[:100]}")
-    if isinstance(value, str):
-        minimum = schema.get("minLength")
-        maximum = schema.get("maxLength")
-        if isinstance(minimum, int) and len(value) < minimum:
-            errors.append(f"{path}: shorter than {minimum} characters")
-        if isinstance(maximum, int) and len(value) > maximum:
-            errors.append(f"{path}: longer than {maximum} characters")
-    if isinstance(value, int | float) and not isinstance(value, bool):
-        low = schema.get("minimum")
-        high = schema.get("maximum")
-        if isinstance(low, int | float) and value < low:
-            errors.append(f"{path}: below the minimum {low}")
-        if isinstance(high, int | float) and value > high:
-            errors.append(f"{path}: above the maximum {high}")
-    if isinstance(value, dict):
-        properties = schema.get("properties")
-        properties = properties if isinstance(properties, dict) else {}
-        required = schema.get("required")
-        if isinstance(required, list):
-            for key in required:
-                if isinstance(key, str) and key not in value:
-                    errors.append(f"{path}.{key}: required")
-        if schema.get("additionalProperties") is False:
-            for key in value:
-                if key not in properties:
-                    errors.append(f"{path}.{key}: not an argument of this tool")
-        for key, item in value.items():
-            if key in properties:
-                _check(item, properties[key], f"{path}.{key}", errors, depth + 1)
-    if isinstance(value, list):
-        items = schema.get("items")
-        if isinstance(items, dict):
-            for index, item in enumerate(value[:100]):
-                _check(item, items, f"{path}[{index}]", errors, depth + 1)
+def _path(parts: Sequence[object]) -> str:
+    rendered = "arguments"
+    for part in parts:
+        rendered += f"[{part}]" if isinstance(part, int) else f".{part}"
+    return rendered
+
+
+def _reportable(error: ValidationError) -> bool:
+    parts = list(error.absolute_path)
+    if len(parts) > _MAX_DEPTH:
+        return False
+    return not any(isinstance(part, int) and part >= _MAX_ITEMS for part in parts)
+
+
+def _extra_keys(schema: Mapping[str, Any], instance: Mapping[str, Any]) -> list[str]:
+    properties = schema.get("properties")
+    known = properties if isinstance(properties, dict) else {}
+    patterns = schema.get("patternProperties")
+    regexes = list(patterns) if isinstance(patterns, dict) else []
+    return [
+        str(key)
+        for key in instance
+        if key not in known and not any(re.search(regex, str(key)) for regex in regexes)
+    ]
+
+
+def _describe(error: ValidationError) -> list[str]:
+    """Phrase one validation error in this module's own words.
+
+    jsonschema's messages quote the instance and schema with ``repr``; the
+    detail goes back to the model and the person, so it is rebuilt from the
+    keyword and its value instead.
+    """
+    path = _path(list(error.absolute_path))
+    keyword = error.validator
+    value = error.validator_value
+    instance = error.instance
+    if keyword == "type":
+        if isinstance(value, list):
+            return [f"{path}: expected one of {', '.join(map(str, value))}"]
+        return [f"{path}: expected {value}"]
+    if keyword == "required" and isinstance(instance, dict) and isinstance(value, list):
+        return [f"{path}.{key}: required" for key in value if key not in instance]
+    if keyword == "additionalProperties" and isinstance(instance, dict):
+        return [
+            f"{path}.{key}: not an argument of this tool"
+            for key in _extra_keys(error.schema, instance)
+        ]
+    messages: dict[object, str] = {
+        "enum": f"{path}: must be one of {_clip(value, 200)}",
+        "const": f"{path}: must equal {_clip(value, 100)}",
+        "minLength": f"{path}: shorter than {value} characters",
+        "maxLength": f"{path}: longer than {value} characters",
+        "minimum": f"{path}: below the minimum {value}",
+        "maximum": f"{path}: above the maximum {value}",
+        "exclusiveMinimum": f"{path}: must be above {value}",
+        "exclusiveMaximum": f"{path}: must be below {value}",
+        "multipleOf": f"{path}: must be a multiple of {value}",
+        "pattern": f"{path}: does not match the pattern {_clip(value, 100)}",
+        "minItems": f"{path}: fewer than {value} items",
+        "maxItems": f"{path}: more than {value} items",
+        "uniqueItems": f"{path}: items must be unique",
+        "minProperties": f"{path}: fewer than {value} properties",
+        "maxProperties": f"{path}: more than {value} properties",
+        "anyOf": f"{path}: does not match any allowed form",
+        "oneOf": f"{path}: must match exactly one allowed form",
+        "not": f"{path}: matches a form the schema forbids",
+        None: f"{path}: not allowed here",
+    }
+    message = messages.get(keyword)
+    if message is not None:
+        return [message]
+    return [f"{path}: does not satisfy the schema keyword {_clip(keyword, 64)}"]
+
+
+def _clip(value: object, limit: int) -> str:
+    try:
+        return canonical_json(value)[:limit]
+    except (TypeError, ValueError):
+        return "the schema's value"
 
 
 def argument_errors(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> list[str]:
-    """Check arguments against the approved input schema.
+    """Check arguments against the approved input schema with ``jsonschema``.
 
-    Covers ``type``, ``required``, ``properties``, ``additionalProperties:
-    false``, ``enum``, ``const``, string lengths, numeric bounds, and array
-    ``items``. Anything else is left for the server to judge.
+    Every keyword of the declared dialect is checked. A type mismatch hides the
+    other problems of the same value, as before, and the report is bounded by
+    ``_MAX_ERRORS``, ``_MAX_DEPTH``, and ``_MAX_ITEMS``. A schema that is not
+    valid JSON Schema, or that refers outside itself, fails the call closed.
     """
+    instance = dict(arguments)
+    try:
+        validator = _argument_validator(dict(schema))
+        found = list(islice(validator.iter_errors(instance), _MAX_SCANNED_ERRORS))
+    except Unresolvable:
+        return [_UNRESOLVABLE_REF]
+    except SchemaError:
+        return [_INVALID_SCHEMA]
+    except RecursionError:
+        return [_TOO_DEEP]
+    reportable = [error for error in found if _reportable(error)]
+    mistyped = {
+        tuple(error.absolute_path) for error in reportable if error.validator == "type"
+    }
     errors: list[str] = []
-    _check(dict(arguments), dict(schema), "arguments", errors, 0)
-    return errors
+    for error in reportable:
+        if error.validator != "type" and tuple(error.absolute_path) in mistyped:
+            continue
+        for message in _describe(error):
+            if message not in errors:
+                errors.append(message)
+    return errors[:_MAX_ERRORS]
 
 
 __all__ = [

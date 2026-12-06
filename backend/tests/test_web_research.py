@@ -5,10 +5,12 @@ database is contacted.
 """
 
 import asyncio
+import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
+import httpx
 import pytest
 from pydantic import ValidationError
 
@@ -375,22 +377,20 @@ def test_cache_hit_does_not_require_a_configured_provider() -> None:
     assert len(client.calls) == 1
 
 
-def test_tavily_fetch_uses_advanced_extraction_with_provider_timeout(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    client = TavilyWebClient(api_key="test", base_url="https://example.invalid")
+def test_tavily_fetch_uses_advanced_extraction_with_provider_timeout() -> None:
     captured: dict[str, object] = {}
 
-    async def fake_post(
-        path: str,
-        payload: dict[str, object],
-        limit_bytes: int,
-    ) -> dict[str, object]:
-        del path, limit_bytes
-        captured.update(payload)
-        return {"results": [{"url": URL, "raw_content": "# Page\n\nBody"}]}
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.update(json.loads(request.content))
+        return httpx.Response(
+            200, json={"results": [{"url": URL, "raw_content": "# Page\n\nBody"}]}
+        )
 
-    monkeypatch.setattr(client, "_post", fake_post)
+    client = TavilyWebClient(
+        api_key="test",
+        base_url="https://example.invalid",
+        transport=httpx.MockTransport(handler),
+    )
 
     response = asyncio.run(client.fetch(URL, max_chars=1_000))
 

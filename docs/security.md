@@ -125,9 +125,14 @@
   table (read by every account, written only by root); loopback, link-local,
   and metadata addresses stay blocked even then. Tool definitions are hashed,
   and a changed tool is hidden from the model until the owner approves it
-  again. Results are wrapped as untrusted third-party data, binary content is
-  dropped, links are never fetched, and server instructions never reach the
-  model. A call to any tool the owner did not set to Allow waits for approval
+  again. Tool arguments are checked against the approved input schema with
+  the official `jsonschema` validator, in the dialect the schema declares
+  (Draft 2020-12 by default). Its reference registry has no retrieval
+  function, so a `$ref` resolves only inside the schema and a schema can never
+  make the archive fetch a URL; a schema that is invalid or refers outside
+  itself refuses the call. Results are wrapped as untrusted third-party data,
+  binary content is dropped, links are never fetched, and server instructions
+  never reach the model. A call to any tool the owner did not set to Allow waits for approval
   with every argument shown. Residual risk: an MCP server the owner trusts
   can still return misleading text, and an allowed read-only tool can still
   receive whatever arguments the model chooses; set tools to Ask or Off when
