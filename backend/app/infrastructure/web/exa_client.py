@@ -213,9 +213,7 @@ class ExaWebClient:
                             status_code,
                             detail or "-",
                         )
-                        raise WebProviderError(
-                            f"HTTP {status_code}: {detail}".strip()
-                        )
+                        raise WebProviderError(f"HTTP {status_code}: {detail}".strip())
                     raw = await self._read_capped(response, limit_bytes)
         except httpx.TimeoutException as exc:
             logger.warning("exa request failed endpoint=%s error=timeout", path)
@@ -379,11 +377,7 @@ def _status_detail(raw_statuses: object, requested_url: str) -> str:
     if not isinstance(raw_statuses, list):
         return ""
     candidates = [item for item in raw_statuses if isinstance(item, dict)]
-    matching = [
-        item
-        for item in candidates
-        if item.get("id") in {requested_url, None}
-    ]
+    matching = [item for item in candidates if item.get("id") in {requested_url, None}]
     # Exa can key a status by a document id supplied through ``ids``. With a
     # single requested URL the one returned status is still unambiguous.
     if not matching and len(candidates) == 1:

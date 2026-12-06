@@ -99,7 +99,7 @@ See [Storage](./storage.md), [Background work](./background-work.md), and
 | Layer | Choice |
 |---|---|
 | API | Python 3.13, FastAPI, SQLAlchemy 2 async, Alembic, psycopg 3 |
-| Storage | PostgreSQL 17 with pgvector (`vector`/`halfvec` embeddings, no approximate index) and `pg_trgm` for path fuzzy search; original bytes in RustFS (default), Cloudflare R2, any S3-compatible bucket, or local disk |
+| Storage | PostgreSQL 17 with pgvector (fp16 `halfvec` embeddings, no approximate index) and `pg_trgm` for path fuzzy search; original bytes in RustFS (default), Cloudflare R2, any S3-compatible bucket, or local disk |
 | Cache | Valkey / Redis-compatible, with a memory fallback |
 | Queue hint | RabbitMQ (`apsor.ingest`), optional |
 | Retrieval | Exact pgvector cosine recall (a local embedding model or an OpenAI-compatible embedding API), in-memory BM25 over CJK bigrams and Latin words, RRF |

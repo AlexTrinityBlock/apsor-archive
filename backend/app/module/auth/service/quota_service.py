@@ -186,8 +186,7 @@ class AccountQuotaService:
                 updated = int(getattr(result, "rowcount", 0) or 0)
                 if updated == 0:
                     logger.warning(
-                        "Usage quota record skipped user_id=%s category=%s "
-                        "reason=missing_row",
+                        "Usage quota record skipped user_id=%s category=%s reason=missing_row",
                         self.user_id,
                         category,
                     )

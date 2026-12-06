@@ -329,11 +329,7 @@ class ToolImageService:
         storage backend, or a render failure becomes the fixed "can no longer
         be loaded" note for that result only; the turn always continues.
         """
-        refs = {
-            entry.id: ref
-            for entry in entries
-            if (ref := tool_image_ref(entry)) is not None
-        }
+        refs = {entry.id: ref for entry in entries if (ref := tool_image_ref(entry)) is not None}
         if not refs:
             return list(entries)
         if not vision_enabled:

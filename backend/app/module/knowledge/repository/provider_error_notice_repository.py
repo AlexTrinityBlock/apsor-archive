@@ -27,9 +27,7 @@ class ProviderErrorNoticeRepository:
         return notice
 
     async def get_by_id(self, notice_id: int) -> ProviderErrorNoticeModel | None:
-        statement = select(ProviderErrorNoticeModel).where(
-            ProviderErrorNoticeModel.id == notice_id
-        )
+        statement = select(ProviderErrorNoticeModel).where(ProviderErrorNoticeModel.id == notice_id)
         return (await self.session.execute(statement)).scalar_one_or_none()
 
     async def find_recent_unresolved(
@@ -71,8 +69,10 @@ class ProviderErrorNoticeRepository:
         return list((await self.session.execute(statement)).scalars().all())
 
     async def count_unresolved(self) -> int:
-        statement = select(func.count()).select_from(ProviderErrorNoticeModel).where(
-            ProviderErrorNoticeModel.resolved_at.is_(None)
+        statement = (
+            select(func.count())
+            .select_from(ProviderErrorNoticeModel)
+            .where(ProviderErrorNoticeModel.resolved_at.is_(None))
         )
         return int((await self.session.execute(statement)).scalar_one())
 

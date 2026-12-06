@@ -57,9 +57,7 @@ class AgentRuntimeConfig:
     parallel_tools_enabled: bool = PARALLEL_TOOLS_ENABLED
     save_memory_requires_approval: bool = SAVE_MEMORY_REQUIRES_APPROVAL
     chat_attachment_staged_ttl_hours: int = CHAT_ATTACHMENT_STAGED_TTL_HOURS
-    chat_attachment_cleanup_interval_seconds: int = (
-        CHAT_ATTACHMENT_CLEANUP_INTERVAL_SECONDS
-    )
+    chat_attachment_cleanup_interval_seconds: int = CHAT_ATTACHMENT_CLEANUP_INTERVAL_SECONDS
     max_plot_points: int = MAX_PLOT_POINTS
     max_plot_bytes: int = MAX_PLOT_BYTES
     max_plot_nodes: int = MAX_PLOT_NODES

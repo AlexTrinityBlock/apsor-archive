@@ -101,9 +101,7 @@ def _config_from_model(row: AgentConfigModel) -> AgentRuntimeConfig:
         parallel_tools_enabled=row.parallel_tools_enabled,
         save_memory_requires_approval=row.save_memory_requires_approval,
         chat_attachment_staged_ttl_hours=row.chat_attachment_staged_ttl_hours,
-        chat_attachment_cleanup_interval_seconds=(
-            row.chat_attachment_cleanup_interval_seconds
-        ),
+        chat_attachment_cleanup_interval_seconds=(row.chat_attachment_cleanup_interval_seconds),
         max_plot_points=row.max_plot_points,
         max_plot_bytes=row.max_plot_bytes,
         max_plot_nodes=row.max_plot_nodes,
@@ -128,9 +126,7 @@ def _apply_config(
     row.parallel_tools_enabled = config.parallel_tools_enabled
     row.save_memory_requires_approval = config.save_memory_requires_approval
     row.chat_attachment_staged_ttl_hours = config.chat_attachment_staged_ttl_hours
-    row.chat_attachment_cleanup_interval_seconds = (
-        config.chat_attachment_cleanup_interval_seconds
-    )
+    row.chat_attachment_cleanup_interval_seconds = config.chat_attachment_cleanup_interval_seconds
     row.max_plot_points = config.max_plot_points
     row.max_plot_bytes = config.max_plot_bytes
     row.max_plot_nodes = config.max_plot_nodes
@@ -151,9 +147,7 @@ def _values_schema(config: AgentRuntimeConfig) -> AgentSettingsValuesSchema:
         parallel_tools_enabled=config.parallel_tools_enabled,
         save_memory_requires_approval=config.save_memory_requires_approval,
         chat_attachment_staged_ttl_hours=config.chat_attachment_staged_ttl_hours,
-        chat_attachment_cleanup_interval_seconds=(
-            config.chat_attachment_cleanup_interval_seconds
-        ),
+        chat_attachment_cleanup_interval_seconds=(config.chat_attachment_cleanup_interval_seconds),
         max_plot_points=config.max_plot_points,
         max_plot_bytes=config.max_plot_bytes,
         max_plot_nodes=config.max_plot_nodes,

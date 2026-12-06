@@ -452,11 +452,10 @@ agent_entry (history) ----+     ownerless rows (user_id NULL) = story memories
     in.
   - `page_start` and `page_end`: the 1-based page span (PDF page, slide, or
     DOCX page) or both NULL.
-  - `embedding` (pgvector `vector`, float32, untyped dimension because a provider
-    change can leave rows of several sizes), `embedding_half` (a `halfvec` copy
-    kept by the `trg_chunk_embedding_halfvec` trigger, used only to shortlist
-    candidates; every shortlisted row is scored exactly on `embedding`; never
-    written by the application), `embedding_model`, `embedding_failures`
+  - `embedding` (pgvector `halfvec`, untyped dimension because a provider
+    change can leave rows of several sizes; the only vector column, holding the
+    L2-normalized embedding rounded to fp16 by the `UnitHalfVector` column type on
+    every write, about 2 bytes per dimension), `embedding_model`, `embedding_failures`
     (per-chunk failures only; a NULL embedding below the retry limit is still
     pending).
   - `is_current` (older versions' chunks are non-current), `rebuild_job_id`

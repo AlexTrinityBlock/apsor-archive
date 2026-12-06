@@ -146,9 +146,7 @@ class ChatProviderConfigModel(Base, ProviderConfigMixin):
     __table_args__ = (
         *_provider_table_args(
             table_name="chat_provider_config",
-            provider_check=(
-                "provider IN ('anthropic', 'deepseek', 'openai-compatible', 'none')"
-            ),
+            provider_check=("provider IN ('anthropic', 'deepseek', 'openai-compatible', 'none')"),
             model_check="char_length(model) BETWEEN 1 AND 128",
             model_constraint="model_required",
             dimension_check="dimension IS NULL",
@@ -188,9 +186,7 @@ class ChatProviderConfigModel(Base, ProviderConfigMixin):
     # When the endpoint last passed the connection test that every save runs
     # (or the one-time test an assignment runs for a row saved before that
     # gate existed). NULL means "never verified".
-    verified_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class EmbeddingProviderConfigModel(Base, ProviderConfigMixin):

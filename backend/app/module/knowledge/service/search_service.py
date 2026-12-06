@@ -228,11 +228,8 @@ class SearchService:
         }
         fused = {
             chunk_id: score
-            for chunk_id, score in fuse_vector_and_text(
-                vector_order, text_scores, k=rrf_k
-            ).items()
-            if text_scores.get(chunk_id, 0.0) > 0
-            or vector_scores[chunk_id] > min_vector_similarity
+            for chunk_id, score in fuse_vector_and_text(vector_order, text_scores, k=rrf_k).items()
+            if text_scores.get(chunk_id, 0.0) > 0 or vector_scores[chunk_id] > min_vector_similarity
         }
         return _Ranked(chunks, fused, vector_scores, text_scores, used_terms)
 
@@ -387,9 +384,12 @@ class SearchService:
 
         started = time.perf_counter()
         async with self._lanes() as lanes:
-            archive, history_results, history_vector_candidates, chunks_scanned = (
-                await self._retrieve(lanes, cleaned, terms, include_history=include_history)
-            )
+            (
+                archive,
+                history_results,
+                history_vector_candidates,
+                chunks_scanned,
+            ) = await self._retrieve(lanes, cleaned, terms, include_history=include_history)
 
         grouped: dict[str, list[tuple[ChunkModel, float, set[str]]]] = defaultdict(list)
         for chunk_id in archive.ordered_ids():

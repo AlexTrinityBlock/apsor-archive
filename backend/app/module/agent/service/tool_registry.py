@@ -1305,7 +1305,7 @@ CHUNK_RANGE_NOTE = (
     "missing; the next unread text starts where the last range you read ends."
 )
 VERBATIM_NOTE = (
-    "verbatim=\"true\": each chunk and snippet is the exact text of the stored "
+    'verbatim="true": each chunk and snippet is the exact text of the stored '
     "file at its character range, with every space, line break, and character "
     "as written; text containing <, &, or ]]> is wrapped in <![CDATA[ ... ]]> "
     "(a literal ]]> is split across two sections), so copy what is between the "
@@ -1484,8 +1484,7 @@ _SVG_RENDER_FAILED = {
     ),
 }
 SVG_TEXT_STILL_READABLE = (
-    "The text above is still readable and is the source to fix or edit "
-    "(text_edit old_str)."
+    "The text above is still readable and is the source to fix or edit (text_edit old_str)."
 )
 SVG_RENDER_OK_NOTE = (
     "resvg drew this SVG from the stored file, on white, at most "
@@ -1505,9 +1504,7 @@ SVG_BLANK_NOTE = (
     "light content on a transparent background is invisible here, so check "
     "the markup before concluding that nothing is drawn."
 )
-SVG_SKIPPED_NOTE = (
-    "skipped_external: references to other files or URLs were removed and not drawn."
-)
+SVG_SKIPPED_NOTE = "skipped_external: references to other files or URLs were removed and not drawn."
 SVG_UNSUPPORTED_NOTE = "unsupported: these elements are never drawn by resvg."
 
 

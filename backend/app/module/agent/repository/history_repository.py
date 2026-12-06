@@ -28,8 +28,7 @@ from app.shared.text_grep import LIKE_ESCAPE, like_pattern
 # each text part (a part with no ``type`` or ``type: "text"``). Tool calls,
 # tool-call arguments, image parts, and UI-only ``data`` are never searched.
 _STRING_CONTENT_PATH = (
-    '$[*] ? (@."role" == "user" || @."role" == "assistant")'
-    '."content" ? (@.type() == "string")'
+    '$[*] ? (@."role" == "user" || @."role" == "assistant")."content" ? (@.type() == "string")'
 )
 _PART_TEXT_PATH = (
     '$[*] ? (@."role" == "user" || @."role" == "assistant")'

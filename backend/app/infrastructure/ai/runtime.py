@@ -254,9 +254,7 @@ class AiRuntime:
             for spec in PROVIDER_TABLE_SPECS.values():
                 rows = await repository.list_active_chain(spec)
                 if rows:
-                    chains[spec.capability] = tuple(
-                        self._row_config(spec, row) for row in rows
-                    )
+                    chains[spec.capability] = tuple(self._row_config(spec, row) for row in rows)
                     continue
                 fallback = defaults[spec.capability]
                 chains[spec.capability] = (fallback,) if fallback.enabled else ()
@@ -344,10 +342,7 @@ class AiRuntime:
         capability: ProviderCapability,
         chain: tuple[ProviderConfig, ...],
     ) -> WebClientProtocol:
-        entries = [
-            (config.provider, self.builder.build_web_client(config))
-            for config in chain
-        ]
+        entries = [(config.provider, self.builder.build_web_client(config)) for config in chain]
         if len(entries) > 1:
             return FallbackWebClient(
                 entries,

@@ -163,8 +163,7 @@ EFFORT_PRESETS: tuple[EffortPreset, ...] = (
         key="claude-no-effort",
         family="Claude Sonnet 4.5 / Haiku 4.5 and older",
         providers=ANTHROPIC,
-        pattern=r"claude-(?:sonnet-4-5|haiku-4-5|opus-4-1|opus-4|sonnet-4|3-\S+)"
-        + _DATE_SUFFIX,
+        pattern=r"claude-(?:sonnet-4-5|haiku-4-5|opus-4-1|opus-4|sonnet-4|3-\S+)" + _DATE_SUFFIX,
         efforts=(),
         provider_default=None,
         recommended=None,

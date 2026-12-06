@@ -98,8 +98,7 @@ class TavilyWebClient:
         }
         started = time.perf_counter()
         logger.info(
-            "tavily search started depth=%s max_results=%d "
-            "include_domains=%d exclude_domains=%d",
+            "tavily search started depth=%s max_results=%d include_domains=%d exclude_domains=%d",
             search_depth,
             max_results,
             len(include_domains),

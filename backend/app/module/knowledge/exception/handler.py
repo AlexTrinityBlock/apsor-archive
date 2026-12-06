@@ -139,9 +139,7 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(TrashChangedError, 409, "trash_changed")
     ExceptionRegistry.register(InvalidTrashRequestError, 422, "invalid_trash_request")
     ExceptionRegistry.register(StorageCleanupActiveError, 409, "storage_cleanup_active")
-    ExceptionRegistry.register(
-        StorageCleanupRunNotFoundError, 404, "storage_cleanup_run_not_found"
-    )
+    ExceptionRegistry.register(StorageCleanupRunNotFoundError, 404, "storage_cleanup_run_not_found")
     ExceptionRegistry.register(
         StorageCleanupAccountNotFoundError, 404, "storage_cleanup_account_not_found"
     )

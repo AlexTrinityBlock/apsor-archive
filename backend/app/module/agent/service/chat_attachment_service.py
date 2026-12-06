@@ -221,8 +221,7 @@ class ChatAttachmentService:
             pass
         except (StorageError, OSError) as exc:
             logger.warning(
-                "chat attachment cancel could not delete object user_id=%s "
-                "reason=%s",
+                "chat attachment cancel could not delete object user_id=%s reason=%s",
                 self.user_id,
                 type(exc).__name__,
             )
@@ -358,9 +357,7 @@ class ChatAttachmentService:
         otherwise valid chat request impossible to answer.
         """
         attachment_ids = {
-            attachment_id
-            for entry in entries
-            for attachment_id in attachment_ids_from_entry(entry)
+            attachment_id for entry in entries for attachment_id in attachment_ids_from_entry(entry)
         }
         if not attachment_ids:
             return list(entries)
@@ -369,9 +366,7 @@ class ChatAttachmentService:
         rows_by_id = {row.id: row for row in rows}
         loaded: dict[int, bytes] = {}
         if rows:
-            results = await asyncio.gather(
-                *(self._read_quietly(row) for row in rows)
-            )
+            results = await asyncio.gather(*(self._read_quietly(row) for row in rows))
             loaded = {row_id: data for row_id, data in results if data is not None}
 
         images_by_entry: dict[int, list[ChatAttachmentImageData]] = {}

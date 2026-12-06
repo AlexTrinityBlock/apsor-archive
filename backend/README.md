@@ -1226,7 +1226,7 @@ supersession chain, timeline, chunks and embeddings, hybrid search, and
   backfill embeds pending story chunks in a root system session, charged to no
   account; a provider change reindexes them with everything else.
 - **Self look-ups in SQL.** `AgentMemorySearchRepository` runs one exact
-  float32 cosine statement (top 128 candidates) with the pool
+  fp16 cosine statement (top 128 candidates) with the pool
   predicate `(subject='agent' AND user_id=<account>) OR (subject='story' AND
   locale=<account's story_locale>)`, active rows and current chunks only,
   before the limit; `AgentMemoryPoolService` then computes BM25 in memory over
@@ -1811,7 +1811,7 @@ Impersonation adds `cannot_impersonate_self` (409), `cannot_impersonate_root`
 Alembic owns the schema. The initial migration creates `pg_trgm` and six archive
 tables: `file`, `folder`, `chunk`, `chunk_ngram`, `memory`, and
 `memory_summary` (plus Alembic's own `alembic_version`; `chunk_ngram` was
-dropped later by `f3a8c1e6b2d9`). Later migrations add
+dropped later by `f3a8c1e6b2d9`, and `a4c9e2f7b1d8` made `chunk.embedding` the only vector column, an fp16 `halfvec`). Later migrations add
 provider settings, the retired standalone media tables, document analysis
 fields, account/session auth (`app_user`,
 `user_session`), the agent tables (`agent_conversation`,
@@ -2027,6 +2027,13 @@ and seeds row `id=1` with the defaults. Later migrations in order:
   cosine recalls the candidates and BM25 is computed in memory over them.
   `ix_chunk_user_current_kind_cover` stays for the owner's current-chunk count.
   The downgrade recreates an empty table; a downgraded release needs a re-index.
+- `a4c9e2f7b1d8` ("fp16 unit embeddings", after `f3a8c1e6b2d9`) makes
+  `chunk.embedding` a pgvector `halfvec` holding the L2-normalized embedding
+  rounded to fp16, converts existing rows with
+  `l2_normalize(embedding)::halfvec`, and drops the `embedding_half` copy, the
+  `trg_chunk_embedding_halfvec` trigger, and its functions. The downgrade
+  restores a float32 `vector` column from the fp16 values plus the copy and
+  trigger.
 
 The page-context migration names both existing constraints through `op.f(...)`.
 That matters on a real database: the constraint names must be the exact

@@ -58,8 +58,7 @@ ImageSource = Literal["original", "stored_thumbnail"]
 # Notes that replace the image part when it cannot be shown at replay. They are
 # fixed English so the provider prefix stays deterministic.
 TOOL_IMAGE_UNAVAILABLE_TEXT = (
-    "[The image this result attached can no longer be loaded; rely on the text "
-    "above.]"
+    "[The image this result attached can no longer be loaded; rely on the text above.]"
 )
 TOOL_IMAGE_NO_VISION_TEXT = (
     "[The image this result attached is not shown because the current model "

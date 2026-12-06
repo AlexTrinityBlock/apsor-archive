@@ -98,17 +98,17 @@ class ChatAttachmentRepository:
                 AgentChatAttachmentModel.user_id == self.user_id,
                 AgentChatAttachmentModel.deleted_at.is_(None),
             )
-            count_statement = select(func.count()).select_from(
-                AgentChatAttachmentModel
-            ).where(
-                AgentChatAttachmentModel.user_id == self.user_id,
-                AgentChatAttachmentModel.deleted_at.is_(None),
+            count_statement = (
+                select(func.count())
+                .select_from(AgentChatAttachmentModel)
+                .where(
+                    AgentChatAttachmentModel.user_id == self.user_id,
+                    AgentChatAttachmentModel.deleted_at.is_(None),
+                )
             )
             if status == "staged":
                 statement = statement.where(AgentChatAttachmentModel.entry_id.is_(None))
-                count_statement = count_statement.where(
-                    AgentChatAttachmentModel.entry_id.is_(None)
-                )
+                count_statement = count_statement.where(AgentChatAttachmentModel.entry_id.is_(None))
             elif status == "attached":
                 statement = statement.where(AgentChatAttachmentModel.entry_id.is_not(None))
                 count_statement = count_statement.where(

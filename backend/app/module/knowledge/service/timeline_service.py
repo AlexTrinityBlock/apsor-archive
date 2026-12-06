@@ -227,8 +227,7 @@ class TimelineService:
         day_range: int,
     ) -> TimelineResponseSchema:
         events = [
-            self._event_schema(selection.event, selection.anchor)
-            for selection in sample.selections
+            self._event_schema(selection.event, selection.anchor) for selection in sample.selections
         ]
         skips = [
             TimelineSkipSchema(

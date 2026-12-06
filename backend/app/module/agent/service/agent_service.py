@@ -774,9 +774,7 @@ class AgentService:
         if conversation is None:
             raise AgentConversationNotFoundError(conversation_id)
         if after_id is not None and before_id is not None:
-            raise AgentInvalidEntryError(
-                "Use after_id or before_id, not both."
-            )
+            raise AgentInvalidEntryError("Use after_id or before_id, not both.")
         total = await self.repository.count_entries(conversation_id)
         if before_id is not None:
             entries, has_previous = await self.repository.list_entries_before(
@@ -1331,9 +1329,7 @@ class AgentService:
             return {}
         available = getattr(registry, "mcp_available", None)
         usable = bool(available is not None and await available())
-        reasons = (
-            {} if usable else {name: REASON_NO_MCP_SERVER for name in sorted(MCP_TOOL_NAMES)}
-        )
+        reasons = {} if usable else {name: REASON_NO_MCP_SERVER for name in sorted(MCP_TOOL_NAMES)}
         cache[run_id] = reasons
         return reasons
 
@@ -1346,9 +1342,7 @@ class AgentService:
         preview = getattr(self.tool_registry, "file_change_preview", None)
         if preview is None:
             return None, None
-        result: tuple[dict[str, Any] | None, ToolOutcome | None] = await preview(
-            name, arguments
-        )
+        result: tuple[dict[str, Any] | None, ToolOutcome | None] = await preview(name, arguments)
         return result
 
     async def _call_needs_approval(self, call: ChatToolCall) -> bool:
@@ -1370,9 +1364,7 @@ class AgentService:
         replayed history stay verbatim. Tools withheld this run are reported,
         each with its reason, for the trailing status block.
         """
-        latest = latest_tool_definitions(
-            context.tools, companion=_has_companion_persona(context)
-        )
+        latest = latest_tool_definitions(context.tools, companion=_has_companion_persona(context))
         if latest != context.tools:
             context = replace(
                 context,
@@ -1401,9 +1393,7 @@ class AgentService:
         unavailable = set(reasons)
         if not self._withheld:
             return context
-        offered = [
-            tool for tool in context.tools if _tool_definition_name(tool) not in unavailable
-        ]
+        offered = [tool for tool in context.tools if _tool_definition_name(tool) not in unavailable]
         # The prefix hash describes what the provider actually receives.
         return replace(
             context,
@@ -1597,9 +1587,7 @@ class AgentService:
         }
         draft = EntryDraft(
             kind=KIND_NOTICE,
-            messages=[
-                {"role": "user", "content": render_failure_record(details, action=action)}
-            ],
+            messages=[{"role": "user", "content": render_failure_record(details, action=action)}],
             data=data,
         )
         try:
@@ -2562,9 +2550,7 @@ class AgentService:
                         # already emitted) keeps the actionable output_limit code.
                         completion_error = AgentOutputLimitError()
                     else:
-                        completion_error = RuntimeError(
-                            "truncated or malformed completion"
-                        )
+                        completion_error = RuntimeError("truncated or malformed completion")
                     if not isinstance(completion_error, AgentOutputLimitError):
                         escalated, last_entry_id = await self._maybe_escalate(
                             turn,
@@ -2764,13 +2750,10 @@ class AgentService:
                         },
                     )
                     plot_title = (
-                        _plot_title_key(call.arguments)
-                        if call.name == "render_plot"
-                        else None
+                        _plot_title_key(call.arguments) if call.name == "render_plot" else None
                     )
                     if plot_title is not None and (
-                        plot_title in rendered_plot_titles
-                        or plot_title in batch_plot_titles
+                        plot_title in rendered_plot_titles or plot_title in batch_plot_titles
                     ):
                         # The same title already rendered in this run. Suppress
                         # the call so the UI cannot show a second identical chart.
@@ -3059,9 +3042,7 @@ class AgentService:
             )
         finally:
             if not terminal:
-                await self._best_effort_cancel(
-                    turn, _settled_entry_id(last_entry_id, compaction)
-                )
+                await self._best_effort_cancel(turn, _settled_entry_id(last_entry_id, compaction))
 
     async def collect_turn(self, turn: AgentTurnState) -> AgentTurnResultSchema:
         """Consume a turn and return its completed durable state as JSON."""
@@ -3297,9 +3278,7 @@ class AgentService:
                 call.name,
                 call.arguments,
                 call_id=call.call_id,
-                max_chars=self.config.tool_result_max_chars(
-                    self._chars_per_token(), share=share
-                ),
+                max_chars=self.config.tool_result_max_chars(self._chars_per_token(), share=share),
                 parse_error=call.parse_error,
                 approved=approved,
                 plot_limits=self._plot_limits(),
@@ -3637,8 +3616,7 @@ class AgentService:
             "injected": injected,
             "agent_status": agent_status,
             "withheld": [
-                {"tool": tool.name, "group": tool.group, "reason": tool.reason}
-                for tool in withheld
+                {"tool": tool.name, "group": tool.group, "reason": tool.reason} for tool in withheld
             ],
         }
 
@@ -3679,13 +3657,10 @@ class AgentService:
         def render(used: int) -> str:
             return render_agent_status(
                 AgentStatus(
-                    tool_result_text_max_chars=self.config.tool_result_max_chars(
-                        chars_per_token
-                    ),
+                    tool_result_text_max_chars=self.config.tool_result_max_chars(chars_per_token),
                     parallel_tool_results_text_max_chars_total=(
                         self.config.tool_result_max_chars(chars_per_token)
-                        if self.config.parallel_tools_enabled
-                        and self.config.max_parallel_tools > 1
+                        if self.config.parallel_tools_enabled and self.config.max_parallel_tools > 1
                         else None
                     ),
                     user_viewed_app_page_text_max_chars=self.config.max_page_context_chars,
@@ -4064,10 +4039,7 @@ class AgentService:
         if isinstance(error, AiNotConfiguredError):
             if self._model_status == "inactive":
                 code = "provider_inactive"
-                detail = (
-                    "The assigned chat endpoint is not active or has no usable "
-                    "API key."
-                )
+                detail = "The assigned chat endpoint is not active or has no usable API key."
             elif self._model_status == "missing":
                 code = "model_not_assigned"
                 detail = "No chat model is assigned to this account."
@@ -4089,16 +4061,10 @@ class AgentService:
             type(error).__name__ if error is not None else "unknown",
             isinstance(error, AiProviderError) and error.retryable,
             error.status_code if isinstance(error, AiProviderError) else None,
-            (error.provider_request_id if isinstance(error, AiProviderError) else None)
-            or "-",
-            (error.provider_error_code if isinstance(error, AiProviderError) else None)
-            or "-",
+            (error.provider_request_id if isinstance(error, AiProviderError) else None) or "-",
+            (error.provider_error_code if isinstance(error, AiProviderError) else None) or "-",
             redact(str(error), None) if error is not None else "unknown",
-            exc_info=(
-                (type(error), error, error.__traceback__)
-                if error is not None
-                else None
-            ),
+            exc_info=((type(error), error, error.__traceback__) if error is not None else None),
         )
         if not isinstance(error, AiNotConfiguredError):
             provider = provider_error_details(
@@ -4124,9 +4090,7 @@ class AgentService:
         if record and provider:
             # The failed entry is left out of later requests; this record is
             # what keeps the failure in the agent's context.
-            entry_id = await self._append_failure_record(
-                turn, entry_id, provider, action="stopped"
-            )
+            entry_id = await self._append_failure_record(turn, entry_id, provider, action="stopped")
         return entry_id, code, detail, provider
 
     def _failure_headline(
@@ -4910,12 +4874,9 @@ _FAILURE_HEADLINES: dict[str, str] = {
         "will not help; the details show what it objected to."
     ),
     CATEGORY_RATE_LIMITED: (
-        "The provider of {endpoint} is rate-limiting requests. Wait a minute, "
-        "then try again."
+        "The provider of {endpoint} is rate-limiting requests. Wait a minute, then try again."
     ),
-    CATEGORY_OVERLOADED: (
-        "The provider of {endpoint} is overloaded. Try again in a moment."
-    ),
+    CATEGORY_OVERLOADED: ("The provider of {endpoint} is overloaded. Try again in a moment."),
     CATEGORY_SERVER_ERROR: (
         "The provider of {endpoint} had a server error. Try again in a moment."
     ),
