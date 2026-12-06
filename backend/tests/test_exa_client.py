@@ -9,11 +9,16 @@ building, response parsing, and error handling all run.
 import asyncio
 import json
 import logging
+import subprocess
+import sys
+import warnings
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+from exa_py import ExaWarning
 
 from app.infrastructure.web.exa_client import ExaWebClient
 from app.module.agent.domain.tool_catalog import tool_definitions
@@ -90,10 +95,18 @@ def test_search_sends_the_recommended_payload_with_the_row_key_only(
                         "highlights": ["First passage.", "Second passage."],
                         "score": 0.91,
                     },
-                    {"id": "2", "title": "No content", "url": "https://example.com/empty",
-                     "highlights": []},
-                    {"id": "3", "title": "Unsafe", "url": "javascript:alert(1)",
-                     "highlights": ["ignored"]},
+                    {
+                        "id": "2",
+                        "title": "No content",
+                        "url": "https://example.com/empty",
+                        "highlights": [],
+                    },
+                    {
+                        "id": "3",
+                        "title": "Unsafe",
+                        "url": "javascript:alert(1)",
+                        "highlights": ["ignored"],
+                    },
                 ],
             },
         )
@@ -332,6 +345,137 @@ def test_an_unconfigured_key_never_falls_back_to_the_environment(
     with pytest.raises(WebProviderError, match="not configured"):
         _search(client)
     assert requests == []
+
+
+_WARNING_SCRIPT = """
+import asyncio
+import httpx
+
+real = httpx.AsyncClient
+
+
+def handler(request):
+    return httpx.Response(200, json={"results": [], "warnings": [
+        {"code": "IGNORED_FIELD", "path": "/x", "message": "SERVER-TEXT"}]})
+
+
+httpx.AsyncClient = lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+
+from app.infrastructure.web.exa_client import ExaWebClient
+
+client = ExaWebClient(api_key="k", base_url="https://exa.example.invalid")
+asyncio.run(client.search("q", max_results=5, search_depth="basic",
+                          include_domains=[], exclude_domains=[]))
+print("done")
+"""
+
+
+def test_the_module_filter_keeps_exa_warnings_off_stderr() -> None:
+    # pytest resets warning filters around collection and every test, so the
+    # import-time filter is checked in a fresh interpreter, as in production.
+    completed = subprocess.run(
+        [sys.executable, "-W", "default", "-c", _WARNING_SCRIPT],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.strip() == "done"
+    assert "SERVER-TEXT" not in completed.stderr
+    assert "ExaWarning" not in completed.stderr
+
+
+def test_api_warnings_never_reach_stderr_and_only_codes_are_logged(
+    exa_transport: Callable[[Handler], list[httpx.Request]],
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    private = "https://intranet.example.invalid/private-page"
+    exa_transport(
+        lambda request: httpx.Response(
+            200,
+            json={
+                "results": [],
+                "warnings": [
+                    {
+                        "code": "IGNORED_FIELD",
+                        "path": "/startCrawlDate",
+                        "message": f"ignored for query about {private}",
+                    }
+                ],
+            },
+        )
+    )
+    caplog.set_level(logging.DEBUG, logger="app.infrastructure.web.exa_client")
+
+    # pytest turns every warning into an error; apply the module's filter in
+    # front of that, the order it has in production.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        warnings.filterwarnings("ignore", category=ExaWarning)
+        response = _search(_client())
+
+    assert response.results == []
+    assert caught == []
+    assert capsys.readouterr().err == ""
+    assert "warnings=1 warning_codes=IGNORED_FIELD" in caplog.text
+    assert private not in caplog.text
+
+
+def test_success_logs_carry_only_the_url_digest(
+    exa_transport: Callable[[Handler], list[httpx.Request]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    exa_transport(
+        lambda request: httpx.Response(
+            200, json={"requestId": "req-9", "results": [{"id": PAGE, "url": PAGE, "text": "Body"}]}
+        )
+    )
+    caplog.set_level(logging.DEBUG, logger="app.infrastructure.web.exa_client")
+
+    _fetch(_client())
+
+    assert "url_hash=" in caplog.text
+    assert "status=2xx" in caplog.text
+    assert "request_id=req-9" in caplog.text
+    for secret in (KEY, BASE_URL, PAGE, "example.com/original", "Body"):
+        assert secret not in caplog.text
+
+
+def test_an_error_body_is_never_logged_or_chained_unredacted(
+    exa_transport: Callable[[Handler], list[httpx.Request]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    tail = "TAIL-BEYOND-THE-SNIPPET"
+    exa_transport(lambda request: httpx.Response(500, text=f"boom {KEY} " + "x" * 400 + tail))
+    caplog.set_level(logging.DEBUG, logger="app.infrastructure.web.exa_client")
+
+    with pytest.raises(WebProviderError) as caught:
+        _search(_client())
+
+    assert KEY not in caplog.text
+    assert tail not in caplog.text
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__ is True
+
+
+def test_a_malformed_body_is_not_kept_on_the_exception_chain(
+    exa_transport: Callable[[Handler], list[httpx.Request]],
+) -> None:
+    exa_transport(
+        lambda request: httpx.Response(
+            200, content=f"<html>{KEY}</html>".encode(), headers={"content-type": "text/html"}
+        )
+    )
+
+    with pytest.raises(WebProviderError) as caught:
+        _search(_client())
+
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__ is True
 
 
 def test_web_search_tool_requires_objective_in_the_new_schema() -> None:

@@ -705,7 +705,10 @@ asks for at most 2,000,000 characters of text, the web-fetch cache limit. The
 archive caches that document once and serves it page by page. Every request
 uses the configured timeout as the SDK's client timeout; the SDK makes no
 retries and does not follow redirects. Besides the key, the SDK sends
-`User-Agent: exa-py/<version>`, which it offers no way to remove.
+`User-Agent: exa-py/<version>`, which it offers no way to remove. Warnings Exa
+returns about a request are silenced with the filter the SDK documents, so
+their text (which can quote the query or a URL) never reaches the console; the
+log records only how many there were and their codes.
 
 `web_fetch` caches the complete extracted document once per URL for one hour, so
 paging never calls the provider again. A structurally suspicious extraction (a

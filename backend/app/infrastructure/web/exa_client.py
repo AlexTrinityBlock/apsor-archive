@@ -16,9 +16,14 @@ an ``async with`` block, then ``search(...)`` or ``get_contents(...)``.
   ``text.max_characters`` for contents, set to the full-text limit the
   web-research service passes in. The service then caches the document once
   and pages it locally.
+* The SDK turns a response's ``warnings`` into ``ExaWarning`` through Python's
+  ``warnings`` module, which would print server text (it can quote the query or
+  a URL) to stderr. They are silenced with the filter the SDK documents, and
+  only their count and codes are logged.
 * SDK errors map to the same domain errors as before. A provider error body is
-  redacted and truncated before it becomes a detail, and logs carry no key,
-  URL, or body: only the URL digest, counts, and the request id.
+  redacted and truncated before it becomes a detail and is not kept on the
+  exception chain, and logs carry no key, URL, or body: only the URL digest,
+  counts, and the request id.
 
 Search follows Exa's recommended request shape: a natural-language query,
 ``type="auto"``, and ``contents={"highlights": True}``. The optional
@@ -31,12 +36,14 @@ import hashlib
 import logging
 import re
 import time
-from collections.abc import Sequence
-from typing import Any, Literal
+import warnings
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Any, Literal, TypeVar
 from urllib.parse import urlsplit
 
 import httpx
-from exa_py import AsyncExa
+from exa_py import AsyncExa, ExaWarning
+from exa_py.api import ContentStatus, CostDollars, Result, ResultWithText, SearchResponse
 
 from app.module.web_research.exception.domain_error import (
     WebProviderAuthenticationError,
@@ -53,6 +60,7 @@ DEFAULT_BASE_URL = "https://api.exa.ai"
 _ERROR_DETAIL_CHARS = 300
 _TITLE_CHARS = 500
 _LIVE_CRAWL_TIMEOUT_MS = 15_000
+_WARNING_CODE_CHARS = 64
 # Exa's server default result count; a different count is sent explicitly.
 _EXA_DEFAULT_RESULTS = 10
 # ``AsyncExa.async_request`` raises ``ValueError`` with this message for a
@@ -60,7 +68,13 @@ _EXA_DEFAULT_RESULTS = 10
 # the SDK reports the status code.
 _STATUS_ERROR = re.compile(r"^Request failed with status code (\d{3}): (.*)$", re.DOTALL)
 
+# The filter ``ExaWarning``'s own docstring documents. The response keeps its
+# ``warnings``, which ``search`` logs as a count and codes only.
+warnings.filterwarnings("ignore", category=ExaWarning)
+
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 
 class ExaWebClient:
@@ -79,15 +93,6 @@ class ExaWebClient:
         self.base_url = (base_url or DEFAULT_BASE_URL).rstrip("/")
         self.timeout_seconds = timeout_seconds
         self.configured = bool(self._api_key)
-
-    def _sdk(self) -> AsyncExa:
-        # Every argument is explicit: an absent key or base URL would make the
-        # SDK read EXA_API_KEY or EXA_BASE_URL from the environment.
-        return AsyncExa(
-            api_key=self._api_key,
-            base_url=self.base_url,
-            timeout=self.timeout_seconds,
-        )
 
     async def search(
         self,
@@ -121,21 +126,24 @@ class ExaWebClient:
             len(include_domains),
             len(exclude_domains),
         )
-        try:
-            async with self._sdk() as exa:
-                response = await exa.search(query, **options)
-        except Exception as exc:
-            raise self._map_error("/search", exc) from exc
+
+        async def call(exa: AsyncExa) -> SearchResponse[Result]:
+            return await exa.search(query, **options)
+
+        response = await self._run("/search", call)
         elapsed_ms = _elapsed_ms(started)
         hits, truncated = _parse_search_results(response.results, max_results)
+        api_warnings = response.warnings or []
         logger.info(
-            "exa search completed elapsed_ms=%d results=%d truncated=%s "
-            "request_id=%s cost_usd=%s",
+            "exa search completed status=2xx elapsed_ms=%d results=%d truncated=%s "
+            "request_id=%s cost_usd=%s warnings=%d warning_codes=%s",
             elapsed_ms,
             len(hits),
             truncated,
             response.request_id or "-",
             _cost(response.cost_dollars),
+            len(api_warnings),
+            ",".join(_clip_text(item.code, _WARNING_CODE_CHARS) for item in api_warnings) or "-",
         )
         return WebSearchResponse(
             provider=self.provider,
@@ -159,16 +167,16 @@ class ExaWebClient:
             max_characters,
             _url_digest(url),
         )
-        try:
-            async with self._sdk() as exa:
-                response = await exa.get_contents(
-                    [url],
-                    text={"verbosity": "full", "max_characters": max_characters},
-                    max_age_hours=0,
-                    livecrawl_timeout=_LIVE_CRAWL_TIMEOUT_MS,
-                )
-        except Exception as exc:
-            raise self._map_error("/contents", exc) from exc
+
+        async def call(exa: AsyncExa) -> SearchResponse[ResultWithText]:
+            return await exa.get_contents(
+                [url],
+                text={"verbosity": "full", "max_characters": max_characters},
+                max_age_hours=0,
+                livecrawl_timeout=_LIVE_CRAWL_TIMEOUT_MS,
+            )
+
+        response = await self._run("/contents", call)
         elapsed_ms = _elapsed_ms(started)
         content, resolved_url, truncated = _parse_contents_result(
             response,
@@ -176,7 +184,7 @@ class ExaWebClient:
             max_characters=max_characters,
         )
         logger.info(
-            "exa contents completed elapsed_ms=%d text_chars=%d truncated=%s "
+            "exa contents completed status=2xx elapsed_ms=%d text_chars=%d truncated=%s "
             "request_id=%s cost_usd=%s url_hash=%s",
             elapsed_ms,
             len(content),
@@ -195,16 +203,23 @@ class ExaWebClient:
             retrieved_at=utcnow(),
         )
 
-    def _map_error(self, path: str, exc: Exception) -> Exception:
-        """Turn an SDK failure into the domain error develop raised for it."""
-        if isinstance(exc, WebProviderError):
-            return exc
-        # ``ExaTimeoutError`` is also an ``httpx.TimeoutException`` (README,
-        # "Timeouts"), so one check covers both.
-        if isinstance(exc, httpx.TimeoutException):
+    async def _run(self, path: str, call: Callable[[AsyncExa], Awaitable[T]]) -> T:
+        """Run one SDK call on a fresh client and map every failure."""
+        try:
+            # Every argument is explicit: an absent key or base URL would make
+            # the SDK read EXA_API_KEY or EXA_BASE_URL from the environment.
+            async with AsyncExa(
+                api_key=self._api_key,
+                base_url=self.base_url,
+                timeout=self.timeout_seconds,
+            ) as exa:
+                return await call(exa)
+        except httpx.TimeoutException as exc:
+            # ``ExaTimeoutError`` is also an ``httpx.TimeoutException`` (README,
+            # "Timeouts"), so one clause covers both.
             logger.warning("exa request failed endpoint=%s error=timeout", path)
-            return WebProviderError("request timed out")
-        if isinstance(exc, httpx.HTTPError):
+            raise WebProviderError("request timed out") from exc
+        except httpx.HTTPError as exc:
             # httpx exception strings can contain the URL or proxy details, so
             # they are always replaced with a fixed message.
             logger.warning(
@@ -212,36 +227,39 @@ class ExaWebClient:
                 path,
                 type(exc).__name__,
             )
-            return WebProviderError("network error")
-        if isinstance(exc, ValueError):
-            match = _STATUS_ERROR.match(str(exc))
-            if match is not None:
-                status = int(match.group(1))
-                if status in {401, 403}:
-                    logger.warning(
-                        "exa request failed endpoint=%s status=%d error=auth",
-                        path,
-                        status,
-                    )
-                    return WebProviderAuthenticationError(self.provider, status)
-                detail = self._redact(match.group(2))
+            raise WebProviderError("network error") from exc
+        except ValueError as exc:
+            status_error = _STATUS_ERROR.match(str(exc))
+            if status_error is None:
+                # A 2xx body that is not JSON. ``from None`` keeps the SDK's
+                # message, which quotes the body, off the exception chain.
+                logger.warning("exa response invalid endpoint=%s error=malformed_json", path)
+                raise WebProviderError("malformed JSON response") from None
+            status = int(status_error.group(1))
+            if status in {401, 403}:
                 logger.warning(
-                    "exa request failed endpoint=%s status=%d error=%r",
+                    "exa request failed endpoint=%s status=%d error=auth",
                     path,
                     status,
-                    detail or "-",
                 )
-                return WebProviderError(f"HTTP {status}: {detail}".strip())
-        if isinstance(exc, ValueError | KeyError | TypeError | AttributeError):
-            # A 2xx body that is not JSON (the SDK's ValueError) or not the
-            # documented shape (a KeyError or TypeError while it parses).
+                raise WebProviderAuthenticationError(self.provider, status) from None
+            detail = self._redact(status_error.group(2))
             logger.warning(
-                "exa response invalid endpoint=%s error=malformed_json error_type=%s",
+                "exa request failed endpoint=%s status=%d error=%r",
                 path,
-                type(exc).__name__,
+                status,
+                detail or "-",
             )
-            return WebProviderError("malformed JSON response")
-        return exc
+            raise WebProviderError(f"HTTP {status}: {detail}".strip()) from None
+        except (KeyError, TypeError, AttributeError):
+            # Raised while the SDK parses a 2xx JSON body that is not the
+            # documented shape. ``call`` only invokes the SDK, so these never
+            # come from the adapter's own code.
+            logger.warning(
+                "exa response invalid endpoint=%s error=malformed_json error_type=shape",
+                path,
+            )
+            raise WebProviderError("malformed JSON response") from None
 
     def _redact(self, text: str) -> str:
         cleaned = " ".join(text.split())
@@ -281,40 +299,40 @@ def _search_options(
 
 
 def _parse_search_results(
-    results: Sequence[Any],
+    results: Sequence[Result],
     max_results: int,
 ) -> tuple[list[WebSearchHit], bool]:
     hits: list[WebSearchHit] = []
     for item in results[:max_results]:
-        url = getattr(item, "url", None)
+        url = item.url
         if not isinstance(url, str) or not _is_http_url(url.strip()):
             continue
-        title = getattr(item, "title", None)
+        title = item.title
         hits.append(
             WebSearchHit(
                 title=(title if isinstance(title, str) else "").strip()[:_TITLE_CHARS],
                 url=url.strip(),
                 content=_result_content(item),
-                score=_as_score(getattr(item, "score", None)),
+                score=_as_score(item.score),
             )
         )
     return hits, len(results) > max_results
 
 
-def _result_content(item: Any) -> str:
-    highlights = getattr(item, "highlights", None)
+def _result_content(item: Result) -> str:
+    highlights = item.highlights
     if isinstance(highlights, list):
         parts = [value.strip() for value in highlights if isinstance(value, str) and value.strip()]
         if parts:
             return "\n\n".join(parts)
-    text = getattr(item, "text", None)
+    text = item.text
     if isinstance(text, str):
         return text
     return ""
 
 
 def _parse_contents_result(
-    response: Any,
+    response: SearchResponse[ResultWithText],
     *,
     requested_url: str,
     max_characters: int,
@@ -325,11 +343,11 @@ def _parse_contents_result(
         detail = _status_detail(statuses, requested_url)
         raise WebProviderError(detail or "the page produced no extractable text")
     item = results[0]
-    content = getattr(item, "text", None)
+    content = item.text
     if not isinstance(content, str) or not content.strip():
         detail = _status_detail(statuses, requested_url)
         raise WebProviderError(detail or "the page produced no extractable text")
-    url = getattr(item, "url", None)
+    url = item.url
     resolved = url.strip() if isinstance(url, str) and url.strip() else requested_url
     status_error = _status_detail(statuses, resolved)
     if status_error:
@@ -337,7 +355,7 @@ def _parse_contents_result(
     return content, resolved, len(content) >= max_characters
 
 
-def _status_detail(statuses: Sequence[Any], requested_url: str) -> str:
+def _status_detail(statuses: Sequence[ContentStatus], requested_url: str) -> str:
     matching = [item for item in statuses if item.id in {requested_url, None}]
     # Exa can key a status by a document id supplied through ``ids``. With a
     # single requested URL the one returned status is still unambiguous.
@@ -360,8 +378,8 @@ def _status_detail(statuses: Sequence[Any], requested_url: str) -> str:
     return ""
 
 
-def _cost(cost: Any) -> str:
-    total = getattr(cost, "total", None)
+def _cost(cost: CostDollars | None) -> str:
+    total = cost.total if cost is not None else None
     if isinstance(total, int | float) and not isinstance(total, bool):
         return f"{float(total):.6f}"
     return "-"
