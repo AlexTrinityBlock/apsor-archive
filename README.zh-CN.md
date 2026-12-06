@@ -104,7 +104,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 ```
 
 先用 `docker compose exec api apsor-archive show-initial-root-password` 显示第一个 root 密码，
-再打开 <http://localhost:8080>，以 `root` 登录并设置新密码，然后到**设置**里添加 AI 提供商，就完成了。
+再打开 <http://localhost:8080>，以 `root` 登录并设置新密码，然后到**设置**里添加 AI 供应商，就完成了。
 
 **安全地放上互联网：**在设置向导中粘贴 Cloudflare Tunnel 令牌，然后执行 `docker compose up -d --build`。
 不需要开放任何端口，详见 [Cloudflare Tunnel 指南](docs/cloudflare-tunnel.md)（英文）。
@@ -119,7 +119,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 | --- | --- | --- |
 | `APSOR_PUBLIC_HOST` | 大家在浏览器里输入的网址 | 由设置向导询问 |
 | `APSOR_STORAGE_BACKEND` | 原始文件存放在哪里：内置 RustFS、Cloudflare R2、任何 S3，或本地磁盘 | `auto`（新安装为 RustFS） |
-| AI 提供商 | 对话与嵌入模型（DeepSeek、Claude、任何兼容 OpenAI 的 API） | 在**设置**页面配置，不写在文件里 |
+| AI 供应商 | 对话与嵌入模型（DeepSeek、Claude、任何兼容 OpenAI 的 API） | 在**设置**页面配置，不写在文件里 |
 | 伙伴 | 选哪位图书馆员、多大、多透明 | 每个人在**伙伴**页面自己设置 |
 
 其他配置请见 [docs/zh-CN/configuration.md](docs/zh-CN/configuration.md)。
@@ -168,14 +168,14 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 | | |
 | --- | --- |
 | [部署](docs/zh-CN/deployment.md) | 一步步安装、家庭网络、Cloudflare Tunnel、存储、更新 |
-| [配置](docs/zh-CN/configuration.md) | 提供商、每个账号的模型、Agent 与摄取设置 |
+| [配置](docs/zh-CN/configuration.md) | 供应商、每个账号的模型、Agent 与摄取设置 |
 | [功能详解](docs/zh-CN/features.md) | 文件库、记忆、对话、已保存的问题、账号 |
 | [系统架构](docs/zh-CN/architecture.md) | 整体面貌、组件、安全模型，以及深入文档的导览 |
 | [数据模型](docs/zh-CN/data-model.md) | 每个数据表与谁能读取 |
 | [分块与检索](docs/zh-CN/chunks-and-retrieval.md) | 文本如何变成可搜索的段落，以及搜索如何排名 |
 | [记忆与上下文](docs/zh-CN/memory-and-context.md) | 记忆、摘要、时间线，以及代理如何保留上下文 |
-| [存储](docs/zh-CN/storage.md) | 文件存放的位置、版本、纸篮、清理、共享 |
-| [代理](docs/zh-CN/agent.md) | 运行循环、审批与图书馆员权限 |
+| [存储](docs/zh-CN/storage.md) | 文件存放的位置、版本、纸篓、清理、共享 |
+| [代理](docs/zh-CN/agent.md) | 运行循环、批准与图书馆员权限 |
 | [代理工具](docs/zh-CN/agent-tools.md) | 每个代理工具的参数、结果与错误 |
 | [后台工作](docs/zh-CN/background-work.md) | 摄取任务、worker 与每个后台循环 |
 | [安全与隐私](docs/zh-CN/security.md) | 账号隔离、密钥、伙伴故事的例外 |

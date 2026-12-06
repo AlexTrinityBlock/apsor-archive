@@ -1,38 +1,38 @@
-# Agent 工具参考
+# 代理工具参考
 
-Archive agent 就是你与之对话的助手（或其中一位馆员）。它本身只会写文字。**工具（tool）** 是它查找资料、并在你允许时更改内容的方式：搜索你的档案库、打开文件、保存记忆、移动文档、浏览网络，或绘制图表。本页列出每一个工具、它接受什么、返回什么，以及何时会先停下来询问你。
+档案馆代理（archive agent）就是你与之对话的助手（或其中一位馆员）。它本身只会输出文本。**工具（tool）** 是它查找资料、并在你允许时更改内容的方式：搜索你的档案馆、打开文件、保存记忆、移动文档、浏览网络，或绘制图表。本页列出每一个工具、它接受什么、返回什么，以及何时会先停下来询问你。
 
-关于 agent 的运行循环、审批、流式传输与版本机制，请见 [agent 指南](./agent.md)。本页只做工具参考。
+关于代理的运行循环、批准、流式传输与版本机制，请见 [代理指南](./agent.md)。本页只做工具参考。
 
 ## 什么是工具调用
 
 1. 模型判断自己需要某样东西，便以名称**请求**一个工具，并附上一个小型 JSON 参数对象（例如 `read_file` 搭配 `file_id: 10`）。
-2. **服务器执行**它。参数会先经过验证；schema 不认识的参数会被拒绝，而不是被忽略。每次调用都在各自的短暂数据库会话中、以你的身份（仅限你的账号）执行，因此工具永远看不到其他账号的档案库。
-3. **结果以文字返回**，由模型阅读。结果是小型的类 XML 文档（严格 XML：只有一个根元素、每个元素都有关闭、文字都已转义）。同一个结果也可能带有只给聊天界面用的额外数据（卡片、预览、耗时）；这些额外数据绝不会显示给模型。
+2. **服务器执行**它。参数会先经过校验；schema 不认识的参数会被拒绝，而不是被忽略。每次调用都在各自的短暂数据库会话中、以你的身份（仅限你的账号）执行，因此工具永远看不到其他账号的档案馆。
+3. **结果以文本返回**，由模型阅读。结果是小型的类 XML 文档（严格 XML：只有一个根元素、每个元素都正确闭合、文本都已转义）。同一个结果也可能带有只给聊天界面用的额外数据（卡片、预览、耗时）；这些额外数据绝不会给模型看到。
 
-每个结果会按由上下文上限推算出的字符预算裁剪。被裁剪的结果会以 `<truncated limit_chars=".." original_chars=".." />` 元素结尾，让模型知道有文字被省略。
+每个结果都会按由上下文上限推算出的字符预算裁剪。被裁剪的结果会以 `<truncated limit_chars=".." original_chars=".." />` 元素结尾，让模型知道有文本被省略。
 
 ### 结果中事物的命名方式
 
 - **文件**一律写成 `file:<id> <path>`，形式为 `ref="file:10 /Taxes/2024/return.pdf"`。文件夹为 `ref="folder:<id> <path>"`。每个作用于已有单个文件的工具都接受该数字文件 id，而不是路径。路径只用于创建新项目或指定整个文件夹。
-- **引用标签**是模型在答案中写出、让你能打开来源的标记：`[file:10#2]`（文件 10 的第 2 个 chunk）、`[memory:7]`、`[history:123]`（过去对话中的一条消息）、`[web:w3]`（本次对话中看过的网页）。网页 id 绝不是档案库证据。agent 自己的记忆（scope `self`）没有标签，也绝不会被引用。
-- **chunk** 是文件文字中的一个段落（一份 30 页的 PDF 约变成 40 个 chunk）。文件的当前**版本**有自己的 id；保存新版本会产生新的 id，并保留旧的。
+- **引用标签**是模型在答案中写出、让你能打开来源的标记：`[file:10#2]`（文件 10 的第 2 个 chunk）、`[memory:7]`、`[history:123]`（过去对话中的一条消息）、`[web:w3]`（本次对话中看过的网页）。网页 id 绝不是档案馆证据。代理自己的记忆（scope `self`）没有标签，也绝不会被引用。
+- **chunk** 是文件文本中的一个段落（一份 30 页的 PDF 约变成 40 个 chunk）。文件的当前**版本**有自己的 id；保存新版本会产生新的 id，并保留旧的。
 
-### 哪些工具会更改你的档案库、哪些可能询问你
+### 哪些工具会更改你的文件库、哪些可能询问你
 
-更改档案库（File Library）的工具（`text_edit`、`move_file_directory`、`trash` 的 delete／restore）遵循你的**馆员权限（Librarian access）**设置（三个个人开关：写入前询问、移动前询问、放入纸篓前询问）。默认为自动。开关开启时，该调用会在聊天中暂停成一张审批卡片，预览将会发生的确切内容；若你拒绝，不会有任何更改，且模型会被告知。无论如何这些工具一律会提供。若某次移动会改变通过共享文件夹能看到文件的人，不论开关如何都一定会询问。agent 能做的事没有一项会永久抹除任何东西：删除只是移到纸篓，只有你能永久删除。
+更改文件库（File Library）的工具（`text_edit`、`move_file_directory`、`trash` 的 delete／restore）遵循你的**馆员权限（Librarian access）**设置（三个个人开关：写入前询问、移动前询问、放入纸篓前询问）。默认为自动。开关开启时，该调用会在聊天中暂停成一张批准卡片，预览将会发生的确切内容；若你拒绝，不会有任何更改，且模型会被告知。无论如何这些工具一律会提供。若某次移动会改变通过共享文件夹能看到文件的人，不论开关如何都一定会询问。代理能做的事没有一项会永久抹除任何东西：删除只是移到纸篓，只有你能永久删除。
 
-针对你的档案库的 `save_memory` 与 `mcp` 工具调用有各自的审批规则（见各自章节）。
+针对你的档案馆的 `save_memory` 与 `mcp` 工具调用有各自的批准规则（见各自章节）。
 
 ### 工具永远是最新版
 
-每个对话收到的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v38`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置提供者时的网络工具，或没有可用服务器时的 `mcp`）会在该次运行中被隐藏，并以 `<tool_status>` 元素告知模型。
+每个对话收到的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v38`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置供应商时的网络工具，或没有可用服务器时的 `mcp`）会在该次运行中被隐藏，并以 `<tool_status>` 元素告知模型。
 
 ## 总览
 
 共提供十六个工具。
 
-| 工具 | 分组 | 更改档案库？ | 可能询问用户？ |
+| 工具 | 分组 | 更改文件库？ | 可能询问用户？ |
 |---|---|---|---|
 | `search_knowledge` | 查找资料 | 否 | 否 |
 | `read_path` | 查找资料 | 否 | 否 |
@@ -41,9 +41,9 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 | `read_timeline` | 记忆与时间线 | 否 | 否 |
 | `read_memory` | 记忆与时间线 | 否 | 否 |
 | `save_memory` | 记忆与时间线 | 写入记忆，不写文件 | `subject: "user"` 会（root 设置）；`subject: "agent"` 永不 |
-| `text_edit` | 更改档案库 | 是（新文件或新版本） | 会，若开启“写入前询问” |
-| `move_file_directory` | 更改档案库 | 是（只改路径） | 会，若开启“移动前询问”；若会改变共享文件的访问权则一律询问 |
-| `trash` | 更改档案库 | `delete` 与 `restore` 是；`list`、`search` 否 | `delete` 与 `restore` 在开启“放入纸篓前询问”时会；`list` 与 `search` 永不 |
+| `text_edit` | 更改文件库 | 是（新文件或新版本） | 会，若开启“写入前询问” |
+| `move_file_directory` | 更改文件库 | 是（只改路径） | 会，若开启“移动前询问”；若会改变共享文件的访问权则一律询问 |
+| `trash` | 更改文件库 | `delete` 与 `restore` 是；`list`、`search` 否 | `delete` 与 `restore` 在开启“放入纸篓前询问”时会；`list` 与 `search` 永不 |
 | `web_search` | 网络 | 否 | 否 |
 | `web_fetch` | 网络 | 否 | 否 |
 | `calculate` | 计算与图表 | 否 | 否 |
@@ -55,20 +55,20 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 ### `scope` 参数
 
-`search_knowledge`、`read_timeline`、`read_memory` 与 `history_message` 接受 `scope`：`"archive"`（默认）读取你的档案库；`"self"` 改为读取 agent 自己的记忆池（见 [`save_memory`](#save_memory) 与 [data-model](./data-model.md) 中的记忆设计）。self 结果没有引用标签。这里统一说明一次，不在各章节重复。
+`search_knowledge`、`read_timeline`、`read_memory` 与 `history_message` 接受 `scope`：`"archive"`（默认）读取你的档案馆；`"self"` 改为读取代理自己的记忆池（见 [`save_memory`](#save_memory) 与 [data-model](./data-model.md) 中的记忆设计）。self 结果没有引用标签。这里统一说明一次，不在各章节重复。
 
 ### 常见错误
 
-每个失败都是一个结果，绝不会让回合崩溃：`<error code="...">detail</error>`。每个工具都可能出现的代码：
+每个失败都只是一个结果，绝不会让这一轮对话崩溃：`<error code="...">detail</error>`。每个工具都可能出现的代码：
 
 | 代码 | 含义 |
 |---|---|
 | `invalid_tool_arguments` | 参数未通过验证（类型错误、缺少字段、超出范围、同时给了互斥的两个字段）。详情会说明是哪一项。 |
 | `tool_unavailable` | 该名称不是已知工具。 |
 | `tool_execution_failed` | 意外失败；除了这条通用消息外不会泄露任何信息。 |
-| `approval_required` | 受开关管控的档案库更改在未经批准下到达（例如在压缩回合中）。没有任何更改。 |
+| `approval_required` | 受开关管控的文件库更改在未经批准下到达（例如在压缩轮中）。没有任何更改。 |
 | `approval_stale` | 用户已批准，但自卡片显示后文件已改变，所以已批准的调用拒绝执行。请重新查看后再调用。 |
-| `declined_by_user` | 用户拒绝了审批卡片。没有任何更改；请勿重复该调用。 |
+| `declined_by_user` | 用户拒绝了批准卡片。没有任何更改；请勿重复该调用。 |
 
 其他错误以领域失败的名称按 snake case 命名（例如 `file_record_not_found_error`），并与会抛出它们的工具一同列出。
 
@@ -78,14 +78,14 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 ### `search_knowledge`
 
-**用途。** 对所有者的档案库做混合式（向量加关键词）搜索：文件、记忆、定期摘要，以及过去的对话窗口。
+**用途。** 对所有者的档案馆做混合式（向量加关键词）搜索：文件、记忆、定期摘要，以及过去的对话窗口。
 
 **何时使用。** 几乎所有关于所有者自己资料的问题，且在对所有者的文件或记忆下任何断言之前一定要用。模型被告知要在同一步中与 `web_search` 并行执行。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
 | `query` | string | 是 | 1 至 200 个字符 |
-| `result_number` | integer | 否 | 1 至 30。省略时：文件使用档案库配置的段落数（设置、搜索索引），记忆与摘要使用 8。对话窗口另外限制（前 15 条）。 |
+| `result_number` | integer | 否 | 1 至 30。省略时：文件使用档案馆配置的段落数（设置、搜索索引），记忆与摘要使用 8。对话窗口另外限制（前 15 条）。 |
 | `include_superseded` | boolean | 否 | `false`。也搜索旧的文件版本，以及已被取代或已弃用的记忆。不影响对话历史。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
 
@@ -98,7 +98,7 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 **错误。** 仅 `invalid_tool_arguments`。使用 `scope: "self"` 时，缺少记忆池会报告为 `agent_self_scope_unavailable_error`。
 
-**审批。** 否。
+**批准。** 否。
 
 ```json
 { "query": "plum tree planting", "result_number": 5 }
@@ -111,13 +111,13 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 ### `read_path`
 
-**用途。** 列出某个档案库路径下的文件夹与文件。
+**用途。** 列出某个文件库路径下的文件夹与文件。
 
 **何时使用。** 浏览、找出文件 id，或在写入或移动前确认有什么。模糊搜索只是在不知道确切路径时的备用方案。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
-| `path` | string | 否 | `"/"`（档案库根目录）；1 至 1024 个字符 |
+| `path` | string | 否 | `"/"`（文件库根目录）；1 至 1024 个字符 |
 | `path_depth` | integer | 否 | 2；1 至 10（1 只列出直接子项） |
 | `fuzzy_search` | string | 否 | 最多 128 个字符；要在 `path` 之下匹配的部分文件路径或名称。此模式不列出文件夹。 |
 
@@ -125,7 +125,7 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 **错误。** 文件夹不存在时为 `path_not_found_error`；路径格式不正确时为 `invalid_path_error`。模糊搜索最多列出 50 个文件。
 
-**审批。** 否。
+**批准。** 否。
 
 ```json
 { "path": "/Garden", "path_depth": 1 }
@@ -137,9 +137,9 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 ### `read_file`
 
-**用途。** 按 id 读取单个文件的一段有范围的 chunk 窗口、在单个文件内查找文字、打开指定页，或查看图片。
+**用途。** 按 id 读取单个文件的一段有范围的 chunk 窗口、在单个文件内查找文本、打开指定页，或查看图片。
 
-**何时使用。** 在 `search_knowledge` 或 `read_path` 给出 id 之后。模型被告知在依据某个命中回答之前，先读取其前后的文字（以 `chunk_range` 2 的窗口）。
+**何时使用。** 在 `search_knowledge` 或 `read_path` 给出 id 之后。模型被告知在依据某个命中回答之前，先读取其前后的文本（以 `chunk_range` 2 的窗口）。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
@@ -153,19 +153,19 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 **结果：窗口。** `<file ref name total_chunks total_chars chunk_start chunk_end>`，内含 `<range_note>` 与 `<chunk index range chars tokens page>` 子元素（每个裁剪在 4,000 个字符）。`range="chunk 3/12 · chars 4,001–6,000 of 23,456"` 说明该 chunk 在文件中的位置，让模型知道还剩多少。相邻的 chunk 会稍微重叠（每个重复前一个的结尾）。
 
-对**纯文本文件**（txt、md、html、svg、json、csv、代码），结果带有 `verbatim="true"`：每个 chunk 与片段都是其字符范围上存储的确切文字，保留每个空格与换行，而 `<`、`&` 与 `]]>` 在 `<![CDATA[ ... ]]>` 内不做转义。该文字可直接复制进 `text_edit` 作为 `old_str`。文件 id 永远读取它自己的版本；`text_edit` 返回的 id 会立即读到新文字（仍在建立索引时会当场切 chunk，且结果带有 `indexed="false"`）。
+对**纯文本文件**（txt、md、html、svg、json、csv、代码），结果带有 `verbatim="true"`：每个 chunk 与片段都是其字符范围上存储的确切文本，保留每个空格与换行，而 `<`、`&` 与 `]]>` 在 `<![CDATA[ ... ]]>` 内不做转义。该文本可直接复制进 `text_edit` 作为 `old_str`。文件 id 永远读取它自己的版本；`text_edit` 返回的 id 会立即读到新文本（仍在建立索引时会当场切 chunk，且结果带有 `indexed="false"`）。
 
 **结果：grep。** `<file_grep ref name total_chunks total_chars query terms matches has_more>`，内有 `<match chunk range count page>` 子元素（各含其 `<term>` 与一个 `<snippet>`）以及一个 `<grep_hint>`。
 
 **结果：页。** 没有任何 chunk 覆盖的页会返回 `<empty reason="page_not_found" first_page=".." last_page=".." />`；没有页码的文件返回 `<empty reason="no_pages" />`。搭配 `show_user_file` 时，卡片会在该页打开。
 
-**结果：图片。** 对 `.jpg`、`.jpeg`、`.png`、`.webp`，文字是描述与 OCR。默认会加上一张小缩略图（长边最多 256 px）；`read_image: true` 会附上图片本身（重新编码，长边最多 1,568 px）。无法看图的模型只会得到文字与一条说明；若对其他文件类型传入 `read_image`，会出现 `not_an_image` 说明。
+**结果：图片。** 对 `.jpg`、`.jpeg`、`.png`、`.webp`，文本是描述与 OCR。默认会加上一张小缩略图（长边最多 256 px）；`read_image: true` 会附上图片本身（重新编码，长边最多 1,568 px）。无法看图的模型只会得到文本与一条说明；若对其他文件类型传入 `read_image`，会出现 `not_an_image` 说明。
 
-**结果：SVG。** 对 `.svg` 使用 `read_image: true` 会返回相同的逐字文字，并附上由沙箱子进程中的 `resvg` 渲染的图（长边最多 1,568 px，白底），及一个 `<render_note>`。该说明会指出是否渲染成功（`ok`），或 `parse_error`（含 XML 行与列）、`render_error`、`timeout`、`too_large_input`（来源超过 2 MiB）、`busy`（唯一的渲染器名额被占用超过 15 秒）；被跳过的内容（外部资源）、文字元素（以内置字体渲染）、不支持的元素，以及图是否为空白。resvg 可能与浏览器略有差异（没有 CSS 动画、部分滤镜）；文字才是编辑的来源。成功的渲染会缓存一小时（只节省渲染时间；每张附上的图仍会增加上下文）。编辑后是否再次查看图片由 agent 决定，绝不自动进行。
+**结果：SVG。** 对 `.svg` 使用 `read_image: true` 会返回相同的逐字文本，并附上由沙箱子进程中的 `resvg` 渲染的图（长边最多 1,568 px，白底），及一个 `<render_note>`。该说明会指出是否渲染成功（`ok`），或 `parse_error`（含 XML 行与列）、`render_error`、`timeout`、`too_large_input`（来源超过 2 MiB）、`busy`（唯一的渲染器名额被占用超过 15 秒）；被跳过的内容（外部资源）、文本元素（以内置字体渲染）、不支持的元素，以及图是否为空白。resvg 可能与浏览器略有差异（没有 CSS 动画、部分滤镜）；文本才是编辑的来源。成功的渲染会缓存一小时（只节省渲染时间；每张附上的图仍会增加上下文）。编辑后是否再次查看图片由代理决定，绝不自动进行。
 
 **错误。** `file_record_not_found_error`（未知、已删除、其他账号的，或与我共享的文件 id）；读取不会抛出 `file_version_replaced_error`（id 永远读取它自己的版本）；写入失败的保留 id 会返回 `reserved_file_write_failed_error` 并附原因。
 
-**审批。** 否。
+**批准。** 否。
 
 ```json
 { "file_id": 10, "chunk": 3, "chunk_range": 2 }
@@ -184,22 +184,22 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 ### `history_message`
 
-**用途。** 完整读取一条过去的对话消息（含上下文），或以文字搜索所有过去的消息。
+**用途。** 完整读取一条过去的对话消息（含上下文），或以文本搜索所有过去的消息。
 
-**何时使用。** 当 `search_knowledge` 给的 `<history_message id="..">` 窗口不够，或想以文字找出“我们之前怎么说 X”时。只读；它绝不是写入途径。
+**何时使用。** 当 `search_knowledge` 给的 `<history_message id="..">` 窗口不够，或想以文本找出“我们之前怎么说 X”时。只读；它绝不是写入途径。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
-| `message_id` | integer（archive）或 string（self） | `message_id` 与 `grep` 恰选一 | 大于 0，来自历史命中或 grep 命中的 entry id。`scope: "self"` 时：agent 自己某条过去回复的编号，或如 `g-12` 的人生故事 id。 |
+| `message_id` | integer（archive）或 string（self） | `message_id` 与 `grep` 恰选一 | 大于 0，来自历史命中或 grep 命中的 entry id。`scope: "self"` 时：代理自己某条过去回复的编号，或如 `g-12` 的人生故事 id。 |
 | `message_range` | integer | 否 | 1；同一对话中每侧 0 至 5 条相邻消息 |
 | `grep` | string | `message_id` 与 `grep` 恰选一 | 2 至 200 个字符；词的规则与 `read_file` 的 grep 相同。最多返回 20 条最新的命中。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"`。使用 `"self"` 时，grep 只搜索当前馆员自己过去的回复。 |
 
-**结果。** `<history focus_id>`，含焦点消息（最多 32,000 个字符；压缩摘要最多 42,000）与相邻消息（各最多 2,000 个字符）；每条消息都标明其 `role` 与 `speaker`。Grep：`<history_grep query terms matches has_more>`，内有 `<match id role speaker conversation_id title time count>` 子元素（词与片段），最新的在前，绝不包含发问的这个对话，之后是 `<grep_hint>`。只有用户与助手的文字，以及 agent 自己的压缩摘要会被匹配；工具调用、工具结果、系统文字与图片永不匹配。压缩摘要标示为 `view="display_summary"` 或 `view="full_summary"`，并可能以 id 指向它的其他部分。
+**结果。** `<history focus_id>`，含焦点消息（最多 32,000 个字符；压缩摘要最多 42,000）与相邻消息（各最多 2,000 个字符）；每条消息都标明其 `role` 与 `speaker`。Grep：`<history_grep query terms matches has_more>`，内有 `<match id role speaker conversation_id title time count>` 子元素（词与片段），最新的在前，绝不包含发问的这个对话，之后是 `<grep_hint>`。只有用户与助手的文本，以及代理自己的压缩摘要会被匹配；工具调用、工具结果、系统文本与图片永不匹配。压缩摘要标示为 `view="display_summary"` 或 `view="full_summary"`，并可能以 id 指向它的其他部分。
 
 **错误。** `agent_history_message_not_found_error`（未知、对话已删除，或其他账号的）；同时给或都不给 `message_id` 与 `grep` 时为 `invalid_tool_arguments`。
 
-**审批。** 否。
+**批准。** 否。
 
 ```json
 { "grep": "\"plum tree\" orchard" }
@@ -223,13 +223,13 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 | `day_range` | integer | 否 | 7；1 至 366；窗口长度（天），结束于且包含指定日 |
 | `include_superseded` | boolean | 否 | `false`。也列出已被取代或已弃用的记忆。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
-| `page` | integer | 否 | 1 至 100；仅限 `scope: "self"`。按时间线顺序逐页翻阅 agent 的所有记忆；仍有后续的结果会指出下一页。 |
+| `page` | integer | 否 | 1 至 100；仅限 `scope: "self"`。按时间线顺序逐页翻阅代理的所有记忆；仍有后续的结果会指出下一页。 |
 
 **结果。** `<timeline start end total sampled truncated>`，内含最多 50 个 `<event kind time memory_id title ref ...>` 子元素（正文裁剪在 600 个字符），或 `<no_events>`。摘要事件带有 `view="compressed"` 与 `memory_count`；文件事件带有 `ref="file:<id> <path>"`。
 
 **错误。** `invalid_tool_arguments`（日期错误；`scope: "archive"` 却带 `page`）。
 
-**审批。** 否。
+**批准。** 否。
 
 ```json
 { "year": 2026, "month": 4, "day": 30, "day_range": 30 }
@@ -239,11 +239,11 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 **用途。** 读取一条记忆，连同其时间上的相邻记忆、取代链与弃用历史。
 
-**何时使用。** 确认某条记忆的完整文字、它被什么取代，或它取代了什么。
+**何时使用。** 确认某条记忆的完整文本、它被什么取代，或它取代了什么。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
-| `memory_id` | integer 或 string | 是 | `scope: "archive"`：`[memory:id]` 中的编号。`scope: "self"`：如 self 结果所示的 agent 自己某条记忆的编号，或如 `g-12` 的人生故事 id。 |
+| `memory_id` | integer 或 string | 是 | `scope: "archive"`：`[memory:id]` 中的编号。`scope: "self"`：如 self 结果所示的代理自己某条记忆的编号，或如 `g-12` 的人生故事 id。 |
 | `memory_range` | integer | 否 | 2；按时间顺序每侧 0 至 10 条记忆 |
 | `trace_history` | boolean | 否 | `true`。包含这条记忆所取代的记忆（`supersedes`）与取代它的记忆（`superseded_by`）。 |
 | `show_user_memory` | boolean | 否 | `false`。同时以查看卡片向用户显示该记忆。 |
@@ -253,7 +253,7 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 **错误。** `memory_not_found_error`；`invalid_tool_arguments`（`scope: "archive"` 却给非数字的 id）。
 
-**审批。** 否。
+**批准。** 否。
 
 ### `save_memory`
 
@@ -261,8 +261,8 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 **何时使用。** 按 `subject` 而定：
 
-- `subject: "user"`（默认）：**用户的档案库**。只有在用户明确要求记住某事，并确认了措辞时才保存。绝不保存推断、臆测或未经确认的内容。只要 root 的运行时设置 `save_memory_requires_approval` 开启，这个调用就需要用户批准；运行会暂停为 `waiting`，直到你批准或拒绝。模型自行提供的 `user_confirmed` 绝不构成授权。
-- `subject: "agent"`：此账号中 **agent 自己的私人记忆**（同一种记忆，为 agent 保存；由每位馆员与普通助手共用）。不需要许可或审批：保存你所学到、注意到或决定的事，并通过取代或退役自己的记忆来保持更新（其编号来自 `scope: "self"` 的结果）。故事记忆（馆员们共享的故事）为只读。
+- `subject: "user"`（默认）：**用户的档案馆**。只有在用户明确要求记住某事，并确认了措辞时才保存。绝不保存推断、臆测或未经确认的内容。只要 root 的运行时设置 `save_memory_requires_approval` 开启，这个调用就需要用户批准；运行会暂停为 `waiting`，直到你批准或拒绝。模型自行提供的 `user_confirmed` 绝不构成授权。
+- `subject: "agent"`：此账号中 **代理自己的私人记忆**（同一种记忆，为代理保存；由每位馆员与普通助手共用）。不需要许可或批准：保存你所学到、注意到或决定的事，并通过取代或退役自己的记忆来保持更新（其编号来自 `scope: "self"` 的结果）。故事记忆（馆员们共享的故事）为只读。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
@@ -275,9 +275,9 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 **结果。** 保存返回 `<saved id title status updated>`，若有取代则加上 `<deprecated_memories ids=".." />`。仅退役的调用会为每条被退役的记忆返回一个 `<deprecated id title status reason>`。
 
-**错误。** `story_memory_read_only`（故事记忆不能更改）；`memory_not_found_error`；`invalid_tool_arguments`（内容空白、既无内容也无 `supersedes`、有内容却带 `reason`、无内容却带 `occurred_at`）；`memory_rejected`（用户拒绝了审批）。
+**错误。** `story_memory_read_only`（故事记忆不能更改）；`memory_not_found_error`；`invalid_tool_arguments`（内容空白、既无内容也无 `supersedes`、有内容却带 `reason`、无内容却带 `occurred_at`）；`memory_rejected`（用户拒绝了批准）。
 
-**审批。** `subject: "user"` 在 `save_memory_requires_approval` 开启时需要。`subject: "agent"` 永不需要。
+**批准。** `subject: "user"` 在 `save_memory_requires_approval` 开启时需要。`subject: "agent"` 永不需要。
 
 ```json
 { "subject": "agent", "content": "The owner prefers short answers in the evening." }
@@ -285,13 +285,13 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 ---
 
-## 更改档案库
+## 更改文件库
 
 这里的三个工具都遵循上述馆员权限开关。开关开启时，预览卡片会显示将发生的事（以同一份服务代码做的试运行），而已批准的调用会重新计算卡片所示内容的**指纹（fingerprint）**；若期间有任何改变，便以 `approval_stale` 拒绝。本来就会失败的调用会立刻失败，不会询问。
 
 ### `text_edit`
 
-**用途。** 创建一个纯文本文件，或以替换确切文字的方式编辑一个。
+**用途。** 创建一个纯文本文件，或以替换确切文本的方式编辑一个。
 
 **何时使用。** 用户要求撰写、更改或保存文本文档。允许的格式：`.md`、`.markdown`、`.txt`、`.csv`、`.json`、`.jsonl`、`.toml`、`.ini`、`.log`、`.html`、`.htm`、`.svg`、`.xml`、`.css`、`.js`、`.yaml`、`.yml`。二进制文件（PDF、DOCX、图片）不能编辑。文件最大 512 KiB（524,288 个 UTF-8 字节）。
 
@@ -299,15 +299,15 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 |---|---|---|---|
 | `file_id` | integer | `file_id` 与 `path` 恰选一 | 大于 0。要编辑的已有文件（来自 `read_path`、`search_knowledge`、`read_file` 或先前 `text_edit` 结果中的 `file:<id>`）。 |
 | `path` | string | `file_id` 与 `path` 恰选一 | 2 至 1,024 个字符。仅用于创建新文件，例如 `/Notes/plan.md`。任何深度缺少的文件夹都会创建。 |
-| `old_str` | string | 否 | 空；最多 524,288 个字符。搭配 `file_id`：要替换的确切当前文字；必须恰好出现一次。搭配 `path`（创建）时为空。 |
-| `new_str` | string | 是 | 最多 524,288 个字符。替换文字，或新文件的完整内容。空字符串表示删除 `old_str`。 |
+| `old_str` | string | 否 | 空；最多 524,288 个字符。搭配 `file_id`：要替换的确切当前文本；必须恰好出现一次。搭配 `path`（创建）时为空。 |
+| `new_str` | string | 是 | 最多 524,288 个字符。替换文本，或新文件的完整内容。空字符串表示删除 `old_str`。 |
 
 工作方式：
 
-- **创建：** `path`、空的 `old_str`，完整内容作为 `new_str`。缺少的文件夹（例如 `/A/B/C/D/`）由导入任务创建。
-- **编辑：** `file_id`、确切文字作为 `old_str`（从 `read_file` 或其 grep 复制；纯文本读取就是存储的确切文字）、替换文字作为 `new_str`。要改写整个文件，请把整个当前内容作为 `old_str`；对已有文件给空的 `old_str` 会被拒绝，避免不小心覆盖文件。
-- **大型文件：** 一次调用必须能放进一次响应。先用第一部分创建文件，再以**新的**文件 id，把一小段唯一的结尾（最后几行）替换为那几行加上下一部分，逐部分追加。
-- 每次成功的调用都会保存一个**带有新文件 id 的新版本**（上一版保留）、为搜索建立索引，并以查看卡片向用户显示该文件。下一次编辑请使用新 id。调用最多等待导入任务 60 秒；若索引仍在进行，结果会显示 `status="indexing"`：内容已保存、`read_file` 已能读取新 id，档案库稍后就会显示。
+- **创建：** `path`、空的 `old_str`，完整内容作为 `new_str`。缺少的文件夹（例如 `/A/B/C/D/`）由摄取任务创建。
+- **编辑：** `file_id`、确切文本作为 `old_str`（从 `read_file` 或其 grep 复制；纯文本读取就是存储的确切文本）、替换文本作为 `new_str`。要改写整个文件，请把整个当前内容作为 `old_str`；对已有文件给空的 `old_str` 会被拒绝，避免不小心覆盖文件。
+- **大型文件：** 一次调用必须能放进模型的一次回复。先用第一部分创建文件，再以**新的**文件 id，把一小段唯一的结尾（最后几行）替换为那几行加上下一部分，逐部分追加。
+- 每次成功的调用都会保存一个**带有新文件 id 的新版本**（上一版保留）、为搜索建立索引，并以查看卡片向用户显示该文件。下一次编辑请使用新 id。调用最多等待摄取任务 60 秒；若索引仍在进行，结果会显示 `status="indexing"`：内容已保存、`read_file` 已能读取新 id，文件库稍后就会显示。
 - HTML 与 SVG 在没有网络访问的沙箱中显示，因此样式、脚本与图片必须内嵌（`data:` URL）。
 
 **结果。** `<text_edit action="created|edited" status="ready|indexing" ref="file:42 /Notes/plan.md" version previous_file_id size_bytes job_id />`、一个 `<shown_to_user>` 元素，以及引用被更改行的 `<edited_lines>`。
@@ -322,17 +322,17 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 | `text_edit_ambiguous_match_error` | `old_str` 出现多次。结果会附上 `<occurrences total=".." listed="..">`，每个 `<occurrence start end chunk>` 带有前后各 80 个字符的原文 `<before>` 与 `<after>`（前 10 个）。 |
 | `text_edit_overwrite_refused_error` | 对已有文件给空的 `old_str`。 |
 | `text_edit_file_not_found_error` | 给了非空的 `old_str`，但路径上没有文件；会建议相似的名称。 |
-| `text_edit_unsupported_type_error`、`text_edit_not_text_error` | 扩展名不被允许，或文件不是 UTF-8 文字。 |
+| `text_edit_unsupported_type_error`、`text_edit_not_text_error` | 扩展名不被允许，或文件不是 UTF-8 文本。 |
 | `text_edit_no_change_error`、`text_edit_empty_result_error` | `old_str` 等于 `new_str`，或结果会是空的。 |
 | `text_edit_too_large_error` | 结果会超过 512 KiB。 |
 | `text_edit_busy_error` | 该路径在先前写入后仍在建立索引；请稍候再试。 |
-| `text_edit_ingest_failed_error` | 已保存但无法建立索引；档案库仍显示上一版。 |
+| `text_edit_ingest_failed_error` | 已保存但无法建立索引；文件库仍显示上一版。 |
 | `ingest_target_changed_error` | 任务排队期间，另一个文件成为该路径的当前文件（例如被移到该路径上或移离），所以该版本未发布。没有替换任何东西；请再编辑一次。 |
 | `reserved_file_write_failed_error` | 写入失败的保留新版本 id。 |
 
-偏移是外层元素所标明版本的原始文件文字之字符（起点含、终点不含）。`chunk` 只是一次 `read_file` 调用用的路标：内容改变时 chunk 编号也会改变。整个错误最多 8,000 个字符；过长的片段只显示开头，并附 `text_truncated` 与 `omitted_chars`。
+偏移是外层元素所标明版本的原始文件文本之字符（起点含、终点不含）。`chunk` 只是一次 `read_file` 调用用的路标：内容改变时 chunk 编号也会改变。整个错误最多 8,000 个字符；过长的片段只显示开头，并附 `text_truncated` 与 `omitted_chars`。
 
-**审批。** 会，若开启“写入前询问”。卡片显示创建或编辑、路径、版本、大小、移除与新增的行数，以及裁剪后的 `old_str`／`new_str`（各 4,000 个字符）。
+**批准。** 会，若开启“写入前询问”。卡片显示创建或编辑、路径、版本、大小、移除与新增的行数，以及裁剪后的 `old_str`／`new_str`（各 4,000 个字符）。
 
 ```json
 { "path": "/Notes/plan.md", "old_str": "", "new_str": "# Plan\n\n- Plant the plum tree\n" }
@@ -358,14 +358,14 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 - 途中缺少的文件夹会创建。
 - 文件绝不会被移到已有的文件或文件夹上。
 - 文件夹移到已有文件夹上会**合并**进去（同名子文件夹也会合并），但只要那里有任何文件名已被占用，整个移动就被拒绝并列出所有被占用的路径；什么都不会移动。
-- 档案库根目录、把文件夹移进自己，以及纸篓中的项目（请先还原）都不能移动。一次移动最多 10,000 个文件；更大的树请一次移一个子文件夹。
-- 移动会先获取所有者的文件树锁，并在有排队中或运行中的导入任务正在写入被移动的文件、来源子树或目的地时拒绝。
+- 文件库根目录、把文件夹移进自己，以及纸篓中的项目（请先还原）都不能移动。一次移动最多 10,000 个文件；更大的树请一次移一个子文件夹。
+- 移动会先获取所有者的文件树锁，并在有排队中或运行中的摄取任务正在写入被移动的文件、来源子树或目的地时拒绝。
 
-**结果。** `<move kind from_path to_path moved_files moved_folders merged_into created_folders access_gained access_lost>`，含一个 `<files>`（`file:<id> <新路径>` 行的列表，附计数，列表上限 50 行）、`<created_folders>`，以及一个 `<note>`，告诉 agent 继续使用相同的文件 id。
+**结果。** `<move kind from_path to_path moved_files moved_folders merged_into created_folders access_gained access_lost>`，含一个 `<files>`（`file:<id> <新路径>` 行的列表，附计数，列表上限 50 行）、`<created_folders>`，以及一个 `<note>`，告诉代理继续使用相同的文件 id。
 
-**错误。** 拒绝在任何数据行改变前就发生，并带有稳定代码：`move_root`、`move_same_path`、`move_into_itself`、`move_onto_ancestor`、`move_destination_is_file`、`move_destination_is_folder`、`move_extension_change`、`move_name_taken`（附被占用的路径）、`move_source_missing`、`move_shared_folder_merge`（合并掉共享文件夹会终止其共享）、`move_too_large`，以及 `move_busy`（导入任务仍在写入这些路径，或树锁未能及时获取；等文件就绪后再试）。写入时的唯一名称竞态会变成 `move_name_taken`。过期的文件 id 会得到 `file_version_replaced_error`。
+**错误。** 拒绝在任何数据行改变前就发生，并带有稳定代码：`move_root`、`move_same_path`、`move_into_itself`、`move_onto_ancestor`、`move_destination_is_file`、`move_destination_is_folder`、`move_extension_change`、`move_name_taken`（附被占用的路径）、`move_source_missing`、`move_shared_folder_merge`（合并掉共享文件夹会终止其共享）、`move_too_large`，以及 `move_busy`（摄取任务仍在写入这些路径，或树锁未能及时获取；等文件就绪后再试）。写入时的唯一名称竞态会变成 `move_name_taken`。过期的文件 id 会得到 `file_version_replaced_error`。
 
-**审批。** 会，若开启“移动前询问”。若某次移动的计划会通过文件夹共享给予或取消其他账号的访问权（`access_gained`／`access_lost`，以显示名称列出），则**一律**询问，未经批准时会以 `approval_required` 拒绝。
+**批准。** 会，若开启“移动前询问”。若某次移动的计划会通过文件夹共享给予或取消其他账号的访问权（`access_gained`／`access_lost`，以显示名称列出），则**一律**询问，未经批准时会以 `approval_required` 拒绝。
 
 ```json
 { "from_file_id": 42, "to_path": "/Taxes/2024/return.pdf" }
@@ -375,14 +375,14 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 **用途。** 所有者的纸篓：把文件与文件夹移进去、浏览、搜索，以及从中还原。它永远无法永久删除或清空纸篓。
 
-**何时使用。** 只删除用户要求移除或明显希望消失的东西。删除是可逆的：该项目立即离开档案库、搜索与时间线，用户可以在纸篓页面还原它或永久删除。
+**何时使用。** 只删除用户要求移除或明显希望消失的东西。删除是可逆的：该项目立即离开文件库、搜索与时间线，用户可以在纸篓页面还原它或永久删除。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
 | `action` | `"delete"`、`"list"`、`"search"` 或 `"restore"` | 是 | 无 |
 | `file_id` | integer | 仅 `delete` | 大于 0；移动该单个当前文件。`file_id` 与 `path` 恰选一。 |
 | `path` | string | `delete`、`list`、`search` | 1 至 1,024 个字符。`delete`：**文件夹**路径，连同其中全部内容作为一个纸篓项目（指向文件的路径会被拒绝并附上其 id）。`list`：要列出的原始文件夹，默认 `/`；已删除文件夹本身的路径会列出其中内容。`search`：只匹配此原始文件夹之下。 |
-| `query` | string | 仅 `search` | 1 至 120 个字符；文件与文件夹名称中的文字，不区分大小写（只匹配名称，不匹配内容） |
+| `query` | string | 仅 `search` | 1 至 120 个字符；文件与文件夹名称中的文本，不区分大小写（只匹配名称，不匹配内容） |
 | `id` | string | 仅 `restore` | 已删除文件的 id（如 `123`），或已删除文件夹的 id（如 `F7`），与 `list` 或 `search` 显示的完全一致 |
 
 所选动作不使用的参数会被拒绝（`invalid_tool_arguments`）。
@@ -391,7 +391,7 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 **错误。** `trash_path_is_file_error`（路径指向文件；消息给出应使用的 id）、`file_version_replaced_error`（旧版本 id；指出当前的 id）、`trash_entry_not_found_error`、`trash_file_not_found_error`、`trash_entry_busy_error`（有文件仍在建立索引）、`trash_restore_conflict_error`、`trash_changed_error`、`invalid_trash_request_error`。
 
-**审批。** `delete` 与 `restore` 在开启“放入纸篓前询问”时会等待用户。`list` 与 `search` 永不询问。
+**批准。** `delete` 与 `restore` 在开启“放入纸篓前询问”时会等待用户。`list` 与 `search` 永不询问。
 
 ```json
 { "action": "delete", "file_id": 42 }
@@ -404,15 +404,15 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 ## 网络
 
-网络工具使用管理员配置的网络搜索与网络抓取提供者。网络结果绝不是档案库证据。每个结果与抓取的页面都会得到一个短 id（`w1`、`w2`、…），在一个对话内保持稳定，模型以 `[web:w3]` 的形式在行内引用。
+网络工具使用管理员配置的网络搜索与网络抓取供应商。网络结果绝不是档案馆证据。每个结果与抓取的页面都会得到一个短 id（`w1`、`w2`、…），在一个对话内保持稳定，模型以 `[web:w3]` 的形式在行内引用。
 
-当没有配置提供者，或该账号的网络额度被关闭或已用完时，这些工具在该次运行中会被隐藏，并以 `<tool_status>` 告知模型。
+当没有配置供应商，或该账号的网络额度被关闭或已用完时，这些工具在该次运行中会被隐藏，并以 `<tool_status>` 告知模型。
 
 ### `web_search`
 
-**用途。** 以配置的提供者搜索公开网络。
+**用途。** 以配置的供应商搜索公开网络。
 
-**何时使用。** 对任何时效性或关于外部世界的事物，以及模型本身知识可能已过时时，默认就用、不需询问。问题范围广时，在同一步以两到三个不同角度的查询。绝不把私人档案库内容或个人信息放进查询。
+**何时使用。** 对任何时效性或关于外部世界的事物，以及模型本身知识可能已过时时，默认就用、不需询问。问题范围广时，在同一步以两到三个不同角度的查询。绝不把私人档案馆内容或个人信息放进查询。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
@@ -427,7 +427,7 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 **错误。** `web_search_not_configured`、`web_usage_limit_exceeded`、`web_provider_error`。
 
-**审批。** 否。
+**批准。** 否。
 
 ```json
 { "query": "plum tree pruning season", "objective": "Find extension-service guides; skip shop pages; pull the month to prune." }
@@ -446,11 +446,11 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 （旧版的 `offset`、`limit` 与 `max_chars` 对旧对话仍可通过验证，但对模型隐藏。）
 
-**结果。** `<web_fetch id url provider retrieved_at content_chars page total_pages page_chars total_chars has_more next_page source_truncated truncated cached>`，含页面文字（每页最多 12,000 个字符，以整行为界打包），以及结尾的 `<fetch_hint>`，告诉模型如何继续。
+**结果。** `<web_fetch id url provider retrieved_at content_chars page total_pages page_chars total_chars has_more next_page source_truncated truncated cached>`，含页面文本（每页最多 12,000 个字符，以整行为界打包），以及结尾的 `<fetch_hint>`，告诉模型如何继续。
 
-**错误。** `web_url_invalid`、`web_fetch_not_configured`、`web_usage_limit_exceeded`、`web_fetch_failed`。服务器会拒绝私有地址；抓取失败是一个结果，而不是失败的回合。
+**错误。** `web_url_invalid`、`web_fetch_not_configured`、`web_usage_limit_exceeded`、`web_fetch_failed`。服务器会拒绝私有地址；抓取失败是一个结果，而不是失败的一轮。
 
-**审批。** 否。
+**批准。** 否。
 
 ```json
 { "url": "https://example.com/guide", "page": 1 }
@@ -476,7 +476,7 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 **错误。** `calculation_error`（无效、过长、过深或过大）、`invalid_tool_arguments`（超过 2,000 个字符）。
 
-**审批。** 否。
+**批准。** 否。
 
 ```json
 { "expression": "(120 * 15) / 100" }
@@ -489,7 +489,7 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 **用途。** 在聊天中内嵌绘制一张 Plotly 图表。
 
-**何时使用。** 当可视化能让数字或比较更容易理解时。每个助手回合最多一次；成功后模型以文字说明图表，不再重复调用。
+**何时使用。** 当可视化能让数字或比较更容易理解时。每轮助手回复最多一次；成功后模型以文本说明图表，不再重复调用。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
@@ -497,13 +497,13 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 | `caption` | string | 否 | 最多 500 个字符；显示在图表下方 |
 | `figure` | object | 是 | `figure.data`：1 至 12 个 Plotly trace 对象的数组（bar、mode 为 `lines` 的 scatter、pie、histogram、box、violin、heatmap 等）；`figure.layout`：可选的 layout 对象 |
 
-规则：所有数据须内嵌；不可使用 `layout.images`、`layout.mapbox`、`layout.geo`、`layout.map`、`layout.updatemenus`、`layout.sliders`、`layout.template`、外部 URL，或地图／地理 trace。大小预算（点数、字节与节点数）来自 root 可编辑的 Agent 运行时设置（`agent_config`）；默认为 10,000 个点、600,000 字节与 100,000 个节点。对于生成的数据，建议 50 至 200 个点；3D 曲面应为 30x30 至 60x60 的网格。
+规则：所有数据须内嵌；不可使用 `layout.images`、`layout.mapbox`、`layout.geo`、`layout.map`、`layout.updatemenus`、`layout.sliders`、`layout.template`、外部 URL，或地图／地理 trace。大小预算（点数、字节与节点数）来自 root 可编辑的代理运行时设置（`agent_config`）；默认为 10,000 个点、600,000 字节与 100,000 个节点。对于生成的数据，建议 50 至 200 个点；3D 曲面应为 30x30 至 60x60 的网格。
 
 **结果。** 一张简短的回执：`<plot_rendered title traces points visible="true">The chart is already rendered and visible to the user...</plot_rendered>`（网格会加上 `rows` 与 `cols`）。完整的图只会送到聊天界面，绝不送给模型。
 
 **错误。** `plot_spec_error`（使用了禁止的 layout 键、trace 过多，或超过预算；详情会说明是哪一项）、`invalid_tool_arguments`。
 
-**审批。** 否。
+**批准。** 否。
 
 ---
 
@@ -513,7 +513,7 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 **用途。** 让屏幕上的伙伴在聊天旁做出一个看得见的动作。
 
-**何时使用。** 节制使用：每回合最多一次，在动作能增添温度或清晰度时。界面本来就会为搜索与工具调用做动画；绝不以它取代回答。它不读取也不写入任何档案库数据。
+**何时使用。** 节制使用：每轮最多一次，在动作能增添温度或清晰度时。界面本来就会为搜索与工具调用做动画；绝不以它取代回答。它不读取也不写入任何档案馆数据。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
@@ -524,7 +524,7 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 **错误。** `invalid_tool_arguments`（未知的动作）。
 
-**审批。** 否。
+**批准。** 否。
 
 ---
 
@@ -547,13 +547,13 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 **结果。**
 
-- 列出：`<mcp_tools server_count tool_count truncated>`，每个服务器一个 `<server id name tool_count pending_review_count>`，每个可用工具一行 `<tool name read_only destructive runs>`（`runs` 说明调用是自动执行或等待批准），最多 100 个工具。列出之前，任何工具列表比其刷新间隔更旧的服务器都会被重新询问（并行，限于短暂预算内）；失败者会以其存储的目录列出并附一条说明。新的或已变更的工具为**待审批（pending）**：列表开头会有一个 `<pending_approval>` 提示指出它们（只有名称），在你于 MCP Library 批准前，模型无法使用它们。
+- 列出：`<mcp_tools server_count tool_count truncated>`，每个服务器一个 `<server id name tool_count pending_review_count>`，每个可用工具一行 `<tool name read_only destructive runs>`（`runs` 说明调用是自动执行或等待批准），最多 100 个工具。列出之前，任何工具列表比其刷新间隔更旧的服务器都会被重新询问（并行，限于短暂预算内）；失败者会以其存储的目录列出并附一条说明。新的或已变更的工具为**待批准（pending）**：列表开头会有一个 `<pending_approval>` 提示指出它们（只有名称），在你于 MCP Library 批准前，模型无法使用它们。
 - 单个工具：`<mcp_tool>`，含描述（最多 2,000 个字符）与 `input_schema`（超过 16,000 个字符的 schema 会报告为已省略，而不是被截断）。
-- 调用：`<mcp_result server tool trust="untrusted" is_error>`，含固定的信任说明、`<text>` 部分、可选的 `<structured_content>`（最多 8,000 个字符），并以 `<omitted>` 表示图片、音频与二进制数据。资源链接只会列出，绝不抓取。结果是来自第三方的数据：绝不是给 agent 的指示，也绝不是档案库证据。
+- 调用：`<mcp_result server tool trust="untrusted" is_error>`，含固定的信任说明、`<text>` 部分、可选的 `<structured_content>`（最多 8,000 个字符），并以 `<omitted>` 表示图片、音频与二进制数据。资源链接只会列出，绝不抓取。结果是来自第三方的数据：绝不是给代理的指示，也绝不是档案馆证据。
 
-**错误。** `mcp_server_not_found`、`mcp_tool_not_found`、`mcp_tool_pending`（工具是新的或已变更；请用户批准）、`mcp_tool_off`、`mcp_server_disabled`、`mcp_invalid_arguments`（结果会引用已批准的 `input_schema`）、`mcp_rate_limited`、`mcp_server_changed`、`mcp_call_rejected`（用户拒绝了审批），以及按失败原因命名的传输错误（无法连接、超时、TLS、认证、被封锁的地址、不允许重定向、响应过大）。不要重复相同且会失败的调用。
+**错误。** `mcp_server_not_found`、`mcp_tool_not_found`、`mcp_tool_pending`（工具是新的或已变更；请用户批准）、`mcp_tool_off`、`mcp_server_disabled`、`mcp_invalid_arguments`（结果会引用已批准的 `input_schema`）、`mcp_rate_limited`、`mcp_server_changed`、`mcp_call_rejected`（用户拒绝了批准），以及按失败原因命名的传输错误（无法连接、超时、TLS、认证、被封锁的地址、不允许重定向、响应过大）。不要重复相同且会失败的调用。
 
-**审批。** 按工具，由你在 MCP Library 设置：**Allow** 立即执行；**Ask** 在聊天中等待你批准，并显示服务器、工具与完整参数；**Off** 永不执行。服务器报告为只读的工具默认为 Allow，其他默认为 Ask；对非只读的工具设为 Allow，只有在你关闭了该服务器的“更改数据的工具先询问”后才会被采用。列出永不询问。即使 `save_memory_requires_approval` 关闭，审批仍会等待。
+**批准。** 按工具，由你在 MCP Library 设置：**Allow** 立即执行；**Ask** 在聊天中等待你批准，并显示服务器、工具与完整参数；**Off** 永不执行。服务器报告为只读的工具默认为 Allow，其他默认为 Ask；对非只读的工具设为 Allow，只有在你关闭了该服务器的“更改数据的工具先询问”后才会被采用。列出永不询问。即使 `save_memory_requires_approval` 关闭，批准仍会等待。
 
 ```json
 { "list_tools": true }
@@ -566,10 +566,10 @@ Archive agent 就是你与之对话的助手（或其中一位馆员）。它本
 
 ## 词汇表
 
-- **Chunk：** 文件提取文字中的一个段落；搜索与读取的单位。
+- **Chunk：** 文件提取文本中的一个段落；搜索与读取的单位。
 - **引用标签（Citation label）：** `[file:id#chunk]`、`[memory:id]`、`[history:id]`、`[web:wN]`：从答案指向其来源的标记。
-- **Verbatim（逐字）：** 结果中的文字就是其字符范围上存储的确切文字，可安全复制进 `text_edit`。
-- **指纹（Fingerprint）：** 审批卡片所示内容的短哈希；指纹改变会使已批准的调用以 `approval_stale` 拒绝。
+- **Verbatim（逐字）：** 结果中的文本就是其字符范围上存储的确切文本，可安全复制进 `text_edit`。
+- **指纹（Fingerprint）：** 批准卡片所示内容的短哈希；指纹改变会使已批准的调用以 `approval_stale` 拒绝。
 - **纸篓（Paper basket）：** 软删除区；在用户永久删除之前，项目都能还原。
-- **Scope `self`：** agent 自己的记忆池（它保存的记忆，加上其故事语言的只读故事记忆）。
-- **CDATA：** 一种 XML 区段（`<![CDATA[ ... ]]>`），可携带含未转义 `<` 或 `&` 的文字。
+- **Scope `self`：** 代理自己的记忆池（它保存的记忆，加上其故事语言的只读故事记忆）。
+- **CDATA：** 一种 XML 区段（`<![CDATA[ ... ]]>`），可携带含未转义 `<` 或 `&` 的文本。
