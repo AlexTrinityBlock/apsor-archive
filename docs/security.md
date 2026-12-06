@@ -212,3 +212,90 @@
   variables. Buckets are private, with no presigned or public URLs.
 - AI calls happen for summaries and agent turns. If the provider fails, the API
   returns a stable error instead of inventing an answer.
+
+## Provider-key encryption
+
+Provider and endpoint keys and MCP header values are stored as Fernet tokens
+(PyCA `cryptography`). The master key comes from one of three sources:
+
+- **Generated key file (default).** With `APSOR_SECRET_KEY` unset, the first
+  start writes a random Fernet key to `data/.secret_key` (`/data/.secret_key`
+  in Docker, mode `0600`) and every later start reads it.
+- **Fernet key.** A valid Fernet key in `APSOR_SECRET_KEY` (32 url-safe base64
+  bytes) is used as is, with no derivation.
+- **Passphrase.** Any other `APSOR_SECRET_KEY` value is stretched with
+  `cryptography`'s Argon2id, as its Fernet guide prescribes for passwords
+  ([Using passwords with Fernet](https://cryptography.io/en/latest/fernet/#using-passwords-with-fernet)):
+  a 32-byte output, 3 passes and 64 MiB of memory (the RFC 9106 values that
+  page gives for memory-constrained applications), 4 lanes, and a 16-byte
+  random salt (the [Argon2id reference](https://cryptography.io/en/latest/hazmat/primitives/key-derivation-functions/#argon2id)
+  asks for a random salt of 16 bytes or more). The first start writes the salt,
+  base64 encoded, to `data/.secret_key_salt` (mode `0600`); the API and the
+  worker share it, and every start derives the same key from the same
+  passphrase and salt.
+
+What to back up: PostgreSQL holds only ciphertexts. Keep `data/.secret_key`
+for the default path, or the passphrase together with
+`data/.secret_key_salt` for the passphrase path, in the same backup set but
+stored apart from the database dump. The salt is not secret, but without it
+the passphrase cannot rebuild the key. A start with a missing salt file writes
+a new one and logs a warning, then counts the stored secrets before changing
+any. If at least one secret is stored and none of them decrypts under any key,
+the salt is lost: the start removes the salt file it just wrote and stops with
+an error that names the passphrase and the salt file. Because the new salt is
+removed, every restart (Compose restarts the services) stops the same way
+until the original `data/.secret_key_salt` is restored, the passphrase is
+corrected, or the stored keys are cleared (see "If the salt is lost for good"
+below). The API and the worker take this decision one at a time, so neither
+keeps running on a salt the other removed. If some secrets decrypt and others
+do not (for example rows saved under an earlier `APSOR_SECRET_KEY`), the start
+continues: the legacy rows are rotated, the others are left untouched, and only
+their count is logged at ERROR; re-enter those keys.
+
+Earlier releases turned a passphrase into the key with a single unsalted
+SHA-256. On the passphrase path that legacy key stays in a `MultiFernet` as a
+decrypt-only fallback, so old ciphertexts and restored older backups still
+decrypt. Every API and worker start then rewrites each ciphertext that does
+not use the Argon2id key with `MultiFernet.rotate`: the four provider tables
+in a root `system_session`, and `mcp_server` rows in each owner's own
+`user_session` after a `maintenance_session` lists only the owner ids. Each
+update is a compare-and-set on the old ciphertext, so a concurrent change is
+never overwritten, and only counts are logged. Rows already on the Argon2id
+key are left alone, so the rotation happens once per row. The Fernet-key and
+key-file paths have no legacy key and never rotate.
+
+Rotation is one-way: to roll back to an earlier release, restore the database
+dump taken before the upgrade or re-enter the provider keys. Database dumps
+taken before the upgrade still hold the legacy unsalted ciphertexts; retire
+them once the upgrade is settled, or change the passphrase (clearing and
+re-entering the keys as below) if it may have leaked.
+
+### If the salt is lost for good
+
+The salt stop holds back the whole archive, not only the AI features. When the
+original `data/.secret_key_salt` cannot be restored, abandon the stored keys
+instead: they cannot be decrypted without it. The same steps apply when you
+change the passphrase on purpose, since a new passphrase cannot decrypt the old
+keys either.
+
+1. Stop the services that use the key, leaving the database running:
+   `docker compose stop api worker`.
+2. Clear every stored key as the database owner login (`apsor` in the
+   shipped Compose file). It is a superuser (or has BYPASSRLS), which these
+   FORCE ROW LEVEL SECURITY tables require; ownership alone would update
+   nothing:
+
+   ```bash
+   docker compose exec -T db psql -U apsor -d apsor_archive <<'SQL'
+   UPDATE chat_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE embedding_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_search_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_fetch_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE mcp_server SET headers_encrypted = NULL, key_hint = NULL;
+   SQL
+   ```
+
+3. Start normally (`docker compose up -d`). With no stored keys left, the start
+   writes a new salt and continues.
+4. Root re-enters the provider and endpoint keys in Settings, and each account
+   re-enters the headers of its MCP servers.

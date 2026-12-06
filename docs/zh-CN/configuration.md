@@ -41,7 +41,14 @@
 普通用户永远不会收到提供商机密或全局运行时设置。API 从不返回明文密钥：
 浏览器只会收到诸如 `...14f8` 的提示。`APSOR_SECRET_KEY` 提供 Fernet 主密钥。
 如果未设置，会在 `data/.secret_key`（Docker 中为 `/data/.secret_key`）创建
-权限为 `0600` 的密钥文件，因此加密值能在重启后保留。`APSOR_TAVILY_API_KEY`
+权限为 `0600` 的密钥文件，因此加密值能在重启后保留。`APSOR_SECRET_KEY` 若是
+Fernet 密钥，会原样使用。其他任何值都视为口令，用 PyCA `cryptography` 的
+Argon2id（64 MiB、3 次迭代、4 条 lane）加上随机 16 字节 salt 进行延展；salt
+由第一次启动写入 `data/.secret_key_salt`（权限 `0600`）。相同的口令与 salt
+文件总是得到相同的密钥，因此部署可以正常重启；请把 salt 文件与口令一起保存，
+丢失 salt 文件会让已存储的密钥无法读取。较早的版本以单次、无 salt 的
+SHA-256 推导口令密钥。这些密文仍可解密，而每次 API 与 worker 启动都会把剩下的
+密文改用 Argon2id 密钥重新加密。详见[安全](security.md#提供商密钥加密)。`APSOR_TAVILY_API_KEY`
 是两种网页能力可选的环境回退。Exa 密钥可以放在被 gitignore 的
 `.secrets/exa.env` 中，名为 `EXA_API_KEY`（或 `APSOR_EXA_API_KEY`）；加密的
 提供商行仍然优先。聊天所用的同一个 `APSOR_DEEPSEEK_API_KEY` 也是 DeepSeek

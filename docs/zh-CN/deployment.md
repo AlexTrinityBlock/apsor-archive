@@ -162,7 +162,8 @@ gitignore，API 也从不返回它。
 密钥对。它们都以 uid `10001` 运行，因此这些文件需要组 `10001` 与权限 `640`
 （向导会打印 `sudo chgrp` 命令）。存储桶保持私有：没有预签名 URL，没有公开
 访问，也不对 `files/` 设置生命周期过期。`data/.secret_key` 是 Fernet 主密钥，
-始终留在本地；请与 PostgreSQL 分开备份。请把 `apsor-archive_rustfs-data` 卷
+始终留在本地；请与 PostgreSQL 分开备份。若 `APSOR_SECRET_KEY` 是口令，请备份口令与
+salt 文件 `data/.secret_key_salt`。请把 `apsor-archive_rustfs-data` 卷
 （或外部存储桶）与数据库一起备份为同一组备份。
 
 要把现有档案从本地磁盘迁移到 R2，请停止 API 和 worker，并在

@@ -157,7 +157,9 @@ defaults). The bucket stays private: do not
 enable public access or presigned URLs, and do not add a lifecycle expiry rule
 for `files/`. Keep the Fernet key (`/data/.secret_key` in the container,
 `data/.secret_key` on the host) on local storage and back it up; it
-is the master key for provider credentials.
+is the master key for provider credentials. With a passphrase in
+`APSOR_SECRET_KEY` there is no key file: back up the passphrase and the salt
+file, `data/.secret_key_salt`, which sits in the same place.
 
 For a trial with no object store at all, choose `local`. To move
 existing local bytes to R2, follow the maintenance procedure in
@@ -242,7 +244,9 @@ agent/ingestion runtime and system prompt. Keys are encrypted with Fernet before
 they are stored in PostgreSQL. The
 encryption key is `APSOR_SECRET_KEY` or the auto-created
 `/data/.secret_key` in the mounted data volume. Back up that key with the
-database; without it, stored provider keys cannot be decrypted.
+database; without it, stored provider keys cannot be decrypted. A passphrase
+in `APSOR_SECRET_KEY` also needs its salt file, `/data/.secret_key_salt`
+(see [Security](security.md#provider-key-encryption)).
 
 Environment variables remain a fallback for a fresh installation. For example,
 a local secrets file can be mounted read-only:
@@ -277,7 +281,8 @@ from that tab.
 ## 7. Backups
 
 The backup set is PostgreSQL, the host `./data` directory (local
-originals and `.secret_key`), the private R2 bucket contents, and the external
+originals and `.secret_key`, or `.secret_key_salt` for a passphrase), the
+private R2 bucket contents, and the external
 `.secrets/r2.env` credentials. Keep them together and verify a restore before
 relying on them.
 
@@ -306,8 +311,9 @@ R2 backup:
 Stop the stack before restoring the database and data directory, then restore
 the PostgreSQL dump with `pg_restore`/`psql`, extract the data archive back into
 `./data`, and restore or re-sync the R2 objects. Keep at least one
-backup of `/data/.secret_key` separate from the database; without it, encrypted
-provider keys cannot be recovered.
+backup of `/data/.secret_key` (or, for a passphrase, `/data/.secret_key_salt`)
+separate from the database; without it, encrypted provider keys cannot be
+recovered.
 
 ## 8. Security checklist
 
@@ -392,7 +398,7 @@ bytes by itself.
 | A normal user sees `403 forbidden` | The route is root-only by design. Accounts and global provider/agent/ingestion runtime settings are root surfaces. |
 | A user is stuck after a temporary password | Root can reset the password in **Accounts**; reset revokes sessions and forces a new change at next sign-in. |
 | Long chat response returns 524 | Cloudflare's proxy has an origin timeout. Keep SSE data flowing; check Caddy/API logs. |
-| Backup restore cannot decrypt provider keys | Restore `/data/.secret_key` from the same backup set, or re-enter the provider keys. |
+| Backup restore cannot decrypt provider keys | Restore `/data/.secret_key` (or `/data/.secret_key_salt` for a passphrase) from the same backup set, or re-enter the provider keys. |
 
 ## 11. Files used by this deployment
 
@@ -425,7 +431,8 @@ bytes until the new version and the R2 copies are verified.
    pg_restore -l apsor-pre-upgrade-$(date +%F).sql.gz > /dev/null
    ```
 
-3. Back up the data directory and copy `.secret_key` separately:
+3. Back up the data directory and copy `.secret_key` (or `.secret_key_salt`
+   for a passphrase) separately:
 
    ```bash
    sudo tar czf apsor-pre-upgrade-data-$(date +%F).tar.gz -C data .

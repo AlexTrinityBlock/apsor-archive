@@ -162,3 +162,75 @@ canvas。UI 从不使用
   永远不会成为容器环境变量。存储桶是私有的，没有预签名或公开 URL。
 - 摘要和 agent 轮次会发生 AI 调用。如果提供商失败，API 会返回稳定
   的错误，而不是编造答案。
+
+## 提供商密钥加密
+
+提供商与端点密钥，以及 MCP 标头值，都以 Fernet 令牌（PyCA `cryptography`）
+存储。主密钥来自以下三种来源之一：
+
+- **生成的密钥文件（默认）。** 未设置 `APSOR_SECRET_KEY` 时，第一次启动会把
+  随机的 Fernet 密钥写入 `data/.secret_key`（Docker 中为 `/data/.secret_key`，
+  权限 `0600`），之后每次启动都读取它。
+- **Fernet 密钥。** `APSOR_SECRET_KEY` 中的有效 Fernet 密钥（32 字节的
+  url-safe base64）会原样使用，不经任何推导。
+- **口令。** `APSOR_SECRET_KEY` 的其他任何值，都用 `cryptography` 的 Argon2id
+  延展，这是其 Fernet 指南为密码规定的做法
+  （[Using passwords with Fernet](https://cryptography.io/en/latest/fernet/#using-passwords-with-fernet)）：
+  输出 32 字节、3 次迭代与 64 MiB 内存（该页引用 RFC 9106 给内存受限应用的
+  数值）、4 条 lane，以及 16 字节的随机 salt
+  （[Argon2id 参考文档](https://cryptography.io/en/latest/hazmat/primitives/key-derivation-functions/#argon2id)
+  要求 16 字节以上的随机 salt）。第一次启动会把 salt 以 base64 编码写入
+  `data/.secret_key_salt`（权限 `0600`）；API 与 worker 共用它，每次启动都会
+  从相同的口令与 salt 推导出相同的密钥。
+
+需要备份的内容：PostgreSQL 只保存密文。默认路径请保存 `data/.secret_key`；
+口令路径请一起保存口令与 `data/.secret_key_salt`。两者都放在同一组备份中，
+但与数据库转储分开存放。salt 不是机密，但没有它就无法用口令重建密钥。salt
+文件丢失时，启动会写入新的 salt 并记录警告，然后在改动任何机密之前先清点已
+存储的机密。若至少存储了一个机密，且没有任何一个能用任何密钥解密，就说明 salt
+已丢失：该次启动会删除自己刚写入的 salt 文件，并以指出口令与 salt 文件的错误
+停止。由于新的 salt 已被删除，每次重启（Compose 会自动重启服务）都会以同样
+方式停止，直到恢复原来的 `data/.secret_key_salt`、更正口令，或清除已存储的密钥为止
+（见下方“若 salt 永久丢失”）。API 与 worker
+会依次做出这个判断，因此两者都不会在对方已删除的 salt 上继续运行。若部分机密
+可以解密、部分不行（例如以较早的 `APSOR_SECRET_KEY` 保存的行），启动会继续：
+旧密钥的行会被轮换，其余保持不动，只以 ERROR 记录其数量；请重新输入那些密钥。
+
+较早的版本以单次、无 salt 的 SHA-256 把口令转成密钥。在口令路径上，这把旧
+密钥会留在 `MultiFernet` 中作为只用于解密的回退，因此旧密文与恢复的较旧备份
+仍可解密。随后每次 API 与 worker 启动都会用 `MultiFernet.rotate` 改写每个
+未使用 Argon2id 密钥的密文：四个提供商表在 root 的 `system_session` 中处理；
+`mcp_server` 行则先由 `maintenance_session` 只列出所有者 id，再在各所有者
+自己的 `user_session` 中处理。每次更新都是针对旧密文的比较并设置，因此不会
+覆盖同时发生的变更，日志也只记录数量。已使用 Argon2id 密钥的行不会再被改动，
+所以每行只会轮换一次。Fernet 密钥与密钥文件路径没有旧密钥，永远不需要轮换。
+
+轮换是单向的：若要回退到较早的版本，请恢复升级前获取的数据库转储，或重新输入
+提供商密钥。升级前获取的数据库转储仍保存旧的无 salt 密文；升级稳定后请淘汰
+它们，若口令可能泄露，请更换口令（并按下方步骤清除后重新输入密钥）。
+
+### 若 salt 永久丢失
+
+salt 停止会挡下整个档案库，而不只是 AI 功能。无法恢复原来的
+`data/.secret_key_salt` 时，请改为放弃已存储的密钥：没有它就无法解密这些
+密钥。有意更换口令时也适用相同步骤，因为新的口令同样无法解密旧密钥。
+
+1. 停止使用密钥的服务，让数据库继续运行：`docker compose stop api worker`。
+2. 以数据库所有者登录（随附的 Compose 文件中为 `apsor`）清除每个已存储的
+   密钥。该登录是超级用户（或具有 BYPASSRLS），这些启用 FORCE ROW LEVEL
+   SECURITY 的表需要如此；仅是所有者的话，更新不会影响任何行：
+
+   ```bash
+   docker compose exec -T db psql -U apsor -d apsor_archive <<'SQL'
+   UPDATE chat_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE embedding_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_search_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_fetch_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE mcp_server SET headers_encrypted = NULL, key_hint = NULL;
+   SQL
+   ```
+
+3. 正常启动（`docker compose up -d`）。没有已存储的密钥后，启动会写入新的
+   salt 并继续。
+4. root 在设置中重新输入提供商与端点密钥，各账户重新输入自己 MCP 服务器的
+   标头。
