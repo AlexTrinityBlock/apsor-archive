@@ -112,7 +112,7 @@ resolve all:
 ### Choose an embedding model
 
 Search needs an embedding model. A search turns your question into a vector,
-recalls the 256 closest passages of each kind (`APSOR_SEARCH_CANDIDATE_LIMIT`), scores those
+recalls the closest passages of each kind, past conversations included (256 by default, set by `APSOR_SEARCH_CANDIDATE_LIMIT`; this pool is also the upper bound of every result count), scores those
 passages by words in memory, and merges the two rankings. Without an embedding
 model, search returns nothing. A passage whose embedding is still pending (an
 outage or a spent allowance) cannot be found until the worker's embedding
@@ -1020,7 +1020,7 @@ reads it; only root changes it, under **Settings → Search index**.
 | `precise` (default, "Recommended") | estimated tokens | 256 / 32 | 16 |
 | `balanced` | estimated tokens | 256 / 32 | 8 |
 | `legacy` | characters | 4,000 / 500 | 8 |
-| `custom` | tokens 64–2,048 or characters 1,000–20,000 | overlap 0 to half the size | 1–30 |
+| `custom` | tokens 64–2,048 or characters 1,000–20,000 | overlap 0 to half the size | 1 up to the candidate pool (256) |
 
 Tokens are estimated offline (one CJK character is one token, a Latin or digit
 run is one token per four characters, other symbols one each), so no
@@ -1039,13 +1039,13 @@ between them needs no rebuild. The number of file passages per search applies
 to every conversation immediately.
 
 Two further numbers in the same row, `memory_search_top_k` and
-`summary_search_top_k` (1 to 30, default 16 each, optional in `PUT` requests),
+`summary_search_top_k` (1 up to the candidate pool, default 16 each, optional in `PUT` requests),
 set how many memories and summaries a search returns. They belong to no preset:
 switching presets keeps them, and reset restores 16. All three numbers are
 upper bounds on a top-N cut: retrieval has no similarity or score threshold, each
-kind is its own pool of 256 exact-scan candidates (a kind returns fewer than N only
+kind is its own pool of `APSOR_SEARCH_CANDIDATE_LIMIT` (256 by default) exact-scan candidates (a kind returns fewer than N only
 when it has fewer chunks), and a search returns up to N results even when nothing is truly
-relevant. An explicit `result_number` from the agent applies to every kind.
+relevant. An explicit `result_number` from the agent applies to every kind. The pool size is the upper bound of all of them: the settings API reports it as `limits.top_k_max`, and saving a larger value returns `400 invalid_request`. If the pool is made smaller, every bound shrinks with it, and a stored count above the pool simply returns at most the pool.
 
 #### Vision prompts
 

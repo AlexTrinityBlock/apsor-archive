@@ -1152,9 +1152,11 @@ and `web_fetch_provider_config` store one saved provider per row.
   many file passages a search returns: `preset` (`precise`, `balanced`, `legacy`,
   or `custom`), `chunk_unit` (`tokens` or `chars`), `chunk_size` (64 to 2048
   tokens, or 1000 to 20000 characters), `chunk_overlap` (at most half the size),
-  `file_search_top_k` (1 to 30), and the memory and summary counterparts
-  `memory_search_top_k` and `summary_search_top_k` (1 to 30, default 16, kept by
-  every preset). A file whose `chunk_profile` differs from this
+  `file_search_top_k` (1 up to the candidate pool), and the memory and summary counterparts
+  `memory_search_top_k` and `summary_search_top_k` (1 up to the candidate pool, default 16, kept by
+  every preset); the check constraints require only a value of at least 1, and the
+  API enforces the upper bound, the candidate pool (`search_candidate_limit`, 256
+  by default). A file whose `chunk_profile` differs from this
   profile is flagged out of date until rebuilt.
 
 ### `system_prompt_section`

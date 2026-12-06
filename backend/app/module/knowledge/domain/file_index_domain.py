@@ -42,7 +42,9 @@ CHUNKER_VERSION: Final = "c1"
 
 TOKEN_SIZE_RANGE: Final = (64, 2_048)
 CHAR_SIZE_RANGE: Final = (1_000, 20_000)
-TOP_K_RANGE: Final = (1, 30)
+# A result count is at least 1; its upper bound is the search candidate pool
+# (``search_candidate_limit``), checked where the pool size is known.
+TOP_K_MIN: Final = 1
 # Frozen conversations from before the configurable top-k keep this default.
 LEGACY_TOP_K: Final = 8
 # Memories and summaries a search keeps by default.
@@ -85,12 +87,9 @@ class FileIndexProfile:
             raise InvalidFileIndexProfileError(
                 "chunk_overlap must be between 0 and half of chunk_size."
             )
-        k_low, k_high = TOP_K_RANGE
         for name in TOP_K_FIELDS:
-            if not k_low <= getattr(self, name) <= k_high:
-                raise InvalidFileIndexProfileError(
-                    f"{name} must be between {k_low} and {k_high}."
-                )
+            if getattr(self, name) < TOP_K_MIN:
+                raise InvalidFileIndexProfileError(f"{name} must be at least {TOP_K_MIN}.")
         preset = PRESETS.get(self.preset) if self.preset != PRESET_CUSTOM else None
         if preset is not None and preset.values() != self.values():
             raise InvalidFileIndexProfileError(
@@ -262,7 +261,7 @@ __all__ = [
     "PRESET_IDS",
     "PRESET_LEGACY",
     "PRESET_PRECISE",
-    "TOP_K_RANGE",
+    "TOP_K_MIN",
     "FileIndexProfile",
     "InvalidFileIndexProfileError",
     "ParsedProfileKey",

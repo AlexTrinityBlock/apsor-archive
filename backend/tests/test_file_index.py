@@ -124,7 +124,7 @@ def test_profile_validation_and_keys() -> None:
         {"chunk_unit": "tokens", "chunk_size": 32, "chunk_overlap": 0, "file_search_top_k": 8},
         {"chunk_unit": "tokens", "chunk_size": 256, "chunk_overlap": 200, "file_search_top_k": 8},
         {"chunk_unit": "chars", "chunk_size": 500, "chunk_overlap": 0, "file_search_top_k": 8},
-        {"chunk_unit": "tokens", "chunk_size": 256, "chunk_overlap": 32, "file_search_top_k": 31},
+        {"chunk_unit": "tokens", "chunk_size": 256, "chunk_overlap": 32, "file_search_top_k": 0},
     ):
         with pytest.raises(InvalidFileIndexProfileError):
             FileIndexProfile(preset="custom", **values)  # type: ignore[arg-type]
@@ -307,6 +307,24 @@ def test_settings_read_for_everyone_write_for_root(
         },
     )
     assert too_much_overlap.status_code == 400
+
+    # Every result count is bounded by the search candidate pool.
+    pool = client.app.state.settings.search_candidate_limit
+    assert body["limits"]["top_k_max"] == pool
+    custom_values = {
+        "preset": "custom",
+        "chunk_unit": "tokens",
+        "chunk_size": 256,
+        "chunk_overlap": 32,
+        "file_search_top_k": 16,
+    }
+    for field in ("file_search_top_k", "memory_search_top_k", "summary_search_top_k"):
+        above = client.put("/api/v1/settings/file-index", json={**custom_values, field: pool + 1})
+        assert above.status_code == 400, above.text
+        assert above.json()["error"] == "invalid_request"
+        at_pool = client.put("/api/v1/settings/file-index", json={**custom_values, field: pool})
+        assert at_pool.status_code == 200, at_pool.text
+        assert at_pool.json()["config"][field] == pool
 
     custom = _put_profile(
         client,

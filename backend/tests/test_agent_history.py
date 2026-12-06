@@ -324,7 +324,7 @@ def test_deleted_conversation_is_retired_from_history_search(
     assert after.json()["history_results"] == []
 
 
-def test_history_lane_has_no_threshold_and_caps_at_fifteen(client: TestClient) -> None:
+def test_history_lane_has_no_threshold_and_caps_at_its_limit(client: TestClient) -> None:
     """No similarity threshold: the top of the RRF order fills the slots."""
     conversation_id = create_conversation(client)
     client.app.state.agent_chat_generator = FakeChatGenerator.from_texts("Noted.")
@@ -344,6 +344,31 @@ def test_history_lane_has_no_threshold_and_caps_at_fifteen(client: TestClient) -
     assert 0 < len(results) <= HISTORY_RESULT_LIMIT
     scores = [item["score"] for item in results]
     assert scores == sorted(scores, reverse=True)
+
+
+def _search_tool_history(client: TestClient, arguments: dict[str, Any]) -> list[Any]:
+    conversation_id = create_conversation(client)
+    client.app.state.agent_chat_generator = FakeChatGenerator(
+        [tool_call_result("search_knowledge", arguments), text_result("Done.")]
+    )
+    turn = send_turn(client, conversation_id, "Search my history.")
+    tool_result = next(entry for entry in turn["entries"] if entry["kind"] == "pi.tool-result")
+    assert tool_result["data"]["status"] == "ok", tool_result["data"]
+    return list(tool_result["data"]["history_results"])
+
+
+def test_search_knowledge_result_number_caps_history_too(client: TestClient) -> None:
+    """An explicit result_number caps history; omitted, history keeps its default."""
+    conversation_id = create_conversation(client)
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts("Noted.")
+    for index in range(4):
+        send_turn(client, conversation_id, f"Brass orrery note number {index}.")
+    index_all(client)
+
+    capped = _search_tool_history(client, {"query": "brass orrery", "result_number": 1})
+    assert len(capped) == 1
+    default = _search_tool_history(client, {"query": "brass orrery"})
+    assert 1 < len(default) <= HISTORY_RESULT_LIMIT
 
 
 def test_history_message_rejects_unknown_entry(client: TestClient) -> None:

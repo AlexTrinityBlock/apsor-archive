@@ -150,15 +150,20 @@ whitespace is free.
 | `precise` (default) | estimated tokens | 256 / 32 | 16 |
 | `balanced` | estimated tokens | 256 / 32 | 8 |
 | `legacy` | characters | 4,000 / 500 | 8 |
-| `custom` | tokens 64 to 2,048, or characters 1,000 to 20,000 | overlap 0 to half the size | 1 to 30 |
+| `custom` | tokens 64 to 2,048, or characters 1,000 to 20,000 | overlap 0 to half the size | 1 up to the candidate pool (256 by default) |
 
 `precise` and `balanced` share one chunk shape and differ only in how many file
 passages a search returns, so switching between them never needs a rebuild.
 
 Two more root settings in the same row, `memory_search_top_k` and
-`summary_search_top_k` (1 to 30, default 16 each), set how many memories and
+`summary_search_top_k` (1 up to the candidate pool, default 16 each), set how many memories and
 summaries a search returns. They belong to no preset: switching presets keeps
-them, and "reset" restores 16.
+them, and "reset" restores 16. Every count is bounded by the candidate pool
+(`search_candidate_limit`, 256 by default): the settings API reports the bound
+as `limits.top_k_max`, and saving a larger value returns `400 invalid_request`.
+If the pool is made smaller, every bound shrinks with it, and a stored count
+above the pool simply returns at most the pool, because a kind cannot return
+more than it recalled.
 
 **Profile key and versions.** Every file version records the shape its chunks
 were built with in `file.chunk_profile`, for example `chars:4000:500:c1` or
@@ -510,9 +515,9 @@ flowchart LR
    because BM25 and vector scores are on different scales.
 7. **Per-kind selection.** From each pool's fused order, the best N chunks are
    kept, so a short summary cannot be crowded out by many file chunks. N is the root-configured
-   `file_search_top_k`, `memory_search_top_k`, or `summary_search_top_k` (1 to
-   30 each, default 16); an explicit `result_number` from 1 to 30 (the agent
-   may pass one) replaces all three. Each kind can return up to its full N; it
+   `file_search_top_k`, `memory_search_top_k`, or `summary_search_top_k` (1 up
+   to the candidate pool each, default 16); an explicit `result_number` from 1 up to the
+   candidate pool (the agent may pass one; a larger value returns at most the pool) replaces all three. Each kind can return up to its full N; it
    returns fewer only when that kind has fewer chunks. Every search returns up to N results even when nothing is truly relevant;
    there is no "nothing found" cutoff, and the outcome no longer depends on an
    embedding model's similarity baseline.
@@ -559,12 +564,12 @@ session.
 
 Conversation history does not compete with archive passages. For the same query:
 
-1. Vector recall takes the top `HISTORY_VECTOR_RECALL_LIMIT = 256` history
-   windows (same exact scan, restricted to `source_kind = 'history'`).
-2. BM25 scores those windows in memory, with statistics taken from the 256
+1. Vector recall takes the top `search_candidate_limit` history
+   windows (the same pool size as every other kind, 256 by default) (same exact scan, restricted to `source_kind = 'history'`).
+2. BM25 scores those windows in memory, with statistics taken from the
    recalled windows.
 3. RRF fuses the two orders (constant 60) and keeps the top
-   `HISTORY_RESULT_LIMIT = 16`. There is no similarity or text-length gate, so
+   `HISTORY_RESULT_LIMIT = 16` (an explicit `result_number` replaces the 16). There is no similarity or text-length gate, so
    an unrelated query still returns up to 16 windows.
 4. With no query vector, the lane returns nothing, like the archive lane.
 

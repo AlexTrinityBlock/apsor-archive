@@ -1,11 +1,12 @@
-"""Vector-first retrieval: cosine recall, in-memory BM25 rerank, RRF.
+"""Vector-first retrieval: dot-product recall, in-memory BM25 rerank, RRF.
 
 Every kind of source is its own pool, for diversity: files, memories, and
-summaries each recall their own ``candidate_limit`` chunks by cosine, and the
-conversation history recalls ``HISTORY_VECTOR_RECALL_LIMIT`` windows, so one
-kind can never crowd another out. Within each pool BM25 is computed in memory
-over only that pool's candidates, with statistics taken from them
-(``domain/candidate_bm25_domain.py``), reciprocal rank fusion combines the
+summaries each recall their own ``candidate_limit`` chunks by dot product, and
+the conversation history recalls as many windows, so one kind can never crowd
+another out. The pool size is also the upper bound of every result count.
+Within each pool BM25 is computed in memory over only that pool's candidates,
+with statistics taken from them (``domain/candidate_bm25_domain.py``),
+reciprocal rank fusion combines the
 vector order with the lexical order, and the top N of the pool are kept. There
 is no similarity threshold anywhere. No inverted index is stored. Without a
 query vector (no embedder, a spent allowance, or a provider failure) there are
@@ -61,7 +62,6 @@ from app.module.knowledge.service.cache_keys import user_cache_key, user_version
 from app.shared.retrieval import (
     HISTORY_RESULT_LIMIT,
     HISTORY_RRF_K,
-    HISTORY_VECTOR_RECALL_LIMIT,
 )
 from app.shared.text.ngram import unique_query_terms
 
@@ -248,7 +248,7 @@ class SearchService:
         embedding: list[float] | None,
         terms: list[str],
     ) -> tuple[list[HistorySearchResultSchema], int]:
-        """Recall 256 history windows, BM25-score them in memory, keep the top 16.
+        """Recall the pool of history windows, BM25-score them in memory, rank them.
 
         No similarity threshold: the RRF order decides. Deleted conversations
         are excluded because their chunks are marked non-current.
@@ -257,15 +257,13 @@ class SearchService:
             repository,
             embedding,
             terms,
-            limit=HISTORY_VECTOR_RECALL_LIMIT,
+            limit=self.candidate_limit,
             include_history=False,
             source_kinds=HISTORY_SOURCE_KINDS,
             rrf_k=HISTORY_RRF_K,
         )
         results: list[HistorySearchResultSchema] = []
         for chunk_id in ranked.ordered_ids():
-            if len(results) >= HISTORY_RESULT_LIMIT:
-                break
             chunk = ranked.chunks[chunk_id]
             if chunk.source_kind != SOURCE_HISTORY:
                 continue
@@ -346,16 +344,28 @@ class SearchService:
         include_history: bool,
         file_result_number: int | None = None,
         summary_result_number: int | None = None,
+        history_result_number: int | None = None,
     ) -> SearchResponseSchema:
         """Search the archive and keep the top of the RRF order per kind.
 
-        ``result_number`` caps every kind; ``file_result_number`` and
+        ``result_number`` caps memories; ``file_result_number`` and
         ``summary_result_number``, when given, replace it for files and
-        summaries. No similarity threshold applies.
+        summaries. History keeps ``history_result_number`` windows, or
+        ``HISTORY_RESULT_LIMIT`` when omitted. No similarity threshold applies.
         """
-        file_limit = file_result_number if file_result_number is not None else result_number
-        summary_limit = (
-            summary_result_number if summary_result_number is not None else result_number
+        # Every count is capped by the candidate pool: a kind cannot return
+        # more than it recalled, and a smaller pool lowers every bound with it.
+        pool = self.candidate_limit
+        memory_limit = min(result_number, pool)
+        file_limit = min(
+            file_result_number if file_result_number is not None else result_number, pool
+        )
+        summary_limit = min(
+            summary_result_number if summary_result_number is not None else result_number, pool
+        )
+        history_limit = min(
+            history_result_number if history_result_number is not None else HISTORY_RESULT_LIMIT,
+            pool,
         )
         cleaned = " ".join(query.split())
         if not cleaned or len(cleaned) > 200:
@@ -370,10 +380,11 @@ class SearchService:
             version,
             SEARCH_CACHE_NAMESPACE,
             cleaned,
-            str(result_number),
+            str(memory_limit),
             str(include_history),
             f"files={file_limit}",
             f"summaries={summary_limit}",
+            f"history={history_limit}",
         )
         cached = await self.cache.get_json(key)
         if isinstance(cached, dict):
@@ -399,8 +410,9 @@ class SearchService:
                 matched.add("text")
             grouped[chunk.source_kind].append((chunk, archive.fused[chunk_id], matched))
 
+        history_results = history_results[:history_limit]
         file_chunks = grouped[SOURCE_FILE][:file_limit]
-        memory_chunks = grouped[SOURCE_MEMORY][:result_number]
+        memory_chunks = grouped[SOURCE_MEMORY][:memory_limit]
         summary_chunks = grouped[SOURCE_SUMMARY][:summary_limit]
         text_matches = sum(1 for score in archive.text_scores.values() if score > 0)
 

@@ -13,7 +13,6 @@ export type SearchKnowledgeParams = {
 query: string;
 /**
  * @minimum 1
- * @maximum 20
  */
 result_number?: number;
 include_history?: boolean;

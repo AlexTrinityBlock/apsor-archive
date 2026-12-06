@@ -192,7 +192,7 @@ the filename caption, stored original, path listing, and search result; its R2
 case exercises the adapter with a fake client and checks missing-object
 translation without network access.
 
-The latest migration is `c5f2a8d1e7b3`. The migrations after `agent_config` on
+The latest migration is `e3a7c9b5d2f1`. The migrations after `agent_config` on
 this branch are:
 
 - `f3c8d5a1b7e2` drops the turn-wide tool-result budget;
@@ -401,11 +401,16 @@ this branch are:
   `a4c9e2f7b1d8`) adds `memory_search_top_k` and `summary_search_top_k` to
   `file_index_config`, each with server default 30 and a 1 to 30 check
   constraint. The downgrade drops both columns;
-- `c5f2a8d1e7b3` (current head, "default search top-k 16"; it follows
+- `c5f2a8d1e7b3` ("default search top-k 16"; it follows
   `b8e1d4a6c2f9`) moves stored rows that still hold the old defaults (the
   `precise` preset with 30 file passages, and memory and summary top-k of 30) to
   16 and sets the server defaults of `memory_search_top_k` and
-  `summary_search_top_k` to 16. The downgrade reverses both.
+  `summary_search_top_k` to 16. The downgrade reverses both;
+- `e3a7c9b5d2f1` (current head, "top-k bounded by pool"; it follows
+  `c5f2a8d1e7b3`) relaxes the three `*_search_top_k_range` check constraints on
+  `file_index_config` to `>= 1` only, because the upper bound is now the search
+  candidate pool, enforced by the API. The downgrade clamps values above 30 to 30
+  and restores `BETWEEN 1 AND 30`.
 
 Earlier, `e7a1c4b9d2f6` created the singleton `agent_config` table and seeded
 row `1`. The integration suite runs the migration chain on a disposable

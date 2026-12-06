@@ -61,11 +61,10 @@ class SearchKnowledgeArgs(_SupersededArgs):
     result_number: int | None = Field(
         default=None,
         ge=1,
-        le=30,
         description=(
-            "Maximum results for each kind of source (files, memories, summaries); "
-            "omit it to use the archive's default. Past conversation windows are "
-            "always searched and capped separately."
+            "Maximum results for each kind of source (files, memories, summaries, "
+            "past conversation windows), at most the search's candidate pool; omit "
+            "it to use the archive's defaults."
         ),
     )
     include_superseded: bool = Field(
