@@ -192,7 +192,7 @@ the filename caption, stored original, path listing, and search result; its R2
 case exercises the adapter with a fake client and checks missing-object
 translation without network access.
 
-The latest migration is `d4b8e2f6a9c3`. The migrations after `agent_config` on
+The latest migration is `f3a8c1e6b2d9`. The migrations after `agent_config` on
 this branch are:
 
 - `f3c8d5a1b7e2` drops the turn-wide tool-result budget;
@@ -370,7 +370,7 @@ this branch are:
   `compaction_max_output_tokens` 2,600, `agent_max_output_tokens` 64,000) and
   check, and lowers a stored threshold to 999,000 when needed so the restored
   threshold-below-window check holds.
-- `d4b8e2f6a9c3` (current head, "librarian access"; it follows the chunk
+- `d4b8e2f6a9c3` ("librarian access"; it follows the chunk
   character ranges, `a3d7e1c9b5f2`) creates the private
   `librarian_access` table: one optional row per account (`user_id` primary
   key, cascading with the account) with `ask_before_write`, `ask_before_move`,
@@ -381,7 +381,14 @@ this branch are:
   (the current file at the job's path when it was queued, NULL when the path
   was free; no foreign key) and `base_known` (default `false`, so older jobs
   are not checked). The downgrade drops the table and the two columns, which
-  restores the automatic behaviour.
+  restores the automatic behaviour;
+- `f3a8c1e6b2d9` (current head, "drop chunk_ngram"; it follows
+  `e7c2a9d4f1b6`) drops the stored BM25 inverted table `chunk_ngram` with its
+  indexes, RLS policies, and foreign keys, because retrieval is now vector-first
+  and BM25 is computed in memory over the cosine candidates. The
+  `ix_chunk_user_current_kind_cover` index on `chunk` stays. The downgrade
+  recreates an empty `chunk_ngram`; it does not rebuild the grams, so a
+  downgraded release needs a re-index.
 
 Earlier, `e7a1c4b9d2f6` created the singleton `agent_config` table and seeded
 row `1`. The integration suite runs the migration chain on a disposable
@@ -402,7 +409,7 @@ backend/
     shared/                     error registry and list envelope
     infrastructure/             config, database, cache, embeddings, AI, web, files
     module/knowledge/
-      domain/                   chunking, n-grams, BM25 terms, timeline, summary
+      domain/                   chunking, index terms, in-memory BM25, timeline, summary
       model/                    SQLAlchemy models incl. ingest jobs/config
       repository/               persistence, retrieval, and job-queue queries
       service/                  orchestration, indexing, ingest jobs/settings

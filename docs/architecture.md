@@ -64,8 +64,8 @@ Details: [Storage](./storage.md) and [Background work](./background-work.md).
    do and calls repositories for SQL.
 5. For an agent question the API starts an **agent run**: it saves the question,
    then loops between the account's chat model and tools (search the archive,
-   read a file, save a memory, ...). Search combines keyword and vector
-   matching. The run does not hold a request-scoped database session for its
+   read a file, save a memory, ...). Search recalls passages by meaning and
+   re-ranks them with keyword scoring. The run does not hold a request-scoped database session for its
    lifetime. Events stream back to the browser as they happen.
 6. The answer cites passages (`[file:id#chunk]`) and is stored in the
    conversation transcript.
@@ -84,12 +84,12 @@ See [Agent](./agent.md) and [Chunks and retrieval](./chunks-and-retrieval.md).
    jobs across accounts, then switches to the job owner's context), extracts
    text (PDF, DOCX, PPTX, spreadsheets, images with vision, ...), cuts it into
    chunks, optionally asks the auxiliary model for a short context per chunk,
-   computes embeddings, and writes `chunk` and `chunk_ngram` rows.
+   computes embeddings, and writes `chunk` rows (text plus embedding).
 4. Only when the job publishes does the new file version become current.
    Progress appears in the browser through Valkey events.
 5. If something fails (for example the embedding provider is out of credit),
-   the text and keyword index are still stored and the vector is filled in
-   later by a backfill loop.
+   the chunk text is still stored with a pending embedding. The passage becomes
+   searchable once a backfill loop fills the vector in.
 
 See [Storage](./storage.md), [Background work](./background-work.md), and
 [Chunks and retrieval](./chunks-and-retrieval.md).
@@ -102,7 +102,7 @@ See [Storage](./storage.md), [Background work](./background-work.md), and
 | Storage | PostgreSQL 17 with pgvector (`vector`/`halfvec` embeddings, no approximate index) and `pg_trgm` for path fuzzy search; original bytes in RustFS (default), Cloudflare R2, any S3-compatible bucket, or local disk |
 | Cache | Valkey / Redis-compatible, with a memory fallback |
 | Queue hint | RabbitMQ (`apsor.ingest`), optional |
-| Retrieval | CJK bigram + Latin token n-grams, BM25, exact pgvector cosine recall (signed hashing or a hosted embedding model), RRF |
+| Retrieval | Exact pgvector cosine recall (a local embedding model or an OpenAI-compatible embedding API), in-memory BM25 over CJK bigrams and Latin words, RRF |
 | AI | DeepSeek `deepseek-flash`, Anthropic Claude, or any OpenAI-compatible chat endpoint |
 | Frontend | React 19, TypeScript, Vite, React Router, React Query, Orval |
 | Deploy | Docker Compose with Caddy and Cloudflare Tunnel, or home-network mode on port 8080 |
@@ -205,18 +205,19 @@ and model output are never translated.
 
 ## Retrieval in brief
 
-Search finds passages in three steps. Text is normalized and indexed as CJK
-bigrams and Latin words for **BM25** keyword scoring (BM25 ranks
-passages by how well their words match the query). Each chunk also has an
-embedding vector stored in PostgreSQL with pgvector, and recall is an exact scan
-inside the database (no approximate index). Finally, **reciprocal rank fusion**
-(RRF) merges the keyword and vector rankings, keeping a separate top list for
+Search is vector first and finds passages in three steps. The query is embedded
+once, and an exact cosine scan inside PostgreSQL (pgvector, no approximate
+index) recalls the 128 closest current passages. **BM25** keyword scoring (BM25
+ranks passages by how well their words match the query) is then computed in
+memory over only those 128 passages, on CJK bigrams and Latin words; no keyword
+index is stored in the database. Finally, **reciprocal rank fusion** (RRF)
+merges the vector order with the BM25 order, keeping a separate top list for
 each source kind so a summary cannot be crowded out by file chunks. A separate
-lane searches the conversation history in 256-character windows. If vector
-recall is unavailable, BM25 results still come back, and a failed embedding
-never loses a passage: its text and n-grams are stored at once and the vector
-is filled in later by the worker's `EmbeddingBackfill` loop. Details:
-[Chunks and retrieval](./chunks-and-retrieval.md).
+lane does the same over conversation history in 256-character windows. An
+embedding model is required: without a query vector search returns nothing, and
+a chunk whose embedding failed is stored at once but is not searchable until the
+worker's `EmbeddingBackfill` loop fills the vector in. Details and the design
+rationale: [Chunks and retrieval](./chunks-and-retrieval.md).
 
 ### Contextual retrieval for file chunks
 
@@ -224,8 +225,8 @@ A chunk cut from the middle of a document often lacks the words that name what
 it is about. For file chunks only, the worker can ask the account's auxiliary
 chat model for a short context (at most 100 output tokens) per chunk and store
 it in `chunk.context`. The original `chunk.content` is never changed; the
-embedding and keyword index are built from the context plus the content. It
-never fails an ingestion. Full description:
+embedding and the BM25 scoring use the context plus the content. It never fails
+an ingestion. Full description:
 [Chunks and retrieval](./chunks-and-retrieval.md); the backfill command is in
 [Configuration](./configuration.md#contextual-retrieval).
 
@@ -240,12 +241,25 @@ re-indexing older files is described in
 
 ## Embedding FAQ
 
-### Do I need an embedding model key?
+### Do I need an embedding model?
 
-No. The default signed feature-hashing embedder runs offline and gives real
-lexical vector recall. BM25 over CJK bigrams handles exact terms and names. If
-you want semantic or cross-lingual recall, point the service at an
-OpenAI-compatible embedding endpoint:
+Yes. Search is vector first, so every chunk needs an embedding and a search
+without a query vector returns nothing. You choose one of two ways.
+
+**The built-in local model.** An opt-in Compose override runs
+`bekko-embedding-v1-a8m` (384 dimensions) on the CPU, with no key and no
+external service. Add it to `COMPOSE_FILE` in `.env`:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.local-embedding.yml
+docker compose up -d --build
+```
+
+See [Configuration](./configuration.md) for the details and the home-network
+variant.
+
+**An external OpenAI-compatible embedding API.** Set it in Settings -> Providers
+-> Embedding, or with `APSOR_EMBEDDING_*` environment variables:
 
 ```bash
 mkdir -p .secrets
@@ -261,19 +275,18 @@ sudo chgrp 10001 .secrets/openai.env
 chmod 640 .secrets/openai.env
 ```
 
-The Settings page can also store this configuration in the database. After
-changing the embedding model, open Settings and run **Re-embed library** (or call
-`POST /api/v1/settings/providers/embedding/reindex`) so existing chunks get vectors in
-the new dimension. Until then, text search still works and vector search skips
-the incompatible chunks.
+After changing the embedding model, open Settings and run **Re-embed library**
+(or call `POST /api/v1/settings/providers/embedding/reindex`) so existing chunks
+get vectors in the new dimension. Until then those chunks are not searchable.
 
 ### What is a signed hashing embedder?
 
-It is a deterministic feature-hashing vectorizer, not a trained neural model.
-Each token (a CJK bigram, a Latin word, or a Latin trigram) is hashed with
-BLAKE2b into one of 384 buckets. One bit of the digest becomes the sign, so
-collisions partially cancel instead of always adding up. The bucket values are
-accumulated and the vector is L2-normalized.
+It is the offline code default, kept only as a weak fallback; it is **not
+recommended**. It is a deterministic feature-hashing vectorizer, not a trained
+neural model. Each token (a CJK bigram, a Latin word, or a Latin trigram) is
+hashed with BLAKE2b into one of 384 buckets. One bit of the digest becomes the
+sign, so collisions partially cancel instead of always adding up. The bucket
+values are accumulated and the vector is L2-normalized.
 
 ```text
 token -> BLAKE2b -> bucket 0..383 + sign(+1/-1) -> accumulate -> normalize
@@ -283,8 +296,9 @@ Consequences:
 
 - **No model download, no GPU, no key.** It runs on the CPU in microseconds per
   chunk and needs only a few kilobytes of RAM per vector.
-- **Lexical, not semantic.** `car` and `automobile` are different tokens. BM25
-  handles exact terms, but query phrasing matters.
+- **Lexical, not semantic.** `car` and `automobile` are different tokens, so
+  recall is little better than word overlap, and the vector-first search
+  inherits that weakness. Use a real embedding model for good results.
 - **Deterministic.** The same text always produces the same vector, which makes
   ingestion and tests reproducible.
 
@@ -293,8 +307,8 @@ Consequences:
 The schema follows three rules: source metadata lives in its owning table, the
 unified chunk table stores only the source key, and every private row carries
 exactly one owner. Files, folders, memories, summaries, and agent history
-entries all feed one `chunk` table (with `chunk_ngram` as the keyword index).
-There are 57 application tables. Private tables carry `user_id` with forced
+entries all feed one `chunk` table (text plus embedding; no stored keyword
+index). There are 56 application tables. Private tables carry `user_id` with forced
 row-level security; global configuration tables are read-all and root-write; the
 auth tables (`app_user`, `user_session`) sit outside RLS because sign-in happens
 before a user context exists. The one root-only table is `storage_cleanup_run`.
@@ -307,7 +321,7 @@ Original bytes are not stored in PostgreSQL. They live on local disk, in a
 private Cloudflare R2 bucket, or in an S3-compatible bucket (RustFS by
 default), selected per file by `file.storage_backend`. The storage key is
 opaque, so the visible library path can change without touching bytes; the
-extracted chunks and n-grams stay in PostgreSQL. Details, including versions,
+extracted chunks stay in PostgreSQL. Details, including versions,
 the paper basket, purge, and cleanup, are in [Storage](./storage.md).
 
 ### Streaming and memory use
@@ -347,7 +361,7 @@ provider, and the chat images attached to an agent turn.
 | Document | What it covers |
 |---|---|
 | [Data model](./data-model.md) | Every table, grouped, with its access class (RLS, auth, global config, shared story rows, sharing). |
-| [Chunks and retrieval](./chunks-and-retrieval.md) | How text becomes chunks with character ranges and pages, contextual retrieval, embeddings, and BM25 + vector + RRF search. |
+| [Chunks and retrieval](./chunks-and-retrieval.md) | How text becomes chunks with character ranges and pages, contextual retrieval, embeddings, and vector-first search with in-memory BM25 and RRF. |
 | [Memory and context](./memory-and-context.md) | The unified memory table, summaries, the timeline, the agent transcript, append-only context, and compaction. |
 | [Storage](./storage.md) | Library paths versus storage keys, backends, versions, folders, the paper basket, purge, cleanup, sharing, and chat attachments. |
 | [Agent](./agent.md) | The run loop, tool catalog, `file_id` addressing, approvals and librarian access, web and MCP. |

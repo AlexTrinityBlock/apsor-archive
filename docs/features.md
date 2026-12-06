@@ -56,16 +56,22 @@ result carries its source, chunk number, and time.
   readable in both cases.
 - **Memories are linear and traceable.** A new belief can supersede an old one.
   The old memory leaves the search surface but stays readable through its chain.
-- **Search is hybrid.** BM25 over CJK bigrams and Latin tokens runs beside vector
-  recall. Results are de-duplicated and fused, with the reason recorded. Past
-  conversation messages are also indexed as raw 256-character windows; a
-  separate cosine → BM25 → RRF lane returns the best 15 windows, and the agent
-  can expand any hit by its stable message id.
+- **Search is vector-first and hybrid.** The query is embedded and the closest
+  128 chunks by exact cosine similarity become the candidates; BM25 over CJK
+  bigrams and Latin words is then computed in memory over only those
+  candidates, and the two orders are fused with reciprocal rank fusion. Nothing
+  keyword-related is stored, so search needs an embedding provider (the
+  built-in local model or an external API); a chunk waiting for its embedding
+  is not searchable until the worker's backfill embeds it. Results are
+  de-duplicated and fused, with the reason recorded. Past conversation messages
+  are also indexed as raw 256-character windows; a separate cosine → BM25 → RRF
+  lane returns the best 15 windows, and the agent can expand any hit by its
+  stable message id.
 - **File chunks carry their context.** When a file is ingested by the worker,
   the account's auxiliary model writes a short context (at most 100 tokens) for
   every chunk from the two chunks before it, the two after it, and the file
   path; a one-chunk file gets a short document summary instead. The context is
-  added to the chunk's embedding and keyword index, so a passage that only says
+  added to the chunk's embedding and its in-memory BM25 text, so a passage that only says
   "it was approved on Tuesday" is still found by the project it belongs to. The
   chunk text you read, cite, and grep never changes. Memories, summaries, and
   past conversations are indexed as before. See
@@ -147,7 +153,7 @@ for an LLM to use in sequence.
 
 | Tool | Endpoint | What it returns |
 |---|---|---|
-| `search_knowledge` | `GET /api/v1/search?query=&result_number=2` | Top results per archive source kind from BM25 + vector, fused with RRF; plus the top 15 past-conversation windows |
+| `search_knowledge` | `GET /api/v1/search?query=&result_number=2` | Top results per archive source kind: exact cosine top-128 candidates, in-memory BM25 over them, fused with RRF; plus the top 15 past-conversation windows |
 | `read_file` | `GET /api/v1/files/{file_id}/chunks/{chunk}?chunk_range=1` | A 1-based chunk window |
 | `read_timeline` | `GET /api/v1/timeline?year=&month=&day=&day_range=1` | Sparse by default: up to five sampled events per kind, density, and skip counts; `complete=true` returns the whole window |
 | `read_path` | `GET /api/v1/paths?path=/history&path_depth=1&fuzzy_search=` | Directories and files, or fuzzy path matches |
@@ -626,7 +632,7 @@ automatically. Items in the basket still count toward storage.
   of the folder stays in the basket.
 - **Delete forever.** Only the person can do it, per entry or with **Empty paper
   basket**. It hard-deletes every version of the entry's files with their
-  chunks, embeddings, n-grams, summaries, thumbnails, and ingestion jobs, then
+  chunks, embeddings, summaries, thumbnails, and ingestion jobs, then
   deletes the stored bytes of every version after the transaction commits (a
   storage failure is logged, not shown). A permanent delete never removes an
   older version that is still the history of a live file or of another basket

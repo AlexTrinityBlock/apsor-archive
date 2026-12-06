@@ -65,25 +65,25 @@
 
 ### 2.5 各主体如何建立索引并在搜索中分开
 
-每条记忆都由与文件相同的 `IndexerService` 切分成 chunk、生成嵌入并加入 BM25 词项索引。`chunk.source_kind` 记录 chunk 属于哪个池：
+每条记忆都由与文件相同的 `IndexerService` 切分成 chunk 并生成嵌入（只写入 `chunk` 数据行，没有存储的关键词索引）。`chunk.source_kind` 记录 chunk 属于哪个池：
 
 | 记忆 subject | `chunk.source_kind` | chunk 所有者 |
 |---|---|---|
 | `user` | `memory` | 所有者 |
 | `agent` | `agent_memory` | 所有者 |
-| `story` | `story_memory` | 无（无所有者的 chunk 与 n-gram 行） |
+| `story` | `story_memory` | 无（无所有者的 chunk） |
 
 共用此表的其他种类为 `file`、`summary` 与 `history`（`backend/app/module/knowledge/model/chunk_model.py`）。分离在 SQL 中完成，且在任何 limit 之前：
 
 - 每一个档案馆读取（搜索、时间线、摘要、统计、相关记忆）都过滤 `subject = 'user'`，且只列出档案馆的来源种类，因此代理与故事记忆绝不会出现在用户的档案馆搜索中。
-- 代理的 `scope="self"` 读取经由 `AgentMemoryPoolService`，它返回该账号的 `agent` 行，加上其故事语言的 `story` 行。当馆员发言时，还包含她的人生故事与她自己过去的回复。
+- 代理的 `scope="self"` 读取经由 `AgentMemoryPoolService`，它返回该账号的 `agent` 行，加上其故事语言的 `story` 行。当馆员发言时，还包含她的人生故事与她自己过去的回复。排序方式与归档搜索相同：精确余弦前 128 个候选、对其在内存中计算 BM25、倒数排名融合；只保留 BM25 为正或余弦至少 0.12 的数据行（没有独立的词法 SQL 通道）。
 - 嵌入回填与供应商重建索引，把无所有者的故事 chunk视为多一位“所有者”，在 root 系统会话中处理。
 
 ### 2.6 摘要、时间线与相关记忆
 
 - **摘要**（`memory_summary`）是针对一段用户记忆生成的派生视图，并以 `summary` chunk 建立索引。当未摘要的记忆累积到足够数量（默认阈值 10，即 `auto_summary_threshold` 设置）或按要求时，会创建摘要。它记录时间段、`memory_count`、`source_memory_ids`、`themes` 与 `generator`：`extractive`（确定性的，均匀取样的摘录）或 AI 模型，以 extractive 作为备用。文本上限为 4,000 字符。只有 `subject="user"` 的保存会触发自动摘要。代理看到摘要时，会以 `view="compressed"` 与 `<compressed_view>` 元素呈现，说明覆盖范围与压缩了多少条记忆；默认的 Instructions 告诉模型不要把它当成原文引用，需要确切措辞时改用 `read_memory` 或 `read_timeline`。
 - **时间线**（`TimelineService`）合并记忆、摘要与当前的文件更新。**稀疏**读取（代理的 `read_timeline` 工具与默认 API）每种类型最多取样五个锚点，并报告略过了多少项目。**完整**读取（`complete=true`，供人类使用的时间线页面使用）返回整个窗口，不做取样。
-- **相关记忆**（`RelatedMemoryService`）复用摄取时已保存的数据，为某条记忆或文件推荐相关记忆：对已保存的嵌入做余弦相似度，以及对来源最常见 n-gram 词项做 BM25，以倒数排名融合（reciprocal rank fusion）合并，若两者出现在同一份摘要中还会加分。不会调用任何 AI 供应商，也不消耗嵌入额度。来源本身与其取代链会被排除。
+- **相关记忆**（`RelatedMemoryService`）复用摄取时已保存的数据，为某条记忆或文件推荐相关记忆：对已保存的嵌入做余弦相似度（“相似”通道），以及用来源最常见的 12 个词项，对 128 个余弦记忆候选在内存中计算 BM25（“关键词”通道），以倒数排名融合（reciprocal rank fusion）合并，若两者出现在同一份摘要中还会加分。不会调用任何 AI 供应商，也不消耗嵌入额度。来源本身与其取代链会被排除。
 
 ## 3. 代理对话记录
 
@@ -176,7 +176,7 @@
 - **索引器**（`backend/app/module/agent/service/history_indexer.py`）在 worker 中运行。每 30 秒取一批最多 100 条新条目，以只返回 id 的特权会话找出所有者，再在各所有者自己的上下文中读取其条目。
 - 它通过同一个 `IndexerService`，将原始文本切成 **256 字符的窗口**（32 字符重叠，步幅 224），以 `source_kind = 'history'` 写入 `chunk`。id 是不可变的 `agent_entry` id；XML 外封只在检索时加上，绝不保存。
 - 它为用户与助理的文本，以及模型撰写之压缩的 `<summary>` 建立索引。绝不索引工具结果、页面上下文、系统提示、聊天图片字节、复制的请求日志或备用摘要。已软删除对话的窗口会被标记为非当前。
-- **搜索。** `search_knowledge` 最多返回 15 个历史窗口（余弦召回 128 个、BM25、倒数排名融合），每个都以 `<history_message id="...">` 呈现。
+- **搜索。** `search_knowledge` 最多返回 15 个历史窗口（余弦召回 128 个、内存中 BM25、倒数排名融合；BM25 为正或余弦至少 0.4 的窗口才会保留），每个都以 `<history_message id="...">` 呈现。
 - **读取。** 只读的 `history_message` 工具可完整打开一个条目（附几条相邻消息），或以 `grep` 在各条目中查找字面文本。界面中也可以打开 `[history:id]` 引用。
 
 因此活动的上下文很小，但什么都不会丢失：笔记按编号指向条目，代理可以读取原始消息或之前长摘要的任何部分。
@@ -193,7 +193,7 @@
 - **上下文窗口（Context window）**：模型一次请求中可以读取多少 token。
 - **KV 缓存**：供应商对请求开头已处理文本的缓存，只有在开头逐字节相同时才会复用。
 - **RLS（行级安全）**：PostgreSQL 的过滤机制，决定数据库角色可以看到哪些行。
-- **BM25**：一种关键词排名公式，评估文本与搜索词的匹配程度。
+- **BM25**：一种关键词排名公式，评估文本与搜索词的匹配程度；在这里是在一次搜索中对向量候选于内存中计算。
 - **RRF（倒数排名融合）**：合并多份排名列表的方法。
 - **取代（Supersede）**：以较新的记忆取代旧记忆，同时让旧记忆仍可阅读。
 - **交接笔记（Handoff note）**：代理在压缩时替自己写的摘要。

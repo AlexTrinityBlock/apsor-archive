@@ -90,7 +90,7 @@ stateDiagram-v2
 
 **讀取檔案庫**
 
-- `search_knowledge` - 對檔案、記憶、摘要與過去對話片段做混合搜尋（語意加關鍵字）；`scope="self"` 搜尋代理自己的記憶。
+- `search_knowledge` - 對檔案、記憶、摘要與過去對話片段做向量優先的混合搜尋（語意，再以關鍵字重新排序）；`scope="self"` 搜尋代理自己的記憶。
 - `read_path` - 列出一個檔案庫資料夾；每個項目都顯示 id。
 - `read_file` - 以 `file_id` 讀取一個檔案：chunk 視窗、`grep`、頁碼、`show_user_file`（檢視卡片），以及 `read_image`（附上圖片；見 [SVG 渲染](#read_image-的-svg-渲染)）。
 - `read_timeline` - 依時間範圍讀取記憶與檔案事件。

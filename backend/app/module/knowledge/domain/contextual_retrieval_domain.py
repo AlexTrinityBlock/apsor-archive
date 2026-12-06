@@ -1,7 +1,7 @@
 """Pure rules for contextual retrieval of file chunks.
 
 Contextual retrieval prepends a short, model-written context to each file
-chunk before it is embedded and keyword-indexed, so a chunk that says "the
+chunk before it is embedded and reranked, so a chunk that says "the
 committee approved it on Tuesday" is also found by the document, section,
 and entities it refers to. The chunk text itself is never changed: display,
 citations, ``read_file``, and grep keep reading ``chunk.content``.
@@ -194,7 +194,7 @@ def trim_to_sentence(text: str) -> str:
 
 
 def compose_contextual_text(context: str | None, content: str) -> str:
-    """Return the embedding and keyword-index input for one chunk.
+    """Return the embedding and lexical-rerank input for one chunk.
 
     With a context this is ``context + "\\n\\n" + content``; without one it is
     the plain content, byte for byte, so non-file chunks and chunks whose

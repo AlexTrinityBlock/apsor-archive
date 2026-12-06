@@ -1,9 +1,9 @@
 """Worker-only loop that fills in chunk embeddings left pending.
 
 Ingestion, memories, summaries, markdown edits, and the conversation-history
-indexer all store their text and n-grams even when the embedding provider is
+indexer all store their text even when the embedding provider is
 out of credits, unreachable, rejects the key, or the account allowance is spent.
-Those rows keep a NULL ``embedding`` and stay searchable by keywords. This loop
+Those rows keep a NULL ``embedding`` and are not searchable yet. This loop
 is the other half of that promise: it embeds every pending row once the
 provider and the account allow it, so nothing is silently lost.
 
@@ -314,8 +314,8 @@ class EmbeddingBackfill:
         if poisoned:
             await repository.record_embedding_failure(poisoned)
             logger.warning(
-                "embedding backfill could not embed %d chunk(s); they stay "
-                "keyword-searchable and are retried up to %d times",
+                "embedding backfill could not embed %d chunk(s); they are not "
+                "searchable and are retried up to %d times",
                 len(poisoned),
                 self.max_failures,
             )
@@ -335,7 +335,7 @@ class EmbeddingBackfill:
         until = self.breaker.trip(code, self.now())
         logger.warning(
             "embedding backfill paused after a provider failure code=%s "
-            "resume_at=%s; pending chunks keep keyword search",
+            "resume_at=%s; pending chunks are not searchable until then",
             code,
             until.isoformat(),
         )

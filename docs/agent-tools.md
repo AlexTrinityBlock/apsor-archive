@@ -79,7 +79,7 @@ Other errors are named after the domain failure in snake case (for example `file
 
 ### `search_knowledge`
 
-**Purpose.** Hybrid (vector plus keyword) search over the owner's archive: files, memories, periodic summaries, and past conversation windows.
+**Purpose.** Vector-first hybrid search (closest passages by meaning, re-ranked with in-memory keyword scoring) over the owner's archive: files, memories, periodic summaries, and past conversation windows.
 
 **When to use.** Almost every question about the owner's own material, and always before making claims about their files or memories. The model is told to run it alongside `web_search` in the same step.
 

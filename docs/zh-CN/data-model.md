@@ -32,18 +32,17 @@
 - 一条 `file` 数据行（版本、路径、大小、哈希与存储 key），
 - 在 worker 读取并建立索引期间，一条 `file_ingest_job` 数据行，
 - 约 40 条 `chunk` 数据行（可搜索的片段，各自带有向量嵌入），
-- 许多条 `chunk_ngram` 数据行（关键字搜索用的词索引），
 - 一条 `file_thumbnail` 数据行（小预览图）。
 
 这一切都标有你的 `user_id`，因此其他账号完全看不到。
 
-**数据表如何分组。** 57 张应用程序数据表分成十组，即下方的编号章节。第 58 张数据表 `alembic_version` 属于迁移工具。
+**数据表如何分组。** 56 张应用程序数据表分成十组，即下方的编号章节。第 57 张数据表 `alembic_version` 属于迁移工具。
 
 | # | 分组 | 数据表 |
 |---|------|--------|
 | 1 | 身份与设置 | `app_user`、`user_session`、`user_profile_card`、`frequently_used_prompt`、`librarian_access` |
 | 2 | 档案馆的文件与文件夹 | `file`、`folder`、`file_thumbnail` |
-| 3 | 检索索引 | `chunk`、`chunk_ngram` |
+| 3 | 检索索引 | `chunk` |
 | 4 | 记忆与摘要 | `memory`、`memory_summary` |
 | 5 | 摄取与维护任务 | `file_ingest_job`、`file_index_rebuild_job` |
 | 6 | 纸篓、共享与清理 | `trash_entry`、`file_share`、`storage_cleanup_run`、`storage_cleanup_notice`、`storage_cleanup_tombstone` |
@@ -63,7 +62,6 @@
    |              |                         |
    +----> chunk <-+----- 对话历史窗口 ------+   （唯一的检索数据表，
             |                                     按 source_kind 多态）
-        chunk_ngram
 
  全局设置（所有人可读，仅 root 可写）：供应商、限制值、
  提示词分区、伙伴世界内容、MCP 局域网允许列表。
@@ -88,7 +86,7 @@
 
 每条数据行都有 `user_id bigint NOT NULL`（唯一例外是下文的故事记忆）。名为 `<table>_owner` 的策略只在 `user_id` 等于事务的 `app.user_id` 时才允许 `ALL` 命令，`USING` 与 `WITH CHECK` 子句皆然，因此账号既看不到、也无法替别人创建数据行。
 
-父子数据行以**复合 `(id, user_id)` 外键**连接。例如 `chunk_ngram` 指向 `(chunk.id, chunk.user_id)`，而 `file.supersedes_file_id` 搭配 `user_id` 指向 `file(id, user_id)`。由于所有者是键的一部分，即使不依赖 RLS，数据行也无法引用属于其他账号的父数据行。因此每个父数据表都声明唯一约束，例如 `uq_file_id_user_id`。只该清除链接的删除行为使用 PostgreSQL 的列列表语法，例如 `ON DELETE SET NULL (supersedes_file_id)`，所以所有者列永远不会被设为空值。
+父子数据行以**复合 `(id, user_id)` 外键**连接。例如 `chunk.rebuild_job_id` 搭配 `user_id` 指向 `file_index_rebuild_job(id, user_id)`，而 `file.supersedes_file_id` 搭配 `user_id` 指向 `file(id, user_id)`。由于所有者是键的一部分，即使不依赖 RLS，数据行也无法引用属于其他账号的父数据行。因此每个父数据表都声明唯一约束，例如 `uq_file_id_user_id`。只该清除链接的删除行为使用 PostgreSQL 的列列表语法，例如 `ON DELETE SET NULL (supersedes_file_id)`，所以所有者列永远不会被设为空值。
 
 账号永远不会被删除，只会停用（`app_user.disabled_at`），而 `user_id` 外键大多是 `ON DELETE RESTRICT`，以保持用户名与所属关系稳定。
 
@@ -106,7 +104,7 @@
 
 ### 共享的故事记忆数据行（`user_id IS NULL`）
 
-图书馆员有一份所有账号都能读的共享故事。这些数据行放在同样的 `memory`、`chunk` 与 `chunk_ngram` 数据表中，但**没有所有者**：`user_id IS NULL`。检查约束把这两项事实绑在一起（`memory.story_global`：`(subject = 'story') = (user_id IS NULL)`，`chunk` 对 `source_kind = 'story_memory'` 也有相同规则）。额外的策略（`memory_story_read`、`chunk_story_read`、`chunk_ngram_story_read`）让任何已登录账号只能 `SELECT` 无所有者的数据行，而 `*_story_root_write` 只让 root 写入。所有者策略仍覆盖其他一切，所以账号自己的数据行不会变成无所有者，普通账号也永远无法写入故事数据行。
+图书馆员有一份所有账号都能读的共享故事。这些数据行放在同样的 `memory` 与 `chunk` 数据表中，但**没有所有者**：`user_id IS NULL`。检查约束把这两项事实绑在一起（`memory.story_global`：`(subject = 'story') = (user_id IS NULL)`，`chunk` 对 `source_kind = 'story_memory'` 也有相同规则）。额外的策略（`memory_story_read`、`chunk_story_read`）让任何已登录账号只能 `SELECT` 无所有者的数据行，而 `*_story_root_write` 只让 root 写入。所有者策略仍覆盖其他一切，所以账号自己的数据行不会变成无所有者，普通账号也永远无法写入故事数据行。
 
 ### 只读文件共享（`file_share` 与接收者范围）
 
@@ -229,13 +227,13 @@ folder（树状，parent_id）         file（每个版本一行）
 
 ## 3. 检索索引
 
-*系统如何找到正确的片段：一张文本片段数据表、一个词索引。*
+*系统如何找到正确的片段：一张文本片段数据表，每个片段都带一个向量。*
 
-**片段（chunk）** 是从来源切出的短篇文本（一份 30 页的 PDF 大约变成 40 个片段），并连同**向量嵌入**（以一串数字捕捉其语义）一起存储，用于相似度搜索。**BM25** 是经典的关键字排序公式；`chunk_ngram` 数据表就是它需要的词索引。搜索会结合两者。运作机制请见[系统架构](./architecture.md)。
+**片段（chunk）** 是从来源切出的短篇文本（一份 30 页的 PDF 大约变成 40 个片段），并连同**向量嵌入**（以一串数字捕捉其语义）一起存储，用于相似度搜索。**BM25** 是经典的关键字排序公式；它不会被存储：搜索先用向量取出最接近的片段，再只对这些候选片段在内存中计算 BM25，并融合两种排序。运作机制请见[系统架构](./architecture.md)。
 
 ```text
 file ------------\
-memory ----------+--> chunk (source_kind, source_id, chunk_index) --> chunk_ngram
+memory ----------+--> chunk (source_kind, source_id, chunk_index)
 memory_summary --/        ^
 agent_entry（对话历史）---+     无所有者数据行（user_id NULL）= 故事记忆
 ```
@@ -246,20 +244,14 @@ agent_entry（对话历史）---+     无所有者数据行（user_id NULL）= �
 - **访问：** 仅所有者；无所有者的 `story_memory` 数据行可由每个已登录账号读取，仅 root 可写。
 - **重要列：**
   - `source_kind`：`file`、`memory`、`summary`、`history`（过去的对话消息；`source_id` 是不可变的 `agent_entry` id，内容是一个 256 字符窗口）、`agent_memory` 或 `story_memory`。档案馆搜索会列出自己的类型并过滤所有者，所以代理自己的数据池不会泄漏到档案馆结果中。
-  - `chunk_index`（至少 1）、`content`（绝不改写）、`context`（仅限文件片段：模型撰写的简短说明，把这个片段放进其文档语境；嵌入与 n-gram 由 context 加 content 构建）、`char_count`、`token_count`（BM25 文档长度）。
+  - `chunk_index`（至少 1）、`content`（绝不改写）、`context`（仅限文件片段：模型撰写的简短说明，把这个片段放进其文档语境；嵌入与索引词项由 context 加 content 构建）、`char_count`、`token_count`（索引词项数；不再是 BM25 统计值，因为 BM25 是在内存中对向量候选片段计算）。
   - `char_start` 与 `char_end`：片段覆盖的文件规范化文本的半开区间，用于逐字读取。在记录范围功能之前写入的片段两者皆为 NULL；回填作业（`chunk_range_backfill`）会补上。
   - `page_start` 与 `page_end`：从 1 起算的页码范围（PDF 页、幻灯片或 DOCX 页），或两者皆为 NULL。
   - `embedding`（pgvector `vector`，float32，未指定维度，因为更换供应商可能留下多种大小的数据行）、`embedding_half`（由 `trg_chunk_embedding_halfvec` 触发器维护的 `halfvec` 副本，只用于筛出候选；每个入围的数据行都会在 `embedding` 上精确打分；应用程序从不写入）、`embedding_model`、`embedding_failures`（仅计单个片段的失败；低于重试上限而 embedding 为 NULL 的仍视为待处理）。
   - `is_current`（旧版本的片段为非当前）、`rebuild_job_id`（仅在文件索引重建暂存此数据行期间设置）。
 - **不变式：** 在当前的数据行中，`(user_id, source_kind, source_id, chunk_index)` 唯一；`context` 只能出现在文件片段；`(source_kind = 'story_memory') = (user_id IS NULL)`；重建暂存的数据行必须是非当前的文件片段。刻意不使用近似（ANN）向量索引；召回是精确的。
-- **关联：** `rebuild_job_id`（连同 `user_id`）指向 `file_index_rebuild_job`（`CASCADE`）；是 `chunk_ngram` 的父表。
-
-### `chunk_ngram`
-
-- **用途：** BM25 背后的倒排索引：片段中每个不重复的 gram（文本的短子串）一行。
-- **访问：** 与 `chunk` 相同：仅所有者，无所有者的故事 gram 可由所有已登录账号读取、由 root 写入。
-- **列：** `(chunk_id, gram)` 主键、`user_id`（仅故事片段的 gram 为 NULL）、`term_frequency`。
-- **关联：** `(chunk_id, user_id)` 指向 `chunk`，另有单纯的 `chunk_id` 外键，两者皆 `ON DELETE CASCADE`（第二个负责故事数据行的 NULL 所有者）。`(user_id, gram)` 上的覆盖索引让 BM25 统计成为仅索引扫描。
+- **关联：** `rebuild_job_id`（连同 `user_id`）指向 `file_index_rebuild_job`（`CASCADE`）。
+- **索引：** `ix_chunk_user_current_kind_cover` 用于统计所有者当前的 chunk 数量。此前的 `chunk_ngram` 倒排数据表（BM25 词频）已由迁移 `f3a8c1e6b2d9` 删除；其降级会重建一张空表。
 
 ---
 
@@ -666,7 +658,7 @@ provider_error_notice：运维中断记录
 ## 术语表
 
 - **Alembic：** 为数据库结构变更做版本管理并应用的工具。
-- **BM25：** 关键字排序公式；`chunk_ngram` 是它的索引。
+- **BM25：** 关键字排序公式，在一次搜索中对向量候选片段于内存中计算；不存储任何东西。
 - **片段（chunk）：** 从文件、记忆、摘要或对话消息切出的简短可搜索段落。
 - **复合外键：** 以两个列建立的连接，这里是 `(id, user_id)`，使跨账号的引用成为不可能。
 - **嵌入（embedding）：** 捕捉文本语义的一串数字，用于相似度搜索（以 pgvector 存储）。

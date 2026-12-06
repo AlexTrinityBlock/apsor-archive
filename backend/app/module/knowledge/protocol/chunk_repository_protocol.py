@@ -1,4 +1,4 @@
-"""Persistence contract for chunks, n-grams, and retrieval candidates."""
+"""Persistence contract for chunks and vector retrieval candidates."""
 
 from collections.abc import Mapping, Sequence
 from typing import Protocol
@@ -6,16 +6,6 @@ from typing import Protocol
 from pydantic import BaseModel, ConfigDict
 
 from app.module.knowledge.model.chunk_model import ChunkModel
-
-
-class TextCandidate(BaseModel):
-    """A BM25 candidate before hydration."""
-
-    model_config = ConfigDict(frozen=True)
-
-    chunk_id: int
-    source_kind: str
-    score: float
 
 
 class VectorCandidate(BaseModel):
@@ -45,8 +35,6 @@ class PageLocation(BaseModel):
 
 class ChunkRepositoryProtocol(Protocol):
     async def add(self, chunk: ChunkModel) -> ChunkModel: ...
-
-    async def add_ngrams(self, chunk_id: int, frequencies: dict[str, int]) -> None: ...
 
     async def mark_source_not_current(self, source_kind: str, source_id: int) -> None: ...
 
@@ -102,12 +90,9 @@ class ChunkRepositoryProtocol(Protocol):
         *,
         context: str,
         token_count: int,
-        frequencies: dict[str, int],
         embedding: list[float] | None,
         embedding_model: str | None,
     ) -> None: ...
-
-    async def get_ngram_frequencies(self, chunk_id: int) -> dict[str, int]: ...
 
     async def source_contents(
         self, source_kind: str, source_id: int
@@ -154,24 +139,6 @@ class ChunkRepositoryProtocol(Protocol):
 
     async def get_by_ids(self, chunk_ids: Sequence[int]) -> list[ChunkModel]: ...
 
-    async def text_candidates(
-        self,
-        terms: Sequence[str],
-        *,
-        candidate_limit: int,
-        include_history: bool = False,
-        source_kinds: Sequence[str] | None = None,
-    ) -> list[TextCandidate]: ...
-
-    async def bm25_for_chunk_ids(
-        self,
-        chunk_ids: Sequence[int],
-        terms: Sequence[str],
-        *,
-        include_history: bool = False,
-        source_kinds: Sequence[str] | None = None,
-    ) -> list[TextCandidate]: ...
-
     async def vector_candidates(
         self,
         embedding: Sequence[float],
@@ -180,6 +147,7 @@ class ChunkRepositoryProtocol(Protocol):
         scan_limit: int,
         include_history: bool = False,
         source_kinds: Sequence[str] | None = None,
+        min_similarity: float = ...,
     ) -> list[VectorCandidate]: ...
 
     async def count_current(self) -> int: ...

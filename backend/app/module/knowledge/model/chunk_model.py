@@ -30,7 +30,7 @@ SOURCE_SUMMARY = "summary"
 # A past conversation message. ``source_id`` is the immutable ``agent_entry``
 # id, and the content is one 256-character raw window. Conversation history
 # shares this flat table deliberately: it gets the same owner-scoped index,
-# BM25/vector recall, and embedding reindex as every other knowledge source.
+# vector recall, and embedding reindex as every other knowledge source.
 SOURCE_HISTORY = "history"
 # The agent's own memories (``memory.subject = 'agent'``, owner rows) and the
 # global story memories (``memory.subject = 'story'``, ``user_id IS NULL``).
@@ -74,7 +74,7 @@ class ChunkModel(Base):
         Index("ix_chunk_current", "is_current"),
         Index("ix_chunk_user_id_source", "user_id", "source_kind", "source_id"),
         Index("ix_chunk_user_id_current", "user_id", "is_current"),
-        # Covers the BM25 corpus statistics and candidate joins (index-only).
+        # Covers the index-only count of an owner's current chunks.
         Index(
             "ix_chunk_user_current_kind_cover",
             "user_id",
@@ -170,7 +170,7 @@ class ChunkModel(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     # Contextual retrieval, file chunks only: a short model-written context
     # that situates ``content`` in its document. ``content`` is never changed;
-    # the embedding and n-grams are built from ``context + "\n\n" + content``.
+    # the embedding and the lexical rerank use ``context + "\n\n" + content``.
     # NULL means "no context" (not a file chunk, feature off, or generation
     # failed); ``apsor-archive recontextualize`` fills current file chunks.
     context: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -186,7 +186,7 @@ class ChunkModel(Base):
     # range from the file's stored chunks.
     char_start: Mapped[int | None] = mapped_column(Integer, nullable=True)
     char_end: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # BM25 document length: the index terms of the lexical representation
+    # Number of index terms of the lexical representation
     # (context plus content when a context exists).
     token_count: Mapped[int] = mapped_column(Integer, nullable=False)
     # The float32 embedding of record (pgvector ``vector``). Untyped: a

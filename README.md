@@ -119,8 +119,21 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 
 Print the first root password with
 `docker compose exec api apsor-archive show-initial-root-password`, open
-<http://localhost:8080>, sign in as `root`, choose a new password, and add an AI
-provider in **Settings**. That's it.
+<http://localhost:8080>, sign in as `root`, choose a new password, and add a chat
+AI provider in **Settings**.
+
+**Choose how search understands meaning.** Search needs an embedding model; pick
+one of two ways:
+
+- **(a) Built-in local model.** No key, nothing leaves your machine. In `.env`,
+  set `COMPOSE_FILE=docker-compose.yml:docker-compose.local-embedding.yml`
+  (at home, add `docker-compose.local.yml` too), then run `docker compose up -d --build`.
+- **(b) An external embedding API.** Any OpenAI-compatible one, such as OpenAI
+  `text-embedding-3-small`. As root, add it in **Settings → Provider
+  registry → Embedding**, or set the `APSOR_EMBEDDING_*` variables in `.env`.
+
+Either way, run **Re-embed the library** once after changing it. Details:
+[Choose an embedding model](docs/configuration.md#choose-an-embedding-model).
 
 **Put it on the internet safely:** paste a Cloudflare Tunnel token during setup
 and run `docker compose up -d --build`. No open ports are needed; see the
@@ -136,7 +149,8 @@ The setup wizard writes everything for you. The few settings worth knowing:
 | --- | --- | --- |
 | `APSOR_PUBLIC_HOST` | The address people type in the browser | asked by the wizard |
 | `APSOR_STORAGE_BACKEND` | Where original files live: bundled RustFS, Cloudflare R2, any S3, or local disk | `auto` (RustFS for new installs) |
-| AI providers | Chat and embedding models (DeepSeek, Claude, any OpenAI-compatible API) | set in **Settings**, not in files |
+| AI providers | Chat models (DeepSeek, Claude, any OpenAI-compatible API) | set in **Settings**, not in files |
+| Embedding model | How search understands meaning: the built-in local model or an external API | choose one, see [Quick start](#quick-start) |
 | Companion | Which librarian, how large, how transparent | set by each person on the **Companion** page |
 
 Everything else: [docs/configuration.md](docs/configuration.md).
@@ -165,20 +179,20 @@ PostgreSQL on your machine. See [docs/deployment.md](docs/deployment.md).
 <summary><b>Which AI models does it use?</b></summary>
 
 The ones you add: DeepSeek, Anthropic Claude, or any OpenAI-compatible endpoint
-for chat, and optionally an embedding model for search by meaning. Without an
-embedding key, search still works by exact words. Each account can be assigned
-its own model.
+for chat, plus an embedding model for search: either the built-in local model
+or any OpenAI-compatible embedding API. Search needs one of them. Each account
+can be assigned its own chat model.
 </details>
 
 <details>
 <summary><b>Can search by meaning work without a paid API?</b></summary>
 
-Yes. Turn on the optional local embedding model by adding
-`docker-compose.local-embedding.yml` to `COMPOSE_FILE` in `.env`. It runs on
-your CPU, uses about 550 MB of memory, needs no key, and sends nothing out. On
-our tests it searches as well as OpenAI's small embedding model. It stays off
-unless you turn it on. See
-[Local embedding model](docs/configuration.md#local-embedding-model-optional).
+Yes. Add `docker-compose.local-embedding.yml` to `COMPOSE_FILE` in `.env` to use
+the built-in local embedding model. It runs on your CPU, uses about 550 MB of
+memory, needs no key, and sends nothing out. On our tests it searches as well as
+OpenAI's small embedding model. Without it, set up an external embedding API
+instead. See
+[Choose an embedding model](docs/configuration.md#choose-an-embedding-model).
 </details>
 
 <details>
@@ -192,8 +206,9 @@ the app: replaced files and memories stay in their history.
 <details>
 <summary><b>What happens if my AI credits run out?</b></summary>
 
-Uploads keep working and stay searchable by words. The missing embeddings are
-filled in automatically once credits are back.
+Uploads keep working, but a passage whose embedding is missing cannot be found
+in search yet. The missing embeddings are filled in automatically once credits
+are back.
 </details>
 
 ## Learn more

@@ -397,14 +397,13 @@ export const core = {
     resolveAllSuccess: "已解決所有供應商通知。",
     resolveError: "無法解決供應商通知。",
     embeddings: {
-      pending:
-        "{accounts} 個檔案館中有 {count} 個段落正在等待嵌入向量。關鍵字搜尋已經找得到它們；向量會自動補上。",
+      pending: "{accounts} 個檔案館中有 {count} 個段落正在等待嵌入向量，目前還搜尋不到。worker 會自動重試。",
       retry: "立即重試",
       retryRequested: "worker 會在下一個週期重試嵌入。",
       retryError: "無法請 worker 重試。",
       resumeAt: "將於 {time} 自動恢復",
       allowanceBlocked: "有 {count} 個帳號的嵌入額度已用完；提高額度後即可繼續。",
-      abandoned: "有 {count} 個段落多次嵌入失敗；它們仍可用關鍵字搜尋。",
+      abandoned: "有 {count} 個段落多次嵌入失敗，因此目前搜尋不到；worker 會持續重試。",
       state: {
         running: "補齊中",
         idle: "等待中",

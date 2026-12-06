@@ -31,23 +31,27 @@ Related pages: [Architecture](./architecture.md), [Features](./features.md),
 
 **What is this?** A language model cannot read a whole library for every
 question, and a person cannot either. So the archive cuts everything it stores
-into small passages called **chunks**, files each passage in two separate
-indexes, and at question time fetches only the few passages that look relevant.
+into small passages called **chunks**, stores each passage with a vector that
+represents its meaning, and at question time fetches only the few passages that
+look relevant.
 
 **Why overlapping pieces?** A sentence that straddles a cut would otherwise be
 split in half and become hard to find. Each chunk therefore starts with the
 tail of the previous one (the *overlap*), so every sentence appears whole in at
 least one chunk.
 
-**Two ways to find a passage.**
+**Two ways to judge a passage.**
 
-- **BM25** is the classic keyword score. It rewards a passage that contains
-  the words you typed, rewards rare words more than common ones, and does not
-  let a very long passage win just by being long.
 - An **embedding** is a list of numbers (a vector) that represents the
   *meaning* of a passage. Two passages about similar things get vectors that
   point in similar directions, so `car` can find a passage that only says
-  `automobile` when a hosted embedding model is configured.
+  `automobile`. This is how candidates are found, so an embedding model is
+  required.
+- **BM25** is the classic keyword score. It rewards a passage that contains
+  the words you typed, rewards rare words more than common ones, and does not
+  let a very long passage win just by being long. It is computed at question
+  time, only over the passages the meaning search already recalled, so no
+  keyword index is stored.
 
 **Worked example.** Take a 30-page PDF of about 9,000 words. With the default
 profile (256 estimated tokens per chunk, 32 of them overlapping) it becomes
@@ -55,27 +59,31 @@ roughly 40 to 50 chunks. One of them contains: "The Ford was repaired in March
 after the gearbox failed." The archive stores:
 
 1. the text itself (`chunk.content`);
-2. its keywords with counts (`chunk_ngram`: `ford` 1, `repaired` 1, `march` 1, ...);
-3. its embedding (`chunk.embedding`);
-4. where it came from: chunk number, character range, and PDF page.
+2. its embedding (`chunk.embedding`);
+3. where it came from: chunk number, character range, and PDF page.
 
-You later ask "when did the car break down?". BM25 finds nothing for `car`,
-because the chunk says `Ford`; the embedding recognises that a Ford is a car
-and that "gearbox failed" is a breakdown, so the chunk is recalled by meaning.
-A second question, "Ford March", is answered by BM25 alone. The two rankings are
-merged (reciprocal-rank fusion), so a passage that scores well in both rises to
-the top.
+You later ask "when did the car break down?". The embedding recognises that a
+Ford is a car and that "gearbox failed" is a breakdown, so the chunk is among the
+passages recalled by meaning. BM25 then scores those recalled passages on the
+words of the query; it finds nothing for `car` here, because the chunk says
+`Ford`, so the chunk is ranked by meaning alone. A second question, "Ford
+March", recalls the same chunk by meaning too, and now BM25 also scores it high
+because it holds both words. The two orders are merged (reciprocal-rank
+fusion), so a passage that scores well in both rises to the top.
 
 ```text
 file / memory / summary / chat message
         |  extract text, normalize
         v
-   chunker  -->  overlapping chunks  (chunk table)
-        |                |
-        |                +--> keywords with counts  (chunk_ngram)   --> BM25
-        |                +--> embedding vector      (chunk.embedding) --> vector recall
+   chunker  -->  overlapping chunks  (chunk table: text + embedding)
+        |
+        |  at question time
         v
-   (files only, optional) short model-written context per chunk
+   query embedding --> exact cosine recall of 128 candidates
+                           |
+                           +--> in-memory BM25 over those candidates --> RRF
+
+   (files only, optional) short model-written context stored with each chunk
 ```
 
 ## From file to text: extraction
@@ -106,7 +114,7 @@ summarizing -> ready` (or `failed`) in `file_ingest_job`. Pasted text,
 Markdown edits, copies, memories, and summaries are indexed inside the request
 instead. All of them write through one path, `IndexerService`
 (`backend/app/module/knowledge/service/indexer_service.py`), so there is exactly
-one chunking, keyword, and embedding pipeline.
+one chunking and embedding pipeline.
 
 A file whose text produces more chunks than `max_chunks_per_file` (default
 4,000, `TooManyChunksError`) is refused.
@@ -183,8 +191,8 @@ the old chunks. A copy of a file is rebuilt the same way, from stored chunks.
 
 **What this is.** One table holds every searchable passage, whatever it came
 from. Source metadata stays in the owning table and is joined by
-`(source_kind, source_id)`. One inverted index, one vector column, and one
-result format serve all sources
+`(source_kind, source_id)`. One vector column and one result format serve
+all sources
 (`backend/app/module/knowledge/model/chunk_model.py`).
 
 `source_kind` values:
@@ -206,7 +214,7 @@ Main columns:
 | `source_kind`, `source_id`, `chunk_index` | The source and the chunk's 1-based number within it. |
 | `content` | The chunk text as stored. Never changed by contextual retrieval. |
 | `context` | Optional model-written context (file chunks only, enforced by a check constraint). |
-| `char_count`, `token_count` | Length of `content`; `token_count` is the BM25 document length (the number of index terms of the keyword representation, context included). |
+| `char_count`, `token_count` | Length of `content`; `token_count` is the number of index terms of the text (context included); it is kept as metadata and no longer used for ranking, because BM25 lengths are measured on the candidate text at query time. |
 | `char_start`, `char_end` | Half-open character range of the chunk in its text (both `NULL` or both set). |
 | `page_start`, `page_end` | Inclusive 1-based page range (both `NULL` or both set, `page_start <= page_end`). |
 | `embedding` | pgvector `vector` (float32), the embedding of record; `NULL` means pending. |
@@ -219,16 +227,16 @@ Main columns:
 A partial unique index allows one current row per `(user_id, source_kind,
 source_id, chunk_index)`.
 
-**`chunk_ngram`** is the keyword index: one row per unique term in a chunk
-(`chunk_id`, `user_id`, `gram`, `term_frequency`), cascade-deleted with its
-chunk, with a covering index on `(user_id, gram)` so BM25 reads are index-only.
-Terms come from `backend/app/shared/text/ngram.py`: text is normalized with
-NFKC, lower-cased, and punctuation becomes whitespace; then overlapping CJK
+**Query-time terms.** There is no stored keyword index: the former
+`chunk_ngram` inverted table was dropped by migration `f3a8c1e6b2d9`. BM25 terms
+are produced when a search runs, by `backend/app/shared/text/ngram.py`, for the
+query and for the candidate text alike: text is normalized with NFKC,
+lower-cased, and punctuation becomes whitespace; then overlapping CJK
 **bigrams** (two adjacent characters, so a Chinese word is found without a word
 segmenter) and **Latin words** (lower-case letters and digits, one letter long
-only if it is a digit) are indexed. For example `咖啡館` becomes `咖啡` and `啡館`.
+only if it is a digit) become terms. For example `咖啡館` becomes `咖啡` and `啡館`.
 The signed-hashing embedder additionally uses Latin trigrams of words with five
-or more letters; they are not stored in `chunk_ngram`.
+or more letters; they are never BM25 terms.
 
 ## Character ranges and verbatim reads
 
@@ -317,9 +325,9 @@ How it works:
 3. The context is stored in `chunk.context`. `chunk.content` never changes, so
    display, citations, `read_file`, and grep all see the original text.
 4. The **composed text** is `context + "\n\n" + content`
-   (`compose_contextual_text`). The embedding, the `chunk_ngram` terms, and
-   `token_count` (the BM25 length) are all built from it, so both vector and
-   keyword search can match a word that appears only in the context. The
+   (`compose_contextual_text`). The embedding and `token_count` are built from it,
+   and the search scores BM25 over it too, so both the meaning recall and the
+   keyword score can match a word that appears only in the context. The
    embedding backfill and an embedding reindex use the same composed text.
 5. Calls use bounded concurrency shared by the whole worker, with exponential
    backoff. If no auxiliary model is assigned, the chat allowance is spent, the
@@ -344,20 +352,30 @@ five times its own length in input tokens. This trade-off is intentional.
 passages with similar meaning have a high cosine similarity (the angle between
 their vectors is small).
 
-**Which embedder.** `APSOR_EMBEDDING_PROVIDER` is `hashing` (default), `openai`
-(any OpenAI-compatible endpoint), or `none`; the Settings page can store the
-choice in the database instead.
+**An embedding model is required.** Search recalls by meaning first, so a
+deployment needs a working embedder. Choose one of two ways:
 
-- The default **signed feature-hashing** embedder is deterministic and offline,
-  384-dimensional, and needs no key. Each token (CJK bigram, Latin word, Latin
-  trigram) is hashed with BLAKE2b into one of 384 buckets, one digest bit gives
-  the sign, and the vector is L2-normalized. It is lexical, not semantic:
-  `car` and `automobile` are different tokens.
-- A hosted model such as `text-embedding-3-small` (1,536 dimensions) adds
-  semantic recall. After changing the model, run **Re-embed library** in
-  Settings (`POST /api/v1/settings/providers/embedding/reindex`); until then
-  vector search skips rows of the old dimension while text search still finds
-  them.
+- **The built-in local model.** The opt-in `docker-compose.local-embedding.yml`
+  override runs `bekko-embedding-v1-a8m` (384 dimensions) on the CPU with
+  OpenVINO as an OpenAI-compatible `embedding` service on the Compose network;
+  it needs no key and no external service (see
+  [Configuration](./configuration.md)).
+- **An external OpenAI-compatible embedding API**, such as
+  `text-embedding-3-small` (1,536 dimensions), configured in Settings ->
+  Providers -> Embedding or with the `APSOR_EMBEDDING_*` environment variables.
+
+`APSOR_EMBEDDING_PROVIDER` is `hashing` (code default), `openai` (any
+OpenAI-compatible endpoint, including the local model), or `none`; the Settings
+page can store the choice in the database instead. The **signed
+feature-hashing** embedder is deterministic, offline, 384-dimensional, and needs
+no key: each token (CJK bigram, Latin word, Latin trigram) is hashed with BLAKE2b
+into one of 384 buckets, one digest bit gives the sign, and the vector is
+L2-normalized. It is lexical, not semantic (`car` and `automobile` are different
+tokens), so it is only a weak default and **not recommended**; with `none`, or
+whenever no query vector can be made, search returns nothing. After changing the
+model, run **Re-embed library** in Settings
+(`POST /api/v1/settings/providers/embedding/reindex`); until then rows of the old
+dimension are not scored, so they are not searchable.
 
 **Storage.** `chunk.embedding` is a pgvector `vector` (float32) without a fixed
 dimension, so rows of different dimensions can coexist during a model change;
@@ -368,10 +386,12 @@ never writes it.
 
 **Pending embeddings.** An embedding failure never loses a passage. When the
 provider is out of credits, rejects the key, is unreachable, or the account's
-allowance is spent, every ingestion path still stores the text and keywords and
-leaves `embedding IS NULL` (pending); keyword search finds it at once. The
+allowance is spent, every ingestion path still stores the text and leaves
+`embedding IS NULL` (pending). A pending chunk is **not searchable** until the
 worker's `EmbeddingBackfill` loop (`APSOR_EMBEDDING_BACKFILL_ENABLED`, on by
-default) fills pending vectors in:
+default) embeds it; each backfill that embeds chunks bumps the account's search
+cache version, so the passage shows up in the next search. The loop fills
+pending vectors in:
 
 - Provider failures (billing, quota, authentication, rate limits, outages) open a
   circuit breaker with exponential backoff from 30 seconds up to 30 minutes and
@@ -382,7 +402,7 @@ default) fills pending vectors in:
   it or the period resets.
 - A passage the provider rejects as input (HTTP 400, 413, or 422) is retried
   alone and counted in `embedding_failures`; after 5 failures it stays
-  keyword-only.
+  pending and is never searchable until its text or the provider changes.
 
 Embedding batches during ingestion hold 16 chunks, with bounded concurrency and
 a small retry. A durable job fails only when a provider refresh would switch
@@ -398,8 +418,7 @@ or below 256 characters is one window
 (`backend/app/shared/retrieval.py`,
 `backend/app/module/agent/domain/history_domain.py`). They are stored as
 `chunk` rows with `source_kind = 'history'` and `source_id` = the immutable
-`agent_entry` id, and they get the same keyword index and embeddings as
-everything else. The raw text is stored with no XML tags; the id envelope is
+`agent_entry` id, and they get embeddings like everything else. The raw text is stored with no XML tags; the id envelope is
 added only when results are shown to the model.
 
 The worker's history indexer discovers new `pi.user`, `pi.assistant`, and
@@ -413,19 +432,21 @@ marks its windows non-current, so they leave the lane.
 
 **What this is.** A search takes a query of 1 to 200 characters and returns the
 best passages from files, memories, and summaries, plus (separately) the best
-past conversation windows. It combines the keyword ranking and the meaning
-ranking, then merges them.
+past conversation windows. It is **vector first**: it recalls candidates by
+meaning, scores the keywords of only those candidates, then merges the two
+orders.
 
 ```mermaid
 flowchart LR
-  Q[query] --> T[terms: CJK bigrams, Latin words]
-  Q --> E[query embedding]
-  T --> B[BM25 over chunk_ngram]
-  E --> V[vector recall: halfvec shortlist, exact rescoring]
-  B --> S[per-kind selection]
-  V --> S
-  S --> R[reciprocal-rank fusion]
-  R --> H[hydrate file / memory / summary]
+  Q[query] --> E[query embedding]
+  Q --> T[terms: CJK bigrams, Latin words]
+  E --> V[exact cosine recall: top 128 candidates]
+  V --> B[in-memory BM25 over the candidates]
+  T --> B
+  V --> R[reciprocal-rank fusion]
+  B --> R
+  R --> S[per-kind selection]
+  S --> H[hydrate file / memory / summary]
   E --> HV[history lane: top 128 windows]
   T --> HV
   HV --> HR[BM25 + RRF, top 15]
@@ -436,34 +457,47 @@ flowchart LR
 
 1. **Cache check.** The key is owner-scoped and includes the account's index
    version, the query, `result_number`, `include_history`, and the file limit.
-   Any file, memory, summary, or folder change bumps the version, so an old
-   result can never be served after a change. Namespace `search_v2`; the TTL is
+   Any file, memory, summary, or folder change bumps the version, and so does an
+   embedding backfill that makes pending chunks searchable, so an old result can
+   never be served after a change. Namespace `search_v3`; the TTL is
    `cache_ttl_seconds` (default 120). A cached payload that no longer validates
    counts as a miss.
 2. **Terms.** The query is normalized like indexed text and cut into unique CJK
    bigrams and Latin words.
-3. **BM25.** Candidates are the chunks that contain any query term, taken in
-   order of summed term frequency, limited to `search_candidate_limit` (default
-   200). They are then scored with BM25 (`k1 = 1.2`, `b = 0.75`) using the
-   account's own corpus statistics (document frequency, average length). A
-   query such as `ford march` naturally favours chunks with both terms. If
-   nothing matches and the query has CJK terms, a second pass retries with
-   single characters (the unigram fallback).
-4. **Vector recall.** The query is embedded once (a spent embedding allowance
-   or a provider failure skips this step, and BM25 results are still returned).
-   Recall must score strictly above a similarity floor of 0.12. Details below.
-5. **Per-kind selection.** From each ranking, the best `result_number` chunks are
-   kept for each source kind (file, memory, summary), so a short summary cannot
-   be crowded out by many file chunks. File chunks use the profile's
+3. **Query vector.** The query is embedded once, for both lanes. If there is no
+   vector (no embedder, a spent embedding allowance, or a provider failure),
+   search returns nothing; there is no keyword-only fallback.
+4. **Vector recall.** An exact cosine scan takes the top
+   `search_candidate_limit` (default 128) current chunks of kind file, memory, or
+   summary for the owner, with no similarity floor, so a weak cosine match that
+   contains the query words can still be rescued by BM25. After the rerank a
+   candidate stays only if it shares a query term or its cosine is above 0.12.
+   Pending chunks (`embedding IS NULL`) are not in the scan. Details below.
+5. **In-memory BM25.** Only the candidates are scored lexically, on the text of
+   `context + content` for file chunks and `content` for the others. The
+   statistics come from the candidate set itself: the number of documents `N`,
+   the average length, and each term's document frequency are counted over the
+   128 candidates, with `k1 = 1.2` and `b = 0.75`. A query such as `ford march`
+   naturally favours candidates with both terms. If no candidate matches and the
+   query has CJK terms, a second pass retries with single characters (the
+   unigram fallback).
+6. **Reciprocal-rank fusion (RRF).** The vector order and the order of the
+   candidates with a positive BM25 score (ties keep the vector order) are merged:
+   each chunk gets `1 / (60 + rank)` from each order it appears in and the parts
+   are added. A candidate with no text match keeps only its vector part, and one
+   found by both beats one found by only one. Fusion uses ranks, not raw scores,
+   because BM25 and cosine scores are on different scales.
+7. **Per-kind selection.** From the fused order, the best `result_number` chunks
+   are kept for each source kind (file, memory, summary), so a short summary
+   cannot be crowded out by many file chunks. File chunks use the profile's
    `file_search_top_k` instead (up to 30 per search; the agent may pass its own
    `result_number` from 1 to 30).
-6. **Reciprocal-rank fusion (RRF).** Each chunk gets `1 / (60 + rank)` from each
-   ranking it appears in and the two parts are added. A chunk found by both
-   keywords and meaning beats one found by only one. Fusion uses ranks, not raw
-   scores, because BM25 and cosine scores are on different scales.
-7. **Deduplicate and hydrate.** Chunks are de-duplicated by id, kept per kind up
-   to the limit, and joined with their file, memory, or summary row. Each result
-   says whether it matched by `text`, `vector`, or both.
+8. **Deduplicate and hydrate.** Chunks are de-duplicated by id and joined with
+   their file, memory, or summary row. Each result's `matched_by` is
+   `["vector"]` when only the meaning recall found it and `["text", "vector"]`
+   when the keywords matched too. The search statistics report
+   `vector_candidates` (the candidates recalled) and `text_candidates` (the
+   candidates with a positive BM25 score).
 
 ### Vector recall without an approximate index
 
@@ -494,8 +528,10 @@ query for which no safe approximation exists is scored exactly everywhere. At a
 much larger corpus an approximate index or hosted vector store would trade
 exactness for speed; the embedder boundary would stay the same.
 
-The vector scan runs concurrently with BM25 on short-lived sessions that carry
-the same owner and role, so row-level security applies to every lane.
+The archive recall and the history recall run concurrently, each on its own
+short-lived session that carries the same owner and role, so row-level security
+applies to every lane; when no lanes are available they run one after the other
+on the request session.
 
 ### The separate history lane
 
@@ -503,18 +539,41 @@ Conversation history does not compete with archive passages. For the same query:
 
 1. Cosine recall takes the top `HISTORY_VECTOR_RECALL_LIMIT = 128` history
    windows (same exact scan, restricted to `source_kind = 'history'`).
-2. BM25 scores every recalled window against history-wide statistics.
+2. BM25 scores those windows in memory, with statistics taken from the 128
+   recalled windows.
 3. RRF fuses the two orders (constant 60) and keeps the top
    `HISTORY_RESULT_LIMIT = 15`. A window must either have a positive BM25 score
    or a cosine similarity of at least 0.4, and a vector-only window must hold at
    least 8 characters of text, so an unrelated query does not fill 15 slots with
    short fragments such as "OK".
-4. With no vector lane (embeddings off or failed), the lane falls back to
-   BM25-only.
+4. With no query vector, the lane returns nothing, like the archive lane.
 
 History results are returned alongside the archive results (`history_results`)
 and are always included, regardless of the archive-history switch. Each carries
 the stable `agent_entry` id, which the agent expands with `history_message`.
+
+### Design rationale
+
+Earlier versions stored an inverted keyword index (`chunk_ngram`) next to the
+vectors and ran BM25 over the whole corpus. In practice that table was usually
+the largest object in the database (the inverted rows, their covering index, and
+the primary key), and it had to be written and kept in step with every chunk. The
+current design keeps only text and embeddings and computes BM25 on the few
+recalled candidates.
+
+The change was judged on 200 real queries, graded by a language model, and
+scored by nDCG@10. Vector top-128 plus in-memory BM25 plus RRF stayed within
+noise of the stored-table hybrid:
+
+| Embedder | Stored BM25 table (hybrid) | Vector top-128 + in-memory BM25 + RRF | Difference (95% CI) |
+|---|---|---|---|
+| Local `bekko-embedding-v1-a8m` | 60.7 | 59.2 | -1.4 ([-4.5, +1.6]) |
+| OpenAI `text-embedding-3-small` | 63.7 | 62.0 | -1.7 ([-3.7, +0.4]) |
+
+Pure vector order without the BM25 rerank was clearly worse (5.7 to 15 points
+lower), which is why the in-memory BM25 stays. The trade-off is that a passage
+the meaning recall misses cannot be rescued by an exact keyword hit, and that an
+embedding model became a requirement.
 
 ## What search never sees
 
@@ -527,15 +586,16 @@ row-level security) and by visibility:
   and chunks of deleted files or conversations are excluded unless the caller
   asks for superseded versions (`include_history` / the agent's
   `include_superseded`); even then, staged rows stay hidden.
-- **Other accounts**: one account's chunks, n-grams, and vectors are never in
+- **Other accounts**: one account's chunks and vectors are never in
   another account's query. The documented read-only file sharing does not extend
   to retrieval tables, so shared files are not searchable by recipients.
 - **Agent and story memories**: archive search lists only `file`, `memory`, and
   `summary` kinds, so `agent_memory` and `story_memory` chunks never appear
   there; the agent reads them through its own `scope = "self"` lookups, filtered
   in SQL before any limit.
-- **Mismatched vectors**: rows whose dimension differs from the active embedder
-  do not score in vector recall (text search still finds them).
+- **Pending and mismatched vectors**: chunks without an embedding, and rows whose
+  dimension differs from the active embedder, are not recalled, so they are not
+  searchable until the backfill or **Re-embed library** gives them a vector.
 
 ## How the agent reads files
 
@@ -565,18 +625,19 @@ citation stays `[file:id#chunk]`.
 
 ## Glossary
 
-- **Chunk**: one overlapping passage of text with its own keywords and embedding.
+- **Chunk**: one overlapping passage of text with its own embedding.
 - **Overlap**: the tail of one chunk repeated at the start of the next.
 - **Embedding / vector**: a list of numbers representing meaning; compared by
   cosine similarity.
 - **BM25**: a keyword scoring formula that favours rare matching terms and
-  normalizes for passage length.
+  normalizes for passage length; here it is computed in memory over the recalled
+  candidates only.
 - **Bigram**: two adjacent characters, used as a term for Chinese, Japanese, and
   Korean text.
 - **RRF (reciprocal-rank fusion)**: merging rankings by summing `1 / (k + rank)`.
 - **pgvector / halfvec**: the PostgreSQL extension that stores vectors; `halfvec`
   is its 16-bit float type.
 - **Staged row**: a chunk written by a rebuild but not yet swapped in.
-- **Pending embedding**: a chunk stored with text and keywords but no vector yet.
+- **Pending embedding**: a chunk stored with its text but no vector yet; it is not searchable until the backfill embeds it.
 - **RLS**: PostgreSQL row-level security, which restricts each query to the
   signed-in account's rows.

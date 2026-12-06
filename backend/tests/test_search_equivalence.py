@@ -1,9 +1,9 @@
 """The optimised hybrid search returns exactly what the original path returned.
 
-The oracle is ``ReferenceChunkRepository``, the pre-optimisation BM25 and
-cosine queries kept verbatim, driven serially. The optimised path uses the
-pgvector halfvec shortlist, the merged BM25 round trips, and concurrent lanes
-on extra ``user_session`` scopes. Results must match bit for bit: same ids, order,
+The oracle is ``ReferenceChunkRepository``, the pre-optimisation cosine query
+kept verbatim, driven serially. The optimised path uses the pgvector halfvec
+shortlist and concurrent lanes on extra ``user_session`` scopes; both paths
+share the in-memory BM25 rerank. Results must match bit for bit: same ids, order,
 scores, and content. Cross-account tests prove that concurrent lanes stay
 inside their own owner's RLS context.
 """
@@ -27,7 +27,7 @@ from app.module.knowledge.repository.file_repository import FileRepository
 from app.module.knowledge.repository.memory_repository import MemoryRepository
 from app.module.knowledge.repository.summary_repository import SummaryRepository
 from app.module.knowledge.service.search_service import SearchService
-from app.shared.text.ngram import term_frequencies
+from app.shared.text.ngram import count_terms
 from tests.conftest import UserClient
 from tests.helpers import create_memory, create_text
 from tests.reference_retrieval import ReferenceChunkRepository
@@ -97,37 +97,23 @@ def _seed_history(owner_engine: Engine, user_id: int, prefix: str, dimension: in
     ]
     with owner_engine.begin() as connection:
         for index, content in enumerate(windows):
-            frequencies = term_frequencies(content)
-            chunk_id = connection.execute(
+            connection.execute(
                 text(
                     "INSERT INTO chunk (user_id, source_kind, source_id, chunk_index, content, "
                     "char_count, token_count, embedding, embedding_model, is_current, "
                     "created_at, updated_at) VALUES (:user_id, 'history', :source_id, 1, "
                     ":content, :chars, :tokens, CAST(:embedding AS vector), 'hash', true, "
-                    "now(), now()) RETURNING id"
+                    "now(), now())"
                 ),
                 {
                     "user_id": user_id,
                     "source_id": 900_000 + user_id * 100 + index,
                     "content": content,
                     "chars": len(content),
-                    "tokens": sum(frequencies.values()),
+                    "tokens": count_terms(content),
                     "embedding": json.dumps(embedder._embed_one(content)),
                 },
-            ).scalar_one()
-            for gram, frequency in frequencies.items():
-                connection.execute(
-                    text(
-                        "INSERT INTO chunk_ngram (chunk_id, user_id, gram, term_frequency) "
-                        "VALUES (:chunk_id, :user_id, :gram, :frequency)"
-                    ),
-                    {
-                        "chunk_id": chunk_id,
-                        "user_id": user_id,
-                        "gram": gram,
-                        "frequency": frequency,
-                    },
-                )
+            )
 
 
 def _scale_embedding(connection: Any, chunk_id: int, factor: float) -> None:
@@ -296,7 +282,7 @@ def _two_seeded_accounts(
     # plan between the oracle and the optimised run. (Vector recall scans in
     # ``id`` order, so its tie order does not depend on the plan.)
     with owner_engine.begin() as connection:
-        connection.execute(text("ANALYZE chunk, chunk_ngram, file, memory, memory_summary"))
+        connection.execute(text("ANALYZE chunk, file, memory, memory_summary"))
     return alice, bob
 
 
@@ -366,21 +352,6 @@ def test_repository_lanes_match_the_reference(
                             source_kinds=kinds,
                         )
                         assert actual == expected, (query, kinds, history)
-                        terms = query.lower().split()
-                        text_options: dict[str, Any] = {
-                            "candidate_limit": limit,
-                            "include_history": history,
-                            "source_kinds": kinds,
-                        }
-                        assert await optimised.text_candidates(
-                            terms, **text_options
-                        ) == await reference.text_candidates(terms, **text_options)
-                        ids = [candidate.chunk_id for candidate in expected]
-                        assert await optimised.bm25_for_chunk_ids(
-                            ids, terms, include_history=history, source_kinds=kinds
-                        ) == await reference.bm25_for_chunk_ids(
-                            ids, terms, include_history=history, source_kinds=kinds
-                        )
                         checked += len(expected)
         return checked
 

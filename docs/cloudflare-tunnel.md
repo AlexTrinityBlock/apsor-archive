@@ -198,8 +198,13 @@ curl -fsS https://archive.example.com/api/v1/health
 Expected shape:
 
 ```json
-{"status":"ok","version":"0.1.0","database":"ok","cache":"ok","ai":"configured","embedding_provider":"hashing"}
+{"status":"ok","version":"0.1.0","database":"ok","cache":"ok","ai":"configured","embedding_provider":"openai"}
 ```
+
+`embedding_provider` names the configured embedding backend (here an
+OpenAI-compatible endpoint, such as the built-in local model). Search needs a
+real embedding provider; `hashing` is only the weak offline default and means
+no embedding is configured yet.
 
 Then open `https://archive.example.com` and complete the root setup screen on a
 fresh database. The cookie is configured with `APSOR_COOKIE_SECURE=true`; use

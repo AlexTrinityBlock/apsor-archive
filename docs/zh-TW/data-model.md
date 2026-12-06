@@ -32,18 +32,17 @@
 - 一筆 `file` 資料列（版本、路徑、大小、雜湊與儲存金鑰），
 - 在 worker 讀取並建立索引期間，一筆 `file_ingest_job` 資料列，
 - 約 40 筆 `chunk` 資料列（可搜尋的片段，各自帶有向量嵌入），
-- 許多筆 `chunk_ngram` 資料列（關鍵字搜尋用的詞索引），
 - 一筆 `file_thumbnail` 資料列（小預覽圖）。
 
 這一切都標有你的 `user_id`，因此其他帳號完全看不到。
 
-**資料表如何分組。** 57 張應用程式資料表分成十組，即下方的編號章節。第 58 張資料表 `alembic_version` 屬於遷移工具。
+**資料表如何分組。** 56 張應用程式資料表分成十組，即下方的編號章節。第 57 張資料表 `alembic_version` 屬於遷移工具。
 
 | # | 群組 | 資料表 |
 |---|------|--------|
 | 1 | 身分與設定 | `app_user`、`user_session`、`user_profile_card`、`frequently_used_prompt`、`librarian_access` |
 | 2 | 檔案庫的檔案與資料夾 | `file`、`folder`、`file_thumbnail` |
-| 3 | 檢索索引 | `chunk`、`chunk_ngram` |
+| 3 | 檢索索引 | `chunk` |
 | 4 | 記憶與摘要 | `memory`、`memory_summary` |
 | 5 | 匯入與維護工作 | `file_ingest_job`、`file_index_rebuild_job` |
 | 6 | 紙簍、分享與清理 | `trash_entry`、`file_share`、`storage_cleanup_run`、`storage_cleanup_notice`、`storage_cleanup_tombstone` |
@@ -63,7 +62,6 @@
    |              |                         |
    +----> chunk <-+----- 對話歷史視窗 ------+   （唯一的檢索資料表，
             |                                     依 source_kind 多型）
-        chunk_ngram
 
  全域設定（所有人可讀，僅 root 可寫）：供應商、限制值、
  提示詞區段、夥伴世界內容、MCP 區域網路允許清單。
@@ -88,7 +86,7 @@
 
 每個資料列都有 `user_id bigint NOT NULL`（唯一例外是下文的故事記憶）。名為 `<table>_owner` 的政策只在 `user_id` 等於交易的 `app.user_id` 時才允許 `ALL` 指令，`USING` 與 `WITH CHECK` 子句皆然，因此帳號既看不到、也無法替別人建立資料列。
 
-父子資料列以**複合 `(id, user_id)` 外鍵**連結。例如 `chunk_ngram` 指向 `(chunk.id, chunk.user_id)`，而 `file.supersedes_file_id` 搭配 `user_id` 指向 `file(id, user_id)`。由於擁有者是鍵的一部分，即使不依賴 RLS，資料列也無法參照屬於其他帳號的父資料列。因此每個父資料表都宣告唯一約束，例如 `uq_file_id_user_id`。只該清除連結的刪除行為使用 PostgreSQL 的欄位清單語法，例如 `ON DELETE SET NULL (supersedes_file_id)`，所以擁有者欄位永遠不會被設為空值。
+父子資料列以**複合 `(id, user_id)` 外鍵**連結。例如 `chunk.rebuild_job_id` 搭配 `user_id` 指向 `file_index_rebuild_job(id, user_id)`，而 `file.supersedes_file_id` 搭配 `user_id` 指向 `file(id, user_id)`。由於擁有者是鍵的一部分，即使不依賴 RLS，資料列也無法參照屬於其他帳號的父資料列。因此每個父資料表都宣告唯一約束，例如 `uq_file_id_user_id`。只該清除連結的刪除行為使用 PostgreSQL 的欄位清單語法，例如 `ON DELETE SET NULL (supersedes_file_id)`，所以擁有者欄位永遠不會被設為空值。
 
 帳號永遠不會被刪除，只會停用（`app_user.disabled_at`），而 `user_id` 外鍵大多是 `ON DELETE RESTRICT`，以保持使用者名稱與擁有關係穩定。
 
@@ -106,7 +104,7 @@
 
 ### 共用的故事記憶資料列（`user_id IS NULL`）
 
-圖書館員有一份所有帳號都能讀的共用故事。這些資料列放在同樣的 `memory`、`chunk` 與 `chunk_ngram` 資料表中，但**沒有擁有者**：`user_id IS NULL`。檢查約束把這兩項事實綁在一起（`memory.story_global`：`(subject = 'story') = (user_id IS NULL)`，`chunk` 對 `source_kind = 'story_memory'` 也有相同規則）。額外的政策（`memory_story_read`、`chunk_story_read`、`chunk_ngram_story_read`）讓任何已登入帳號只能 `SELECT` 無擁有者的資料列，而 `*_story_root_write` 只讓 root 寫入。擁有者政策仍涵蓋其他一切，所以帳號自己的資料列不會變成無擁有者，一般帳號也永遠無法寫入故事資料列。
+圖書館員有一份所有帳號都能讀的共用故事。這些資料列放在同樣的 `memory` 與 `chunk` 資料表中，但**沒有擁有者**：`user_id IS NULL`。檢查約束把這兩項事實綁在一起（`memory.story_global`：`(subject = 'story') = (user_id IS NULL)`，`chunk` 對 `source_kind = 'story_memory'` 也有相同規則）。額外的政策（`memory_story_read`、`chunk_story_read`）讓任何已登入帳號只能 `SELECT` 無擁有者的資料列，而 `*_story_root_write` 只讓 root 寫入。擁有者政策仍涵蓋其他一切，所以帳號自己的資料列不會變成無擁有者，一般帳號也永遠無法寫入故事資料列。
 
 ### 唯讀檔案分享（`file_share` 與收件者範圍）
 
@@ -229,13 +227,13 @@ folder（樹狀，parent_id）         file（每個版本一列）
 
 ## 3. 檢索索引
 
-*系統如何找到正確的片段：一張文字片段資料表、一個詞索引。*
+*系統如何找到正確的片段：一張文字片段資料表，每個片段都帶一個向量。*
 
-**片段（chunk）** 是從來源切出的短篇文字（一份 30 頁的 PDF 大約變成 40 個片段），並連同**向量嵌入**（以一串數字捕捉其語意）一起儲存，用於相似度搜尋。**BM25** 是經典的關鍵字排序公式；`chunk_ngram` 資料表就是它需要的詞索引。搜尋會結合兩者。運作機制請見[系統架構](./architecture.md)。
+**片段（chunk）** 是從來源切出的短篇文字（一份 30 頁的 PDF 大約變成 40 個片段），並連同**向量嵌入**（以一串數字捕捉其語意）一起儲存，用於相似度搜尋。**BM25** 是經典的關鍵字排序公式；它不會被儲存起來：搜尋先以向量取出最接近的片段，再只對這些候選片段在記憶體中計算 BM25，並融合兩種排序。運作機制請見[系統架構](./architecture.md)。
 
 ```text
 file ------------\
-memory ----------+--> chunk (source_kind, source_id, chunk_index) --> chunk_ngram
+memory ----------+--> chunk (source_kind, source_id, chunk_index)
 memory_summary --/        ^
 agent_entry（對話歷史）---+     無擁有者資料列（user_id NULL）= 故事記憶
 ```
@@ -246,20 +244,14 @@ agent_entry（對話歷史）---+     無擁有者資料列（user_id NULL）= �
 - **存取：** 僅擁有者；無擁有者的 `story_memory` 資料列可由每個已登入帳號讀取，僅 root 可寫。
 - **重要欄位：**
   - `source_kind`：`file`、`memory`、`summary`、`history`（過去的對話訊息；`source_id` 是不可變的 `agent_entry` id，內容是一個 256 字元視窗）、`agent_memory` 或 `story_memory`。檔案庫搜尋會列出自己的類型並過濾擁有者，所以代理人自己的資料池不會洩漏到檔案庫結果中。
-  - `chunk_index`（至少 1）、`content`（絕不改寫）、`context`（僅限檔案片段：模型撰寫的簡短說明，把這個片段放進其文件脈絡；嵌入與 n-gram 由 context 加 content 建立）、`char_count`、`token_count`（BM25 文件長度）。
+  - `chunk_index`（至少 1）、`content`（絕不改寫）、`context`（僅限檔案片段：模型撰寫的簡短說明，把這個片段放進其文件脈絡；嵌入與索引詞項由 context 加 content 建立）、`char_count`、`token_count`（索引詞項數；不再是 BM25 統計值，因為 BM25 是在記憶體中對向量候選片段計算）。
   - `char_start` 與 `char_end`：片段涵蓋的檔案正規化文字的半開區間，用於逐字讀取。在記錄範圍功能之前寫入的片段兩者皆為 NULL；回填作業（`chunk_range_backfill`）會補上。
   - `page_start` 與 `page_end`：從 1 起算的頁碼範圍（PDF 頁、投影片或 DOCX 頁），或兩者皆為 NULL。
   - `embedding`（pgvector `vector`，float32，未指定維度，因為更換供應商可能留下多種大小的資料列）、`embedding_half`（由 `trg_chunk_embedding_halfvec` 觸發器維護的 `halfvec` 副本，只用於篩出候選；每個入圍的資料列都會在 `embedding` 上精確計分；應用程式從不寫入）、`embedding_model`、`embedding_failures`（僅計單一片段的失敗；低於重試上限而 embedding 為 NULL 的仍視為待處理）。
   - `is_current`（舊版本的片段為非目前）、`rebuild_job_id`（僅在檔案索引重建暫存此資料列期間設定）。
 - **不變式：** 在目前的資料列中，`(user_id, source_kind, source_id, chunk_index)` 唯一；`context` 只能出現在檔案片段；`(source_kind = 'story_memory') = (user_id IS NULL)`；重建暫存的資料列必須是非目前的檔案片段。刻意不使用近似（ANN）向量索引；召回是精確的。
-- **連結：** `rebuild_job_id`（連同 `user_id`）指向 `file_index_rebuild_job`（`CASCADE`）；是 `chunk_ngram` 的父表。
-
-### `chunk_ngram`
-
-- **用途：** BM25 背後的倒排索引：片段中每個不重複的 gram（文字的短子字串）一列。
-- **存取：** 與 `chunk` 相同：僅擁有者，無擁有者的故事 gram 可由所有已登入帳號讀取、由 root 寫入。
-- **欄位：** `(chunk_id, gram)` 主鍵、`user_id`（僅故事片段的 gram 為 NULL）、`term_frequency`。
-- **連結：** `(chunk_id, user_id)` 指向 `chunk`，另有單純的 `chunk_id` 外鍵，兩者皆 `ON DELETE CASCADE`（第二個負責故事資料列的 NULL 擁有者）。`(user_id, gram)` 上的覆蓋索引讓 BM25 統計成為僅索引掃描。
+- **連結：** `rebuild_job_id`（連同 `user_id`）指向 `file_index_rebuild_job`（`CASCADE`）。
+- **索引：** `ix_chunk_user_current_kind_cover` 用於計算擁有者目前的 chunk 數量。先前的 `chunk_ngram` 倒排資料表（BM25 詞頻）已由遷移 `f3a8c1e6b2d9` 移除；其降級會重建一張空表。
 
 ---
 
@@ -666,7 +658,7 @@ provider_error_notice：營運中斷紀錄
 ## 詞彙表
 
 - **Alembic：** 為資料庫結構變更做版本管理並套用的工具。
-- **BM25：** 關鍵字排序公式；`chunk_ngram` 是它的索引。
+- **BM25：** 關鍵字排序公式，在一次搜尋中對向量候選片段於記憶體內計算；不儲存任何東西。
 - **片段（chunk）：** 從檔案、記憶、摘要或對話訊息切出的簡短可搜尋段落。
 - **複合外鍵：** 以兩個欄位建立的連結，這裡是 `(id, user_id)`，使跨帳號的參照成為不可能。
 - **嵌入（embedding）：** 捕捉文字語意的一串數字，用於相似度搜尋（以 pgvector 儲存）。

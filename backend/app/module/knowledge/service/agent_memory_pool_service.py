@@ -5,9 +5,11 @@ tools, and the librarian's involuntary recall). The pool is the account's own
 ``subject = 'agent'`` memories plus the global ``subject = 'story'`` memories
 of the account's ``story_locale``; the person's archive is never part of it.
 
-Ranking fuses a lexical lane and a vector lane by reciprocal rank; both lanes
-apply the pool predicate in SQL before their limit
-(:mod:`app.module.knowledge.repository.agent_memory_search_repository`).
+Ranking is vector-first: cosine recall picks ``POOL_RECALL_LIMIT`` memories with
+the pool predicate applied in SQL before the limit
+(:mod:`app.module.knowledge.repository.agent_memory_search_repository`), BM25 is
+computed in memory over those candidates, and reciprocal rank fusion combines
+the two orders.
 Writes go through the same :class:`MemoryService` the person's memories use,
 bound to the ``agent`` subject; story memories are read-only there.
 """
@@ -15,6 +17,10 @@ bound to the ``agent`` subject; story memories are read-only there.
 import logging
 from dataclasses import dataclass
 
+from app.module.knowledge.domain.candidate_bm25_domain import (
+    candidate_bm25_with_fallback,
+    fuse_vector_and_text,
+)
 from app.module.knowledge.exception.domain_error import EmbeddingProviderError
 from app.module.knowledge.protocol.agent_memory_protocol import (
     AgentMemorySearchRepositoryProtocol,
@@ -24,12 +30,14 @@ from app.module.knowledge.protocol.embedder_protocol import EmbedderProtocol
 from app.module.knowledge.protocol.embedding_quota_protocol import EmbeddingQuotaProtocol
 from app.module.knowledge.schema.memory_schema import MemoryReadSchema, MemorySchema
 from app.module.knowledge.service.memory_service import MemoryService
-from app.shared.text.ngram import fallback_unigrams, unique_query_terms
+from app.shared.text.ngram import unique_query_terms
 
 logger = logging.getLogger(__name__)
 
 POOL_RRF_K = 60
 POOL_LANE_LIMIT = 50
+# Cosine candidates reranked by in-memory BM25.
+POOL_RECALL_LIMIT = 128
 # Without a semantic floor every vector is "related"; the archive uses the same
 # floor for its own vector lane.
 POOL_MIN_SIMILARITY = 0.12
@@ -106,30 +114,41 @@ class AgentMemoryPoolService:
         limit: int,
         exclude: frozenset[int] = frozenset(),
     ) -> list[ScoredMemory]:
-        """Return the best matches of the pool for ``query`` (lexical + vector)."""
+        """Return the best matches of the pool for ``query`` (vector-first, BM25 rerank).
+
+        A candidate must have a positive BM25 score or clear
+        ``POOL_MIN_SIMILARITY``. Without a query vector nothing is found.
+        """
         cleaned = " ".join(query.split())[:QUERY_MAX_CHARS]
         if not cleaned or limit <= 0:
             return []
-        lane_limit = max(POOL_LANE_LIMIT, limit + len(exclude))
-        terms = unique_query_terms(cleaned)
-        text_hits = await self.search_repository.text_hits(terms, limit=lane_limit)
-        if not text_hits:
-            unigrams = fallback_unigrams(terms)
-            if unigrams and unigrams != terms:
-                text_hits = await self.search_repository.text_hits(unigrams, limit=lane_limit)
-        vector_hits: list[PoolHit] = []
         embedding = await self._embed(cleaned)
-        if embedding is not None:
-            vector_hits = await self.search_repository.vector_hits(
-                embedding,
-                limit=lane_limit,
-                min_similarity=POOL_MIN_SIMILARITY,
-            )
-        fused: dict[int, float] = {}
-        for lane in (text_hits, vector_hits):
-            for rank, hit in enumerate(lane, start=1):
-                fused[hit.memory_id] = fused.get(hit.memory_id, 0.0) + 1.0 / (POOL_RRF_K + rank)
-        ranked = sorted(fused.items(), key=lambda item: (-item[1], item[0]))
+        if embedding is None:
+            return []
+        hits = await self.search_repository.vector_hits(
+            embedding,
+            limit=max(POOL_RECALL_LIMIT, limit + len(exclude)),
+            min_similarity=-1.0,
+        )
+        best: dict[int, PoolHit] = {}
+        for hit in hits:
+            if hit.memory_id not in best:
+                best[hit.memory_id] = hit
+        order = list(best)
+        text_scores, _terms = candidate_bm25_with_fallback(
+            {memory_id: best[memory_id].text for memory_id in order},
+            unique_query_terms(cleaned),
+        )
+        fused = fuse_vector_and_text(order, text_scores, k=POOL_RRF_K)
+        ranked = sorted(
+            (
+                (memory_id, score)
+                for memory_id, score in fused.items()
+                if text_scores.get(memory_id, 0.0) > 0
+                or best[memory_id].score >= POOL_MIN_SIMILARITY
+            ),
+            key=lambda item: (-item[1], item[0]),
+        )
         return await self._hydrate(ranked, limit, exclude)
 
     async def similar(

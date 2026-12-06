@@ -166,7 +166,7 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 领取最旧的排队任务：已
 
 ### 4.6 嵌入补齐
 
-*做什么。* 嵌入供应商宕机、额度用尽、拒绝密钥，或账号额度已花完时，摄取仍会成功：分块保留文本与 n-gram，`embedding` 为 NULL（仍可用关键字找到）。这个循环在供应商与账号允许时立刻补上这些待处理分块的向量，让东西不会悄悄丢失。*节奏。* 每批 32 个；有进展时连续处理，空闲或断路器打开时休眠 30 秒。*失败处理*（`backend/app/module/knowledge/domain/embedding_backfill_domain.py`）：系统性错误（账务、配额、认证、速率限制、宕机、网络）会打开**全局断路器**，以指数退避 30 秒、60 秒、120 秒……最长 30 分钟，且绝不计入任何一行的失败次数。归咎于文本本身的错误（HTTP 400、413、422）会逐个分块重试，并累计在 `chunk.embedding_failures`；累计到 5 次就不再重试。嵌入供应商配置变更时，或 root 点击重试时（`POST /system/embedding-backfill/retry`；提示通过 Valkey 传递，所以 API 能通知 worker），断路器会立刻关闭。循环会在 Valkey 发布一条小型状态记录（TTL 24 小时），供 `GET /system/embedding-backfill` 使用。带上下文的分块以与摄取时相同的组合文本嵌入。重建用的暂存行会被排除。*RLS。* 维护会话只返回所有者 id（无所有者的故事记忆分块算作多一位“所有者”，在 root 系统会话内处理）；分块的读写在各所有者的会话内，以短的、各自提交的批次进行。*崩溃。* `embedding IS NULL` 就是待办清单。关闭开关：`APSOR_EMBEDDING_BACKFILL_ENABLED`。
+*做什么。* 嵌入供应商宕机、额度用尽、拒绝密钥，或账号额度已花完时，摄取仍会成功：分块保留文本，`embedding` 为 NULL。由于检索以向量优先，待处理的分块在这个循环嵌入它之前无法被搜索；循环会在提供商与账号允许时立刻补上向量，让东西不会悄悄丢失。*节奏。* 每批 32 个；有进展时连续处理，空闲或断路器打开时休眠 30 秒。*失败处理*（`backend/app/module/knowledge/domain/embedding_backfill_domain.py`）：系统性错误（账务、配额、认证、速率限制、宕机、网络）会打开**全局断路器**，以指数退避 30 秒、60 秒、120 秒……最长 30 分钟，且绝不计入任何一行的失败次数。归咎于文本本身的错误（HTTP 400、413、422）会逐个分块重试，并累计在 `chunk.embedding_failures`；累计到 5 次就不再重试。嵌入供应商配置变更时，或 root 点击重试时（`POST /system/embedding-backfill/retry`；提示通过 Valkey 传递，所以 API 能通知 worker），断路器会立刻关闭。循环会在 Valkey 发布一条小型状态记录（TTL 24 小时），供 `GET /system/embedding-backfill` 使用。带上下文的分块以与摄取时相同的组合文本嵌入。重建用的暂存行会被排除。*RLS。* 维护会话只返回所有者 id（无所有者的故事记忆分块算作多一位“所有者”，在 root 系统会话内处理）；分块的读写在各所有者的会话内，以短的、各自提交的批次进行。*崩溃。* `embedding IS NULL` 就是待办清单。关闭开关：`APSOR_EMBEDDING_BACKFILL_ENABLED`。
 
 ### 4.7 文件索引重建 worker
 
@@ -242,7 +242,7 @@ SVG 文件是 XML，原则上可以引用其他文件或运行脚本，渲染器
 
 供应商（聊天、视觉、嵌入）是别人的服务器，会以很无聊的方式出问题：额度用完、速率限制、宕机、密钥错误。设计原则是：**供应商的问题只会延迟聪明的部分，绝不会丢失文件。**
 
-- **嵌入。** 嵌入失败会让分块保留文本与 n-gram，向量为 NULL；文件是 `ready`，可用关键字搜索。嵌入补齐（4.6）之后再补上向量。唯一会让严格 worker 任务失败的嵌入错误，是任务途中嵌入模型或维度被更换（`EmbeddingConfigurationChangedError`），因为那会让分块混在一起。
+- **嵌入。** 嵌入失败会让分块保留文本，向量为 NULL；文件是 `ready`，但其分块要等嵌入补齐（4.6）补上向量后才能被搜索。唯一会让严格 worker 任务失败的嵌入错误，是任务途中嵌入模型或维度被更换（`EmbeddingConfigurationChangedError`），因为那会让分块混在一起。
 - **上下文检索。** 若没有辅助模型、额度已用尽、供应商在有限次重试后仍持续失败，或文件的分块数超过 `APSOR_CONTEXTUAL_RETRIEVAL_MAX_CHUNKS`（2,000），分块就在没有上下文的情况下建立索引。它绝不会让任务失败。
 - **给运维者的通知。** 整条供应商链都失败时，`ProviderErrorNoticeService`（`backend/app/module/knowledge/service/provider_error_notice_service.py`）会在自己的短系统会话内，把一行经过清理的数据写入 `provider_error_notice`，所以调用方绝不占用连接。通知在未解决且 15 分钟内看到的情况下，以 `(capability, operation, error_code)` 去重；凭证与授权头会被脱敏；这个表绝不存储提示词、文档或档案馆内容。root 在系统通知面板看得到它们，并可从那里重试嵌入补齐。
 - **聊天端点**在超时、传输错误、非 2xx 响应或格式错误的响应发生于任何流式输出之前时，会切换到各自显式指定的备用端点（见 [系统架构](./architecture.md)）。

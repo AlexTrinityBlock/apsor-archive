@@ -79,9 +79,6 @@ class _RecordingChunkRepository:
         self.chunks.append(chunk)
         return chunk
 
-    async def add_ngrams(self, chunk_id: int, frequencies: dict[str, int]) -> None:
-        del chunk_id, frequencies
-
 
 def _drafts(count: int) -> list[ChunkDraft]:
     return [
