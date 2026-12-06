@@ -141,18 +141,23 @@ Apsor Archive 是为家庭或小型团队打造的私人记忆之家。你放入
 
 ### 我需要嵌入模型吗
 
-需要。搜索以向量优先，因此每个分块都需要嵌入，没有查询向量的搜索不会返回任何结果。你可以从两种方式中择一。
+需要。搜索以向量优先，因此每个分块都需要嵌入，没有查询向量的搜索不会返回任何结果。Compose 已经为你运行了一个。
 
-**内置的本地模型。** 可选的 Compose 覆盖文件会在 CPU 上运行 `bekko-embedding-v1-a8m`（384 维），不需要密钥，也不需要外部服务。请把它加入 `.env` 的 `COMPOSE_FILE`：
+**默认：内置的小型模型。** `docker-compose.yml` 会运行一个 `embedding` 服务，使用 `blink-multilingual-64M`
+（MIT 许可、256 维、约 235 MiB 内存）。它不需要密钥、不开放主机端口，镜像构建后也不需要联网，
+所以运行 `docker compose up -d --build` 就够了。
+
+**更强的本地模型。** 把 a8m 覆盖文件加入 `.env` 的 `COMPOSE_FILE`，即可换成 `bekko-embedding-v1-a8m`
+（384 维、用 OpenVINO 在 CPU 上运行、约 550–750 MB 内存、重新嵌入时每秒约 25 个分块）：
 
 ```bash
-COMPOSE_FILE=docker-compose.yml:docker-compose.local-embedding.yml
+COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml
 docker compose up -d --build
 ```
 
-细节与家庭网络下的搭配方式请见[配置](./configuration.md)。
-
-**外部的 OpenAI 兼容嵌入 API。** 在设置 -> 供应商 -> 嵌入中配置，或使用 `APSOR_EMBEDDING_*` 环境变量：
+**外部的 OpenAI 兼容嵌入 API。** 把 `docker-compose.embedding-external.yml` 加入 `COMPOSE_FILE`，
+即可停止本地服务并移除它的默认值，然后在设置 -> 供应商注册表 -> 嵌入中配置该 API（推荐；密钥会加密存储），
+或写在以只读方式挂载的 `.secrets/openai.env`。根目录 `.env` 中的 `APSOR_EMBEDDING_*` 不会传进容器。
 
 ```bash
 mkdir -p .secrets
@@ -167,6 +172,9 @@ chmod 755 .secrets
 sudo chgrp 10001 .secrets/openai.env
 chmod 640 .secrets/openai.env
 ```
+
+在配置好 API 之前，搜索不会有任何结果，上传的文件也会等待嵌入。在设置页选择的供应商始终优先于 Compose 默认值。
+详情见[配置](./configuration.md#选择嵌入模型)。
 
 更换嵌入模型之后，请打开设置并运行 **重新嵌入文件库**（或调用 `POST /api/v1/settings/providers/embedding/reindex`），让现有分块获得新维度的向量。在那之前，这些分块无法被搜索到。
 
