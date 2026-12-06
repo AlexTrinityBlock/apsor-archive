@@ -3,9 +3,9 @@ import { describe, expect, test } from "bun:test";
 
 import { parseSseFrame, readSseStream, type SseFrame } from "./sse";
 
-function streamOf(chunks: readonly string[]): ReadableStream<Uint8Array> {
+function streamOf(chunks: readonly string[]): ReadableStream<Uint8Array<ArrayBuffer>> {
   const encoder = new TextEncoder();
-  return new ReadableStream<Uint8Array>({
+  return new ReadableStream<Uint8Array<ArrayBuffer>>({
     start(controller) {
       for (const chunk of chunks) {
         controller.enqueue(encoder.encode(chunk));
@@ -56,7 +56,7 @@ describe("readSseStream", () => {
   test("rejects with the body's error, such as an abort", async () => {
     const abort = new DOMException("The operation was aborted.", "AbortError");
     const encoder = new TextEncoder();
-    const body = new ReadableStream<Uint8Array>({
+    const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
       start(controller) {
         controller.enqueue(encoder.encode("data: first\n\n"));
       },

@@ -48,7 +48,7 @@ export function parseSseFrame(raw: string): SseFrame | null {
  * the body; the error flows through the pipe and rejects the pending read.
  */
 export async function readSseStream(
-  body: ReadableStream<Uint8Array>,
+  body: ReadableStream<BufferSource>,
   onFrame: (frame: SseFrame) => void,
 ): Promise<void> {
   const reader = body
