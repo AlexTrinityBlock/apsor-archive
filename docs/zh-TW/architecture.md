@@ -148,7 +148,7 @@ Apsor Archive 是為家庭或小型團隊打造的私人記憶之家。你放入
 所以執行 `docker compose up -d --build` 就夠了。
 
 **較強的本機模型。** 把 a8m 覆寫檔加入 `.env` 的 `COMPOSE_FILE`，即可換成 `bekko-embedding-v1-a8m`
-（384 維、以官方 sentence-transformers 函式庫的 OpenVINO CPU 後端執行、約 1 GiB 記憶體、重新嵌入時每秒約 10 個分塊）：
+（384 維、以官方 sentence-transformers 函式庫的 OpenVINO CPU 後端執行、閒置約 1 GiB 記憶體、處理長分塊後峰值約 2.5 GiB、重新嵌入時每秒約 10 個分塊）：
 
 ```bash
 COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml

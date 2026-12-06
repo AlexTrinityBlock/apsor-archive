@@ -254,7 +254,8 @@ build, so `docker compose up -d --build` is enough.
 **Stronger local model.** Add the a8m override to `COMPOSE_FILE` in `.env` to
 swap in `bekko-embedding-v1-a8m` (384 dimensions, run with the official
 sentence-transformers library on its OpenVINO CPU backend, about 1 GiB of
-memory, about 10 chunks per second when re-embedding):
+memory idle and about 2.5 GiB peak after long chunks, about 10 chunks per second
+when re-embedding):
 
 ```bash
 COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml

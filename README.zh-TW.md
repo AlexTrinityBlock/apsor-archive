@@ -113,7 +113,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 - **更強的本機模型。**在 `.env` 設定
   `COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml`
   （在家使用時再加上 `docker-compose.local.yml`），然後執行 `docker compose up -d --build`。
-  它使用約 1 GiB 記憶體（很長的分塊最多約 2.2 GiB），在我們的 200 筆查詢測試中 nDCG@10 高約 4 分。
+  它使用約 1 GiB 記憶體（處理長分塊後峰值約 2.5 GiB），在我們的 200 筆查詢測試中 nDCG@10 高約 4 分。
 - **外部 API。**在 `COMPOSE_FILE` 加入 `docker-compose.embedding-external.yml` 以關閉本機模型，
   再以 root 身分在**設定 → 供應商登錄 → 嵌入**加入任何相容 OpenAI 的嵌入 API
   （或寫在 `.secrets/openai.env`）。

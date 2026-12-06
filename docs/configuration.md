@@ -137,8 +137,8 @@ internet after the image is built. Compose gives the API and the worker
 `APSOR_EMBEDDING_DIMENSION=256`. There is nothing to configure: run
 `docker compose up -d --build`.
 
-**Stronger local model: bekko-embedding-v1-a8m.** If you can spare 1-2 GiB of
-memory and slower indexing, swap the service for
+**Stronger local model: bekko-embedding-v1-a8m.** If you can spare about 2.5 GiB
+of memory and slower indexing, swap the service for
 [bekko-embedding-v1-a8m](https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m)
 (MIT license, 384 dimensions). The image runs it exactly as the model card's CPU
 example shows, with the official
@@ -146,8 +146,9 @@ example shows, with the official
 (`SentenceTransformer(..., backend="openvino")`, then
 `model.encode(..., normalize_embeddings=True)`) and CPU-only PyTorch; its
 dependencies are a hash-pinned uv lock (`docker/embedding/a8m/uv.lock`) that
-`make audit` checks. It reads each text up to the model's full 8192-token
-window.
+`make audit` checks. pip-audit cannot look up the CPU-only PyTorch wheels, so
+`make audit` also audits the same torch and torchvision versions from PyPI. It
+reads each text up to the model's full 8192-token window.
 
 1. In `.env`, add the override file to `COMPOSE_FILE` (keep any file you
    already use, separated by `:`):
@@ -164,10 +165,10 @@ window.
    remove it (see the precedence note below). Then run **Re-embed library**
    once.
 
-It uses about 1 GiB of memory, up to about 2.2 GiB while it embeds one very
-long chunk (capped at 3 GiB), and re-embeds about 10 chunks per second. It
-encodes one text at a time, so its memory stays bounded however long a chunk
-is. It also answers only inside the Compose network, needs no key, and sends
+It uses about 1 GiB of memory when idle and about 2.5 GiB at its peak once it
+has embedded long chunks, staying near that afterwards, within its 3 GiB limit;
+it re-embeds about 10 chunks per second. It encodes one text at a time, so its
+memory is bounded by one 8192-token window. It also answers only inside the Compose network, needs no key, and sends
 nothing to the internet.
 
 Earlier versions of this image cut every text at 512 tokens. Chunks within 512
@@ -222,7 +223,7 @@ What to expect on a 6-core home server:
 
 | | Default (blink) | a8m local model | External API |
 |---|---|---|---|
-| Memory | about 550 MiB, capped at 1 GiB | about 1 GiB (up to 2.2 GiB), capped at 3 GiB | none extra |
+| Memory | about 550 MiB, capped at 1 GiB | about 1 GiB idle, about 2.5 GiB peak after long chunks, capped at 3 GiB | none extra |
 | Dimensions | 256 | 384 | set by the model |
 | Indexing | thousands of chunks per second | about 10 chunks per second | limited by the provider |
 | Cost and privacy | free, nothing leaves your machine | free, nothing leaves your machine | paid, passages go to the provider |

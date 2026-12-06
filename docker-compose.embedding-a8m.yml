@@ -14,8 +14,9 @@ services:
     build:
       context: ./docker/embedding
       dockerfile: Dockerfile.a8m
-    # Measured: about 1 GiB idle and during batches of ordinary chunks; about
-    # 2.2 GiB peak while one text fills the model's 8192-token window.
+    # Measured: about 0.8-1 GiB idle; about 2.5 GiB peak once a text fills the
+    # model's 8192-token window (one or four in a request), staying near that
+    # afterwards.
     mem_limit: 3g
 
   api:

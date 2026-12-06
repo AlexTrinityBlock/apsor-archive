@@ -17,7 +17,7 @@
 # verification texts.
 #
 # uv.lock pins every package with hashes; the image installs it with
-# `uv sync --frozen --no-dev`, `make audit` audits it, and Dependabot updates it.
+# `uv sync --locked --no-dev`, `make audit` audits it, and Dependabot updates it.
 [project]
 name = "apsor-embedding-a8m"
 version = "0.1.0"

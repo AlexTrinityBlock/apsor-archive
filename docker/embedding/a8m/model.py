@@ -59,7 +59,7 @@ def encode(texts: list[str]) -> tuple[list[list[float]], int]:
         # A batch is padded to its longest text, and the model's window is
         # 8192 tokens, so a batch of long chunks can need many GiB (four
         # 8192-token texts did not fit in 5 GiB). One text at a time bounds
-        # memory to one full window (about 2.2 GiB peak). Vectors match the
+        # memory to one full window (about 2.5 GiB peak). Vectors match the
         # default to within 2e-7; short texts encode about 3x slower than at 32.
         batch_size=1,
     )

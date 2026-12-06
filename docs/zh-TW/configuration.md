@@ -115,14 +115,14 @@ Compose 會替 API 與 worker 設定 `APSOR_EMBEDDING_PROVIDER=openai`、
 `APSOR_EMBEDDING_MODEL=blink-multilingual-64M` 與 `APSOR_EMBEDDING_DIMENSION=256`。
 不需要任何設定：執行 `docker compose up -d --build` 即可。
 
-**較強的本機模型：bekko-embedding-v1-a8m。**如果你能多給 1–2 GiB 記憶體，並接受較慢的建立索引速度，
+**較強的本機模型：bekko-embedding-v1-a8m。**如果你能多給約 2.5 GiB 記憶體，並接受較慢的建立索引速度，
 可以把服務換成
 [bekko-embedding-v1-a8m](https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m)
 （MIT 授權、384 維）。映像檔完全依照模型卡的 CPU 範例執行它：使用官方
 [sentence-transformers](https://www.sbert.net/) 函式庫的 OpenVINO 後端
 （`SentenceTransformer(..., backend="openvino")`，再呼叫
 `model.encode(..., normalize_embeddings=True)`），搭配僅限 CPU 的 PyTorch；相依套件是一份以雜湊固定的 uv
-鎖定檔（`docker/embedding/a8m/uv.lock`），由 `make audit` 檢查。每段文字最多讀到模型完整的 8192 個詞元。
+鎖定檔（`docker/embedding/a8m/uv.lock`），由 `make audit` 檢查。pip-audit 查不到僅限 CPU 的 PyTorch 套件，所以 `make audit` 也會檢查 PyPI 上相同版本的 torch 與 torchvision。每段文字最多讀到模型完整的 8192 個詞元。
 
 1. 在 `.env` 的 `COMPOSE_FILE` 加入這個覆寫檔（原本已在用的檔案要保留，以 `:` 分隔）：
 
@@ -136,8 +136,8 @@ Compose 會替 API 與 worker 設定 `APSOR_EMBEDDING_PROVIDER=openai`、
 3. 如果 **設定 → 供應商登錄 → 嵌入** 裡有使用中的供應商，請把它移除（見下方的優先順序說明）。
    然後執行一次 **重新嵌入檔案庫**。
 
-它使用約 1 GiB 記憶體，嵌入一個很長的分塊時最多約 2.2 GiB（上限 3 GiB），重新嵌入時每秒約 10 個分塊。
-它一次只編碼一段文字，所以不論分塊多長，記憶體用量都有上限。它同樣只在 Compose 網路內回應，
+它閒置時使用約 1 GiB 記憶體，嵌入過長分塊後峰值約 2.5 GiB，之後會維持在這個水準附近，仍在 3 GiB 上限之內；
+重新嵌入時每秒約 10 個分塊。它一次只編碼一段文字，所以記憶體用量以一個 8192 詞元的長度為上限。它同樣只在 Compose 網路內回應，
 不需要金鑰，也不會把任何資料送上網路。
 
 這個映像檔的舊版本會把每段文字截在 512 個詞元。512 個詞元以內的分塊，向量與之前相同；
@@ -183,7 +183,7 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-external.yml
 
 | | 預設（blink） | a8m 本機模型 | 外部 API |
 |---|---|---|---|
-| 記憶體 | 約 550 MiB，上限 1 GiB | 約 1 GiB（最多 2.2 GiB），上限 3 GiB | 不需額外記憶體 |
+| 記憶體 | 約 550 MiB，上限 1 GiB | 閒置約 1 GiB，處理長分塊後峰值約 2.5 GiB，上限 3 GiB | 不需額外記憶體 |
 | 維度 | 256 | 384 | 由模型決定 |
 | 建立索引 | 每秒數千個分塊 | 每秒約 10 個分塊 | 受供應商限制 |
 | 費用與隱私 | 免費，資料不會離開你的機器 | 免費，資料不會離開你的機器 | 付費，段落會送給供應商 |
