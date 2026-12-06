@@ -21,9 +21,9 @@ DeepSeek-V4-Pro-0813 file has the identical 128,000-entry BPE vocabulary and
 merges and differs only in the names of a few reserved special tokens, so one
 file counts text identically for every current ``deepseek-*`` model.
 
-A request is rendered to text the way DeepSeek-V4.1's published encoding
-frames a conversation (``encoding/README.md`` in the same repository): the BOS
-token, then each message in order behind its turn token, ``<｜System｜>`` (also
+A request is rendered to text that approximates how DeepSeek-V4.1's published
+encoding frames a conversation (``encoding/README.md`` in the same
+repository): the BOS token, then each message in order behind its turn token, ``<｜System｜>`` (also
 mid-conversation), ``<｜User｜>``, or ``<｜Assistant｜>``, each assistant turn
 closed by the EOS token. Tool definitions, tool calls, and tool results are
 counted as their JSON and text; the provider's own tool framing adds a few
@@ -147,9 +147,6 @@ def _tool_calls_text(raw_calls: object) -> list[str]:
 def message_text(message: dict[str, Any]) -> str:
     """Return everything a provider reads from one OpenAI-shaped message."""
     parts: list[str] = []
-    reasoning = message.get("reasoning_content")
-    if isinstance(reasoning, str) and reasoning:
-        parts.append(reasoning)
     text = _content_text(message.get("content"))
     if text:
         parts.append(text)

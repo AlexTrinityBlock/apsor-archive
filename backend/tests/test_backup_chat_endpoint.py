@@ -336,6 +336,35 @@ def test_streamed_chat_primary_failure_switches_before_output(
     assert calls.count(BACKUP_HOST) == 1
 
 
+def test_chat_result_names_the_endpoint_and_model_that_answered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A backup switch is recorded, so its usage is never a baseline for the primary."""
+    primary_down = {"value": False}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.host == PRIMARY_HOST and primary_down["value"]:
+            return _primary_failure("500")(request)
+        return _ok_completion("served-model-name")
+
+    _install(monkeypatch, handler)
+    messages = [{"role": "user", "content": "hi"}]
+
+    served = asyncio.run(_chain().complete_chat(messages, [], model="primary-model"))
+    assert (served.endpoint, served.endpoint_model) == (
+        "primary_primary:row=1:deepseek",
+        "primary-model",
+    )
+
+    primary_down["value"] = True
+    switched = asyncio.run(_chain().complete_chat(messages, [], model="primary-model"))
+    # The backup is asked for its own configured model.
+    assert (switched.endpoint, switched.endpoint_model) == (
+        "primary_backup:row=2:deepseek",
+        "backup-model",
+    )
+
+
 def test_truncated_tool_call_stream_switches_to_backup(monkeypatch: pytest.MonkeyPatch) -> None:
     truncated = (
         'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",'

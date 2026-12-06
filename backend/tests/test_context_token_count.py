@@ -4,7 +4,8 @@ The measure is the provider-reported baseline of the newest completed call plus
 only the content appended since, counted with the endpoint's official counter
 (the Anthropic token counting endpoint through the SDK, or DeepSeek's published
 tokenizer through ``tokenizers``), and the character estimate wherever there is
-no counter or the counter fails. Nothing here opens a socket or downloads a
+no counter or the counter fails. A baseline is used only when the endpoint and
+model about to answer served it. Nothing here opens a socket or downloads a
 file: Anthropic runs over ``httpx2.MockTransport`` and the DeepSeek tokenizer is
 a tiny ``tokenizer.json`` built in the test.
 """
@@ -42,10 +43,17 @@ from app.module.agent.domain.compaction_domain import (
     estimate_provider_context_tokens,
 )
 from app.module.agent.domain.context_count_domain import (
+    SERVED_BY_KEY,
+    AnsweringEndpoint,
+    ContextCountPlan,
     context_count_plan,
     reported_input_tokens,
 )
+from app.module.agent.domain.image_tokens_domain import estimate_image_tokens
+from app.module.agent.domain.tool_image_domain import TOOL_IMAGE_DATA_KEY, ToolImageRef
+from app.module.agent.protocol.chat_generator_protocol import ContextTokenCounterProtocol
 from app.module.agent.service.context_token_meter import (
+    SOURCE_BASELINE,
     SOURCE_BASELINE_ESTIMATE,
     SOURCE_BASELINE_OFFICIAL,
     SOURCE_ESTIMATE,
@@ -56,6 +64,8 @@ from app.module.agent.service.context_token_meter import (
 from tests.anthropic_transport import install_anthropic_transport
 
 RATIO = 3.0
+PRIMARY = AnsweringEndpoint(endpoint="primary_primary:row=7:anthropic", model="claude-haiku-5-5")
+BACKUP = AnsweringEndpoint(endpoint="primary_backup:row=8:deepseek", model="deepseek-flash")
 
 
 def _system() -> TranscriptEntry:
@@ -80,14 +90,17 @@ def _system() -> TranscriptEntry:
                         "parameters": {"type": "object", "properties": {}},
                     },
                 }
-            ]
+            ],
         },
     )
 
 
-def _user(entry_id: int, text: str) -> TranscriptEntry:
+def _user(entry_id: int, text: str, data: dict[str, Any] | None = None) -> TranscriptEntry:
     return TranscriptEntry(
-        id=entry_id, kind=KIND_USER, messages=({"role": "user", "content": text},)
+        id=entry_id,
+        kind=KIND_USER,
+        messages=({"role": "user", "content": text},),
+        data=data or {},
     )
 
 
@@ -98,6 +111,7 @@ def _assistant(
     usage: dict[str, int] | None = None,
     tool_call: bool = False,
     data: dict[str, Any] | None = None,
+    served_by: AnsweringEndpoint | None = PRIMARY,
 ) -> TranscriptEntry:
     message: dict[str, Any] = {"role": "assistant", "content": text}
     if tool_call:
@@ -111,21 +125,25 @@ def _assistant(
     payload: dict[str, Any] = dict(data or {})
     if usage is not None:
         payload["usage"] = usage
-    return TranscriptEntry(
-        id=entry_id, kind=KIND_ASSISTANT, messages=(message,), data=payload
-    )
+    if served_by is not None:
+        payload[SERVED_BY_KEY] = served_by.to_data()
+    return TranscriptEntry(id=entry_id, kind=KIND_ASSISTANT, messages=(message,), data=payload)
 
 
-def _tool_result(entry_id: int, text: str) -> TranscriptEntry:
+def _tool_result(
+    entry_id: int, text: str, data: dict[str, Any] | None = None
+) -> TranscriptEntry:
     return TranscriptEntry(
         id=entry_id,
         kind=KIND_TOOL_RESULT,
         messages=({"role": "tool", "tool_call_id": "call_1", "content": text},),
-        data={"tool": "search_knowledge", "status": "ok"},
+        data={"tool": "search_knowledge", "status": "ok", **(data or {})},
     )
 
 
-def _with_baseline() -> list[TranscriptEntry]:
+def _with_baseline(
+    *, served_by: AnsweringEndpoint | None = PRIMARY, prompt_tokens: int = 4_321
+) -> list[TranscriptEntry]:
     return [
         _system(),
         _user(2, "Find the copperkettle receipt. " + "background " * 200),
@@ -133,7 +151,8 @@ def _with_baseline() -> list[TranscriptEntry]:
             3,
             "Searching.",
             tool_call=True,
-            usage={"prompt_tokens": 4_321, "completion_tokens": 12},
+            usage={"prompt_tokens": prompt_tokens, "completion_tokens": 12},
+            served_by=served_by,
         ),
         _tool_result(4, "receipt dated 2021-06-03"),
     ]
@@ -141,6 +160,9 @@ def _with_baseline() -> list[TranscriptEntry]:
 
 class _Counter:
     """A fake official counter that records what it was asked to count."""
+
+    configured = True
+    model_name = "claude-haiku-5-5"
 
     def __init__(
         self,
@@ -178,15 +200,34 @@ class _Counter:
 
 def _measure(
     entries: list[TranscriptEntry],
-    counter: object,
+    counter: ContextTokenCounterProtocol | None,
     meter: ContextTokenMeter | None = None,
     *,
-    model: str = "claude-haiku-5-5",
+    answering: AnsweringEndpoint = PRIMARY,
+    use_baseline: bool = True,
 ) -> ContextMeasure:
     return asyncio.run(
         (meter or ContextTokenMeter()).measure(
-            entries, counter=counter, model=model, chars_per_token=RATIO
+            entries,
+            counter=counter,
+            answering=answering,
+            chars_per_token=RATIO,
+            use_baseline=use_baseline,
         )
+    )
+
+
+def _plan(
+    entries: list[TranscriptEntry], answering: AnsweringEndpoint = PRIMARY
+) -> ContextCountPlan:
+    return context_count_plan(entries, answering=answering)
+
+
+def _whole_estimate(entries: list[TranscriptEntry]) -> int:
+    plan = _plan(entries)
+    return (
+        estimate_provider_context_tokens(plan.context, chars_per_token=RATIO)
+        + plan.context_image_tokens
     )
 
 
@@ -209,14 +250,12 @@ def test_reported_input_tokens_includes_anthropic_cache_buckets() -> None:
 
 
 def test_plan_splits_at_the_newest_reported_call() -> None:
-    plan = context_count_plan(_with_baseline())
+    plan = _plan(_with_baseline())
 
     assert plan.baseline_tokens == 4_321
-    assert plan.baseline_entry_id == 3
     # The delta is the reply itself and the tool result that followed it.
     assert [message["role"] for message in plan.appended] == ["assistant", "tool"]
-    assert plan.context.messages[plan.baseline_message_count :] == plan.appended
-    assert plan.baseline_message_count == 1
+    assert plan.context.messages[1:] == plan.appended
 
 
 def test_plan_skips_failed_replies_and_has_no_baseline_without_usage() -> None:
@@ -226,10 +265,49 @@ def test_plan_skips_failed_replies_and_has_no_baseline_without_usage() -> None:
         _assistant(3, "", usage={"prompt_tokens": 50}, data={"error": "provider_error"}),
         _user(4, "again"),
     ]
-    plan = context_count_plan(entries)
+    plan = _plan(entries)
 
     assert plan.baseline_tokens is None
     assert plan.appended == []
+
+
+@pytest.mark.parametrize(
+    ("served_by", "answering"),
+    [
+        # A backup endpoint answered the last call; the primary answers next.
+        (BACKUP, PRIMARY),
+        # The primary answered; after a backup switch the backup answers next.
+        (PRIMARY, BACKUP),
+        # Escalation: the same endpoint row with a higher-tier model.
+        (PRIMARY, AnsweringEndpoint(endpoint=PRIMARY.endpoint, model="claude-sonnet-5-5")),
+        # Reassignment to another endpoint row with the same model.
+        (PRIMARY, AnsweringEndpoint(endpoint="primary_primary:row=9:x", model=PRIMARY.model)),
+        # A reply recorded before endpoints were named.
+        (None, PRIMARY),
+    ],
+)
+def test_baseline_only_from_the_same_endpoint_and_model(
+    served_by: AnsweringEndpoint | None, answering: AnsweringEndpoint
+) -> None:
+    entries = _with_baseline(served_by=served_by)
+
+    assert _plan(entries, answering).baseline_tokens is None
+    counter = _Counter(whole=900)
+    measure = _measure(entries, counter, answering=answering)
+    # No baseline: the whole request is counted.
+    assert measure.source == SOURCE_OFFICIAL
+    assert measure.tokens == 900
+    assert counter.appended_calls == []
+
+
+def test_older_matching_reply_is_not_a_baseline_after_a_switch() -> None:
+    """Only the newest completed call can be the baseline."""
+    entries = [
+        *_with_baseline(),
+        _assistant(5, "Found it.", usage={"prompt_tokens": 5_000}, served_by=BACKUP),
+    ]
+
+    assert _plan(entries).baseline_tokens is None
 
 
 # --- the meter --------------------------------------------------------------------
@@ -241,7 +319,6 @@ def test_baseline_plus_official_delta() -> None:
 
     assert measure.tokens == 4_321 + 17
     assert measure.source == SOURCE_BASELINE_OFFICIAL
-    assert measure.baseline_message_count == 1
     # Only the appended messages were counted, never the whole request.
     assert counter.whole_calls == []
     assert [message["role"] for message in counter.appended_calls[0]] == ["assistant", "tool"]
@@ -261,48 +338,156 @@ def test_no_baseline_counts_the_whole_request_officially() -> None:
     assert [tool["function"]["name"] for tool in tools] == ["search_knowledge"]
 
 
-def test_counter_failure_falls_back_to_the_estimate_and_warns_once(
+def test_counter_failure_is_remembered_for_the_run_and_warns_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     counter = _Counter(error=TimeoutError("slow endpoint secret-detail"))
     meter = ContextTokenMeter()
     entries = _with_baseline()
-    plan = context_count_plan(entries)
+    plan = _plan(entries)
+    fresh = [_system(), _user(2, "hello")]
 
     with caplog.at_level(logging.WARNING):
         first = _measure(entries, counter, meter)
         second = _measure([*entries, _user(5, "and the warranty card")], counter, meter)
+        whole = _measure(fresh, counter, meter)
 
     assert first.tokens == 4_321 + estimate_messages_tokens(plan.appended, chars_per_token=RATIO)
     assert first.source == SOURCE_BASELINE_ESTIMATE
     assert second.source == SOURCE_BASELINE_ESTIMATE
+    # Without a baseline the whole request is estimated instead.
+    assert whole.source == SOURCE_ESTIMATE
+    assert whole.tokens == _whole_estimate(fresh)
+    # After the first failure the counter is not asked again during the run.
+    assert len(counter.appended_calls) == 1
+    assert counter.whole_calls == []
     warnings = [record for record in caplog.records if "token count failed" in record.message]
     assert len(warnings) == 1
     assert "TimeoutError" in warnings[0].message
     assert "secret-detail" not in caplog.text
 
-    # Without a baseline the whole request is estimated instead.
-    fresh = [_system(), _user(2, "hello")]
-    whole = _measure(fresh, counter, meter)
-    assert whole.source == SOURCE_ESTIMATE
-    assert whole.tokens == estimate_provider_context_tokens(
-        context_count_plan(fresh).context, chars_per_token=RATIO
-    )
+    # A new run (a new meter) asks again.
+    _measure(entries, counter)
+    assert len(counter.appended_calls) == 2
+
+
+def test_primary_down_is_not_asked_again_behind_a_backup_chain() -> None:
+    primary = _Counter(error=ConnectionError("down"))
+    backup = _Counter(appended=5)
+    chain = FallbackTextGenerator([("primary", primary), ("backup", backup)])
+    meter = ContextTokenMeter()
+    entries = _with_baseline()
+
+    assert isinstance(chain, ContextTokenCounterProtocol)
+    first = _measure(entries, chain, meter)
+    second = _measure([*entries, _user(5, "and the warranty card")], chain, meter)
+
+    assert first.source == second.source == SOURCE_BASELINE_ESTIMATE
+    # A count never fails over to the backup, and the down primary is asked once.
+    assert len(primary.appended_calls) == 1
+    assert backup.appended_calls == []
 
 
 def test_unknown_provider_keeps_the_estimate_for_the_delta_only() -> None:
     entries = _with_baseline()
-    plan = context_count_plan(entries)
+    plan = _plan(entries)
 
     class _NoCounter:
         pass
 
-    for counter in (_NoCounter(), _Counter(appended=None, whole=None)):
+    assert not isinstance(_NoCounter(), ContextTokenCounterProtocol)
+    for counter in (None, _Counter(appended=None, whole=None)):
         measure = _measure(entries, counter)
         assert measure.source == SOURCE_BASELINE_ESTIMATE
         assert measure.tokens == 4_321 + estimate_messages_tokens(
             plan.appended, chars_per_token=RATIO
         )
+
+
+def test_estimated_delta_is_never_below_the_whole_estimate() -> None:
+    """A gateway reporting only uncached input cannot pull the measure down."""
+    entries = _with_baseline(prompt_tokens=5)
+
+    measure = _measure(entries, None)
+
+    assert measure.source == SOURCE_BASELINE_ESTIMATE
+    assert measure.tokens == _whole_estimate(entries)
+    assert measure.tokens > 5 + estimate_messages_tokens(
+        _plan(entries).appended, chars_per_token=RATIO
+    )
+
+
+def test_official_delta_is_not_floored_by_the_estimate() -> None:
+    """The official providers' reported usage is trusted as it is."""
+    entries = _with_baseline(prompt_tokens=5)
+
+    measure = _measure(entries, _Counter(appended=17))
+
+    assert measure.source == SOURCE_BASELINE_OFFICIAL
+    assert measure.tokens == 5 + 17
+    assert measure.tokens < _whole_estimate(entries)
+
+
+def test_empty_delta_is_the_baseline_alone() -> None:
+    entries = [
+        _system(),
+        _user(2, "hello"),
+        TranscriptEntry(
+            id=3,
+            kind=KIND_ASSISTANT,
+            messages=(),
+            data={"usage": {"prompt_tokens": 600}, SERVED_BY_KEY: PRIMARY.to_data()},
+        ),
+    ]
+    counter = _Counter()
+
+    measure = _measure(entries, counter)
+
+    assert measure.source == SOURCE_BASELINE
+    assert measure.tokens == 600
+    assert counter.appended_calls == []
+    assert counter.whole_calls == []
+
+
+def test_images_referenced_after_the_baseline_are_charged_by_size() -> None:
+    image_ref = ToolImageRef(
+        file_id=9,
+        variant="full",
+        source="original",
+        source_sha256="a" * 64,
+        mime_type="image/png",
+        width=1200,
+        height=800,
+        size_bytes=1000,
+        sha256="b" * 64,
+    ).to_data()
+    entries = [
+        _system(),
+        _user(2, "look", {"attachments": [{"id": 1, "width": 400, "height": 300}]}),
+        _assistant(3, "Reading.", tool_call=True, usage={"prompt_tokens": 4_321}),
+        _tool_result(4, "image", {TOOL_IMAGE_DATA_KEY: image_ref}),
+        _user(5, "and this", {"attachments": [{"id": 2, "width": 640, "height": 480}]}),
+    ]
+    tool_image = estimate_image_tokens(1200, 800)
+    chat_image = estimate_image_tokens(640, 480)
+
+    plan = _plan(entries)
+    measure = _measure(entries, _Counter(appended=17))
+
+    # The image before the baseline is already in the provider's count.
+    assert plan.appended_image_tokens == tool_image + chat_image
+    assert plan.context_image_tokens == estimate_image_tokens(400, 300) + tool_image + chat_image
+    assert measure.tokens == 4_321 + 17 + tool_image + chat_image
+
+
+def test_a_fitted_request_is_counted_whole() -> None:
+    counter = _Counter(whole=900)
+
+    measure = _measure(_with_baseline(), counter, use_baseline=False)
+
+    assert measure.source == SOURCE_OFFICIAL
+    assert measure.tokens == 900
+    assert counter.appended_calls == []
 
 
 def test_same_content_is_counted_once() -> None:
@@ -335,7 +520,7 @@ def test_growth_since_an_earlier_context_is_one_slice_with_one_source() -> None:
 
     estimated = asyncio.run(
         ContextTokenMeter().measure_joined(
-            entries, earlier, counter=object(), model=None, chars_per_token=RATIO
+            entries, earlier, counter=None, model=None, chars_per_token=RATIO
         )
     )
     assert estimated == estimate_messages_tokens(
@@ -367,7 +552,7 @@ def test_anthropic_counts_the_translated_request(monkeypatch: pytest.MonkeyPatch
         return httpx.Response(200, json={"input_tokens": 1_234})
 
     install_anthropic_transport(monkeypatch, handler)
-    plan = context_count_plan(_with_baseline())
+    plan = _plan(_with_baseline())
     messages = [plan.context.system_message, *plan.context.messages]
 
     tokens = asyncio.run(_anthropic().count_input_tokens(messages, plan.context.tools))
@@ -387,6 +572,43 @@ def test_anthropic_counts_the_translated_request(monkeypatch: pytest.MonkeyPatch
     assert "max_tokens" not in body
 
 
+def test_anthropic_whole_count_carries_the_chat_reasoning_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``thinking`` and ``output_config`` are counted exactly as the chat sends them."""
+    bodies: dict[str, dict[str, Any]] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if request.url.path.endswith("/count_tokens"):
+            bodies["count"] = body
+            return httpx.Response(200, json={"input_tokens": 9})
+        bodies["chat"] = body
+        return httpx.Response(
+            200,
+            json={
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": body["model"],
+                "content": [{"type": "text", "text": "ok"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 9, "output_tokens": 1},
+            },
+        )
+
+    install_anthropic_transport(monkeypatch, handler)
+    client = _anthropic(model="claude-opus-5-5", reasoning_effort="high")
+    messages = [{"role": "user", "content": "hi"}]
+
+    asyncio.run(client.count_input_tokens(messages, []))
+    asyncio.run(client.complete_chat(messages, []))
+
+    for field in ("thinking", "output_config"):
+        assert bodies["count"].get(field) == bodies["chat"].get(field)
+    assert bodies["count"]["output_config"] == {"effort": "high"}
+
+
 def test_anthropic_counts_an_appended_slice_as_one_user_turn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -397,7 +619,7 @@ def test_anthropic_counts_an_appended_slice_as_one_user_turn(
         return httpx.Response(200, json={"input_tokens": 21})
 
     install_anthropic_transport(monkeypatch, handler)
-    plan = context_count_plan(_with_baseline())
+    plan = _plan(_with_baseline())
 
     tokens = asyncio.run(_anthropic().count_appended_tokens(plan.appended, model="claude-x"))
 
@@ -493,7 +715,8 @@ def test_deepseek_counts_with_its_tokenizer(tmp_path: Path) -> None:
 
 def test_deepseek_baseline_plus_tokenizer_delta(tmp_path: Path) -> None:
     client = _deepseek(_tiny_tokenizer(tmp_path))
-    measure = _measure(_with_baseline(), client, model="deepseek-flash")
+    deepseek = AnsweringEndpoint(endpoint=PRIMARY.endpoint, model="deepseek-flash")
+    measure = _measure(_with_baseline(served_by=deepseek), client, answering=deepseek)
 
     assert measure.source == SOURCE_BASELINE_OFFICIAL
     assert measure.tokens > 4_321
@@ -518,7 +741,9 @@ def test_missing_tokenizer_file_falls_back_to_the_estimate(
     entries = [_system(), _user(2, "hello")]
 
     with caplog.at_level(logging.WARNING):
-        measure = _measure(entries, client, model="deepseek-flash")
+        measure = _measure(
+            entries, client, answering=AnsweringEndpoint(endpoint="", model="deepseek-flash")
+        )
 
     assert measure.source == SOURCE_ESTIMATE
     assert any("token count failed" in record.message for record in caplog.records)

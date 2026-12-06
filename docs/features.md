@@ -905,8 +905,8 @@ only on a final answer, a user cancellation, or a provider failure that its
 recovery could not fix. The compaction threshold (the deployment default unless
 the account assigns its own) is the one context limit; nothing is trimmed below
 it. The context is measured as the input tokens the provider reported for the
-newest completed call in the current context segment plus only what was
-appended since, counted with the provider's official counter (Anthropic's
+newest completed call in the current context segment (when the same endpoint
+and model answer next) plus only what was appended since, counted with the provider's official counter (Anthropic's
 token counting endpoint, or DeepSeek's published tokenizer for `deepseek-*`
 models) or, for any other endpoint, estimated with CJK characters at roughly
 1.6 characters per token and ASCII text at the model catalog ratio; see

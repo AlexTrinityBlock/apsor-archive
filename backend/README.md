@@ -700,13 +700,22 @@ marker, and there is no turn-wide result budget. The
 deterministic input estimate keeps the model catalog's characters-per-token ratio
 for non-CJK text and charges CJK characters at about 1.6 characters per token,
 so a Chinese conversation is not undercounted by an English ratio; output-token
-character budgets are unchanged. `AgentService` also treats the largest
-successful provider-reported `prompt_tokens` in the current context segment as a
-floor, and every budget/status decision uses the larger of that floor and the
-character estimate. A compaction boundary clears the floor because the old
-prompt no longer describes the new context. The status block's `context_window_used_estimated_tokens` is
-therefore a conservative estimate rather than a provider-exact count, and a
-reported overshoot cannot be silently repeated on the next step. A tool the
+character budgets are unchanged. That estimate is now only the fallback: the
+compaction trigger and the status block measure the active context as the
+provider-reported input count of the newest completed call in the current
+context segment (the baseline; Anthropic's cache-read and cache-creation tokens
+included) plus only what was appended since, counted with the endpoint's
+official counter (Anthropic's token counting endpoint, or DeepSeek's published
+`tokenizer.json`) and with each image referenced since charged by its pixel
+size. The baseline is used only when the same endpoint and model will answer
+next (`served_by` on the stored reply), so a backup switch, a model escalation,
+or a reassignment counts the whole request instead. An endpoint without an
+official counter estimates the delta and never reports less than the
+whole-request estimate. A compaction boundary clears the baseline because the
+old prompt no longer describes the new context. A counter failure falls back to
+the estimate for the rest of the run, with one warning. The status block's
+`context_window_used_estimated_tokens` reports that measure plus the block's
+own estimate (see `docs/memory-and-context.md`, section 4.1). A tool the
 account cannot use (no web provider, the web switch off, the web allowance used
 up, or recall without a librarian) is withheld and reported in the same block:
 from `archive-agent-v32` as one compact `<tool_status>` child, e.g.
@@ -789,11 +798,12 @@ from `/api/v1/ai/status` or `runtime.chat_config`.
 
 Auto compaction runs before a new user turn and before each provider step inside
 a running turn when `auto_compaction_enabled` is true, the active context has at
-least one user entry, and the estimated context exceeds
+least one user entry, and the measured context exceeds
 `compaction_threshold_tokens`. Tool results and page-context growth therefore
 trigger a new compaction boundary instead of an overlong provider request.
-`estimate_context_tokens` uses a conservative character estimate and the latest
-valid assistant usage, whichever is larger.
+The context is measured by `ContextTokenMeter` as described above (provider
+baseline plus an officially counted delta, the character estimate only as the
+fallback).
 
 Every "does not fit" case goes through one function,
 `AgentService._recover_by_compaction`: (a) the proactive threshold; (b) a

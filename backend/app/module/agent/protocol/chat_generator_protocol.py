@@ -2,7 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 TextDeltaCallback = Callable[[str], Awaitable[None]]
 
@@ -31,6 +31,11 @@ class ChatResult:
     # Provider-reported reasoning/thinking text for this completion. Empty when
     # the provider returned none; it is never synthesized or inferred.
     reasoning: str = ""
+    # Which endpoint of a backup chain answered and the model it was asked
+    # for; set by ``FallbackTextGenerator``. Empty from a single client, which
+    # is always the slot's primary endpoint asked for the requested model.
+    endpoint: str = ""
+    endpoint_model: str = ""
 
 
 class ChatGeneratorProtocol(Protocol):
@@ -59,6 +64,7 @@ class ChatGeneratorProtocol(Protocol):
     ) -> ChatResult: ...
 
 
+@runtime_checkable
 class ContextTokenCounterProtocol(Protocol):
     """Optional official input-token counting on a chat client.
 

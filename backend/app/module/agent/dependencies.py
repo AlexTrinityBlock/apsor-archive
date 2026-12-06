@@ -1061,7 +1061,11 @@ def get_agent_service(
     """
     runtime = cast(AiRuntime, request.app.state.ai_runtime)
     effective_config = config
-    endpoint_label = ""
+    display_label = ""
+    # The chain entry name of the primary endpoint row, recorded with each
+    # reply so a provider-reported input count is reused only by the same
+    # endpoint and model.
+    endpoint_name = ""
     if assignment is None:
         chat_config = runtime.chat_config
         provider = chat_config.provider
@@ -1077,7 +1081,9 @@ def get_agent_service(
         if user_generator.provider_config_id is not None:
             endpoint = resolve_endpoint(runtime.chat_chain, user_generator.provider_config_id)
             # The endpoint's label names it in a failure card; never a key.
-            endpoint_label = endpoint.label if endpoint is not None else ""
+            display_label = endpoint.label if endpoint is not None else ""
+            if endpoint is not None:
+                endpoint_name = endpoint_label("primary", "primary", endpoint)
         effective_config, degraded = with_account_limits(config, assignment)
         if degraded is not None:
             logger.warning(
@@ -1131,7 +1137,8 @@ def get_agent_service(
         active_provider=active_provider,
         model_plan=model_plan,
         model_status=model_status,
-        endpoint_label=endpoint_label,
+        endpoint_label=display_label,
+        endpoint_name=endpoint_name,
         web_search_provider=_available_web_provider(
             runtime.web_search_config,
             runtime.web_search_client,

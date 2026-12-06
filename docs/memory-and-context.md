@@ -274,7 +274,10 @@ The context is measured from what the provider itself reports
 - **Baseline.** The input tokens the provider reported for the newest
   completed model call in the current context segment: `prompt_tokens` in that
   reply's `data.usage`, which for Anthropic already adds the cache-read and
-  cache-creation tokens to the uncached input.
+  cache-creation tokens to the uncached input. It is used only when the same
+  endpoint and the same model will answer next: each reply records which
+  endpoint and model served it, so after a switch to the backup endpoint, a
+  model escalation, or a reassignment the whole request is counted instead.
 - **Delta.** Only what was appended since that call (its own reply, tool
   results, new messages) is counted on top, with the provider's official
   counter. An Anthropic endpoint uses the Messages API's token counting
@@ -285,19 +288,22 @@ The context is measured from what the provider itself reports
   Face's official `tokenizers` library off the event loop (about 0.5 ms per
   1,000 characters). The image build downloads that file from a pinned
   revision and checks its SHA-256; it is never committed and never fetched at
-  runtime.
+  runtime. Every image added since that call (a pasted chat image or an image
+  the agent opened) is charged by its pixel size.
 - **No official counter.** An OpenAI-compatible gateway or an unknown model
   keeps the deterministic offline estimate for the delta only: non-CJK text
   uses the model's characters-per-token ratio, CJK text is charged at 1.6
   characters per token, and an image is charged by its pixel size, never its
-  base64 length.
-- **No baseline yet** (the first call, or the first call after a compaction
-  rewrote the context): the whole request is counted with the official
-  counter, or estimated without one.
+  base64 length. Such a gateway may report only its uncached input, so this
+  total is never below the estimate of the whole request. The official
+  providers' reported counts are trusted as they are.
+- **No baseline yet** (the first call, the first call after a compaction
+  rewrote the context, or another endpoint or model answered last): the whole
+  request is counted with the official counter, or estimated without one.
 
-If a counter fails (network, timeout, or a tokenizer file missing outside the
-image), that one count falls back to the estimate, one warning names only the
-error type, and the turn continues. Counting never changes what is sent, so
+If a counter fails (network, timeout, a primary endpoint that is down, or a
+tokenizer file missing outside the image), the estimate is used for the rest
+of that run, one warning names only the error type, and the turn continues. Counting never changes what is sent, so
 the append-only context and its cache are untouched. The growth required
 before another compaction (see 4.5) is counted the same way, as one slice of
 what joined after the boundary. A single tool result is capped at a quarter of

@@ -3483,14 +3483,30 @@ def test_agent_status_is_last_in_the_exact_request_order(
     )
     # After that call the measure starts from its reported input tokens and
     # adds only what joined since (this fake has no official counter, so the
-    # reply and the tool result are estimated) plus the trailing block.
+    # reply and the tool result are estimated). Without an official counter it
+    # is never below the whole-request estimate, which wins over this fake's
+    # tiny reported usage. The trailing block is added on top. The floor is
+    # taken over the stored tool snapshot, which still lists the withheld web
+    # tools, so it errs high by their schemas.
     reported = tool_call_result("calculate", {}).usage["prompt_tokens"]
-    attributes = _agent_status_attributes(second)
-    assert int(attributes["context_window_used_estimated_tokens"]) == (
-        reported
-        + estimate_messages_tokens(second.messages[2:4], chars_per_token=chars_per_token)
-        + estimate_messages_tokens([second.messages[-1]], chars_per_token=chars_per_token)
+    whole = estimate_provider_context_tokens(
+        ProviderContext(
+            system_message=second.messages[0],
+            tools=second.tools,
+            messages=second.messages[1:-1],
+            source_entry_ids=[],
+            cache_prefix_hash="",
+        ),
+        chars_per_token=chars_per_token,
     )
+    baseline_plus_delta = reported + estimate_messages_tokens(
+        second.messages[2:4], chars_per_token=chars_per_token
+    )
+    assert whole > baseline_plus_delta
+    attributes = _agent_status_attributes(second)
+    block = estimate_messages_tokens([second.messages[-1]], chars_per_token=chars_per_token)
+    used = int(attributes["context_window_used_estimated_tokens"])
+    assert whole + block <= used < whole + block + 3_000
 
 
 def test_agent_status_estimate_uses_the_exact_provider_order(

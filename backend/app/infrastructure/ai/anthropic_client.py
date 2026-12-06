@@ -427,14 +427,7 @@ class AnthropicClient:
             # Prompt caching is only worth its breakpoints when a stable tool
             # prefix exists. ``complete_text``/``complete_json`` send none.
             _apply_cache_breakpoints(payload)
-        effort = self._effective_effort(None)
-        if effort is not None:
-            payload["output_config"] = {"effort": effort}
-        if (
-            _wants_summarized_thinking(request_model)
-            and (self.base_url.rstrip("/"), request_model) not in _THINKING_UNSUPPORTED
-        ):
-            payload["thinking"] = dict(_SUMMARIZED_THINKING)
+        payload.update(self._chat_reasoning_params(request_model))
         # A 400 arrives before any stream event, so retrying cannot duplicate
         # visible output. Each recovery runs at most once and is remembered
         # for this endpoint and model.
@@ -484,20 +477,40 @@ class AnthropicClient:
         """Count a whole chat request with the official token counting endpoint.
 
         The messages are translated exactly as ``complete_chat`` translates
-        them (system hoisted, same-role turns merged, the same tools), so the
-        count describes the request that would be sent. A request that would
+        them (system hoisted, same-role turns merged, the same tools, the same
+        ``thinking`` and ``output_config``), so the count describes the
+        request that would be sent. A request that would
         end on an assistant turn gets a one-character user turn, because the
         endpoint rejects a trailing assistant turn on current models.
         """
         system_blocks, translated, translated_tools = _translate_request_for_count(
             messages, tools
         )
+        request_model = model or self.model_name
         params: dict[str, Any] = {"messages": translated}
         if system_blocks:
             params["system"] = system_blocks
         if translated_tools:
             params["tools"] = translated_tools
-        return await self._count_tokens(params, model=model or self.model_name)
+        params.update(self._chat_reasoning_params(request_model))
+        return await self._count_tokens(params, model=request_model)
+
+    def _chat_reasoning_params(self, request_model: str) -> dict[str, Any]:
+        """The ``output_config`` and ``thinking`` fields ``complete_chat`` sends.
+
+        Shared with the whole-request count, so the count includes exactly the
+        fields the chat request carries.
+        """
+        params: dict[str, Any] = {}
+        effort = self._effective_effort(None)
+        if effort is not None:
+            params["output_config"] = {"effort": effort}
+        if (
+            _wants_summarized_thinking(request_model)
+            and (self.base_url.rstrip("/"), request_model) not in _THINKING_UNSUPPORTED
+        ):
+            params["thinking"] = dict(_SUMMARIZED_THINKING)
+        return params
 
     async def count_appended_tokens(
         self,

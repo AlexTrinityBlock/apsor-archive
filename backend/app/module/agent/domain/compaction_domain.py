@@ -13,7 +13,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from app.module.agent.domain.agent_domain import (
-    ERROR_FINISH_REASONS,
     KIND_ASSISTANT,
     KIND_COMPACTION,
     KIND_COMPACTION_REQUEST,
@@ -32,7 +31,6 @@ from app.module.agent.domain.agent_domain import (
 from app.module.agent.domain.companion_persona_domain import entry_speaker
 from app.module.agent.domain.context_domain import (
     active_start_entry_id,
-    build_context,
 )
 from app.module.agent.domain.image_tokens_domain import data_url_image_tokens
 from app.module.agent.domain.xml_domain import (
@@ -127,50 +125,6 @@ def compactable_context_entries(
     return [entry for entry in active_context_entries(entries) if entry.kind != KIND_SYSTEM]
 
 
-def estimate_context_tokens(
-    entries: Sequence[TranscriptEntry],
-    *,
-    chars_per_token: float = CHARS_PER_ESTIMATED_TOKEN,
-) -> int:
-    """Estimate provider tokens without calling the provider.
-
-    The estimate is intentionally conservative: a serialized character count at
-    the caller's characters-per-token ratio (with a tighter CJK density),
-    compared against the latest valid assistant usage. The larger value wins so
-    the auto-compaction threshold cannot be bypassed by a terse usage report.
-    """
-    _validate_chars_per_token(chars_per_token)
-    ordered = sorted(entries, key=lambda entry: entry.id)
-    if not ordered:
-        return 0
-    char_estimate = estimate_provider_context_tokens(
-        build_context(ordered),
-        chars_per_token=chars_per_token,
-    )
-
-    start = active_start_entry_id(ordered)
-    usage_estimate = 0
-    for entry in ordered:
-        if start is not None and entry.id < start:
-            continue
-        if entry.kind != KIND_ASSISTANT:
-            continue
-        data = entry.data if isinstance(entry.data, dict) else {}
-        if data.get("error"):
-            continue
-        finish_reason = data.get("finish_reason")
-        if isinstance(finish_reason, str) and finish_reason.lower() in ERROR_FINISH_REASONS:
-            continue
-        usage = data.get("usage")
-        if not isinstance(usage, dict):
-            continue
-        prompt_tokens = _int_value(usage.get("prompt_tokens"))
-        completion_tokens = _int_value(usage.get("completion_tokens"))
-        if prompt_tokens > 0:
-            usage_estimate = prompt_tokens + completion_tokens
-    return max(char_estimate, usage_estimate)
-
-
 def estimate_provider_context_tokens(
     context: ProviderContext,
     *,
@@ -235,12 +189,8 @@ def estimate_messages_tokens(
         separators=(",", ":"),
         default=str,
     )
-    return _cjk_aware_token_estimate(serialized, chars_per_token) + data_url_tokens(messages)
-
-
-def data_url_tokens(messages: Sequence[Mapping[str, Any]]) -> int:
-    """Return the pixel-area token charge of every inline image in ``messages``."""
-    return sum(data_url_image_tokens(url) for url in _image_data_urls(list(messages)))
+    image_tokens = sum(data_url_image_tokens(url) for url in _image_data_urls(list(messages)))
+    return _cjk_aware_token_estimate(serialized, chars_per_token) + image_tokens
 
 
 def _is_cjk_character(character: str) -> bool:
@@ -896,8 +846,6 @@ __all__ = [
     "active_context_entries",
     "build_compaction_draft",
     "compactable_context_entries",
-    "data_url_tokens",
-    "estimate_context_tokens",
     "estimate_messages_tokens",
     "estimate_provider_context_tokens",
     "recent_turn_lines",

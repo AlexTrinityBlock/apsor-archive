@@ -29,7 +29,7 @@ from app.module.agent.domain.compaction_domain import (
     MAX_SUMMARY_THINKING_CHARS,
     _summary_lines,
     build_compaction_draft,
-    estimate_context_tokens,
+    estimate_messages_tokens,
     estimate_provider_context_tokens,
 )
 
@@ -533,32 +533,6 @@ def test_cjk_input_estimate_is_more_conservative_than_the_catalog_ratio() -> Non
     assert chinese_estimate > ascii_estimate
 
 
-def test_estimate_context_tokens_threads_the_ratio() -> None:
-    """The entry estimate passes the catalog ratio to the context estimate."""
-    entries = [_entry(1, KIND_USER, text="z" * 300)]
-
-    default = estimate_context_tokens(entries)
-    narrow = estimate_context_tokens(entries, chars_per_token=1.5)
-    wide = estimate_context_tokens(entries, chars_per_token=6.0)
-
-    assert narrow > default > wide
-
-
-def test_estimate_context_tokens_keeps_the_usage_anchor() -> None:
-    """A real provider usage figure still wins over a tiny char estimate."""
-    entries = [
-        _entry(1, KIND_USER, text="short"),
-        TranscriptEntry(
-            id=2,
-            kind=KIND_ASSISTANT,
-            messages=({"role": "assistant", "content": "ok"},),
-            data={"usage": {"prompt_tokens": 9_000, "completion_tokens": 500}},
-        ),
-    ]
-
-    assert estimate_context_tokens(entries, chars_per_token=1_000.0) == 9_500
-
-
 @pytest.mark.parametrize("ratio", [0, -1.0])
 def test_token_estimates_reject_non_positive_ratios(ratio: float) -> None:
     """A non-positive ratio would divide by zero or invert the estimate."""
@@ -567,7 +541,4 @@ def test_token_estimates_reject_non_positive_ratios(ratio: float) -> None:
     with pytest.raises(ValueError, match="chars_per_token"):
         estimate_provider_context_tokens(context, chars_per_token=ratio)
     with pytest.raises(ValueError, match="chars_per_token"):
-        estimate_context_tokens(
-            [_entry(1, KIND_USER, text="x")],
-            chars_per_token=ratio,
-        )
+        estimate_messages_tokens([{"role": "user", "content": "x"}], chars_per_token=ratio)
