@@ -92,3 +92,70 @@ def test_read_file_grep_treats_percent_and_underscore_literally(client: TestClie
     assert _read_file_grep(client, file_id, '"5_ percent"')["matches"] == []
     hit = _read_file_grep(client, file_id, "50 percent")
     assert len(hit["matches"]) == 1
+
+
+def _batch_delete(client: TestClient, **body: object) -> None:
+    response = client.post("/api/v1/files/batch-delete", json=body)
+    assert response.status_code == 200, response.text
+
+
+def _trash_hits(client: TestClient, query: str) -> list[tuple[str, str]]:
+    response = client.get("/api/v1/trash/search", params={"q": query})
+    assert response.status_code == 200, response.text
+    return sorted((hit["kind"], hit["original_path"]) for hit in response.json()["hits"])
+
+
+def test_trash_search_treats_percent_and_underscore_literally_at_all_three_sites(
+    client: TestClient,
+) -> None:
+    # Entry names (a deleted file), files inside a deleted folder, and the
+    # subfolders of a deleted folder are the three name searches.
+    loose = create_text(client, "/top/a%b_c.txt", "Loose file in the basket.")
+    create_text(client, "/box/in%b_c.txt", "File inside a deleted folder.")
+    create_text(client, "/box/s%b_c/x.txt", "File in a subfolder.")
+    create_text(client, "/box/decoy-axbyc.txt", "Decoy name that wildcards match.")
+    create_text(client, "/box/sxbyc/y.txt", "Decoy subfolder.")
+    _batch_delete(client, file_ids=[int(loose["id"])])
+    _batch_delete(client, folder_paths=["/box"])
+
+    assert _trash_hits(client, "%b_c") == [
+        ("entry", "/top/a%b_c.txt"),
+        ("file", "/box/in%b_c.txt"),
+        ("folder", "/box/s%b_c"),
+    ]
+    assert _trash_hits(client, "b_c") == _trash_hits(client, "%b_c")
+
+
+def _turn(client: TestClient, content: str) -> dict[str, Any]:
+    created = client.post("/api/v1/agent/conversations", json={"title": "Like"})
+    assert created.status_code == 201, created.text
+    turn = client.post(
+        f"/api/v1/agent/conversations/{created.json()['id']}/messages",
+        json={"content": content},
+        headers={"Accept": "application/json"},
+    )
+    assert turn.status_code == 200, turn.text
+    body: dict[str, Any] = turn.json()
+    return body
+
+
+def test_history_grep_treats_percent_and_underscore_literally(client: TestClient) -> None:
+    for words in ("We paid 30% less this year.", "We paid 300 less, as file_a.", "fileXa"):
+        client.app.state.agent_chat_generator = FakeChatGenerator.from_texts("Noted.")
+        _turn(client, words)
+
+    def grep(query: str) -> list[str]:
+        client.app.state.agent_chat_generator = FakeChatGenerator(
+            [tool_call_result("history_message", {"grep": query}, call_id="c_h"), text_result("ok")]
+        )
+        result = next(
+            entry
+            for entry in _turn(client, "Find it.")["entries"]
+            if entry["kind"] == "pi.tool-result" and entry["data"].get("tool") == "history_message"
+        )
+        return [match["excerpt"] for match in result["data"]["matches"]]
+
+    percent = grep("30%")
+    assert len(percent) == 1 and "30% less" in percent[0]
+    underscore = grep("file_a")
+    assert len(underscore) == 1 and "file_a" in underscore[0]

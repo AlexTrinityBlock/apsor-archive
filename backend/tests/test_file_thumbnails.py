@@ -557,7 +557,10 @@ def test_backfill_refreshes_an_outdated_row_from_an_identical_file(
     stale = _upload(client, "/photos/b.png", _png(200, 100), "image/png")
     with owner_engine.begin() as connection:
         connection.execute(
-            text("UPDATE file_thumbnail SET generator_version = 1, width = 1 WHERE file_id = :id"),
+            text(
+                "UPDATE file_thumbnail SET generator_version = 1, width = 1 "
+                "WHERE file_id = :id"
+            ),
             {"id": int(stale["id"])},
         )
     calls = renderer.calls
@@ -567,8 +570,8 @@ def test_backfill_refreshes_an_outdated_row_from_an_identical_file(
     assert renderer.calls == calls
     rows = _thumbnail_rows(owner_engine)
     assert rows[int(stale["id"])]["generator_version"] == GENERATOR_VERSION
-    assert (
-        rows[int(stale["id"])]["generator_version"] == (rows[int(fresh["id"])]["generator_version"])
+    assert rows[int(stale["id"])]["generator_version"] == (
+        rows[int(fresh["id"])]["generator_version"]
     )
     assert client.portal.call(backfill.count_candidates) == 0
 

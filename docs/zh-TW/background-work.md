@@ -162,7 +162,7 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 領取最舊的排隊工作：已
 
 ### 4.5 縮圖補齊
 
-*做什麼。* 每個可匯入的檔案版本在 `file_thumbnail` 都有一張小小的 WebP 縮圖（長邊 320 px）。這個迴圈為縮圖出現前的舊檔案補畫缺少的縮圖、重試先前的失敗，並重畫舊版產生器所產生的列。*節奏。* 只要還有候選項目，就每批 50 個檔案連續處理；一次掃描沒找到東西時休眠 60 秒。*規則*（`backend/app/module/knowledge/domain/thumbnail_domain.py`）：`GENERATOR_VERSION` 為 7；低於目前版本的 `none`/`failed` 列會重做；低於 `MIN_READY_GENERATOR_VERSION`（2）的 `ready` 列會重畫，文字類快照（4）、SVG（5）與從解碼後文字開頭繪製的快照，即文字、`.env`、Markdown 與 CSV（7，共用文字解碼與 `.env` 遮蔽修正之後）有較高的門檻，所以只改動快照時只會重畫那些檔案。失敗的繪製最多重試 `MAX_THUMBNAIL_ATTEMPTS`（3）次。位元組完全相同的內容（複製、重新上傳、資料夾複製）會重用現有縮圖而不再重畫。繪製失敗會被記錄，但絕不讓匯入失敗。*RLS。* id 由維護連線找出；每個檔案在其擁有者的連線內透過 `FileService` 繪製。*當機。* 游標存在記憶體中，掃描到尾端後再從 id 0 重新開始；缺少或過時的列就是待辦清單，所以重啟永遠安全。可用 `APSOR_THUMBNAIL_BACKFILL_ENABLED=false` 關閉（它會把每個原始檔讀一遍）。SVG 會經過[第 8 節](#8-svg-沙箱)的沙箱。
+*做什麼。* 每個可匯入的檔案版本在 `file_thumbnail` 都有一張小小的 WebP 縮圖（長邊 320 px）。這個迴圈為縮圖出現前的舊檔案補畫缺少的縮圖、重試先前的失敗，並重畫舊版產生器所產生的列。*節奏。* 只要還有候選項目，就每批 50 個檔案連續處理；一次掃描沒找到東西時休眠 60 秒。*規則*（`backend/app/module/knowledge/domain/thumbnail_domain.py`）：`GENERATOR_VERSION` 為 7；低於目前版本的 `none`/`failed` 列會重做；低於 `MIN_READY_GENERATOR_VERSION`（2）的 `ready` 列會重畫，文字類快照（4）、SVG（5）與從解碼後文字開頭繪製的快照，即文字、`.env`、Markdown 與 CSV（7，共用文字解碼與 `.env` 遮蔽修正之後）有較高的門檻，所以只改動快照時只會重畫那些檔案。失敗的繪製最多重試 `MAX_THUMBNAIL_ATTEMPTS`（3）次。版本 7 的發行說明：除了重畫已就緒的文字開頭快照之外，這次升版也會讓每種格式的每個 `none` 與 `failed` 列重新排入一次，因為這些列只要版本低於 `GENERATOR_VERSION` 就會重做。位元組完全相同的內容（複製、重新上傳、資料夾複製）會重用現有縮圖而不再重畫。繪製失敗會被記錄，但絕不讓匯入失敗。*RLS。* id 由維護連線找出；每個檔案在其擁有者的連線內透過 `FileService` 繪製。*當機。* 游標存在記憶體中，掃描到尾端後再從 id 0 重新開始；缺少或過時的列就是待辦清單，所以重啟永遠安全。可用 `APSOR_THUMBNAIL_BACKFILL_ENABLED=false` 關閉（它會把每個原始檔讀一遍）。SVG 會經過[第 8 節](#8-svg-沙箱)的沙箱。
 
 ### 4.6 嵌入補齊
 

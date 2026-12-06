@@ -735,7 +735,9 @@ class ChunkRepository:
             .order_by(ChunkModel.id)
             .limit(scan_limit)
         )
-        return await self._vector_results(self._ranked_vector_scores(scan, query, limit))
+        return await self._vector_results(
+            self._ranked_vector_scores(scan, query, limit)
+        )
 
     async def _vector_results(self, statement: Select[int, str, float]) -> list[VectorCandidate]:
         rows = await self.session.execute(statement)

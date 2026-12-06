@@ -480,10 +480,18 @@ browsing, selected explicitly with `view=list`.
   Without a mark, a NUL byte in the first 8 KiB rejects the file as binary,
   valid UTF-8 is always read as UTF-8, other bytes are detected with
   `charset-normalizer` (for example GBK, Big5, or Shift-JIS), and bytes no
-  encoding fits are read as latin-1. Indexed text is never re-decoded: a
-  file indexed before this rule changes only when it is uploaded again or
-  reindexed. Thumbnails and card previews decode the file's first bytes with
-  the same rule, dropping a character cut by the byte limit.
+  encoding fits are read as latin-1. Detection only considers the East Asian
+  multi-byte encodings (GB18030, Big5, Shift-JIS, EUC-JP, EUC-KR), reads at
+  most the first 64 KiB, and falls back to latin-1 when the whole file does
+  not decode with what it found, so Western single-byte text (for example
+  cp1252) keeps the latin-1 reading; only a short text whose bytes also form
+  valid Big5 can still be misread, as before. Stored chunks are not re-decoded: their
+  text changes only when the file is uploaded again or reindexed. The
+  `read_file` verbatim view does decode the original again at read time; when
+  that text no longer matches a stored chunk's character range (a file
+  indexed under the old rule), it shows the stored chunk text instead.
+  Thumbnails and card previews decode the file's first bytes with the same
+  rule, dropping a character cut by the byte limit.
 - **Clipboard paste** uploads files through the same intake path. When the
   clipboard name already exists in the target folder, the paste gets the first
   free ` (n)` suffix (`image (1).png`) instead of silently becoming a new
@@ -1767,9 +1775,12 @@ Every uploaded file also gets a tiny WebP thumbnail during ingestion
 (`GET /api/v1/files/{file_id}/thumbnail`). Images, PDF page 1, and Office files
 with an embedded preview use that picture; Markdown, text, CSV, spreadsheets,
 and Word or PowerPoint files without one get a small drawn snapshot of their
-first lines, cells, or slide (values in `.env` files, multi-line ones and
-commented-out `# KEY=value` lines included, are masked after python-dotenv
-parses the file). SVG drawings
+first lines, cells, or slide. In `.env` files every value is masked after
+python-dotenv parses the file: a `KEY=value` line keeps only `KEY=`, every
+line of a multi-line value (a PEM key) is masked, a commented-out assignment
+(`# KEY=value`, including a commented-out multi-line value up to its closing
+quote) keeps only `# KEY=`, and from a line that cannot be parsed on, every
+line is masked; other comments stay. SVG drawings
 up to 2 MiB are rasterized on the server in an isolated, time-limited process
 (see `security.md`) and show their actual picture on white in File Library
 cards, list rows, and search results; a larger SVG gets a text snapshot, and
