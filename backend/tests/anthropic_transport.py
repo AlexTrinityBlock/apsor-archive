@@ -1,10 +1,10 @@
 """Offline transport for the Anthropic SDK client.
 
 ``AnthropicClient`` builds its HTTP client through
-``anthropic_client._http_client``. Tests replace that function with one that
-returns the SDK's ``DefaultAsyncHttpxClient`` over ``httpx2.MockTransport``,
-the transport-level fake the SDK documentation describes; no test opens a
-socket.
+``anthropic_client._http_client``. Tests wrap that function so the production
+client (its ``X-Api-Key`` auth hook, no redirects) runs over
+``httpx2.MockTransport``, the transport-level fake the SDK documentation
+describes; no test opens a socket.
 
 The ``anthropic`` SDK is built on ``httpx2``. Handlers shared with the
 OpenAI-compatible client may still build ``httpx`` responses or raise
@@ -22,6 +22,8 @@ import pytest
 from anthropic import DefaultAsyncHttpxClient
 
 from app.infrastructure.ai import anthropic_client
+
+_PRODUCTION_HTTP_CLIENT = anthropic_client._http_client
 
 
 def _to_httpx2(response: object) -> httpx2.Response:
@@ -59,10 +61,9 @@ def install_anthropic_transport(
             raise
         return _to_httpx2(result)
 
-    def build() -> DefaultAsyncHttpxClient:
-        return DefaultAsyncHttpxClient(
-            follow_redirects=False,
-            transport=httpx2.MockTransport(route),
-        )
+    production = _PRODUCTION_HTTP_CLIENT
+
+    def build(api_key: str) -> DefaultAsyncHttpxClient:
+        return production(api_key, transport=httpx2.MockTransport(route))
 
     monkeypatch.setattr(anthropic_client, "_http_client", build)

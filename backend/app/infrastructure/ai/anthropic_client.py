@@ -2,9 +2,9 @@
 
 This adapter implements both surfaces the application consumes: the knowledge
 slice's small text/JSON protocol and the agent slice's message-list chat
-protocol. Every request goes through ``AsyncAnthropic.messages.create`` or
-``AsyncAnthropic.messages.stream`` (https://github.com/anthropics/anthropic-sdk-python);
-the SDK owns request building, SSE parsing, typed events, and error types.
+protocol. Every request goes through ``AsyncAnthropic.messages.create``,
+streaming or not (https://github.com/anthropics/anthropic-sdk-python); the
+SDK owns request building, SSE parsing, typed events, and error types.
 This module only translates the application's OpenAI-shaped messages into
 Messages API parameters, maps the SDK's typed results and exceptions onto the
 domain errors that drive the account's backup endpoint, and logs bounded
@@ -19,14 +19,17 @@ body.
 import asyncio
 import json
 import logging
+import os
 import re
 import time
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import anthropic
-from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient
+import httpx2
+from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient, Omit, omit
 
 from app.infrastructure.ai.http_deadline import non_stream_deadline, retry_after_seconds
 from app.module.agent.protocol.chat_generator_protocol import (
@@ -71,6 +74,13 @@ _LEARNED_CAPS: dict[tuple[str, str], tuple[int, float]] = {}
 _SDK_MAX_RETRIES = 0
 
 _ERROR_MESSAGE_LIMIT = 300
+# Transport failures worth retrying, as httpx2 classifies them; the SDK
+# chains the one it caught as the ``APIConnectionError``'s ``__cause__``.
+_RETRYABLE_TRANSPORT_ERRORS = (
+    httpx2.TimeoutException,
+    httpx2.NetworkError,
+    httpx2.RemoteProtocolError,
+)
 _RETRYABLE_STATUS_CODES = frozenset({408, 425, 429, 500, 502, 503, 504, 529})
 _NON_RETRYABLE_STREAM_ERROR_TYPES = frozenset(
     {
@@ -186,16 +196,74 @@ _STOP_REASON_MAP = {
 }
 
 
-def _http_client() -> DefaultAsyncHttpxClient:
-    """Return the SDK's own httpx2 client, with redirects off.
+def _x_api_key_auth(api_key: str) -> Callable[[httpx2.Request], httpx2.Request]:
+    """Return an httpx2 ``auth`` hook that sends the key as ``X-Api-Key``.
+
+    SDK 2.x sends ``api_key`` as ``Authorization: Bearer``. Custom
+    Anthropic-compatible endpoints may read only ``X-Api-Key`` (the header
+    this adapter always sent), and "the Claude API accepts a key in either
+    header". This is the hook the API-version migration guide documents
+    ("If a proxy or gateway reads X-Api-Key",
+    https://platform.claude.com/docs/en/api/migration-2026-10-21): it moves
+    the key out of ``Authorization``, so the bearer header is never sent.
+    """
+
+    def send_x_api_key(request: httpx2.Request) -> httpx2.Request:
+        if request.headers.get("Authorization") == f"Bearer {api_key}":
+            del request.headers["Authorization"]
+            request.headers["X-Api-Key"] = api_key
+        return request
+
+    return send_x_api_key
+
+
+def _http_client(api_key: str, **options: Any) -> DefaultAsyncHttpxClient:
+    """Return the SDK's own httpx2 client: ``X-Api-Key`` auth, no redirects.
 
     ``DefaultAsyncHttpxClient`` keeps the SDK's connection limits (the README's
-    "Configuring the HTTP client" section). Redirects are not followed: a 3xx is
-    a provider failure that fails over, and following it would forward the
-    ``x-api-key`` header to another host. Tests replace this function to route
-    the SDK through ``httpx2.MockTransport``.
+    custom HTTP client section). Redirects are not followed: a 3xx is a
+    provider failure that fails over, and following it would send the
+    ``X-Api-Key`` header to another host. ``options`` exist for tests, which
+    pass an ``httpx2.MockTransport``.
     """
-    return DefaultAsyncHttpxClient(follow_redirects=False)
+    return DefaultAsyncHttpxClient(
+        follow_redirects=False,
+        auth=_x_api_key_auth(api_key),
+        **options,
+    )
+
+
+# SDK telemetry headers, dropped from every request with the documented
+# ``extra_headers={...: omit}`` (anthropic-sdk-python MIGRATION.md, header
+# names), so a third-party endpoint learns nothing about the host's OS, CPU,
+# or Python runtime.
+_OMITTED_SDK_HEADERS = (
+    "X-Stainless-Lang",
+    "X-Stainless-Package-Version",
+    "X-Stainless-OS",
+    "X-Stainless-Arch",
+    "X-Stainless-Runtime",
+    "X-Stainless-Runtime-Version",
+    "X-Stainless-Async",
+    "X-Stainless-Timeout",
+    "X-Stainless-Read-Timeout",
+    "X-Stainless-Retry-Count",
+)
+
+_NO_TELEMETRY_HEADERS: dict[str, Omit] = dict.fromkeys(_OMITTED_SDK_HEADERS, omit)
+
+# The SDK constructor merges this environment variable into every request's
+# headers. Endpoint requests carry only the headers this adapter chooses, so
+# it is removed from the process environment before a client is built.
+_CUSTOM_HEADERS_ENV = "ANTHROPIC_CUSTOM_HEADERS"
+
+
+def _scrub_custom_headers_env() -> None:
+    if os.environ.pop(_CUSTOM_HEADERS_ENV, None) is not None:
+        logger.warning(
+            "ignoring %s: provider requests send only the adapter's headers",
+            _CUSTOM_HEADERS_ENV,
+        )
 
 
 def _sdk_base_url(base_url: str) -> str:
@@ -257,13 +325,14 @@ class AnthropicClient:
         ``default_headers`` pins ``anthropic-version`` to the deployment
         setting, which defaults to the version this SDK release sends.
         """
+        _scrub_custom_headers_env()
         return AsyncAnthropic(
             api_key=self.api_key,
             base_url=_sdk_base_url(self.base_url),
             timeout=self.timeout_seconds,
             max_retries=_SDK_MAX_RETRIES,
             default_headers={"anthropic-version": self.anthropic_version},
-            http_client=_http_client(),
+            http_client=_http_client(self.api_key),
         )
 
     async def complete_text(self, system_prompt: str, user_prompt: str) -> AiCompletion:
@@ -451,7 +520,9 @@ class AnthropicClient:
                 self._sdk_client() as client,
             ):
                 # https://docs.anthropic.com/en/api/messages (non-streaming).
-                message = await client.messages.create(**payload, stream=False)
+                message = await client.messages.create(
+                    **payload, stream=False, extra_headers=_NO_TELEMETRY_HEADERS
+                )
         except TimeoutError as exc:
             raise _connection_error(
                 None,
@@ -480,7 +551,7 @@ class AnthropicClient:
                 stream=False,
                 started=started,
             ) from exc
-        except (anthropic.APIResponseValidationError, ValueError) as exc:
+        except (anthropic.APIResponseValidationError, ValueError):
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
@@ -491,10 +562,11 @@ class AnthropicClient:
                 started=started,
                 reason="malformed_response",
             )
+            # The exception text can quote the body: neither logged nor chained.
             raise AiProviderError(
                 "malformed completion response",
                 retryable=True,
-            ) from exc
+            ) from None
         if not isinstance(message, anthropic.types.Message):
             # A 2xx body that is not JSON (a proxy's page) comes back as text.
             _log_invalid_response(
@@ -671,9 +743,11 @@ class AnthropicClient:
                 provider_request_id=request_id,
             )
         stop_reason = getattr(message, "stop_reason", None)
+        text, tool_calls, reasoning = _parse_content_blocks(content)
         return self._chat_result(
-            content=content,
-            raw_arguments={},
+            text=text,
+            tool_calls=tool_calls,
+            reasoning=reasoning,
             stop_reason=stop_reason,
             usage=getattr(message, "usage", None),
             response_model=getattr(message, "model", None),
@@ -695,29 +769,27 @@ class AnthropicClient:
         on_text_delta: TextDeltaCallback | None,
         on_reasoning_delta: TextDeltaCallback | None,
     ) -> ChatResult:
-        """Stream one chat turn through ``messages.stream``.
+        """Stream one chat turn through ``messages.create(stream=True)``.
 
-        Text and thinking deltas reach the callbacks from the SDK's typed
-        ``text`` / ``thinking`` events; the final message comes from
-        ``get_final_message()`` (the README's streaming helpers). The SDK drops
-        ``ping`` events, so the idle deadline below moves only on a content
-        event: a stream that only keeps the socket alive still fails over.
+        The SDK parses the SSE stream into typed ``RawMessageStreamEvent``
+        objects (the streaming docs' low-level form, which does no
+        accumulation); this method collects them into the result. Collecting
+        here, not in the ``messages.stream()`` helper, keeps a tool input that
+        is not valid JSON as a per-call ``parse_error`` the agent can correct,
+        and keeps each tool input's exact bytes for replay.
+
+        Only the SDK's own work (opening the stream and reading the next
+        event) is translated into provider errors. An exception raised by an
+        ``on_text_delta`` / ``on_reasoning_delta`` callback propagates
+        unchanged. The SDK drops ``ping`` events, so the idle deadline around
+        each read is not reset by keep-alives and a stalled stream fails over.
         """
         operation = "chat"
         call_id = _call_id()
         request_model = str(payload.get("model") or self.model_name)
         started = time.monotonic()
-        status_code: int | None = None
-        request_id: str | None = None
-        first_chunk_ms: int | None = None
-        event_count = 0
-        saw_stop = False
-        # Exact tool-input JSON per content index, kept as the model wrote it
-        # so the stored assistant turn replays byte-identically.
-        raw_arguments: dict[int, str] = {}
-        message: anthropic.types.Message | None = None
+        state = _StreamState()
         idle_limit = max(1.0, float(self.timeout_seconds))
-        loop = asyncio.get_running_loop()
         _log_request_started(
             operation=operation,
             call_id=call_id,
@@ -729,139 +801,90 @@ class AnthropicClient:
             effort=_payload_effort(payload),
             timeout_seconds=self.timeout_seconds,
         )
-        try:
-            async with (
-                asyncio.timeout(idle_limit) as idle,
-                self._sdk_client() as client,
-                # https://docs.anthropic.com/en/api/messages-streaming
-                client.messages.stream(**payload) as stream,
-            ):
-                status_code = stream.response.status_code
-                request_id = stream.request_id
-                async for event in stream:
-                    event_count += 1
-                    if first_chunk_ms is None:
-                        first_chunk_ms = _elapsed_ms(started)
-                    idle.reschedule(loop.time() + idle_limit)
-                    if event.type == "content_block_start":
-                        # A block may open with initial text; the SDK's
-                        # ``text`` / ``thinking`` events cover only deltas.
-                        block = event.content_block
-                        if block.type == "text" and block.text and on_text_delta is not None:
-                            await on_text_delta(block.text)
-                        elif (
-                            block.type == "thinking"
-                            and block.thinking
-                            and on_reasoning_delta is not None
-                        ):
-                            await on_reasoning_delta(block.thinking)
-                    elif event.type == "text":
-                        if event.text and on_text_delta is not None:
-                            await on_text_delta(event.text)
-                    elif event.type == "thinking":
-                        if event.thinking and on_reasoning_delta is not None:
-                            await on_reasoning_delta(event.thinking)
-                    elif (
-                        event.type == "content_block_delta"
-                        and event.delta.type == "input_json_delta"
-                    ):
-                        raw_arguments[event.index] = (
-                            raw_arguments.get(event.index, "") + event.delta.partial_json
-                        )
-                    elif event.type == "message_stop":
-                        saw_stop = True
-                if saw_stop:
-                    message = await stream.get_final_message()
-        except TimeoutError as exc:
-            raise _connection_error(
-                None,
-                operation=operation,
-                call_id=call_id,
-                model=request_model,
-                stream=True,
-                started=started,
-                detail="stream made no progress within the timeout",
-            ) from exc
-        except anthropic.APIStatusError as exc:
-            raise _status_error(
-                exc,
-                operation=operation,
-                call_id=call_id,
-                model=request_model,
-                stream=True,
-                started=started,
-            ) from exc
-        except anthropic.APIConnectionError as exc:
-            raise _connection_error(
-                exc,
-                operation=operation,
-                call_id=call_id,
-                model=request_model,
-                stream=True,
-                started=started,
-            ) from exc
-        except (anthropic.APIResponseValidationError, ValueError, RuntimeError) as exc:
-            # The SDK's accumulator raises ValueError for tool input JSON it
-            # cannot parse and RuntimeError for events out of order.
-            _log_invalid_response(
-                operation=operation,
-                call_id=call_id,
-                model=request_model,
-                stream=True,
-                status_code=status_code,
-                request_id=request_id,
-                started=started,
-                reason="malformed_stream",
-                events=event_count,
-            )
-            raise AiProviderError(
-                "malformed stream",
-                status_code=status_code,
-                retryable=True,
-                provider_request_id=request_id,
-            ) from exc
 
-        if message is None or not isinstance(getattr(message, "content", None), list):
+        def failure(exc: BaseException) -> AiProviderError:
+            return _stream_failure(
+                exc,
+                operation=operation,
+                call_id=call_id,
+                model=request_model,
+                started=started,
+                state=state,
+            )
+
+        async with self._sdk_client() as client:
+            try:
+                async with asyncio.timeout(idle_limit):
+                    # https://docs.anthropic.com/en/api/messages-streaming
+                    stream = await client.messages.create(
+                        **payload, stream=True, extra_headers=_NO_TELEMETRY_HEADERS
+                    )
+            except _SDK_STREAM_ERRORS as exc:
+                raise failure(exc) from None
+            state.status_code = stream.response.status_code
+            state.request_id = stream.response.headers.get("request-id")
+            async with stream:
+                events: AsyncIterator[anthropic.types.RawMessageStreamEvent] = stream.__aiter__()
+                while True:
+                    try:
+                        async with asyncio.timeout(idle_limit):
+                            event = await anext(events)
+                    except StopAsyncIteration:
+                        break
+                    except _SDK_STREAM_ERRORS as exc:
+                        raise failure(exc) from None
+                    text, thinking = state.consume(event, started)
+                    # Callbacks run outside the translation above: their own
+                    # exceptions reach the agent unchanged.
+                    if text and on_text_delta is not None:
+                        await on_text_delta(text)
+                    if thinking and on_reasoning_delta is not None:
+                        await on_reasoning_delta(thinking)
+
+        state.finalize_open_blocks()
+        if not state.saw_stop:
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
                 model=request_model,
                 stream=True,
-                status_code=status_code,
-                request_id=request_id,
+                status_code=state.status_code,
+                request_id=state.request_id,
                 started=started,
                 reason="truncated_stream",
-                events=event_count,
+                events=state.event_count,
             )
             raise AiProviderError(
                 "truncated stream",
-                status_code=status_code,
+                status_code=state.status_code,
                 retryable=True,
-                provider_request_id=request_id,
+                provider_request_id=state.request_id,
             )
         return self._chat_result(
-            content=message.content,
-            raw_arguments=raw_arguments,
-            stop_reason=getattr(message, "stop_reason", None),
-            usage=getattr(message, "usage", None),
-            response_model=getattr(message, "model", None),
+            text="".join(state.text_parts),
+            tool_calls=state.tool_calls,
+            reasoning="".join(state.reasoning_parts),
+            stop_reason=state.stop_reason,
+            usage=state.usage,
+            response_model=state.model,
             payload=payload,
             operation=operation,
             call_id=call_id,
             request_model=request_model,
             stream=True,
-            status_code=status_code or 200,
-            request_id=request_id,
+            status_code=state.status_code or 200,
+            request_id=state.request_id,
             started=started,
-            chunks=event_count,
-            first_chunk_ms=first_chunk_ms,
+            chunks=state.event_count,
+            first_chunk_ms=state.first_chunk_ms,
         )
 
     def _chat_result(
         self,
         *,
-        content: list[Any],
-        raw_arguments: dict[int, str],
+        text: str,
+        tool_calls: list[ChatToolCall],
+        reasoning: str,
         stop_reason: object,
         usage: object,
         response_model: object,
@@ -876,8 +899,7 @@ class AnthropicClient:
         chunks: int | None,
         first_chunk_ms: int | None,
     ) -> ChatResult:
-        """Turn a final SDK message into a ``ChatResult`` or a domain error."""
-        text, tool_calls, reasoning = _parse_content_blocks(content, raw_arguments)
+        """Turn a finished response into a ``ChatResult`` or a domain error."""
         if stop_reason == _CONTEXT_STOP_REASON:
             raise _context_stop_error(request_id)
         if not text.strip() and not tool_calls and stop_reason == "max_tokens":
@@ -942,6 +964,188 @@ class AnthropicClient:
             usage=result.usage,
         )
         return result
+
+
+# What the SDK raises while it opens or reads a stream: its API errors
+# (status, connection, timeout, response validation), the ``ValueError`` of an
+# event whose data is not JSON, and the ``TimeoutError`` of the idle deadline.
+_SDK_STREAM_ERRORS = (TimeoutError, anthropic.APIError, ValueError)
+
+
+class _StreamState:
+    """The result collected from the SDK's typed raw stream events."""
+
+    def __init__(self) -> None:
+        self.text_parts: list[str] = []
+        self.reasoning_parts: list[str] = []
+        self.tool_slots: dict[int, dict[str, Any]] = {}
+        self.tool_calls: list[ChatToolCall] = []
+        self.usage: dict[str, int] = {}
+        self.stop_reason: str | None = None
+        self.saw_stop = False
+        self.model: str | None = None
+        self.event_count = 0
+        self.first_chunk_ms: int | None = None
+        self.status_code: int | None = None
+        self.request_id: str | None = None
+
+    def consume(
+        self, event: anthropic.types.RawMessageStreamEvent, started: float
+    ) -> tuple[str, str]:
+        """Apply one event; return the text and thinking it adds."""
+        self.event_count += 1
+        if self.first_chunk_ms is None:
+            self.first_chunk_ms = _elapsed_ms(started)
+        if event.type == "message_start":
+            self.model = event.message.model or None
+            self._take_usage(event.message.usage)
+        elif event.type == "content_block_start":
+            block = event.content_block
+            if block.type == "text" and block.text:
+                self.text_parts.append(block.text)
+                return block.text, ""
+            if block.type == "thinking" and block.thinking:
+                self.reasoning_parts.append(block.thinking)
+                return "", block.thinking
+            if block.type == "tool_use":
+                self.tool_slots[event.index] = {
+                    "id": block.id,
+                    "name": block.name,
+                    "json": "",
+                    "initial": block.input if isinstance(block.input, dict) else None,
+                }
+        elif event.type == "content_block_delta":
+            delta = event.delta
+            if delta.type == "text_delta" and delta.text:
+                self.text_parts.append(delta.text)
+                return delta.text, ""
+            if delta.type == "thinking_delta" and delta.thinking:
+                self.reasoning_parts.append(delta.thinking)
+                return "", delta.thinking
+            if delta.type == "input_json_delta":
+                slot = self.tool_slots.setdefault(
+                    event.index, {"id": "", "name": "", "json": "", "initial": None}
+                )
+                slot["json"] += delta.partial_json
+            # signature_delta and citations_delta carry no display text.
+        elif event.type == "content_block_stop":
+            if event.index in self.tool_slots:
+                slot = self.tool_slots.pop(event.index)
+                self.tool_calls.append(_slot_tool_call(slot, event.index))
+        elif event.type == "message_delta":
+            if event.delta.stop_reason:
+                self.stop_reason = event.delta.stop_reason
+            self._take_usage(event.usage)
+        elif event.type == "message_stop":
+            self.saw_stop = True
+        return "", ""
+
+    def _take_usage(self, usage: object) -> None:
+        # ``message_delta`` counts are cumulative and optional ones are left
+        # out, so a present value replaces and an absent one keeps the start's.
+        for key in (
+            "input_tokens",
+            "cache_creation_input_tokens",
+            "cache_read_input_tokens",
+            "output_tokens",
+        ):
+            value = getattr(usage, key, None)
+            if isinstance(value, int) and not isinstance(value, bool):
+                self.usage[key] = value
+
+    def finalize_open_blocks(self) -> None:
+        """Close tool blocks a gateway left open before ``message_stop``."""
+        for index in sorted(self.tool_slots):
+            self.tool_calls.append(_slot_tool_call(self.tool_slots[index], index))
+        self.tool_slots.clear()
+
+
+def _slot_tool_call(slot: dict[str, Any], index: int) -> ChatToolCall:
+    """Build a tool call from its streamed JSON, keeping the exact bytes.
+
+    Invalid JSON is not a stream failure: the call carries a ``parse_error``
+    the agent reports back to the model, which can correct its arguments.
+    """
+    buffered = slot.get("json")
+    raw = buffered if isinstance(buffered, str) else ""
+    initial = slot.get("initial")
+    if raw.strip():
+        arguments, parse_error = _parse_arguments(raw)
+        raw_arguments = raw
+    elif isinstance(initial, dict) and initial:
+        arguments, parse_error = initial, None
+        raw_arguments = _json_arguments(initial)
+    else:
+        arguments, parse_error = {}, None
+        raw_arguments = "{}"
+    call_id = slot.get("id")
+    name = slot.get("name")
+    return ChatToolCall(
+        call_id=call_id if isinstance(call_id, str) and call_id else f"call_{index}",
+        name=name if isinstance(name, str) and name else "unknown",
+        arguments=arguments,
+        raw_arguments=raw_arguments,
+        parse_error=parse_error,
+    )
+
+
+def _stream_failure(
+    exc: BaseException,
+    *,
+    operation: str,
+    call_id: str,
+    model: str,
+    started: float,
+    state: _StreamState,
+) -> AiProviderError:
+    """Translate an error the SDK raised while opening or reading a stream."""
+    if isinstance(exc, TimeoutError):
+        return _connection_error(
+            None,
+            operation=operation,
+            call_id=call_id,
+            model=model,
+            stream=True,
+            started=started,
+            detail="stream made no progress within the timeout",
+        )
+    if isinstance(exc, anthropic.APIStatusError):
+        return _status_error(
+            exc,
+            operation=operation,
+            call_id=call_id,
+            model=model,
+            stream=True,
+            started=started,
+        )
+    if isinstance(exc, anthropic.APIConnectionError):
+        return _connection_error(
+            exc,
+            operation=operation,
+            call_id=call_id,
+            model=model,
+            stream=True,
+            started=started,
+        )
+    # Response validation, or event data that is not JSON. The exception text
+    # can quote the stream, so it is neither logged nor chained.
+    _log_invalid_response(
+        operation=operation,
+        call_id=call_id,
+        model=model,
+        stream=True,
+        status_code=state.status_code,
+        request_id=state.request_id,
+        started=started,
+        reason="malformed_stream",
+        events=state.event_count,
+    )
+    return AiProviderError(
+        "malformed stream",
+        status_code=state.status_code,
+        retryable=True,
+        provider_request_id=state.request_id,
+    )
 
 
 def _translate_request(
@@ -1159,15 +1363,8 @@ def _apply_cache_breakpoints(payload: dict[str, Any]) -> None:
             content[-1].setdefault("cache_control", {"type": "ephemeral"})
 
 
-def _parse_content_blocks(
-    content: list[Any],
-    raw_arguments: dict[int, str] | None = None,
-) -> tuple[str, list[ChatToolCall], str]:
-    """Read text, thinking, and tool calls from the SDK's typed content blocks.
-
-    ``raw_arguments`` holds the streamed tool-input JSON per content index, so
-    a streamed tool call keeps the exact bytes the model wrote.
-    """
+def _parse_content_blocks(content: list[Any]) -> tuple[str, list[ChatToolCall], str]:
+    """Read text, thinking, and tool calls from a message's typed blocks."""
     text_parts: list[str] = []
     reasoning_parts: list[str] = []
     tool_calls: list[ChatToolCall] = []
@@ -1182,19 +1379,15 @@ def _parse_content_blocks(
             if isinstance(thinking, str) and thinking:
                 reasoning_parts.append(thinking)
         elif block_type == "tool_use":
-            raw = (raw_arguments or {}).get(index)
-            tool_calls.append(_tool_call_from_block(block, index, raw))
+            tool_calls.append(_tool_call_from_block(block, index))
     return "".join(text_parts), tool_calls, "".join(reasoning_parts)
 
 
-def _tool_call_from_block(block: Any, index: int, raw: str | None) -> ChatToolCall:
+def _tool_call_from_block(block: Any, index: int) -> ChatToolCall:
     call_id = getattr(block, "id", None)
     name = getattr(block, "name", None)
     raw_input = getattr(block, "input", None)
-    if raw is not None and raw.strip():
-        arguments, parse_error = _parse_arguments(raw)
-        raw_arguments = raw
-    elif isinstance(raw_input, dict):
+    if isinstance(raw_input, dict):
         arguments = raw_input
         parse_error = None
         raw_arguments = _json_arguments(raw_input)
@@ -1275,23 +1468,29 @@ def _raw_assistant_message(
 
 
 def _normalize_anthropic_usage(usage: object) -> dict[str, int]:
-    """Map the SDK's ``Usage`` cache buckets onto the OpenAI-shaped keys."""
+    """Map the cache buckets of an SDK ``Usage`` (or the streamed counts)
+    onto the repository's OpenAI-shaped keys."""
     if usage is None:
         return {}
-    uncached = _usage_int(getattr(usage, "input_tokens", None))
-    write = _usage_int(getattr(usage, "cache_creation_input_tokens", None))
-    read = _usage_int(getattr(usage, "cache_read_input_tokens", None))
-    output = _usage_int(getattr(usage, "output_tokens", None))
-    total_input = uncached + write + read
+
+    def read(key: str) -> int:
+        value = usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
+        return _usage_int(value)
+
+    uncached = read("input_tokens")
+    write = read("cache_creation_input_tokens")
+    cache_read = read("cache_read_input_tokens")
+    output = read("output_tokens")
+    total_input = uncached + write + cache_read
     return {
         "input_tokens": uncached,
         "cache_creation_input_tokens": write,
-        "cache_read_input_tokens": read,
+        "cache_read_input_tokens": cache_read,
         "prompt_tokens": total_input,
         "completion_tokens": output,
         "total_tokens": total_input + output,
-        "prompt_cache_hit_tokens": read,
-        "cached_tokens": read,
+        "prompt_cache_hit_tokens": cache_read,
+        "cached_tokens": cache_read,
     }
 
 
@@ -1451,9 +1650,11 @@ def _connection_error(
 
     ``APITimeoutError`` (a subclass of ``APIConnectionError``) and the
     deadlines this module adds are timeouts; every other
-    ``APIConnectionError`` is a network error. Both are retryable, as the SDK
-    itself treats them. The underlying httpx2 exception name (``ReadTimeout``,
-    ``ConnectError``) is kept as the error type when the SDK chained one.
+    ``APIConnectionError`` is a network error. The SDK chains the httpx2
+    exception as ``__cause__``; its name (``ReadTimeout``, ``ConnectError``)
+    is the error type, and, as before the SDK, a timeout, network error, or
+    protocol error is retryable while any other cause (an invalid URL, an
+    unsupported protocol) is not.
     """
     cause = exc.__cause__ if exc is not None else None
     if cause is not None:
@@ -1467,6 +1668,7 @@ def _connection_error(
         message = _clip_error_text(detail)
     timeout = exc is None or isinstance(exc, anthropic.APITimeoutError)
     classification = "timeout" if timeout else "network_error"
+    retryable = timeout or isinstance(cause, _RETRYABLE_TRANSPORT_ERRORS)
     logger.warning(
         "provider request failed provider=anthropic operation=%s call_id=%s "
         "model=%s stream=%s status=network_error duration_ms=%d "
@@ -1479,11 +1681,11 @@ def _connection_error(
         error_name,
         message or "-",
         classification,
-        True,
+        retryable,
     )
     return AiProviderError(
         f"network error ({error_name}): {message or 'no detail'}",
-        retryable=True,
+        retryable=retryable,
         provider_error_type=error_name,
         provider_error_message=message,
     )

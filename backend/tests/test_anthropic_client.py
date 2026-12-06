@@ -132,8 +132,9 @@ def test_complete_text_non_streaming(monkeypatch: pytest.MonkeyPatch) -> None:
         "cached_tokens": 0,
     }
     assert str(calls[0].url) == "https://api.anthropic.com/v1/messages"
-    # The SDK sends the key as a bearer token, never in the URL.
-    assert calls[0].headers["authorization"] == "Bearer test-key"
+    # The key travels as X-Api-Key, never as a bearer token or in the URL.
+    assert calls[0].headers["x-api-key"] == "test-key"
+    assert "authorization" not in calls[0].headers
     assert "test-key" not in str(calls[0].url)
     assert calls[0].headers["anthropic-version"] == "2026-10-21"
     assert calls[0].headers["content-type"] == "application/json"
@@ -1597,5 +1598,290 @@ def test_sdk_client_options(monkeypatch: pytest.MonkeyPatch) -> None:
     assert built[0]["timeout"] == 7.0
     assert built[0]["api_key"] == "test-key"
     assert built[0]["base_url"] == "https://api.anthropic.com"
-    assert sent[0].headers["authorization"] == "Bearer test-key"
+    assert sent[0].headers["x-api-key"] == "test-key"
+    assert "authorization" not in sent[0].headers
     assert _request_json(sent[0])["max_tokens"] == 16
+
+
+# ---------------------------------------------------------------------------
+# Review fixes: wire headers, raw stream events, callbacks, transport causes
+# ---------------------------------------------------------------------------
+
+
+def _text_stream(text: str) -> str:
+    blocks: list[tuple[str, dict[str, Any]]] = [
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "text", "text": ""},
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": text},
+            },
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+    ]
+    return _stream_with(blocks, "end_turn")
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_wire_headers_send_x_api_key_only(monkeypatch: pytest.MonkeyPatch, stream: bool) -> None:
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        if stream:
+            return _streaming_response(_text_stream("OK"))
+        return httpx.Response(200, json=_message_body([{"type": "text", "text": "OK"}]))
+
+    _install_transport(monkeypatch, handler)
+    # The SDK would merge this variable into every request; it is ignored.
+    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "X-Injected: yes")
+
+    asyncio.run(
+        _make_client().complete_chat([{"role": "user", "content": "Hi"}], [], stream=stream)
+    )
+
+    headers = sent[0].headers
+    assert headers["x-api-key"] == "test-key"
+    assert "authorization" not in headers
+    assert "x-injected" not in headers
+    assert not [name for name in headers if name.lower().startswith("x-stainless")]
+    assert headers["anthropic-version"] == "2026-10-21"
+
+
+def test_production_http_client_does_not_follow_redirects() -> None:
+    client = anthropic_client._http_client("test-key")
+    try:
+        assert client.follow_redirects is False
+    finally:
+        asyncio.run(client.aclose())
+
+
+def _tool_stream(raw: str, *, text: str = "") -> str:
+    blocks: list[tuple[str, dict[str, Any]]] = []
+    index = 0
+    if text:
+        blocks += [
+            (
+                "content_block_start",
+                {
+                    "type": "content_block_start",
+                    "index": 0,
+                    "content_block": {"type": "text", "text": ""},
+                },
+            ),
+            (
+                "content_block_delta",
+                {
+                    "type": "content_block_delta",
+                    "index": 0,
+                    "delta": {"type": "text_delta", "text": text},
+                },
+            ),
+            ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        ]
+        index = 1
+    blocks += [
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": index,
+                "content_block": {
+                    "type": "tool_use",
+                    "id": "toolu_bad",
+                    "name": "search_knowledge",
+                    "input": {},
+                },
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": index,
+                "delta": {"type": "input_json_delta", "partial_json": raw},
+            },
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": index}),
+    ]
+    return _stream_with(blocks, "tool_use")
+
+
+def test_invalid_streamed_tool_json_is_a_correctable_parse_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = '{"query": "cats"} trailing'
+    _install_transport(
+        monkeypatch,
+        lambda _request: _streaming_response(_tool_stream(raw, text="Looking.")),
+    )
+    deltas: list[str] = []
+
+    async def collect(piece: str) -> None:
+        deltas.append(piece)
+
+    result = asyncio.run(
+        _make_client().complete_chat(
+            [{"role": "user", "content": "Hi"}], [], stream=True, on_text_delta=collect
+        )
+    )
+
+    assert deltas == ["Looking."]
+    assert result.text == "Looking."
+    call = result.tool_calls[0]
+    assert call.call_id == "toolu_bad"
+    assert call.arguments == {}
+    assert call.parse_error is not None
+    assert "not valid JSON" in call.parse_error
+    assert call.raw_arguments == raw
+
+
+class _CallbackFailure(Exception):
+    pass
+
+
+@pytest.mark.parametrize(
+    "error", [_CallbackFailure("ui gone"), ValueError("bad"), TimeoutError("slow")]
+)
+@pytest.mark.parametrize("kind", ["text", "reasoning"])
+def test_callback_exceptions_propagate_unchanged(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, kind: str
+) -> None:
+    blocks: list[tuple[str, dict[str, Any]]] = [
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "thinking_delta", "thinking": "Hmm"},
+            },
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 1,
+                "content_block": {"type": "text", "text": ""},
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 1,
+                "delta": {"type": "text_delta", "text": "Hi"},
+            },
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": 1}),
+    ]
+    _install_transport(
+        monkeypatch,
+        lambda _request: _streaming_response(_stream_with(blocks, "end_turn")),
+    )
+
+    async def fail(_piece: str) -> None:
+        raise error
+
+    callbacks = {"on_text_delta": fail} if kind == "text" else {"on_reasoning_delta": fail}
+    with pytest.raises(type(error)) as info:
+        asyncio.run(
+            _make_client().complete_chat(
+                [{"role": "user", "content": "Hi"}], [], stream=True, **callbacks
+            )
+        )
+
+    assert info.value is error
+    assert not isinstance(info.value, AiProviderError)
+
+
+class _DroppedStream(httpx.AsyncByteStream):
+    async def __aiter__(self) -> Any:
+        body = _text_stream("partial")
+        # Everything up to the text delta, then the connection resets.
+        cut = body.index("event: content_block_stop")
+        yield body[:cut].encode()
+        raise httpx.ReadError("connection reset by peer")
+
+
+def test_connection_dropped_mid_stream_is_a_retryable_network_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_transport(
+        monkeypatch,
+        lambda _request: httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=_DroppedStream()
+        ),
+    )
+    deltas: list[str] = []
+
+    async def collect(piece: str) -> None:
+        deltas.append(piece)
+
+    with pytest.raises(AiProviderError) as info:
+        asyncio.run(
+            _make_client().complete_chat(
+                [{"role": "user", "content": "Hi"}], [], stream=True, on_text_delta=collect
+            )
+        )
+
+    assert deltas == ["partial"]
+    assert not isinstance(info.value, AiContextWindowError)
+    assert info.value.retryable is True
+    assert info.value.provider_error_type == "ReadError"
+
+
+def test_non_transport_connection_cause_is_not_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.UnsupportedProtocol("unsupported scheme", request=request)
+
+    _install_transport(monkeypatch, handler)
+
+    with pytest.raises(AiProviderError) as info:
+        asyncio.run(_make_client().complete_text("System", "User"))
+
+    assert info.value.retryable is False
+    assert info.value.provider_error_type == "UnsupportedProtocol"
+
+
+def test_sdk_debug_logging_stays_capped(monkeypatch: pytest.MonkeyPatch) -> None:
+    import logging
+
+    from app.infrastructure.logger.logging import configure_logging
+
+    root = logging.getLogger()
+    saved_handlers, saved_level = list(root.handlers), root.level
+    names = ("anthropic", "httpx2", "httpcore2")
+    saved = {name: logging.getLogger(name).level for name in names}
+    # What ``import anthropic`` does when ANTHROPIC_LOG=debug is set.
+    monkeypatch.setenv("ANTHROPIC_LOG", "debug")
+    for name in names:
+        logging.getLogger(name).setLevel(logging.DEBUG)
+    try:
+        configure_logging(debug=True)
+        for name in names:
+            assert logging.getLogger(name).getEffectiveLevel() == logging.WARNING
+    finally:
+        root.handlers[:] = saved_handlers
+        root.setLevel(saved_level)
+        for name, level in saved.items():
+            logging.getLogger(name).setLevel(level)
