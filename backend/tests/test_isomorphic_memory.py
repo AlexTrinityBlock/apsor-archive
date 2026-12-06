@@ -327,7 +327,8 @@ def test_self_scope_reads_the_pool_and_never_the_archive(client: TestClient) -> 
     assert "rain diary" not in content
     assert "[memory:" not in content
     read = _tool_result(turn, "read_memory")
-    assert read["data"]["target"]["id"] == story_id and read["data"]["target"]["story"] is True
+    assert read["data"]["target"]["memory_id"] == story_id
+    assert read["data"]["target"]["kind"] == "story"
     timeline = _tool_result(turn, "read_timeline")
     assert {item["id"] for item in timeline["data"]["memories"]} == {story_id, own}
 

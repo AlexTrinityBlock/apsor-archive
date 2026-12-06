@@ -66,6 +66,30 @@ class AgentSelfMemoryNotFoundError(AgentError):
         )
 
 
+class MemoryNotFoundInScopeError(AgentError):
+    """``read_memory`` found no memory ``memory_id`` in ``scope`` (``memory_not_found``).
+
+    ``other_scope`` names the scope of the same account where that id is a
+    memory, so the message can say which scope to use instead.
+    """
+
+    def __init__(self, scope: str, memory_id: int, *, other_scope: str | None = None) -> None:
+        message = f'There is no memory {memory_id} in scope "{scope}".'
+        if other_scope is not None:
+            message += (
+                f' Memory {memory_id} is in scope "{other_scope}": call read_memory '
+                f'with memory_id {memory_id} and scope "{other_scope}".'
+            )
+        elif scope == "self":
+            message += ' Use a number exactly as a scope "self" result shows it.'
+        else:
+            message += " Use a number exactly as [memory:id] or a search result shows it."
+        super().__init__(message)
+        self.scope = scope
+        self.memory_id = memory_id
+        self.other_scope = other_scope
+
+
 class AgentNotOwnReplyError(AgentError):
     def __init__(self, entry_id: int) -> None:
         super().__init__(

@@ -1,7 +1,7 @@
 """The tool catalog: definitions, validators, and the tools version label.
 
 A new conversation stores the catalog in its ``pi.system`` entry with the
-tools version. Tools are always the latest (archive-tools-v38): every outbound
+tools version. Tools are always the latest (archive-tools-v40): every outbound
 request carries the current definitions (``latest_tool_definitions``), while
 the stored snapshot and the replayed history stay verbatim.
 """
@@ -322,7 +322,21 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # read_memory opens the whole memory. A summary hit is likewise one window
 # (chunk and summary_chars attributes), and the new read_summary tool opens
 # the whole summary. Descriptions say so; the other schemas are unchanged.
-TOOLS_VERSION = "archive-tools-v39"
+# v40 (offset reads): read_file returns one contiguous, non-overlapping slice of
+# the file's text by character offset: offset, chunk, or page places the read
+# (one at most, each conflict its own error code), show_char_length (default
+# and maximum 4000) bounds it, and every result carries the shared coordinate
+# fields (mode, unit="chars", total_chars, offset_start, offset_end exclusive,
+# show_char_length, requested_char_length, truncated, next_offset) plus the
+# chunk seams as coordinates only (<seams>). chunk_range is removed; grep
+# matches carry their chunk's offsets. read_memory takes an integer memory_id
+# only (memory_id_type_error, checked before coercion), offset (the asked-for
+# memory only) and show_char_length (each memory), memory_walk (signed
+# neighbours, -10..10, default 0) in place of memory_range, and honours
+# trace_history in scope self; every memory it returns carries kind
+# (memory | story), total_chars, and truncated. Self results name a memory's
+# kind "memory" (was "own"). A life story is read with history_message.
+TOOLS_VERSION = "archive-tools-v40"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
@@ -494,18 +508,23 @@ _TIMELINE_SELF = (
     "never cited."
 )
 _MEMORY_ARCHIVE = (
-    "Read one whole memory by its id (search_knowledge returns only a "
-    "256-character window of it), with its neighboring memories, supersession "
-    "chain, and deprecation history. Cite it as [memory:id]. Pass "
-    "show_user_memory=true to also show it to the user as a viewer card. "
+    "Read one memory by its id (search_knowledge returns only a 256-character "
+    "window of it), with its supersession chain and, with memory_walk, its "
+    "neighbouring memories in time order (negative: earlier, positive: newer). "
+    "Each memory returned says its kind, total_chars, and whether it was "
+    "truncated at show_char_length (4000 characters by default); read the rest "
+    "of this memory with offset=next_offset, and a neighbour by its own id. "
+    "Cite it as [memory:id]. Pass show_user_memory=true to also show it to the "
+    "user as a viewer card. "
 )
 _MEMORY_SELF = (
     'The scope argument chooses whose memory to read. "archive" (the default) '
     'reads one archive memory, as described. "self" opens one of your own '
-    "memories instead, by its number as a self result shows it, with "
-    "memory_range of your memories just before and after it in timeline order "
-    "and its supersession chain (or a life story by its id). Self results are "
-    "never cited."
+    "memories (kind memory, or a story memory, kind story) instead, by its "
+    "number as a self result shows it, with memory_walk of your memories "
+    "before or after it in timeline order and its supersession chain. A life "
+    "story (an id such as g-12) is read with history_message, scope self. Self "
+    "results are never cited."
 )
 _HISTORY_ARCHIVE = (
     "Read one past conversation message by its stable entry id, with "
@@ -535,27 +554,31 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         name="read_file",
         description=(
-            "Read a bounded chunk window of one archive file by file id. Find ids "
-            "with search_knowledge or read_path, which name every file as "
-            'ref="file:<id> <path>". Cite chunks as [file:id#chunk]. '
-            "Every chunk and grep match says where it is, for example "
-            'range="chunk 3/12 · chars 4,001–6,000 of 23,456": its number out of '
-            "the file's chunks and its characters in the file's text, so you know "
-            "how much is left; page through the rest with chunk and chunk_range. "
-            "Neighbouring chunks overlap a little (each repeats the end of the one "
-            "before), so their ranges overlap; no text is duplicated or missing. "
-            "For a plain-text file (txt, md, html, svg, json, csv, code) the "
-            'result is verbatim="true": each chunk and snippet is the exact stored '
-            "text at its range, every space and line break included, with <, & "
+            "Read one archive file's text by file id. Find ids with "
+            'search_knowledge or read_path, which name every file as ref="file:<id> '
+            '<path>". Cite chunks as [file:id#chunk]. A read returns one contiguous '
+            "slice of the file's text, counted in characters: from offset, from the "
+            "first character of chunk, or from the first chunk of page (chunk 1 when "
+            "none is given), at most show_char_length characters (4000 by default "
+            "and at most). Give only one of offset, chunk, and page. The result says "
+            "where the slice is (offset_start, offset_end, end exclusive, of "
+            "total_chars) and where to continue (next_offset while truncated); "
+            "read the text before a passage with a smaller offset. The text is "
+            "never repeated: neighbouring chunks overlap by 32 characters, and "
+            "<seams> gives the chunks the slice touches as coordinates only. For "
+            "a plain-text file (txt, md, html, svg, json, csv, code) the result is "
+            'verbatim="true": the text and every snippet are exactly the stored '
+            "text at their offsets, every space and line break included, with <, & "
             "and ]]> unescaped inside <![CDATA[ ... ]]>, so text copied from it "
-            "works as text_edit old_str. A file id always reads its own version; "
-            "text_edit returns the id of the new version, which reads the new "
-            "text at once: while it is still being indexed it is chunked on the "
-            'spot with the numbers indexing will store (indexed="false"). '
-            "Pass grep to find words or a quoted phrase inside the file instead: it "
-            "lists the matching chunks with snippets. Before answering from a hit "
-            "(grep or search_knowledge), open it with chunk and chunk_range 2 to "
-            "check the text around it. For an image file (.jpg, .jpeg, "
+            "works as text_edit old_str. For other files (PDF, DOCX, PPTX, XLSX, "
+            "images) the text is the extracted text. A file id always reads its own "
+            "version, so its offsets never move; text_edit returns the id of the new "
+            "version, which reads the new text at once: while it is still being "
+            "indexed it is chunked on the spot with the numbers indexing will store "
+            '(indexed="false"). Pass grep to find words or a quoted phrase inside '
+            "the file instead: it lists the matching chunks with snippets and their "
+            "offsets. Before answering from a hit (grep or search_knowledge), read "
+            "the text around it. For an image file (.jpg, .jpeg, "
             ".png, .webp) the text is its description and OCR; read_image=true "
             "also attaches the picture itself, "
             "and the default adds a small thumbnail. For an SVG drawing (.svg), "
@@ -570,8 +593,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "picture adds to the context again. If the current model cannot "
             "see images, you get the text with a note instead. Pass "
             "show_user_file=true to also show the file to the user as a viewer card. "
-            'Each chunk and grep match of a PDF, DOCX, or PPTX carries page="N" '
-            '(or pages="N-M") when the page is known; you may mention the page in '
+            'For a PDF, DOCX, or PPTX each grep match carries page="N" (or '
+            'pages="N-M"), each chunk in <seams> its page (@pN), and a read the '
+            "pages it covers (read_pages) when known; you may mention the page in "
             'your answer (for example "p. 12") beside the unchanged '
             "[file:id#chunk] label."
         ),

@@ -17,12 +17,13 @@ from app.module.agent.protocol.companion_protocol import (
 )
 from app.module.agent.protocol.tool_image_protocol import ToolImageReaderProtocol
 from app.module.knowledge.schema.file_schema import (
+    ChunkSpanSchema,
     FileCardPreviewSchema,
-    FileChunksSchema,
     FileGrepSchema,
     FileMoveResultSchema,
     FilePageLocationSchema,
     FileSchema,
+    FileTextReadSchema,
     PathListingSchema,
     TextEditPreviewSchema,
     TextEditResultSchema,
@@ -71,14 +72,16 @@ class FileToolServiceProtocol(Protocol):
         """UI-only live text or table for a shown file's chat card."""
         ...
 
-    async def read_chunks(
+    async def read_text(
         self,
         file_id: int,
         *,
-        chunk: int,
-        chunk_range: int,
-        from_chunk: bool = False,
-    ) -> FileChunksSchema: ...
+        offset: int | None = None,
+        chunk: int | None = None,
+        length: int,
+    ) -> FileTextReadSchema: ...
+
+    async def chunk_offsets(self, file_id: int) -> dict[int, ChunkSpanSchema]: ...
 
     async def locate_page(self, file_id: int, page: int) -> FilePageLocationSchema: ...
 
@@ -201,7 +204,8 @@ class MemoryToolServiceProtocol(Protocol):
         self,
         memory_id: int,
         *,
-        memory_range: int,
+        before: int,
+        after: int,
         trace_history: bool,
     ) -> MemoryReadSchema: ...
 
@@ -275,7 +279,14 @@ class AgentMemoryPoolToolProtocol(Protocol):
 
     async def page(self, *, page: int, size: int) -> tuple[list[MemorySchema], int]: ...
 
-    async def read(self, memory_id: int, *, memory_range: int) -> MemoryReadSchema: ...
+    async def read(
+        self,
+        memory_id: int,
+        *,
+        before: int,
+        after: int,
+        trace_history: bool,
+    ) -> MemoryReadSchema: ...
 
 
 class HistoryToolServiceProtocol(Protocol):

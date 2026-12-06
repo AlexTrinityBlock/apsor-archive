@@ -275,7 +275,8 @@ async def read_memory_tool(
     """Render a memory, its neighbours, and its chain as XML."""
     result = await memory_service.read_memory(
         memory_id,
-        memory_range=memory_range,
+        before=memory_range,
+        after=memory_range,
         trace_history=trace_history,
     )
     lines: list[str] = []

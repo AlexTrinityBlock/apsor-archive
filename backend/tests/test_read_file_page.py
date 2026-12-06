@@ -30,24 +30,25 @@ from app.module.agent.test.fake_chat_generator import (
     text_result,
     tool_call_result,
 )
+from app.module.knowledge.domain.file_text_domain import ChunkSpan, FileText
 from app.module.knowledge.repository.chunk_repository import ChunkRepository
 from app.module.knowledge.schema.file_schema import (
-    ChunkSchema,
-    FileChunksSchema,
     FilePageLocationSchema,
     FileSchema,
+    FileTextReadSchema,
 )
+from app.module.knowledge.service.file_service import file_text_read
 from tests.conftest import UserClient
 from tests.helpers import create_text
 
 CONVERSATIONS = "/api/v1/agent/conversations"
-# The read_file parameters other than page, as archive-tools-v30 offered them.
-# Conversations frozen on v30 keep their stored definition; the description has
-# since grown (chunk ranges, latest text), but the arguments are unchanged.
-V30_READ_FILE_ARGUMENTS = {
+# The read_file parameters other than page since archive-tools-v40 (offset
+# reads replaced chunk_range).
+READ_FILE_ARGUMENTS = {
     "file_id",
+    "offset",
     "chunk",
-    "chunk_range",
+    "show_char_length",
     "grep",
     "read_image",
     "show_user_file",
@@ -59,9 +60,15 @@ V30_READ_FILE_ARGUMENTS = {
 
 def test_page_argument_contract() -> None:
     assert ReadFileArgs.model_validate({"file_id": 3}).page is None
-    args = ReadFileArgs.model_validate({"file_id": 3, "page": 12, "chunk": 4})
-    assert args.page == 12 and args.chunk == 4
-    for invalid in ({"page": 0}, {"page": -1}, {"page": 2, "grep": "plum"}):
+    args = ReadFileArgs.model_validate({"file_id": 3, "page": 12})
+    assert args.page == 12 and args.chunk is None
+    for invalid in (
+        {"page": 0},
+        {"page": -1},
+        {"page": 2, "grep": "plum"},
+        {"page": 2, "chunk": 4},
+        {"page": 2, "offset": 0},
+    ):
         with pytest.raises(ValidationError):
             ReadFileArgs.model_validate({"file_id": 3, **invalid})
 
@@ -74,17 +81,16 @@ def _read_file_definition(companion: bool) -> dict[str, Any]:
     )
 
 
-def test_v31_schema_offers_page_and_keeps_the_v30_arguments() -> None:
-    assert TOOLS_VERSION == "archive-tools-v39"
+def test_the_schema_offers_page_beside_the_read_arguments() -> None:
+    assert TOOLS_VERSION == "archive-tools-v40"
     for companion in (False, True):
         definition = _read_file_definition(companion)
         properties = definition["function"]["parameters"]["properties"]
         page = properties["page"]
         assert {"minimum": 1, "type": "integer"} in page["anyOf"]
         assert "PPTX slide" in page["description"] and "show_user_file" in page["description"]
-        # Without page the arguments are exactly the frozen v30 ones.
         del properties["page"]
-        assert set(properties) - {"scope"} == V30_READ_FILE_ARGUMENTS
+        assert set(properties) - {"scope"} == READ_FILE_ARGUMENTS
 
 
 # --- registry dispatch with a fake file service ---------------------------------------
@@ -117,8 +123,20 @@ def _file(total_chunks: int = 3) -> FileSchema:
     )
 
 
+# Chunks 1 (pages 1-3), 2 (pages 4-5), 3 (page 5) of a 50-character text.
+_TEXT = FileText(
+    "Chunk 1 text. Chunk 2 text. Chunk 3 text. The end.",
+    (
+        ChunkSpan(1, 0, 20, 1, 3),
+        ChunkSpan(2, 14, 34, 4, 5),
+        ChunkSpan(3, 28, 50, 5, 5),
+    ),
+    verbatim=False,
+)
+
+
 class _Files:
-    """Chunks 1 (pages 1-3), 2 (pages 4-5), 3 (page 5)."""
+    """A fake file service over ``_TEXT``."""
 
     def __init__(self, location: FilePageLocationSchema) -> None:
         self.location = location
@@ -127,33 +145,25 @@ class _Files:
     async def locate_page(self, file_id: int, page: int) -> FilePageLocationSchema:
         return self.location.model_copy(update={"file_id": file_id, "page": page})
 
-    async def read_chunks(
-        self, file_id: int, *, chunk: int, chunk_range: int, from_chunk: bool = False
-    ) -> FileChunksSchema:
-        self.reads.append({"chunk": chunk, "chunk_range": chunk_range, "from_chunk": from_chunk})
-        pages = {1: (1, 3), 2: (4, 5), 3: (5, 5)}
-        start = chunk if from_chunk else max(1, chunk - chunk_range)
-        end = min(3, chunk + chunk_range)
-        return FileChunksSchema(
+    async def read_text(
+        self,
+        file_id: int,
+        *,
+        offset: int | None = None,
+        chunk: int | None = None,
+        length: int,
+    ) -> FileTextReadSchema:
+        self.reads.append({"offset": offset, "chunk": chunk, "length": length})
+        return file_text_read(
             file_id=file_id,
             raw_file_path="/papers/report.pdf",
             file_name="report.pdf",
-            update_time=datetime(2026, 1, 1, tzinfo=UTC),
+            file_text=_TEXT,
             total_chunks=3,
-            chunk_start=start,
-            chunk_end=end,
-            chunks=[
-                ChunkSchema(
-                    chunk=index,
-                    content=f"Chunk {index} text.",
-                    char_count=13,
-                    token_count=3,
-                    is_current=True,
-                    page_start=pages[index][0],
-                    page_end=pages[index][1],
-                )
-                for index in range(start, end + 1)
-            ],
+            indexed=True,
+            offset=offset,
+            chunk=chunk,
+            length=length,
         )
 
     async def get_file(self, file_id: int) -> FileSchema:
@@ -194,28 +204,33 @@ def test_older_conversations_can_send_page_too() -> None:
     current, _ = _outcome(None, {"page": 5})
     assert older.status == current.status
     assert older.content == current.content
-    plain, _ = _outcome("archive-tools-v30", {"chunk": 2, "chunk_range": 0})
+    plain, _ = _outcome("archive-tools-v30", {"chunk": 2})
     assert plain.status == "ok"
     assert plain.data["viewer_url"] == "/viewer/file/9?chunk=2"
 
 
-def test_page_opens_the_window_at_its_first_chunk() -> None:
-    outcome, files = _outcome(TOOLS_VERSION, {"page": 5, "chunk": 3, "chunk_range": 1})
-    assert outcome.status == "ok"
-    # chunk is ignored; the window starts at the page and reads forward.
-    assert files.reads == [{"chunk": 2, "chunk_range": 1, "from_chunk": True}]
+def test_page_reads_on_from_its_first_chunk() -> None:
+    outcome, files = _outcome(TOOLS_VERSION, {"page": 5, "show_char_length": 20})
+    assert outcome.status == "ok", outcome.content
+    # The read starts at the page's first chunk and reads forward.
+    assert files.reads == [{"offset": None, "chunk": 2, "length": 20}]
     root = parse(outcome.content)
-    assert root.tag == "file" and root.get("page") == "5"
-    assert root.get("chunk_start") == "2" and root.get("chunk_end") == "3"
-    assert [chunk.get("index") for chunk in root.findall("chunk")] == ["2", "3"]
-    assert root.find("chunk").get("pages") == "4-5"  # type: ignore[union-attr]
+    assert root.tag == "file" and root.get("page") == "5" and root.get("mode") == "page"
+    assert root.get("offset_start") == "14" and root.get("offset_end") == "34"
+    assert root.get("chunk_start") == "1" and root.get("chunk_end") == "3"
+    assert root.get("read_pages") == "1-5"
+    assert root.findtext("text") == "Chunk 2 text. Chunk "
+    seams = root.find("seams")
+    assert seams is not None and seams.get("spans") == "1:0-20@p1-3 2:14-34@p4-5 3:28-50@p5"
     assert outcome.data["page"] == 5
     assert outcome.data["viewer_url"] == "/viewer/file/9?chunk=2&page=5"
     assert outcome.resource is None
 
 
 def test_shown_card_opens_at_the_page() -> None:
-    outcome, _ = _outcome(TOOLS_VERSION, {"page": 5, "chunk_range": 0, "show_user_file": True})
+    outcome, _ = _outcome(
+        TOOLS_VERSION, {"page": 5, "show_char_length": 13, "show_user_file": True}
+    )
     resource = outcome.data["resource"]
     assert resource["page"] == 5 and resource["chunk"] == 2
     assert resource["viewer_url"] == "/viewer/file/9?chunk=2&page=5"
@@ -224,8 +239,9 @@ def test_shown_card_opens_at_the_page() -> None:
     assert shown is not None
     assert shown.get("page") == "5" and shown.get("url") == "/viewer/file/9?chunk=2&page=5"
 
-    plain, _ = _outcome(TOOLS_VERSION, {"chunk": 2, "show_user_file": True})
+    plain, _ = _outcome(TOOLS_VERSION, {"offset": 30, "show_user_file": True})
     assert plain.data["resource"]["page"] is None
+    # An offset read opens the card at the first chunk it touches.
     assert plain.data["resource"]["viewer_url"] == "/viewer/file/9?chunk=2"
     shown = parse(f"<r>{plain.content}</r>").find("shown_to_user")
     assert shown is not None and "page" not in shown.attrib
@@ -334,7 +350,7 @@ def test_page_lookup_in_the_database(
 
 def test_agent_shows_a_page_end_to_end(client: TestClient, owner_engine: Engine) -> None:
     file_id, _ = _paged_text_file(client, owner_engine)
-    arguments = {"file_id": file_id, "page": 5, "chunk_range": 0, "show_user_file": True}
+    arguments = {"file_id": file_id, "page": 5, "show_char_length": 10, "show_user_file": True}
     client.app.state.agent_chat_generator = FakeChatGenerator(
         [tool_call_result("read_file", arguments, call_id="call_page"), text_result("ok")]
     )
@@ -354,4 +370,5 @@ def test_agent_shows_a_page_end_to_end(client: TestClient, owner_engine: Engine)
     resource = result["data"]["resource"]
     assert resource["page"] == 5 and resource["chunk"] == 2
     assert resource["viewer_url"] == f"/viewer/file/{file_id}?chunk=2&page=5"
-    assert [chunk["chunk"] for chunk in result["data"]["chunks"]] == [2]
+    assert result["data"]["chunk_span"]["chunk"] == 2
+    assert result["data"]["mode"] == "page"

@@ -29,6 +29,7 @@ from app.module.knowledge.dependencies import (
     load_ingest_runtime_config,
 )
 from app.module.knowledge.domain.chunking_domain import reassemble_chunks
+from app.module.knowledge.domain.file_text_domain import ChunkSpan, FileText
 from app.module.knowledge.domain.page_span_domain import (
     PAGE_INDEX_VERSION,
     PageRange,
@@ -43,11 +44,9 @@ from app.module.knowledge.protocol.vision_extractor_protocol import VisionDocume
 from app.module.knowledge.repository.ingest_job_repository import IngestJobRepository
 from app.module.knowledge.schema.file_schema import (
     ChunkGrepHitSchema,
-    ChunkSchema,
-    FileChunksSchema,
     FileGrepSchema,
 )
-from app.module.knowledge.service.file_service import FileService
+from app.module.knowledge.service.file_service import FileService, file_text_read
 from app.module.knowledge.service.page_reindex_service import PageReindexService
 from tests.conftest import UserClient, rls_connection
 from tests.helpers import build_text_pdf
@@ -479,36 +478,33 @@ def test_reindex_pages_is_owner_scoped(
 
 def _agent_outcome(arguments: dict[str, Any]) -> Any:
     class _Files:
-        async def read_chunks(self, file_id: int, *, chunk: int, chunk_range: int) -> Any:
-            return FileChunksSchema(
+        async def read_text(
+            self,
+            file_id: int,
+            *,
+            offset: int | None = None,
+            chunk: int | None = None,
+            length: int,
+        ) -> Any:
+            # Two windows: the first on page 12, the second on pages 12-13.
+            return file_text_read(
                 file_id=file_id,
                 raw_file_path="/papers/report.pdf",
                 file_name="report.pdf",
-                update_time=datetime(2026, 1, 1, tzinfo=UTC),
+                file_text=FileText(
+                    "Opening findings. Closing remarks.",
+                    (ChunkSpan(1, 0, 17, 12, 12), ChunkSpan(2, 18, 34, 12, 13)),
+                    verbatim=False,
+                ),
                 total_chunks=2,
-                chunk_start=1,
-                chunk_end=2,
-                chunks=[
-                    ChunkSchema(
-                        chunk=1,
-                        content="Opening findings.",
-                        char_count=17,
-                        token_count=3,
-                        is_current=True,
-                        page_start=12,
-                        page_end=12,
-                    ),
-                    ChunkSchema(
-                        chunk=2,
-                        content="Closing remarks.",
-                        char_count=16,
-                        token_count=3,
-                        is_current=True,
-                        page_start=12,
-                        page_end=13,
-                    ),
-                ],
+                indexed=True,
+                offset=offset,
+                chunk=chunk,
+                length=length,
             )
+
+        async def chunk_offsets(self, file_id: int) -> Any:
+            return {}
 
         async def grep_chunks(self, file_id: int, *, query: str, limit: int) -> Any:
             return FileGrepSchema(
@@ -547,10 +543,11 @@ def _agent_outcome(arguments: dict[str, Any]) -> Any:
 
 def test_read_file_pages_in_every_conversation() -> None:
     # Tools are always the latest: no frozen version gates the page attributes.
-    assert TOOLS_VERSION == "archive-tools-v39"
-    current = _agent_outcome({"chunk": 1, "chunk_range": 1})
-    assert 'page="12"' in current.content and 'pages="12-13"' in current.content
-    assert [item["page_start"] for item in current.data["chunks"]] == [12, 12]
+    assert TOOLS_VERSION == "archive-tools-v40"
+    current = _agent_outcome({"chunk": 1})
+    assert 'spans="1:0-17@p12 2:18-34@p12-13"' in current.content
+    assert 'read_pages="12-13"' in current.content
+    assert [item["page_start"] for item in current.data["spans"]] == [12, 12]
 
     current_grep = _agent_outcome({"grep": "Closing"})
     assert 'page="13"' in current_grep.content

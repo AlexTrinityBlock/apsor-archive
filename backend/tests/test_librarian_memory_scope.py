@@ -287,11 +287,17 @@ def test_what_she_said_yesterday_is_in_her_timeline_window(client: TestClient) -
 def test_self_read_memory_rejects_unknown_ids_and_archive_scope_needs_numbers(
     client: TestClient,
 ) -> None:
-    missing = _tool(client, "read_memory", {"memory_id": "nobody-999", "scope": "self"})
+    missing = _tool(client, "read_memory", {"memory_id": 987_654, "scope": "self"})
     assert missing["data"]["status"] == "error"
-    assert missing["data"]["error_code"] == "agent_self_memory_not_found_error"
-    wrong = _tool(client, "read_memory", {"memory_id": "vellum-001"})
-    assert wrong["data"]["error_code"] == "invalid_tool_arguments"
+    assert missing["data"]["error_code"] == "memory_not_found"
+    assert 'no memory 987654 in scope "self"' in missing["data"]["detail"]
+    # Only an integer is an id, in both scopes; the message says what to pass.
+    for scope in ("self", "archive"):
+        wrong = _tool(client, "read_memory", {"memory_id": "vellum-001", "scope": scope})
+        assert wrong["data"]["error_code"] == "memory_id_type_error"
+    story = _tool(client, "read_memory", {"memory_id": "g-12", "scope": "self"})
+    assert story["data"]["error_code"] == "memory_id_type_error"
+    assert "history_message" in story["data"]["detail"]
     archive = _tool(client, "history_message", {"message_id": "vellum-001"})
     assert archive["data"]["error_code"] == "invalid_tool_arguments"
 

@@ -29,6 +29,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.module.agent.domain.history_domain import HISTORY_MESSAGE_MAX_CHARS, HistoryMessage
+from app.module.agent.domain.memory_kind_domain import memory_kind
 from app.module.agent.domain.tool_args import (
     HistoryMessageScopedArgs,
     ReadMemoryScopedArgs,
@@ -51,9 +52,15 @@ from app.module.agent.protocol.tool_service_protocol import (
     AgentToolServices,
     ScoredPoolWindowProtocol,
 )
+from app.module.agent.service.memory_read_tools import (
+    ids,
+    item_xml,
+    memory_items_data,
+    memory_not_found,
+    memory_read_items,
+)
 from app.module.knowledge.exception.domain_error import KnowledgeError
 from app.module.knowledge.schema.memory_schema import MemorySchema
-from app.shared.memory_limits import MEMORY_CONTENT_MAX_CHARS
 from app.shared.text.overlap import overlap_scores, rrf_fuse
 from app.shared.text_grep import GREP_MAX_MATCHES
 from app.shared.time import utcnow
@@ -140,7 +147,7 @@ def _agent_memory_values(
     return {
         "id": memory.memory_id,
         "title": memory.title,
-        "kind": "story" if memory.is_story else "own",
+        "kind": memory_kind(is_story=memory.is_story),
         "status": memory.status,
         "time": memory.update_time.isoformat(),
         "superseded_by": memory.superseded_by_id,
@@ -212,6 +219,7 @@ async def _guidance(services: AgentToolServices) -> str:
 def _memory_data(memory: MemorySchema) -> dict[str, Any]:
     return {
         "id": memory.memory_id,
+        "kind": memory_kind(is_story=memory.is_story),
         "title": memory.title,
         "story": memory.is_story,
         "status": memory.status,
@@ -479,45 +487,46 @@ async def self_timeline(
 
 async def _pool_read(
     services: AgentToolServices,
-    memory_id: int,
-    memory_range: int,
+    args: ReadMemoryScopedArgs,
 ) -> tuple[str, dict[str, Any], None]:
     pool = _pool(services)
     try:
-        read = await pool.read(memory_id, memory_range=memory_range)
+        result = await pool.read(
+            args.memory_id,
+            before=args.walk_before,
+            after=args.walk_after,
+            trace_history=args.trace_history,
+        )
     except KnowledgeError as exc:
-        raise AgentSelfMemoryNotFoundError(str(memory_id)) from exc
-    chain_ids = [item.memory_id for item in read.chain if item.memory_id != memory_id]
+        raise await memory_not_found(SELF_SCOPE, args.memory_id, services) from exc
+    read = memory_read_items(result, args)
+    chain_ids = [item for item in read.chain_ids if item != args.memory_id]
     content = (
         _open(
             "self_memory",
             {
                 "scope": SELF_SCOPE,
                 "owner": _owner(services),
-                "focus_id": memory_id,
-                "supersedes": ",".join(str(i) for i in read.target.supersedes_ids) or None,
+                "focus_id": args.memory_id,
+                "supersedes": ",".join(str(i) for i in result.target.supersedes_ids) or None,
                 "chain": ",".join(str(i) for i in chain_ids) or None,
             },
         )
         + _preamble(await _guidance(services))
-        + "".join(
-            agent_memory_element(item, limit=SELF_EXCERPT_CHARS, relation="before")
-            for item in read.neighbors_before
-        )
-        + agent_memory_element(read.target, limit=MEMORY_CONTENT_MAX_CHARS, focus=True)
-        + "".join(
-            agent_memory_element(item, limit=SELF_EXCERPT_CHARS, relation="after")
-            for item in read.neighbors_after
-        )
+        + "".join(item_xml("agent_memory", item) for item in read.before)
+        + item_xml("agent_memory", read.target, target=True, focus="true")
+        + "".join(item_xml("agent_memory", item) for item in read.after)
         + "</self_memory>"
     )
     data = {
         "scope": SELF_SCOPE,
         "companion": _companion_data(services),
-        "memory_id": memory_id,
-        "target": _memory_data(read.target),
-        "before_ids": [item.memory_id for item in read.neighbors_before],
-        "after_ids": [item.memory_id for item in read.neighbors_after],
+        "memory_id": args.memory_id,
+        "kind": read.target.kind,
+        "memory_walk": args.memory_walk,
+        **memory_items_data(read),
+        "before_ids": ids(read.before),
+        "after_ids": ids(read.after),
         "chain_ids": chain_ids,
     }
     return content, data, None
@@ -603,11 +612,8 @@ async def self_read_memory(
     args: ReadMemoryScopedArgs,
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], None]:
-    """Read one memory of the agent pool (by number) or a life story (by its id)."""
-    number = _number(args.memory_id)
-    if number is not None:
-        return await _pool_read(services, number, args.memory_range)
-    return await _life_story_read(services, str(args.memory_id))
+    """Read one memory of the agent pool (its own or a story memory) by its number."""
+    return await _pool_read(services, args)
 
 
 async def self_history_message(
