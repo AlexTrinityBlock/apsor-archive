@@ -10,13 +10,17 @@ own errors, and keys never reach a log line.
 import asyncio
 import json
 import logging
+import os
 from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx2
 import pytest
 
+from app.infrastructure.ai import openai_sdk
 from app.infrastructure.ai.deepseek_client import DeepSeekClient
+from app.infrastructure.ai.fallbacks import FallbackTextGenerator
+from app.infrastructure.ai.vision_client import DeepSeekVisionClient, VisionProviderError
 from app.infrastructure.embedding.http_embedder import OpenAICompatibleEmbedder
 from app.module.knowledge.exception.domain_error import (
     AiContextWindowError,
@@ -472,3 +476,257 @@ def test_embedder_transport_failure_is_an_embedding_error(
         asyncio.run(_embedder("emb-key").embed(["a"]))
     assert caught.value.status_code is None
     assert "refused" in str(caught.value)
+
+
+# ---------------------------------------------------------------------------
+# Process environment never reaches a request
+# ---------------------------------------------------------------------------
+
+_AMBIENT = {
+    "OPENAI_API_KEY": "sk-env-must-not-be-sent",
+    "OPENAI_ADMIN_KEY": "sk-admin-must-not-be-sent",
+    "OPENAI_BASE_URL": "https://env-base.example.com/v1",
+    "OPENAI_ORG_ID": "org-env",
+    "OPENAI_PROJECT_ID": "proj-env",
+    "OPENAI_CUSTOM_HEADERS": "Authorization: Bearer X\nX-Injected: yes",
+}
+
+
+def _set_ambient(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in _AMBIENT.items():
+        monkeypatch.setenv(name, value)
+
+
+def _sent_headers(monkeypatch: pytest.MonkeyPatch) -> httpx2.Headers:
+    requests: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(200, json=_completion())
+
+    install_openai_transport(monkeypatch, handler)
+    _chat(_client())
+    assert len(requests) == 1
+    assert str(requests[0].url) == "https://llm.example.com/v1/chat/completions"
+    return requests[0].headers
+
+
+def test_sdk_environment_is_cleared_and_only_the_row_key_is_sent(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _set_ambient(monkeypatch)
+    caplog.set_level(logging.WARNING)
+
+    removed = openai_sdk.clear_sdk_environment()
+
+    assert sorted(removed) == sorted(_AMBIENT)
+    assert not any(name in os.environ for name in _AMBIENT)
+    # Names only, never a value.
+    assert "OPENAI_API_KEY" in caplog.text
+    assert not any(value in caplog.text for value in _AMBIENT.values())
+
+    headers = _sent_headers(monkeypatch)
+    names = {name for name in headers if not name.startswith("x-stainless-")}
+    assert names == {
+        "host",
+        "accept",
+        "accept-encoding",
+        "connection",
+        "user-agent",
+        "content-type",
+        "content-length",
+        "authorization",
+    }
+    assert headers["authorization"] == f"Bearer {KEY}"
+
+
+def test_row_key_and_omitted_org_headers_win_even_with_the_environment_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Defence in depth: a variable set after import still cannot win."""
+    _set_ambient(monkeypatch)
+    headers = _sent_headers(monkeypatch)
+    assert headers.get_list("authorization") == [f"Bearer {KEY}"]
+    assert "openai-organization" not in headers
+    assert "openai-project" not in headers
+
+
+# ---------------------------------------------------------------------------
+# Review follow-ups
+# ---------------------------------------------------------------------------
+
+
+def test_an_event_without_data_fails_with_its_own_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The SDK cannot skip an ``event: ping`` without data; the call fails over."""
+    install_openai_transport(
+        monkeypatch,
+        lambda request: httpx2.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=(
+                b"event: ping\n\n"
+                b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'
+                b"data: [DONE]\n\n"
+            ),
+        ),
+    )
+    with pytest.raises(AiProviderError) as caught:
+        _chat(_client(), stream=True)
+    assert "an event without data" in str(caught.value)
+    assert caught.value.retryable is True
+
+
+def test_complete_tool_calls_without_finish_reason_are_a_tool_call_finish(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_openai_transport(
+        monkeypatch,
+        lambda request: sse_response(
+            [
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a",'
+                '"function":{"name":"search","arguments":"{\\"q\\":\\"x\\"}"}}]}}]}',
+                "data: [DONE]",
+            ]
+        ),
+    )
+    result = _chat(_client(), stream=True)
+    assert result.finish_reason == "tool_calls"
+    assert [(call.name, call.arguments) for call in result.tool_calls] == [("search", {"q": "x"})]
+
+
+def test_non_stream_raw_assistant_message_is_the_provider_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    message = {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "Look it up.",
+        "tool_calls": [
+            {
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "search", "arguments": '{"q":"x"}'},
+            }
+        ],
+    }
+    body = {
+        "model": "deepseek-flash",
+        "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls"}],
+        "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+    }
+    install_openai_transport(monkeypatch, lambda request: httpx2.Response(200, json=body))
+    result = _chat(_client())
+    assert result.raw_assistant_message == message
+    assert result.reasoning == "Look it up."
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_the_reasoning_alias_is_read_from_model_extra(
+    monkeypatch: pytest.MonkeyPatch,
+    stream: bool,
+) -> None:
+    """Gateways that name the field ``reasoning`` reach ``result.reasoning``."""
+    if stream:
+        response = sse_response(
+            [
+                'data: {"choices":[{"delta":{"reasoning":"Plan."}}]}',
+                'data: {"choices":[{"delta":{"content":"Done"},"finish_reason":"stop"}]}',
+                "data: [DONE]",
+            ]
+        )
+    else:
+        response = httpx2.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "Done", "reasoning": "Plan."},
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        )
+    install_openai_transport(monkeypatch, lambda request: response)
+    result = _chat(_client(), stream=stream)
+    assert result.reasoning == "Plan."
+    assert result.text == "Done"
+
+
+def test_a_raising_callback_is_not_wrapped_and_does_not_switch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hosts: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        hosts.append(request.url.host)
+        return sse_response(
+            ['data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}']
+        )
+
+    install_openai_transport(monkeypatch, handler)
+    backup = DeepSeekClient(
+        api_key=KEY,
+        base_url="https://backup.example.com/v1",
+        model="backup-model",
+        timeout_seconds=5.0,
+        max_tokens=100,
+        temperature=0.0,
+    )
+    chain = FallbackTextGenerator([("primary", _client()), ("backup", backup)])
+
+    class CallbackFailed(RuntimeError):
+        pass
+
+    async def on_text(piece: str) -> None:
+        raise CallbackFailed(piece)
+
+    with pytest.raises(CallbackFailed):
+        asyncio.run(
+            chain.complete_chat(
+                [{"role": "user", "content": "Hi"}], [], stream=True, on_text_delta=on_text
+            )
+        )
+    assert hosts == ["llm.example.com"]
+
+
+def _vision() -> DeepSeekVisionClient:
+    return DeepSeekVisionClient(
+        api_key=KEY,
+        base_url="https://vision.example.com/v1",
+        model="vision-model",
+        timeout_seconds=5.0,
+    )
+
+
+def _analyze() -> Any:
+    return asyncio.run(_vision().analyze(b"image", "image/png", system_prompt="s", user_prompt="u"))
+
+
+def test_vision_maps_connection_and_status_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("connection refused")
+
+    install_openai_transport(monkeypatch, refuse)
+    with pytest.raises(VisionProviderError) as caught:
+        _analyze()
+    assert str(caught.value) == "network error: connection refused"
+
+    install_openai_transport(
+        monkeypatch, lambda request: httpx2.Response(503, json={"error": {"message": "busy"}})
+    )
+    with pytest.raises(VisionProviderError) as caught:
+        _analyze()
+    assert str(caught.value) == "HTTP 503"
+
+    install_openai_transport(
+        monkeypatch,
+        lambda request: httpx2.Response(
+            200, json={"choices": [{"message": {"content": "not json"}}]}
+        ),
+    )
+    with pytest.raises(VisionProviderError) as caught:
+        _analyze()
+    assert str(caught.value) == "malformed vision response"

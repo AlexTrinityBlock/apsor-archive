@@ -349,6 +349,27 @@ or an `error` object inside a stream. A response whose `finish_reason` is
 `length` with no answer is the output-limit error, and a status whose message
 names the context length is the context-window error.
 
+Some stream details differ from the hand-written client the SDK replaced:
+
+- A stream line that is not JSON now fails the whole call, even after text
+  has reached the reader (the earlier client skipped it). Before any output
+  the backup takes over; after output the agent's own retry does.
+- An event without data (for example `event: ping` followed by a blank line)
+  fails the same way, reported as an event without data. The SDK's stream
+  ends at the error, so it cannot be skipped.
+- The SDK consumes `data: [DONE]` itself, so a stream that ends with tool calls
+  but no `finish_reason` is treated as a tool-call answer when every tool call
+  has a name and complete JSON arguments, and as truncated otherwise.
+
+Only the endpoint row configures a provider. The SDK's own environment
+variables (`OPENAI_API_KEY`, `OPENAI_ADMIN_KEY`, `OPENAI_BASE_URL`,
+`OPENAI_ORG_ID`, `OPENAI_PROJECT_ID`, and `OPENAI_CUSTOM_HEADERS`) are removed
+from the api and worker processes at start, with a warning that names them;
+every request carries the row's key as its only `Authorization` header and no
+organization or project header. An endpoint without a key, such as the local
+embedding service, is sent `Authorization: Bearer EMPTY`, because the SDK
+requires a key; `EMPTY` is the placeholder vLLM documents for keyless servers.
+
 Two exceptions are deliberate. A context-window or output-limit error never
 switches, because the agent recovers from those itself (see **One context
 limit and recovery** below). And once any streamed text or reasoning has

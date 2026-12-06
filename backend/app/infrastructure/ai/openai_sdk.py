@@ -25,7 +25,46 @@ One SDK client is created per call and closed with ``async with`` (README
 opened it.
 """
 
-from openai import AsyncOpenAI, DefaultAsyncHttpx2Client
+import logging
+import os
+
+from openai import AsyncOpenAI, DefaultAsyncHttpx2Client, Omit
+
+logger = logging.getLogger(__name__)
+
+# Process environment the SDK reads when a client is built (``AsyncOpenAI``
+# docstring: ``api_key`` from ``OPENAI_API_KEY``, ``organization`` from
+# ``OPENAI_ORG_ID``, ``project`` from ``OPENAI_PROJECT_ID``; the client also
+# reads ``OPENAI_ADMIN_KEY``, ``OPENAI_BASE_URL``, and ``OPENAI_CUSTOM_HEADERS``,
+# whose lines become default headers on every request). The archive never
+# configures a provider through these names: an endpoint row supplies the key
+# and URL, and the settings read only ``APSOR_*`` names. Left in place, they
+# would override the row's key or add headers to every endpoint, so they are
+# removed from this process once, when the SDK adapter is first imported.
+SDK_ENVIRONMENT = (
+    "OPENAI_API_KEY",
+    "OPENAI_ADMIN_KEY",
+    "OPENAI_BASE_URL",
+    "OPENAI_ORG_ID",
+    "OPENAI_PROJECT_ID",
+    "OPENAI_CUSTOM_HEADERS",
+)
+
+
+def clear_sdk_environment() -> list[str]:
+    """Remove the SDK's ambient variables; return the names that were set."""
+    removed = [name for name in SDK_ENVIRONMENT if os.environ.pop(name, None) is not None]
+    if removed:
+        # Names only: a value may be a key.
+        logger.warning(
+            "ignoring openai SDK environment variables; endpoint rows configure "
+            "every provider names=%s",
+            ",".join(removed),
+        )
+    return removed
+
+
+clear_sdk_environment()
 
 # The SDK refuses to start without a credential (``OpenAIError: Missing
 # credentials``), but the default local embedding service takes none. vLLM's
@@ -41,16 +80,27 @@ def async_openai(
     base_url: str,
     timeout_seconds: float,
 ) -> AsyncOpenAI:
-    """Build one SDK client for a single provider call."""
+    """Build one SDK client for a single provider call.
+
+    The key is given explicitly, and also as the ``Authorization`` default
+    header: an explicit header wins over any ambient ``OPENAI_CUSTOM_HEADERS``
+    authorization. ``organization``/``project`` cannot be switched off with
+    ``None`` (the SDK then reads the environment), so their headers are
+    removed with ``openai.Omit()``, the SDK's marker for an omitted header.
+    """
+    key = api_key or KEYLESS_API_KEY
     return AsyncOpenAI(
-        # An explicit key always: ``None`` would make the SDK read
-        # ``OPENAI_API_KEY`` from the process environment.
-        api_key=api_key or KEYLESS_API_KEY,
+        api_key=key,
         base_url=base_url,
         timeout=timeout_seconds,
         max_retries=0,
+        default_headers={
+            "Authorization": f"Bearer {key}",
+            "OpenAI-Organization": Omit(),  # type: ignore[dict-item]
+            "OpenAI-Project": Omit(),  # type: ignore[dict-item]
+        },
         http_client=DefaultAsyncHttpx2Client(follow_redirects=False),
     )
 
 
-__all__ = ["KEYLESS_API_KEY", "async_openai"]
+__all__ = ["KEYLESS_API_KEY", "SDK_ENVIRONMENT", "async_openai", "clear_sdk_environment"]

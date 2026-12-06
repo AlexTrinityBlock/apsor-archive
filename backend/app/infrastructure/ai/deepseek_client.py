@@ -373,7 +373,7 @@ class DeepSeekClient:
                 model=request_model,
                 stream=False,
                 started=started,
-            ) from exc
+            ) from None
         except (openai.APIConnectionError, TimeoutError) as exc:
             raise _network_error(
                 exc if isinstance(exc, openai.APIConnectionError) else deadline_timeout(),
@@ -564,7 +564,7 @@ class DeepSeekClient:
                 model=model,
                 stream=stream,
                 started=started,
-            ) from exc
+            ) from None
         except (openai.APIConnectionError, TimeoutError) as exc:
             raise _network_error(
                 exc if isinstance(exc, openai.APIConnectionError) else deadline_timeout(),
@@ -778,7 +778,11 @@ class DeepSeekClient:
                                         started=started,
                                     ) from exc
                                 except ValueError as exc:
-                                    # A ``data:`` line that is not JSON.
+                                    # A ``data:`` line that is not JSON. The
+                                    # SDK's iterator ends with the error, so
+                                    # the stream cannot be resumed; an event
+                                    # without data (``event: ping``) is
+                                    # reported under its own reason.
                                     raise _malformed_stream(
                                         operation=operation,
                                         call_id=call_id,
@@ -787,6 +791,7 @@ class DeepSeekClient:
                                         request_id=response_request_id,
                                         chunks=chunk_count,
                                         started=started,
+                                        empty_event=_is_empty_event_error(exc),
                                     ) from exc
                                 last_progress = time.monotonic()
                                 if not isinstance(chunk, ChatCompletionChunk):
@@ -841,7 +846,7 @@ class DeepSeekClient:
                 model=request_model,
                 stream=True,
                 started=started,
-            ) from exc
+            ) from None
         except openai.APIConnectionError as exc:
             raise _network_error(
                 exc,
@@ -860,12 +865,14 @@ class DeepSeekClient:
             and not finish_reason
             and not content_parts
             and not reasoning_parts
+            and not _streamed_tool_calls_complete(call_slots)
         ):
             # The connection closed before the provider finished and before any
             # output reached the caller: partial tool-call arguments are not a
             # normal answer, so the call fails (and may switch to a backup).
-            # The SDK consumes ``data: [DONE]`` itself, so a missing
-            # ``finish_reason`` is the sign of an unfinished stream.
+            # The SDK consumes ``data: [DONE]`` itself, so a clean end cannot
+            # be told apart from a closed connection; tool calls that all
+            # carry a name and a complete JSON object are a tool-call finish.
             logger.warning(
                 "provider response invalid provider=deepseek operation=%s "
                 "call_id=%s model=%s stream=true status=%s duration_ms=%d "
@@ -1251,6 +1258,11 @@ def _stream_error_event(
     )
 
 
+def _is_empty_event_error(exc: ValueError) -> bool:
+    """Return whether the SDK failed on an SSE event that carried no data."""
+    return isinstance(exc, json.JSONDecodeError) and not exc.doc.strip()
+
+
 def _malformed_stream(
     *,
     operation: str,
@@ -1260,12 +1272,14 @@ def _malformed_stream(
     request_id: str | None,
     chunks: int,
     started: float,
+    empty_event: bool = False,
 ) -> AiProviderError:
     """Fail a stream whose ``data:`` line is not JSON."""
+    reason = "empty_stream_event" if empty_event else "malformed_stream"
     logger.warning(
         "provider response invalid provider=deepseek operation=%s "
         "call_id=%s model=%s stream=true status=%s duration_ms=%d "
-        "request_id=%s chunks=%d reason=malformed_stream retryable=true",
+        "request_id=%s chunks=%d reason=%s retryable=true",
         operation,
         call_id,
         model or "-",
@@ -1273,9 +1287,10 @@ def _malformed_stream(
         _elapsed_ms(started),
         request_id or "-",
         chunks,
+        reason,
     )
     return AiProviderError(
-        "malformed stream",
+        "malformed stream (an event without data)" if empty_event else "malformed stream",
         status_code=status_code,
         retryable=True,
         provider_request_id=request_id,
@@ -1611,6 +1626,17 @@ def _accumulate_tool_calls(
         arguments_piece = function.get("arguments")
         if isinstance(arguments_piece, str):
             slot["arguments"] += arguments_piece
+
+
+def _streamed_tool_calls_complete(slots: dict[int, dict[str, str]]) -> bool:
+    """Return whether every streamed tool call has a name and whole arguments."""
+    for slot in slots.values():
+        if not slot["name"]:
+            return False
+        _, parse_error = _parse_arguments(slot["arguments"] or "{}")
+        if parse_error is not None:
+            return False
+    return True
 
 
 def _build_streamed_tool_calls(slots: dict[int, dict[str, str]]) -> list[ChatToolCall]:
