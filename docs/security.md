@@ -153,7 +153,10 @@
   so its outage neither locks every account out (fail closed) nor stops
   throttling (fail open). After a failure it leaves Valkey alone for 15 seconds
   (each Valkey call waits at most 0.5 seconds), and it logs each outage and
-  each recovery once. Valkey runs with `allkeys-lru`, so under memory pressure
+  each recovery once. Attempts counted in memory during an outage are not
+  copied to Valkey when it returns, so each outage can grant up to one extra
+  window of attempts per address and username. Valkey runs with
+  `allkeys-lru`, so under memory pressure
   it may evict a throttle key before its window ends; the keys are tiny next to
   the 256 MB cap, but treat the throttle as a brake, not a guarantee. There is
   deliberately no username-only limit: a counter that ignores the address lets
@@ -167,7 +170,10 @@
   Argon2 verify on every attempt: against the account's hash, or for an unknown
   username against a fixed dummy hash built once with the same parameters. Both
   answer `401 invalid_credentials`, so neither the response nor its timing
-  reveals which usernames exist.
+  reveals which usernames exist. Every Argon2 hash and verify runs on a
+  dedicated pool of two threads, so a burst of sign-ins (each unknown username
+  has its own window) cannot multiply Argon2's memory or block other work;
+  further attempts wait their turn.
 - **The client address comes only from trusted hops.** The throttle keys on
   the address uvicorn reports, which must be the visitor, not Caddy, and must
   not be something the visitor wrote. Behind the tunnel the chain is

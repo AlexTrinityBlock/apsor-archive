@@ -28,6 +28,7 @@ from app.module.auth.protocol.initial_password_protocol import (
 )
 from app.module.auth.protocol.security_protocol import PasswordHasherProtocol
 from app.module.auth.service.account_service import generate_temporary_password
+from app.module.auth.service.password_work import hash_password
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -99,7 +100,7 @@ class RootAccountService:
         password = generate_temporary_password()
         user = await self.user_repository.create(
             normalized,
-            self.password_hasher.hash(password),
+            await hash_password(self.password_hasher, password),
             role="root",
             is_active=True,
             must_change_password=True,
@@ -154,7 +155,7 @@ class RootAccountService:
         new_password = generate_temporary_password() if password is None else password
         root = await self.user_repository.update_password(
             root,
-            password_hash=self.password_hasher.hash(new_password),
+            password_hash=await hash_password(self.password_hasher, new_password),
             must_change_password=generated,
             password_changed_at=now,
             now=now,

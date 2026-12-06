@@ -8,6 +8,8 @@ ProxyHeadersMiddleware configuration.
 
 import asyncio
 import logging
+import threading
+import time
 from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
@@ -35,6 +37,7 @@ from app.module.auth.exception.domain_error import (
 )
 from app.module.auth.model.auth_model import AppUserModel
 from app.module.auth.service.auth_service import AuthService
+from app.module.auth.service.password_work import PASSWORD_WORKERS, hash_password
 from app.shared.time import utcnow
 from tests.conftest import OWNER_PASSWORD, OWNER_USERNAME
 
@@ -168,6 +171,63 @@ def test_throttle_logs_each_outage_once_pauses_and_recovers(
     ]
 
 
+class _GatedPrimary:
+    """A Valkey stand-in whose next ``hit`` can be held open, then released."""
+
+    def __init__(self) -> None:
+        self.down = False
+        self.calls = 0
+        self.hold: asyncio.Event | None = None
+
+    async def hit(self, item: Any, *identifiers: str) -> bool:
+        self.calls += 1
+        hold, self.hold = self.hold, None
+        if hold is not None:
+            await hold.wait()
+            return True
+        if self.down:
+            raise StorageError(ConnectionError("valkey is down"))
+        return True
+
+    async def clear(self, item: Any, *identifiers: str) -> None:
+        return None
+
+
+def test_a_call_in_flight_before_an_outage_does_not_end_the_pause() -> None:
+    primary = _GatedPrimary()
+    now = [0.0]
+    throttle = LimitsLoginThrottle(
+        limit=100,
+        window_minutes=1,
+        primary=cast(Any, primary),
+        retry_pause_seconds=10.0,
+        clock=lambda: now[0],
+    )
+    key = ("login", "198.51.100.1", "root")
+
+    async def scenario() -> None:
+        release = asyncio.Event()
+        primary.hold = release
+        slow = asyncio.create_task(throttle.acquire(*key))  # starts while healthy
+        await asyncio.sleep(0)
+        primary.down = True
+        assert await throttle.acquire(*key)  # fails: the pause starts
+        assert primary.calls == 2
+        now[0] += 1
+        release.set()
+        assert await slow  # the old call succeeds after the trip
+        assert await throttle.acquire(*key)  # still paused: Valkey not asked
+        assert primary.calls == 2
+        primary.down = False
+        now[0] += 10
+        assert await throttle.acquire(*key)  # the probe after the pause
+        assert primary.calls == 3
+        assert await throttle.acquire(*key)
+        assert primary.calls == 4
+
+    asyncio.run(scenario())
+
+
 # --- client address normalization ---------------------------------------------
 
 
@@ -265,6 +325,57 @@ def test_concurrent_logins_never_verify_more_than_the_limit() -> None:
     assert len(hasher.verified) <= 10
     assert sum(isinstance(item, InvalidCredentialsError) for item in outcomes) == 10
     assert sum(isinstance(item, LoginThrottledError) for item in outcomes) == 40
+
+
+class _SlowCountingHasher(_SpyHasher):
+    """Takes a while per call, like Argon2, and records the peak overlap."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._lock = threading.Lock()
+        self.running = 0
+        self.peak = 0
+        self.calls = 0
+
+    def _work(self) -> None:
+        with self._lock:
+            self.running += 1
+            self.calls += 1
+            self.peak = max(self.peak, self.running)
+        time.sleep(0.05)
+        with self._lock:
+            self.running -= 1
+
+    def hash(self, password: str) -> str:
+        self._work()
+        return f"hashed:{password}"
+
+    def verify(self, password_hash: str, password: str) -> bool:
+        self._work()
+        return False
+
+
+def test_a_burst_of_password_work_never_runs_more_than_two_at_once() -> None:
+    """Every unknown username has its own window, so only the pool bounds a burst."""
+    hasher = _SlowCountingHasher()
+    service = _service(_memory_throttle(limit=10), hasher)
+
+    async def login(n: int) -> None:
+        with pytest.raises(InvalidCredentialsError):
+            await service.login(
+                username=f"nobody{n}", password="guess", remote_address="198.51.100.1"
+            )
+
+    async def scenario() -> None:
+        await asyncio.gather(
+            *(login(n) for n in range(8)),
+            *(hash_password(hasher, f"new-password-{n}") for n in range(4)),
+        )
+
+    asyncio.run(scenario())
+
+    assert hasher.calls == 12
+    assert hasher.peak == PASSWORD_WORKERS == 2
 
 
 def test_addresses_in_one_ipv6_64_share_a_window() -> None:

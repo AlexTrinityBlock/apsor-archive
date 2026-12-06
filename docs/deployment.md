@@ -275,10 +275,11 @@ five-minute login window. Because the window is per address, a stranger's
 failures from another address never lock you out.
 
 To lift a sign-in lock before the window ends, delete the throttle keys from
-Valkey (this removes every throttle window and nothing else):
+Valkey (this removes every throttle window and nothing else). The delete runs
+inside Valkey, so a hostile username in a key name cannot break it:
 
 ```bash
-docker compose exec cache sh -c "valkey-cli --scan --pattern 'apsor:login-throttle*' | xargs -r valkey-cli del"
+docker compose exec cache valkey-cli EVAL "for _,k in ipairs(redis.call('KEYS',ARGV[1])) do redis.call('DEL',k) end return 1" 0 'apsor:login-throttle*'
 ```
 
 If Valkey was down when the attempts were made, the windows live in the API

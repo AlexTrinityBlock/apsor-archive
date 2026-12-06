@@ -246,10 +246,11 @@ docker compose exec api apsor-archive reset-root-password
 造成的失敗永遠不會把你鎖在門外。
 
 若要在時間窗結束前解除登入鎖定，請從 Valkey 刪除節流鍵（這只會移除所有節流
-時間窗，不影響其他資料）：
+時間窗，不影響其他資料）。刪除在 Valkey 內部執行，因此鍵名中的惡意使用者名稱
+無法讓它失敗：
 
 ```bash
-docker compose exec cache sh -c "valkey-cli --scan --pattern 'apsor:login-throttle*' | xargs -r valkey-cli del"
+docker compose exec cache valkey-cli EVAL "for _,k in ipairs(redis.call('KEYS',ARGV[1])) do redis.call('DEL',k) end return 1" 0 'apsor:login-throttle*'
 ```
 
 若嘗試發生時 Valkey 正好停擺，時間窗會改存在 API 程序中；執行

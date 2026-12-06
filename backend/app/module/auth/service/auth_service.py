@@ -1,6 +1,5 @@
 """Account setup, login, password change, session resolution, and throttling."""
 
-import asyncio
 import logging
 from datetime import timedelta
 from typing import cast
@@ -54,6 +53,7 @@ from app.module.auth.schema.auth_schema import (
     UserRole,
     UserSchema,
 )
+from app.module.auth.service.password_work import hash_password, verify_password
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -118,14 +118,8 @@ class AuthService:
         return key
 
     async def _verify(self, password_hash: str | None, password: str) -> bool:
-        """One Argon2 verify off the event loop; the dummy hash when there is no account."""
-
-        def run() -> bool:
-            if password_hash is None:
-                return self.password_hasher.verify(self.password_hasher.dummy_hash(), password)
-            return self.password_hasher.verify(password_hash, password)
-
-        return await asyncio.to_thread(run)
+        """One Argon2 verify on the bounded password pool; the dummy hash when no account."""
+        return await verify_password(self.password_hasher, password_hash, password)
 
     async def _new_session(
         self,
@@ -166,7 +160,7 @@ class AuthService:
             raise PasswordMismatchError()
         user = await self.user_repository.create(
             normalized,
-            self.password_hasher.hash(password),
+            await hash_password(self.password_hasher, password),
             role="root",
             is_active=True,
             must_change_password=False,
@@ -238,7 +232,7 @@ class AuthService:
         now = utcnow()
         await self.user_repository.update_password(
             user,
-            password_hash=self.password_hasher.hash(new_password),
+            password_hash=await hash_password(self.password_hasher, new_password),
             must_change_password=False,
             password_changed_at=now,
             now=now,

@@ -38,6 +38,7 @@ from app.module.agent.dependencies import load_agent_runtime_config
 from app.module.agent.service.chat_attachment_cleanup import ChatAttachmentCleanup
 from app.module.agent.service.history_indexer import AgentHistoryIndexer
 from app.module.auth.dependencies import auto_initialize_root
+from app.module.auth.service.password_work import run_password_work
 from app.module.companion.dependencies import (
     build_life_story_worker,
     seed_companion,
@@ -87,7 +88,7 @@ async def open_process_state(state: State, settings: Settings) -> None:
     )
     # Build the unknown-user dummy hash now, so the first sign-in with an
     # unknown name costs no more than any other.
-    await asyncio.to_thread(Argon2PasswordHasher().dummy_hash)
+    await run_password_work(Argon2PasswordHasher().dummy_hash)
     state.storage = build_file_storage(settings)
     await _initialize_root_account(state, settings)
     cipher = SecretCipher.from_settings(settings)

@@ -248,10 +248,11 @@ root 改名。若要自行指定密码，请使用 `--password-stdin`（在终�
 永远不会把你锁在门外。
 
 如果要在时间窗结束前解除登录锁定，请从 Valkey 删除限流键（这只会移除所有限流
-时间窗，不影响其他数据）：
+时间窗，不影响其他数据）。删除在 Valkey 内部执行，因此键名中的恶意用户名无法
+让它失败：
 
 ```bash
-docker compose exec cache sh -c "valkey-cli --scan --pattern 'apsor:login-throttle*' | xargs -r valkey-cli del"
+docker compose exec cache valkey-cli EVAL "for _,k in ipairs(redis.call('KEYS',ARGV[1])) do redis.call('DEL',k) end return 1" 0 'apsor:login-throttle*'
 ```
 
 如果尝试发生时 Valkey 正好停机，时间窗会改存在 API 进程中；运行

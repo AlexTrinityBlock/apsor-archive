@@ -61,7 +61,8 @@ class LimitsLoginThrottle:
         call: Callable[[MovingWindowRateLimiter], Awaitable[T]],
     ) -> tuple[bool, T | None]:
         """Run ``call`` on Valkey unless it is paused; report whether it ran."""
-        if self._primary is None or (self._degraded and self._clock() < self._retry_at):
+        started = self._clock()
+        if self._primary is None or (self._degraded and started < self._retry_at):
             return False, None
         try:
             result = await call(self._primary)
@@ -75,7 +76,9 @@ class LimitsLoginThrottle:
             self._degraded = True
             self._retry_at = self._clock() + self._retry_pause
             return False, None
-        if self._degraded:
+        # Only a call that began after the pause proves Valkey is back. One that
+        # was already in flight when another call failed must not end the pause.
+        if self._degraded and started >= self._retry_at:
             logger.info("Login throttle reached Valkey again; using the shared window")
             self._degraded = False
         return True, result
