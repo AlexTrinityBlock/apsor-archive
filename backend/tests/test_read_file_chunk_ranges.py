@@ -1139,3 +1139,27 @@ def test_a_file_in_the_paper_basket_waits_and_is_filled_after_restore(
     first, rows = _all_chunks(client, file_id)
     assert first["verbatim"] is True
     assert all(row["char_start"] is not None for row in rows)
+
+
+def test_a_text_version_without_a_stored_original_is_placed_in_its_chunks(
+    client: TestClient,
+    owner_engine: Engine,
+) -> None:
+    file_id = int(create_text(client, "/Notes/no-original.md", _sentences(40, "reed"))["id"])  # type: ignore[call-overload]
+    _clear_ranges(owner_engine, file_id)
+    with owner_engine.begin() as connection:
+        connection.execute(
+            text("UPDATE file SET storage_key = NULL, storage_backend = NULL WHERE id = :id"),
+            {"id": file_id},
+        )
+    state = client.app.state
+    backfill = build_chunk_range_backfill(state, state.db)
+    assert client.portal is not None
+    filled = client.portal.call(backfill.drain)
+    assert filled == _chunks(client, file_id, 1, 0)["total_chunks"]
+    assert file_id not in backfill._skipped
+    first, rows = _all_chunks(client, file_id)
+    # No original to slice: the stored chunk text is shown with its ranges
+    # in the rebuilt text, like any non-text file.
+    assert first["verbatim"] is False
+    assert all(row["char_start"] is not None for row in rows)
