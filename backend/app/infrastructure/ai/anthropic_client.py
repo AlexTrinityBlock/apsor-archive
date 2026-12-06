@@ -254,7 +254,8 @@ _NO_TELEMETRY_HEADERS: dict[str, Omit] = dict.fromkeys(_OMITTED_SDK_HEADERS, omi
 
 # The SDK constructor merges this environment variable into every request's
 # headers. Endpoint requests carry only the headers this adapter chooses, so
-# it is removed from the process environment before a client is built.
+# it is removed from the process environment once, when this module is
+# imported (the API, the worker, and the CLI all import it at startup).
 _CUSTOM_HEADERS_ENV = "ANTHROPIC_CUSTOM_HEADERS"
 
 
@@ -264,6 +265,9 @@ def _scrub_custom_headers_env() -> None:
             "ignoring %s: provider requests send only the adapter's headers",
             _CUSTOM_HEADERS_ENV,
         )
+
+
+_scrub_custom_headers_env()
 
 
 def _sdk_base_url(base_url: str) -> str:
@@ -325,7 +329,6 @@ class AnthropicClient:
         ``default_headers`` pins ``anthropic-version`` to the deployment
         setting, which defaults to the version this SDK release sends.
         """
-        _scrub_custom_headers_env()
         return AsyncAnthropic(
             api_key=self.api_key,
             base_url=_sdk_base_url(self.base_url),
@@ -541,7 +544,7 @@ class AnthropicClient:
                 model=model,
                 stream=False,
                 started=started,
-            ) from exc
+            ) from None
         except anthropic.APIConnectionError as exc:
             raise _connection_error(
                 exc,
@@ -1022,11 +1025,10 @@ class _StreamState:
             if delta.type == "thinking_delta" and delta.thinking:
                 self.reasoning_parts.append(delta.thinking)
                 return "", delta.thinking
-            if delta.type == "input_json_delta":
-                slot = self.tool_slots.setdefault(
-                    event.index, {"id": "", "name": "", "json": "", "initial": None}
-                )
-                slot["json"] += delta.partial_json
+            if delta.type == "input_json_delta" and event.index in self.tool_slots:
+                # Only client ``tool_use`` blocks become calls; the input of a
+                # server tool (``server_tool_use``) runs on the provider.
+                self.tool_slots[event.index]["json"] += delta.partial_json
             # signature_delta and citations_delta carry no display text.
         elif event.type == "content_block_stop":
             if event.index in self.tool_slots:

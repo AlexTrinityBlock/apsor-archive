@@ -10,6 +10,8 @@ onto the failover errors, and the vision extractor wrapper.
 import asyncio
 import base64
 import json
+import logging
+import os
 from collections.abc import Callable
 from typing import Any, Literal
 
@@ -1632,7 +1634,9 @@ def _text_stream(text: str) -> str:
 
 
 @pytest.mark.parametrize("stream", [False, True])
-def test_wire_headers_send_x_api_key_only(monkeypatch: pytest.MonkeyPatch, stream: bool) -> None:
+def test_wire_headers_send_x_api_key_only(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, stream: bool
+) -> None:
     sent: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1642,8 +1646,15 @@ def test_wire_headers_send_x_api_key_only(monkeypatch: pytest.MonkeyPatch, strea
         return httpx.Response(200, json=_message_body([{"type": "text", "text": "OK"}]))
 
     _install_transport(monkeypatch, handler)
-    # The SDK would merge this variable into every request; it is ignored.
+    # The SDK would merge this variable into every request. Startup (the
+    # module import) removes it once, with a warning that names only the
+    # variable.
     monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "X-Injected: yes")
+    with caplog.at_level(logging.WARNING, logger=anthropic_client.logger.name):
+        anthropic_client._scrub_custom_headers_env()
+    assert "ANTHROPIC_CUSTOM_HEADERS" not in os.environ
+    assert "ignoring ANTHROPIC_CUSTOM_HEADERS" in caplog.text
+    assert "X-Injected" not in caplog.text
 
     asyncio.run(
         _make_client().complete_chat([{"role": "user", "content": "Hi"}], [], stream=stream)
@@ -1864,8 +1875,6 @@ def test_non_transport_connection_cause_is_not_retryable(
 
 
 def test_sdk_debug_logging_stays_capped(monkeypatch: pytest.MonkeyPatch) -> None:
-    import logging
-
     from app.infrastructure.logger.logging import configure_logging
 
     root = logging.getLogger()
@@ -1885,3 +1894,82 @@ def test_sdk_debug_logging_stays_capped(monkeypatch: pytest.MonkeyPatch) -> None
         root.setLevel(saved_level)
         for name, level in saved.items():
             logging.getLogger(name).setLevel(level)
+
+
+def test_server_tool_input_never_becomes_a_client_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    blocks: list[tuple[str, dict[str, Any]]] = [
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {
+                    "type": "server_tool_use",
+                    "id": "srvtoolu_1",
+                    "name": "web_search",
+                    "input": {},
+                },
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "input_json_delta", "partial_json": '{"query": "cats"}'},
+            },
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 1,
+                "content_block": {"type": "text", "text": ""},
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 1,
+                "delta": {"type": "text_delta", "text": "Found cats."},
+            },
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": 1}),
+    ]
+    _install_transport(
+        monkeypatch,
+        lambda _request: _streaming_response(_stream_with(blocks, "end_turn")),
+    )
+
+    result = asyncio.run(
+        _make_client().complete_chat([{"role": "user", "content": "Hi"}], [], stream=True)
+    )
+
+    assert result.tool_calls == []
+    assert result.text == "Found cats."
+
+
+def test_non_stream_status_error_is_not_chained(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_transport(
+        monkeypatch,
+        lambda _request: httpx.Response(
+            500,
+            headers={"request-id": "req_500"},
+            json={
+                "type": "error",
+                "error": {"type": "api_error", "message": "boom"},
+                "request_id": "req_500",
+            },
+        ),
+    )
+
+    with pytest.raises(AiProviderError) as info:
+        asyncio.run(_make_client().complete_text("System", "User"))
+
+    assert info.value.provider_request_id == "req_500"
+    assert info.value.__cause__ is None
+    assert info.value.__suppress_context__ is True
