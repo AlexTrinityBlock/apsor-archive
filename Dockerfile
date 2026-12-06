@@ -7,7 +7,7 @@ FROM ghcr.io/astral-sh/uv:bookworm-slim AS uv
 
 # The frontend is compiled inside the image, so the repository does not carry a
 # generated bundle and a source change cannot ship a stale client.
-FROM oven/bun:1.3.6-alpine AS web
+FROM oven/bun:1.4.5-alpine AS web
 
 WORKDIR /app/frontend
 
