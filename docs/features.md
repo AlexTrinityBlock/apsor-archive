@@ -1340,9 +1340,12 @@ compaction turn appends a `pi.compaction` boundary:
   wrote the summary.
 
 A stored compaction's `<summary>` is the assistant's own handoff note. The
-request (`self-compaction-v1`) tells it that the context is nearly full, that
-the message comes from the system, and, when a person's message is waiting,
-not to answer it yet. It may use its tools for at most 4 steps, preferring to
+request (`self-compaction-v2`) reads as an ordinary turn of the conversation:
+it opens with why the note is asked for now (the context is nearly full, the
+person asked to compact, or the last step did not fit), says the message
+comes from the system, and, when a person's message is waiting, asks it not
+to answer that message yet. Stored requests of the earlier wording
+(`self-compaction-v1`) replay exactly as stored. It may use its tools for at most 4 steps, preferring to
 save its own memory (`save_memory` with `subject="agent"`) and to look up exact
 entry ids in the conversation history (`history_message`). It updates a file
 (`text_edit`) only when the work already lives in the person's files, such as

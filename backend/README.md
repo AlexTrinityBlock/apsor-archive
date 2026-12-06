@@ -894,7 +894,9 @@ agent's own compaction turn; no separate summariser model is called
 (`domain/self_compaction_domain.py`). When the active transcript passes
 `compaction_trigger_percent` (default 80) of `compaction_threshold_tokens`
 before a provider step, the run appends a `pi.compaction-request` entry, a
-user-role message from the system (`self-compaction-v1`): the six fixed
+user-role message from the system (`self-compaction-v2`, phrased as an
+ordinary conversational turn that opens with why the note is asked for now;
+stored `self-compaction-v1` requests replay unchanged): the six fixed
 headings with their citation rules, the display target, the full-summary
 ceiling and the output budget it must fit, and the tools to prefer
 (`save_memory` with `subject="agent"` and `history_message` for exact entry

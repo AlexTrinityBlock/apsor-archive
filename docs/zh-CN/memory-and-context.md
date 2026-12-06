@@ -130,9 +130,11 @@
 
 压缩由主代理在自己的模型上亲自完成，绝不使用另一个摘要模型（`backend/app/module/agent/domain/self_compaction_domain.py`，`AgentService._self_compaction`）。在供应商步骤之前，当估算超过触发点时，运行会：
 
-1. 追加一条 `pi.compaction-request` 条目，这是系统撰写、用户角色的消息，说明上下文快满了，代理应该替自己写一份交接笔记。如果用户的消息正在等待，会告诉代理先不要回答。
+1. 追加一条 `pi.compaction-request` 条目，这是系统撰写、用户角色的消息，读起来就像对话中一个普通的回合。它与代理看到的其他系统撰写消息形状相同（一个 `<compaction_request>` 元素包着一段平实的第二人称正文），开头先说明为什么现在要写笔记：“Before we go on: this conversation has nearly filled your context, so please pause here and write yourself a handoff note.”手动压缩会说是用户要求的，恢复则会说上一步放不下。它会说明这条消息来自系统、不是来自用户；如果用户的消息正在等待，会请代理先不要回答。
 2. 让代理最多使用四个步骤的工具（`SELF_COMPACTION_MAX_TOOL_STEPS`），例如用 `save_memory` 与 `subject="agent"` 保存持久的事实、用 `history_message` 找出确切的条目编号，或用 `text_edit` 处理已存在于用户文件中的工作。超过上限后不再提供工具。
-3. 将代理最后的纯文本回复当作笔记。
+3. 将代理最后的纯文本回复（一条普通的助手回复）当作笔记。
+
+这段措辞是一个请求修订版（`self-compaction-v2`，记录在请求的 `data.prompt_version` 与边界的 `data.summary_prompt_version`）。它只改变说法，从不改变指示，而且只有在它之后写入的请求才会使用：按照只追加规则，已保存的请求会完全按保存时的样子重放。
 
 笔记有六个固定的英文标题：Goal and completion criteria、Decisions and constraints、Progress and results（每个结果结尾附上确切的引用标签，例如 `[file:12#3]`、`[memory:7]`、`[history:88]`）、Dead ends、Open questions 与 Next steps。代理以显示大小为目标（默认 15,000 字符，最多为触发点的四分之一）；较长的笔记会完整保存在相连的 `pi.full-summary` 部分中，而显示版本保留四个受保护的部分，以及放得下的前几项结果。
 
@@ -148,7 +150,7 @@
     <request n="1" entry_id="..">first earlier request</request>
     <request n="2" entry_id="..">...</request>
   </user_requests>
-  <summary>the 代理's handoff note</summary>
+  <summary>the agent's handoff note</summary>
   <last_user_input label="Latest user request (verbatim)" entry_id="..">
     the person's latest message, word for word
   </last_user_input>

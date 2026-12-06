@@ -130,9 +130,11 @@
 
 壓縮由主代理人在自己的模型上親自完成，絕不使用另一個摘要模型（`backend/app/module/agent/domain/self_compaction_domain.py`，`AgentService._self_compaction`）。在供應商步驟之前，當估算超過觸發點時，執行會：
 
-1. 附加一筆 `pi.compaction-request` 條目，這是系統撰寫、使用者角色的訊息，說明上下文快滿了，代理人應該替自己寫一份交接筆記。如果使用者的訊息正在等待，會告訴代理人先不要回答。
+1. 附加一筆 `pi.compaction-request` 條目，這是系統撰寫、使用者角色的訊息，讀起來就像對話中一個普通的回合。它與代理人看到的其他系統撰寫訊息形狀相同（一個 `<compaction_request>` 元素包著一段平實的第二人稱內文），開頭先說明為什麼現在要寫筆記：「Before we go on: this conversation has nearly filled your context, so please pause here and write yourself a handoff note.」手動壓縮會說是使用者要求的，復原則會說上一步放不下。它會說明這則訊息來自系統、不是來自使用者；如果使用者的訊息正在等待，會請代理人先不要回答。
 2. 讓代理人最多使用四個步驟的工具（`SELF_COMPACTION_MAX_TOOL_STEPS`），例如以 `save_memory` 與 `subject="agent"` 保存持久的事實、以 `history_message` 找出確切的條目編號，或用 `text_edit` 處理已存在於使用者檔案中的工作。超過上限後不再提供工具。
-3. 將代理人最後的純文字回覆當作筆記。
+3. 將代理人最後的純文字回覆（一則普通的助理回覆）當作筆記。
+
+這段措辭是一個請求修訂版（`self-compaction-v2`，記錄在請求的 `data.prompt_version` 與邊界的 `data.summary_prompt_version`）。它只改變說法，從不改變指示，而且只有在它之後寫入的請求才會使用：依照只附加規則，已儲存的請求會完全照儲存時的樣子重播。
 
 筆記有六個固定的英文標題：Goal and completion criteria、Decisions and constraints、Progress and results（每個結果結尾附上確切的引用標籤，例如 `[file:12#3]`、`[memory:7]`、`[history:88]`）、Dead ends、Open questions 與 Next steps。代理人以顯示大小為目標（預設 15,000 字元，最多為觸發點的四分之一）；較長的筆記會完整保存在相連的 `pi.full-summary` 部分中，而顯示版本保留四個受保護的區段，以及放得下的前幾項結果。
 

@@ -674,6 +674,7 @@ def test_context_rejection_stores_the_error_and_tells_the_librarian(
     # The librarian reads the provider's own words in the compaction request.
     request = fake.requests[1].messages[-2]["content"]
     assert "<compaction_request" in request
+    assert "your last step did not fit the model's context" in request
     assert 'category="context_too_long"' in request
     assert "maximum context length is 1000000 tokens" in request
     # The person sees the same details on the stored error entry.

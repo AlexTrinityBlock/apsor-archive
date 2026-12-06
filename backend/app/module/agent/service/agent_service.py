@@ -1845,6 +1845,7 @@ class AgentService:
                     max_chars=max_chars,
                     max_tokens=prompt_tokens,
                     pending_user_turn=pending_user_turn,
+                    reason=reason,
                     unfinished_reasoning=thinking,
                     provider_notice=provider_notice,
                 )

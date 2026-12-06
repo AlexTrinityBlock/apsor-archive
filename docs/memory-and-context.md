@@ -283,14 +283,27 @@ separate summarizing model (`backend/app/module/agent/domain/self_compaction_dom
 passes the trigger, the run:
 
 1. Appends a `pi.compaction-request` entry, a system-authored message in the
-   user role that says the context is nearly full and the agent should write
-   itself a handoff note. If the person's message is waiting, it tells the agent
-   not to answer yet.
+   user role that reads as one ordinary turn of the conversation. It has the
+   same shape as the other system-authored messages the agent sees (one
+   `<compaction_request>` element around a plain, second-person body) and
+   opens with why the note is asked for now: "Before we go on: this
+   conversation has nearly filled your context, so please pause here and
+   write yourself a handoff note." A manual compaction says the person asked
+   for it, and a recovery says the last step did not fit. It states that it
+   comes from the system, not from the person, and if the person's message is
+   waiting, it asks the agent not to answer it yet.
 2. Lets the agent use its tools for at most four steps (`SELF_COMPACTION_MAX_TOOL_STEPS`),
    for example `save_memory` with `subject="agent"` to keep a durable fact,
    `history_message` to find exact entry numbers, or `text_edit` for work that
    already lives in the person's files. After the limit no tools are offered.
-3. Takes the agent's final plain-text reply as the note.
+3. Takes the agent's final plain-text reply, an ordinary assistant reply, as
+   the note.
+
+The wording is a request revision (`self-compaction-v2`, recorded in the
+request's `data.prompt_version` and the boundary's `data.summary_prompt_version`).
+It changes only the phrasing, never the instructions, and only requests written
+after it use it: under the append-only rule a stored request replays exactly as
+it was stored.
 
 The note has six fixed English headings: Goal and completion criteria,
 Decisions and constraints, Progress and results (each result ends with its
