@@ -100,7 +100,8 @@ class ProviderErrorNoticeService:
             {
                 "provider": _collapse(attempt.provider, _LABEL_LIMIT) or "unknown",
                 "status_code": attempt.status_code,
-                "error_code": _collapse(attempt.error_code or "", _ERROR_CODE_LIMIT) or None,
+                "error_code": _collapse(attempt.error_code or "", _ERROR_CODE_LIMIT)
+                or None,
                 "detail": _collapse(attempt.detail, _ATTEMPT_DETAIL_LIMIT),
             }
             for attempt in event.attempts

@@ -491,7 +491,7 @@ class SharedWithMeService:
         def remap(owner_path: str) -> str:
             if owner_path == folder.path:
                 return target_root
-            return f"{target_root}{owner_path[len(folder.path) :]}"
+            return f"{target_root}{owner_path[len(folder.path):]}"
 
         created = 0
         for source_folder in sorted(folders, key=lambda item: item.depth):
@@ -506,6 +506,7 @@ class SharedWithMeService:
             job_ids=job_ids,
             skipped_files=len(files) - len(copyable),
         )
+
 
 
 def zip_file_name(name: str) -> str:

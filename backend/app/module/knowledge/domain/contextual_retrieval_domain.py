@@ -126,14 +126,14 @@ def build_context_prompt(document_path: str, window: ContextWindow) -> tuple[str
     """
     if window.single:
         user = (
-            f'<document path="{document_path}">\n'
+            f"<document path=\"{document_path}\">\n"
             f"{_clip(window.chunk)}\n"
             "</document>\n"
             "\n"
             "Write the retrieval context for this document."
         )
         return SINGLE_CHUNK_SYSTEM_PROMPT, user
-    parts = [f'<document path="{document_path}">']
+    parts = [f"<document path=\"{document_path}\">"]
     if window.before:
         parts.append("<preceding_chunks>")
         parts.extend(_clip(text) for text in window.before)
@@ -148,7 +148,8 @@ def build_context_prompt(document_path: str, window: ContextWindow) -> tuple[str
     parts.append("</document>")
     parts.append("")
     parts.append(
-        "Write the retrieval context that situates the text inside <chunk> within this document."
+        "Write the retrieval context that situates the text inside <chunk> "
+        "within this document."
     )
     return CONTEXT_SYSTEM_PROMPT, "\n".join(parts)
 

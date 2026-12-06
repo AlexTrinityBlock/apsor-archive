@@ -61,7 +61,9 @@ class FileThumbnailRepository:
         )
         excluded = statement.excluded
         attempts = (
-            FileThumbnailModel.attempts + 1 if status == THUMBNAIL_STATUS_FAILED else literal(1)
+            FileThumbnailModel.attempts + 1
+            if status == THUMBNAIL_STATUS_FAILED
+            else literal(1)
         )
         statement = statement.on_conflict_do_update(
             index_elements=[FileThumbnailModel.file_id],
@@ -171,21 +173,24 @@ class FileThumbnailRepository:
             FileThumbnailModel.user_id == self.user_id,
             FileThumbnailModel.status == THUMBNAIL_STATUS_READY,
         )
-        inserted = insert(FileThumbnailModel).from_select(
-            [
-                "file_id",
-                "user_id",
-                "status",
-                "data",
-                "width",
-                "height",
-                "sha256",
-                "generator_version",
-                "attempts",
-                "created_at",
-                "updated_at",
-            ],
-            source,
+        inserted = (
+            insert(FileThumbnailModel)
+            .from_select(
+                [
+                    "file_id",
+                    "user_id",
+                    "status",
+                    "data",
+                    "width",
+                    "height",
+                    "sha256",
+                    "generator_version",
+                    "attempts",
+                    "created_at",
+                    "updated_at",
+                ],
+                source,
+            )
         )
         excluded = inserted.excluded
         statement = inserted.on_conflict_do_update(

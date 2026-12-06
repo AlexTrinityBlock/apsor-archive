@@ -112,7 +112,8 @@ class ChatAttachmentCleanup:
                 )
                 if signature != last_signature:
                     logger.info(
-                        "chat attachment cleanup config staged_ttl_hours=%d interval_seconds=%d",
+                        "chat attachment cleanup config staged_ttl_hours=%d "
+                        "interval_seconds=%d",
                         signature[0],
                         signature[1],
                     )
@@ -137,10 +138,9 @@ class ChatAttachmentCleanup:
         """Discover due staged ids across owners without reading metadata."""
         async with self.database.maintenance_session() as session:
             rows = (
-                (
-                    await session.execute(
-                        text(
-                            """
+                await session.execute(
+                    text(
+                        """
                         SELECT id, user_id
                         FROM agent_chat_attachment
                         WHERE deleted_at IS NULL
@@ -149,13 +149,10 @@ class ChatAttachmentCleanup:
                         ORDER BY id
                         LIMIT :limit
                         """
-                        ),
-                        {"staged_before": staged_before, "limit": limit},
-                    )
+                    ),
+                    {"staged_before": staged_before, "limit": limit},
                 )
-                .mappings()
-                .all()
-            )
+            ).mappings().all()
         return [(int(row["id"]), int(row["user_id"])) for row in rows]
 
     async def _claim(

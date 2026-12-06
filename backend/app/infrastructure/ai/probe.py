@@ -70,7 +70,9 @@ class ProviderProbe:
         ``ProviderConfig`` is frozen. The factory is the only client source:
         no global runtime, no key lookup, and no database access happen here.
         """
-        candidate = config.model_copy(update={"model": model, "reasoning_effort": reasoning_effort})
+        candidate = config.model_copy(
+            update={"model": model, "reasoning_effort": reasoning_effort}
+        )
         started = time.perf_counter()
         try:
             generator = self.factory.build_text_generator(candidate)
@@ -97,7 +99,9 @@ class ProviderProbe:
                 detail=None,
             )
         except TimeoutError:
-            return self._failure(started, config, "probe timed out", error_type="TimeoutError")
+            return self._failure(
+                started, config, "probe timed out", error_type="TimeoutError"
+            )
         except Exception as exc:
             # The error text may contain provider metadata, so it is clipped and
             # the key is redacted before it reaches the response or a log line.

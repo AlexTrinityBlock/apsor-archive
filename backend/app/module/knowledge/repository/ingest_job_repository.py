@@ -69,20 +69,18 @@ class IngestJobRepository:
         return job
 
     async def get(self, job_id: int) -> FileIngestJobModel | None:
-        statement = self._scoped(select(FileIngestJobModel).where(FileIngestJobModel.id == job_id))
+        statement = self._scoped(
+            select(FileIngestJobModel).where(FileIngestJobModel.id == job_id)
+        )
         return (await self.session.execute(statement)).scalar_one_or_none()
 
     async def list_recent(self, *, limit: int, offset: int) -> list[FileIngestJobModel]:
-        statement = (
-            self._scoped(
-                select(FileIngestJobModel).order_by(
-                    FileIngestJobModel.created_at.desc(),
-                    FileIngestJobModel.id.desc(),
-                )
+        statement = self._scoped(
+            select(FileIngestJobModel).order_by(
+                FileIngestJobModel.created_at.desc(),
+                FileIngestJobModel.id.desc(),
             )
-            .offset(offset)
-            .limit(limit)
-        )
+        ).offset(offset).limit(limit)
         return list((await self.session.execute(statement)).scalars().all())
 
     async def count(self) -> int:

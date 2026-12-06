@@ -231,7 +231,9 @@ _LEGACY_LABEL = rf"[{_OPEN_BRACKETS}]\s*said\s+by\b[^{_CLOSE_BRACKETS}\n]*[{_CLO
 # uses when the reply text contains markup characters.
 _CDATA_OPEN = r"<!\[CDATA\["
 _REPLY_OPEN = rf"<\s*reply\b[^>\n]*>(?:\s*{_CDATA_OPEN})?"
-_LEADING_ATTRIBUTION = re.compile(rf"^(?:\s*(?:{_LEGACY_LABEL}|{_REPLY_OPEN}))+\s*", re.IGNORECASE)
+_LEADING_ATTRIBUTION = re.compile(
+    rf"^(?:\s*(?:{_LEGACY_LABEL}|{_REPLY_OPEN}))+\s*", re.IGNORECASE
+)
 # A closing tag, optionally preceded by the CDATA closer of a strict wrapper.
 _TRAILING_CLOSE = re.compile(r"\s*(?:\]\]>\s*)?<\s*/\s*reply\s*>\s*$", re.IGNORECASE)
 # A head that may still grow into a label or an opening tag.

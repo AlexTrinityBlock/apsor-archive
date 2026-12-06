@@ -245,6 +245,7 @@ async def compact_conversation(
     return JSONResponse(content=entry.model_dump(mode="json"))
 
 
+
 @router.post(
     "/{conversation_id}/clear",
     response_model=AgentEntrySchema,

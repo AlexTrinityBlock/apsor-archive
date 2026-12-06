@@ -129,10 +129,9 @@ class AgentHistoryIndexer:
         """Discover the next entry ids without reading archive content."""
         async with self.database.maintenance_session() as session:
             rows = (
-                (
-                    await session.execute(
-                        text(
-                            """
+                await session.execute(
+                    text(
+                        """
                         SELECT e.id, e.user_id
                         FROM agent_entry e
                         JOIN agent_conversation c
@@ -151,18 +150,15 @@ class AgentHistoryIndexer:
                         ORDER BY e.id
                         LIMIT :limit
                         """
-                        ),
-                        {
-                            "after_id": self._after_id,
-                            "limit": limit,
-                            "model_source": SUMMARY_SOURCE_MODEL,
-                            "agent_source": SUMMARY_SOURCE_AGENT,
-                        },
-                    )
+                    ),
+                    {
+                        "after_id": self._after_id,
+                        "limit": limit,
+                        "model_source": SUMMARY_SOURCE_MODEL,
+                        "agent_source": SUMMARY_SOURCE_AGENT,
+                    },
                 )
-                .mappings()
-                .all()
-            )
+            ).mappings().all()
         return [(int(row["id"]), int(row["user_id"])) for row in rows]
 
     async def _index_owner(self, user_id: int, entry_ids: list[int]) -> int:
@@ -231,21 +227,17 @@ class AgentHistoryIndexer:
     async def _deleted_refs(self) -> list[tuple[int, int]]:
         async with self.database.maintenance_session() as session:
             rows = (
-                (
-                    await session.execute(
-                        text(
-                            """
+                await session.execute(
+                    text(
+                        """
                         SELECT c.id, c.user_id
                         FROM agent_conversation c
                         WHERE c.deleted_at IS NOT NULL
                         ORDER BY c.id
                         """
-                        )
                     )
                 )
-                .mappings()
-                .all()
-            )
+            ).mappings().all()
         return [(int(row["id"]), int(row["user_id"])) for row in rows]
 
     async def _bump(self, user_id: int) -> None:

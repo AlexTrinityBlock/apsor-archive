@@ -14,7 +14,9 @@ from app.module.knowledge.protocol.vision_extractor_protocol import VisionDocume
 VISION_IMAGE_MAX_TOKENS = 4096
 VISION_DOCUMENT_MAX_TOKENS = 2400
 
-VISION_IMAGE_USER_PROMPT = "Extract the text, tables, description, and metadata from this image."
+VISION_IMAGE_USER_PROMPT = (
+    "Extract the text, tables, description, and metadata from this image."
+)
 VISION_DOCUMENT_USER_PROMPT = (
     "Extract the text, tables, layout note, and metadata from this document page."
 )
@@ -30,7 +32,9 @@ def build_vision_prompt(
     wrapper remains for callers that need the built-in text, including tests and
     older integrations.
     """
-    template = DEFAULT_VISION_DOCUMENT_PROMPT if mode == "document" else DEFAULT_VISION_IMAGE_PROMPT
+    template = (
+        DEFAULT_VISION_DOCUMENT_PROMPT if mode == "document" else DEFAULT_VISION_IMAGE_PROMPT
+    )
     return render_vision_prompt(
         template,
         description_language,
@@ -73,10 +77,14 @@ class DeepSeekVisionExtractor:
                 mime_type,
                 system_prompt=system_prompt,
                 user_prompt=(
-                    VISION_DOCUMENT_USER_PROMPT if mode == "document" else VISION_IMAGE_USER_PROMPT
+                    VISION_DOCUMENT_USER_PROMPT
+                    if mode == "document"
+                    else VISION_IMAGE_USER_PROMPT
                 ),
                 max_tokens=(
-                    VISION_IMAGE_MAX_TOKENS if mode == "image" else VISION_DOCUMENT_MAX_TOKENS
+                    VISION_IMAGE_MAX_TOKENS
+                    if mode == "image"
+                    else VISION_DOCUMENT_MAX_TOKENS
                 ),
             )
         except VisionProviderError as exc:
@@ -101,7 +109,11 @@ class DeepSeekVisionExtractor:
         if isinstance(raw_tables, str):
             raw_tables = [raw_tables]
         tables = (
-            [table.strip() for table in raw_tables if isinstance(table, str) and table.strip()]
+            [
+                table.strip()
+                for table in raw_tables
+                if isinstance(table, str) and table.strip()
+            ]
             if isinstance(raw_tables, list)
             else []
         )

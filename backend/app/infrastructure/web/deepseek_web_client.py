@@ -220,7 +220,9 @@ class DeepSeekWebClient:
                             _elapsed_ms(started),
                             len(detail),
                         )
-                        raise WebProviderError(f"HTTP {status_code}: {detail}".strip())
+                        raise WebProviderError(
+                            f"HTTP {status_code}: {detail}".strip()
+                        )
                     raw = await self._read_capped(response, limit_bytes)
         except httpx.TimeoutException as exc:
             logger.warning(

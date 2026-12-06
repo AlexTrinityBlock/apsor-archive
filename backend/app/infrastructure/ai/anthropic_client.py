@@ -120,7 +120,9 @@ def _context_stop_error(request_id: str | None) -> AiContextWindowError:
     )
 
 
-def _cap_from_rejection(payload: dict[str, Any], exc: AiProviderError) -> tuple[int, bool] | None:
+def _cap_from_rejection(
+    payload: dict[str, Any], exc: AiProviderError
+) -> tuple[int, bool] | None:
     """Return the lower ``max_tokens`` a 400 asked for, or ``None``.
 
     The Messages API rejects a cap above the model's limit with a message such
@@ -154,7 +156,6 @@ def _wants_summarized_thinking(model: str) -> bool:
     if start < 0:
         return False
     return name[start:].startswith(_SUMMARIZED_THINKING_FAMILIES)
-
 
 _STOP_REASON_MAP = {
     "end_turn": "stop",
@@ -275,8 +276,12 @@ class AnthropicClient:
         on_reasoning_delta: TextDeltaCallback | None = None,
     ) -> ChatResult:
         """Run one chat completion, optionally streaming text deltas."""
-        system_blocks, translated_messages, translated_tools = _translate_request(messages, tools)
-        should_stream = stream or on_text_delta is not None or on_reasoning_delta is not None
+        system_blocks, translated_messages, translated_tools = _translate_request(
+            messages, tools
+        )
+        should_stream = (
+            stream or on_text_delta is not None or on_reasoning_delta is not None
+        )
         request_model = model or self.model_name
         payload: dict[str, Any] = {
             "model": request_model,
@@ -389,7 +394,9 @@ class AnthropicClient:
         call_id = uuid4().hex[:12]
         request_model = model or self.model_name
         started = time.monotonic()
-        system_text = _with_json_instruction(system_prompt) if json_mode else system_prompt
+        system_text = (
+            _with_json_instruction(system_prompt) if json_mode else system_prompt
+        )
         payload: dict[str, Any] = {
             "model": request_model,
             "max_tokens": max_tokens or self.max_tokens,
@@ -934,9 +941,13 @@ class _AnthropicStreamState:
                 initial_input = block.get("input")
                 self.tool_slots[index] = {
                     "id": block.get("id") if isinstance(block.get("id"), str) else "",
-                    "name": (block.get("name") if isinstance(block.get("name"), str) else ""),
+                    "name": (
+                        block.get("name") if isinstance(block.get("name"), str) else ""
+                    ),
                     "json": "",
-                    "initial": (initial_input if isinstance(initial_input, dict) else None),
+                    "initial": (
+                        initial_input if isinstance(initial_input, dict) else None
+                    ),
                 }
             return
         if kind == "content_block_delta":
@@ -1067,7 +1078,9 @@ def _translate_request(
         )
     if not translated:
         raise AiProviderError("empty conversation", retryable=False)
-    system_blocks = [{"type": "text", "text": "\n\n".join(system_parts)}] if system_parts else []
+    system_blocks = (
+        [{"type": "text", "text": "\n\n".join(system_parts)}] if system_parts else []
+    )
     return system_blocks, translated, _translate_tools(tools)
 
 
@@ -1593,7 +1606,9 @@ def _network_error(
         exc,
         (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError),
     )
-    classification = "timeout" if isinstance(exc, httpx.TimeoutException) else "network_error"
+    classification = (
+        "timeout" if isinstance(exc, httpx.TimeoutException) else "network_error"
+    )
     message = _clip_error_text(str(exc))
     logger.warning(
         "provider request failed provider=anthropic operation=%s call_id=%s "

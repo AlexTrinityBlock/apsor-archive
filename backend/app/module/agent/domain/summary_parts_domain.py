@@ -216,14 +216,17 @@ def full_summary_part_header(
     *, compaction_id: int, part: int, parts: int, part_ids: Sequence[int]
 ) -> str:
     """Return the line that starts one stored full-summary part."""
-    words = [f"[Full summary of compaction [history:{compaction_id}], part {part} of {parts}"]
+    words = [
+        f"[Full summary of compaction [history:{compaction_id}], part {part} of {parts}"
+    ]
     if part > 1:
         words.append(f"previous part [history:{part_ids[part - 2]}]")
     if part < parts:
         words.append(f"next part [history:{part_ids[part]}]")
     others = ", ".join(f"[history:{value}]" for value in part_ids)
     return (
-        "; ".join(words) + f". All parts: {others}; read one with history_message message_id=<id>.]"
+        "; ".join(words)
+        + f". All parts: {others}; read one with history_message message_id=<id>.]"
     )
 
 
@@ -337,7 +340,9 @@ def _fair_shares(lengths: Mapping[str, int], total: int) -> dict[str, int]:
     return shares
 
 
-def _fit_items(items: Sequence[str], room: int, pointer: Callable[[int, str], str]) -> list[str]:
+def _fit_items(
+    items: Sequence[str], room: int, pointer: Callable[[int, str], str]
+) -> list[str]:
     """Keep whole items from the start, then a pointer for the dropped ones."""
     if len("\n".join(items)) <= room:
         return list(items)
@@ -372,7 +377,9 @@ def _head_and_tail(
     return "\n".join(value for value in (note, head, marker, tail) if value)
 
 
-def _part_holding(fragment: str, part_ids: Sequence[int], part_bodies: Sequence[str]) -> int:
+def _part_holding(
+    fragment: str, part_ids: Sequence[int], part_bodies: Sequence[str]
+) -> int:
     """Return the id of the part that holds the start of ``fragment``."""
     probe = fragment.strip()[:80]
     if probe:

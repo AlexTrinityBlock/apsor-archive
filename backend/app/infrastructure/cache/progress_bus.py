@@ -61,7 +61,9 @@ class ValkeyProgressBus:
             await pubsub.subscribe(progress_channel(job_id))
         except Exception as exc:
             await self._close_pubsub(pubsub)
-            raise ProgressBusUnavailable("Could not subscribe to ingestion progress.") from exc
+            raise ProgressBusUnavailable(
+                "Could not subscribe to ingestion progress."
+            ) from exc
         try:
             yield self._events(pubsub)
         finally:

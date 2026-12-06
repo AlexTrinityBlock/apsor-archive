@@ -121,7 +121,9 @@ def _collect_rows(
     )
     for raw_row in row_iterator:
         values = [""] * left_padding
-        values.extend(format_spreadsheet_cell(value) for value in raw_row[:available_columns])
+        values.extend(
+            format_spreadsheet_cell(value) for value in raw_row[:available_columns]
+        )
         values = values[:column_limit]
         values.extend([""] * (column_limit - len(values)))
         rows.append(values)
@@ -397,7 +399,9 @@ def extract_spreadsheet_text(
             if metadata.typ is not SheetTypeEnum.WorkSheet:
                 continue
             selected.append((metadata, workbook.get_sheet_by_name(metadata.name)))
-        windows = {metadata.name: _sheet_start(sheet) for metadata, sheet in selected}
+        windows = {
+            metadata.name: _sheet_start(sheet) for metadata, sheet in selected
+        }
         formulas = (
             _load_formula_map(source, windows)
             if normalized_suffix in SPREADSHEET_FORMULA_FALLBACK_EXTENSIONS

@@ -326,7 +326,8 @@ def _parse(source: str) -> ast.Expression:
                 raise CalculationError(INVALID_EXPRESSION_MESSAGE)
         elif isinstance(node, (ast.List, ast.Tuple)):
             if any(
-                not isinstance(element, ast.Constant) or type(element.value) not in (int, float)
+                not isinstance(element, ast.Constant)
+                or type(element.value) not in (int, float)
                 for element in node.elts
             ):
                 raise CalculationError(INVALID_EXPRESSION_MESSAGE)

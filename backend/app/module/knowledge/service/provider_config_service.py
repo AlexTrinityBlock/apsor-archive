@@ -903,7 +903,9 @@ class ProviderConfigService:
         config = self._config_from_row(spec, row, force_enabled=True)
         if spec.capability == CAPABILITY_CHAT:
             # Test exactly what an account using the endpoint defaults sends.
-            config = config.model_copy(update={"reasoning_effort": config.default_reasoning_effort})
+            config = config.model_copy(
+                update={"reasoning_effort": config.default_reasoning_effort}
+            )
         started = time.perf_counter()
         # The tester seam keeps the real endpoint behaviour while allowing the
         # test suite to inject a deterministic fake (no external HTTP calls).

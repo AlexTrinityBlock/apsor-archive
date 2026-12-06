@@ -69,4 +69,4 @@ def archive_member_name(root: str, owner_path: str, root_name: str) -> str:
     prefix = "/" if root == "/" else f"{root.rstrip('/')}/"
     if not owner_path.startswith(prefix):
         raise InvalidPathValueError("The path is outside the downloaded folder.")
-    return f"{root_name}/{owner_path[len(prefix) :]}"
+    return f"{root_name}/{owner_path[len(prefix):]}"

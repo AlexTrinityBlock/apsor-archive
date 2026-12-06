@@ -173,7 +173,9 @@ class ModelAssignmentService:
             row = self._require_usable_row(chat_rows, row_id, slot)
             self._require_keyed_row(row, slot)
             if not row.model:
-                raise InvalidModelAssignmentError(f"{slot}: the selected endpoint has no model.")
+                raise InvalidModelAssignmentError(
+                    f"{slot}: the selected endpoint has no model."
+                )
             if row.verified_at is not None or row.id in verified:
                 continue
             resolved = self._resolve_usable_config(row, slot)
@@ -302,11 +304,17 @@ class ModelAssignmentService:
         """Validate one endpoint row on every write, probe or not."""
         row = chat_rows.get(row_id)
         if row is None:
-            raise InvalidModelAssignmentError(f"{slot}: the selected endpoint no longer exists.")
+            raise InvalidModelAssignmentError(
+                f"{slot}: the selected endpoint no longer exists."
+            )
         if not row.is_active:
-            raise InvalidModelAssignmentError(f"{slot}: the selected endpoint is not active.")
+            raise InvalidModelAssignmentError(
+                f"{slot}: the selected endpoint is not active."
+            )
         if row.provider == "none":
-            raise InvalidModelAssignmentError(f"{slot}: the selected endpoint is disabled.")
+            raise InvalidModelAssignmentError(
+                f"{slot}: the selected endpoint is disabled."
+            )
         return row
 
     def _require_keyed_row(
@@ -322,7 +330,9 @@ class ModelAssignmentService:
         runtime chain before testing.
         """
         if self._key_source(row) == "none":
-            raise InvalidModelAssignmentError(f"{slot}: the selected endpoint has no API key.")
+            raise InvalidModelAssignmentError(
+                f"{slot}: the selected endpoint has no API key."
+            )
 
     def _resolve_usable_config(
         self,
@@ -499,7 +509,9 @@ class ModelAssignmentService:
             effective_aux_model=auxiliary.model,
             effective_aux_provider=auxiliary.provider,
             effective_aux_effort=auxiliary.effort,
-            effective_compaction_threshold_tokens=(assignment.compaction_threshold_tokens),
+            effective_compaction_threshold_tokens=(
+                assignment.compaction_threshold_tokens
+            ),
             chat_tier=primary.tier,
             aux_tier=auxiliary.tier,
             chat_pricing=primary.pricing,
@@ -519,7 +531,9 @@ class ModelAssignmentService:
         row = chat_rows.get(values.row_id) if values.row_id is not None else None
         config = chain.get(values.row_id) if values.row_id is not None else None
         provider = (
-            row.provider if row is not None else (config.provider if config is not None else "none")
+            row.provider
+            if row is not None
+            else (config.provider if config is not None else "none")
         )
         label = (row.label or row.provider) if row is not None else None
         model = row.model if row is not None else None
@@ -538,7 +552,9 @@ class ModelAssignmentService:
             provider=provider,
             label=label,
             tier=spec.tier if spec is not None else None,
-            pricing=ModelAssignmentService._pricing(spec.prices if spec is not None else None),
+            pricing=ModelAssignmentService._pricing(
+                spec.prices if spec is not None else None
+            ),
             usable=usable,
         )
 
@@ -555,7 +571,9 @@ class ModelAssignmentService:
 
     def _chain_index(self) -> dict[int, ProviderConfig]:
         return {
-            config.row_id: config for config in self.runtime.chat_chain if config.row_id is not None
+            config.row_id: config
+            for config in self.runtime.chat_chain
+            if config.row_id is not None
         }
 
     # ------------------------------------------------------------------

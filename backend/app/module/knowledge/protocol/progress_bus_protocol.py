@@ -54,7 +54,9 @@ class NullProgressBus:
         self,
         job_id: int,
     ) -> AbstractAsyncContextManager[AsyncIterator[IngestProgressEventSchema]]:
-        raise ProgressBusUnavailable(f"Live ingestion progress is unavailable for job {job_id}.")
+        raise ProgressBusUnavailable(
+            f"Live ingestion progress is unavailable for job {job_id}."
+        )
 
     async def close(self) -> None:
         return None

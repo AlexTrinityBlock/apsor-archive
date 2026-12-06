@@ -66,7 +66,9 @@ class AgentSettingsValuesSchema(BaseModel):
     def _cross_field_ranges(self) -> Self:
         """Enforce the invariants a single-field range cannot express."""
         if self.max_plot_nodes < self.max_plot_points:
-            raise ValueError("max_plot_nodes must be greater than or equal to max_plot_points.")
+            raise ValueError(
+                "max_plot_nodes must be greater than or equal to max_plot_points."
+            )
         return self
 
 

@@ -232,7 +232,8 @@ class SharedItemRepository:
                 .where(
                     *self._file_boundary(share),
                     func.starts_with(FileModel.raw_file_path, prefix),
-                    func.strpos(func.substr(FileModel.raw_file_path, len(prefix) + 1), "/") == 0,
+                    func.strpos(func.substr(FileModel.raw_file_path, len(prefix) + 1), "/")
+                    == 0,
                 )
                 .order_by(FileModel.file_name)
             )

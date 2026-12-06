@@ -27,7 +27,9 @@ router = APIRouter(
 )
 async def get_history_message(
     entry_id: Annotated[int, Path(ge=1)],
-    history_message_service: AgentHistoryMessageService = Depends(get_history_message_service),
+    history_message_service: AgentHistoryMessageService = Depends(
+        get_history_message_service
+    ),
 ) -> AgentHistoryMessageSchema:
     """Return one message or compaction summary for a ``[history:id]`` citation.
 

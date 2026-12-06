@@ -17,7 +17,9 @@ ProgressUnit = Literal["page", "chunk", "sheet", "paragraph", "image", "slide"]
 PHASE_IDLE: Final[ProgressPhase] = "idle"
 PHASE_PARSING: Final[ProgressPhase] = "parsing"
 PHASE_CHUNKING: Final[ProgressPhase] = "chunking"
-PROGRESS_PHASES: Final[frozenset[str]] = frozenset({PHASE_IDLE, PHASE_PARSING, PHASE_CHUNKING})
+PROGRESS_PHASES: Final[frozenset[str]] = frozenset(
+    {PHASE_IDLE, PHASE_PARSING, PHASE_CHUNKING}
+)
 
 STAGE_UNITS: Final[frozenset[str]] = frozenset(
     {"page", "chunk", "sheet", "paragraph", "image", "slide"}

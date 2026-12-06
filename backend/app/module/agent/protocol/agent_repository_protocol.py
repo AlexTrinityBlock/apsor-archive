@@ -222,6 +222,7 @@ class AgentRepositoryProtocol(Protocol):
     async def run_statuses(self, run_ids: Sequence[int]) -> dict[int, str]: ...
 
     async def get_latest_run(
+
         self,
         conversation_id: int,
         *,

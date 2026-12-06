@@ -231,7 +231,9 @@ class AuthService:
         if new_password != confirm_password:
             raise PasswordMismatchError()
         if new_password == current_password:
-            raise WeakPasswordError("Choose a new password that differs from the current password.")
+            raise WeakPasswordError(
+                "Choose a new password that differs from the current password."
+            )
 
         now = utcnow()
         await self.user_repository.update_password(

@@ -670,9 +670,9 @@ class StorageCleanupWorker:
             ),
             "cursor": progress.cursor,
         }
-        results = [row for row in snapshot.results if int(row["user_id"]) != account.user_id] + [
-            entry
-        ]
+        results = [
+            row for row in snapshot.results if int(row["user_id"]) != account.user_id
+        ] + [entry]
         now = utcnow()
         async with self.system_scope() as session:
             run = await self._fenced(session, snapshot)

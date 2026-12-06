@@ -230,7 +230,8 @@ class ChunkContextualizer:
                 )
                 if not retryable or attempt >= self.max_attempts:
                     logger.warning(
-                        "Context generation failed after %d attempt(s) status=%s user_id=%s",
+                        "Context generation failed after %d attempt(s) "
+                        "status=%s user_id=%s",
                         attempt,
                         exc.status_code,
                         self.user_id,

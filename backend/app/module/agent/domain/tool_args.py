@@ -415,7 +415,8 @@ class TextEditArgs(_ToolArgs):
     def _one_target(self) -> Self:
         if (self.file_id is None) == (self.path is None):
             raise ValueError(
-                "Pass exactly one of file_id (edit an existing file) or path (create a new file)."
+                "Pass exactly one of file_id (edit an existing file) or path (create a "
+                "new file)."
             )
         return self
 

@@ -53,7 +53,11 @@ class HistoryChunkStore:
         """Replace windows for several entries, sharing embedding batches."""
         for source_id, _drafts in sources:
             await self.chunk_repository.delete_source(SOURCE_HISTORY, source_id)
-        prepared = [(SOURCE_HISTORY, source_id, drafts) for source_id, drafts in sources if drafts]
+        prepared = [
+            (SOURCE_HISTORY, source_id, drafts)
+            for source_id, drafts in sources
+            if drafts
+        ]
         if not prepared:
             return 0
         return await self.indexer.index_many_sources(prepared, is_current=True)

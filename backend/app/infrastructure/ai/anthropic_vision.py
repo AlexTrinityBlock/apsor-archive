@@ -23,7 +23,9 @@ from app.module.knowledge.protocol.vision_extractor_protocol import VisionDocume
 VISION_IMAGE_MAX_TOKENS = 4096
 VISION_DOCUMENT_MAX_TOKENS = 2400
 
-VISION_IMAGE_USER_PROMPT = "Extract the text, tables, description, and metadata from this image."
+VISION_IMAGE_USER_PROMPT = (
+    "Extract the text, tables, description, and metadata from this image."
+)
 VISION_DOCUMENT_USER_PROMPT = (
     "Extract the text, tables, layout note, and metadata from this document page."
 )
@@ -76,7 +78,9 @@ class AnthropicVisionExtractor:
         client = self._document_client if mode == "document" else self._image_client
         encoded = base64.b64encode(data).decode("ascii")
         user_prompt = (
-            VISION_DOCUMENT_USER_PROMPT if mode == "document" else VISION_IMAGE_USER_PROMPT
+            VISION_DOCUMENT_USER_PROMPT
+            if mode == "document"
+            else VISION_IMAGE_USER_PROMPT
         )
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
@@ -120,7 +124,11 @@ class AnthropicVisionExtractor:
         if isinstance(raw_tables, str):
             raw_tables = [raw_tables]
         tables = (
-            [table.strip() for table in raw_tables if isinstance(table, str) and table.strip()]
+            [
+                table.strip()
+                for table in raw_tables
+                if isinstance(table, str) and table.strip()
+            ]
             if isinstance(raw_tables, list)
             else []
         )
@@ -131,7 +139,9 @@ class AnthropicVisionExtractor:
             caption=caption.strip() if isinstance(caption, str) else "",
             ocr_text=text.strip(),
             title=(
-                title.strip() if isinstance(title, str) and title.strip() else "Untitled document"
+                title.strip()
+                if isinstance(title, str) and title.strip()
+                else "Untitled document"
             ),
             summary=summary.strip() if isinstance(summary, str) else "",
             document_type=(

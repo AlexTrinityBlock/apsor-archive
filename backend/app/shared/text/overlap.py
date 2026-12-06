@@ -17,33 +17,9 @@ _LATIN_WORD = re.compile(r"[a-z][a-z']{2,}")
 _CJK_RUN = re.compile(r"[㐀-䶿一-鿿豈-﫿]+")
 _SUFFIXES = ("ings", "ing", "ies", "es", "ed", "s")
 _EXTRA_STOPWORDS = frozenset(
-    {
-        "you",
-        "your",
-        "yours",
-        "she",
-        "her",
-        "him",
-        "his",
-        "what",
-        "when",
-        "who",
-        "how",
-        "about",
-        "would",
-        "there",
-        "only",
-        "still",
-        "were",
-        "have",
-        "has",
-        "had",
-        "did",
-        "does",
-        "tell",
-        "say",
-        "said",
-    }
+    {"you", "your", "yours", "she", "her", "him", "his", "what", "when", "who", "how",
+     "about", "would", "there", "only", "still", "were", "have", "has", "had", "did",
+     "does", "tell", "say", "said"}
 )
 
 

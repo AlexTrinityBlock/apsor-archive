@@ -266,7 +266,8 @@ class WebResearchService:
         # the tool layer still warns the model that a section may be missing.
         if looks_structurally_incomplete(content):
             logger.warning(
-                "web fetch skipped cache provider=%s total_chars=%d reason=structurally_incomplete",
+                "web fetch skipped cache provider=%s total_chars=%d "
+                "reason=structurally_incomplete",
                 response.provider,
                 len(content),
             )

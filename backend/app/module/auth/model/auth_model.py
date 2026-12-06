@@ -302,7 +302,9 @@ class AppUserModel(Base):
         ),
         nullable=True,
     )
-    chat_compaction_threshold_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    chat_compaction_threshold_tokens: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
     # The account's avatar: one re-encoded square WebP stored through the
     # storage router (local data dir or the private bucket). Only the object
     # key, its backend, and the content hash live here; the hash prefix is the

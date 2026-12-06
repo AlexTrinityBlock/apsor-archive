@@ -195,7 +195,9 @@ def estimate_provider_context_tokens(
     image_tokens = 0
     messages: Any = context.messages
     if strip_image_data:
-        image_tokens = sum(data_url_image_tokens(url) for url in _image_data_urls(context.messages))
+        image_tokens = sum(
+            data_url_image_tokens(url) for url in _image_data_urls(context.messages)
+        )
         messages = _strip_image_data_urls(context.messages)
     serialized = json.dumps(
         {
@@ -236,7 +238,9 @@ def _cjk_aware_token_estimate(value: str, chars_per_token: float) -> int:
     if cjk_chars == 0:
         return math.ceil(len(value) / chars_per_token)
     other_chars = len(value) - cjk_chars
-    weighted = other_chars / chars_per_token + (cjk_chars / CJK_CHARS_PER_ESTIMATED_TOKEN)
+    weighted = other_chars / chars_per_token + (
+        cjk_chars / CJK_CHARS_PER_ESTIMATED_TOKEN
+    )
     return math.ceil(weighted)
 
 
@@ -264,7 +268,9 @@ def _strip_image_data_urls(value: Any) -> Any:
         return {
             key: (
                 IMAGE_DATA_PLACEHOLDER
-                if key == "url" and isinstance(item, str) and item.startswith("data:")
+                if key == "url"
+                and isinstance(item, str)
+                and item.startswith("data:")
                 else _strip_image_data_urls(item)
             )
             for key, item in value.items()
@@ -576,7 +582,9 @@ def _summary_lines(entries: Sequence[TranscriptEntry]) -> list[str]:
                 key = _tool_group_key(data)
                 while end < len(entries):
                     candidate = entries[end]
-                    candidate_data = candidate.data if isinstance(candidate.data, dict) else {}
+                    candidate_data = (
+                        candidate.data if isinstance(candidate.data, dict) else {}
+                    )
                     if candidate.kind != KIND_TOOL_RESULT:
                         break
                     if not _mergeable_tool_result(candidate_data):

@@ -99,7 +99,9 @@ _NON_FAILOVER_CHAT_MARKERS = (
 def _configured_clients[T](entries: Sequence[tuple[str, T]]) -> list[tuple[str, T]]:
     """Drop clients whose own ``configured`` flag is false."""
     return [
-        (name, client) for name, client in entries if bool(getattr(client, "configured", False))
+        (name, client)
+        for name, client in entries
+        if bool(getattr(client, "configured", False))
     ]
 
 
@@ -309,7 +311,8 @@ class FallbackTextGenerator:
         if not self._usable():
             raise AiNotConfiguredError()
         if not any(
-            getattr(client, "complete_brief", None) is not None for _name, client in self._usable()
+            getattr(client, "complete_brief", None) is not None
+            for _name, client in self._usable()
         ):
             raise AiProviderError("generator does not support capped completions")
         return await self._complete_textual(
@@ -561,7 +564,10 @@ class FallbackEmbedder:
         self.dimension = primary.dimension
         kept: list[tuple[str, EmbedderProtocol]] = []
         for name, embedder in entries:
-            if embedder.dimension != primary.dimension or embedder.model_name != primary.model_name:
+            if (
+                embedder.dimension != primary.dimension
+                or embedder.model_name != primary.model_name
+            ):
                 logger.warning(
                     "embedding fallback skipped provider=%s model=%s dimension=%s "
                     "reason=incompatible_with_primary model_expected=%s "
