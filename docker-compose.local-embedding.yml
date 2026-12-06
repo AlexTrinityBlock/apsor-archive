@@ -1,0 +1,35 @@
+# Optional: a local embedding model instead of a paid embedding API.
+#
+# Turn it on by adding this file to COMPOSE_FILE in .env, for example
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.local-embedding.yml
+# then `docker compose up -d --build`. Without this file nothing changes.
+#
+# The `embedding` service runs bekko-embedding-v1-a8m (MIT license, 384
+# dimensions) on the CPU. It is reachable only on the Compose network, publishes
+# no host port, and needs no key or internet access after the image is built.
+# An embedding provider chosen in Settings still takes precedence over these
+# defaults. After switching models, root runs "Re-embed library" once.
+services:
+  embedding:
+    build:
+      context: ./docker/embedding
+    mem_limit: 1g
+    expose:
+      - "8000"
+    restart: unless-stopped
+
+  api:
+    environment: &local-embedding-env
+      APSOR_EMBEDDING_PROVIDER: openai
+      APSOR_EMBEDDING_BASE_URL: http://embedding:8000/v1
+      APSOR_EMBEDDING_MODEL: bekko-embedding-v1-a8m
+      APSOR_EMBEDDING_DIMENSION: "384"
+    depends_on:
+      embedding:
+        condition: service_healthy
+
+  worker:
+    environment: *local-embedding-env
+    depends_on:
+      embedding:
+        condition: service_healthy

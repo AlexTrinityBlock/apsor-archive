@@ -171,6 +171,17 @@ its own model.
 </details>
 
 <details>
+<summary><b>Can search by meaning work without a paid API?</b></summary>
+
+Yes. Turn on the optional local embedding model by adding
+`docker-compose.local-embedding.yml` to `COMPOSE_FILE` in `.env`. It runs on
+your CPU, uses about 550 MB of memory, needs no key, and sends nothing out. On
+our tests it searches as well as OpenAI's small embedding model. It stays off
+unless you turn it on. See
+[Local embedding model](docs/configuration.md#local-embedding-model-optional).
+</details>
+
+<details>
 <summary><b>How do I back it up?</b></summary>
 
 Back up the PostgreSQL database (`docker compose exec -T db pg_dump -U apsor -Fc apsor_archive > backup.dump`)
