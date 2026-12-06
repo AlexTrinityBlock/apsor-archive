@@ -8,17 +8,25 @@ fixed so the result is predictable:
    files, which are full of NUL bytes, are accepted.
 2. Without a mark, a NUL byte in the first 8 KiB means binary: ``None``.
 3. Valid UTF-8 is always UTF-8.
-4. Anything else goes to ``charset_normalizer.from_bytes(data).best()``, the
-   library's documented detection API (GBK/GB18030, Big5, Shift-JIS, ...). It
-   returns ``None`` when no encoding decodes the bytes coherently.
-5. Nothing detected: the latin-1 fallback, which decodes every byte.
+4. Anything else goes to ``charset_normalizer.from_bytes(...).best()``, the
+   library's documented detection API, limited with its documented
+   ``cp_isolation`` to the East Asian multi-byte codecs (GB18030, Big5,
+   Shift-JIS/CP932, EUC-JP, EUC-KR/CP949). Unrestricted detection mistakes
+   short Western single-byte text for UTF-16 or a rare code page, so Western
+   text is left to step 5 (a short Western text whose bytes also form valid
+   Big5, such as ``Ça va``, is still read as Big5, as the previous rule did).
+   Detection reads at most the first ``DETECT_SAMPLE_BYTES`` (its memory grows
+   with the input), and the whole input is then decoded strictly with the
+   codec it found.
+5. Nothing detected, or the whole input does not decode with the detected
+   codec: the latin-1 fallback, which decodes every byte.
 
 ``final=False`` decodes a head cut at a byte limit: every codec runs through
 its documented incremental decoder (``codecs.getincrementaldecoder``) with
 ``final=False``, which holds back a multi-byte sequence cut at the end instead
-of failing or writing U+FFFD. Detection is given the head without its last
-one to three bytes until it finds an encoding, since a cut character makes
-every candidate look wrong.
+of failing or writing U+FFFD. A cut sample (a head, or the detection prefix of
+a longer input) is cut on a character boundary before detection
+(:func:`_samples`), since a cut character makes every candidate look wrong.
 
 Only new uploads and reindexing use this for indexing; stored chunks are never
 re-decoded.
@@ -29,6 +37,19 @@ import codecs
 from charset_normalizer import from_bytes
 
 BINARY_SNIFF_BYTES = 8192
+DETECT_SAMPLE_BYTES = 64 * 1024
+# The only codecs detection may pick: the multi-byte East Asian encodings a
+# family archive meets. charset-normalizer's documented ``cp_isolation``.
+DETECT_CODECS = (
+    "gb18030",
+    "big5",
+    "big5hkscs",
+    "cp932",
+    "shift_jis",
+    "euc_jp",
+    "euc_kr",
+    "cp949",
+)
 # The longest character of the detected codecs (GB18030) is four bytes, so a
 # cut leaves at most three bytes of it.
 _MAX_CUT_BYTES = 3
@@ -59,20 +80,36 @@ def _decode_with_bom(data: bytes, *, final: bool) -> str | None:
     return None
 
 
+def _samples(data: bytes, *, final: bool) -> list[bytes]:
+    """What detection reads: the whole input, or a prefix cut on a character boundary.
+
+    A cut sample (a head, or the first ``DETECT_SAMPLE_BYTES`` of a longer
+    input) ends after its last line feed, which is never part of a multi-byte
+    character in the detected codecs. Without one, the sample is tried with
+    zero to three bytes dropped.
+    """
+    if final and len(data) <= DETECT_SAMPLE_BYTES:
+        return [data]
+    sample = data[:DETECT_SAMPLE_BYTES]
+    line_end = sample.rfind(b"\n")
+    if line_end >= 0:
+        return [sample[: line_end + 1]]
+    return [sample[: len(sample) - cut] for cut in range(min(_MAX_CUT_BYTES, len(sample) - 1) + 1)]
+
+
 def _detected(data: bytes, *, final: bool) -> str | None:
     """Decode with the encoding charset-normalizer finds, or ``None``."""
-    cuts = range(1) if final else range(min(_MAX_CUT_BYTES, len(data) - 1) + 1)
-    for cut in cuts:
-        best = from_bytes(data[: len(data) - cut]).best()
-        if best is None:
-            continue
-        if final:
-            return str(best)
-        try:
-            return _decode(data, best.encoding, final=False)
-        except (UnicodeDecodeError, LookupError):
-            continue
-    return None
+    best = None
+    for sample in _samples(data, final=final):
+        best = from_bytes(sample, cp_isolation=list(DETECT_CODECS)).best()
+        if best is not None:
+            break
+    if best is None:
+        return None
+    try:
+        return _decode(data, best.encoding, final=final)
+    except (UnicodeDecodeError, LookupError):
+        return None
 
 
 def decode_text_bytes(data: bytes, *, final: bool = True) -> str | None:
@@ -95,4 +132,4 @@ def decode_text_bytes(data: bytes, *, final: bool = True) -> str | None:
     return data.decode("latin-1")
 
 
-__all__ = ["BINARY_SNIFF_BYTES", "decode_text_bytes"]
+__all__ = ["BINARY_SNIFF_BYTES", "DETECT_CODECS", "DETECT_SAMPLE_BYTES", "decode_text_bytes"]

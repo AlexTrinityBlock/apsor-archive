@@ -4,7 +4,7 @@ import codecs
 
 import pytest
 
-from app.module.knowledge.domain.text_decode_domain import decode_text_bytes
+from app.module.knowledge.domain.text_decode_domain import DETECT_SAMPLE_BYTES, decode_text_bytes
 from app.module.knowledge.domain.thumbnail_domain import (
     SNAPSHOT_TEXT_HEAD_BYTES,
     ThumbnailRenderError,
@@ -46,6 +46,44 @@ def test_legacy_cjk_encodings_are_detected(text: str, encoding: str) -> None:
     with pytest.raises(UnicodeDecodeError):
         data.decode("utf-8")
     assert decode_text_bytes(data) == text
+
+
+@pytest.mark.parametrize(
+    ("bom", "encoding"),
+    [(codecs.BOM_UTF32_LE, "utf-32-le"), (codecs.BOM_UTF32_BE, "utf-32-be")],
+    ids=["utf-32-le", "utf-32-be"],
+)
+def test_utf32_with_bom_is_accepted(bom: bytes, encoding: str) -> None:
+    text = "Hello 公園 𝄞"
+    assert decode_text_bytes(bom + text.encode(encoding)) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "encoding"),
+    [
+        ("café", "cp1252"),
+        ("naïve résumé", "cp1252"),
+        ("El niño comió jamón en la mañana.", "cp1252"),
+        ("“Quoted” – 10 €", "cp1252"),
+        ("Größe Ärger Übermaß", "latin-1"),
+        ("Crème fraîche, façade, garçon.", "latin-1"),
+    ],
+)
+def test_short_western_single_byte_text_is_never_detected_as_something_else(
+    text: str, encoding: str
+) -> None:
+    # Detection is limited to East Asian codecs; Western text keeps latin-1.
+    data = text.encode(encoding)
+    assert decode_text_bytes(data) == data.decode("latin-1")
+    if encoding == "latin-1":
+        assert decode_text_bytes(data) == text
+
+
+def test_a_large_legacy_file_is_detected_from_a_bounded_prefix() -> None:
+    line = ZH_HANS + "\n"
+    data = line.encode("gbk") * (DETECT_SAMPLE_BYTES // len(line.encode("gbk")) * 3)
+    assert len(data) > 2 * DETECT_SAMPLE_BYTES
+    assert decode_text_bytes(data) == line * (len(data) // len(line.encode("gbk")))
 
 
 def test_binary_is_refused() -> None:
