@@ -9,7 +9,7 @@ For how the agent's run loop, approvals, streaming, and versioning work, see [th
 
 1. The model decides it needs something and **asks** for a tool by name with a small JSON object of arguments (for example `read_file` with `file_id: 10`).
 2. The **server runs** it. The arguments are validated first; an argument the schema does not know is rejected, not ignored. Each call runs in its own short database session as you (your account only), so a tool can never see another account's archive.
-3. The **result comes back as text** that the model reads. Results are small XML-like documents (strict XML: one root element, every element closed, text escaped). The same result may also carry extra data that is only for the chat screen (cards, previews, timings); that extra data is never shown to the model.
+3. The **result comes back as text** that the model reads. Results are small XML-like documents (strict XML: one root element, every element closed, text escaped, and any character XML 1.0 forbids, such as a control character, replaced with U+FFFD). The same result may also carry extra data that is only for the chat screen (cards, previews, timings); that extra data is never shown to the model.
 
 Results are clipped to a per-result character budget derived from the context limit. A clipped result ends with a `<truncated limit_chars=".." original_chars=".." />` element so the model knows text is missing.
 
