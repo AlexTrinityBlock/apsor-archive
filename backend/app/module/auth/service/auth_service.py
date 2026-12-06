@@ -1,8 +1,6 @@
 """Account setup, login, password change, session resolution, and throttling."""
 
 import logging
-import threading
-import time
 from datetime import timedelta
 from typing import cast
 
@@ -42,6 +40,7 @@ from app.module.auth.protocol.initial_password_protocol import (
     InitialRootPasswordStoreProtocol,
 )
 from app.module.auth.protocol.security_protocol import (
+    LoginThrottleProtocol,
     PasswordHasherProtocol,
     SessionTokenProtocol,
 )
@@ -54,14 +53,19 @@ from app.module.auth.schema.auth_schema import (
     UserRole,
     UserSchema,
 )
+from app.module.auth.service.password_work import (
+    hash_password,
+    password_queue_full,
+    verify_password,
+)
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
 
-# Failed login attempts are process-local. The archive is served by one API
-# process; a multi-process deployment should move the counter to Valkey.
-_attempts: dict[str, list[float]] = {}
-_attempt_lock = threading.Lock()
+# The per-address sign-in window across all usernames is this many times the
+# per-username limit: room for a household behind one address, not for a
+# stream of made-up usernames.
+LOGIN_ADDRESS_LIMIT_SCALE = 3
 
 
 class AuthService:
@@ -75,8 +79,7 @@ class AuthService:
         password_hasher: PasswordHasherProtocol,
         token_generator: SessionTokenProtocol,
         session_ttl_hours: int,
-        login_attempt_limit: int,
-        login_window_minutes: int,
+        login_throttle: LoginThrottleProtocol,
         initial_password_store: InitialRootPasswordStoreProtocol | None = None,
     ) -> None:
         self.user_repository = user_repository
@@ -84,8 +87,7 @@ class AuthService:
         self.password_hasher = password_hasher
         self.token_generator = token_generator
         self.session_ttl = timedelta(hours=session_ttl_hours)
-        self.login_attempt_limit = login_attempt_limit
-        self.login_window_seconds = login_window_minutes * 60
+        self.login_throttle = login_throttle
         self.initial_password_store = initial_password_store
 
     @staticmethod
@@ -110,25 +112,43 @@ class AuthService:
             display_name=actor.display_name,
         )
 
-    def _check_throttle(self, key: str) -> None:
-        now = time.monotonic()
-        with _attempt_lock:
-            attempts = [
-                attempt
-                for attempt in _attempts.get(key, [])
-                if now - attempt < self.login_window_seconds
-            ]
-            _attempts[key] = attempts
-            if len(attempts) >= self.login_attempt_limit:
-                raise LoginThrottledError()
+    @staticmethod
+    def _refuse_if_queue_full() -> None:
+        """Refuse before touching any window when the password queue is full.
 
-    def _record_failure(self, key: str) -> None:
-        with _attempt_lock:
-            _attempts.setdefault(key, []).append(time.monotonic())
+        A request turned away for depth then costs the address nothing. This
+        is only a cheap pre-check; the shed in ``_verify`` stays authoritative.
+        """
+        if password_queue_full():
+            raise LoginThrottledError()
 
-    def _clear_failures(self, key: str) -> None:
-        with _attempt_lock:
-            _attempts.pop(key, None)
+    async def _acquire_attempt(
+        self, purpose: str, remote_address: str, *rest: str
+    ) -> tuple[str, ...]:
+        """Count this attempt before any lookup or Argon2 work; raise when full.
+
+        The count is taken atomically up front, so concurrent requests cannot
+        all pass a read-only check and then verify. A correct password clears
+        the window; any other outcome leaves the attempt counted.
+        """
+        self._refuse_if_queue_full()
+        key = (purpose, AuthDomain.throttle_address(remote_address), *rest)
+        if not await self.login_throttle.acquire(*key):
+            raise LoginThrottledError()
+        return key
+
+    async def _verify(
+        self, password_hash: str | None, password: str, *, shed_when_busy: bool = False
+    ) -> bool:
+        """One Argon2 verify on the bounded password pool; the dummy hash when no account.
+
+        Unauthenticated-style checks (sign-in and the root-password
+        confirmations) pass ``shed_when_busy`` so a deep queue answers
+        ``login_throttled`` at once instead of holding a database connection.
+        """
+        return await verify_password(
+            self.password_hasher, password_hash, password, shed_when_busy=shed_when_busy
+        )
 
     async def _new_session(
         self,
@@ -169,7 +189,7 @@ class AuthService:
             raise PasswordMismatchError()
         user = await self.user_repository.create(
             normalized,
-            self.password_hasher.hash(password),
+            await hash_password(self.password_hasher, password),
             role="root",
             is_active=True,
             must_change_password=False,
@@ -187,18 +207,33 @@ class AuthService:
     ) -> tuple[UserSchema, str]:
         """Verify credentials and issue a new opaque session."""
         normalized = AuthDomain.normalize_username(username)
-        throttle_key = f"{remote_address}:{normalized}"
-        self._check_throttle(throttle_key)
+        # First a wider window for the address across every username, so one
+        # address cannot rotate made-up names to keep the Argon2 queue full. It
+        # only slows that address; it never locks an account, and a correct
+        # password does not clear it.
+        self._refuse_if_queue_full()
+        address = AuthDomain.throttle_address(remote_address)
+        if not await self.login_throttle.acquire(
+            "login-address", address, scale=LOGIN_ADDRESS_LIMIT_SCALE
+        ):
+            raise LoginThrottledError()
+        # Then one window per address (IPv6 per /64) and username: a stranger's
+        # failures never lock the account for a different address.
+        throttle_key = await self._acquire_attempt("login", remote_address, normalized)
         user = await self.user_repository.get_by_username(normalized)
-        if user is None or not self.password_hasher.verify(user.password_hash, password):
+        # An unknown username still pays for one Argon2 verify, against a fixed
+        # dummy hash, so response time does not reveal which usernames exist.
+        verified = await self._verify(
+            user.password_hash if user else None, password, shed_when_busy=True
+        )
+        if user is None or not verified:
             # Unknown usernames and wrong passwords share one response. A disabled
             # account is only revealed after the correct password is supplied.
-            self._record_failure(throttle_key)
             raise InvalidCredentialsError()
         if not user.is_active:
-            self._clear_failures(throttle_key)
+            await self.login_throttle.clear(*throttle_key)
             raise AccountDisabledError()
-        self._clear_failures(throttle_key)
+        await self.login_throttle.clear(*throttle_key)
         now = utcnow()
         await self.user_repository.touch_login(user, now)
         await self.session_repository.delete_expired(now)
@@ -213,8 +248,14 @@ class AuthService:
         new_password: str,
         confirm_password: str,
         current_token: str | None,
+        remote_address: str,
     ) -> None:
-        """Change the signed-in password and keep only the current session."""
+        """Change the signed-in password and keep only the current session.
+
+        The current-password check is throttled per address and account and
+        shed when the password queue is full, like sign-in: a signed-in
+        session must not be able to fill the Argon2 queue either.
+        """
         user = await self.user_repository.get_by_id(user_id)
         if user is None:
             raise AuthenticationRequiredError()
@@ -224,8 +265,10 @@ class AuthService:
             )
             if current_session is not None and current_session.impersonator_user_id is not None:
                 raise ImpersonationPasswordChangeForbiddenError()
-        if not self.password_hasher.verify(user.password_hash, current_password):
+        throttle_key = await self._acquire_attempt("password-change", remote_address, str(user.id))
+        if not await self._verify(user.password_hash, current_password, shed_when_busy=True):
             raise CurrentPasswordInvalidError()
+        await self.login_throttle.clear(*throttle_key)
         if not AuthDomain.is_valid_password(new_password):
             raise WeakPasswordError()
         if new_password != confirm_password:
@@ -238,7 +281,7 @@ class AuthService:
         now = utcnow()
         await self.user_repository.update_password(
             user,
-            password_hash=self.password_hasher.hash(new_password),
+            password_hash=await hash_password(self.password_hasher, new_password),
             must_change_password=False,
             password_changed_at=now,
             now=now,
@@ -425,12 +468,12 @@ class AuthService:
         actor = await self.user_repository.get_by_id(actor_user_id)
         if actor is None or not actor.is_active or actor.role != "root":
             raise NotImpersonatingError()
-        throttle_key = f"impersonation-stop:{remote_address}:{actor.id}"
-        self._check_throttle(throttle_key)
-        if not self.password_hasher.verify(actor.password_hash, password):
-            self._record_failure(throttle_key)
+        throttle_key = await self._acquire_attempt(
+            "impersonation-stop", remote_address, str(actor.id)
+        )
+        if not await self._verify(actor.password_hash, password, shed_when_busy=True):
             raise ImpersonationPasswordInvalidError()
-        self._clear_failures(throttle_key)
+        await self.login_throttle.clear(*throttle_key)
         await self.session_repository.delete_by_token_hash(token_hash)
         new_token = await self._new_session(actor)
         return self._to_schema(actor), new_token, None
@@ -452,12 +495,13 @@ class AuthService:
         actor = await self.user_repository.get_by_id(actor_user_id)
         if actor is None or not actor.is_active or actor.role != "root":
             raise ForbiddenError()
-        throttle_key = f"admin-confirm:{purpose}:{remote_address}:{actor.id}"
-        self._check_throttle(throttle_key)
-        if not self.password_hasher.verify(actor.password_hash, password):
-            self._record_failure(throttle_key)
+        # The purpose is part of the bucket name, before the address, as before.
+        throttle_key = await self._acquire_attempt(
+            f"admin-confirm:{purpose}", remote_address, str(actor.id)
+        )
+        if not await self._verify(actor.password_hash, password, shed_when_busy=True):
             raise AdminPasswordInvalidError()
-        self._clear_failures(throttle_key)
+        await self.login_throttle.clear(*throttle_key)
 
     async def logout(self, token: str | None) -> None:
         if token:

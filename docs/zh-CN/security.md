@@ -104,8 +104,91 @@
   为任何共享主机设置强数据库/缓存密码，并在暴露后轮换凭据。未来的
   加固步骤是专用的非超级用户运行时登录加上单独的维护凭据。
 - 生产 Compose 文件不发布任何主机端口；Cloudflare Tunnel 连接到 Caddy，
-  Caddy 再连接到 API。登录限流在内存中，因此是单进程的；请运行一个
-  API 进程，或在横向扩展前把限流迁移到 Valkey。
+  Caddy 再连接到 API。
+- **登录限流。** 密码尝试次数用 `limits` 库的移动时间窗
+  （`MovingWindowRateLimiter`）记录在 Valkey 中，因此所有 API 进程共用同一份
+  计数，每个键也会自行过期。每次尝试都会在查询账户和 Argon2 验证之前以原子
+  操作（`hit`）计入，因此并发请求无法验证超过上限的密码次数。时间窗按客户端
+  地址和用户名分开计算：在 `APSOR_LOGIN_WINDOW_MINUTES`（默认 5）分钟内尝试
+  `APSOR_LOGIN_ATTEMPT_LIMIT` 次（默认 10）后，之后的尝试会返回
+  `429 login_throttled`，直到时间窗移过为止；输入正确密码会清除计数。IPv4
+  地址（包括映射到 IPv4 的 IPv6 地址）各自一个时间窗；IPv6 地址则扩大到其
+  /64，也就是一个用户通常分配到的地址块，因此在其中轮换地址毫无帮助。结束
+  模拟会话和确认存储清理各自使用独立的计数，上限相同。如果无法连接 Valkey，
+  限流会改用进程内的内存时间窗，与缓存的做法一致：Valkey 是可丢弃的，它停机
+  时既不会把所有账户锁在门外（fail closed），也不会停止限流（fail open）。
+  失败后 15 秒内不再尝试 Valkey（每次调用 Valkey 最多等待 0.5 秒），并且每次
+  停机和每次恢复各记录一次。停机期间记在内存中的尝试，不会在 Valkey 恢复时
+  复制过去，因此每次停机最多可能让每个地址和用户名多出一个时间窗的尝试次数。
+  Valkey 以 `allkeys-lru` 运行，内存紧张时可能在
+  时间窗结束前淘汰限流键；这些键相对于 256 MB 的上限非常小，但请把限流视为
+  刹车，而不是保证。我们刻意不设只看用户名的上限：不区分地址的计数器会让任何
+  人都能锁住任何账户（包括 root），而这正是按地址分开计数要防止的拒绝服务。
+  分布式猜测则由各地址的时间窗（每 5 分钟 10 次猜测就需要另一个 IPv4 地址或
+  另一个 IPv6 /64）、至少 10 个字符的密码和 Argon2 的计算成本来限制；如需更多
+  防护，可在 Tunnel 前添加 Cloudflare 的速率限制规则。[部署](deployment.md)
+  说明如何提前解除锁定。
+- **未知用户名与错误密码耗时相同。** 每次登录都会执行一次 Argon2 验证：针对
+  账户的哈希，或在用户名不存在时，针对一个以相同参数只创建一次的固定假哈希。
+  两者都返回 `401 invalid_credentials`，因此响应内容和耗时都不会透露哪些用户名
+  存在。
+- **大量登录尝试。** 每次 Argon2 哈希和验证都在专用的两个线程上执行（每次约
+  64 MiB），这限制了 Argon2 的内存占用，也不占用其他工作共用的执行器。仅靠
+  线程池并不能限制排在它前面的队列，而每个等待中的登录都占着一条数据库连接，
+  因此另有两道限制，避免大量尝试拖垮 API：
+  - 先检查一个不区分用户名、按地址计算的时间窗，上限为每个用户名上限的三倍
+    （默认每 5 分钟 30 次）。单个地址无法靠轮换捏造的用户名塞满队列。它只会
+    暂停来自该地址的登录，绝不会锁住账户，输入正确密码也不会清除它。如果
+    `FORWARDED_ALLOW_IPS` 没有覆盖 Caddy 的地址，所有访客都会共用 Caddy 的地址，
+    这个时间窗就会变成每 5 分钟 30 次登录的全局上限；请见下方关于客户端地址的
+    说明。
+  - 当已有 8 个密码检查在排队或执行时，登录、修改密码、结束模拟会话和 root
+    密码确认会立即返回 `429 login_throttled`，而不是等待。在动到任何时间窗之前
+    会先做一次低成本的队列检查，因此因队列过深而被拒的请求不会消耗该地址的
+    额度。修改密码另有按地址和账户计算的时间窗（上限同每个用户名），输入正确的
+    当前密码后会清除。
+
+  只有以下工作仍会排队而不被拒绝：root 的主机命令（`init-root`、
+  `reset-root-password`）、启动时的工作（假哈希和首次运行的 root 账户）、root
+  创建账户和重置密码，以及修改密码在验证当前密码之后对新密码的哈希。匿名访客
+  都碰不到这些工作。分散在许多地址的大量尝试仍可能达到队列上限，让登录暂时
+  被拒，但不会拖住其他请求；如果这很重要，请在登录路径上添加一条 Cloudflare
+  速率限制规则。
+- **客户端地址只来自受信任的转发节点。** 限流按 uvicorn 报告的地址计算，它必须
+  是访客本人，而不是 Caddy，也不能是访客自己写入的值。在 Tunnel 后面，链路是
+  Cloudflare → `cloudflared` → Caddy → uvicorn：
+  1. Cloudflare 把 `CF-Connecting-IP` 设为连接到其边缘节点的地址。Cloudflare
+     建议使用它而不是 `X-Forwarded-For`；后者只会被追加，左侧部分是客户端自行
+     发送的内容。
+  2. 在这个栈中 Caddy 不发布任何端口，只有 `cloudflared` 和同一网络的容器能
+     连接它。Caddy 信任这些对端（`APSOR_CADDY_TRUSTED_PROXIES=private_ranges`），
+     并且只从 `CF-Connecting-IP` 读取访客地址（`client_ip_headers`）。
+  3. Caddy 用这一个地址替换 `X-Forwarded-For`
+     （`header_up X-Forwarded-For {client_ip}`），而不是在后面追加，并移除
+     api 从不读取的 `CF-Connecting-IP`（`header_up -CF-Connecting-IP`）。
+  4. Uvicorn 的 `ProxyHeadersMiddleware` 只接受 `FORWARDED_ALLOW_IPS` 中对端
+     发送的 `X-Forwarded-For`。api 不发布端口，只有 Compose 网络中的容器能连接
+     它；由于 Caddy 容器的地址在启动时才分配，列表使用私有地址范围。绝对不要
+     设为 `*`。
+
+  在家庭网络安装（`docker-compose.local.yml`）中，浏览器以私有地址直接连接
+  Caddy 的 8080 端口，因此 Caddy 只信任自己的回环地址（`127.0.0.1/32 ::1/128`）：
+  它忽略所有转发标头，改用连接本身的地址。因此客户端发送的标头永远不会成为它的
+  地址：Caddy 的值不是来自 Cloudflare 就是来自 TCP 连接，并且一定会覆盖发送到
+  uvicorn 的标头。Compose 网络上的进程仍可向 api 声称任意地址；该网络属于下方
+  所述受信任主机的范围。如果不通过 Compose 运行 API，uvicorn 保持默认，只信任
+  回环地址。
+
+  信任这些转发节点的影响：
+  - Caddy 的访问日志（`caddy-logs` 卷中的 `access.log`，每 100 MiB 轮换、保留
+    五个文件、最多七天）和 uvicorn 的访问日志，现在记录的是每位访客的真实
+    地址，而不是 Tunnel 的地址。请把它们视为个人数据，并缩短保留期限。
+  - Uvicorn 也会采用同一批对端发送的 `X-Forwarded-Proto`，因此通过 HTTPS 连接
+    Cloudflare 的请求，在应用中会显示为 `https`。
+  - `FORWARDED_ALLOW_IPS` 假定 Docker 分配的是 RFC 1918 网段（其默认值）。如果
+    daemon 的 `default-address-pools` 使用其他范围，api 就不再信任 Caddy，所有
+    访客又会共用 Caddy 的地址；请把该网段加入 `docker-compose.yml` 的
+    `FORWARDED_ALLOW_IPS`。
 - 路径会拒绝遍历段、反斜杠、控制字符和过长的值。上传限制为 10 MB，
   并受扩展名允许列表限制。
 - 来自文件和记忆的 HTML 通过 React 作为文本渲染。Agent Markdown

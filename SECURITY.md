@@ -35,8 +35,9 @@ Other boundaries:
   `APSOR_COOKIE_SECURE=true`.
 - `/api/v1/auth/setup` is public while no account exists. Create root before
   exposing the instance.
-- Login throttling is in memory and per process. Run one API process unless
-  throttling moves to a shared store.
+- Failed sign-ins are throttled per client address and username in Valkey
+  (memory fallback when Valkey is down). The client address is trusted only
+  from Caddy and Cloudflare; see `docs/security.md`.
 - When configured, remote chat, embedding, search, and fetch providers receive
   the data those operations require.
 

@@ -144,6 +144,13 @@ services:
       # The tunnel terminates TLS at Cloudflare, so the browser always reaches
       # the app over HTTPS. Keep the session cookie Secure.
       APSOR_COOKIE_SECURE: "true"
+      # Uvicorn's ProxyHeadersMiddleware takes the client address from
+      # X-Forwarded-For only when the peer is in this list. The api publishes
+      # no port, so only containers on this Compose network reach it, and Caddy
+      # replaces X-Forwarded-For with the one address it resolved. Caddy's
+      # container address is assigned at start, hence the private ranges
+      # rather than one IP. Never use "*". See docs/security.md.
+      FORWARDED_ALLOW_IPS: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7
       APSOR_SESSION_TTL_HOURS: ${APSOR_SESSION_TTL_HOURS:-720}
       # First start only: create root with a random password in
       # /data/initial-root-password. The worker shares the setting and the
@@ -253,6 +260,10 @@ services:
       context: ./docker/caddy
     environment:
       APSOR_PUBLIC_HOST: ${APSOR_PUBLIC_HOST:?set APSOR_PUBLIC_HOST in .env}
+      # Caddy publishes no port here, so only cloudflared (and sibling
+      # containers) can reach it: trust their CF-Connecting-IP. The home-network
+      # override narrows this to loopback. See docs/security.md.
+      APSOR_CADDY_TRUSTED_PROXIES: private_ranges
     expose:
       - "80"
     volumes:
