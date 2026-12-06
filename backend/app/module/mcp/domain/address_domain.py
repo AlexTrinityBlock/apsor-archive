@@ -1,4 +1,4 @@
-"""Network address policy for remote MCP servers.
+"""LAN allowlist rules for remote MCP servers.
 
 Every address a server name resolves to must be public, unless root put the
 host (or a network containing the address) on the global LAN allowlist.
@@ -6,25 +6,30 @@ Loopback, link-local (which includes the cloud metadata address
 169.254.169.254), multicast, unspecified, and reserved addresses stay blocked
 even when allowlisted, so a server can never reach this machine itself.
 
-Embedded IPv4 addresses are unwrapped before any check: IPv4-mapped IPv6
-(``::ffff:127.0.0.1``), NAT64 (``64:ff9b::/96`` and ``64:ff9b:1::/48``), and
-6to4 (``2002::/16``) would otherwise look like ordinary global IPv6.
+What counts as public or always blocked, including embedded IPv4 in mapped,
+NAT64, 6to4, and Teredo addresses, is the shared
+:mod:`app.shared.net.address_policy`; this module adds only the allowlist.
 """
 
 import ipaddress
-import re
 from dataclasses import dataclass
 
-IpAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+from app.shared.net.address_policy import (
+    IpAddress,
+    always_blocked,
+    canonical_host,
+    embedded_ipv4,
+    ends_in_number,
+    is_always_blocked_hostname,
+    is_name_text,
+    is_public,
+    normalize_host,
+    parse_ip,
+)
+
 IpNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 
-_NAT64_NETWORKS = (
-    ipaddress.ip_network("64:ff9b::/96"),
-    ipaddress.ip_network("64:ff9b:1::/48"),
-)
-_HOST_LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
-_BLOCKED_HOST_NAMES = frozenset({"localhost", "local", "internal", "metadata.google.internal"})
-_BLOCKED_HOST_SUFFIXES = (".localhost",)
+_MAX_LABEL_CHARS = 63
 
 
 @dataclass(frozen=True)
@@ -44,86 +49,35 @@ class LanPattern:
         return address is not None and self.network is not None and address in self.network
 
     def contains(self, address: IpAddress) -> bool:
-        return self.network is not None and unwrap(address) in self.network
-
-
-def normalize_host(host: str) -> str:
-    """Lowercase a host and drop one trailing DNS dot and IPv6 brackets."""
-    value = host.strip().lower()
-    if value.startswith("[") and value.endswith("]"):
-        value = value[1:-1]
-    return value.rstrip(".")
-
-
-def parse_ip(host: str) -> IpAddress | None:
-    try:
-        return ipaddress.ip_address(host)
-    except ValueError:
-        return None
+        """Return whether ``address``, or the IPv4 address it embeds, is in this network."""
+        if self.network is None:
+            return False
+        embedded = embedded_ipv4(address)
+        return address in self.network or (embedded is not None and embedded in self.network)
 
 
 def is_hostname(value: str) -> bool:
-    """Return whether ``value`` is a syntactically valid DNS host name."""
-    if not value or len(value) > 253:
+    """Return whether ``value`` is a host name the allowlist can hold.
+
+    The characters are the shared URL-host rule (``a-z0-9_-`` labels, so
+    ``my_nas.lan`` is accepted); DNS adds the 253 and 63 character limits.
+    """
+    if not value or len(value) > 253 or not is_name_text(value):
         return False
-    return all(_HOST_LABEL.match(label) for label in value.split("."))
+    return all(len(label) <= _MAX_LABEL_CHARS for label in value.split("."))
 
 
-def looks_like_legacy_ipv4(host: str) -> bool:
-    """Detect numeric IPv4 spellings such as ``127.1`` or ``0x7f000001``."""
-    parts = host.split(".")
-    if not 1 <= len(parts) <= 4:
-        return False
-    for part in parts:
-        value = part.lower()
-        if value.startswith("0x"):
-            digits = value[2:]
-            if not digits or any(character not in "0123456789abcdef" for character in digits):
-                return False
-        elif not value.isdigit():
-            return False
-    return True
+def is_refused_host(host: str) -> bool:
+    """Return whether a URL host is refused before any DNS lookup.
 
-
-def is_blocked_hostname(host: str) -> bool:
-    """Reject loopback names that never need DNS to reach this machine."""
-    lowered = normalize_host(host)
-    return lowered in _BLOCKED_HOST_NAMES or lowered.endswith(_BLOCKED_HOST_SUFFIXES)
-
-
-def unwrap(address: IpAddress) -> IpAddress:
-    """Return the IPv4 address embedded in a mapped, NAT64, or 6to4 address."""
-    if isinstance(address, ipaddress.IPv6Address):
-        mapped = address.ipv4_mapped
-        if mapped is not None:
-            return mapped
-        for network in _NAT64_NETWORKS:
-            if address in network:
-                return ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
-        sixtofour = address.sixtofour
-        if sixtofour is not None:
-            return sixtofour
-    return address
-
-
-def always_blocked(address: IpAddress) -> bool:
-    """Addresses no MCP server may use, allowlisted or not."""
-    value = unwrap(address)
-    return bool(
-        value.is_loopback
-        or value.is_link_local
-        or value.is_multicast
-        or value.is_unspecified
-        or value.is_reserved
-    )
-
-
-def is_public(address: IpAddress) -> bool:
-    """Return ``True`` only for globally routable unicast addresses."""
-    value = unwrap(address)
-    if always_blocked(value) or value.is_private:
-        return False
-    return value.is_global
+    The loopback and metadata names, and any numeric host that is not a
+    standard IP literal: a legacy IPv4 spelling (``127.1``, ``0x7f000001``)
+    or a host ending in a number that no resolver treats as a name. Names under
+    ``.local`` and ``.internal`` are not refused here: they are judged by the
+    addresses they resolve to, so root can allowlist a ``nas.local``.
+    """
+    value = normalize_host(host)
+    return is_always_blocked_hostname(value) or (parse_ip(value) is None and ends_in_number(value))
 
 
 def host_allowlisted(host: str, patterns: tuple[LanPattern, ...]) -> bool:
@@ -168,7 +122,9 @@ def parse_lan_pattern(raw: str) -> LanPattern:
     contain them, such as ``0.0.0.0/0``) are refused: allowlisting them could
     never work and would only suggest that it does.
     """
-    value = normalize_host(raw)
+    # A CIDR network is parsed strictly by ipaddress (ASCII digits only); a
+    # host name or address goes through the shared canonical form.
+    value = normalize_host(raw) if "/" in raw else canonical_host(raw)
     if not value or len(value) > 253:
         raise ValueError("empty")
     if "/" in value:
@@ -181,7 +137,11 @@ def parse_lan_pattern(raw: str) -> LanPattern:
             for address in (network.network_address, network.broadcast_address)
         ):
             raise ValueError("network")
-        if network.is_global:
+        # Python reports fec0::/10 and NAT64 networks as global, so the
+        # endpoints are judged with the shared public test instead.
+        if any(
+            is_public(address) for address in (network.network_address, network.broadcast_address)
+        ):
             raise ValueError("public network")
         return LanPattern(raw=str(network), network=network)
     address = parse_ip(value)
@@ -190,7 +150,7 @@ def parse_lan_pattern(raw: str) -> LanPattern:
             raise ValueError("address")
         network = ipaddress.ip_network(address)
         return LanPattern(raw=str(address), network=network)
-    if looks_like_legacy_ipv4(value) or not is_hostname(value) or is_blocked_hostname(value):
+    if is_refused_host(value) or not is_hostname(value):
         raise ValueError("host")
     return LanPattern(raw=value, host=value)
 
@@ -199,15 +159,9 @@ __all__ = [
     "IpAddress",
     "LanPattern",
     "address_allowed",
-    "always_blocked",
     "host_allowlisted",
-    "is_blocked_hostname",
     "is_hostname",
-    "is_public",
-    "looks_like_legacy_ipv4",
-    "normalize_host",
-    "parse_ip",
+    "is_refused_host",
     "parse_lan_pattern",
     "plain_http_allowed",
-    "unwrap",
 ]

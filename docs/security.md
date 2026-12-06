@@ -102,6 +102,38 @@
   approved move is refused as `approval_stale` if the files or the shares
   changed before it runs. A move the person makes in the File library is
   their own choice and does not ask.
+- **One address policy decides what is public.** Web research and MCP share
+  `backend/app/shared/net/address_policy.py`, built on the standard library
+  (`ipaddress` and `socket`). A host is first put in the ASCII form a browser
+  would use: a host containing `%` is refused (a fetcher may decode
+  `127%2e0%2e0%2e1`), and a non-ASCII host is mapped with IDNA 2008 / UTS #46
+  via the `idna` package, the same mapping browsers use, so fullwidth or
+  circled characters and `。` cannot hide an address or a reserved name
+  (`１２７.０.０.１` is `127.0.0.1`, `ⓛocalhost` is `localhost`) and
+  `faß.example` becomes `xn--fa-hia.example`; the HTTP client then receives
+  that already-ASCII host. A host `idna` rejects, or one with an invalid
+  `xn--` label, is refused. The result must be an IP literal or labels of
+  letters, digits, `-`, and `_`, so a backslash (which a fetcher reads as `/`,
+  as in `127.0.0.1\x.example`) or a quote is refused. Every check runs on that
+  ASCII host, and it is what is sent or stored. MCP vets exactly the ASCII
+  host name its HTTP client (httpx2) connects with. An address is public only
+  when it is not private, loopback, link-local, multicast, unspecified, reserved, or IPv6
+  site-local (`fec0::/10`), and is globally routable, which also excludes
+  carrier-grade NAT (`100.64.0.0/10`), documentation, and benchmarking ranges.
+  IPv4 inside IPv6 is judged too: an IPv4-mapped (`::ffff:0:0/96`) or NAT64
+  (`64:ff9b::/96`, `64:ff9b:1::/48`) address is judged as the IPv4 address it
+  carries, and a 6to4 (`2002::/16`) or Teredo (`2001::/32`) address is judged
+  both as IPv6 and by its embedded IPv4 address, so it is never public, even
+  when the IPv4 address inside it is public (MCP refuses such a 6to4 address
+  unless root allowlisted it). Legacy IPv4 spellings that browsers and the C library still accept (`127.1`,
+  `0x7f000001`, `2130706433`, `0177.0.0.1`) are read with `inet_aton` as the
+  dotted address they denote and judged as that address; a host whose last
+  label is a number but that is not a valid address (`0x.1`, `1.2.3.4.5`) is
+  never treated as a name. `localhost`, `local`, `internal`, and every name
+  under them are reserved. `web_fetch` checks the URL text only, because
+  DeepSeek, Tavily, or Exa resolve and fetch the URL on their own side: it
+  refuses reserved names and non-public literals and sends a legacy spelling
+  in dotted form. That is defence in depth, not a DNS check.
 - **MCP servers are a per-account private resource.** Each account's remote
   MCP servers (`mcp_server`, `mcp_server_tool`) are owner-only under RLS, and
   their header values are encrypted with the same cipher as provider keys and
@@ -113,17 +145,24 @@
   itself (version negotiation, sessions, JSON-RPC, SSE) is the official MCP
   Python SDK (`mcp`), pinned and hash-locked so it appears in the SBOM and in
   dependency audits; the archive supplies only the HTTP client the SDK runs
-  on, and that client enforces the rules that follow. Outbound
-  connections are checked at DNS time and pinned: loopback, private,
-  link-local, carrier-grade NAT, metadata, and IPv4-mapped, NAT64, or 6to4
-  forms of them are refused, TLS still verifies the host name, requests go
-  only to the saved URL, redirects are never followed (not even the
-  same-origin ones the SDK would accept), replies are cut off past 4 MiB, the
-  server-initiated GET stream is never opened, and `HTTP(S)_PROXY` variables
-  are ignored. Root may allow
-  named home-network hosts or private networks in the global `mcp_lan_host`
-  table (read by every account, written only by root); loopback, link-local,
-  and metadata addresses stay blocked even then. Tool definitions are hashed,
+  on, and that client enforces the rules that follow. Outbound connections
+  are checked at DNS time and pinned: every resolved address must pass the
+  address policy above (loopback, private, link-local, site-local,
+  carrier-grade NAT, metadata, and IPv4-mapped, NAT64, 6to4, or Teredo forms
+  of them are refused), the names `localhost`, `*.localhost`, `local`,
+  `internal`, and `metadata.google.internal` and every numeric spelling that
+  is not a standard IP literal are refused before any lookup, TLS still
+  verifies the host name, requests go only to the saved URL, redirects are
+  never followed (not even the same-origin ones the SDK would accept), replies
+  are cut off past 4 MiB, the server-initiated GET stream is never opened, and
+  `HTTP(S)_PROXY` variables are ignored. Root may allow named home-network
+  hosts (including `.local` and `.internal` names, which are judged by their
+  DNS answers) or private networks in the global `mcp_lan_host` table (read
+  by every account, written only by root). An allowlisted IPv4 network also
+  matches the IPv4 address inside an IPv4-mapped, NAT64, 6to4, or Teredo
+  address. Loopback, link-local, metadata, multicast, unspecified, and
+  reserved addresses, also inside a mapped, NAT64, 6to4, or Teredo address,
+  stay blocked even then. Tool definitions are hashed,
   and a changed tool is hidden from the model until the owner approves it
   again. Results are wrapped as untrusted third-party data, binary content is
   dropped, links are never fetched, and server instructions never reach the

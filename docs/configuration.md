@@ -677,7 +677,10 @@ adapters. The provider seam is a protocol, so another search or fetch API can be
 added without changing the tool layer. Search results are cached for 15 minutes
 under the `providers` cache scope; provider writes invalidate them. `web_fetch`
 rejects non-HTTP(S), credentials in the URL, `localhost`/`.local`/`.internal`,
-and private or special-use IP literals.
+and private or special-use IP literals, including legacy IPv4 spellings such as
+`127.1` or `0x7f000001` and IPv4 inside mapped, NAT64, 6to4, or Teredo IPv6
+addresses (see [Security](./security.md)). A public legacy spelling is sent in
+dotted form.
 
 `web_fetch` caches the complete extracted document once per URL for one hour, so
 paging never calls the provider again. A structurally suspicious extraction (a
@@ -748,8 +751,13 @@ The list is empty by default and accepts:
 | A private CIDR network | `192.168.1.0/24` | Any address in it may be used, also over `http`. |
 
 Loopback (`127.0.0.0/8`, `::1`), link-local (`169.254.0.0/16`, `fe80::/10`, so
-also cloud metadata), `localhost`, `0.0.0.0/0`, and public networks are refused
-as entries, and those addresses stay blocked for every server. Every account
+also cloud metadata), `localhost`, `0.0.0.0/0`, numeric spellings such as
+`127.1`, and public networks are refused as entries, and those addresses stay
+blocked for every server, also inside an IPv4-mapped, NAT64, 6to4, or Teredo
+address. A `.local` or `.internal` name may be an entry. An IPv4 network entry
+also matches the IPv4 address inside an IPv4-mapped, NAT64, 6to4, or Teredo
+address, and a 6to4 address is never treated as public, even when the IPv4
+address inside it is public. Every account
 reads the same list; only root can change it.
 
 ### Frequently used prompts
