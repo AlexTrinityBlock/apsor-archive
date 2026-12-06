@@ -2,6 +2,98 @@
 
 **English** · [繁體中文](zh-TW/architecture.md) · [简体中文](zh-CN/architecture.md)
 
+## What Apsor Archive is
+
+Apsor Archive is a private memory house for a family or a small team. You put
+in files (photos, PDFs, notes, spreadsheets) and write down memories. The system
+reads them, cuts them into small searchable passages, and lets you search or ask
+questions in plain language. An AI librarian answers from your own material and
+shows which passages it used. It runs on a machine you control, every account
+has its own private archive, and nothing about the design is hidden: the
+documents linked in [Read more](#read-more) explain every table, job, and tool.
+
+This page is the front door. It shows the big picture, follows one request and
+one upload through the system, names the components and what each one owns,
+explains how the code is laid out, and summarizes the security model. Each
+deeper topic has its own document.
+
+## The big picture
+
+```text
+ Browser (React single-page app)
+        │  HTTPS
+        ▼
+ Cloudflare Tunnel ──▶ Caddy (reverse proxy)        (home network: browser ──▶ Caddy/port 8080)
+                          │
+                          ▼
+              ┌──────────────────────┐        ┌────────────────────────┐
+              │ api  (FastAPI)       │        │ worker                 │
+              │  /api/v1  + the SPA  │        │  ingestion jobs, backfills,
+              │  agent runs, search  │        │  cleanup, history indexer
+              └─┬──────┬──────┬────┬─┘        └─┬──────┬──────┬────┬───┘
+                │      │      │    │            │      │      │    │
+                ▼      ▼      ▼    ▼            ▼      ▼      ▼    ▼
+         PostgreSQL  Valkey  RabbitMQ  Object storage     (both processes share all four)
+         (truth,     (cache, (wake-up  (original bytes:
+          RLS,        progress hints)   RustFS / R2 / S3 / local disk)
+          pgvector)   bus)
+
+   api and worker ──▶ AI providers (chat, embedding, web search/fetch, MCP servers)
+```
+
+- **PostgreSQL is the source of truth.** Accounts, metadata, extracted text,
+  vectors, memories, conversations, and the durable job queue are all there.
+- **Valkey is disposable.** It caches and carries progress events; losing it
+  loses nothing permanent.
+- **RabbitMQ is only a nudge.** It wakes the worker quickly; the job table in
+  PostgreSQL is the only ledger, so a lost message is harmless.
+- **Object storage holds the original bytes**, never PostgreSQL.
+- **The worker is a separate process** that does the slow work so requests stay fast.
+
+Details: [Storage](./storage.md) and [Background work](./background-work.md).
+
+## One request: asking a question
+
+1. The browser sends the question to `/api/v1` with its session cookie.
+2. The auth dependency looks the cookie up (only a SHA-256 hash of the token is
+   stored in `user_session`) and finds the account and its role.
+3. The request opens a database transaction as the non-login `apsor_app` role
+   and sets `app.user_id` / `app.user_role` for that transaction. From here on
+   PostgreSQL itself only shows the caller's own rows.
+4. The router validates input and calls a service. The service decides what to
+   do and calls repositories for SQL.
+5. For an agent question the API starts an **agent run**: it saves the question,
+   then loops between the account's chat model and tools (search the archive,
+   read a file, save a memory, ...). Search combines keyword and vector
+   matching. The run does not hold a request-scoped database session for its
+   lifetime. Events stream back to the browser as they happen.
+6. The answer cites passages (`[file:id#chunk]`) and is stored in the
+   conversation transcript.
+
+See [Agent](./agent.md) and [Chunks and retrieval](./chunks-and-retrieval.md).
+
+## One upload: adding a file
+
+1. The browser posts the file to `POST /api/v1/files/async`. The body is read
+   in 1 MiB pieces and the upload limit is enforced while streaming.
+2. The API writes the bytes to object storage under an opaque key
+   (`users/{user_id}/files/{2 hex}/{32 hex}{ext}`; the visible library path is
+   not part of the key) and creates a durable `file_ingest_job` row in
+   PostgreSQL. It then publishes a wake-up to RabbitMQ and returns at once.
+3. The **worker** claims the job (a privileged maintenance session may claim
+   jobs across accounts, then switches to the job owner's context), extracts
+   text (PDF, DOCX, PPTX, spreadsheets, images with vision, ...), cuts it into
+   chunks, optionally asks the auxiliary model for a short context per chunk,
+   computes embeddings, and writes `chunk` and `chunk_ngram` rows.
+4. Only when the job publishes does the new file version become current.
+   Progress appears in the browser through Valkey events.
+5. If something fails (for example the embedding provider is out of credit),
+   the text and keyword index are still stored and the vector is filled in
+   later by a backfill loop.
+
+See [Storage](./storage.md), [Background work](./background-work.md), and
+[Chunks and retrieval](./chunks-and-retrieval.md).
+
 ## Stack
 
 | Layer | Choice |
@@ -9,154 +101,144 @@
 | API | Python 3.13, FastAPI, SQLAlchemy 2 async, Alembic, psycopg 3 |
 | Storage | PostgreSQL 17 with pgvector (`vector`/`halfvec` embeddings, no approximate index) and `pg_trgm` for path fuzzy search; original bytes in RustFS (default), Cloudflare R2, any S3-compatible bucket, or local disk |
 | Cache | Valkey / Redis-compatible, with a memory fallback |
+| Queue hint | RabbitMQ (`apsor.ingest`), optional |
 | Retrieval | CJK bigram + Latin token n-grams, BM25, exact pgvector cosine recall (signed hashing or a hosted embedding model), RRF |
 | AI | DeepSeek `deepseek-flash`, Anthropic Claude, or any OpenAI-compatible chat endpoint |
 | Frontend | React 19, TypeScript, Vite, React Router, React Query, Orval |
-| Deploy | Docker Compose with Caddy and Cloudflare Tunnel, or bare metal with `uv` |
+| Deploy | Docker Compose with Caddy and Cloudflare Tunnel, or home-network mode on port 8080 |
 
-## How retrieval works
+## Components and what each owns
 
-1. **Normalize** with NFKC and lower-case. Punctuation becomes whitespace.
-2. **Index** overlapping CJK bigrams, Latin words, and Latin trigrams. Each chunk
-   stores a unique n-gram list with term frequencies.
-3. **BM25** scores candidates (`k1=1.2`, `b=0.75`). A union query such as
-   `automobile ford` naturally favours chunks that contain both terms.
-4. **Vector recall** compares the query vector with the stored chunk vectors,
-   which live in PostgreSQL with pgvector; recall is an exact scan inside the
-   database, with no approximate index. The default embedder is an offline
-   384-dimensional signed feature-hashing model that needs no key. A hosted
-   OpenAI-compatible model such as `text-embedding-3-small` (1536 dimensions)
-   adds semantic recall, so `car` also finds `automobile`. If you have an API
-   key, the hosted model is the recommended choice for home use; hashing stays
-   the no-key option. See [Do I need an embedding model key?](#do-i-need-an-embedding-model-key)
-5. **Fuse** with reciprocal rank fusion. Each archive source kind keeps its own
-   top `result_number`, so a summary cannot be crowded out by file chunks.
-6. **Deduplicate** by chunk id, then hydrate the file, memory, or summary row.
-7. **Conversation history** runs a separate flat-index lane. Every user or
-   assistant message longer than 256 characters is cut into 256-character
-   windows with a 32-character overlap (stride 224). The query embedding takes
-   the top 128 windows by cosine similarity; BM25 scores every recalled window;
-   reciprocal rank fusion reranks the union and keeps the top 15. History
-   windows are always included, regardless of the archive-history switch. Each
-   hit carries the stable `agent_entry` id, which the agent expands with
-   `history_message`. The model-written `<summary>` of a `pi.compaction` entry
-   (the agent's own handoff note) is windowed into the same lane and labelled as a compaction summary with
-   the entry range it covers. When that display summary was shortened, the
-   full summary is stored as `pi.full-summary` parts in the same
-   conversation, and each part is windowed into the lane under its own id,
-   labelled with its position and the ids of the parts around it. Deleted conversations are marked non-current and
-   disappear from this lane.
+| Component | Owns |
+|---|---|
+| `frontend/` SPA | The interface in English, Traditional and Simplified Chinese; server state through React Query and a committed Orval client generated from `frontend/openapi.json`. Compiled inside the Docker image. |
+| `api` (`backend/app/main.py`) | Authentication, accounts, the `/api/v1` routes, the SPA fallback (API routes win first), file and memory writes, search, the persistent agent, settings. |
+| `worker` (`apsor-archive worker`, `backend/app/worker.py`) | The default drain for durable ingestion jobs, plus the embedding, thumbnail, chunk-range, index-rebuild, storage-cleanup, chat-attachment-cleanup, history-indexer, and companion life-story loops. `APSOR_INGEST_WORKER_ENABLED=true` runs the same loops inside the API for single-process development. |
+| PostgreSQL | Every durable fact, row-level security, vectors, the job queue. |
+| Valkey | Caches, progress events, the SVG render cache. Disposable. |
+| RabbitMQ | Low-latency job wake-ups. Never a second ledger. |
+| Object storage | Original bytes and chat attachments. |
+| Caddy + Cloudflare Tunnel | TLS-terminated entry without open ports; Caddy proxies to `api`. |
 
-If vector recall is unavailable, search still returns BM25 results. An
-embedding failure never loses a passage: when the provider is out of credits
-(for example OpenAI `insufficient_quota`), rejects the key, is unreachable, or
-the account's embedding allowance is spent, every ingestion path (durable
-worker jobs, synchronous text, Markdown edits, memories, summaries, and
-conversation history) still stores the chunk's text and n-grams, so keyword
-search finds it at once, and leaves its vector *pending* (`embedding IS NULL`).
-The dedicated worker's `EmbeddingBackfill` loop
-(`APSOR_EMBEDDING_BACKFILL_ENABLED`, on by default) fills pending vectors in
-automatically:
+Both processes build their shared resources (database, cache, progress bus,
+storage, secret cipher, AI runtime) in `backend/app/bootstrap.py` and expose
+them through `app.state`.
 
-- Provider failures (billing, quota, authentication, rate limits, outages)
-  pause the loop with exponential backoff up to 30 minutes and never count
-  against a passage. It resumes on its own after the backoff, immediately when
-  the embedding provider configuration changes, or when root presses
-  **Retry now** in the system notices after recharging.
-- An account whose own embedding allowance is spent is skipped until root raises
-  the grant or the period resets; the backfill records usage like any other
-  embedding.
-- A passage the provider rejects as input (HTTP 400/413/422) is retried alone
-  up to five times and then left keyword-only.
+## Code layout: vertical slices
 
-Root sees the pending count, the worker state, and the next retry time in the
-system notices (`GET /api/v1/system/embedding-backfill`; `POST
-/api/v1/system/embedding-backfill/retry`). Only a provider refresh that would
-switch model or dimension in the middle of a durable job still fails that job,
-so one file never mixes two vector spaces.
+Backend code is grouped by feature, not by technical layer. Each slice under
+`backend/app/module/` (`knowledge`, `agent`, `auth`, `companion`, `mcp`,
+`prompt`, `web_research`) has the same folders: `router`, `schema`, `service`,
+`repository`, `model`, `domain`, `protocol`, `exception`, and a
+`dependencies.py`.
+
+```text
+request ─▶ router ─▶ service ─▶ repository ─▶ PostgreSQL
+           (HTTP)    (rules)     (SQL)
+                      │
+                      └─▶ domain (pure functions) / protocols (adapters)
+```
+
+- A **router** handles HTTP only. A **service** holds the rules and never imports
+  FastAPI. A **repository** owns SQL. **Domain** modules are pure logic.
+- Each slice assembles its own dependencies. Cross-slice wiring happens only in
+  a `dependencies.py` (and the entrypoint-tier `bootstrap.py`).
+- `backend/app/infrastructure/` holds adapters (database sessions, cache, files,
+  queue, AI providers, security, MCP client); `backend/app/shared/` holds small
+  pure helpers.
+- `uv run lint-imports` enforces the contracts in `backend/pyproject.toml`:
+  services, domain, protocols, and repositories do not import the web
+  framework; domain is pure; services reach persistence and adapters through
+  protocols; and no slice reaches into another slice's internals. On the
+  frontend, `bun run check:boundaries` enforces workspace boundaries.
+
+See [Development](./development.md) for the full project structure and gates.
+
+## Security model in brief
+
+The short version: one root account manages people and global settings, every
+account has its own private archive, and the database itself refuses to show one
+account's rows to another.
+
+- **One root, many accounts.** Exactly one `root` account exists (enforced by a
+  partial unique index); everyone else is a normal `user`. Root manages
+  accounts and global runtime settings, but is **not** a data superuser and
+  cannot read another account's archive through normal API queries.
+- **Sessions.** Passwords are hashed with Argon2. Session tokens are stored only
+  as SHA-256 hashes in `user_session`; the cookie is HttpOnly, SameSite=Lax, and
+  Secure behind HTTPS.
+- **Row-level security (RLS) as the backstop.** Every private row carries
+  `user_id`, composite `(id, user_id)` foreign keys keep lineage inside one
+  account, and forced RLS on the `apsor_app` role denies cross-account reads and
+  writes even if a service forgets a filter. The auth tables are outside RLS
+  (login happens before a user exists); global config tables are
+  read-all/root-write. See [Data model](./data-model.md).
+- **Encrypted provider keys.** API keys saved in the database are encrypted at
+  rest (Fernet), never logged, never returned in plaintext, and never placed in
+  URLs. R2 credentials are mounted read-only and never become environment
+  variables.
+- **Trusted recovery.** Root can reset a password and can explicitly impersonate
+  an account. Impersonation is visible, uses a marked target session, and ending
+  it requires the root password. Treat root as the highest-trust credential; RLS
+  is not protection against a malicious root.
+- **The narrow, documented exceptions.** Read-only sharing of one file or folder
+  subtree with named accounts (`file_share`, read only inside the
+  shared-with-me service); the librarians' global story memories (read by every
+  signed-in account, written only by root); per-account MCP servers with
+  encrypted static headers; companion administration (root sees companion
+  tables, with an access log, never archive tables); and storage cleanup (root
+  sees per-account counts only). No other archive table has a share or admin
+  policy.
+- **AI endpoints are per account.** An account is assigned AI endpoints (rows of
+  `chat_provider_config`); the model, effort, and key live on the endpoint, which
+  root manages globally.
+
+The complete model, with threat notes, is in [Security and privacy](./security.md).
+
+## Language policy
+
+English is canonical: code, comments, documentation, commit messages, and pull
+requests are written in English. The interface and every document ship complete
+Traditional (zh-TW) and Simplified (zh-CN) Chinese translations that are updated
+together with the English source. User archive content, file names, citations,
+and model output are never translated.
+
+## Retrieval in brief
+
+Search finds passages in three steps. Text is normalized and indexed as CJK
+bigrams and Latin words for **BM25** keyword scoring (BM25 ranks
+passages by how well their words match the query). Each chunk also has an
+embedding vector stored in PostgreSQL with pgvector, and recall is an exact scan
+inside the database (no approximate index). Finally, **reciprocal rank fusion**
+(RRF) merges the keyword and vector rankings, keeping a separate top list for
+each source kind so a summary cannot be crowded out by file chunks. A separate
+lane searches the conversation history in 256-character windows. If vector
+recall is unavailable, BM25 results still come back, and a failed embedding
+never loses a passage: its text and n-grams are stored at once and the vector
+is filled in later by the worker's `EmbeddingBackfill` loop. Details:
+[Chunks and retrieval](./chunks-and-retrieval.md).
 
 ### Contextual retrieval for file chunks
 
 A chunk cut from the middle of a document often lacks the words that name what
-it is about. Contextual retrieval fixes that for **file chunks only**:
-
-1. After chunking, the durable worker asks the account's **auxiliary** chat
-   model (the same slot that writes titles and summaries; there is no global or
-   environment fallback) for a short context per chunk. The prompt holds the
-   file path, up to two chunks before, the chunk itself, and up to two chunks
-   after. A file with a single chunk gets a short summary of the whole
-   document instead. The context situates the chunk (document, section, who or
-   what "it" refers to, dates) rather than restating it, and is written in the
-   document's language.
-2. Each request is capped at **100 output tokens** and asks for one to three
-   sentences. OpenAI-compatible endpoints are called with reasoning switched
-   off; Anthropic endpoints use the lowest effort (`low`). A reply cut off by
-   the cap is trimmed back to its last complete sentence. The prompt keeps the
-   fixed instructions and the document path first, so providers with prefix
-   caching reuse them across a file's chunks.
-3. The context is stored in `chunk.context`; `chunk.content` is never changed,
-   so display, citations, `read_file`, and grep see the original text. The
-   embedding, the BM25 n-grams, and the BM25 document length are built from
-   `context + "\n\n" + content`, so both vector and keyword search can match a
-   word that appears only in the context. The embedding backfill and an
-   embedding reindex use the same composed text.
-4. Calls run with bounded concurrency shared by every job in the worker and
-   are retried with exponential backoff. If the auxiliary model is not
-   assigned, the chat allowance is spent, the file has more chunks than the
-   limit, or a call still fails, that chunk keeps `context IS NULL` and is
-   embedded as plain text exactly as before. Context generation never fails an
-   ingestion. Usage counts against the account's chat token allowance.
-5. Progress appears under the `chunking` status as "Contextualizing chunks
-   n/total" (60–80 %) before embedding.
-
-Request-path writes (pasted text, Markdown edits, copies) do not call the model
-and are stored without context. Existing chunks are never rewritten on read or
-on deploy. To fill missing contexts, run the explicit command described in
+it is about. For file chunks only, the worker can ask the account's auxiliary
+chat model for a short context (at most 100 output tokens) per chunk and store
+it in `chunk.context`. The original `chunk.content` is never changed; the
+embedding and keyword index are built from the context plus the content. It
+never fails an ingestion. Full description:
+[Chunks and retrieval](./chunks-and-retrieval.md); the backfill command is in
 [Configuration](./configuration.md#contextual-retrieval).
-
-**Cost.** Each chunk is one request whose input is roughly the chunk plus up to
-four neighbours (about five times the chunk size, plus about 250 tokens of
-instructions) and whose output is at most 100 tokens. With the default
-256-token passages that is about 1,500 input tokens per chunk, and because
-small passages mean many more calls, a file still costs roughly five times its
-own length in input tokens. The worker is slower accordingly; this trade-off is
-intentional.
 
 ### Page numbers for file chunks
 
-Every file chunk can record the pages of the original document its text came
-from, as `chunk.page_start` / `chunk.page_end` (1-based, inclusive):
+File chunks from PDFs, PPTX slides, and DOCX files can record the pages their
+text came from (`chunk.page_start` / `chunk.page_end`, 1-based). Agent results
+and citation chips show them, and opening a cited file starts the viewer at that
+page. Full description: [Chunks and retrieval](./chunks-and-retrieval.md);
+re-indexing older files is described in
+[Configuration](./configuration.md#page-re-index).
 
-| Format | What a "page" is |
-|---|---|
-| PDF (text layer) | the PDF page; pages without text keep their number |
-| Scanned PDF (vision) | the rendered page the vision text, tables, or layout note came from |
-| PPTX | the slide number |
-| DOCX | the page as Word last laid it out (`w:lastRenderedPageBreak`), or the author's explicit page breaks when the file has no rendered breaks; approximate, because another renderer may paginate differently |
-| Everything else | no pages (`NULL`) |
-
-Extraction returns the text plus character ranges per page; it never changes
-the extracted text, so chunk boundaries and embeddings are what they were
-before. After chunking, each chunk is located in that text in order, ignoring
-whitespace (the chunker re-joins sentences), and gets the pages its characters
-overlap; a chunk that crosses a page break records the range. A chunk that
-cannot be located keeps `NULL`. A DOCX file with neither kind of page break
-also keeps `NULL`. A file-index rebuild and a file copy re-chunk from the
-stored chunks, so they carry the old chunks' pages over to the new ones.
-
-Agent results show the page: a file `<source>` of `search_knowledge`, a
-`read_file` `<chunk>`, and a `read_file` grep `<match>` carry `page="12"` or
-`pages="3-4"` in every conversation (stored results keep their exact bytes).
-The citation label stays `[file:id#chunk]`; the
-agent may mention the page beside it. In the chat, a file citation chip and the
-Citations tab show "p. 12" / "pp. 3–4", and opening a cited PDF, PPTX, or DOCX
-starts the viewer at that page (DOCX scrolls to the page as laid out by the
-viewer, best effort). Without a page the viewer opens as before.
-
-`file.page_index_version` stamps every file version ingested with page
-awareness. Files ingested earlier have no pages until they are re-ingested;
-the explicit `apsor-archive reindex-pages` command queues that re-ingest (see
-[Configuration](./configuration.md#page-re-index)).
+## Embedding FAQ
 
 ### Do I need an embedding model key?
 
@@ -206,161 +288,29 @@ Consequences:
 - **Deterministic.** The same text always produces the same vector, which makes
   ingestion and tests reproducible.
 
-### How vector search is stored and scanned
-
-This applies to every embedder, hashing or hosted.
-
-- **Stored in pgvector.** Each chunk's embedding is a pgvector `vector`
-  (float32) in `chunk.embedding`. Its dimension follows the configured model:
-  384 for the hashing embedder, 1536 for `text-embedding-3-small`. After a
-  model change, rows of the old dimension are skipped by vector search (text
-  search still finds them) until **Re-embed library** refreshes them.
-- **Exact scan at personal scale.** Recall scans up to 20,000 of the owner's
-  vectors in `id` order (`APSOR_SEARCH_VECTOR_SCAN_LIMIT`), entirely in one SQL
-  statement and without an approximate (HNSW or IVFFlat) index. The scan scores
-  a trigger-maintained fp16 copy (`chunk.embedding_half`, scaled by a power of
-  two) and keeps a shortlist that provably contains every row of the exact top
-  results; only those rows are re-scored with the exact float32 cosine (`<=>`)
-  and ranked, so the result equals an exact full scan. The margin proof lives
-  in `backend/app/module/knowledge/domain/vector_recall_domain.py`. The archive
-  and history vector scans run concurrently with BM25 on short-lived sessions
-  that carry the same owner's RLS context. At a much larger corpus, an
-  approximate index or a hosted vector store would trade exactness for speed;
-  the `EmbedderProtocol` boundary stays the same.
-
-
-## Data model
+## Data model in brief
 
 The schema follows three rules: source metadata lives in its owning table, the
 unified chunk table stores only the source key, and every private row carries
-exactly one owner.
+exactly one owner. Files, folders, memories, summaries, and agent history
+entries all feed one `chunk` table (with `chunk_ngram` as the keyword index).
+There are 57 application tables. Private tables carry `user_id` with forced
+row-level security; global configuration tables are read-all and root-write; the
+auth tables (`app_user`, `user_session`) sit outside RLS because sign-in happens
+before a user context exists. The one root-only table is `storage_cleanup_run`.
+Every table, with its access class, is documented in
+[Data model](./data-model.md).
 
-```text
-file ─────────────┐
-folder ───────────┤
-memory ───────────┼──> chunk ──> chunk_ngram
-memory_summary ───┤
-agent_entry ──────┘  (source_kind = history)
-```
+## Original bytes in brief
 
-The private archive tables below carry `user_id bigint NOT NULL`. The exceptions
-are the global config tables (`agent_config`, `ingest_config`,
-`system_prompt_section`, `mcp_lan_host`, and the four provider tables), which are shared
-deployment configuration, and the auth tables (`app_user`, `user_session`),
-which hold identity rather than archive content.
-Parent/child links in private tables use composite `(id, user_id)` foreign keys,
-so a row cannot point into another account's lineage. Forced PostgreSQL
-row-level security on the `apsor_app` role is the database backstop; request
-transactions set `app.user_id` for the duration of one transaction. Auth tables
-deliberately stay outside RLS because login and session lookup happen before a
-user context exists; global config tables are read-all/root-write.
-`storage_cleanup_run` is the one root-only table (the storage cleanup audit
-ledger, readable and writable only by a root transaction); its per-account
-counts and deletions run in each owner's own RLS session, never through a
-widened policy, and leave an owner-only `storage_cleanup_notice` (and a
-`storage_cleanup_tombstone` per pruned version).
+Original bytes are not stored in PostgreSQL. They live on local disk, in a
+private Cloudflare R2 bucket, or in an S3-compatible bucket (RustFS by
+default), selected per file by `file.storage_backend`. The storage key is
+opaque, so the visible library path can change without touching bytes; the
+extracted chunks and n-grams stay in PostgreSQL. Details, including versions,
+the paper basket, purge, and cleanup, are in [Storage](./storage.md).
 
-- `file`: one row per version. `is_current` and `deleted_at` are soft state;
-  ids are never reused. File leaves are not duplicated in the folder table:
-  their placement is `raw_file_path`. `storage_backend` records `local`, `r2`, or
-  `s3` for the original bytes and is null exactly when `storage_key` is null.
-- `folder`: explicit folder records (`parent_id`, `path`, `name`, `depth`).
-  Empty folders and folder identity survive independently of files. Uniqueness
-  is per account: `(user_id, path)`.
-- `chunk`: `(source_kind, source_id, chunk_index)` with an optional pgvector
-  `vector` embedding and its trigger-maintained `halfvec` copy.
-  `source_kind` is `file`, `memory`, `summary`, or `history`; a history chunk's
-  `source_id` is the immutable `agent_entry` id and its content is one raw
-  256-character window.
-- `chunk_ngram`: the inverted index used by BM25.
-- `memory`: linear timeline with an auto-generated `title`, `supersedes_ids`,
-  `superseded_by_id`, `status=active|deprecated`, and the direct-retirement
-  provenance `deprecated_at` / `deprecated_reason`. A deprecated row must have a
-  successor or a `deprecated_at` timestamp.
-- `memory_summary`: period, source memory ids, themes, generator, and model.
-- `chat_provider_config` / `embedding_provider_config` /
-  `web_search_provider_config` / `web_fetch_provider_config`: one row per saved
-  provider, with an encrypted API key, a safe hint, and the model/base
-  URL/dimension. `chat_provider_config` also stores an optional
-  `max_output_tokens` and admits `anthropic`, `deepseek`,
-  `openai-compatible`, and `none`; a chat row is an endpoint that accounts are
-  assigned to. A partial unique index on `is_active` enforces one active row
-  per capability. `web_search` and `web_fetch` are independent credentials.
-- `app_user`: one row per account. `role` is `root` or `user`; `is_active`,
-  `must_change_password`, `disabled_at`, `created_by_user_id`, and the password
-  audit timestamps model the account lifecycle. The five assignment columns are
-  the AI endpoint row ids `chat_provider_config_id`, `aux_provider_config_id`,
-  `chat_backup_provider_config_id`, and `aux_backup_provider_config_id`, plus
-  the optional `chat_compaction_threshold_tokens` (the account's one context
-  limit); the
-  model and reasoning effort always come from the endpoint row. A partial unique index enforces exactly
-  one root, and usernames stay globally unique and immutable.
-- `user_profile_card`: ordered title/content cards that describe the account; the
-  full set is frozen into a new conversation as the `user_profile` section.
-- `frequently_used_prompt`: private, account-editable shortcuts for the empty
-  chat page, ordered by `sort_order` and capped at 20 rows per account.
-- `librarian_access`: the account's optional "ask before" switches for the
-  librarian's library changes (`ask_before_write`, `ask_before_move`,
-  `ask_before_trash`); owner-only, and a missing row means every switch is off.
-- `agent_conversation` / `agent_entry` / `agent_run`: the persistent agent's
-  transcript scope, immutable entry log, and per-submission run state.
-  `agent_commit_seq` groups entries written in one transaction. Page snapshots
-  are `pi.page-context` entries in the same log, not a separate table.
-- `agent_approval`: durable pending/approved/rejected/expired human decisions for
-  confirmation-required writes, with validated arguments, a safe preview, and
-  the loop snapshot used to resume the waiting run.
-- `mcp_server` / `mcp_server_tool`: the account's remote MCP servers and the
-  tools each one lists. A server row holds the URL, the encrypted header map,
-  the header names, a key hint, the negotiated protocol era and version, the
-  last test result, and the server's own `instructions` (shown to the owner,
-  never to the model). A tool row stores the definition, its SHA-256
-  `definition_hash`, the `approved_hash`, the owner's `permission`
-  (`allow`/`ask`/`off`), and `state` (`active` or `pending`); it references its
-  server through the composite `(server_id, user_id)` key. Both are owner-only
-  under RLS. `mcp_lan_host` is the global, root-written home-network allowlist.
-- `agent_config`: one row (`id=1`) with the sixteen validated runtime limits
-  used by the agent loop and the settings API, including the compaction
-  threshold (the one context limit) and the escalation switch. It holds no
-  context window, output cap, or compaction template: the model's window and
-  maximum output come from the model catalog or the endpoint row.
-- `saved_question`: the account's Q&A library. `question` is user-authored;
-  `answer`, `citations`, `conversation_id`, and the run status/error fields are
-  written only by an ask. `conversation_id` uses `ON DELETE SET NULL`, and
-  `last_asked_at` records the most recent attempt.
-- `file_ingest_job`: the durable intake queue. It stores the source kind, path,
-  payload key and backend, status/stage, `progress_pct`, chunk counts, bounded
-  error fields, and attempt/timestamps. A path can have only one active job per
-  account. The job points at its staged file, clears that link on failure, and
-  the file and chunks become current only when the job publishes them.
-- `file_thumbnail`: one tiny WebP per file version, keyed by `file_id`, with
-  `status` (`ready`, `none`, or `failed`), pixel size, SHA-256, generator
-  version, and attempt count. It cascades with its file.
-- `companion` / `companion_frame` / `companion_preference`: an account's custom
-  chat companions, their encoded AVIF (or WebP) frames per action with position,
-  size, and SHA-256, and the account's companion choice, visibility, motion
-  level, and position.
-- `companion_story` / `companion_bond`: an account's per-locale persona
-  overrides for a companion, and the run and conversation counts plus when
-  they first met.
-- `memory.subject` splits the one memory table: `user` (the archive),
-  `agent` (the account's own agent memories, shared by all its librarians and
-  the plain assistant), and `story` (the librarians' central story: global
-  rows with `user_id IS NULL` and a `locale`, read by every account of that
-  story language, written only by root). Their chunks use the same `chunk` /
-  `chunk_ngram` tables with `source_kind = 'agent_memory'` or
-  `'story_memory'`; archive search lists its kinds and filters its owner, so
-  it never sees either. The agent's `scope="self"` look-ups run one SQL
-  statement per lane over `(subject = 'agent' AND user_id = <account>) OR
-  (subject = 'story' AND locale = <account's story_locale>)`, filtered before
-  the limit.
-- `ingest_config`: one row (`id=1`) with the validated worker poll, extraction,
-  in-flight, embedding, and chunk-size settings. It is not a chunk source; the
-  queue references the file that is eventually published.
-
-Original bytes are not stored in PostgreSQL. They live on local disk, in the private R2
-bucket, or in an S3-compatible bucket (RustFS by default), selected per file by
-`storage_backend`; the extracted chunks
-and their n-grams remain in PostgreSQL.
+### Streaming and memory use
 
 Uploads and downloads stream original bytes in 1 MiB chunks instead of loading
 whole files into memory. `POST /files/async`, the deprecated synchronous `POST /files`,
@@ -392,6 +342,20 @@ because their consumer needs one buffer: a plain-text original (decoded as a
 single string, bounded by the upload limit), an image sent inline to a vision
 provider, and the chat images attached to an agent turn.
 
-Code, comments, and documentation are written in English, which is canonical.
-The interface and this README also ship complete Traditional and Simplified
-Chinese translations that are updated together with the English source.
+## Read more
+
+| Document | What it covers |
+|---|---|
+| [Data model](./data-model.md) | Every table, grouped, with its access class (RLS, auth, global config, shared story rows, sharing). |
+| [Chunks and retrieval](./chunks-and-retrieval.md) | How text becomes chunks with character ranges and pages, contextual retrieval, embeddings, and BM25 + vector + RRF search. |
+| [Memory and context](./memory-and-context.md) | The unified memory table, summaries, the timeline, the agent transcript, append-only context, and compaction. |
+| [Storage](./storage.md) | Library paths versus storage keys, backends, versions, folders, the paper basket, purge, cleanup, sharing, and chat attachments. |
+| [Agent](./agent.md) | The run loop, tool catalog, `file_id` addressing, approvals and librarian access, web and MCP. |
+| [Agent tools](./agent-tools.md) | The complete reference of every agent tool: parameters, results, error codes, approvals, and examples. |
+| [Background work](./background-work.md) | Ingestion jobs, the worker and every background loop, RabbitMQ, Valkey caches, and the SVG sandbox. |
+| [Features](./features.md) | What the product does, page by page. |
+| [Configuration](./configuration.md) | Providers, per-account models, agent and ingestion settings. |
+| [Deployment](./deployment.md) | Step-by-step install, home network, storage, updates. |
+| [Development](./development.md) | Local setup, checks, project structure. |
+| [Security and privacy](./security.md) | Account isolation, secrets, and the documented exceptions. |
+| [Cloudflare Tunnel](./cloudflare-tunnel.md) | Publishing the archive without opening ports. |

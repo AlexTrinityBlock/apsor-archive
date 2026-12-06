@@ -1,0 +1,582 @@
+# Chunks and retrieval
+
+**English** · [繁體中文](zh-TW/chunks-and-retrieval.md) · [简体中文](zh-CN/chunks-and-retrieval.md)
+
+This page explains how a file, a memory, or a past conversation becomes
+searchable, and how a search turns a question into a ranked list of passages.
+It is written for a curious reader first; the exact tables, limits, and
+versions follow each plain-language opening so you can verify every claim in
+the code.
+
+Related pages: [Architecture](./architecture.md), [Features](./features.md),
+[Configuration](./configuration.md), [The agent](./agent.md).
+
+## Contents
+
+1. [The idea in plain language](#the-idea-in-plain-language)
+2. [From file to text: extraction](#from-file-to-text-extraction)
+3. [The chunker](#the-chunker)
+4. [The `chunk` table](#the-chunk-table)
+5. [Character ranges and verbatim reads](#character-ranges-and-verbatim-reads)
+6. [Page spans](#page-spans)
+7. [Contextual retrieval](#contextual-retrieval)
+8. [Embeddings](#embeddings)
+9. [Conversation-history windows](#conversation-history-windows)
+10. [Retrieval: how a search answers](#retrieval-how-a-search-answers)
+11. [What search never sees](#what-search-never-sees)
+12. [How the agent reads files](#how-the-agent-reads-files)
+13. [Glossary](#glossary)
+
+## The idea in plain language
+
+**What is this?** A language model cannot read a whole library for every
+question, and a person cannot either. So the archive cuts everything it stores
+into small passages called **chunks**, files each passage in two separate
+indexes, and at question time fetches only the few passages that look relevant.
+
+**Why overlapping pieces?** A sentence that straddles a cut would otherwise be
+split in half and become hard to find. Each chunk therefore starts with the
+tail of the previous one (the *overlap*), so every sentence appears whole in at
+least one chunk.
+
+**Two ways to find a passage.**
+
+- **BM25** is the classic keyword score. It rewards a passage that contains
+  the words you typed, rewards rare words more than common ones, and does not
+  let a very long passage win just by being long.
+- An **embedding** is a list of numbers (a vector) that represents the
+  *meaning* of a passage. Two passages about similar things get vectors that
+  point in similar directions, so `car` can find a passage that only says
+  `automobile` when a hosted embedding model is configured.
+
+**Worked example.** Take a 30-page PDF of about 9,000 words. With the default
+profile (256 estimated tokens per chunk, 32 of them overlapping) it becomes
+roughly 40 to 50 chunks. One of them contains: "The Ford was repaired in March
+after the gearbox failed." The archive stores:
+
+1. the text itself (`chunk.content`);
+2. its keywords with counts (`chunk_ngram`: `ford` 1, `repaired` 1, `march` 1, ...);
+3. its embedding (`chunk.embedding`);
+4. where it came from: chunk number, character range, and PDF page.
+
+You later ask "when did the car break down?". BM25 finds nothing for `car`,
+because the chunk says `Ford`; the embedding recognises that a Ford is a car
+and that "gearbox failed" is a breakdown, so the chunk is recalled by meaning.
+A second question, "Ford March", is answered by BM25 alone. The two rankings are
+merged (reciprocal-rank fusion), so a passage that scores well in both rises to
+the top.
+
+```text
+file / memory / summary / chat message
+        |  extract text, normalize
+        v
+   chunker  -->  overlapping chunks  (chunk table)
+        |                |
+        |                +--> keywords with counts  (chunk_ngram)   --> BM25
+        |                +--> embedding vector      (chunk.embedding) --> vector recall
+        v
+   (files only, optional) short model-written context per chunk
+```
+
+## From file to text: extraction
+
+**What this is.** Before cutting, the archive needs plain text. Each file type
+has its own reader. The original bytes are never changed; extraction only
+produces text for the index.
+
+| Input | How its text is produced |
+|---|---|
+| Plain text, Markdown, code, JSON, CSV, `.html`, `.htm`, `.svg`, `.xml`, `.css`, `.js`, `.yaml`, `.yml` | Decoded as text. HTML and SVG are indexed as text (their markup is searchable); their bytes are never executed on the app origin. |
+| PDF with a text layer | Page text read with pypdf; pages without text keep their page number. |
+| Scanned PDF | Pages rendered with PDFium and read by the vision model (OCR, Markdown tables, and a short layout note). |
+| DOCX | Paragraphs and tables read from the file; embedded images go to the vision model. |
+| PPTX | Per slide: shape text, tables, and speaker notes; embedded images go to the vision model. |
+| Spreadsheets (`.xlsx`, `.xls`, `.xlsm`, `.ods`) | Text only, never vision. Each sheet becomes a Markdown table under `## Sheet: <name>`. Bounded to 10,000 rows per sheet, 100 columns, and 4,000 characters per cell, behind zip and grid-size guards. |
+| Images (`.jpg`, `.jpeg`, `.png`, `.webp`) | The vision model returns the verbatim text, Markdown tables, and a description, composed under English section headings. |
+
+Vision extraction needs a vision-capable model; a vision-extracted file records
+the hash of the rendered prompt, its mode, and the language. The two prompt
+templates and the description language are settings (see
+[Configuration](./configuration.md)). Re-ingest of an existing image, PDF,
+DOCX, or PPTX is a durable job that forces the vision pass and publishes a new
+version.
+
+Durable ingestion runs as `queued -> parsing -> chunking -> embedding ->
+summarizing -> ready` (or `failed`) in `file_ingest_job`. Pasted text,
+Markdown edits, copies, memories, and summaries are indexed inside the request
+instead. All of them write through one path, `IndexerService`
+(`backend/app/module/knowledge/service/indexer_service.py`), so there is exactly
+one chunking, keyword, and embedding pipeline.
+
+A file whose text produces more chunks than `max_chunks_per_file` (default
+4,000, `TooManyChunksError`) is refused.
+
+## The chunker
+
+**What this is.** The chunker (`chunk_text` in
+`backend/app/module/knowledge/domain/chunking_domain.py`) cuts normalized text
+into chunks of a fixed size with a fixed overlap. It is deterministic: the same
+text and settings always give the same chunks.
+
+**Normalization.** Before cutting, `normalize_document_text` turns `\r\n` and
+lone `\r` into `\n`, removes NUL characters, and trims outer whitespace.
+
+**Algorithm.** Sentences (ending in `. ! ? ;`, the CJK `。！？；`, or a newline)
+are packed into a chunk until the next sentence would overflow the size. A
+single sentence longer than the size is cut. Each following chunk starts with
+the measured tail of the previous one (the overlap). Memories and summaries are
+not cut: each is stored as one chunk (`index_single`).
+
+**Units.** Size and overlap are measured either in *characters* or in
+*estimated tokens*. The estimator (`backend/app/shared/text/token_estimate.py`)
+is offline and needs no tokenizer download: one CJK ideograph, kana, or hangul
+syllable is one token; a run of Latin letters or digits is one token per started
+group of four characters; any other non-whitespace character is one token;
+whitespace is free.
+
+**Presets.** The profile is one global setting managed by root
+(`file_index_config`, `backend/app/module/knowledge/domain/file_index_domain.py`).
+
+| Preset | Unit | Size / overlap | File passages per search (`file_search_top_k`) |
+|---|---|---|---|
+| `precise` (default) | estimated tokens | 256 / 32 | 30 |
+| `balanced` | estimated tokens | 256 / 32 | 8 |
+| `legacy` | characters | 4,000 / 500 | 8 |
+| `custom` | tokens 64 to 2,048, or characters 1,000 to 20,000 | overlap 0 to half the size | 1 to 30 |
+
+`precise` and `balanced` share one chunk shape and differ only in how many file
+passages a search returns, so switching between them never needs a rebuild.
+
+**Profile key and versions.** Every file version records the shape its chunks
+were built with in `file.chunk_profile`, for example `chars:4000:500:c1` or
+`tokens:256:32:c1+e1`. `c1` is `CHUNKER_VERSION` (bump it when `chunk_text`
+output changes for the same input) and `e1` is `ESTIMATOR_VERSION` (bump it when
+the token rules change). A token profile carries both because the estimator
+decides the boundaries. A file whose key differs from the current profile is
+"out of date"; nothing rewrites it silently.
+
+**Explicit per-account rebuild.** Only the owner (or root, queueing one job per
+account) can rebuild, through `file_index_rebuild_job`
+(`queued, running, paused, cancelling, cancelled, completed, failed`). The
+worker (`backend/app/module/knowledge/service/file_index_rebuild_worker.py`)
+works file by file and never holds a database session across a model or
+embedding call:
+
+1. **Plan**: read the file's current chunk texts.
+2. **Chunk and contextualize**: rebuild the text from the old chunks
+   (`reassemble_chunks` removes the overlap they were built with, so no
+   re-extraction and no vision calls), re-chunk it with the new profile, and
+   write contexts with the account's auxiliary model.
+3. **Stage**: write the new chunks through `IndexerService` with
+   `is_current = false` and `chunk.rebuild_job_id` set to the job. Every search
+   ignores them.
+4. **Swap**: in one short transaction, lock the file; if it is still current,
+   replace its chunks with the staged rows and stamp `file.chunk_profile`;
+   otherwise discard the staged rows.
+
+Search therefore keeps working: each file is wholly old or wholly new. A spent
+chat or embedding allowance pauses the job before the file is touched, and the
+owner can resume or cancel it. Pages and character ranges are carried over from
+the old chunks. A copy of a file is rebuilt the same way, from stored chunks.
+
+## The `chunk` table
+
+**What this is.** One table holds every searchable passage, whatever it came
+from. Source metadata stays in the owning table and is joined by
+`(source_kind, source_id)`. One inverted index, one vector column, and one
+result format serve all sources
+(`backend/app/module/knowledge/model/chunk_model.py`).
+
+`source_kind` values:
+
+| `source_kind` | What `source_id` points to | Notes |
+|---|---|---|
+| `file` | `file.id` (one version) | The only kind with context, pages, and staged rebuild rows. |
+| `memory` | `memory.id` with `subject = 'user'` | One chunk per memory. |
+| `summary` | `memory_summary.id` | One chunk per summary. |
+| `history` | `agent_entry.id` | A 256-character window of a past message. |
+| `agent_memory` | `memory.id` with `subject = 'agent'` | The account's own agent memories; never in archive search. |
+| `story_memory` | `memory.id` with `subject = 'story'` | Global story memories; `user_id IS NULL`; never in archive search. |
+
+Main columns:
+
+| Column | Meaning |
+|---|---|
+| `id`, `user_id` | Primary key and owner. `user_id` is `NULL` only for `story_memory` (enforced by a check constraint). Row-level security keeps each account to its own rows. |
+| `source_kind`, `source_id`, `chunk_index` | The source and the chunk's 1-based number within it. |
+| `content` | The chunk text as stored. Never changed by contextual retrieval. |
+| `context` | Optional model-written context (file chunks only, enforced by a check constraint). |
+| `char_count`, `token_count` | Length of `content`; `token_count` is the BM25 document length (the number of index terms of the keyword representation, context included). |
+| `char_start`, `char_end` | Half-open character range of the chunk in its text (both `NULL` or both set). |
+| `page_start`, `page_end` | Inclusive 1-based page range (both `NULL` or both set, `page_start <= page_end`). |
+| `embedding` | pgvector `vector` (float32), the embedding of record; `NULL` means pending. |
+| `embedding_half` | Trigger-maintained fp16 copy used only to shortlist; never written by the application. |
+| `embedding_model`, `embedding_failures` | Which model produced the vector; per-chunk failure count for the backfill. |
+| `is_current` | `false` for superseded versions, deprecated memories, deleted conversations, and staged rebuild rows. |
+| `rebuild_job_id` | Set only while a rebuild stages the row (file chunks, never current). |
+| `created_at`, `updated_at` | Timestamps. |
+
+A partial unique index allows one current row per `(user_id, source_kind,
+source_id, chunk_index)`.
+
+**`chunk_ngram`** is the keyword index: one row per unique term in a chunk
+(`chunk_id`, `user_id`, `gram`, `term_frequency`), cascade-deleted with its
+chunk, with a covering index on `(user_id, gram)` so BM25 reads are index-only.
+Terms come from `backend/app/shared/text/ngram.py`: text is normalized with
+NFKC, lower-cased, and punctuation becomes whitespace; then overlapping CJK
+**bigrams** (two adjacent characters, so a Chinese word is found without a word
+segmenter) and **Latin words** (lower-case letters and digits, one letter long
+only if it is a digit) are indexed. For example `咖啡館` becomes `咖啡` and `啡館`.
+The signed-hashing embedder additionally uses Latin trigrams of words with five
+or more letters; they are not stored in `chunk_ngram`.
+
+## Character ranges and verbatim reads
+
+**What this is.** Every chunk can say exactly which characters of its text it
+covers, so the agent can report "chunk 3 of 12, characters 4,001 to 6,000 of
+23,456" and quote the original byte for byte.
+
+- `char_start` and `char_end` are half-open offsets (`[start, end)`). For a
+  plain-text file they are offsets into the decoded stored original, so
+  `original[char_start:char_end]` is exactly the text the chunk came from. For
+  other formats they are offsets into the normalized extracted text.
+- New chunks get their range **while they are cut**, never searched for
+  afterwards, so repeated text is placed exactly (`RawOffsets` maps positions in
+  the normalized text back to the raw text).
+- `read_file` shows the original slice (a *verbatim read*), not the cleaned chunk
+  text kept for embeddings, but only when `verbatim_slice` confirms that the
+  slice holds exactly the chunk's non-whitespace characters. A range that does
+  not match (a re-chunked file, a changed original) is never shown as if it were
+  the chunk.
+- **Older chunks** were stored before ranges existed (and chunks re-cut from
+  rebuilt text by a rebuild or a copy start without them). The worker's
+  `ChunkRangeBackfill` loop
+  (`backend/app/module/knowledge/service/chunk_range_backfill.py`) fills them in
+  the background, never on a request path:
+  - It discovers file ids with `char_start IS NULL` across accounts in a
+    maintenance session that returns ids only, then processes each file in its
+    owner's RLS session. It skips staged rows.
+  - A plain-text file's chunks are located in its stored original, so their
+    ranges index the original exactly like new chunks. Other files' chunks (and a
+    text version that never stored an original) are placed in the text
+    reassembled from the chunks.
+  - A file in the **paper basket** is filled too, because its original is kept
+    until it is purged; a restored file already has its ranges.
+  - Only rows that are still `NULL` are written, so the loop is idempotent. The
+    cursor lives in memory; a file that cannot be placed is skipped until the
+    process restarts, and a restart is always safe because a `NULL` range is the
+    to-do list.
+
+## Page spans
+
+**What this is.** For paged documents the archive records which pages a chunk
+came from, so an answer can say "p. 12" and the viewer can open at that page.
+
+| Format | What a "page" is |
+|---|---|
+| PDF (text layer) | the PDF page; pages without text keep their number |
+| Scanned PDF (vision) | the rendered page the vision text came from |
+| PPTX | the slide number |
+| DOCX | the page as Word last laid it out (`w:lastRenderedPageBreak`), or explicit page breaks when there are none; approximate, because another renderer may paginate differently |
+| Everything else | no pages (`NULL`) |
+
+Extraction returns the text plus `PageSpan` ranges (character offsets and the
+page they came from) and never changes the text, so chunk boundaries and
+embeddings are the same as without pages
+(`backend/app/module/knowledge/domain/page_span_domain.py`). After chunking,
+each chunk is located in that text in order, ignoring whitespace (the chunker
+re-joins sentences), and gets the pages its characters overlap; a chunk that
+crosses a page break records the range. A chunk that cannot be located keeps
+`NULL`.
+
+`file.page_index_version` is stamped with `PAGE_INDEX_VERSION` (currently `1`)
+for every version ingested with page awareness. Files ingested earlier have no
+pages until re-ingested. Nothing does that on deploy; the explicit command
+`apsor-archive reindex-pages` queues ordinary durable re-ingest jobs
+(`reingest_mode = 'pages'`) for current PDF, DOCX, and PPTX files whose chunks
+predate pages (see [Configuration](./configuration.md)). A rebuild or a copy
+carries the old chunks' pages to the new ones.
+
+## Contextual retrieval
+
+**What this is.** A chunk cut from the middle of a long document often lacks
+the words that name what it is about ("It was approved the following week").
+Contextual retrieval asks a model to write one to three sentences that situate
+the chunk (which document, which section, what "it" is, which dates), and
+indexes that note together with the chunk. For **file chunks only**.
+
+How it works:
+
+1. After chunking, the durable worker asks the account's **auxiliary** chat
+   model (no global or environment fallback) for a context per chunk. The prompt
+   holds the file path, up to two chunks before, the chunk, and up to two after.
+   A single-chunk file gets a short summary of the whole document instead.
+2. Each request is capped at 100 output tokens (`CONTEXT_MAX_OUTPUT_TOKENS`); a
+   reply cut off by the cap is trimmed to its last complete sentence. Stored
+   text is capped at 800 characters.
+3. The context is stored in `chunk.context`. `chunk.content` never changes, so
+   display, citations, `read_file`, and grep all see the original text.
+4. The **composed text** is `context + "\n\n" + content`
+   (`compose_contextual_text`). The embedding, the `chunk_ngram` terms, and
+   `token_count` (the BM25 length) are all built from it, so both vector and
+   keyword search can match a word that appears only in the context. The
+   embedding backfill and an embedding reindex use the same composed text.
+5. Calls use bounded concurrency shared by the whole worker, with exponential
+   backoff. If no auxiliary model is assigned, the chat allowance is spent, the
+   file has more chunks than `APSOR_CONTEXTUAL_RETRIEVAL_MAX_CHUNKS`, or a call
+   keeps failing, that chunk keeps `context IS NULL` and is indexed as plain
+   text. Context generation never fails an ingestion. Usage counts against the
+   account's chat allowance.
+
+Request-path writes (pasted text, Markdown edits, copies) do not call the model
+and store no context. Existing chunks are never rewritten on read or deploy; the
+explicit command `apsor-archive recontextualize` fills the missing contexts of
+current file chunks and re-embeds just those chunks (see
+[Configuration](./configuration.md#contextual-retrieval)).
+
+**Cost.** One request per chunk, with input of roughly the chunk plus four
+neighbours plus about 250 tokens of instructions. A file therefore costs roughly
+five times its own length in input tokens. This trade-off is intentional.
+
+## Embeddings
+
+**What this is.** An embedding is the meaning of a passage as a vector. Two
+passages with similar meaning have a high cosine similarity (the angle between
+their vectors is small).
+
+**Which embedder.** `APSOR_EMBEDDING_PROVIDER` is `hashing` (default), `openai`
+(any OpenAI-compatible endpoint), or `none`; the Settings page can store the
+choice in the database instead.
+
+- The default **signed feature-hashing** embedder is deterministic and offline,
+  384-dimensional, and needs no key. Each token (CJK bigram, Latin word, Latin
+  trigram) is hashed with BLAKE2b into one of 384 buckets, one digest bit gives
+  the sign, and the vector is L2-normalized. It is lexical, not semantic:
+  `car` and `automobile` are different tokens.
+- A hosted model such as `text-embedding-3-small` (1,536 dimensions) adds
+  semantic recall. After changing the model, run **Re-embed library** in
+  Settings (`POST /api/v1/settings/providers/embedding/reindex`); until then
+  vector search skips rows of the old dimension while text search still finds
+  them.
+
+**Storage.** `chunk.embedding` is a pgvector `vector` (float32) without a fixed
+dimension, so rows of different dimensions can coexist during a model change;
+recall filters by `vector_dims`. `chunk.embedding_half` is a fp16 copy kept up to
+date by the `trg_chunk_embedding_halfvec` trigger (scaled by a power of two; it
+is `NULL` when the vector's size is outside the safe range). The application
+never writes it.
+
+**Pending embeddings.** An embedding failure never loses a passage. When the
+provider is out of credits, rejects the key, is unreachable, or the account's
+allowance is spent, every ingestion path still stores the text and keywords and
+leaves `embedding IS NULL` (pending); keyword search finds it at once. The
+worker's `EmbeddingBackfill` loop (`APSOR_EMBEDDING_BACKFILL_ENABLED`, on by
+default) fills pending vectors in:
+
+- Provider failures (billing, quota, authentication, rate limits, outages) open a
+  circuit breaker with exponential backoff from 30 seconds up to 30 minutes and
+  never count against a passage. It closes on its own after the backoff,
+  immediately when the embedding configuration changes, or when root presses
+  **Retry now** in the system notices.
+- An account whose own embedding allowance is spent is skipped until root raises
+  it or the period resets.
+- A passage the provider rejects as input (HTTP 400, 413, or 422) is retried
+  alone and counted in `embedding_failures`; after 5 failures it stays
+  keyword-only.
+
+Embedding batches during ingestion hold 16 chunks, with bounded concurrency and
+a small retry. A durable job fails only when a provider refresh would switch
+model or dimension in the middle of it, so one file never mixes two vector
+spaces.
+
+## Conversation-history windows
+
+**What this is.** The agent can recall what was said in earlier conversations.
+Each user or assistant message longer than the window is cut into fixed
+256-character windows that overlap by 32 characters (stride 224); a message at
+or below 256 characters is one window
+(`backend/app/shared/retrieval.py`,
+`backend/app/module/agent/domain/history_domain.py`). They are stored as
+`chunk` rows with `source_kind = 'history'` and `source_id` = the immutable
+`agent_entry` id, and they get the same keyword index and embeddings as
+everything else. The raw text is stored with no XML tags; the id envelope is
+added only when results are shown to the model.
+
+The worker's history indexer discovers new `pi.user`, `pi.assistant`, and
+`pi.compaction` entries by id across accounts and indexes them in the owner's
+session. The model-written handoff note of a compaction entry is windowed into
+the same lane and labelled as such; a longer full summary stored as
+`pi.full-summary` parts is windowed under its own ids. Deleting a conversation
+marks its windows non-current, so they leave the lane.
+
+## Retrieval: how a search answers
+
+**What this is.** A search takes a query of 1 to 200 characters and returns the
+best passages from files, memories, and summaries, plus (separately) the best
+past conversation windows. It combines the keyword ranking and the meaning
+ranking, then merges them.
+
+```mermaid
+flowchart LR
+  Q[query] --> T[terms: CJK bigrams, Latin words]
+  Q --> E[query embedding]
+  T --> B[BM25 over chunk_ngram]
+  E --> V[vector recall: halfvec shortlist, exact rescoring]
+  B --> S[per-kind selection]
+  V --> S
+  S --> R[reciprocal-rank fusion]
+  R --> H[hydrate file / memory / summary]
+  E --> HV[history lane: top 128 windows]
+  T --> HV
+  HV --> HR[BM25 + RRF, top 15]
+```
+
+`SearchService`
+(`backend/app/module/knowledge/service/search_service.py`) runs these steps:
+
+1. **Cache check.** The key is owner-scoped and includes the account's index
+   version, the query, `result_number`, `include_history`, and the file limit.
+   Any file, memory, summary, or folder change bumps the version, so an old
+   result can never be served after a change. Namespace `search_v2`; the TTL is
+   `cache_ttl_seconds` (default 120). A cached payload that no longer validates
+   counts as a miss.
+2. **Terms.** The query is normalized like indexed text and cut into unique CJK
+   bigrams and Latin words.
+3. **BM25.** Candidates are the chunks that contain any query term, taken in
+   order of summed term frequency, limited to `search_candidate_limit` (default
+   200). They are then scored with BM25 (`k1 = 1.2`, `b = 0.75`) using the
+   account's own corpus statistics (document frequency, average length). A
+   query such as `ford march` naturally favours chunks with both terms. If
+   nothing matches and the query has CJK terms, a second pass retries with
+   single characters (the unigram fallback).
+4. **Vector recall.** The query is embedded once (a spent embedding allowance
+   or a provider failure skips this step, and BM25 results are still returned).
+   Recall must score strictly above a similarity floor of 0.12. Details below.
+5. **Per-kind selection.** From each ranking, the best `result_number` chunks are
+   kept for each source kind (file, memory, summary), so a short summary cannot
+   be crowded out by many file chunks. File chunks use the profile's
+   `file_search_top_k` instead (up to 30 per search; the agent may pass its own
+   `result_number` from 1 to 30).
+6. **Reciprocal-rank fusion (RRF).** Each chunk gets `1 / (60 + rank)` from each
+   ranking it appears in and the two parts are added. A chunk found by both
+   keywords and meaning beats one found by only one. Fusion uses ranks, not raw
+   scores, because BM25 and cosine scores are on different scales.
+7. **Deduplicate and hydrate.** Chunks are de-duplicated by id, kept per kind up
+   to the limit, and joined with their file, memory, or summary row. Each result
+   says whether it matched by `text`, `vector`, or both.
+
+### Vector recall without an approximate index
+
+At personal scale the archive does an **exact** scan instead of building an
+approximate index (HNSW or IVFFlat). Approximate indexes are fast on huge
+collections but can miss a true neighbour and change results between runs;
+for a family archive, exactness is worth more than the speed.
+
+Everything happens in one SQL statement
+(`ChunkRepository.vector_candidates`,
+`backend/app/module/knowledge/repository/chunk_repository.py`):
+
+1. Scan the owner's matching rows in `id` order, at most
+   `APSOR_SEARCH_VECTOR_SCAN_LIMIT` (default 20,000), and score each on the small
+   fp16 `embedding_half` copy.
+2. Keep a **shortlist** of every row whose exact score could still reach the
+   final top results. The shortlist is provably lossless: a margin derived from
+   the numeric error bound of fp16 and float32 arithmetic guarantees that no row
+   left out could have been in the exact top results (the proof is in
+   `backend/app/module/knowledge/domain/vector_recall_domain.py` and is checked
+   by tests against a full exact scan).
+3. Rescore only the shortlist exactly on the float32 `embedding` with pgvector's
+   cosine distance, and rank by score, then by `id`.
+
+The result equals an exact full scan, at a fraction of the cost of reading every
+4 KB float32 vector. A row without an fp16 copy is always rescored exactly, and a
+query for which no safe approximation exists is scored exactly everywhere. At a
+much larger corpus an approximate index or hosted vector store would trade
+exactness for speed; the embedder boundary would stay the same.
+
+The vector scan runs concurrently with BM25 on short-lived sessions that carry
+the same owner and role, so row-level security applies to every lane.
+
+### The separate history lane
+
+Conversation history does not compete with archive passages. For the same query:
+
+1. Cosine recall takes the top `HISTORY_VECTOR_RECALL_LIMIT = 128` history
+   windows (same exact scan, restricted to `source_kind = 'history'`).
+2. BM25 scores every recalled window against history-wide statistics.
+3. RRF fuses the two orders (constant 60) and keeps the top
+   `HISTORY_RESULT_LIMIT = 15`. A window must either have a positive BM25 score
+   or a cosine similarity of at least 0.4, and a vector-only window must hold at
+   least 8 characters of text, so an unrelated query does not fill 15 slots with
+   short fragments such as "OK".
+4. With no vector lane (embeddings off or failed), the lane falls back to
+   BM25-only.
+
+History results are returned alongside the archive results (`history_results`)
+and are always included, regardless of the archive-history switch. Each carries
+the stable `agent_entry` id, which the agent expands with `history_message`.
+
+## What search never sees
+
+Every search path filters by owner (and the database enforces it again with
+row-level security) and by visibility:
+
+- **Staged rows**: chunks with `rebuild_job_id` set belong to an unfinished
+  rebuild and are never returned, not even when history is requested.
+- **Non-current rows**: older file versions, deprecated or superseded memories,
+  and chunks of deleted files or conversations are excluded unless the caller
+  asks for superseded versions (`include_history` / the agent's
+  `include_superseded`); even then, staged rows stay hidden.
+- **Other accounts**: one account's chunks, n-grams, and vectors are never in
+  another account's query. The documented read-only file sharing does not extend
+  to retrieval tables, so shared files are not searchable by recipients.
+- **Agent and story memories**: archive search lists only `file`, `memory`, and
+  `summary` kinds, so `agent_memory` and `story_memory` chunks never appear
+  there; the agent reads them through its own `scope = "self"` lookups, filtered
+  in SQL before any limit.
+- **Mismatched vectors**: rows whose dimension differs from the active embedder
+  do not score in vector recall (text search still finds them).
+
+## How the agent reads files
+
+Search returns passages; to read around a hit the agent uses the `read_file`
+tool (the full tool surface is in [The agent](./agent.md)). It addresses a file
+by `file_id`:
+
+- **Chunk window.** `chunk` plus `chunk_range` (0 to 25 neighbours each side)
+  returns the numbered chunks in order. Each carries its position
+  ("chunk 3/12, chars ...") and, when known, its pages. When every chunk of the
+  window has a verified range, the text is the verbatim original slice.
+- **Grep within a file.** `grep` finds literal, case-insensitive terms
+  (2 to 200 characters, at most 8 space-separated terms, quotes keep a phrase
+  whole) inside that one file, and returns up to 20 matching chunk numbers with
+  the matched terms and a 240-character snippet cut verbatim from the original.
+  It is not a regular expression.
+- **Page location.** `page` (1-based page, slide, or DOCX page) finds the first
+  chunk that covers it and starts the window there; with `show_user_file` the
+  viewer opens at that page. `page` and `grep` cannot be combined.
+- **Unindexed text.** A text file whose job has not published yet is chunked on
+  the fly with the same chunker, so it can still be read and grepped.
+
+The practical routine is: search, open the best hit with a window of a couple of
+neighbouring chunks, and grep the file when a name or number needs to be located
+exactly. Results show page attributes (`page="12"` or `pages="3-4"`) while the
+citation stays `[file:id#chunk]`.
+
+## Glossary
+
+- **Chunk**: one overlapping passage of text with its own keywords and embedding.
+- **Overlap**: the tail of one chunk repeated at the start of the next.
+- **Embedding / vector**: a list of numbers representing meaning; compared by
+  cosine similarity.
+- **BM25**: a keyword scoring formula that favours rare matching terms and
+  normalizes for passage length.
+- **Bigram**: two adjacent characters, used as a term for Chinese, Japanese, and
+  Korean text.
+- **RRF (reciprocal-rank fusion)**: merging rankings by summing `1 / (k + rank)`.
+- **pgvector / halfvec**: the PostgreSQL extension that stores vectors; `halfvec`
+  is its 16-bit float type.
+- **Staged row**: a chunk written by a rebuild but not yet swapped in.
+- **Pending embedding**: a chunk stored with text and keywords but no vector yet.
+- **RLS**: PostgreSQL row-level security, which restricts each query to the
+  signed-in account's rows.

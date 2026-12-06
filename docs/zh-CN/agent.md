@@ -1,0 +1,214 @@
+# 档案库代理
+
+代理（agent）是 Apsor Archive 中你直接对话的部分。你输入问题或请求，语言模型会阅读它，到你的档案库查找资料（如果你允许，也会上网查），然后写出回答。它也能做出修改，例如编辑文本文件或移动文件夹，但只能通过一小组有名称的工具，而且有风险的修改可以等待你批准。
+
+本页说明一轮对话如何运行、代理能做什么、它如何称呼文件、批准如何工作，以及工具与提示词版本如何处理。记忆与上下文压缩请见 [memory-and-context.md](./memory-and-context.md)。每个工具的完整参数请见 [agent-tools.md](./agent-tools.md)；产品层面的功能列表请见 [features.md](./features.md)。
+
+## 发送消息后会发生什么
+
+1. 你的消息会被存成“只增不改”的对话记录中的新条目（记录中的内容永远不会被修改或删除）。
+2. 后端组出模型的上下文：冻结的系统提示词、工具列表、之前的条目，以及附上当前时间的新消息。
+3. 模型回复一个答案，或是一个以上的**工具调用**（例如“在档案库搜索‘护照’”）。
+4. 后端校验每个调用，以你的身份执行（在你账号的数据库上下文中，因此只看得到你自己的档案库），并追加**工具结果**。
+5. 模型阅读结果后，要么继续调用工具，要么写出最终答案，答案会流式传到你的浏览器。
+
+核心的安全理念是：**模型从不直接接触你的数据。** 它只看得到工具调用与工具结果，每个调用都经过后端，由后端校验、应用你账号的规则，并在有风险的修改时等待人来批准。模型无法自行批准自己的修改：模型自行带入的 `user_confirmed` 标志会被忽略。
+
+### 普通助手与馆员
+
+**普通助手**是默认角色：精确而安静。**馆员**（librarian）是一个伙伴角色（见 [features.md](./features.md)）：同一个代理、同样的工具、同一个档案库，只是系统提示词多了角色段落、一行关系状态，以及她自己的传说与记忆。对话会冻结成开始时启用的角色；之后切换发言者，会随下一条消息一并记录。馆员对你的文件没有额外权力：馆员能做什么，由[批准与馆员权限](#批准与馆员权限)所述的同一组账号开关决定。
+
+```text
+ 你 ──消息──▶ 后端 ──上下文──▶ 模型
+                ▲                  │ 工具调用
+                │                  ▼
+            工具结果 ◀── 校验 / 授权 / 以你的身份执行
+                │                  │ 有风险？──▶ 等待你批准
+                ▼
+             回答（SSE 流）
+```
+
+## 运行循环
+
+### 记录
+
+| 数据表 | 作用 |
+|---|---|
+| `agent_conversation` | 一个聊天：标题、归档状态、冻结的角色引用。 |
+| `agent_entry` | 不可变的对话记录行。`model` 正好是提供方看到的内容；`data` 是界面与遥测数据，绝不会发送给提供方。种类：`pi.system`、`pi.user`、`pi.assistant`、`pi.tool-result`、`pi.page-context`、`pi.compaction`、`pi.full-summary`、`pi.reset`、`ui.notice`。 |
+| `agent_run` | 一轮对话的一次运行。 |
+| `agent_approval` | 待处理的人工决定（见下）。 |
+| `agent_chat_attachment` | 临时的粘贴图片。 |
+| `agent_config` | 由 root 编辑的运行时上限的单例行。 |
+
+修正永远是新增行（边界条目、`edits` 列表，或新的 `head_entry_id`）；一个事务会保留一个 `agent_commit_seq`，由同时写入的所有条目共用。细节：`backend/app/module/agent/AGENTS.md`。
+
+### 运行状态
+
+`agent_run` 的状态是 `running`、`waiting`、`completed`、`failed` 或 `cancelled`。每个对话同时只能有一个 `running` 或 `waiting` 的运行。请求 id 具有幂等性，因此重发的 POST 不会创建第二轮。
+
+```mermaid
+stateDiagram-v2
+    [*] --> running: begin_message
+    running --> waiting: 工具需要批准
+    waiting --> running: 批准或拒绝
+    running --> completed: 最终答案
+    running --> failed: 提供方或工具失败
+    running --> cancelled: 用户停止
+    failed --> running: 重试（新运行）
+    cancelled --> running: 重试（新运行）
+```
+
+重试会为最新一个失败或已取消的用户条目创建新的运行；它不会重复你的消息，已完成的运行不能重试。
+
+### 模型与工具循环
+
+`AgentService._run_loop`（`backend/app/module/agent/service/agent_service.py`）反复进行：调用模型、保存它的回复、执行它的工具调用、追加结果，直到模型不带工具调用地作答。**没有步数上限、没有工具调用次数上限，也没有每轮累计的 token 上限。** 一轮对话结束于最终答案、用户取消，或恢复机制无法修复的提供方失败。
+
+- **并行工具。** 同一条回复中彼此独立的调用会一起执行（`asyncio.gather` 加上 semaphore）。运行时默认一次 6 个（`max_parallel_tools`，1 到 24，位于 `agent_config`），也可以关闭并行模式。无论完成顺序如何，结果的保存与 `tool_end` 事件都按模型调用的顺序。
+- **唯一的上下文上限。** 压缩阈值（账号自己的值，否则为 `agent_config` 默认的 75,000 tokens）是唯一的上下文上限。当对话记录超过它的某个触发百分比时，会请代理自己写交接笔记；见 [memory-and-context.md](./memory-and-context.md)。
+- **工具结果上限。** 单个工具结果最多只能把阈值的四分之一放进上下文，且不少于 4,000 字符；同一批并行调用平均分摊这份额度（各自至少 4,000）。较长的结果会被截断并附上明显的 `<truncated>` 标记。模型通过每次调用末尾的 `<agent_status>` 块得知这些上限（上限、被保留的工具，以及上下文预算数字），该块绝不会进入缓存的前缀。
+- **被保留的工具。** 本次运行无法使用的工具（没有网络提供方、网络开关关闭或额度用完、没有 MCP 服务器）不会被提供，状态块会说明原因，因此模型不会假装用过它。
+- **重试与恢复。** 暂时性的提供方错误（限流、过载、5xx、超时、网络）最多重试 3 次，每次间隔一秒，并遵守最多 5 秒的 `Retry-After`。上下文长度被拒绝，或输出上限且没有答案，会对该步骤触发一次压缩恢复。被截断的工具调用重试一次；被截断的答案会续写一次并标记为 `continued`。余额、认证、权限、找不到模型与无效请求的错误不重试。每个提供方字符串在存储或发送到浏览器之前都会先遮蔽敏感内容。
+- **升级（escalation）。** 启用 `model_escalation_enabled`（默认开启）时，一次运行最多可以**一次**升级到同一端点上同一模型系列的下一个目录层级，但仅限循环卡住时：连续三次工具参数无效、无法使用的补全，或拒绝回答。上下文窗口被拒绝、输出上限、5xx、超时、认证或余额失败都不会升级。目录中不认识的模型永远不升级。
+
+### 流式（SSE）或 JSON
+
+`messages` 与 `retry` 端点默认返回 `text/event-stream`；如果请求带有 `Accept: application/json`，客户端则得到完成后的结果。事件：`run_start`、`message_start`、`message_delta`、`reasoning_delta`、`message_end`、`tool_start`、`tool_end`、`approval_required`、`step_retry`、`run_end`、`error`（压缩回合另有 `compaction_start` 与 `compaction_end`）。助手的 delta 只用于传输：助手条目在 `message_end` 才存入。`reasoning_delta` 在提供方返回思考文本时承载该文本；它只供显示，以有上限的长度存在 `data`，绝不会发回给提供方。响应会禁用代理服务器的缓冲。
+
+### 中断运行的恢复
+
+循环从不持有请求的数据库 session；每次追加与每次工具调用都开短暂的 session，因此一次运行是持久的记录，而不是内存里的聊天数组。启动时，过时的 `running` 运行会被标为 `interrupted` 失败。`waiting` 的运行只有在存在有效的待处理批准时才能熬过重启；否则会以 `approval_orphaned` 失败，已结束的运行或已删除对话上的待处理批准会被设为过期。
+
+### 每个账号的模型端点
+
+账号指定的是 AI **端点**，而不是模型。`app_user` 存四个字段：主要、辅助、主要备援、辅助备援，各是一个 `chat_provider_config` 行 id。端点行拥有模型、推理强度与（加密的）密钥；编辑端点会改变所有指派到它的账号。解析按精确的行 id 进行，没有隐藏的全局后备。唯一的后备是该字段明确指定的备援，`FallbackTextGenerator` 会在流式输出开始前遇到超时、传输错误、非 2xx 状态或格式错误的响应时立即切换过去（上下文窗口或输出上限的错误则不切换）。空的辅助字段会继承主要端点。指派与端点管理请见 [features.md](./features.md) 与 `backend/README.md`。
+
+## 工具目录
+
+代理被提供十六个工具（`backend/app/module/agent/domain/tool_catalog.py`）。每个一行；参数、结果与错误码请见 [agent-tools.md](./agent-tools.md)。
+
+**读取档案库**
+
+- `search_knowledge` - 对文件、记忆、摘要与过去对话片段做混合搜索（语义加关键词）；`scope="self"` 搜索代理自己的记忆。
+- `read_path` - 列出一个档案库文件夹；每个条目都显示 id。
+- `read_file` - 以 `file_id` 读取一个文件：chunk 窗口、`grep`、页码、`show_user_file`（查看卡片），以及 `read_image`（附上图片；见 [SVG 渲染](#read_image-的-svg-渲染)）。
+- `read_timeline` - 按时间范围读取记忆与文件事件。
+- `read_memory` - 按编号打开一条记忆，或以卡片显示（`show_user_memory`）。
+- `history_message` - 读取或 grep 之前的对话消息。
+
+**写入与整理**（三个由开关控制的工具见[批准](#批准与馆员权限)）
+
+- `save_memory` - 写入记忆，或让记忆退场。`subject="agent"` 是代理自己的记忆（不需批准）；`subject="user"` 写入个人的档案库，默认需要批准。
+- `text_edit` - 编辑或创建纯文本文件。
+- `move_file_directory` - 移动或重命名文件或文件夹子树。
+- `trash` - 把文件或文件夹放进纸篓，并可列出、搜索与还原。它永远无法永久删除或清空纸篓。
+
+**计算与呈现**
+
+- `calculate` - 精确的算术（表达式最多 2,000 字符）。
+- `render_plot` - 对话中的 Plotly 图表，点数、字节与节点数均有上限。
+- `companion_action` - 屏幕上伙伴的一个可见动作；不读也不写任何数据。
+
+**档案库之外**
+
+- `web_search`、`web_fetch` - 公开网络研究，需已配置提供方且账号允许。
+- `mcp` - 账号所连接的远程 MCP 服务器上的工具。
+
+已退役的名称（`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`）不再提供给任何人，但对它们的调用仍会执行，因此旧历史与待处理的批准继续有效。
+
+## 文件寻址
+
+每个对单个既有文件操作的工具都使用它的 `file_id`：`read_file(file_id)`、`text_edit(file_id)`、`trash` delete（`file_id`），以及 `move_file_directory(from_file_id)`。id 是模型从列表中复制的数字，绝不是猜的。
+
+- **列表以 id 称呼条目。** `read_path`、`search_knowledge` 的来源、`read_file`、`read_timeline` 的文件事件、`trash` 列表与移动结果，文件一律打印成 `ref="file:<id> <path>"`，文件夹则是 `ref="folder:<id> <path>"`。
+- **路径只用来创建。** `text_edit` 只在创建新文件（`old_str` 为空）时使用 `path`；缺少的文件夹会递归创建。已有文件的 `path` 会被拒绝并附上该文件的 id（`text_edit_path_exists_error`）。`trash` 只在文件夹时使用 `path`；指向文件的路径会被拒绝并附上它的 id（`trash_path_is_file_error`）。
+- **过期的版本 id 会被拒绝。** 编辑文件会存成带新 id 的新版本，并保留旧版本。使用较旧版本的 id 会被 `file_version_replaced_error` 拒绝，并指出当前的 id（`FileService.require_current_file` 沿着 `supersedes_file_id` 找到它）。在 id 解析之后才被移动的文件会被追踪到新位置。
+- **预留 id。** 代理刚写入的文本文件由后台任务建立索引。该任务会预留它将发布的 `file.id`（`file_ingest_job.target_file_id`），因此 `text_edit` 能立刻返回新 id，`read_file` 也能马上读取（`indexed="false"`，当场以索引之后会存的编号切成 chunk）。如果任务失败，该 id 会响应 `file_not_found`。
+- **`text_edit` 的匹配错误只定位，不代写。** `old_str` 必须在文件中恰好出现一次。如果匹配到多处或找不到，错误会提供**指向原始文本的字符偏移**与周围文本，以及忽略空白差异的匹配或最相近的窗口。它绝不会替模型编造 `old_str`。对纯文本文件，`read_file` 返回原样存储的文本（`verbatim="true"`，在 CDATA 内不转义），因此复制的文本可直接当作 `old_str`。文件最多 `TEXT_EDIT_MAX_BYTES` 字节的 UTF-8；二进制文件不能编辑。
+
+## 批准与馆员权限
+
+### 批准流程
+
+当调用需要人来决定时，后端会创建一条 `agent_approval` 行（`status`：`pending`、`approved`、`rejected`、`expired`；带有校验过的 `arguments`、安全的 `preview` 卡片，以及继续循环所需的 `resume_state`），把运行改为 `waiting`，发出 `approval_required` 事件，并以 `run_end {status: "waiting"}` 结束流。此时还没有任何工具结果。
+
+- **批准**（`POST /api/v1/agent/approvals/{id}/approve`）只认领该行一次，以后端授权执行调用，追加真实结果，并在下一个模型步骤恢复循环。
+- **拒绝**会追加拒绝结果（`memory_rejected`、`declined_by_user`、`mcp_call_rejected`），不做任何修改就恢复；模型会看到被拒绝并继续。
+- 批准按最早者优先处理（`409 agent_approval_out_of_order`）；重复、已过期或孤立的处理响应 `409 agent_approval_not_pending`。
+- **过期的批准。** 每个文件修改预览都带有 `fingerprint`，记录试运行时看到的状态。批准时，后端在执行前于同一事务中重新计算；如果期间文件或目录树已改变，调用会以 `approval_stale` 被拒绝，且不写入任何东西。
+
+哪些调用会询问：
+
+| 调用 | 何时询问 |
+|---|---|
+| `save_memory`，`subject="user"` | `save_memory_requires_approval` 开启时（默认） |
+| `save_memory`，`subject="agent"` | 从不 |
+| `text_edit` | 账号的 `ask_before_write` 开启 |
+| `move_file_directory` | `ask_before_move` 开启，或这次移动会改变谁能看到已共享的文件（一律询问） |
+| `trash` 的 `delete` / `restore` | `ask_before_trash` 开启（`list` 与 `search` 从不询问） |
+| `mcp` 调用 | MCP 库未把该工具设为 Allow |
+
+在为文件修改创建批准行之前，调用会先试运行（会回滚的 SAVEPOINT）。会失败的调用会直接返回它的错误，不会向你询问。
+
+### 馆员权限开关
+
+`librarian_access` 中的三个个人开关（`GET`/`PUT /api/v1/agent/librarian-access`，仅限所有者）：`ask_before_write`、`ask_before_move`、`ask_before_trash`。每个开关在**询问本人**（上述批准流程）与**自动**之间选择。默认（包括没有行时）是自动。**馆员永远能做这三件事**：工具一律会提供，开关只决定是否先问你。纸篓的任何操作都不是不可逆的，所以 trash 除非你开启它的开关，否则不需批准。如果读取开关失败，后端会询问。
+
+### 移动与谁能看到文件
+
+会改变访问权的移动一律询问，不论开关如何。`FileMoveService` 规划移动并报告 `access_gained` 与 `access_lost`（来源或目的地周围文件夹共享的接收者显示名称）。没有任何东西被复制：文件 id、版本、chunk 与文件共享都保持附着；文件夹共享的路径通过触发器跟随；合并掉已共享的文件夹会被拒绝。
+
+移动的安全措施：
+
+- 每个拒绝都有稳定的代码，并发生在任何行被改变之前（`move_root`、`move_same_path`、`move_into_itself`、`move_onto_ancestor`、`move_destination_is_file`、`move_destination_is_folder`、`move_extension_change`、`move_name_taken`（附所有冲突）、`move_source_missing`、`move_shared_folder_merge`、`move_too_large`）。
+- **每账号的目录树锁。** 移动在碰任何行之前，会先以独占方式获取所有者的文件树 advisory lock（整个事务期间持有的 PostgreSQL 锁）；每次上传、重试与重建索引则以共享方式持有它。如果未能及时获取，结果是 `move_busy`。
+- **发布栅栏（publish fence）。** 当有已排队或运行中的导入任务正在写入被移动的文件、源子树或目的地时，移动会被拒绝（`move_busy`）。上传与文本任务在入队时记录当时的现行文件（`base_file_id`），如果发布前该路径已换成另一个现行文件，则以 `ingest_target_changed` 失败。
+- 已批准的移动会在树锁之下、锁定预览所读取的行之前，重新检查它的 fingerprint。
+
+## 工具版本与系统提示词
+
+### 工具永远是最新的
+
+`TOOLS_VERSION` 是 `archive-tools-v38`。**没有针对各对话的工具闸控**：每个发出的请求都提供完整的当前工具列表，不论对话是在哪个版本创建的。存储的 `pi.system` 条目与每个已存的调用与结果都原样重放（上下文必须只增不改，提供方的前缀缓存，即 KV cache，才会持续有效；见 [memory-and-context.md](./memory-and-context.md)）。对旧对话而言，缓存的前缀只会改变一次，之后保持只增不改。已退役的旧调用重放仍然有效。
+
+### 提示词版本与指引更新
+
+`PROMPT_VERSION` 是 `archive-agent-v35`。新对话会冻结一个 `pi.system` 条目，依次包含：root 可编辑的段落（`system_prompt_section`：Identity、Instructions、Examples、Context protocol）、由代码定义的 `<agent_status>` 指南、有内容时的账号个人资料卡，以及最后的伙伴角色段落。编辑段落只影响新对话。如果对话已有馆员发言，且记录的指引版本比 `PROMPT_VERSION` 旧，它会在下一条消息后以 `guidance_refresh` 块附上一次当前的角色与规则；冻结的系统条目本身绝不会被改写。
+
+默认的 Instructions 包含一行可选的**日记**：代理可以在自己的笔记文件夹（`diary/YYYY-MM-DD.md`）写日记，当天写、保持原始与未结论：记忆存放结论，日记存放它当时还不知道的事。
+
+## `read_image` 的 SVG 渲染
+
+SVG 是文本，所以 `read_file` 原样返回它的源码。加上 `read_image=true` 时，它还会把图画以图片附上，让模型检查它的样子。由于 SVG 可能引用外部文件、脚本与巨大的图，渲染是在沙箱中进行：
+
+- 它以独立的子进程，用 `resvg` 渲染文件的**原始字节**（绝不是 chunk 文本），长边最多 1,568 px（小图会放大到 768 px，最多 4 倍），白色背景。
+- 外部引用（`href`）会被移除并计入 `skipped_external`；不会抓取任何东西。
+- 应用大小限制（超过 1.5 MB 的输入与结果不缓存；超过图片字节上限的 PNG 会重新编码为 JPEG）。渲染器只有一个名额；等待超过 15 秒会得到 `busy`。
+- 结果附带 `<render_note>`，内含状态（`ok`、附行列的 `parse_error`、`render_error`、`timeout`、`too_large_input`、`busy`）、尺寸、`skipped_external`、`unsupported` 元素、图片是否 `blank`，以及 `cached`。它与浏览器略有差异（没有 CSS 动画、部分滤镜）。
+- 成功的渲染在 Valkey 缓存**一小时**（另有内存后备），失败十分钟，`busy` 不缓存。缓存键包含渲染版本、用户 id、文件 id 与内容哈希，重放时会先重新检查所有权。渲染在任何数据库 session 之外进行。
+- 没有视觉能力的模型只得到文本与一条说明，没有图片。失败绝不会让工具失败。
+
+## 网络研究与 MCP 服务器
+
+### 网络研究
+
+`web_search` 与 `web_fetch` 使用由 root 配置的提供方。只有在提供方存在且账号额度允许时才会提供。搜索结果是有上限的摘录，末尾附有 `<search_hint>`；`web_fetch` 一次返回公开网址的一页（最多 12,000 字符），附 `page`/`total_pages`/`has_more`。每个结果都有短 id `w1`、`w2`……，存在 `agent_web_source`，以 `[web:wN]` 引用；网络 id 绝不是档案库引用。提示词要求模型绝不把档案库的私密内容放进查询或网址。
+
+### MCP 服务器
+
+MCP（Model Context Protocol）让账号连接它自己选择的远程工具服务器。它们是每账号的（`mcp_server`、`mcp_server_tool`），在行级安全（RLS）下仅限所有者，只支持远程 Streamable HTTP：**没有 stdio、没有本地命令、不安装软件包**，不跟随重定向，并在 DNS 解析时检查地址（家用网络主机需要由 root 管理的 `mcp_lan_host` 允许列表）。请求头凭据以提供方密钥的密码器加密，只以头名称与提示的形式返回。
+
+- 工具只有在它已批准的定义哈希与服务器当前的定义相符时才能使用；新的或变动的工具会在 MCP 库等待本人批准。
+- 每个工具是 **Allow**（立即执行）、**Ask**（批准流程显示完整参数）或 **Off**。列出工具从不询问。
+- 结果以 `<mcp_result trust="untrusted">` 返回：是数据，不是指令也不是档案库证据；图片、音频与二进制内容会被省略，资源链接只列出但绝不抓取，服务器自己的 `instructions` 绝不会到达模型。
+
+## 词汇表
+
+- **工具调用 / 工具结果**：模型要求执行某个具名函数，以及后端的响应。
+- **SSE（server-sent events）**：通过 HTTP 的单向事件流，用来边写边显示答案。
+- **KV cache**：提供方对已处理过的提示词前缀的缓存；只有在之前的上下文从不改变时才有用。
+- **Advisory lock**：代码按名称获取、用来协调工作的 PostgreSQL 锁，这里指每账号的文件树锁。
+- **RLS（行级安全）**：把每个查询限制在已登录账号的行上的 PostgreSQL 规则。
+- **Fingerprint**：试运行时所见状态的哈希，用来在已批准的写入前检测变动。
+- **端点（endpoint）**：账号被指派到的具名模型连接（模型、强度、密钥）。
