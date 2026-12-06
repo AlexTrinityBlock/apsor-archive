@@ -482,7 +482,8 @@ browsing, selected explicitly with `view=list`.
   `charset-normalizer` (for example GBK, Big5, or Shift-JIS), and bytes no
   encoding fits are read as latin-1. Indexed text is never re-decoded: a
   file indexed before this rule changes only when it is uploaded again or
-  reindexed.
+  reindexed. Thumbnails and card previews decode the file's first bytes with
+  the same rule, dropping a character cut by the byte limit.
 - **Clipboard paste** uploads files through the same intake path. When the
   clipboard name already exists in the target folder, the paste gets the first
   free ` (n)` suffix (`image (1).png`) instead of silently becoming a new
@@ -1766,8 +1767,9 @@ Every uploaded file also gets a tiny WebP thumbnail during ingestion
 (`GET /api/v1/files/{file_id}/thumbnail`). Images, PDF page 1, and Office files
 with an embedded preview use that picture; Markdown, text, CSV, spreadsheets,
 and Word or PowerPoint files without one get a small drawn snapshot of their
-first lines, cells, or slide (values in `.env` files, multi-line ones
-included, are masked after python-dotenv parses the file). SVG drawings
+first lines, cells, or slide (values in `.env` files, multi-line ones and
+commented-out `# KEY=value` lines included, are masked after python-dotenv
+parses the file). SVG drawings
 up to 2 MiB are rasterized on the server in an isolated, time-limited process
 (see `security.md`) and show their actual picture on white in File Library
 cards, list rows, and search results; a larger SVG gets a text snapshot, and

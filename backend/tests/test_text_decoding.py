@@ -5,8 +5,13 @@ import codecs
 import pytest
 
 from app.module.knowledge.domain.text_decode_domain import decode_text_bytes
+from app.module.knowledge.domain.thumbnail_domain import (
+    SNAPSHOT_TEXT_HEAD_BYTES,
+    ThumbnailRenderError,
+)
 from app.module.knowledge.exception.domain_error import EmptyContentError
 from app.module.knowledge.service.file_service import FileService
+from app.module.knowledge.service.thumbnail_renderer import render_thumbnail, text_head
 
 ZH_HANS = "我们今天去公园散步，天气很好，阳光明媚。孩子们在草地上玩耍，老人们在树下下棋。"
 ZH_HANT = "我們今天去公園散步，天氣很好，陽光明媚。孩子們在草地上玩耍，老人們在樹下下棋。"
@@ -57,3 +62,50 @@ def test_undetectable_bytes_fall_back_to_latin1() -> None:
 
 def test_service_strips_the_bom() -> None:
     assert FileService._decode_text(codecs.BOM_UTF8 + b"notes") == "notes"
+
+
+# --- thumbnail and card-preview heads (the same rule, cut at a byte limit) ----------
+
+
+def test_utf16_text_gets_a_snapshot_head() -> None:
+    data = codecs.BOM_UTF16_LE + ("Hello 公園\n" * 4000).encode("utf-16-le")
+    assert len(data) > SNAPSHOT_TEXT_HEAD_BYTES
+    head = text_head(data)
+    assert head.startswith("Hello 公園\nHello")
+    assert set(head.splitlines()) == {"Hello 公園"}
+    assert render_thumbnail(data, ".txt") is not None
+
+
+@pytest.mark.parametrize(
+    ("text", "encoding"),
+    [(ZH_HANS, "gbk"), (ZH_HANT, "big5"), (JA, "shift_jis")],
+    ids=["gbk", "big5", "shift_jis"],
+)
+def test_legacy_cjk_heads_decode_like_ingestion(text: str, encoding: str) -> None:
+    unit = (text + "\n").encode(encoding)
+    data = unit * (SNAPSHOT_TEXT_HEAD_BYTES // len(unit) + 2)
+    head = text_head(data)
+    assert set(head.splitlines()) == {text}
+
+
+@pytest.mark.parametrize("cut", [1, 2])
+def test_utf8_char_cut_at_the_limit_is_dropped_not_replaced(cut: int) -> None:
+    # One line without a newline, so no partial last line is dropped: the
+    # three-byte 公 has ``cut`` bytes inside the limit.
+    filler = b"a" * (SNAPSHOT_TEXT_HEAD_BYTES - cut)
+    data = filler + "公園".encode() + b"tail"
+    assert text_head(data) == "a" * len(filler)
+
+
+def test_gbk_char_cut_at_the_limit_is_dropped() -> None:
+    unit = ZH_HANS.encode("gbk")
+    repeats = SNAPSHOT_TEXT_HEAD_BYTES // len(unit)
+    pad = SNAPSHOT_TEXT_HEAD_BYTES - repeats * len(unit) - 1
+    data = unit * repeats + b"a" * pad + "公园".encode("gbk") + b"tail"
+    assert text_head(data) == ZH_HANS * repeats + "a" * pad
+
+
+def test_binary_head_is_still_refused() -> None:
+    with pytest.raises(ThumbnailRenderError) as raised:
+        text_head(b"\x00\x01binary" * 10)
+    assert raised.value.code == "text_binary"

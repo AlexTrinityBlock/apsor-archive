@@ -162,7 +162,7 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 领取最旧的排队任务：已
 
 ### 4.5 缩略图补齐
 
-*做什么。* 每个可摄取的文件版本在 `file_thumbnail` 都有一张小小的 WebP 缩略图（长边 320 px）。这个循环为缩略图出现前的旧文件补画缺少的缩略图、重试先前的失败，并重画旧版生成器所生成的行。*节奏。* 只要还有候选项目，就每批 50 个文件连续处理；一次扫描没找到东西时休眠 60 秒。*规则*（`backend/app/module/knowledge/domain/thumbnail_domain.py`）：`GENERATOR_VERSION` 为 6；低于当前版本的 `none`/`failed` 行会重做；低于 `MIN_READY_GENERATOR_VERSION`（2）的 `ready` 行会重画，文本类快照（4）、SVG（5）与 `.env` 文件（6，多行值遮蔽之后）有更高的门槛，所以只改动快照时只会重画那些文件。失败的渲染最多重试 `MAX_THUMBNAIL_ATTEMPTS`（3）次。字节完全相同的内容（复制、重新上传、文件夹复制）会复用现有缩略图而不再重画。渲染失败会被记录，但绝不让摄取失败。*RLS。* id 由维护会话找出；每个文件在其所有者的会话内通过 `FileService` 渲染。*崩溃。* 游标存在内存中，扫描到尾端后再从 id 0 重新开始；缺少或过时的行就是待办清单，所以重启永远安全。可用 `APSOR_THUMBNAIL_BACKFILL_ENABLED=false` 关闭（它会把每个原始文件读一遍）。SVG 会经过[第 8 节](#8-svg-沙箱)的沙箱。
+*做什么。* 每个可摄取的文件版本在 `file_thumbnail` 都有一张小小的 WebP 缩略图（长边 320 px）。这个循环为缩略图出现前的旧文件补画缺少的缩略图、重试先前的失败，并重画旧版生成器所生成的行。*节奏。* 只要还有候选项目，就每批 50 个文件连续处理；一次扫描没找到东西时休眠 60 秒。*规则*（`backend/app/module/knowledge/domain/thumbnail_domain.py`）：`GENERATOR_VERSION` 为 7；低于当前版本的 `none`/`failed` 行会重做；低于 `MIN_READY_GENERATOR_VERSION`（2）的 `ready` 行会重画，文本类快照（4）、SVG（5）与从解码后文本开头绘制的快照，即文本、`.env`、Markdown 与 CSV（7，共用文本解码与 `.env` 遮蔽修正之后）有更高的门槛，所以只改动快照时只会重画那些文件。失败的渲染最多重试 `MAX_THUMBNAIL_ATTEMPTS`（3）次。字节完全相同的内容（复制、重新上传、文件夹复制）会复用现有缩略图而不再重画。渲染失败会被记录，但绝不让摄取失败。*RLS。* id 由维护会话找出；每个文件在其所有者的会话内通过 `FileService` 渲染。*崩溃。* 游标存在内存中，扫描到尾端后再从 id 0 重新开始；缺少或过时的行就是待办清单，所以重启永远安全。可用 `APSOR_THUMBNAIL_BACKFILL_ENABLED=false` 关闭（它会把每个原始文件读一遍）。SVG 会经过[第 8 节](#8-svg-沙箱)的沙箱。
 
 ### 4.6 嵌入补齐
 

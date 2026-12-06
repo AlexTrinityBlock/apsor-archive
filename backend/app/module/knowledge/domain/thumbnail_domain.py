@@ -16,7 +16,9 @@ and only ``none``/``failed`` rows from older generators are rendered again.
 
 import io
 import json
+import logging
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from dotenv import dotenv_values
@@ -29,16 +31,21 @@ from app.shared.svg_render import SVG_RENDER_TIMEOUT, SVG_SOURCE_MAX_BYTES
 # 5: SVG files are rasterized instead of drawn as their first lines of text.
 # 6: ``.env`` snapshots mask multi-line values (python-dotenv parsing); older
 #    ones could show the continuation lines of a quoted value such as a PEM key.
-GENERATOR_VERSION = 6
+# 7: text, Markdown, and CSV heads decode with the ingestion rule
+#    (``text_decode_domain``): UTF-16 files get a snapshot instead of a
+#    failure, GBK/Shift-JIS text is no longer garbled, and ``.env`` snapshots
+#    mask commented-out assignments too.
+GENERATOR_VERSION = 7
 MIN_READY_GENERATOR_VERSION = 2
 # Ready snapshot-format rows below this are redrawn; other formats keep
 # ``MIN_READY_GENERATOR_VERSION`` so photos and PDFs are not re-read.
 MIN_READY_SNAPSHOT_VERSION = 4
 # Ready SVG rows below this are text snapshots and are rasterized again.
 MIN_READY_SVG_VERSION = 5
-# Ready ``.env`` rows below this may show a secret and are redrawn.
-MIN_READY_ENV_VERSION = 6
-ENV_SNAPSHOT_EXTENSIONS = frozenset({".env"})
+# Ready rows of formats whose snapshot is a decoded text head (text, ``.env``,
+# Markdown, CSV) below this are redrawn: their picture may be garbled or, for
+# ``.env``, show a secret. Which files were affected cannot be told in SQL.
+MIN_READY_TEXT_HEAD_VERSION = 7
 THUMBNAIL_MAX_EDGE = 320
 THUMBNAIL_FALLBACK_EDGE = 224
 THUMBNAIL_TARGET_BYTES = 12 * 1024
@@ -87,6 +94,10 @@ CSV_SNAPSHOT_EXTENSIONS = frozenset({".csv"})
 SPREADSHEET_SNAPSHOT_EXTENSIONS = frozenset({".xlsx", ".xlsm", ".xls", ".ods"})
 DOCX_SNAPSHOT_EXTENSIONS = frozenset({".docx"})
 PPTX_SNAPSHOT_EXTENSIONS = frozenset({".pptx"})
+# Snapshot formats drawn from the decoded first bytes of the original.
+TEXT_HEAD_SNAPSHOT_EXTENSIONS = (
+    TEXT_SNAPSHOT_EXTENSIONS | MARKDOWN_SNAPSHOT_EXTENSIONS | CSV_SNAPSHOT_EXTENSIONS
+)
 SNAPSHOT_EXTENSIONS = (
     TEXT_SNAPSHOT_EXTENSIONS
     | MARKDOWN_SNAPSHOT_EXTENSIONS
@@ -166,9 +177,31 @@ ENV_MASK = "\u2022" * 6
 _ENV_ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([^\s=#]+)\s*=")
 
 
+# python-dotenv logs "could not parse statement starting at line N" on its
+# ``dotenv.main`` logger. The record holds only a line number, never file
+# content, but a preview of a broken file (and the span probing below, which
+# parses partial slices on purpose) would log it on every render. A
+# ``logging.Filter`` (https://docs.python.org/3/library/logging.html#filter-objects)
+# drops exactly those records while this module is parsing, in this context
+# only; the settings loader's own .env warnings are untouched.
+_PREVIEW_PARSE = ContextVar("env_preview_parse", default=False)
+
+
+class _PreviewParseFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not _PREVIEW_PARSE.get()
+
+
+logging.getLogger("dotenv.main").addFilter(_PreviewParseFilter())
+
+
 def _parse_env(text: str) -> dict[str, str | None]:
     """Parse ``.env`` text with python-dotenv's documented ``dotenv_values``."""
-    return dict(dotenv_values(stream=io.StringIO(text), interpolate=False))
+    token = _PREVIEW_PARSE.set(True)
+    try:
+        return dict(dotenv_values(stream=io.StringIO(text), interpolate=False))
+    finally:
+        _PREVIEW_PARSE.reset(token)
 
 
 def _env_value_span(lines: list[str], start: int, key: str, value: str) -> int | None:
@@ -196,7 +229,8 @@ def mask_env_text(text: str) -> str:
     API that keeps line positions, so the lines are walked in step with the
     parsed keys, in file order. Blank and comment lines stay; a
     ``[export ]KEY=value`` line whose key is the next parsed key becomes
-    ``KEY=••••••`` and every continuation line of a multi-line value (a PEM
+    ``KEY=••••••`` (so does a commented-out ``# KEY=value``, which keeps its
+    ``#``) and every continuation line of a multi-line value (a PEM
     key, say) becomes ``••••••``. Any other line (a bare word, a statement
     python-dotenv could not parse, a duplicate key) loses the step, so it and
     every line after it are masked whole. The line count never changes.
@@ -208,8 +242,18 @@ def mask_env_text(text: str) -> str:
     while index < len(lines):
         line = lines[index]
         stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+        if not stripped:
             out.append(line)
+            index += 1
+            continue
+        if stripped.startswith("#"):
+            # A commented-out assignment (``# API_KEY=...``) keeps its key only.
+            commented = _ENV_ASSIGNMENT.match(stripped[1:])
+            if commented is None:
+                out.append(line)
+            else:
+                prefix, _, value_text = line.partition("=")
+                out.append(prefix + "=" + (ENV_MASK if value_text.strip() else ""))
             index += 1
             continue
         match = _ENV_ASSIGNMENT.match(line)
@@ -375,8 +419,8 @@ def min_ready_version_for(extension: str) -> int:
     """The oldest generator whose ready thumbnail is kept for ``extension``."""
     if extension.lower() in SVG_THUMBNAIL_EXTENSIONS:
         return MIN_READY_SVG_VERSION
-    if extension.lower() in ENV_SNAPSHOT_EXTENSIONS:
-        return MIN_READY_ENV_VERSION
+    if extension.lower() in TEXT_HEAD_SNAPSHOT_EXTENSIONS:
+        return MIN_READY_TEXT_HEAD_VERSION
     if extension.lower() in SNAPSHOT_EXTENSIONS:
         return MIN_READY_SNAPSHOT_VERSION
     return MIN_READY_GENERATOR_VERSION

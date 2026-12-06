@@ -24,6 +24,7 @@ from pptx import Presentation
 from pptx.enum.shapes import PP_PLACEHOLDER
 from pptx.shapes.group import GroupShape
 
+from app.module.knowledge.domain.text_decode_domain import decode_text_bytes
 from app.module.knowledge.domain.thumbnail_domain import (
     CSV_SNAPSHOT_EXTENSIONS,
     DOCX_SNAPSHOT_EXTENSIONS,
@@ -144,20 +145,11 @@ def text_head(source: BinarySource) -> str:
         raise ThumbnailRenderError("text_unreadable") from exc
     truncated = len(head) > SNAPSHOT_TEXT_HEAD_BYTES
     head = head[:SNAPSHOT_TEXT_HEAD_BYTES]
-    if b"\x00" in head[:8192]:
-        raise ThumbnailRenderError("text_binary")
-    text: str | None = None
-    for encoding in ("utf-8-sig", "big5"):
-        try:
-            text = head.decode(encoding)
-            break
-        except UnicodeDecodeError as exc:
-            # A multi-byte character cut by the head limit is not an error.
-            if truncated and exc.start >= len(head) - 3:
-                text = head[: exc.start].decode(encoding, errors="replace")
-                break
+    # The ingestion rule (``text_decode_domain``); a character cut by the head
+    # limit is dropped, never an error or a U+FFFD.
+    text = decode_text_bytes(head, final=not truncated)
     if text is None:
-        text = head.decode("latin-1")
+        raise ThumbnailRenderError("text_binary")
     if truncated and "\n" in text:
         # Drop the partial last line.
         text = text.rsplit("\n", 1)[0]

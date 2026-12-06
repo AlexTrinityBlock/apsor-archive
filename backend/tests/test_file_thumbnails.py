@@ -23,6 +23,7 @@ from app.module.knowledge.domain.thumbnail_domain import (
     GENERATOR_VERSION,
     MIN_READY_GENERATOR_VERSION,
     MIN_READY_SNAPSHOT_VERSION,
+    MIN_READY_TEXT_HEAD_VERSION,
     SNAPSHOT_FONT_PATHS,
     THUMBNAIL_EXTENSIONS,
     THUMBNAIL_MAX_EDGE,
@@ -357,7 +358,8 @@ def test_markdown_snapshot_keeps_structure_and_drops_markup() -> None:
 def test_env_snapshot_never_shows_values() -> None:
     assert mask_env_text("API_KEY=sk-secret") == "API_KEY=" + "•" * 6
     assert mask_env_text("EMPTY=") == "EMPTY="
-    assert mask_env_text("# comment = kept") == "# comment = kept"
+    assert mask_env_text("# comment = kept") == "# comment =" + "•" * 6
+    assert mask_env_text("# just a note") == "# just a note"
     lines = plain_snapshot_lines("A=1\nB=two\n\n", mask_values=True)
     assert [line.text for line in lines] == ["A=" + "•" * 6, "B=" + "•" * 6]
     assert render_thumbnail(b"TOKEN=abc123\n", ".env") is not None
@@ -572,7 +574,7 @@ def test_backfill_refreshes_an_outdated_row_from_an_identical_file(
 
 
 def test_min_ready_version_is_stricter_for_snapshot_formats() -> None:
-    assert min_ready_version_for(".MD") == MIN_READY_SNAPSHOT_VERSION
+    assert min_ready_version_for(".MD") == MIN_READY_TEXT_HEAD_VERSION
     assert min_ready_version_for(".xlsx") == MIN_READY_SNAPSHOT_VERSION
     assert min_ready_version_for(".png") == MIN_READY_GENERATOR_VERSION
     assert MIN_READY_SNAPSHOT_VERSION <= GENERATOR_VERSION
