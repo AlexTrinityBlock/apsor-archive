@@ -176,16 +176,19 @@ def test_rebuild_estimate_counts() -> None:
 @dataclass
 class _Services:
     file_search_top_k: int | None
+    memory_search_top_k: int | None = None
+    summary_search_top_k: int | None = None
 
 
-def test_search_limits_use_the_configured_file_top_k_everywhere() -> None:
+def test_search_limits_use_the_configured_top_k_of_every_kind() -> None:
     """Tools are always the latest: every conversation uses the configured top-k."""
     omitted = SearchKnowledgeArgs(query="harbour")
     explicit = SearchKnowledgeArgs(query="harbour", result_number=5)
-    services = cast(Any, _Services(file_search_top_k=30))
-    assert _search_limits(omitted, services) == (8, 30)
-    assert _search_limits(explicit, services) == (5, 5)
-    assert _search_limits(omitted, cast(Any, _Services(None))) == (8, 8)
+    services = cast(Any, _Services(30, 20, 12))
+    # (memory, file, summary)
+    assert _search_limits(omitted, services) == (20, 30, 12)
+    assert _search_limits(explicit, services) == (5, 5, 5)
+    assert _search_limits(omitted, cast(Any, _Services(None))) == (8, 8, 8)
     assert DEFAULT_SEARCH_RESULT_NUMBER == 8
 
 
@@ -378,7 +381,9 @@ def test_rebuild_rechunks_an_outdated_file(
 
     found = client.get("/api/v1/search", params={"query": "zephyrquill", "result_number": 3})
     assert found.status_code == 200
-    assert [hit["file_id"] for hit in found.json()["file_results"]] == [file_id]
+    file_hits = found.json()["file_results"]
+    assert file_hits and {hit["file_id"] for hit in file_hits} == {file_id}
+    assert "zephyrquill" in file_hits[0]["content"]
     read = client.get(f"/api/v1/files/{file_id}")
     assert read.status_code == 200
     assert read.json()["total_chunks"] == len(rows)
@@ -412,7 +417,8 @@ def test_staged_rows_are_invisible_and_cancel_cleans_them(
             params={"query": "stagedonlyword", "include_history": include_history},
         )
         assert hits.status_code == 200
-        assert hits.json()["file_results"] == []
+        # The staged row never surfaces, even with no similarity threshold.
+        assert all("stagedonlyword" not in hit["content"] for hit in hits.json()["file_results"])
     window = client.get(f"/api/v1/files/{file_id}/chunks", params={"chunk": 1})
     if window.status_code == 200:
         assert "stagedonlyword" not in window.text
@@ -468,9 +474,10 @@ def test_jobs_are_private_to_their_account(
     assert member.client.get("/api/v1/file-index/status").json()["files_outdated"] == 0
     hits = member.client.get("/api/v1/search", params={"query": "plums"}).json()
     assert len(hits["file_results"]) == 1
-    assert (
-        member.client.get("/api/v1/search", params={"query": "pears"}).json()["file_results"] == []
-    )
+    assert "plums" in hits["file_results"][0]["content"]
+    pears = member.client.get("/api/v1/search", params={"query": "pears"}).json()
+    # The member sees only their own file, never root's.
+    assert all("pears" not in hit["content"] for hit in pears["file_results"])
 
 
 class _AllowanceSpent:

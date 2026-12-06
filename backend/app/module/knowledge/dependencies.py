@@ -761,10 +761,11 @@ def build_story_memory_service(state: State, session: AsyncSession) -> StoryMemo
 
 
 # Process-wide budget of extra connections that concurrent search lanes may
-# hold at once. It is well below the engine's default pool overflow (10), and
-# a search that cannot reserve its lanes without waiting runs serially on its
+# hold at once: two searches of four lanes each (one per archive pool plus
+# history). It stays below the engine's default pool overflow (10), and a
+# search that cannot reserve its lanes without waiting runs serially on its
 # own session, so search bursts never wait on the pool for each other.
-SEARCH_LANE_CONNECTIONS = 4
+SEARCH_LANE_CONNECTIONS = 8
 
 
 def _search_lane_limiter(state: State) -> asyncio.Semaphore:

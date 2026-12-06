@@ -147,7 +147,6 @@ class ChunkRepositoryProtocol(Protocol):
         scan_limit: int,
         include_history: bool = False,
         source_kinds: Sequence[str] | None = None,
-        min_similarity: float = ...,
     ) -> list[VectorCandidate]: ...
 
     async def count_current(self) -> int: ...

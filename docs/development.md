@@ -192,7 +192,7 @@ the filename caption, stored original, path listing, and search result; its R2
 case exercises the adapter with a fake client and checks missing-object
 translation without network access.
 
-The latest migration is `a4c9e2f7b1d8`. The migrations after `agent_config` on
+The latest migration is `b8e1d4a6c2f9`. The migrations after `agent_config` on
 this branch are:
 
 - `f3c8d5a1b7e2` drops the turn-wide tool-result budget;
@@ -390,13 +390,17 @@ this branch are:
   `ix_chunk_user_current_kind_cover` index on `chunk` stays. The downgrade
   recreates an empty `chunk_ngram`; it does not rebuild the grams, so a
   downgraded release needs a re-index;
-- `a4c9e2f7b1d8` (current head, "fp16 unit embeddings"; it follows
+- `a4c9e2f7b1d8` ("fp16 unit embeddings"; it follows
   `f3a8c1e6b2d9`) makes `chunk.embedding` a pgvector `halfvec` holding the
   L2-normalized embedding rounded to fp16, converts existing rows with
   `l2_normalize(embedding)::halfvec`, and drops the `embedding_half` copy, the
   `trg_chunk_embedding_halfvec` trigger, and its functions. The downgrade
   restores a float32 `vector` column from the fp16 values plus the copy and
-  trigger.
+  trigger;
+- `b8e1d4a6c2f9` (current head, "memory and summary search top-k"; it follows
+  `a4c9e2f7b1d8`) adds `memory_search_top_k` and `summary_search_top_k` to
+  `file_index_config`, each with server default 30 and a 1 to 30 check
+  constraint. The downgrade drops both columns.
 
 Earlier, `e7a1c4b9d2f6` created the singleton `agent_config` table and seeded
 row `1`. The integration suite runs the migration chain on a disposable

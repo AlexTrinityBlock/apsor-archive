@@ -27,5 +27,15 @@ export interface FileIndexSettingsUpdateSchema {
      * @maximum 30
      */
   file_search_top_k: number;
+  /**
+     * @minimum 1
+     * @maximum 30
+     */
+  memory_search_top_k?: number;
   preset: FileIndexSettingsUpdateSchemaPreset;
+  /**
+     * @minimum 1
+     * @maximum 30
+     */
+  summary_search_top_k?: number;
 }

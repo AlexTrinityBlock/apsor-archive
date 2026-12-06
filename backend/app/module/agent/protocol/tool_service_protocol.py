@@ -54,6 +54,7 @@ class SearchToolServiceProtocol(Protocol):
         result_number: int,
         include_history: bool,
         file_result_number: int | None = None,
+        summary_result_number: int | None = None,
     ) -> SearchResponseSchema: ...
 
 
@@ -365,9 +366,12 @@ class AgentToolServices:
     trash: TrashToolServiceProtocol | None = None
     # The owner's library mover (archive-tools-v36), on this tool's session.
     mover: FileMoveToolServiceProtocol | None = None
-    # The archive's configured number of file passages per search
-    # (``file_index_config``); ``None`` falls back to the per-kind default.
+    # The archive's configured number of file passages, memories, and
+    # summaries per search (``file_index_config``); ``None`` falls back to the
+    # per-kind default.
     file_search_top_k: int | None = None
+    memory_search_top_k: int | None = None
+    summary_search_top_k: int | None = None
 
 
 class ToolServiceScopeProtocol(Protocol):

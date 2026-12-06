@@ -5430,7 +5430,7 @@
         "type": "object"
       },
       "EmbeddingBackfillStatusSchema": {
-        "description": "Root-only view of chunks still waiting for an embedding.\n\n``pending_chunks`` counts rows whose text is indexed (keyword search works)\nbut whose vector is still missing; the worker fills them in automatically.\n``worker_state`` is what the dedicated worker last published: ``running``,\n``idle``, ``paused`` (provider failure; resumes at ``resume_at``),\n``disabled`` (no embedding provider), or ``unknown`` (no report yet).\nOnly counts and stable codes appear here, never chunk text.",
+        "description": "Root-only view of chunks still waiting for an embedding.\n\n``pending_chunks`` counts rows whose text is stored but whose vector is\nstill missing (not searchable yet); the worker fills them in automatically.\n``worker_state`` is what the dedicated worker last published: ``running``,\n``idle``, ``paused`` (provider failure; resumes at ``resume_at``),\n``disabled`` (no embedding provider), or ``unknown`` (no report yet).\nOnly counts and stable codes appear here, never chunk text.",
         "properties": {
           "abandoned_chunks": {
             "title": "Abandoned Chunks",
@@ -6071,6 +6071,13 @@
             "title": "File Search Top K",
             "type": "integer"
           },
+          "memory_search_top_k": {
+            "default": 30,
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Memory Search Top K",
+            "type": "integer"
+          },
           "preset": {
             "enum": [
               "precise",
@@ -6080,6 +6087,13 @@
             ],
             "title": "Preset",
             "type": "string"
+          },
+          "summary_search_top_k": {
+            "default": 30,
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Summary Search Top K",
+            "type": "integer"
           }
         },
         "required": [
@@ -6094,7 +6108,7 @@
       },
       "FileIndexSettingsValuesSchema": {
         "additionalProperties": false,
-        "description": "One complete file index profile.\n\nRanges: tokens 64-2048 or characters 1000-20000 for ``chunk_size``;\n``chunk_overlap`` at most half of ``chunk_size``; ``file_search_top_k``\n1-30. A named preset must carry exactly its own values.",
+        "description": "One complete file index profile.\n\nRanges: tokens 64-2048 or characters 1000-20000 for ``chunk_size``;\n``chunk_overlap`` at most half of ``chunk_size``; ``file_search_top_k``,\n``memory_search_top_k``, and ``summary_search_top_k`` 1-30 (results of\neach kind a search keeps from the top of the RRF order). A named preset\nmust carry exactly its own chunk values and file top-k; the memory and\nsummary limits are independent of presets.",
         "properties": {
           "chunk_overlap": {
             "maximum": 10000.0,
@@ -6122,6 +6136,13 @@
             "title": "File Search Top K",
             "type": "integer"
           },
+          "memory_search_top_k": {
+            "default": 30,
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Memory Search Top K",
+            "type": "integer"
+          },
           "preset": {
             "enum": [
               "precise",
@@ -6131,6 +6152,13 @@
             ],
             "title": "Preset",
             "type": "string"
+          },
+          "summary_search_top_k": {
+            "default": 30,
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Summary Search Top K",
+            "type": "integer"
           }
         },
         "required": [
@@ -22768,7 +22796,7 @@
     },
     "/api/v1/search": {
       "get": {
-        "description": "Run BM25 and vector recall, then de-duplicate the merged candidates.",
+        "description": "Recall by vector, rerank the candidates with in-memory BM25, and fuse.",
         "operationId": "searchKnowledge",
         "parameters": [
           {

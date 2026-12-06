@@ -16,7 +16,6 @@ from app.module.knowledge.protocol.chunk_repository_protocol import (
     VectorCandidate,
 )
 from app.module.knowledge.repository.chunk_repository import (
-    MIN_VECTOR_SIMILARITY,
     ChunkRepository,
 )
 
@@ -32,7 +31,6 @@ class ReferenceChunkRepository(ChunkRepository):
         scan_limit: int,
         include_history: bool = False,
         source_kinds: Sequence[str] | None = None,
-        min_similarity: float = MIN_VECTOR_SIMILARITY,
     ) -> list[VectorCandidate]:
         """Cosine over every scanned row, in plain SQL."""
         if limit <= 0:
@@ -50,7 +48,7 @@ class ReferenceChunkRepository(ChunkRepository):
                 " FROM (SELECT id, source_kind, embedding FROM chunk"
                 f" WHERE user_id = :user_id AND embedding IS NOT NULL {kind_filter}"
                 f" {current_filter} ORDER BY id LIMIT :scan_limit) AS scan"
-                ") AS scored WHERE score > :floor AND score <> 'NaN'::float8"
+                ") AS scored WHERE score IS NOT NULL AND score <> 'NaN'::float8"
                 " ORDER BY score DESC, id LIMIT :limit"
             ),
             {
@@ -59,7 +57,6 @@ class ReferenceChunkRepository(ChunkRepository):
                 "user_id": self.user_id,
                 "kinds": list(source_kinds or ()),
                 "scan_limit": scan_limit,
-                "floor": min_similarity,
                 "limit": limit,
             },
         )

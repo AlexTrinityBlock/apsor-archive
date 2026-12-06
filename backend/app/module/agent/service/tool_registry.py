@@ -904,30 +904,37 @@ async def _dispatch(
 def _search_limits(
     args: SearchKnowledgeArgs,
     services: AgentToolServices,
-) -> tuple[int, int]:
-    """Return ``(per-kind limit, file limit)`` for one search_knowledge call.
+) -> tuple[int, int, int]:
+    """Return ``(memory, file, summary)`` limits for one search_knowledge call.
 
-    An explicit ``result_number`` applies to every kind. Omitted, files use
-    the archive's configured top-k; memories and summaries use 8.
+    An explicit ``result_number`` applies to every kind. Omitted, each kind
+    uses the archive's configured top-k (root, Settings → Search index), or
+    ``DEFAULT_SEARCH_RESULT_NUMBER`` without one.
     """
     if args.result_number is not None:
-        return args.result_number, args.result_number
-    file_limit = DEFAULT_SEARCH_RESULT_NUMBER
-    if services.file_search_top_k is not None:
-        file_limit = services.file_search_top_k
-    return DEFAULT_SEARCH_RESULT_NUMBER, file_limit
+        return args.result_number, args.result_number, args.result_number
+
+    def configured(value: int | None) -> int:
+        return DEFAULT_SEARCH_RESULT_NUMBER if value is None else value
+
+    return (
+        configured(services.memory_search_top_k),
+        configured(services.file_search_top_k),
+        configured(services.summary_search_top_k),
+    )
 
 
 async def _search_knowledge(
     args: SearchKnowledgeArgs,
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], None]:
-    result_number, file_result_number = _search_limits(args, services)
+    result_number, file_result_number, summary_result_number = _search_limits(args, services)
     result = await services.search_service.search(
         args.query,
         result_number=result_number,
         include_history=args.include_superseded,
         file_result_number=file_result_number,
+        summary_result_number=summary_result_number,
     )
     content: list[str] = [
         _empty(
