@@ -79,3 +79,71 @@ describe("step_failed frames", () => {
     expect(event?.type === "step_failed" && event.data.recovery).toBe("retry");
   });
 });
+
+describe("compaction frames", () => {
+  test("a start carries the turn's limits when the server sends them", () => {
+    const event = parseAgentStreamFrame(
+      frame("compaction_start", {
+        compaction_run_id: "run-a",
+        reason: "auto_context_threshold",
+        auto: true,
+        max_tool_steps: 4,
+        max_attempts: 2,
+        timeout_s: 300,
+      }),
+    );
+    expect(event).toEqual({
+      type: "compaction_start",
+      data: {
+        compaction_run_id: "run-a",
+        reason: "auto_context_threshold",
+        auto: true,
+        max_tool_steps: 4,
+        timeout_s: 300,
+      },
+    });
+    const older = parseAgentStreamFrame(
+      frame("compaction_start", { compaction_run_id: null, reason: "manual", auto: false }),
+    );
+    expect(older?.type === "compaction_start" && older.data.max_tool_steps).toBeNull();
+  });
+
+  test("progress is parsed, and an unknown phase is ignored", () => {
+    const event = parseAgentStreamFrame(
+      frame("compaction_progress", {
+        compaction_run_id: "run-a",
+        phase: "writing_note",
+        attempt: 2,
+        max_attempts: 2,
+        step: 1,
+        max_tool_steps: 4,
+        tools_offered: false,
+        remaining_s: 211,
+        retry_reason: "empty",
+        fallback: false,
+        fallback_reason: null,
+      }),
+    );
+    expect(event).toEqual({
+      type: "compaction_progress",
+      data: {
+        compaction_run_id: "run-a",
+        phase: "writing_note",
+        attempt: 2,
+        max_attempts: 2,
+        step: 1,
+        max_tool_steps: 4,
+        tools_offered: false,
+        remaining_s: 211,
+        retry_reason: "empty",
+        fallback: false,
+        fallback_reason: null,
+      },
+    });
+    expect(
+      parseAgentStreamFrame(
+        frame("compaction_progress", { compaction_run_id: "run-a", phase: "dreaming", attempt: 1 }),
+      ),
+    ).toBeNull();
+  });
+});

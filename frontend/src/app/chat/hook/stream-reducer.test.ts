@@ -366,7 +366,7 @@ describe("compaction turn in the live stream", () => {
       null,
     ]);
     expect(state.assistantText).toBe("The answer.");
-    expect(state.compactions).toEqual([
+    expect(state.compactions).toMatchObject([
       { runId: "run-a", auto: true, status: "done", fallbackReason: null, entryId: 9 },
     ]);
   });
@@ -427,7 +427,7 @@ describe("compaction turn in the live stream", () => {
       },
     };
     const state = [compactionStart, start, stoppedEnd].reduce(applyStreamEvent, seed);
-    expect(state.compactions?.[0]).toEqual({
+    expect(state.compactions?.[0]).toMatchObject({
       runId: "run-a",
       auto: true,
       status: "stopped",
@@ -538,7 +538,7 @@ describe("manual compaction stream", () => {
     expect(state.segments.every((segment) => segment.compactionRunId === "run-m")).toBe(
       true,
     );
-    expect(state.compactions).toEqual([
+    expect(state.compactions).toMatchObject([
       { runId: "run-m", auto: false, status: "done", fallbackReason: null, entryId: 33 },
     ]);
   });
@@ -561,7 +561,7 @@ describe("manual compaction stream", () => {
       },
     ]);
     expect(state.runId).toBeNull();
-    expect(state.compactions).toEqual([
+    expect(state.compactions).toMatchObject([
       {
         runId: null,
         auto: false,
@@ -570,5 +570,123 @@ describe("manual compaction stream", () => {
         entryId: 40,
       },
     ]);
+  });
+});
+
+describe("compaction progress", () => {
+  function progress(
+    runId: string,
+    phase: "working" | "writing_note" | "saving",
+    attempt: number,
+    step: number | null,
+    extra: Partial<{
+      retry_reason: string | null;
+      fallback: boolean;
+      fallback_reason: string | null;
+    }> = {},
+  ): AgentStreamEvent {
+    return {
+      type: "compaction_progress",
+      data: {
+        compaction_run_id: runId,
+        phase,
+        attempt,
+        max_attempts: 2,
+        step,
+        max_tool_steps: 4,
+        tools_offered: phase === "working",
+        remaining_s: 290,
+        retry_reason: extra.retry_reason ?? null,
+        fallback: extra.fallback ?? false,
+        fallback_reason: extra.fallback_reason ?? null,
+      },
+    };
+  }
+  const begin: AgentStreamEvent = {
+    type: "compaction_start",
+    data: { compaction_run_id: "run-p", reason: "auto_context_threshold", auto: true },
+  };
+
+  test("times the turn and keeps the newest progress", () => {
+    let state = createStreamView(1, "hi", [], null);
+    state = applyStreamEventAt(state, begin, 1_000);
+    expect(state.compactions?.[0]?.startedAt).toBe(1_000);
+    expect(state.compactions?.[0]?.progress).toBeNull();
+    state = applyStreamEventAt(state, progress("run-p", "working", 1, 1), 1_100);
+    state = applyStreamEventAt(state, start, 1_100);
+    state = applyStreamEventAt(state, toolStart("mem"), 1_200);
+    state = applyStreamEventAt(state, progress("run-p", "working", 1, 2), 1_300);
+    expect(state.compactions?.[0]?.progress).toEqual({
+      phase: "working",
+      attempt: 1,
+      maxAttempts: 2,
+      step: 2,
+      maxToolSteps: 4,
+      toolsOffered: true,
+      retryReason: null,
+      fallback: false,
+      fallbackReason: null,
+    });
+    state = applyStreamEventAt(
+      state,
+      progress("run-p", "saving", 2, null, { fallback: true, fallback_reason: "empty" }),
+      1_400,
+    );
+    expect(state.compactions?.[0]?.progress?.phase).toBe("saving");
+    expect(state.compactions?.[0]?.progress?.fallback).toBe(true);
+    state = applyStreamEventAt(
+      state,
+      {
+        type: "compaction_end",
+        data: {
+          compaction_run_id: "run-p",
+          entry_id: 9,
+          status: "fallback",
+          fallback_reason: "empty",
+        },
+      },
+      4_000,
+    );
+    expect(state.compactions?.[0]?.status).toBe("failed");
+    expect(state.compactions?.[0]?.endedAt).toBe(4_000);
+  });
+
+  test("progress for another or a settled turn changes nothing", () => {
+    const seed = createStreamView(1, "hi", [], null);
+    const started = applyStreamEventAt(seed, begin, 1_000);
+    const other = applyStreamEventAt(started, progress("run-x", "working", 1, 1), 1_100);
+    expect(other.compactions?.[0]?.progress).toBeNull();
+    const stopped = applyStreamEventAt(
+      started,
+      { type: "run_end", data: { run_id: 1, status: "cancelled" } },
+      2_000,
+    );
+    expect(stopped.compactions?.[0]).toMatchObject({ status: "stopped", endedAt: 2_000 });
+    const late = applyStreamEventAt(stopped, progress("run-p", "saving", 1, null), 2_100);
+    expect(late.compactions?.[0]?.progress).toBeNull();
+  });
+
+  test("progress is a structural event and clears a retry notice", () => {
+    expect(isDeltaEvent(progress("run-p", "working", 1, 1))).toBe(false);
+    const seed = createStreamView(1, "hi", [], null);
+    const retrying = play(seed, [
+      begin,
+      start,
+      {
+        type: "step_retry",
+        data: {
+          reason: "server_error",
+          kind: "reconnect",
+          retry: 1,
+          max_retries: 3,
+          delay_s: 1,
+          discarded: false,
+          provider: null,
+        },
+      },
+    ]);
+    expect(retrying.retrying).not.toBeNull();
+    const next = applyStreamEvent(retrying, progress("run-p", "writing_note", 2, 1));
+    expect(next.retrying ?? null).toBeNull();
   });
 });
