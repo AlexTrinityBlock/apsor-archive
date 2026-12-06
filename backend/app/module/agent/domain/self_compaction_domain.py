@@ -2,9 +2,13 @@
 
 When the estimated context passes the trigger (``compaction_trigger_percent``
 of the compaction threshold), the system appends one ``pi.compaction-request``
-entry shaped like a user message. The main agent answers it with its own model
-and may use its tools for a bounded number of steps (save its own memory, write
-a notes file, search the conversation history). Its final text reply is the
+entry shaped like a user message: a plain, second-person ask in the same
+element-wrapped shape as the other system-authored messages, so the turn reads
+as part of the conversation. Stored requests replay exactly as stored; only
+new requests use the current wording (``SELF_COMPACTION_PROMPT_VERSION``).
+The main agent answers it with its own model and may use its tools for a
+bounded number of steps (save its own memory, write a notes file, search the
+conversation history). Its final text reply, an ordinary assistant reply, is the
 handoff note, stored exactly like a model-written summary: a display summary
 in the ``pi.compaction`` boundary and, when longer than the display target, the
 full summary in linked ``pi.full-summary`` parts (``summary_parts_domain``).
@@ -52,8 +56,11 @@ from app.module.agent.domain.compaction_summary_domain import (
 )
 from app.module.agent.domain.xml_domain import attributes, clip, xml_text
 
-# Recorded in ``data.summary_prompt_version`` of an agent-written compaction.
-SELF_COMPACTION_PROMPT_VERSION = "self-compaction-v1"
+# Recorded in ``data.prompt_version`` of a compaction request and
+# ``data.summary_prompt_version`` of an agent-written compaction. v2 phrases
+# the request as an ordinary conversational turn with the same instructions;
+# stored v1 requests replay exactly as stored.
+SELF_COMPACTION_PROMPT_VERSION = "self-compaction-v2"
 # Every entry of one compaction turn carries this key with the same value.
 COMPACTION_RUN_KEY = "compaction_run_id"
 # ``data.compaction_status`` of the boundary that ends a compaction turn.
@@ -106,36 +113,35 @@ MEMORY_TOOL = "save_memory"
 NOTE_TOOL = "text_edit"
 
 _REQUEST_TEXT = (
-    "The conversation context is nearly full. This message is from the system, "
-    "not from the person. Before the conversation continues, write yourself a "
-    "handoff note. After it, everything before this point leaves your context: "
-    "you will see only your handoff note, a log of the person's requests, and "
-    "their latest request verbatim (both copied by the system). Anything you "
-    "leave out is forgotten; a forgotten result is redone and a forgotten "
-    "source can no longer be cited or reopened.\n"
+    "Before we go on: {opening}, so please pause here and write yourself a "
+    "handoff note. (This message comes from the system, not from the person.) "
+    "Once the note is written, everything before this point leaves your "
+    "context, and you carry on with only your note, a log of the person's "
+    "requests, and their latest request verbatim (the system copies both). "
+    "Anything you leave out is forgotten: a forgotten result has to be redone, "
+    "and a forgotten source can no longer be cited or reopened.\n"
     "\n"
     "{pending}"
-    "Before writing, you may use your tools for at most {tool_steps} steps to "
-    "keep what matters beyond the note. Prefer two of them: save a durable fact "
-    'or result to your own memory (save_memory with subject "agent"), and look '
-    "up exact entry ids in the conversation history (history_message) so the "
-    "note can point to them. Update a file (text_edit) only when the work "
+    "You may first use your tools for at most {tool_steps} steps to keep what "
+    "matters beyond the note. Two uses are best: save a durable "
+    'fact or result to your own memory (save_memory with subject "agent"), and '
+    "look up exact entry ids in the conversation history (history_message) so "
+    "the note can point to them. Update a file (text_edit) only when the work "
     "already lives in the person's files, such as a document you are writing "
     "for them; never create a new file in the archive just for this handoff. "
-    "Do not start new work on the person's task, and do not save to the "
-    "person's own memories. Then reply with the handoff note as plain text, "
-    "without tool calls. That reply is the note.\n"
+    "Don't start new work on the person's task, and don't save to the person's "
+    "own memories. Then reply with the handoff note as plain text, without tool "
+    "calls: that reply is the note.\n"
     "\n"
-    "The note may point to where details live instead of copying them: one of "
-    "your own memories by its id, a message of this conversation as "
-    "[history:<entry_id>] (any earlier message can be reopened with "
-    "history_message by its entry number, including the parts of an earlier "
-    "full summary), or a file of the person's that you have been updating, by "
-    "its path.\n"
+    "In the note you can point to where details live instead of copying them: "
+    "one of your own memories by its id, a message of this conversation as "
+    "[history:<entry_id>] (history_message reopens any earlier message by its "
+    "entry number, including the parts of an earlier full summary), or a file "
+    "of the person's that you have been updating, by its path.\n"
     "\n"
-    "Write exactly these six sections, in this order, each starting with its "
-    "heading line written exactly as shown (in English, whatever language the "
-    'rest is in). Under a heading with nothing to record, write "- none".\n'
+    "Please write exactly these six sections, in this order, each starting with "
+    "its heading line written exactly as shown (in English, whatever language "
+    'the rest is in). Under a heading with nothing to record, write "- none".\n'
     "\n"
     "## Goal and completion criteria\n"
     "Each task the person is still pursuing, one bullet per task, newest last: "
@@ -175,17 +181,17 @@ _REQUEST_TEXT = (
     "each naming the tool, query, or source to use next. If every task is done, "
     "say what the person was last offered or asked.\n"
     "\n"
-    "Rules: carry over everything in the earlier compaction summary at the start "
-    "of this context into the matching section unless a newer result supersedes "
-    "it; then keep the newer one, and keep the sources of what you carry over. "
-    "Do not copy the person's requests word for word (they are carried "
-    "separately), but do state the goal and completion criteria they set. Do "
-    "not add advice, greetings, or anything the conversation does not support. "
-    "Prefer terse notes over prose. Write in the language the person mostly "
-    "writes in; keep ids, names, numbers, and quotes exactly as they appear. "
-    "Output only the handoff note.\n"
+    "As you write: carry over everything in the earlier compaction summary at "
+    "the start of this context, if there is one, into the matching section "
+    "unless a newer result supersedes it; then keep the newer one, and keep the "
+    "sources of what you carry over. Don't copy the person's requests word for "
+    "word (they are carried separately), but do state the goal and completion "
+    "criteria they set. Don't add advice, greetings, or anything the "
+    "conversation does not support. Prefer terse notes over prose. Write in the "
+    "language the person mostly writes in; keep ids, names, numbers, and quotes "
+    "exactly as they appear. Output only the handoff note.\n"
     "\n"
-    "Length: you will see a display version of about {display_chars} "
+    "On length: you will see a display version of about {display_chars} "
     "characters. Do your best to fit everything within {display_chars} "
     "characters, with Goal and completion criteria, Decisions and constraints, "
     "Open questions, and Next steps complete. Use as much of that target as the "
@@ -198,8 +204,22 @@ _REQUEST_TEXT = (
     "{max_chars} characters: the whole note must fit in one reply of "
     "{max_tokens} tokens, and a note cut off at that limit is lost."
 )
+# Why the note is asked for now: the first clause of the request. A reason
+# without its own wording (the threshold) says the context is nearly full.
+_OPENINGS = {
+    "manual": "the person asked to compact the conversation now",
+    "output_limit": (
+        "your last step ran out of output room, so the conversation has to be "
+        "compacted now (details below)"
+    ),
+    "provider_context_overflow": (
+        "your last step did not fit the model's context, so the conversation "
+        "has to be compacted now (details below)"
+    ),
+}
+_DEFAULT_OPENING = "this conversation has nearly filled your context"
 _PENDING_TURN = (
-    "Do not answer the person's latest message now. After the handoff it "
+    "Please don't answer the person's latest message yet. After the handoff it "
     "follows your note again, whole and unchanged with everything attached to "
     "it, and you will answer it then.\n"
     "\n"
@@ -213,9 +233,9 @@ _THINKING_TEXT = (
     "thinking it all through again."
 )
 _RETRY_TEXT = (
-    "Your previous reply was not a usable handoff note ({reason}). Reply now with "
-    "the handoff note itself, as plain text without tool calls, in the six "
-    "sections described above."
+    "Your previous reply was not a usable handoff note ({reason}). Please reply "
+    "now with the handoff note itself, as plain text without tool calls, in "
+    "the six sections described above."
 )
 _RETRY_REASONS = {
     FALLBACK_EMPTY: "it was empty or too short",
@@ -242,12 +262,18 @@ def render_compaction_request(
     max_tokens: int,
     tool_steps: int = SELF_COMPACTION_MAX_TOOL_STEPS,
     pending_user_turn: bool,
+    reason: str = "auto_context_threshold",
     attempt: int = 1,
     unfinished_reasoning: str | None = None,
     provider_notice: str | None = None,
 ) -> str:
     """Return the provider text of one compaction request (strict XML).
 
+    The request reads as one ordinary turn of the conversation in the same
+    shape as every other system-authored user message (one element with a
+    plain second-person body), and its first sentence says why the note is
+    asked for now (``reason``: the threshold, a manual compaction, or a step
+    that did not fit).
     ``pending_user_turn`` says that the person's latest message has not been
     answered yet; the agent is told to leave it for after the handoff.
     ``max_tokens`` is the output budget of the reply that holds the note.
@@ -258,7 +284,8 @@ def render_compaction_request(
     error that made the context not fit; the agent reads it as it is.
     """
     body = (
-        _REQUEST_TEXT.replace("{pending}", _PENDING_TURN if pending_user_turn else "")
+        _REQUEST_TEXT.replace("{opening}", _OPENINGS.get(reason, _DEFAULT_OPENING))
+        .replace("{pending}", _PENDING_TURN if pending_user_turn else "")
         .replace("{tool_steps}", str(tool_steps))
         .replace("{display_chars}", str(display_chars))
         .replace("{max_chars}", str(max_chars))

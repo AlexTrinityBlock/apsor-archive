@@ -29,6 +29,7 @@ from app.module.agent.domain.agent_domain import (
     TranscriptEntry,
 )
 from app.module.agent.domain.compaction_domain import build_compaction_draft
+from app.module.agent.domain.context_domain import build_context
 from app.module.agent.domain.self_compaction_domain import (
     SELF_COMPACTION_MAX_TOOL_STEPS,
     compaction_note_budget,
@@ -150,7 +151,8 @@ def test_the_trigger_asks_the_agent_and_the_turn_continues_in_the_same_run(
     # context and with its own model.
     last_user = [m for m in fake.requests[0].messages if m.get("role") == "user"][-1]
     assert str(last_user["content"]).startswith("<compaction_request")
-    assert "Do not answer the person's latest message now" in first
+    assert "Please don't answer the person's latest message yet" in first
+    assert "Before we go on: this conversation has nearly filled your context" in first
     # Then it answers on the compacted context: the note, not the old turns.
     assert "copperkettle receipt dated 2021-06-03" in second
     assert "Answer 1." not in second
@@ -457,7 +459,9 @@ def test_manual_compaction_is_the_same_turn_without_a_pending_request(
     assert entry["data"]["summary_source"] == "agent"
     prompt = _request_text(fake.requests[0])
     assert "<compaction_request" in prompt
-    assert "Do not answer the person's latest message now" not in prompt
+    assert "the person asked to compact the conversation now" in prompt
+    assert "nearly filled your context" not in prompt
+    assert "don't answer the person's latest message yet" not in prompt
     # The run that carried it completed; a new message works normally.
     client.app.state.agent_chat_generator = FakeChatGenerator.from_texts("Hello again.")
     assert _send(client, conversation_id, "Hi.")["answer"] == "Hello again."
@@ -533,9 +537,79 @@ def test_the_request_names_notes_memories_and_history_ids() -> None:
     assert "never create a new file in the archive just for this handoff" in prompt
     assert prompt.index("save_memory") < prompt.index("text_edit")
     assert "whole and unchanged" in prompt
+    assert "Please don't answer the person's latest message yet" in prompt
     assert "attempt" in render_compaction_retry("empty")
     assert not is_usable_handoff("   ok   ")
     assert is_usable_handoff("A handoff with enough words to use.")
+
+
+_SAME_FOR_EVERY_REASON = (
+    "(This message comes from the system, not from the person.)",
+    "a log of the person's requests, and their latest request verbatim",
+    "a forgotten source can no longer be cited or reopened",
+    "at most 4 steps",
+    'save_memory with subject "agent"',
+    "history_message",
+    "never create a new file in the archive just for this handoff",
+    "Don't start new work on the person's task",
+    "don't save to the person's own memories",
+    "without tool calls: that reply is the note",
+    "## Goal and completion criteria\n",
+    "## Next steps\n",
+    "Output only the handoff note.",
+    "Never write more than 40000 characters",
+    "one reply of 33192 tokens",
+)
+
+
+@pytest.mark.parametrize(
+    ("reason", "opening"),
+    [
+        ("auto_context_threshold", "this conversation has nearly filled your context"),
+        ("manual", "the person asked to compact the conversation now"),
+        ("output_limit", "your last step ran out of output room"),
+        ("provider_context_overflow", "your last step did not fit the model's context"),
+        ("something_new", "this conversation has nearly filled your context"),
+    ],
+)
+def test_the_request_reads_as_a_turn_and_keeps_every_instruction(reason: str, opening: str) -> None:
+    prompt = render_compaction_request(
+        display_chars=10_000,
+        max_chars=40_000,
+        max_tokens=33_192,
+        pending_user_turn=True,
+        reason=reason,
+    )
+    body = prompt.split(">", 1)[1]
+    # One ordinary conversational ask: why now, then what to do.
+    assert body.startswith(f"Before we go on: {opening}")
+    assert "so please pause here and write yourself a handoff note." in body
+    # The old spec-sheet labels are gone; the instructions are not.
+    assert "Rules:" not in body and "\nLength:" not in body
+    for needle in _SAME_FOR_EVERY_REASON:
+        assert needle in prompt, needle
+    assert prompt.endswith("</compaction_request>")
+
+
+def test_a_stored_request_replays_exactly_as_stored() -> None:
+    """Append-only: an old request is never re-rendered with new wording."""
+    stored_v1 = (
+        '<compaction_request attempt="1" tool_steps_max="4">The conversation '
+        "context is nearly full. This message is from the system, not from the "
+        "person. Before the conversation continues, write yourself a handoff "
+        "note.</compaction_request>"
+    )
+    entries = [
+        TranscriptEntry(id=1, kind=KIND_USER, messages=({"role": "user", "content": "q"},)),
+        TranscriptEntry(
+            id=2,
+            kind=KIND_COMPACTION_REQUEST,
+            messages=({"role": "user", "content": stored_v1},),
+            data={"compaction_run_id": "run", "prompt_version": "self-compaction-v1"},
+        ),
+    ]
+    context = build_context(entries)
+    assert context.messages[-1] == {"role": "user", "content": stored_v1}
 
 
 def test_counts_and_turn_membership_read_the_run_key() -> None:
@@ -850,7 +924,9 @@ def test_retry_after_a_manual_compaction_retries_the_failed_message(
     assert retry.json()["answer"] == "Second answer."
     # The note knew the message was still waiting, and the message was
     # carried past the boundary whole, once.
-    assert "Do not answer the person's latest message now" in _request_text(compactor.requests[0])
+    assert "Please don't answer the person's latest message yet" in _request_text(
+        compactor.requests[0]
+    )
     seen = _request_text(answerer.requests[0])
     assert seen.count("Second ask.") == 1
     assert seen.index("</compaction>") < seen.index("Second ask.")
@@ -864,7 +940,9 @@ def test_a_manual_compaction_of_an_answered_message_carries_nothing(client: Test
     fake = FakeChatGenerator.from_texts(HANDOFF)
     client.app.state.agent_chat_generator = fake
     assert client.post(f"{CONVERSATIONS}/{conversation_id}/compact").status_code == 200
-    assert "Do not answer the person's latest message now" not in _request_text(fake.requests[0])
+    assert "Please don't answer the person's latest message yet" not in _request_text(
+        fake.requests[0]
+    )
     entries = _entries(client, conversation_id)
     assert not [entry for entry in entries if entry["data"].get("carried_from_entry_id")]
 
@@ -1021,3 +1099,118 @@ def test_progress_and_budget_helpers() -> None:
     assert handoff_failure("stop", HANDOFF) is None
     assert handoff_failure("refusal", HANDOFF) == "refusal"
     assert handoff_failure("stop", "ok") == "empty"
+
+
+# --- live progress over the stream ------------------------------------------------------
+
+
+def _stream_message(
+    client: TestClient, conversation_id: int, content: str
+) -> list[tuple[str, dict[str, Any]]]:
+    response = client.post(
+        f"{CONVERSATIONS}/{conversation_id}/messages",
+        json={"content": content},
+        headers={"Accept": "text/event-stream"},
+    )
+    assert response.status_code == 200, response.text
+    return _sse_events(response.text)
+
+
+def _compaction_slice(
+    events: list[tuple[str, dict[str, Any]]],
+) -> list[tuple[str, dict[str, Any]]]:
+    names = [name for name, _ in events]
+    return events[names.index("compaction_start") : names.index("compaction_end") + 1]
+
+
+def test_an_auto_compaction_streams_its_progress_note_and_tool_steps(
+    client: TestClient,
+) -> None:
+    conversation_id = _long_history(client, room=True)
+    client.app.state.agent_chat_generator = FakeChatGenerator(
+        [
+            tool_call_result(
+                "save_memory",
+                {"content": "Copperkettle receipt is in file 9.", "subject": "agent"},
+                call_id="call_mem",
+                reasoning="Keep where the receipt is.",
+            ),
+            text_result(HANDOFF),
+            text_result("Done."),
+        ]
+    )
+    events = _stream_message(client, conversation_id, "Keep going.")
+    turn = _compaction_slice(events)
+    names = [name for name, _ in turn]
+    start = turn[0][1]
+    assert start["auto"] is True
+    assert start["max_tool_steps"] == SELF_COMPACTION_MAX_TOOL_STEPS
+    assert start["max_attempts"] == 2
+    assert start["timeout_s"] > 0
+    assert start["estimated_tokens"] >= start["trigger_tokens"] > 0
+    progress = [data for name, data in turn if name == "compaction_progress"]
+    assert [(item["phase"], item["attempt"], item["step"]) for item in progress] == [
+        ("working", 1, 1),
+        ("working", 1, 2),
+        ("saving", 1, None),
+    ]
+    assert all(item["compaction_run_id"] == start["compaction_run_id"] for item in progress)
+    assert progress[0]["tools_offered"] is True
+    assert progress[0]["retry_reason"] is None
+    assert progress[-1]["fallback"] is False
+    assert progress[-1]["fallback_reason"] is None
+    # Each step announces itself before its own message starts: the thinking,
+    # the tool step, then the note streamed as text deltas.
+    first_step = names.index("compaction_progress")
+    assert names[first_step + 1] == "message_start"
+    assert names.index("reasoning_delta") < names.index("tool_start")
+    assert names.index("tool_start") < names.index("tool_end")
+    note_step = [index for index, name in enumerate(names) if name == "compaction_progress"][1]
+    assert names.index("tool_end") < note_step
+    note = "".join(data["delta"] for name, data in turn[note_step:] if name == "message_delta")
+    assert note == HANDOFF
+    assert names[-2:] == ["compaction_progress", "compaction_end"]
+    assert turn[-1][1]["status"] == "agent_summary"
+    # The person's answer streams after the boundary, in the same run.
+    after = events[events.index(turn[-1]) + 1 :]
+    assert "".join(data["delta"] for name, data in after if name == "message_delta") == "Done."
+    assert after[-1][0] == "run_end"
+
+
+def test_a_retried_and_fallen_back_compaction_says_so_while_it_streams(
+    client: TestClient,
+) -> None:
+    conversation_id = _long_history(client)
+    client.app.state.agent_chat_generator = FakeChatGenerator(
+        [text_result(""), text_result("  "), text_result("Continued.")]
+    )
+    turn = _compaction_slice(_stream_message(client, conversation_id, "Next."))
+    progress = [data for name, data in turn if name == "compaction_progress"]
+    # Past the threshold no tools are offered: every step must write the note.
+    assert [(item["phase"], item["attempt"], item["step"]) for item in progress] == [
+        ("writing_note", 1, 1),
+        ("writing_note", 2, 1),
+        ("saving", 2, None),
+    ]
+    assert progress[0]["tools_offered"] is False
+    assert progress[1]["retry_reason"] == "empty"
+    assert progress[-1]["fallback"] is True
+    assert progress[-1]["fallback_reason"] == "empty"
+    end = turn[-1][1]
+    assert (end["status"], end["fallback_reason"]) == ("fallback", "empty")
+
+
+def test_a_manual_compaction_streams_the_same_progress(client: TestClient) -> None:
+    conversation_id = _conversation(client, "Find the copperkettle receipt.", "Thanks.")
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts(HANDOFF)
+    response = client.post(
+        f"{CONVERSATIONS}/{conversation_id}/compact",
+        headers={"Accept": "text/event-stream"},
+    )
+    assert response.status_code == 200, response.text
+    turn = _compaction_slice(_sse_events(response.text))
+    assert turn[0][1]["auto"] is False
+    phases = [data["phase"] for name, data in turn if name == "compaction_progress"]
+    assert phases[0] in {"working", "writing_note"}
+    assert phases[-1] == "saving"
+    assert "".join(data["delta"] for name, data in turn if name == "message_delta") == HANDOFF

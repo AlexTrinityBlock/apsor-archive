@@ -655,7 +655,16 @@ never persisted. A completion's reasoning is stored in the assistant entry
 messages. `tool_start` and `tool_end` include `parallel`, `batch_size`,
 and `parallel_index` for the current batch. `approval_required` carries the
 approval id, tool-call id, safe preview, and requested time; the stream then
-ends with `run_end {status: "waiting"}`. SSE headers disable proxy buffering
+ends with `run_end {status: "waiting"}`. A compaction turn (automatic or
+manual) streams its steps with the same events between `compaction_start`
+(`compaction_run_id`, `reason`, `auto`, `max_attempts`, `max_tool_steps`,
+`timeout_s`, `estimated_tokens`, `trigger_tokens`) and `compaction_end`
+(`compaction_run_id`, `entry_id`, `status`, `fallback_reason`); a
+transport-only `compaction_progress` (`compaction_run_id`, `phase`:
+`working`, `writing_note`, or `saving`, `attempt`, `max_attempts`, `step`,
+`max_tool_steps`, `tools_offered`, `remaining_s`, `retry_reason`, `fallback`,
+`fallback_reason`) precedes each step's `message_start` and the boundary
+write, and is never stored. SSE headers disable proxy buffering
 (`Cache-Control: no-cache, no-transform`, `X-Accel-Buffering: no`) and
 Starlette's GZip middleware excludes `text/event-stream`.
 
@@ -894,7 +903,9 @@ agent's own compaction turn; no separate summariser model is called
 (`domain/self_compaction_domain.py`). When the active transcript passes
 `compaction_trigger_percent` (default 80) of `compaction_threshold_tokens`
 before a provider step, the run appends a `pi.compaction-request` entry, a
-user-role message from the system (`self-compaction-v1`): the six fixed
+user-role message from the system (`self-compaction-v2`, phrased as an
+ordinary conversational turn that opens with why the note is asked for now;
+stored `self-compaction-v1` requests replay unchanged): the six fixed
 headings with their citation rules, the display target, the full-summary
 ceiling and the output budget it must fit, and the tools to prefer
 (`save_memory` with `subject="agent"` and `history_message` for exact entry

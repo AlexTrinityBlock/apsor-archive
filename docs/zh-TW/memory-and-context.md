@@ -130,9 +130,11 @@
 
 壓縮由主代理人在自己的模型上親自完成，絕不使用另一個摘要模型（`backend/app/module/agent/domain/self_compaction_domain.py`，`AgentService._self_compaction`）。在供應商步驟之前，當估算超過觸發點時，執行會：
 
-1. 附加一筆 `pi.compaction-request` 條目，這是系統撰寫、使用者角色的訊息，說明上下文快滿了，代理人應該替自己寫一份交接筆記。如果使用者的訊息正在等待，會告訴代理人先不要回答。
+1. 附加一筆 `pi.compaction-request` 條目，這是系統撰寫、使用者角色的訊息，讀起來就像對話中一個普通的回合。它與代理人看到的其他系統撰寫訊息形狀相同（一個 `<compaction_request>` 元素包著一段平實的第二人稱內文），開頭先說明為什麼現在要寫筆記：「Before we go on: this conversation has nearly filled your context, so please pause here and write yourself a handoff note.」手動壓縮會說是使用者要求的，復原則會說上一步放不下。它會說明這則訊息來自系統、不是來自使用者；如果使用者的訊息正在等待，會請代理人先不要回答。
 2. 讓代理人最多使用四個步驟的工具（`SELF_COMPACTION_MAX_TOOL_STEPS`），例如以 `save_memory` 與 `subject="agent"` 保存持久的事實、以 `history_message` 找出確切的條目編號，或用 `text_edit` 處理已存在於使用者檔案中的工作。超過上限後不再提供工具。
-3. 將代理人最後的純文字回覆當作筆記。
+3. 將代理人最後的純文字回覆（一則普通的助理回覆）當作筆記。
+
+這段措辭是一個請求修訂版（`self-compaction-v2`，記錄在請求的 `data.prompt_version` 與邊界的 `data.summary_prompt_version`）。它只改變說法，從不改變指示，而且只有在它之後寫入的請求才會使用：依照只附加規則，已儲存的請求會完全照儲存時的樣子重播。
 
 筆記有六個固定的英文標題：Goal and completion criteria、Decisions and constraints、Progress and results（每個結果結尾附上確切的引用標籤，例如 `[file:12#3]`、`[memory:7]`、`[history:88]`）、Dead ends、Open questions 與 Next steps。代理人以顯示大小為目標（預設 15,000 字元，最多為觸發點的四分之一）；較長的筆記會完整保存在相連的 `pi.full-summary` 部分中，而顯示版本保留四個受保護的區段，以及放得下的前幾項結果。
 
@@ -168,6 +170,44 @@
 - **手動壓縮。** `POST /api/v1/agent/conversations/{id}/compact` 執行相同的回合（串流，或在 80 秒內以 JSON 回傳）。
 - **清除。** `.../clear` 附加一個 `pi.reset` 邊界。兩種邊界都保留完整的對話紀錄。
 - **分岔（Fork）** 將截至選定位置的條目複製到新的對話。
+
+### 4.6 看著壓縮進行
+
+壓縮可能要花一些時間：模型要讀一份快滿的上下文，可能會思考、可能會使用工具，
+然後寫出最多 15,000 個字元的筆記。對話會透過與使用者訊息相同的串流即時顯示整個回合，
+所以畫面永遠不會看起來像是卡住了。
+
+串流在 `compaction_start` 與 `compaction_end` 之間承載這個回合。其中每個步驟都像一般
+回覆一樣串流（`message_start`、`reasoning_delta`、`message_delta`、`tool_start`、
+`tool_end`、`message_end`），另外還有一個只用於傳輸的事件說明回合進行到哪裡。這些都不會被儲存。
+
+| 事件 | 欄位 |
+| --- | --- |
+| `compaction_start` | `compaction_run_id`、`reason`、`auto`，以及回合的上限：`max_attempts`（2）、`max_tool_steps`（4）、`timeout_s`（300）、`estimated_tokens`、`trigger_tokens` |
+| `compaction_progress` | `compaction_run_id`、`phase`、`attempt`、`max_attempts`、`step`（在該次嘗試中從 1 起算，儲存時為 `null`）、`max_tool_steps`、`tools_offered`、`remaining_s`、`retry_reason`（上一次嘗試為何無法使用，出現在第二次嘗試的第一步）、`fallback`、`fallback_reason` |
+| `compaction_end` | `compaction_run_id`、`entry_id`、`status`（`agent_summary`、`fallback`、`stopped` 或 `ended`）、`fallback_reason` |
+
+`compaction_progress` 會在每個步驟的 `message_start` 之前送出，並在寫入邊界之前再送一次。
+它的 `phase` 是 `working`（仍可使用工具，或直接寫筆記的步驟）、`writing_note`（不提供工具、
+必須寫出筆記的步驟），或 `saving`（正在寫入邊界：筆記，或在 `fallback` 為 true 時由程式建立的
+備援內容）。只由程式建立的邊界（沒有可用的模型，或沒有新內容）只會送出 `compaction_start`
+與 `compaction_end`，且回合 id 為 null。較舊的用戶端會忽略這個事件。
+
+在對話中，這個回合是回覆裡的一張卡片，採用與已儲存壓縮相同的安靜邊界樣式：
+
+- **進行中**時卡片是展開的。標題為「正在摘要這段對話…」並附上小小的脈動點，狀態列說明代理人
+  正在做什麼（閱讀對話、思考、存記憶、回顧對話、寫交接筆記、儲存筆記）、提供工具時相對於
+  上限的步驟（「第 2 步，共 4 步」）、重新要求筆記時的嘗試次數（「第 2 次嘗試，共 2 次」）、
+  筆記已寫了多少字元，以及經過的時間。下方依序是以一般工具步驟卡片呈現的步驟、以一般思考
+  面板呈現的目前思考，以及正在串流的筆記本身；筆記放在可捲動的框中，會帶著即時游標跟隨到
+  結尾，除非讀者在框中往上捲。
+- **完成**時卡片會收合成一般的壓縮卡片（「已摘要這段對話」，附上步驟數與耗時），回覆接著在
+  下方繼續。讀者自己展開或收合過卡片時，會保留該選擇，串流結束、由已儲存的卡片接手後也一樣。
+- **備援**會顯示「這段對話沒能摘要完成」與「已改用備案」徽章，說明沿用先前的摘要與最近的
+  回合，以及原因（例如「原因：時間不夠了」）。**停止**會顯示「已停止摘要」並說明沒有任何
+  變更。在寫入邊界前就結束的回合也會以同樣方式說明。
+
+讀者要求減少動態效果時，脈動點與游標會停止閃動；筆記框會直接跳到結尾，而不是平滑捲動。
 
 ## 5. 先前上下文的歷史與檢索
 

@@ -1329,10 +1329,13 @@ compaction turn appends a `pi.compaction` boundary:
   next compaction, so a boundary near the trigger never starts one compaction
   after another, and on a small context the display summary is scaled down to
   a quarter of the trigger.
-- The chat shows the whole compaction turn as one collapsed card: running,
-  done ("Tidied up the earlier conversation", with the steps, memories saved,
-  notes written, and turns folded), fell back (with the reason), stopped
-  (nothing changed), or ended before finishing. Expanded, it
+- The chat shows the whole compaction turn as one card. While it runs the
+  card is open and live ("Summarizing the conversation…"): what the agent is
+  doing, the step against its budget, the elapsed time, its tool steps and
+  thinking, and the handoff note streaming as it is written. It then closes
+  into the collapsed card: done ("Summarized the conversation", with the
+  steps, memories saved, notes written, and turns folded), fell back (with the
+  reason), stopped (nothing changed), or ended before finishing. Expanded, it
   shows the handoff note with its full version, the steps the assistant took
   (the usual tool step cards), the request it received, and the exact text
   sent to the model. Older compactions without a compaction turn keep their
@@ -1340,9 +1343,12 @@ compaction turn appends a `pi.compaction` boundary:
   wrote the summary.
 
 A stored compaction's `<summary>` is the assistant's own handoff note. The
-request (`self-compaction-v1`) tells it that the context is nearly full, that
-the message comes from the system, and, when a person's message is waiting,
-not to answer it yet. It may use its tools for at most 4 steps, preferring to
+request (`self-compaction-v2`) reads as an ordinary turn of the conversation:
+it opens with why the note is asked for now (the context is nearly full, the
+person asked to compact, or the last step did not fit), says the message
+comes from the system, and, when a person's message is waiting, asks it not
+to answer that message yet. Stored requests of the earlier wording
+(`self-compaction-v1`) replay exactly as stored. It may use its tools for at most 4 steps, preferring to
 save its own memory (`save_memory` with `subject="agent"`) and to look up exact
 entry ids in the conversation history (`history_message`). It updates a file
 (`text_edit`) only when the work already lives in the person's files, such as
