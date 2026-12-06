@@ -1,15 +1,14 @@
 """The optimised hybrid search returns exactly what the original path returned.
 
 The oracle is ``ReferenceChunkRepository``, the pre-optimisation cosine query
-kept verbatim, driven serially. The optimised path uses the pgvector halfvec
-shortlist and concurrent lanes on extra ``user_session`` scopes; both paths
+kept verbatim, driven serially. The optimised path uses the production recall
+statement and concurrent lanes on extra ``user_session`` scopes; both paths
 share the in-memory BM25 rerank. Results must match bit for bit: same ids, order,
 scores, and content. Cross-account tests prove that concurrent lanes stay
 inside their own owner's RLS context.
 """
 
 import asyncio
-import json
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -19,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.database.session import Database
 from app.infrastructure.embedding.hashing_embedder import HashingEmbedder
+from app.module.knowledge.domain.vector_recall_domain import half_literal, to_unit_half
 from app.module.knowledge.protocol.chunk_lane_protocol import ChunkLanesProtocol
 from app.module.knowledge.protocol.chunk_repository_protocol import ChunkRepositoryProtocol
 from app.module.knowledge.repository.chunk_lane_repository import ChunkRepositoryLanes
@@ -102,7 +102,7 @@ def _seed_history(owner_engine: Engine, user_id: int, prefix: str, dimension: in
                     "INSERT INTO chunk (user_id, source_kind, source_id, chunk_index, content, "
                     "char_count, token_count, embedding, embedding_model, is_current, "
                     "created_at, updated_at) VALUES (:user_id, 'history', :source_id, 1, "
-                    ":content, :chars, :tokens, CAST(:embedding AS vector), 'hash', true, "
+                    ":content, :chars, :tokens, CAST(:embedding AS halfvec), 'hash', true, "
                     "now(), now())"
                 ),
                 {
@@ -111,64 +111,35 @@ def _seed_history(owner_engine: Engine, user_id: int, prefix: str, dimension: in
                     "content": content,
                     "chars": len(content),
                     "tokens": count_terms(content),
-                    "embedding": json.dumps(embedder._embed_one(content)),
+                    "embedding": half_literal(to_unit_half(embedder._embed_one(content))),
                 },
             )
 
 
-def _scale_embedding(connection: Any, chunk_id: int, factor: float) -> None:
-    connection.execute(
-        text(
-            "UPDATE chunk SET embedding = (SELECT array_agg(value::float8 * :factor "
-            "ORDER BY ordinal)::vector FROM unnest(embedding::real[]) WITH ORDINALITY "
-            "AS element(value, ordinal)) WHERE id = :id"
-        ),
-        {"id": chunk_id, "factor": factor},
-    )
-
-
 def _add_awkward_vectors(owner_engine: Engine, user_id: int) -> None:
-    """Rows the halfvec prefilter must scale, skip, or leave to the exact pass."""
+    """Rows both paths must skip: another dimension and an all-zero vector."""
     with owner_engine.begin() as connection:
         ids = [
             int(row)
             for row in connection.execute(
                 text(
                     "SELECT id FROM chunk WHERE user_id = :user_id AND source_kind = 'file' "
-                    "AND is_current ORDER BY id LIMIT 5"
+                    "AND is_current ORDER BY id LIMIT 2"
                 ),
                 {"user_id": user_id},
             ).scalars()
         ]
-        # Below the safe norm range: no copy, scored exactly.
-        _scale_embedding(connection, ids[0], 1e-35)
-        # Another dimension and an all-zero vector are skipped by both paths.
         connection.execute(
-            text("UPDATE chunk SET embedding = '[0.5, 0.5]'::vector WHERE id = :id"),
-            {"id": ids[1]},
+            text("UPDATE chunk SET embedding = '[0.5, 0.5]'::halfvec WHERE id = :id"),
+            {"id": ids[0]},
         )
         connection.execute(
             text(
-                "UPDATE chunk SET embedding = (SELECT array_agg(0::float8)::vector FROM "
+                "UPDATE chunk SET embedding = (SELECT array_agg(0::real)::halfvec FROM "
                 "unnest(embedding::real[])) WHERE id = :id"
             ),
-            {"id": ids[2]},
+            {"id": ids[1]},
         )
-        # A large norm, scaled into range, so it still gets a copy.
-        _scale_embedding(connection, ids[3], 1e4)
-        # Above the safe norm range: no copy, scored exactly.
-        _scale_embedding(connection, ids[4], 1e6)
-        missing = connection.execute(
-            text("SELECT id, embedding_half IS NULL FROM chunk WHERE id = ANY(:ids) ORDER BY id"),
-            {"ids": ids},
-        ).all()
-    assert dict(missing) == {
-        ids[0]: True,
-        ids[1]: False,
-        ids[2]: True,
-        ids[3]: False,
-        ids[4]: True,
-    }
 
 
 def _service(
@@ -207,9 +178,7 @@ async def _reference_search(
         service = _service(
             state, session, user_id, ReferenceChunkRepository(session, user_id), None
         )
-        response = await service.search(
-            query[0], result_number=query[1], include_history=query[2]
-        )
+        response = await service.search(query[0], result_number=query[1], include_history=query[2])
         return _payload(response)
 
 
@@ -223,9 +192,7 @@ async def _optimised_search(
     lanes = ChunkRepositoryLanes(database, user_id=user_id, role="user", limiter=limiter)
     async with database.user_session(user_id, "user") as session:
         service = _service(state, session, user_id, ChunkRepository(session, user_id), lanes)
-        response = await service.search(
-            query[0], result_number=query[1], include_history=query[2]
-        )
+        response = await service.search(query[0], result_number=query[1], include_history=query[2])
         return _payload(response)
 
 

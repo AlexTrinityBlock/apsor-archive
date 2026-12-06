@@ -66,7 +66,7 @@ Apsor Archive 是为家庭或小型团队打造的私人记忆之家。你放入
 | 层次 | 选择 |
 |---|---|
 | API | Python 3.13、FastAPI、SQLAlchemy 2 async、Alembic、psycopg 3 |
-| 存储 | PostgreSQL 17 搭配 pgvector（`vector`/`halfvec` 嵌入，不使用近似索引），并以 `pg_trgm` 进行路径模糊搜索；原始字节位于 RustFS（默认）、Cloudflare R2、任何 S3 兼容存储桶或本地磁盘 |
+| 存储 | PostgreSQL 17 搭配 pgvector（fp16 `halfvec` 嵌入，不使用近似索引），并以 `pg_trgm` 进行路径模糊搜索；原始字节位于 RustFS（默认）、Cloudflare R2、任何 S3 兼容存储桶或本地磁盘 |
 | 缓存 | Valkey／兼容 Redis，附内存内回退 |
 | 队列提示 | RabbitMQ（`apsor.ingest`），可选 |
 | 检索 | 精确的 pgvector 余弦召回（本地嵌入模型或 OpenAI 兼容的嵌入 API）、对 CJK 双字组与拉丁单词做内存中 BM25、RRF |

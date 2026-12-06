@@ -179,7 +179,7 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
 文字、已存储原始文件、路径列表和搜索结果；其 R2 用例使用假客户端
 演练适配器，并在无网络访问的情况下检查缺失对象的转换。
 
-最新的迁移是 `f3a8c1e6b2d9`。此分支上
+最新的迁移是 `a4c9e2f7b1d8`。此分支上
 `agent_config` 之后的迁移是：
 
 - `f3c8d5a1b7e2` 删除轮次范围的工具结果预算；
@@ -322,9 +322,9 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
   `recall`，并按对话冻结的伙伴，给每条过去的助手回复盖上
   `data.speaker = {ref, name}`。
 - `d2a6f4c8b1e3` 创建 pgvector 扩展，把 `chunk.embedding` 从 JSONB
-  转为 pgvector `vector`（不是 float32 向量的值会变为 NULL 并重新嵌入），移除
+  转为 pgvector `vector`（不是 float32 向量的值会变为 NULL 并重新嵌入）、移除
   `embedding_packed` float32 副本，并新增由触发器维护、向量召回会先扫描的
-  `chunk.embedding_half` halfvec 副本。
+  `chunk.embedding_half` halfvec 副本（之后由 `a4c9e2f7b1d8` 移除）。
 - `c3f7a9d2e5b8`（“单一上下文上限”；它接在 `e6b2d9f4a8c1` 之后，
   `d2a6f4c8b1e3` 与它之间的修订位于 `backend/alembic/versions/`）让压缩阈值
   成为唯一的上下文上限。它删除 `agent_config.context_window_tokens`、
@@ -346,7 +346,8 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
   `base_file_id`（任务排入时该路径上的当前文件，路径空着时为 NULL；没有外键）和
   `base_known`（默认 `false`，因此较旧的任务不受检查）。降级会删除该表和这两个
   列，恢复自动执行的行为；
-- `f3a8c1e6b2d9`（当前 head，“删除 chunk_ngram”；它接在 `e7c2a9d4f1b6` 之后）删除存储的 BM25 倒排表 `chunk_ngram`，连同其索引、RLS 策略和外键，因为检索现在以向量优先，BM25 改在内存中对余弦候选计算。`chunk` 上的 `ix_chunk_user_current_kind_cover` 索引保留。降级会重建一张空的 `chunk_ngram`，不会重建 gram，因此降级后的版本需要重新索引。
+- `f3a8c1e6b2d9`（“删除 chunk_ngram”；它接在 `e7c2a9d4f1b6` 之后）删除存储的 BM25 倒排表 `chunk_ngram`，连同其索引、RLS 策略和外键，因为检索现在以向量优先，BM25 改在内存中对余弦候选计算。`chunk` 上的 `ix_chunk_user_current_kind_cover` 索引保留。降级会重建一张空的 `chunk_ngram`，不会重建 gram，因此降级后的版本需要重新索引；
+- `a4c9e2f7b1d8`（当前 head，“fp16 单位嵌入”；它接在 `f3a8c1e6b2d9` 之后）把 `chunk.embedding` 改为 pgvector `halfvec`，存放经 L2 归一化并舍入为 fp16 的嵌入，以 `l2_normalize(embedding)::halfvec` 转换既有的行，并移除 `embedding_half` 副本、`trg_chunk_embedding_halfvec` 触发器及其函数。降级会依 fp16 的值加上该副本与触发器，还原 float32 的 `vector` 列。
 
 更早的时候，`e7a1c4b9d2f6` 创建了单例 `agent_config` 表并预置了
 第 `1` 行。集成测试套件在一次性 PostgreSQL 数据库上运行迁移链，
