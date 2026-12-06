@@ -8,9 +8,11 @@
 # verified by SHA-256; they are never part of the repository.
 # docker-compose.embedding-a8m.yml builds Dockerfile.a8m instead;
 # docker-compose.embedding-external.yml turns this service off.
+FROM ghcr.io/astral-sh/uv:0.13.1@sha256:4a1f3666816dafadd20ceb71eac9a7d56d7ef30279f7d64048519ab901ada336 AS uv
+
 FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS deps
 
-COPY --from=ghcr.io/astral-sh/uv:0.13.1@sha256:4a1f3666816dafadd20ceb71eac9a7d56d7ef30279f7d64048519ab901ada336 /uv /bin/uv
+COPY --from=uv /uv /bin/uv
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -21,14 +23,16 @@ ENV UV_COMPILE_BYTECODE=1 \
 
 WORKDIR /src
 COPY blink/pyproject.toml blink/uv.lock ./
-RUN uv sync --frozen --no-dev
+RUN uv sync --locked --no-dev
 
 FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 ARG MODEL_REPO=minishlab/blink-multilingual-64M
 ARG MODEL_REVISION=be0565fc0d7792f1c12ebcb8f6a3dcf399b95a86
 
-RUN useradd --system --uid 10002 --home-dir /nonexistent embedding
+# The app runs from the uv-built venv; the base image's pip is not shipped.
+RUN python -m pip uninstall --yes --quiet pip \
+    && useradd --system --uid 10002 --home-dir /nonexistent embedding
 COPY --from=deps /opt/venv /opt/venv
 
 # The three files StaticModel.from_pretrained reads from a local directory.

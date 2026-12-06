@@ -26,10 +26,8 @@ MODEL = StaticModel.from_pretrained(
 
 def encode(texts: list[str]) -> tuple[list[list[float]], int]:
     vectors = MODEL.encode(texts)
-    # Informational usage only: the model's own tokenizer counts the tokens.
-    # It plays no part in the vectors.
-    tokens = sum(
-        len(item.ids)
-        for item in MODEL.tokenizer.encode_batch_fast(texts, add_special_tokens=False)
-    )
+    # Usage counts the token ids that encode uses (model2vec's public
+    # tokenize: unknown tokens dropped, truncated to max_length). It plays no
+    # part in the vectors.
+    tokens = sum(len(ids) for ids in MODEL.tokenize(texts))
     return vectors.tolist(), tokens

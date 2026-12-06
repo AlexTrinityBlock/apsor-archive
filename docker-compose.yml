@@ -200,6 +200,8 @@ services:
   embedding:
     build:
       context: ./docker/embedding
+    # model2vec 0.12.1 measured: about 540 MiB resident, about 790 MiB peak at
+    # startup (640m is OOM-killed while loading). Recheck after an upgrade.
     mem_limit: 1g
     expose:
       - "8000"
