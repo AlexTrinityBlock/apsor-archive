@@ -5,6 +5,7 @@ import base64
 import hashlib
 import logging
 import stat
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -28,10 +29,30 @@ from app.infrastructure.security.secret_cipher import (
     derive_passphrase_key,
     load_or_create_salt,
 )
-from app.secret_rotation import SecretKeyMismatchError, rotate_stored_secrets
+from app.secret_rotation import (
+    SECRET_KEY_LOCK_KEY,
+    SecretKeyLockTimeoutError,
+    SecretKeyMismatchError,
+    rotate_stored_secrets,
+    secret_key_lock,
+)
 from tests.conftest import UserClient, app_client
 
 PASSPHRASE = "a long family passphrase for the archive"
+PROVIDER_TABLES = (
+    "chat_provider_config",
+    "embedding_provider_config",
+    "web_search_provider_config",
+    "web_fetch_provider_config",
+)
+# The statements docs/security.md gives for a salt that is lost for good.
+LOST_SALT_CLEAR_STATEMENTS = (
+    *(
+        f"UPDATE {table} SET api_key_ciphertext = NULL, api_key_hint = NULL"
+        for table in PROVIDER_TABLES
+    ),
+    "UPDATE mcp_server SET headers_encrypted = NULL, key_hint = NULL",
+)
 
 
 def _with_secret(settings: Settings, value: str | None) -> Settings:
@@ -352,11 +373,102 @@ def test_lost_salt_stops_every_start_until_the_salt_is_restored(
     assert "any of the 3 stored secret(s)" in message
     assert provider_token not in message
     assert PASSPHRASE not in message
+    assert "docs/security.md#provider-key-encryption" in message
 
     salt_path.write_bytes(original_salt)
     with app_client(configured) as test_client:
         assert test_client.app.state.secret_cipher.decrypt(provider_token) == "sk-saved"
     assert snapshot() == before
+
+    # The salt is lost for good: the documented way out clears every stored
+    # key, after which a start with a new salt succeeds.
+    salt_path.unlink()
+    with owner_engine.begin() as connection:
+        for statement in LOST_SALT_CLEAR_STATEMENTS:
+            connection.execute(text(statement))
+    with app_client(configured) as test_client:
+        cipher = test_client.app.state.secret_cipher
+        assert cipher.decrypt(cipher.encrypt("sk-new")) == "sk-new"
+    assert salt_path.is_file()
+    assert salt_path.read_bytes() != original_salt
+    with owner_engine.connect() as connection:
+        for table in PROVIDER_TABLES:
+            assert (
+                connection.execute(
+                    text(  # nosec B608 - fixed test table names
+                        f"SELECT count(*) FROM {table} WHERE api_key_ciphertext IS NOT NULL "
+                        "OR api_key_hint IS NOT NULL"
+                    )
+                ).scalar_one()
+                == 0
+            )
+
+
+def test_concurrent_starts_both_stop_on_a_lost_salt(
+    settings: Settings,
+    owner_engine: Engine,
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    member = user_client_factory()
+    configured = _with_secret(settings, PASSPHRASE)
+    original = SecretCipher.from_settings(configured)
+    _insert_legacy_rows(
+        owner_engine,
+        owner_id=member.user_id,
+        provider_token=original.encrypt("sk-saved"),
+        mcp_token=original.encrypt("{}"),
+        stranger_token=original.encrypt("{}"),
+    )
+    salt_path = configured.data_dir / SALT_FILE_NAME
+    salt_path.unlink()
+    barrier = threading.Barrier(2)
+    outcomes: list[BaseException | None] = [None, None]
+
+    def start(index: int) -> None:
+        async def run() -> None:
+            database = Database(configured.database_url)
+            try:
+                state = type("State", (), {"db": database})()
+                barrier.wait()
+                await bootstrap.open_secret_cipher(state, configured)  # type: ignore[arg-type]
+            finally:
+                await database.dispose()
+
+        try:
+            asyncio.run(run())
+        except BaseException as exc:
+            outcomes[index] = exc
+
+    threads = [threading.Thread(target=start, args=(index,)) for index in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=120)
+
+    assert all(isinstance(outcome, SecretKeyMismatchError) for outcome in outcomes), outcomes
+    assert not salt_path.exists()
+    assert [path for path in configured.data_dir.iterdir() if SALT_FILE_NAME in path.name] == []
+
+
+def test_secret_key_lock_wait_is_bounded(settings: Settings, owner_engine: Engine) -> None:
+    async def wait_for_lock() -> None:
+        database = Database(settings.database_url)
+        try:
+            async with secret_key_lock(database, timeout_seconds=1):
+                pass
+        finally:
+            await database.dispose()
+
+    with owner_engine.connect() as holder:
+        holder.execute(text("SELECT pg_advisory_lock(:key)"), {"key": SECRET_KEY_LOCK_KEY})
+        try:
+            with pytest.raises(SecretKeyLockTimeoutError, match="Timed out after 1s"):
+                asyncio.run(wait_for_lock())
+        finally:
+            holder.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": SECRET_KEY_LOCK_KEY})
+            holder.commit()
+
+    asyncio.run(wait_for_lock())
 
 
 def test_rotation_failure_logs_only_the_exception_type(

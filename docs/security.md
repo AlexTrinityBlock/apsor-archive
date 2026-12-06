@@ -244,8 +244,9 @@ any. If at least one secret is stored and none of them decrypts under any key,
 the salt is lost: the start removes the salt file it just wrote and stops with
 an error that names the passphrase and the salt file. Because the new salt is
 removed, every restart (Compose restarts the services) stops the same way
-until the original `data/.secret_key_salt` is restored or the passphrase is
-corrected. The API and the worker take this decision one at a time, so neither
+until the original `data/.secret_key_salt` is restored, the passphrase is
+corrected, or the stored keys are cleared (see "If the salt is lost for good"
+below). The API and the worker take this decision one at a time, so neither
 keeps running on a salt the other removed. If some secrets decrypt and others
 do not (for example rows saved under an earlier `APSOR_SECRET_KEY`), the start
 continues: the legacy rows are rotated, the others are left untouched, and only
@@ -266,5 +267,33 @@ key-file paths have no legacy key and never rotate.
 Rotation is one-way: to roll back to an earlier release, restore the database
 dump taken before the upgrade or re-enter the provider keys. Database dumps
 taken before the upgrade still hold the legacy unsalted ciphertexts; retire
-them once the upgrade is settled, or change the passphrase (and re-enter the
-keys) if it may have leaked.
+them once the upgrade is settled, or change the passphrase (clearing and
+re-entering the keys as below) if it may have leaked.
+
+### If the salt is lost for good
+
+The salt stop holds back the whole archive, not only the AI features. When the
+original `data/.secret_key_salt` cannot be restored, abandon the stored keys
+instead: they cannot be decrypted without it. The same steps apply when you
+change the passphrase on purpose, since a new passphrase cannot decrypt the old
+keys either.
+
+1. Stop the services that use the key, leaving the database running:
+   `docker compose stop api worker`.
+2. Clear every stored key as the database owner login (`apsor` in the
+   shipped Compose file), which bypasses row-level security:
+
+   ```bash
+   docker compose exec -T db psql -U apsor -d apsor_archive <<'SQL'
+   UPDATE chat_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE embedding_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_search_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_fetch_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE mcp_server SET headers_encrypted = NULL, key_hint = NULL;
+   SQL
+   ```
+
+3. Start normally (`docker compose up -d`). With no stored keys left, the start
+   writes a new salt and continues.
+4. Root re-enters the provider and endpoint keys in Settings, and each account
+   re-enters the headers of its MCP servers.

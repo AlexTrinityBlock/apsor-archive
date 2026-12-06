@@ -190,7 +190,8 @@ canvas。UI 从不使用
 存储的机密。若至少存储了一个机密，且没有任何一个能用任何密钥解密，就说明 salt
 已丢失：该次启动会删除自己刚写入的 salt 文件，并以指出口令与 salt 文件的错误
 停止。由于新的 salt 已被删除，每次重启（Compose 会自动重启服务）都会以同样
-方式停止，直到恢复原来的 `data/.secret_key_salt` 或更正口令为止。API 与 worker
+方式停止，直到恢复原来的 `data/.secret_key_salt`、更正口令，或清除已存储的密钥为止
+（见下方“若 salt 永久丢失”）。API 与 worker
 会依次做出这个判断，因此两者都不会在对方已删除的 salt 上继续运行。若部分机密
 可以解密、部分不行（例如以较早的 `APSOR_SECRET_KEY` 保存的行），启动会继续：
 旧密钥的行会被轮换，其余保持不动，只以 ERROR 记录其数量；请重新输入那些密钥。
@@ -206,4 +207,29 @@ canvas。UI 从不使用
 
 轮换是单向的：若要回退到较早的版本，请恢复升级前获取的数据库转储，或重新输入
 提供商密钥。升级前获取的数据库转储仍保存旧的无 salt 密文；升级稳定后请淘汰
-它们，若口令可能泄露，请更换口令（并重新输入密钥）。
+它们，若口令可能泄露，请更换口令（并按下方步骤清除后重新输入密钥）。
+
+### 若 salt 永久丢失
+
+salt 停止会挡下整个档案库，而不只是 AI 功能。无法恢复原来的
+`data/.secret_key_salt` 时，请改为放弃已存储的密钥：没有它就无法解密这些
+密钥。有意更换口令时也适用相同步骤，因为新的口令同样无法解密旧密钥。
+
+1. 停止使用密钥的服务，让数据库继续运行：`docker compose stop api worker`。
+2. 以数据库所有者登录（随附的 Compose 文件中为 `apsor`）清除每个已存储的
+   密钥，该登录会绕过行级安全：
+
+   ```bash
+   docker compose exec -T db psql -U apsor -d apsor_archive <<'SQL'
+   UPDATE chat_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE embedding_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_search_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_fetch_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE mcp_server SET headers_encrypted = NULL, key_hint = NULL;
+   SQL
+   ```
+
+3. 正常启动（`docker compose up -d`）。没有已存储的密钥后，启动会写入新的
+   salt 并继续。
+4. root 在设置中重新输入提供商与端点密钥，各账户重新输入自己 MCP 服务器的
+   标头。

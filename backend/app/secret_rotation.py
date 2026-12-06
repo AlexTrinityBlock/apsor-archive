@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select, text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
@@ -53,6 +54,10 @@ logger = logging.getLogger(__name__)
 # A fixed 64-bit key for the session-level advisory lock around building the
 # cipher and rotating ("APSRKEY1" in ASCII).
 SECRET_KEY_LOCK_KEY = 0x415053524B455931
+SECRET_KEY_LOCK_TIMEOUT_SECONDS = 60
+# PostgreSQL's lock_not_available, raised when lock_timeout expires.
+_LOCK_NOT_AVAILABLE = "55P03"
+LOST_SALT_DOC = "docs/security.md#provider-key-encryption"
 
 _IdColumn = InstrumentedAttribute[int]
 _ValueColumn = InstrumentedAttribute[str | None]
@@ -61,6 +66,10 @@ _Visitor = Callable[[AsyncSession, _IdColumn, _ValueColumn], Awaitable[None]]
 
 class SecretKeyMismatchError(RuntimeError):
     """A new salt file cannot decrypt any stored secret; startup must stop."""
+
+
+class SecretKeyLockTimeoutError(RuntimeError):
+    """Another start held the secret-key lock too long; startup must stop."""
 
 
 @dataclass
@@ -74,20 +83,36 @@ class RotationReport:
 
 
 @asynccontextmanager
-async def secret_key_lock(database: Database) -> AsyncIterator[None]:
-    """Serialize salt creation and rotation between the API and the worker."""
-    async with database.engine.connect() as connection:
+async def secret_key_lock(
+    database: Database,
+    *,
+    timeout_seconds: int = SECRET_KEY_LOCK_TIMEOUT_SECONDS,
+) -> AsyncIterator[None]:
+    """Serialize salt creation and rotation between the API and the worker.
+
+    A transaction-level advisory lock on a connection of its own: the wait is
+    bounded by ``lock_timeout`` and the lock is released when the transaction
+    ends, whether the body returns or raises. A timeout stops the start with
+    :class:`SecretKeyLockTimeoutError`.
+    """
+    async with database.engine.connect() as connection, connection.begin():
         await connection.execute(
-            text("SELECT pg_advisory_lock(:key)"), {"key": SECRET_KEY_LOCK_KEY}
+            text("SELECT set_config('lock_timeout', :timeout, true)"),
+            {"timeout": f"{int(timeout_seconds)}s"},
         )
-        await connection.commit()
         try:
-            yield
-        finally:
             await connection.execute(
-                text("SELECT pg_advisory_unlock(:key)"), {"key": SECRET_KEY_LOCK_KEY}
+                text("SELECT pg_advisory_xact_lock(:key)"), {"key": SECRET_KEY_LOCK_KEY}
             )
-            await connection.commit()
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) != _LOCK_NOT_AVAILABLE:
+                raise
+            raise SecretKeyLockTimeoutError(
+                f"Timed out after {int(timeout_seconds)}s waiting for the secret-key "
+                "startup lock, which another API or worker start still holds. Check "
+                "that process, then restart."
+            ) from None
+        yield
 
 
 async def rotate_stored_secrets(database: Database, cipher: SecretCipher) -> RotationReport:
@@ -114,7 +139,8 @@ async def rotate_stored_secrets(database: Database, cipher: SecretCipher) -> Rot
             f"APSOR_SECRET_KEY cannot decrypt any of the {report.undecryptable} stored "
             "secret(s) with a newly created data/.secret_key_salt, which was removed "
             "again. Restore the original data/.secret_key_salt or check the "
-            "passphrase, then restart."
+            "passphrase, then restart. If the salt is lost for good, clear the "
+            f"stored keys and re-enter them; see {LOST_SALT_DOC}."
         )
 
     if report.legacy:

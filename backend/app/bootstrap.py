@@ -85,11 +85,7 @@ async def open_process_state(state: State, settings: Settings) -> None:
     state.progress_bus = build_progress_bus(settings.cache_url)
     state.storage = build_file_storage(settings)
     await _initialize_root_account(state, settings)
-    # The API and the worker build the cipher (which may create the key or
-    # salt file) and judge the stored secrets one at a time.
-    async with secret_key_lock(state.db):
-        cipher = SecretCipher.from_settings(settings)
-        await _rotate_legacy_secrets(state, cipher)
+    cipher = await open_secret_cipher(state, settings)
     notice_service = ProviderErrorNoticeService(state.db.session_factory)
     runtime = AiRuntime(
         builder=ProviderFactory(settings),
@@ -115,6 +111,19 @@ async def _initialize_root_account(state: State, settings: Settings) -> None:
         await auto_initialize_root(state.db, settings)
     except Exception:
         logger.exception("root auto-initialization failed; the web setup form stays available")
+
+
+async def open_secret_cipher(state: State, settings: Settings) -> SecretCipher:
+    """Build the cipher and rotate legacy secrets under the secret-key lock.
+
+    The API and the worker build the cipher (which may create the key or salt
+    file) and judge the stored secrets one at a time, so neither runs on a
+    salt the other removed.
+    """
+    async with secret_key_lock(state.db):
+        cipher = SecretCipher.from_settings(settings)
+        await _rotate_legacy_secrets(state, cipher)
+    return cipher
 
 
 async def _rotate_legacy_secrets(state: State, cipher: SecretCipher) -> None:

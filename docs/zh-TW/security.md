@@ -191,8 +191,8 @@ canvas。UI 永遠不會使用
 先清點已儲存的祕密。若至少儲存了一個祕密，且沒有任何一個能以任何金鑰解密，
 就代表 salt 已遺失：該次啟動會移除自己剛寫入的 salt 檔案，並以指出通關密語與
 salt 檔案的錯誤停止。由於新的 salt 已被移除，每次重新啟動（Compose 會自動
-重新啟動服務）都會以同樣方式停止，直到還原原本的 `data/.secret_key_salt`
-或更正通關密語為止。API 與 worker 會依序做出這個判斷，因此兩者都不會在對方
+重新啟動服務）都會以同樣方式停止，直到還原原本的 `data/.secret_key_salt`、
+更正通關密語，或清除已儲存的金鑰為止（見下方「若 salt 永久遺失」）。API 與 worker 會依序做出這個判斷，因此兩者都不會在對方
 已移除的 salt 上繼續執行。若部分祕密可以解密、部分不行（例如以較早的
 `APSOR_SECRET_KEY` 儲存的資料列），啟動會繼續：舊金鑰的資料列會被輪替，其餘
 保持不動，只以 ERROR 記錄其數量；請重新輸入那些金鑰。
@@ -209,4 +209,29 @@ salt 檔案的錯誤停止。由於新的 salt 已被移除，每次重新啟動
 
 輪替是單向的：若要回退到較早的版本，請還原升級前取得的資料庫傾印，或重新
 輸入供應商金鑰。升級前取得的資料庫傾印仍保存舊的無 salt 密文；升級穩定後
-請汰除它們，若通關密語可能外洩，請更換通關密語（並重新輸入金鑰）。
+請汰除它們，若通關密語可能外洩，請更換通關密語（並依下方步驟清除後重新輸入金鑰）。
+
+### 若 salt 永久遺失
+
+salt 停止會擋下整個典藏，而不只是 AI 功能。無法還原原本的
+`data/.secret_key_salt` 時，請改為放棄已儲存的金鑰：沒有它就無法解密這些
+金鑰。刻意更換通關密語時也適用相同步驟，因為新的通關密語同樣無法解密舊金鑰。
+
+1. 停止使用金鑰的服務，讓資料庫繼續執行：`docker compose stop api worker`。
+2. 以資料庫擁有者登入（隨附的 Compose 檔案中為 `apsor`）清除每個已儲存的
+   金鑰，此登入會略過資料列層級安全性：
+
+   ```bash
+   docker compose exec -T db psql -U apsor -d apsor_archive <<'SQL'
+   UPDATE chat_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE embedding_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_search_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_fetch_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE mcp_server SET headers_encrypted = NULL, key_hint = NULL;
+   SQL
+   ```
+
+3. 正常啟動（`docker compose up -d`）。沒有已儲存的金鑰後，啟動會寫入新的
+   salt 並繼續。
+4. root 在設定中重新輸入供應商與端點金鑰，各帳號重新輸入自己 MCP 伺服器的
+   標頭。
