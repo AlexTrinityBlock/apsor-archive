@@ -432,13 +432,8 @@ class McpAgentService:
                 raise McpToolOffError()
             if permission == "ask" and not approved:
                 raise McpConfirmationRequiredError()
-            errors = argument_errors(tool.input_schema, arguments)
-            if errors:
-                raise McpInvalidArgumentsError(
-                    "The arguments do not match the tool's input schema: " + "; ".join(errors),
-                    schema_json=canonical_json(tool.input_schema),
-                )
-            return _CallPlan(
+            input_schema = dict(tool.input_schema)
+            plan = _CallPlan(
                 server_id=server.id,
                 slug=server.slug,
                 server_name=server.display_name,
@@ -451,6 +446,15 @@ class McpAgentService:
                 stale=_is_stale(server),
                 approved_hash=tool.approved_hash,
             )
+        # Checked after the store closes, so no transaction stays open while the
+        # (bounded) schema check runs.
+        errors = argument_errors(input_schema, arguments)
+        if errors:
+            raise McpInvalidArgumentsError(
+                "The arguments do not match the tool's input schema: " + "; ".join(errors),
+                schema_json=canonical_json(input_schema),
+            )
+        return plan
 
     async def _refresh(self, plan: _CallPlan, endpoint: McpEndpoint) -> None:
         """List the tools again; refuse the call if this tool changed or vanished."""

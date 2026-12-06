@@ -164,7 +164,42 @@
   reserved addresses, also inside a mapped, NAT64, 6to4, or Teredo address,
   stay blocked even then. Tool definitions are hashed,
   and a changed tool is hidden from the model until the owner approves it
-  again. Results are wrapped as untrusted third-party data, binary content is
+  again. Tool arguments are checked against the approved input schema with
+  the official `jsonschema` validator, in the dialect the schema declares
+  (Draft 2020-12 by default). Its reference registry has no retrieval
+  function, so a `$ref` resolves only inside the schema and a schema can never
+  make the archive fetch a URL; a schema that is invalid or refers outside
+  itself refuses the call. Regex keywords (`pattern`, `patternProperties`, and
+  `unevaluatedProperties`, which depends on them) and `format` are not
+  enforced: Python's regular expressions have no time limit, so a pattern from
+  an untrusted server could backtrack for minutes and stall the archive for
+  every account. `additionalProperties` is judged against `properties` only
+  when the schema has no `patternProperties`; beside them it is not judged,
+  because the patterns that decide which keys they admit never run. The check
+  itself is bounded too: arguments holding an array of more than 100 items are
+  not checked, and a check that would spend more than a fixed work budget is
+  abandoned. The budget charges every keyword evaluated, every subschema or
+  name a keyword lists, every item or key a keyword applies a subschema to,
+  every JSON pointer segment or whole-schema search a `$ref` needs, and every
+  error found, plus the size of the values `enum` and `const` compare, of the
+  arrays `uniqueItems` compares, and of the values an error is about; at most
+  eight problems are phrased, each naming one property. The schema's own
+  validity check against its meta-schema runs once per schema and process,
+  and its verdict is cached. A schema of more than 400 JSON values or with an
+  array of more than 300 items skips that meta-schema check, because the
+  check is not metered, but its arguments are still checked within the
+  budget; if such a schema has keyword values that cannot be evaluated, its
+  arguments go to the server unchecked rather than being refused, but a
+  malformed keyword that jsonschema can still evaluate may reject arguments.
+  Arguments with a number too large to compare are also left to the server.
+  The slowest schemas and arguments we found within the size limits take
+  about 0.1 s and a few megabytes on a schema's first check, most of it the
+  meta-schema check, and about 0.03 s once that verdict is cached or skipped
+  (medians; single runs on a heavily loaded host reached 0.25 s). Skipped
+  arguments go to the server unchecked, the server still judges its own
+  arguments, and the skip is logged with counts only. The check runs after
+  the database transaction that loaded the tool has closed.
+  Results are wrapped as untrusted third-party data, binary content is
   dropped, links are never fetched, and server instructions never reach the
   model. A call to any tool the owner did not set to Allow waits for approval
   with every argument shown. Residual risk: an MCP server the owner trusts

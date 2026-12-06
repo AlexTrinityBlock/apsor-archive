@@ -564,6 +564,29 @@ Agent 有两个用于外部研究的只读工具：
 Teredo IPv6 地址中的 IPv4（见[安全](./security.md)）。公共地址的旧式写法会以
 点分形式发送。
 
+Tavily 适配器调用官方的 `tavily-python` SDK（`AsyncTavilyClient.search` 和
+`AsyncTavilyClient.extract`），与其他依赖一样固定版本并以哈希锁定，并把档案库
+自己的 HTTP 客户端交给它。密钥始终来自配置好的提供商行：SDK 原本会读取的
+`TAVILY_API_KEY`、`TAVILY_PROJECT`、`TAVILY_ORG_ID` 和 `TAVILY_HTTP(S)_PROXY`
+变量都会被忽略，SDK 的 `X-Client-Source` 遥测请求头也不会发送。响应在流式传输时
+计算大小，搜索超过 2 MB、提取超过 5 MB、错误内容超过 4 KB 即中止；请求会要求
+未压缩的响应，压缩过的响应会被拒绝。每个请求都使用配置的
+`web_search_timeout_seconds` 或 `web_fetch_timeout_seconds`，而提取会要求 Tavily
+在 40 秒内完成；不会重试，也不跟随重定向。
+
+Exa 适配器调用官方的 `exa-py` SDK（`AsyncExa.search` 和
+`AsyncExa.get_contents`），同样固定版本并以哈希锁定。密钥只来自提供商行，基础
+URL 只来自适配器，因此 `EXA_API_KEY` 和 `EXA_BASE_URL` 只会经由档案库自己的配置
+传入（部署的 `EXA_API_KEY` 由档案库的配置读取，成为提供商行的默认密钥，SDK
+永远不会读取它）。`AsyncExa` 会自行创建 HTTP 客户端，也无法接受外部提供的
+客户端，因此 Exa 的响应没有客户端的字节上限，而是由 Exa 文档记载的请求参数限制：
+搜索只请求重点摘录，且最多为工具的结果数；内容请求最多请求 2,000,000 个字符的
+文本，也就是 web-fetch 缓存的上限。档案库会把该文档缓存一次，再逐页提供。每个
+请求都以配置的超时作为 SDK 的客户端超时；SDK 不会重试，也不跟随重定向。除了
+密钥之外，SDK 还会发送 `User-Agent: exa-py/<version>`，而它没有提供移除的方法。
+Exa 针对请求返回的警告会用 SDK 文档记载的过滤器静音，因此其文字（可能引用查询
+或某个 URL）绝不会出现在控制台；日志中只会留下警告的数量和代码。
+
 `web_fetch` 会为每个 URL 缓存完整的提取文档一小时，因此翻页永远
 不会再次调用提供商。结构可疑的提取结果（标题后紧跟同级或更高级的标题，或
 文档以标题结尾）不会被缓存，因此之后的页面请求会重新查询提供商，而不是

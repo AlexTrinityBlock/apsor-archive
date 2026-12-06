@@ -569,6 +569,29 @@ balance is too low」，它屬於餘額錯誤。
 以及內嵌在對映、NAT64、6to4 或 Teredo IPv6 位址中的 IPv4（見
 [安全性](./security.md)）。公開位址的舊式寫法會以點分形式送出。
 
+Tavily 轉接器呼叫官方的 `tavily-python` SDK（`AsyncTavilyClient.search` 與
+`AsyncTavilyClient.extract`），與其他相依套件一樣固定版本並以雜湊鎖定，並把
+典藏自己的 HTTP 用戶端交給它。金鑰一律來自設定好的供應商資料列：SDK 原本會讀取的
+`TAVILY_API_KEY`、`TAVILY_PROJECT`、`TAVILY_ORG_ID` 與 `TAVILY_HTTP(S)_PROXY`
+變數都會被忽略，SDK 的 `X-Client-Source` 遙測標頭也不會送出。回應在串流時計算
+大小，搜尋超過 2 MB、擷取超過 5 MB、錯誤內容超過 4 KB 即中止；請求會要求未壓縮
+的回應，壓縮過的回應會被拒絕。每個請求都使用設定的 `web_search_timeout_seconds`
+或 `web_fetch_timeout_seconds`，而擷取會要求 Tavily 在 40 秒內完成；不會重試，
+也不跟隨轉址。
+
+Exa 轉接器呼叫官方的 `exa-py` SDK（`AsyncExa.search` 與
+`AsyncExa.get_contents`），同樣固定版本並以雜湊鎖定。金鑰只來自供應商資料列，
+基底 URL 只來自轉接器，因此 `EXA_API_KEY` 與 `EXA_BASE_URL` 只會經由典藏自己的
+設定傳入（部署的 `EXA_API_KEY` 由典藏的設定讀取，成為供應商資料列的預設金鑰，
+SDK 永遠不會讀取它）。`AsyncExa` 會自行建立 HTTP 用戶端，也無法接受外部提供的
+用戶端，因此 Exa 的回應沒有用戶端的位元組上限，而是由 Exa 文件記載的請求參數
+限制：搜尋只要求重點摘錄，且最多為工具的結果數；內容請求最多要求 2,000,000
+個字元的文字，也就是 web-fetch 快取的上限。典藏會把該文件快取一次，再逐頁提供。
+每個請求都以設定的逾時作為 SDK 的用戶端逾時；SDK 不會重試，也不跟隨轉址。除了
+金鑰之外，SDK 還會送出 `User-Agent: exa-py/<version>`，而它沒有提供移除的方法。
+Exa 針對請求傳回的警告會以 SDK 文件記載的篩選器靜音，因此其文字（可能引用查詢
+或某個 URL）絕不會出現在主控台；記錄中只會留下警告的數量與代碼。
+
 `web_fetch` 會為每個 URL 快取完整的擷取文件一次，為期一小時，因此翻頁
 永遠不會再次呼叫供應商。結構可疑的擷取結果（標題後面緊接著同級或更高級的
 標題，或文件以標題結尾）不會被快取，因此之後的頁面請求會重新查詢供應商，
