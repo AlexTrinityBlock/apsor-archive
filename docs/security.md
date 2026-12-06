@@ -170,10 +170,25 @@
   Argon2 verify on every attempt: against the account's hash, or for an unknown
   username against a fixed dummy hash built once with the same parameters. Both
   answer `401 invalid_credentials`, so neither the response nor its timing
-  reveals which usernames exist. Every Argon2 hash and verify runs on a
-  dedicated pool of two threads, so a burst of sign-ins (each unknown username
-  has its own window) cannot multiply Argon2's memory or block other work;
-  further attempts wait their turn.
+  reveals which usernames exist.
+- **Bursts of sign-ins.** Every Argon2 hash and verify runs on a dedicated
+  pool of two threads (about 64 MiB each), which bounds Argon2's memory and
+  keeps it off the shared executor other work uses. The pool alone does not
+  bound the queue in front of it, and each waiting sign-in holds a database
+  connection, so two further limits keep a burst from stalling the API:
+  - A per-address window across all usernames, three times the per-username
+    limit (30 attempts per 5 minutes by default), checked first. One address
+    cannot keep the queue full by rotating made-up usernames. It only slows
+    that address, never locks an account, and a correct password does not
+    clear it.
+  - When 8 password checks are already queued or running, sign-in,
+    impersonation stop, and the root-password confirmations answer
+    `429 login_throttled` at once instead of waiting. Root's host commands and
+    startup work still queue.
+
+  A burst spread over many addresses can still reach the queue cap and turn
+  sign-ins away for a moment, though not stall other requests; add a
+  Cloudflare rate-limiting rule on the sign-in path if that matters.
 - **The client address comes only from trusted hops.** The throttle keys on
   the address uvicorn reports, which must be the visitor, not Caddy, and must
   not be something the visitor wrote. Behind the tunnel the chain is

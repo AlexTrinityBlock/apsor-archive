@@ -58,6 +58,11 @@ from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
 
+# The per-address sign-in window across all usernames is this many times the
+# per-username limit: room for a household behind one address, not for a
+# stream of made-up usernames.
+LOGIN_ADDRESS_LIMIT_SCALE = 3
+
 
 class AuthService:
     """Coordinate password verification, sessions, and the first-run setup."""
@@ -117,9 +122,18 @@ class AuthService:
             raise LoginThrottledError()
         return key
 
-    async def _verify(self, password_hash: str | None, password: str) -> bool:
-        """One Argon2 verify on the bounded password pool; the dummy hash when no account."""
-        return await verify_password(self.password_hasher, password_hash, password)
+    async def _verify(
+        self, password_hash: str | None, password: str, *, shed_when_busy: bool = False
+    ) -> bool:
+        """One Argon2 verify on the bounded password pool; the dummy hash when no account.
+
+        Unauthenticated-style checks (sign-in and the root-password
+        confirmations) pass ``shed_when_busy`` so a deep queue answers
+        ``login_throttled`` at once instead of holding a database connection.
+        """
+        return await verify_password(
+            self.password_hasher, password_hash, password, shed_when_busy=shed_when_busy
+        )
 
     async def _new_session(
         self,
@@ -178,13 +192,24 @@ class AuthService:
     ) -> tuple[UserSchema, str]:
         """Verify credentials and issue a new opaque session."""
         normalized = AuthDomain.normalize_username(username)
-        # One window per client address (IPv6 per /64) and username: a
-        # stranger's failures never lock the account for a different address.
+        # First a wider window for the address across every username, so one
+        # address cannot rotate made-up names to keep the Argon2 queue full. It
+        # only slows that address; it never locks an account, and a correct
+        # password does not clear it.
+        address = AuthDomain.throttle_address(remote_address)
+        if not await self.login_throttle.acquire(
+            "login-address", address, scale=LOGIN_ADDRESS_LIMIT_SCALE
+        ):
+            raise LoginThrottledError()
+        # Then one window per address (IPv6 per /64) and username: a stranger's
+        # failures never lock the account for a different address.
         throttle_key = await self._acquire_attempt("login", remote_address, normalized)
         user = await self.user_repository.get_by_username(normalized)
         # An unknown username still pays for one Argon2 verify, against a fixed
         # dummy hash, so response time does not reveal which usernames exist.
-        verified = await self._verify(user.password_hash if user else None, password)
+        verified = await self._verify(
+            user.password_hash if user else None, password, shed_when_busy=True
+        )
         if user is None or not verified:
             # Unknown usernames and wrong passwords share one response. A disabled
             # account is only revealed after the correct password is supplied.
@@ -422,7 +447,7 @@ class AuthService:
         throttle_key = await self._acquire_attempt(
             "impersonation-stop", remote_address, str(actor.id)
         )
-        if not await self._verify(actor.password_hash, password):
+        if not await self._verify(actor.password_hash, password, shed_when_busy=True):
             raise ImpersonationPasswordInvalidError()
         await self.login_throttle.clear(*throttle_key)
         await self.session_repository.delete_by_token_hash(token_hash)
@@ -450,7 +475,7 @@ class AuthService:
         throttle_key = await self._acquire_attempt(
             f"admin-confirm:{purpose}", remote_address, str(actor.id)
         )
-        if not await self._verify(actor.password_hash, password):
+        if not await self._verify(actor.password_hash, password, shed_when_busy=True):
             raise AdminPasswordInvalidError()
         await self.login_throttle.clear(*throttle_key)
 

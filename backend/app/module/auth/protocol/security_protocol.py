@@ -30,14 +30,15 @@ class LoginThrottleProtocol(Protocol):
     adapter owns the storage, the limit, and the window length.
     """
 
-    async def acquire(self, *identifiers: str) -> bool:
+    async def acquire(self, *identifiers: str, scale: int = 1) -> bool:
         """Atomically count one attempt; False when the window is already full.
 
         Callers acquire before any lookup or password check, so concurrent
         attempts can never verify more passwords than the limit allows.
+        ``scale`` multiplies the configured limit for a wider bucket.
         """
         ...
 
-    async def clear(self, *identifiers: str) -> None:
+    async def clear(self, *identifiers: str, scale: int = 1) -> None:
         """Forget the window after a correct password."""
         ...

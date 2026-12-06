@@ -47,7 +47,9 @@ class LimitsLoginThrottle:
         retry_pause_seconds: float = VALKEY_RETRY_PAUSE_SECONDS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._item = RateLimitItemPerMinute(limit, window_minutes)
+        self._limit = limit
+        self._window_minutes = window_minutes
+        self._items: dict[int, RateLimitItemPerMinute] = {}
         self._primary = primary
         self._fallback = MovingWindowRateLimiter(MemoryStorage())
         self._retry_pause = retry_pause_seconds
@@ -83,19 +85,32 @@ class LimitsLoginThrottle:
             self._degraded = False
         return True, result
 
-    async def acquire(self, *identifiers: str) -> bool:
+    def _item(self, scale: int) -> RateLimitItemPerMinute:
+        """``scale`` times the configured limit over the same window.
+
+        The limit is part of the ``limits`` key, so each scale is its own window.
+        """
+        item = self._items.get(scale)
+        if item is None:
+            item = RateLimitItemPerMinute(self._limit * scale, self._window_minutes)
+            self._items[scale] = item
+        return item
+
+    async def acquire(self, *identifiers: str, scale: int = 1) -> bool:
+        item = self._item(scale)
         ran, allowed = await self._on_primary(
-            "hit", lambda limiter: limiter.hit(self._item, *identifiers)
+            "hit", lambda limiter: limiter.hit(item, *identifiers)
         )
         if ran:
             return bool(allowed)
-        return await self._fallback.hit(self._item, *identifiers)
+        return await self._fallback.hit(item, *identifiers)
 
-    async def clear(self, *identifiers: str) -> None:
+    async def clear(self, *identifiers: str, scale: int = 1) -> None:
         # Clear both windows so an attempt counted during an outage cannot
         # outlive a later correct password.
-        await self._fallback.clear(self._item, *identifiers)
-        await self._on_primary("clear", lambda limiter: limiter.clear(self._item, *identifiers))
+        item = self._item(scale)
+        await self._fallback.clear(item, *identifiers)
+        await self._on_primary("clear", lambda limiter: limiter.clear(item, *identifiers))
 
 
 def build_login_throttle(cache_url: str, *, limit: int, window_minutes: int) -> LimitsLoginThrottle:

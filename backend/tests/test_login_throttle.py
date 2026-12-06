@@ -37,7 +37,12 @@ from app.module.auth.exception.domain_error import (
 )
 from app.module.auth.model.auth_model import AppUserModel
 from app.module.auth.service.auth_service import AuthService
-from app.module.auth.service.password_work import PASSWORD_WORKERS, hash_password
+from app.module.auth.service.password_work import (
+    MAX_PENDING_PASSWORD_WORK,
+    PASSWORD_WORKERS,
+    hash_password,
+    pending_password_work,
+)
 from app.shared.time import utcnow
 from tests.conftest import OWNER_PASSWORD, OWNER_USERNAME
 
@@ -322,9 +327,13 @@ def test_concurrent_logins_never_verify_more_than_the_limit() -> None:
 
     outcomes = asyncio.run(scenario())
 
-    assert len(hasher.verified) <= 10
-    assert sum(isinstance(item, InvalidCredentialsError) for item in outcomes) == 10
-    assert sum(isinstance(item, LoginThrottledError) for item in outcomes) == 40
+    # Some of the ten admitted attempts may also be shed by the queue cap;
+    # either way no more than the limit ever reaches Argon2.
+    invalid = sum(isinstance(item, InvalidCredentialsError) for item in outcomes)
+    throttled = sum(isinstance(item, LoginThrottledError) for item in outcomes)
+    assert len(hasher.verified) == invalid <= 10
+    assert invalid + throttled == 50
+    assert pending_password_work() == 0
 
 
 class _SlowCountingHasher(_SpyHasher):
@@ -367,15 +376,114 @@ def test_a_burst_of_password_work_never_runs_more_than_two_at_once() -> None:
             )
 
     async def scenario() -> None:
+        # Eight items in all: the queue cap is not reached, so none is shed.
         await asyncio.gather(
-            *(login(n) for n in range(8)),
+            *(login(n) for n in range(4)),
             *(hash_password(hasher, f"new-password-{n}") for n in range(4)),
         )
 
     asyncio.run(scenario())
 
-    assert hasher.calls == 12
+    assert hasher.calls == MAX_PENDING_PASSWORD_WORK == 8
     assert hasher.peak == PASSWORD_WORKERS == 2
+
+
+def test_one_address_rotating_usernames_hits_its_own_wider_window() -> None:
+    """Three times the per-username limit across names; no account is locked."""
+    service = _service(_memory_throttle(limit=2), _SpyHasher())
+
+    async def attempt(username: str, address: str) -> None:
+        await service.login(username=username, password="guess", remote_address=address)
+
+    for n in range(6):  # 2 x 3, each under its own username window
+        with pytest.raises(InvalidCredentialsError):
+            asyncio.run(attempt(f"made-up-{n}", "198.51.100.1"))
+    with pytest.raises(LoginThrottledError):
+        asyncio.run(attempt("made-up-6", "198.51.100.1"))
+    with pytest.raises(LoginThrottledError):
+        asyncio.run(attempt("root", "198.51.100.1"))
+    # The same usernames from another address are untouched.
+    for username in ("made-up-0", "root"):
+        with pytest.raises(InvalidCredentialsError):
+            asyncio.run(attempt(username, "198.51.100.2"))
+
+
+class _GateHasher(_SpyHasher):
+    """Blocks every call in the pool until released, so the queue can be filled."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate = threading.Event()
+
+    def hash(self, password: str) -> str:
+        self.gate.wait(10)
+        return f"hashed:{password}"
+
+    def verify(self, password_hash: str, password: str) -> bool:
+        self.gate.wait(10)
+        return False
+
+
+def test_a_deep_password_queue_sheds_sign_ins_and_always_releases() -> None:
+    hasher = _GateHasher()
+    root = AppUserModel(
+        id=1,
+        username="root",
+        password_hash="$argon2id$root",
+        role="root",
+        is_active=True,
+        must_change_password=False,
+    )
+    service = _service(
+        _memory_throttle(limit=100),
+        hasher,
+        users=_RootRepository(root),
+        sessions=_ImpersonationSessions(root.id),
+    )
+
+    async def wait_for_depth(depth: int) -> None:
+        for _ in range(500):
+            if pending_password_work() == depth:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError(f"pending stayed at {pending_password_work()}, not {depth}")
+
+    async def scenario() -> None:
+        logins = [
+            asyncio.create_task(
+                service.login(
+                    username=f"nobody{n}", password="guess", remote_address=f"198.51.100.{n}"
+                )
+            )
+            for n in range(MAX_PENDING_PASSWORD_WORK)
+        ]
+        try:
+            await wait_for_depth(MAX_PENDING_PASSWORD_WORK)
+            # Every sign-in style check is refused at once instead of queuing.
+            with pytest.raises(LoginThrottledError):
+                await service.login(
+                    username="one-more", password="guess", remote_address="198.51.100.200"
+                )
+            with pytest.raises(LoginThrottledError):
+                await service.verify_root_password(
+                    root.id, "guess", remote_address="198.51.100.201", purpose="storage-cleanup"
+                )
+            with pytest.raises(LoginThrottledError):
+                await service.stop_impersonation("token", "guess", remote_address="198.51.100.202")
+            assert pending_password_work() == MAX_PENDING_PASSWORD_WORK
+            # Root CLI and bootstrap style work is never refused; it queues.
+            queued_hash = asyncio.create_task(hash_password(hasher, "root-cli"))
+            await wait_for_depth(MAX_PENDING_PASSWORD_WORK + 1)
+            # A queued item whose caller is cancelled gives its place back.
+            queued_hash.cancel()
+            await wait_for_depth(MAX_PENDING_PASSWORD_WORK)
+        finally:
+            hasher.gate.set()
+        results = await asyncio.gather(*logins, return_exceptions=True)
+        assert all(isinstance(result, InvalidCredentialsError) for result in results)
+        await wait_for_depth(0)
+
+    asyncio.run(scenario())
 
 
 def test_addresses_in_one_ipv6_64_share_a_window() -> None:
