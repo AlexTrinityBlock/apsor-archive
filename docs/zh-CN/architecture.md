@@ -148,7 +148,7 @@ Apsor Archive 是为家庭或小型团队打造的私人记忆之家。你放入
 所以运行 `docker compose up -d --build` 就够了。
 
 **更强的本地模型。** 把 a8m 覆盖文件加入 `.env` 的 `COMPOSE_FILE`，即可换成 `bekko-embedding-v1-a8m`
-（384 维、用 OpenVINO 在 CPU 上运行、约 550–750 MB 内存、重新嵌入时每秒约 25 个分块）：
+（384 维、用官方 sentence-transformers 库的 OpenVINO CPU 后端运行、约 1 GiB 内存、重新嵌入时每秒约 10 个分块）：
 
 ```bash
 COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml

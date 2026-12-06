@@ -252,8 +252,9 @@ the official model2vec library, about 550 MiB of memory). It needs no key, no ho
 build, so `docker compose up -d --build` is enough.
 
 **Stronger local model.** Add the a8m override to `COMPOSE_FILE` in `.env` to
-swap in `bekko-embedding-v1-a8m` (384 dimensions, OpenVINO on the CPU, about
-550-750 MB of memory, about 25 chunks per second when re-embedding):
+swap in `bekko-embedding-v1-a8m` (384 dimensions, run with the official
+sentence-transformers library on its OpenVINO CPU backend, about 1 GiB of
+memory, about 10 chunks per second when re-embedding):
 
 ```bash
 COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml

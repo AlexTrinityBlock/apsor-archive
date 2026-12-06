@@ -137,10 +137,17 @@ internet after the image is built. Compose gives the API and the worker
 `APSOR_EMBEDDING_DIMENSION=256`. There is nothing to configure: run
 `docker compose up -d --build`.
 
-**Stronger local model: bekko-embedding-v1-a8m.** If you can spare about 1 GB of
+**Stronger local model: bekko-embedding-v1-a8m.** If you can spare 1-2 GiB of
 memory and slower indexing, swap the service for
 [bekko-embedding-v1-a8m](https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m)
-(MIT license, 384 dimensions, OpenVINO on the CPU).
+(MIT license, 384 dimensions). The image runs it exactly as the model card's CPU
+example shows, with the official
+[sentence-transformers](https://www.sbert.net/) library on its OpenVINO backend
+(`SentenceTransformer(..., backend="openvino")`, then
+`model.encode(..., normalize_embeddings=True)`) and CPU-only PyTorch; its
+dependencies are a hash-pinned uv lock (`docker/embedding/a8m/uv.lock`) that
+`make audit` checks. It reads each text up to the model's full 8192-token
+window.
 
 1. In `.env`, add the override file to `COMPOSE_FILE` (keep any file you
    already use, separated by `:`):
@@ -151,14 +158,22 @@ memory and slower indexing, swap the service for
    ```
 
 2. Run `docker compose up -d --build`. The first build downloads about 165 MB
-   of model files, fetched from a pinned revision and checked by SHA-256.
+   of model files, fetched from a pinned revision and checked by SHA-256, and
+   the Python packages (PyTorch among them); the image is about 2.6 GB.
 3. If **Settings → Provider registry → Embedding** lists an active provider,
    remove it (see the precedence note below). Then run **Re-embed library**
    once.
 
-It uses about 550-750 MB of memory (capped at 1 GB) and re-embeds about 25
-chunks per second. It also answers only inside the Compose network, needs no
-key, and sends nothing to the internet.
+It uses about 1 GiB of memory, up to about 2.2 GiB while it embeds one very
+long chunk (capped at 3 GiB), and re-embeds about 10 chunks per second. It
+encodes one text at a time, so its memory stays bounded however long a chunk
+is. It also answers only inside the Compose network, needs no key, and sends
+nothing to the internet.
+
+Earlier versions of this image cut every text at 512 tokens. Chunks within 512
+tokens get the same vectors as before; longer chunks now get a vector of the
+whole chunk. If you used the a8m model before this change, run **Re-embed
+library** once so long chunks are embedded the new way.
 
 **An external embedding API, local model off.** Any OpenAI-compatible
 `/v1/embeddings` endpoint works, for example OpenAI `text-embedding-3-small`.
@@ -207,9 +222,9 @@ What to expect on a 6-core home server:
 
 | | Default (blink) | a8m local model | External API |
 |---|---|---|---|
-| Memory | about 550 MiB, capped at 1 GiB | about 550-750 MB, capped at 1 GB | none extra |
+| Memory | about 550 MiB, capped at 1 GiB | about 1 GiB (up to 2.2 GiB), capped at 3 GiB | none extra |
 | Dimensions | 256 | 384 | set by the model |
-| Indexing | thousands of chunks per second | about 25 chunks per second | limited by the provider |
+| Indexing | thousands of chunks per second | about 10 chunks per second | limited by the provider |
 | Cost and privacy | free, nothing leaves your machine | free, nothing leaves your machine | paid, passages go to the provider |
 
 Quality was judged on 200 real queries (nDCG@10, graded by an LLM). With the

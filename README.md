@@ -131,8 +131,8 @@ one runs by default; pick one of three options:
 - **Stronger local model.** In `.env`, set
   `COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml` (at home,
   add `docker-compose.local.yml` too), then run `docker compose up -d --build`.
-  It uses about 550-750 MB of memory and scores about 4 nDCG@10 points higher on
-  our 200-query test.
+  It uses about 1 GiB of memory (up to about 2.2 GiB for a very long chunk) and
+  scores about 4 nDCG@10 points higher on our 200-query test.
 - **External API.** Add `docker-compose.embedding-external.yml` to `COMPOSE_FILE`
   to turn the local model off, then, as root, add any OpenAI-compatible
   embedding API in **Settings → Provider registry → Embedding** (or in
