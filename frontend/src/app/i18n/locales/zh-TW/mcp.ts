@@ -160,7 +160,7 @@ export const mcp = {
     save: "儲存伺服器",
     saving: "儲存中…",
     connectedOther: "已連線 · 找到 {count} 個工具",
-    connectedOne: "已連線 · 找到 1 個工具",
+    connectedOne: "已連線 · 找到 {count} 個工具",
     showAll: "顯示全部 {count} 個",
     skipped: "有 {count} 個工具因定義無效而略過。",
     truncated: "只保留前 200 個工具。",

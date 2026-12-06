@@ -466,8 +466,10 @@ export function UploadDialog({
   const textFileNameValue = ensureTextFileName(textFileName);
   const textPath = joinArchivePath(destination, textFileNameValue);
   const textSubmit = textSubmitLabel(t, run.phase);
-  // With nothing chosen yet the button still reads in the singular.
-  const uploadSubmit = tp("library.upload.submitUpload", Math.max(1, selectedFiles.length));
+  const uploadSubmit =
+    selectedFiles.length === 0
+      ? t("library.upload.submitUploadEmpty")
+      : tp("library.upload.submitUpload", selectedFiles.length);
 
   const selectTab = (next: IntakeTab) => {
     setTab(next);

@@ -8,9 +8,11 @@ export type InterpolationVars = Readonly<Record<string, string | number>>;
 export type Translate = (key: TranslationKey, vars?: InterpolationVars) => string;
 
 /**
- * The stem of a counted message: a key family with at least `<stem>One` and
- * `<stem>Other`. A locale may add any other CLDR category (`<stem>Few`,
- * `<stem>Many`, ...); `Other` is the fallback.
+ * The stem of a counted message: a key family with `<stem>One` and
+ * `<stem>Other`. Another CLDR category (`<stem>Few`, ...) must exist in every
+ * locale, English included, because the key-parity check requires it;
+ * `Other` is the fallback. Chinese selects only `other`, so its `One` keys
+ * exist for parity and mirror `Other`.
  */
 export type PluralKey = {
   [K in TranslationKey]: K extends `${infer Stem}Other`

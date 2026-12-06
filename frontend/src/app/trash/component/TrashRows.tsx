@@ -51,7 +51,7 @@ export function TrashLocationRow({ location }: { readonly location: TrashLocatio
         </span>
         <span className="trash-row__name">{location.name}</span>
         <span className="trash-row__meta">
-          {tp("trash.location.count", location.entry_count, { count })}
+          {tp("trash.location.count", location.entry_count)}
         </span>
         <Icon name="chevron-right" size={16} className="trash-row__chevron" />
       </Link>

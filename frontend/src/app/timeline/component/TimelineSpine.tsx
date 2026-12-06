@@ -72,7 +72,6 @@ const KIND_PILL_KEYS: Record<
   file_update: "insights.timeline.spine.kindFileUpdate",
 };
 
-
 function eventKey(event: TimelineEventSchema): string {
   const source = event.memory_id ?? event.memory_summary_id ?? event.file_id ?? "sample";
   return `${event.kind}-${source}-${event.time}`;

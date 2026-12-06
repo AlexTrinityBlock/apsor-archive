@@ -767,7 +767,7 @@ function ResetSectionsDialog({
   onConfirm,
 }: ResetDialogProps) {
   const { t, tp } = useI18n();
-  let confirmLabel = tp("systemPrompt.reset.confirm", count, { count });
+  let confirmLabel = tp("systemPrompt.reset.confirm", count);
   if (saving) {
     confirmLabel = t("systemPrompt.reset.resetting");
   }

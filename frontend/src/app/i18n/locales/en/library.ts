@@ -176,6 +176,7 @@ export const library = {
     methodAria: "Intake method",
     uploadTab: "Upload files",
     textTab: "New text file",
+    submitUploadEmpty: "Upload file",
     submitUploadOne: "Upload file",
     submitUploadOther: "Upload {count} files",
     submitText: "Create text file",

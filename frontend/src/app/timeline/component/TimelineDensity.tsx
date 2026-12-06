@@ -48,7 +48,6 @@ function densityBarLabel(bar: DensityBar, t: Translate, tp: TranslatePlural): st
   ].join(t("insights.timeline.density.listSeparator"));
 }
 
-
 /** The 68px hairline density strip; each stem is one active day in the API window. */
 export function TimelineDensity({ data, anchor, onAnchorChange }: TimelineDensityProps) {
   const { t, locale, formatNumber, formatDate, tp } = useI18n();
