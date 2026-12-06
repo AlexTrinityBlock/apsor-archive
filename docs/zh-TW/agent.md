@@ -74,7 +74,7 @@ stateDiagram-v2
 
 ### 串流（SSE）或 JSON
 
-`messages` 與 `retry` 端點預設回傳 `text/event-stream`；若請求帶有 `Accept: application/json`，用戶端則取得完成後的結果。事件：`run_start`、`message_start`、`message_delta`、`reasoning_delta`、`message_end`、`tool_start`、`tool_end`、`approval_required`、`step_retry`、`run_end`、`error`（壓縮回合另有 `compaction_start` 與 `compaction_end`）。助理的 delta 只用於傳輸：助理項目在 `message_end` 才存入。`reasoning_delta` 在提供者回傳思考文字時承載該文字；它只供顯示，以有上限的長度存在 `data`，絕不會送回給提供者。回應會停用代理伺服器的緩衝。
+`messages` 與 `retry` 端點預設回傳 `text/event-stream`；若請求帶有 `Accept: application/json`，用戶端則取得完成後的結果。事件：`run_start`、`message_start`、`message_delta`、`reasoning_delta`、`message_end`、`tool_start`、`tool_end`、`approval_required`、`step_retry`、`run_end`、`error`（壓縮回合另有 `compaction_start`、`compaction_progress` 與 `compaction_end`；見[記憶與對話上下文](memory-and-context.md#46-看著壓縮進行)）。助理的 delta 只用於傳輸：助理項目在 `message_end` 才存入。`reasoning_delta` 在提供者回傳思考文字時承載該文字；它只供顯示，以有上限的長度存在 `data`，絕不會送回給提供者。回應會停用代理伺服器的緩衝。
 
 ### 中斷執行的復原
 

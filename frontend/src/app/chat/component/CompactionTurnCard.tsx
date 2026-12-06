@@ -1,9 +1,18 @@
-import { useId, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { Badge } from "../../component/Badge";
 import { CopyButton } from "../../component/CopyButton";
 import { Icon } from "../../component/Icon";
 import { useI18n, type Translate, type TranslationKey } from "../../i18n";
+import { isNearBottom } from "../scroll-follow";
+import { splitThinkingDuration } from "../thinking-panel";
 import type { CompactionTurnState, TimelineCompaction } from "../timeline";
 import { assistantText, isRecord, numberValue, userText } from "../types";
 import { parseCompaction } from "./compaction-parts";
@@ -32,8 +41,14 @@ export interface CompactionCardModel {
   readonly fallbackSummary: string | null;
   /** Exactly what the model receives from the boundary. */
   readonly modelSees: string | null;
-  /** The live step line, while running. */
-  readonly liveLine: string | null;
+  /** Live status items (activity, step, retry, note length), while running. */
+  readonly liveMeta: readonly string[];
+  /** Epoch ms the live turn started, for its elapsed time. */
+  readonly startedAt: number | null;
+  /** Epoch ms the live turn settled, for how long it took. */
+  readonly endedAt: number | null;
+  /** The handoff note is streaming right now. */
+  readonly writing: boolean;
 }
 
 const REASON_KEYS = {
@@ -67,21 +82,6 @@ export function compactionReasonLabel(
     return t(REASON_KEYS[reason as keyof typeof REASON_KEYS]);
   }
   return t("chat.compaction.reasonEmpty");
-}
-
-const ACTION_KEYS: Readonly<Record<string, TranslationKey>> = {
-  save_memory: "chat.compaction.actionMemory",
-  text_edit: "chat.compaction.actionNote",
-  history_message: "chat.compaction.actionSearch",
-  search_knowledge: "chat.compaction.actionSearch",
-};
-
-/** The live action for the running tool, or the note itself. */
-export function compactionActionKey(toolName: string | null): TranslationKey {
-  if (toolName !== null && toolName in ACTION_KEYS) {
-    return ACTION_KEYS[toolName];
-  }
-  return "chat.compaction.actionHandoff";
 }
 
 /** Nothing changed: the turn ended without a boundary. */
@@ -140,8 +140,32 @@ export function compactionModelFromTimeline(
     prompt: firstRequest ? userText(firstRequest) : null,
     fallbackSummary: item.state === "failed" ? summary : null,
     modelSees: raw,
-    liveLine: null,
+    liveMeta: [],
+    startedAt: null,
+    endedAt: null,
+    writing: false,
   };
+}
+
+/** "12s" or "1m 5s", the same wording as a reply's thinking time. */
+function formatElapsed(ms: number, t: Translate): string {
+  const { minutes, seconds } = splitThinkingDuration(ms);
+  return minutes > 0
+    ? t("chat.assistant.durationMinutes", { minutes, seconds })
+    : t("chat.assistant.durationSeconds", { seconds });
+}
+
+/** Re-render once a second while `active`, returning the current epoch ms. */
+function useSecondTicker(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active]);
+  return now;
 }
 
 function metaItems(
@@ -149,13 +173,27 @@ function metaItems(
   t: Translate,
   formatNumber: (value: number) => string,
   formatDateTime: (value: string) => string,
+  now: number,
 ): string[] {
   if (model.state === "running") {
-    return model.liveLine ? [model.liveLine] : [];
+    const meta = [...model.liveMeta];
+    // The elapsed time appears after a short moment, so a quick turn
+    // never flickers a "0s".
+    if (model.startedAt !== null && now - model.startedAt >= 2000) {
+      meta.push(formatElapsed(now - model.startedAt, t));
+    }
+    return meta;
   }
   const meta: string[] = [];
   if (model.state === "failed") {
     meta.push(t("chat.compaction.failedMeta"));
+    if (model.fallbackReason !== null) {
+      meta.push(
+        t("chat.compaction.failedBecause", {
+          reason: compactionReasonLabel(model.fallbackReason, t),
+        }),
+      );
+    }
   } else if (model.state === "stopped") {
     meta.push(t("chat.compaction.stoppedMeta"));
   } else if (model.state === "ended") {
@@ -172,6 +210,14 @@ function metaItems(
         meta.push(plural(t, base, count, formatNumber));
       }
     }
+  }
+  // A turn that just ran in this view says how long it took.
+  if (model.startedAt !== null && model.endedAt !== null) {
+    meta.push(
+      t("chat.compaction.took", {
+        duration: formatElapsed(model.endedAt - model.startedAt, t),
+      }),
+    );
   }
   if (model.createdAt) {
     meta.push(formatDateTime(model.createdAt));
@@ -202,7 +248,8 @@ function Header({
   readonly onToggle: () => void;
 }) {
   const { t, formatNumber, formatDateTime } = useI18n();
-  const meta = metaItems(model, t, formatNumber, formatDateTime);
+  const now = useSecondTicker(model.state === "running" && model.startedAt !== null);
+  const meta = metaItems(model, t, formatNumber, formatDateTime, now);
   return (
     <button
       type="button"
@@ -318,21 +365,59 @@ function HandoffSection({
         ) : null}
       </div>
       {model.handoff ? (
-        // The note scrolls inside its own box, so keyboard readers can reach it.
-        <div
-          className="compaction-card__note"
-          role="region"
-          tabIndex={0}
-          aria-label={t("chat.compaction.handoff")}
-        >
-          <MarkdownBody markdown={model.handoff} memoryTitles={memoryTitles} />
-        </div>
+        <NoteBox
+          text={model.handoff}
+          writing={model.writing}
+          label={t("chat.compaction.handoff")}
+          memoryTitles={memoryTitles}
+        />
       ) : (
-        <p className="chat-turn__silent is-live">
-          <span className="chat-pulse" aria-hidden="true" />
-          {t("chat.compaction.handoffWriting")}
-        </p>
+        <p className="context-card__note">{t("chat.compaction.handoffPending")}</p>
       )}
+    </div>
+  );
+}
+
+/**
+ * The note in its own scroll box, so keyboard readers can reach it. While the
+ * note streams, the box follows its end unless the reader scrolled up in it.
+ */
+function NoteBox({
+  text,
+  writing,
+  label,
+  memoryTitles,
+}: {
+  readonly text: string;
+  readonly writing: boolean;
+  readonly label: string;
+  readonly memoryTitles?: ReadonlyMap<number, string>;
+}) {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const followRef = useRef(true);
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (box === null || !writing || !followRef.current) {
+      return;
+    }
+    // An instant jump, never a smooth scroll, so reduced motion is respected.
+    box.scrollTop = box.scrollHeight;
+  }, [text, writing]);
+  return (
+    <div
+      ref={boxRef}
+      className={
+        writing ? "compaction-card__note is-writing" : "compaction-card__note"
+      }
+      role="region"
+      tabIndex={0}
+      aria-label={label}
+      aria-busy={writing}
+      onScroll={(event) => {
+        followRef.current = isNearBottom(event.currentTarget);
+      }}
+    >
+      <MarkdownBody markdown={text} memoryTitles={memoryTitles} />
     </div>
   );
 }
@@ -340,11 +425,13 @@ function HandoffSection({
 function CardBody({
   model,
   steps,
+  thinking,
   memoryTitles,
   bodyId,
 }: {
   readonly model: CompactionCardModel;
   readonly steps?: ReactNode;
+  readonly thinking?: ReactNode;
   readonly memoryTitles?: ReadonlyMap<number, string>;
   readonly bodyId: string;
 }) {
@@ -355,6 +442,30 @@ function CardBody({
       })
     : "";
   const ranSteps = steps !== null && steps !== undefined;
+  const stepsBlock = ranSteps ? (
+    <div className="compaction-card__steps">
+      <p className="context-card__label">{t("chat.compaction.steps")}</p>
+      {steps}
+    </div>
+  ) : null;
+  if (model.state === "running") {
+    // While it runs, the body reads in the order things happen: the steps
+    // taken so far, the current thinking, then the note as it is written.
+    return (
+      <div
+        className="compaction-card__body"
+        id={bodyId}
+        data-page-context="exclude"
+      >
+        <p className="context-card__lead">{leadText(model, t)}</p>
+        {stepsBlock}
+        {thinking ? (
+          <div className="compaction-card__thinking">{thinking}</div>
+        ) : null}
+        <HandoffSection model={model} memoryTitles={memoryTitles} />
+      </div>
+    );
+  }
   return (
     <div className="compaction-card__body" id={bodyId} data-page-context="exclude">
       <p className="context-card__lead">{leadText(model, t)}</p>
@@ -368,12 +479,7 @@ function CardBody({
           copyLabel={t("chat.compaction.copyHandoff")}
         />
       ) : null}
-      {ranSteps ? (
-        <div className="compaction-card__steps">
-          <p className="context-card__label">{t("chat.compaction.steps")}</p>
-          {steps}
-        </div>
-      ) : null}
+      {stepsBlock}
       {model.state === "failed" || (unchanged(model.state) && ranSteps) ? (
         <p className="context-card__note">{t("chat.compaction.keptNote")}</p>
       ) : null}
@@ -428,6 +534,7 @@ export function CompactionStepProse({
 export function CompactionTurnCard({
   model,
   steps,
+  thinking,
   memoryTitles,
   expanded: controlledExpanded,
   onExpandedChange,
@@ -435,6 +542,8 @@ export function CompactionTurnCard({
   readonly model: CompactionCardModel;
   /** The steps, rendered by the caller with the usual step components. */
   readonly steps?: ReactNode;
+  /** The current step's live thinking, shown while the turn runs. */
+  readonly thinking?: ReactNode;
   readonly memoryTitles?: ReadonlyMap<number, string>;
   readonly expanded?: boolean;
   readonly onExpandedChange?: (expanded: boolean) => void;
@@ -473,6 +582,7 @@ export function CompactionTurnCard({
           <CardBody
             model={model}
             steps={steps}
+            thinking={thinking}
             memoryTitles={memoryTitles}
             bodyId={bodyId}
           />

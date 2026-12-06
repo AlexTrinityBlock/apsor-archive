@@ -74,7 +74,7 @@ A retry creates a new run for the latest failed or cancelled user entry; it does
 
 ### Streaming (SSE) or JSON
 
-The `messages` and `retry` endpoints return `text/event-stream` unless the request sends `Accept: application/json`, in which case the client gets the finished result. Events: `run_start`, `message_start`, `message_delta`, `reasoning_delta`, `message_end`, `tool_start`, `tool_end`, `approval_required`, `step_retry`, `run_end`, `error` (compaction turns add `compaction_start` and `compaction_end`). Assistant deltas are transport-only: the assistant entry is stored at `message_end`. `reasoning_delta` carries the provider's thinking text when it returns any; it is display-only, stored bounded in `data`, and never sent back to the provider. The response disables proxy buffering.
+The `messages` and `retry` endpoints return `text/event-stream` unless the request sends `Accept: application/json`, in which case the client gets the finished result. Events: `run_start`, `message_start`, `message_delta`, `reasoning_delta`, `message_end`, `tool_start`, `tool_end`, `approval_required`, `step_retry`, `run_end`, `error` (compaction turns add `compaction_start`, `compaction_progress`, and `compaction_end`; see [Memories and Conversation Context](memory-and-context.md#46-watching-a-compaction-happen)). Assistant deltas are transport-only: the assistant entry is stored at `message_end`. `reasoning_delta` carries the provider's thinking text when it returns any; it is display-only, stored bounded in `data`, and never sent back to the provider. The response disables proxy buffering.
 
 ### Recovery of interrupted runs
 

@@ -130,9 +130,11 @@
 
 压缩由主代理在自己的模型上亲自完成，绝不使用另一个摘要模型（`backend/app/module/agent/domain/self_compaction_domain.py`，`AgentService._self_compaction`）。在供应商步骤之前，当估算超过触发点时，运行会：
 
-1. 追加一条 `pi.compaction-request` 条目，这是系统撰写、用户角色的消息，说明上下文快满了，代理应该替自己写一份交接笔记。如果用户的消息正在等待，会告诉代理先不要回答。
+1. 追加一条 `pi.compaction-request` 条目，这是系统撰写、用户角色的消息，读起来就像对话中一个普通的回合。它与代理看到的其他系统撰写消息形状相同（一个 `<compaction_request>` 元素包着一段平实的第二人称正文），开头先说明为什么现在要写笔记：“Before we go on: this conversation has nearly filled your context, so please pause here and write yourself a handoff note.”手动压缩会说是用户要求的，恢复则会说上一步放不下。它会说明这条消息来自系统、不是来自用户；如果用户的消息正在等待，会请代理先不要回答。
 2. 让代理最多使用四个步骤的工具（`SELF_COMPACTION_MAX_TOOL_STEPS`），例如用 `save_memory` 与 `subject="agent"` 保存持久的事实、用 `history_message` 找出确切的条目编号，或用 `text_edit` 处理已存在于用户文件中的工作。超过上限后不再提供工具。
-3. 将代理最后的纯文本回复当作笔记。
+3. 将代理最后的纯文本回复（一条普通的助手回复）当作笔记。
+
+这段措辞是一个请求修订版（`self-compaction-v2`，记录在请求的 `data.prompt_version` 与边界的 `data.summary_prompt_version`）。它只改变说法，从不改变指示，而且只有在它之后写入的请求才会使用：按照只追加规则，已保存的请求会完全按保存时的样子重放。
 
 笔记有六个固定的英文标题：Goal and completion criteria、Decisions and constraints、Progress and results（每个结果结尾附上确切的引用标签，例如 `[file:12#3]`、`[memory:7]`、`[history:88]`）、Dead ends、Open questions 与 Next steps。代理以显示大小为目标（默认 15,000 字符，最多为触发点的四分之一）；较长的笔记会完整保存在相连的 `pi.full-summary` 部分中，而显示版本保留四个受保护的部分，以及放得下的前几项结果。
 
@@ -148,7 +150,7 @@
     <request n="1" entry_id="..">first earlier request</request>
     <request n="2" entry_id="..">...</request>
   </user_requests>
-  <summary>the 代理's handoff note</summary>
+  <summary>the agent's handoff note</summary>
   <last_user_input label="Latest user request (verbatim)" entry_id="..">
     the person's latest message, word for word
   </last_user_input>
@@ -168,6 +170,44 @@
 - **手动压缩。** `POST /api/v1/agent/conversations/{id}/compact` 执行相同的压缩轮（以流式返回，或在 80 秒内以 JSON 返回）。
 - **清除。** `.../clear` 追加一个 `pi.reset` 边界。两种边界都保留完整的对话记录。
 - **分叉（Fork）** 将截至选定位置的条目复制到新的对话。
+
+### 4.6 看着压缩进行
+
+压缩可能要花一些时间：模型要读一份快满的上下文，可能会思考、可能会使用工具，
+然后写出最多 15,000 个字符的笔记。对话会通过与用户消息相同的流实时显示整个压缩轮，
+所以界面永远不会看起来像是卡住了。
+
+流在 `compaction_start` 与 `compaction_end` 之间承载这个压缩轮。其中每个步骤都像普通
+回复一样流式传输（`message_start`、`reasoning_delta`、`message_delta`、`tool_start`、
+`tool_end`、`message_end`），另外还有一个仅用于传输的事件说明压缩轮进行到哪里。这些都不会被保存。
+
+| 事件 | 字段 |
+| --- | --- |
+| `compaction_start` | `compaction_run_id`、`reason`、`auto`，以及压缩轮的上限：`max_attempts`（2）、`max_tool_steps`（4）、`timeout_s`（300）、`estimated_tokens`、`trigger_tokens` |
+| `compaction_progress` | `compaction_run_id`、`phase`、`attempt`、`max_attempts`、`step`（在该次尝试中从 1 起算，保存时为 `null`）、`max_tool_steps`、`tools_offered`、`remaining_s`、`retry_reason`（上一次尝试为何无法使用，出现在第二次尝试的第一步）、`fallback`、`fallback_reason` |
+| `compaction_end` | `compaction_run_id`、`entry_id`、`status`（`agent_summary`、`fallback`、`stopped` 或 `ended`）、`fallback_reason` |
+
+`compaction_progress` 会在每个步骤的 `message_start` 之前发送，并在写入边界之前再发送一次。
+它的 `phase` 是 `working`（仍可使用工具，或直接写笔记的步骤）、`writing_note`（不提供工具、
+必须写出笔记的步骤），或 `saving`（正在写入边界：笔记，或在 `fallback` 为 true 时由代码构建的
+后备内容）。只由代码构建的边界（没有可用的模型，或没有新内容）只会发送 `compaction_start`
+与 `compaction_end`，且压缩轮 id 为 null。较旧的客户端会忽略这个事件。
+
+在对话中，这个压缩轮是回复里的一张卡片，采用与已保存压缩相同的安静边界样式：
+
+- **进行中**时卡片是展开的。标题为“正在总结这段对话…”并附上小小的脉动点，状态栏说明代理
+  正在做什么（阅读对话、思考、存记忆、回顾对话、写交接笔记、保存笔记）、提供工具时相对于
+  上限的步骤（“第 2 步，共 4 步”）、重新要求笔记时的尝试次数（“第 2 次尝试，共 2 次”）、
+  笔记已写了多少字符，以及经过的时间。下方依次是以常规工具步骤卡片呈现的步骤、以常规思考
+  面板呈现的当前思考，以及正在流式写出的笔记本身；笔记放在可滚动的框中，会带着实时光标跟随到
+  结尾，除非读者在框中向上滚动。
+- **完成**时卡片会收起成普通的压缩卡片（“已总结这段对话”，附上步骤数与耗时），回复接着在
+  下方继续。读者自己展开或收起过卡片时，会保留该选择，流结束、由已保存的卡片接手后也一样。
+- **后备**会显示“这段对话没能总结完成”与“已改用后备方案”徽章，说明沿用先前的摘要与最近的
+  回合，以及原因（例如“原因：时间不够了”）。**停止**会显示“已停止总结”并说明没有任何
+  变更。在写入边界前就结束的压缩轮也会以同样方式说明。
+
+读者要求减少动态效果时，脉动点与光标会停止闪动；笔记框会直接跳到结尾，而不是平滑滚动。
 
 ## 5. 之前上下文的历史与检索
 
