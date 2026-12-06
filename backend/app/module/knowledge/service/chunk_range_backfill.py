@@ -12,6 +12,10 @@ in its stored original, so its ranges index the original exactly like new
 chunks; other files' chunks are placed in the text rebuilt from them. Only
 rows that are still NULL are written, so the backfill is idempotent.
 
+A file in the paper basket is not a candidate: its original is not read
+while it is deleted, so it waits there instead of joining the skip set, and
+a restore makes it a candidate again on the next scan.
+
 The cursor lives in memory. A file whose chunks cannot be placed is
 remembered and skipped until the process restarts, so a scan always ends and
 a broken file is not re-read every cycle; a restart is always safe because a
@@ -127,6 +131,12 @@ class ChunkRangeBackfill:
               AND c.user_id IS NOT NULL
               AND c.source_id > :after_id
               AND NOT (c.source_id = ANY(:skipped))
+              AND EXISTS (
+                SELECT 1 FROM file f
+                WHERE f.id = c.source_id
+                  AND f.user_id = c.user_id
+                  AND f.deleted_at IS NULL
+              )
             GROUP BY c.source_id, c.user_id
             ORDER BY c.source_id
             LIMIT :limit

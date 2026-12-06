@@ -148,7 +148,13 @@ class FileThumbnailRepository:
         return (await self.session.execute(statement)).scalar_one_or_none()
 
     async def clone(self, *, source_file_id: int, target_file_id: int) -> bool:
-        """Copy a ready thumbnail to another file id of the same owner."""
+        """Copy a ready thumbnail to another file id of the same owner.
+
+        A target row that is not ready, or was written by an older generator,
+        is replaced; a ready row at least as new is kept. Returns whether a
+        row was written, so a caller that gets ``False`` renders instead of
+        believing an outdated row was refreshed.
+        """
         now = utcnow()
         source = select(
             literal(target_file_id),
@@ -167,7 +173,7 @@ class FileThumbnailRepository:
             FileThumbnailModel.user_id == self.user_id,
             FileThumbnailModel.status == THUMBNAIL_STATUS_READY,
         )
-        statement = (
+        inserted = (
             insert(FileThumbnailModel)
             .from_select(
                 [
@@ -185,7 +191,26 @@ class FileThumbnailRepository:
                 ],
                 source,
             )
-            .on_conflict_do_nothing(index_elements=[FileThumbnailModel.file_id])
         )
+        excluded = inserted.excluded
+        statement = inserted.on_conflict_do_update(
+            index_elements=[FileThumbnailModel.file_id],
+            set_={
+                "status": excluded.status,
+                "data": excluded.data,
+                "width": excluded.width,
+                "height": excluded.height,
+                "sha256": excluded.sha256,
+                "generator_version": excluded.generator_version,
+                "error_code": None,
+                "attempts": literal(1),
+                "updated_at": excluded.updated_at,
+            },
+            where=(FileThumbnailModel.user_id == self.user_id)
+            & (
+                (FileThumbnailModel.status != THUMBNAIL_STATUS_READY)
+                | (FileThumbnailModel.generator_version < excluded.generator_version)
+            ),
+        ).returning(FileThumbnailModel.file_id)
         result = await self.session.execute(statement)
-        return bool(getattr(result, "rowcount", 0))
+        return result.scalar_one_or_none() is not None
