@@ -109,6 +109,49 @@ resolve all:
 | `POST` | `/api/v1/system/provider-notices/{notice_id}/resolve` | Resolve one notice |
 | `POST` | `/api/v1/system/provider-notices/resolve-all` | Resolve every open notice |
 
+### Local embedding model (optional)
+
+Search by meaning normally needs an embedding API. Instead, you can run a small
+embedding model on your own machine. It is off unless you turn it on.
+
+1. In `.env`, add the override file to `COMPOSE_FILE` (keep any file you
+   already use, separated by `:`):
+
+   ```bash
+   COMPOSE_FILE=docker-compose.yml:docker-compose.local-embedding.yml
+   # at home: docker-compose.yml:docker-compose.local.yml:docker-compose.local-embedding.yml
+   ```
+
+2. Run `docker compose up -d --build`. The first build downloads about 165 MB
+   of model files.
+3. If **Settings → Embedding** lists an active provider, remove it, because a
+   provider chosen in Settings wins over this default. Then run
+   **Re-embed library** once.
+
+The `embedding` service runs
+[bekko-embedding-v1-a8m](https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m)
+(MIT license, 384 dimensions, many languages including Chinese and English) on
+the CPU with OpenVINO. It answers only inside the Compose network, publishes no
+port, needs no key, and sends nothing to the internet. The model files are
+fetched from a pinned revision when the image is built and checked by SHA-256.
+
+What to expect on a 6-core home server:
+
+| | Local model | Built-in default (hashing) |
+|---|---|---|
+| Memory | about 550 MB in use, capped at 1 GB | none |
+| One search | about 5–10 ms | under 1 ms |
+| Indexing | about 25 chunks per second | instant |
+| Search quality | on our test set, as good as OpenAI `text-embedding-3-small` | below plain word search |
+
+The test set is about 500 real searches from our own archive, mostly in
+Traditional Chinese, scored by which results the answers went on to cite.
+Your results may differ.
+
+To turn it off, remove the file from `COMPOSE_FILE`, run
+`docker compose up -d --build --remove-orphans`, choose another embedding
+provider if you want one, and run **Re-embed library** again.
+
 ### Per-account model assignment
 
 Every account has two chat slots. The **primary** slot serves agent chat. The

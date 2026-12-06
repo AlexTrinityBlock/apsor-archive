@@ -94,6 +94,44 @@
 | `POST` | `/api/v1/system/provider-notices/{notice_id}/resolve` | 解決一則通知 |
 | `POST` | `/api/v1/system/provider-notices/resolve-all` | 解決所有未解決的通知 |
 
+### 本機嵌入模型（選用）
+
+依「意思」搜尋通常需要嵌入 API。你也可以改在自己的機器上執行一個小型嵌入模型。
+它預設關閉，只有你主動開啟時才會啟用。
+
+1. 在 `.env` 的 `COMPOSE_FILE` 加入這個覆寫檔（原本已在用的檔案要保留，以 `:` 分隔）：
+
+   ```bash
+   COMPOSE_FILE=docker-compose.yml:docker-compose.local-embedding.yml
+   # 家用網路：docker-compose.yml:docker-compose.local.yml:docker-compose.local-embedding.yml
+   ```
+
+2. 執行 `docker compose up -d --build`。第一次建置會下載約 165 MB 的模型檔。
+3. 如果 **設定 → 嵌入** 裡有使用中的供應商，請把它移除，因為在設定頁選的供應商
+   會優先於這個預設值。然後執行一次 **重新嵌入檔案庫**。
+
+`embedding` 服務會以 OpenVINO 在 CPU 上執行
+[bekko-embedding-v1-a8m](https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m)
+（MIT 授權、384 維，支援中文、英文等多種語言）。它只在 Compose 網路內回應，
+不開放任何連接埠、不需要金鑰，也不會把任何資料送上網路。模型檔在建置映像檔時
+從固定版本下載，並以 SHA-256 檢查。
+
+在 6 核心的家用伺服器上，大約會是這樣：
+
+| | 本機模型 | 內建預設（雜湊） |
+|---|---|---|
+| 記憶體 | 使用約 550 MB，上限 1 GB | 幾乎不用 |
+| 一次搜尋 | 約 5–10 毫秒 | 不到 1 毫秒 |
+| 建立索引 | 每秒約 25 個分塊 | 立即完成 |
+| 搜尋品質 | 在我們的測試集上，和 OpenAI `text-embedding-3-small` 一樣好 | 比單純的字詞搜尋還差 |
+
+測試集是我們自己檔案庫裡約 500 次真實搜尋，大多是繁體中文，以回答最後引用了
+哪些結果來評分。你的結果可能不同。
+
+要關閉時，把這個檔案從 `COMPOSE_FILE` 移除，執行
+`docker compose up -d --build --remove-orphans`；如果需要，另外選一個嵌入供應商，
+再執行一次 **重新嵌入檔案庫**。
+
 ### 每位帳號的模型指派
 
 每個帳號都有兩個對話插槽。**主要** 插槽負責代理對話。**輔助** 插槽負責
