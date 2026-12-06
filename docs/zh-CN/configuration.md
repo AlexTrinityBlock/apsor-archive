@@ -290,14 +290,20 @@ Anthropic `/v1/messages` 返回相同的两种内容类型，错误模型返回 
 端点开始。Agent 升级会把备用保留在升级后的模型之后，辅助的视觉
 提取也使用同一对端点。
 
-Anthropic 适配器通过官方的 `anthropic` Python SDK（`AsyncAnthropic.messages.create`
-和 `.stream`）调用 Messages API，并关闭 SDK 自身的重试（`max_retries=0`）、
+Anthropic 适配器通过官方的 `anthropic` Python SDK（`AsyncAnthropic.messages.create`，
+流式或非流式）调用 Messages API，并关闭 SDK 自身的重试（`max_retries=0`）、
 不跟随重定向，因此失败的端点只会尝试一次就交给备用，密钥也永远不会发到
-重定向的目标。是否切换由 SDK 的类型化错误决定：`APITimeoutError` 和
-`APIConnectionError` 是超时或传输错误，`APIStatusError` 是非 2xx 状态（或流中的
-`error` 事件）。413 `ContentTooLargeError`、`request_too_large` 错误，或消息指出
-提示词过长的 400，属于上下文窗口错误；停止原因 `model_context_window_exceeded`，
-以及既无文本也无工具调用的 `max_tokens`，则是上下文和输出上限的情况；这些都不会切换。
+重定向的目标。密钥与改用 SDK 之前一样放在 `X-Api-Key` 标头中发送，做法是
+API 版本迁移指南所记载的 `auth` 钩子；SDK 默认的 `Authorization: Bearer` 标头
+永远不会发送，因此只读取 `X-Api-Key` 的自定义 Anthropic 兼容端点仍可正常工作，而
+Claude API 两者都接受。SDK 的 `X-Stainless-*` 遥测标头会被省略，环境变量
+`ANTHROPIC_CUSTOM_HEADERS` 则会被移除并忽略。是否切换由 SDK 的类型化错误决定：
+`APITimeoutError` 和 `APIConnectionError` 是超时或传输错误（底层原因为超时、
+网络或协议错误时可重试），`APIStatusError` 是非 2xx 状态（或流中的 `error`
+事件）。413 `request_too_large` 错误表示请求超过 API 接受的最大字节数；它与
+消息指出提示词过长的 400 一样走上下文窗口的路径，因为缩短上下文就是恢复的方法。
+停止原因 `model_context_window_exceeded`，以及既无文本也无工具调用的
+`max_tokens`，则是上下文和输出上限的情况。这些都不会切换。
 
 备用也失败时，错误会指出真正失败的端点（备用），而不是槽位的第一个端点。
 其细节会在 `attempts` 中列出之前各端点的失败。
