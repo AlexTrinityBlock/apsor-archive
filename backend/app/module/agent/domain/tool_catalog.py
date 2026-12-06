@@ -318,7 +318,8 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # 32-character overlap. A search_knowledge memory hit is one window of the
 # memory (chunk and memory_chars attributes; several windows of one memory
 # may appear), as a scope "self" hit is one window of a pool memory, and
-# read_memory opens the whole memory. Descriptions say so; schemas are
+# read_memory opens the whole memory. A summary hit is likewise one window
+# (chunk and summary_chars attributes). Descriptions say so; schemas are
 # unchanged.
 TOOLS_VERSION = "archive-tools-v39"
 # The first tools version whose conversations replay strict, well-formed XML
@@ -449,11 +450,13 @@ _SEARCH_ARCHIVE = (
     '[history:123]; a file hit names its file as ref="file:10 /path" (its id '
     "and path) with its chunk. Every hit is one raw 256-character window of "
     "its source (neighbouring windows share 32 characters), never the whole "
-    "source, and several windows of one file or memory may appear: a memory "
+    "source, and several windows of one source may appear: a memory "
     "hit carries its memory id, its chunk, and memory_chars, the length of "
-    "the whole memory. When a window is not enough, open the whole source: "
-    "read_memory with the memory id, read_file with the file id, or "
-    "history_message with the history id. "
+    "the whole memory, and a summary hit (a compressed view of many memories) "
+    "its summary id, chunk, summary_chars, and covered period. When a window "
+    "is not enough, open the whole source: read_memory with the memory id, "
+    "read_file with the file id, or history_message with the history id; for "
+    "a summary, read_timeline over its period lists the memories it covers. "
     'A file hit from a PDF, DOCX, or PPTX carries page="N" (or pages="N-M" '
     "when the passage crosses a page break) when the page is known: a PDF "
     "page, a PPTX slide, or a DOCX page as Word last laid it out (approximate). "

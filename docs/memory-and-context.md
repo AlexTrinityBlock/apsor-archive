@@ -169,7 +169,7 @@ SQL, before any limit:
 ### 2.6 Summaries, the timeline, and related memories
 
 - **Summaries** (`memory_summary`) are derived views over a run of the person's
-  memories, indexed as `summary` chunks. A summary is created automatically
+  memories, indexed as `summary` windows like every other text. A summary is created automatically
   once enough memories are unsummarized (default threshold 10, the
   `auto_summary_threshold` setting) or on request. It records its period,
   `memory_count`, `source_memory_ids`, `themes`, and the `generator`:

@@ -24,7 +24,8 @@ across a model or embedding call:
 
 Search keeps working throughout: every file is wholly old or wholly new. A
 spent chat or embedding allowance pauses the job before the file is touched;
-the owner resumes it later. Logs carry ids and counts only.
+the owner resumes it later, and the worker's window re-index resumes a paused
+``system`` job by itself (``queue_outdated_rebuilds``). Logs carry ids and counts only.
 """
 
 import asyncio
@@ -45,6 +46,8 @@ from app.module.knowledge.domain.chunking_domain import (
 from app.module.knowledge.domain.page_span_domain import chunk_with_pages, spans_from_chunks
 from app.module.knowledge.model.chunk_model import SOURCE_FILE
 from app.module.knowledge.model.file_index_model import (
+    PAUSE_CHAT_ALLOWANCE,
+    PAUSE_EMBEDDING_ALLOWANCE,
     REBUILD_CANCELLED,
     REBUILD_CANCELLING,
     REBUILD_COMPLETED,
@@ -70,8 +73,6 @@ logger = logging.getLogger(__name__)
 LEASE = timedelta(minutes=10)
 HEARTBEAT_SECONDS = 60.0
 
-PAUSE_CHAT_ALLOWANCE = "chat_allowance"
-PAUSE_EMBEDDING_ALLOWANCE = "embedding_allowance"
 FAIL_INTERNAL = "internal_error"
 
 
@@ -354,10 +355,13 @@ class FileIndexRebuildWorker:
         async with self.database.user_session(user_id, role) as session:
             tools = await self.tools(session, user_id)
         contexts: list[str | None] | None = None
+        # ``generated`` counts model calls only; a carried context is neither
+        # generated nor missing.
         generated = 0
+        missing = len(drafts)
         if plan.carry_contexts:
             contexts = recut.carried
-            generated = sum(1 for context in contexts if context)
+            missing = sum(1 for context in contexts if not context)
         elif tools.contextualizer is not None and tools.contextualizer.configured:
             result = await tools.contextualizer.contextualize(
                 plan.path,
@@ -368,6 +372,7 @@ class FileIndexRebuildWorker:
                 return False
             contexts = result.contexts
             generated = result.generated
+            missing = len(drafts) - generated
         if tools.embedding_allowed is not None:
             characters = sum(len(draft.content) for draft in drafts)
             if not await tools.embedding_allowed(characters):
@@ -427,7 +432,7 @@ class FileIndexRebuildWorker:
                 job.files_done += 1
                 job.chunks_written += count
                 job.contexts_generated += generated
-                job.contexts_missing += count - generated
+                job.contexts_missing += missing
                 swapped = True
             job.cursor_file_id = plan.file_id
             job.updated_at = now
@@ -511,8 +516,6 @@ class FileIndexRebuildWorker:
 
 __all__ = [
     "FAIL_INTERNAL",
-    "PAUSE_CHAT_ALLOWANCE",
-    "PAUSE_EMBEDDING_ALLOWANCE",
     "FileIndexRebuildWorker",
     "RebuildTools",
     "RebuildToolsFactory",

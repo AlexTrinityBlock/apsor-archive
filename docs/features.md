@@ -173,7 +173,8 @@ The persistent archive agent exposes ten model tools: the six above plus
 examples use explicit parameters; the HTTP server defaults are
 `result_number=2`, `chunk_range=1`, `day_range=1`, `path_depth=1`, and
 `memory_range=0`. Every indexed text (files, memories, agent and story
-memories, and past conversation messages) is cut into the same fixed windows:
+memories, periodic summaries, and past conversation messages) is cut into the
+same fixed windows:
 256 characters with a 32-character overlap (stride 224); see
 `chunks-and-retrieval.md`. A memory search hit is one window; the agent reads the
 whole memory with `read_memory`. The agent's tool schemas

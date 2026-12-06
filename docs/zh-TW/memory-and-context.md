@@ -82,7 +82,7 @@
 
 ### 2.6 摘要、時間軸與相關記憶
 
-- **摘要**（`memory_summary`）是針對一段使用者記憶產生的衍生檢視，並以 `summary` 區塊建立索引。當未摘要的記憶累積到足夠數量（預設門檻 10，即 `auto_summary_threshold` 設定）或依要求時，會建立摘要。它記錄期間、`memory_count`、`source_memory_ids`、`themes` 與 `generator`：`extractive`（確定性的，均勻取樣的節錄）或 AI 模型，以 extractive 作為備援。文字上限為 4,000 字元。只有 `subject="user"` 的儲存會觸發自動摘要。代理人看到摘要時，會以 `view="compressed"` 與 `<compressed_view>` 元素呈現，說明涵蓋範圍與壓縮了多少則記憶；預設的 Instructions 告訴模型不要把它當成原文引用，需要確切措辭時改用 `read_memory` 或 `read_timeline`。
+- **摘要**（`memory_summary`）是針對一段使用者記憶產生的衍生檢視，並像其他文字一樣以 `summary` 視窗建立索引。當未摘要的記憶累積到足夠數量（預設門檻 10，即 `auto_summary_threshold` 設定）或依要求時，會建立摘要。它記錄期間、`memory_count`、`source_memory_ids`、`themes` 與 `generator`：`extractive`（確定性的，均勻取樣的節錄）或 AI 模型，以 extractive 作為備援。文字上限為 4,000 字元。只有 `subject="user"` 的儲存會觸發自動摘要。代理人看到摘要時，會以 `view="compressed"` 與 `<compressed_view>` 元素呈現，說明涵蓋範圍與壓縮了多少則記憶；預設的 Instructions 告訴模型不要把它當成原文引用，需要確切措辭時改用 `read_memory` 或 `read_timeline`。
 - **時間軸**（`TimelineService`）合併記憶、摘要與目前的檔案更新。**稀疏**讀取（代理人的 `read_timeline` 工具與預設 API）每種類型最多取樣五個錨點，並回報略過多少項目。**完整**讀取（`complete=true`，供人類使用的時間軸頁面使用）回傳整個視窗，不做取樣。
 - **相關記憶**（`RelatedMemoryService`）重用匯入時已儲存的資料，為某則記憶或檔案推薦相關記憶：對儲存的嵌入做向量相似度（「相似」通道：256 個向量候選中的前 40 名，不設相似度過濾），以及以來源最常見的 12 個詞項，對 256 個向量記憶候選在記憶體中計算 BM25（「關鍵字」通道），以倒數排名融合（reciprocal rank fusion）合併，若兩者出現在同一份摘要中還會加分。不會呼叫任何 AI 供應商，也不消耗嵌入額度。來源本身與其取代鏈會被排除。
 

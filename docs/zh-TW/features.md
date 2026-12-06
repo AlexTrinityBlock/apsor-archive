@@ -136,8 +136,8 @@ Apsor Archive 不是筆記清單。它是一個檢索介面，專為少量而刻
 常駐典藏代理對模型提供十個工具：上述六個加上 `present_resource`、
 `web_search`、`web_fetch` 與 `history_message`。HTTP 範例使用明確參數；HTTP 伺服器預設值為
 `result_number=2`、`chunk_range=1`、`day_range=1`、`path_depth=1` 與
-`memory_range=0`。每段被索引的文字（檔案、記憶、代理與故事記憶，以及過去的
-對話訊息）都切成相同的固定視窗：256 字元、32 字元重疊（步幅 224）；見
+`memory_range=0`。每段被索引的文字（檔案、記憶、代理與故事記憶、定期摘要，
+以及過去的對話訊息）都切成相同的固定視窗：256 字元、32 字元重疊（步幅 224）；見
 `chunks-and-retrieval.md`。記憶搜尋命中是一個視窗；代理以 `read_memory` 讀取
 整則記憶。代理的工具結構描述會選擇
 自己的預設值，例如 `day_range=7`；在每個對話中，省略 `result_number` 時都會

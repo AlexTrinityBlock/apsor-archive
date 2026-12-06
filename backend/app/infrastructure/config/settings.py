@@ -195,7 +195,6 @@ class Settings(BaseSettings):
     # The candidate pool of every search kind (files, memories, summaries,
     # history). It is also the upper bound of every result count.
     search_candidate_limit: int = Field(default=256, ge=1)
-    search_vector_scan_limit: int = 20_000
     timeline_max_day_range: int = 366
 
     embedding_provider: Literal["hashing", "openai", "none"] = "hashing"

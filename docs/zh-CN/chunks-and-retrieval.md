@@ -92,9 +92,8 @@
 |---|---|---|
 | 文件 | `chunk_text`（`chunking_domain.py`），经由 `chunk_with_pages` | 在原文中的字符范围（`char_start`、`char_end`）与页码 |
 | 记忆、代理记忆、故事记忆 | `MemoryService`、`StoryMemoryService`（两者都经由 `chunk_text`） | 记忆 id；故事窗口没有所有者 |
+| 定期摘要 | `SummaryService`（经由 `chunk_text`） | 摘要 id |
 | 过去的对话消息 | `AgentHistoryIndexer`（经由 `chunk_text`） | `agent_entry` id |
-
-定期摘要是唯一不切成窗口的文本：它是压缩视图，存成一个分块（`index_single`）。
 
 **搜索结果数量。** 唯一与分块相关的设置是每个种类的搜索保留多少结果，是由 root 管理的一行全局设置（`file_index_config`，`backend/app/module/knowledge/domain/file_index_domain.py`）：`file_search_top_k`、`memory_search_top_k` 与 `summary_search_top_k`（1 至候选池大小，默认各 16）；“重置”会还原为 16。每个数量都以候选池（`search_candidate_limit`，默认 256）为上限：设置 API 把此上限报告为 `limits.top_k_max`，保存更大的值会返回 `400 invalid_request`。若候选池调小，所有上限会随之缩小；已保存且高于候选池的数量，则最多只返回候选池大小的条数，因为一个种类不可能返回多于它所召回的数量。
 
@@ -112,7 +111,7 @@
 3. **暂存**：经由 `IndexerService` 写入新分块，设为 `is_current = false` 并把 `chunk.rebuild_job_id` 设为该任务。所有搜索都会忽略它们。
 4. **切换**：在一个短事务中锁定文件；如果它仍是当前版本，就用暂存行替换其分块并标记 `file.chunk_profile`；否则丢弃暂存行。
 
-因此搜索持续可用：每个文件要么全是旧的，要么全是新的。聊天或嵌入额度用尽时，任务会在动到文件之前暂停，所有者可稍后继续或取消。页码与字符范围会从旧分块带到新分块。文件的副本也以相同方式，从已存储的分块重建。
+因此搜索持续可用：每个文件要么全是旧的，要么全是新的。聊天或嵌入额度用尽时，任务会在动到文件之前暂停，所有者可稍后继续或取消；暂停的 `system` 任务会由 worker 在下一次每日处理时自行重新排入队列。页码与字符范围会从旧分块带到新分块。文件的副本也以相同方式，从已存储的分块重建。
 
 ## `chunk` 数据表
 
@@ -124,7 +123,7 @@
 |---|---|---|
 | `file` | `file.id`（单个版本） | 唯一具有上下文、页码与暂存重建行的种类。 |
 | `memory` | `subject = 'user'` 的 `memory.id` | 该记忆的 256 字符窗口。 |
-| `summary` | `memory_summary.id` | 每份摘要一个分块。 |
+| `summary` | `memory_summary.id` | 该摘要的 256 字符窗口。 |
 | `history` | `agent_entry.id` | 过往消息的一个 256 字符窗口。 |
 | `agent_memory` | `subject = 'agent'` 的 `memory.id` | 该账号代理自己的记忆的窗口；绝不出现在档案馆搜索中。 |
 | `story_memory` | `subject = 'story'` 的 `memory.id` | 全局故事记忆的窗口，每条记忆一组；`user_id IS NULL`；绝不出现在档案馆搜索中。 |
@@ -256,7 +255,7 @@ flowchart LR
 5. **内存中 BM25。** 只对候选做关键词评分，文本是文件分块的 `context + content`，其他种类则是 `content`。统计数据取自候选集本身：文档数 `N`、平均长度与每个词的文档频率，都是对该池的 256 个候选计算，并使用 `k1 = 1.2`、`b = 0.75`。像 `ford march` 这样的查询自然会偏好同时含两个词的候选。如果没有任何候选匹配，且查询含有 CJK 词，会以单个字符再试一次（单字后备）。
 6. **倒数排名融合（RRF）。** 向量顺序与 BM25 分数为正的候选顺序（同分时保持向量顺序）会在每个池内被合并：每个分块从它出现的每份排名各得到 `1 / (60 + rank)`，再把各部分相加。没有文本命中的候选只保有向量那一部分，而同时被两者找到的分块，胜过只被其中一种找到的。融合使用名次而非原始分数，因为 BM25 与向量分数的尺度不同。
 7. **按种类挑选。** 从每个池融合后的顺序中，各保留最佳的 N 个分块，因此简短的摘要不会被大量文件分块挤掉。N 是 root 设置的 `file_search_top_k`、`memory_search_top_k` 或 `summary_search_top_k`（各为 1 至候选池大小，默认 16）；显式传入的 `result_number`（1 至候选池大小，代理可自行传入；更大的值最多返回候选池大小的条数）则取代三者。每个种类最多可返回完整的 N 条；只有在该种类的分块较少时才会返回较少。即使没有真正相关的内容，每次搜索仍会返回最多 N 条结果；没有“查无结果”的截断，结果也不再取决于嵌入模型的相似度基准值。
-8. **去重并补全。** 分块按 id 去重，再与其文件、记忆或摘要行关联。记忆命中是一个窗口，与文件或历史命中完全一样：同一条记忆的多个窗口可能同时出现，各自带有其 `memory_id`、窗口编号 `chunk`、`chunk_id` 与 `memory_chars`（整条记忆的长度）。系统不会按记忆把它们合并；代理用 `read_memory` 打开整条记忆。由于每个池容纳 256 个窗口，一条长记忆会在记忆池中占据好几个位置，就像一个长文件在文件池中一样。每个结果的 `matched_by` 在只被语义召回找到时为 `["vector"]`，关键词也命中时为 `["text", "vector"]`。搜索统计会报告 `vector_candidates`（被召回的候选数）与 `text_candidates`（BM25 分数为正的候选数）。
+8. **去重并补全。** 分块按 id 去重，再与其文件、记忆或摘要行关联。记忆命中是一个窗口，与文件或历史命中完全一样：同一条记忆的多个窗口可能同时出现，各自带有其 `memory_id`、窗口编号 `chunk`、`chunk_id` 与 `memory_chars`（整条记忆的长度）。系统不会按记忆把它们合并；代理用 `read_memory` 打开整条记忆。由于每个池容纳 256 个窗口，一条长记忆会在记忆池中占据好几个位置，就像一个长文件在文件池中一样。摘要命中同样是一个窗口，带有其 `memory_summary_id`、`chunk`、`chunk_id` 与 `summary_chars`。每个结果的 `matched_by` 在只被语义召回找到时为 `["vector"]`，关键词也命中时为 `["text", "vector"]`。搜索统计会报告 `vector_candidates`（被召回的候选数）与 `text_candidates`（BM25 分数为正的候选数）。
 
 ### 不使用近似索引的向量召回
 
@@ -264,7 +263,7 @@ flowchart LR
 
 一切都在单条 SQL 语句中完成（`ChunkRepository.vector_candidates`，`backend/app/module/knowledge/repository/chunk_repository.py`）：
 
-1. 按 `id` 顺序扫描所有者符合条件的行，最多 `APSOR_SEARCH_VECTOR_SCAN_LIMIT`（默认 20,000）行。
+1. 扫描所有者每一条符合条件的行。扫描没有上限，因此最新的窗口一定会被纳入。
 2. 以 pgvector 内积 `-(embedding <#> query)` 在 fp16 单位向量上为每一行评分，并跳过其他维度的行。由于每个已存储向量与查询向量都是 L2 单位向量，内积在 fp16 舍入误差（约 1e-3）内等于余弦，且省去计算范数（完整精确扫描约快 45%，前 256 名的集合完全相同）。零向量得分为 0 而非 NaN，实际上并不存在。不套用任何最低相似度。
 3. 按分数、再按 `id` 排名。
 

@@ -26,6 +26,7 @@ from app.module.knowledge.exception.domain_error import (
     SearchTopKAbovePoolError,
 )
 from app.module.knowledge.model.file_index_model import (
+    PAUSE_EMBEDDING_ALLOWANCE,
     REBUILD_CANCELLED,
     REBUILD_CANCELLING,
     REBUILD_PAUSED,
@@ -34,6 +35,7 @@ from app.module.knowledge.model.file_index_model import (
     REBUILD_SCOPE_OUTDATED,
     REQUESTED_BY_ROOT,
     REQUESTED_BY_SELF,
+    REQUESTED_BY_SYSTEM,
     FileIndexConfigModel,
     FileIndexRebuildJobModel,
 )
@@ -325,7 +327,11 @@ async def queue_outdated_rebuilds(
     """Queue an ``outdated`` rebuild for every account with files not cut into windows.
 
     Owner ids come from a maintenance session; each count and job insert runs
-    in that owner's own session. Returns ``(queued, already_active, up_to_date)``.
+    in that owner's own session. A ``system`` job that an account's spent
+    embedding allowance paused is queued again here (it pauses again at its
+    next file if the allowance still refuses), so the automatic re-index
+    resumes without the owner. Returns ``(queued, already_active, up_to_date)``;
+    a resumed job counts as queued.
     """
     async with database.maintenance_session() as session:
         accounts = await queue_factory(session).account_ids()
@@ -333,8 +339,19 @@ async def queue_outdated_rebuilds(
     for owner_id, role in accounts:
         async with database.user_session(owner_id, role) as session:
             repository = repository_factory(session, owner_id)
-            if await repository.get_active_job() is not None:
-                active += 1
+            job = await repository.get_active_job()
+            if job is not None:
+                if (
+                    job.status == REBUILD_PAUSED
+                    and job.requested_by == REQUESTED_BY_SYSTEM
+                    and job.error_code == PAUSE_EMBEDDING_ALLOWANCE
+                ):
+                    job.status = REBUILD_QUEUED
+                    job.error_code = None
+                    job.updated_at = utcnow()
+                    queued += 1
+                else:
+                    active += 1
                 continue
             files = await repository.count_target_files(REBUILD_SCOPE_OUTDATED, 0)
             if files == 0:

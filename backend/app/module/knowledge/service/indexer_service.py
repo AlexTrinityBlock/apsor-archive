@@ -1,7 +1,7 @@
 """Shared chunk indexing for files, memories, summaries, and history.
 
-Callers cut their text with ``chunking_domain.chunk_text`` (the archive's one
-window rule) and hand the drafts here; summaries alone are indexed whole.
+Every caller cuts its text with ``chunking_domain.chunk_text`` (the
+archive's one window rule) and hands the drafts here.
 """
 
 import asyncio
@@ -22,7 +22,7 @@ from app.module.knowledge.protocol.embedder_protocol import EmbedderProtocol
 from app.module.knowledge.protocol.embedding_quota_protocol import (
     EmbeddingQuotaProtocol,
 )
-from app.shared.text.ngram import count_terms, term_frequencies
+from app.shared.text.ngram import count_terms
 
 logger = logging.getLogger(__name__)
 
@@ -531,27 +531,3 @@ class IndexerService:
                 await asyncio.gather(*pending, return_exceptions=True)
             raise
         return total
-
-    async def index_single(
-        self,
-        *,
-        source_kind: str,
-        source_id: int,
-        content: str,
-    ) -> int:
-        """Index a summary whole, as one chunk.
-
-        A summary is a compressed view that search returns whole; every other
-        text (files, memories, history) is cut into windows (``chunk_text``).
-        """
-        draft = ChunkDraft(
-            index=1,
-            content=content,
-            char_count=len(content),
-            token_count=sum(term_frequencies(content).values()),
-        )
-        return await self.index_chunks(
-            source_kind=source_kind,
-            source_id=source_id,
-            drafts=[draft],
-        )

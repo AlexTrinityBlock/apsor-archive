@@ -175,6 +175,7 @@ from app.module.web_research.exception.domain_error import (
     WebUsageLimitExceededError,
 )
 from app.module.web_research.schema.web_research_schema import WebFetchResponse
+from app.shared.memory_limits import MEMORY_CONTENT_MAX_CHARS
 from app.shared.svg_render import (
     SVG_EXTENSIONS,
     SVG_READ_MAX_EDGE,
@@ -189,7 +190,9 @@ logger = logging.getLogger(__name__)
 ERROR_DETAIL_LIMIT = 500
 SOURCE_EXCERPT_LIMIT = 1_200
 FILE_CHUNK_LIMIT = 4_000
-MEMORY_CONTENT_LIMIT = 4_000
+# A memory beside the one asked for (a neighbour, a chain link, a retired
+# row) is clipped; the memory itself renders whole (MEMORY_CONTENT_MAX_CHARS).
+MEMORY_EXCERPT_LIMIT = 4_000
 WEB_FETCH_PREVIEW_LIMIT = 6_000
 MAX_LISTED_ENTRIES = 100
 MAX_TIMELINE_EVENTS = 50
@@ -1013,6 +1016,8 @@ async def _search_knowledge(
                 {
                     "kind": "summary",
                     "id": summary_result.memory_summary_id,
+                    "chunk": summary_result.chunk,
+                    "summary_chars": summary_result.summary_chars,
                     "start": coverage_start,
                     "end": coverage_end,
                     "view": COMPRESSED_VIEW,
@@ -1057,6 +1062,7 @@ async def _search_knowledge(
         "summary_results": [
             {
                 "memory_summary_id": item.memory_summary_id,
+                "chunk": item.chunk,
                 "score": item.score,
                 "excerpt": _excerpt(item.content),
                 "view": COMPRESSED_VIEW,
@@ -1936,7 +1942,7 @@ async def _read_memory(
         memory_range=args.memory_range,
         trace_history=args.trace_history,
     )
-    content = _memory_element("memory", result.target)
+    content = _memory_element("memory", result.target, limit=MEMORY_CONTENT_MAX_CHARS)
     content += "".join(
         _memory_element("neighbor", item)
         for item in [*result.neighbors_before, *result.neighbors_after]
@@ -2413,7 +2419,7 @@ async def _save_memory(
                     "reason": item.deprecated_reason,
                 },
             )
-            + clipped_text(item.content, MEMORY_CONTENT_LIMIT)
+            + clipped_text(item.content, MEMORY_EXCERPT_LIMIT)
             + _close("deprecated")
             for item in deprecated
         )
@@ -2433,7 +2439,7 @@ async def _save_memory(
         source="ai",
         auto_summary=False,
     )
-    content = _memory_element("saved", result.memory)
+    content = _memory_element("saved", result.memory, limit=MEMORY_CONTENT_MAX_CHARS)
     if result.deprecated:
         content += _empty(
             "deprecated_memories",
@@ -3309,7 +3315,7 @@ def _timeline_viewer_url(event: TimelineEventSchema) -> str | None:
     return None
 
 
-def _memory_element(name: str, memory: MemorySchema) -> str:
+def _memory_element(name: str, memory: MemorySchema, *, limit: int = MEMORY_EXCERPT_LIMIT) -> str:
     return (
         _open(
             name,
@@ -3320,7 +3326,7 @@ def _memory_element(name: str, memory: MemorySchema) -> str:
                 "updated": memory.update_time.isoformat(),
             },
         )
-        + clipped_text(memory.content, MEMORY_CONTENT_LIMIT)
+        + clipped_text(memory.content, limit)
         + _close(name)
     )
 

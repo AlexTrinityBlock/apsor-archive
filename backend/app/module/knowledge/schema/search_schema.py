@@ -67,13 +67,21 @@ class MemorySearchResultSchema(BaseModel):
 
 
 class SummarySearchResultSchema(BaseModel):
-    """A summary hit; it is a compressed view, not the original memories."""
+    """One summary window hit: ``content`` is the window, not the whole summary.
+
+    A summary is a compressed view, not the original memories. Several windows
+    of one summary may appear, each with the same ``memory_summary_id``;
+    ``summary_chars`` is the whole summary's length.
+    """
 
     model_config = ConfigDict(frozen=True)
 
     memory_summary_id: int
     update_time: datetime
+    chunk: int
+    chunk_id: int
     content: str
+    summary_chars: int
     period_start: datetime
     period_end: datetime
     themes: list[str]

@@ -17,9 +17,11 @@ every source is wholly old or wholly new at any moment:
   ``IndexerService`` before the commit. An edit of the same memory waits for
   the lock and then replaces the windows as usual. A memory is old-shape while
   it has a current chunk longer than one window, so the work list is the data
-  itself: a restart simply carries on. As in a file rebuild, an account whose
-  embedding allowance is spent keeps its old chunks until a later cycle, so a
-  searchable memory never becomes a pending one.
+  itself: a restart simply carries on. A re-cut is swapped in only when
+  every new window has its embedding: an account whose embedding allowance is
+  spent, or an embedder that is down, rolls the memory's transaction back and
+  leaves its old chunk until a later cycle, so a searchable memory never
+  becomes a pending one.
 
 Account ids are found in a maintenance session (ids only); each account's
 memories are re-cut in its own RLS session, and the ownerless story memories
@@ -54,8 +56,12 @@ WINDOW_REINDEX_INTERVAL_SECONDS = 300
 # cycle.
 FILE_QUEUE_INTERVAL = timedelta(days=1)
 
-# One account's (or, with ``user_id IS NULL``, the story memories') next memory
-# with a current chunk longer than one window, locked. Constant SQL.
+# One account's (or, with ``user_id IS NULL``, the story memories') next live
+# memory with a current chunk longer than one window, locked. The status and
+# deletion tests sit on ``m`` on purpose: a deprecation that commits while
+# this query waits for the lock is re-checked against the locked row, so a
+# retired memory is skipped instead of getting current windows back.
+# Constant SQL.
 _NEXT_OWNER_MEMORY = text(
     """
     SELECT m.id, c.source_kind, m.content
@@ -66,6 +72,8 @@ _NEXT_OWNER_MEMORY = text(
       AND c.source_kind IN ('memory', 'agent_memory')
       AND c.is_current
       AND c.char_count > :window_chars
+      AND m.status = 'active'
+      AND m.deleted_at IS NULL
       AND m.id > :after_id
     ORDER BY m.id
     LIMIT 1
@@ -83,6 +91,8 @@ _NEXT_STORY_MEMORY = text(
       AND c.source_kind = 'story_memory'
       AND c.is_current
       AND c.char_count > :window_chars
+      AND m.status = 'active'
+      AND m.deleted_at IS NULL
       AND m.id > :after_id
     ORDER BY m.id
     LIMIT 1
@@ -117,8 +127,8 @@ class WindowReindexTools:
     embedding_allowed: Callable[[int], Awaitable[bool]] | None = None
 
 
-class _AllowanceSpent(Exception):
-    """The account's embedding allowance cannot cover the next memory."""
+class _RecutDeferred(Exception):
+    """The next memory cannot be embedded now; its transaction rolls back."""
 
 
 # ``owner_id`` is ``None`` for the global story memories.
@@ -204,8 +214,8 @@ class WindowReindexWorker:
                     found = await self._reindex_next(
                         session, owner_id, _NEXT_OWNER_MEMORY, after_id, {"user_id": owner_id}
                     )
-            except _AllowanceSpent:
-                logger.info("window reindex waits for the embedding allowance user_id=%s", owner_id)
+            except _RecutDeferred as deferred:
+                logger.info("window reindex waits user_id=%s reason=%s", owner_id, deferred)
                 return done
             if found is None:
                 return done
@@ -216,8 +226,14 @@ class WindowReindexWorker:
         done = 0
         after_id = 0
         while True:
-            async with self.database.system_session() as session:
-                found = await self._reindex_next(session, None, _NEXT_STORY_MEMORY, after_id, {})
+            try:
+                async with self.database.system_session() as session:
+                    found = await self._reindex_next(
+                        session, None, _NEXT_STORY_MEMORY, after_id, {}
+                    )
+            except _RecutDeferred as deferred:
+                logger.info("window reindex waits for story memories reason=%s", deferred)
+                return done
             if found is None:
                 return done
             after_id = found
@@ -246,13 +262,16 @@ class WindowReindexWorker:
         if tools.embedding_allowed is not None and not await tools.embedding_allowed(
             sum(draft.char_count for draft in drafts)
         ):
-            raise _AllowanceSpent
+            raise _RecutDeferred("embedding_allowance")
         await tools.chunk_repository.mark_source_not_current(source_kind, memory_id)
         await tools.indexer.index_chunks(
             source_kind=source_kind,
             source_id=memory_id,
             drafts=drafts,
         )
+        written = await tools.chunk_repository.get_source_chunks(source_kind, memory_id)
+        if any(chunk.is_current and chunk.embedding is None for chunk in written):
+            raise _RecutDeferred("embedding_pending")
         return memory_id
 
     async def _bump_cache(self, owner_id: int) -> None:

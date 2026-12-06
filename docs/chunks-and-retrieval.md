@@ -151,10 +151,8 @@ drafts, write chunks, replace on edit):
 |---|---|---|
 | File | `chunk_text` (`chunking_domain.py`), via `chunk_with_pages` | character range in the original (`char_start`, `char_end`) and pages |
 | Memory, agent memory, story memory | `MemoryService`, `StoryMemoryService` (both through `chunk_text`) | the memory id; story windows have no owner |
+| Periodic summary | `SummaryService` (through `chunk_text`) | the summary id |
 | Past conversation message | `AgentHistoryIndexer` (through `chunk_text`) | the `agent_entry` id |
-
-A periodic summary is the one text that is not windowed: it is a compressed
-view, stored as one chunk (`index_single`).
 
 **Search result counts.** The only chunk-related setting is how many results of
 each kind a search keeps, one global row managed by root (`file_index_config`,
@@ -216,7 +214,8 @@ by file and never holds a database session across a model or embedding call:
 
 Search therefore keeps working: each file is wholly old or wholly new. A spent
 chat or embedding allowance pauses the job before the file is touched, and the
-owner can resume or cancel it. Pages and character ranges are carried over from
+owner can resume or cancel it; the worker requeues a paused `system` job by
+itself at its next daily pass. Pages and character ranges are carried over from
 the old chunks. A copy of a file is rebuilt the same way, from stored chunks.
 
 ## The `chunk` table
@@ -233,7 +232,7 @@ all sources
 |---|---|---|
 | `file` | `file.id` (one version) | The only kind with context, pages, and staged rebuild rows. |
 | `memory` | `memory.id` with `subject = 'user'` | The memory's 256-character windows. |
-| `summary` | `memory_summary.id` | One chunk per summary. |
+| `summary` | `memory_summary.id` | The summary's 256-character windows. |
 | `history` | `agent_entry.id` | A 256-character window of a past message. |
 | `agent_memory` | `memory.id` with `subject = 'agent'` | Windows of the account's own agent memories; never in archive search. |
 | `story_memory` | `memory.id` with `subject = 'story'` | Windows of the global story memories, one set per memory; `user_id IS NULL`; never in archive search. |
@@ -555,7 +554,8 @@ flowchart LR
    whole memory's length). Nothing collapses them per memory; the agent opens
    the whole memory with `read_memory`. Because each pool holds 256 windows, a
    long memory takes several places in the memory pool, just as a long file
-   does in the file pool. Each result's `matched_by` is
+   does in the file pool. A summary hit is a window the same way, with its
+   `memory_summary_id`, `chunk`, `chunk_id`, and `summary_chars`. Each result's `matched_by` is
    `["vector"]` when only the meaning recall found it and `["text", "vector"]`
    when the keywords matched too. The search statistics report
    `vector_candidates` (the candidates recalled) and `text_candidates` (the
@@ -572,8 +572,8 @@ Everything happens in one SQL statement
 (`ChunkRepository.vector_candidates`,
 `backend/app/module/knowledge/repository/chunk_repository.py`):
 
-1. Scan the owner's matching rows in `id` order, at most
-   `APSOR_SEARCH_VECTOR_SCAN_LIMIT` (default 20,000).
+1. Scan every matching row of the owner. There is no scan cap, so the newest
+   windows are always considered.
 2. Score each as `-(embedding <#> query)`, the pgvector dot product, on the fp16
    unit vectors, skipping rows of another dimension. Because every stored and
    query vector is an L2-unit vector, the dot product equals the cosine up to fp16

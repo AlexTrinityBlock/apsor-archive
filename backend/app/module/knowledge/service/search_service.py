@@ -151,7 +151,6 @@ class SearchService:
         cache: CacheProtocol,
         cache_ttl_seconds: int,
         candidate_limit: int,
-        vector_scan_limit: int,
         quota: EmbeddingQuotaProtocol | None = None,
         lanes: ChunkLanesProtocol | None = None,
     ) -> None:
@@ -164,7 +163,6 @@ class SearchService:
         self.cache = cache
         self.cache_ttl_seconds = cache_ttl_seconds
         self.candidate_limit = candidate_limit
-        self.vector_scan_limit = vector_scan_limit
         self.quota = quota
         self.lanes = lanes
 
@@ -216,7 +214,6 @@ class SearchService:
         candidates: list[VectorCandidate] = await repository.vector_candidates(
             embedding,
             limit=limit,
-            scan_limit=self.vector_scan_limit,
             include_history=include_history,
             source_kinds=source_kinds,
         )
@@ -486,7 +483,10 @@ class SearchService:
                 SummarySearchResultSchema(
                     memory_summary_id=summary.id,
                     update_time=summary.period_end,
-                    content=summary.content,
+                    chunk=chunk.chunk_index,
+                    chunk_id=chunk.id,
+                    content=chunk.content,
+                    summary_chars=len(summary.content),
                     period_start=summary.period_start,
                     period_end=summary.period_end,
                     themes=list(summary.themes),

@@ -81,8 +81,6 @@ export const insights = {
       summary: "摘要 #{id}",
       period: "期間 {start} – {end}",
       themes: "摘要主題",
-      readFull: "閱讀完整摘要",
-      collapse: "收合摘要",
     },
     welcome: {
       eyebrow: "檔案館已就緒",

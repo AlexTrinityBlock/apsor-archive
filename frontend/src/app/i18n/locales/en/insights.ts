@@ -81,8 +81,6 @@ export const insights = {
       summary: "Summary #{id}",
       period: "Period {start} – {end}",
       themes: "Summary themes",
-      readFull: "Read full summary",
-      collapse: "Collapse summary",
     },
     welcome: {
       eyebrow: "The archive is ready",

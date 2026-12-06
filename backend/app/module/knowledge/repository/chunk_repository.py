@@ -714,7 +714,6 @@ class ChunkRepository:
         embedding: Sequence[float],
         *,
         limit: int,
-        scan_limit: int,
         include_history: bool = False,
         source_kinds: Sequence[str] | None = None,
     ) -> list[VectorCandidate]:
@@ -724,21 +723,18 @@ class ChunkRepository:
         returned, and callers rerank them.
 
         One statement, on this session (so the owner's RLS context applies)
-        and without an approximate index: the owner's matching rows in ``id``
-        order up to ``scan_limit`` are scored on their fp16 unit vectors
-        against the query prepared the same way (``vector_recall_domain``) and
-        ranked by score, then ``id``.
+        and without an approximate index: every matching row of the owner is
+        scored on its fp16 unit vector against the query prepared the same way
+        (``vector_recall_domain``) and ranked by score, then ``id``. There is
+        no scan cap, so the newest windows are never left out.
         """
         if limit <= 0:
             return []
         query = prepare_query(embedding)
         if query is None:
             return []
-        scan = (
-            select(ChunkModel.id)
-            .where(*self._vector_scan_filters(include_history, source_kinds))
-            .order_by(ChunkModel.id)
-            .limit(scan_limit)
+        scan = select(ChunkModel.id).where(
+            *self._vector_scan_filters(include_history, source_kinds)
         )
         return await self._vector_results(
             self._ranked_vector_scores(scan, query, limit)

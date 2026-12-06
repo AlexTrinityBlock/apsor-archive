@@ -93,7 +93,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 - `<source kind="file" ref="file:10 /path" chunk="2" updated=".." page="12">`，含最多 1,200 個字元的段落。對 PDF、DOCX、PPTX，在頁碼已知時會出現 `page="N"`（或 `pages="N-M"`）。
 - `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`：記憶 7 的一個 256 字元視窗（`chunk` 是視窗編號，`memory_chars` 是整則記憶的長度）。同一則記憶的多個視窗可能同時出現；以 `read_memory` 開啟整則記憶。
-- `<source kind="summary" id start end view="compressed" memory_count>`：摘要是壓縮檢視，絕不是原文。
+- `<source kind="summary" id chunk summary_chars start end view="compressed" memory_count>`：摘要的一個 256 字元視窗；摘要是壓縮檢視，絕不是原文（`summary_chars` 是整份摘要的長度）。對其期間呼叫 `read_timeline` 可列出它涵蓋的記憶。
 - `<history_message id="123" chunk score role speaker>`：過去對話訊息的一個 256 字元原始視窗；用 `history_message` 開啟完整訊息。
 
 **錯誤。** 僅 `invalid_tool_arguments`。使用 `scope: "self"` 時，缺少記憶池會回報為 `agent_self_scope_unavailable_error`。
@@ -249,7 +249,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | `show_user_memory` | boolean | 否 | `false`。同時以檢視卡片向使用者顯示該記憶。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
 
-**結果。** `<memory id title status updated>`（內容最多 4,000 個字元）、`<neighbor>` 元素、`<superseded_by>` 與 `<supersedes>` 元素。
+**結果。** `<memory id title status updated>` 附上整則記憶（最多 8,000 個字元，即記憶的長度上限）、`<neighbor>` 元素、`<superseded_by>` 與 `<supersedes>` 元素（各自截至 4,000 個字元）。
 
 **錯誤。** `memory_not_found_error`；`invalid_tool_arguments`（`scope: "archive"` 卻給非數字的 id）。
 

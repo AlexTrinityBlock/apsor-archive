@@ -12572,8 +12572,16 @@
         "type": "object"
       },
       "SummarySearchResultSchema": {
-        "description": "A summary hit; it is a compressed view, not the original memories.",
+        "description": "One summary window hit: ``content`` is the window, not the whole summary.\n\nA summary is a compressed view, not the original memories. Several windows\nof one summary may appear, each with the same ``memory_summary_id``;\n``summary_chars`` is the whole summary's length.",
         "properties": {
+          "chunk": {
+            "title": "Chunk",
+            "type": "integer"
+          },
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "integer"
+          },
           "content": {
             "title": "Content",
             "type": "string"
@@ -12618,6 +12626,10 @@
             "title": "Source Memory Ids",
             "type": "array"
           },
+          "summary_chars": {
+            "title": "Summary Chars",
+            "type": "integer"
+          },
           "themes": {
             "items": {
               "type": "string"
@@ -12634,7 +12646,10 @@
         "required": [
           "memory_summary_id",
           "update_time",
+          "chunk",
+          "chunk_id",
           "content",
+          "summary_chars",
           "period_start",
           "period_end",
           "themes",

@@ -80,7 +80,9 @@ def downgrade() -> None:
         "file_index_rebuild_job",
         type_="check",
     )
-    op.execute("UPDATE file_index_rebuild_job SET requested_by = 'root' WHERE requested_by = 'system'")
+    op.execute(
+        "UPDATE file_index_rebuild_job SET requested_by = 'root' WHERE requested_by = 'system'"
+    )
     op.create_check_constraint(
         op.f("ck_file_index_rebuild_job_requested_by_valid"),
         "file_index_rebuild_job",

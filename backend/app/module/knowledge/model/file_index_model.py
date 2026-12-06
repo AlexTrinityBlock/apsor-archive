@@ -58,6 +58,9 @@ REBUILD_SCOPE_ALL = "all"
 REQUESTED_BY_SELF = "self"
 REQUESTED_BY_ROOT = "root"
 REQUESTED_BY_SYSTEM = "system"
+# Why a running rebuild paused (``file_index_rebuild_job.error_code``).
+PAUSE_CHAT_ALLOWANCE = "chat_allowance"
+PAUSE_EMBEDDING_ALLOWANCE = "embedding_allowance"
 
 
 class FileIndexConfigModel(Base):

@@ -4,6 +4,7 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 
+from app.module.knowledge.domain.chunking_domain import chunk_text
 from app.module.knowledge.domain.summary_domain import (
     SummaryDraft,
     SummaryMemoryInput,
@@ -171,10 +172,10 @@ class SummaryService:
                 model=draft.model,
             )
         )
-        await self.indexer.index_single(
+        await self.indexer.index_chunks(
             source_kind=SOURCE_SUMMARY,
             source_id=summary.id,
-            content=summary.content,
+            drafts=chunk_text(summary.content),
         )
         await self.cache.bump_version(user_version_scope(self.user_id))
         return self._to_schema(summary)

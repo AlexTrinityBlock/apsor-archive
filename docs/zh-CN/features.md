@@ -138,7 +138,7 @@ Agent 工具与 `/api/v1/tools/read_timeline` 始终使用稀疏默认值；时�
 `present_resource`、`web_search`、`web_fetch` 和 `history_message`。HTTP 示例使用
 显式参数；HTTP 服务器默认值是 `result_number=2`、`chunk_range=1`、
 `day_range=1`、`path_depth=1` 和 `memory_range=0`。每一种被索引的文本（文件、
-记忆、代理与故事记忆，以及过去的对话消息）都切成相同的固定窗口：256 字符、
+记忆、代理与故事记忆、定期摘要，以及过去的对话消息）都切成相同的固定窗口：256 字符、
 32 字符重叠（步幅 224）；见 `chunks-and-retrieval.md`。记忆的搜索命中是一个窗口；
 Agent 用 `read_memory` 读取整条记忆。Agent 的工具架构会选择自己的默认值，例如 `day_range=7`；在每个对话中，
 省略 `result_number` 时都会取回设置的文件段落、记忆与摘要数量（默认各 16；设置、搜索索引）。`history_message` 接受 `<history_message>` 搜索命中上

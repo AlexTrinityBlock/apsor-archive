@@ -53,6 +53,7 @@ from app.module.agent.protocol.tool_service_protocol import (
 )
 from app.module.knowledge.exception.domain_error import KnowledgeError
 from app.module.knowledge.schema.memory_schema import MemorySchema
+from app.shared.memory_limits import MEMORY_CONTENT_MAX_CHARS
 from app.shared.text.overlap import overlap_scores, rrf_fuse
 from app.shared.text_grep import GREP_MAX_MATCHES
 from app.shared.time import utcnow
@@ -74,7 +75,7 @@ SELF_TIMELINE_MAX_REPLIES = 50
 SELF_TIMELINE_PAGE_SIZE = 60
 SELF_TIMELINE_EXCERPT_CHARS = 320
 SELF_EXCERPT_CHARS = 600
-SELF_MEMORY_MAX_CHARS = 4_000
+SELF_LIFE_STORY_MAX_CHARS = 4_000
 SELF_REPLY_MAX_CHARS = 2_000
 # Her most recent replies scored lexically beside the archive's history lane.
 SELF_REPLY_POOL = 200
@@ -361,7 +362,9 @@ async def self_search(
         _preamble(await _guidance(services)),
     ]
     parts.extend(agent_memory_window_element(window) for window in windows)
-    parts.extend(life_story_element(story, owner, limit=SELF_MEMORY_MAX_CHARS) for story in stories)
+    parts.extend(
+        life_story_element(story, owner, limit=SELF_LIFE_STORY_MAX_CHARS) for story in stories
+    )
     if own is not None:
         parts.extend(
             reply_element(message, own.identity.ref, limit=SELF_REPLY_MAX_CHARS)
@@ -501,7 +504,7 @@ async def _pool_read(
             agent_memory_element(item, limit=SELF_EXCERPT_CHARS, relation="before")
             for item in read.neighbors_before
         )
-        + agent_memory_element(read.target, limit=SELF_MEMORY_MAX_CHARS, focus=True)
+        + agent_memory_element(read.target, limit=MEMORY_CONTENT_MAX_CHARS, focus=True)
         + "".join(
             agent_memory_element(item, limit=SELF_EXCERPT_CHARS, relation="after")
             for item in read.neighbors_after
@@ -534,7 +537,7 @@ async def _life_story_read(
     content = (
         _open("self_memory", {"scope": SELF_SCOPE, "owner": owner, "focus_id": story_id})
         + _preamble(await own.guidance())
-        + life_story_element(story, owner, limit=SELF_MEMORY_MAX_CHARS, focus=True)
+        + life_story_element(story, owner, limit=SELF_LIFE_STORY_MAX_CHARS, focus=True)
         + "</self_memory>"
     )
     data = {

@@ -94,7 +94,7 @@ Other errors are named after the domain failure in snake case (for example `file
 
 - `<source kind="file" ref="file:10 /path" chunk="2" updated=".." page="12">` with up to 1,200 characters of the passage. `page="N"` (or `pages="N-M"`) appears for PDF, DOCX, and PPTX when the page is known.
 - `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`: one 256-character window of memory 7 (`chunk` is the window number, `memory_chars` the whole memory's length). Several windows of one memory may appear; open the whole memory with `read_memory`.
-- `<source kind="summary" id start end view="compressed" memory_count>`: a summary is a compressed view, never the original.
+- `<source kind="summary" id chunk summary_chars start end view="compressed" memory_count>`: one 256-character window of a summary, a compressed view, never the original (`summary_chars` is the whole summary's length). `read_timeline` over its period lists the memories it covers.
 - `<history_message id="123" chunk score role speaker>`: a raw 256-character window of a past conversation message; open the full message with `history_message`.
 
 **Errors.** `invalid_tool_arguments` only. With `scope: "self"`, a missing memory pool is reported as `agent_self_scope_unavailable_error`.
@@ -250,7 +250,7 @@ For a **plain-text file** (txt, md, html, svg, json, csv, code) the result has `
 | `show_user_memory` | boolean | no | `false`. Also show the memory to the person as a viewer card. |
 | `scope` | `"archive"` or `"self"` | no | `"archive"` |
 
-**Result.** `<memory id title status updated>` (content up to 4,000 characters), `<neighbor>` elements, `<superseded_by>`, and `<supersedes>` elements.
+**Result.** `<memory id title status updated>` with the whole memory (up to 8,000 characters, the longest a memory can be), `<neighbor>` elements, `<superseded_by>`, and `<supersedes>` elements (each clipped to 4,000 characters).
 
 **Errors.** `memory_not_found_error`; `invalid_tool_arguments` (a non-numeric id with `scope: "archive"`).
 

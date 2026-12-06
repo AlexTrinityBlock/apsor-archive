@@ -818,7 +818,6 @@ def build_search_service(
         cache=cast(CacheProtocol, state.cache),
         cache_ttl_seconds=settings.cache_ttl_seconds,
         candidate_limit=settings.search_candidate_limit,
-        vector_scan_limit=settings.search_vector_scan_limit,
         quota=AccountQuotaService(cast(Database, state.db), user_id),
         lanes=lanes,
     )
@@ -840,7 +839,6 @@ def build_related_memory_service(
         summary_repository=SummaryRepository(session, user_id),
         cache=cast(CacheProtocol, state.cache),
         cache_ttl_seconds=settings.cache_ttl_seconds,
-        vector_scan_limit=settings.search_vector_scan_limit,
     )
 
 

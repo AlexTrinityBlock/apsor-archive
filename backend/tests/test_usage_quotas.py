@@ -1255,7 +1255,6 @@ def test_search_query_embedding_provider_failure_does_not_record() -> None:
         cache=cast(Any, None),
         cache_ttl_seconds=5,
         candidate_limit=10,
-        vector_scan_limit=10,
         quota=quota,
     )
 
@@ -1301,7 +1300,6 @@ def test_search_query_embedding_obeys_the_allowance(
                     cache=client.app.state.cache,
                     cache_ttl_seconds=5,
                     candidate_limit=50,
-                    vector_scan_limit=200,
                     quota=quota,
                 )
                 response = await service.search(

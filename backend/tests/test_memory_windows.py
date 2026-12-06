@@ -10,6 +10,8 @@
 """
 
 import importlib.util
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -31,6 +33,7 @@ from app.module.knowledge.dependencies import (
     build_file_index_rebuild_worker,
     build_window_reindex_worker,
 )
+from app.module.knowledge.exception.domain_error import EmbeddingProviderError
 from app.shared.text.windows import WINDOW_CHARS, WINDOW_SHAPE, text_windows
 from tests.conftest import UserClient, rls_connection
 from tests.helpers import add_story_memories, create_memory, create_text
@@ -428,6 +431,8 @@ def test_the_worker_recuts_old_shape_memories_and_files(
     assert rows[0].context == "Old note 1." and rows[-1].context == "Old note 3."
     last_job = client.get("/api/v1/file-index/status").json()["last_job"]
     assert last_job["status"] == "completed" and last_job["requested_by"] == "system"
+    # Carried contexts are neither generated nor missing.
+    assert (last_job["contexts_generated"], last_job["contexts_missing"]) == (0, 0)
 
     # Nothing is left to do, and files are not queued again within a day.
     again = client.portal.call(worker.run_once)
@@ -452,7 +457,7 @@ def test_a_spent_embedding_allowance_keeps_the_old_chunk(
     worker = build_window_reindex_worker(state, state.db)
     assert client.portal is not None
     assert client.portal.call(worker.run_once).memories == 0
-    # Still searchable as before: the one old chunk, current and embedded.
+    # The memory keeps its one old chunk as the current text.
     [old] = _windows(owner_engine, "memory", memory_id)
     assert old.content == content
 
@@ -463,6 +468,222 @@ def test_a_spent_embedding_allowance_keeps_the_old_chunk(
         )
     assert client.portal.call(worker.run_once).memories == 1
     _assert_windows_of(_windows(owner_engine, "memory", memory_id), content)
+
+
+class _DownEmbedder:
+    """An embedding provider that is unreachable."""
+
+    def __init__(self, model_name: str, dimension: int) -> None:
+        self.model_name = model_name
+        self.dimension = dimension
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        del texts
+        raise EmbeddingProviderError("embedder down", status_code=503)
+
+
+def test_an_embedder_outage_keeps_the_old_chunk(
+    client: TestClient,
+    owner_engine: Engine,
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    other = user_client_factory()
+    content = _long("grebe")
+    memory_id = _memory(other.client, content, "2026-04-05T09:00:00Z")
+    _make_old_shape(owner_engine, "memory", memory_id, other.user_id)
+    state = client.app.state
+    worker = build_window_reindex_worker(state, state.db)
+    runtime = state.ai_runtime
+    working = runtime.embedder
+    runtime.embedder = _DownEmbedder(working.model_name, working.dimension)
+    assert client.portal is not None
+    try:
+        assert client.portal.call(worker.run_once).memories == 0
+    finally:
+        runtime.embedder = working
+    # Windows without vectors are never swapped in: the old chunk stays current.
+    [old] = _windows(owner_engine, "memory", memory_id)
+    assert old.content == content
+    assert _windows(owner_engine, "memory", memory_id, current=False) == []
+
+    assert client.portal.call(worker.run_once).memories == 1
+    _assert_windows_of(_windows(owner_engine, "memory", memory_id), content)
+
+
+def _wait_for_lock_waiter(engine: Engine) -> None:
+    """Wait until a session is blocked on a row lock (the worker's FOR UPDATE)."""
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        with engine.connect() as connection:
+            waiting = connection.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE wait_event_type = 'Lock' AND query LIKE '%FOR UPDATE OF m%'"
+                )
+            ).scalar_one()
+        if waiting:
+            return
+        time.sleep(0.05)
+    raise AssertionError("the worker never waited for the memory row lock")
+
+
+def test_a_memory_retired_while_the_worker_waits_is_not_revived(
+    client: TestClient,
+    root_account: UserClient,
+    owner_engine: Engine,
+) -> None:
+    content = _long("plover")
+    memory_id = _memory(client, content, "2026-04-06T09:00:00Z")
+    _make_old_shape(owner_engine, "memory", memory_id, root_account.user_id)
+    state = client.app.state
+    worker = build_window_reindex_worker(state, state.db)
+    assert client.portal is not None
+    portal = client.portal
+    outcome: dict[str, Any] = {}
+
+    def run() -> None:
+        outcome["batch"] = portal.call(worker.run_once)
+
+    with owner_engine.connect() as locker:
+        transaction = locker.begin()
+        locker.execute(text("SELECT id FROM memory WHERE id = :id FOR UPDATE"), {"id": memory_id})
+        thread = threading.Thread(target=run)
+        thread.start()
+        _wait_for_lock_waiter(owner_engine)
+        # A deprecation commits while the worker waits for the row.
+        locker.execute(
+            text(
+                "UPDATE memory SET status = 'deprecated', deprecated_at = now(), "
+                "deprecated_reason = 'retired meanwhile' WHERE id = :id"
+            ),
+            {"id": memory_id},
+        )
+        locker.execute(
+            text(
+                "UPDATE chunk SET is_current = false "
+                "WHERE source_kind = 'memory' AND source_id = :id"
+            ),
+            {"id": memory_id},
+        )
+        transaction.commit()
+        thread.join(timeout=60)
+    assert not thread.is_alive()
+    assert outcome["batch"].memories == 0
+    # The retired memory has no current chunk: nothing was revived.
+    assert _windows(owner_engine, "memory", memory_id) == []
+    [retired] = _windows(owner_engine, "memory", memory_id, current=False)
+    assert retired.content == content
+
+
+def _paused_rebuild(engine: Engine, user_id: int, requested_by: str) -> int:
+    """An out-of-date file and a rebuild of it paused by the embedding allowance."""
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE file SET chunk_profile = 'chars:4000:500:c1' "
+                "WHERE user_id = :user_id AND is_current"
+            ),
+            {"user_id": user_id},
+        )
+        return int(
+            connection.execute(
+                text(
+                    "INSERT INTO file_index_rebuild_job (user_id, status, scope, requested_by, "
+                    "error_code, files_total, files_done, files_skipped, chunks_written, "
+                    "contexts_generated, contexts_missing, attempts) VALUES (:user_id, "
+                    "'paused', 'outdated', :requested_by, 'embedding_allowance', 1, 0, 0, 0, "
+                    "0, 0, 1) RETURNING id"
+                ),
+                {"user_id": user_id, "requested_by": requested_by},
+            ).scalar_one()
+        )
+
+
+@pytest.mark.parametrize(("requested_by", "resumed"), [("system", True), ("self", False)])
+def test_the_worker_resumes_only_a_system_rebuild_the_allowance_paused(
+    client: TestClient,
+    root_account: UserClient,
+    owner_engine: Engine,
+    requested_by: str,
+    resumed: bool,
+) -> None:
+    create_text(client, "/notes/old.txt", _long("tern"))
+    job_id = _paused_rebuild(owner_engine, root_account.user_id, requested_by)
+    state = client.app.state
+    worker = build_window_reindex_worker(state, state.db)
+    assert client.portal is not None
+    assert client.portal.call(worker.run_once).files_queued == int(resumed)
+    with owner_engine.connect() as connection:
+        job = connection.execute(
+            text("SELECT status, error_code FROM file_index_rebuild_job WHERE id = :id"),
+            {"id": job_id},
+        ).one()
+    if resumed:
+        assert (job.status, job.error_code) == ("queued", None)
+    else:
+        # The owner paused job waits for its owner.
+        assert (job.status, job.error_code) == ("paused", "embedding_allowance")
+
+
+# --- whole reads and summary windows ------------------------------------------------------
+
+
+def test_read_memory_renders_a_long_memory_whole(client: TestClient) -> None:
+    content = _long("lapwing", sentences=110)
+    assert 4_000 < len(content) <= 8_000
+    memory_id = _memory(client, content, "2026-04-07T09:00:00Z")
+    agent = client.post(MEMORIES, params={"subject": "agent"}, json={"content": content})
+    agent_id = int(agent.json()["memory"]["memory_id"])
+    turn = _turn(
+        client,
+        [
+            tool_call_result("read_memory", {"memory_id": memory_id, "memory_range": 0}),
+            tool_call_result(
+                "read_memory", {"memory_id": agent_id, "memory_range": 0, "scope": "self"}
+            ),
+            text_result("Done."),
+        ],
+    )
+    results = [entry for entry in turn["entries"] if entry["kind"] == "pi.tool-result"]
+    assert len(results) == 2
+    for result in results:
+        model_text = " ".join(str(part.get("content", "")) for part in result["model"])
+        # The model sees the whole memory, not a 4,000-character clip.
+        assert content in model_text
+
+
+def test_a_summary_is_cut_into_windows_and_its_hits_are_windows(
+    client: TestClient,
+    owner_engine: Engine,
+) -> None:
+    ids = [
+        _memory(client, _long(f"cormorant{number}", sentences=8), f"2026-05-0{number}T09:00:00Z")
+        for number in range(1, 5)
+    ]
+    created = client.post("/api/v1/summaries", json={"memory_ids": ids, "force": True})
+    assert created.status_code == 201, created.text
+    body = created.json()
+    summary = body.get("summary", body)
+    summary_id = int(summary["memory_summary_id"])
+    content = str(summary["content"])
+    _assert_windows_of(_windows(owner_engine, "summary", summary_id), content)
+
+    response = client.get(
+        "/api/v1/search", params={"query": "cormorant orchard gate", "result_number": 64}
+    )
+    assert response.status_code == 200, response.text
+    hits = [
+        hit
+        for hit in response.json()["summary_results"]
+        if hit["memory_summary_id"] == summary_id
+    ]
+    windows = text_windows(content)
+    # Every window is its own hit, exactly like a memory.
+    assert sorted(hit["chunk"] for hit in hits) == [window.index for window in windows]
+    by_chunk = {window.index: window.content for window in windows}
+    for hit in hits:
+        assert hit["content"] == by_chunk[hit["chunk"]]
+        assert hit["summary_chars"] == len(content)
 
 
 # --- the migration --------------------------------------------------------------------------

@@ -146,7 +146,6 @@ class ChunkRepositoryProtocol(Protocol):
         embedding: Sequence[float],
         *,
         limit: int,
-        scan_limit: int,
         include_history: bool = False,
         source_kinds: Sequence[str] | None = None,
     ) -> list[VectorCandidate]: ...

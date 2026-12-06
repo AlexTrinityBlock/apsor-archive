@@ -93,7 +93,7 @@
 
 - `<source kind="file" ref="file:10 /path" chunk="2" updated=".." page="12">`，含最多 1,200 个字符的段落。对 PDF、DOCX、PPTX，在页码已知时会出现 `page="N"`（或 `pages="N-M"`）。
 - `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`：记忆 7 的一个 256 字符窗口（`chunk` 是窗口编号，`memory_chars` 是整条记忆的长度）。同一条记忆的多个窗口可能同时出现；用 `read_memory` 打开整条记忆。
-- `<source kind="summary" id start end view="compressed" memory_count>`：摘要是压缩视图，绝不是原文。
+- `<source kind="summary" id chunk summary_chars start end view="compressed" memory_count>`：摘要的一个 256 字符窗口；摘要是压缩视图，绝不是原文（`summary_chars` 是整份摘要的长度）。对其时间段调用 `read_timeline` 可列出它覆盖的记忆。
 - `<history_message id="123" chunk score role speaker>`：过去对话消息的一个 256 字符原始窗口；用 `history_message` 打开完整消息。
 
 **错误。** 仅 `invalid_tool_arguments`。使用 `scope: "self"` 时，缺少记忆池会报告为 `agent_self_scope_unavailable_error`。
@@ -249,7 +249,7 @@
 | `show_user_memory` | boolean | 否 | `false`。同时以查看卡片向用户显示该记忆。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
 
-**结果。** `<memory id title status updated>`（内容最多 4,000 个字符）、`<neighbor>` 元素、`<superseded_by>` 与 `<supersedes>` 元素。
+**结果。** `<memory id title status updated>` 附上整条记忆（最多 8,000 个字符，即记忆的长度上限）、`<neighbor>` 元素、`<superseded_by>` 与 `<supersedes>` 元素（各自截至 4,000 个字符）。
 
 **错误。** `memory_not_found_error`；`invalid_tool_arguments`（`scope: "archive"` 却给非数字的 id）。
 

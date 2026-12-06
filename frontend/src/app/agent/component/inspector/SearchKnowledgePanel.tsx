@@ -91,7 +91,7 @@ function summaryResults(
     return {
       record,
       id,
-      chunk: null,
+      chunk: numberField(record, "chunk"),
       title:
         id === null
           ? t("chat.panels.search.summaryFallback")
