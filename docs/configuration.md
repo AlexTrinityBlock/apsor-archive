@@ -690,9 +690,22 @@ for a search, 5 MB for an extraction, and 4 KB for an error body, counted while
 it streams; the request asks for an uncompressed reply and a compressed one is
 refused. Every request uses the configured `web_search_timeout_seconds` or
 `web_fetch_timeout_seconds`, while an extraction asks Tavily to finish within
-40 seconds; nothing is retried and redirects are not followed. The Exa adapter
-keeps the archive's own HTTP client, with the same caps, because the official
-`exa-py` async client cannot be given a client that enforces them.
+40 seconds; nothing is retried and redirects are not followed.
+
+The Exa adapter calls the official `exa-py` SDK (`AsyncExa.search` and
+`AsyncExa.get_contents`), also pinned and hash-locked. The key comes only from
+the provider row and the base URL only from the adapter, so `EXA_API_KEY` and
+`EXA_BASE_URL` reach it only through the archive's own settings (the
+deployment's `EXA_API_KEY` is read by the archive's settings and becomes the
+provider row's default key, never read by the SDK). `AsyncExa` builds its own
+HTTP client and cannot be given one, so an Exa reply has no client-side byte
+cap. It is bounded instead by Exa's documented request parameters: a search
+asks for highlights and at most the tool's result count, and a contents request
+asks for at most 2,000,000 characters of text, the web-fetch cache limit. The
+archive caches that document once and serves it page by page. Every request
+uses the configured timeout as the SDK's client timeout; the SDK makes no
+retries and does not follow redirects. Besides the key, the SDK sends
+`User-Agent: exa-py/<version>`, which it offers no way to remove.
 
 `web_fetch` caches the complete extracted document once per URL for one hour, so
 paging never calls the provider again. A structurally suspicious extraction (a

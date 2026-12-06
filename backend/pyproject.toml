@@ -20,6 +20,8 @@ dependencies = [
     "charset-normalizer>=3.5.2",
     "cryptography>=50.0.2",
     "defusedxml>=0.7.1",
+    # Official Exa SDK (AsyncExa) for web search and contents.
+    "exa-py>=2.30.0",
     "fastapi>=0.121.0",
     "httpcore2>=2.13.1",
     "httpx>=0.28.1",

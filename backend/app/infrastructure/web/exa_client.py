@@ -1,25 +1,42 @@
-"""Exa search and contents client.
+"""Exa search and contents client on the official ``exa-py`` SDK.
 
-The web-research slice owns this adapter. Exa accepts either ``x-api-key`` or
-``Authorization: Bearer``; the key is sent in the ``x-api-key`` header and never
-placed in the payload or a URL. Response bodies are streamed with a hard byte
-cap so a misbehaving provider cannot exhaust process memory.
+The web-research slice owns this adapter. It calls ``exa_py.AsyncExa`` as the
+SDK documents it: ``AsyncExa(api_key=..., base_url=..., timeout=...)`` used as
+an ``async with`` block, then ``search(...)`` or ``get_contents(...)``.
+
+* The key comes only from the configured provider row and the base URL only
+  from the adapter, both passed explicitly, so the SDK never reads
+  ``EXA_API_KEY`` or ``EXA_BASE_URL``. The SDK sends the key in the
+  ``x-api-key`` header; it is never placed in the payload or a URL.
+* The SDK makes no retries and its httpx client follows no redirects. The
+  configured timeout is the SDK's documented client ``timeout``.
+* ``AsyncExa`` builds its own httpx client and cannot be given one, so there is
+  no client-side byte cap. The size is bounded by Exa's documented request
+  parameters instead: ``num_results`` and highlights for a search, and
+  ``text.max_characters`` for contents, set to the full-text limit the
+  web-research service passes in. The service then caches the document once
+  and pages it locally.
+* SDK errors map to the same domain errors as before. A provider error body is
+  redacted and truncated before it becomes a detail, and logs carry no key,
+  URL, or body: only the URL digest, counts, and the request id.
 
 Search follows Exa's recommended request shape: a natural-language query,
-``type="auto"``, and ``contents={"highlights": true}``. The optional
+``type="auto"``, and ``contents={"highlights": True}``. The optional
 ``objective`` is the goal the search serves; it is forwarded unchanged and is
 never logged. Contents is the known-URL extraction path and requests the full
 rendered text with a fresh crawl.
 """
 
 import hashlib
-import json
 import logging
+import re
 import time
+from collections.abc import Sequence
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
+from exa_py import AsyncExa
 
 from app.module.web_research.exception.domain_error import (
     WebProviderAuthenticationError,
@@ -33,13 +50,15 @@ from app.module.web_research.schema.web_research_schema import (
 from app.shared.time import utcnow
 
 DEFAULT_BASE_URL = "https://api.exa.ai"
-SEARCH_RESPONSE_LIMIT_BYTES = 2 * 1024 * 1024
-CONTENTS_RESPONSE_LIMIT_BYTES = 5 * 1024 * 1024
-_ERROR_BODY_LIMIT_BYTES = 4_096
 _ERROR_DETAIL_CHARS = 300
 _TITLE_CHARS = 500
-_MAX_CONTENTS_CHARS = 1_000_000
 _LIVE_CRAWL_TIMEOUT_MS = 15_000
+# Exa's server default result count; a different count is sent explicitly.
+_EXA_DEFAULT_RESULTS = 10
+# ``AsyncExa.async_request`` raises ``ValueError`` with this message for a
+# non-2xx response (exa_py/api.py, ``_async_exchange``). It is the only place
+# the SDK reports the status code.
+_STATUS_ERROR = re.compile(r"^Request failed with status code (\d{3}): (.*)$", re.DOTALL)
 
 logger = logging.getLogger(__name__)
 
@@ -61,13 +80,14 @@ class ExaWebClient:
         self.timeout_seconds = timeout_seconds
         self.configured = bool(self._api_key)
 
-    @property
-    def _headers(self) -> dict[str, str]:
-        return {
-            "x-api-key": self._api_key,
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
+    def _sdk(self) -> AsyncExa:
+        # Every argument is explicit: an absent key or base URL would make the
+        # SDK read EXA_API_KEY or EXA_BASE_URL from the environment.
+        return AsyncExa(
+            api_key=self._api_key,
+            base_url=self.base_url,
+            timeout=self.timeout_seconds,
+        )
 
     async def search(
         self,
@@ -87,8 +107,7 @@ class ExaWebClient:
         # through a future provider-specific control.
         del search_depth
         started = time.perf_counter()
-        payload = _search_payload(
-            query=query,
+        options = _search_options(
             max_results=max_results,
             include_domains=include_domains,
             exclude_domains=exclude_domains,
@@ -102,23 +121,21 @@ class ExaWebClient:
             len(include_domains),
             len(exclude_domains),
         )
-        body, status_code, raw_bytes = await self._post(
-            "/search",
-            payload,
-            SEARCH_RESPONSE_LIMIT_BYTES,
-        )
+        try:
+            async with self._sdk() as exa:
+                response = await exa.search(query, **options)
+        except Exception as exc:
+            raise self._map_error("/search", exc) from exc
         elapsed_ms = _elapsed_ms(started)
-        hits, truncated = _parse_search_results(body, max_results)
+        hits, truncated = _parse_search_results(response.results, max_results)
         logger.info(
-            "exa search completed status=%d elapsed_ms=%d results=%d "
-            "truncated=%s request_id=%s cost_usd=%s body_bytes=%d",
-            status_code,
+            "exa search completed elapsed_ms=%d results=%d truncated=%s "
+            "request_id=%s cost_usd=%s",
             elapsed_ms,
             len(hits),
             truncated,
-            _request_id(body) or "-",
-            _cost(body),
-            raw_bytes,
+            response.request_id or "-",
+            _cost(response.cost_dollars),
         )
         return WebSearchResponse(
             provider=self.provider,
@@ -134,42 +151,39 @@ class ExaWebClient:
         if not self.configured:
             raise WebProviderError("Exa API key is not configured.")
         started = time.perf_counter()
-        max_characters = max(1, min(max_chars, _MAX_CONTENTS_CHARS))
-        payload: dict[str, Any] = {
-            "urls": [url],
-            "text": {
-                "verbosity": "full",
-                "maxCharacters": max_characters,
-            },
-            "maxAgeHours": 0,
-            "livecrawlTimeout": _LIVE_CRAWL_TIMEOUT_MS,
-        }
+        # ``max_chars`` is the web-research service's full-text limit: Exa
+        # returns at most that much text, which bounds the response.
+        max_characters = max(1, max_chars)
         logger.info(
             "exa contents started max_chars=%d url_hash=%s",
             max_characters,
             _url_digest(url),
         )
-        body, status_code, raw_bytes = await self._post(
-            "/contents",
-            payload,
-            CONTENTS_RESPONSE_LIMIT_BYTES,
-        )
+        try:
+            async with self._sdk() as exa:
+                response = await exa.get_contents(
+                    [url],
+                    text={"verbosity": "full", "max_characters": max_characters},
+                    max_age_hours=0,
+                    livecrawl_timeout=_LIVE_CRAWL_TIMEOUT_MS,
+                )
+        except Exception as exc:
+            raise self._map_error("/contents", exc) from exc
         elapsed_ms = _elapsed_ms(started)
         content, resolved_url, truncated = _parse_contents_result(
-            body,
+            response,
             requested_url=url,
             max_characters=max_characters,
         )
         logger.info(
-            "exa contents completed status=%d elapsed_ms=%d text_chars=%d "
-            "truncated=%s request_id=%s cost_usd=%s body_bytes=%d",
-            status_code,
+            "exa contents completed elapsed_ms=%d text_chars=%d truncated=%s "
+            "request_id=%s cost_usd=%s url_hash=%s",
             elapsed_ms,
             len(content),
             truncated,
-            _request_id(body) or "-",
-            _cost(body),
-            raw_bytes,
+            response.request_id or "-",
+            _cost(response.cost_dollars),
+            _url_digest(url),
         )
         return WebFetchResponse(
             provider=self.provider,
@@ -181,97 +195,53 @@ class ExaWebClient:
             retrieved_at=utcnow(),
         )
 
-    async def _post(
-        self,
-        path: str,
-        payload: dict[str, Any],
-        limit_bytes: int,
-    ) -> tuple[dict[str, Any], int, int]:
-        raw = b""
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                async with client.stream(
-                    "POST",
-                    f"{self.base_url}{path}",
-                    headers=self._headers,
-                    json=payload,
-                ) as response:
-                    status_code = response.status_code
-                    if status_code in {401, 403}:
-                        logger.warning(
-                            "exa request failed endpoint=%s status=%d error=auth",
-                            path,
-                            status_code,
-                        )
-                        raise WebProviderAuthenticationError(self.provider, status_code)
-                    if status_code >= 400:
-                        body = await self._read_capped(response, _ERROR_BODY_LIMIT_BYTES)
-                        detail = self._redact(body.decode("utf-8", errors="replace"))
-                        logger.warning(
-                            "exa request failed endpoint=%s status=%d error=%r",
-                            path,
-                            status_code,
-                            detail or "-",
-                        )
-                        raise WebProviderError(
-                            f"HTTP {status_code}: {detail}".strip()
-                        )
-                    raw = await self._read_capped(response, limit_bytes)
-        except httpx.TimeoutException as exc:
+    def _map_error(self, path: str, exc: Exception) -> Exception:
+        """Turn an SDK failure into the domain error develop raised for it."""
+        if isinstance(exc, WebProviderError):
+            return exc
+        # ``ExaTimeoutError`` is also an ``httpx.TimeoutException`` (README,
+        # "Timeouts"), so one check covers both.
+        if isinstance(exc, httpx.TimeoutException):
             logger.warning("exa request failed endpoint=%s error=timeout", path)
-            raise WebProviderError("request timed out") from exc
-        except httpx.HTTPError as exc:
+            return WebProviderError("request timed out")
+        if isinstance(exc, httpx.HTTPError):
+            # httpx exception strings can contain the URL or proxy details, so
+            # they are always replaced with a fixed message.
             logger.warning(
                 "exa request failed endpoint=%s error_type=%s",
                 path,
                 type(exc).__name__,
             )
-            raise WebProviderError("network error") from exc
-
-        try:
-            parsed = json.loads(raw)
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            return WebProviderError("network error")
+        if isinstance(exc, ValueError):
+            match = _STATUS_ERROR.match(str(exc))
+            if match is not None:
+                status = int(match.group(1))
+                if status in {401, 403}:
+                    logger.warning(
+                        "exa request failed endpoint=%s status=%d error=auth",
+                        path,
+                        status,
+                    )
+                    return WebProviderAuthenticationError(self.provider, status)
+                detail = self._redact(match.group(2))
+                logger.warning(
+                    "exa request failed endpoint=%s status=%d error=%r",
+                    path,
+                    status,
+                    detail or "-",
+                )
+                return WebProviderError(f"HTTP {status}: {detail}".strip())
+        if isinstance(exc, ValueError | KeyError | TypeError | AttributeError):
+            # A 2xx body that is not JSON (the SDK's ValueError) or not the
+            # documented shape (a KeyError or TypeError while it parses).
             logger.warning(
-                "exa response invalid endpoint=%s body_bytes=%d error=malformed_json",
+                "exa response invalid endpoint=%s error=malformed_json error_type=%s",
                 path,
-                len(raw),
+                type(exc).__name__,
             )
-            raise WebProviderError("malformed JSON response") from exc
-        if not isinstance(parsed, dict):
-            logger.warning(
-                "exa response invalid endpoint=%s body_bytes=%d error=non_object",
-                path,
-                len(raw),
-            )
-            raise WebProviderError("malformed JSON response")
-        if parsed.get("error"):
-            detail = _error_envelope_detail(parsed)
-            logger.warning(
-                "exa response error endpoint=%s status=%d error=%r request_id=%s",
-                path,
-                status_code,
-                detail or "-",
-                _request_id(parsed) or "-",
-            )
-            raise WebProviderError(detail or "the provider returned an error")
-        return parsed, status_code, len(raw)
-
-    async def _read_capped(self, response: httpx.Response, limit: int) -> bytes:
-        declared = response.headers.get("content-length")
-        if declared is not None:
-            try:
-                if int(declared) > limit:
-                    raise WebProviderError("response too large")
-            except ValueError:
-                pass
-        chunks: list[bytes] = []
-        total = 0
-        async for chunk in response.aiter_bytes():
-            total += len(chunk)
-            if total > limit:
-                raise WebProviderError("response too large")
-            chunks.append(chunk)
-        return b"".join(chunks)
+            return WebProviderError("malformed JSON response")
+        return exc
 
     def _redact(self, text: str) -> str:
         cleaned = " ".join(text.split())
@@ -280,158 +250,120 @@ class ExaWebClient:
         return cleaned[:_ERROR_DETAIL_CHARS]
 
 
-def _search_payload(
+def _search_options(
     *,
-    query: str,
     max_results: int,
     include_domains: list[str],
     exclude_domains: list[str],
     objective: str,
 ) -> dict[str, Any]:
-    """Build the recommended Exa search request without over-specifying it."""
-    payload: dict[str, Any] = {
-        "query": query,
+    """Keyword arguments for ``AsyncExa.search``, the recommended request shape.
+
+    Only highlights are requested: the hit excerpt is all the adapter reads.
+    """
+    options: dict[str, Any] = {
         "type": "auto",
         "contents": {"highlights": True},
     }
     # Exa's server default is 10. Send a count only when the caller chose a
     # different product limit; the agent tool defaults to five.
-    if max_results != 10:
-        payload["numResults"] = max_results
+    if max_results != _EXA_DEFAULT_RESULTS:
+        options["num_results"] = max_results
     if objective.strip():
-        payload["objective"] = objective.strip()
+        options["objective"] = objective.strip()
     include = _normalize_domains(include_domains)
     exclude = _normalize_domains(exclude_domains)
     if include:
-        payload["includeDomains"] = include
+        options["include_domains"] = include
     if exclude:
-        payload["excludeDomains"] = exclude
-    return payload
+        options["exclude_domains"] = exclude
+    return options
 
 
 def _parse_search_results(
-    body: dict[str, Any],
+    results: Sequence[Any],
     max_results: int,
 ) -> tuple[list[WebSearchHit], bool]:
-    raw_results = body.get("results")
-    if not isinstance(raw_results, list):
-        raise WebProviderError("malformed search response")
     hits: list[WebSearchHit] = []
-    for item in raw_results[:max_results]:
-        if not isinstance(item, dict):
-            continue
-        url = item.get("url")
+    for item in results[:max_results]:
+        url = getattr(item, "url", None)
         if not isinstance(url, str) or not _is_http_url(url.strip()):
             continue
-        title = item.get("title")
+        title = getattr(item, "title", None)
         hits.append(
             WebSearchHit(
                 title=(title if isinstance(title, str) else "").strip()[:_TITLE_CHARS],
                 url=url.strip(),
                 content=_result_content(item),
-                score=_as_score(item.get("score")),
+                score=_as_score(getattr(item, "score", None)),
             )
         )
-    return hits, len(raw_results) > max_results
+    return hits, len(results) > max_results
 
 
-def _result_content(item: dict[str, Any]) -> str:
-    highlights = item.get("highlights")
+def _result_content(item: Any) -> str:
+    highlights = getattr(item, "highlights", None)
     if isinstance(highlights, list):
-        parts: list[str] = []
-        for value in highlights:
-            if isinstance(value, str) and value.strip():
-                parts.append(value.strip())
+        parts = [value.strip() for value in highlights if isinstance(value, str) and value.strip()]
         if parts:
             return "\n\n".join(parts)
-    text = item.get("text")
+    text = getattr(item, "text", None)
     if isinstance(text, str):
         return text
     return ""
 
 
 def _parse_contents_result(
-    body: dict[str, Any],
+    response: Any,
     *,
     requested_url: str,
     max_characters: int,
 ) -> tuple[str, str, bool]:
-    raw_results = body.get("results")
-    if not isinstance(raw_results, list) or not raw_results:
-        detail = _status_detail(body.get("statuses"), requested_url)
+    results = response.results
+    statuses = response.statuses or []
+    if not results:
+        detail = _status_detail(statuses, requested_url)
         raise WebProviderError(detail or "the page produced no extractable text")
-    item = raw_results[0]
-    if not isinstance(item, dict):
-        raise WebProviderError("malformed contents response")
-    content = item.get("text")
+    item = results[0]
+    content = getattr(item, "text", None)
     if not isinstance(content, str) or not content.strip():
-        detail = _status_detail(body.get("statuses"), requested_url)
+        detail = _status_detail(statuses, requested_url)
         raise WebProviderError(detail or "the page produced no extractable text")
-    url = item.get("url")
+    url = getattr(item, "url", None)
     resolved = url.strip() if isinstance(url, str) and url.strip() else requested_url
-    status_error = _status_detail(body.get("statuses"), resolved)
+    status_error = _status_detail(statuses, resolved)
     if status_error:
         raise WebProviderError(status_error)
     return content, resolved, len(content) >= max_characters
 
 
-def _status_detail(raw_statuses: object, requested_url: str) -> str:
-    if not isinstance(raw_statuses, list):
-        return ""
-    candidates = [item for item in raw_statuses if isinstance(item, dict)]
-    matching = [
-        item
-        for item in candidates
-        if item.get("id") in {requested_url, None}
-    ]
+def _status_detail(statuses: Sequence[Any], requested_url: str) -> str:
+    matching = [item for item in statuses if item.id in {requested_url, None}]
     # Exa can key a status by a document id supplied through ``ids``. With a
     # single requested URL the one returned status is still unambiguous.
-    if not matching and len(candidates) == 1:
-        matching = candidates
+    if not matching and len(statuses) == 1:
+        matching = list(statuses)
     for item in matching:
-        status = item.get("status")
+        status = item.status
         if status == "success":
             return ""
-        error = item.get("error")
-        if isinstance(error, dict):
-            tag = _clip_text(error.get("tag"))
-            status_code = error.get("httpStatusCode")
+        error = item.error
+        if error is not None:
+            tag = _clip_text(error.tag)
+            status_code = error.http_status_code
             if tag and isinstance(status_code, int) and not isinstance(status_code, bool):
                 return f"Exa contents error: {tag} (HTTP {status_code})"
             if tag:
                 return f"Exa contents error: {tag}"
-        if isinstance(error, str) and error.strip():
-            return " ".join(error.split())[:_ERROR_DETAIL_CHARS]
         if isinstance(status, str) and status.strip():
             return f"Exa contents status: {status.strip()[:_ERROR_DETAIL_CHARS]}"
     return ""
 
 
-def _error_envelope_detail(body: dict[str, Any]) -> str:
-    error = body.get("error")
-    tag = body.get("tag")
-    parts = [
-        value
-        for value in (
-            _clip_text(tag),
-            _clip_text(error),
-        )
-        if value
-    ]
-    return f"Exa error ({', '.join(parts)})" if parts else ""
-
-
-def _request_id(body: dict[str, Any]) -> str | None:
-    value = body.get("requestId")
-    return value if isinstance(value, str) and value else None
-
-
-def _cost(body: dict[str, Any]) -> str:
-    cost = body.get("costDollars")
-    if isinstance(cost, dict):
-        total = cost.get("total")
-        if isinstance(total, int | float) and not isinstance(total, bool):
-            return f"{float(total):.6f}"
+def _cost(cost: Any) -> str:
+    total = getattr(cost, "total", None)
+    if isinstance(total, int | float) and not isinstance(total, bool):
+        return f"{float(total):.6f}"
     return "-"
 
 
@@ -484,8 +416,6 @@ def _elapsed_ms(started: float) -> int:
 
 
 __all__ = [
-    "CONTENTS_RESPONSE_LIMIT_BYTES",
     "DEFAULT_BASE_URL",
-    "SEARCH_RESPONSE_LIMIT_BYTES",
     "ExaWebClient",
 ]
