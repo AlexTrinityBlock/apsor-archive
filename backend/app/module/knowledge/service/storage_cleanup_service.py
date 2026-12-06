@@ -6,7 +6,7 @@ and can permanently remove two kinds of rows:
 
 * ``empty_basket``: paper basket entries moved there at or before the cutoff,
   through the same ``TrashService.purge_entries`` path as the person's own
-  Delete forever (every version, chunk, n-gram, thumbnail, share, finished
+  Delete forever (every version, chunk, thumbnail, share, finished
   job, then the stored bytes after commit).
 * ``prune_versions``: historical versions of live files beyond the newest
   ``keep_versions``, replaced at or before the cutoff, through

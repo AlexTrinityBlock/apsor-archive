@@ -16,7 +16,7 @@ async def search_knowledge(
     include_history: bool = False,
     search_service: SearchService = Depends(get_search_service),
 ) -> SearchResponseSchema:
-    """Run BM25 and vector recall, then de-duplicate the merged candidates."""
+    """Recall by vector, rerank the candidates with in-memory BM25, and fuse."""
     return await search_service.search(
         query,
         result_number=result_number,

@@ -90,7 +90,7 @@ stateDiagram-v2
 
 **读取档案馆**
 
-- `search_knowledge` - 对文件、记忆、摘要与过去的对话窗口做混合搜索（语义加关键词）；`scope="self"` 搜索代理自己的记忆。
+- `search_knowledge` - 对文件、记忆、摘要与过去的对话窗口做向量优先的混合搜索（语义，再以关键词重新排序）；`scope="self"` 搜索代理自己的记忆。
 - `read_path` - 列出一个文件库文件夹；每个条目都显示 id。
 - `read_file` - 以 `file_id` 读取一个文件：chunk 窗口、`grep`、页码、`show_user_file`（查看器卡片），以及 `read_image`（附上图片；见 [SVG 渲染](#read_image-的-svg-渲染)）。
 - `read_timeline` - 按时间段读取记忆与文件事件。

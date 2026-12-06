@@ -1,12 +1,13 @@
 """Rank the memories related to one memory or one file.
 
 Related memories reuse what ingestion already stored: each source chunk's
-embedding and n-gram frequencies. No provider is called and no embedding quota
-is spent. Two lanes run inside the owner's private index:
+embedding and text. No provider is called and no embedding quota is spent. Two
+lanes run inside the owner's private index:
 
 * ``similar`` — cosine similarity against the source's stored embedding (a
   file uses the normalized mean of its first chunk embeddings);
-* ``keyword`` — BM25 over the source's most frequent n-gram terms.
+* ``keyword`` — BM25, computed in memory over the cosine candidates, for the
+  source's most frequent terms.
 
 Lanes are fused with reciprocal rank fusion, then summaries that contain the
 source memory add a ``summary`` bonus. Time proximity only breaks ties and tags
@@ -15,10 +16,16 @@ supersession chain are excluded because Lineage and Chain already show them.
 """
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import cast
 
+from app.module.knowledge.domain.candidate_bm25_domain import (
+    MIN_VECTOR_SIMILARITY,
+    NO_SIMILARITY_FLOOR,
+    candidate_bm25,
+)
+from app.module.knowledge.domain.contextual_retrieval_domain import compose_contextual_text
 from app.module.knowledge.exception.domain_error import (
     FileRecordNotFoundError,
     InvalidQueryError,
@@ -42,16 +49,19 @@ from app.module.knowledge.schema.memory_schema import (
     RelatedReason,
 )
 from app.module.knowledge.service.cache_keys import user_cache_key, user_version_scope
+from app.shared.text.ngram import term_frequencies
 
 RRF_K = 60.0
 MAX_LIMIT = 20
 LANE_DEPTH = 40
+# Cosine candidates the keyword lane reranks in memory.
+KEYWORD_CANDIDATES = 128
 KEYWORD_TERMS = 12
 FILE_VECTOR_CHUNKS = 8
 CHAIN_LIMIT = 20
 NEARBY_DAYS = 7
 TIME_TIE_BREAK = 0.002
-RELATED_CACHE_NAMESPACE = "related_v1"
+RELATED_CACHE_NAMESPACE = "related_v2"
 REASON_ORDER: tuple[RelatedReason, ...] = ("similar", "keyword", "summary", "nearby")
 
 
@@ -69,8 +79,8 @@ def _mean_vector(vectors: Sequence[Sequence[float]]) -> list[float] | None:
     return [value / norm for value in total]
 
 
-def _top_terms(frequencies: Sequence[dict[str, int]], limit: int) -> list[str]:
-    """Pick the most frequent n-gram terms across the source chunks."""
+def _top_terms(frequencies: Sequence[Mapping[str, int]], limit: int) -> list[str]:
+    """Pick the most frequent index terms across the source chunks."""
     merged: dict[str, int] = {}
     for item in frequencies:
         for term, count in item.items():
@@ -84,7 +94,7 @@ def _days_apart(left: datetime, right: datetime) -> float:
 
 
 class RelatedMemoryService:
-    """Owner-scoped related-memory ranking over stored embeddings and n-grams."""
+    """Owner-scoped related-memory ranking over stored embeddings and chunk text."""
 
     def __init__(
         self,
@@ -169,46 +179,48 @@ class RelatedMemoryService:
     ) -> tuple[dict[int, int], dict[int, int]]:
         """Return memory-id rank maps for the vector and keyword lanes.
 
-        Deprecated memories leave the current index, so including them means
-        scanning non-current memory chunks as well.
+        Cosine recall picks ``KEYWORD_CANDIDATES`` memory chunks; the keyword
+        lane ranks those candidates by in-memory BM25 over the source's most
+        frequent terms. Deprecated memories leave the current index, so
+        including them means scanning non-current memory chunks as well.
         """
         vector_rank: dict[int, int] = {}
         keyword_rank: dict[int, int] = {}
-        candidate_chunk_ids: list[int] = []
-        vector_ids: list[int] = []
-        if vector is not None:
-            hits = await self.chunk_repository.vector_candidates(
-                vector,
-                limit=LANE_DEPTH,
-                scan_limit=self.vector_scan_limit,
-                include_history=include_history,
-                source_kinds=(SOURCE_MEMORY,),
-            )
-            vector_ids = [hit.chunk_id for hit in hits]
-            candidate_chunk_ids.extend(vector_ids)
-
-        frequencies = [
-            await self.chunk_repository.get_ngram_frequencies(chunk.id)
-            for chunk in chunks[:FILE_VECTOR_CHUNKS]
-        ]
-        terms = _top_terms(frequencies, KEYWORD_TERMS)
-        keyword_ids: list[int] = []
-        if terms:
-            text_hits = await self.chunk_repository.text_candidates(
-                terms,
-                candidate_limit=LANE_DEPTH,
-                include_history=include_history,
-                source_kinds=(SOURCE_MEMORY,),
-            )
-            keyword_ids = [hit.chunk_id for hit in text_hits]
-            candidate_chunk_ids.extend(keyword_ids)
-
-        hydrated = await self.chunk_repository.get_by_ids(list(dict.fromkeys(candidate_chunk_ids)))
-        memory_of = {chunk.id: chunk.source_id for chunk in hydrated}
-        for ids, ranking in ((vector_ids, vector_rank), (keyword_ids, keyword_rank)):
+        if vector is None:
+            return vector_rank, keyword_rank
+        hits = await self.chunk_repository.vector_candidates(
+            vector,
+            limit=KEYWORD_CANDIDATES,
+            scan_limit=self.vector_scan_limit,
+            include_history=include_history,
+            source_kinds=(SOURCE_MEMORY,),
+            min_similarity=NO_SIMILARITY_FLOOR,
+        )
+        similar = {hit.chunk_id for hit in hits if hit.score > MIN_VECTOR_SIMILARITY}
+        hydrated = {
+            chunk.id: chunk
+            for chunk in await self.chunk_repository.get_by_ids([hit.chunk_id for hit in hits])
+        }
+        ordered = [hit.chunk_id for hit in hits if hit.chunk_id in hydrated]
+        terms = _top_terms(
+            [
+                term_frequencies(compose_contextual_text(chunk.context, chunk.content))
+                for chunk in chunks[:FILE_VECTOR_CHUNKS]
+            ],
+            KEYWORD_TERMS,
+        )
+        text_scores = candidate_bm25(
+            {chunk_id: hydrated[chunk_id].content for chunk_id in ordered}, terms
+        )
+        keyword_ids = sorted(
+            (chunk_id for chunk_id in ordered if text_scores.get(chunk_id, 0.0) > 0),
+            key=lambda chunk_id: (-text_scores[chunk_id], ordered.index(chunk_id)),
+        )[:LANE_DEPTH]
+        similar_ids = [chunk_id for chunk_id in ordered if chunk_id in similar][:LANE_DEPTH]
+        for ids, ranking in ((similar_ids, vector_rank), (keyword_ids, keyword_rank)):
             for chunk_id in ids:
-                memory_id = memory_of.get(chunk_id)
-                if memory_id is not None and memory_id not in ranking:
+                memory_id = hydrated[chunk_id].source_id
+                if memory_id not in ranking:
                     ranking[memory_id] = len(ranking) + 1
         return vector_rank, keyword_rank
 

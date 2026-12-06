@@ -543,8 +543,8 @@ class TrashRepository:
     async def purge_files(self, file_ids: Sequence[int]) -> int:
         """Delete the rows and everything derived from them; return the row count.
 
-        Chunks are matched by ``(source_kind, source_id)`` and removed with
-        their n-grams (FK cascade). Thumbnails, shares, and the jobs that wrote
+        Chunks are matched by ``(source_kind, source_id)`` and removed.
+        Thumbnails, shares, and the jobs that wrote
         a row cascade from ``file``; finished re-ingest jobs that read one are
         removed first because their source reference is RESTRICT.
         """

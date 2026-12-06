@@ -10,7 +10,7 @@ Ownership and RLS are part of the queue contract:
 * requests enqueue and inspect jobs through an owner-scoped repository;
 * the worker claims and recovers jobs across owners with
   ``maintenance_session``;
-* every file, chunk, n-gram, and checkpoint after a claim runs inside
+* every file, chunk, and checkpoint after a claim runs inside
   ``user_session(job.user_id, "user")``, and checkpoints use
   ``commit_and_reapply`` so the transaction-local RLS context survives.
 

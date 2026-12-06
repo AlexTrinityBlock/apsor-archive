@@ -28,9 +28,8 @@
   把 RLS 當成防禦惡意 root 的機制。
 - **故事記憶是檔案共用之外唯一的共用讀取。** 圖書館員的中央故事以全域資料列
   存放在 `memory` 資料表中（`subject = 'story'`、`user_id IS NULL`）。
-  `memory_story_read`、`chunk_story_read` 與 `chunk_ngram_story_read` 讓每個
-  已登入的帳號都能 SELECT 恰好這些沒有擁有者的資料列（以及它們的分塊與字元
-  組）；`*_story_root_write` 只允許 root 交易新增、更新或刪除它們。任何有擁有者
+  `memory_story_read` 與 `chunk_story_read` 讓每個
+  已登入的帳號都能 SELECT 恰好這些沒有擁有者的資料列（以及它們的分塊）；`*_story_root_write` 只允許 root 交易新增、更新或刪除它們。任何有擁有者
   的資料列（`user` 或 `agent` 記憶及其分塊）都不會對其他帳號可見，典藏查詢也仍會
   篩選擁有者與種類。使用者與代理都無法變更故事記憶（`story_memory_read_only`）。
 - **夥伴管理是明文規定的例外。** 在 `/api/v1/admin/companions` 底下，root

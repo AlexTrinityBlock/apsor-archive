@@ -56,20 +56,19 @@ bytes go to object storage under an opaque key such as
 - one `file` row (the version, its path, size, hash, and storage key),
 - one `file_ingest_job` row while a worker reads and indexes it,
 - about 40 `chunk` rows (searchable passages, each with a vector embedding),
-- many `chunk_ngram` rows (the word index for keyword search),
 - one `file_thumbnail` row (a tiny preview).
 
 Everything is tagged with your `user_id`, so no other account can see any of it.
 
-**How the tables group.** The 57 application tables fall into ten groups, which
-are the numbered sections below. The 58th table, `alembic_version`, belongs to
+**How the tables group.** The 56 application tables fall into ten groups, which
+are the numbered sections below. The 57th table, `alembic_version`, belongs to
 the migration tool.
 
 | # | Group | Tables |
 |---|-------|--------|
 | 1 | Identity and settings | `app_user`, `user_session`, `user_profile_card`, `frequently_used_prompt`, `librarian_access` |
 | 2 | Archive files and folders | `file`, `folder`, `file_thumbnail` |
-| 3 | Retrieval index | `chunk`, `chunk_ngram` |
+| 3 | Retrieval index | `chunk` |
 | 4 | Memories and summaries | `memory`, `memory_summary` |
 | 5 | Ingestion and maintenance jobs | `file_ingest_job`, `file_index_rebuild_job` |
 | 6 | Paper basket, sharing, and cleanup | `trash_entry`, `file_share`, `storage_cleanup_run`, `storage_cleanup_notice`, `storage_cleanup_tombstone` |
@@ -89,7 +88,6 @@ The big picture, in one diagram:
    |              |                         |
    +----> chunk <-+----- history windows ---+   (the one retrieval table,
             |                                     polymorphic by source_kind)
-        chunk_ngram
 
  Global configuration (read by all, written by root): providers, limits,
  prompt sections, companion world content, MCP LAN allowlist.
@@ -132,8 +130,8 @@ below). The policy named `<table>_owner` allows `ALL` commands only when
 else.
 
 Parents and children are linked with **composite `(id, user_id)` foreign keys**.
-For example `chunk_ngram` points at `(chunk.id, chunk.user_id)`, and
-`file.supersedes_file_id` is paired with `user_id` against `file(id, user_id)`.
+For example `chunk.rebuild_job_id` is paired with `user_id` against
+`file_index_rebuild_job(id, user_id)`, and `file.supersedes_file_id` is paired with `user_id` against `file(id, user_id)`.
 Because the owner is part of the key, a row cannot even reference a parent that
 belongs to another account, independent of RLS. Each parent therefore declares a
 unique constraint such as `uq_file_id_user_id`. Deletions that should only
@@ -172,11 +170,11 @@ name, path, or content. See [section 6](#6-paper-basket-sharing-and-cleanup).
 ### Shared story-memory rows (`user_id IS NULL`)
 
 The librarians have a shared story that every account can read. Those rows live
-in the same `memory`, `chunk`, and `chunk_ngram` tables but have **no owner**:
+in the same `memory` and `chunk` tables but have **no owner**:
 `user_id IS NULL`. Check constraints tie the two facts together
 (`memory.story_global`: `(subject = 'story') = (user_id IS NULL)`, and the same
 rule on `chunk` for `source_kind = 'story_memory'`). Extra policies
-(`memory_story_read`, `chunk_story_read`, `chunk_ngram_story_read`) let any
+(`memory_story_read`, `chunk_story_read`) let any
 signed-in account `SELECT` only ownerless rows, and `*_story_root_write` lets
 only root write them. The owner policies still cover everything else, so an
 account's own rows never become ownerless and a story row is never writable by
@@ -413,18 +411,19 @@ folder (tree, parent_id)         file (one row per version)
 
 ## 3. Retrieval index
 
-*How the system finds the right passage: one table of text pieces, one word
-index.*
+*How the system finds the right passage: one table of text pieces, each with a
+vector.*
 
 A **chunk** is a short passage cut from a source (a 30-page PDF becomes roughly
 40 chunks), stored with a **vector embedding** (a list of numbers capturing its
-meaning) for similarity search. **BM25** is a classic keyword ranking formula;
-the `chunk_ngram` table is the word index it needs. Search combines both. The
+meaning) for similarity search. **BM25** is a classic keyword ranking formula; it is not
+stored anywhere: a search first takes the closest chunks by vector, then scores
+only those candidates with BM25 in memory and fuses the two orders. The
 mechanics are explained in [Architecture](./architecture.md).
 
 ```text
 file ------------\
-memory ----------+--> chunk (source_kind, source_id, chunk_index) --> chunk_ngram
+memory ----------+--> chunk (source_kind, source_id, chunk_index)
 memory_summary --/        ^
 agent_entry (history) ----+     ownerless rows (user_id NULL) = story memories
 ```
@@ -444,8 +443,9 @@ agent_entry (history) ----+     ownerless rows (user_id NULL) = story memories
     into archive results.
   - `chunk_index` (at least 1), `content` (never rewritten), `context` (file
     chunks only: a short model-written note that situates the passage in its
-    document; the embedding and n-grams are built from context plus content),
-    `char_count`, `token_count` (the BM25 document length).
+    document; the embedding and the index terms are built from context plus content),
+    `char_count`, `token_count` (the number of index terms; it is no longer a BM25
+    statistic, because BM25 is computed in memory over the vector candidates).
   - `char_start` and `char_end`: the half-open range of the file's normalized
     text the chunk covers, used for verbatim reads. Both NULL for chunks written
     before ranges were recorded; a backfill (`chunk_range_backfill`) fills them
@@ -466,19 +466,11 @@ agent_entry (history) ----+     ownerless rows (user_id NULL) = story memories
   (user_id IS NULL)`; a staged rebuild row must be a non-current file chunk.
   There is deliberately no approximate (ANN) vector index; recall is exact.
 - **Links:** `rebuild_job_id` (with `user_id`) to `file_index_rebuild_job`
-  (`CASCADE`); parent of `chunk_ngram`.
-
-### `chunk_ngram`
-
-- **Purpose:** the inverted index behind BM25: one row per unique gram (a short
-  substring of the text) in a chunk.
-- **Access:** same as `chunk`: owner only, with ownerless story grams readable by
-  all signed-in accounts and writable by root.
-- **Columns:** `(chunk_id, gram)` primary key, `user_id` (NULL only for a story
-  chunk's grams), `term_frequency`.
-- **Links:** `(chunk_id, user_id)` to `chunk` and a plain `chunk_id` foreign key,
-  both `ON DELETE CASCADE` (the second covers the NULL owner of story rows). A
-  covering index on `(user_id, gram)` makes BM25 statistics index-only scans.
+  (`CASCADE`).
+- **Indexes:** `ix_chunk_user_current_kind_cover` serves the owner's
+  current-chunk count. The former `chunk_ngram` inverted table (BM25 term
+  frequencies) was dropped by migration `f3a8c1e6b2d9`; its downgrade
+  recreates it empty.
 
 ---
 
@@ -1177,7 +1169,8 @@ and `web_fetch_provider_config` store one saved provider per row.
 ## Glossary
 
 - **Alembic:** the tool that versions and applies database schema changes.
-- **BM25:** a keyword ranking formula; `chunk_ngram` is its index.
+- **BM25:** a keyword ranking formula, computed in memory over the vector
+  candidates of one search; nothing is stored for it.
 - **Chunk:** a short searchable passage cut from a file, memory, summary, or
   conversation message.
 - **Composite foreign key:** a link on two columns, here `(id, user_id)`, which

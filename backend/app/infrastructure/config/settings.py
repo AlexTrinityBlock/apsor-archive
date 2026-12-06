@@ -160,7 +160,7 @@ class Settings(BaseSettings):
     ingest_embedding_retry_seconds: float = 0.25
     # Contextual retrieval: the durable worker asks the account's auxiliary
     # chat model for a short (at most 100 output tokens) context per file
-    # chunk and prepends it to the chunk for embedding and keyword indexing.
+    # chunk and prepends it to the chunk for embedding and lexical reranking.
     # Applies to new durable ingestions only; existing chunks are filled by
     # ``apsor-archive recontextualize``. Files with more chunks than the limit
     # are indexed without context. Concurrency is shared by every job in the
@@ -190,7 +190,8 @@ class Settings(BaseSettings):
     rabbitmq_retry_ttl_ms: int = 30_000
     rabbitmq_max_dispatch_retries: int = 20
 
-    search_candidate_limit: int = 200
+    # Cosine candidates per search; BM25 reranks them in memory.
+    search_candidate_limit: int = 128
     search_vector_scan_limit: int = 20_000
     timeline_max_day_range: int = 366
 

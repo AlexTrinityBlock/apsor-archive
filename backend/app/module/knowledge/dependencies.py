@@ -588,7 +588,7 @@ def build_history_chunk_store(
 
     The agent history indexer supplies fixed 256-character drafts and this
     builder reuses the shared ``IndexerService``, so history chunks follow the
-    same n-gram and embedding path as every other source kind.
+    same chunk and embedding path as every other source kind.
     """
     chunk_repository, indexer = _build_indexer(state, session, user_id=user_id)
     return HistoryChunkStore(

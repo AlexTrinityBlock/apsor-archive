@@ -25,9 +25,11 @@ def test_hybrid_search_and_union_query(client: TestClient) -> None:
     )
     assert summary.status_code == 201
 
+    # Retrieval is vector-first; with the test suite's lexical hashing vectors a
+    # two-word query keeps the date-heavy summary above the cosine floor.
     search = client.get(
         "/api/v1/search",
-        params={"query": "wrench", "result_number": 2},
+        params={"query": "wrench chassis", "result_number": 2},
     )
     assert search.status_code == 200
     body = search.json()
@@ -36,16 +38,15 @@ def test_hybrid_search_and_union_query(client: TestClient) -> None:
     assert body["summary_results"]
 
     stats = body["stats"]
-    assert stats["text_candidates"] <= 6
-    assert stats["vector_candidates"] <= 6
-    assert stats["merged"] <= 12
-    assert stats["deduplicated"] == (
-        stats["text_candidates"] + stats["vector_candidates"] - stats["merged"]
-    )
+    # Vector-first: every candidate comes from cosine recall, and BM25 marks
+    # the candidates that also contain a query term.
+    assert 0 < stats["text_candidates"] <= stats["vector_candidates"]
+    assert stats["merged"] == stats["vector_candidates"]
+    assert stats["deduplicated"] == stats["text_candidates"]
 
     tool = client.get(
         "/api/v1/tools/search_knowledge",
-        params={"query": "wrench", "result_number": 2},
+        params={"query": "wrench chassis", "result_number": 2},
     )
     assert tool.status_code == 200
     assert "<search_result" in tool.text

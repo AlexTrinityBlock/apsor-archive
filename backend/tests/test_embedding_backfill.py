@@ -192,16 +192,20 @@ def test_memory_written_during_a_quota_outage_is_backfilled(
 
     states = _chunk_states(owner_engine, root_account.user_id)
     assert states and all(pending for _content, pending, _model, _f in states)
-    # Keyword search finds the memory while its vector is pending.
-    found = client.get("/api/v1/search", params={"query": "lighthouse teapot"})
-    assert found.status_code == 200, found.text
-    assert found.json()["memory_results"]
+    # Retrieval is vector-first: a pending memory is not searchable yet.
+    missing = client.get("/api/v1/search", params={"query": "lighthouse teapot"})
+    assert missing.status_code == 200, missing.text
+    assert not missing.json()["memory_results"]
 
     backfill = build_embedding_backfill(client.app.state, client.app.state.db)
     embedded = client.portal.call(backfill.drain)
     assert embedded == len(states)
     after = _chunk_states(owner_engine, root_account.user_id)
     assert all(not pending and model for _content, pending, model, _f in after)
+    # Once the backfill embeds it, the memory is found.
+    found = client.get("/api/v1/search", params={"query": "lighthouse teapot"})
+    assert found.status_code == 200, found.text
+    assert found.json()["memory_results"]
 
 
 def test_durable_ingest_during_an_outage_finishes_and_is_backfilled(

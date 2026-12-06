@@ -27,9 +27,8 @@
   的保护。
 - **故事记忆是文件共享之外唯一的共享读取。** 图书馆员的中央故事以全局行
   存放在 `memory` 表中（`subject = 'story'`、`user_id IS NULL`）。
-  `memory_story_read`、`chunk_story_read` 与 `chunk_ngram_story_read` 让每个
-  已登录的账号都能 SELECT 恰好这些没有所有者的行（以及它们的分块与字符
-  组）；`*_story_root_write` 只允许 root 事务新增、更新或删除它们。任何有所有者
+  `memory_story_read` 与 `chunk_story_read` 让每个
+  已登录的账号都能 SELECT 恰好这些没有所有者的行（以及它们的分块）；`*_story_root_write` 只允许 root 事务新增、更新或删除它们。任何有所有者
   的行（`user` 或 `agent` 记忆及其分块）都不会对其他账号可见，档案查询也仍会
   过滤所有者与种类。用户与 Agent 都无法更改故事记忆（`story_memory_read_only`）。
 - **伙伴管理是明文规定的例外。** 在 `/api/v1/admin/companions` 下，root

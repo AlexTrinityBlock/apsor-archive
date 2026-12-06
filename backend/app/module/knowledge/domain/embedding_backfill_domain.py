@@ -1,8 +1,8 @@
 """Pure rules for filling in chunk embeddings that could not be computed.
 
-A chunk whose ``embedding`` is NULL is *pending*: its text and n-grams are
-already indexed, so keyword (BM25) search finds it, but the vector lane does
-not until a later pass embeds it. Pending rows appear whenever the provider is
+A chunk whose ``embedding`` is NULL is *pending*: its text is stored, but
+retrieval is vector-first, so search cannot find it until a later pass embeds
+it. Pending rows appear whenever the provider is
 out of credits, rejects the key, is unreachable, or the account's own embedding
 allowance is spent. The worker's backfill loop retries them automatically.
 
@@ -15,7 +15,7 @@ Two kinds of failure are told apart:
 * **Per-chunk** failures (HTTP 400, 413, 422 on a single input) mean this text
   cannot be embedded as is. They increment the chunk's ``embedding_failures``
   counter; at :data:`MAX_EMBEDDING_FAILURES` the row stops being retried so one
-  poison chunk cannot loop forever. It stays searchable by keywords.
+  poison chunk cannot loop forever. It stays readable but is not searchable.
 """
 
 from dataclasses import dataclass

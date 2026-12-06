@@ -35,7 +35,7 @@ class _ContextualDraft(ChunkDraft):
     """A file chunk draft plus its contextual-retrieval context.
 
     ``content`` and ``char_count`` describe the stored chunk text;
-    ``token_count`` is the BM25 length of the contextual representation.
+    ``token_count`` is the term count of the contextual representation.
     """
 
     context: str
@@ -63,7 +63,7 @@ def _draft_context(draft: ChunkDraft) -> str | None:
 
 
 def _index_text(draft: ChunkDraft) -> str:
-    """The embedding and n-gram input: context plus content, or content."""
+    """The embedding input: context plus content, or content."""
     return compose_contextual_text(_draft_context(draft), draft.content)
 
 
@@ -80,7 +80,7 @@ def sum_embedding_characters(drafts: Sequence[ChunkDraft]) -> int:
 
 
 class IndexerService:
-    """Persist chunks, n-grams, and optional vectors for one owner.
+    """Persist chunks and their vectors for one owner.
 
     Every row carries the owner id. Embedding calls run in bounded batches. A
     shared semaphore caps concurrent
@@ -92,8 +92,8 @@ class IndexerService:
 
     An embedding failure never loses the text: when the provider is out of
     credits, rejects the key, is unreachable, or the account allowance is spent,
-    the chunk is stored with its text and n-grams and a NULL ``embedding``. Such
-    a row is *pending*; keyword search finds it at once and the worker's
+    the chunk is stored with its text and a NULL ``embedding``. Such
+    a row is *pending*: search cannot find it yet, and the worker's
     ``EmbeddingBackfill`` loop fills the vector in automatically once the
     provider and the allowance allow it. An authentication failure (401/403) may
     reload the provider once and retry, but only when the refreshed embedder
@@ -148,7 +148,7 @@ class IndexerService:
         """Ask the account allowance before any provider call is scheduled.
 
         A spent allowance never fails ingestion: the chunks are stored with
-        their text and n-grams (keyword search works) and left pending, and the
+        their text (not yet searchable) and left pending, and the
         backfill embeds them once root raises the grant or the period resets.
         """
         if self.quota is None:
@@ -290,7 +290,7 @@ class IndexerService:
 
         ``contexts`` (file chunks only, aligned with ``drafts``) adds the
         contextual-retrieval context: the stored ``content`` stays the draft
-        text, while the embedding, n-grams, and BM25 length use
+        text, while the embedding and the term count use
         ``context + "\\n\\n" + content``. A ``None`` entry indexes the plain
         text exactly as before.
 
@@ -359,10 +359,6 @@ class IndexerService:
                             rebuild_job_id=rebuild_job_id,
                         )
                         await self.chunk_repository.add(chunk)
-                        await self.chunk_repository.add_ngrams(
-                            chunk.id,
-                            dict(term_frequencies(_index_text(draft))),
-                        )
                     processed += len(batch)
                     if checkpoint is not None:
                         await checkpoint()
@@ -384,7 +380,7 @@ class IndexerService:
         """Add contexts to existing file chunks and re-index them in place.
 
         Used by the explicit re-contextualize path. Only chunks with a new
-        context change: their ``context``, n-grams, BM25 length, and vector
+        context change: their ``context``, term count, and vector
         are rebuilt from ``context + "\\n\\n" + content``; ``content`` and the
         chunk id stay the same. When the embedding provider or the allowance
         fails, the vector becomes pending (NULL) so the embedding backfill
@@ -427,7 +423,6 @@ class IndexerService:
                     chunk.id,
                     context=_draft_context(draft) or "",
                     token_count=draft.token_count,
-                    frequencies=dict(term_frequencies(_index_text(draft))),
                     embedding=embedding,
                     embedding_model=(self.embedder.model_name if embedding is not None else None),
                 )
@@ -448,7 +443,7 @@ class IndexerService:
         into one provider call per message. This method flattens the windows
         across sources into the same bounded embedding batches used by file
         ingestion, then persists each row against its own source key. It keeps
-        the single chunk/n-gram/embedding path while avoiding the backfill's
+        the single chunk/embedding path while avoiding the backfill's
         per-message round trip.
         """
         items = [
@@ -460,7 +455,7 @@ class IndexerService:
         if total == 0:
             return 0
 
-        # ``defer_embeddings`` stores text and n-grams only; the embedding
+        # ``defer_embeddings`` stores text only; the embedding
         # backfill fills the vectors later (a bulk seed must not block on the
         # provider).
         embeddings_allowed = not defer_embeddings and await self._embeddings_allowed(
@@ -512,10 +507,6 @@ class IndexerService:
                             is_current=is_current,
                         )
                         await self.chunk_repository.add(chunk)
-                        await self.chunk_repository.add_ngrams(
-                            chunk.id,
-                            dict(term_frequencies(draft.content)),
-                        )
         except BaseException:
             for task in pending:
                 task.cancel()

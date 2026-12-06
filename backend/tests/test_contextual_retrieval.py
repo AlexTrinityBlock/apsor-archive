@@ -133,15 +133,11 @@ class _RecordingEmbedder:
 class _MemoryChunkRepository:
     def __init__(self) -> None:
         self.chunks: list[Any] = []
-        self.ngrams: dict[int, dict[str, int]] = {}
 
     async def add(self, chunk: Any) -> Any:
         chunk.id = len(self.chunks) + 1
         self.chunks.append(chunk)
         return chunk
-
-    async def add_ngrams(self, chunk_id: int, frequencies: dict[str, int]) -> None:
-        self.ngrams[chunk_id] = frequencies
 
 
 def _draft(index: int, content: str) -> ChunkDraft:
@@ -448,8 +444,7 @@ def test_indexer_composes_file_input_and_rejects_non_file_contexts() -> None:
     assert by_index[1].content == "Body one"
     assert by_index[1].context == "Situating sentence."
     assert by_index[2].context is None
-    assert "situating" in repository.ngrams[by_index[1].id]
-    assert "situating" not in repository.ngrams[by_index[2].id]
+    assert by_index[1].token_count > by_index[2].token_count
 
     with pytest.raises(ValueError):
         asyncio.run(

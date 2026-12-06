@@ -17,7 +17,7 @@ upload or restore that takes the same path moves it on to the next free name.
 
 Permanent deletion is the person's decision only (never an agent tool). It
 removes every version of every file in the entries, with their chunks,
-n-grams, thumbnails, shares, and finished jobs, and returns the stored objects
+thumbnails, shares, and finished jobs, and returns the stored objects
 nobody references any more; ``TrashPurgeService`` deletes those bytes after the
 transaction commits.
 """

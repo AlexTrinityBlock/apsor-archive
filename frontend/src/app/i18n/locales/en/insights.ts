@@ -7,9 +7,8 @@ export const insights = {
     header: {
       eyebrow: "Search · Hybrid Retrieval Engine",
       title: "Search the grain.",
-      description:
-        "One query, two lanes. BM25 lexical hits and dense vector candidates are fused with reciprocal rank fusion, then capped per source kind so files, memories, and summaries each receive a balanced hearing. Past conversation windows run a separate 128-window recall and RRF rerank, and are always included.",
-      fusionBadge: "BM25 + cosine fusion",
+      description: "Meaning first, then words. The query is matched by meaning against your archive to recall the closest passages; only those candidates are then scored by shared words (BM25), and the two rankings are fused with reciprocal rank fusion and capped per source kind so files, memories, and summaries each receive a balanced hearing. Past conversation windows run a separate 128-window recall and RRF rerank, and are always included.",
+      fusionBadge: "Meaning, then BM25 · fused",
       rrfTag: "RRF · k = 60",
     },
     controls: {
@@ -62,8 +61,8 @@ export const insights = {
     },
     card: {
       matchedBy: "Matched by",
-      matchedText: "TEXT",
-      matchedVector: "VECTOR",
+      matchedText: "WORDS TOO",
+      matchedVector: "MEANING",
       fusedTitle: "Reciprocal-rank fusion score returned by the search API",
       fusedLabel: "Fused score {score}",
       fused: "Fused",
@@ -98,8 +97,8 @@ export const insights = {
     },
     loading: {
       aria: "Searching the archive",
-      eyebrow: "Both lanes are running",
-      copy: "BM25 and vector candidates are being merged, deduplicated, and fused; conversation windows run their own recall and rerank.",
+      eyebrow: "Recalling by meaning, then scoring words",
+      copy: "Passages are recalled by meaning, scored by shared words (BM25), and fused; conversation windows run their own recall and rerank.",
     },
     noResults: {
       eyebrow: "No matching grain",
@@ -123,31 +122,22 @@ export const insights = {
     },
     stats: {
       eyebrow: "Retrieval diagnostics",
-      title: "Dual-lane candidate fusion",
+      title: "Meaning-first candidate fusion",
       rrf: "RRF · 1 / (60 + rank)",
-      textLane: "Text lane · BM25",
-      vectorLane: "Vector lane · dense",
-      barNote:
-        "Bar widths show each lane's share of the candidate pool before fusion.",
-      noCandidates: "Neither lane returned a candidate for this query.",
-      textCandidates: "Text candidates",
-      textCandidatesNote: "BM25 · top N per kind",
-      vectorCandidates: "Vector candidates",
-      vectorCandidatesNote: "Cosine · top N per kind",
-      merged: "Merged",
-      mergedNote: "Union of both lanes",
-      deduplicated: "Deduplicated",
-      deduplicatedNote: "Duplicate hits collapsed",
+      noCandidates: "No passage was recalled by meaning for this query.",
+      textCandidates: "Also share query words",
+      textOfVector: "{text} of {vector}",
+      textCandidatesNote: "BM25 over the recalled candidates",
+      vectorCandidates: "Recalled by meaning",
+      vectorCandidatesNote: "Cosine · top candidates",
       chunksScanned: "Chunks scanned",
       chunksScannedNote: "Current corpus",
       historyWindows: "History windows",
       historyWindowsNote: "Top 15 after RRF",
-      historyNote:
-        "Conversation history runs a separate 128-window cosine recall, BM25 scoring, and RRF rerank, so it is not part of the two-lane bar above.",
+      historyNote: "Conversation history runs a separate 128-window cosine recall, BM25 scoring, and RRF rerank, so it is not counted in the candidates above.",
       elapsed: "Elapsed",
       elapsedNote: "Server reported",
-      note:
-        "Files, memories, and summaries each contribute up to N candidates per lane. Both lanes merge into one pool, duplicate chunks collapse, and reciprocal-rank fusion orders the survivors. These are candidate counts, not delivered results.",
+      note: "Passages are first recalled by meaning (up to 128 candidates). Only those candidates are then scored by shared query words, and reciprocal-rank fusion orders the survivors. A passage whose embedding is still pending is not searchable yet. These are candidate counts, not delivered results.",
       textTerms: "Text terms",
     },
   },
@@ -365,9 +355,8 @@ export const insights = {
       thumbPlain: "Tiny preview pictures.",
       thumbDetail:
         "The worker renders a small WebP (about 10 KB, at most 320 px) for images, PDFs, and Office files that carry a built-in preview, so chat and the Library show a picture instantly instead of flickering.",
-      searchPlain: "Two ways of searching: exact words and similar meaning.",
-      searchDetail:
-        "BM25 scores word matches using CJK bigrams, Latin words, and Latin trigrams. Embeddings turn text into points in space so similar wording lands close together; the default offline embedder is lexical, and an OpenAI-compatible endpoint adds true semantic recall.",
+      searchPlain: "Search by meaning first, then by exact words.",
+      searchDetail: "Candidates are recalled by meaning first: embeddings turn text into points in space so similar ideas land close together. Only those candidates are then scored by shared words with BM25 (CJK bigrams, Latin words, and Latin trigrams), and the two rankings are fused. Passages still waiting for an embedding are not searchable until the worker fills them in.",
       rrfPlain: "A fair way to combine two ranked lists.",
       rrfDetail:
         "Each passage earns points for how high it ranks in each list, so passages found by both rise to the top, and duplicates are removed.",

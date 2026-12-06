@@ -37,7 +37,7 @@ Say account number 42 uploads `kyoto.pdf` (a 12-page itinerary) into `/Trips/202
 4. The worker then writes, as a **staged** (not yet visible) version:
    - one `file` row: `raw_file_path = /Trips/2024/kyoto.pdf`, `file_name`, `extension`, `mime_type`, `size_bytes`, `content_hash` (SHA-256 of the bytes), `storage_key`, `storage_backend`, `version = 1`, `is_current = false` until published;
    - the missing **folder rows**: `/Trips` (depth 1, no parent) and `/Trips/2024` (depth 2, parent `/Trips`); folders that already exist are left alone;
-   - a set of **chunk** rows (short overlapping windows of the text; the size comes from the index profile, see [Architecture](./architecture.md)) with their embeddings, plus `chunk_ngram` rows for keyword search; their `source_kind` is `file` and `source_id` is the file row id;
+   - a set of **chunk** rows (short overlapping windows of the text; the size comes from the index profile, see [Architecture](./architecture.md)) with their embeddings; their `source_kind` is `file` and `source_id` is the file row id;
    - one `file_thumbnail` row holding a tiny WebP picture of page 1 (it lives in PostgreSQL, not in object storage).
 5. When everything succeeded, the worker **publishes**: the row becomes `is_current = true`, and its chunks become current in one step. A crash before this point leaves nothing visible. The upload's object **is** the file's original: the same key is reused, the bytes are never copied.
 
@@ -64,7 +64,7 @@ A moved file must keep its extension, and the target must be free (a current fil
 
 ### 4. Copying
 
-Copying is the one operation that creates a **new object**: the original is streamed object to object into a new key (one 1 MiB chunk at a time), hashing the bytes as they pass, and a new `file` row (`version = 1`) is added with its own `storage_key`. A single-file copy re-chunks and re-embeds the text; a folder copy copies the chunk and n-gram rows without re-embedding. The thumbnail of byte-identical content is reused rather than rendered again.
+Copying is the one operation that creates a **new object**: the original is streamed object to object into a new key (one 1 MiB chunk at a time), hashing the bytes as they pass, and a new `file` row (`version = 1`) is added with its own `storage_key`. A single-file copy re-chunks and re-embeds the text; a folder copy copies the chunk rows (and their embeddings) without re-embedding. The thumbnail of byte-identical content is reused rather than rendered again.
 
 ### 5. Deleting (to the paper basket)
 
@@ -80,7 +80,7 @@ Restore flips the same row back: `deleted_at` and `trash_entry_id` cleared, `is_
 
 ### 7. Delete forever
 
-Only a person can do this (never a librarian tool): from the basket, "Delete forever" for one entry or "Empty". Inside one database transaction the service removes every version of the file (the whole `supersedes_file_id` chain), their chunks, n-grams, thumbnails, shares, and finished jobs, and the `trash_entry`. It collects the storage keys that no remaining row still references. **Only after the transaction commits** are those objects deleted from storage, one by one. If deleting an object fails, it is logged and skipped: the rows are already gone, and a stray object is harmless (and no row can reach it).
+Only a person can do this (never a librarian tool): from the basket, "Delete forever" for one entry or "Empty". Inside one database transaction the service removes every version of the file (the whole `supersedes_file_id` chain), their chunks, thumbnails, shares, and finished jobs, and the `trash_entry`. It collects the storage keys that no remaining row still references. **Only after the transaction commits** are those objects deleted from storage, one by one. If deleting an object fails, it is logged and skipped: the rows are already gone, and a stray object is harmless (and no row can reach it).
 
 ## The mapping in detail
 
@@ -188,7 +188,7 @@ A pasted chat image is verified and **re-encoded** server-side (PNG, JPEG, or We
 
 ### What is NOT in object storage
 
-Chunks, n-grams, embeddings, memories, summaries, conversations, thumbnails, settings, and the ingestion queue are PostgreSQL rows. Valkey holds only disposable cache and progress data. RabbitMQ holds only wake-up hints. Provider API keys are encrypted in PostgreSQL. The paper basket has no separate storage: basket files stay exactly where they were.
+Chunks, embeddings, memories, summaries, conversations, thumbnails, settings, and the ingestion queue are PostgreSQL rows. Valkey holds only disposable cache and progress data. RabbitMQ holds only wake-up hints. Provider API keys are encrypted in PostgreSQL. The paper basket has no separate storage: basket files stay exactly where they were.
 
 ## Lifecycle and safety
 

@@ -35,6 +35,9 @@ from tests.helpers import add_story_memories, create_memory, use_keyword_embedde
 
 BACKEND = Path(__file__).resolve().parents[1]
 MIGRATION = "alembic/versions/c6e2a9f4b8d1_isomorphic_agent_memory.py"
+# A later revision dropped ``chunk_ngram``; its downgrade recreates the table
+# the isomorphic-memory downgrade expects.
+DROP_NGRAM_MIGRATION = "alembic/versions/f3a8c1e6b2d9_drop_chunk_ngram.py"
 MEMORIES = "/api/v1/memories"
 CONVERSATIONS = "/api/v1/agent/conversations"
 STORY_ADMIN = "/api/v1/admin/companions/story-memories"
@@ -397,7 +400,6 @@ def test_rls_exposes_story_rows_read_only_and_never_another_accounts_rows(
         assert [(row.id, row.subject) for row in rows] == [(story_id, "story")]
         kinds = connection.execute(text("SELECT DISTINCT source_kind FROM chunk")).scalars().all()
         assert kinds == ["story_memory"]
-        assert connection.execute(text("SELECT count(*) FROM chunk_ngram")).scalar_one() > 0
     with rls_connection(owner_engine) as connection:
         assert connection.execute(text("SELECT count(*) FROM memory")).scalar_one() == 0
     with (
@@ -559,6 +561,7 @@ def test_migration_imports_story_memories_and_keeps_account_edits(owner_engine: 
         try:
             context = MigrationContext.configure(connection)
             with Operations.context(context):
+                _load(DROP_NGRAM_MIGRATION, "drop_chunk_ngram_migration").downgrade()
                 module.downgrade()
                 user_id = connection.execute(
                     text(

@@ -33,9 +33,9 @@
   credential and do not model RLS as protection against a malicious root.
 - **Story memories are the one shared read besides file shares.** The
   librarians' central story lives in the `memory` table as global rows
-  (`subject = 'story'`, `user_id IS NULL`). `memory_story_read`,
-  `chunk_story_read`, and `chunk_ngram_story_read` let every signed-in account
-  SELECT exactly those ownerless rows (and their chunks and grams);
+  (`subject = 'story'`, `user_id IS NULL`). `memory_story_read`
+  and `chunk_story_read` let every signed-in account
+  SELECT exactly those ownerless rows (and their chunks);
   `*_story_root_write` lets only a root transaction insert, update, or delete
   them. No owner row (`user` or `agent` memories, their chunks) becomes visible
   to another account, and archive queries still filter their owner and kinds.
