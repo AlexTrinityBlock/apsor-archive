@@ -121,6 +121,11 @@ class PinnedTransport(httpx2.AsyncHTTPTransport):
     ) -> None:
         context = ssl_context or default_ssl_context()
         super().__init__(verify=context, trust_env=False, retries=0)
+        # httpx2 has no public hook for a custom network backend, so the pool
+        # ``AsyncHTTPTransport.__init__`` built is replaced (``_pool`` is the
+        # attribute its ``handle_async_request`` sends through). If an httpx2
+        # upgrade renames it, ``test_mcp_tls_pinning`` fails: it checks that a
+        # request reaches the pinned backend with the vetted address.
         self._pool = httpcore2.AsyncConnectionPool(
             ssl_context=context,
             max_connections=4,

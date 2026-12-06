@@ -11,7 +11,9 @@ import asyncio
 import datetime
 import ipaddress
 import ssl
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 import httpcore2
 import httpx2
@@ -118,3 +120,36 @@ def test_backend_refuses_unvetted_hosts() -> None:
         asyncio.run(backend.connect_tcp("evil.example.com", 443))
     with pytest.raises(httpcore2.ConnectError):
         asyncio.run(backend.connect_unix_socket("/tmp/socket"))
+
+
+class _RecordingBackend(httpcore2.AsyncNetworkBackend):
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int]] = []
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,  # noqa: ASYNC109 - httpcore2 signature
+        local_address: str | None = None,
+        socket_options: Iterable[Any] | None = None,
+    ) -> httpcore2.AsyncNetworkStream:
+        self.calls.append((host, port))
+        raise httpcore2.ConnectError("recorded")
+
+
+def test_transport_sends_through_the_pinned_pool() -> None:
+    # Pins the ``_pool`` override in ``PinnedTransport``: if httpx2 stopped
+    # routing requests through ``_pool``, this request would resolve the name
+    # itself instead of reaching the pinned backend with the vetted address.
+    recorder = _RecordingBackend()
+    vetted = ipaddress.ip_address("93.184.216.34")
+
+    async def send() -> None:
+        transport = PinnedTransport(HOST, vetted, inner_backend=recorder)
+        async with httpx2.AsyncClient(transport=transport, trust_env=False) as client:
+            await client.get(f"https://{HOST}/mcp")
+
+    with pytest.raises(httpx2.ConnectError):
+        asyncio.run(send())
+    assert recorder.calls == [("93.184.216.34", 443)]

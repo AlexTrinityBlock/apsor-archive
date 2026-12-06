@@ -9,10 +9,16 @@ or NAT64 addresses), the size cap, timeouts, and tool calls.
 
 import asyncio
 import ipaddress
+import logging
+import time
 from typing import Any
 
+import anyio
+import httpx2
 import pytest
 
+from app.infrastructure.logger.logging import configure_logging
+from app.infrastructure.mcp import http_client
 from app.module.mcp.domain.address_domain import parse_lan_pattern
 from app.module.mcp.domain.protocol_domain import McpCallRequest, McpEndpoint
 from app.module.mcp.exception.domain_error import (
@@ -22,6 +28,7 @@ from app.module.mcp.exception.domain_error import (
     McpInputRequiredUnsupportedError,
     McpNotMcpError,
     McpProtocolError,
+    McpProtocolUnsupportedError,
     McpRedirectNotAllowedError,
     McpTimeoutError,
     McpTooLargeError,
@@ -313,8 +320,10 @@ def test_each_legacy_call_runs_its_own_session() -> None:
     assert server.initialized == 2
     assert server.deleted == 2
     assert len(server.calls) == 2
+    # The SDK's GET listen stream is answered locally and never reaches the server.
+    assert server.gets == 0
     server.expire_session_once = True
-    with pytest.raises(McpNotMcpError) as caught:
+    with pytest.raises(McpUnreachableError) as caught:
         asyncio.run(client.call_tool(endpoint(), request))
     assert caught.value.http_status == 404
 
@@ -360,3 +369,192 @@ def test_headers_are_sent_only_as_configured(caplog: pytest.LogCaptureFixture) -
     assert all(request.headers["x-api-key"] == "k-123" for request in server.requests)
     assert all(str(request.url) == URL for request in server.requests)
     assert "k-123" not in caplog.text
+
+
+# -- closing the session ------------------------------------------------------
+
+
+def _legacy_call(name: str = "get_state") -> McpCallRequest:
+    return McpCallRequest(
+        era="legacy", protocol_version="2025-06-18", tool=name, arguments={"entity": "a"}
+    )
+
+
+@pytest.fixture
+def short_close(monkeypatch: pytest.MonkeyPatch) -> float:
+    bound = 0.3
+    monkeypatch.setattr(http_client, "CONNECT_TIMEOUT_SECONDS", bound)
+    return bound
+
+
+def test_a_hanging_delete_never_hides_a_tool_result(short_close: float) -> None:
+    # The tool ran (and may have had side effects): a session end that never
+    # answers must not turn its result into a retryable timeout.
+    server = FakeMcpServer(era="legacy", delete_answer="hang")
+    started = time.monotonic()
+    result = asyncio.run(server.client().call_tool(endpoint(), _legacy_call()))
+    assert result.parts[0].text == "state of a: on"
+    assert server.deleted == 1
+    assert time.monotonic() - started < 5
+
+
+def test_a_hanging_delete_after_a_timeout_is_bounded(short_close: float) -> None:
+    server = FakeMcpServer(era="legacy", behaviour="slow_list", delete_answer="hang")
+    started = time.monotonic()
+    with pytest.raises(McpTimeoutError):
+        asyncio.run(server.client().probe(endpoint(), timeout_seconds=0.5))
+    assert time.monotonic() - started < 5
+
+
+def test_a_refused_delete_never_decides_the_outcome() -> None:
+    server = FakeMcpServer(era="legacy", delete_answer="403")
+    result = asyncio.run(server.client().call_tool(endpoint(), _legacy_call()))
+    assert result.is_error is False
+    with pytest.raises(McpProtocolError):
+        asyncio.run(server.client().call_tool(endpoint(), _legacy_call("explode")))
+
+
+def test_a_forbidden_get_stream_never_decides_the_outcome() -> None:
+    # The GET listen stream is answered locally, so a server that would refuse
+    # it cannot turn a tool's own error into an authentication failure.
+    server = FakeMcpServer(era="legacy", get_answer="403")
+    with pytest.raises(McpProtocolError) as caught:
+        asyncio.run(server.client().call_tool(endpoint(), _legacy_call("explode")))
+    assert "-32603" in str(caught.value)
+    assert server.gets == 0
+
+
+# -- mapping what the SDK reports --------------------------------------------
+
+
+def test_a_reply_that_is_not_json_is_not_mcp() -> None:
+    server = FakeMcpServer(behaviour="bad_json")
+    with pytest.raises(McpNotMcpError) as caught:
+        asyncio.run(server.client().probe(endpoint()))
+    assert "SECRET-BODY-TEXT" not in str(caught.value)
+    assert "pydantic" not in str(caught.value).lower()
+
+
+def test_the_sdk_never_logs_server_replies(monkeypatch: pytest.MonkeyPatch) -> None:
+    records: list[logging.LogRecord] = []
+
+    class Collect(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    root = logging.getLogger()
+    names = ("httpx", "httpcore", "httpx2", "httpcore2", "mcp")
+    saved_levels = {name: logging.getLogger(name).level for name in names}
+    saved_handlers = list(root.handlers)
+    saved_root = root.level
+    try:
+        configure_logging(debug=True)
+        collector = Collect()
+        root.addHandler(collector)
+        server = FakeMcpServer(era="legacy", behaviour="bad_json")
+        with pytest.raises(McpNotMcpError):
+            asyncio.run(server.client().probe(endpoint()))
+        server = FakeMcpServer(mode="sse", behaviour="huge")
+        with pytest.raises(McpTooLargeError):
+            asyncio.run(server.client(max_response_bytes=50_000).probe(endpoint()))
+    finally:
+        root.handlers[:] = saved_handlers
+        root.setLevel(saved_root)
+        for name, level in saved_levels.items():
+            logging.getLogger(name).setLevel(level)
+    text = "\n".join(
+        record.getMessage() + (repr(record.exc_info) if record.exc_info else "")
+        for record in records
+    )
+    assert records, "the client's own lines should still be logged"
+    assert "SECRET-BODY-TEXT" not in text
+    assert "xxxxxxxx" not in text
+    assert not [record for record in records if record.name.startswith("mcp")]
+
+
+def test_2024_11_05_servers_are_accepted() -> None:
+    server = FakeMcpServer(era="legacy-1105")
+    result = asyncio.run(server.client().probe(endpoint()))
+    assert result.discovery.era == "legacy"
+    assert result.discovery.protocol_version == "2024-11-05"
+    assert result.tools.tools
+
+
+def test_a_server_with_no_common_version_is_unsupported() -> None:
+    server = FakeMcpServer(behaviour="unsupported")
+    with pytest.raises(McpProtocolUnsupportedError):
+        asyncio.run(server.client().probe(endpoint()))
+
+
+def test_many_small_events_hit_the_total_cap() -> None:
+    server = FakeMcpServer(behaviour="many_events")
+    with pytest.raises(McpTooLargeError):
+        asyncio.run(server.client(max_response_bytes=50_000).probe(endpoint(), timeout_seconds=5))
+
+
+def test_a_request_to_another_url_is_refused() -> None:
+    reached: list[httpx2.Request] = []
+
+    async def inner(request: httpx2.Request) -> httpx2.Response:
+        reached.append(request)
+        return httpx2.Response(200)
+
+    guard = http_client._Guard(5)
+    transport = http_client._GuardedTransport(
+        httpx2.MockTransport(inner), url=httpx2.URL(URL), limit=1_000, guard=guard
+    )
+
+    async def send(url: str) -> None:
+        async with httpx2.AsyncClient(transport=transport) as client:
+            await client.post(url, content=b"{}")
+
+    for other in ("https://mcp.example.com/other", "https://mcp.example.com:8443/mcp"):
+        with pytest.raises(McpRedirectNotAllowedError):
+            asyncio.run(send(other))
+    assert reached == []
+    asyncio.run(send(URL))
+    assert len(reached) == 1
+
+
+_STATE_OUTPUT = {
+    "type": "object",
+    "properties": {"state": {"type": "integer"}},
+    "required": ["state"],
+}
+
+
+@pytest.mark.parametrize(
+    ("output_schema", "detail"),
+    [
+        (_STATE_OUTPUT, "does not match its output schema"),
+        ({"type": 5}, "not a valid JSON Schema"),
+    ],
+)
+def test_output_schema_failures_are_named(output_schema: dict[str, Any], detail: str) -> None:
+    listed = {**tool("get_state"), "outputSchema": output_schema}
+    server = FakeMcpServer(tools=[listed])
+    with pytest.raises(McpProtocolError) as caught:
+        asyncio.run(
+            server.client().call_tool(
+                endpoint(),
+                McpCallRequest(
+                    era="modern",
+                    protocol_version="2026-07-28",
+                    tool="get_state",
+                    arguments={"entity": "a"},
+                ),
+            )
+        )
+    assert detail in str(caught.value)
+
+
+@pytest.mark.parametrize("phase", ["connect", "list", "call"])
+def test_unmapped_sdk_failures_still_map_to_stable_codes(phase: str) -> None:
+    guard = http_client._Guard(60)
+    guard.phase = phase
+    closed = ExceptionGroup("sdk", [anyio.ClosedResourceError()])
+    assert isinstance(http_client._domain_error(closed, guard), McpUnreachableError)
+    other = http_client._domain_error(ExceptionGroup("sdk", [KeyError("x")]), guard)
+    assert isinstance(other, McpUnreachableError if phase == "connect" else McpProtocolError)
+    expired = http_client._Guard(0)
+    assert isinstance(http_client._domain_error(closed, expired), McpTimeoutError)

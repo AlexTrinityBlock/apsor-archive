@@ -118,8 +118,9 @@
   link-local, carrier-grade NAT, metadata, and IPv4-mapped, NAT64, or 6to4
   forms of them are refused, TLS still verifies the host name, requests go
   only to the saved URL, redirects are never followed (not even the
-  same-origin ones the SDK would accept), replies are cut off past 4 MiB, and
-  `HTTP(S)_PROXY` variables are ignored. Root may allow
+  same-origin ones the SDK would accept), replies are cut off past 4 MiB, the
+  server-initiated GET stream is never opened, and `HTTP(S)_PROXY` variables
+  are ignored. Root may allow
   named home-network hosts or private networks in the global `mcp_lan_host`
   table (read by every account, written only by root); loopback, link-local,
   and metadata addresses stay blocked even then. Tool definitions are hashed,

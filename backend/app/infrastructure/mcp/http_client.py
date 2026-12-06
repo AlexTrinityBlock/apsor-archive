@@ -25,9 +25,14 @@ Safety properties, all carried by the ``httpx2.AsyncClient`` handed to the SDK:
 * redirects are refused, including the same-origin 307/308 the SDK would
   otherwise follow, and proxies from the environment are ignored;
 * every reply is read incrementally and abandoned past ``MAX_RESPONSE_BYTES``;
-* every request is bounded by per-phase timeouts and an overall deadline;
+* the discovery, listing, and call of one operation share per-phase timeouts
+  and one overall deadline. Closing the session afterwards (the SDK's DELETE)
+  has its own short bound and never changes a result already received;
+* the SDK's background GET listen stream is answered locally with 405 and
+  never opens a connection: the library offers no server-initiated features;
 * header values are secrets: they are sent only to the saved URL and are
-  never logged. Logs carry the host, the method, the status, and the timing.
+  never logged. Logs carry the host, the method, the status, and the timing;
+  the SDK's own loggers are silenced because they log server replies.
 """
 
 import asyncio
@@ -38,12 +43,21 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mappin
 from contextlib import asynccontextmanager
 from typing import Any, TypeVar
 
+import anyio
 import httpx2
 from mcp import Client, MCPError
 from mcp.client.streamable_http import streamable_http_client
-from mcp.types import CallToolResult, Implementation, InputRequiredResult
-from mcp_types import REQUEST_TIMEOUT, UNSUPPORTED_PROTOCOL_VERSION
-from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+from mcp.types import (
+    CONNECTION_CLOSED,
+    INVALID_REQUEST,
+    PARSE_ERROR,
+    REQUEST_TIMEOUT,
+    UNSUPPORTED_PROTOCOL_VERSION,
+    CallToolResult,
+    Implementation,
+    InputRequiredResult,
+)
+from mcp.types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import ValidationError
 
 from app.infrastructure.mcp.net_guard import (
@@ -90,6 +104,10 @@ logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 _CLIENT_INFO = Implementation(name=CLIENT_NAME, version=CLIENT_VERSION)
+# The SDK's synthesized JSON-RPC errors for a reply that is not MCP at all.
+_NOT_MCP_MESSAGES = ("Unexpected content type", "server answered a request with 202")
+_SESSION_TERMINATED = "Session terminated"
+_STREAM_CLOSED = (anyio.ClosedResourceError, anyio.BrokenResourceError, anyio.EndOfStream)
 
 
 class _Guard:
@@ -98,34 +116,46 @@ class _Guard:
     The SDK may swallow an exception raised inside its transport tasks (it
     turns a broken SSE stream into a synthesized JSON-RPC error, for
     example), so a refusal is recorded here and wins over whatever the SDK
-    reports afterwards.
+    reports afterwards. Only refusals of a POST (the messages the operation
+    waits for) are recorded; the SDK's own DELETE on close never decides the
+    outcome.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, deadline_seconds: float) -> None:
         self.error: McpError | None = None
         self.post_status: int | None = None
         self.phase = "connect"
+        self.deadline_at = time.monotonic() + deadline_seconds
 
-    def fail(self, error: McpError) -> McpError:
+    def fail(self, error: McpError, *, record: bool = True) -> McpError:
+        if not record:
+            return error
         if self.error is None:
             self.error = error
         return self.error
+
+    @property
+    def expired(self) -> bool:
+        return time.monotonic() >= self.deadline_at
 
 
 class _CappedStream(httpx2.AsyncByteStream):
     """A reply body that is abandoned once it passes the byte cap."""
 
-    def __init__(self, inner: httpx2.AsyncByteStream, limit: int, guard: _Guard) -> None:
+    def __init__(
+        self, inner: httpx2.AsyncByteStream, limit: int, guard: _Guard, *, record: bool
+    ) -> None:
         self._inner = inner
         self._limit = limit
         self._guard = guard
+        self._record = record
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         total = 0
         async for chunk in self._inner:
             total += len(chunk)
             if total > self._limit:
-                raise self._guard.fail(McpTooLargeError())
+                raise self._guard.fail(McpTooLargeError(), record=self._record)
             yield chunk
 
     async def aclose(self) -> None:
@@ -153,8 +183,23 @@ class _GuardedTransport(httpx2.AsyncBaseTransport):
             # The SDK only ever addresses the saved URL; anything else would
             # carry the header secrets somewhere they were not configured for.
             raise self._guard.fail(McpRedirectNotAllowedError())
+        if request.method == "GET":
+            # The SDK opens a GET listen stream for server-initiated messages
+            # after a handshake. The library offers no server-initiated
+            # feature, so it is answered here with 405, which the Streamable
+            # HTTP spec allows and the SDK handles, without a connection.
+            return httpx2.Response(405, request=request)
+        post = request.method == "POST"
         started = time.monotonic()
-        response = await self._inner.handle_async_request(request)
+        if post:
+            response = await self._inner.handle_async_request(request)
+        else:
+            # The SDK's best-effort DELETE on close gets its own short bound.
+            try:
+                async with asyncio.timeout(CONNECT_TIMEOUT_SECONDS):
+                    response = await self._inner.handle_async_request(request)
+            except TimeoutError as exc:
+                raise httpx2.ReadTimeout("closing the session timed out", request=request) from exc
         status = response.status_code
         logger.info(
             "mcp http host=%s method=%s status=%d duration_ms=%d",
@@ -163,7 +208,7 @@ class _GuardedTransport(httpx2.AsyncBaseTransport):
             status,
             int((time.monotonic() - started) * 1000),
         )
-        if request.method == "POST":
+        if post:
             self._guard.post_status = status
         refusal: McpError | None = None
         if 300 <= status < 400:
@@ -176,15 +221,15 @@ class _GuardedTransport(httpx2.AsyncBaseTransport):
                 refusal = McpTooLargeError()
         if refusal is not None:
             await response.aclose()
-            raise self._guard.fail(refusal)
+            raise self._guard.fail(refusal, record=post)
         stream = response.stream
         if not isinstance(stream, httpx2.AsyncByteStream):  # pragma: no cover - async transport
             await response.aclose()
-            raise self._guard.fail(McpUnreachableError())
+            raise self._guard.fail(McpUnreachableError(), record=post)
         return httpx2.Response(
             status,
             headers=response.headers,
-            stream=_CappedStream(stream, self._limit, self._guard),
+            stream=_CappedStream(stream, self._limit, self._guard, record=post),
             extensions=response.extensions,
             request=request,
         )
@@ -238,8 +283,12 @@ def _rpc_detail(error: MCPError) -> str:
     return f"The server returned an error ({error.code}): {message}"
 
 
-def _domain_error(exc: Exception, guard: _Guard) -> McpError | None:
-    """Translate whatever the SDK raised into the library's stable error codes."""
+def _domain_error(exc: Exception, guard: _Guard) -> McpError:
+    """Translate whatever the SDK raised into the library's stable error codes.
+
+    Every exception maps to an ``McpError``: callers catch only that, and an
+    unmapped one would surface as an internal server error.
+    """
     if guard.error is not None:
         return guard.error
     leaves = list(_leaves(exc))
@@ -256,23 +305,52 @@ def _domain_error(exc: Exception, guard: _Guard) -> McpError | None:
         if isinstance(leaf, ValidationError):
             return McpNotMcpError("The server's reply is not valid MCP.")
         if isinstance(leaf, RuntimeError):
-            if guard.phase == "connect":
-                # ``initialize`` or ``adopt`` found no protocol version in common.
-                return McpProtocolUnsupportedError()
-            if guard.phase == "call":
-                return McpProtocolError("The tool's result does not match its output schema.")
-    return None
+            return _runtime_error(leaf, guard)
+    # Anything else (a stream the SDK closed under us, an unexpected error
+    # inside the SDK) never escapes unmapped.
+    if guard.expired:
+        return McpTimeoutError()
+    if any(isinstance(leaf, _STREAM_CLOSED) for leaf in leaves):
+        return McpUnreachableError("The connection closed before the server answered.")
+    if guard.phase == "connect":
+        return McpUnreachableError()
+    return McpProtocolError("The server's reply could not be processed.")
+
+
+def _runtime_error(error: RuntimeError, guard: _Guard) -> McpError:
+    if guard.phase == "connect":
+        # ``initialize`` or ``adopt`` found no protocol version in common.
+        return McpProtocolUnsupportedError()
+    if guard.phase == "call":
+        if str(error).startswith("Invalid schema for tool"):
+            return McpProtocolError("The tool's output schema is not a valid JSON Schema.")
+        return McpProtocolError("The tool's result does not match its output schema.")
+    return McpProtocolError("The server's reply could not be processed.")
 
 
 def _mcp_error(error: MCPError, guard: _Guard) -> McpError:
-    if error.code == REQUEST_TIMEOUT:
-        return McpTimeoutError()
+    code = error.code
+    message = str(error.message)
     status = guard.post_status
+    if code == REQUEST_TIMEOUT:
+        return McpTimeoutError()
+    if code == INVALID_REQUEST and message == _SESSION_TERMINATED:
+        return McpUnreachableError(
+            "The server ended the session before the request finished.", http_status=status
+        )
+    if code in {PARSE_ERROR, CONNECTION_CLOSED} or (
+        code == INVALID_REQUEST and message.startswith(_NOT_MCP_MESSAGES)
+    ):
+        # The SDK's own stand-ins for a reply that is not MCP; their text
+        # quotes the reply, so it is not passed on.
+        return McpNotMcpError(http_status=status)
+    if guard.phase == "connect" and code == UNSUPPORTED_PROTOCOL_VERSION:
+        # The SDK raises this only when the server shares no version with it;
+        # the spec lets the error arrive in a 400 body.
+        return McpProtocolUnsupportedError()
     if status is not None and status >= 400:
         return _status_error(status)
     if guard.phase == "connect":
-        if error.code == UNSUPPORTED_PROTOCOL_VERSION:
-            return McpProtocolUnsupportedError()
         return McpNotMcpError(http_status=status)
     return McpProtocolError(_rpc_detail(error))
 
@@ -376,16 +454,31 @@ class McpHttpClient:
         deadline_seconds: float,
         action: Callable[[Client, _Guard], Awaitable[_T]],
     ) -> _T:
-        guard = _Guard()
+        guard = _Guard(deadline_seconds)
+        outcome: list[_T] = []
         try:
-            async with asyncio.timeout(deadline_seconds):
+            async with asyncio.timeout(deadline_seconds) as deadline:
                 async with self._client(endpoint, mode, deadline_seconds, guard) as client:
-                    return await action(client, guard)
+                    outcome.append(await action(client, guard))
+                    # The result is in hand: closing the session (the SDK's
+                    # DELETE) gets its own short bound, never the call's.
+                    loop = asyncio.get_running_loop()
+                    deadline.reschedule(loop.time() + CONNECT_TIMEOUT_SECONDS)
         except Exception as exc:
+            if outcome:
+                # A tool that ran may have had side effects: a failure while
+                # closing must never turn its result into a retryable error.
+                logger.info(
+                    "mcp session close failed host=%s error=%s",
+                    httpx2.URL(endpoint.url).host,
+                    type(exc).__name__,
+                )
+                return outcome[0]
             mapped = _domain_error(exc, guard)
-            if mapped is None or mapped is exc:
+            if mapped is exc:
                 raise
             raise mapped from exc
+        return outcome[0]
 
     @asynccontextmanager
     async def _client(
