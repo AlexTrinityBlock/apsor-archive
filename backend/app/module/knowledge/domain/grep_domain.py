@@ -10,8 +10,6 @@ from app.shared.text_grep import (
     GREP_MAX_MATCHES,
     GREP_MIN_CHARS,
     GREP_SNIPPET_CHARS,
-    LIKE_ESCAPE,
-    escape_like,
     grep_hit,
     grep_snippet,
 )
@@ -22,8 +20,6 @@ __all__ = [
     "GREP_MAX_MATCHES",
     "GREP_MIN_CHARS",
     "GREP_SNIPPET_CHARS",
-    "LIKE_ESCAPE",
-    "escape_like",
     "grep_hit",
     "grep_snippet",
 ]
