@@ -39,7 +39,7 @@ import { Panel } from "../component/Panel";
 import { QueryState } from "../component/QueryState";
 import { writeClipboard } from "../component/CopyButton";
 import { useToast } from "../component/Toast";
-import { useI18n, type Translate, type TranslationKey } from "../i18n";
+import { useI18n, type TranslatePlural } from "../i18n";
 import { useDebouncedValue } from "../hook/useDebouncedValue";
 import { fileDownloadUrl } from "../viewer/component/viewer-utils";
 import { BatchMoveDialog, type BatchMoveResult } from "./component/BatchMoveDialog";
@@ -252,19 +252,15 @@ function pasteSummary(
   pasted: number,
   queued: number,
   folder: string,
-  t: Translate,
-  formatNumber: (value: number) => string,
+  tp: TranslatePlural,
 ): string {
   if (mode === "cut") {
-    return t(pasted === 1 ? "library.transfer.movedOne" : "library.transfer.movedOther", {
-      count: formatNumber(pasted),
-      folder,
-    });
+    return tp("library.transfer.moved", pasted, { folder });
   }
   if (queued > 0) {
-    return t("library.clipboard.queuedToast", { count: formatNumber(queued), folder });
+    return tp("library.clipboard.queuedToast", queued, { folder });
   }
-  return t("library.clipboard.pastedToast", { count: formatNumber(pasted), folder });
+  return tp("library.clipboard.pastedToast", pasted, { folder });
 }
 
 /** How long a Ctrl/Cmd+V waits for the browser's paste event before acting alone. */
@@ -325,7 +321,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   );
   const queryClient = useQueryClient();
   const toast = useToast();
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, tp } = useI18n();
   const { user } = useAuth();
   const clipboardState = useLibraryClipboardState(user?.user_id);
   const clipboardItems = clipboardState?.items ?? NO_CLIPBOARD_ITEMS;
@@ -1110,48 +1106,29 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
       }
       if (result.movedIds.length > 0) {
         toast.success(
-          t(
-            result.movedIds.length === 1
-              ? "library.batch.movedToastOne"
-              : "library.batch.movedToastOther",
-            {
-              count: formatNumber(result.movedIds.length),
-              folder: result.targetFolder,
-            },
-          ),
+          tp("library.batch.movedToast", result.movedIds.length, { folder: result.targetFolder }),
         );
       }
       if (result.skipped > 0) {
         toast.info(
-          t(
-            result.skipped === 1
-              ? "library.batch.skippedToastOne"
-              : "library.batch.skippedToastOther",
-            { count: formatNumber(result.skipped), folder: result.targetFolder },
-          ),
+          tp("library.batch.skippedToast", result.skipped, { folder: result.targetFolder }),
         );
       }
       if (result.failures.length > 0) {
         toast.error(
-          t(
-            result.failures.length === 1
-              ? "library.batch.failuresToastOne"
-              : "library.batch.failuresToastOther",
-            { count: formatNumber(result.failures.length) },
-          ),
+          tp("library.batch.failuresToast", result.failures.length),
         );
       } else {
         setBatchMoveFiles(null);
       }
     },
     [
-      formatNumber,
       navigateLibrary,
       previewFileId,
       queryClient,
       requestedChunk,
-      t,
       toast,
+      tp,
     ],
   );
 
@@ -1269,22 +1246,15 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
             setSelection((current) => withoutKeys(current, result.succeeded.map(itemKey)));
           }
           const done = result.succeeded.length;
-          let key: TranslationKey;
-          if (mode === "move") {
-            key = done === 1 ? "library.transfer.movedOne" : "library.transfer.movedOther";
-          } else {
-            key = done === 1 ? "library.transfer.copiedOne" : "library.transfer.copiedOther";
-          }
-          toast.success(t(key, { count: formatNumber(done), folder: targetFolder }));
+          toast.success(
+            tp(mode === "move" ? "library.transfer.moved" : "library.transfer.copied", done, {
+              folder: targetFolder,
+            }),
+          );
         }
         if (plan.blocked.length > 0) {
           toast.info(
-            t(
-              plan.blocked.length === 1
-                ? "library.transfer.skippedOne"
-                : "library.transfer.skippedOther",
-              { count: formatNumber(plan.blocked.length), folder: targetFolder },
-            ),
+            tp("library.transfer.skipped", plan.blocked.length, { folder: targetFolder }),
           );
         }
         reportTransferFailures(result.failures, mode);
@@ -1293,11 +1263,10 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
       }
     },
     [
-      formatNumber,
       invalidateAfterTransfer,
       reportTransferFailures,
-      t,
       toast,
+      tp,
       transferring,
     ],
   );
@@ -1331,17 +1300,12 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
           void queryClient.invalidateQueries({ queryKey: ["/api/v1/files/ingest-jobs"] });
         }
         toast.success(
-          pasteSummary(mode, pasted, shared.queued, path, t, formatNumber),
+          pasteSummary(mode, pasted, shared.queued, path, tp),
         );
       }
       if (groups.alreadyHere > 0) {
         toast.info(
-          t(
-            groups.alreadyHere === 1
-              ? "library.clipboard.alreadyHereOne"
-              : "library.clipboard.alreadyHereOther",
-            { count: formatNumber(groups.alreadyHere), folder: path },
-          ),
+          tp("library.clipboard.alreadyHere", groups.alreadyHere, { folder: path }),
         );
       }
       reportTransferFailures(result.failures, transferMode);
@@ -1363,7 +1327,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   }, [
     clipboardItems,
     clipboardMode,
-    formatNumber,
     invalidateAfterTransfer,
     pasteListingQuery.data,
     path,
@@ -1371,6 +1334,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
     reportTransferFailures,
     t,
     toast,
+    tp,
     transferring,
     user,
   ]);

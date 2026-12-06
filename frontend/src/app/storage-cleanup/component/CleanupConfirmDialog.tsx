@@ -9,7 +9,6 @@ import type {
   StorageCleanupRunSchema,
 } from "../../generated-apis-types/schemas";
 import { useApiErrorMessage, useI18n } from "../../i18n";
-import { formatBytes } from "../../../lib/format";
 import { affectedAccounts, runRequest } from "../cleanup-rules";
 
 /**
@@ -30,7 +29,7 @@ export function CleanupConfirmDialog({
   readonly onClose: () => void;
   readonly onStarted: (run: StorageCleanupRunSchema) => void;
 }) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, formatBytes } = useI18n();
   const apiErrorMessage = useApiErrorMessage();
   const formId = useId();
   const passwordId = useId();

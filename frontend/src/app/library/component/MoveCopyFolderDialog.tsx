@@ -48,7 +48,7 @@ export function MoveCopyFolderDialog({
   onClose,
   onDone,
 }: MoveCopyFolderDialogProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp } = useI18n();
   const baseId = useId();
   const folderId = `${baseId}-destination-folder`;
   const nameId = `${baseId}-destination-name`;
@@ -109,18 +109,8 @@ export function MoveCopyFolderDialog({
               path: folder.path,
               target_path: targetPath,
             });
-      const folderCount = t(
-        result.affected_folders === 1
-          ? "library.units.folderOne"
-          : "library.units.folderOther",
-        { count: formatNumber(result.affected_folders) },
-      );
-      const fileCount = t(
-        result.affected_files === 1
-          ? "library.units.fileOne"
-          : "library.units.fileOther",
-        { count: formatNumber(result.affected_files) },
-      );
+      const folderCount = tp("library.units.folder", result.affected_folders);
+      const fileCount = tp("library.units.file", result.affected_files);
       toast.success(
         t(
           mode === "move"

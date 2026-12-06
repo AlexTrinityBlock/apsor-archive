@@ -15,7 +15,6 @@ import type {
   PathFileSchema,
   PathListingSchema,
 } from "../../generated-apis-types/schemas";
-import { formatBytes } from "../../../lib/format";
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
@@ -190,7 +189,7 @@ function FileCard({
   onDragStart,
   onDragEnd,
 }: FileCardProps) {
-  const { t, formatNumber, formatDateTime } = useI18n();
+  const { t, formatDateTime, formatBytes, tp } = useI18n();
   const menuId = useId();
   const closeMenu = useCallback(() => onToggleMenu(null), [onToggleMenu]);
   const { triggerRef, menuRef } = useCardMenu(menuOpen, closeMenu);
@@ -271,12 +270,7 @@ function FileCard({
           <span className="library-file-card__meta">
             <span>
               {formatBytes(file.size_bytes)} ·{" "}
-              {t(
-                file.total_chunks === 1
-                  ? "library.units.chunkOne"
-                  : "library.units.chunkOther",
-                { count: formatNumber(file.total_chunks) },
-              )}
+              {tp("library.units.chunk", file.total_chunks)}
             </span>
             <time dateTime={file.update_time}>{formatDateTime(file.update_time)}</time>
           </span>
@@ -691,7 +685,7 @@ export function LibraryBoard({
   onFilesDropped,
   emptyState = null,
 }: LibraryBoardProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp } = useI18n();
   const [dragItems, setDragItems] = useState<readonly LibraryItemRef[] | null>(null);
   const [externalDrag, setExternalDrag] = useState(false);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
@@ -890,12 +884,7 @@ export function LibraryBoard({
                 <div className="library-section__head">
                   <h2 id="library-folders-heading">{t("library.board.foldersHeading")}</h2>
                   <Badge tone="neutral">
-                    {t(
-                      folders.length === 1
-                        ? "library.units.folderOne"
-                        : "library.units.folderOther",
-                      { count: formatNumber(folders.length) },
-                    )}
+                    {tp("library.units.folder", folders.length)}
                   </Badge>
                   <span className="library-section__hint">
                     {t("library.board.foldersHint")}
@@ -947,12 +936,7 @@ export function LibraryBoard({
                       : t("library.board.filesHeading")}
                   </h2>
                   <Badge tone={query ? "ochre" : "moss"}>
-                    {t(
-                      listing.files.length === 1
-                        ? "library.units.fileOne"
-                        : "library.units.fileOther",
-                      { count: formatNumber(listing.files.length) },
-                    )}
+                    {tp("library.units.file", listing.files.length)}
                   </Badge>
                   <span className="library-section__hint">{filesHint}</span>
                 </div>

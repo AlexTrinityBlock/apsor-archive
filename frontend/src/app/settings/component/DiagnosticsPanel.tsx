@@ -19,7 +19,6 @@ import type {
   HealthSchema,
   StatsSchema,
 } from "../../generated-apis-types/schemas";
-import { formatBytes } from "../../../lib/format";
 import { localizeStatus, useI18n, type Translate } from "../../i18n";
 import { invalidateReindexQueries } from "./settings-invalidation";
 import {
@@ -247,7 +246,7 @@ function StatsGrid({
   readonly isPending: boolean;
   readonly isError: boolean;
 }) {
-  const { t, formatNumber, formatDate } = useI18n();
+  const { t, formatNumber, formatDate, formatBytes } = useI18n();
   const note = statsNote(isPending, isError, t);
 
   return (

@@ -11,7 +11,6 @@ import type {
   TrashLocationSchema,
 } from "../../generated-apis-types/schemas";
 import { useI18n } from "../../i18n";
-import { formatBytes } from "../../../lib/format";
 import { highlightTerms } from "../../../lib/highlight";
 import { libraryFileUrl } from "../../../lib/library-url";
 import {
@@ -27,22 +26,18 @@ function Name({ name, query }: { readonly name: string; readonly query?: string 
 }
 
 function useCountLabel() {
-  const { t, formatNumber } = useI18n();
+  const { tp } = useI18n();
   return {
     files: (count: number) =>
-      t(count === 1 ? "trash.row.filesOne" : "trash.row.filesOther", {
-        count: formatNumber(count),
-      }),
+      tp("trash.row.files", count),
     folders: (count: number) =>
-      t(count === 1 ? "trash.row.foldersOne" : "trash.row.foldersOther", {
-        count: formatNumber(count),
-      }),
+      tp("trash.row.folders", count),
   };
 }
 
 /** A virtual row: an original folder that holds basket entries below it. */
 export function TrashLocationRow({ location }: { readonly location: TrashLocationSchema }) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, tp } = useI18n();
   const count = formatNumber(location.entry_count);
   return (
     <li className="trash-row trash-row--location">
@@ -56,12 +51,7 @@ export function TrashLocationRow({ location }: { readonly location: TrashLocatio
         </span>
         <span className="trash-row__name">{location.name}</span>
         <span className="trash-row__meta">
-          {t(
-            location.entry_count === 1
-              ? "trash.location.countOne"
-              : "trash.location.countOther",
-            { count },
-          )}
+          {tp("trash.location.count", location.entry_count)}
         </span>
         <Icon name="chevron-right" size={16} className="trash-row__chevron" />
       </Link>
@@ -184,7 +174,7 @@ export function TrashEntryRow({
   onRestore,
   onDeleted,
 }: TrashEntryRowProps) {
-  const { t, formatDateTime } = useI18n();
+  const { t, formatDateTime, formatBytes } = useI18n();
   const counts = useCountLabel();
   const navigate = useNavigate();
   const [menuAt, setMenuAt] = useState<{
@@ -389,7 +379,7 @@ export function TrashInsideFileRow({
   readonly error?: string;
   readonly onRestore: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, formatBytes } = useI18n();
   return (
     <li className="trash-row">
       <div className="trash-row__main">

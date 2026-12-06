@@ -132,7 +132,7 @@ export function LibrarySelectionBar({
   onDeleteSelected,
   onExit,
 }: LibrarySelectionBarProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, tp } = useI18n();
   const moreRef = useRef<HTMLButtonElement>(null);
   const [menuAt, setMenuAt] = useState<{
     readonly x: number;
@@ -150,22 +150,12 @@ export function LibrarySelectionBar({
   const parts: string[] = [];
   if (selectedFileCount > 0) {
     parts.push(
-      t(
-        selectedFileCount === 1
-          ? "library.selection.filesOne"
-          : "library.selection.filesOther",
-        { count: formatNumber(selectedFileCount) },
-      ),
+      tp("library.selection.files", selectedFileCount),
     );
   }
   if (selectedFolderCount > 0) {
     parts.push(
-      t(
-        selectedFolderCount === 1
-          ? "library.selection.foldersOne"
-          : "library.selection.foldersOther",
-        { count: formatNumber(selectedFolderCount) },
-      ),
+      tp("library.selection.folders", selectedFolderCount),
     );
   }
 

@@ -91,7 +91,7 @@ function VisionPromptSettingsForm({
   onSave,
   onDiscard,
 }: VisionPromptSettingsFormProps) {
-  const { t, formatDateTime, formatNumber } = useI18n();
+  const { t, tp, formatDateTime, formatNumber } = useI18n();
   const [drafts, setDrafts] = useState<VisionPromptDrafts>(() =>
     toVisionPromptDrafts(settings.config),
   );
@@ -135,6 +135,7 @@ function VisionPromptSettingsForm({
       settings.max_chars,
       settings.required_keys,
       t,
+      tp,
       formatNumber,
     ),
     document: validateVisionPrompt(
@@ -142,6 +143,7 @@ function VisionPromptSettingsForm({
       settings.max_chars,
       settings.required_keys,
       t,
+      tp,
       formatNumber,
     ),
   };

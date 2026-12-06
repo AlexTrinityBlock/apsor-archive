@@ -8,6 +8,7 @@
  * stream error falls back to the existing polling helper in `library-utils`.
  */
 import { ApiError } from "./fetch-client";
+import { readSseStream, type SseFrame } from "./sse";
 import { getActiveLocale, translate } from "../app/i18n/translate";
 import type { IngestJobSchema } from "../app/generated-apis-types/schemas";
 
@@ -39,11 +40,6 @@ export interface StreamIngestJobProgressOptions {
 }
 
 type UnknownRecord = Record<string, unknown>;
-
-interface SseFrame {
-  readonly event: string;
-  readonly data: string;
-}
 
 const INGEST_STATUSES: readonly IngestJobSchema["status"][] = [
   "queued",
@@ -109,50 +105,6 @@ async function readFailure(response: Response): Promise<ApiError> {
     (response.statusText ||
       translate(getActiveLocale(), "core.errors.generic"));
   return new ApiError(response.status, code, detail, payload);
-}
-
-function nextDelimiter(
-  buffer: string,
-): { readonly index: number; readonly length: number } | null {
-  const candidates: ReadonlyArray<{ index: number; length: number }> = [
-    { index: buffer.indexOf("\n\n"), length: 2 },
-    { index: buffer.indexOf("\r\n\r\n"), length: 4 },
-    { index: buffer.indexOf("\r\r"), length: 2 },
-  ].filter((candidate) => candidate.index >= 0);
-
-  if (candidates.length === 0) {
-    return null;
-  }
-  return candidates.reduce((earliest, candidate) =>
-    candidate.index < earliest.index ? candidate : earliest,
-  );
-}
-
-function parseFrame(raw: string): SseFrame | null {
-  let event = "message";
-  const dataLines: string[] = [];
-
-  for (const line of raw.split(/\r\n|\n|\r/)) {
-    if (line.length === 0 || line.startsWith(":")) {
-      continue;
-    }
-    const colon = line.indexOf(":");
-    const field = colon < 0 ? line : line.slice(0, colon);
-    let value = colon < 0 ? "" : line.slice(colon + 1);
-    if (value.startsWith(" ")) {
-      value = value.slice(1);
-    }
-    if (field === "event") {
-      event = value;
-    } else if (field === "data") {
-      dataLines.push(value);
-    }
-  }
-
-  if (dataLines.length === 0) {
-    return null;
-  }
-  return { event, data: dataLines.join("\n") };
 }
 
 /** Normalize one compact progress frame, ignoring unknown or malformed data. */
@@ -257,42 +209,12 @@ async function readProgressStream(
     );
   }
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  const consume = (raw: string) => {
-    const frame = parseFrame(raw);
-    if (!frame) {
-      return;
-    }
+  await readSseStream(response.body, (frame) => {
     const event = toProgressEvent(frame);
     if (event) {
       onEvent(event);
     }
-  };
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      buffer += decoder.decode(value, { stream: true });
-      let delimiter = nextDelimiter(buffer);
-      while (delimiter) {
-        consume(buffer.slice(0, delimiter.index));
-        buffer = buffer.slice(delimiter.index + delimiter.length);
-        delimiter = nextDelimiter(buffer);
-      }
-    }
-    buffer += decoder.decode();
-    if (buffer.trim().length > 0) {
-      consume(buffer);
-    }
-  } finally {
-    reader.releaseLock();
-  }
+  });
 }
 
 /**

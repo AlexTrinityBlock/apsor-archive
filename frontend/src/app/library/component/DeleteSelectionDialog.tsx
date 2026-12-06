@@ -35,7 +35,7 @@ export function DeleteSelectionDialog({
   onClose,
   onDeleted,
 }: DeleteSelectionDialogProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, tp } = useI18n();
   const queryClient = useQueryClient();
   const announce = useTrashUndo();
 
@@ -50,12 +50,7 @@ export function DeleteSelectionDialog({
         const singleName = single ? (files[0]?.file_name ?? folders[0]?.name ?? null) : null;
         announce(
           result,
-          t(
-            moved === 1
-              ? "library.batchDelete.deletedToastOne"
-              : "library.batchDelete.deletedToastOther",
-            { count: formatNumber(moved) },
-          ),
+          tp("library.batchDelete.deletedToast", moved),
           singleName,
         );
         invalidateLibraryQueries(queryClient, {
@@ -90,12 +85,7 @@ export function DeleteSelectionDialog({
   return (
     <LibraryDialog
       eyebrow={t("library.batchDelete.eyebrow")}
-      title={t(
-        total === 1
-          ? "library.batchDelete.titleOne"
-          : "library.batchDelete.titleOther",
-        { count: formatNumber(total) },
-      )}
+      title={tp("library.batchDelete.title", total)}
       description={t("library.batchDelete.description")}
       onClose={onClose}
       dismissible={!pending}
@@ -105,21 +95,11 @@ export function DeleteSelectionDialog({
         <div className="library-batch-delete__summary">
           <span className="library-batch-delete__count">
             <Icon name="file" size={14} />
-            {t(
-              files.length === 1
-                ? "library.batchDelete.filesCountOne"
-                : "library.batchDelete.filesCountOther",
-              { count: formatNumber(files.length) },
-            )}
+            {tp("library.batchDelete.filesCount", files.length)}
           </span>
           <span className="library-batch-delete__count">
             <Icon name="folder" size={14} />
-            {t(
-              folders.length === 1
-                ? "library.batchDelete.foldersCountOne"
-                : "library.batchDelete.foldersCountOther",
-              { count: formatNumber(folders.length) },
-            )}
+            {tp("library.batchDelete.foldersCount", folders.length)}
           </span>
         </div>
 

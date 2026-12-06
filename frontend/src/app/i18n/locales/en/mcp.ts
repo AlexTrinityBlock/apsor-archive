@@ -162,7 +162,7 @@ export const mcp = {
     testAgain: "Test again",
     save: "Save server",
     saving: "Saving…",
-    connected: "Connected · {count} tools found",
+    connectedOther: "Connected · {count} tools found",
     connectedOne: "Connected · 1 tool found",
     showAll: "Show all {count}",
     skipped: "{count} tools were skipped because their definitions were not valid.",

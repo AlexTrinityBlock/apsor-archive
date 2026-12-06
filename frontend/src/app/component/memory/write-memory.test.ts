@@ -1,7 +1,12 @@
 // @ts-expect-error Bun provides this module at test time.
 import { describe, expect, test } from "bun:test";
 
-import type { Translate } from "../../i18n";
+import {
+  translate,
+  translatePlural,
+  type Translate,
+  type TranslatePlural,
+} from "../../i18n";
 import {
   MEMORY_SUPERSEDE_LIMIT,
   nowLocalInput,
@@ -11,6 +16,7 @@ import {
 
 const t = ((key: string, values?: Record<string, unknown>) =>
   values ? `${key} ${JSON.stringify(values)}` : key) as unknown as Translate;
+const tp: TranslatePlural = (key, count, vars) => translatePlural("en", key, count, vars);
 
 describe("parseSupersedes", () => {
   test("accepts commas and whitespace, dedupes, keeps first-seen order", () => {
@@ -40,14 +46,14 @@ describe("parseSupersedes", () => {
 
 describe("savedMemoryMessage", () => {
   test("names how many memories the save deprecated", () => {
-    expect(savedMemoryMessage(t, 7, 0)).toBe(
+    expect(savedMemoryMessage(t, tp, 7, 0)).toBe(
       'memory.writeDialog.savedToast {"id":7}',
     );
-    expect(savedMemoryMessage(t, 7, 1)).toBe(
-      'memory.writeDialog.savedToastWithDeprecatedOne {"id":7}',
+    expect(savedMemoryMessage(t, tp, 7, 1)).toBe(
+      translate("en", "memory.writeDialog.savedToastWithDeprecatedOne", { id: 7, count: 1 }),
     );
-    expect(savedMemoryMessage(t, 7, 3)).toBe(
-      'memory.writeDialog.savedToastWithDeprecatedOther {"id":7,"count":3}',
+    expect(savedMemoryMessage(t, tp, 7, 3)).toBe(
+      translate("en", "memory.writeDialog.savedToastWithDeprecatedOther", { id: 7, count: 3 }),
     );
   });
 });

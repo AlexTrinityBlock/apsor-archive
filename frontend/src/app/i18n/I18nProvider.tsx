@@ -19,7 +19,9 @@ import type { Locale, TranslationKey } from "./locales";
 import {
   setActiveLocale,
   translate,
+  translatePlural,
   type InterpolationVars,
+  type TranslatePlural,
 } from "./translate";
 
 /** The locale, translator, and locale-aware formatters available to any page. */
@@ -27,6 +29,8 @@ export interface I18nContextValue extends I18nFormatters {
   readonly locale: Locale;
   readonly setLocale: (locale: Locale) => void;
   readonly t: (key: TranslationKey, vars?: InterpolationVars) => string;
+  /** Counted copy: the plural form comes from `Intl.PluralRules`; `{count}` is locale-formatted. */
+  readonly tp: TranslatePlural;
 }
 
 const I18nContext = createContext<I18nContextValue | null>(null);
@@ -53,6 +57,15 @@ export function I18nProvider({ children }: { readonly children: ReactNode }) {
 
   const formatters = useMemo(() => createFormatters(locale), [locale]);
 
+  const tp = useCallback<TranslatePlural>(
+    (key, count, vars) =>
+      translatePlural(locale, key, count, {
+        count: formatters.formatNumber(count),
+        ...vars,
+      }),
+    [formatters, locale],
+  );
+
   useEffect(() => {
     setActiveLocale(locale);
     applyDocumentLanguage(locale);
@@ -73,9 +86,10 @@ export function I18nProvider({ children }: { readonly children: ReactNode }) {
       locale,
       setLocale,
       t,
+      tp,
       ...formatters,
     }),
-    [formatters, locale, setLocale, t],
+    [formatters, locale, setLocale, t, tp],
   );
 
   return <I18nContext value={value}>{children}</I18nContext>;

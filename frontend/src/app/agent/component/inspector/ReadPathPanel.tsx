@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 
 import { Icon } from "../../../component/Icon";
 import { useI18n } from "../../../i18n";
-import { basename, formatBytes } from "../../../../lib/format";
+import { basename } from "../../../../lib/format";
 import {
   excerptOf,
   numberField,
@@ -34,7 +34,7 @@ function FolderBranch({
 }
 
 function FileCard({ record }: { readonly record: Record<string, unknown> }) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, formatBytes } = useI18n();
   const id = recordId(record, "file_id");
   const path = textField(record, "raw_file_path") ?? textField(record, "path") ?? "";
   const chunks = numberField(record, "total_chunks");

@@ -15,7 +15,6 @@ import type {
   HTTPValidationError,
 } from "../../generated-apis-types/schemas";
 import { useGetFile, useReadFile } from "../../generated-apis-types/files/files";
-import { formatBytes } from "../../../lib/format";
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { CopyButton } from "../../component/CopyButton";
@@ -353,7 +352,7 @@ function MetadataPanel({
   readonly reingestActive: boolean;
   readonly onReingest: (file: FileSchema) => void;
 }) {
-  const { t, formatDateTime, formatNumber } = useI18n();
+  const { t, formatDateTime, formatNumber, formatBytes } = useI18n();
   return (
     <div className="library-preview__metadata">
       <dl className="meta-grid library-preview__meta">
@@ -531,7 +530,7 @@ function PreviewActions({
   readonly onRename: (target: FileOperationTarget) => void;
   readonly onDelete: (target: FileOperationTarget) => void;
 }) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatBytes, tp } = useI18n();
   const state = fileState(file);
   const markdown = classifyFile(file) === "markdown";
   return (
@@ -543,12 +542,7 @@ function PreviewActions({
         <Badge tone="neutral">v{file.version}</Badge>
         <Badge tone="neutral">{formatBytes(file.size_bytes)}</Badge>
         <Badge tone="neutral">
-          {t(
-            file.total_chunks === 1
-              ? "library.units.chunkOne"
-              : "library.units.chunkOther",
-            { count: formatNumber(file.total_chunks) },
-          )}
+          {tp("library.units.chunk", file.total_chunks)}
         </Badge>
       </div>
       <div className="library-preview__action-buttons">

@@ -17,7 +17,7 @@ interface ChunkFallbackProps {
  * renderer fails. This is a deliberate downgrade, never a silent one.
  */
 export function ChunkFallback({ fileId, totalChunks, reason }: ChunkFallbackProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp } = useI18n();
   const [wrap, setWrap] = useState(true);
   const query = useChunkedText(fileId, totalChunks, totalChunks > 0);
 
@@ -53,15 +53,7 @@ export function ChunkFallback({ fileId, totalChunks, reason }: ChunkFallbackProp
       <div className="viewer-notice" role="note">
         <Icon name="info" size={16} />
         <p>
-          {t(
-            query.data.chunkCount === 1
-              ? "library.viewer.fallback.noticeOne"
-              : "library.viewer.fallback.noticeOther",
-            {
-              reason,
-              count: formatNumber(query.data.chunkCount),
-            },
-          )}
+          {tp("library.viewer.fallback.notice", query.data.chunkCount, { reason })}
         </p>
         <Button variant="ghost" size="sm" onClick={() => setWrap((current) => !current)}>
           {wrap ? t("library.viewer.text.noWrap") : t("library.viewer.text.wrap")}

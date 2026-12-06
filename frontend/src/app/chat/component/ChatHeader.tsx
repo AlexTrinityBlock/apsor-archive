@@ -74,7 +74,7 @@ export function ChatHeader({
   const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelId = useId();
-  const { t, formatNumber, formatRelative } = useI18n();
+  const { t, formatNumber, formatRelative, tp } = useI18n();
 
   useEffect(() => {
     if (!menuOpen) {
@@ -147,10 +147,7 @@ export function ChatHeader({
     });
     statusTone = "wait";
   } else if (conversationId !== null) {
-    statusText = t(
-      status.entries === 1 ? "chat.common.entryOne" : "chat.common.entryOther",
-      { count: formatNumber(status.entries) },
-    );
+    statusText = tp("chat.common.entry", status.entries);
   }
 
   return (

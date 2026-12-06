@@ -27,7 +27,7 @@ function webResults(data: Record<string, unknown> | null): WebSearchResult[] {
 
 /** `web_search`: the public results the model actually received. */
 export function WebSearchPanel({ item }: PanelProps) {
-  const { t, formatDateTime, formatNumber } = useI18n();
+  const { t, formatDateTime, tp } = useI18n();
   if (item.live || item.status.toLowerCase() === "running") {
     return <LivePanel item={item} detail={t("chat.panels.web.searchLive")} />;
   }
@@ -73,12 +73,7 @@ export function WebSearchPanel({ item }: PanelProps) {
             <Badge tone="neutral">{t("chat.panels.web.truncated")}</Badge>
           ) : null}
           <Badge tone={results.length > 0 ? "moss" : "neutral"}>
-            {t(
-              results.length === 1
-                ? "chat.panels.web.resultsOne"
-                : "chat.panels.web.resultsOther",
-              { count: formatNumber(results.length) },
-            )}
+            {tp("chat.panels.web.results", results.length)}
           </Badge>
         </div>
       </header>

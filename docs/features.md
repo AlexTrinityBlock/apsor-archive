@@ -1611,7 +1611,8 @@ model's active context.
 
 The UI uses the generated Orval hooks for conversation metadata and lifecycle,
 and a small `agent-stream.ts` client for `text/event-stream` because generated
-hooks resolve normal JSON responses. Markdown is rendered with `skipHtml` and
+hooks resolve normal JSON responses. It and the ingestion progress stream frame
+events with `eventsource-parser` through the shared `src/apis/sse.ts` reader. Markdown is rendered with `skipHtml` and
 KaTeX math (see the viewer section);
 citations resolve to File Library previews or memory readers. Saved questions
 remain available at `/questions` for later agent turns.

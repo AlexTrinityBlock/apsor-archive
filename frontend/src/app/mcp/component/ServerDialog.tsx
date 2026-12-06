@@ -278,7 +278,7 @@ function DialogActions({
 }
 
 function TestOutcome({ result }: { readonly result: McpTestResultSchema }) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, tp } = useI18n();
   const [showAll, setShowAll] = useState(false);
   if (!result.ok) {
     return (
@@ -297,9 +297,7 @@ function TestOutcome({ result }: { readonly result: McpTestResultSchema }) {
     <div className="mcp-result" role="status">
       <h3 className="mcp-result__title" tabIndex={-1}>
         <span className="mcp-dot mcp-dot--ok" aria-hidden="true" />
-        {count === 1
-          ? t("mcp.dialog.connectedOne")
-          : t("mcp.dialog.connected", { count: formatNumber(count) })}
+        {tp("mcp.dialog.connected", count)}
       </h3>
       {result.display_url ? <p className="mcp-result__url">{result.display_url}</p> : null}
       <ul className="mcp-result__tools">
