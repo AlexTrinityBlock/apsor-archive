@@ -247,7 +247,7 @@ agent_entry（對話歷史）---+     無擁有者資料列（user_id NULL）= �
   - `chunk_index`（至少 1）、`content`（絕不改寫）、`context`（僅限檔案片段：模型撰寫的簡短說明，把這個片段放進其文件脈絡；嵌入與索引詞項由 context 加 content 建立）、`char_count`、`token_count`（索引詞項數；不再是 BM25 統計值，因為 BM25 是在記憶體中對向量候選片段計算）。
   - `char_start` 與 `char_end`：片段涵蓋的檔案正規化文字的半開區間，用於逐字讀取。在記錄範圍功能之前寫入的片段兩者皆為 NULL；回填作業（`chunk_range_backfill`）會補上。
   - `page_start` 與 `page_end`：從 1 起算的頁碼範圍（PDF 頁、投影片或 DOCX 頁），或兩者皆為 NULL。
-  - `embedding`（pgvector `vector`，float32，未指定維度，因為更換供應商可能留下多種大小的資料列）、`embedding_half`（由 `trg_chunk_embedding_halfvec` 觸發器維護的 `halfvec` 副本，只用於篩出候選；每個入圍的資料列都會在 `embedding` 上精確計分；應用程式從不寫入）、`embedding_model`、`embedding_failures`（僅計單一片段的失敗；低於重試上限而 embedding 為 NULL 的仍視為待處理）。
+  - `embedding`（pgvector `halfvec`，未指定維度，因為更換供應商可能留下多種大小的資料列；它是唯一的向量欄位，存放經 L2 正規化的嵌入，並由 `UnitHalfVector` 欄位型別在每次寫入時捨入為 fp16，每維度約 2 位元組）、`embedding_model`、`embedding_failures`（僅計單一片段的失敗；低於重試上限而 embedding 為 NULL 的仍視為待處理）。
   - `is_current`（舊版本的片段為非目前）、`rebuild_job_id`（僅在檔案索引重建暫存此資料列期間設定）。
 - **不變式：** 在目前的資料列中，`(user_id, source_kind, source_id, chunk_index)` 唯一；`context` 只能出現在檔案片段；`(source_kind = 'story_memory') = (user_id IS NULL)`；重建暫存的資料列必須是非目前的檔案片段。刻意不使用近似（ANN）向量索引；召回是精確的。
 - **連結：** `rebuild_job_id`（連同 `user_id`）指向 `file_index_rebuild_job`（`CASCADE`）。

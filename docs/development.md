@@ -192,7 +192,7 @@ the filename caption, stored original, path listing, and search result; its R2
 case exercises the adapter with a fake client and checks missing-object
 translation without network access.
 
-The latest migration is `f3a8c1e6b2d9`. The migrations after `agent_config` on
+The latest migration is `a4c9e2f7b1d8`. The migrations after `agent_config` on
 this branch are:
 
 - `f3c8d5a1b7e2` drops the turn-wide tool-result budget;
@@ -356,7 +356,8 @@ this branch are:
   `chunk.embedding` from JSONB to pgvector `vector` (values that are not a
   float32 vector become NULL and are re-embedded), drops the
   `embedding_packed` float32 copy, and adds the trigger-maintained
-  `chunk.embedding_half` halfvec copy that vector recall scans first.
+  `chunk.embedding_half` halfvec copy that vector recall scans first (removed
+  again by `a4c9e2f7b1d8`).
 - `c3f7a9d2e5b8` ("one context limit"; it follows
   `e6b2d9f4a8c1`, and the revisions between `d2a6f4c8b1e3` and it are in
   `backend/alembic/versions/`) makes the compaction threshold the only context
@@ -382,13 +383,20 @@ this branch are:
   was free; no foreign key) and `base_known` (default `false`, so older jobs
   are not checked). The downgrade drops the table and the two columns, which
   restores the automatic behaviour;
-- `f3a8c1e6b2d9` (current head, "drop chunk_ngram"; it follows
+- `f3a8c1e6b2d9` ("drop chunk_ngram"; it follows
   `e7c2a9d4f1b6`) drops the stored BM25 inverted table `chunk_ngram` with its
   indexes, RLS policies, and foreign keys, because retrieval is now vector-first
   and BM25 is computed in memory over the cosine candidates. The
   `ix_chunk_user_current_kind_cover` index on `chunk` stays. The downgrade
   recreates an empty `chunk_ngram`; it does not rebuild the grams, so a
-  downgraded release needs a re-index.
+  downgraded release needs a re-index;
+- `a4c9e2f7b1d8` (current head, "fp16 unit embeddings"; it follows
+  `f3a8c1e6b2d9`) makes `chunk.embedding` a pgvector `halfvec` holding the
+  L2-normalized embedding rounded to fp16, converts existing rows with
+  `l2_normalize(embedding)::halfvec`, and drops the `embedding_half` copy, the
+  `trg_chunk_embedding_halfvec` trigger, and its functions. The downgrade
+  restores a float32 `vector` column from the fp16 values plus the copy and
+  trigger.
 
 Earlier, `e7a1c4b9d2f6` created the singleton `agent_config` table and seeded
 row `1`. The integration suite runs the migration chain on a disposable

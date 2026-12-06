@@ -9,7 +9,7 @@ Lexical scoring happens in memory over the recalled candidates
 import math
 from collections.abc import Mapping, Sequence
 
-from pgvector.sqlalchemy import HALFVEC, VECTOR
+from pgvector.sqlalchemy import HALFVEC
 from sqlalchemy import (
     Float,
     String,
@@ -37,7 +37,6 @@ from app.module.knowledge.domain.grep_domain import LIKE_ESCAPE, escape_like
 from app.module.knowledge.domain.vector_recall_domain import (
     VectorQuery,
     prepare_query,
-    recall_margin,
 )
 from app.module.knowledge.model.chunk_model import (
     AGENT_POOL_SOURCE_KINDS,
@@ -723,79 +722,31 @@ class ChunkRepository:
         source_kinds: Sequence[str] | None = None,
         min_similarity: float = MIN_VECTOR_SIMILARITY,
     ) -> list[VectorCandidate]:
-        """Return the exact top float32 cosine candidates of one owner's vectors.
+        """Return the exact top cosine candidates of one owner's vectors.
 
         A candidate must score strictly above ``min_similarity``. Vector-first
         search passes ``NO_SIMILARITY_FLOOR`` so its in-memory BM25 can still
         rescue a weak cosine match that contains the query words.
 
         One statement, on this session (so the owner's RLS context applies)
-        and without an approximate index. The scan covers the owner's
-        matching rows in ``id`` order up to ``scan_limit`` and scores each
-        one on its fp16 ``embedding_half`` copy. A provably lossless shortlist
-        (proof in ``vector_recall_domain``) is then scored exactly on the
-        float32 ``embedding`` and ranked by score, then ``id``. The result
-        equals scoring the whole scan exactly (``_ranked_vector_scores`` is
-        the scoring rule of record).
+        and without an approximate index: the owner's matching rows in ``id``
+        order up to ``scan_limit`` are scored on their fp16 unit vectors
+        against the query prepared the same way (``vector_recall_domain``) and
+        ranked by score, then ``id``.
         """
         if limit <= 0:
             return []
         query = prepare_query(embedding)
         if query is None:
             return []
-        scan_filters = self._vector_scan_filters(include_history, source_kinds)
-        if query.probe is None:
-            # No safe approximation of this query: score the whole scan exactly.
-            whole_scan = (
-                select(ChunkModel.id).where(*scan_filters).order_by(ChunkModel.id).limit(scan_limit)
-            )
-            return await self._vector_results(
-                self._ranked_vector_scores(whole_scan, query, limit, min_similarity)
-            )
-        probe = select(cast(bindparam("probe", query.probe, type_=String), HALFVEC()))
-        unsafe = ChunkModel.embedding_half.is_(None)
-        approximate = case(
-            (
-                func.vector_dims(ChunkModel.embedding_half) == query.dimension,
-                1.0
-                - ChunkModel.embedding_half.op("<=>", return_type=Float)(probe.scalar_subquery()),
-            ),
-            else_=null(),
-        )
         scan = (
-            select(
-                ChunkModel.id.label("id"),
-                unsafe.label("unsafe"),
-                approximate.label("approximate"),
-            )
-            .where(*scan_filters)
+            select(ChunkModel.id)
+            .where(*self._vector_scan_filters(include_history, source_kinds))
             .order_by(ChunkModel.id)
             .limit(scan_limit)
-            .cte("vector_scan")
-        )
-        margin = recall_margin(query.dimension)
-        lower = min_similarity - margin
-        kth = (
-            select(scan.c.approximate)
-            .where(scan.c.unsafe.is_(False), scan.c.approximate > lower)
-            .order_by(scan.c.approximate.desc())
-            .offset(limit - 1)
-            .limit(1)
-            .scalar_subquery()
-        )
-        threshold = func.coalesce(kth - 2.0 * margin, lower)
-        shortlisted = (
-            select(scan.c.id)
-            .where(
-                or_(
-                    scan.c.unsafe,
-                    and_(scan.c.approximate > lower, scan.c.approximate >= threshold),
-                )
-            )
-            .cte("vector_shortlist")
         )
         return await self._vector_results(
-            self._ranked_vector_scores(select(shortlisted.c.id), query, limit, min_similarity)
+            self._ranked_vector_scores(scan, query, limit, min_similarity)
         )
 
     async def _vector_results(self, statement: Select[int, str, float]) -> list[VectorCandidate]:
@@ -826,17 +777,18 @@ class ChunkRepository:
         limit: int,
         min_similarity: float = MIN_VECTOR_SIMILARITY,
     ) -> Select[int, str, float]:
-        """Score ``rows`` exactly on ``embedding`` and rank them.
+        """Score ``rows`` on ``embedding`` and rank them.
 
-        The scoring rule of record: ``1 - (embedding <=> query)`` in float32,
+        The scoring rule of record: ``1 - (embedding <=> query)`` on fp16 unit
+        vectors,
         rows of another dimension and NaN scores (zero vectors) never score, a
         score must exceed the floor, and ties keep ``id`` order.
         """
-        vector = select(cast(bindparam("query", query.vector, type_=String), VECTOR()))
+        vector = select(cast(bindparam("query", query.vector, type_=String), HALFVEC()))
         score = case(
             (
                 func.vector_dims(ChunkModel.embedding) == query.dimension,
-                1.0 - ChunkModel.embedding.cosine_distance(vector.scalar_subquery()),
+                1.0 - ChunkModel.embedding.op("<=>", return_type=Float)(vector.scalar_subquery()),
             ),
             else_=null(),
         )

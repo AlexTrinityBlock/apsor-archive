@@ -134,8 +134,7 @@
 | `char_count`、`token_count` | `content` 的長度；`token_count` 是文字的索引詞數量（含脈絡）；它只保留作為中繼資料，不再用於排名，因為 BM25 的長度是在提問時依候選文字量測。 |
 | `char_start`、`char_end` | 分塊在其文字中的半開字元範圍（兩者同為 `NULL` 或同時有值）。 |
 | `page_start`、`page_end` | 從 1 起算、含首尾的頁碼範圍（兩者同為 `NULL` 或同時有值，且 `page_start <= page_end`）。 |
-| `embedding` | pgvector `vector`（float32），為記錄用的嵌入；`NULL` 代表待處理。 |
-| `embedding_half` | 由觸發器維護的 fp16 副本，僅用於篩出候選清單；應用程式絕不寫入。 |
+| `embedding` | pgvector `halfvec`：經 L2 正規化並捨入為 fp16 的嵌入，是唯一的向量欄位；`NULL` 代表待處理。 |
 | `embedding_model`、`embedding_failures` | 產生該向量的模型；補嵌入使用的單一分塊失敗次數。 |
 | `is_current` | 對已被取代的版本、已棄用的記憶、已刪除的對話與暫存的重建列為 `false`。 |
 | `rebuild_job_id` | 僅在重建暫存該列時設定（檔案分塊，絕非目前版本）。 |
@@ -205,7 +204,7 @@
 
 `APSOR_EMBEDDING_PROVIDER` 為 `hashing`（程式碼預設）、`openai`（任何 OpenAI 相容的端點，包含內建模型）或 `none`；也可在設定頁把選擇存入資料庫。**帶符號特徵雜湊**嵌入器是確定性的、離線的、384 維，不需要金鑰：每個詞元（CJK 雙字組、拉丁詞、拉丁三字元序列）以 BLAKE2b 雜湊到 384 個桶之一，摘要中的一個位元決定正負號，最後向量做 L2 正規化。它是詞彙式而非語意式（`car` 與 `automobile` 是不同的詞元），因此只是薄弱的預設值，**不建議使用**；設為 `none`，或任何無法產生查詢向量的情況，搜尋都不會回傳任何結果。更換模型後，請在設定頁執行 **Re-embed library**（`POST /api/v1/settings/providers/embedding/reindex`）；在此之前，舊維度的列不會被計分，因此無法被搜尋到。
 
-**儲存。** `chunk.embedding` 是沒有固定維度的 pgvector `vector`（float32），因此更換模型期間可以並存不同維度的列；召回時依 `vector_dims` 篩選。`chunk.embedding_half` 是由 `trg_chunk_embedding_halfvec` 觸發器保持同步的 fp16 副本（以 2 的冪次縮放；當向量大小超出安全範圍時為 `NULL`）。應用程式絕不寫入它。
+**儲存。** `chunk.embedding` 是沒有固定維度的 pgvector `halfvec`，因此更換模型期間可以並存不同維度的列；召回時依 `vector_dims` 篩選。它存放 **fp16 單位向量**：無論服務商回傳什麼（float32 或 float64 的 JSON、任何尺度、是否已正規化），後端都會先除以最大絕對值，再除以 L2 範數，並把每個分量只捨入為 fp16 一次（`backend/app/module/knowledge/domain/vector_recall_domain.py` 中的 `to_unit_half`）。`UnitHalfVector` 欄位型別在每次寫入時套用這項轉換，因此高精度的嵌入 API 不需任何設定，查詢也以同樣方式準備。餘弦不受長度影響，所以正規化不會改變任何分數；分量落在 [-1, 1]，遠低於 fp16 的上限，不可能溢位。零向量維持為零且絕不計分，非有限值的輸入會被拒絕。每個向量約佔每維度 2 位元組（256 維約 0.5 KB，1536 維約 3 KB）。測試中 fp16 餘弦與 float64 餘弦相差不到 1e-3；在一份真實封存庫的副本（20,474 個分塊、384 維）上，最大分數變化為 0.000046，分塊資料表由 68 MB 縮小為 36 MB，因此只有近乎同分的項目可能交換順序。這取代了先前的 float32 欄位與由觸發器維護的 fp16 候選副本。
 
 **待處理的嵌入。** 嵌入失敗絕不會遺失任何段落。當服務商額度用盡、拒絕金鑰、無法連線，或帳號額度用完時，所有匯入路徑仍會儲存文字，並留下 `embedding IS NULL`（待處理）。待處理的分塊**無法被搜尋到**，直到工作者的 `EmbeddingBackfill` 迴圈（`APSOR_EMBEDDING_BACKFILL_ENABLED`，預設開啟）為它嵌入；每次補嵌入有分塊完成，都會提升該帳號的搜尋快取版本，所以該段落會出現在下一次搜尋中。這個迴圈會補上待處理的向量：
 
@@ -258,11 +257,11 @@ flowchart LR
 
 一切都在單一 SQL 敘述中完成（`ChunkRepository.vector_candidates`，`backend/app/module/knowledge/repository/chunk_repository.py`）：
 
-1. 依 `id` 順序掃描擁有者符合條件的列，最多 `APSOR_SEARCH_VECTOR_SCAN_LIMIT`（預設 20,000）列，並以體積小的 fp16 `embedding_half` 副本為每一列評分。
-2. 保留一份**候選清單**，包含所有精確分數仍可能進入最終前幾名的列。這份候選清單可被證明沒有遺漏：由 fp16 與 float32 運算的數值誤差上界推導出的餘裕，保證被排除的列不可能出現在精確的前幾名中（證明位於 `backend/app/module/knowledge/domain/vector_recall_domain.py`，並由測試對照完整精確掃描來檢查）。
-3. 只對候選清單，在 float32 的 `embedding` 上以 pgvector 的餘弦距離做精確重新評分，並依分數、再依 `id` 排名。
+1. 依 `id` 順序掃描擁有者符合條件的列，最多 `APSOR_SEARCH_VECTOR_SCAN_LIMIT`（預設 20,000）列。
+2. 以 `1 - (embedding <=> query)` 在 fp16 單位向量上為每一列評分，略過其他維度的列與 NaN（零向量）分數，只保留嚴格高於門檻的分數。
+3. 依分數、再依 `id` 排名。
 
-結果等同於完整的精確掃描，成本卻只是讀取每個 4 KB float32 向量的一小部分。沒有 fp16 副本的列一律精確重新評分；而若查詢不存在安全的近似方式，則所有列都以精確方式評分。在大得多的語料上，近似索引或託管向量庫會以精確性換取速度；嵌入器的介面邊界則維持不變。
+這是對儲存的 fp16 向量所做的精確掃描；沒有候選清單，也沒有第二輪。在大得多的語料上，近似索引或託管向量庫會以精確性換取速度；嵌入器的介面邊界則維持不變。
 
 封存庫召回與歷史召回並行，各自使用帶有相同擁有者與角色的短期工作階段，因此列層級安全適用於每一條通道；沒有可用通道時，它們會在請求的工作階段上依序執行。
 
@@ -330,7 +329,7 @@ flowchart LR
 - **BM25**：一種關鍵字評分公式，偏好罕見的符合詞，並依段落長度做正規化；在這裡只對被召回的候選於記憶體內計算。
 - **雙字組（bigram）**：相鄰兩個字元，用作中文、日文與韓文文字的索引詞。
 - **RRF（倒數排名融合）**：以加總 `1 / (k + rank)` 來合併多份排名。
-- **pgvector／halfvec**：儲存向量的 PostgreSQL 擴充套件；`halfvec` 是其 16 位元浮點型別。
+- **pgvector／halfvec**：儲存向量的 PostgreSQL 擴充套件；`halfvec` 是其 16 位元浮點型別，用於所有嵌入。
 - **暫存列（staged row）**：由重建寫入但尚未換入的分塊。
 - **待處理嵌入（pending embedding）**：已儲存文字、但還沒有向量的分塊；在補嵌入完成之前無法被搜尋到。
 - **RLS**：PostgreSQL 的列層級安全，把每個查詢限制在已登入帳號的列。

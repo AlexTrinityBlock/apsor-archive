@@ -217,8 +217,7 @@ Main columns:
 | `char_count`, `token_count` | Length of `content`; `token_count` is the number of index terms of the text (context included); it is kept as metadata and no longer used for ranking, because BM25 lengths are measured on the candidate text at query time. |
 | `char_start`, `char_end` | Half-open character range of the chunk in its text (both `NULL` or both set). |
 | `page_start`, `page_end` | Inclusive 1-based page range (both `NULL` or both set, `page_start <= page_end`). |
-| `embedding` | pgvector `vector` (float32), the embedding of record; `NULL` means pending. |
-| `embedding_half` | Trigger-maintained fp16 copy used only to shortlist; never written by the application. |
+| `embedding` | pgvector `halfvec`: the L2-normalized embedding rounded to fp16, the only vector column; `NULL` means pending. |
 | `embedding_model`, `embedding_failures` | Which model produced the vector; per-chunk failure count for the backfill. |
 | `is_current` | `false` for superseded versions, deprecated memories, deleted conversations, and staged rebuild rows. |
 | `rebuild_job_id` | Set only while a rebuild stages the row (file chunks, never current). |
@@ -379,12 +378,24 @@ model, run **Re-embed library** in Settings
 (`POST /api/v1/settings/providers/embedding/reindex`); until then rows of the old
 dimension are not scored, so they are not searchable.
 
-**Storage.** `chunk.embedding` is a pgvector `vector` (float32) without a fixed
+**Storage.** `chunk.embedding` is a pgvector `halfvec` without a fixed
 dimension, so rows of different dimensions can coexist during a model change;
-recall filters by `vector_dims`. `chunk.embedding_half` is a fp16 copy kept up to
-date by the `trg_chunk_embedding_halfvec` trigger (scaled by a power of two; it
-is `NULL` when the vector's size is outside the safe range). The application
-never writes it.
+recall filters by `vector_dims`. It holds an **fp16 unit vector**: whatever the
+provider returns (float32 or float64 JSON, any scale, normalized or not), the
+backend divides by the largest magnitude, then by the L2 norm, and rounds each
+component to fp16 once (`to_unit_half` in
+`backend/app/module/knowledge/domain/vector_recall_domain.py`). The
+`UnitHalfVector` column type applies this on every write, so a high-precision
+embedding API needs no configuration, and queries are prepared the same way.
+Cosine ignores length, so normalizing changes no score; components lie in
+[-1, 1], far below the fp16 limit, so overflow is impossible. A zero vector stays
+zero and never scores, and non-finite input is rejected. Each vector costs about
+2 bytes per dimension (256 dimensions is about 0.5 KB, 1536 about 3 KB). In
+tests the fp16 cosine differs from the float64 cosine by under 1e-3; on a copy of
+a real archive (20,474 chunks, 384 dimensions) the largest score change was
+0.000046 and the chunk table shrank from 68 MB to 36 MB, so only near-ties can
+swap order. This replaced an earlier float32 column with a trigger-maintained
+fp16 shortlist copy.
 
 **Pending embeddings.** An embedding failure never loses a passage. When the
 provider is out of credits, rejects the key, is unreachable, or the account's
@@ -513,22 +524,15 @@ Everything happens in one SQL statement
 `backend/app/module/knowledge/repository/chunk_repository.py`):
 
 1. Scan the owner's matching rows in `id` order, at most
-   `APSOR_SEARCH_VECTOR_SCAN_LIMIT` (default 20,000), and score each on the small
-   fp16 `embedding_half` copy.
-2. Keep a **shortlist** of every row whose exact score could still reach the
-   final top results. The shortlist is provably lossless: a margin derived from
-   the numeric error bound of fp16 and float32 arithmetic guarantees that no row
-   left out could have been in the exact top results (the proof is in
-   `backend/app/module/knowledge/domain/vector_recall_domain.py` and is checked
-   by tests against a full exact scan).
-3. Rescore only the shortlist exactly on the float32 `embedding` with pgvector's
-   cosine distance, and rank by score, then by `id`.
+   `APSOR_SEARCH_VECTOR_SCAN_LIMIT` (default 20,000).
+2. Score each as `1 - (embedding <=> query)` on the fp16 unit vectors, skipping
+   rows of another dimension and NaN (zero-vector) scores, and keep scores
+   strictly above the floor.
+3. Rank by score, then by `id`.
 
-The result equals an exact full scan, at a fraction of the cost of reading every
-4 KB float32 vector. A row without an fp16 copy is always rescored exactly, and a
-query for which no safe approximation exists is scored exactly everywhere. At a
-much larger corpus an approximate index or hosted vector store would trade
-exactness for speed; the embedder boundary would stay the same.
+This is an exact scan of the stored fp16 vectors; there is no shortlist and no
+second pass. At a much larger corpus an approximate index or hosted vector store
+would trade exactness for speed; the embedder boundary would stay the same.
 
 The archive recall and the history recall run concurrently, each on its own
 short-lived session that carries the same owner and role, so row-level security
@@ -654,7 +658,7 @@ citation stays `[file:id#chunk]`.
   Korean text.
 - **RRF (reciprocal-rank fusion)**: merging rankings by summing `1 / (k + rank)`.
 - **pgvector / halfvec**: the PostgreSQL extension that stores vectors; `halfvec`
-  is its 16-bit float type.
+  is its 16-bit float type, used for every embedding.
 - **Staged row**: a chunk written by a rebuild but not yet swapped in.
 - **Pending embedding**: a chunk stored with its text but no vector yet; it is not searchable until the backfill embeds it.
 - **RLS**: PostgreSQL row-level security, which restricts each query to the

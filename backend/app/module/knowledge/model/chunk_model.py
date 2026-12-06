@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from pgvector.sqlalchemy import HALFVEC, VECTOR
+from pgvector.sqlalchemy import HALFVEC
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
@@ -19,10 +19,39 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import TypeDecorator
 
 from app.infrastructure.database.base import Base
+from app.module.knowledge.domain.vector_recall_domain import to_unit_half
 from app.shared.time import utcnow
+
+
+class UnitHalfVector(TypeDecorator[list[float]]):
+    """pgvector ``halfvec`` that stores every vector as an fp16 unit vector.
+
+    Every write is converted by ``to_unit_half`` (normalize, round to fp16),
+    so a provider's float32 or float64 output is converted automatically and
+    the stored row equals a prepared query of the same input. Reads return a
+    plain ``list[float]``.
+    """
+
+    impl = HALFVEC
+    cache_ok = True
+
+    def process_bind_param(self, value: Any, dialect: Dialect) -> list[float] | None:
+        # HALFVEC then spells the fp16 values exactly (``repr`` of a float).
+        if value is None:
+            return None
+        return to_unit_half(list(value))
+
+    def process_result_value(self, value: Any, dialect: Dialect) -> list[float] | None:
+        if value is None:
+            return None
+        items = value.to_list() if hasattr(value, "to_list") else value
+        return [float(item) for item in items]
+
 
 SOURCE_FILE = "file"
 SOURCE_MEMORY = "memory"
@@ -189,22 +218,11 @@ class ChunkModel(Base):
     # Number of index terms of the lexical representation
     # (context plus content when a context exists).
     token_count: Mapped[int] = mapped_column(Integer, nullable=False)
-    # The float32 embedding of record (pgvector ``vector``). Untyped: a
-    # provider change can leave rows of several dimensions, so recall filters
-    # by ``vector_dims``. NULL means "pending".
-    embedding: Mapped[list[float] | None] = mapped_column(VECTOR(), nullable=True)
-    # Power-of-two-scaled fp16 copy of ``embedding`` (pgvector ``halfvec``),
-    # maintained by the ``trg_chunk_embedding_halfvec`` trigger; never written
-    # by the application. Vector recall scans it inside PostgreSQL only to
-    # shortlist rows and always scores them on ``embedding``. NULL when
-    # ``embedding`` is NULL or its largest magnitude is outside the safe range
-    # (see ``vector_recall_domain``). Deferred so ORM reads never load it.
-    embedding_half: Mapped[list[float] | None] = mapped_column(
-        HALFVEC(),
-        nullable=True,
-        deferred=True,
-        deferred_raiseload=True,
-    )
+    # The embedding of record: an fp16 unit vector (pgvector ``halfvec``),
+    # converted on every write by ``UnitHalfVector``. Untyped: a provider
+    # change can leave rows of several dimensions, so recall filters by
+    # ``vector_dims``. NULL means "pending".
+    embedding: Mapped[list[float] | None] = mapped_column(UnitHalfVector(), nullable=True)
     embedding_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # Per-chunk embedding failures (HTTP 400/413/422 on this text). Systemic
     # failures (billing, quota, auth, outages) never count here, so every
@@ -229,7 +247,7 @@ class ChunkModel(Base):
     )
 
     def embedding_as_list(self) -> list[float] | None:
-        """Return the embedding as a list of floats (its float32 values)."""
+        """Return the embedding as a list of floats (its fp16 values)."""
         raw: Any = self.embedding
         if raw is None:
             return None

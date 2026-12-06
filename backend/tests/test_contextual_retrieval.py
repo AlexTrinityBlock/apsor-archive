@@ -8,6 +8,7 @@ signed-hashing embedder. No test reaches a real model.
 import asyncio
 import json
 import re
+import struct
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -34,6 +35,7 @@ from app.module.knowledge.domain.contextual_retrieval_domain import (
     context_window,
     trim_to_sentence,
 )
+from app.module.knowledge.domain.vector_recall_domain import to_unit_half
 from app.module.knowledge.exception.domain_error import (
     AiProviderError,
     ChatUsageLimitExceededError,
@@ -215,6 +217,10 @@ def _chunk_rows(engine: Engine, user_id: int, source_kind: str = "file") -> list
         )
 
 
+def _fp16(value: float) -> float:
+    return float(struct.unpack("<e", struct.pack("<e", value))[0])
+
+
 def _vector(raw: str) -> list[float]:
     return [float(value) for value in json.loads(raw)]
 
@@ -225,9 +231,10 @@ def _expected_vector(text_value: str) -> list[float]:
 
 def _assert_vector(raw: str, text_value: str) -> None:
     stored = _vector(raw)
-    expected = _expected_vector(text_value)
-    assert len(stored) == len(expected)
-    assert all(abs(a - b) < 1e-5 for a, b in zip(stored, expected, strict=True))
+    # Stored vectors are fp16 unit vectors of the embedder's output; halfvec's
+    # text output is a short decimal, so compare the fp16 values it names.
+    expected = to_unit_half(_expected_vector(text_value))
+    assert [_fp16(value) for value in stored] == expected
 
 
 # ---------------------------------------------------------------------------
@@ -667,13 +674,15 @@ def test_migration_adds_context_column_check_and_index(owner_engine: Engine) -> 
             )
         ).one()
         assert column.is_nullable == "YES" and column.data_type == "text"
-        assert connection.execute(
-            text("SELECT 1 FROM pg_constraint WHERE conname = 'ck_chunk_context_file_only'")
-        ).scalar_one() == 1
+        assert (
+            connection.execute(
+                text("SELECT 1 FROM pg_constraint WHERE conname = 'ck_chunk_context_file_only'")
+            ).scalar_one()
+            == 1
+        )
         index = connection.execute(
             text(
-                "SELECT indexdef FROM pg_indexes "
-                "WHERE indexname = 'ix_chunk_file_missing_context'"
+                "SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_chunk_file_missing_context'"
             )
         ).scalar_one()
         assert "context IS NULL" in index
@@ -694,9 +703,12 @@ def test_chunk_context_is_owner_only_under_rls(
         ).all()
         assert owned and all(row.context for row in owned)
     with rls_connection(owner_engine, user_id=other.user_id, role="user") as connection:
-        assert connection.execute(
-            text("SELECT count(*) FROM chunk WHERE context IS NOT NULL")
-        ).scalar_one() == 0
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM chunk WHERE context IS NOT NULL")
+            ).scalar_one()
+            == 0
+        )
         updated = connection.execute(
             text("UPDATE chunk SET context = 'stolen' WHERE user_id = :owner"),
             {"owner": root_account.user_id},
