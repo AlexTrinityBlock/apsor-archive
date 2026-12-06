@@ -69,6 +69,8 @@ export const insights = {
       rank: "排名",
       chunk: "分段 #{chunk}",
       window: "窗格 #{chunk}",
+      readFull: "閱讀完整摘要",
+      collapse: "收合摘要",
       history: "歷史",
       historyMessage: "歷史訊息 #{id}",
       statusActive: "有效",

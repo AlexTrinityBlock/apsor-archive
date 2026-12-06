@@ -31,6 +31,7 @@ from app.module.knowledge.schema.memory_schema import (
     MemoryReadSchema,
     MemorySaveSchema,
     MemorySchema,
+    SummarySchema,
 )
 from app.module.knowledge.schema.search_schema import SearchResponseSchema
 from app.module.knowledge.schema.timeline_schema import TimelineResponseSchema
@@ -189,6 +190,10 @@ class TrashToolServiceProtocol(Protocol):
     async def search(self, query: str, path: str) -> TrashSearchSchema: ...
 
     async def restore(self, ref: str) -> TrashRestoreResultSchema: ...
+
+
+class SummaryToolServiceProtocol(Protocol):
+    async def get_summary(self, summary_id: int) -> SummarySchema: ...
 
 
 class MemoryToolServiceProtocol(Protocol):
@@ -361,6 +366,9 @@ class AgentToolServices:
     search_service: SearchToolServiceProtocol
     file_service: FileToolServiceProtocol
     memory_service: MemoryToolServiceProtocol
+    # The owner's periodic summaries (read_summary), the service behind
+    # ``GET /summaries/{id}``.
+    summary_service: SummaryToolServiceProtocol
     timeline_service: TimelineToolServiceProtocol
     history_service: HistoryToolServiceProtocol
     web_research_service: WebResearchServiceProtocol

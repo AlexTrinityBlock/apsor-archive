@@ -555,7 +555,9 @@ flowchart LR
    the whole memory with `read_memory`. Because each pool holds 256 windows, a
    long memory takes several places in the memory pool, just as a long file
    does in the file pool. A summary hit is a window the same way, with its
-   `memory_summary_id`, `chunk`, `chunk_id`, and `summary_chars`. Each result's `matched_by` is
+   `memory_summary_id`, `chunk`, `chunk_id`, and `summary_chars`; the agent
+   opens the whole summary with `read_summary`, and the search page's summary
+   card loads it when expanded. Each result's `matched_by` is
    `["vector"]` when only the meaning recall found it and `["text", "vector"]`
    when the keywords matched too. The search statistics report
    `vector_candidates` (the candidates recalled) and `text_candidates` (the

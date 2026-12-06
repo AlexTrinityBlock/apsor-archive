@@ -524,6 +524,10 @@ a.search-result__path:hover {
   border-radius: 0 3px 3px 0;
 }
 
+.search-result__snippet--full {
+  white-space: pre-wrap;
+}
+
 .search-result__themes {
   display: flex;
   flex-wrap: wrap;

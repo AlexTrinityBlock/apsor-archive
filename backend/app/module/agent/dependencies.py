@@ -128,6 +128,7 @@ from app.module.knowledge.dependencies import (
     build_file_service,
     build_memory_service,
     build_search_service,
+    build_summary_service,
     build_text_edit_service,
     build_timeline_service,
     build_trash_service,
@@ -442,6 +443,11 @@ class _ToolServiceScope:
                 ),
                 file_service=file_service,
                 memory_service=await build_memory_service(
+                    state,
+                    session,
+                    user_id=self.user_id,
+                ),
+                summary_service=await build_summary_service(
                     state,
                     session,
                     user_id=self.user_id,

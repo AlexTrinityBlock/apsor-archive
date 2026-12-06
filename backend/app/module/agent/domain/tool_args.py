@@ -223,6 +223,12 @@ class ReadMemoryArgs(_ToolArgs):
     )
 
 
+class ReadSummaryArgs(_ToolArgs):
+    """Arguments for reading one whole periodic summary."""
+
+    summary_id: int = Field(gt=0, description="Summary id, as in a summary search hit.")
+
+
 class HistoryMessageArgs(_ToolArgs):
     """Arguments for reading one past message by entry id, or grepping them all."""
 

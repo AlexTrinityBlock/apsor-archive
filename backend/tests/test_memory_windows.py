@@ -686,6 +686,74 @@ def test_a_summary_is_cut_into_windows_and_its_hits_are_windows(
         assert hit["summary_chars"] == len(content)
 
 
+def _summary(client: TestClient, word: str) -> tuple[int, str]:
+    """A summary long enough for several windows; returns its id and text."""
+    ids = [
+        _memory(client, _long(f"{word}{number}", sentences=8), f"2026-06-0{number}T09:00:00Z")
+        for number in range(1, 5)
+    ]
+    created = client.post("/api/v1/summaries", json={"memory_ids": ids, "force": True})
+    assert created.status_code == 201, created.text
+    body = created.json()
+    summary = body.get("summary", body)
+    return int(summary["memory_summary_id"]), str(summary["content"])
+
+
+def test_read_summary_opens_the_whole_summary_behind_a_window(client: TestClient) -> None:
+    summary_id, content = _summary(client, "kittiwake")
+    assert len(text_windows(content)) > 1
+    turn = _turn(
+        client,
+        [
+            tool_call_result(
+                "search_knowledge", {"query": "kittiwake orchard gate", "result_number": 64}
+            ),
+            tool_call_result("read_summary", {"summary_id": summary_id}),
+            text_result("Done."),
+        ],
+    )
+    results = [entry for entry in turn["entries"] if entry["kind"] == "pi.tool-result"]
+    search, read = results
+    hits = [
+        item
+        for item in search["data"]["summary_results"]
+        if item["memory_summary_id"] == summary_id
+    ]
+    assert hits and all(len(item["excerpt"]) <= WINDOW_CHARS for item in hits)
+    search_text = search["model"][0]["content"]
+    assert f'kind="summary" id="{summary_id}"' in search_text
+    assert f'summary_chars="{len(content)}"' in search_text
+    assert content not in search_text
+
+    model_text = " ".join(str(part.get("content", "")) for part in read["model"])
+    # The whole summary, still marked as a compressed view with its period.
+    assert content in model_text
+    assert f'<summary id="{summary_id}"' in model_text
+    assert 'view="compressed"' in model_text and 'memory_count="4"' in model_text
+    assert read["data"]["memory_summary_id"] == summary_id
+    assert read["data"]["memory_count"] == 4
+
+
+def test_read_summary_never_reads_another_accounts_summary(
+    client: TestClient,
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    summary_id, content = _summary(client, "fulmar")
+    other = user_client_factory()
+    turn = _turn(
+        other.client,
+        [
+            tool_call_result("read_summary", {"summary_id": summary_id}),
+            text_result("Done."),
+        ],
+    )
+    [result] = [entry for entry in turn["entries"] if entry["kind"] == "pi.tool-result"]
+    rendered = " ".join(str(part.get("content", "")) for part in result["model"])
+    assert "fulmar" not in rendered and content[:40] not in rendered
+    assert "memory_summary_id" not in result["data"]
+    assert "not found" in rendered.lower() or "not_found" in rendered.lower()
+
+
 # --- the migration --------------------------------------------------------------------------
 
 

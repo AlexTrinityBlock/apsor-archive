@@ -40,6 +40,7 @@
 | `history_message` | 对话历史 | 否 | 否 |
 | `read_timeline` | 记忆与时间线 | 否 | 否 |
 | `read_memory` | 记忆与时间线 | 否 | 否 |
+| `read_summary` | 记忆与时间线 | 否 | 否 |
 | `save_memory` | 记忆与时间线 | 写入记忆，不写文件 | `subject: "user"` 会（root 设置）；`subject: "agent"` 永不 |
 | `text_edit` | 更改文件库 | 是（新文件或新版本） | 会，若开启“写入前询问” |
 | `move_file_directory` | 更改文件库 | 是（只改路径） | 会，若开启“移动前询问”；若会改变共享文件的访问权则一律询问 |
@@ -93,7 +94,7 @@
 
 - `<source kind="file" ref="file:10 /path" chunk="2" updated=".." page="12">`，含最多 1,200 个字符的段落。对 PDF、DOCX、PPTX，在页码已知时会出现 `page="N"`（或 `pages="N-M"`）。
 - `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`：记忆 7 的一个 256 字符窗口（`chunk` 是窗口编号，`memory_chars` 是整条记忆的长度）。同一条记忆的多个窗口可能同时出现；用 `read_memory` 打开整条记忆。
-- `<source kind="summary" id chunk summary_chars start end view="compressed" memory_count>`：摘要的一个 256 字符窗口；摘要是压缩视图，绝不是原文（`summary_chars` 是整份摘要的长度）。对其时间段调用 `read_timeline` 可列出它覆盖的记忆。
+- `<source kind="summary" id chunk summary_chars start end view="compressed" memory_count>`：摘要的一个 256 字符窗口；摘要是压缩视图，绝不是原文（`summary_chars` 是整份摘要的长度）。用 `read_summary` 打开整份摘要。
 - `<history_message id="123" chunk score role speaker>`：过去对话消息的一个 256 字符原始窗口；用 `history_message` 打开完整消息。
 
 **错误。** 仅 `invalid_tool_arguments`。使用 `scope: "self"` 时，缺少记忆池会报告为 `agent_self_scope_unavailable_error`。
@@ -252,6 +253,22 @@
 **结果。** `<memory id title status updated>` 附上整条记忆（最多 8,000 个字符，即记忆的长度上限）、`<neighbor>` 元素、`<superseded_by>` 与 `<supersedes>` 元素（各自截至 4,000 个字符）。
 
 **错误。** `memory_not_found_error`；`invalid_tool_arguments`（`scope: "archive"` 却给非数字的 id）。
+
+**批准。** 否。
+
+### `read_summary`
+
+**用途。** 按 id 读取一整份定期摘要。`search_knowledge` 的摘要命中只是其中一个 256 字符窗口。
+
+**何时使用。** 摘要窗口不够用、需要整份压缩概览时。若需要确切措辞，请用 `read_memory` 读取记忆本身，或对摘要时间段调用 `read_timeline`。
+
+| 参数 | 类型 | 必填 | 默认值／范围 |
+|---|---|---|---|
+| `summary_id` | 整数 | 是 | `<source kind="summary">` 命中的 `id`。 |
+
+**结果。** `<summary id start end view="compressed" memory_count themes>`，附上 `<compressed_view>` 标记与整份摘要文本（最多 4,000 个字符）。
+
+**错误。** `summary_not_found_error`（另一个账户的摘要也是如此）；`invalid_tool_arguments`。
 
 **批准。** 否。
 

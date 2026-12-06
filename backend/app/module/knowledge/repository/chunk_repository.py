@@ -733,11 +733,10 @@ class ChunkRepository:
         query = prepare_query(embedding)
         if query is None:
             return []
-        scan = select(ChunkModel.id).where(
-            *self._vector_scan_filters(include_history, source_kinds)
-        )
         return await self._vector_results(
-            self._ranked_vector_scores(scan, query, limit)
+            self._ranked_vector_scores(
+                self._vector_scan_filters(include_history, source_kinds), query, limit
+            )
         )
 
     async def _vector_results(self, statement: Select[int, str, float]) -> list[VectorCandidate]:
@@ -763,11 +762,11 @@ class ChunkRepository:
 
     def _ranked_vector_scores(
         self,
-        rows: Select[int],
+        filters: Sequence[ColumnElement[bool]],
         query: VectorQuery,
         limit: int,
     ) -> Select[int, str, float]:
-        """Score ``rows`` on ``embedding`` and rank them.
+        """Score the chunks matching ``filters`` on ``embedding`` and rank them.
 
         The scoring rule of record: the dot product ``-(embedding <#> query)``
         of fp16 unit vectors (equal to their cosine up to fp16 rounding, and
@@ -782,13 +781,12 @@ class ChunkRepository:
             ),
             else_=null(),
         )
-        candidates = rows.subquery("vector_rows")
-        # MATERIALIZED fences the score: the filter below cannot be pushed into
-        # a scan of the whole table, so ``<#>`` runs on the given rows only.
+        # One pass over ``chunk``. MATERIALIZED fences the score: the score
+        # filter below cannot be pushed into the scan, so ``<#>`` runs once per
+        # matching row.
         scored = (
             select(ChunkModel.id, ChunkModel.source_kind, score.label("score"))
-            .select_from(candidates.join(ChunkModel, ChunkModel.id == candidates.c.id))
-            .where(ChunkModel.user_id == self.user_id)
+            .where(*filters)
             .cte("vector_scored")
             .prefix_with("MATERIALIZED")
         )

@@ -69,6 +69,8 @@ export const insights = {
       rank: "Rank",
       chunk: "Chunk #{chunk}",
       window: "Window #{chunk}",
+      readFull: "Read full summary",
+      collapse: "Collapse summary",
       history: "history",
       historyMessage: "History message #{id}",
       statusActive: "Active",

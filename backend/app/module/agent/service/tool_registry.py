@@ -55,6 +55,7 @@ from app.module.agent.domain.tool_args import (
     ReadMemoryArgs,
     ReadMemoryScopedArgs,
     ReadPathArgs,
+    ReadSummaryArgs,
     ReadTimelineArgs,
     ReadTimelineScopedArgs,
     RecallMyMemoriesArgs,
@@ -159,7 +160,7 @@ from app.module.knowledge.schema.file_schema import (
     FileSchema,
     TextEditResultSchema,
 )
-from app.module.knowledge.schema.memory_schema import MemorySchema
+from app.module.knowledge.schema.memory_schema import MemorySchema, SummarySchema
 from app.module.knowledge.schema.timeline_schema import TimelineEventSchema
 from app.module.mcp.exception.domain_error import (
     McpError,
@@ -225,6 +226,7 @@ COMPANION_SIGNAL_TOOLS = frozenset(
     {
         "read_file",
         "read_memory",
+        "read_summary",
         "read_timeline",
         "present_resource",
         "web_fetch",
@@ -877,6 +879,8 @@ async def _dispatch(
         return await _read_path(args, services)
     if name == "read_memory" and isinstance(args, ReadMemoryArgs):
         return await _read_memory(args, services)
+    if name == "read_summary" and isinstance(args, ReadSummaryArgs):
+        return await _read_summary(args, services)
     if name == "history_message" and isinstance(args, HistoryMessageArgs):
         if args.grep is not None:
             return await _history_grep(args, services)
@@ -1969,6 +1973,51 @@ async def _read_memory(
         return content, data, None
     resource = _memory_resource(result.target)
     return content + _shown_element(resource), {**data, "resource": resource}, resource
+
+
+async def _read_summary(
+    args: ReadSummaryArgs,
+    services: AgentToolServices,
+) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
+    """One whole periodic summary, marked as a compressed view."""
+    summary = await services.summary_service.get_summary(int(args.summary_id))
+    data = {
+        "memory_summary_id": summary.memory_summary_id,
+        "view": COMPRESSED_VIEW,
+        "memory_count": summary.memory_count,
+        "source_memory_ids": list(summary.source_memory_ids),
+        "themes": list(summary.themes),
+        "period_start": summary.period_start.isoformat(),
+        "period_end": summary.period_end.isoformat(),
+        "excerpt": _excerpt(summary.content),
+    }
+    return _summary_element(summary), data, None
+
+
+def _summary_element(summary: SummarySchema) -> str:
+    """The whole summary text with its period, themes, and compressed-view marker."""
+    coverage_start = summary.period_start.isoformat()
+    coverage_end = summary.period_end.isoformat()
+    return (
+        _open(
+            "summary",
+            {
+                "id": summary.memory_summary_id,
+                "start": coverage_start,
+                "end": coverage_end,
+                "view": COMPRESSED_VIEW,
+                "memory_count": summary.memory_count,
+                "themes": ", ".join(summary.themes) or None,
+            },
+        )
+        + _compressed_view(
+            coverage_start=coverage_start,
+            coverage_end=coverage_end,
+            memory_count=summary.memory_count,
+        )
+        + xml_text(summary.content)
+        + _close("summary")
+    )
 
 
 HISTORY_NEIGHBOR_EXCERPT_LIMIT = 2_000

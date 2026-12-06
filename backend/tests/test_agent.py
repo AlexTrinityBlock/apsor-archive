@@ -96,6 +96,7 @@ TOOL_NAMES = [
     "read_timeline",
     "read_path",
     "read_memory",
+    "read_summary",
     "history_message",
     "save_memory",
     "text_edit",

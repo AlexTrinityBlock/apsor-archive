@@ -1,12 +1,13 @@
-import type { ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { highlightTerms, snippetAround } from "../../../lib/highlight";
 import { libraryFileUrl } from "../../../lib/library-url";
 import { Badge } from "../../component/Badge";
-import { ButtonLink } from "../../component/Button";
+import { Button, ButtonLink } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { MemoryReferenceCopy } from "../../component/memory/MemoryReferenceCopy";
+import { useGetSummary } from "../../generated-apis-types/memories/memories";
 import type {
   FileSearchResultSchema,
   HistorySearchResultSchema,
@@ -17,6 +18,7 @@ import { useI18n, type Translate } from "../../i18n";
 import {
   libraryMemoryUrl,
 } from "../../../lib/library-url";
+import { summaryCardText, summaryQueryOptions } from "./summary-card";
 
 const SNIPPET_LIMIT = 380;
 
@@ -259,6 +261,7 @@ export function HistoryResultCard({
 /**
  * One window of a periodic summary (a compressed view of many memories), with
  * its covered period and themes. Several windows of one summary may appear.
+ * Expanding the card loads the whole summary (``GET /summaries/{id}``) in place.
  */
 export function SummaryResultCard({
   result,
@@ -266,6 +269,11 @@ export function SummaryResultCard({
   rank,
 }: CardProps<SummarySearchResultSchema>) {
   const { t, formatDate } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const contentId = useId();
+  const whole = useGetSummary(result.memory_summary_id, summaryQueryOptions(expanded));
+  const shown = summaryCardText(result.content, whole.data?.content, expanded);
+  const body = shown.isWhole ? shown.text : snippetAround(shown.text, query, SNIPPET_LIMIT);
 
   return (
     <CardFrame tone="summary" rank={rank}>
@@ -299,8 +307,15 @@ export function SummaryResultCard({
         </div>
       </div>
 
-      <p className="search-result__snippet">
-        {highlightTerms(snippetAround(result.content, query, SNIPPET_LIMIT), query)}
+      <p
+        id={contentId}
+        className={
+          shown.isWhole
+            ? "search-result__snippet search-result__snippet--full"
+            : "search-result__snippet"
+        }
+      >
+        {highlightTerms(body, query)}
       </p>
 
       {result.themes.length > 0 ? (
@@ -313,6 +328,22 @@ export function SummaryResultCard({
           ))}
         </p>
       ) : null}
+
+      <div className="search-result__foot">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-expanded={expanded}
+          aria-controls={contentId}
+          onClick={() => setExpanded((current) => !current)}
+        >
+          {expanded
+            ? t("insights.search.card.collapse")
+            : t("insights.search.card.readFull")}
+          <Icon name={expanded ? "chevron-down" : "chevron-right"} size={14} />
+        </Button>
+      </div>
     </CardFrame>
   );
 }

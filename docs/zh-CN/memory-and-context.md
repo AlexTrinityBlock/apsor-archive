@@ -82,7 +82,7 @@
 
 ### 2.6 摘要、时间线与相关记忆
 
-- **摘要**（`memory_summary`）是针对一段用户记忆生成的派生视图，并像其他文本一样以 `summary` 窗口建立索引。当未摘要的记忆累积到足够数量（默认阈值 10，即 `auto_summary_threshold` 设置）或按要求时，会创建摘要。它记录时间段、`memory_count`、`source_memory_ids`、`themes` 与 `generator`：`extractive`（确定性的，均匀取样的摘录）或 AI 模型，以 extractive 作为备用。文本上限为 4,000 字符。只有 `subject="user"` 的保存会触发自动摘要。代理看到摘要时，会以 `view="compressed"` 与 `<compressed_view>` 元素呈现，说明覆盖范围与压缩了多少条记忆；默认的 Instructions 告诉模型不要把它当成原文引用，需要确切措辞时改用 `read_memory` 或 `read_timeline`。
+- **摘要**（`memory_summary`）是针对一段用户记忆生成的派生视图，并像其他文本一样以 `summary` 窗口建立索引（搜索命中是一个窗口；代理用 `read_summary` 读取整份摘要）。当未摘要的记忆累积到足够数量（默认阈值 10，即 `auto_summary_threshold` 设置）或按要求时，会创建摘要。它记录时间段、`memory_count`、`source_memory_ids`、`themes` 与 `generator`：`extractive`（确定性的，均匀取样的摘录）或 AI 模型，以 extractive 作为备用。文本上限为 4,000 字符。只有 `subject="user"` 的保存会触发自动摘要。代理看到摘要时，会以 `view="compressed"` 与 `<compressed_view>` 元素呈现，说明覆盖范围与压缩了多少条记忆；默认的 Instructions 告诉模型不要把它当成原文引用，需要确切措辞时改用 `read_memory` 或 `read_timeline`。
 - **时间线**（`TimelineService`）合并记忆、摘要与当前的文件更新。**稀疏**读取（代理的 `read_timeline` 工具与默认 API）每种类型最多取样五个锚点，并报告略过了多少项目。**完整**读取（`complete=true`，供人类使用的时间线页面使用）返回整个窗口，不做取样。
 - **相关记忆**（`RelatedMemoryService`）复用摄取时已保存的数据，为某条记忆或文件推荐相关记忆：对已保存的嵌入做向量相似度（“相似”通道：256 个向量候选中的前 40 名，不设相似度过滤），以及用来源最常见的 12 个词项，对 256 个向量记忆候选在内存中计算 BM25（“关键词”通道），以倒数排名融合（reciprocal rank fusion）合并，若两者出现在同一份摘要中还会加分。不会调用任何 AI 供应商，也不消耗嵌入额度。来源本身与其取代链会被排除。
 

@@ -25,6 +25,7 @@ from app.module.agent.domain.tool_args import (
     ReadFileArgs,
     ReadMemoryScopedArgs,
     ReadPathArgs,
+    ReadSummaryArgs,
     ReadTimelineScopedArgs,
     RecallMyMemoriesArgs,
     RenderPlotArgs,
@@ -319,8 +320,8 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # memory (chunk and memory_chars attributes; several windows of one memory
 # may appear), as a scope "self" hit is one window of a pool memory, and
 # read_memory opens the whole memory. A summary hit is likewise one window
-# (chunk and summary_chars attributes). Descriptions say so; schemas are
-# unchanged.
+# (chunk and summary_chars attributes), and the new read_summary tool opens
+# the whole summary. Descriptions say so; the other schemas are unchanged.
 TOOLS_VERSION = "archive-tools-v39"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
@@ -455,8 +456,8 @@ _SEARCH_ARCHIVE = (
     "the whole memory, and a summary hit (a compressed view of many memories) "
     "its summary id, chunk, summary_chars, and covered period. When a window "
     "is not enough, open the whole source: read_memory with the memory id, "
-    "read_file with the file id, or history_message with the history id; for "
-    "a summary, read_timeline over its period lists the memories it covers. "
+    "read_summary with the summary id, read_file with the file id, or "
+    "history_message with the history id. "
     'A file hit from a PDF, DOCX, or PPTX carries page="N" (or pages="N-M" '
     "when the passage crosses a page break) when the page is known: a PDF "
     "page, a PPTX slide, or a DOCX page as Word last laid it out (approximate). "
@@ -596,6 +597,18 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         name="read_memory",
         description=_MEMORY_ARCHIVE + _MEMORY_SELF,
         args_model=ReadMemoryScopedArgs,
+    ),
+    ToolSpec(
+        name="read_summary",
+        description=(
+            "Read one whole periodic summary by its id (search_knowledge returns "
+            "only a 256-character window of it), with the period it covers, its "
+            "themes, and how many memories it compresses. A summary is a "
+            "compressed view, never the original: to quote or rely on exact "
+            "wording, read the memories themselves with read_memory or "
+            "read_timeline over its period."
+        ),
+        args_model=ReadSummaryArgs,
     ),
     ToolSpec(
         name="history_message",
