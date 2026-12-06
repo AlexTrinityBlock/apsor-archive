@@ -56,8 +56,10 @@ free-text note that is never sent to a provider. Every account assigned to the
 endpoint uses its model and effort; an account never overrides them. An empty
 effort omits the field, which on a `deepseek` endpoint sends
 `thinking: {type: disabled}`. `verified_at` (nullable) records when the endpoint
-last passed its connection test. The Anthropic adapter speaks the native
-Messages API; DeepSeek and OpenAI-compatible rows use chat completions.
+last passed its connection test. The Anthropic adapter calls the native
+Messages API through the official `anthropic` Python SDK (`AsyncAnthropic`,
+SDK retries off so the backup endpoint takes over at once); DeepSeek and
+OpenAI-compatible rows use chat completions.
 An endpoint row owns the Fernet-encrypted key. When the row has no key, the
 provider-scoped environment key (`APSOR_DEEPSEEK_API_KEY`, or
 `ANTHROPIC_API_KEY` / `APSOR_ANTHROPIC_API_KEY`) enriches that row only; a

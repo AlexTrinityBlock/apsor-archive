@@ -345,6 +345,18 @@ retries and the contextual-retrieval attempts) wrap the pair, so each retry
 starts at the slot's endpoint again. Agent escalation keeps the backup behind
 the escalated model, and auxiliary vision extraction uses the same pair.
 
+The Anthropic adapter calls the Messages API through the official `anthropic`
+Python SDK (`AsyncAnthropic.messages.create` and `.stream`) with the SDK's own
+retries off (`max_retries=0`) and redirects not followed, so a failing endpoint
+is tried exactly once before its backup and its key never reaches a redirect
+target. The SDK's typed errors decide the switch: `APITimeoutError` and
+`APIConnectionError` are a timeout or transport error, and `APIStatusError` is
+a non-2xx status (or an `error` event inside a stream). A 413
+`ContentTooLargeError`, a `request_too_large` error, or a 400 whose message says
+the prompt is too long is a context-window error, and the stop reasons
+`model_context_window_exceeded` and `max_tokens` with neither text nor a tool
+call are the context and output-limit cases; none of those switch.
+
 When the backup fails too, the error names the endpoint that really failed (the
 backup), not the slot's first endpoint. Its details list the earlier
 endpoints' failures under `attempts`.
