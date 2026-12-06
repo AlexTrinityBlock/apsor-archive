@@ -301,14 +301,20 @@ SDK 的自动重试已关闭（`max_retries=0`），让切换保持立即，也�
 - 没有数据的事件（例如 `event: ping` 后接一个空行）以相同方式失败，并报告为
   没有数据的事件。SDK 的流会在错误处结束，因此无法跳过。
 - SDK 会自行处理 `data: [DONE]`，所以以工具调用结束、但没有 `finish_reason`
-  的流：每个工具调用都有名称且参数是完整 JSON 时，视为工具调用的回答，否则
-  视为被截断。
+  的流：每个工具调用都有名称，且参数不为空、是完整的 JSON 对象时（没有参数
+  的工具会发送 `{}`），视为工具调用的回答，否则视为被截断。
+- 同样的原因，在工具调用开始之前就正常关闭的流，无法与完成的回答区分：没有
+  `[DONE]` 也没有 `finish_reason` 时，目前收到的文本就被当作回答。
 
 只有端点行会配置提供商。SDK 自己的环境变量（`OPENAI_API_KEY`、
 `OPENAI_ADMIN_KEY`、`OPENAI_BASE_URL`、`OPENAI_ORG_ID`、`OPENAI_PROJECT_ID`
 和 `OPENAI_CUSTOM_HEADERS`）会在 api 和 worker 进程启动时移除，并记录一条列出
 其名称的警告；每个请求只带端点行的密钥作为唯一的 `Authorization` 标头，且不带
-组织或项目标头。没有密钥的端点（例如本地嵌入服务）会收到
+组织或项目标头。SDK 的 `X-Stainless-*` 标头描述主机（操作系统、架构、Python
+运行时与版本、SDK 版本）以及请求的重试次数与读取超时，会从每个请求中移除。
+聊天请求只保留 `X-Stainless-Raw-Response: true` 或 `stream`，这是 SDK 自己用来
+返回原始响应的开关。
+没有密钥的端点（例如本地嵌入服务）会收到
 `Authorization: Bearer EMPTY`，因为 SDK 必须有密钥；`EMPTY` 是 vLLM 为不需要
 密钥的服务器记载的占位值。
 

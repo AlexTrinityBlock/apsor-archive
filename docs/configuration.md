@@ -359,14 +359,22 @@ Some stream details differ from the hand-written client the SDK replaced:
   ends at the error, so it cannot be skipped.
 - The SDK consumes `data: [DONE]` itself, so a stream that ends with tool calls
   but no `finish_reason` is treated as a tool-call answer when every tool call
-  has a name and complete JSON arguments, and as truncated otherwise.
+  has a name and non-empty arguments that are a complete JSON object (a tool
+  without parameters is sent `{}`), and as truncated otherwise.
+- For the same reason, a stream that closes cleanly before a tool call has
+  begun cannot be told from a finished answer: without `[DONE]` or a
+  `finish_reason`, the text received so far is taken as the answer.
 
 Only the endpoint row configures a provider. The SDK's own environment
 variables (`OPENAI_API_KEY`, `OPENAI_ADMIN_KEY`, `OPENAI_BASE_URL`,
 `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID`, and `OPENAI_CUSTOM_HEADERS`) are removed
 from the api and worker processes at start, with a warning that names them;
 every request carries the row's key as its only `Authorization` header and no
-organization or project header. An endpoint without a key, such as the local
+organization or project header. The SDK's `X-Stainless-*` headers, which
+describe the host (operating system, architecture, Python runtime and version,
+SDK version) and the request's retry count and read timeout, are removed from
+every request. Chat requests keep only `X-Stainless-Raw-Response: true` or
+`stream`, the SDK's own switch for returning the raw response. An endpoint without a key, such as the local
 embedding service, is sent `Authorization: Bearer EMPTY`, because the SDK
 requires a key; `EMPTY` is the placeholder vLLM documents for keyless servers.
 

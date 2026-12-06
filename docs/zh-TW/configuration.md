@@ -305,14 +305,20 @@ SDK 的自動重試已關閉（`max_retries=0`），讓切換保持立即，也�
 - 沒有資料的事件（例如 `event: ping` 後接一個空白行）以相同方式失敗，並回報為
   沒有資料的事件。SDK 的串流會在錯誤處結束，因此無法略過。
 - SDK 會自行處理 `data: [DONE]`，所以以工具呼叫結束、但沒有 `finish_reason`
-  的串流：每個工具呼叫都有名稱且引數是完整 JSON 時，視為工具呼叫的回答，
-  否則視為被截斷。
+  的串流：每個工具呼叫都有名稱，且引數不是空的、是完整的 JSON 物件時（沒有
+  參數的工具會送出 `{}`），視為工具呼叫的回答，否則視為被截斷。
+- 同樣的原因，在工具呼叫開始之前就正常關閉的串流，無法與完成的回答區分：沒有
+  `[DONE]` 也沒有 `finish_reason` 時，目前收到的文字就被當成回答。
 
 只有端點資料列會設定供應商。SDK 自己的環境變數（`OPENAI_API_KEY`、
 `OPENAI_ADMIN_KEY`、`OPENAI_BASE_URL`、`OPENAI_ORG_ID`、`OPENAI_PROJECT_ID`
 與 `OPENAI_CUSTOM_HEADERS`）會在 api 與 worker 程序啟動時移除，並記錄一則列出
 其名稱的警告；每個請求只帶資料列的金鑰作為唯一的 `Authorization` 標頭，且不帶
-組織或專案標頭。沒有金鑰的端點（例如本機嵌入服務）會收到
+組織或專案標頭。SDK 的 `X-Stainless-*` 標頭描述主機（作業系統、架構、Python
+執行環境與版本、SDK 版本）以及請求的重試次數與讀取逾時，會從每個請求中移除。
+聊天請求只保留 `X-Stainless-Raw-Response: true` 或 `stream`，這是 SDK 自己用來
+回傳原始回應的開關。
+沒有金鑰的端點（例如本機嵌入服務）會收到
 `Authorization: Bearer EMPTY`，因為 SDK 必須有金鑰；`EMPTY` 是 vLLM 為不需
 金鑰的伺服器記載的佔位值。
 

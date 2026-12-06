@@ -14,7 +14,7 @@ import openai
 from openai.types.chat import ChatCompletion
 
 from app.infrastructure.ai.http_deadline import non_stream_deadline
-from app.infrastructure.ai.openai_sdk import async_openai
+from app.infrastructure.ai.openai_sdk import OMIT_SDK_HEADERS, async_openai
 
 
 class VisionProviderError(Exception):
@@ -100,6 +100,7 @@ class DeepSeekVisionClient:
                     # documentation sends it through ``extra_body``
                     # (https://api-docs.deepseek.com/guides/thinking_mode).
                     extra_body={"thinking": {"type": "disabled"}},
+                    extra_headers=OMIT_SDK_HEADERS,
                 )
         except openai.APIStatusError as exc:
             raise VisionProviderError(f"HTTP {exc.status_code}") from exc

@@ -10,7 +10,7 @@ import math
 import openai
 from openai.types import CreateEmbeddingResponse, Embedding
 
-from app.infrastructure.ai.openai_sdk import async_openai
+from app.infrastructure.ai.openai_sdk import OMIT_SDK_HEADERS, async_openai
 from app.module.knowledge.exception.domain_error import EmbeddingProviderError
 
 # pgvector ``vector`` limits: float32 values and at most 16000 dimensions.
@@ -51,6 +51,7 @@ class OpenAICompatibleEmbedder:
                     model=self.model_name,
                     input=texts,
                     encoding_format="float",
+                    extra_headers=OMIT_SDK_HEADERS,
                 )
         except openai.APIStatusError as exc:
             # Preserve the upstream status so the caller can distinguish an

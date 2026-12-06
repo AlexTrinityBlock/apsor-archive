@@ -22,6 +22,7 @@ from app.infrastructure.ai.deepseek_client import DeepSeekClient
 from app.infrastructure.ai.fallbacks import FallbackTextGenerator
 from app.infrastructure.ai.vision_client import DeepSeekVisionClient, VisionProviderError
 from app.infrastructure.embedding.http_embedder import OpenAICompatibleEmbedder
+from app.module.agent.domain.provider_failure_domain import is_transient
 from app.module.knowledge.exception.domain_error import (
     AiContextWindowError,
     AiOutputLimitError,
@@ -58,6 +59,24 @@ def _completion(text: str = "OK") -> dict[str, Any]:
             "prompt_cache_miss_tokens": 5,
         },
     }
+
+
+# Exactly what every SDK request may carry: no ``x-stainless-*`` fingerprint,
+# no organization or project header.
+SENT_HEADERS = {
+    "accept",
+    "accept-encoding",
+    "authorization",
+    "connection",
+    "content-length",
+    "content-type",
+    "host",
+    "user-agent",
+}
+# ``with_raw_response`` / ``with_streaming_response`` (README "Accessing raw
+# response data") work by sending this SDK mode flag and reading it back from
+# the request; its value is only ``true`` or ``stream``.
+RAW_MODE = "x-stainless-raw-response"
 
 
 def _chat(client: DeepSeekClient, *, stream: bool = False) -> Any:
@@ -311,6 +330,43 @@ def test_a_stream_without_finish_and_only_partial_tool_calls_is_truncated(
     assert "truncated stream" in str(caught.value)
 
 
+def test_a_name_only_tool_call_without_done_is_truncated_and_retried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Empty arguments never arrived: a tool without parameters is sent ``{}``."""
+    install_openai_transport(
+        monkeypatch,
+        lambda request: sse_response(
+            [
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a",'
+                '"function":{"name":"search","arguments":""}}]}}]}',
+            ]
+        ),
+    )
+    with pytest.raises(AiProviderError) as caught:
+        _chat(_client(), stream=True)
+    assert "truncated stream" in str(caught.value)
+    assert caught.value.retryable is True
+    assert is_transient(caught.value)
+
+
+def test_a_parameterless_tool_call_with_braces_is_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_openai_transport(
+        monkeypatch,
+        lambda request: sse_response(
+            [
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a",'
+                '"function":{"name":"now","arguments":"{}"}}]}}]}',
+            ]
+        ),
+    )
+    result = _chat(_client(), stream=True)
+    assert result.finish_reason == "tool_calls"
+    assert [(call.name, call.arguments) for call in result.tool_calls] == [("now", {})]
+
+
 def test_keep_alives_alone_hit_the_stream_idle_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -418,6 +474,7 @@ def test_embedder_sends_one_float_request(monkeypatch: pytest.MonkeyPatch) -> No
     assert len(requests) == 1
     assert str(requests[0].url) == "http://embedding:8000/v1/embeddings"
     assert requests[0].headers["authorization"] == "Bearer emb-key"
+    assert set(requests[0].headers) == SENT_HEADERS
     body = json.loads(requests[0].content)
     assert body == {"model": "local-model", "input": ["a", "b"], "encoding_format": "float"}
 
@@ -527,17 +584,8 @@ def test_sdk_environment_is_cleared_and_only_the_row_key_is_sent(
     assert not any(value in caplog.text for value in _AMBIENT.values())
 
     headers = _sent_headers(monkeypatch)
-    names = {name for name in headers if not name.startswith("x-stainless-")}
-    assert names == {
-        "host",
-        "accept",
-        "accept-encoding",
-        "connection",
-        "user-agent",
-        "content-type",
-        "content-length",
-        "authorization",
-    }
+    assert set(headers) == SENT_HEADERS | {RAW_MODE}
+    assert headers[RAW_MODE] == "true"
     assert headers["authorization"] == f"Bearer {KEY}"
 
 
@@ -550,6 +598,42 @@ def test_row_key_and_omitted_org_headers_win_even_with_the_environment_set(
     assert headers.get_list("authorization") == [f"Bearer {KEY}"]
     assert "openai-organization" not in headers
     assert "openai-project" not in headers
+
+
+def test_a_variable_set_after_import_is_cleared_by_the_next_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_ambient(monkeypatch)
+    _sent_headers(monkeypatch)
+    assert not any(name in os.environ for name in _AMBIENT)
+
+
+def test_the_stream_and_vision_requests_carry_no_fingerprint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests: list[httpx2.Request] = []
+
+    def stream(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return sse_response(
+            ['data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}']
+        )
+
+    install_openai_transport(monkeypatch, stream)
+    _chat(_client(), stream=True)
+
+    def vision(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(
+            200, json={"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]}
+        )
+
+    install_openai_transport(monkeypatch, vision)
+    _analyze()
+    assert len(requests) == 2
+    assert set(requests[0].headers) == SENT_HEADERS | {RAW_MODE}
+    assert requests[0].headers[RAW_MODE] == "stream"
+    assert set(requests[1].headers) == SENT_HEADERS
 
 
 # ---------------------------------------------------------------------------

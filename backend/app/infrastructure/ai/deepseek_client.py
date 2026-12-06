@@ -42,7 +42,7 @@ from app.infrastructure.ai.http_deadline import (
     non_stream_deadline,
     retry_after_seconds,
 )
-from app.infrastructure.ai.openai_sdk import async_openai
+from app.infrastructure.ai.openai_sdk import OMIT_SDK_HEADERS, async_openai
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatResult,
     ChatToolCall,
@@ -104,8 +104,10 @@ def _create_arguments(payload: dict[str, Any]) -> dict[str, Any]:
     (https://api-docs.deepseek.com/guides/thinking_mode). The payload dict
     stays the single description of the request, so the retry paths below
     edit it exactly as before and the provider sees the same JSON body.
+    ``extra_headers`` removes the SDK's fingerprint headers (``openai_sdk``).
     """
     arguments = dict(payload)
+    arguments["extra_headers"] = OMIT_SDK_HEADERS
     thinking = arguments.pop("thinking", None)
     if thinking is not None:
         arguments["extra_body"] = {"thinking": thinking}
@@ -1631,9 +1633,11 @@ def _accumulate_tool_calls(
 def _streamed_tool_calls_complete(slots: dict[int, dict[str, str]]) -> bool:
     """Return whether every streamed tool call has a name and whole arguments."""
     for slot in slots.values():
-        if not slot["name"]:
+        # Empty arguments mean the arguments never arrived: a provider sends
+        # ``"{}"`` explicitly for a tool without parameters.
+        if not slot["name"] or not slot["arguments"].strip():
             return False
-        _, parse_error = _parse_arguments(slot["arguments"] or "{}")
+        _, parse_error = _parse_arguments(slot["arguments"])
         if parse_error is not None:
             return False
     return True

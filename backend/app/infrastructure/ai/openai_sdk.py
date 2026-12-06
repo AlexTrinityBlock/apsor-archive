@@ -28,7 +28,7 @@ opened it.
 import logging
 import os
 
-from openai import AsyncOpenAI, DefaultAsyncHttpx2Client, Omit
+from openai import AsyncOpenAI, DefaultAsyncHttpx2Client, Omit, omit
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +73,32 @@ clear_sdk_environment()
 # It is not a secret and is sent only to the configured keyless endpoint.
 KEYLESS_API_KEY = "EMPTY"
 
+# The SDK's client fingerprint: it describes this host (OS, architecture,
+# Python runtime and version, SDK version) and the per-request retry count and
+# read timeout. The archive never sent these, and they would go to DeepSeek,
+# third-party gateways, and home-network endpoints alike. Client
+# ``default_headers`` cannot remove the last two (the SDK only skips them when
+# the request's own headers name them), so every request passes
+# ``extra_headers=OMIT_SDK_HEADERS``. ``omit`` removes a header (README
+# "Connection headers override default headers case-insensitively, and
+# ``omit`` removes a header"; ``_base_client``: "custom_headers, which can
+# contain ``Omit()``"). ``X-Stainless-Raw-Response`` stays: it is the SDK's
+# mode flag for ``with_raw_response`` / ``with_streaming_response`` (value
+# ``true`` or ``stream``), read back from the request, and says nothing about
+# the host.
+STAINLESS_HEADERS = (
+    "X-Stainless-Lang",
+    "X-Stainless-Package-Version",
+    "X-Stainless-OS",
+    "X-Stainless-Arch",
+    "X-Stainless-Runtime",
+    "X-Stainless-Runtime-Version",
+    "X-Stainless-Async",
+    "x-stainless-retry-count",
+    "x-stainless-read-timeout",
+)
+OMIT_SDK_HEADERS: dict[str, Omit] = {name: omit for name in STAINLESS_HEADERS}
+
 
 def async_openai(
     *,
@@ -87,7 +113,10 @@ def async_openai(
     authorization. ``organization``/``project`` cannot be switched off with
     ``None`` (the SDK then reads the environment), so their headers are
     removed with ``openai.Omit()``, the SDK's marker for an omitted header.
+    The ambient variables are cleared again here, so one set after import
+    cannot come back.
     """
+    clear_sdk_environment()
     key = api_key or KEYLESS_API_KEY
     return AsyncOpenAI(
         api_key=key,
@@ -103,4 +132,11 @@ def async_openai(
     )
 
 
-__all__ = ["KEYLESS_API_KEY", "SDK_ENVIRONMENT", "async_openai", "clear_sdk_environment"]
+__all__ = [
+    "KEYLESS_API_KEY",
+    "OMIT_SDK_HEADERS",
+    "SDK_ENVIRONMENT",
+    "STAINLESS_HEADERS",
+    "async_openai",
+    "clear_sdk_environment",
+]
