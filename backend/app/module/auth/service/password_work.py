@@ -41,6 +41,16 @@ def pending_password_work() -> int:
         return _pending
 
 
+def password_queue_full() -> bool:
+    """A cheap pre-check, so a request refused for depth spends no throttle window.
+
+    Advisory only: the depth can change before the work is submitted, so
+    ``run_password_work(..., shed_when_busy=True)`` re-checks under the lock
+    and stays the authoritative gate.
+    """
+    return pending_password_work() >= MAX_PENDING_PASSWORD_WORK
+
+
 def _release(_: Future[Any]) -> None:
     global _pending
     with _pending_lock:

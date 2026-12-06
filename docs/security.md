@@ -178,17 +178,28 @@
   connection, so two further limits keep a burst from stalling the API:
   - A per-address window across all usernames, three times the per-username
     limit (30 attempts per 5 minutes by default), checked first. One address
-    cannot keep the queue full by rotating made-up usernames. It only slows
-    that address, never locks an account, and a correct password does not
-    clear it.
-  - When 8 password checks are already queued or running, sign-in,
-    impersonation stop, and the root-password confirmations answer
-    `429 login_throttled` at once instead of waiting. Root's host commands and
-    startup work still queue.
+    cannot keep the queue full by rotating made-up usernames. It pauses
+    sign-ins from that address only, never locks an account, and a correct
+    password does not clear it. If `FORWARDED_ALLOW_IPS` does not cover
+    Caddy's address, every visitor shares Caddy's address and this window
+    becomes one global cap of 30 sign-ins per 5 minutes; see the client
+    address notes below.
+  - When 8 password checks are already queued or running, sign-in, password
+    change, impersonation stop, and the root-password confirmations answer
+    `429 login_throttled` at once instead of waiting. A cheap check of the
+    queue comes before any window is touched, so a request refused for depth
+    costs the address nothing. Password change also has its own window per
+    address and account (the per-username limit), cleared by a correct
+    current password.
 
-  A burst spread over many addresses can still reach the queue cap and turn
-  sign-ins away for a moment, though not stall other requests; add a
-  Cloudflare rate-limiting rule on the sign-in path if that matters.
+  Only this work still queues without being refused: root's host commands
+  (`init-root`, `reset-root-password`), startup (the dummy hash and the
+  first-run root account), root's account create and password reset, and the
+  new password's hash once a password change has verified the current one.
+  None of it is reachable by an anonymous visitor. A burst spread over many
+  addresses can still reach the queue cap and turn sign-ins away for a
+  moment, but it does not stall other requests; add a Cloudflare
+  rate-limiting rule on the sign-in path if that matters.
 - **The client address comes only from trusted hops.** The throttle keys on
   the address uvicorn reports, which must be the visitor, not Caddy, and must
   not be something the visitor wrote. Behind the tunnel the chain is

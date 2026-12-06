@@ -53,7 +53,11 @@ from app.module.auth.schema.auth_schema import (
     UserRole,
     UserSchema,
 )
-from app.module.auth.service.password_work import hash_password, verify_password
+from app.module.auth.service.password_work import (
+    hash_password,
+    password_queue_full,
+    verify_password,
+)
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -108,6 +112,16 @@ class AuthService:
             display_name=actor.display_name,
         )
 
+    @staticmethod
+    def _refuse_if_queue_full() -> None:
+        """Refuse before touching any window when the password queue is full.
+
+        A request turned away for depth then costs the address nothing. This
+        is only a cheap pre-check; the shed in ``_verify`` stays authoritative.
+        """
+        if password_queue_full():
+            raise LoginThrottledError()
+
     async def _acquire_attempt(
         self, purpose: str, remote_address: str, *rest: str
     ) -> tuple[str, ...]:
@@ -117,6 +131,7 @@ class AuthService:
         all pass a read-only check and then verify. A correct password clears
         the window; any other outcome leaves the attempt counted.
         """
+        self._refuse_if_queue_full()
         key = (purpose, AuthDomain.throttle_address(remote_address), *rest)
         if not await self.login_throttle.acquire(*key):
             raise LoginThrottledError()
@@ -196,6 +211,7 @@ class AuthService:
         # address cannot rotate made-up names to keep the Argon2 queue full. It
         # only slows that address; it never locks an account, and a correct
         # password does not clear it.
+        self._refuse_if_queue_full()
         address = AuthDomain.throttle_address(remote_address)
         if not await self.login_throttle.acquire(
             "login-address", address, scale=LOGIN_ADDRESS_LIMIT_SCALE
@@ -232,8 +248,14 @@ class AuthService:
         new_password: str,
         confirm_password: str,
         current_token: str | None,
+        remote_address: str,
     ) -> None:
-        """Change the signed-in password and keep only the current session."""
+        """Change the signed-in password and keep only the current session.
+
+        The current-password check is throttled per address and account and
+        shed when the password queue is full, like sign-in: a signed-in
+        session must not be able to fill the Argon2 queue either.
+        """
         user = await self.user_repository.get_by_id(user_id)
         if user is None:
             raise AuthenticationRequiredError()
@@ -243,8 +265,10 @@ class AuthService:
             )
             if current_session is not None and current_session.impersonator_user_id is not None:
                 raise ImpersonationPasswordChangeForbiddenError()
-        if not await self._verify(user.password_hash, current_password):
+        throttle_key = await self._acquire_attempt("password-change", remote_address, str(user.id))
+        if not await self._verify(user.password_hash, current_password, shed_when_busy=True):
             raise CurrentPasswordInvalidError()
+        await self.login_throttle.clear(*throttle_key)
         if not AuthDomain.is_valid_password(new_password):
             raise WeakPasswordError()
         if new_password != confirm_password:

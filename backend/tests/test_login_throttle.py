@@ -31,6 +31,7 @@ from app.main import create_app
 from app.module.auth.domain.auth_domain import AuthDomain
 from app.module.auth.exception.domain_error import (
     AdminPasswordInvalidError,
+    CurrentPasswordInvalidError,
     ImpersonationPasswordInvalidError,
     InvalidCredentialsError,
     LoginThrottledError,
@@ -42,6 +43,7 @@ from app.module.auth.service.password_work import (
     PASSWORD_WORKERS,
     hash_password,
     pending_password_work,
+    run_password_work,
 )
 from app.shared.time import utcnow
 from tests.conftest import OWNER_PASSWORD, OWNER_USERNAME
@@ -578,6 +580,107 @@ def test_dummy_hash_is_built_once_with_the_real_parameters() -> None:
     assert Argon2PasswordHasher().dummy_hash() is dummy
     assert extract_parameters(dummy) == extract_parameters(_HASHER.hash("anything"))
     assert not hasher.verify(dummy, "")
+
+
+async def _wait_for_depth(depth: int) -> None:
+    for _ in range(500):
+        if pending_password_work() == depth:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"pending stayed at {pending_password_work()}, not {depth}")
+
+
+def _account() -> AppUserModel:
+    return AppUserModel(
+        id=7,
+        username="member",
+        password_hash="$argon2id$member",
+        role="user",
+        is_active=True,
+        must_change_password=False,
+    )
+
+
+def test_password_changes_are_shed_and_never_grow_the_queue_past_the_cap() -> None:
+    hasher = _GateHasher()
+    member = _account()
+    service = _service(_memory_throttle(limit=100), hasher, users=_RootRepository(member))
+
+    async def change(n: int) -> None:
+        await service.change_password(
+            user_id=member.id,
+            current_password=f"guess-{n}",
+            new_password="a-brand-new-password",
+            confirm_password="a-brand-new-password",
+            current_token=None,
+            remote_address="198.51.100.1",
+        )
+
+    async def scenario() -> None:
+        tasks = [asyncio.create_task(change(n)) for n in range(12)]
+        try:
+            await _wait_for_depth(MAX_PENDING_PASSWORD_WORK)
+            await asyncio.sleep(0.05)  # let every remaining change reach its check
+            assert pending_password_work() == MAX_PENDING_PASSWORD_WORK
+            shed = [task for task in tasks if task.done()]
+            assert len(shed) == 4
+            assert all(isinstance(task.exception(), LoginThrottledError) for task in shed)
+        finally:
+            hasher.gate.set()
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        assert sum(isinstance(r, CurrentPasswordInvalidError) for r in results) == 8
+        await _wait_for_depth(0)
+
+    asyncio.run(scenario())
+
+
+def test_a_request_refused_for_queue_depth_spends_no_window() -> None:
+    hasher = _GateHasher()
+    service = _service(_memory_throttle(limit=1), hasher)
+
+    async def login() -> None:
+        await service.login(username="root", password="guess", remote_address="198.51.100.1")
+
+    async def scenario() -> None:
+        filler = [
+            asyncio.create_task(hash_password(hasher, f"cli-{n}"))
+            for n in range(MAX_PENDING_PASSWORD_WORK)
+        ]
+        try:
+            await _wait_for_depth(MAX_PENDING_PASSWORD_WORK)
+            for _ in range(3):
+                with pytest.raises(LoginThrottledError):
+                    await login()
+        finally:
+            hasher.gate.set()
+        await asyncio.gather(*filler)
+        await _wait_for_depth(0)
+        # With a limit of 1, a spent window would answer 429 here.
+        with pytest.raises(InvalidCredentialsError):
+            await login()
+
+    asyncio.run(scenario())
+
+
+def test_the_pool_itself_sheds_when_full_even_without_the_pre_check() -> None:
+    gate = threading.Event()
+
+    async def scenario() -> None:
+        filler = [
+            asyncio.create_task(run_password_work(lambda: gate.wait(10)))
+            for _ in range(MAX_PENDING_PASSWORD_WORK)
+        ]
+        try:
+            await _wait_for_depth(MAX_PENDING_PASSWORD_WORK)
+            with pytest.raises(LoginThrottledError):
+                await run_password_work(lambda: True, shed_when_busy=True)
+            assert pending_password_work() == MAX_PENDING_PASSWORD_WORK
+        finally:
+            gate.set()
+        await asyncio.gather(*filler)
+        await _wait_for_depth(0)
+
+    asyncio.run(scenario())
 
 
 # --- the client address through uvicorn ----------------------------------------
