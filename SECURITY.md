@@ -35,8 +35,9 @@ Other boundaries:
   `APSOR_COOKIE_SECURE=true`.
 - `/api/v1/auth/setup` is public while no account exists. Create root before
   exposing the instance.
-- Login throttling is in memory and per process. Run one API process unless
-  throttling moves to a shared store.
+- Failed sign-ins are throttled per client address and username in Valkey
+  (memory fallback when Valkey is down). The client address is trusted only
+  from Caddy and Cloudflare; see `docs/security.md`.
 - When configured, remote chat, embedding, search, and fetch providers receive
   the data those operations require.
 
@@ -74,7 +75,9 @@ disclosure after a fix is available.
   them in plaintext, or place them in a URL. Keys in `.secrets/*.env` are
   plaintext files and need strict permissions.
 - Back up PostgreSQL and `data/.secret_key` separately; without the key,
-  encrypted provider credentials cannot be recovered. If R2 is used, include
+  encrypted provider credentials cannot be recovered. A passphrase in
+  `APSOR_SECRET_KEY` is stretched with Argon2id and a salt stored in
+  `data/.secret_key_salt`; back up that file with the passphrase. If R2 is used, include
   the bucket backup and `.secrets/r2.env` in the recovery set.
 - Keep the tunnel token in `secrets/cf_token.txt` and R2 credentials in
   `.secrets/r2.env`, consumed as files. Do not put either in container

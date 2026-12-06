@@ -48,15 +48,14 @@ interface ActionRowProps {
 }
 
 function ActionRow({ action, frames, fps, onAdd, onRemove, onMove, onFps }: ActionRowProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const inputId = useId();
   const speedId = useId();
   const [over, setOver] = useState(false);
   const label = t(ACTION_LABEL_KEYS[action]);
   let countLabel = t("companion.editor.noFrames");
   if (frames.length > 0) {
-    const key = frames.length === 1 ? "companion.editor.framesOne" : "companion.editor.framesOther";
-    countLabel = t(key, { count: frames.length });
+    countLabel = tp("companion.editor.frames", frames.length);
   }
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {

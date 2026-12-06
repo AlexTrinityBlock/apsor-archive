@@ -60,6 +60,7 @@ from app.module.knowledge.exception.domain_error import (
     AiProviderError,
     provider_error_category,
 )
+from tests.anthropic_transport import install_anthropic_transport
 from tests.test_agent_provider_failures import (
     HANDOFF,
     ScriptedChatGenerator,
@@ -250,13 +251,7 @@ def test_an_empty_reply_is_retried_and_then_answered(client: TestClient) -> None
 
 
 def _install_transport(monkeypatch: pytest.MonkeyPatch, handler: Any) -> None:
-    real_client = httpx.AsyncClient
-
-    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        del args
-        return real_client(transport=httpx.MockTransport(handler), **kwargs)
-
-    monkeypatch.setattr(anthropic_client.httpx, "AsyncClient", factory)
+    install_anthropic_transport(monkeypatch, handler)
 
 
 def _anthropic(**overrides: Any) -> AnthropicClient:

@@ -289,7 +289,12 @@ def test_concurrent_listings_refresh_one_server_without_errors(
         return list(await asyncio.gather(service.listing(), service.listing()))
 
     first, second = client.portal.call(both)
-    assert {first[0].refresh, second[0].refresh} <= {"refreshed"}
+    outcomes = {first[0].refresh, second[0].refresh}
+    # No listing fails, and at least one refreshes. Which one is a race: when
+    # one listing's refresh commits before the other reads its targets, the
+    # other finds the server fresh and correctly serves the stored catalog.
+    assert outcomes <= {"refreshed", "stored"}
+    assert "refreshed" in outcomes
     with owner_engine.begin() as connection:
         count = connection.execute(
             text(

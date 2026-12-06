@@ -309,15 +309,10 @@ function AccountModelSection({
   assignmentError,
   onManageModel,
 }: AccountModelSectionProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, tp } = useI18n();
   let warningLabel: string | null = null;
   if (assignment !== null && assignment.warnings.length > 0) {
-    warningLabel = t(
-      assignment.warnings.length === 1
-        ? "core.accounts.modelWarningCountOne"
-        : "core.accounts.modelWarningCount",
-      { count: formatNumber(assignment.warnings.length) },
-    );
+    warningLabel = tp("core.accounts.modelWarningCount", assignment.warnings.length);
   }
 
   let content: ReactNode;

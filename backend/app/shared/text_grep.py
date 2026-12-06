@@ -2,8 +2,10 @@
 
 ``read_file`` greps inside one file and ``history_message`` greps the account's
 past conversation messages. Both parse a query the same way, match each term as
-a literal, case-insensitive ``ILIKE`` substring, and show a snippet around the
-first hit, so the rules live here instead of making one slice import another.
+a literal, case-insensitive ``ILIKE`` substring (SQLAlchemy's
+``icontains(..., autoescape=True)`` in the repositories), and show a snippet
+around the first hit, so the rules live here instead of making one slice import
+another.
 """
 
 import re
@@ -16,9 +18,6 @@ GREP_MAX_MATCHES = 20
 GREP_SNIPPET_CHARS = 240
 
 ELLIPSIS = "…"
-# Escape character for a literal LIKE/ILIKE pattern.
-LIKE_ESCAPE = "\\"
-
 # A double-quoted phrase stays one term with its spaces; anything else splits
 # on whitespace. An unmatched quote is treated as an ordinary character.
 _TERM_PATTERN = re.compile(r'"([^"]*)"|(\S+)')
@@ -47,20 +46,6 @@ def parse_grep_terms(query: str) -> list[str]:
         if len(terms) == GREP_MAX_TERMS:
             break
     return terms
-
-
-def escape_like(value: str) -> str:
-    """Escape ``value`` so LIKE/ILIKE matches it literally with ``LIKE_ESCAPE``."""
-    return (
-        value.replace(LIKE_ESCAPE, LIKE_ESCAPE * 2)
-        .replace("%", LIKE_ESCAPE + "%")
-        .replace("_", LIKE_ESCAPE + "_")
-    )
-
-
-def like_pattern(term: str) -> str:
-    """Return the bound ``ILIKE`` pattern that finds ``term`` anywhere, literally."""
-    return "%" + escape_like(term) + "%"
 
 
 def grep_hit(
@@ -122,10 +107,7 @@ __all__ = [
     "GREP_MAX_TERMS",
     "GREP_MIN_CHARS",
     "GREP_SNIPPET_CHARS",
-    "LIKE_ESCAPE",
-    "escape_like",
     "grep_hit",
     "grep_snippet",
-    "like_pattern",
     "parse_grep_terms",
 ]

@@ -5,7 +5,7 @@ import type {
   MemorySchema,
   SummarySchema,
 } from "../../generated-apis-types/schemas";
-import type { Translate } from "../../i18n";
+import type { Translate, TranslatePlural } from "../../i18n";
 
 /** The memory body limit enforced by the API, mirrored for instant feedback. */
 export const MEMORY_CONTENT_LIMIT = 8000;
@@ -71,19 +71,14 @@ export function parseSupersedes(raw: string, t: Translate): ParsedSupersedes {
 /** The success toast, naming how many earlier memories the save deprecated. */
 export function savedMemoryMessage(
   t: Translate,
+  tp: TranslatePlural,
   memoryId: number,
   deprecatedCount: number,
 ): string {
   if (deprecatedCount === 0) {
     return t("memory.writeDialog.savedToast", { id: memoryId });
   }
-  if (deprecatedCount === 1) {
-    return t("memory.writeDialog.savedToastWithDeprecatedOne", { id: memoryId });
-  }
-  return t("memory.writeDialog.savedToastWithDeprecatedOther", {
-    id: memoryId,
-    count: deprecatedCount,
-  });
+  return tp("memory.writeDialog.savedToastWithDeprecated", deprecatedCount, { id: memoryId });
 }
 
 /**

@@ -37,7 +37,10 @@ export interface I18nFormatters {
   readonly formatDateTime: (value: string | Date) => string;
   readonly formatNumber: (value: number) => string;
   readonly formatRelative: (value: string | Date) => string;
+  readonly formatBytes: (value: number) => string;
 }
+
+const BYTE_UNITS = ["KB", "MB", "GB", "TB"] as const;
 
 /** Builds `Intl` formatters once per locale change. */
 export function createFormatters(locale: Locale): I18nFormatters {
@@ -45,6 +48,29 @@ export function createFormatters(locale: Locale): I18nFormatters {
   const dateTime = new Intl.DateTimeFormat(locale, DATE_TIME_OPTIONS);
   const number = new Intl.NumberFormat(locale);
   const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const sizeWhole = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+  const sizeTenths = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+
+  /** Binary sizes: whole bytes, then one decimal below 10 of a unit. */
+  const formatBytes = (value: number): string => {
+    if (!Number.isFinite(value) || value < 0) {
+      return "—";
+    }
+    if (value < 1024) {
+      return `${number.format(value)} B`;
+    }
+    let size = value;
+    let index = -1;
+    while (size >= 1024 && index < BYTE_UNITS.length - 1) {
+      size /= 1024;
+      index += 1;
+    }
+    const formatted = size >= 10 ? sizeWhole.format(size) : sizeTenths.format(size);
+    return `${formatted} ${BYTE_UNITS[index]}`;
+  };
 
   const formatRelative = (value: string | Date): string => {
     const parsed = toDate(value);
@@ -71,5 +97,6 @@ export function createFormatters(locale: Locale): I18nFormatters {
     },
     formatNumber: (value) => number.format(value),
     formatRelative,
+    formatBytes,
   };
 }

@@ -48,40 +48,22 @@ function BatchMoveSummary({
   readonly result: BatchMoveResult;
   readonly onClose: () => void;
 }) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp } = useI18n();
   return (
     <>
       <div className="library-batch__summary" role="status">
         <p>
-          {t(
-            result.movedIds.length === 1
-              ? "library.batch.movedSummaryOne"
-              : "library.batch.movedSummaryOther",
-            {
-              count: formatNumber(result.movedIds.length),
-              folder: result.targetFolder,
-            },
-          )}
+          {tp("library.batch.movedSummary", result.movedIds.length, { folder: result.targetFolder })}
         </p>
         {result.skipped > 0 ? (
           <p className="library-batch__note">
-            {t(
-              result.skipped === 1
-                ? "library.batch.skippedSummaryOne"
-                : "library.batch.skippedSummaryOther",
-              { count: formatNumber(result.skipped) },
-            )}
+            {tp("library.batch.skippedSummary", result.skipped)}
           </p>
         ) : null}
         {result.failures.length > 0 ? (
           <>
             <p className="library-batch__failures-title">
-              {t(
-                result.failures.length === 1
-                  ? "library.batch.failuresSummaryOne"
-                  : "library.batch.failuresSummaryOther",
-                { count: formatNumber(result.failures.length) },
-              )}
+              {tp("library.batch.failuresSummary", result.failures.length)}
             </p>
             <ul className="library-batch__failures">
               {result.failures.map((failure) => (
@@ -118,7 +100,7 @@ export function BatchMoveDialog({
   onClose,
   onFinished,
 }: BatchMoveDialogProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, tp } = useI18n();
   const baseId = useId();
   const folderId = `${baseId}-destination-folder`;
   const [targetFolder, setTargetFolder] = useState(() =>
@@ -131,10 +113,7 @@ export function BatchMoveDialog({
 
   const normalizedFolder = normalizeArchivePath(targetFolder);
   const fileCount = files.length;
-  const submitLabel = t(
-    fileCount === 1 ? "library.batch.submitOne" : "library.batch.submitOther",
-    { count: formatNumber(fileCount) },
-  );
+  const submitLabel = tp("library.batch.submit", fileCount);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -184,10 +163,7 @@ export function BatchMoveDialog({
   return (
     <LibraryDialog
       eyebrow={t("library.batch.eyebrow")}
-      title={t(
-        fileCount === 1 ? "library.batch.titleOne" : "library.batch.titleOther",
-        { count: formatNumber(fileCount) },
-      )}
+      title={tp("library.batch.title", fileCount)}
       description={t("library.batch.description")}
       onClose={onClose}
       dismissible={!pending}

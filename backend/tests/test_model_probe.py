@@ -1,7 +1,9 @@
 """Offline tests for the chat endpoint connection probe.
 
-Every provider call goes through ``httpx.MockTransport`` or a deterministic
-stub client. No test opens a socket, touches a database, or reads a real key.
+Every provider call goes through ``httpx.MockTransport`` (Anthropic),
+``httpx2.MockTransport`` behind the official ``openai`` SDK (DeepSeek and
+OpenAI-compatible endpoints), or a deterministic stub client. No test opens a
+socket, touches a database, or reads a real key.
 """
 
 import asyncio
@@ -11,29 +13,29 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 
-from app.infrastructure.ai import anthropic_client, deepseek_client
+from app.infrastructure.ai import deepseek_client
 from app.infrastructure.ai.probe import ProbeOutcome, ProviderProbe
 from app.infrastructure.ai.provider_factory import ProviderFactory
 from app.infrastructure.config.settings import Settings
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
 from app.module.knowledge.protocol.text_generator_protocol import AiCompletion
+from tests.anthropic_transport import install_anthropic_transport
+from tests.openai_transport import install_openai_transport
 
 
 def _install_transport(
     monkeypatch: pytest.MonkeyPatch,
     module: Any,
-    handler: Callable[[httpx.Request], httpx.Response],
+    handler: Callable[[Any], Any],
 ) -> None:
-    """Route one client module's per-call AsyncClient through MockTransport."""
-    real_client = httpx.AsyncClient
-
-    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        del args
-        return real_client(transport=httpx.MockTransport(handler), **kwargs)
-
-    monkeypatch.setattr(module.httpx, "AsyncClient", factory)
+    """Route one client module's SDK requests through a MockTransport."""
+    if module is deepseek_client:
+        install_openai_transport(monkeypatch, handler)
+        return
+    install_anthropic_transport(monkeypatch, handler)
 
 
 def _config(
@@ -60,7 +62,7 @@ def _config(
     )
 
 
-def _request_json(request: httpx.Request) -> dict[str, Any]:
+def _request_json(request: httpx.Request | httpx2.Request) -> dict[str, Any]:
     parsed = json.loads(request.content)
     assert isinstance(parsed, dict)
     return parsed
@@ -125,7 +127,7 @@ def test_probe_success_uses_the_candidate_anthropic_model_and_effort(
             },
         )
 
-    _install_transport(monkeypatch, anthropic_client, handler)
+    install_anthropic_transport(monkeypatch, handler)
     factory = ProviderFactory(
         Settings(anthropic_api_key="sk-ant-probe-1234", anthropic_timeout_seconds=5.0)
     )
@@ -164,11 +166,11 @@ def test_probe_success_uses_the_candidate_anthropic_model_and_effort(
 def test_probe_success_sends_deepseek_effort_without_the_legacy_thinking_field(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    calls: list[httpx.Request] = []
+    calls: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         calls.append(request)
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "model": "deepseek-reasoner",
@@ -221,11 +223,11 @@ def test_probe_success_sends_deepseek_effort_without_the_legacy_thinking_field(
 def test_probe_without_effort_keeps_the_deepseek_thinking_switch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    calls: list[httpx.Request] = []
+    calls: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         calls.append(request)
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "model": "deepseek-flash",
@@ -261,9 +263,9 @@ def test_probe_without_effort_keeps_the_deepseek_thinking_switch(
 def test_probe_maps_a_provider_error_to_a_safe_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         del request
-        return httpx.Response(
+        return httpx2.Response(
             401,
             json={
                 "error": {
@@ -406,12 +408,12 @@ def test_probe_retries_without_a_rejected_reasoning_effort(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A model that rejects reasoning_effort still passes the probe without it."""
-    calls: list[httpx.Request] = []
+    calls: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         calls.append(request)
         if "reasoning_effort" in _request_json(request):
-            return httpx.Response(
+            return httpx2.Response(
                 400,
                 json={
                     "error": {
@@ -421,7 +423,7 @@ def test_probe_retries_without_a_rejected_reasoning_effort(
                     }
                 },
             )
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "model": "gpt-4.1-mini",
@@ -464,11 +466,11 @@ def test_probe_retries_without_a_rejected_reasoning_effort(
 
 
 def test_an_unrelated_400_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[httpx.Request] = []
+    calls: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         calls.append(request)
-        return httpx.Response(400, json={"error": {"message": "model not found"}})
+        return httpx2.Response(400, json={"error": {"message": "model not found"}})
 
     _install_transport(monkeypatch, deepseek_client, handler)
     deepseek_client._EFFORT_UNSUPPORTED.clear()

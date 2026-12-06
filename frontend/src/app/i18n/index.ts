@@ -32,8 +32,11 @@ export {
   getActiveLocale,
   setActiveLocale,
   translate,
+  translatePlural,
   type InterpolationVars,
+  type PluralKey,
   type Translate,
+  type TranslatePlural,
 } from "./translate";
 export {
   errorCodeKey,

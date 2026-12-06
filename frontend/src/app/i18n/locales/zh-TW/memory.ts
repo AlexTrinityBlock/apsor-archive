@@ -87,7 +87,7 @@ export const memory = {
     saveFailed: "無法儲存記憶。{detail}",
     savedToast: "記憶 {id} 已儲存。",
     savedToastWithDeprecatedOne:
-      "記憶 {id} 已儲存；1 則較早的記憶現已淘汰。",
+      "記憶 {id} 已儲存；{count} 則較早的記憶現已淘汰。",
     savedToastWithDeprecatedOther:
       "記憶 {id} 已儲存；{count} 則較早的記憶現已淘汰。",
     openSaved: "開啟記憶",
@@ -112,7 +112,7 @@ export const memory = {
       noDeprecated:
         "這次儲存沒有淘汰任何較早的記憶。新紀錄為有效狀態。",
       deprecatedOne:
-        "1 則較早的記憶已標記為淘汰。紀錄仍可閱讀，並保留在取代鏈中。",
+        "已將 {count} 則較早的記憶標記為淘汰。紀錄仍可閱讀，並保留在取代鏈中。",
       deprecatedOther:
         "已將 {count} 則較早的記憶標記為淘汰。紀錄仍可閱讀，並保留在取代鏈中。",
       autoSummary: "自動建立的摘要",

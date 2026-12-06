@@ -56,8 +56,10 @@ free-text note that is never sent to a provider. Every account assigned to the
 endpoint uses its model and effort; an account never overrides them. An empty
 effort omits the field, which on a `deepseek` endpoint sends
 `thinking: {type: disabled}`. `verified_at` (nullable) records when the endpoint
-last passed its connection test. The Anthropic adapter speaks the native
-Messages API; DeepSeek and OpenAI-compatible rows use chat completions.
+last passed its connection test. The Anthropic adapter calls the native
+Messages API through the official `anthropic` Python SDK (`AsyncAnthropic`,
+SDK retries off so the backup endpoint takes over at once); DeepSeek and
+OpenAI-compatible rows use chat completions.
 An endpoint row owns the Fernet-encrypted key. When the row has no key, the
 provider-scoped environment key (`APSOR_DEEPSEEK_API_KEY`, or
 `ANTHROPIC_API_KEY` / `APSOR_ANTHROPIC_API_KEY`) enriches that row only; a
@@ -137,7 +139,11 @@ never on a context-window or output-limit error. An unusable primary with a
 usable backup is served by the backup alone. Non-streaming calls also have a
 total deadline of five times the provider timeout, and a stream that sends only
 keep-alives or pings for longer than the provider timeout fails
-(`app/infrastructure/ai/http_deadline.py`). An inherited auxiliary slot runs
+(`app/infrastructure/ai/http_deadline.py`). DeepSeek and OpenAI-compatible
+calls (chat, vision, embeddings) go through the official `openai` SDK
+(`app/infrastructure/ai/openai_sdk.py`) with `max_retries=0`; the SDK's
+`APITimeoutError`, `APIConnectionError`, and `APIStatusError` are the
+timeout, transport, and non-2xx triggers above. An inherited auxiliary slot runs
 with the primary endpoint's effort; to run background work at a lower effort,
 create a second endpoint with that effort and assign it as the auxiliary. A new
 account is assigned the lowest active non-`none` chat endpoint as its primary at
@@ -295,7 +301,8 @@ history.
 It must be readable by container uid `10001`. The bucket (`apsor-archive` in the
 deployment) is private: no presigned URLs, no public access, and no lifecycle
 expiry on `files/`. `data/.secret_key` remains local and must be backed up with
-the database.
+the database (with a passphrase in `APSOR_SECRET_KEY`, back up the passphrase
+and the salt file, `data/.secret_key_salt`).
 
 Move local bytes to R2 with `backend/script/migrate_storage_to_r2.py` while the
 API and worker are stopped:
@@ -1739,8 +1746,8 @@ Host commands in `app/root_cli.py` (run inside the API container):
   generated password is printed once on stdout and forces a change; a password
   read from stdin must pass the login policy and is not forced. Exits 1 when no
   root exists. Status text goes to stderr and the audit log line never contains
-  the password. The login throttle is process-local, so the command cannot
-  clear it in a running API.
+  the password. The command does not clear the login throttle; its window
+  (per client address and username, in Valkey) expires on its own.
 
 All three use an ordinary `apsor_app` public session: auth tables are outside
 row-level security, so no owner or maintenance session is needed.

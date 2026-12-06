@@ -109,11 +109,18 @@
   exception to "no per-user provider keys": the keys belong to services the
   account itself chose, are never shared with other accounts, and are never
   used for the archive's own models. The archive never installs or runs MCP
-  packages; only remote Streamable HTTP servers are accepted. Outbound
+  packages; only remote Streamable HTTP servers are accepted. The protocol
+  itself (version negotiation, sessions, JSON-RPC, SSE) is the official MCP
+  Python SDK (`mcp`), pinned and hash-locked so it appears in the SBOM and in
+  dependency audits; the archive supplies only the HTTP client the SDK runs
+  on, and that client enforces the rules that follow. Outbound
   connections are checked at DNS time and pinned: loopback, private,
   link-local, carrier-grade NAT, metadata, and IPv4-mapped, NAT64, or 6to4
-  forms of them are refused, TLS still verifies the host name, redirects are
-  never followed, and `HTTP(S)_PROXY` variables are ignored. Root may allow
+  forms of them are refused, TLS still verifies the host name, requests go
+  only to the saved URL, redirects are never followed (not even the
+  same-origin ones the SDK would accept), replies are cut off past 4 MiB, the
+  server-initiated GET stream is never opened, and `HTTP(S)_PROXY` variables
+  are ignored. Root may allow
   named home-network hosts or private networks in the global `mcp_lan_host`
   table (read by every account, written only by root); loopback, link-local,
   and metadata addresses stay blocked even then. Tool definitions are hashed,
@@ -135,9 +142,116 @@
   rotate credentials after exposure. A future hardening step is a dedicated
   non-superuser runtime login plus a separate maintenance credential.
 - The production Compose file publishes no host port; Cloudflare Tunnel reaches
-  Caddy, and Caddy reaches the API. Login throttling is in-memory and therefore
-  single-process; run one API process, or move the throttle to Valkey before
-  scaling out.
+  Caddy, and Caddy reaches the API.
+- **Sign-in throttle.** Password attempts are counted with the `limits`
+  library's moving window (`MovingWindowRateLimiter`) in Valkey, so every API
+  process shares one count and each key expires on its own. Each attempt is
+  counted atomically (`hit`) before the account lookup and the Argon2 check, so
+  concurrent requests cannot verify more passwords than the limit allows. The
+  window is per client address and username: after `APSOR_LOGIN_ATTEMPT_LIMIT`
+  attempts (default 10) within `APSOR_LOGIN_WINDOW_MINUTES` (default 5), further
+  attempts answer `429 login_throttled` until the window moves on, and a
+  correct password clears it. An IPv4 address (including an IPv4-mapped IPv6
+  address) is one window; an IPv6 address is widened to its /64, the block one
+  subscriber usually receives, so rotating addresses inside it gains nothing.
+  Stopping an impersonation and confirming a storage cleanup use their own
+  buckets with the same limit. If Valkey cannot be reached, the throttle falls
+  back to an in-process memory window, as the cache does: Valkey is disposable,
+  so its outage neither locks every account out (fail closed) nor stops
+  throttling (fail open). After a failure it leaves Valkey alone for 15 seconds
+  (each Valkey call waits at most 0.5 seconds), and it logs each outage and
+  each recovery once. Attempts counted in memory during an outage are not
+  copied to Valkey when it returns, so each outage can grant up to one extra
+  window of attempts per address and username. Valkey runs with
+  `allkeys-lru`, so under memory pressure
+  it may evict a throttle key before its window ends; the keys are tiny next to
+  the 256 MB cap, but treat the throttle as a brake, not a guarantee. There is
+  deliberately no username-only limit: a counter that ignores the address lets
+  anyone lock any account, root included, which is the denial of service the
+  per-address key prevents. Distributed guessing is bounded instead by the
+  per-address windows (every 10 guesses per 5 minutes need another IPv4
+  address or another IPv6 /64), the 10-character password minimum, and
+  Argon2's cost; add a Cloudflare rate-limiting rule in front of the tunnel if
+  you need more. [Deployment](deployment.md) shows how to lift a lock early.
+- **Unknown usernames cost the same as wrong passwords.** Sign-in runs one
+  Argon2 verify on every attempt: against the account's hash, or for an unknown
+  username against a fixed dummy hash built once with the same parameters. Both
+  answer `401 invalid_credentials`, so neither the response nor its timing
+  reveals which usernames exist.
+- **Bursts of sign-ins.** Every Argon2 hash and verify runs on a dedicated
+  pool of two threads (about 64 MiB each), which bounds Argon2's memory and
+  keeps it off the shared executor other work uses. The pool alone does not
+  bound the queue in front of it, and each waiting sign-in holds a database
+  connection, so two further limits keep a burst from stalling the API:
+  - A per-address window across all usernames, three times the per-username
+    limit (30 attempts per 5 minutes by default), checked first. One address
+    cannot keep the queue full by rotating made-up usernames. It pauses
+    sign-ins from that address only, never locks an account, and a correct
+    password does not clear it. If `FORWARDED_ALLOW_IPS` does not cover
+    Caddy's address, every visitor shares Caddy's address and this window
+    becomes one global cap of 30 sign-ins per 5 minutes; see the client
+    address notes below.
+  - When 8 password checks are already queued or running, sign-in, password
+    change, impersonation stop, and the root-password confirmations answer
+    `429 login_throttled` at once instead of waiting. A cheap check of the
+    queue comes before any window is touched, so a request refused for depth
+    usually costs the address nothing (one that passes the cheap check and is
+    refused by the pool's own check has already spent its windows). Password change also has its own window per
+    address and account (the per-username limit), cleared by a correct
+    current password.
+
+  Only this work still queues without being refused: root's host commands
+  (`init-root`, `reset-root-password`), startup (the dummy hash and the
+  first-run root account), root's account create and password reset, and the
+  new password's hash once a password change has verified the current one.
+  None of it is reachable by an anonymous visitor, except the first-run
+  `/auth/setup` form, which answers only while no account exists; create root
+  before exposing the instance. A burst spread over many
+  addresses can still reach the queue cap and turn sign-ins away for a
+  moment, but it does not stall other requests; add a Cloudflare
+  rate-limiting rule on the sign-in path if that matters.
+- **The client address comes only from trusted hops.** The throttle keys on
+  the address uvicorn reports, which must be the visitor, not Caddy, and must
+  not be something the visitor wrote. Behind the tunnel the chain is
+  Cloudflare → `cloudflared` → Caddy → uvicorn:
+  1. Cloudflare sets `CF-Connecting-IP` to the address that connected to its
+     edge. Cloudflare recommends it over `X-Forwarded-For`, which it only
+     appends to, so its left part is whatever the client sent.
+  2. Caddy publishes no port in this stack, so only `cloudflared` and sibling
+     containers reach it. It trusts those peers
+     (`APSOR_CADDY_TRUSTED_PROXIES=private_ranges`) and reads the visitor
+     address from `CF-Connecting-IP` alone (`client_ip_headers`).
+  3. Caddy replaces `X-Forwarded-For` with that one address
+     (`header_up X-Forwarded-For {client_ip}`) instead of extending it, and
+     drops `CF-Connecting-IP` (`header_up -CF-Connecting-IP`), which the api
+     never reads.
+  4. Uvicorn's `ProxyHeadersMiddleware` honors `X-Forwarded-For` only from a
+     peer listed in `FORWARDED_ALLOW_IPS`. The api publishes no port, so only
+     Compose-network containers reach it; the list is the private address
+     ranges because Caddy's container address is assigned at start. Never set
+     it to `*`.
+
+  In the home-network install (`docker-compose.local.yml`) browsers reach
+  Caddy directly on port 8080 from private addresses, so Caddy trusts only its
+  own loopback (`127.0.0.1/32 ::1/128`): it ignores every forwarding header and
+  uses the connection's address. A header a client sends therefore never
+  becomes its address: Caddy either takes the value from Cloudflare or from the
+  TCP connection, and always overwrites what reaches uvicorn. A process on the
+  Compose network can still claim any address to the api; that network is
+  inside the trusted host boundary below. Running the API without Compose
+  keeps uvicorn's default, which trusts only loopback.
+
+  Consequences of trusting these hops:
+  - Caddy's access log (`access.log` in the `caddy-logs` volume, rolled at
+    100 MiB, five files, kept seven days) and uvicorn's access log now record
+    each visitor's real address rather than the tunnel's. Treat them as
+    personal data and keep the retention short.
+  - Uvicorn also honors `X-Forwarded-Proto` from the same peers, so a request
+    that reached Cloudflare over HTTPS reports `https` to the app.
+  - `FORWARDED_ALLOW_IPS` assumes Docker hands out RFC 1918 networks, its
+    default. If the daemon's `default-address-pools` uses other ranges, the api
+    no longer trusts Caddy and every visitor shares Caddy's address again; add
+    that pool to `FORWARDED_ALLOW_IPS` in `docker-compose.yml`.
 - Paths reject traversal segments, backslashes, control characters, and
   over-long values. Uploads are capped at 10 MB and restricted to an extension
   allowlist.
@@ -212,3 +326,90 @@
   variables. Buckets are private, with no presigned or public URLs.
 - AI calls happen for summaries and agent turns. If the provider fails, the API
   returns a stable error instead of inventing an answer.
+
+## Provider-key encryption
+
+Provider and endpoint keys and MCP header values are stored as Fernet tokens
+(PyCA `cryptography`). The master key comes from one of three sources:
+
+- **Generated key file (default).** With `APSOR_SECRET_KEY` unset, the first
+  start writes a random Fernet key to `data/.secret_key` (`/data/.secret_key`
+  in Docker, mode `0600`) and every later start reads it.
+- **Fernet key.** A valid Fernet key in `APSOR_SECRET_KEY` (32 url-safe base64
+  bytes) is used as is, with no derivation.
+- **Passphrase.** Any other `APSOR_SECRET_KEY` value is stretched with
+  `cryptography`'s Argon2id, as its Fernet guide prescribes for passwords
+  ([Using passwords with Fernet](https://cryptography.io/en/latest/fernet/#using-passwords-with-fernet)):
+  a 32-byte output, 3 passes and 64 MiB of memory (the RFC 9106 values that
+  page gives for memory-constrained applications), 4 lanes, and a 16-byte
+  random salt (the [Argon2id reference](https://cryptography.io/en/latest/hazmat/primitives/key-derivation-functions/#argon2id)
+  asks for a random salt of 16 bytes or more). The first start writes the salt,
+  base64 encoded, to `data/.secret_key_salt` (mode `0600`); the API and the
+  worker share it, and every start derives the same key from the same
+  passphrase and salt.
+
+What to back up: PostgreSQL holds only ciphertexts. Keep `data/.secret_key`
+for the default path, or the passphrase together with
+`data/.secret_key_salt` for the passphrase path, in the same backup set but
+stored apart from the database dump. The salt is not secret, but without it
+the passphrase cannot rebuild the key. A start with a missing salt file writes
+a new one and logs a warning, then counts the stored secrets before changing
+any. If at least one secret is stored and none of them decrypts under any key,
+the salt is lost: the start removes the salt file it just wrote and stops with
+an error that names the passphrase and the salt file. Because the new salt is
+removed, every restart (Compose restarts the services) stops the same way
+until the original `data/.secret_key_salt` is restored, the passphrase is
+corrected, or the stored keys are cleared (see "If the salt is lost for good"
+below). The API and the worker take this decision one at a time, so neither
+keeps running on a salt the other removed. If some secrets decrypt and others
+do not (for example rows saved under an earlier `APSOR_SECRET_KEY`), the start
+continues: the legacy rows are rotated, the others are left untouched, and only
+their count is logged at ERROR; re-enter those keys.
+
+Earlier releases turned a passphrase into the key with a single unsalted
+SHA-256. On the passphrase path that legacy key stays in a `MultiFernet` as a
+decrypt-only fallback, so old ciphertexts and restored older backups still
+decrypt. Every API and worker start then rewrites each ciphertext that does
+not use the Argon2id key with `MultiFernet.rotate`: the four provider tables
+in a root `system_session`, and `mcp_server` rows in each owner's own
+`user_session` after a `maintenance_session` lists only the owner ids. Each
+update is a compare-and-set on the old ciphertext, so a concurrent change is
+never overwritten, and only counts are logged. Rows already on the Argon2id
+key are left alone, so the rotation happens once per row. The Fernet-key and
+key-file paths have no legacy key and never rotate.
+
+Rotation is one-way: to roll back to an earlier release, restore the database
+dump taken before the upgrade or re-enter the provider keys. Database dumps
+taken before the upgrade still hold the legacy unsalted ciphertexts; retire
+them once the upgrade is settled, or change the passphrase (clearing and
+re-entering the keys as below) if it may have leaked.
+
+### If the salt is lost for good
+
+The salt stop holds back the whole archive, not only the AI features. When the
+original `data/.secret_key_salt` cannot be restored, abandon the stored keys
+instead: they cannot be decrypted without it. The same steps apply when you
+change the passphrase on purpose, since a new passphrase cannot decrypt the old
+keys either.
+
+1. Stop the services that use the key, leaving the database running:
+   `docker compose stop api worker`.
+2. Clear every stored key as the database owner login (`apsor` in the
+   shipped Compose file). It is a superuser (or has BYPASSRLS), which these
+   FORCE ROW LEVEL SECURITY tables require; ownership alone would update
+   nothing:
+
+   ```bash
+   docker compose exec -T db psql -U apsor -d apsor_archive <<'SQL'
+   UPDATE chat_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE embedding_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_search_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_fetch_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE mcp_server SET headers_encrypted = NULL, key_hint = NULL;
+   SQL
+   ```
+
+3. Start normally (`docker compose up -d`). With no stored keys left, the start
+   writes a new salt and continues.
+4. Root re-enters the provider and endpoint keys in Settings, and each account
+   re-enters the headers of its MCP servers.

@@ -7,7 +7,6 @@ import { useToast } from "../../component/Toast";
 import { useDeleteTrashEntryForever } from "../../generated-apis-types/trash/trash";
 import type { TrashEntrySchema } from "../../generated-apis-types/schemas";
 import { useApiErrorMessage, useI18n } from "../../i18n";
-import { formatBytes } from "../../../lib/format";
 import { invalidateArchiveViews, invalidateTrash } from "../hook/useTrashRestore";
 
 /**
@@ -24,7 +23,7 @@ export function DeleteForeverDialog({
   readonly onClose: () => void;
   readonly onDeleted: () => void;
 }) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatBytes, tp } = useI18n();
   const errorMessage = useApiErrorMessage();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -40,9 +39,7 @@ export function DeleteForeverDialog({
   });
   const pending = mutation.isPending;
   const size = formatBytes(entry.size_bytes);
-  const files = t(entry.file_count === 1 ? "trash.row.filesOne" : "trash.row.filesOther", {
-    count: formatNumber(entry.file_count),
-  });
+  const files = tp("trash.row.files", entry.file_count);
 
   return (
     <ConfirmDialog

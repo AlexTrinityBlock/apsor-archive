@@ -257,7 +257,7 @@ export const settings = {
     errors: {
       required: "提示词不能为空。",
       maxLength: "提示词最多只能有 {max} 个字符。",
-      missingKeys: "提示词缺少必需的 JSON 键：{keys}。",
+      missingKeysOther: "提示词缺少必需的 JSON 键：{keys}。",
       missingKeysOne: "提示词缺少必需的 JSON 键：{keys}。",
     },
   },

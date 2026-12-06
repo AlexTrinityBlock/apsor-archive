@@ -35,12 +35,11 @@ function baseName(path: string): string {
 }
 
 function ItemLine({ item }: { readonly item: TrashStepItem }) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp } = useI18n();
   const folder = item.kind === "folder";
   let files: string | null = null;
   if (item.fileCount !== null) {
-    const key = item.fileCount === 1 ? "trash.row.filesOne" : "trash.row.filesOther";
-    files = t(key, { count: formatNumber(item.fileCount) });
+    files = tp("trash.row.files", item.fileCount);
   }
   return (
     <li className="chat-trash-step__item">
@@ -62,15 +61,10 @@ function ItemLine({ item }: { readonly item: TrashStepItem }) {
 
 /** "48 files and 6 folders are in the paper basket now." after a folder delete. */
 function BasketCounts({ content }: { readonly content: TrashStepContent }) {
-  const { t, formatNumber } = useI18n();
-  const files = t(content.deletedFiles === 1 ? "trash.row.filesOne" : "trash.row.filesOther", {
-    count: formatNumber(content.deletedFiles),
-  });
+  const { t, tp } = useI18n();
+  const files = tp("trash.row.files", content.deletedFiles);
   if (content.deletedFolders > 0) {
-    const folders = t(
-      content.deletedFolders === 1 ? "trash.row.foldersOne" : "trash.row.foldersOther",
-      { count: formatNumber(content.deletedFolders) },
-    );
+    const folders = tp("trash.row.folders", content.deletedFolders);
     return (
       <p className="chat-trash-step__line">
         {t("chat.trashStep.inBasketFilesFolders", { files, folders })}

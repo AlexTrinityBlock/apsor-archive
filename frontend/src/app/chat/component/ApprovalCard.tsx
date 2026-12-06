@@ -90,7 +90,7 @@ function ApprovalDetails({
   readonly preview: ApprovalPreview;
   readonly deprecating: boolean;
 }) {
-  const { t, formatDateTime, formatRelative, formatNumber } = useI18n();
+  const { t, formatDateTime, formatRelative, tp } = useI18n();
   const targets =
     preview.supersedes.length > 0
       ? preview.supersedes.map((id) => `#${id}`).join(", ")
@@ -142,12 +142,7 @@ function ApprovalDetails({
         preview.contentChars !== null &&
         preview.contentChars > 0 ? (
           <p className="chat-approval__count">
-            {t(
-              preview.contentChars === 1
-                ? "chat.approval.charactersStoredOne"
-                : "chat.approval.charactersStoredOther",
-              { count: formatNumber(preview.contentChars) },
-            )}
+            {tp("chat.approval.charactersStored", preview.contentChars)}
           </p>
         ) : null}
       </div>

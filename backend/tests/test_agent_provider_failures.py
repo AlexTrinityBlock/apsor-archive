@@ -10,6 +10,8 @@ from collections import deque
 from collections.abc import Sequence
 from typing import Any
 
+import anthropic
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -196,16 +198,20 @@ def _deepseek_error(
 
 
 def _anthropic_error(status: int, error_type: str, message: str) -> AiProviderError:
-    return anthropic_client_module._http_error(
+    """Map an SDK ``APIStatusError`` the way the Anthropic adapter does."""
+    body = {"type": "error", "error": {"type": error_type, "message": message}}
+    response = httpx2.Response(
+        status,
+        headers={"request-id": "req-a"},
+        json=body,
+        request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"),
+    )
+    return anthropic_client_module._status_error(
+        anthropic.APIStatusError(message, response=response, body=body),
         operation="chat",
         call_id="c1",
         model="claude-haiku-5-5",
         stream=False,
-        status_code=status,
-        request_id="req-a",
-        body=json.dumps(
-            {"type": "error", "error": {"type": error_type, "message": message}}
-        ).encode(),
         started=time.monotonic(),
     )
 

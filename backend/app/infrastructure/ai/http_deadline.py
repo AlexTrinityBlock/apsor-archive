@@ -16,7 +16,7 @@ that gap:
 * a stream fails once no content event arrived for ``timeout_seconds``, even
   while keep-alives continue (:class:`StreamIdleWatch`).
 
-Both raise ``httpx.ReadTimeout`` so the clients classify them exactly like an
+httpx clients raise ``httpx.ReadTimeout`` (Anthropic: ``TimeoutError``) and classify them like an
 ordinary read timeout.
 """
 

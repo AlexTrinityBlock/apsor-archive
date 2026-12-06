@@ -199,7 +199,7 @@
 
 - **内置的小型模型（默认）。** `docker-compose.yml` 会运行 `blink-multilingual-64M`（256 维，静态词元嵌入模型），
   作为 Compose 网络上兼容 OpenAI 的 `embedding` 服务；不需要密钥，也不需要外部服务。可选的
-  `docker-compose.embedding-a8m.yml` 覆盖文件会换成更强的 `bekko-embedding-v1-a8m`（384 维，用 OpenVINO 在 CPU 上运行）；
+  `docker-compose.embedding-a8m.yml` 覆盖文件会换成更强的 `bekko-embedding-v1-a8m`（384 维，用 sentence-transformers 搭配 OpenVINO 在 CPU 上运行，使用模型完整的 8192 词元长度）；
   见[配置](./configuration.md)。
 - **外部的 OpenAI 兼容嵌入 API**，例如 `text-embedding-3-small`（1,536 维），在设置 -> 供应商注册表 -> 嵌入中配置，
   或写在 `.secrets/openai.env`，并用 `docker-compose.embedding-external.yml` 关闭本地服务。

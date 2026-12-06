@@ -8,7 +8,6 @@ import { useToast } from "../../component/Toast";
 import { emptyTrash, getTrashTotals } from "../../generated-apis-types/trash/trash";
 import type { TrashTotalsSchema } from "../../generated-apis-types/schemas";
 import { useApiErrorMessage, useI18n } from "../../i18n";
-import { formatBytes } from "../../../lib/format";
 import { ApiError } from "../../../apis/fetch-client";
 import { invalidateArchiveViews, invalidateTrash } from "../hook/useTrashRestore";
 
@@ -26,7 +25,7 @@ export function EmptyBasketDialog({
   readonly onClose: () => void;
   readonly onEmptied: () => void;
 }) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, formatBytes, tp } = useI18n();
   const errorMessage = useApiErrorMessage();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -98,8 +97,7 @@ export function EmptyBasketDialog({
   const count = totals ? formatNumber(totals.entries) : "";
   let files = "";
   if (totals) {
-    const key = totals.files === 1 ? "trash.row.filesOne" : "trash.row.filesOther";
-    files = t(key, { count: formatNumber(totals.files) });
+    files = tp("trash.row.files", totals.files);
   }
 
   return (

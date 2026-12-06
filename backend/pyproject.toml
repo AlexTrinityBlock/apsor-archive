@@ -14,12 +14,25 @@ requires-python = ">=3.13"
 dependencies = [
     "aio-pika>=9.5.0",
     "alembic>=1.16.0",
+    "anthropic>=2.17.0",
     "argon2-cffi>=25.1.0",
     "boto3>=1.43.118",
+    "charset-normalizer>=3.5.2",
     "cryptography>=50.0.2",
     "defusedxml>=0.7.1",
     "fastapi>=0.121.0",
+    "httpcore2>=2.13.1",
     "httpx>=0.28.1",
+    # The official anthropic, openai and MCP SDKs' transport. Adapters import
+    # it for the Anthropic auth hook, to classify transport errors, and for the
+    # MCP client's network guard, and tests mock it, so it is a direct
+    # dependency. Starlette's TestClient also prefers it over plain httpx,
+    # which the test configuration requires.
+    "httpx2>=2.13.1",
+    # Official MCP Python SDK: the MCP Library's protocol client.
+    "limits>=5",
+    "mcp>=2.3.0",
+    "openai>=3.65.0",
     "openpyxl>=3.1.5",
     "pgvector==0.5.1",
     "pillow>=13.0.0",
@@ -30,6 +43,7 @@ dependencies = [
     "pypdfium2>=5.14.0",
     "python-calamine>=0.9.1",
     "python-docx>=1.2.0",
+    "python-dotenv>=1.2.4",
     "python-multipart>=0.0.20",
     "python-pptx>=1.0.2",
     "redis>=6.4.0",
@@ -52,9 +66,6 @@ packages = ["app"]
 [dependency-groups]
 dev = [
     "bandit[toml]>=1.8.6",
-    # Starlette's TestClient prefers httpx2 and warns on plain httpx, which the
-    # test configuration turns into an error.
-    "httpx2>=2.13.1",
     "import-linter>=2.17",
     "mypy>=1.18.0",
     "pip-audit>=2.9.0",

@@ -87,6 +87,7 @@ from app.module.knowledge.domain.spreadsheet_domain import (
     SPREADSHEET_EXTENSIONS,
     SPREADSHEET_MAX_TEXT_CHARS,
 )
+from app.module.knowledge.domain.text_decode_domain import decode_text_bytes
 from app.module.knowledge.domain.thumbnail_domain import (
     GENERATOR_VERSION as THUMBNAIL_GENERATOR_VERSION,
 )
@@ -774,14 +775,11 @@ class FileService:
 
     @staticmethod
     def _decode_text(data: bytes) -> str:
-        if b"\x00" in data[:8192]:
+        """Decode a text original (``text_decode_domain``); binary bytes are refused."""
+        text = decode_text_bytes(data)
+        if text is None:
             raise EmptyContentError()
-        for encoding in ("utf-8", "utf-8-sig", "big5"):
-            try:
-                return data.decode(encoding)
-            except UnicodeDecodeError:
-                continue
-        return data.decode("latin-1")
+        return text
 
     @staticmethod
     def _heuristic_analysis(

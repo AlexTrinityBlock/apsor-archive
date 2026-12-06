@@ -41,7 +41,14 @@
 普通用户永远不会收到提供商机密或全局运行时设置。API 从不返回明文密钥：
 浏览器只会收到诸如 `...14f8` 的提示。`APSOR_SECRET_KEY` 提供 Fernet 主密钥。
 如果未设置，会在 `data/.secret_key`（Docker 中为 `/data/.secret_key`）创建
-权限为 `0600` 的密钥文件，因此加密值能在重启后保留。`APSOR_TAVILY_API_KEY`
+权限为 `0600` 的密钥文件，因此加密值能在重启后保留。`APSOR_SECRET_KEY` 若是
+Fernet 密钥，会原样使用。其他任何值都视为口令，用 PyCA `cryptography` 的
+Argon2id（64 MiB、3 次迭代、4 条 lane）加上随机 16 字节 salt 进行延展；salt
+由第一次启动写入 `data/.secret_key_salt`（权限 `0600`）。相同的口令与 salt
+文件总是得到相同的密钥，因此部署可以正常重启；请把 salt 文件与口令一起保存，
+丢失 salt 文件会让已存储的密钥无法读取。较早的版本以单次、无 salt 的
+SHA-256 推导口令密钥。这些密文仍可解密，而每次 API 与 worker 启动都会把剩下的
+密文改用 Argon2id 密钥重新加密。详见[安全](security.md#提供商密钥加密)。`APSOR_TAVILY_API_KEY`
 是两种网页能力可选的环境回退。Exa 密钥可以放在被 gitignore 的
 `.secrets/exa.env` 中，名为 `EXA_API_KEY`（或 `APSOR_EXA_API_KEY`）；加密的
 提供商行仍然优先。聊天所用的同一个 `APSOR_DEEPSEEK_API_KEY` 也是 DeepSeek
@@ -98,20 +105,27 @@
 在 worker 的嵌入补全任务填好之前，无法被搜索到。共有三种设置，第一种不需要你做任何事。
 
 **默认：内置的小型模型。**`docker-compose.yml` 已经运行一个 `embedding` 服务，使用
-[blink-multilingual-64M](https://huggingface.co/blink-ai/blink-multilingual-64M)
+[blink-multilingual-64M](https://huggingface.co/minishlab/blink-multilingual-64M)
 （MIT 许可、256 维，支持中文、英文等多种语言）。它是静态的词元嵌入模型：文本的向量是
-其词元向量的平均值（未知词元会跳过），再做 L2 归一化，与 model2vec 相同。它用 numpy
-以 float16 权重提供服务，占用约 235 MiB 内存（上限 512 MiB），每秒可重新嵌入数千个分块。
+其词元向量的平均值，再做 L2 归一化。镜像完全按照模型卡的写法，用官方
+[model2vec](https://github.com/MinishLab/model2vec) 库运行它（先
+`StaticModel.from_pretrained`，再 `model.encode`），不需要 PyTorch；依赖记录在带哈希值的
+uv lock（`docker/embedding/blink/uv.lock`）中，由 `make audit` 检查。它占用约 550 MiB 内存
+（加载时短暂约 800 MiB；上限 1 GiB），每秒可重新嵌入数千个分块。
 它只在 Compose 网络内响应，不开放任何端口、不需要密钥，镜像构建完成后也不需要联网。
 Compose 会为 API 和 worker 设置 `APSOR_EMBEDDING_PROVIDER=openai`、
 `APSOR_EMBEDDING_BASE_URL=http://embedding:8000/v1`、
 `APSOR_EMBEDDING_MODEL=blink-multilingual-64M` 和 `APSOR_EMBEDDING_DIMENSION=256`。
 无需任何配置：运行 `docker compose up -d --build` 即可。
 
-**更强的本地模型：bekko-embedding-v1-a8m。**如果你能多给约 1 GB 内存，并接受较慢的建立索引速度，
+**更强的本地模型：bekko-embedding-v1-a8m。**如果你能多给约 2.5 GiB 内存，并接受较慢的建立索引速度，
 可以把服务换成
 [bekko-embedding-v1-a8m](https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m)
-（MIT 许可、384 维，用 OpenVINO 在 CPU 上运行）。
+（MIT 许可、384 维）。镜像完全按照模型卡的 CPU 示例运行它：使用官方
+[sentence-transformers](https://www.sbert.net/) 库的 OpenVINO 后端
+（`SentenceTransformer(..., backend="openvino")`，再调用
+`model.encode(..., normalize_embeddings=True)`），搭配仅限 CPU 的 PyTorch；依赖是一份用哈希固定的 uv
+锁定文件（`docker/embedding/a8m/uv.lock`），由 `make audit` 检查。pip-audit 查不到仅限 CPU 的 PyTorch 包，所以 `make audit` 也会检查 PyPI 上相同版本的 torch 与 torchvision。每段文本最多读到模型完整的 8192 个词元。
 
 1. 在 `.env` 的 `COMPOSE_FILE` 中加入这个覆盖文件（原本已在用的文件要保留，用 `:` 分隔）：
 
@@ -120,13 +134,18 @@ Compose 会为 API 和 worker 设置 `APSOR_EMBEDDING_PROVIDER=openai`、
    # 家庭网络：docker-compose.yml:docker-compose.local.yml:docker-compose.embedding-a8m.yml
    ```
 
-2. 运行 `docker compose up -d --build`。第一次构建会下载约 165 MB 的模型文件，
-   从固定版本获取并用 SHA-256 校验。
+2. 运行 `docker compose up -d --build`。第一次构建会下载约 165 MB 的模型文件
+   （从固定版本获取并用 SHA-256 校验）以及 Python 包（包括 PyTorch）；镜像约 2.6 GB。
 3. 如果 **设置 → 供应商注册表 → 嵌入** 中有启用的供应商，请把它删除（见下方的优先级说明）。
    然后运行一次 **重新嵌入文件库**。
 
-它占用约 550–750 MB 内存（上限 1 GB），重新嵌入时每秒约 25 个分块。它同样只在 Compose 网络内响应，
+它空闲时占用约 1 GiB 内存，嵌入过长分块后峰值约 2.5 GiB，之后会保持在这个水平附近，仍在 3 GiB 上限之内；
+重新嵌入时每秒约 10 个分块。它一次只编码一段文本，所以内存占用以一个 8192 词元的长度为上限。它同样只在 Compose 网络内响应，
 不需要密钥，也不会把任何数据发送到互联网。
+
+这个镜像的旧版本会把每段文本截断在 512 个词元。512 个词元以内的分块，向量与之前相同；
+较长的分块现在会得到整个分块的向量。如果你在这次变更之前就使用 a8m 模型，请运行一次
+**重新嵌入文件库**，让长分块以新的方式嵌入。
 
 **外部嵌入 API，关闭本地模型。**任何兼容 OpenAI 的 `/v1/embeddings` 端点都可以，
 例如 OpenAI `text-embedding-3-small`。把 `docker-compose.embedding-external.yml` 加入 `COMPOSE_FILE`：
@@ -167,9 +186,9 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-external.yml
 
 | | 默认（blink） | a8m 本地模型 | 外部 API |
 |---|---|---|---|
-| 内存 | 约 235 MiB，上限 512 MiB | 约 550–750 MB，上限 1 GB | 无额外占用 |
+| 内存 | 约 550 MiB，上限 1 GiB | 空闲约 1 GiB，处理长分块后峰值约 2.5 GiB，上限 3 GiB | 无额外占用 |
 | 维度 | 256 | 384 | 由模型决定 |
-| 建立索引 | 每秒数千个分块 | 每秒约 25 个分块 | 受供应商限制 |
+| 建立索引 | 每秒数千个分块 | 每秒约 10 个分块 | 受供应商限制 |
 | 费用与隐私 | 免费，数据不会离开你的机器 | 免费，数据不会离开你的机器 | 付费，段落会发送给供应商 |
 
 质量以 200 个真实查询评估（nDCG@10，由 LLM 打分）：在相同流程下，a8m 得 63.1，默认的 blink 模型得 58.6，
@@ -211,7 +230,8 @@ blink 会漏掉较多相关项目。完整数字见[分块与检索](./chunks-an
 取值的下拉菜单，并标出推荐值；未识别的模型则得到带建议的自由文本字段。
 如果保存的值不在识别模型的文档所列范围内，会以
 `422 invalid_provider_config` 拒绝。力度留空会省略该字段，由提供商应用
-自己的默认值；在 DeepSeek 端点上，客户端此时会关闭思考。
+自己的默认值；在 DeepSeek 端点上，客户端此时会关闭思考（通过 SDK 的
+`extra_body` 发送 DeepSeek 的 `thinking: {"type": "disabled"}`）。
 
 | 提供商种类 | 模型 | 力度 | 提供商默认值 |
 | --- | --- | --- | --- |
@@ -282,6 +302,41 @@ Anthropic `/v1/messages` 返回相同的两种内容类型，错误模型返回 
   5xx；
 - 格式错误、为空或被截断的响应。
 
+DeepSeek 和所有 OpenAI 兼容端点（聊天、文档视觉和嵌入）都通过官方的
+[`openai` Python SDK](https://github.com/openai/openai-python) 调用，方式与
+DeepSeek 自己的 API 文档相同：用端点的 `base_url` 和密钥创建 `AsyncOpenAI`。
+SDK 的自动重试已关闭（`max_retries=0`），让切换保持立即，也不会跟随重定向。
+它的异常对应到上面的列表：`APITimeoutError` 和 `APIConnectionError` 是超时和
+传输错误，`APIStatusError` 是任何非 2xx 状态码；SDK 无法读成响应的 2xx 正文
+属于格式错误，流中不是 JSON 的一行或流内的 `error` 对象也是。
+`finish_reason` 为 `length` 且没有答案的响应是输出上限错误，消息指出上下文
+长度的状态码则是上下文窗口错误。
+
+部分流式细节与 SDK 取代的手写客户端不同：
+
+- 流中不是 JSON 的一行现在会让整个调用失败，即使文本已经到达读者（之前的
+  客户端会跳过它）。在任何输出之前由备用接手；有输出之后则由 Agent 自己的
+  重试接手。
+- 没有数据的事件（例如 `event: ping` 后接一个空行）以相同方式失败，并报告为
+  没有数据的事件。SDK 的流会在错误处结束，因此无法跳过。
+- SDK 会自行处理 `data: [DONE]`，所以以工具调用结束、但没有 `finish_reason`
+  的流：每个工具调用都有名称，且参数不为空、是完整的 JSON 对象时（没有参数
+  的工具会发送 `{}`），视为工具调用的回答，否则视为被截断。
+- 同样的原因，在工具调用开始之前就正常关闭的流，无法与完成的回答区分：没有
+  `[DONE]` 也没有 `finish_reason` 时，目前收到的文本就被当作回答。
+
+只有端点行会配置提供商。SDK 自己的环境变量（`OPENAI_API_KEY`、
+`OPENAI_ADMIN_KEY`、`OPENAI_BASE_URL`、`OPENAI_ORG_ID`、`OPENAI_PROJECT_ID`
+和 `OPENAI_CUSTOM_HEADERS`）会在 api 和 worker 进程启动时移除，并记录一条列出
+其名称的警告；每个请求只带端点行的密钥作为唯一的 `Authorization` 标头，且不带
+组织或项目标头。SDK 的 `X-Stainless-*` 标头描述主机（操作系统、架构、Python
+运行时与版本、SDK 版本）以及请求的重试次数与读取超时，会从每个请求中移除。
+聊天请求只保留 `X-Stainless-Raw-Response: true` 或 `stream`，这是 SDK 自己用来
+返回原始响应的开关。
+没有密钥的端点（例如本地嵌入服务）会收到
+`Authorization: Bearer EMPTY`，因为 SDK 必须有密钥；`EMPTY` 是 vLLM 为不需要
+密钥的服务器记载的占位值。
+
 有两个刻意的例外。上下文窗口或输出上限错误永不切换，因为 Agent 会自行
 恢复（见下文 **单一上下文上限与恢复**）。而一旦任何流式文本或推理已经到达
 读者，之后的失败也不会切换：第二个端点会重复可见的输出，因此改由 Agent
@@ -289,6 +344,21 @@ Anthropic `/v1/messages` 返回相同的两种内容类型，错误模型返回 
 暂时性重试和情境检索的尝试）包住这一对端点，所以每次重试都会再从槽位的
 端点开始。Agent 升级会把备用保留在升级后的模型之后，辅助的视觉
 提取也使用同一对端点。
+
+Anthropic 适配器通过官方的 `anthropic` Python SDK（`AsyncAnthropic.messages.create`，
+流式或非流式）调用 Messages API，并关闭 SDK 自身的重试（`max_retries=0`）、
+不跟随重定向，因此失败的端点只会尝试一次就交给备用，密钥也永远不会发到
+重定向的目标。密钥与改用 SDK 之前一样放在 `X-Api-Key` 标头中发送，做法是
+API 版本迁移指南所记载的 `auth` 钩子；SDK 默认的 `Authorization: Bearer` 标头
+永远不会发送，因此只读取 `X-Api-Key` 的自定义 Anthropic 兼容端点仍可正常工作，而
+Claude API 两者都接受。SDK 的 `X-Stainless-*` 遥测标头会被省略，环境变量
+`ANTHROPIC_CUSTOM_HEADERS` 则会被移除并忽略。是否切换由 SDK 的类型化错误决定：
+`APITimeoutError` 和 `APIConnectionError` 是超时或传输错误（底层原因为超时、
+网络或协议错误时可重试），`APIStatusError` 是非 2xx 状态（或流中的 `error`
+事件）。413 `request_too_large` 错误表示请求超过 API 接受的最大字节数；它与
+消息指出提示词过长的 400 一样走上下文窗口的路径，因为缩短上下文就是恢复的方法。
+停止原因 `model_context_window_exceeded`，以及既无文本也无工具调用的
+`max_tokens`，则是上下文和输出上限的情况。这些都不会切换。
 
 备用也失败时，错误会指出真正失败的端点（备用），而不是槽位的第一个端点。
 其细节会在 `attempts` 中列出之前各端点的失败。

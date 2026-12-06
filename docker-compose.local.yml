@@ -13,6 +13,12 @@ services:
       APSOR_COOKIE_SECURE: "false"
 
   caddy:
+    environment:
+      # Browsers on the home network connect to Caddy directly, and their
+      # addresses are private too, so trust no peer's forwarding headers:
+      # loopback inside the Caddy container is reachable by nobody else. Caddy
+      # then uses the connection's own address and overwrites X-Forwarded-For.
+      APSOR_CADDY_TRUSTED_PROXIES: 127.0.0.1/32 ::1/128
     ports:
       - "${APSOR_LOCAL_PORT:-8080}:80"
 

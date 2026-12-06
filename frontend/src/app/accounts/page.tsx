@@ -35,7 +35,7 @@ const FILTERS: readonly DirectoryFilter[] = [
  * the workspace hook's local state.
  */
 export function AccountsPage() {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, tp } = useI18n();
   const apiErrorMessage = useApiErrorMessage();
   const workspace = useAccountsWorkspace();
   const { query, assignmentsQuery, accounts, assignmentsByUser, user } =
@@ -211,14 +211,7 @@ export function AccountsPage() {
         meta={
           query.data ? (
             <span>
-              {t(
-                accounts.length === 1
-                  ? "core.accounts.countOne"
-                  : "core.accounts.countOther",
-                {
-                  count: formatNumber(accounts.length),
-                },
-              )}
+              {tp("core.accounts.count", accounts.length)}
             </span>
           ) : undefined
         }

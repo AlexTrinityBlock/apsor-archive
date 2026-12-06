@@ -10,6 +10,7 @@ bracket-style text marker.
 
 import re
 from collections.abc import Mapping
+from xml.sax.saxutils import escape  # nosec B406 # escapes output only, parses nothing
 
 # Plain-text marker for values that never enter model-facing XML (UI excerpts
 # and the deterministic compaction summary text).
@@ -17,17 +18,40 @@ TRUNCATION_MARKER = "\n[truncated]"
 TRUNCATED_ELEMENT = "truncated"
 
 
+# Characters outside the XML 1.0 ``Char`` production (XML 1.0 Fifth Edition,
+# section 2.2, https://www.w3.org/TR/xml/#charsets):
+#   Char ::= #x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]
+# Escaping cannot make them legal (a character reference to one is not
+# well-formed either), so each becomes U+FFFD REPLACEMENT CHARACTER: C0
+# controls other than tab, line feed, and carriage return, lone surrogates,
+# U+FFFE, and U+FFFF. Legal text is never touched.
+_XML_ILLEGAL_CHARS = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+XML_REPLACEMENT_CHAR = "\ufffd"
+# ``saxutils.escape`` always escapes ``&``, ``<``, and ``>``; an attribute value
+# also escapes both quote characters so it is safe inside double quotes.
+_ATTR_ENTITIES = {'"': "&quot;", "'": "&apos;"}
+
+
+def xml_chars(value: str) -> str:
+    """Replace every character XML 1.0 forbids with U+FFFD."""
+    return _XML_ILLEGAL_CHARS.sub(XML_REPLACEMENT_CHAR, value)
+
+
 def xml_text(value: object) -> str:
-    """Escape a value for XML element text."""
-    return str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    """Escape a value for XML element text (``xml.sax.saxutils.escape``)."""
+    return escape(xml_chars(str(value)))
 
 
 def xml_attr(value: object) -> str:
-    """Return a quoted XML attribute value; booleans render as ``true``/``false``."""
+    """Return a double-quoted XML attribute value; booleans render as ``true``/``false``.
+
+    ``saxutils.quoteattr`` is not used because it picks single quotes for a
+    value with ``"`` and writes newlines as character references, which would
+    change the bytes of attributes the model has already seen.
+    """
     if isinstance(value, bool):
         return '"true"' if value else '"false"'
-    escaped = xml_text(value).replace('"', "&quot;").replace("'", "&apos;")
-    return f'"{escaped}"'
+    return '"' + escape(xml_chars(str(value)), _ATTR_ENTITIES) + '"'
 
 
 def clip(value: str, limit: int) -> str:

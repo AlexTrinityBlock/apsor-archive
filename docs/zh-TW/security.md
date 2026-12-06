@@ -82,10 +82,14 @@
   金鑰相同的加密方式儲存，只會以標頭名稱與簡短提示傳回。這是「不提供每位使用者
   各自的供應商金鑰」的唯一一項經擁有者核可的例外：這些金鑰屬於該帳號自己選擇的
   服務，絕不與其他帳號共用，也絕不會用於典藏本身的模型。本典藏絕不安裝或執行
-  MCP 套件，只接受遠端 Streamable HTTP 伺服器。對外連線會在 DNS 解析時檢查並
+  MCP 套件，只接受遠端 Streamable HTTP 伺服器。通訊協定本身（版本協商、工作
+  階段、JSON-RPC、SSE）由官方 MCP Python SDK（`mcp`）處理，版本以雜湊鎖定，因此
+  會出現在 SBOM 與相依套件稽核中；本典藏只提供 SDK 所使用的 HTTP 用戶端，並由
+  這個用戶端執行以下規則。對外連線會在 DNS 解析時檢查並
   釘選位址：迴路、私人、鏈路本機、電信級 NAT、中繼資料位址，以及它們的 IPv4
-  對映、NAT64 或 6to4 形式都會被拒絕；TLS 仍以主機名稱驗證，絕不跟隨轉址，也會
-  忽略 `HTTP(S)_PROXY` 環境變數。root 可以在全域的 `mcp_lan_host` 資料表（所有
+  對映、NAT64 或 6to4 形式都會被拒絕；TLS 仍以主機名稱驗證，請求只送往儲存的
+  URL，絕不跟隨轉址（連 SDK 原本會接受的同源轉址也不例外），回應超過 4 MiB 即
+  中止，絕不開啟由伺服器發起的 GET 串流，也會忽略 `HTTP(S)_PROXY` 環境變數。root 可以在全域的 `mcp_lan_host` 資料表（所有
   帳號可讀、只有 root 可寫）中允許指定的家用網路主機或私人網段；即使如此，迴路、
   鏈路本機與中繼資料位址仍會被封鎖。工具定義會計算雜湊，變更過的工具在擁有者
   再次核准前不會讓模型看到。結果會被包裝成不可信的第三方資料，二進位內容會被
@@ -101,8 +105,93 @@
   共用主機設定高強度的資料庫／快取密碼，並在暴露後輪替憑證。未來的強化
   步驟是專用的非超級使用者執行階段登入，加上分開的維護憑證。
 - 正式 Compose 檔案不發佈任何主機連接埠；Cloudflare Tunnel 連到 Caddy，
-  Caddy 再連到 API。登入節流是記憶體內實作，因此僅限單一程序；請執行一個
-  API 程序，或在擴充前將節流移至 Valkey。
+  Caddy 再連到 API。
+- **登入節流。** 密碼嘗試次數以 `limits` 函式庫的移動時間窗
+  （`MovingWindowRateLimiter`）記在 Valkey 中，因此所有 API 程序共用同一份
+  計數，每個鍵也會自行過期。每次嘗試都會在查詢帳號與 Argon2 驗證之前以原子
+  操作（`hit`）計入，因此並行請求無法驗證超過上限的密碼次數。時間窗依用戶端
+  位址與使用者名稱分開計算：在 `APSOR_LOGIN_WINDOW_MINUTES`（預設 5）分鐘內
+  嘗試 `APSOR_LOGIN_ATTEMPT_LIMIT` 次（預設 10）後，之後的嘗試會回應
+  `429 login_throttled`，直到時間窗移過為止；輸入正確密碼則會清除計數。IPv4
+  位址（包括對應到 IPv4 的 IPv6 位址）各自一個時間窗；IPv6 位址則擴大到其
+  /64，也就是一個用戶通常分配到的區塊，因此在其中輪換位址毫無幫助。結束模擬
+  工作階段與確認儲存空間清理各自使用獨立的計數，上限相同。若無法連上
+  Valkey，節流會改用程序內的記憶體時間窗，與快取的做法一致：Valkey 是可拋棄
+  的，它停擺時既不會把所有帳號鎖在門外（fail closed），也不會停止節流
+  （fail open）。失敗後 15 秒內不再嘗試 Valkey（每次呼叫 Valkey 最多等待
+  0.5 秒），且每次停擺與每次恢復各記錄一次。停擺期間記在記憶體中的嘗試，不會
+  在 Valkey 恢復時複製過去，因此每次停擺最多可能讓每個位址與使用者名稱多出一個
+  時間窗的嘗試次數。Valkey 以 `allkeys-lru` 執行，
+  記憶體吃緊時可能在時間窗結束前淘汰節流鍵；這些鍵相對於 256 MB 的上限非常
+  小，但請把節流視為煞車，而非保證。我們刻意不設只看使用者名稱的上限：不論
+  位址的計數器會讓任何人都能鎖住任何帳號（包括 root），而這正是依位址分開
+  計算所要防止的阻斷服務。分散式猜測則由各位址的時間窗（每 5 分鐘 10 次猜測
+  就需要另一個 IPv4 位址或另一個 IPv6 /64）、至少 10 個字元的密碼與 Argon2
+  的運算成本來限制；若需要更多防護，可在 Tunnel 前加上 Cloudflare 的速率限制
+  規則。[部署](deployment.md)說明如何提前解除鎖定。
+- **未知的使用者名稱與錯誤密碼花費相同時間。** 每次登入都會執行一次 Argon2
+  驗證：對帳號的雜湊，或在使用者名稱不存在時，對一個以相同參數只建立一次的
+  固定假雜湊。兩者都回應 `401 invalid_credentials`，因此回應內容與耗時都不會
+  透露哪些使用者名稱存在。
+- **大量登入嘗試。** 每次 Argon2 雜湊與驗證都在專用的兩條執行緒上執行（每次約
+  64 MiB），這限制了 Argon2 的記憶體用量，也不佔用其他工作共用的執行器。單靠
+  執行緒池並不能限制排在它前面的佇列，而每個等待中的登入都佔著一條資料庫連線，
+  因此另有兩道限制，避免大量嘗試拖垮 API：
+  - 先檢查一個不分使用者名稱、依位址計算的時間窗，上限為每個使用者名稱上限的
+    三倍（預設每 5 分鐘 30 次）。單一位址無法靠輪換捏造的使用者名稱塞滿佇列。
+    它只會暫停來自該位址的登入，絕不會鎖住帳號，輸入正確密碼也不會清除它。若
+    `FORWARDED_ALLOW_IPS` 沒有涵蓋 Caddy 的位址，所有訪客都會共用 Caddy 的位址，
+    這個時間窗就會變成每 5 分鐘 30 次登入的全域上限；請見下方關於用戶端位址的
+    說明。
+  - 當已有 8 個密碼檢查在排隊或執行時，登入、變更密碼、結束模擬工作階段與 root
+    密碼確認會立即回應 `429 login_throttled`，而不是等待。在動到任何時間窗之前
+    會先做一次低成本的佇列檢查，因此因佇列過深而被拒的請求通常不會消耗該位址的
+    額度（通過低成本檢查、但被執行緒池本身的檢查拒絕的請求，已經用掉了時間窗）。變更密碼另有依位址與帳號計算的時間窗（上限同每個使用者名稱），輸入
+    正確的目前密碼後會清除。
+
+  只有以下工作仍會排隊而不被拒絕：root 的主機指令（`init-root`、
+  `reset-root-password`）、啟動時的工作（假雜湊與首次執行的 root 帳號）、root
+  建立帳號與重設密碼，以及變更密碼在驗證目前密碼之後對新密碼的雜湊。除了首次執行的
+  `/auth/setup` 表單（只在還沒有任何帳號時回應；請在對外開放前先建立 root），
+  匿名訪客都碰不到這些工作。分散在許多位址的大量嘗試仍可能達到佇列上限，讓登入暫時
+  被拒，但不會拖住其他請求；若這很重要，請在登入路徑上加一條 Cloudflare 速率
+  限制規則。
+- **用戶端位址只來自受信任的轉送點。** 節流依 uvicorn 回報的位址計算，這必須
+  是訪客本人，而不是 Caddy，也不能是訪客自己寫進去的值。在 Tunnel 後方，
+  鏈路是 Cloudflare → `cloudflared` → Caddy → uvicorn：
+  1. Cloudflare 把 `CF-Connecting-IP` 設為連到其邊緣節點的位址。Cloudflare
+     建議使用它而非 `X-Forwarded-For`；後者只會被附加，左側部分是用戶端自行
+     送出的內容。
+  2. 在這個堆疊中 Caddy 不發佈任何連接埠，只有 `cloudflared` 與同一網路的
+     容器能連到它。Caddy 信任這些對端
+     （`APSOR_CADDY_TRUSTED_PROXIES=private_ranges`），並只從
+     `CF-Connecting-IP` 讀取訪客位址（`client_ip_headers`）。
+  3. Caddy 以這一個位址取代 `X-Forwarded-For`
+     （`header_up X-Forwarded-For {client_ip}`），而不是在後面附加，並移除
+     api 從不讀取的 `CF-Connecting-IP`（`header_up -CF-Connecting-IP`）。
+  4. Uvicorn 的 `ProxyHeadersMiddleware` 只接受 `FORWARDED_ALLOW_IPS` 中對端
+     送來的 `X-Forwarded-For`。api 不發佈連接埠，只有 Compose 網路中的容器能
+     連到它；因為 Caddy 容器的位址在啟動時才指派，清單使用私有位址範圍。
+     絕對不要設成 `*`。
+
+  在家用網路安裝（`docker-compose.local.yml`）中，瀏覽器以私有位址直接連到
+  Caddy 的 8080 埠，因此 Caddy 只信任自己的迴路位址（`127.0.0.1/32 ::1/128`）：
+  它忽略所有轉送標頭，改用連線本身的位址。因此用戶端送出的標頭永遠不會成為
+  它的位址：Caddy 的值不是來自 Cloudflare 就是來自 TCP 連線，並且一定會覆寫
+  送到 uvicorn 的標頭。Compose 網路上的程序仍可向 api 宣稱任意位址；該網路
+  屬於下方所述受信任主機的範圍。若不透過 Compose 執行 API，uvicorn 維持預設，
+  只信任迴路位址。
+
+  信任這些轉送點的影響：
+  - Caddy 的存取記錄（`caddy-logs` 磁碟區中的 `access.log`，每 100 MiB 輪替、
+    保留五個檔案、最多七天）與 uvicorn 的存取記錄，現在記下的是每位訪客的
+    真實位址，而不是 Tunnel 的位址。請把它們視為個人資料，並縮短保留期限。
+  - Uvicorn 也會採用同一批對端送來的 `X-Forwarded-Proto`，因此透過 HTTPS 連到
+    Cloudflare 的請求，在應用程式中會顯示為 `https`。
+  - `FORWARDED_ALLOW_IPS` 假設 Docker 分配的是 RFC 1918 網段（其預設值）。若
+    daemon 的 `default-address-pools` 使用其他範圍，api 就不再信任 Caddy，所有
+    訪客又會共用 Caddy 的位址；請把該網段加入 `docker-compose.yml` 的
+    `FORWARDED_ALLOW_IPS`。
 - 路徑會拒絕穿越區段、反斜線、控制字元與過長的值。上傳上限為 10 MB，
   且僅限於副檔名允許清單。
 - 來自檔案與記憶的 HTML 會透過 React 以文字呈現。代理 Markdown 使用
@@ -163,3 +252,76 @@ canvas。UI 永遠不會使用
   且永遠不會成為容器環境變數。儲存桶是私人的，沒有預先簽署或公開 URL。
 - AI 呼叫會發生在摘要與代理回合。若供應商失敗，API 會傳回穩定的錯誤，
   而不是編造答案。
+
+## 供應商金鑰加密
+
+供應商與端點金鑰，以及 MCP 標頭值，都以 Fernet 權杖（PyCA `cryptography`）
+儲存。主金鑰來自以下三種來源之一：
+
+- **產生的金鑰檔案（預設）。** 未設定 `APSOR_SECRET_KEY` 時，第一次啟動會把
+  隨機的 Fernet 金鑰寫入 `data/.secret_key`（Docker 中為 `/data/.secret_key`，
+  權限 `0600`），之後每次啟動都讀取它。
+- **Fernet 金鑰。** `APSOR_SECRET_KEY` 中的有效 Fernet 金鑰（32 位元組的
+  url-safe base64）會原樣使用，不經任何推導。
+- **通關密語。** `APSOR_SECRET_KEY` 的其他任何值，都以 `cryptography` 的
+  Argon2id 延展，這是其 Fernet 指南為密碼規定的作法
+  （[Using passwords with Fernet](https://cryptography.io/en/latest/fernet/#using-passwords-with-fernet)）：
+  輸出 32 位元組、3 次迭代與 64 MiB 記憶體（該頁引用 RFC 9106 給記憶體受限
+  應用程式的數值）、4 條 lane，以及 16 位元組的隨機 salt
+  （[Argon2id 參考文件](https://cryptography.io/en/latest/hazmat/primitives/key-derivation-functions/#argon2id)
+  要求 16 位元組以上的隨機 salt）。第一次啟動會把 salt 以 base64 編碼寫入
+  `data/.secret_key_salt`（權限 `0600`）；API 與 worker 共用它，每次啟動都會
+  從相同的通關密語與 salt 推導出相同的金鑰。
+
+需要備份的內容：PostgreSQL 只保存密文。預設路徑請保存 `data/.secret_key`；
+通關密語路徑請一起保存通關密語與 `data/.secret_key_salt`。兩者都放在同一組
+備份中，但與資料庫傾印分開存放。salt 不是祕密，但沒有它就無法以通關密語重建
+金鑰。salt 檔案遺失時，啟動會寫入新的 salt 並記錄警告，接著在改動任何祕密之前
+先清點已儲存的祕密。若至少儲存了一個祕密，且沒有任何一個能以任何金鑰解密，
+就代表 salt 已遺失：該次啟動會移除自己剛寫入的 salt 檔案，並以指出通關密語與
+salt 檔案的錯誤停止。由於新的 salt 已被移除，每次重新啟動（Compose 會自動
+重新啟動服務）都會以同樣方式停止，直到還原原本的 `data/.secret_key_salt`、
+更正通關密語，或清除已儲存的金鑰為止（見下方「若 salt 永久遺失」）。API 與 worker 會依序做出這個判斷，因此兩者都不會在對方
+已移除的 salt 上繼續執行。若部分祕密可以解密、部分不行（例如以較早的
+`APSOR_SECRET_KEY` 儲存的資料列），啟動會繼續：舊金鑰的資料列會被輪替，其餘
+保持不動，只以 ERROR 記錄其數量；請重新輸入那些金鑰。
+
+較早的版本以單次、無 salt 的 SHA-256 把通關密語轉成金鑰。在通關密語路徑上，
+這把舊金鑰會留在 `MultiFernet` 中作為只供解密的備援，因此舊密文與還原的較舊
+備份仍可解密。接著每次 API 與 worker 啟動都會以 `MultiFernet.rotate` 改寫
+每個未使用 Argon2id 金鑰的密文：四個供應商資料表在 root 的 `system_session`
+中處理；`mcp_server` 資料列則先由 `maintenance_session` 只列出擁有者 id，再在
+各擁有者自己的 `user_session` 中處理。每次更新都是針對舊密文的比較後設定，
+因此不會覆蓋同時發生的變更，日誌也只記錄數量。已使用 Argon2id 金鑰的資料列
+不會再被改動，所以每列只會輪替一次。Fernet 金鑰與金鑰檔案路徑沒有舊金鑰，
+永遠不需要輪替。
+
+輪替是單向的：若要回退到較早的版本，請還原升級前取得的資料庫傾印，或重新
+輸入供應商金鑰。升級前取得的資料庫傾印仍保存舊的無 salt 密文；升級穩定後
+請汰除它們，若通關密語可能外洩，請更換通關密語（並依下方步驟清除後重新輸入金鑰）。
+
+### 若 salt 永久遺失
+
+salt 停止會擋下整個典藏，而不只是 AI 功能。無法還原原本的
+`data/.secret_key_salt` 時，請改為放棄已儲存的金鑰：沒有它就無法解密這些
+金鑰。刻意更換通關密語時也適用相同步驟，因為新的通關密語同樣無法解密舊金鑰。
+
+1. 停止使用金鑰的服務，讓資料庫繼續執行：`docker compose stop api worker`。
+2. 以資料庫擁有者登入（隨附的 Compose 檔案中為 `apsor`）清除每個已儲存的
+   金鑰。此登入是超級使用者（或具有 BYPASSRLS），這些啟用 FORCE ROW LEVEL
+   SECURITY 的資料表需要如此；僅是擁有者的話，更新不會影響任何資料列：
+
+   ```bash
+   docker compose exec -T db psql -U apsor -d apsor_archive <<'SQL'
+   UPDATE chat_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE embedding_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_search_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_fetch_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE mcp_server SET headers_encrypted = NULL, key_hint = NULL;
+   SQL
+   ```
+
+3. 正常啟動（`docker compose up -d`）。沒有已儲存的金鑰後，啟動會寫入新的
+   salt 並繼續。
+4. root 在設定中重新輸入供應商與端點金鑰，各帳號重新輸入自己 MCP 伺服器的
+   標頭。

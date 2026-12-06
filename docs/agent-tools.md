@@ -9,7 +9,7 @@ For how the agent's run loop, approvals, streaming, and versioning work, see [th
 
 1. The model decides it needs something and **asks** for a tool by name with a small JSON object of arguments (for example `read_file` with `file_id: 10`).
 2. The **server runs** it. The arguments are validated first; an argument the schema does not know is rejected, not ignored. Each call runs in its own short database session as you (your account only), so a tool can never see another account's archive.
-3. The **result comes back as text** that the model reads. Results are small XML-like documents (strict XML: one root element, every element closed, text escaped). The same result may also carry extra data that is only for the chat screen (cards, previews, timings); that extra data is never shown to the model.
+3. The **result comes back as text** that the model reads. Results are small XML-like documents (strict XML: one root element, every element closed, text escaped, and any character XML 1.0 forbids, such as a control character, replaced with U+FFFD). The same result may also carry extra data that is only for the chat screen (cards, previews, timings); that extra data is never shown to the model.
 
 Results are clipped to a per-result character budget derived from the context limit. A clipped result ends with a `<truncated limit_chars=".." original_chars=".." />` element so the model knows text is missing.
 
@@ -120,7 +120,7 @@ Other errors are named after the domain failure in snake case (for example `file
 |---|---|---|---|
 | `path` | string | no | `"/"` (the library root); 1 to 1024 characters |
 | `path_depth` | integer | no | 2; 1 to 10 (1 lists direct children) |
-| `fuzzy_search` | string | no | up to 128 characters; part of a file path or name to match under `path`. Folders are not listed in this mode. |
+| `fuzzy_search` | string | no | up to 128 characters; part of a file path or name to match under `path`; `%` and `_` match literally. Folders are not listed in this mode. |
 
 **Result.** `<path value="/Garden">` with `<directory ref="folder:3 /Garden/2024" name depth />` and `<file ref="file:10 /Garden/notes.md" name total_chunks size_bytes />` children, at most 100 of each.
 

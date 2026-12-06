@@ -7,7 +7,6 @@ cannot swap a tool's behaviour behind an earlier approval ("rug pull").
 Annotations such as ``readOnlyHint`` are hints from the server, never proof.
 """
 
-import base64
 import hashlib
 import json
 import re
@@ -296,22 +295,6 @@ def argument_errors(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> 
     return errors
 
 
-def header_value(value: object) -> str | None:
-    """Render an argument for an ``Mcp-Param-*`` header, or ``None`` to skip it."""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, int | float | str):
-        return encode_header_value(str(value))
-    return None
-
-
-def encode_header_value(value: str) -> str:
-    """ASCII stays as-is; anything else is sent as ``=?base64?…?=``."""
-    if value.isascii() and all(0x20 <= ord(character) < 0x7F for character in value):
-        return value
-    return f"=?base64?{base64.b64encode(value.encode('utf-8')).decode('ascii')}?="
-
-
 __all__ = [
     "MAX_LIST_PAGES",
     "MAX_TOOLS",
@@ -326,9 +309,7 @@ __all__ = [
     "default_permission",
     "definition_hash",
     "effective_permission",
-    "encode_header_value",
     "header_params",
-    "header_value",
     "is_destructive",
     "is_read_only",
     "normalize_tools",

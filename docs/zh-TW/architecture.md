@@ -70,7 +70,7 @@ Apsor Archive 是為家庭或小型團隊打造的私人記憶之家。你放入
 | 快取 | Valkey／相容於 Redis，附記憶體內備援 |
 | 佇列提示 | RabbitMQ（`apsor.ingest`），選用 |
 | 檢索 | 精確的 pgvector 內積召回（本機嵌入模型或 OpenAI 相容的嵌入 API）、對 CJK 雙字組與拉丁詞做記憶體內 BM25、RRF |
-| AI | DeepSeek `deepseek-flash`、Anthropic Claude，或任何 OpenAI 相容的聊天端點 |
+| AI | DeepSeek `deepseek-flash`、Anthropic Claude，或任何 OpenAI 相容的聊天端點；DeepSeek 與 OpenAI 相容的聊天、視覺與嵌入呼叫使用官方的 `openai` Python SDK |
 | 前端 | React 19、TypeScript、Vite、React Router、React Query、Orval |
 | 部署 | 搭配 Caddy 與 Cloudflare Tunnel 的 Docker Compose，或連接埠 8080 的家用網路模式 |
 
@@ -144,11 +144,11 @@ Apsor Archive 是為家庭或小型團隊打造的私人記憶之家。你放入
 需要。搜尋以向量優先，因此每個分塊都需要嵌入，沒有查詢向量的搜尋不會回傳任何結果。Compose 已經替你執行了一個。
 
 **預設：內建的小型模型。** `docker-compose.yml` 會執行一個 `embedding` 服務，使用 `blink-multilingual-64M`
-（MIT 授權、256 維、約 235 MiB 記憶體）。它不需要金鑰、不開放主機連接埠，映像檔建置後也不需要網路，
+（MIT 授權、256 維，以官方 model2vec 函式庫執行，約 550 MiB 記憶體）。它不需要金鑰、不開放主機連接埠，映像檔建置後也不需要網路，
 所以執行 `docker compose up -d --build` 就夠了。
 
 **較強的本機模型。** 把 a8m 覆寫檔加入 `.env` 的 `COMPOSE_FILE`，即可換成 `bekko-embedding-v1-a8m`
-（384 維、以 OpenVINO 在 CPU 上執行、約 550–750 MB 記憶體、重新嵌入時每秒約 25 個分塊）：
+（384 維、以官方 sentence-transformers 函式庫的 OpenVINO CPU 後端執行、閒置約 1 GiB 記憶體、處理長分塊後峰值約 2.5 GiB、重新嵌入時每秒約 10 個分塊）：
 
 ```bash
 COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml

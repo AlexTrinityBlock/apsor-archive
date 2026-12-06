@@ -5,6 +5,8 @@
  * parses JSON/text and is not suitable for PDFs, DOCX packages, or images.
  * Every URL here is derived from a database id or a generated API helper.
  */
+import Papa from "papaparse";
+
 import { ApiError } from "../../../apis/fetch-client";
 import { translateApiError, type Translate } from "../../i18n";
 import {
@@ -361,120 +363,17 @@ interface CsvTable {
 
 const CSV_MAX_ROWS = 500;
 const CSV_MAX_COLUMNS = 40;
-
-/**
- * Count delimiter characters outside quoted fields.
- *
- * A quote opens a field only at its start, matching `parseCsvRows`, so commas
- * inside `"a, b"` cannot outvote the delimiter that actually separates cells.
- */
-function countDelimiters(text: string, delimiter: string): number {
-  let count = 0;
-  let quoted = false;
-  let atFieldStart = true;
-
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index];
-    if (quoted) {
-      if (character === '"') {
-        if (text[index + 1] === '"') {
-          index += 1;
-        } else {
-          quoted = false;
-        }
-      }
-      continue;
-    }
-    if (character === '"' && atFieldStart) {
-      quoted = true;
-      atFieldStart = false;
-    } else if (character === "," || character === ";" || character === "\t") {
-      // Every candidate can begin a new field, so a quote after any of them
-      // starts a quoted value for this scan as well.
-      if (character === delimiter) {
-        count += 1;
-      }
-      atFieldStart = true;
-    } else if (character === "\n" || character === "\r") {
-      atFieldStart = true;
-    } else if (character !== " " && character !== "\t") {
-      atFieldStart = false;
-    }
-  }
-  return count;
-}
-
-function detectDelimiter(text: string): string {
-  const sample = text.slice(0, 4_000);
-  const candidates = [",", ";", "\t"];
-  let best = ",";
-  let bestCount = -1;
-  for (const candidate of candidates) {
-    const count = countDelimiters(sample, candidate);
-    if (count > bestCount) {
-      best = candidate;
-      bestCount = count;
-    }
-  }
-  return best;
-}
-
-function parseCsvRows(text: string, delimiter: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let quoted = false;
-
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index];
-    if (quoted) {
-      if (character === '"') {
-        if (text[index + 1] === '"') {
-          field += '"';
-          index += 1;
-        } else {
-          quoted = false;
-        }
-      } else {
-        field += character;
-      }
-    } else if (character === '"' && field.trim().length === 0) {
-      // A quote starts a field after optional whitespace; that indentation is
-      // not part of the value.
-      field = "";
-      quoted = true;
-    } else if (character === delimiter) {
-      row.push(field);
-      field = "";
-    } else if (character === "\n") {
-      row.push(field);
-      rows.push(row);
-      row = [];
-      field = "";
-    } else if (character === "\r") {
-      if (text[index + 1] === "\n") {
-        index += 1;
-      }
-      row.push(field);
-      rows.push(row);
-      row = [];
-      field = "";
-    } else {
-      field += character;
-    }
-  }
-  if (field.length > 0 || row.length > 0) {
-    row.push(field);
-    rows.push(row);
-  }
-  return rows.filter((cells) => cells.some((cell) => cell.trim().length > 0));
-}
+const CSV_DELIMITERS = [",", ";", "\t"];
 
 /** Parse a CSV document into a bounded, read-only table. */
 export function parseCsv(content: string): CsvTable {
-  const text = content.replace(/^\uFEFF/, "");
-  const delimiter = detectDelimiter(text);
-  const raw = parseCsvRows(text, delimiter);
+  // An empty `delimiter` asks Papa Parse to auto-detect it from the candidates;
+  // "greedy" skips rows whose cells are all whitespace. Papa strips the BOM.
+  const raw = Papa.parse<string[]>(content, {
+    delimiter: "",
+    delimitersToGuess: CSV_DELIMITERS,
+    skipEmptyLines: "greedy",
+  }).data;
   const headers = (raw[0] ?? []).slice(0, CSV_MAX_COLUMNS);
   const body = raw.slice(1).map((row) => row.slice(0, CSV_MAX_COLUMNS));
   return {

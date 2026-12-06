@@ -14,9 +14,14 @@ leave ``MIN_READY_GENERATOR_VERSION`` alone: ready rows at or above it are kept
 and only ``none``/``failed`` rows from older generators are rendered again.
 """
 
+import io
 import json
+import logging
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass
+
+from dotenv import dotenv_values
 
 from app.shared.svg_render import SVG_RENDER_TIMEOUT, SVG_SOURCE_MAX_BYTES
 
@@ -24,13 +29,23 @@ from app.shared.svg_render import SVG_RENDER_TIMEOUT, SVG_SOURCE_MAX_BYTES
 # 4: snapshots draw with WenQuanYi Micro Hei, which covers Latin, digits,
 #    punctuation, and CJK; version 3 snapshots showed boxes for Latin text.
 # 5: SVG files are rasterized instead of drawn as their first lines of text.
-GENERATOR_VERSION = 5
+# 6: ``.env`` snapshots mask multi-line values (python-dotenv parsing); older
+#    ones could show the continuation lines of a quoted value such as a PEM key.
+# 7: text, Markdown, and CSV heads decode with the ingestion rule
+#    (``text_decode_domain``): UTF-16 files get a snapshot instead of a
+#    failure, GBK/Shift-JIS text is no longer garbled, and ``.env`` snapshots
+#    mask commented-out assignments too.
+GENERATOR_VERSION = 7
 MIN_READY_GENERATOR_VERSION = 2
 # Ready snapshot-format rows below this are redrawn; other formats keep
 # ``MIN_READY_GENERATOR_VERSION`` so photos and PDFs are not re-read.
 MIN_READY_SNAPSHOT_VERSION = 4
 # Ready SVG rows below this are text snapshots and are rasterized again.
 MIN_READY_SVG_VERSION = 5
+# Ready rows of formats whose snapshot is a decoded text head (text, ``.env``,
+# Markdown, CSV) below this are redrawn: their picture may be garbled or, for
+# ``.env``, show a secret. Which files were affected cannot be told in SQL.
+MIN_READY_TEXT_HEAD_VERSION = 7
 THUMBNAIL_MAX_EDGE = 320
 THUMBNAIL_FALLBACK_EDGE = 224
 THUMBNAIL_TARGET_BYTES = 12 * 1024
@@ -79,6 +94,10 @@ CSV_SNAPSHOT_EXTENSIONS = frozenset({".csv"})
 SPREADSHEET_SNAPSHOT_EXTENSIONS = frozenset({".xlsx", ".xlsm", ".xls", ".ods"})
 DOCX_SNAPSHOT_EXTENSIONS = frozenset({".docx"})
 PPTX_SNAPSHOT_EXTENSIONS = frozenset({".pptx"})
+# Snapshot formats drawn from the decoded first bytes of the original.
+TEXT_HEAD_SNAPSHOT_EXTENSIONS = (
+    TEXT_SNAPSHOT_EXTENSIONS | MARKDOWN_SNAPSHOT_EXTENSIONS | CSV_SNAPSHOT_EXTENSIONS
+)
 SNAPSHOT_EXTENSIONS = (
     TEXT_SNAPSHOT_EXTENSIONS
     | MARKDOWN_SNAPSHOT_EXTENSIONS
@@ -153,13 +172,160 @@ def is_snapshot_format(extension: str) -> bool:
     return extension.lower() in SNAPSHOT_EXTENSIONS
 
 
-def mask_env_line(line: str) -> str:
-    """Hide the value of a ``KEY=value`` line so a snapshot never shows secrets."""
-    stripped = line.lstrip()
-    if not stripped or stripped.startswith("#") or "=" not in stripped:
-        return line
-    key, _, value = line.partition("=")
-    return f"{key}=" + ("\u2022" * 6 if value.strip() else "")
+ENV_MASK = "\u2022" * 6
+# The start of a ``[export ]KEY=`` line; the key must be the next parsed key.
+_ENV_ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([^\s=#]+)\s*=")
+
+
+# python-dotenv logs "could not parse statement starting at line N" on its
+# ``dotenv.main`` logger. The record holds only a line number, never file
+# content, but a preview of a broken file (and the span probing below, which
+# parses partial slices on purpose) would log it on every render. A
+# ``logging.Filter`` (https://docs.python.org/3/library/logging.html#filter-objects)
+# drops exactly those records while this module is parsing, in this context
+# only; the settings loader's own .env warnings are untouched.
+_PREVIEW_PARSE = ContextVar("env_preview_parse", default=False)
+
+
+class _PreviewParseFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not _PREVIEW_PARSE.get()
+
+
+logging.getLogger("dotenv.main").addFilter(_PreviewParseFilter())
+
+
+def _parse_env(text: str) -> dict[str, str | None]:
+    """Parse ``.env`` text with python-dotenv's documented ``dotenv_values``."""
+    token = _PREVIEW_PARSE.set(True)
+    try:
+        return dict(dotenv_values(stream=io.StringIO(text), interpolate=False))
+    finally:
+        _PREVIEW_PARSE.reset(token)
+
+
+def _env_value_span(lines: list[str], start: int, key: str, value: str) -> int | None:
+    """How many lines the assignment of ``key`` starting at ``start`` covers.
+
+    A value without a newline sits on its own line. A value with ``n``
+    newlines covers one to ``n + 1`` lines (a quoted multi-line value spans
+    them, an escaped ``\\n`` does not); the span is the longest slice that
+    python-dotenv parses back to exactly this one assignment. ``None`` when
+    no slice does.
+    """
+    newlines = value.count("\n")
+    if newlines == 0:
+        return 1
+    for size in range(min(newlines + 1, len(lines) - start), 0, -1):
+        if _parse_env("\n".join(lines[start : start + size])) == {key: value}:
+            return size
+    return None
+
+
+# The comment marker of a line: indentation and one or more ``#``, optionally
+# spaced (``##`` or ``# #`` from an editor's toggle-comment on a comment).
+_COMMENT_PREFIX = re.compile(r"^\s*#(?:\s*#)*")
+
+
+def _comment_prefix_end(line: str) -> int:
+    match = _COMMENT_PREFIX.match(line)
+    return 0 if match is None else match.end()
+
+
+def _commented_line(line: str, masked_body: str) -> str:
+    """``line``'s whole comment marker followed by ``masked_body``."""
+    return line[: _comment_prefix_end(line)] + masked_body
+
+
+def _mask_comment_run(run: list[str]) -> list[str]:
+    """Mask the commented-out assignments of consecutive ``#`` lines.
+
+    The whole comment marker (``#``, ``##``, ``# #``) is stripped from each
+    line and the bodies are read as
+    ``.env`` text. A body with the ``[export ]KEY=`` shape is an assignment:
+    its span is the shortest slice of bodies, from that line on, that
+    python-dotenv parses to exactly that one key (one line, or up to the
+    line that closes a quote it opened). The assignment keeps ``KEY=`` and
+    every continuation line is masked; an assignment no slice closes masks
+    itself and the rest of the run. Every other body (prose) stays.
+    """
+    bodies = [line[_comment_prefix_end(line) :] for line in run]
+    out: list[str] = []
+    index = 0
+    while index < len(run):
+        line, body = run[index], bodies[index]
+        match = _ENV_ASSIGNMENT.match(body)
+        if match is None:
+            out.append(line)
+            index += 1
+            continue
+        key = match.group(1)
+        span = None
+        for end in range(index + 1, len(run) + 1):
+            parsed = _parse_env("\n".join(bodies[index:end]))
+            if list(parsed) == [key] and parsed[key] is not None:
+                span = end - index
+                value = parsed[key] or ""
+                break
+        if span is None:
+            out.extend(_commented_line(rest, " " + ENV_MASK) for rest in run[index:])
+            break
+        prefix = body.partition("=")[0]
+        out.append(_commented_line(line, prefix + "=" + (ENV_MASK if value.strip() else "")))
+        out.extend(_commented_line(rest, " " + ENV_MASK) for rest in run[index + 1 : index + span])
+        index += span
+    return out
+
+
+def mask_env_text(text: str) -> str:
+    """Hide every value of a ``.env`` file so a preview never shows secrets.
+
+    python-dotenv (``dotenv_values``) parses the file; it has no documented
+    API that keeps line positions, so the lines are walked in step with the
+    parsed keys, in file order. Blank lines and prose comments stay; a
+    ``[export ]KEY=value`` line whose key is the next parsed key becomes
+    ``KEY=••••••`` and every continuation line of a multi-line value (a PEM
+    key, say) becomes ``••••••``. Any other line (a bare word, a statement
+    python-dotenv could not parse, a duplicate key) loses the step, so it and
+    every line after it are masked whole. A run of consecutive comment lines
+    is masked the same way as commented-out ``.env`` text
+    (:func:`_mask_comment_run`), so ``# KEY=value`` keeps only its key and a
+    commented-out multi-line value is masked to its closing quote. The line
+    count never changes.
+    """
+    lines = text.splitlines()
+    keys = list(_parse_env("\n".join(lines)).items())
+    out: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        stripped = line.strip()
+        if not stripped:
+            out.append(line)
+            index += 1
+            continue
+        if stripped.startswith("#"):
+            end = index
+            while end < len(lines) and lines[end].strip().startswith("#"):
+                end += 1
+            out.extend(_mask_comment_run(lines[index:end]))
+            index = end
+            continue
+        match = _ENV_ASSIGNMENT.match(line)
+        if match is None or not keys:
+            break
+        key, value = keys[0]
+        if match.group(1) != key or value is None:
+            break
+        keys.pop(0)
+        span = _env_value_span(lines, index, key, value)
+        if span is None:
+            break
+        out.append(line.partition("=")[0] + "=" + (ENV_MASK if value.strip() else ""))
+        out.extend(ENV_MASK for _ in range(span - 1))
+        index += span
+    out.extend(ENV_MASK if line.strip() else line for line in lines[index:])
+    return "\n".join(out)
 
 
 def thumbnail_version(sha256: str) -> str:
@@ -278,10 +444,11 @@ def markdown_snapshot_lines(source: str) -> list[SnapshotLine]:
 
 def plain_snapshot_lines(source: str, *, mask_values: bool = False) -> list[SnapshotLine]:
     """Keep the first lines of a plain or structured text file as code lines."""
+    if mask_values:
+        source = mask_env_text(source)
     lines: list[SnapshotLine] = []
     for raw in source.splitlines()[:SNAPSHOT_MAX_LINES]:
-        line = _clip_line(raw)
-        lines.append(SnapshotLine(mask_env_line(line) if mask_values else line, "code"))
+        lines.append(SnapshotLine(_clip_line(raw), "code"))
     while lines and not lines[-1].text.strip():
         lines.pop()
     return lines
@@ -307,6 +474,8 @@ def min_ready_version_for(extension: str) -> int:
     """The oldest generator whose ready thumbnail is kept for ``extension``."""
     if extension.lower() in SVG_THUMBNAIL_EXTENSIONS:
         return MIN_READY_SVG_VERSION
+    if extension.lower() in TEXT_HEAD_SNAPSHOT_EXTENSIONS:
+        return MIN_READY_TEXT_HEAD_VERSION
     if extension.lower() in SNAPSHOT_EXTENSIONS:
         return MIN_READY_SNAPSHOT_VERSION
     return MIN_READY_GENERATOR_VERSION

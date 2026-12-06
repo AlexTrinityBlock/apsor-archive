@@ -13,12 +13,12 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import DBAPIError
 
-from app.infrastructure.ai import anthropic_client, deepseek_client
 from app.infrastructure.ai.anthropic_client import AnthropicClient
 from app.infrastructure.ai.deepseek_client import DeepSeekClient
 from app.infrastructure.config.settings import Settings
@@ -44,8 +44,10 @@ from app.module.knowledge.protocol.text_generator_protocol import AiCompletion
 from app.module.knowledge.service.chunk_contextualizer import ChunkContextualizer
 from app.module.knowledge.service.indexer_service import IndexerService
 from app.module.knowledge.service.metered_text_generator import MeteredTextGenerator
+from tests.anthropic_transport import install_anthropic_transport
 from tests.conftest import UserClient, rls_connection
 from tests.helpers import create_memory, create_text
+from tests.openai_transport import install_openai_transport
 
 CONTEXT_WORD = "contextmarkerword"
 
@@ -359,9 +361,9 @@ def test_openai_compatible_brief_call_caps_tokens_and_disables_thinking(
 ) -> None:
     seen: list[dict[str, Any]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append(json.loads(request.content))
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "model": "aux",
@@ -370,13 +372,7 @@ def test_openai_compatible_brief_call_caps_tokens_and_disables_thinking(
             },
         )
 
-    real_client = httpx.AsyncClient
-
-    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        del args
-        return real_client(transport=httpx.MockTransport(handler), **kwargs)
-
-    monkeypatch.setattr(deepseek_client.httpx, "AsyncClient", factory)
+    install_openai_transport(monkeypatch, handler)
     client = DeepSeekClient(
         api_key="test-key",
         base_url="https://llm.example.com/v1",
@@ -411,13 +407,7 @@ def test_anthropic_brief_call_caps_tokens_at_low_effort(
             },
         )
 
-    real_client = httpx.AsyncClient
-
-    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        del args
-        return real_client(transport=httpx.MockTransport(handler), **kwargs)
-
-    monkeypatch.setattr(anthropic_client.httpx, "AsyncClient", factory)
+    install_anthropic_transport(monkeypatch, handler)
     client = AnthropicClient(
         api_key="test-key",
         base_url="https://api.anthropic.com",

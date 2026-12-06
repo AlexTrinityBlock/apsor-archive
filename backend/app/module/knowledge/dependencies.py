@@ -1720,7 +1720,7 @@ def get_storage_cleanup_admin_service(
     remote_address = request.client.host if request.client else "unknown"
 
     async def verify_password(password: str) -> None:
-        await build_auth_service(session, cast(Settings, state.settings)).verify_root_password(
+        await build_auth_service(session, state).verify_root_password(
             user.user_id,
             password,
             remote_address=remote_address,

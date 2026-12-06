@@ -79,7 +79,7 @@ function ServerDetail({
   readonly server: McpServerDetailSchema;
   readonly back: ReactNode;
 }) {
-  const { t, formatNumber, formatRelative, formatDateTime } = useI18n();
+  const { t, formatNumber, formatRelative, formatDateTime, tp } = useI18n();
   const toast = useToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -150,9 +150,7 @@ function ServerDetail({
               </time>
             ) : null}
             <span>
-              {t(server.tool_count === 1 ? "mcp.row.toolCountOne" : "mcp.row.toolCountOther", {
-                count: formatNumber(server.tool_count),
-              })}
+              {tp("mcp.row.toolCount", server.tool_count)}
             </span>
           </span>
         }

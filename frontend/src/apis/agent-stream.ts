@@ -7,6 +7,7 @@
  * leaves persistence and query refresh to the caller.
  */
 import { ApiError } from "./fetch-client";
+import { parseSseFrame, readSseStream, type SseFrame } from "./sse";
 import {
   getActiveLocale,
   translate,
@@ -239,11 +240,6 @@ export interface StreamAgentApprovalOptions {
 
 type UnknownRecord = Record<string, unknown>;
 
-interface SseFrame {
-  readonly event: string;
-  readonly data: string;
-}
-
 function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -325,50 +321,6 @@ async function readFailure(response: Response): Promise<ApiError> {
         status: response.status,
       }));
   return new ApiError(response.status, code, detail, payload);
-}
-
-function nextDelimiter(
-  buffer: string,
-): { readonly index: number; readonly length: number } | null {
-  const candidates: ReadonlyArray<{ index: number; length: number }> = [
-    { index: buffer.indexOf("\n\n"), length: 2 },
-    { index: buffer.indexOf("\r\n\r\n"), length: 4 },
-    { index: buffer.indexOf("\r\r"), length: 2 },
-  ].filter((candidate) => candidate.index >= 0);
-
-  if (candidates.length === 0) {
-    return null;
-  }
-  return candidates.reduce((earliest, candidate) =>
-    candidate.index < earliest.index ? candidate : earliest,
-  );
-}
-
-function parseFrame(raw: string): SseFrame | null {
-  let event = "message";
-  const dataLines: string[] = [];
-
-  for (const line of raw.split(/\r\n|\n|\r/)) {
-    if (line.length === 0 || line.startsWith(":")) {
-      continue;
-    }
-    const colon = line.indexOf(":");
-    const field = colon < 0 ? line : line.slice(0, colon);
-    let value = colon < 0 ? "" : line.slice(colon + 1);
-    if (value.startsWith(" ")) {
-      value = value.slice(1);
-    }
-    if (field === "event") {
-      event = value;
-    } else if (field === "data") {
-      dataLines.push(value);
-    }
-  }
-
-  if (dataLines.length === 0) {
-    return null;
-  }
-  return { event, data: dataLines.join("\n") };
 }
 
 /** Normalize one `approval_required` frame. */
@@ -486,7 +438,7 @@ function toCompactionEvent(
 
 /** Parse one raw SSE frame (without its blank-line delimiter) into an event. */
 export function parseAgentStreamFrame(raw: string): AgentStreamEvent | null {
-  const frame = parseFrame(raw);
+  const frame = parseSseFrame(raw);
   return frame === null ? null : toStreamEvent(frame);
 }
 
@@ -713,42 +665,12 @@ async function readTurnStream(
     );
   }
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  const consume = (raw: string) => {
-    const frame = parseFrame(raw);
-    if (!frame) {
-      return;
-    }
+  await readSseStream(response.body, (frame) => {
     const event = toStreamEvent(frame);
     if (event) {
       onEvent(event);
     }
-  };
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      buffer += decoder.decode(value, { stream: true });
-      let delimiter = nextDelimiter(buffer);
-      while (delimiter) {
-        consume(buffer.slice(0, delimiter.index));
-        buffer = buffer.slice(delimiter.index + delimiter.length);
-        delimiter = nextDelimiter(buffer);
-      }
-    }
-    buffer += decoder.decode();
-    if (buffer.trim().length > 0) {
-      consume(buffer);
-    }
-  } finally {
-    reader.releaseLock();
-  }
+  });
 }
 
 /**
