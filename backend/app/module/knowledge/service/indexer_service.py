@@ -1,4 +1,8 @@
-"""Shared chunk indexing for files, memories, summaries, and history."""
+"""Shared chunk indexing for files, memories, summaries, and history.
+
+Callers cut their text with ``chunking_domain.chunk_text`` (the archive's one
+window rule) and hand the drafts here; summaries alone are indexed whole.
+"""
 
 import asyncio
 import logging
@@ -267,6 +271,36 @@ class IndexerService:
                 continue
             return [vector if vector else None for vector in vectors]
 
+    def _chunk_row(
+        self,
+        source_kind: str,
+        source_id: int,
+        draft: ChunkDraft,
+        embedding: list[float] | None,
+        *,
+        is_current: bool,
+        rebuild_job_id: int | None = None,
+    ) -> ChunkModel:
+        """The one chunk row shape every index path writes."""
+        return ChunkModel(
+            user_id=self.user_id,
+            source_kind=source_kind,
+            source_id=source_id,
+            chunk_index=draft.index,
+            content=draft.content,
+            context=_draft_context(draft),
+            char_count=draft.char_count,
+            token_count=draft.token_count,
+            page_start=draft.page_start,
+            page_end=draft.page_end,
+            char_start=draft.char_start,
+            char_end=draft.char_end,
+            embedding=embedding,
+            embedding_model=(self.embedder.model_name if embedding is not None else None),
+            is_current=is_current,
+            rebuild_job_id=rebuild_job_id,
+        )
+
     async def index_chunks(
         self,
         *,
@@ -338,27 +372,16 @@ class IndexerService:
                     embeddings = task.result()
                     await self._record_embedding_usage(batch, embeddings)
                     for draft, embedding in zip(batch, embeddings, strict=True):
-                        chunk = ChunkModel(
-                            user_id=self.user_id,
-                            source_kind=source_kind,
-                            source_id=source_id,
-                            chunk_index=draft.index,
-                            content=draft.content,
-                            context=_draft_context(draft),
-                            char_count=draft.char_count,
-                            token_count=draft.token_count,
-                            page_start=draft.page_start,
-                            page_end=draft.page_end,
-                            char_start=draft.char_start,
-                            char_end=draft.char_end,
-                            embedding=embedding,
-                            embedding_model=(
-                                self.embedder.model_name if embedding is not None else None
-                            ),
-                            is_current=is_current,
-                            rebuild_job_id=rebuild_job_id,
+                        await self.chunk_repository.add(
+                            self._chunk_row(
+                                source_kind,
+                                source_id,
+                                draft,
+                                embedding,
+                                is_current=is_current,
+                                rebuild_job_id=rebuild_job_id,
+                            )
                         )
-                        await self.chunk_repository.add(chunk)
                     processed += len(batch)
                     if checkpoint is not None:
                         await checkpoint()
@@ -438,8 +461,8 @@ class IndexerService:
     ) -> int:
         """Embed windows from several sources in shared batches.
 
-        Conversation-history backfill produces many short-lived one-window
-        entries. Embedding each entry separately would turn a batch of messages
+        Conversation-history backfill produces many short entries, and a story
+        seed many memories. Embedding each entry separately would turn a batch of messages
         into one provider call per message. This method flattens the windows
         across sources into the same bounded embedding batches used by file
         ingestion, then persists each row against its own source key. It keeps
@@ -492,21 +515,15 @@ class IndexerService:
                         embeddings,
                         strict=True,
                     ):
-                        chunk = ChunkModel(
-                            user_id=self.user_id,
-                            source_kind=source_kind,
-                            source_id=source_id,
-                            chunk_index=draft.index,
-                            content=draft.content,
-                            char_count=draft.char_count,
-                            token_count=draft.token_count,
-                            embedding=embedding,
-                            embedding_model=(
-                                self.embedder.model_name if embedding is not None else None
-                            ),
-                            is_current=is_current,
+                        await self.chunk_repository.add(
+                            self._chunk_row(
+                                source_kind,
+                                source_id,
+                                draft,
+                                embedding,
+                                is_current=is_current,
+                            )
                         )
-                        await self.chunk_repository.add(chunk)
         except BaseException:
             for task in pending:
                 task.cancel()
@@ -522,7 +539,11 @@ class IndexerService:
         source_id: int,
         content: str,
     ) -> int:
-        """Index a memory or summary as one chunk."""
+        """Index a summary whole, as one chunk.
+
+        A summary is a compressed view that search returns whole; every other
+        text (files, memories, history) is cut into windows (``chunk_text``).
+        """
         draft = ChunkDraft(
             index=1,
             content=content,

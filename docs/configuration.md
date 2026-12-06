@@ -1082,17 +1082,18 @@ publish step runs in the job owner's row-level-security context.
 
 The worker reads a fresh database snapshot each loop and job, so saved worker
 changes apply without a restart; a job already running keeps its snapshot.
-Environment values seed a fresh install and remain the fallback. File chunk
-sizes are the Search index profile below. `vision_description_language` controls only
+Environment values seed a fresh install and remain the fallback. The chunk
+shape is fixed (256-character windows, see below). `vision_description_language` controls only
 the visual description, caption, title, summary, and tags; OCR text and table
 cell text stay verbatim in the source language. Changing it applies only to
 future ingests, and existing files keep their current extraction. The backend
 contract is described in `backend/README.md`.
 
-#### Search index (file chunking)
+#### Search index (result counts and rebuilds)
 
-How file text is cut into passages, and how many files, memories, and summaries
-one search returns, is one global profile in `file_index_config`. Every account
+Every indexed text is cut into fixed 256-character windows with a 32-character
+overlap; the shape is not configurable. How many files, memories, and summaries
+one search returns is one global row in `file_index_config`. Every account
 reads it; only root changes it, under **Settings → Search index**.
 
 | Method | Path | Operation | Who |
@@ -1108,33 +1109,26 @@ reads it; only root changes it, under **Settings → Search index**.
 | `POST` | `/api/v1/file-index/rebuild/{id}/cancel` | `cancelFileIndexRebuild` | own archive |
 | `POST` | `/api/v1/file-index/rebuild/{id}/resume` | `resumeFileIndexRebuild` | own archive |
 
-| Preset | Unit | Size / overlap | File passages per search |
-|---|---|---|---|
-| `precise` (default, "Recommended") | estimated tokens | 256 / 32 | 16 |
-| `balanced` | estimated tokens | 256 / 32 | 8 |
-| `legacy` | characters | 4,000 / 500 | 8 |
-| `custom` | tokens 64–2,048 or characters 1,000–20,000 | overlap 0 to half the size | 1 up to the candidate pool (256) |
+The row holds `file_search_top_k`, `memory_search_top_k`, and
+`summary_search_top_k` (1 up to the candidate pool, default 16 each, each
+optional in `PUT` requests); reset restores 16. A change applies to every
+conversation immediately and never needs a rebuild. A memory result is one
+window of a memory.
 
-Tokens are estimated offline (one CJK character is one token, a Latin or digit
-run is one token per four characters, other symbols one each), so no
-tokenizer is downloaded. A new size or overlap applies to new files at once.
-Each file records the profile its chunks were built with; a file built with
-another profile is "out of date" until its owner rebuilds the index. A rebuild
-is a durable, per-account job run by the worker: it rebuilds each file's text
-from its stored chunks (no re-extraction or vision calls), re-chunks it,
-writes contextual-retrieval notes with the account's auxiliary model, embeds
-the new passages, and swaps them in one file at a time, so search keeps
-working throughout. A spent chat or embedding allowance pauses the job; the
-owner can resume or cancel it. Root can queue a rebuild for every account; each
-job still runs in that account and uses that account's allowance, and root
-sees counts only. `precise` and `balanced` share one chunk shape, so switching
-between them needs no rebuild. The number of file passages per search applies
-to every conversation immediately.
+Each file records the shape its chunks were cut with; a file cut before the
+windows is "out of date". The worker re-cuts such files on its own, as
+`system` rebuild jobs that carry the old contextual-retrieval notes and make no
+model calls, and it re-cuts older memories the same way. An owner can also start
+a rebuild: a durable, per-account job run by the worker that rebuilds each
+file's text from its stored chunks (no re-extraction or vision calls), cuts it
+into windows, writes contextual-retrieval notes with the account's auxiliary
+model, embeds the new passages, and swaps them in one file at a time, so search
+keeps working throughout. A spent chat or embedding allowance pauses the job;
+the owner can resume or cancel it. Root can queue a rebuild for every account;
+each job still runs in that account and uses that account's allowance, and root
+sees counts only.
 
-Two further numbers in the same row, `memory_search_top_k` and
-`summary_search_top_k` (1 up to the candidate pool, default 16 each, optional in `PUT` requests),
-set how many memories and summaries a search returns. They belong to no preset:
-switching presets keeps them, and reset restores 16. All three numbers are
+All three numbers are
 upper bounds on a top-N cut: retrieval has no similarity or score threshold, each
 kind is its own pool of `APSOR_SEARCH_CANDIDATE_LIMIT` (256 by default) exact-scan candidates (a kind returns fewer than N only
 when it has fewer chunks), and a search returns up to N results even when nothing is truly

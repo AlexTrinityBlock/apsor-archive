@@ -431,9 +431,9 @@ class _ToolServiceScope:
                 user_id=self.user_id,
             )
             services = AgentToolServices(
-                file_search_top_k=file_service.index_profile.file_search_top_k,
-                memory_search_top_k=file_service.index_profile.memory_search_top_k,
-                summary_search_top_k=file_service.index_profile.summary_search_top_k,
+                file_search_top_k=file_service.search_limits.file_search_top_k,
+                memory_search_top_k=file_service.search_limits.memory_search_top_k,
+                summary_search_top_k=file_service.search_limits.summary_search_top_k,
                 search_service=build_search_service(
                     state,
                     session,

@@ -99,7 +99,7 @@ uv run python -m script.ingest_wikipedia \
 不是已提交的固定樣本或測試：
 
 - 來自 Project Gutenberg 的《紅樓夢》，約 2.66 MB。
-- 以 4,000 字元分塊、500 字元重疊匯入：268 個分塊。
+- 以 4,000 字元分塊、500 字元重疊匯入（當時的分塊形狀；如今每段文字都切成 256 字元的視窗）：268 個分塊。
 - 真實的 `deepseek-flash` 回合回答了關於寶玉與黛玉前世情債與還淚之誓、
   石頭下凡與第一章的通靈寶玉，以及寶玉隨僧道而去的結局等問題。
 - 答案帶有 `[file:27#...]` 之類的引用；在目前的工具結果限制下，沒有
@@ -176,7 +176,7 @@ PUT／重設、驗證、後續執行使用的執行階段快照、自動與手�
 圖說、已儲存的原始檔、路徑清單與搜尋結果；其 R2 案例會以假用戶端演練
 轉接器，並在沒有網路存取的情況下檢查缺少物件的轉譯。
 
-最新的移轉是 `e3a7c9b5d2f1`。此分支上 `agent_config` 之後的移轉為：
+最新的移轉是 `b4e8d2a6c9f3`。此分支上 `agent_config` 之後的移轉為：
 
 - `f3c8d5a1b7e2` 移除整回合的工具結果預算；
 - `a6e2f9c4d1b8` 將單一結果的工具字元上限提高至 100,000；
@@ -347,7 +347,8 @@ PUT／重設、驗證、後續執行使用的執行階段快照、自動與手�
 - `a4c9e2f7b1d8`（「fp16 單位嵌入」；它接在 `f3a8c1e6b2d9` 之後）把 `chunk.embedding` 改為 pgvector `halfvec`，存放經 L2 正規化並捨入為 fp16 的嵌入，以 `l2_normalize(embedding)::halfvec` 轉換既有的列，並移除 `embedding_half` 副本、`trg_chunk_embedding_halfvec` 觸發器及其函式。降級會依 fp16 的值加上該副本與觸發器，還原 float32 的 `vector` 欄位；
 - `b8e1d4a6c2f9`（「記憶與摘要搜尋 top-k」；它接在 `a4c9e2f7b1d8` 之後）為 `file_index_config` 新增 `memory_search_top_k` 與 `summary_search_top_k`，各有伺服器預設值 30 與 1 到 30 的檢查約束。降級會移除這兩個欄位；
 - `c5f2a8d1e7b3`（「預設搜尋 top-k 16」；它接在 `b8e1d4a6c2f9` 之後）把仍保有舊預設值的已儲存資料列（檔案段落數為 30 的 `precise`，以及記憶與摘要的 top-k 30）改為 16，並把 `memory_search_top_k` 與 `summary_search_top_k` 的伺服器預設值設為 16。降級會反向還原；
-- `e3a7c9b5d2f1`（目前 head，「top-k 以候選池為上限」；它接在 `c5f2a8d1e7b3` 之後）把 `file_index_config` 上三個 `*_search_top_k_range` 檢查約束放寬為只要求 `>= 1`，因為上限現在是搜尋候選池，由 API 強制執行。降級會把大於 30 的值夾到 30，並還原 `BETWEEN 1 AND 30`。
+- `e3a7c9b5d2f1`（「top-k 以候選池為上限」；它接在 `c5f2a8d1e7b3` 之後）把 `file_index_config` 上三個 `*_search_top_k_range` 檢查約束放寬為只要求 `>= 1`，因為上限現在是搜尋候選池，由 API 強制執行。降級會把大於 30 的值夾到 30，並還原 `BETWEEN 1 AND 30`；
+- `b4e8d2a6c9f3`（目前 head，「統一視窗分塊」；它接在 `e3a7c9b5d2f1` 之後）從 `file_index_config` 移除分塊形狀欄位 `preset`、`chunk_unit`、`chunk_size` 與 `chunk_overlap`（連同其檢查約束），從 `file_index_rebuild_job` 移除 `target_profile`，從 `file_ingest_job` 移除 `chunk_profile`，並允許 `requested_by = 'system'`。不會動到任何 chunk：之後由 worker 的視窗重新索引重新切分較舊的檔案與記憶。降級會以先前的 `precise` 形狀（256 個估計 token，32 重疊）還原這些欄位，把檔案 top-k 為 16 的對應到 `precise`、8 對應到 `balanced`、其他值對應到 `custom`，並把 `system` 工作改為 `root` 工作。
 
 更早之前，`e7a1c4b9d2f6` 建立了單例 `agent_config` 資料表並植入資料列
 `1`。整合測試套件會在可拋棄的 PostgreSQL 資料庫上執行移轉鏈，因此會

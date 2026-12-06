@@ -75,7 +75,7 @@ POOL_KINDS = KNOWLEDGE_SOURCE_KINDS
 HISTORY_SOURCE_KINDS = (SOURCE_HISTORY,)
 # Vector-first retrieval changes every ranking; the namespace bump retires the
 # cached responses of the stored-index ranking immediately.
-SEARCH_CACHE_NAMESPACE = "search_v5"
+SEARCH_CACHE_NAMESPACE = "search_v6"
 # Each archive pool and the history recall get their own session.
 SEARCH_LANES = len(POOL_KINDS) + 1
 
@@ -467,7 +467,10 @@ class SearchService:
                     memory_id=memory.id,
                     title=memory.title,
                     update_time=memory.memory_time,
-                    content=memory.content,
+                    chunk=chunk.chunk_index,
+                    chunk_id=chunk.id,
+                    content=chunk.content,
+                    memory_chars=len(memory.content),
                     status=memory.status,
                     score=round(score, 6),
                     matched_by=self._matched(matched),

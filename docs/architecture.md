@@ -113,7 +113,7 @@ See [Storage](./storage.md), [Background work](./background-work.md), and
 |---|---|
 | `frontend/` SPA | The interface in English, Traditional and Simplified Chinese; server state through React Query and a committed Orval client generated from `frontend/openapi.json`. Compiled inside the Docker image. |
 | `api` (`backend/app/main.py`) | Authentication, accounts, the `/api/v1` routes, the SPA fallback (API routes win first), file and memory writes, search, the persistent agent, settings. |
-| `worker` (`apsor-archive worker`, `backend/app/worker.py`) | The default drain for durable ingestion jobs, plus the embedding, thumbnail, chunk-range, index-rebuild, storage-cleanup, chat-attachment-cleanup, history-indexer, and companion life-story loops. `APSOR_INGEST_WORKER_ENABLED=true` runs the same loops inside the API for single-process development. |
+| `worker` (`apsor-archive worker`, `backend/app/worker.py`) | The default drain for durable ingestion jobs, plus the embedding, thumbnail, chunk-range, index-rebuild, window re-index, storage-cleanup, chat-attachment-cleanup, history-indexer, and companion life-story loops. `APSOR_INGEST_WORKER_ENABLED=true` runs the same loops inside the API for single-process development. |
 | PostgreSQL | Every durable fact, row-level security, vectors, the job queue. |
 | Valkey | Caches, progress events, the SVG render cache. Disposable. |
 | RabbitMQ | Low-latency job wake-ups. Never a second ledger. |

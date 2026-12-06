@@ -37,7 +37,7 @@ Say account number 42 uploads `kyoto.pdf` (a 12-page itinerary) into `/Trips/202
 4. The worker then writes, as a **staged** (not yet visible) version:
    - one `file` row: `raw_file_path = /Trips/2024/kyoto.pdf`, `file_name`, `extension`, `mime_type`, `size_bytes`, `content_hash` (SHA-256 of the bytes), `storage_key`, `storage_backend`, `version = 1`, `is_current = false` until published;
    - the missing **folder rows**: `/Trips` (depth 1, no parent) and `/Trips/2024` (depth 2, parent `/Trips`); folders that already exist are left alone;
-   - a set of **chunk** rows (short overlapping windows of the text; the size comes from the index profile, see [Architecture](./architecture.md)) with their embeddings; their `source_kind` is `file` and `source_id` is the file row id;
+   - a set of **chunk** rows (256-character windows of the text, each overlapping the previous by 32 characters, see [Chunks and retrieval](./chunks-and-retrieval.md)) with their embeddings; their `source_kind` is `file` and `source_id` is the file row id;
    - one `file_thumbnail` row holding a tiny WebP picture of page 1 (it lives in PostgreSQL, not in object storage).
 5. When everything succeeded, the worker **publishes**: the row becomes `is_current = true`, and its chunks become current in one step. A crash before this point leaves nothing visible. The upload's object **is** the file's original: the same key is reused, the bytes are never copied.
 

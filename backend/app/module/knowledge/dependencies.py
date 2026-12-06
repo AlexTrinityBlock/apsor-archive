@@ -56,7 +56,7 @@ from app.module.auth.dependencies import build_auth_service
 from app.module.auth.repository.auth_repository import UserRepository
 from app.module.auth.schema.auth_schema import UserSchema
 from app.module.auth.service.quota_service import AccountQuotaService
-from app.module.knowledge.domain.file_index_domain import FileIndexProfile
+from app.module.knowledge.domain.file_index_domain import SearchLimits
 from app.module.knowledge.domain.ingest_config_domain import (
     IngestRuntimeConfig,
     normalize_vision_description_language,
@@ -69,6 +69,7 @@ from app.module.knowledge.domain.vision_prompt_domain import (
     DEFAULT_VISION_IMAGE_PROMPT,
 )
 from app.module.knowledge.exception.domain_error import AiNotConfiguredError
+from app.module.knowledge.model.file_index_model import REQUESTED_BY_SYSTEM
 from app.module.knowledge.model.memory_model import MEMORY_SUBJECT_AGENT, MEMORY_SUBJECT_USER
 from app.module.knowledge.protocol.cache_protocol import CacheProtocol
 from app.module.knowledge.protocol.embedder_protocol import EmbedderProtocol
@@ -98,7 +99,7 @@ from app.module.knowledge.repository.file_index_repository import (
     FileIndexConfigRepository,
     FileIndexJobQueue,
     FileIndexRepository,
-    load_file_index_profile,
+    load_search_limits,
 )
 from app.module.knowledge.repository.file_repository import FileRepository
 from app.module.knowledge.repository.file_share_repository import (
@@ -147,6 +148,7 @@ from app.module.knowledge.service.file_index_service import (
     FileIndexAdminService,
     FileIndexRebuildService,
     FileIndexSettingsService,
+    queue_outdated_rebuilds,
 )
 from app.module.knowledge.service.file_move_service import FileMoveService
 from app.module.knowledge.service.file_service import CpuRunner, FileService
@@ -191,6 +193,10 @@ from app.module.knowledge.service.text_edit_service import TextEditService, Text
 from app.module.knowledge.service.thumbnail_backfill import FileThumbnailBackfill
 from app.module.knowledge.service.timeline_service import TimelineService
 from app.module.knowledge.service.trash_service import TrashPurgeService, TrashService
+from app.module.knowledge.service.window_reindex_worker import (
+    WindowReindexTools,
+    WindowReindexWorker,
+)
 
 
 def get_cache(request: Request) -> CacheProtocol:
@@ -358,12 +364,13 @@ async def build_file_service(
     embedding_refresh: Callable[[], Awaitable[EmbedderProtocol]] | None = None,
     progress_tracker: ProgressTracker | None = None,
     context_semaphore: asyncio.Semaphore | None = None,
-    index_profile: FileIndexProfile | None = None,
+    search_limits: SearchLimits | None = None,
 ) -> FileService:
     """Compose a file service for one owner, for requests, workers, and tools.
 
-    Chunks follow the global ``file_index_config`` profile, read fresh in the
-    caller's session (the table is read-all) unless ``index_profile`` is given.
+    Search result counts come from the global ``file_index_config`` row, read
+    fresh in the caller's session (the table is read-all) unless
+    ``search_limits`` is given.
 
     ``context_semaphore`` is supplied only by the durable worker (and the
     re-contextualize command). With it, and with
@@ -458,8 +465,8 @@ async def build_file_service(
         vision_description_language=resolved_vision_language,
         vision_image_prompt=resolved_image_prompt,
         vision_document_prompt=resolved_document_prompt,
-        index_profile=(
-            index_profile if index_profile is not None else await load_file_index_profile(session)
+        search_limits=(
+            search_limits if search_limits is not None else await load_search_limits(session)
         ),
         max_chunks=settings.max_chunks_per_file,
         max_upload_bytes=settings.max_upload_bytes,
@@ -1350,8 +1357,8 @@ def get_provider_notice_service(request: Request) -> ProviderErrorNoticeService:
 def ingest_runtime_defaults(settings: Settings) -> IngestRuntimeConfig:
     """Build the fresh-install defaults from the application environment.
 
-    File chunk sizes are not part of this snapshot: they are the global
-    ``file_index_config`` profile.
+    The chunk shape is not part of this snapshot: every text is cut into the
+    archive's fixed windows (``app.shared.text.windows``).
     """
     return IngestRuntimeConfig(
         poll_seconds=settings.ingest_poll_seconds,
@@ -1634,7 +1641,6 @@ async def get_file_index_rebuild_service(
         user_id=user.user_id,
         repository=FileIndexRepository(session, user.user_id),
         chunk_repository=ChunkRepository(session, user.user_id),
-        profile=await load_file_index_profile(session),
         auxiliary_model_configured=bool(getattr(generator, "configured", False)),
         contextual_retrieval_enabled=settings.contextual_retrieval_enabled,
         context_max_chunks=settings.contextual_retrieval_max_chunks,
@@ -1651,7 +1657,6 @@ async def get_file_index_admin_service(
     """Root's cross-account counts and fan-out (each job in its owner's session)."""
     return FileIndexAdminService(
         database=cast(Database, request.app.state.db),
-        profile=await load_file_index_profile(session),
         repository_factory=lambda owner_session, owner_id: FileIndexRepository(
             owner_session, owner_id
         ),
@@ -1697,6 +1702,44 @@ def build_file_index_rebuild_worker(state: State, database: Database) -> FileInd
         queue=FileIndexJobQueue,
         cache=cast(CacheProtocol, state.cache),
         max_chunks_per_file=settings.max_chunks_per_file,
+    )
+
+
+def build_window_reindex_worker(state: State, database: Database) -> WindowReindexWorker:
+    """Compose the worker-only automatic re-index into the window shape.
+
+    An account's memories are re-cut with that account's own indexer (its
+    embedding allowance applies); the story memories with the ownerless one
+    root's story editor uses. File rebuilds are queued as ``system`` jobs.
+    """
+
+    def tools(session: AsyncSession, owner_id: int | None) -> WindowReindexTools:
+        if owner_id is None:
+            story = build_story_memory_service(state, session)
+            return WindowReindexTools(
+                chunk_repository=story.chunk_repository, indexer=story.indexer
+            )
+        chunk_repository, indexer = _build_indexer(state, session, user_id=owner_id)
+        return WindowReindexTools(
+            chunk_repository=chunk_repository,
+            indexer=indexer,
+            embedding_allowed=AccountQuotaService(database, owner_id).embedding_allowed,
+        )
+
+    async def queue_file_rebuilds() -> int:
+        queued, _active, _up_to_date = await queue_outdated_rebuilds(
+            database,
+            FileIndexJobQueue,
+            lambda owner_session, owner_id: FileIndexRepository(owner_session, owner_id),
+            requested_by=REQUESTED_BY_SYSTEM,
+        )
+        return queued
+
+    return WindowReindexWorker(
+        database=database,
+        tools=tools,
+        queue_file_rebuilds=queue_file_rebuilds,
+        cache=cast(CacheProtocol, state.cache),
     )
 
 

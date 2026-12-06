@@ -7,13 +7,14 @@ slide) they came from. The chunker never sees pages; after chunking,
 and records the pages its characters overlap, so a chunk that spans a page
 break gets a range.
 
-Location is whitespace-insensitive. The chunker strips sentences, joins them
-with newlines, and normalizes line endings, so a chunk is not a literal
-substring of the extracted text; with every whitespace character (and NUL)
-removed from both, it is. Chunks are located in ``chunk_index`` order and each
-search starts just after the previous chunk's start, because consecutive
-chunks only move forward (the overlap makes the next chunk start inside the
-previous one). A chunk that cannot be found keeps no page.
+Location is whitespace-insensitive. A window is cut from the normalized text
+(line endings unified, NULs removed), and chunks of an older shape re-joined
+whitespace, so a chunk is not always a literal substring of the extracted
+text; with every whitespace character (and NUL) removed from both, it is.
+Chunks are located in ``chunk_index`` order and each search starts just
+after the previous chunk's start, because consecutive chunks only move
+forward (the overlap makes the next chunk start inside the previous one). A
+chunk that cannot be found keeps no page.
 
 The same locator carries pages across a re-chunk that only has the old chunks
 (a file-index rebuild or a file copy): ``spans_from_chunks`` turns the located
@@ -25,7 +26,7 @@ from bisect import bisect_right
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from app.module.knowledge.domain.chunking_domain import ChunkDraft, ChunkUnit, chunk_text
+from app.module.knowledge.domain.chunking_domain import ChunkDraft, chunk_text
 
 # The page mapper's version, stamped on ``file.page_index_version`` when a
 # file's chunks were cut with page awareness. Bump it only when existing files
@@ -172,17 +173,14 @@ def chunk_with_pages(
     text: str,
     page_spans: Sequence[PageSpan],
     *,
-    size: int,
-    overlap: int,
-    unit: ChunkUnit,
     on_progress: Callable[[int, int], None] | None = None,
 ) -> list[ChunkDraft]:
-    """Chunk ``text`` exactly as before, then record each chunk's pages.
+    """Cut ``text`` into windows (``chunk_text``), then record each window's pages.
 
     Chunk boundaries and content never depend on the pages; a format without
     spans gets the plain drafts back. CPU-bound; callers run it in a thread.
     """
-    drafts = chunk_text(text, size=size, overlap=overlap, unit=unit, on_progress=on_progress)
+    drafts = chunk_text(text, on_progress=on_progress)
     if not page_spans or not drafts:
         return drafts
     ranges = chunk_page_ranges(text, page_spans, [draft.content for draft in drafts])

@@ -155,7 +155,10 @@ export function FileResultCard({ result, query, rank }: CardProps<FileSearchResu
   );
 }
 
-/** A memory crystal with its status and a link to the memory reader. */
+/**
+ * One window of a memory, with its status and a link to the whole memory in
+ * the reader. Several windows of one memory may appear as separate results.
+ */
 export function MemoryResultCard({ result, query, rank }: CardProps<MemorySearchResultSchema>) {
   const { t, formatDateTime } = useI18n();
   const href = libraryMemoryUrl(result.memory_id);
@@ -172,6 +175,11 @@ export function MemoryResultCard({ result, query, rank }: CardProps<MemorySearch
               })}
             </Link>
             <MemoryReferenceCopy memoryId={result.memory_id} />
+            <Badge>
+              {t("insights.search.card.window", {
+                chunk: String(result.chunk),
+              })}
+            </Badge>
             <Badge tone={result.status === "active" ? "moss" : "ochre"} dot>
               {memoryStatusLabel(result.status, t)}
             </Badge>

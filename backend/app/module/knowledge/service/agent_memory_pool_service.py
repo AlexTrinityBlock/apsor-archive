@@ -5,11 +5,15 @@ tools, and the librarian's involuntary recall). The pool is the account's own
 ``subject = 'agent'`` memories plus the global ``subject = 'story'`` memories
 of the account's ``story_locale``; the person's archive is never part of it.
 
-Ranking is vector-first: cosine recall picks ``POOL_RECALL_LIMIT`` memories with
+Every pool memory is indexed as the archive's 256/32-character windows.
+Ranking is vector-first: cosine recall picks ``POOL_RECALL_LIMIT`` windows with
 the pool predicate applied in SQL before the limit
 (:mod:`app.module.knowledge.repository.agent_memory_search_repository`), BM25 is
-computed in memory over those candidates, and reciprocal rank fusion combines
-the two orders.
+computed in memory over those candidate windows, and reciprocal rank fusion
+combines the two orders. ``search_windows`` returns the ranked windows
+themselves (a self search hit is a window, like an archive hit);
+``search`` returns the memories in the order of their best window, for the
+librarian's involuntary recall, which surfaces whole memories.
 Writes go through the same :class:`MemoryService` the person's memories use,
 bound to the ``agent`` subject; story memories are read-only there.
 """
@@ -36,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 POOL_RRF_K = 60
 POOL_LANE_LIMIT = 50
-# Cosine candidates reranked by in-memory BM25.
+# Cosine candidate windows reranked by in-memory BM25.
 POOL_RECALL_LIMIT = 256
 QUERY_MAX_CHARS = 2_000
 
@@ -46,6 +50,16 @@ class ScoredMemory:
     """One memory of the pool and its fused relevance."""
 
     memory: MemorySchema
+    score: float
+
+
+@dataclass(frozen=True)
+class ScoredWindow:
+    """One window of a pool memory: its number, text, and fused relevance."""
+
+    memory: MemorySchema
+    chunk: int
+    content: str
     score: float
 
 
@@ -104,6 +118,59 @@ class AgentMemoryPoolService:
             if memory_id in found and found[memory_id].status == "active"
         ]
 
+    async def _ranked_windows(
+        self,
+        cleaned: str,
+        *,
+        limit: int,
+    ) -> list[tuple[PoolHit, float]]:
+        """The recalled windows in fused (vector + BM25) order, best first."""
+        embedding = await self._embed(cleaned)
+        if embedding is None:
+            return []
+        hits = await self.search_repository.vector_hits(
+            embedding,
+            limit=max(POOL_RECALL_LIMIT, limit),
+            min_similarity=-1.0,
+        )
+        # Each window is keyed by its place in the vector order.
+        order = list(range(len(hits)))
+        text_scores, _terms = candidate_bm25_with_fallback(
+            {position: hits[position].text for position in order},
+            unique_query_terms(cleaned),
+        )
+        fused = fuse_vector_and_text(order, text_scores, k=POOL_RRF_K)
+        ranked = sorted(fused.items(), key=lambda item: (-item[1], item[0]))
+        return [(hits[position], score) for position, score in ranked]
+
+    async def search_windows(self, query: str, *, limit: int) -> list[ScoredWindow]:
+        """Return the best ``limit`` windows of the pool for ``query``.
+
+        No similarity threshold and no per-memory collapse: the RRF order
+        decides, the top ``limit`` windows are kept, and several windows of
+        one memory may appear. Without a query vector nothing is found.
+        """
+        cleaned = " ".join(query.split())[:QUERY_MAX_CHARS]
+        if not cleaned or limit <= 0:
+            return []
+        chosen = (await self._ranked_windows(cleaned, limit=limit))[:limit]
+        found = {
+            memory.memory_id: memory
+            for memory in await self.memories.list_by_ids(
+                list(dict.fromkeys(hit.memory_id for hit, _score in chosen))
+            )
+        }
+        return [
+            ScoredWindow(
+                memory=found[hit.memory_id],
+                chunk=hit.chunk,
+                content=hit.text,
+                score=round(score, 6),
+            )
+            for hit, score in chosen
+            if hit.memory_id in found and found[hit.memory_id].status == "active"
+        ]
+
     async def search(
         self,
         query: str,
@@ -111,34 +178,19 @@ class AgentMemoryPoolService:
         limit: int,
         exclude: frozenset[int] = frozenset(),
     ) -> list[ScoredMemory]:
-        """Return the best matches of the pool for ``query`` (vector-first, BM25 rerank).
+        """Return whole pool memories in the order of their best window.
 
-        No similarity threshold: the RRF order decides and the top ``limit``
-        are kept. Without a query vector nothing is found.
+        The librarian's involuntary recall surfaces memories, not windows. No
+        similarity threshold: the RRF order decides and the top ``limit``
+        memories are kept. Without a query vector nothing is found.
         """
         cleaned = " ".join(query.split())[:QUERY_MAX_CHARS]
         if not cleaned or limit <= 0:
             return []
-        embedding = await self._embed(cleaned)
-        if embedding is None:
-            return []
-        hits = await self.search_repository.vector_hits(
-            embedding,
-            limit=max(POOL_RECALL_LIMIT, limit + len(exclude)),
-            min_similarity=-1.0,
-        )
-        best: dict[int, PoolHit] = {}
-        for hit in hits:
-            if hit.memory_id not in best:
-                best[hit.memory_id] = hit
-        order = list(best)
-        text_scores, _terms = candidate_bm25_with_fallback(
-            {memory_id: best[memory_id].text for memory_id in order},
-            unique_query_terms(cleaned),
-        )
-        fused = fuse_vector_and_text(order, text_scores, k=POOL_RRF_K)
-        ranked = sorted(fused.items(), key=lambda item: (-item[1], item[0]))
-        return await self._hydrate(ranked, limit, exclude)
+        best: dict[int, float] = {}
+        for hit, score in await self._ranked_windows(cleaned, limit=limit + len(exclude)):
+            best.setdefault(hit.memory_id, score)
+        return await self._hydrate(list(best.items()), limit, exclude)
 
     async def similar(
         self,
@@ -149,6 +201,8 @@ class AgentMemoryPoolService:
         exclude: frozenset[int] = frozenset(),
     ) -> list[ScoredMemory]:
         """Return pool memories semantically close to ``text`` (vector lane only).
+
+        A memory scores as its closest window.
 
         Without a semantic embedder nothing is similar, so nothing surfaces.
         """
@@ -163,7 +217,10 @@ class AgentMemoryPoolService:
             limit=limit + len(exclude),
             min_similarity=min_similarity,
         )
-        return await self._hydrate([(hit.memory_id, hit.score) for hit in hits], limit, exclude)
+        best: dict[int, float] = {}
+        for hit in hits:
+            best.setdefault(hit.memory_id, hit.score)
+        return await self._hydrate(list(best.items()), limit, exclude)
 
     async def page(self, *, page: int, size: int) -> tuple[list[MemorySchema], int]:
         """Return one page of the active pool in timeline order and the total."""
@@ -185,4 +242,4 @@ class AgentMemoryPoolService:
         )
 
 
-__all__ = ["AgentMemoryPoolService", "ScoredMemory"]
+__all__ = ["AgentMemoryPoolService", "ScoredMemory", "ScoredWindow"]

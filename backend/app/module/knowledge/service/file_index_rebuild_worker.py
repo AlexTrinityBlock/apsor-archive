@@ -6,16 +6,21 @@ then runs file by file in its owner's RLS session, never holding a session
 across a model or embedding call:
 
 1. **Plan** (owner session, short): cancel check, next target file after the
-   cursor, and that file's current chunk texts.
-2. **Chunk and contextualize** (no session): rebuild the text from the old
-   chunks (``reassemble_chunks``), re-chunk it with the job's profile, and ask
-   the account's auxiliary model for contexts.
+   cursor, and that file's current chunks.
+2. **Cut and contextualize** (no session): rebuild the text from the old
+   chunks (``reassemble_chunks``), cut it into the archive's windows
+   (``chunk_with_pages``), and give each window its context. A job the owner
+   or root asked for asks the account's auxiliary model, as at ingest; the
+   worker's automatic re-index of files cut before the windows existed
+   (``requested_by='system'``) never calls a model: each window keeps the
+   context of the old chunk it overlaps most.
 3. **Stage** (owner session, committed per embedding batch): write the new
    chunks through ``IndexerService`` with ``is_current=false`` and the job id;
    every search ignores them.
 4. **Swap** (owner session, one short transaction): lock the file; if it is
    still current, replace its current chunks with the staged rows and stamp
-   ``file.chunk_profile``; otherwise discard the staged rows.
+   ``file.chunk_profile`` with ``WINDOW_SHAPE``; otherwise discard the staged
+   rows.
 
 Search keeps working throughout: every file is wholly old or wholly new. A
 spent chat or embedding allowance pauses the job before the file is touched;
@@ -34,10 +39,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.infrastructure.database.session import Database, commit_and_reapply
 from app.module.knowledge.domain.chunking_domain import (
     ChunkDraft,
-    ChunkUnit,
+    chunk_char_spans,
     reassemble_chunks,
 )
-from app.module.knowledge.domain.file_index_domain import parse_profile_key, profile_key
 from app.module.knowledge.domain.page_span_domain import chunk_with_pages, spans_from_chunks
 from app.module.knowledge.model.chunk_model import SOURCE_FILE
 from app.module.knowledge.model.file_index_model import (
@@ -47,6 +51,7 @@ from app.module.knowledge.model.file_index_model import (
     REBUILD_FAILED,
     REBUILD_PAUSED,
     REBUILD_RUNNING,
+    REQUESTED_BY_SYSTEM,
 )
 from app.module.knowledge.protocol.cache_protocol import CacheProtocol
 from app.module.knowledge.protocol.chunk_repository_protocol import ChunkRepositoryProtocol
@@ -57,6 +62,7 @@ from app.module.knowledge.protocol.file_index_protocol import (
 from app.module.knowledge.service.cache_keys import user_version_scope
 from app.module.knowledge.service.chunk_contextualizer import ChunkContextualizer
 from app.module.knowledge.service.indexer_service import IndexerService
+from app.shared.text.windows import WINDOW_SHAPE
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -66,7 +72,6 @@ HEARTBEAT_SECONDS = 60.0
 
 PAUSE_CHAT_ALLOWANCE = "chat_allowance"
 PAUSE_EMBEDDING_ALLOWANCE = "embedding_allowance"
-FAIL_PROFILE = "target_profile_unsupported"
 FAIL_INTERNAL = "internal_error"
 
 
@@ -94,26 +99,33 @@ class _FilePlan:
     file_id: int
     path: str
     contents: tuple[str, ...]
-    # Each old chunk's ``(page_start, page_end)``, aligned with ``contents``.
+    # Each old chunk's ``(page_start, page_end)`` and context, aligned with
+    # ``contents``.
     pages: tuple[tuple[int | None, int | None], ...]
-    source_unit: ChunkUnit | None
-    source_overlap: int | None
-    target_key: str
-    unit: ChunkUnit
-    size: int
-    overlap: int
+    contexts: tuple[str | None, ...]
+    # Whether the old chunks are already windows (a scope ``all`` re-cut).
+    windowed: bool
+    # Carry the old contexts instead of asking a model (the automatic re-index).
+    carry_contexts: bool
 
 
-def _rechunk(plan: _FilePlan) -> list[ChunkDraft]:
-    """Rebuild a file's text from its chunks and split it with the new profile.
+@dataclass(frozen=True)
+class _Recut:
+    drafts: list[ChunkDraft]
+    # Each window's context carried from the old chunks (``carry_contexts``).
+    carried: list[str | None]
+
+
+def _recut(plan: _FilePlan) -> _Recut:
+    """Rebuild a file's text from its chunks and cut it into windows.
 
     CPU-bound; the worker runs it off the event loop.
     """
-    text = reassemble_chunks(plan.contents, unit=plan.source_unit, overlap=plan.source_overlap)
+    text = reassemble_chunks(plan.contents, windowed=plan.windowed)
     if not text:
-        return []
+        return _Recut([], [])
     # Carry the old chunks' pages over: locate them in the reassembled text
-    # and give every new chunk the pages of the old chunks it overlaps.
+    # and give every new window the pages of the old chunks it overlaps.
     spans = spans_from_chunks(
         text,
         [
@@ -121,10 +133,46 @@ def _rechunk(plan: _FilePlan) -> list[ChunkDraft]:
             for content, (first, last) in zip(plan.contents, plan.pages, strict=True)
         ],
     )
-    drafts = chunk_with_pages(text, spans, size=plan.size, overlap=plan.overlap, unit=plan.unit)
+    drafts = chunk_with_pages(text, spans)
+    carried = _carried_contexts(text, plan, drafts) if plan.carry_contexts else []
     # Offsets into the rebuilt text are not offsets into the stored original;
-    # the range backfill places the new chunks in the original afterwards.
-    return [draft.model_copy(update={"char_start": None, "char_end": None}) for draft in drafts]
+    # the range backfill places the new windows in the original afterwards.
+    return _Recut(
+        [draft.model_copy(update={"char_start": None, "char_end": None}) for draft in drafts],
+        carried,
+    )
+
+
+def _carried_contexts(text: str, plan: _FilePlan, drafts: list[ChunkDraft]) -> list[str | None]:
+    """Give each window the context of the old chunk it overlaps most.
+
+    Both lists run forward through ``text``, so one sweep pairs them. A
+    window that overlaps no old chunk with a context keeps none.
+    """
+    old = [
+        (span[0], span[1], context)
+        for span, context in zip(
+            chunk_char_spans(text, plan.contents, windowed=plan.windowed),
+            plan.contexts,
+            strict=True,
+        )
+        if span is not None and context
+    ]
+    carried: list[str | None] = []
+    first = 0
+    for draft in drafts:
+        start, end = draft.char_start or 0, draft.char_end or 0
+        while first < len(old) and old[first][1] <= start:
+            first += 1
+        best: tuple[int, str] | None = None
+        index = first
+        while index < len(old) and old[index][0] < end:
+            overlap = min(end, old[index][1]) - max(start, old[index][0])
+            if overlap > 0 and (best is None or overlap > best[0]):
+                best = (overlap, old[index][2])
+            index += 1
+        carried.append(best[1] if best is not None else None)
+    return carried
 
 
 class FileIndexRebuildWorker:
@@ -254,20 +302,8 @@ class FileIndexRebuildWorker:
                 return None
             if job.status != REBUILD_RUNNING:
                 return None
-            target = parse_profile_key(job.target_profile)
-            if target is None or (
-                profile_key(target.unit, target.size, target.overlap) != job.target_profile
-            ):
-                await tools.chunk_repository.delete_staged(job_id)
-                job.status = REBUILD_FAILED
-                job.error_code = FAIL_PROFILE
-                job.lease_until = None
-                job.finished_at = now
-                job.updated_at = now
-                return None
             ids = await tools.repository.next_target_file_ids(
                 scope=job.scope,
-                target_profile=job.target_profile,
                 after_id=job.cursor_file_id,
                 limit=1,
             )
@@ -293,7 +329,6 @@ class FileIndexRebuildWorker:
                 job.updated_at = now
                 return _AGAIN
             chunks = await tools.chunk_repository.get_current_file_chunks(file.id)
-            source = parse_profile_key(file.chunk_profile)
             await tools.repository.extend_lease(job_id, now + self.lease)
             return _FilePlan(
                 job_id=job_id,
@@ -301,19 +336,17 @@ class FileIndexRebuildWorker:
                 path=file.raw_file_path,
                 contents=tuple(chunk.content for chunk in chunks),
                 pages=tuple((chunk.page_start, chunk.page_end) for chunk in chunks),
-                source_unit=source.unit if source is not None else None,
-                source_overlap=source.overlap if source is not None else None,
-                target_key=job.target_profile,
-                unit=target.unit,
-                size=target.size,
-                overlap=target.overlap,
+                contexts=tuple(chunk.context for chunk in chunks),
+                windowed=file.chunk_profile == WINDOW_SHAPE,
+                carry_contexts=job.requested_by == REQUESTED_BY_SYSTEM,
             )
 
     async def _rebuild_file(self, plan: _FilePlan, user_id: int, role: str) -> bool:
         """Rebuild one file; return ``False`` when the job must stop here."""
-        drafts = await asyncio.to_thread(_rechunk, plan)
+        recut = await asyncio.to_thread(_recut, plan)
+        drafts = recut.drafts
         if not drafts or len(drafts) > self.max_chunks_per_file:
-            # Keep the old chunks: a file the new profile cannot index stays
+            # Keep the old chunks: a file the windows cannot index stays
             # searchable exactly as before.
             await self._skip_file(plan, user_id, role)
             return True
@@ -322,7 +355,10 @@ class FileIndexRebuildWorker:
             tools = await self.tools(session, user_id)
         contexts: list[str | None] | None = None
         generated = 0
-        if tools.contextualizer is not None and tools.contextualizer.configured:
+        if plan.carry_contexts:
+            contexts = recut.carried
+            generated = sum(1 for context in contexts if context)
+        elif tools.contextualizer is not None and tools.contextualizer.configured:
             result = await tools.contextualizer.contextualize(
                 plan.path,
                 [draft.content for draft in drafts],
@@ -387,7 +423,7 @@ class FileIndexRebuildWorker:
                     )
                     return True
                 file.total_chunks = count
-                file.chunk_profile = plan.target_key
+                file.chunk_profile = WINDOW_SHAPE
                 job.files_done += 1
                 job.chunks_written += count
                 job.contexts_generated += generated
@@ -475,7 +511,6 @@ class FileIndexRebuildWorker:
 
 __all__ = [
     "FAIL_INTERNAL",
-    "FAIL_PROFILE",
     "PAUSE_CHAT_ALLOWANCE",
     "PAUSE_EMBEDDING_ALLOWANCE",
     "FileIndexRebuildWorker",

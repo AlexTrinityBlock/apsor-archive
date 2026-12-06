@@ -103,7 +103,8 @@ The saved-question flow was also exercised manually against a full-length
 Chinese novel. This is a validation example, not a committed fixture or test:
 
 - 《紅樓夢》 (Dream of the Red Chamber) from Project Gutenberg, about 2.66 MB.
-- Ingested at 4,000-character chunks with 500-character overlap: 268 chunks.
+- Ingested at 4,000-character chunks with 500-character overlap (the chunk shape at
+  the time; every text is now cut into 256-character windows): 268 chunks.
 - Real `deepseek-flash` turns answered questions about Baoyu and Daiyu's
   past-life debt and the 還淚 vow, the stone's descent and 通靈寶玉 in chapter
   one, and the ending where 寶玉 leaves with the monk and the Taoist.
@@ -192,7 +193,7 @@ the filename caption, stored original, path listing, and search result; its R2
 case exercises the adapter with a fake client and checks missing-object
 translation without network access.
 
-The latest migration is `e3a7c9b5d2f1`. The migrations after `agent_config` on
+The latest migration is `b4e8d2a6c9f3`. The migrations after `agent_config` on
 this branch are:
 
 - `f3c8d5a1b7e2` drops the turn-wide tool-result budget;
@@ -406,11 +407,20 @@ this branch are:
   `precise` preset with 30 file passages, and memory and summary top-k of 30) to
   16 and sets the server defaults of `memory_search_top_k` and
   `summary_search_top_k` to 16. The downgrade reverses both;
-- `e3a7c9b5d2f1` (current head, "top-k bounded by pool"; it follows
+- `e3a7c9b5d2f1` ("top-k bounded by pool"; it follows
   `c5f2a8d1e7b3`) relaxes the three `*_search_top_k_range` check constraints on
   `file_index_config` to `>= 1` only, because the upper bound is now the search
   candidate pool, enforced by the API. The downgrade clamps values above 30 to 30
-  and restores `BETWEEN 1 AND 30`.
+  and restores `BETWEEN 1 AND 30`;
+- `b4e8d2a6c9f3` (current head, "unified window chunks"; it follows
+  `e3a7c9b5d2f1`) drops the chunk-shape columns `preset`, `chunk_unit`,
+  `chunk_size`, and `chunk_overlap` (and their checks) from `file_index_config`,
+  `target_profile` from `file_index_rebuild_job`, and `chunk_profile` from
+  `file_ingest_job`, and admits `requested_by = 'system'`. No chunk is touched:
+  the worker's window re-index re-cuts older files and memories afterwards. The
+  downgrade restores the columns with the former `precise` shape (256 estimated
+  tokens, 32 overlap), maps a file top-k of 16 to `precise`, 8 to `balanced`,
+  and anything else to `custom`, and turns `system` jobs into `root` jobs.
 
 Earlier, `e7a1c4b9d2f6` created the singleton `agent_config` table and seeded
 row `1`. The integration suite runs the migration chain on a disposable

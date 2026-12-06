@@ -6,9 +6,19 @@
  */
 import type { MemorySearchResultSchemaMatchedByItem } from './memorySearchResultSchemaMatchedByItem';
 
+/**
+ * One memory window hit: ``content`` is the window, not the whole memory.
+ *
+ * Several windows of one memory may appear, each with the same
+ * ``memory_id``; ``memory_chars`` is the whole memory's length, so a reader
+ * knows when to open it (``GET /memories/{id}``, the agent's read_memory).
+ */
 export interface MemorySearchResultSchema {
+  chunk: number;
+  chunk_id: number;
   content: string;
   matched_by: MemorySearchResultSchemaMatchedByItem[];
+  memory_chars: number;
   memory_id: number;
   score: number;
   status: string;

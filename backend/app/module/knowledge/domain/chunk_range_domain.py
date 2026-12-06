@@ -25,7 +25,7 @@ from app.module.knowledge.domain.chunking_domain import (
     locate_chunks,
     reassemble_chunks,
 )
-from app.module.knowledge.domain.file_index_domain import parse_profile_key
+from app.shared.text.windows import WINDOW_SHAPE
 from app.shared.text_grep import grep_hit
 
 CharRange = tuple[int, int]
@@ -52,7 +52,8 @@ def derive_char_ranges(
 
     ``contents`` is one file's ``(chunk_index, content)`` pairs in order; a
     repeated index keeps its first row. ``chunk_profile`` is the file's stored
-    profile key; without a recognised one the overlap is found by matching.
+    shape key: windows overlap exactly, chunks of an older shape are placed by
+    matching.
     With ``original`` (a plain-text file's decoded original) the chunks are
     placed in it and the ranges are offsets into it; otherwise they are
     offsets into the text rebuilt from the chunks.
@@ -60,15 +61,13 @@ def derive_char_ranges(
     unique = _unique(contents)
     if not unique:
         return {}
-    parsed = parse_profile_key(chunk_profile)
-    unit = parsed.unit if parsed is not None else None
-    overlap = parsed.overlap if parsed is not None else None
+    windowed = chunk_profile == WINDOW_SHAPE
     texts = [content for _index, content in unique]
     if original is not None:
-        spans = locate_chunks(original, texts, unit=unit, overlap=overlap)
+        spans = locate_chunks(original, texts, windowed=windowed)
     else:
-        text = reassemble_chunks(texts, unit=unit, overlap=overlap)
-        spans = chunk_char_spans(text, texts, unit=unit, overlap=overlap)
+        text = reassemble_chunks(texts, windowed=windowed)
+        spans = chunk_char_spans(text, texts, windowed=windowed)
     return {index: span for (index, _content), span in zip(unique, spans, strict=True) if span}
 
 

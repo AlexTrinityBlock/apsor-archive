@@ -5,17 +5,14 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { FileIndexLimitsSchema } from './fileIndexLimitsSchema';
-import type { FileIndexPresetSchema } from './fileIndexPresetSchema';
 import type { FileIndexSettingsValuesSchema } from './fileIndexSettingsValuesSchema';
 
 /**
- * The effective profile, the presets, and the editing limits.
+ * The effective result counts, their defaults, and the editing limits.
  */
 export interface FileIndexSettingsReadSchema {
   config: FileIndexSettingsValuesSchema;
   defaults: FileIndexSettingsValuesSchema;
   limits: FileIndexLimitsSchema;
-  presets: FileIndexPresetSchema[];
-  profile_key: string;
   updated_at: string | null;
 }

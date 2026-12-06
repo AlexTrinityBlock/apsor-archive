@@ -971,6 +971,8 @@ async def _search_knowledge(
                     "kind": "memory",
                     "id": memory_result.memory_id,
                     "title": memory_result.title,
+                    "chunk": memory_result.chunk,
+                    "memory_chars": memory_result.memory_chars,
                     "updated": memory_result.update_time.isoformat(),
                 },
             )
@@ -1045,6 +1047,7 @@ async def _search_knowledge(
             {
                 "memory_id": item.memory_id,
                 "title": item.title,
+                "chunk": item.chunk,
                 "score": item.score,
                 "excerpt": _excerpt(item.content),
                 "viewer_url": _memory_viewer_url(item.memory_id),

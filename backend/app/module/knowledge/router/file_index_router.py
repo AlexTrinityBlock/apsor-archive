@@ -1,7 +1,7 @@
-"""HTTP adapters for the file index profile and per-account index rebuilds.
+"""HTTP adapters for the search result counts and per-account index rebuilds.
 
-Every account reads the profile and manages its own archive's rebuild; only
-root changes the profile or queues rebuilds for every account. Responses
+Every account reads the result counts and manages its own archive's rebuild;
+only root changes the counts or queues rebuilds for every account. Responses
 carry counts and statuses, never file names or chunk text.
 """
 
@@ -41,7 +41,7 @@ router = APIRouter(tags=["file-index"], dependencies=[Depends(require_authentica
 async def get_file_index_settings(
     service: FileIndexSettingsService = Depends(get_file_index_settings_service),
 ) -> FileIndexSettingsReadSchema:
-    """Return the file chunking profile, its presets, and the editing limits."""
+    """Return the search result counts, their defaults, and their limits."""
     return await service.get_settings()
 
 
@@ -55,7 +55,7 @@ async def update_file_index_settings(
     payload: FileIndexSettingsUpdateSchema,
     service: FileIndexSettingsService = Depends(get_file_index_settings_service),
 ) -> FileIndexSettingsReadSchema:
-    """Replace the profile; existing files keep their chunks until rebuilt."""
+    """Replace the result counts; the next search uses them."""
     return await service.update_settings(payload)
 
 
@@ -68,7 +68,7 @@ async def update_file_index_settings(
 async def reset_file_index_settings(
     service: FileIndexSettingsService = Depends(get_file_index_settings_service),
 ) -> FileIndexSettingsReadSchema:
-    """Restore the recommended (precise) preset."""
+    """Restore the default result counts (16 of each kind)."""
     return await service.reset_settings()
 
 

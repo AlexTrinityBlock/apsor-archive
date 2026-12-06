@@ -37,7 +37,7 @@
 4. worker 接着以**暂存（staged，尚不可见）**的版本写入：
    - 一条 `file` 数据行：`raw_file_path = /Trips/2024/kyoto.pdf`、`file_name`、`extension`、`mime_type`、`size_bytes`、`content_hash`（字节的 SHA-256）、`storage_key`、`storage_backend`、`version = 1`，发布前 `is_current = false`；
    - 缺少的 **folder 数据行**：`/Trips`（depth 1，无上级）与 `/Trips/2024`（depth 2，上级为 `/Trips`）；已存在的文件夹则不动；
-   - 一组 **chunk** 数据行（文本的短而重叠的窗口；大小由索引配置档决定，见[系统架构](./architecture.md)）及其嵌入向量；它们的 `source_kind` 是 `file`，`source_id` 是该 file 数据行的 id；
+   - 一组 **chunk** 数据行（文本的 256 字符窗口，每个与前一个重叠 32 字符，见[分块与检索](./chunks-and-retrieval.md)）及其嵌入向量；它们的 `source_kind` 是 `file`，`source_id` 是该 file 数据行的 id；
    - 一条 `file_thumbnail` 数据行，保存第 1 页的微型 WebP 缩略图（它存放在 PostgreSQL，不在对象存储）。
 5. 全部成功后，worker 才**发布**：该数据行变成 `is_current = true`，它的 chunk 也在同一步变成当前版本。在这之前宕机，不会有任何东西变得可见。上传的对象**就是**这个文件的原件：沿用同一个 key，字节不会被复制。
 

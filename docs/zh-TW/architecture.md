@@ -80,7 +80,7 @@ Apsor Archive 是為家庭或小型團隊打造的私人記憶之家。你放入
 |---|---|
 | `frontend/` SPA | 英文、繁體中文與簡體中文介面；透過 React Query 與由 `frontend/openapi.json` 產生並提交的 Orval 用戶端處理伺服器狀態。在 Docker 映像檔內編譯。 |
 | `api`（`backend/app/main.py`） | 驗證、帳號、`/api/v1` 路由、SPA 後備（API 路由優先）、檔案與記憶寫入、搜尋、持久化代理、設定。 |
-| `worker`（`apsor-archive worker`、`backend/app/worker.py`） | 可持久化匯入工作的預設處理者，另外執行嵌入、縮圖、分塊範圍、索引重建、儲存清理、對話附件清理、歷史索引器與夥伴生平故事等迴圈。`APSOR_INGEST_WORKER_ENABLED=true` 會在 API 內執行相同的迴圈，供單一程序開發使用。 |
+| `worker`（`apsor-archive worker`、`backend/app/worker.py`） | 可持久化匯入工作的預設處理者，另外執行嵌入、縮圖、分塊範圍、索引重建、視窗重新索引、儲存清理、對話附件清理、歷史索引器與夥伴生平故事等迴圈。`APSOR_INGEST_WORKER_ENABLED=true` 會在 API 內執行相同的迴圈，供單一程序開發使用。 |
 | PostgreSQL | 每一項持久的事實、列級安全性、向量、工作佇列。 |
 | Valkey | 快取、進度事件、SVG 繪製快取。可拋棄。 |
 | RabbitMQ | 低延遲的工作喚醒。絕不是第二本帳本。 |

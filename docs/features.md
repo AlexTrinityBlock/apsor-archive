@@ -172,10 +172,11 @@ The persistent archive agent exposes ten model tools: the six above plus
 `present_resource`, `web_search`, `web_fetch`, and `history_message`. The HTTP
 examples use explicit parameters; the HTTP server defaults are
 `result_number=2`, `chunk_range=1`, `day_range=1`, `path_depth=1`, and
-`memory_range=0`. File text is chunked by the Search index profile (by default
-256 estimated tokens with a 32-token overlap; see `configuration.md`); existing
-files keep their chunk boundaries until their owner rebuilds the index. Past conversation messages use a separate fixed window: 256
-characters with a 32-character overlap (stride 224). The agent's tool schemas
+`memory_range=0`. Every indexed text (files, memories, agent and story
+memories, and past conversation messages) is cut into the same fixed windows:
+256 characters with a 32-character overlap (stride 224); see
+`chunks-and-retrieval.md`. A memory search hit is one window; the agent reads the
+whole memory with `read_memory`. The agent's tool schemas
 choose their own defaults, such as `day_range=7`; an omitted `result_number`
 returns the configured number of file passages, memories, and summaries (16
 each by default; Settings, Search index), in every conversation.
@@ -287,12 +288,12 @@ located in its original); no range is ever rebuilt on a read.
 
 A file id always reads its own version, so a citation to it stays valid after
 the file changes. A text job reserves the `file.id` of the version it will
-publish when it is enqueued (`file_ingest_job.target_file_id`) and records the
-index profile at that moment; the worker chunks with that profile and
-publishes the version under exactly that id. `text_edit` therefore returns a
+publish when it is enqueued (`file_ingest_job.target_file_id`); the worker
+cuts it into the archive's windows and publishes the version under exactly
+that id. `text_edit` therefore returns a
 usable `file_id` even with `status="indexing"`, including for a brand-new
 file: until the worker publishes it, `read_file` on that id chunks the job's
-text on the spot with the same rules, profile, and per-file chunk limit, so
+text on the spot into the same windows, with the same per-file chunk limit, so
 the chunk numbers and ranges are the ones indexing will store, and says
 `indexed="false"`. A text file without stored chunks is read the same way.
 Chunking is by size, never by lines, so a single very long line of minified

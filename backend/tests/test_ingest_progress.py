@@ -223,8 +223,6 @@ def test_chunk_text_reports_each_draft() -> None:
 
     drafts = chunk_text(
         text_value,
-        size=200,
-        overlap=20,
         on_progress=lambda done, total: calls.append((done, total)),
     )
 

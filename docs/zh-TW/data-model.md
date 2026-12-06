@@ -204,7 +204,7 @@ folder（樹狀，parent_id）         file（每個版本一列）
   - 位元組：`storage_key` 與 `storage_backend`（`local`、`r2` 或 `s3`）。金鑰是不透明的（`users/<user_id>/files/<2 個十六進位>/<32 個十六進位><副檔名>`，由 `FileService.new_storage_key` 產生），所以移動或重新命名檔案只會改變 `raw_file_path`，不會動到位元組。檢查約束要求 `storage_key` 與 `storage_backend` 必須同時設定或同時為 NULL。
   - 版本管理：`version`（至少 1）、`supersedes_file_id`（前一版本）、`is_current`、`deleted_at`（軟刪除）、`trash_entry_id`。
   - 衍生內容：`ai_summary`、`ai_tags`、`document_type`、`extraction_method`、`total_chunks`。
-  - 索引狀態：`chunk_profile`（目前片段所用的切片形狀，例如 `tokens:256:32:c1+e1`；與全域 `file_index_config` 不同的值代表索引已過期，直到擁有者重建）、`page_index_version`（NULL 代表片段早於頁碼功能）、`staging_token`（worker 尚未發布的版本等待期間設定；用來隔離重試與過期的 worker）。
+  - 索引狀態：`chunk_profile`（目前片段切分時所用的形狀：`windows:256:32:w1`；任何其他值代表該檔案在視窗之前切分，在重建重新切分之前都視為過期）、`page_index_version`（NULL 代表片段早於頁碼功能）、`staging_token`（worker 尚未發布的版本等待期間設定；用來隔離重試與過期的 worker）。
   - 視覺：`vision_prompt_sha256`、`vision_prompt_mode`（`image` 或 `document`）、`vision_description_language`，記錄圖片或掃描文件是如何被描述的。
 - **不變式：** 部分唯一索引 `uq_file_current_path` 讓每個 `(user_id, raw_file_path)` **只能有一個目前且未刪除的版本**。重新上傳同一路徑會插入新資料列並把舊資料列標為非目前；id 永不重複使用，軟刪除之後也一樣。`trash_entry_id` 只有在設定了 `deleted_at` 時才能設定。`raw_file_path` 上的 trigram 索引支援路徑搜尋。
 - **連結：** `supersedes_file_id` 指向另一筆 `file`（`SET NULL`）；`trash_entry_id` 指向 `trash_entry`；子表為 `file_thumbnail`、`chunk`（以 `source_kind = 'file'`）、`file_ingest_job` 與 `file_share`。
@@ -306,15 +306,15 @@ file_index_rebuild_job <--rebuild_job_id-- chunk（暫存片段，非目前）
   - `path`、`file_name`、`mime_type`、`size_bytes`、`storage_key` 與 `storage_backend`（重新匯入時皆為 NULL）、`occurred_at`。
   - `status`：`queued`、`parsing`、`chunking`、`embedding`、`summarizing`、`ready` 或 `failed`；`stage`（顯示在進度列旁的句子）、`progress_pct`（0 到 100）、`stage_done`/`stage_total`/`stage_unit`、`chunks_total`、`chunks_embedded`、有長度限制的 `error_code`/`error_detail`。
   - `attempts`（每次被認領就加一，所以重試次數有上限）、`started_at`、`finished_at`。
-  - 隔離機制：`attempt_token`（每次認領產生的新值；執行中嘗試的每一次寫入都必須仍帶有它，因此失去租約的 worker 無法更動工作或其檔案）、`base_file_id` 與 `base_known`（工作排入佇列時該路徑的目前檔案；只有它仍然成立時，工作才會發布）、`chunk_profile`（排入佇列時記下的切片形狀）、`target_file_id`（文字工作預留的檔案 id，讓代理人在 worker 建立資料列之前就能讀取新檔案）。
+  - 隔離機制：`attempt_token`（每次認領產生的新值；執行中嘗試的每一次寫入都必須仍帶有它，因此失去租約的 worker 無法更動工作或其檔案）、`base_file_id` 與 `base_known`（工作排入佇列時該路徑的目前檔案；只有它仍然成立時，工作才會發布）、`target_file_id`（文字工作預留的檔案 id，讓代理人在 worker 建立資料列之前就能讀取新檔案）。
 - **不變式：** 每個 `(user_id, path)` 只能有**一個進行中的工作**（針對五種進行中狀態的部分唯一索引）；每個來源檔案至多一個進行中的重新匯入；重新匯入工作必須有來源檔案且沒有儲存金鑰。
 - **連結：** `(file_id, user_id)` 指向 `file`（`CASCADE`）；`(source_file_id, user_id)` 指向 `file`（`RESTRICT`）。只有當工作發布時，檔案與其片段才成為目前版本。
 
 ### `file_index_rebuild_job`
 
-- **用途：** 依設定的切片設定檔（見 `file_index_config`）重新切分帳號的目前檔案，由 worker 執行，例如在擁有者或 root 更改片段大小之後。
-- **存取：** 僅擁有者（請求可由擁有者提出，或由 root 代為提出，記錄在 `requested_by`：`self` 或 `root`）。
-- **欄位：** `status`（`queued`、`running`、`paused`、`cancelling`、`cancelled`、`completed`、`failed`）、`scope`（`outdated` 或 `all`）、`target_profile`、`cancel_requested`、`cursor_file_id`（續行位置）、計數器（`files_total`、`files_done`、`files_skipped`、`chunks_written`、`contexts_generated`、`contexts_missing`）、`estimate`（JSON）、`error_code`、`attempts`、`lease_until` 與時間戳記。
+- **用途：** 把帳號的目前檔案重新切分成封存庫的視窗，由 worker 執行，例如針對在視窗出現之前切分的檔案。
+- **存取：** 僅擁有者（請求可由擁有者提出、由 root 代為提出，或由 worker 的自動重新索引提出，記錄在 `requested_by`：`self`、`root` 或 `system`；`system` 工作沿用舊的脈絡，且不呼叫任何模型）。
+- **欄位：** `status`（`queued`、`running`、`paused`、`cancelling`、`cancelled`、`completed`、`failed`）、`scope`（`outdated` 或 `all`）、`cancel_requested`、`cursor_file_id`（續行位置）、計數器（`files_total`、`files_done`、`files_skipped`、`chunks_written`、`contexts_generated`、`contexts_missing`）、`estimate`（JSON）、`error_code`、`attempts`、`lease_until` 與時間戳記。
 - **不變式：** 每個帳號只能有一個進行中的重建（`queued`、`running`、`paused` 或 `cancelling`）。執行期間，新片段以 `is_current = false` 與此工作的 id 暫存，讓搜尋忽略它們。
 - **連結：** 透過 `(rebuild_job_id, user_id)` 成為暫存 `chunk` 資料列的父表。
 
@@ -646,7 +646,7 @@ provider_error_notice：營運中斷紀錄
 
 ### `file_index_config`
 
-- **用途：** 決定檔案文字如何切片，以及搜尋回傳多少檔案片段的單例（`id = 1`）：`preset`（`precise`、`balanced`、`legacy` 或 `custom`）、`chunk_unit`（`tokens` 或 `chars`）、`chunk_size`（64 到 2048 個 token，或 1000 到 20000 個字元）、`chunk_overlap`（至多為大小的一半）`file_search_top_k`（1 至候選池大小），以及對應的記憶與摘要數量 `memory_search_top_k` 與 `summary_search_top_k`（1 至候選池大小，預設 16，每個預設組合都保留）；檢查約束只要求值至少為 1，上限（候選池，`search_candidate_limit`，預設 256）由 API 強制執行。`chunk_profile` 與此設定檔不同的檔案會被標為過期，直到重建。
+- **用途：** 決定搜尋回傳各種類多少筆結果的單例（`id = 1`）：`file_search_top_k`、`memory_search_top_k` 與 `summary_search_top_k`（各為 1 至候選池大小，預設 16）；檢查約束只要求值至少為 1，上限（候選池，`search_candidate_limit`，預設 256）由 API 強制執行。分塊形狀不儲存在這裡：每段文字都切成相同的 256 字元視窗。
 
 ### `system_prompt_section`
 

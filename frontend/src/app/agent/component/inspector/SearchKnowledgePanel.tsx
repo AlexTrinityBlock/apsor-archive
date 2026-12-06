@@ -69,7 +69,7 @@ function memoryResults(
     return {
       record,
       id,
-      chunk: null,
+      chunk: numberField(record, "chunk"),
       title:
         id === null ? t("chat.resource.memory") : `memory:${id}`,
       detail: textField(record, "path"),

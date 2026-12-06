@@ -116,12 +116,16 @@ class ChunkRepository:
             .values(is_current=True, updated_at=func.now())
         )
 
-    async def mark_latest_source_current(self, source_kind: str, source_id: int) -> None:
-        """Make only the newest chunk of each ordinal of one source current again.
+    async def mark_latest_source_current(
+        self, source_kind: str, source_id: int, *, chunk_count: int
+    ) -> None:
+        """Make the newest window set of one source current again.
 
-        A restore must not revive the chunks earlier edits replaced: an edit
-        inserts a new chunk set and retires the old one, so the newest row per
-        ``chunk_index`` is the indexed form of the source's current text.
+        A restore must not revive the windows earlier edits replaced: an edit
+        inserts a new set and retires the old one, so the newest row of each
+        ``chunk_index`` up to ``chunk_count`` (the number of windows the
+        source's current text is cut into) is that text's index. A longer
+        older set's higher indexes stay retired.
         """
         newest = (
             select(func.max(ChunkModel.id))
@@ -130,6 +134,7 @@ class ChunkRepository:
                 ChunkModel.source_kind == source_kind,
                 ChunkModel.source_id == source_id,
                 ChunkModel.rebuild_job_id.is_(None),
+                ChunkModel.chunk_index <= chunk_count,
             )
             .group_by(ChunkModel.chunk_index)
         )

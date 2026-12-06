@@ -4,29 +4,15 @@
  * Apsor Archive
  * OpenAPI spec version: 0.1.0
  */
-import type { FileIndexSettingsUpdateSchemaChunkUnit } from './fileIndexSettingsUpdateSchemaChunkUnit';
-import type { FileIndexSettingsUpdateSchemaPreset } from './fileIndexSettingsUpdateSchemaPreset';
 
 /**
- * Replace the whole stored profile.
+ * Replace all three result counts.
  */
 export interface FileIndexSettingsUpdateSchema {
-  /**
-     * @minimum 0
-     * @maximum 10000
-     */
-  chunk_overlap: number;
-  /**
-     * @minimum 64
-     * @maximum 20000
-     */
-  chunk_size: number;
-  chunk_unit: FileIndexSettingsUpdateSchemaChunkUnit;
   /** @minimum 1 */
-  file_search_top_k: number;
+  file_search_top_k?: number;
   /** @minimum 1 */
   memory_search_top_k?: number;
-  preset: FileIndexSettingsUpdateSchemaPreset;
   /** @minimum 1 */
   summary_search_top_k?: number;
 }

@@ -71,7 +71,7 @@ def test_versions() -> None:
     assert PROMPT_VERSION == "archive-agent-v35"
     # TOOLS_VERSION moved on to archive-tools-v37 (MCP tools, trash, one MCP tool, SVG read_image);
     # no prompt change.
-    assert TOOLS_VERSION == "archive-tools-v38"
+    assert TOOLS_VERSION == "archive-tools-v39"
 
 
 def test_seed_names_no_retired_tool_and_no_argument() -> None:

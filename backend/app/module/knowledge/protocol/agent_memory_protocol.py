@@ -9,11 +9,12 @@ from app.module.knowledge.model.memory_model import MemoryModel
 
 @dataclass(frozen=True)
 class PoolHit:
-    """One memory of the agent pool with its cosine score and text."""
+    """One window of an agent-pool memory with its cosine score and text."""
 
     memory_id: int
     score: float
     text: str = ""
+    chunk: int = 1
 
 
 class AgentMemorySearchRepositoryProtocol(Protocol):

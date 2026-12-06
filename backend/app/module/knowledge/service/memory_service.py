@@ -6,6 +6,7 @@ from collections import deque
 from datetime import UTC, datetime
 from typing import cast
 
+from app.module.knowledge.domain.chunking_domain import chunk_text
 from app.module.knowledge.exception.domain_error import (
     AiNotConfiguredError,
     AiProviderError,
@@ -203,10 +204,10 @@ class MemoryService:
             await self.memory_repository.deprecate(target, memory.id)
             await self.chunk_repository.mark_source_not_current(self.source_kind, target.id)
 
-        await self.indexer.index_single(
+        await self.indexer.index_chunks(
             source_kind=self.source_kind,
             source_id=memory.id,
-            content=memory.content,
+            drafts=chunk_text(memory.content),
         )
         await self.cache.bump_version(user_version_scope(self.user_id))
 
@@ -221,10 +222,12 @@ class MemoryService:
         )
 
     async def update_memory(self, memory_id: int, *, content: str) -> MemorySchema:
-        """Edit one memory in place and republish its search chunk.
+        """Edit one memory in place and replace its search windows.
 
-        The old chunk stays in the ledger as history but is marked non-current.
-        Editing a deprecated memory keeps it deprecated and keeps its new chunk
+        The old windows stay in the ledger as history but are marked
+        non-current, and the new windows are written in the same transaction,
+        so a search sees either every old window or every new one.
+        Editing a deprecated memory keeps it deprecated and its new windows
         out of retrieval; the row remains readable with its replacement content.
         """
         cleaned = content.strip()
@@ -244,10 +247,10 @@ class MemoryService:
         memory.content = cleaned
         await self.memory_repository.save(memory)
         await self.chunk_repository.mark_source_not_current(self.source_kind, memory.id)
-        await self.indexer.index_single(
+        await self.indexer.index_chunks(
             source_kind=self.source_kind,
             source_id=memory.id,
-            content=memory.content,
+            drafts=chunk_text(memory.content),
         )
         if memory.status == MEMORY_DEPRECATED:
             await self.chunk_repository.mark_source_not_current(self.source_kind, memory.id)

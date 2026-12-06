@@ -45,12 +45,22 @@ class FileSearchResultSchema(BaseModel):
 
 
 class MemorySearchResultSchema(BaseModel):
+    """One memory window hit: ``content`` is the window, not the whole memory.
+
+    Several windows of one memory may appear, each with the same
+    ``memory_id``; ``memory_chars`` is the whole memory's length, so a reader
+    knows when to open it (``GET /memories/{id}``, the agent's read_memory).
+    """
+
     model_config = ConfigDict(frozen=True)
 
     memory_id: int
     title: str
     update_time: datetime
+    chunk: int
+    chunk_id: int
     content: str
+    memory_chars: int
     status: str
     score: float
     matched_by: list[MatchSource]

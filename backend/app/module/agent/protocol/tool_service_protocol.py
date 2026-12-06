@@ -228,6 +228,22 @@ class ScoredPoolMemoryProtocol(Protocol):
     def score(self) -> float: ...
 
 
+class ScoredPoolWindowProtocol(Protocol):
+    """One 256-character window of an agent-pool memory with its fused relevance."""
+
+    @property
+    def memory(self) -> MemorySchema: ...
+
+    @property
+    def chunk(self) -> int: ...
+
+    @property
+    def content(self) -> str: ...
+
+    @property
+    def score(self) -> float: ...
+
+
 class AgentMemoryPoolToolProtocol(Protocol):
     """The account's agent memory pool for ``scope="self"`` and ``subject="agent"``.
 
@@ -247,6 +263,10 @@ class AgentMemoryPoolToolProtocol(Protocol):
         limit: int,
         exclude: frozenset[int] = ...,
     ) -> Sequence[ScoredPoolMemoryProtocol]: ...
+
+    async def search_windows(
+        self, query: str, *, limit: int
+    ) -> Sequence[ScoredPoolWindowProtocol]: ...
 
     async def page(self, *, page: int, size: int) -> tuple[list[MemorySchema], int]: ...
 

@@ -121,9 +121,10 @@ class Settings(BaseSettings):
     max_text_bytes: int = 2 * 1024 * 1024
     # Pasted chat screenshots are downscaled and re-encoded before storage.
     chat_attachment_max_bytes: int = 8 * 1024 * 1024
-    # Small (256-token) chunks need a high ceiling: a 2 MiB text file is about
-    # 3,500 chunks. The chunk shape itself is the global ``file_index_config``.
-    max_chunks_per_file: int = 4_000
+    # Every text is cut into 256-character windows (stride 224), so the ceiling
+    # must admit the largest text upload: a 2 MiB text file is about 9,400
+    # windows.
+    max_chunks_per_file: int = 10_000
     vision_max_pages: int = 10
     pdf_text_threshold: int = 80
 

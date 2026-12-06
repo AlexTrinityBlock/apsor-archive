@@ -86,14 +86,14 @@ Other errors are named after the domain failure in snake case (for example `file
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
 | `query` | string | yes | 1 to 200 characters |
-| `result_number` | integer | no | 1 up to the candidate pool (`search_candidate_limit`, 256 by default); a larger value returns at most the pool. Omitted: files, memories, and summaries each use their configured number (Settings, Search index: `file_search_top_k`, `memory_search_top_k`, `summary_search_top_k`; 16 by default for files with `precise`, memories, and summaries). An explicit value applies to every kind, past conversation windows included. Each kind is its own candidate pool and nothing is cut by similarity, so a kind returns fewer only when it has fewer chunks. Omitted, conversation windows keep the top 16. |
+| `result_number` | integer | no | 1 up to the candidate pool (`search_candidate_limit`, 256 by default); a larger value returns at most the pool. Omitted: files, memories, and summaries each use their configured number (Settings, Search index: `file_search_top_k`, `memory_search_top_k`, `summary_search_top_k`; 16 each by default). An explicit value applies to every kind, past conversation windows included. Each kind is its own candidate pool and nothing is cut by similarity, so a kind returns fewer only when it has fewer chunks. Omitted, conversation windows keep the top 16. |
 | `include_superseded` | boolean | no | `false`. Also search older file versions and superseded or deprecated memories. Does not affect conversation history. |
 | `scope` | `"archive"` or `"self"` | no | `"archive"` |
 
 **Result.** A `<result_counts files memories summaries history_messages />` element, then one `<source>` per hit:
 
 - `<source kind="file" ref="file:10 /path" chunk="2" updated=".." page="12">` with up to 1,200 characters of the passage. `page="N"` (or `pages="N-M"`) appears for PDF, DOCX, and PPTX when the page is known.
-- `<source kind="memory" id="7" title=".." updated="..">`.
+- `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`: one 256-character window of memory 7 (`chunk` is the window number, `memory_chars` the whole memory's length). Several windows of one memory may appear; open the whole memory with `read_memory`.
 - `<source kind="summary" id start end view="compressed" memory_count>`: a summary is a compressed view, never the original.
 - `<history_message id="123" chunk score role speaker>`: a raw 256-character window of a past conversation message; open the full message with `history_message`.
 
@@ -107,7 +107,7 @@ Other errors are named after the domain failure in snake case (for example `file
 ```xml
 <result_counts files="2" memories="1" summaries="0" history_messages="1" />
 <source kind="file" ref="file:10 /Garden/notes.md" chunk="2" updated="2026-04-02T09:00:00">...planted the plum tree by the fence...</source>
-<source kind="memory" id="7" title="Plum tree" updated="2026-04-03T10:00:00">...</source>
+<source kind="memory" id="7" title="Plum tree" chunk="1" memory_chars="180" updated="2026-04-03T10:00:00">...</source>
 ```
 
 ### `read_path`

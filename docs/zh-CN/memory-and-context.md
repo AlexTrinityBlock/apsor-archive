@@ -54,7 +54,7 @@
 - **不取代的退役。** 调用 `save_memory` 时不给 `content`，只给 `supersedes`（可选择附上 `reason`），会直接让这些行失效：写入 `deprecated_at` 与 `deprecated_reason`，不新增任何行。整批会先全部验证，因此只要有一个 id 过期，所有行都保持有效。
 - **来源规则。** 已失效的行必须有后继者或 `deprecated_at`（`deprecated_has_provenance`）。
 - **读取历史。** 带 `trace_history` 的 `read_memory` 会双向遍历取代链（最多 20 条记忆），并返回该记忆在时间上前后各最多 10 条的相邻记忆（`memory_range`）。已失效的记忆不会出现在普通搜索结果中，但永远可以按 id 打开。
-- **原地编辑**（记忆页面）会替换内容、将旧 chunk 标记为非当前并为新文本建立索引。已失效的记忆仍保持失效，也不在搜索中。
+- **原地编辑**（记忆页面）会替换内容、将每个旧窗口标记为非当前并写入新文本的窗口，全在一个事务中完成。已失效的记忆仍保持失效，也不在搜索中。
 - `source` 的其他值记录记忆的来源：`manual`、`ai` 或 `import`。
 
 ```text
@@ -65,18 +65,19 @@
 
 ### 2.5 各主体如何建立索引并在搜索中分开
 
-每条记忆都由与文件相同的 `IndexerService` 切分成 chunk 并生成嵌入（只写入 `chunk` 数据行，没有存储的关键词索引）。`chunk.source_kind` 记录 chunk 属于哪个池：
+每条记忆都切成档案馆的 256 字符窗口（32 字符重叠，与文件和对话历史使用相同的 `text_windows` 规则），并由与文件相同的 `IndexerService` 生成嵌入（只写入 `chunk` 数据行，没有存储的关键词索引）。不超过 256 字符的记忆就是一个窗口。`chunk.source_kind` 记录窗口属于哪个池：
 
 | 记忆 subject | `chunk.source_kind` | chunk 所有者 |
 |---|---|---|
 | `user` | `memory` | 所有者 |
 | `agent` | `agent_memory` | 所有者 |
-| `story` | `story_memory` | 无（无所有者的 chunk） |
+| `story` | `story_memory` | 无（无所有者的窗口，每条故事记忆一组） |
 
 共用此表的其他种类为 `file`、`summary` 与 `history`（`backend/app/module/knowledge/model/chunk_model.py`）。分离在 SQL 中完成，且在任何 limit 之前：
 
 - 每一个档案馆读取（搜索、时间线、摘要、统计、相关记忆）都过滤 `subject = 'user'`，且只列出档案馆的来源种类，因此代理与故事记忆绝不会出现在用户的档案馆搜索中。
-- 代理的 `scope="self"` 读取经由 `AgentMemoryPoolService`，它返回该账号的 `agent` 行，加上其故事语言的 `story` 行。当馆员发言时，还包含她的人生故事与她自己过去的回复。排序方式与归档搜索相同：精确内积前 256 个候选、对其在内存中计算 BM25、倒数排名融合，保留前 `limit` 行，没有相似度阈值（没有独立的词法 SQL 通道）。
+- 代理的 `scope="self"` 读取经由 `AgentMemoryPoolService`，它返回该账号的 `agent` 行，加上其故事语言的 `story` 行。当馆员发言时，还包含她的人生故事与她自己过去的回复。排序方式与归档搜索相同：精确内积前 256 个候选窗口、对其在内存中计算 BM25、倒数排名融合，保留前 `limit` 个窗口，没有相似度阈值（没有独立的词法 SQL 通道）。
+- 搜索命中（无论在档案馆中还是在 `scope="self"` 中）是一个窗口：同一条记忆的多个窗口可能同时出现，每个都标明其记忆与窗口编号。代理用 `read_memory` 读取整条记忆。馆员的不自主回想会呈现整条记忆，每条按其最佳窗口排名。
 - 嵌入回填与供应商重建索引，把无所有者的故事 chunk视为多一位“所有者”，在 root 系统会话中处理。
 
 ### 2.6 摘要、时间线与相关记忆

@@ -85,14 +85,14 @@
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
 | `query` | string | 是 | 1 至 200 个字符 |
-| `result_number` | integer | 否 | 1 至候选池大小（`search_candidate_limit`，默认 256）；更大的值最多返回候选池大小的条数。省略时：文件、记忆与摘要各使用其配置的数量（设置、搜索索引：`file_search_top_k`、`memory_search_top_k`、`summary_search_top_k`；文件在 `precise` 预设下、记忆与摘要默认 16）。显式传入的值适用于每个种类，包括过去的对话窗口。每个种类各自是一个候选池，也不会按相似度截断，因此只有在该种类的分块较少时才会返回较少。省略时，对话窗口保留前 16 条。 |
+| `result_number` | integer | 否 | 1 至候选池大小（`search_candidate_limit`，默认 256）；更大的值最多返回候选池大小的条数。省略时：文件、记忆与摘要各使用其配置的数量（设置、搜索索引：`file_search_top_k`、`memory_search_top_k`、`summary_search_top_k`；默认各 16）。显式传入的值适用于每个种类，包括过去的对话窗口。每个种类各自是一个候选池，也不会按相似度截断，因此只有在该种类的分块较少时才会返回较少。省略时，对话窗口保留前 16 条。 |
 | `include_superseded` | boolean | 否 | `false`。也搜索旧的文件版本，以及已被取代或已弃用的记忆。不影响对话历史。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
 
 **结果。** 一个 `<result_counts files memories summaries history_messages />` 元素，接着每个命中一个 `<source>`：
 
 - `<source kind="file" ref="file:10 /path" chunk="2" updated=".." page="12">`，含最多 1,200 个字符的段落。对 PDF、DOCX、PPTX，在页码已知时会出现 `page="N"`（或 `pages="N-M"`）。
-- `<source kind="memory" id="7" title=".." updated="..">`。
+- `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`：记忆 7 的一个 256 字符窗口（`chunk` 是窗口编号，`memory_chars` 是整条记忆的长度）。同一条记忆的多个窗口可能同时出现；用 `read_memory` 打开整条记忆。
 - `<source kind="summary" id start end view="compressed" memory_count>`：摘要是压缩视图，绝不是原文。
 - `<history_message id="123" chunk score role speaker>`：过去对话消息的一个 256 字符原始窗口；用 `history_message` 打开完整消息。
 
@@ -106,7 +106,7 @@
 ```xml
 <result_counts files="2" memories="1" summaries="0" history_messages="1" />
 <source kind="file" ref="file:10 /Garden/notes.md" chunk="2" updated="2026-04-02T09:00:00">...planted the plum tree by the fence...</source>
-<source kind="memory" id="7" title="Plum tree" updated="2026-04-03T10:00:00">...</source>
+<source kind="memory" id="7" title="Plum tree" chunk="1" memory_chars="180" updated="2026-04-03T10:00:00">...</source>
 ```
 
 ### `read_path`

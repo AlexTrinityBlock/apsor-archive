@@ -1,10 +1,10 @@
 """Flat, fixed-window indexing rules for past conversation messages.
 
 Conversation memory is deliberately simple: raw text windows, no extraction,
-hierarchy, or graph. Each window is at most 256 characters and overlaps the
-next by 32 characters (stride 224), so a phrase that straddles a window
-boundary remains retrievable from both sides. The only structure is the stable
-``agent_entry`` id attached to every window at retrieval time.
+hierarchy, or graph. A message is cut by the archive's one chunking rule
+(``knowledge.domain.chunking_domain.chunk_text``: 256-character windows with a
+32-character overlap), exactly as files and memories are. The only structure
+is the stable ``agent_entry`` id attached to every window at retrieval time.
 
 Besides user and assistant messages, the ``<summary>`` of a model-written
 ``pi.compaction`` entry is indexed and readable the same way: it is the only
@@ -44,14 +44,8 @@ from app.module.agent.domain.summary_parts_domain import (
     FULL_SUMMARY_VIEW,
     full_summary_part_text,
 )
-from app.shared.retrieval import (
-    HISTORY_RESULT_LIMIT,
-    HISTORY_RRF_K,
-    HISTORY_WINDOW_CHARS,
-    HISTORY_WINDOW_OVERLAP_CHARS,
-    HISTORY_WINDOW_STRIDE_CHARS,
-)
-from app.shared.text.ngram import count_terms
+from app.shared.retrieval import HISTORY_RESULT_LIMIT, HISTORY_RRF_K
+from app.shared.text.windows import normalize_window_text
 
 # A user message is capped at 32,000 characters by the API; the tool returns
 # the full immutable message unless the run's own tool-result budget clips it.
@@ -66,16 +60,6 @@ HISTORY_MESSAGE_KINDS = (KIND_USER, KIND_ASSISTANT)
 HISTORY_INDEXED_KINDS = (KIND_USER, KIND_ASSISTANT, KIND_COMPACTION, KIND_FULL_SUMMARY)
 # The role a compaction summary is reported with.
 COMPACTION_ROLE = "compaction"
-
-
-@dataclass(frozen=True)
-class HistoryWindow:
-    """One deterministic, 1-based searchable window of a message."""
-
-    index: int
-    content: str
-    char_count: int
-    token_count: int
 
 
 @dataclass(frozen=True)
@@ -154,49 +138,6 @@ class HistoryGrepResult:
     has_more: bool
 
 
-def normalize_history_text(value: str) -> str:
-    """Normalize line endings and remove characters that cannot be indexed."""
-    normalized = value.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "")
-    return normalized.strip()
-
-
-def history_windows(value: str) -> list[HistoryWindow]:
-    """Split text into 256-character windows with a 32-character overlap.
-
-    Text at or below one window becomes one window. Longer text walks the
-    string in 224-character strides. The final window is only emitted when the
-    previous one did not already reach the end, so a 256-character text does
-    not grow a redundant tail window.
-    """
-    normalized = normalize_history_text(value)
-    if not normalized:
-        return []
-
-    windows: list[str] = []
-    if len(normalized) <= HISTORY_WINDOW_CHARS:
-        windows.append(normalized)
-    else:
-        start = 0
-        while start < len(normalized):
-            windows.append(normalized[start : start + HISTORY_WINDOW_CHARS])
-            if start + HISTORY_WINDOW_CHARS >= len(normalized):
-                break
-            start += HISTORY_WINDOW_STRIDE_CHARS
-
-    return [
-        HistoryWindow(
-            index=index,
-            content=window,
-            char_count=len(window),
-            token_count=count_terms(window),
-        )
-        for index, window in enumerate(
-            (window for window in windows if window.strip()),
-            start=1,
-        )
-    ]
-
-
 def entry_message_text(
     kind: str,
     messages: Sequence[Mapping[str, Any]] | None,
@@ -213,10 +154,10 @@ def entry_message_text(
     ``recall_my_memories`` all read through here).
     """
     if kind == KIND_FULL_SUMMARY:
-        return normalize_history_text(full_summary_part_text(data))
+        return normalize_window_text(full_summary_part_text(data))
     text = _entry_text(kind, messages)
     if kind == KIND_ASSISTANT and text:
-        return normalize_history_text(strip_speaker_attribution(text))
+        return normalize_window_text(strip_speaker_attribution(text))
     return text
 
 
@@ -322,7 +263,7 @@ def _entry_text(
             continue
         content = message.get("content")
         if isinstance(content, str):
-            return normalize_history_text(content)
+            return normalize_window_text(content)
         if isinstance(content, list):
             parts: list[str] = []
             for part in content:
@@ -332,11 +273,11 @@ def _entry_text(
                 text = part.get("text")
                 if part_type in {None, "text"} and isinstance(text, str):
                     parts.append(text)
-            return normalize_history_text("\n".join(parts))
+            return normalize_window_text("\n".join(parts))
         if isinstance(content, Mapping):
             text = content.get("text")
             if isinstance(text, str):
-                return normalize_history_text(text)
+                return normalize_window_text(text)
     return ""
 
 
@@ -349,7 +290,7 @@ def _compaction_text(messages: Sequence[Mapping[str, Any]]) -> str:
     for message in messages:
         content = message.get("content")
         if isinstance(content, str) and "</summary>" in content:
-            return normalize_history_text(compaction_summary_text(content))
+            return normalize_window_text(compaction_summary_text(content))
     return ""
 
 
@@ -363,20 +304,14 @@ __all__ = [
     "HISTORY_MESSAGE_NEIGHBOR_LIMIT",
     "HISTORY_RESULT_LIMIT",
     "HISTORY_RRF_K",
-    "HISTORY_WINDOW_CHARS",
-    "HISTORY_WINDOW_OVERLAP_CHARS",
-    "HISTORY_WINDOW_STRIDE_CHARS",
     "HistoryGrepMatch",
     "HistoryGrepResult",
     "HistoryMessage",
     "HistoryMessageRead",
-    "HistoryWindow",
     "compaction_coverage",
     "entry_index_text",
     "entry_message_text",
-    "history_windows",
     "is_compaction_turn_data",
     "is_searchable_compaction",
-    "normalize_history_text",
     "summary_labels",
 ]
