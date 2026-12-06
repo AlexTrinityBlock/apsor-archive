@@ -61,7 +61,14 @@ export async function readSseStream(
       if (done) {
         return;
       }
-      onFrame(toFrame(value));
+      try {
+        onFrame(toFrame(value));
+      } catch (error) {
+        // Cancelling the piped reader cancels the response body too, so a
+        // failing consumer does not leave the connection open.
+        await reader.cancel(error).catch(() => undefined);
+        throw error;
+      }
     }
   } finally {
     reader.releaseLock();

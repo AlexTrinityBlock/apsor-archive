@@ -74,6 +74,31 @@ describe("readSseStream", () => {
     expect(caught).toBe(abort);
     expect(frames).toEqual([{ event: "message", data: "first" }]);
   });
+
+  test("cancels the body when the consumer throws", async () => {
+    const failure = new Error("consumer failed");
+    const encoder = new TextEncoder();
+    let cancelled: unknown = null;
+    const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
+      start(controller) {
+        controller.enqueue(encoder.encode("data: first\n\n"));
+      },
+      cancel(reason) {
+        cancelled = reason;
+      },
+    });
+    let caught: unknown = null;
+    try {
+      await readSseStream(body, () => {
+        throw failure;
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBe(failure);
+    // The cancellation reaches the source body through both pipes.
+    expect(cancelled).toBe(failure);
+  });
 });
 
 describe("parseSseFrame", () => {
