@@ -222,18 +222,65 @@ def _env_value_span(lines: list[str], start: int, key: str, value: str) -> int |
     return None
 
 
+def _commented_line(line: str, masked_body: str) -> str:
+    """``line``'s indentation and ``#`` followed by ``masked_body``."""
+    return line[: line.index("#") + 1] + masked_body
+
+
+def _mask_comment_run(run: list[str]) -> list[str]:
+    """Mask the commented-out assignments of consecutive ``#`` lines.
+
+    One leading ``#`` is stripped from each line and the bodies are read as
+    ``.env`` text. A body with the ``[export ]KEY=`` shape is an assignment:
+    its span is the shortest slice of bodies, from that line on, that
+    python-dotenv parses to exactly that one key (one line, or up to the
+    line that closes a quote it opened). The assignment keeps ``KEY=`` and
+    every continuation line is masked; an assignment no slice closes masks
+    itself and the rest of the run. Every other body (prose) stays.
+    """
+    bodies = [line.lstrip()[1:] for line in run]
+    out: list[str] = []
+    index = 0
+    while index < len(run):
+        line, body = run[index], bodies[index]
+        match = _ENV_ASSIGNMENT.match(body)
+        if match is None:
+            out.append(line)
+            index += 1
+            continue
+        key = match.group(1)
+        span = None
+        for end in range(index + 1, len(run) + 1):
+            parsed = _parse_env("\n".join(bodies[index:end]))
+            if list(parsed) == [key] and parsed[key] is not None:
+                span = end - index
+                value = parsed[key] or ""
+                break
+        if span is None:
+            out.extend(_commented_line(rest, " " + ENV_MASK) for rest in run[index:])
+            break
+        prefix = body.partition("=")[0]
+        out.append(_commented_line(line, prefix + "=" + (ENV_MASK if value.strip() else "")))
+        out.extend(_commented_line(rest, " " + ENV_MASK) for rest in run[index + 1 : index + span])
+        index += span
+    return out
+
+
 def mask_env_text(text: str) -> str:
     """Hide every value of a ``.env`` file so a preview never shows secrets.
 
     python-dotenv (``dotenv_values``) parses the file; it has no documented
     API that keeps line positions, so the lines are walked in step with the
-    parsed keys, in file order. Blank and comment lines stay; a
+    parsed keys, in file order. Blank lines and prose comments stay; a
     ``[export ]KEY=value`` line whose key is the next parsed key becomes
-    ``KEY=••••••`` (so does a commented-out ``# KEY=value``, which keeps its
-    ``#``) and every continuation line of a multi-line value (a PEM
+    ``KEY=••••••`` and every continuation line of a multi-line value (a PEM
     key, say) becomes ``••••••``. Any other line (a bare word, a statement
     python-dotenv could not parse, a duplicate key) loses the step, so it and
-    every line after it are masked whole. The line count never changes.
+    every line after it are masked whole. A run of consecutive comment lines
+    is masked the same way as commented-out ``.env`` text
+    (:func:`_mask_comment_run`), so ``# KEY=value`` keeps only its key and a
+    commented-out multi-line value is masked to its closing quote. The line
+    count never changes.
     """
     lines = text.splitlines()
     keys = list(_parse_env("\n".join(lines)).items())
@@ -247,14 +294,11 @@ def mask_env_text(text: str) -> str:
             index += 1
             continue
         if stripped.startswith("#"):
-            # A commented-out assignment (``# API_KEY=...``) keeps its key only.
-            commented = _ENV_ASSIGNMENT.match(stripped[1:])
-            if commented is None:
-                out.append(line)
-            else:
-                prefix, _, value_text = line.partition("=")
-                out.append(prefix + "=" + (ENV_MASK if value_text.strip() else ""))
-            index += 1
+            end = index
+            while end < len(lines) and lines[end].strip().startswith("#"):
+                end += 1
+            out.extend(_mask_comment_run(lines[index:end]))
+            index = end
             continue
         match = _ENV_ASSIGNMENT.match(line)
         if match is None or not keys:
