@@ -22,7 +22,7 @@ from app.module.knowledge.domain.card_preview_domain import (
 )
 from app.module.knowledge.domain.thumbnail_domain import (
     ThumbnailRenderError,
-    mask_env_line,
+    mask_env_text,
     pretty_json_text,
 )
 from app.module.knowledge.exception.domain_error import KnowledgeError
@@ -51,7 +51,7 @@ def text_card_preview(
     if ext == ".json":
         text = pretty_json_text(text)
     elif ext == ".env":
-        text = "\n".join(mask_env_line(line) for line in text.splitlines())
+        text = mask_env_text(text)
     return bound_preview_text(
         text,
         markdown=ext in CARD_MARKDOWN_EXTENSIONS,

@@ -1395,7 +1395,7 @@ ETag/Last-Modified 與單一範圍 HTTP Range 支援（`206`/`416`；
 （`GET /api/v1/files/{file_id}/thumbnail`）。圖片、PDF 第 1 頁，以及內嵌預覽圖的
 Office 檔案會使用該圖片；Markdown、文字、CSV、試算表，以及沒有內嵌預覽圖的
 Word 或 PowerPoint 檔案，則會繪製一張呈現開頭幾行、儲存格或投影片的小型快照
-（`.env` 檔案中的值會被遮蔽）。不超過 2 MiB 的 SVG 圖稿會在伺服器上於隔離且有時間限制的
+（`.env` 檔案以 python-dotenv 解析後，其中的值（包括多行值）都會被遮蔽）。不超過 2 MiB 的 SVG 圖稿會在伺服器上於隔離且有時間限制的
 程序中轉成點陣圖（見 `security.md`），並在檔案庫卡片、清單列與搜尋結果中以白底顯示
 實際圖片；較大的 SVG 會繪製文字快照，轉換失敗的 SVG 則維持文字縮圖。預覽仍在沙盒
 框架中呈現 SVG。Markdown 與純文字檔案在檔案庫格狀檢視與對話卡片中

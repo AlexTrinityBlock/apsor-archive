@@ -1766,7 +1766,8 @@ Every uploaded file also gets a tiny WebP thumbnail during ingestion
 (`GET /api/v1/files/{file_id}/thumbnail`). Images, PDF page 1, and Office files
 with an embedded preview use that picture; Markdown, text, CSV, spreadsheets,
 and Word or PowerPoint files without one get a small drawn snapshot of their
-first lines, cells, or slide (values in `.env` files are masked). SVG drawings
+first lines, cells, or slide (values in `.env` files, multi-line ones
+included, are masked after python-dotenv parses the file). SVG drawings
 up to 2 MiB are rasterized on the server in an isolated, time-limited process
 (see `security.md`) and show their actual picture on white in File Library
 cards, list rows, and search results; a larger SVG gets a text snapshot, and

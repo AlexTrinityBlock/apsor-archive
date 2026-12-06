@@ -14,9 +14,12 @@ leave ``MIN_READY_GENERATOR_VERSION`` alone: ready rows at or above it are kept
 and only ``none``/``failed`` rows from older generators are rendered again.
 """
 
+import io
 import json
 import re
 from dataclasses import dataclass
+
+from dotenv import dotenv_values
 
 from app.shared.svg_render import SVG_RENDER_TIMEOUT, SVG_SOURCE_MAX_BYTES
 
@@ -24,13 +27,18 @@ from app.shared.svg_render import SVG_RENDER_TIMEOUT, SVG_SOURCE_MAX_BYTES
 # 4: snapshots draw with WenQuanYi Micro Hei, which covers Latin, digits,
 #    punctuation, and CJK; version 3 snapshots showed boxes for Latin text.
 # 5: SVG files are rasterized instead of drawn as their first lines of text.
-GENERATOR_VERSION = 5
+# 6: ``.env`` snapshots mask multi-line values (python-dotenv parsing); older
+#    ones could show the continuation lines of a quoted value such as a PEM key.
+GENERATOR_VERSION = 6
 MIN_READY_GENERATOR_VERSION = 2
 # Ready snapshot-format rows below this are redrawn; other formats keep
 # ``MIN_READY_GENERATOR_VERSION`` so photos and PDFs are not re-read.
 MIN_READY_SNAPSHOT_VERSION = 4
 # Ready SVG rows below this are text snapshots and are rasterized again.
 MIN_READY_SVG_VERSION = 5
+# Ready ``.env`` rows below this may show a secret and are redrawn.
+MIN_READY_ENV_VERSION = 6
+ENV_SNAPSHOT_EXTENSIONS = frozenset({".env"})
 THUMBNAIL_MAX_EDGE = 320
 THUMBNAIL_FALLBACK_EDGE = 224
 THUMBNAIL_TARGET_BYTES = 12 * 1024
@@ -153,13 +161,72 @@ def is_snapshot_format(extension: str) -> bool:
     return extension.lower() in SNAPSHOT_EXTENSIONS
 
 
-def mask_env_line(line: str) -> str:
-    """Hide the value of a ``KEY=value`` line so a snapshot never shows secrets."""
-    stripped = line.lstrip()
-    if not stripped or stripped.startswith("#") or "=" not in stripped:
-        return line
-    key, _, value = line.partition("=")
-    return f"{key}=" + ("\u2022" * 6 if value.strip() else "")
+ENV_MASK = "\u2022" * 6
+# The start of a ``[export ]KEY=`` line; the key must be the next parsed key.
+_ENV_ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([^\s=#]+)\s*=")
+
+
+def _parse_env(text: str) -> dict[str, str | None]:
+    """Parse ``.env`` text with python-dotenv's documented ``dotenv_values``."""
+    return dict(dotenv_values(stream=io.StringIO(text), interpolate=False))
+
+
+def _env_value_span(lines: list[str], start: int, key: str, value: str) -> int | None:
+    """How many lines the assignment of ``key`` starting at ``start`` covers.
+
+    A value without a newline sits on its own line. A value with ``n``
+    newlines covers one to ``n + 1`` lines (a quoted multi-line value spans
+    them, an escaped ``\\n`` does not); the span is the longest slice that
+    python-dotenv parses back to exactly this one assignment. ``None`` when
+    no slice does.
+    """
+    newlines = value.count("\n")
+    if newlines == 0:
+        return 1
+    for size in range(min(newlines + 1, len(lines) - start), 0, -1):
+        if _parse_env("\n".join(lines[start : start + size])) == {key: value}:
+            return size
+    return None
+
+
+def mask_env_text(text: str) -> str:
+    """Hide every value of a ``.env`` file so a preview never shows secrets.
+
+    python-dotenv (``dotenv_values``) parses the file; it has no documented
+    API that keeps line positions, so the lines are walked in step with the
+    parsed keys, in file order. Blank and comment lines stay; a
+    ``[export ]KEY=value`` line whose key is the next parsed key becomes
+    ``KEY=••••••`` and every continuation line of a multi-line value (a PEM
+    key, say) becomes ``••••••``. Any other line (a bare word, a statement
+    python-dotenv could not parse, a duplicate key) loses the step, so it and
+    every line after it are masked whole. The line count never changes.
+    """
+    lines = text.splitlines()
+    keys = list(_parse_env("\n".join(lines)).items())
+    out: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            out.append(line)
+            index += 1
+            continue
+        match = _ENV_ASSIGNMENT.match(line)
+        if match is None or not keys:
+            break
+        key, value = keys[0]
+        if match.group(1) != key or value is None:
+            break
+        keys.pop(0)
+        span = _env_value_span(lines, index, key, value)
+        if span is None:
+            break
+        out.append(line.partition("=")[0] + "=" + (ENV_MASK if value.strip() else ""))
+        out.extend(ENV_MASK for _ in range(span - 1))
+        index += span
+    out.extend(ENV_MASK if line.strip() else line for line in lines[index:])
+    return "\n".join(out)
 
 
 def thumbnail_version(sha256: str) -> str:
@@ -278,10 +345,11 @@ def markdown_snapshot_lines(source: str) -> list[SnapshotLine]:
 
 def plain_snapshot_lines(source: str, *, mask_values: bool = False) -> list[SnapshotLine]:
     """Keep the first lines of a plain or structured text file as code lines."""
+    if mask_values:
+        source = mask_env_text(source)
     lines: list[SnapshotLine] = []
     for raw in source.splitlines()[:SNAPSHOT_MAX_LINES]:
-        line = _clip_line(raw)
-        lines.append(SnapshotLine(mask_env_line(line) if mask_values else line, "code"))
+        lines.append(SnapshotLine(_clip_line(raw), "code"))
     while lines and not lines[-1].text.strip():
         lines.pop()
     return lines
@@ -307,6 +375,8 @@ def min_ready_version_for(extension: str) -> int:
     """The oldest generator whose ready thumbnail is kept for ``extension``."""
     if extension.lower() in SVG_THUMBNAIL_EXTENSIONS:
         return MIN_READY_SVG_VERSION
+    if extension.lower() in ENV_SNAPSHOT_EXTENSIONS:
+        return MIN_READY_ENV_VERSION
     if extension.lower() in SNAPSHOT_EXTENSIONS:
         return MIN_READY_SNAPSHOT_VERSION
     return MIN_READY_GENERATOR_VERSION

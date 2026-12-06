@@ -29,7 +29,7 @@ from app.module.knowledge.domain.thumbnail_domain import (
     RenderedThumbnail,
     ThumbnailRenderError,
     markdown_snapshot_lines,
-    mask_env_line,
+    mask_env_text,
     min_ready_version_for,
     plain_snapshot_lines,
     thumbnail_version,
@@ -355,9 +355,9 @@ def test_markdown_snapshot_keeps_structure_and_drops_markup() -> None:
 
 
 def test_env_snapshot_never_shows_values() -> None:
-    assert mask_env_line("API_KEY=sk-secret") == "API_KEY=" + "•" * 6
-    assert mask_env_line("EMPTY=") == "EMPTY="
-    assert mask_env_line("# comment = kept") == "# comment = kept"
+    assert mask_env_text("API_KEY=sk-secret") == "API_KEY=" + "•" * 6
+    assert mask_env_text("EMPTY=") == "EMPTY="
+    assert mask_env_text("# comment = kept") == "# comment = kept"
     lines = plain_snapshot_lines("A=1\nB=two\n\n", mask_values=True)
     assert [line.text for line in lines] == ["A=" + "•" * 6, "B=" + "•" * 6]
     assert render_thumbnail(b"TOKEN=abc123\n", ".env") is not None
@@ -555,10 +555,7 @@ def test_backfill_refreshes_an_outdated_row_from_an_identical_file(
     stale = _upload(client, "/photos/b.png", _png(200, 100), "image/png")
     with owner_engine.begin() as connection:
         connection.execute(
-            text(
-                "UPDATE file_thumbnail SET generator_version = 1, width = 1 "
-                "WHERE file_id = :id"
-            ),
+            text("UPDATE file_thumbnail SET generator_version = 1, width = 1 WHERE file_id = :id"),
             {"id": int(stale["id"])},
         )
     calls = renderer.calls
@@ -568,8 +565,8 @@ def test_backfill_refreshes_an_outdated_row_from_an_identical_file(
     assert renderer.calls == calls
     rows = _thumbnail_rows(owner_engine)
     assert rows[int(stale["id"])]["generator_version"] == GENERATOR_VERSION
-    assert rows[int(stale["id"])]["generator_version"] == (
-        rows[int(fresh["id"])]["generator_version"]
+    assert (
+        rows[int(stale["id"])]["generator_version"] == (rows[int(fresh["id"])]["generator_version"])
     )
     assert client.portal.call(backfill.count_candidates) == 0
 
