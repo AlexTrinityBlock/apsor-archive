@@ -170,7 +170,14 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 | [部署](docs/zh-TW/deployment.md) | 一步步安裝、家用網路、Cloudflare Tunnel、儲存、更新 |
 | [設定](docs/zh-TW/configuration.md) | 供應商、每個帳號的模型、代理與匯入設定 |
 | [功能詳解](docs/zh-TW/features.md) | 檔案庫、記憶、對話、儲存的問題、帳號 |
-| [系統架構](docs/zh-TW/architecture.md) | 技術堆疊、檢索如何運作、資料模型 |
+| [系統架構](docs/zh-TW/architecture.md) | 整體樣貌、元件、安全模型，以及深入文件的導覽 |
+| [資料模型](docs/zh-TW/data-model.md) | 每個資料表與誰能讀取 |
+| [分塊與檢索](docs/zh-TW/chunks-and-retrieval.md) | 文字如何變成可搜尋的段落，以及搜尋如何排名 |
+| [記憶與情境](docs/zh-TW/memory-and-context.md) | 記憶、摘要、時間軸，以及代理如何保留情境 |
+| [儲存](docs/zh-TW/storage.md) | 檔案存放的位置、版本、紙籃、清理、共享 |
+| [代理](docs/zh-TW/agent.md) | 執行迴圈、核准與圖書館員權限 |
+| [代理工具](docs/zh-TW/agent-tools.md) | 每個代理工具的參數、結果與錯誤 |
+| [背景工作](docs/zh-TW/background-work.md) | 匯入工作、worker 與每個背景迴圈 |
 | [安全性與隱私](docs/zh-TW/security.md) | 帳號隔離、金鑰、夥伴故事的例外 |
 | [開發](docs/zh-TW/development.md) | 本機環境、檢查、專案結構 |
 | [圖書館員的世界](backend/app/module/companion/lore/zh-TW/world.md) | 夥伴背後的世界觀 |

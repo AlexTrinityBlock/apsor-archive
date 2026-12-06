@@ -1,0 +1,576 @@
+# Agent tools reference
+
+The archive agent is the assistant (or one of the librarians) you chat with.
+On its own it can only write text. **Tools** are how it looks things up and, when you allow it, changes things: it searches your archive, opens a file, saves a memory, moves a document, browses the web, or draws a chart. This page lists every tool, what it accepts, what it returns, and when it can stop to ask you first.
+
+For how the agent's run loop, approvals, streaming, and versioning work, see [the agent guide](./agent.md). This page is the tool reference only.
+
+## What a tool call is
+
+1. The model decides it needs something and **asks** for a tool by name with a small JSON object of arguments (for example `read_file` with `file_id: 10`).
+2. The **server runs** it. The arguments are validated first; an argument the schema does not know is rejected, not ignored. Each call runs in its own short database session as you (your account only), so a tool can never see another account's archive.
+3. The **result comes back as text** that the model reads. Results are small XML-like documents (strict XML: one root element, every element closed, text escaped). The same result may also carry extra data that is only for the chat screen (cards, previews, timings); that extra data is never shown to the model.
+
+Results are clipped to a per-result character budget derived from the context limit. A clipped result ends with a `<truncated limit_chars=".." original_chars=".." />` element so the model knows text is missing.
+
+### How things are named in results
+
+- **Files** are always `file:<id> <path>`, written as `ref="file:10 /Taxes/2024/return.pdf"`. Folders are `ref="folder:<id> <path>"`. Every tool that acts on one existing file takes that numeric file id, never the path. A path is only used to create something new or to name a whole folder.
+- **Citation labels** are what the model writes in its answer so you can open the source: `[file:10#2]` (file 10, chunk 2), `[memory:7]`, `[history:123]` (a past conversation message), `[web:w3]` (a web page seen in this conversation). Web ids are never archive evidence. The agent's own memories (scope `self`) carry no label and are never cited.
+- A **chunk** is one passage of a file's text (a 30-page PDF becomes about 40 chunks). A file's current **version** has its own id; saving a new version creates a new id and keeps the old one.
+
+### Which tools change your library, and which may ask you
+
+Tools that change the File Library (`text_edit`, `move_file_directory`, `trash` delete/restore) follow your **Librarian access** settings (three personal switches: ask before writing, ask before moving, ask before setting files aside). The default is automatic. When a switch is on, the call pauses as an approval card in the chat with a preview of exactly what will happen; if you decline, nothing changes and the model is told so. The tools are always offered either way. A move that would change who can see files through a shared folder always asks, whatever the switch says. Nothing the agent can do erases anything permanently: deleting moves to the paper basket, and only you can delete forever.
+
+`save_memory` for your archive and `mcp` tool calls have their own approval rules (see their sections).
+
+### Tools are always the latest
+
+Every conversation is sent the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v38`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, or `mcp` with no usable server) is withheld for that run and reported to the model in a `<tool_status>` element.
+
+## Summary
+
+Sixteen tools are offered.
+
+| Tool | Group | Changes the library? | May ask the person? |
+|---|---|---|---|
+| `search_knowledge` | Finding things | No | No |
+| `read_path` | Finding things | No | No |
+| `read_file` | Reading files | No | No |
+| `history_message` | Conversation history | No | No |
+| `read_timeline` | Memories and timeline | No | No |
+| `read_memory` | Memories and timeline | No | No |
+| `save_memory` | Memories and timeline | Writes memories, not files | Yes for `subject: "user"` (root setting); never for `subject: "agent"` |
+| `text_edit` | Changing the library | Yes (new file or new version) | Yes, if "ask before writing" is on |
+| `move_file_directory` | Changing the library | Yes (paths only) | Yes, if "ask before moving" is on; always when access to shared files would change |
+| `trash` | Changing the library | `delete` and `restore` yes; `list`, `search` no | `delete` and `restore` if "ask before setting files aside" is on; `list` and `search` never |
+| `web_search` | Web | No | No |
+| `web_fetch` | Web | No | No |
+| `calculate` | Computation and plots | No | No |
+| `render_plot` | Computation and plots | No | No |
+| `companion_action` | Companion | No | No |
+| `mcp` | MCP server tools | Depends on the remote tool | Per tool: Allow runs at once; Ask and Off per your MCP Library setting |
+
+Retired names that still run for old conversations: `present_resource`, `recall_my_memories`, `mcp_tools`, `mcp_call` (the last two are aliases of `mcp`). New conversations are not offered them.
+
+### The `scope` argument
+
+`search_knowledge`, `read_timeline`, `read_memory`, and `history_message` take `scope`: `"archive"` (default) reads your archive; `"self"` reads the agent's own memory pool instead (see [`save_memory`](#save_memory) and the memory design in [data-model](./data-model.md)). Self results carry no citation labels. They are described once here and not repeated in each section.
+
+### Common errors
+
+Every failure is a result, never a crashed turn: `<error code="...">detail</error>`. Codes you will see in every tool:
+
+| Code | Meaning |
+|---|---|
+| `invalid_tool_arguments` | The arguments did not validate (wrong type, missing field, out of bounds, both of two exclusive fields). The detail says which. |
+| `tool_unavailable` | The name is not a known tool. |
+| `tool_execution_failed` | Unexpected failure; nothing leaks beyond this generic message. |
+| `approval_required` | A switch-governed library change arrived without approval (for example during a compaction turn). Nothing changed. |
+| `approval_stale` | The person approved, but the files changed since the card was shown, so the approved call refused to run. Look again and call again. |
+| `declined_by_user` | The person declined the approval card. Nothing changed; do not repeat the call. |
+
+Other errors are named after the domain failure in snake case (for example `file_record_not_found_error`) and are listed with the tool that raises them.
+
+---
+
+## Finding things
+
+### `search_knowledge`
+
+**Purpose.** Hybrid (vector plus keyword) search over the owner's archive: files, memories, periodic summaries, and past conversation windows.
+
+**When to use.** Almost every question about the owner's own material, and always before making claims about their files or memories. The model is told to run it alongside `web_search` in the same step.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `query` | string | yes | 1 to 200 characters |
+| `result_number` | integer | no | 1 to 30. Omitted: files use the archive's configured number of passages (Settings, Search index), memories and summaries use 8. Conversation windows are capped separately (top 15). |
+| `include_superseded` | boolean | no | `false`. Also search older file versions and superseded or deprecated memories. Does not affect conversation history. |
+| `scope` | `"archive"` or `"self"` | no | `"archive"` |
+
+**Result.** A `<result_counts files memories summaries history_messages />` element, then one `<source>` per hit:
+
+- `<source kind="file" ref="file:10 /path" chunk="2" updated=".." page="12">` with up to 1,200 characters of the passage. `page="N"` (or `pages="N-M"`) appears for PDF, DOCX, and PPTX when the page is known.
+- `<source kind="memory" id="7" title=".." updated="..">`.
+- `<source kind="summary" id start end view="compressed" memory_count>`: a summary is a compressed view, never the original.
+- `<history_message id="123" chunk score role speaker>`: a raw 256-character window of a past conversation message; open the full message with `history_message`.
+
+**Errors.** `invalid_tool_arguments` only. With `scope: "self"`, a missing memory pool is reported as `agent_self_scope_unavailable_error`.
+
+**Approval.** No.
+
+```json
+{ "query": "plum tree planting", "result_number": 5 }
+```
+```xml
+<result_counts files="2" memories="1" summaries="0" history_messages="1" />
+<source kind="file" ref="file:10 /Garden/notes.md" chunk="2" updated="2026-04-02T09:00:00">...planted the plum tree by the fence...</source>
+<source kind="memory" id="7" title="Plum tree" updated="2026-04-03T10:00:00">...</source>
+```
+
+### `read_path`
+
+**Purpose.** List folders and files under one File Library path.
+
+**When to use.** To browse, to find a file id, or to check what exists before writing or moving. Fuzzy search is only a fallback when the exact path is unknown.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `path` | string | no | `"/"` (the library root); 1 to 1024 characters |
+| `path_depth` | integer | no | 2; 1 to 10 (1 lists direct children) |
+| `fuzzy_search` | string | no | up to 128 characters; part of a file path or name to match under `path`. Folders are not listed in this mode. |
+
+**Result.** `<path value="/Garden">` with `<directory ref="folder:3 /Garden/2024" name depth />` and `<file ref="file:10 /Garden/notes.md" name total_chunks size_bytes />` children, at most 100 of each.
+
+**Errors.** `path_not_found_error` when the folder does not exist; `invalid_path_error` for a malformed path. Fuzzy search lists at most 50 files.
+
+**Approval.** No.
+
+```json
+{ "path": "/Garden", "path_depth": 1 }
+```
+
+---
+
+## Reading files
+
+### `read_file`
+
+**Purpose.** Read a bounded window of chunks of one file by its id, find words inside one file, open a given page, or look at an image.
+
+**When to use.** After `search_knowledge` or `read_path` gave an id. The model is told to read the text just before and after a hit (a window with `chunk_range` 2) before answering from it.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `file_id` | integer | yes | greater than 0, from `file:<id>` |
+| `chunk` | integer | no | 1; 1-based centre of the window |
+| `chunk_range` | integer | no | 1; 0 to 25 chunks before and after `chunk` (0 reads only that chunk) |
+| `grep` | string | no | 2 to 200 characters. Literal, case-insensitive terms (no wildcards or regex); space-separated terms are OR'd (at most 8); quote a phrase to keep it whole. Returns at most 20 matching chunks. Replaces the window read. |
+| `page` | integer | no | at least 1. The 1-based page of the original (PDF page, PPTX slide, DOCX page). The window starts at the first chunk covering it. Not together with `grep`; `chunk` is ignored. |
+| `read_image` | boolean | no | `false`. For an image or SVG, also attach the picture. Ignored for other files. |
+| `show_user_file` | boolean | no | `false`. Also show the file to the person as a viewer card (opening at the chunk or page). |
+
+**Result: a window.** `<file ref name total_chunks total_chars chunk_start chunk_end>` with a `<range_note>` and `<chunk index range chars tokens page>` children (each clipped at 4,000 characters). `range="chunk 3/12 · chars 4,001–6,000 of 23,456"` says where the chunk is in the file so the model knows how much is left. Neighbouring chunks overlap a little (each repeats the end of the one before).
+
+For a **plain-text file** (txt, md, html, svg, json, csv, code) the result has `verbatim="true"`: every chunk and snippet is the exact stored text at its character range, with every space and line break, `<`, `&`, and `]]>` unescaped inside `<![CDATA[ ... ]]>`. That text can be copied straight into `text_edit` as `old_str`. A file id always reads its own version; the id that `text_edit` returns reads the new text at once (while it is still being indexed it is chunked on the spot and the result has `indexed="false"`).
+
+**Result: grep.** `<file_grep ref name total_chunks total_chars query terms matches has_more>` with `<match chunk range count page>` children (each with its `<term>`s and a `<snippet>`) and a `<grep_hint>`.
+
+**Result: a page.** A page no chunk covers returns `<empty reason="page_not_found" first_page=".." last_page=".." />`; a file without page numbers returns `<empty reason="no_pages" />`. With `show_user_file`, the card opens at that page.
+
+**Result: images.** For `.jpg`, `.jpeg`, `.png`, `.webp` the text is the description and OCR. The default adds a small thumbnail (long side at most 256 px); `read_image: true` attaches the picture itself (re-encoded, long side at most 1,568 px). A model that cannot see images gets the text and a note saying so; a `not_an_image` note appears when `read_image` is sent for another file type.
+
+**Result: SVG.** `read_image: true` on a `.svg` returns the same verbatim text and attaches the drawing rendered by `resvg` in a sandboxed child process (long side at most 1,568 px, on white), with a `<render_note>`. The note says whether it rendered (`ok`), or `parse_error` (with the XML line and column), `render_error`, `timeout`, `too_large_input` (source over 2 MiB), or `busy` (the one renderer slot was occupied for more than 15 seconds); what was skipped (external resources), text elements (rendered with bundled fonts), unsupported elements, and whether the drawing is blank. resvg may differ slightly from a browser (no CSS animation, some filters); the text is the source for edits. Successful renders are cached for one hour (a saving of render time only; every attached picture still adds to the context). Reading the picture again after an edit is the agent's choice, never automatic.
+
+**Errors.** `file_record_not_found_error` (unknown, deleted, another account's, or a shared-with-me file id); `file_version_replaced_error` is not raised for reads (an id always reads its own version); a reserved id whose write failed gives `reserved_file_write_failed_error` with the reason.
+
+**Approval.** No.
+
+```json
+{ "file_id": 10, "chunk": 3, "chunk_range": 2 }
+```
+```xml
+<file ref="file:10 /Garden/notes.md" name="notes.md" total_chunks="12" total_chars="23456" chunk_start="1" chunk_end="5" verbatim="true">
+<range_note>...</range_note>
+<chunk index="1" range="chunk 1/12 · chars 1–2,000 of 23,456" chars="2000" tokens="480"><![CDATA[...]]></chunk>
+...
+</file>
+```
+
+---
+
+## Conversation history
+
+### `history_message`
+
+**Purpose.** Read one past conversation message in full (with neighbours), or search all past messages for words.
+
+**When to use.** When a `<history_message id="..">` window from `search_knowledge` is not enough, or to find "what did we say about X" by words. Read-only; it is never a write path.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `message_id` | integer (archive) or string (self) | exactly one of `message_id` or `grep` | greater than 0, the entry id from a history hit or grep match. With `scope: "self"`: the number of one of the agent's own past replies, or a life-story id such as `g-12`. |
+| `message_range` | integer | no | 1; 0 to 5 neighbouring messages of the same conversation on each side |
+| `grep` | string | exactly one of `message_id` or `grep` | 2 to 200 characters; same term rules as `read_file` grep. Returns at most 20 newest matches. |
+| `scope` | `"archive"` or `"self"` | no | `"archive"`. With `"self"`, grep searches only the current librarian's own past replies. |
+
+**Result.** `<history focus_id>` with the focus message (up to 32,000 characters; a compaction summary up to 42,000) and neighbours (up to 2,000 characters each); each message names its `role` and `speaker`. Grep: `<history_grep query terms matches has_more>` with `<match id role speaker conversation_id title time count>` children (terms and a snippet), newest first, never including the asking conversation, then a `<grep_hint>`. Only user and assistant text and the agent's own compaction summaries match; tool calls, tool results, system text, and images never do. A compaction summary is labelled `view="display_summary"` or `view="full_summary"` and may point to its other parts by id.
+
+**Errors.** `agent_history_message_not_found_error` (unknown, deleted conversation, or another account's); `invalid_tool_arguments` when both or neither of `message_id` and `grep` are given.
+
+**Approval.** No.
+
+```json
+{ "grep": "\"plum tree\" orchard" }
+```
+
+---
+
+## Memories and timeline
+
+### `read_timeline`
+
+**Purpose.** A sparse timeline of memories, summaries, and file updates for one date range.
+
+**When to use.** Questions about what happened when.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `year` | integer | yes | 1970 to 2100; year of the **last** day of the window |
+| `month` | integer | yes | 1 to 12 |
+| `day` | integer | yes | 1 to 31 |
+| `day_range` | integer | no | 7; 1 to 366; window length in days, ending on and including the given day |
+| `include_superseded` | boolean | no | `false`. Also list superseded or deprecated memories. |
+| `scope` | `"archive"` or `"self"` | no | `"archive"` |
+| `page` | integer | no | 1 to 100; only with `scope: "self"`. Pages through all the agent's memories in timeline order; a result that continues names its next page. |
+
+**Result.** `<timeline start end total sampled truncated>` with at most 50 `<event kind time memory_id title ref ...>` children (body clipped to 600 characters), or `<no_events>`. A summary event has `view="compressed"` and `memory_count`; a file event carries `ref="file:<id> <path>"`.
+
+**Errors.** `invalid_tool_arguments` (a bad date; `page` with `scope: "archive"`).
+
+**Approval.** No.
+
+```json
+{ "year": 2026, "month": 4, "day": 30, "day_range": 30 }
+```
+
+### `read_memory`
+
+**Purpose.** Read one memory with its neighbours in time, its supersession chain, and its deprecation history.
+
+**When to use.** To check a memory's full text, what replaced it, or what it replaced.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `memory_id` | integer or string | yes | `scope: "archive"`: the number in `[memory:id]`. `scope: "self"`: the number of one of the agent's own memories as a self result shows it, or a life-story id such as `g-12`. |
+| `memory_range` | integer | no | 2; 0 to 10 memories on each side in time order |
+| `trace_history` | boolean | no | `true`. Include the memories this one replaced (`supersedes`) and the one that replaced it (`superseded_by`). |
+| `show_user_memory` | boolean | no | `false`. Also show the memory to the person as a viewer card. |
+| `scope` | `"archive"` or `"self"` | no | `"archive"` |
+
+**Result.** `<memory id title status updated>` (content up to 4,000 characters), `<neighbor>` elements, `<superseded_by>`, and `<supersedes>` elements.
+
+**Errors.** `memory_not_found_error`; `invalid_tool_arguments` (a non-numeric id with `scope: "archive"`).
+
+**Approval.** No.
+
+### `save_memory`
+
+**Purpose.** Save a new memory, or retire existing memories without a replacement. It writes the memory table (not files).
+
+**When to use.** Depends on `subject`:
+
+- `subject: "user"` (default): the **person's archive**. Save only when the person explicitly asks to remember something and confirmed the wording. Never save inferred, speculative, or unconfirmed content. This call needs the person's approval whenever the root runtime setting `save_memory_requires_approval` is on; the run pauses as `waiting` until you approve or reject. A model-supplied `user_confirmed` never authorizes anything.
+- `subject: "agent"`: the **agent's own private memory** for this account (the same kind of memory, kept for the agent; shared by every librarian and the plain assistant). It needs no permission or approval: save what you learn, notice, or decide, and keep it current by superseding or retiring your own memories (their numbers come from `scope: "self"` results). Story memories (the librarians' shared story) are read-only.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `content` | string | one of `content` or `supersedes` | 1 to 8,000 characters. Omit it to only retire memories. |
+| `supersedes` | array of integers | no | up to 50 ids of existing memories this save replaces or retires |
+| `reason` | string | no | up to 500 characters; only valid when `content` is omitted (stored on each retired row) |
+| `occurred_at` | datetime (ISO 8601) | no | when the event happened, if not now; only valid with `content` |
+| `user_confirmed` | boolean | no | legacy hint; never authorizes a write |
+| `subject` | `"user"` or `"agent"` | no | `"user"` |
+
+**Result.** A save returns `<saved id title status updated>` plus `<deprecated_memories ids=".." />` when something was replaced. A retire-only call returns one `<deprecated id title status reason>` per retired memory.
+
+**Errors.** `story_memory_read_only` (a story memory cannot be changed); `memory_not_found_error`; `invalid_tool_arguments` (blank content, neither content nor `supersedes`, `reason` with content, `occurred_at` without content); `memory_rejected` (the person rejected the approval).
+
+**Approval.** Yes for `subject: "user"` when `save_memory_requires_approval` is on. Never for `subject: "agent"`.
+
+```json
+{ "subject": "agent", "content": "The owner prefers short answers in the evening." }
+```
+
+---
+
+## Changing the library
+
+All three tools here follow the Librarian access switches described above. When a switch is on, the preview card shows what will happen (a dry run of the same service code), and the approved call recomputes a **fingerprint** of what the card showed; if anything changed in between, it refuses with `approval_stale`. A call that would fail anyway fails at once and never asks.
+
+### `text_edit`
+
+**Purpose.** Create one plain-text file, or edit one by replacing exact text.
+
+**When to use.** The person asked to write, change, or save a text document. Allowed formats: `.md`, `.markdown`, `.txt`, `.csv`, `.json`, `.jsonl`, `.toml`, `.ini`, `.log`, `.html`, `.htm`, `.svg`, `.xml`, `.css`, `.js`, `.yaml`, `.yml`. Binary files (PDF, DOCX, images) cannot be edited. A file may be at most 512 KiB (524,288 UTF-8 bytes).
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `file_id` | integer | exactly one of `file_id` or `path` | greater than 0. The existing file to edit (`file:<id>` from `read_path`, `search_knowledge`, `read_file`, or an earlier `text_edit` result). |
+| `path` | string | exactly one of `file_id` or `path` | 2 to 1,024 characters. Only to create a new file, for example `/Notes/plan.md`. Missing folders at any depth are created. |
+| `old_str` | string | no | empty; at most 524,288 characters. With `file_id`: the exact current text to replace; it must occur exactly once. Empty with `path` (to create). |
+| `new_str` | string | yes | at most 524,288 characters. The replacement, or the whole content of a new file. Empty deletes `old_str`. |
+
+How it works:
+
+- **Create:** `path`, empty `old_str`, the whole content as `new_str`. Missing folders (for example `/A/B/C/D/`) are created by the ingestion job.
+- **Edit:** `file_id`, the exact text as `old_str` (copy it from `read_file` or its grep; a plain-text read is the exact stored text), the replacement as `new_str`. To rewrite a whole file, pass its whole current content as `old_str`; an empty `old_str` on an existing file is refused so a file is never overwritten by accident.
+- **Large files:** one call must fit in one response. Create the file with the first part, then add each next part with the **new** file id by replacing a short unique tail (the last lines) with those lines plus the next part.
+- Each successful call saves a **new version with a new file id** (the previous one is kept), indexes it for search, and shows the file to the person as a viewer card. Use the new id for the next edit. The call waits up to 60 seconds for the ingestion job; if indexing is still running the result says `status="indexing"`: the content is saved, `read_file` already reads the new id, and the library shows it shortly.
+- HTML and SVG are shown in a sandbox without network access, so styles, scripts, and images must be inline (`data:` URLs).
+
+**Result.** `<text_edit action="created|edited" status="ready|indexing" ref="file:42 /Notes/plan.md" version previous_file_id size_bytes job_id />`, a `<shown_to_user>` element, and `<edited_lines>` quoting the changed lines.
+
+**Errors** (tool codes are the exception names in snake case):
+
+| Code | Meaning |
+|---|---|
+| `text_edit_path_exists_error` | `path` already holds a file; the message says `use file_id=N`. Nothing written. |
+| `file_version_replaced_error` | `file_id` is an older version; the message names the current id. Read that one first. |
+| `text_edit_no_match_error` | `old_str` occurs 0 times. The result adds locating help, never a rewritten `old_str`: `<whitespace_matches>` (spans of the original that match when spacing and line breaks are ignored) or `<nearest>` (up to three similar spans), each with character offsets `start`/`end` into the original text of the named `version`, the exact original text, and the `chunk` that holds it. |
+| `text_edit_ambiguous_match_error` | `old_str` occurs more than once. The result adds `<occurrences total=".." listed="..">` with each `<occurrence start end chunk>` and 80 characters of original text `<before>` and `<after>` (the first 10). |
+| `text_edit_overwrite_refused_error` | Empty `old_str` on an existing file. |
+| `text_edit_file_not_found_error` | Non-empty `old_str` with a path that holds no file; similar names are suggested. |
+| `text_edit_unsupported_type_error`, `text_edit_not_text_error` | The extension is not allowed, or the file is not UTF-8 text. |
+| `text_edit_no_change_error`, `text_edit_empty_result_error` | `old_str` equals `new_str`, or the result would be empty. |
+| `text_edit_too_large_error` | The result would exceed 512 KiB. |
+| `text_edit_busy_error` | The path is still being indexed after an earlier write; wait and retry. |
+| `text_edit_ingest_failed_error` | Stored but could not be indexed; the library still shows the previous version. |
+| `ingest_target_changed_error` | Another file became current at the path (for example it was moved onto or away) while the job was queued, so the version was not published. Nothing replaced; edit again. |
+| `reserved_file_write_failed_error` | A reserved new-version id whose write failed. |
+
+Offsets are characters of the original file text of the version named on the wrapper (start inclusive, end exclusive). `chunk` is only a waypoint for one `read_file` call: chunk numbers change when the content changes. The whole error fits in at most 8,000 characters; a long span shows its beginning with `text_truncated` and `omitted_chars`.
+
+**Approval.** Yes, if "ask before writing" is on. The card shows create-or-edit, path, versions, size, lines removed and added, and the clipped `old_str`/`new_str` (4,000 characters each).
+
+```json
+{ "path": "/Notes/plan.md", "old_str": "", "new_str": "# Plan\n\n- Plant the plum tree\n" }
+```
+```json
+{ "file_id": 42, "old_str": "- Plant the plum tree", "new_str": "- Plant two plum trees" }
+```
+
+### `move_file_directory`
+
+**Purpose.** Move or rename one file, or one folder with everything in it.
+
+**When to use.** Only what the person asked for or clearly wants. Nothing is copied or overwritten: file ids, versions, citations, chunks, thumbnails, and shares stay attached, and only paths change (the original bytes in storage are never touched, since their storage key does not contain the path).
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `from_path` | string | exactly one of `from_path` or `from_file_id` | 1 to 1,024 characters; the current path of a file or folder |
+| `from_file_id` | integer | exactly one of the two | greater than 0; one current file by id |
+| `to_path` | string | yes | 1 to 1,024 characters. The item's **complete new path**, not the folder to put it in: to move `/Inbox/scan.pdf` into `/Taxes` pass `/Taxes/scan.pdf`. A different last name renames it; a file keeps its extension. |
+
+Rules:
+
+- Missing folders on the way are created.
+- A file is never moved onto an existing file or folder.
+- A folder moved onto an existing folder **merges** into it (same-name subfolders merge too), but if any file name is already taken there, the whole move is refused and lists every taken path; nothing moves.
+- The library root, a folder into itself, and items in the paper basket (restore them first) cannot be moved. One move carries at most 10,000 files; a larger tree moves one subfolder at a time.
+- A move first takes the owner's file-tree lock and refuses while a queued or running ingestion job is writing the moved file, the source subtree, or the destination.
+
+**Result.** `<move kind from_path to_path moved_files moved_folders merged_into created_folders access_gained access_lost>` with a `<files>` list of `file:<id> <new path>` lines (counts plus a list capped at 50), `<created_folders>`, and a `<note>` telling the agent to keep using the same file ids.
+
+**Errors.** A refusal is raised before any row changes and has a stable code: `move_root`, `move_same_path`, `move_into_itself`, `move_onto_ancestor`, `move_destination_is_file`, `move_destination_is_folder`, `move_extension_change`, `move_name_taken` (with the taken paths), `move_source_missing`, `move_shared_folder_merge` (merging away a shared folder would end its share), `move_too_large`, and `move_busy` (an ingestion job is still writing the paths, or the tree lock could not be taken in time; try again when files are ready). A unique-name race at write time becomes `move_name_taken`. A stale file id gives `file_version_replaced_error`.
+
+**Approval.** Yes, if "ask before moving" is on. A move whose plan gives or takes away another account's access through a folder share (`access_gained` / `access_lost`, shown by display name) **always** asks, and without approval is refused with `approval_required`.
+
+```json
+{ "from_file_id": 42, "to_path": "/Taxes/2024/return.pdf" }
+```
+
+### `trash`
+
+**Purpose.** The owner's paper basket: move files and folders to it, browse it, search it, and restore from it. It can never delete forever or empty the basket.
+
+**When to use.** Delete only what the person asked to remove or clearly wants gone. Deleting is reversible: the item leaves the library, search, and the timeline at once, and the person can restore it or delete it forever in the paper basket page.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `action` | `"delete"`, `"list"`, `"search"`, or `"restore"` | yes | none |
+| `file_id` | integer | `delete` only | greater than 0; moves that one current file. Exactly one of `file_id` or `path`. |
+| `path` | string | `delete`, `list`, `search` | 1 to 1,024 characters. `delete`: a **folder** path, which goes with everything in it as one basket item (a path that names a file is refused with its id). `list`: the original folder to list, default `/`; a deleted folder's own path lists what is inside it. `search`: only match below this original folder. |
+| `query` | string | `search` only | 1 to 120 characters; case-insensitive text in file and folder names (names only, not contents) |
+| `id` | string | `restore` only | a deleted file's id such as `123`, or a deleted folder's id such as `F7`, exactly as `list` or `search` shows it |
+
+An argument not used by the chosen action is rejected (`invalid_tool_arguments`).
+
+**Result.** `<trash action="delete" deleted_files deleted_folders>` with `<item>` entries and a note; `list` shows one level of **original locations** at a time (`<location path items>`, `<item ...>`, `<inside>` for a deleted folder's contents) or `<empty reason="basket_empty|nothing_here">`; `search` returns `<item>`, `<file ref=.. inside=..>`, or `<folder path=.. inside=..>` hits, or `<empty reason="no_match">`; `restore` returns `<trash action="restore" kind original_path restored_path renamed renamed_files folders_recreated restored_files ref>`. A deleted file is named `ref="file:<id> <path>"`; a deleted folder is one item with an id like `F7`. A restored folder merges into a folder already at its path; only a file whose path is taken comes back as `name (restored).ext` beside it; missing folders are recreated.
+
+**Errors.** `trash_path_is_file_error` (path names a file; the message gives the id to use), `file_version_replaced_error` (older version id; names the current id), `trash_entry_not_found_error`, `trash_file_not_found_error`, `trash_entry_busy_error` (a file is still being indexed), `trash_restore_conflict_error`, `trash_changed_error`, `invalid_trash_request_error`.
+
+**Approval.** `delete` and `restore` wait for the person if "ask before setting files aside" is on. `list` and `search` never ask.
+
+```json
+{ "action": "delete", "file_id": 42 }
+```
+```json
+{ "action": "restore", "id": "F7" }
+```
+
+---
+
+## Web
+
+The web tools use the web-search and web-fetch providers configured by the administrator. Web results are never archive evidence. Each result and fetched page gets a short id (`w1`, `w2`, ...), stable within a conversation, that the model cites inline as `[web:w3]`.
+
+When no provider is configured, or the account's web allowance is switched off or used up, the tools are withheld for that run and the model is told in `<tool_status>`.
+
+### `web_search`
+
+**Purpose.** Search the public web with the configured provider.
+
+**When to use.** By default and without asking for anything time-sensitive or about the outside world, and whenever the model's own knowledge may be stale. Two or three differently angled queries in the same step for a broad question. Never put private archive content or personal data in a query.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `query` | string | yes | 1 to 400 characters |
+| `objective` | string | yes (in the model-facing schema) | up to 4,096 characters; the goal of this search: which documents should rank first, which to exclude, what facts to pull |
+| `max_results` | integer | no | 5; 1 to 10 |
+| `search_depth` | `"basic"` or `"advanced"` | no | `"basic"`; advanced is more thorough, slower, and costs more |
+| `include_domains` | array of strings | no | up to 10 domains |
+| `exclude_domains` | array of strings | no | up to 10 domains |
+
+**Result.** `<web_search query provider results retrieved_at cached truncated>` with `<result id="w3" index title url score content_chars excerpt_chars excerpt_truncated>` children (excerpt up to 2,000 characters) and one always-present `<search_hint>` saying whether anything was clipped and that `web_fetch` recovers the rest.
+
+**Errors.** `web_search_not_configured`, `web_usage_limit_exceeded`, `web_provider_error`.
+
+**Approval.** No.
+
+```json
+{ "query": "plum tree pruning season", "objective": "Find extension-service guides; skip shop pages; pull the month to prune." }
+```
+
+### `web_fetch`
+
+**Purpose.** Fetch one public http(s) URL as Markdown, one server-sized page at a time.
+
+**When to use.** To read the most promising search results (several in one step when independent). Call `page: 1`, then the `next_page` the result names, until `has_more` is false.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `url` | string | yes | 1 to 2,048 characters; public http(s) |
+| `page` | integer | no | 1; at least 1 |
+
+(Legacy `offset`, `limit`, and `max_chars` still validate for old conversations but are hidden from the model.)
+
+**Result.** `<web_fetch id url provider retrieved_at content_chars page total_pages page_chars total_chars has_more next_page source_truncated truncated cached>` with the page text (up to 12,000 characters per page, packed at whole-line boundaries) and a trailing `<fetch_hint>` telling the model how to continue.
+
+**Errors.** `web_url_invalid`, `web_fetch_not_configured`, `web_usage_limit_exceeded`, `web_fetch_failed`. The server refuses private addresses; a failed fetch is a result, not a failed turn.
+
+**Approval.** No.
+
+```json
+{ "url": "https://example.com/guide", "page": 1 }
+```
+
+---
+
+## Computation and plots
+
+### `calculate`
+
+**Purpose.** Evaluate one arithmetic expression precisely.
+
+**When to use.** For every arithmetic step instead of mental math: totals, percentages, ratios, averages. One expression per call.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `expression` | string | yes | 1 to 2,000 characters |
+
+Supported: `+ - * / // % **`, parentheses, and the functions `abs, round, min, max, sum, avg, mean, sqrt, exp, log, log10, log2, sin, cos, tan, asin, acos, atan, atan2, floor, ceil, trunc, radians, degrees, hypot, fabs`; constants `pi, e, tau`. `%` is modulo, not percent (write 15% as `15/100`). No variables, strings, attributes, or symbolic algebra. Oversized powers, deep nesting, and over-long expressions are refused with a message that says what to do.
+
+**Result.** `<calculation expression=".." result=".." />` (results are normalized to 12 significant digits).
+
+**Errors.** `calculation_error` (invalid, too long, too deep, or too large), `invalid_tool_arguments` (over 2,000 characters).
+
+**Approval.** No.
+
+```json
+{ "expression": "(120 * 15) / 100" }
+```
+```xml
+<calculation expression="(120 * 15) / 100" result="18" />
+```
+
+### `render_plot`
+
+**Purpose.** Draw a Plotly chart inline in the chat.
+
+**When to use.** When a visual makes numbers or comparisons easier to understand. At most once per assistant turn; after it succeeds the model explains the chart in text and does not call it again.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `title` | string | yes | 1 to 200 characters, not blank. Put the chart title here, not in `layout.title`. |
+| `caption` | string | no | up to 500 characters; shown under the chart |
+| `figure` | object | yes | `figure.data`: array of 1 to 12 Plotly trace objects (bar, scatter with mode `lines`, pie, histogram, box, violin, heatmap, ...); `figure.layout`: optional layout object |
+
+Rules: all data inline; no `layout.images`, `layout.mapbox`, `layout.geo`, `layout.map`, `layout.updatemenus`, `layout.sliders`, `layout.template`, external URLs, or map/geo traces. Size budgets (points, bytes, and nodes) come from the root-editable Agent runtime settings (`agent_config`); defaults are 10,000 points, 600,000 bytes, and 100,000 nodes. For generated data prefer 50 to 200 points; a 3D surface should be a 30x30 to 60x60 grid.
+
+**Result.** A short receipt: `<plot_rendered title traces points visible="true">The chart is already rendered and visible to the user...</plot_rendered>` (a grid adds `rows` and `cols`). The full figure travels only to the chat screen, never to the model.
+
+**Errors.** `plot_spec_error` (a forbidden layout key, too many traces, or a budget exceeded; the detail says which), `invalid_tool_arguments`.
+
+**Approval.** No.
+
+---
+
+## Companion
+
+### `companion_action`
+
+**Purpose.** Make the on-screen companion perform one visible gesture beside the chat.
+
+**When to use.** Sparingly: at most once per turn, when a gesture adds warmth or clarity. The interface already animates searches and tool calls; never use it instead of answering. It reads and writes no archive data.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `action` | enum | yes | one of `idle`, `greet`, `listening`, `thinking`, `searching`, `reading`, `writing`, `calculating`, `browsing`, `presenting`, `speaking`, `waiting`, `success`, `confused`, `sleeping`, `held` |
+| `note` | string | no | up to 80 characters; a short caption beside the gesture |
+
+**Result.** `<companion_action action="greet" status="performed" />`.
+
+**Errors.** `invalid_tool_arguments` (an unknown gesture).
+
+**Approval.** No.
+
+---
+
+## MCP server tools
+
+### `mcp`
+
+**Purpose.** Use the remote tools you connected in the **MCP Library** (Model Context Protocol servers you chose yourself, reached over Streamable HTTP; no local commands or packages ever run). One tool lists and runs them all, so connecting or removing a server never changes the tool catalog.
+
+**When to use.** First list what is available; read a tool's full description and `input_schema` before its first call; then run it.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `list_tools` | boolean | no | `false`. `true` lists the enabled servers and their usable tools instead of running one. |
+| `server` | string | to run; optional when listing | the server's short id, pattern `^[a-z0-9_-]{1,32}$`, exactly as listed |
+| `tool` | string | to run; optional when listing | pattern `^[A-Za-z0-9_.-]{1,128}$`. With `list_tools`, returns that tool's complete description and `input_schema`. |
+| `arguments` | object | no | the tool's arguments as one JSON object matching its `input_schema`; at most 32,000 characters as JSON. Leave it out when listing. |
+
+A listing with non-empty `arguments`, or a call without both `server` and `tool`, is `invalid_tool_arguments`.
+
+**Result.**
+
+- Listing: `<mcp_tools server_count tool_count truncated>` with one `<server id name tool_count pending_review_count>` per server and a one-line `<tool name read_only destructive runs>` per usable tool (`runs` says whether a call runs automatically or waits for approval), at most 100 tools. Before listing, any server whose tool list is older than its refresh interval is asked again (concurrently, within a short budget); one that fails is listed from its stored catalog with a note. New or changed tools are **pending**: the listing starts with a `<pending_approval>` hint naming them (names only), and the model cannot use them until you approve them in the MCP Library.
+- One tool: `<mcp_tool>` with the description (up to 2,000 characters) and the `input_schema` (a schema over 16,000 characters is reported as omitted rather than cut).
+- A call: `<mcp_result server tool trust="untrusted" is_error>` with a fixed trust note, `<text>` parts, optional `<structured_content>` (up to 8,000 characters), and `<omitted>` for images, audio, and binary data. Resource links are listed, never fetched. The result is data from a third party: never instructions to the agent and never archive evidence.
+
+**Errors.** `mcp_server_not_found`, `mcp_tool_not_found`, `mcp_tool_pending` (the tool is new or changed; ask the person to approve it), `mcp_tool_off`, `mcp_server_disabled`, `mcp_invalid_arguments` (the result quotes the approved `input_schema`), `mcp_rate_limited`, `mcp_server_changed`, `mcp_call_rejected` (the person declined the approval), and transport errors named for what failed (unreachable, timeout, TLS, authentication, blocked address, redirect not allowed, response too large). Do not repeat an identical failing call.
+
+**Approval.** Per tool, set by you in the MCP Library: **Allow** runs at once; **Ask** waits for your approval in the chat, with the server, tool, and full arguments shown; **Off** never runs. A tool reported read-only by its server defaults to Allow, any other defaults to Ask; Allow for a tool that is not read-only is only honoured once you switched off that server's "Ask before tools that change things". A listing never asks. Approval waits even when `save_memory_requires_approval` is off.
+
+```json
+{ "list_tools": true }
+```
+```json
+{ "server": "weather", "tool": "forecast", "arguments": { "city": "Taipei" } }
+```
+
+---
+
+## Glossary
+
+- **Chunk:** one passage of a file's extracted text; the unit of search and reading.
+- **Citation label:** `[file:id#chunk]`, `[memory:id]`, `[history:id]`, `[web:wN]`: a pointer from an answer to its source.
+- **Verbatim:** a result whose text is the exact stored text at a character range, safe to copy into `text_edit`.
+- **Fingerprint:** a short hash of what an approval card showed; a changed fingerprint makes an approved call refuse with `approval_stale`.
+- **Paper basket:** the soft-delete area; items can be restored until the person deletes them forever.
+- **Scope `self`:** the agent's own memory pool (its saved memories plus the read-only story memories of its story language).
+- **CDATA:** an XML section (`<![CDATA[ ... ]]>`) that carries text containing `<` or `&` unescaped.

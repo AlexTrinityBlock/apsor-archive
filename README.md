@@ -192,7 +192,14 @@ filled in automatically once credits are back.
 | [Deployment](docs/deployment.md) | Step-by-step install, home network, Cloudflare Tunnel, storage, updates |
 | [Configuration](docs/configuration.md) | Providers, models per account, agent and ingestion settings |
 | [Features in depth](docs/features.md) | Library, memories, chat, saved questions, accounts |
-| [Architecture](docs/architecture.md) | Stack, how retrieval works, data model |
+| [Architecture](docs/architecture.md) | The big picture, components, security model, and a map of the deep dives below |
+| [Data model](docs/data-model.md) | Every table and who may read it |
+| [Chunks and retrieval](docs/chunks-and-retrieval.md) | How text becomes searchable passages and how search ranks them |
+| [Memory and context](docs/memory-and-context.md) | Memories, summaries, the timeline, and how the agent keeps context |
+| [Storage](docs/storage.md) | Where files live, versions, the paper basket, cleanup, sharing |
+| [Agent](docs/agent.md) | The run loop, approvals, and librarian access |
+| [Agent tools](docs/agent-tools.md) | Every agent tool, its parameters, results, and errors |
+| [Background work](docs/background-work.md) | Ingestion jobs, the worker, and every background loop |
 | [Security and privacy](docs/security.md) | Account isolation, keys, the companion-story exception |
 | [Development](docs/development.md) | Local setup, checks, project layout |
 | [The librarians' world](backend/app/module/companion/lore/BIBLE.md) | The story bible behind the companions |
