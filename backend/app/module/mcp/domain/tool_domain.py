@@ -240,10 +240,14 @@ _MAX_SCANNED_ERRORS = 200
 # arguments go to the server unchecked.
 _WORK_BUDGET = 5_000
 _CHEAP_COMPARISONS_PER_UNIT = 16
-# ``check_schema`` costs about 0.2 ms per subschema (an object or a boolean)
-# and is not metered, so a schema with more than this many is not checked at
-# all (about 0.1 s at the limit). Verdicts are cached for this many schemas.
-_MAX_SUBSCHEMAS = 500
+# ``check_schema`` is not metered. It costs up to about 0.25 ms per JSON value
+# in the schema (an empty ``{}`` subschema), and the meta-schemas' own
+# ``uniqueItems`` compares every pair of an array it cannot sort. A schema
+# with more values, or a longer array (at most about 45,000 pairs), than these
+# is not checked at all; at the limits a first check takes about 0.1 s.
+# Verdicts are cached for ``_CHECKED_SCHEMAS`` schemas.
+_MAX_SCHEMA_NODES = 400
+_MAX_SCHEMA_ARRAY = 300
 _CHECKED_SCHEMAS = 256
 _KEY_CHARS = 64
 _UNRESOLVABLE_REF = (
@@ -283,9 +287,9 @@ _TOO_DEEP = "arguments: nested too deeply to check"
 #   would otherwise grow exponentially in time and in collected errors.
 #   Arguments with a longer array are not checked.
 # * The schema itself is checked against its meta-schema (``check_schema``)
-#   only when it holds at most ``_MAX_SUBSCHEMAS`` objects and booleans, and
-#   the verdict is cached per canonical schema, so an approved schema is
-#   checked once.
+#   only when it holds at most ``_MAX_SCHEMA_NODES`` JSON values and no array
+#   over ``_MAX_SCHEMA_ARRAY`` items, and the verdict is cached per canonical
+#   schema, so an approved schema is checked once.
 # * ``required`` is rewritten so that each error carries only the one missing
 #   name, which the detail names without parsing jsonschema's ``repr`` text.
 
@@ -472,20 +476,20 @@ def _argument_validator(schema: Mapping[str, Any]) -> Validator:
     return _bounded(dialect)(schema, registry=Registry())
 
 
-def _subschema_count(value: object) -> int:
-    """How many JSON objects and booleans (possible subschemas) ``value`` holds."""
-    count = 0
+def _json_shape(value: object) -> tuple[int, int]:
+    """``value``'s JSON node count (itself included) and its longest array."""
+    nodes = 0
+    longest = 0
     pending = [value]
     while pending:
         current = pending.pop()
+        nodes += 1
         if isinstance(current, dict):
-            count += 1
             pending.extend(current.values())
         elif isinstance(current, list):
+            longest = max(longest, len(current))
             pending.extend(current)
-        elif isinstance(current, bool):
-            count += 1
-    return count
+    return nodes, longest
 
 
 @lru_cache(maxsize=_CHECKED_SCHEMAS)
@@ -493,17 +497,23 @@ def _schema_problem(canonical_schema: str) -> str | None:
     """Check a schema against its dialect's meta-schema, once per process.
 
     Keyed by the canonical JSON, so an approved schema pays ``check_schema``
-    on its first call only. Returns the detail for an unusable schema, or
-    ``None``.
+    on its first call only. Returns the detail for an invalid schema, or
+    ``None``. A ``RecursionError`` propagates uncached, since it depends on
+    the caller's stack.
     """
     schema = json.loads(canonical_schema)
     try:
         validator_for(schema, default=Draft202012Validator).check_schema(schema)
     except SchemaError:
         return _INVALID_SCHEMA
-    except RecursionError:
-        return _TOO_DEEP
     return None
+
+
+def _skipped(reason: str, **counts: int) -> list[str]:
+    """Log, with counts only, why arguments go to the server unchecked."""
+    details = " ".join(f"{name}={value}" for name, value in counts.items())
+    logger.info("mcp argument check skipped: reason=%s %s", reason, details)
+    return []
 
 
 def _has_long_array(value: object) -> bool:
@@ -607,28 +617,33 @@ def argument_errors(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> 
     judged beside ``patternProperties``. A type mismatch hides the other
     problems of the same value, as before, and the report is bounded by
     ``_MAX_ERRORS`` and ``_MAX_DEPTH``. Arguments with an array over
-    ``_MAX_ITEMS`` entries, a schema with more than ``_MAX_SUBSCHEMAS``
-    subschemas, or a check that would exceed ``_WORK_BUDGET`` are returned
-    unchecked (no errors) for the server to judge. A schema that is not valid
-    JSON Schema, or that refers outside itself, fails the call closed.
+    ``_MAX_ITEMS`` entries, a schema over ``SCHEMA_MAX_BYTES``, over
+    ``_MAX_SCHEMA_NODES`` JSON values, or with an array over
+    ``_MAX_SCHEMA_ARRAY`` items, or a check that would exceed ``_WORK_BUDGET``
+    are returned unchecked (no errors) for the server to judge, with a
+    counts-only log line. A schema that is not valid JSON Schema, or that
+    refers outside itself, fails the call closed.
     """
     instance = dict(arguments)
     if _has_long_array(instance):
-        logger.info(
-            "mcp argument check skipped: reason=long_array item_limit=%d arguments=%d",
-            _MAX_ITEMS,
-            len(instance),
+        return _skipped("long_array", item_limit=_MAX_ITEMS, arguments=len(instance))
+    nodes, longest = _json_shape(schema)
+    if nodes > _MAX_SCHEMA_NODES or longest > _MAX_SCHEMA_ARRAY:
+        return _skipped(
+            "schema_size",
+            nodes=nodes,
+            node_limit=_MAX_SCHEMA_NODES,
+            longest_array=longest,
+            array_limit=_MAX_SCHEMA_ARRAY,
         )
-        return []
-    subschemas = _subschema_count(schema)
-    if subschemas > _MAX_SUBSCHEMAS:
-        logger.info(
-            "mcp argument check skipped: reason=schema_size subschemas=%d subschema_limit=%d",
-            subschemas,
-            _MAX_SUBSCHEMAS,
-        )
-        return []
-    problem = _schema_problem(canonical_json(schema))
+    canonical_schema = canonical_json(schema)
+    schema_bytes = len(canonical_schema.encode("utf-8"))
+    if schema_bytes > SCHEMA_MAX_BYTES:
+        return _skipped("schema_bytes", schema_bytes=schema_bytes, byte_limit=SCHEMA_MAX_BYTES)
+    try:
+        problem = _schema_problem(canonical_schema)
+    except RecursionError:
+        return [_TOO_DEEP]
     if problem is not None:
         return [problem]
     token = _work_budget.set(_WorkBudget(remaining=_WORK_BUDGET, sizes={}))
@@ -636,12 +651,7 @@ def argument_errors(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> 
         validator = _argument_validator(dict(schema))
         found = list(islice(validator.iter_errors(instance), _MAX_SCANNED_ERRORS))
     except _WorkBudgetExceeded:
-        logger.info(
-            "mcp argument check skipped: reason=work_budget budget=%d arguments=%d",
-            _WORK_BUDGET,
-            len(instance),
-        )
-        return []
+        return _skipped("work_budget", budget=_WORK_BUDGET, arguments=len(instance))
     except Unresolvable:
         return [_UNRESOLVABLE_REF]
     except RecursionError:

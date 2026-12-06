@@ -138,8 +138,8 @@
   when the schema has no `patternProperties`; beside them it is not judged,
   because the patterns that decide which keys they admit never run. The check
   itself is bounded too: arguments holding an array of more than 100 items are
-  not checked, a schema with more than 500 subschemas (objects or booleans)
-  is not checked, and a check that would spend more than a fixed work budget
+  not checked, a schema of more than 400 JSON values or with an array of
+  more than 300 items is not checked, and a check that would spend more than a fixed work budget
   is abandoned. The budget charges every keyword evaluated, every subschema
   or name a keyword lists, and every error found, plus the size of the
   values `enum` and `const` compare, of the arrays `uniqueItems` compares,
@@ -147,8 +147,9 @@
   each naming one property. The schema's own validity check against its
   meta-schema runs once per schema and process, and its verdict is cached.
   The slowest schemas and arguments we found within the size limits take
-  about 0.15 s and a few megabytes on a schema's first check, most of it the
-  meta-schema check, and about 0.05 s once that verdict is cached. Skipped
+  about 0.1 s and a few megabytes on a schema's first check, most of it the
+  meta-schema check, and about 0.03 s once that verdict is cached (medians;
+  single runs on a heavily loaded host reached 0.25 s). Skipped
   arguments go to the server unchecked, the server still judges its own
   arguments, and the skip is logged with counts only. The check runs after
   the database transaction that loaded the tool has closed.

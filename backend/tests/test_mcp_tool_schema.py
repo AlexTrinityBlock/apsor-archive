@@ -265,9 +265,9 @@ def _assert_fast(schema: dict[str, Any], arguments: dict[str, Any]) -> list[str]
         elapsed = time.perf_counter() - started
     finally:
         gc.unfreeze()
-    # The slowest shapes measured take about 0.15 s on a quiet machine; the
-    # limit leaves room for a loaded test host.
-    assert elapsed < 0.3
+    # The slowest shapes measured take about 0.1 s (median), and single runs
+    # reached 0.25 s on a heavily loaded host; the limit is twice that.
+    assert elapsed < 0.5
     return errors
 
 
@@ -316,10 +316,14 @@ def _fan_out(leaf: dict[str, Any], levels: int, combinator: str = "anyOf") -> di
 
 
 def test_a_long_required_list_reports_eight_names_without_quadratic_work() -> None:
-    # Took 3.5 s: every error re-listed every missing name.
-    schema = {"type": "object", "required": [f"r{index}" for index in range(1_800)]}
+    # 1,800 names took 3.5 s: every error re-listed every missing name. Such a
+    # list is now over the schema's array limit and is not checked at all.
+    names = [f"r{index}" for index in range(1_800)]
 
-    assert _assert_fast(schema, {}) == [f"arguments.r{index}: required" for index in range(8)]
+    assert _assert_fast({"type": "object", "required": names[:300]}, {}) == [
+        f"arguments.r{index}: required" for index in range(8)
+    ]
+    assert _assert_fast({"type": "object", "required": names}, {}) == []
 
 
 def test_errors_collected_under_ref_fan_out_are_charged() -> None:
@@ -360,7 +364,7 @@ def test_unique_items_over_large_items_is_charged_by_size() -> None:
     assert _assert_fast(_fan_out({"uniqueItems": True}, 10), {"x": items}) == []
 
 
-_NAMES = 440
+_NAMES = 300
 
 
 @pytest.mark.parametrize(
@@ -392,6 +396,39 @@ def test_a_schema_with_too_many_subschemas_is_not_checked() -> None:
     assert _assert_fast(schema, {}) == []
 
 
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "object", "properties": {"x": {"type": ["", *range(2_800)]}}},
+        {
+            "$schema": "http://json-schema.org/draft-04/schema#",
+            "type": "object",
+            "properties": {"x": {"enum": ["", *range(3_000)]}},
+        },
+    ],
+    ids=["2020-12-type", "draft-04-enum"],
+)
+def test_a_long_unsortable_array_skips_the_meta_schema_check(schema: dict[str, Any]) -> None:
+    # Took 1.6-1.9 s: the meta-schema's ``uniqueItems`` compared every pair.
+    assert _assert_fast(schema, {"x": "neither"}) == []
+
+
+def test_a_schema_over_the_byte_limit_is_not_checked() -> None:
+    schema = {"type": "object", "description": "d" * SCHEMA_MAX_BYTES, "required": ["x"]}
+
+    assert argument_errors(schema, {}) == []
+
+
+def test_a_too_deep_verdict_is_not_cached() -> None:
+    _schema_problem.cache_clear()
+    schema: dict[str, Any] = {"type": "integer"}
+    for _ in range(390):
+        schema = {"not": schema}
+
+    assert argument_errors(schema, {}) == ["arguments: nested too deeply to check"]
+    assert _schema_problem.cache_info().currsize == 0
+
+
 def test_the_meta_schema_check_runs_once_per_schema() -> None:
     _schema_problem.cache_clear()
     schema = {"type": "object", "properties": {"x": {"type": "integer"}}}
@@ -415,7 +452,8 @@ def test_skipping_the_check_logs_only_counts(caplog: pytest.LogCaptureFixture) -
     assert lines == [
         "mcp argument check skipped: reason=work_budget budget=5000 arguments=2",
         "mcp argument check skipped: reason=long_array item_limit=100 arguments=1",
-        "mcp argument check skipped: reason=schema_size subschemas=601 subschema_limit=500",
+        "mcp argument check skipped: reason=schema_size nodes=603 node_limit=400"
+        " longest_array=600 array_limit=300",
     ]
 
 
