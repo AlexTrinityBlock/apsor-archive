@@ -120,7 +120,7 @@ uv run python -m script.ingest_wikipedia \
 make lint
 make test
 make api-check
-make audit        # needs network
+make audit        # needs network; pip-audit for backend and docker/embedding/*, bun audit
 
 # Backend
 cd backend

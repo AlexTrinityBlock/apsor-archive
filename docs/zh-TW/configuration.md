@@ -102,20 +102,27 @@
 在 worker 的嵌入補齊作業填好之前，無法被搜尋到。共有三種設定，第一種不需要你做任何事。
 
 **預設：內建的小型模型。**`docker-compose.yml` 已經執行一個 `embedding` 服務，使用
-[blink-multilingual-64M](https://huggingface.co/blink-ai/blink-multilingual-64M)
+[blink-multilingual-64M](https://huggingface.co/minishlab/blink-multilingual-64M)
 （MIT 授權、256 維，支援中文、英文等多種語言）。它是靜態的詞元嵌入模型：文字的向量是
-其詞元向量的平均值（未知詞元會略過），再做 L2 正規化，與 model2vec 相同。它以 numpy
-用 float16 權重提供服務，使用約 235 MiB 記憶體（上限 512 MiB），每秒可重新嵌入數千個分塊。
+其詞元向量的平均值，再做 L2 正規化。映像檔完全依照模型卡的寫法，以官方
+[model2vec](https://github.com/MinishLab/model2vec) 函式庫執行它（先
+`StaticModel.from_pretrained`，再 `model.encode`），不需要 PyTorch；相依套件記錄在含雜湊值的
+uv lock（`docker/embedding/blink/uv.lock`），由 `make audit` 檢查。它使用約 550 MiB 記憶體
+（載入時短暫約 800 MiB；上限 1 GiB），每秒可重新嵌入數千個分塊。
 它只在 Compose 網路內回應，不開放任何連接埠、不需要金鑰，映像檔建置完成後也不需要網路。
 Compose 會替 API 與 worker 設定 `APSOR_EMBEDDING_PROVIDER=openai`、
 `APSOR_EMBEDDING_BASE_URL=http://embedding:8000/v1`、
 `APSOR_EMBEDDING_MODEL=blink-multilingual-64M` 與 `APSOR_EMBEDDING_DIMENSION=256`。
 不需要任何設定：執行 `docker compose up -d --build` 即可。
 
-**較強的本機模型：bekko-embedding-v1-a8m。**如果你能多給約 1 GB 記憶體，並接受較慢的建立索引速度，
+**較強的本機模型：bekko-embedding-v1-a8m。**如果你能多給約 2.5 GiB 記憶體，並接受較慢的建立索引速度，
 可以把服務換成
 [bekko-embedding-v1-a8m](https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m)
-（MIT 授權、384 維，以 OpenVINO 在 CPU 上執行）。
+（MIT 授權、384 維）。映像檔完全依照模型卡的 CPU 範例執行它：使用官方
+[sentence-transformers](https://www.sbert.net/) 函式庫的 OpenVINO 後端
+（`SentenceTransformer(..., backend="openvino")`，再呼叫
+`model.encode(..., normalize_embeddings=True)`），搭配僅限 CPU 的 PyTorch；相依套件是一份以雜湊固定的 uv
+鎖定檔（`docker/embedding/a8m/uv.lock`），由 `make audit` 檢查。pip-audit 查不到僅限 CPU 的 PyTorch 套件，所以 `make audit` 也會檢查 PyPI 上相同版本的 torch 與 torchvision。每段文字最多讀到模型完整的 8192 個詞元。
 
 1. 在 `.env` 的 `COMPOSE_FILE` 加入這個覆寫檔（原本已在用的檔案要保留，以 `:` 分隔）：
 
@@ -124,13 +131,18 @@ Compose 會替 API 與 worker 設定 `APSOR_EMBEDDING_PROVIDER=openai`、
    # 家用網路：docker-compose.yml:docker-compose.local.yml:docker-compose.embedding-a8m.yml
    ```
 
-2. 執行 `docker compose up -d --build`。第一次建置會下載約 165 MB 的模型檔，
-   從固定版本取得並以 SHA-256 檢查。
+2. 執行 `docker compose up -d --build`。第一次建置會下載約 165 MB 的模型檔
+   （從固定版本取得並以 SHA-256 檢查）以及 Python 套件（包括 PyTorch）；映像檔約 2.6 GB。
 3. 如果 **設定 → 供應商登錄 → 嵌入** 裡有使用中的供應商，請把它移除（見下方的優先順序說明）。
    然後執行一次 **重新嵌入檔案庫**。
 
-它使用約 550–750 MB 記憶體（上限 1 GB），重新嵌入時每秒約 25 個分塊。它同樣只在 Compose 網路內回應，
+它閒置時使用約 1 GiB 記憶體，嵌入過長分塊後峰值約 2.5 GiB，之後會維持在這個水準附近，仍在 3 GiB 上限之內；
+重新嵌入時每秒約 10 個分塊。它一次只編碼一段文字，所以記憶體用量以一個 8192 詞元的長度為上限。它同樣只在 Compose 網路內回應，
 不需要金鑰，也不會把任何資料送上網路。
+
+這個映像檔的舊版本會把每段文字截在 512 個詞元。512 個詞元以內的分塊，向量與之前相同；
+較長的分塊現在會得到整個分塊的向量。如果你在這次變更之前就使用 a8m 模型，請執行一次
+**重新嵌入檔案庫**，讓長分塊以新的方式嵌入。
 
 **外部嵌入 API，關閉本機模型。**任何相容 OpenAI 的 `/v1/embeddings` 端點都可以，
 例如 OpenAI `text-embedding-3-small`。把 `docker-compose.embedding-external.yml` 加入 `COMPOSE_FILE`：
@@ -171,9 +183,9 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-external.yml
 
 | | 預設（blink） | a8m 本機模型 | 外部 API |
 |---|---|---|---|
-| 記憶體 | 約 235 MiB，上限 512 MiB | 約 550–750 MB，上限 1 GB | 不需額外記憶體 |
+| 記憶體 | 約 550 MiB，上限 1 GiB | 閒置約 1 GiB，處理長分塊後峰值約 2.5 GiB，上限 3 GiB | 不需額外記憶體 |
 | 維度 | 256 | 384 | 由模型決定 |
-| 建立索引 | 每秒數千個分塊 | 每秒約 25 個分塊 | 受供應商限制 |
+| 建立索引 | 每秒數千個分塊 | 每秒約 10 個分塊 | 受供應商限制 |
 | 費用與隱私 | 免費，資料不會離開你的機器 | 免費，資料不會離開你的機器 | 付費，段落會送給供應商 |
 
 品質以 200 個真實查詢評估（nDCG@10，由 LLM 評分）：在相同流程下，a8m 得 63.1，預設的 blink 模型得 58.6，

@@ -247,13 +247,15 @@ Yes. Search is vector first, so every chunk needs an embedding and a search
 without a query vector returns nothing. Compose already runs one for you.
 
 **Default: the built-in small model.** `docker-compose.yml` runs an `embedding`
-service with `blink-multilingual-64M` (MIT license, 256 dimensions, about 235
-MiB of memory). It needs no key, no host port, and no internet after the image
+service with `blink-multilingual-64M` (MIT license, 256 dimensions, run with
+the official model2vec library, about 550 MiB of memory). It needs no key, no host port, and no internet after the image
 build, so `docker compose up -d --build` is enough.
 
 **Stronger local model.** Add the a8m override to `COMPOSE_FILE` in `.env` to
-swap in `bekko-embedding-v1-a8m` (384 dimensions, OpenVINO on the CPU, about
-550-750 MB of memory, about 25 chunks per second when re-embedding):
+swap in `bekko-embedding-v1-a8m` (384 dimensions, run with the official
+sentence-transformers library on its OpenVINO CPU backend, about 1 GiB of
+memory idle and about 2.5 GiB peak after long chunks, about 10 chunks per second
+when re-embedding):
 
 ```bash
 COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml
