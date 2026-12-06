@@ -54,7 +54,7 @@ export interface LibraryUploadsState {
 export function useLibraryUploads(): LibraryUploadsState {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const { t, formatNumber } = useI18n();
+  const { t, tp } = useI18n();
   const nextUploadId = useRef(1);
   const controllers = useRef<Map<number, AbortController>>(new Map());
   // Names chosen by earlier batches in this page session. React state is not
@@ -282,12 +282,7 @@ export function useLibraryUploads(): LibraryUploadsState {
       }
       if (rejected.length > 0) {
         toast.error(
-          t(
-            rejected.length === 1
-              ? "library.tray.rejectedToastOne"
-              : "library.tray.rejectedToastOther",
-            { count: formatNumber(rejected.length) },
-          ),
+          tp("library.tray.rejectedToast", rejected.length),
         );
       }
       if (accepted.length === 0) {
@@ -302,16 +297,11 @@ export function useLibraryUploads(): LibraryUploadsState {
       const archived = results.filter(Boolean).length;
       if (archived > 0) {
         toast.success(
-          t(
-            archived === 1
-              ? "library.tray.archivedToastOne"
-              : "library.tray.archivedToastOther",
-            { count: formatNumber(archived), folder: targetFolder },
-          ),
+          tp("library.tray.archivedToast", archived, { folder: targetFolder }),
         );
       }
     },
-    [formatNumber, runUpload, t, toast],
+    [runUpload, t, toast, tp],
   );
 
   const retryTask = useCallback(

@@ -10,7 +10,6 @@ import {
   useCreateTextFileAsync,
   useRetryIngestJob,
 } from "../../generated-apis-types/files/files";
-import { formatBytes } from "../../../lib/format";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { useI18n, type Translate } from "../../i18n";
@@ -234,7 +233,7 @@ function UploadTabPanel({
   onRemoveFile,
   onCancel,
 }: UploadTabPanelProps) {
-  const { t } = useI18n();
+  const { t, formatBytes } = useI18n();
   return (
     <div role="tabpanel" id={uploadPanelId} aria-labelledby={uploadTabId}>
       <form className="library-form" onSubmit={onSubmit}>
@@ -354,7 +353,7 @@ function TextTabPanel({
   onCancel,
   onRetry,
 }: TextTabPanelProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, formatBytes } = useI18n();
   return (
     <div role="tabpanel" id={textPanelId} aria-labelledby={textTabId}>
       <form className="library-form" onSubmit={onSubmit}>
@@ -440,7 +439,7 @@ export function UploadDialog({
   onUploadFiles,
   onUploaded,
 }: UploadDialogProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp } = useI18n();
   const baseId = useId();
   const uploadFileId = `${baseId}-upload-file`;
   const textFileNameId = `${baseId}-text-file-name`;
@@ -468,11 +467,9 @@ export function UploadDialog({
   const textPath = joinArchivePath(destination, textFileNameValue);
   const textSubmit = textSubmitLabel(t, run.phase);
   const uploadSubmit =
-    selectedFiles.length > 1
-      ? t("library.upload.submitUploadOther", {
-          count: formatNumber(selectedFiles.length),
-        })
-      : t("library.upload.submitUploadOne");
+    selectedFiles.length === 0
+      ? t("library.upload.submitUploadEmpty")
+      : tp("library.upload.submitUpload", selectedFiles.length);
 
   const selectTab = (next: IntakeTab) => {
     setTab(next);

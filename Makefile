@@ -56,6 +56,20 @@ lint:
 audit:
 	cd backend && uv run pip-audit
 	cd frontend && bun audit
+	# Each local embedding image is a uv project with a hash-pinned lock.
+	# pip-audit skips the CPU-only torch/torchvision wheels ("+cpu" versions
+	# are not on PyPI), so their PyPI versions are audited as well.
+	for project in docker/embedding/*/; do \
+	  reqs=$$(uv export --project "$$project" --frozen --no-emit-project --quiet) || exit 1; \
+	  printf '%s\n' "$$reqs" \
+	    | uv run --project backend pip-audit --disable-pip --require-hashes -r /dev/stdin || exit 1; \
+	  cpu=$$(printf '%s\n' "$$reqs" | grep -E '^(torch|torchvision)==' \
+	    | sed -e 's/+cpu//' -e 's/ *\\$$//'); \
+	  if [ -n "$$cpu" ]; then \
+	    printf '%s\n' "$$cpu" \
+	      | uv run --project backend pip-audit --disable-pip --no-deps -r /dev/stdin || exit 1; \
+	  fi; \
+	done
 
 up:
 	docker compose up -d --build

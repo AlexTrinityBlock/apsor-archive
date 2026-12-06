@@ -19,7 +19,6 @@ import type {
   StorageCleanupRunSchema,
 } from "../generated-apis-types/schemas";
 import { useI18n } from "../i18n";
-import { formatBytes } from "../../lib/format";
 import { CleanupConfirmDialog } from "./component/CleanupConfirmDialog";
 import { CleanupHistory } from "./component/CleanupHistory";
 import { CleanupOptionPanel } from "./component/CleanupOptionPanel";
@@ -43,7 +42,7 @@ type CleanupOptions = Pick<
  * that the worker carries out, live progress, and the audit history.
  */
 export function StorageCleanupPage() {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, formatBytes, tp } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
   // Counting walks every account's history, so it runs on demand (page open,
@@ -89,7 +88,7 @@ export function StorageCleanupPage() {
         }),
       );
     }
-  }, [activeRun, formatNumber, history, queryClient, t, toast]);
+  }, [activeRun, formatBytes, formatNumber, history, queryClient, t, toast]);
 
   const targetName = useCallback(
     (userId: number | null | undefined, username: string | null) => {
@@ -131,12 +130,7 @@ export function StorageCleanupPage() {
         meta={
           usage.data ? (
             <span>
-              {t(
-                accounts.length === 1
-                  ? "trash.admin.accountsCountOne"
-                  : "trash.admin.accountsCountOther",
-                { count: formatNumber(accounts.length) },
-              )}
+              {tp("trash.admin.accountsCount", accounts.length)}
             </span>
           ) : undefined
         }
@@ -241,7 +235,7 @@ export function StorageCleanupPage() {
 
 /** Live progress of the queued or running cleanup. */
 function RunStatus({ run }: { readonly run: StorageCleanupRunSchema }) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, formatBytes } = useI18n();
   const percent = progressPercent(run.accounts_done, run.accounts_total);
   return (
     <Panel className="cleanup-run" role="status" aria-live="polite">

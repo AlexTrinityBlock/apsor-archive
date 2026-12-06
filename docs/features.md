@@ -197,9 +197,9 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
   (at most 200 characters). Space-separated terms are OR'd, a double-quoted
   phrase stays one term, duplicates and terms shorter than two characters are
   dropped, and at most eight terms are kept. Each term is a literal,
-  case-insensitive substring (`%`, `_`, and `\` are escaped and every pattern
-  is a bound parameter of one `ILIKE ... OR ILIKE ...` query, so nothing is a
-  wildcard), scoped to the file id under the owner's row-level security. It
+  case-insensitive substring (SQLAlchemy's `icontains(..., autoescape=True)`
+  escapes `%`, `_`, and the escape character, and every pattern is a bound
+  parameter of one `ILIKE ... OR ILIKE ...` query, so nothing is a wildcard), scoped to the file id under the owner's row-level security. It
   lists at most 20 matching chunks in chunk order, each with its chunk number,
   the terms that hit, a match count, and a snippet around the first hit, plus
   `has_more` when more chunks match. The model cites a match as
@@ -344,7 +344,7 @@ follows the same rules: space-separated terms are OR'd, a double-quoted phrase
 stays one term, duplicates and terms shorter than two characters are dropped,
 at most eight terms are kept, and each term is a literal, case-insensitive
 substring matched by one parameterised `ILIKE ... OR ILIKE ...` query with
-`%`, `_`, and `\` escaped. It searches the text of the account's own user and
+`%`, `_`, and the escape character escaped by SQLAlchemy's `autoescape`. It searches the text of the account's own user and
 assistant messages (never tool calls, tool results, page context, system
 prompts, or image parts) in conversations that are not deleted, leaving out
 the conversation that is asking, under the owner's row-level security. It
@@ -475,6 +475,23 @@ browsing, selected explicitly with `view=list`.
   `.yml`, `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.xls`, `.xlsm`, `.ods`,
   `.jpg`, `.jpeg`, `.png`, or `.webp`. The dialog also supports a 2 MB
   plain-text creation. Dropped files are never opened or executed.
+- **Text encodings.** A plain-text upload with a byte-order mark is decoded
+  in that Unicode encoding (UTF-8, UTF-16, or UTF-32) and the mark is dropped.
+  Without a mark, a NUL byte in the first 8 KiB rejects the file as binary,
+  valid UTF-8 is always read as UTF-8, other bytes are detected with
+  `charset-normalizer` (for example GBK, Big5, or Shift-JIS), and bytes no
+  encoding fits are read as latin-1. Detection only considers the East Asian
+  multi-byte encodings (GB18030, Big5, Shift-JIS, EUC-JP, EUC-KR), reads at
+  most the first 64 KiB, and falls back to latin-1 when the whole file does
+  not decode with what it found, so Western single-byte text (for example
+  cp1252) keeps the latin-1 reading; only a short text whose bytes also form
+  valid Big5 can still be misread, as before. Stored chunks are not re-decoded: their
+  text changes only when the file is uploaded again or reindexed. The
+  `read_file` verbatim view does decode the original again at read time; when
+  that text no longer matches a stored chunk's character range (a file
+  indexed under the old rule), it shows the stored chunk text instead.
+  Thumbnails and card previews decode the file's first bytes with the same
+  rule, dropping a character cut by the byte limit.
 - **Clipboard paste** uploads files through the same intake path. When the
   clipboard name already exists in the target folder, the paste gets the first
   free ` (n)` suffix (`image (1).png`) instead of silently becoming a new
@@ -1281,6 +1298,14 @@ and WebSocket servers.
   networks (for example `homeassistant.lan` or `192.168.1.0/24`) in
   **Settings → MCP network**; those may use plain http and private addresses.
   Loopback, link-local, and metadata addresses stay blocked even then.
+- **Protocol.** The archive speaks MCP through the official MCP Python SDK
+  (`mcp`), so it follows the protocol as the SDK updates. A connection test
+  tries the stateless 2026-07-28 protocol (`server/discover`) first and falls
+  back to the `initialize` handshake of versions 2024-11-05 through
+  2025-11-25. A call to a 2026-07-28 server lists the tools and runs the call
+  with no handshake; a call to an older server opens its own short session
+  (handshake, tool list, call) and closes it afterwards. A tool call that asks
+  for more input in the middle (`input_required`) is refused.
 - **Privacy.** Servers, tools, and keys are private to the account
   (owner-only row-level security). Another account, including root through
   normal API queries, cannot see or call them.
@@ -1611,7 +1636,8 @@ model's active context.
 
 The UI uses the generated Orval hooks for conversation metadata and lifecycle,
 and a small `agent-stream.ts` client for `text/event-stream` because generated
-hooks resolve normal JSON responses. Markdown is rendered with `skipHtml` and
+hooks resolve normal JSON responses. It and the ingestion progress stream frame
+events with `eventsource-parser` through the shared `src/apis/sse.ts` reader. Markdown is rendered with `skipHtml` and
 KaTeX math (see the viewer section);
 citations resolve to File Library previews or memory readers. Saved questions
 remain available at `/questions` for later agent turns.
@@ -1758,7 +1784,12 @@ Every uploaded file also gets a tiny WebP thumbnail during ingestion
 (`GET /api/v1/files/{file_id}/thumbnail`). Images, PDF page 1, and Office files
 with an embedded preview use that picture; Markdown, text, CSV, spreadsheets,
 and Word or PowerPoint files without one get a small drawn snapshot of their
-first lines, cells, or slide (values in `.env` files are masked). SVG drawings
+first lines, cells, or slide. In `.env` files every value is masked after
+python-dotenv parses the file: a `KEY=value` line keeps only `KEY=`, every
+line of a multi-line value (a PEM key) is masked, a commented-out assignment
+(`# KEY=value`, including a commented-out multi-line value up to its closing
+quote) keeps only `# KEY=`, and from a line that cannot be parsed on, every
+line is masked; other comments stay. SVG drawings
 up to 2 MiB are rasterized on the server in an isolated, time-limited process
 (see `security.md`) and show their actual picture on white in File Library
 cards, list rows, and search results; a larger SVG gets a text snapshot, and

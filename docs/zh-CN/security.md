@@ -81,10 +81,14 @@
   密钥相同的加密方式存储，只会以标头名称与简短提示返回。这是“不提供每位用户
   各自的供应商密钥”的唯一一项经所有者批准的例外：这些密钥属于该账号自己选择的
   服务，绝不与其他账号共享，也绝不会用于档案库本身的模型。本档案库绝不安装或运行
-  MCP 软件包，只接受远程 Streamable HTTP 服务器。对外连接会在 DNS 解析时检查并
+  MCP 软件包，只接受远程 Streamable HTTP 服务器。协议本身（版本协商、会话、
+  JSON-RPC、SSE）由官方 MCP Python SDK（`mcp`）处理，版本以哈希锁定，因此会
+  出现在 SBOM 与依赖审计中；本档案库只提供 SDK 所使用的 HTTP 客户端，并由这个
+  客户端执行以下规则。对外连接会在 DNS 解析时检查并
   固定地址：环回、私有、链路本地、运营商级 NAT、元数据地址，以及它们的 IPv4
-  映射、NAT64 或 6to4 形式都会被拒绝；TLS 仍以主机名验证，绝不跟随重定向，也会
-  忽略 `HTTP(S)_PROXY` 环境变量。root 可以在全局的 `mcp_lan_host` 表（所有
+  映射、NAT64 或 6to4 形式都会被拒绝；TLS 仍以主机名验证，请求只发往保存的
+  URL，绝不跟随重定向（连 SDK 原本会接受的同源重定向也不例外），响应超过 4 MiB
+  即中止，绝不打开由服务器发起的 GET 流，也会忽略 `HTTP(S)_PROXY` 环境变量。root 可以在全局的 `mcp_lan_host` 表（所有
   账号可读、只有 root 可写）中允许指定的家庭网络主机或私有网段；即使如此，环回、
   链路本地与元数据地址仍会被阻止。工具定义会计算哈希，更改过的工具在所有者
   再次批准前不会让模型看到。结果会被包装成不可信的第三方数据，二进制内容会被
@@ -100,8 +104,92 @@
   为任何共享主机设置强数据库/缓存密码，并在暴露后轮换凭据。未来的
   加固步骤是专用的非超级用户运行时登录加上单独的维护凭据。
 - 生产 Compose 文件不发布任何主机端口；Cloudflare Tunnel 连接到 Caddy，
-  Caddy 再连接到 API。登录限流在内存中，因此是单进程的；请运行一个
-  API 进程，或在横向扩展前把限流迁移到 Valkey。
+  Caddy 再连接到 API。
+- **登录限流。** 密码尝试次数用 `limits` 库的移动时间窗
+  （`MovingWindowRateLimiter`）记录在 Valkey 中，因此所有 API 进程共用同一份
+  计数，每个键也会自行过期。每次尝试都会在查询账户和 Argon2 验证之前以原子
+  操作（`hit`）计入，因此并发请求无法验证超过上限的密码次数。时间窗按客户端
+  地址和用户名分开计算：在 `APSOR_LOGIN_WINDOW_MINUTES`（默认 5）分钟内尝试
+  `APSOR_LOGIN_ATTEMPT_LIMIT` 次（默认 10）后，之后的尝试会返回
+  `429 login_throttled`，直到时间窗移过为止；输入正确密码会清除计数。IPv4
+  地址（包括映射到 IPv4 的 IPv6 地址）各自一个时间窗；IPv6 地址则扩大到其
+  /64，也就是一个用户通常分配到的地址块，因此在其中轮换地址毫无帮助。结束
+  模拟会话和确认存储清理各自使用独立的计数，上限相同。如果无法连接 Valkey，
+  限流会改用进程内的内存时间窗，与缓存的做法一致：Valkey 是可丢弃的，它停机
+  时既不会把所有账户锁在门外（fail closed），也不会停止限流（fail open）。
+  失败后 15 秒内不再尝试 Valkey（每次调用 Valkey 最多等待 0.5 秒），并且每次
+  停机和每次恢复各记录一次。停机期间记在内存中的尝试，不会在 Valkey 恢复时
+  复制过去，因此每次停机最多可能让每个地址和用户名多出一个时间窗的尝试次数。
+  Valkey 以 `allkeys-lru` 运行，内存紧张时可能在
+  时间窗结束前淘汰限流键；这些键相对于 256 MB 的上限非常小，但请把限流视为
+  刹车，而不是保证。我们刻意不设只看用户名的上限：不区分地址的计数器会让任何
+  人都能锁住任何账户（包括 root），而这正是按地址分开计数要防止的拒绝服务。
+  分布式猜测则由各地址的时间窗（每 5 分钟 10 次猜测就需要另一个 IPv4 地址或
+  另一个 IPv6 /64）、至少 10 个字符的密码和 Argon2 的计算成本来限制；如需更多
+  防护，可在 Tunnel 前添加 Cloudflare 的速率限制规则。[部署](deployment.md)
+  说明如何提前解除锁定。
+- **未知用户名与错误密码耗时相同。** 每次登录都会执行一次 Argon2 验证：针对
+  账户的哈希，或在用户名不存在时，针对一个以相同参数只创建一次的固定假哈希。
+  两者都返回 `401 invalid_credentials`，因此响应内容和耗时都不会透露哪些用户名
+  存在。
+- **大量登录尝试。** 每次 Argon2 哈希和验证都在专用的两个线程上执行（每次约
+  64 MiB），这限制了 Argon2 的内存占用，也不占用其他工作共用的执行器。仅靠
+  线程池并不能限制排在它前面的队列，而每个等待中的登录都占着一条数据库连接，
+  因此另有两道限制，避免大量尝试拖垮 API：
+  - 先检查一个不区分用户名、按地址计算的时间窗，上限为每个用户名上限的三倍
+    （默认每 5 分钟 30 次）。单个地址无法靠轮换捏造的用户名塞满队列。它只会
+    暂停来自该地址的登录，绝不会锁住账户，输入正确密码也不会清除它。如果
+    `FORWARDED_ALLOW_IPS` 没有覆盖 Caddy 的地址，所有访客都会共用 Caddy 的地址，
+    这个时间窗就会变成每 5 分钟 30 次登录的全局上限；请见下方关于客户端地址的
+    说明。
+  - 当已有 8 个密码检查在排队或执行时，登录、修改密码、结束模拟会话和 root
+    密码确认会立即返回 `429 login_throttled`，而不是等待。在动到任何时间窗之前
+    会先做一次低成本的队列检查，因此因队列过深而被拒的请求通常不会消耗该地址的
+    额度（通过低成本检查、但被线程池本身的检查拒绝的请求，已经用掉了时间窗）。修改密码另有按地址和账户计算的时间窗（上限同每个用户名），输入正确的
+    当前密码后会清除。
+
+  只有以下工作仍会排队而不被拒绝：root 的主机命令（`init-root`、
+  `reset-root-password`）、启动时的工作（假哈希和首次运行的 root 账户）、root
+  创建账户和重置密码，以及修改密码在验证当前密码之后对新密码的哈希。除了首次运行的
+  `/auth/setup` 表单（只在还没有任何账户时响应；请在对外开放前先创建 root），
+  匿名访客都碰不到这些工作。分散在许多地址的大量尝试仍可能达到队列上限，让登录暂时
+  被拒，但不会拖住其他请求；如果这很重要，请在登录路径上添加一条 Cloudflare
+  速率限制规则。
+- **客户端地址只来自受信任的转发节点。** 限流按 uvicorn 报告的地址计算，它必须
+  是访客本人，而不是 Caddy，也不能是访客自己写入的值。在 Tunnel 后面，链路是
+  Cloudflare → `cloudflared` → Caddy → uvicorn：
+  1. Cloudflare 把 `CF-Connecting-IP` 设为连接到其边缘节点的地址。Cloudflare
+     建议使用它而不是 `X-Forwarded-For`；后者只会被追加，左侧部分是客户端自行
+     发送的内容。
+  2. 在这个栈中 Caddy 不发布任何端口，只有 `cloudflared` 和同一网络的容器能
+     连接它。Caddy 信任这些对端（`APSOR_CADDY_TRUSTED_PROXIES=private_ranges`），
+     并且只从 `CF-Connecting-IP` 读取访客地址（`client_ip_headers`）。
+  3. Caddy 用这一个地址替换 `X-Forwarded-For`
+     （`header_up X-Forwarded-For {client_ip}`），而不是在后面追加，并移除
+     api 从不读取的 `CF-Connecting-IP`（`header_up -CF-Connecting-IP`）。
+  4. Uvicorn 的 `ProxyHeadersMiddleware` 只接受 `FORWARDED_ALLOW_IPS` 中对端
+     发送的 `X-Forwarded-For`。api 不发布端口，只有 Compose 网络中的容器能连接
+     它；由于 Caddy 容器的地址在启动时才分配，列表使用私有地址范围。绝对不要
+     设为 `*`。
+
+  在家庭网络安装（`docker-compose.local.yml`）中，浏览器以私有地址直接连接
+  Caddy 的 8080 端口，因此 Caddy 只信任自己的回环地址（`127.0.0.1/32 ::1/128`）：
+  它忽略所有转发标头，改用连接本身的地址。因此客户端发送的标头永远不会成为它的
+  地址：Caddy 的值不是来自 Cloudflare 就是来自 TCP 连接，并且一定会覆盖发送到
+  uvicorn 的标头。Compose 网络上的进程仍可向 api 声称任意地址；该网络属于下方
+  所述受信任主机的范围。如果不通过 Compose 运行 API，uvicorn 保持默认，只信任
+  回环地址。
+
+  信任这些转发节点的影响：
+  - Caddy 的访问日志（`caddy-logs` 卷中的 `access.log`，每 100 MiB 轮换、保留
+    五个文件、最多七天）和 uvicorn 的访问日志，现在记录的是每位访客的真实
+    地址，而不是 Tunnel 的地址。请把它们视为个人数据，并缩短保留期限。
+  - Uvicorn 也会采用同一批对端发送的 `X-Forwarded-Proto`，因此通过 HTTPS 连接
+    Cloudflare 的请求，在应用中会显示为 `https`。
+  - `FORWARDED_ALLOW_IPS` 假定 Docker 分配的是 RFC 1918 网段（其默认值）。如果
+    daemon 的 `default-address-pools` 使用其他范围，api 就不再信任 Caddy，所有
+    访客又会共用 Caddy 的地址；请把该网段加入 `docker-compose.yml` 的
+    `FORWARDED_ALLOW_IPS`。
 - 路径会拒绝遍历段、反斜杠、控制字符和过长的值。上传限制为 10 MB，
   并受扩展名允许列表限制。
 - 来自文件和记忆的 HTML 通过 React 作为文本渲染。Agent Markdown
@@ -162,3 +250,75 @@ canvas。UI 从不使用
   永远不会成为容器环境变量。存储桶是私有的，没有预签名或公开 URL。
 - 摘要和 agent 轮次会发生 AI 调用。如果提供商失败，API 会返回稳定
   的错误，而不是编造答案。
+
+## 提供商密钥加密
+
+提供商与端点密钥，以及 MCP 标头值，都以 Fernet 令牌（PyCA `cryptography`）
+存储。主密钥来自以下三种来源之一：
+
+- **生成的密钥文件（默认）。** 未设置 `APSOR_SECRET_KEY` 时，第一次启动会把
+  随机的 Fernet 密钥写入 `data/.secret_key`（Docker 中为 `/data/.secret_key`，
+  权限 `0600`），之后每次启动都读取它。
+- **Fernet 密钥。** `APSOR_SECRET_KEY` 中的有效 Fernet 密钥（32 字节的
+  url-safe base64）会原样使用，不经任何推导。
+- **口令。** `APSOR_SECRET_KEY` 的其他任何值，都用 `cryptography` 的 Argon2id
+  延展，这是其 Fernet 指南为密码规定的做法
+  （[Using passwords with Fernet](https://cryptography.io/en/latest/fernet/#using-passwords-with-fernet)）：
+  输出 32 字节、3 次迭代与 64 MiB 内存（该页引用 RFC 9106 给内存受限应用的
+  数值）、4 条 lane，以及 16 字节的随机 salt
+  （[Argon2id 参考文档](https://cryptography.io/en/latest/hazmat/primitives/key-derivation-functions/#argon2id)
+  要求 16 字节以上的随机 salt）。第一次启动会把 salt 以 base64 编码写入
+  `data/.secret_key_salt`（权限 `0600`）；API 与 worker 共用它，每次启动都会
+  从相同的口令与 salt 推导出相同的密钥。
+
+需要备份的内容：PostgreSQL 只保存密文。默认路径请保存 `data/.secret_key`；
+口令路径请一起保存口令与 `data/.secret_key_salt`。两者都放在同一组备份中，
+但与数据库转储分开存放。salt 不是机密，但没有它就无法用口令重建密钥。salt
+文件丢失时，启动会写入新的 salt 并记录警告，然后在改动任何机密之前先清点已
+存储的机密。若至少存储了一个机密，且没有任何一个能用任何密钥解密，就说明 salt
+已丢失：该次启动会删除自己刚写入的 salt 文件，并以指出口令与 salt 文件的错误
+停止。由于新的 salt 已被删除，每次重启（Compose 会自动重启服务）都会以同样
+方式停止，直到恢复原来的 `data/.secret_key_salt`、更正口令，或清除已存储的密钥为止
+（见下方“若 salt 永久丢失”）。API 与 worker
+会依次做出这个判断，因此两者都不会在对方已删除的 salt 上继续运行。若部分机密
+可以解密、部分不行（例如以较早的 `APSOR_SECRET_KEY` 保存的行），启动会继续：
+旧密钥的行会被轮换，其余保持不动，只以 ERROR 记录其数量；请重新输入那些密钥。
+
+较早的版本以单次、无 salt 的 SHA-256 把口令转成密钥。在口令路径上，这把旧
+密钥会留在 `MultiFernet` 中作为只用于解密的回退，因此旧密文与恢复的较旧备份
+仍可解密。随后每次 API 与 worker 启动都会用 `MultiFernet.rotate` 改写每个
+未使用 Argon2id 密钥的密文：四个提供商表在 root 的 `system_session` 中处理；
+`mcp_server` 行则先由 `maintenance_session` 只列出所有者 id，再在各所有者
+自己的 `user_session` 中处理。每次更新都是针对旧密文的比较并设置，因此不会
+覆盖同时发生的变更，日志也只记录数量。已使用 Argon2id 密钥的行不会再被改动，
+所以每行只会轮换一次。Fernet 密钥与密钥文件路径没有旧密钥，永远不需要轮换。
+
+轮换是单向的：若要回退到较早的版本，请恢复升级前获取的数据库转储，或重新输入
+提供商密钥。升级前获取的数据库转储仍保存旧的无 salt 密文；升级稳定后请淘汰
+它们，若口令可能泄露，请更换口令（并按下方步骤清除后重新输入密钥）。
+
+### 若 salt 永久丢失
+
+salt 停止会挡下整个档案库，而不只是 AI 功能。无法恢复原来的
+`data/.secret_key_salt` 时，请改为放弃已存储的密钥：没有它就无法解密这些
+密钥。有意更换口令时也适用相同步骤，因为新的口令同样无法解密旧密钥。
+
+1. 停止使用密钥的服务，让数据库继续运行：`docker compose stop api worker`。
+2. 以数据库所有者登录（随附的 Compose 文件中为 `apsor`）清除每个已存储的
+   密钥。该登录是超级用户（或具有 BYPASSRLS），这些启用 FORCE ROW LEVEL
+   SECURITY 的表需要如此；仅是所有者的话，更新不会影响任何行：
+
+   ```bash
+   docker compose exec -T db psql -U apsor -d apsor_archive <<'SQL'
+   UPDATE chat_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE embedding_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_search_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE web_fetch_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
+   UPDATE mcp_server SET headers_encrypted = NULL, key_hint = NULL;
+   SQL
+   ```
+
+3. 正常启动（`docker compose up -d`）。没有已存储的密钥后，启动会写入新的
+   salt 并继续。
+4. root 在设置中重新输入提供商与端点密钥，各账户重新输入自己 MCP 服务器的
+   标头。

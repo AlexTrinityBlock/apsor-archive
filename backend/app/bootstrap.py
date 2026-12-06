@@ -31,11 +31,14 @@ from app.infrastructure.config.settings import Settings
 from app.infrastructure.database.session import Database
 from app.infrastructure.files.storage_factory import build_file_storage
 from app.infrastructure.queue.rabbitmq import RabbitMQJobConsumer
+from app.infrastructure.security.login_throttle import build_login_throttle
+from app.infrastructure.security.password_hasher import Argon2PasswordHasher
 from app.infrastructure.security.secret_cipher import SecretCipher
 from app.module.agent.dependencies import load_agent_runtime_config
 from app.module.agent.service.chat_attachment_cleanup import ChatAttachmentCleanup
 from app.module.agent.service.history_indexer import AgentHistoryIndexer
 from app.module.auth.dependencies import auto_initialize_root
+from app.module.auth.service.password_work import run_password_work
 from app.module.companion.dependencies import (
     build_life_story_worker,
     seed_companion,
@@ -64,6 +67,11 @@ from app.module.knowledge.service.provider_error_notice_service import (
 )
 from app.module.knowledge.service.storage_cleanup_service import StorageCleanupWorker
 from app.module.knowledge.service.thumbnail_backfill import FileThumbnailBackfill
+from app.secret_rotation import (
+    SecretKeyMismatchError,
+    rotate_stored_secrets,
+    secret_key_lock,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -78,9 +86,17 @@ async def open_process_state(state: State, settings: Settings) -> None:
     state.db = Database(settings.database_url, echo=settings.debug)
     state.cache = build_cache(settings.cache_url)
     state.progress_bus = build_progress_bus(settings.cache_url)
+    state.login_throttle = build_login_throttle(
+        settings.cache_url,
+        limit=settings.login_attempt_limit,
+        window_minutes=settings.login_window_minutes,
+    )
+    # Build the unknown-user dummy hash now, so the first sign-in with an
+    # unknown name costs no more than any other.
+    await run_password_work(Argon2PasswordHasher().dummy_hash)
     state.storage = build_file_storage(settings)
     await _initialize_root_account(state, settings)
-    cipher = SecretCipher.from_settings(settings)
+    cipher = await open_secret_cipher(state, settings)
     notice_service = ProviderErrorNoticeService(state.db.session_factory)
     runtime = AiRuntime(
         builder=ProviderFactory(settings),
@@ -106,6 +122,40 @@ async def _initialize_root_account(state: State, settings: Settings) -> None:
         await auto_initialize_root(state.db, settings)
     except Exception:
         logger.exception("root auto-initialization failed; the web setup form stays available")
+
+
+async def open_secret_cipher(state: State, settings: Settings) -> SecretCipher:
+    """Build the cipher and rotate legacy secrets under the secret-key lock.
+
+    The API and the worker build the cipher (which may create the key or salt
+    file) and judge the stored secrets one at a time, so neither runs on a
+    salt the other removed.
+    """
+    async with secret_key_lock(state.db):
+        cipher = SecretCipher.from_settings(settings)
+        await _rotate_legacy_secrets(state, cipher)
+    return cipher
+
+
+async def _rotate_legacy_secrets(state: State, cipher: SecretCipher) -> None:
+    """Re-encrypt legacy passphrase-key ciphertexts under the Argon2id key.
+
+    A no-op for a Fernet key or the key file. A new salt that cannot decrypt
+    any stored secret is removed again and stops the start. Any other failure is logged and
+    startup continues: the cipher still decrypts the legacy ciphertexts, and
+    the next start tries again. Only the exception type is logged: a database
+    error message can carry the statement parameters, which are ciphertexts.
+    """
+    try:
+        await rotate_stored_secrets(state.db, cipher)
+    except SecretKeyMismatchError:
+        raise
+    except Exception as exc:
+        # No traceback or message: either could carry ciphertext parameters.
+        logger.error(
+            "secret key rotation failed error=%s; legacy ciphertexts still decrypt",
+            type(exc).__name__,
+        )
 
 
 async def _seed_companion_world(state: State) -> None:

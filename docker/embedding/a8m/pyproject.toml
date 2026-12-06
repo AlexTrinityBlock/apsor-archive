@@ -1,0 +1,48 @@
+# Runtime of the optional bekko-embedding-v1-a8m image (Dockerfile.a8m).
+#
+# Requirements from the model card,
+# https://huggingface.co/hotchpotch/bekko-embedding-v1-a8m:
+#
+# - Quickstart: "We recommend Sentence Transformers 5.0+ and Transformers 5.12+"
+#     pip install -U "sentence-transformers>=5.0" "transformers>=5.12"
+# - Optimized Inference > OpenVINO CPU: the `[openvino]` extra.
+#     pip install -U "sentence-transformers[openvino]>=5.0" "transformers>=4.57,<5"
+#
+# The OpenVINO section's `transformers<5` is dated ("As of 2026-07-28,
+# Transformers 4.x must be specified so that pip resolves a compatible OpenVINO
+# dependency stack"): a resolver workaround. optimum-intel now resolves with
+# Transformers 5, so the Quickstart's floor is used. transformers 4.57.6 has
+# published advisories that `make audit` reports (CVE-2026-4372 and others),
+# and the 5.x stack gave bit-identical vectors to the 4.57.6 stack on the
+# verification texts.
+#
+# uv.lock pins every package with hashes; the image installs it with
+# `uv sync --locked --no-dev`, `make audit` audits it, and Dependabot updates it.
+[project]
+name = "apsor-embedding-a8m"
+version = "0.1.0"
+description = "bekko-embedding-v1-a8m, run with sentence-transformers on the OpenVINO backend."
+requires-python = "==3.13.*"
+dependencies = [
+    "sentence-transformers[openvino]>=5.0",
+    "transformers>=5.12",
+    # Already required by sentence-transformers and optimum-intel; named here
+    # only so they resolve from the PyTorch CPU index below (no CUDA wheels).
+    "torch",
+    "torchvision",
+]
+
+[tool.uv]
+# A virtual project: dependencies only; model.py is copied into the image.
+package = false
+# The image is Linux, so only Linux is locked.
+environments = ["sys_platform == 'linux'"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }

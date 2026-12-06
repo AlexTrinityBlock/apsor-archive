@@ -2,7 +2,6 @@ import { Badge } from "../../component/Badge";
 import type { StorageCleanupRunSchema } from "../../generated-apis-types/schemas";
 import { useI18n } from "../../i18n";
 import type { BadgeTone } from "../../type/ui";
-import { formatBytes } from "../../../lib/format";
 import { affectedAccounts } from "../cleanup-rules";
 
 const STATUS_TONE: Record<StorageCleanupRunSchema["status"], BadgeTone> = {
@@ -22,7 +21,7 @@ export function CleanupHistory({
   readonly optionsLabel: (run: StorageCleanupRunSchema) => string;
   readonly targetLabel: (run: StorageCleanupRunSchema) => string;
 }) {
-  const { t, formatNumber, formatDateTime, formatRelative } = useI18n();
+  const { t, formatNumber, formatDateTime, formatRelative, formatBytes } = useI18n();
   if (runs.length === 0) {
     return <p className="cleanup-history__empty">{t("trash.admin.history.empty")}</p>;
   }

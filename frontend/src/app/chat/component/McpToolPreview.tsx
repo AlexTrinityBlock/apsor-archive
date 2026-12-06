@@ -30,15 +30,12 @@ function PendingNotice({
   readonly names: readonly string[];
   readonly count: number;
 }) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp } = useI18n();
   return (
     <p className="chat-mcp__pending" role="note">
       <Icon name="info" size={13} />
       <span>
-        {t(count === 1 ? "chat.mcp.pendingOne" : "chat.mcp.pendingOther", {
-          server: serverName,
-          count: formatNumber(count),
-        })}{" "}
+        {tp("chat.mcp.pending", count, { server: serverName })}{" "}
         {names.length > 0 ? (
           <span className="chat-mcp__names">
             {names.map((name) => (
@@ -55,19 +52,14 @@ function PendingNotice({
 }
 
 function ServerBlock({ server }: { readonly server: McpListServer }) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp } = useI18n();
   return (
     <li className="chat-tool-step__hit chat-mcp__server">
       <div className="chat-tool-step__hit-head">
         <strong>{server.name}</strong>
         <code className="chat-tool-step__hit-label">{server.slug}</code>
         <span className="chat-mcp__muted">
-          {t(
-            server.tools.length === 1
-              ? "chat.mcp.toolCountOne"
-              : "chat.mcp.toolCountOther",
-            { count: formatNumber(server.tools.length) },
-          )}
+          {tp("chat.mcp.toolCount", server.tools.length)}
         </span>
         {server.refresh === "refreshed" ? (
           <span className="chat-mcp__muted">{t("chat.mcp.refreshed")}</span>
@@ -100,18 +92,13 @@ export function McpListPreviewBody({
 }: {
   readonly preview: McpListPreview;
 }) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp } = useI18n();
   return (
     <section className="chat-tool-step__preview chat-mcp">
       <p className="chat-tool-step__preview-label">
         <span>{t("chat.mcp.listLabel")}</span>
         <span>
-          {t(
-            preview.servers.length === 1
-              ? "chat.mcp.serverCountOne"
-              : "chat.mcp.serverCountOther",
-            { count: formatNumber(preview.servers.length) },
-          )}
+          {tp("chat.mcp.serverCount", preview.servers.length)}
         </span>
       </p>
       {preview.servers.length === 0 ? (
@@ -132,7 +119,7 @@ export function McpCallPreviewBody({
 }: {
   readonly preview: McpCallPreview;
 }) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp } = useI18n();
   const visible = clipText(preview.text, VISIBLE_TEXT_LIMIT);
   const serverName = preview.serverName ?? preview.server ?? "";
   return (
@@ -165,12 +152,7 @@ export function McpCallPreviewBody({
       ) : null}
       {preview.omittedCount > 0 ? (
         <p className="chat-mcp__muted">
-          {t(
-            preview.omittedCount === 1
-              ? "chat.mcp.omittedOne"
-              : "chat.mcp.omittedOther",
-            { count: formatNumber(preview.omittedCount) },
-          )}
+          {tp("chat.mcp.omitted", preview.omittedCount)}
         </p>
       ) : null}
       {preview.links.length > 0 ? (

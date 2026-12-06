@@ -50,6 +50,26 @@ this stack. The separate `worker` service owns the ingestion queue, so exactly
 one process drains jobs. No service publishes a host port; the tunnel is the
 only ingress.
 
+### Visitor address
+
+The sign-in throttle needs each visitor's own address, and a visitor must not
+be able to choose it. Each hop passes it on as follows:
+
+| Hop | What it trusts | What it forwards |
+|---|---|---|
+| Cloudflare edge | (the visitor's connection) | `CF-Connecting-IP`, which Cloudflare documents as the client address connecting to Cloudflare and recommends for the visitor IP. Its `X-Forwarded-For` keeps any value the client sent and appends to it, so it is not used. |
+| `cloudflared` | (passes the request through) | The same headers |
+| Caddy | Peers in `APSOR_CADDY_TRUSTED_PROXIES` (`private_ranges`: only `cloudflared` and sibling containers can reach it), and from them only `CF-Connecting-IP` (`client_ip_headers`) | `X-Forwarded-For` replaced by that single address (`header_up X-Forwarded-For {client_ip}`); `CF-Connecting-IP` removed |
+| uvicorn | `X-Forwarded-For` only from peers in `FORWARDED_ALLOW_IPS` (the private ranges of the Compose network; the api publishes no port) | `request.client.host` = the visitor |
+
+A spoofed `X-Forwarded-For` sent by a browser never wins: Caddy reads the
+address only from `CF-Connecting-IP`, which Cloudflare sets itself, and Caddy
+overwrites the header uvicorn reads. The home-network
+override (`docker-compose.local.yml`) has no Cloudflare hop and lets browsers
+reach Caddy directly, so it sets `APSOR_CADDY_TRUSTED_PROXIES` to loopback only
+and Caddy uses each connection's own address. See [Security](security.md) for
+the throttle itself.
+
 ## Prerequisites
 
 - A domain managed by Cloudflare.
@@ -157,7 +177,9 @@ defaults). The bucket stays private: do not
 enable public access or presigned URLs, and do not add a lifecycle expiry rule
 for `files/`. Keep the Fernet key (`/data/.secret_key` in the container,
 `data/.secret_key` on the host) on local storage and back it up; it
-is the master key for provider credentials.
+is the master key for provider credentials. With a passphrase in
+`APSOR_SECRET_KEY` there is no key file: back up the passphrase and the salt
+file, `data/.secret_key_salt`, which sits in the same place.
 
 For a trial with no object store at all, choose `local`. To move
 existing local bytes to R2, follow the maintenance procedure in
@@ -242,7 +264,9 @@ agent/ingestion runtime and system prompt. Keys are encrypted with Fernet before
 they are stored in PostgreSQL. The
 encryption key is `APSOR_SECRET_KEY` or the auto-created
 `/data/.secret_key` in the mounted data volume. Back up that key with the
-database; without it, stored provider keys cannot be decrypted.
+database; without it, stored provider keys cannot be decrypted. A passphrase
+in `APSOR_SECRET_KEY` also needs its salt file, `/data/.secret_key_salt`
+(see [Security](security.md#provider-key-encryption)).
 
 Environment variables remain a fallback for a fresh installation. For example,
 a local secrets file can be mounted read-only:
@@ -277,7 +301,8 @@ from that tab.
 ## 7. Backups
 
 The backup set is PostgreSQL, the host `./data` directory (local
-originals and `.secret_key`), the private R2 bucket contents, and the external
+originals and `.secret_key`, or `.secret_key_salt` for a passphrase), the
+private R2 bucket contents, and the external
 `.secrets/r2.env` credentials. Keep them together and verify a restore before
 relying on them.
 
@@ -306,8 +331,9 @@ R2 backup:
 Stop the stack before restoring the database and data directory, then restore
 the PostgreSQL dump with `pg_restore`/`psql`, extract the data archive back into
 `./data`, and restore or re-sync the R2 objects. Keep at least one
-backup of `/data/.secret_key` separate from the database; without it, encrypted
-provider keys cannot be recovered.
+backup of `/data/.secret_key` (or, for a passphrase, `/data/.secret_key_salt`)
+separate from the database; without it, encrypted provider keys cannot be
+recovered.
 
 ## 8. Security checklist
 
@@ -343,9 +369,13 @@ provider keys cannot be recovered.
   root is outside the RLS threat model. PostgreSQL forced RLS on `apsor_app` is
   the data boundary for normal request paths; do not grant that role
   `BYPASSRLS`, superuser, login, or another role.
-- Temporary passwords are shown once and are never logged. Login throttling is
-  in-memory and assumes one API process; do not scale to multiple API replicas
-  without moving the throttle to Valkey.
+- Temporary passwords are shown once and are never logged. Login throttling
+  lives in Valkey and is keyed by visitor address and username, so it is shared
+  by every API process and one visitor's failures never lock out another.
+- Do not publish Caddy's or the API's port in this stack, and never set
+  `FORWARDED_ALLOW_IPS` to `*`: both trust forwarding headers only because
+  nothing outside the Compose network can reach them (see
+  [Visitor address](#visitor-address)).
 
 ## 9. Operations
 
@@ -392,7 +422,7 @@ bytes by itself.
 | A normal user sees `403 forbidden` | The route is root-only by design. Accounts and global provider/agent/ingestion runtime settings are root surfaces. |
 | A user is stuck after a temporary password | Root can reset the password in **Accounts**; reset revokes sessions and forces a new change at next sign-in. |
 | Long chat response returns 524 | Cloudflare's proxy has an origin timeout. Keep SSE data flowing; check Caddy/API logs. |
-| Backup restore cannot decrypt provider keys | Restore `/data/.secret_key` from the same backup set, or re-enter the provider keys. |
+| Backup restore cannot decrypt provider keys | Restore `/data/.secret_key` (or `/data/.secret_key_salt` for a passphrase) from the same backup set, or re-enter the provider keys. |
 
 ## 11. Files used by this deployment
 
@@ -425,7 +455,8 @@ bytes until the new version and the R2 copies are verified.
    pg_restore -l apsor-pre-upgrade-$(date +%F).sql.gz > /dev/null
    ```
 
-3. Back up the data directory and copy `.secret_key` separately:
+3. Back up the data directory and copy `.secret_key` (or `.secret_key_salt`
+   for a passphrase) separately:
 
    ```bash
    sudo tar czf apsor-pre-upgrade-data-$(date +%F).tar.gz -C data .

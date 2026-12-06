@@ -10,6 +10,7 @@ import math
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 
 from app.module.agent.domain.agent_domain import (
@@ -449,6 +450,9 @@ def test_build_compaction_draft_never_calls_a_provider(
 
     monkeypatch.setattr(httpx.Client, "send", _forbidden)
     monkeypatch.setattr(httpx.AsyncClient, "send", _forbidden_async)
+    # The openai SDK sends through httpx2.
+    monkeypatch.setattr(httpx2.Client, "send", _forbidden)
+    monkeypatch.setattr(httpx2.AsyncClient, "send", _forbidden_async)
 
     implicit = build_compaction_draft(
         _representative_transcript(),

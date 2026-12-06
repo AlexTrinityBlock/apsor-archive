@@ -257,7 +257,7 @@ function SortableSection({
   onSave,
   onRequestDelete,
 }: SortableSectionProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp } = useI18n();
   const [open, setOpen] = useState(() => readSectionOpen(section.id));
   const titleRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
@@ -315,12 +315,7 @@ function SortableSection({
             {section.title}
           </h3>
           <span className="system-prompt-section__meta">
-            {t(
-              section.body.length === 1
-                ? "systemPrompt.section.charactersOne"
-                : "systemPrompt.section.charactersOther",
-              { count: formatNumber(section.body.length) },
-            )}
+            {tp("systemPrompt.section.characters", section.body.length)}
           </span>
         </div>
 
@@ -771,11 +766,8 @@ function ResetSectionsDialog({
   onClose,
   onConfirm,
 }: ResetDialogProps) {
-  const { t } = useI18n();
-  let confirmLabel = t(
-    count === 1 ? "systemPrompt.reset.confirmOne" : "systemPrompt.reset.confirmOther",
-    { count },
-  );
+  const { t, tp } = useI18n();
+  let confirmLabel = tp("systemPrompt.reset.confirm", count);
   if (saving) {
     confirmLabel = t("systemPrompt.reset.resetting");
   }
@@ -997,7 +989,7 @@ function useSystemPromptMutations({
 
 /** One ordered system prompt collection, frozen per conversation. */
 export function SystemPromptPanel() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const query = useListSystemPromptSections({
     query: { retry: false, staleTime: 15_000 },
   });
@@ -1046,12 +1038,7 @@ export function SystemPromptPanel() {
     setDeleteTarget(section);
   };
 
-  const countLabel = t(
-    sections.length === 1
-      ? "systemPrompt.panel.sectionCountOne"
-      : "systemPrompt.panel.sectionCountOther",
-    { count: sections.length },
-  );
+  const countLabel = tp("systemPrompt.panel.sectionCount", sections.length);
   let countBadge = <Badge tone="neutral">{countLabel}</Badge>;
   if (query.isPending) {
     countBadge = (

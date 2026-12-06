@@ -128,17 +128,20 @@ async def logout(
 )
 async def change_password(
     payload: ChangePasswordSchema,
+    request: Request,
     user: UserSchema = Depends(get_current_user),
     token: str | None = Depends(get_cookie_token),
     service: AuthService = Depends(get_auth_service),
 ) -> None:
     """Change the signed-in password; allowed while a change is forced."""
+    remote_address = request.client.host if request.client else "unknown"
     await service.change_password(
         user_id=user.user_id,
         current_password=payload.current_password,
         new_password=payload.new_password,
         confirm_password=payload.confirm_password,
         current_token=token,
+        remote_address=remote_address,
     )
 
 

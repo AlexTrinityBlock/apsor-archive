@@ -127,7 +127,7 @@ corpus.
 make lint
 make test
 make api-check
-make audit        # needs network
+make audit        # needs network; pip-audit for backend and docker/embedding/*, bun audit
 
 # Backend
 cd backend
@@ -459,7 +459,8 @@ frontend/
     dashboard/ search/ timeline/ about/ ...
   src/apis/fetch-client.ts      the only JSON mutator
   src/apis/agent-stream.ts      SSE transport for agent turns
-  src/lib/                      formatting and safe highlighting
+  src/apis/sse.ts               shared SSE framing (eventsource-parser)
+  src/lib/                      string/path helpers and safe highlighting
   src/styles/                   paper / night archive tokens
   scripts/                      PDF.js asset copy, i18n parity, workspace boundaries
   dist/                         generated build output, gitignored

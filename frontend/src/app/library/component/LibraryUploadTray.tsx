@@ -91,7 +91,7 @@ function TaskMark({ task }: { readonly task: LibraryUploadTask }) {
 
 /** The shared intake queue for drag/drop, clipboard, and Media tab uploads. */
 export function LibraryUploadTray({ tasks, onRetry, onDismiss }: LibraryUploadTrayProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, tp } = useI18n();
   if (tasks.length === 0) {
     return null;
   }
@@ -134,12 +134,7 @@ export function LibraryUploadTray({ tasks, onRetry, onDismiss }: LibraryUploadTr
         </div>
         {active ? (
           <span className="library-upload-tray__busy">
-            {t(
-              activeCount === 1
-                ? "library.tray.processingOne"
-                : "library.tray.processingOther",
-              { count: formatNumber(activeCount) },
-            )}
+            {tp("library.tray.processing", activeCount)}
           </span>
         ) : (
           <Button variant="ghost" size="sm" onClick={onDismiss}>

@@ -7,6 +7,7 @@ import {
   useApiErrorMessage,
   useI18n,
   type Translate,
+  type TranslatePlural,
   type TranslationKey,
 } from "../i18n";
 import { Button } from "../component/Button";
@@ -160,6 +161,7 @@ function buildToolbarNote(
   filteredCount: number,
   filtersActive: boolean,
   t: Translate,
+  tp: TranslatePlural,
   formatNumber: (value: number) => string,
 ): string {
   if (!list) {
@@ -174,12 +176,7 @@ function buildToolbarNote(
   if (!filtersActive) {
     return base;
   }
-  const suffix = t(
-    filteredCount === 1
-      ? "memory.questions.toolbarMatchOne"
-      : "memory.questions.toolbarMatchOther",
-    { count: formatNumber(filteredCount) },
-  );
+  const suffix = tp("memory.questions.toolbarMatch", filteredCount);
   return `${base}${suffix}`;
 }
 
@@ -396,7 +393,7 @@ function QuestionShelfBody({
  * runs one synchronous agent turn and then opens its conversation in Chat.
  */
 export function QuestionsPage() {
-  const { t, formatNumber } = useI18n();
+  const { t, tp, formatNumber } = useI18n();
   const apiErrorMessage = useApiErrorMessage();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -655,6 +652,7 @@ export function QuestionsPage() {
     filtered.length,
     filtersActive,
     t,
+    tp,
     formatNumber,
   );
 

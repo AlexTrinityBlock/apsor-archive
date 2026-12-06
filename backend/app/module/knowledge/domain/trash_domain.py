@@ -132,11 +132,6 @@ def child_segment(directory: str, path: str) -> str | None:
     return path[len(directory_prefix(directory)) :].split("/", 1)[0]
 
 
-def escape_like(value: str) -> str:
-    """Escape LIKE wildcards so a name query matches literally (escape char ``\\``)."""
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 def normalize_trash_query(raw: str) -> str:
     """Trim and bound a basket name query."""
     value = " ".join(raw.split())

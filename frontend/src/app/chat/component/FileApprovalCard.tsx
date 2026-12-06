@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import { formatBytes } from "../../../lib/format";
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Icon, type IconName } from "../../component/Icon";
@@ -42,15 +41,14 @@ interface ShellProps extends FileApprovalCardProps {
 
 /** "Creates N folders: …" (shared by write and move approvals). */
 function CreatesFolders({ paths }: { readonly paths: readonly string[] }) {
-  const { t, formatNumber } = useI18n();
+  const { tp } = useI18n();
   if (paths.length === 0) {
     return null;
   }
-  const key = paths.length === 1 ? "chat.approval.files.move.createsOne" : "chat.approval.files.move.createsOther";
   return (
     <p className="chat-file-approval__line">
       <WithSlot
-        text={(slot) => t(key, { count: formatNumber(paths.length), paths: slot })}
+        text={(slot) => tp("chat.approval.files.move.creates", paths.length, { paths: slot })}
         slot={<PathList paths={paths} total={paths.length} visible={APPROVAL_VISIBLE} />}
       />
     </p>
@@ -58,14 +56,12 @@ function CreatesFolders({ paths }: { readonly paths: readonly string[] }) {
 }
 
 function useCountLabels() {
-  const { t, formatNumber } = useI18n();
+  const { tp } = useI18n();
   return {
     files: (count: number) =>
-      t(count === 1 ? "trash.row.filesOne" : "trash.row.filesOther", { count: formatNumber(count) }),
+      tp("trash.row.files", count),
     folders: (count: number) =>
-      t(count === 1 ? "trash.row.foldersOne" : "trash.row.foldersOther", {
-        count: formatNumber(count),
-      }),
+      tp("trash.row.folders", count),
   };
 }
 
@@ -176,7 +172,7 @@ function diffLineClass(sign: "-" | "+", creating: boolean): string {
 }
 
 function WriteApprovalCard(props: FileApprovalCardProps) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, formatBytes, tp } = useI18n();
   const preview = readWritePreview(props.approval);
   const creating = preview.action === "create";
   const allLines = creating ? diffLines("", preview.newStr) : diffLines(preview.oldStr, preview.newStr);
@@ -258,12 +254,7 @@ function WriteApprovalCard(props: FileApprovalCardProps) {
       ) : null}
       {hiddenLines > 0 ? (
         <p className="chat-approval__count">
-          {t(
-            hiddenLines === 1
-              ? "chat.approval.files.write.moreLinesOne"
-              : "chat.approval.files.write.moreLinesOther",
-            { count: formatNumber(hiddenLines) },
-          )}
+          {tp("chat.approval.files.write.moreLines", hiddenLines)}
         </p>
       ) : null}
       {preview.truncated ? (

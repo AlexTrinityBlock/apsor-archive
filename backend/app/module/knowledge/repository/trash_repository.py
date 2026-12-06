@@ -27,7 +27,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 
-from app.module.knowledge.domain.trash_domain import directory_prefix, escape_like
+from app.module.knowledge.domain.trash_domain import directory_prefix
 from app.module.knowledge.model.chunk_model import SOURCE_FILE, ChunkModel
 from app.module.knowledge.model.file_model import FileModel
 from app.module.knowledge.model.ingest_job_model import (
@@ -244,7 +244,7 @@ class TrashRepository:
             select(TrashEntryModel)
             .where(
                 TrashEntryModel.user_id == self.user_id,
-                TrashEntryModel.name.ilike(f"%{escape_like(query)}%", escape="\\"),
+                TrashEntryModel.name.icontains(query, autoescape=True),
                 self._entry_under(under),
             )
             .order_by(TrashEntryModel.id.desc())
@@ -271,7 +271,7 @@ class TrashRepository:
             .where(
                 FileModel.user_id == self.user_id,
                 TrashEntryModel.kind == TRASH_KIND_FOLDER,
-                FileModel.file_name.ilike(f"%{escape_like(query)}%", escape="\\"),
+                FileModel.file_name.icontains(query, autoescape=True),
                 self._file_under(under),
             )
             .order_by(TrashEntryModel.id.desc(), FileModel.raw_file_path)
@@ -306,7 +306,7 @@ class TrashRepository:
             .where(
                 TrashEntryModel.user_id == self.user_id,
                 TrashEntryModel.kind == TRASH_KIND_FOLDER,
-                name.ilike(f"%{escape_like(query)}%", escape="\\"),
+                name.icontains(query, autoescape=True),
             )
             .order_by(TrashEntryModel.id.desc(), subfolder)
             .limit(limit)

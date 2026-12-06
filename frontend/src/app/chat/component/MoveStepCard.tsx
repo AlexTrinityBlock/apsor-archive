@@ -30,14 +30,12 @@ function parentOf(path: string): string {
 }
 
 function useCounts() {
-  const { t, formatNumber } = useI18n();
+  const { tp } = useI18n();
   return {
     files: (count: number) =>
-      t(count === 1 ? "trash.row.filesOne" : "trash.row.filesOther", { count: formatNumber(count) }),
+      tp("trash.row.files", count),
     folders: (count: number) =>
-      t(count === 1 ? "trash.row.foldersOne" : "trash.row.foldersOther", {
-        count: formatNumber(count),
-      }),
+      tp("trash.row.folders", count),
   };
 }
 
@@ -65,7 +63,7 @@ function Route({ content }: { readonly content: MoveStepContent }) {
 }
 
 function CreatedFolders({ content }: { readonly content: MoveStepContent }) {
-  const { t, formatNumber } = useI18n();
+  const { tp } = useI18n();
   if (content.createdFolders.length === 0) {
     return null;
   }
@@ -73,11 +71,7 @@ function CreatedFolders({ content }: { readonly content: MoveStepContent }) {
   return (
     <p className="chat-trash-step__line">
       <WithSlot
-        text={(slot) =>
-          total === 1
-            ? t("chat.moveStep.createdOne", { paths: slot })
-            : t("chat.moveStep.createdOther", { count: formatNumber(total), paths: slot })
-        }
+        text={(slot) => tp("chat.moveStep.created", total, { paths: slot })}
         slot={<PathList paths={content.createdFolders} total={total} visible={MOVE_STEP_FOLDERS_VISIBLE} />}
       />
     </p>
@@ -129,7 +123,7 @@ function MovedBody({ content }: { readonly content: MoveStepContent }) {
 }
 
 function NameTakenBody({ content }: { readonly content: MoveStepContent }) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, tp } = useI18n();
   const visible = content.collisions.slice(0, MOVE_STEP_COLLISIONS_VISIBLE);
   // The server lists up to 50 taken names and counts all of them.
   const total = content.collisionCount;
@@ -142,11 +136,7 @@ function NameTakenBody({ content }: { readonly content: MoveStepContent }) {
     <div className="chat-trash-step__body">
       <p className="chat-trash-step__line">
         <WithSlot
-          text={(slot) =>
-            total === 1
-              ? t("chat.moveStep.nameTakenOne", { folder: slot })
-              : t("chat.moveStep.nameTakenOther", { count: formatNumber(total), folder: slot })
-          }
+          text={(slot) => tp("chat.moveStep.nameTaken", total, { folder: slot })}
           slot={<PathText path={folder} />}
         />
       </p>

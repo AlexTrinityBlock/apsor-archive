@@ -369,7 +369,8 @@ deployment needs a working embedder. Choose one of these ways:
   an OpenAI-compatible `embedding` service on the Compose network; it needs no
   key and no external service. The optional `docker-compose.embedding-a8m.yml`
   override swaps in the stronger `bekko-embedding-v1-a8m` (384 dimensions,
-  OpenVINO on the CPU); see [Configuration](./configuration.md).
+  sentence-transformers with OpenVINO on the CPU, the model's full 8192-token
+  window); see [Configuration](./configuration.md).
 - **An external OpenAI-compatible embedding API**, such as
   `text-embedding-3-small` (1,536 dimensions), configured in Settings ->
   Provider registry -> Embedding or in `.secrets/openai.env`, with

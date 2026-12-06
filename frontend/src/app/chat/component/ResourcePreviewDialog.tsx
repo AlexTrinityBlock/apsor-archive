@@ -19,7 +19,6 @@ import { useResolvedMemory } from "../../component/memory/useResolvedMemory";
 import { useGetFile } from "../../generated-apis-types/files/files";
 import { useI18n } from "../../i18n";
 import { useScrollLock } from "../../hook/useScrollLock";
-import { formatBytes } from "../../../lib/format";
 import {
   libraryFileUrl,
   memoryReaderUrl,
@@ -415,7 +414,7 @@ export function ResourcePreviewDialog({
   resource,
   onClose,
 }: ResourcePreviewDialogProps) {
-  const { t } = useI18n();
+  const { t, formatBytes } = useI18n();
   const fileQuery = useGetFile(resource?.resourceId ?? 0, {
     query: {
       enabled: resource?.resourceType === "file" && resource.resourceId !== null,

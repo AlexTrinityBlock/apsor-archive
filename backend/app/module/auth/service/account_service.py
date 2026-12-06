@@ -45,6 +45,7 @@ from app.module.auth.schema.account_schema import (
     StoryLocale,
 )
 from app.module.auth.schema.auth_schema import UserRole
+from app.module.auth.service.password_work import hash_password
 from app.shared.time import utcnow
 
 _TEMPORARY_PASSWORD_LENGTH = 20
@@ -179,7 +180,7 @@ class AccountService:
         )
         user = await self.user_repository.create(
             username,
-            self.password_hasher.hash(temporary_password),
+            await hash_password(self.password_hasher, temporary_password),
             role="user",
             display_name=display_name,
             created_by_user_id=actor_user_id,
@@ -235,7 +236,7 @@ class AccountService:
         now = utcnow()
         user = await self.user_repository.update_password(
             user,
-            password_hash=self.password_hasher.hash(temporary_password),
+            password_hash=await hash_password(self.password_hasher, temporary_password),
             must_change_password=True,
             password_changed_at=now,
             now=now,

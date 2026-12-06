@@ -54,7 +54,7 @@ interface DraftEdit {
  * drag does not flood the back stack.
  */
 export function SearchPage() {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, tp } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -254,15 +254,7 @@ export function SearchPage() {
                     {t("insights.search.results.eyebrow")}
                   </p>
                   <h2 className="search-results__title">
-                    {t(
-                      totalResults === 1
-                        ? "insights.search.results.titleOne"
-                        : "insights.search.results.titleOther",
-                      {
-                        count: formatNumber(totalResults),
-                        query: data.query,
-                      },
-                    )}
+                    {tp("insights.search.results.title", totalResults, { query: data.query })}
                   </h2>
                 </div>
                 <div className="search-results__meta">

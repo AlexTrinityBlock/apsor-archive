@@ -534,8 +534,7 @@ def test_impersonation_rejects_a_root_target() -> None:
         password_hasher=cast(Any, object()),
         token_generator=cast(Any, object()),
         session_ttl_hours=1,
-        login_attempt_limit=1,
-        login_window_minutes=1,
+        login_throttle=cast(Any, object()),
     )
 
     with pytest.raises(CannotImpersonateRootError):

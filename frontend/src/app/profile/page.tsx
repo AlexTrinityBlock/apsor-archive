@@ -147,7 +147,7 @@ function ProfileCard({
 }
 
 function ProfileEditor({ profile }: { readonly profile: UserProfileSchema }) {
-  const { t, formatNumber } = useI18n();
+  const { t, tp } = useI18n();
   const apiErrorMessage = useApiErrorMessage();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -277,12 +277,7 @@ function ProfileEditor({ profile }: { readonly profile: UserProfileSchema }) {
             </p>
           </div>
           <Badge tone={cards.length > 0 ? "moss" : "neutral"}>
-            {t(
-              cards.length === 1
-                ? "memory.profile.cardCountOne"
-                : "memory.profile.cardCountOther",
-              { count: formatNumber(cards.length) },
-            )}
+            {tp("memory.profile.cardCount", cards.length)}
           </Badge>
         </div>
 

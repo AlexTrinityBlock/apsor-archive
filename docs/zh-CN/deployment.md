@@ -162,7 +162,8 @@ gitignore，API 也从不返回它。
 密钥对。它们都以 uid `10001` 运行，因此这些文件需要组 `10001` 与权限 `640`
 （向导会打印 `sudo chgrp` 命令）。存储桶保持私有：没有预签名 URL，没有公开
 访问，也不对 `files/` 设置生命周期过期。`data/.secret_key` 是 Fernet 主密钥，
-始终留在本地；请与 PostgreSQL 分开备份。请把 `apsor-archive_rustfs-data` 卷
+始终留在本地；请与 PostgreSQL 分开备份。若 `APSOR_SECRET_KEY` 是口令，请备份口令与
+salt 文件 `data/.secret_key_salt`。请把 `apsor-archive_rustfs-data` 卷
 （或外部存储桶）与数据库一起备份为同一组备份。
 
 要把现有档案从本地磁盘迁移到 R2，请停止 API 和 worker，并在
@@ -209,7 +210,9 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 
 然后打开 `http://localhost:8080`（或 `http://<该名称>:8080`）。覆盖文件
 `docker-compose.local.yml` 会关闭 Tunnel 连接器，并让登录 Cookie 在普通 HTTP 下也能工作。
-想更换端口，在 `.env` 中设置 `APSOR_LOCAL_PORT`。凡是会从互联网访问的部署，都请改用 Cloudflare Tunnel。
+想更换端口，在 `.env` 中设置 `APSOR_LOCAL_PORT`。它还会让 Caddy 不信任任何转发标头，
+因此登录限流看到的是每个浏览器自己的地址，网络上也没有人能冒用别人的地址。
+凡是会从互联网访问的部署，都请改用 Cloudflare Tunnel。
 
 ### Root 账户
 
@@ -240,9 +243,21 @@ docker compose exec api apsor-archive reset-root-password
 所有模拟会话，并在 root 被停用时重新启用。加上 `--username <名称>` 可同时为
 root 改名。若要自行指定密码，请使用 `--password-stdin`（在终端上会询问两次，
 或从管道读取一行）；自定义密码至少需要 10 个字符，且不会被要求更改。运行
-`apsor-archive reset-root-password --help` 可查看完整选项。登录失败次数在 API
-进程的内存中节流；如果 root 已被暂时锁定，等待五分钟的登录时间窗结束或运行
-`docker compose restart api` 即可解除。
+`apsor-archive reset-root-password --help` 可查看完整选项。登录失败次数会按
+浏览器地址和用户名在 Valkey 中限流（见[安全](security.md)）；锁定会在五分钟的
+登录时间窗结束后解除。由于时间窗按地址分开计算，陌生人从其他地址造成的失败
+永远不会把你锁在门外。
+
+如果要在时间窗结束前解除登录锁定，请从 Valkey 删除限流键（这只会移除所有限流
+时间窗，不影响其他数据）。删除在 Valkey 内部执行，因此键名中的恶意用户名无法
+让它失败：
+
+```bash
+docker compose exec cache valkey-cli EVAL "for _,k in ipairs(redis.call('KEYS',ARGV[1])) do redis.call('DEL',k) end return 1" 0 'apsor:login-throttle*'
+```
+
+如果尝试发生时 Valkey 正好停机，时间窗会改存在 API 进程中；运行
+`docker compose restart api` 即可清除。
 
 ### 内存上限
 

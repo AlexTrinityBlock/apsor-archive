@@ -316,7 +316,7 @@ export const core = {
     modelAuxiliaryBackup: "Auxiliary backup",
     modelUnassigned: "Unassigned",
     modelCompactionShort: "{tokens} compact",
-    modelWarningCount: "{count} warnings",
+    modelWarningCountOther: "{count} warnings",
     modelWarningCountOne: "{count} warning",
     modelDegradedBadge: "Degraded",
     modelDialogTitle: "Model assignment",
@@ -411,14 +411,20 @@ export const core = {
     resolveAllSuccess: "All provider notices resolved.",
     resolveError: "Could not resolve the provider notice.",
     embeddings: {
-      pending: "{count} passages in {accounts} archive(s) are waiting for embeddings and cannot be found by search yet. The worker retries automatically.",
+      pendingOne: "{count} passage in {archives} is waiting for embeddings and cannot be found by search yet. The worker retries automatically.",
+      pendingOther: "{count} passages in {archives} are waiting for embeddings and cannot be found by search yet. The worker retries automatically.",
+      archivesOne: "{count} archive",
+      archivesOther: "{count} archives",
       retry: "Retry now",
       retryRequested: "The worker will retry the embeddings on its next cycle.",
       retryError: "Could not ask the worker to retry.",
       resumeAt: "Resumes automatically at {time}",
-      allowanceBlocked:
-        "{count} account(s) have spent their embedding allowance; raise it to continue.",
-      abandoned: "{count} passages could not be embedded after repeated attempts, so search cannot find them yet; the worker keeps retrying.",
+      allowanceBlockedOne:
+        "{count} account has spent its embedding allowance; raise it to continue.",
+      allowanceBlockedOther:
+        "{count} accounts have spent their embedding allowance; raise it to continue.",
+      abandonedOne: "{count} passage could not be embedded after repeated attempts, so search cannot find it yet; the worker keeps retrying.",
+      abandonedOther: "{count} passages could not be embedded after repeated attempts, so search cannot find them yet; the worker keeps retrying.",
       state: {
         running: "Filling in",
         idle: "Waiting",

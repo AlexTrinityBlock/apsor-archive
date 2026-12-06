@@ -2,7 +2,8 @@
 
 Every provider call is offline: resolver tests use a recording builder, the
 failover tests drive the real DeepSeek/Anthropic clients through
-``httpx.MockTransport``, and the API tests install a fake probe. No test opens
+``httpx2.MockTransport`` behind the openai SDK (DeepSeek) and
+``httpx.MockTransport`` (Anthropic), and the API tests install a fake probe. No test opens
 a socket to a provider.
 """
 
@@ -14,11 +15,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
-from app.infrastructure.ai import anthropic_client, deepseek_client, http_deadline
+from app.infrastructure.ai import deepseek_client, http_deadline
 from app.infrastructure.ai.anthropic_client import AnthropicClient
 from app.infrastructure.ai.deepseek_client import DeepSeekClient, NullTextGenerator
 from app.infrastructure.ai.fallbacks import FallbackTextGenerator, FallbackVisionExtractor
@@ -38,7 +40,9 @@ from app.module.knowledge.exception.domain_error import (
     VisionExtractionError,
 )
 from app.module.knowledge.protocol.vision_extractor_protocol import VisionDocument
+from tests.anthropic_transport import install_anthropic_transport
 from tests.conftest import UserClient
+from tests.openai_transport import install_openai_transport
 from tests.test_model_assignments import _create_chat_row, _payload
 
 PRIMARY_HOST = "primary.example.com"
@@ -191,13 +195,7 @@ def test_auxiliary_inherits_the_primary_backup_only_while_inheriting() -> None:
 
 
 def _install(monkeypatch: pytest.MonkeyPatch, handler: Callable[..., Any]) -> None:
-    real_client = httpx.AsyncClient
-
-    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        del args
-        return real_client(transport=httpx.MockTransport(handler), **kwargs)
-
-    monkeypatch.setattr(deepseek_client.httpx, "AsyncClient", factory)
+    install_openai_transport(monkeypatch, handler)
 
 
 def _deepseek(host: str, model: str) -> DeepSeekClient:
@@ -222,8 +220,8 @@ def _chain() -> FallbackTextGenerator:
     )
 
 
-def _ok_completion(model: str) -> httpx.Response:
-    return httpx.Response(
+def _ok_completion(model: str) -> httpx2.Response:
+    return httpx2.Response(
         200,
         json={
             "model": model,
@@ -233,13 +231,13 @@ def _ok_completion(model: str) -> httpx.Response:
     )
 
 
-def _ok_stream() -> httpx.Response:
+def _ok_stream() -> httpx2.Response:
     body = (
         'data: {"choices":[{"delta":{"content":"from backup"}}]}\n\n'
         'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
         "data: [DONE]\n\n"
     )
-    return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=body)
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"}, text=body)
 
 
 class _Calls:
@@ -250,18 +248,18 @@ class _Calls:
         return self.hosts.count(host)
 
 
-def _primary_failure(kind: str) -> Callable[[httpx.Request], httpx.Response]:
-    def fail(request: httpx.Request) -> httpx.Response:
+def _primary_failure(kind: str) -> Callable[[httpx2.Request], httpx2.Response]:
+    def fail(request: httpx2.Request) -> httpx2.Response:
         if kind == "timeout":
-            raise httpx.ReadTimeout("read timed out", request=request)
+            raise httpx2.ReadTimeout("read timed out", request=request)
         if kind == "connect":
-            raise httpx.ConnectError("connection refused", request=request)
+            raise httpx2.ConnectError("connection refused", request=request)
         if kind == "malformed":
-            return httpx.Response(200, json={"unexpected": True})
+            return httpx2.Response(200, json={"unexpected": True})
         if kind == "redirect":
-            return httpx.Response(302, headers={"location": "https://elsewhere.example.com"})
+            return httpx2.Response(302, headers={"location": "https://elsewhere.example.com"})
         status = int(kind)
-        return httpx.Response(status, json={"error": {"message": f"failure {status}"}})
+        return httpx2.Response(status, json={"error": {"message": f"failure {status}"}})
 
     return fail
 
@@ -289,7 +287,7 @@ def test_text_primary_failure_switches_to_backup_without_retrying(
     calls = _Calls()
     fail = _primary_failure(kind)
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         calls.hosts.append(request.url.host)
         if request.url.host == PRIMARY_HOST:
             return fail(request)
@@ -311,7 +309,7 @@ def test_streamed_chat_primary_failure_switches_before_output(
     calls = _Calls()
     fail = _primary_failure(kind)
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         calls.hosts.append(request.url.host)
         if request.url.host == PRIMARY_HOST:
             return fail(request)
@@ -344,9 +342,9 @@ def test_truncated_tool_call_stream_switches_to_backup(monkeypatch: pytest.Monke
         '"function":{"name":"search","arguments":"{\\"q\\": "}}]}}]}\n\n'
     )
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.host == PRIMARY_HOST:
-            return httpx.Response(
+            return httpx2.Response(
                 200, headers={"content-type": "text/event-stream"}, text=truncated
             )
         return _ok_stream()
@@ -358,19 +356,19 @@ def test_truncated_tool_call_stream_switches_to_backup(monkeypatch: pytest.Monke
     assert result.text == "from backup"
 
 
-class _BrokenStream(httpx.AsyncByteStream):
+class _BrokenStream(httpx2.AsyncByteStream):
     async def __aiter__(self) -> AsyncIterator[bytes]:
         yield b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'
-        raise httpx.ReadError("connection reset")
+        raise httpx2.ReadError("connection reset")
 
 
 def test_no_switch_after_streamed_output(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _Calls()
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         calls.hosts.append(request.url.host)
         if request.url.host == PRIMARY_HOST:
-            return httpx.Response(
+            return httpx2.Response(
                 200, headers={"content-type": "text/event-stream"}, stream=_BrokenStream()
             )
         return _ok_stream()
@@ -394,10 +392,10 @@ def test_no_switch_after_streamed_output(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_context_window_error_is_not_failed_over(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _Calls()
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         calls.hosts.append(request.url.host)
         if request.url.host == PRIMARY_HOST:
-            return httpx.Response(
+            return httpx2.Response(
                 400,
                 json={"error": {"message": "This model's maximum context length is 1000"}},
             )
@@ -410,9 +408,9 @@ def test_context_window_error_is_not_failed_over(monkeypatch: pytest.MonkeyPatch
 
 
 def test_brief_completion_fails_over(monkeypatch: pytest.MonkeyPatch) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.host == PRIMARY_HOST:
-            return httpx.Response(500, json={"error": {"message": "down"}})
+            return httpx2.Response(500, json={"error": {"message": "down"}})
         return _ok_completion("backup-model")
 
     _install(monkeypatch, handler)
@@ -423,7 +421,7 @@ def test_brief_completion_fails_over(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_non_stream_total_deadline_trips_and_switches(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(deepseek_client, "non_stream_deadline", lambda _timeout: 0.05)
 
-    async def handler(request: httpx.Request) -> httpx.Response:
+    async def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.host == PRIMARY_HOST:
             # A queued request whose keep-alives never reach a read timeout.
             await asyncio.sleep(2)
@@ -449,54 +447,45 @@ def test_stream_idle_watch_ignores_keepalives(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_keepalive_only_stream_times_out_and_switches(monkeypatch: pytest.MonkeyPatch) -> None:
-    # A stream that only sends keep-alive comments must not hang the call.
-    monkeypatch.setattr(
-        deepseek_client,
-        "StreamIdleWatch",
-        lambda _timeout: _ExpiredWatch(),
-    )
+    # A stream that only sends keep-alive comments must not hang the call: the
+    # SDK's SSE decoder skips them, and the client's idle deadline still trips.
+    async def keep_alives() -> AsyncIterator[bytes]:
+        for _ in range(100):
+            yield b": keep-alive\n\n"
+            await asyncio.sleep(0.05)
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.host == PRIMARY_HOST:
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 headers={"content-type": "text/event-stream"},
-                text=": keep-alive\n\n: keep-alive\n\n",
+                content=keep_alives(),
             )
         return _ok_stream()
 
     _install(monkeypatch, handler)
+    fast = _deepseek(PRIMARY_HOST, "primary-model")
+    fast.timeout_seconds = 1.0
+    chain = FallbackTextGenerator(
+        [
+            ("primary_primary:row=1:deepseek", fast),
+            ("primary_backup:row=2:deepseek", _deepseek(BACKUP_HOST, "backup-model")),
+        ],
+        log_context={"user_id": 42, "slot": "primary"},
+    )
     result = asyncio.run(
-        _chain().complete_chat([{"role": "user", "content": "hi"}], [], stream=True)
+        chain.complete_chat([{"role": "user", "content": "hi"}], [], stream=True)
     )
     assert result.text == "from backup"
 
 
-class _ExpiredWatch:
-    def __init__(self) -> None:
-        self.data_seen = False
-
-    def progress(self) -> None:
-        self.data_seen = True
-
-    def check(self) -> None:
-        if not self.data_seen:
-            raise httpx.ReadTimeout("stream made no progress within the timeout")
-
-
 def test_anthropic_non_2xx_switches_to_backup(monkeypatch: pytest.MonkeyPatch) -> None:
-    real_client = httpx.AsyncClient
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(404, json={"type": "error", "error": {"type": "not_found_error"}})
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.host == PRIMARY_HOST:
-            return httpx.Response(404, json={"type": "error", "error": {"type": "not_found_error"}})
-        return _ok_completion("backup-model")
-
-    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        del args
-        return real_client(transport=httpx.MockTransport(handler), **kwargs)
-
-    monkeypatch.setattr(anthropic_client.httpx, "AsyncClient", factory)
+    install_anthropic_transport(monkeypatch, handler)
+    # The DeepSeek backup goes through the openai SDK's own transport.
+    _install(monkeypatch, lambda request: _ok_completion("backup-model"))
     primary = AnthropicClient(
         api_key="test-key",
         base_url=f"https://{PRIMARY_HOST}",
@@ -516,9 +505,9 @@ def test_failover_log_names_account_slot_and_row_without_secrets(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.host == PRIMARY_HOST:
-            return httpx.Response(401, json={"error": {"message": "bad key"}})
+            return httpx2.Response(401, json={"error": {"message": "bad key"}})
         return _ok_completion("backup-model")
 
     _install(monkeypatch, handler)
