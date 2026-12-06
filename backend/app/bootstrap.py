@@ -32,6 +32,7 @@ from app.infrastructure.database.session import Database
 from app.infrastructure.files.storage_factory import build_file_storage
 from app.infrastructure.queue.rabbitmq import RabbitMQJobConsumer
 from app.infrastructure.security.login_throttle import build_login_throttle
+from app.infrastructure.security.password_hasher import Argon2PasswordHasher
 from app.infrastructure.security.secret_cipher import SecretCipher
 from app.module.agent.dependencies import load_agent_runtime_config
 from app.module.agent.service.chat_attachment_cleanup import ChatAttachmentCleanup
@@ -84,6 +85,9 @@ async def open_process_state(state: State, settings: Settings) -> None:
         limit=settings.login_attempt_limit,
         window_minutes=settings.login_window_minutes,
     )
+    # Build the unknown-user dummy hash now, so the first sign-in with an
+    # unknown name costs no more than any other.
+    await asyncio.to_thread(Argon2PasswordHasher().dummy_hash)
     state.storage = build_file_storage(settings)
     await _initialize_root_account(state, settings)
     cipher = SecretCipher.from_settings(settings)

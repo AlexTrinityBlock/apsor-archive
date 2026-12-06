@@ -36,6 +36,10 @@
 		# Replace, never extend, X-Forwarded-For: the api sees exactly the one
 		# address Caddy resolved above, and nothing a browser wrote.
 		header_up X-Forwarded-For {client_ip}
+		# The api reads only X-Forwarded-For. Drop CF-Connecting-IP so a
+		# browser-supplied copy (home network, no Cloudflare hop) never
+		# reaches it either.
+		header_up -CF-Connecting-IP
 		# Chat responses are Server-Sent Events; never buffer them.
 		flush_interval -1
 	}

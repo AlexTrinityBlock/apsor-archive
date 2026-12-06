@@ -24,14 +24,20 @@ class SessionTokenProtocol(Protocol):
 
 
 class LoginThrottleProtocol(Protocol):
-    """A shared failed-password window keyed by a tuple of identifiers.
+    """A shared password-attempt window keyed by a tuple of identifiers.
 
     The service chooses the identifiers (purpose, client address, account); the
     adapter owns the storage, the limit, and the window length.
     """
 
-    async def is_blocked(self, *identifiers: str) -> bool: ...
+    async def acquire(self, *identifiers: str) -> bool:
+        """Atomically count one attempt; False when the window is already full.
 
-    async def record_failure(self, *identifiers: str) -> None: ...
+        Callers acquire before any lookup or password check, so concurrent
+        attempts can never verify more passwords than the limit allows.
+        """
+        ...
 
-    async def clear(self, *identifiers: str) -> None: ...
+    async def clear(self, *identifiers: str) -> None:
+        """Forget the window after a correct password."""
+        ...

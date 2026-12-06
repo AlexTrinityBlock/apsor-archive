@@ -1,13 +1,17 @@
-"""Failed-password throttle, unknown-user timing, and the trusted client address.
+"""Password-attempt throttle, unknown-user timing, and the trusted client address.
 
-Everything here is offline: the throttle runs on ``limits``' memory storage (or
-on a refused local port to exercise the Valkey fallback), and the proxy test
-drives the app through uvicorn's own ProxyHeadersMiddleware configuration.
+Everything here is offline: the throttle runs on ``limits``' memory storage, on
+a fake primary limiter, or on a refused local port to exercise the Valkey
+fallback, and the proxy test drives the app through uvicorn's own
+ProxyHeadersMiddleware configuration.
 """
 
 import asyncio
+import logging
 from collections.abc import Iterator
+from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import limits.aio.storage.memory as limits_memory
@@ -16,36 +20,51 @@ import uvicorn
 import yaml
 from argon2 import extract_parameters
 from fastapi.testclient import TestClient
+from limits.errors import StorageError
 
 from app.infrastructure.config.settings import Settings
 from app.infrastructure.security.login_throttle import LimitsLoginThrottle, build_login_throttle
 from app.infrastructure.security.password_hasher import _HASHER, Argon2PasswordHasher
 from app.main import create_app
-from app.module.auth.exception.domain_error import InvalidCredentialsError, LoginThrottledError
+from app.module.auth.domain.auth_domain import AuthDomain
+from app.module.auth.exception.domain_error import (
+    AdminPasswordInvalidError,
+    ImpersonationPasswordInvalidError,
+    InvalidCredentialsError,
+    LoginThrottledError,
+)
+from app.module.auth.model.auth_model import AppUserModel
 from app.module.auth.service.auth_service import AuthService
+from app.shared.time import utcnow
 from tests.conftest import OWNER_PASSWORD, OWNER_USERNAME
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 LOGIN_URL = "/api/v1/auth/login"
+THROTTLE_LOGGER = "app.infrastructure.security.login_throttle"
 
 
 def _memory_throttle(limit: int = 3, window_minutes: int = 1) -> LimitsLoginThrottle:
     return build_login_throttle("memory://", limit=limit, window_minutes=window_minutes)
 
 
+# --- the limits adapter -------------------------------------------------------
+
+
 def test_throttle_is_per_address_and_username() -> None:
     async def scenario() -> None:
         throttle = _memory_throttle(limit=3)
-        for _ in range(3):
-            assert not await throttle.is_blocked("login", "198.51.100.1", "root")
-            await throttle.record_failure("login", "198.51.100.1", "root")
-        assert await throttle.is_blocked("login", "198.51.100.1", "root")
+        assert [await throttle.acquire("login", "198.51.100.1", "root") for _ in range(4)] == [
+            True,
+            True,
+            True,
+            False,
+        ]
         # Another address, or another username from the same address, is free.
-        assert not await throttle.is_blocked("login", "198.51.100.2", "root")
-        assert not await throttle.is_blocked("login", "198.51.100.1", "alice")
-        # A successful sign-in clears the window.
+        assert await throttle.acquire("login", "198.51.100.2", "root")
+        assert await throttle.acquire("login", "198.51.100.1", "alice")
+        # A correct password clears the window.
         await throttle.clear("login", "198.51.100.1", "root")
-        assert not await throttle.is_blocked("login", "198.51.100.1", "root")
+        assert await throttle.acquire("login", "198.51.100.1", "root")
 
     asyncio.run(scenario())
 
@@ -56,13 +75,13 @@ def test_throttle_window_expires(monkeypatch: pytest.MonkeyPatch) -> None:
 
     async def scenario() -> None:
         throttle = _memory_throttle(limit=2, window_minutes=1)
-        await throttle.record_failure("login", "198.51.100.1", "root")
-        await throttle.record_failure("login", "198.51.100.1", "root")
-        assert await throttle.is_blocked("login", "198.51.100.1", "root")
+        assert await throttle.acquire("login", "198.51.100.1", "root")
+        assert await throttle.acquire("login", "198.51.100.1", "root")
+        assert not await throttle.acquire("login", "198.51.100.1", "root")
         now[0] += 59
-        assert await throttle.is_blocked("login", "198.51.100.1", "root")
+        assert not await throttle.acquire("login", "198.51.100.1", "root")
         now[0] += 2
-        assert not await throttle.is_blocked("login", "198.51.100.1", "root")
+        assert await throttle.acquire("login", "198.51.100.1", "root")
 
     asyncio.run(scenario())
 
@@ -73,28 +92,118 @@ def test_throttle_degrades_to_memory_when_valkey_is_unreachable() -> None:
     async def scenario() -> None:
         # Port 1 on loopback refuses at once; nothing leaves the machine.
         throttle = build_login_throttle("redis://127.0.0.1:1/0", limit=2, window_minutes=1)
-        assert not await throttle.is_blocked("login", "198.51.100.1", "root")
-        await throttle.record_failure("login", "198.51.100.1", "root")
-        await throttle.record_failure("login", "198.51.100.1", "root")
-        assert await throttle.is_blocked("login", "198.51.100.1", "root")
+        assert await throttle.acquire("login", "198.51.100.1", "root")
+        assert await throttle.acquire("login", "198.51.100.1", "root")
+        assert not await throttle.acquire("login", "198.51.100.1", "root")
         await throttle.clear("login", "198.51.100.1", "root")
-        assert not await throttle.is_blocked("login", "198.51.100.1", "root")
+        assert await throttle.acquire("login", "198.51.100.1", "root")
 
     asyncio.run(scenario())
+
+
+class _FlakyPrimary:
+    """A stand-in for the Valkey limiter that can be switched off and on."""
+
+    def __init__(self) -> None:
+        self.down = False
+        self.calls = 0
+
+    async def hit(self, item: Any, *identifiers: str) -> bool:
+        self.calls += 1
+        if self.down:
+            raise StorageError(ConnectionError("valkey is down"))
+        return True
+
+    async def clear(self, item: Any, *identifiers: str) -> None:
+        self.calls += 1
+        if self.down:
+            raise StorageError(ConnectionError("valkey is down"))
+
+
+def test_throttle_logs_each_outage_once_pauses_and_recovers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    primary = _FlakyPrimary()
+    now = [0.0]
+    throttle = LimitsLoginThrottle(
+        limit=100,
+        window_minutes=1,
+        primary=cast(Any, primary),
+        retry_pause_seconds=10.0,
+        clock=lambda: now[0],
+    )
+    key = ("login", "198.51.100.1", "root")
+
+    async def scenario() -> None:
+        assert await throttle.acquire(*key)
+        assert primary.calls == 1
+
+        primary.down = True  # first outage
+        assert await throttle.acquire(*key)  # fails over to memory
+        assert primary.calls == 2
+        assert await throttle.acquire(*key)  # paused: Valkey is not retried
+        await throttle.clear(*key)
+        assert primary.calls == 2
+        now[0] += 11
+        assert await throttle.acquire(*key)  # retried, still down
+        assert primary.calls == 3
+
+        primary.down = False  # recovery
+        now[0] += 11
+        assert await throttle.acquire(*key)
+        assert primary.calls == 4
+        assert await throttle.acquire(*key)  # back on Valkey for every call
+        assert primary.calls == 5
+
+        primary.down = True  # second outage
+        assert await throttle.acquire(*key)
+
+    with caplog.at_level(logging.INFO, logger=THROTTLE_LOGGER):
+        asyncio.run(scenario())
+    records = [record for record in caplog.records if record.name == THROTTLE_LOGGER]
+    assert [record.levelno for record in records] == [
+        logging.WARNING,
+        logging.INFO,
+        logging.WARNING,
+    ]
+
+
+# --- client address normalization ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("remote_address", "expected"),
+    [
+        ("198.51.100.7", "198.51.100.7"),
+        ("::ffff:198.51.100.7", "198.51.100.7"),
+        ("2001:db8:1:2:aaaa:bbbb:cccc:dddd", "2001:db8:1:2::/64"),
+        ("2001:db8:1:2::1", "2001:db8:1:2::/64"),
+        ("2001:db8:1:3::1", "2001:db8:1:3::/64"),
+        ("unknown", "unknown"),
+    ],
+)
+def test_throttle_address_keeps_ipv4_and_widens_ipv6_to_its_64(
+    remote_address: str, expected: str
+) -> None:
+    assert AuthDomain.throttle_address(remote_address) == expected
+
+
+# --- the auth service ---------------------------------------------------------
 
 
 class _SpyHasher:
     DUMMY = "$argon2id$dummy"
 
-    def __init__(self) -> None:
+    def __init__(self, correct: str | None = None) -> None:
+        self.correct = correct
         self.verified: list[tuple[str, str]] = []
 
     def hash(self, password: str) -> str:
-        raise AssertionError("login never hashes")
+        raise AssertionError("these paths never hash")
 
     def verify(self, password_hash: str, password: str) -> bool:
         self.verified.append((password_hash, password))
-        return False
+        return password == self.correct
 
     def dummy_hash(self) -> str:
         return self.DUMMY
@@ -102,20 +211,31 @@ class _SpyHasher:
 
 class _NoUsers:
     async def get_by_username(self, username: str) -> None:
+        # Yield to the loop, as a real database round trip would.
+        await asyncio.sleep(0)
         return None
+
+
+def _service(
+    throttle: LimitsLoginThrottle,
+    hasher: _SpyHasher,
+    *,
+    users: Any = None,
+    sessions: Any = None,
+) -> AuthService:
+    return AuthService(
+        user_repository=cast(Any, users or _NoUsers()),
+        session_repository=cast(Any, sessions or object()),
+        password_hasher=hasher,
+        token_generator=cast(Any, SimpleNamespace(hash=lambda token: f"h:{token}")),
+        session_ttl_hours=1,
+        login_throttle=throttle,
+    )
 
 
 def test_unknown_username_still_runs_one_password_verify() -> None:
     hasher = _SpyHasher()
-    throttle = _memory_throttle(limit=5)
-    service = AuthService(
-        user_repository=cast(Any, _NoUsers()),
-        session_repository=cast(Any, object()),
-        password_hasher=hasher,
-        token_generator=cast(Any, object()),
-        session_ttl_hours=1,
-        login_throttle=throttle,
-    )
+    service = _service(_memory_throttle(limit=5), hasher)
 
     with pytest.raises(InvalidCredentialsError):
         asyncio.run(
@@ -125,25 +245,112 @@ def test_unknown_username_still_runs_one_password_verify() -> None:
     assert hasher.verified == [(_SpyHasher.DUMMY, "guess")]
 
 
-def test_unknown_username_failures_count_toward_the_throttle() -> None:
-    throttle = _memory_throttle(limit=2)
-    service = AuthService(
-        user_repository=cast(Any, _NoUsers()),
-        session_repository=cast(Any, object()),
-        password_hasher=_SpyHasher(),
-        token_generator=cast(Any, object()),
-        session_ttl_hours=1,
-        login_throttle=throttle,
-    )
+def test_concurrent_logins_never_verify_more_than_the_limit() -> None:
+    """The attempt is counted atomically before the lookup and Argon2."""
+    hasher = _SpyHasher()
+    service = _service(_memory_throttle(limit=10), hasher)
 
-    async def attempt() -> None:
-        await service.login(username="nobody", password="guess", remote_address="198.51.100.1")
+    async def attempt() -> BaseException | None:
+        try:
+            await service.login(username="root", password="guess", remote_address="198.51.100.1")
+        except (InvalidCredentialsError, LoginThrottledError) as exc:
+            return exc
+        return None
+
+    async def scenario() -> list[BaseException | None]:
+        return await asyncio.gather(*(attempt() for _ in range(50)))
+
+    outcomes = asyncio.run(scenario())
+
+    assert len(hasher.verified) <= 10
+    assert sum(isinstance(item, InvalidCredentialsError) for item in outcomes) == 10
+    assert sum(isinstance(item, LoginThrottledError) for item in outcomes) == 40
+
+
+def test_addresses_in_one_ipv6_64_share_a_window() -> None:
+    service = _service(_memory_throttle(limit=2), _SpyHasher())
+
+    async def attempt(address: str) -> None:
+        await service.login(username="root", password="guess", remote_address=address)
+
+    for address in ("2001:db8:1:2::1", "2001:db8:1:2::2"):
+        with pytest.raises(InvalidCredentialsError):
+            asyncio.run(attempt(address))
+    with pytest.raises(LoginThrottledError):
+        asyncio.run(attempt("2001:db8:1:2:ffff::3"))
+    # The neighboring /64 is another subscriber.
+    with pytest.raises(InvalidCredentialsError):
+        asyncio.run(attempt("2001:db8:1:3::1"))
+
+
+class _RootRepository:
+    def __init__(self, root: AppUserModel) -> None:
+        self.root = root
+
+    async def get_by_id(self, user_id: int) -> AppUserModel | None:
+        return self.root if user_id == self.root.id else None
+
+    async def get_by_username(self, username: str) -> AppUserModel | None:
+        return self.root if username == self.root.username else None
+
+
+class _ImpersonationSessions:
+    def __init__(self, actor_id: int) -> None:
+        self.row = SimpleNamespace(
+            expires_at=utcnow() + timedelta(hours=1),
+            impersonator_user_id=actor_id,
+        )
+
+    async def get_by_token_hash(self, token_hash: str) -> Any:
+        return self.row
+
+
+def test_impersonation_stop_and_admin_confirm_buckets_are_independent_of_login() -> None:
+    root = AppUserModel(
+        id=1,
+        username="root",
+        password_hash="$argon2id$root",
+        role="root",
+        is_active=True,
+        must_change_password=False,
+    )
+    service = _service(
+        _memory_throttle(limit=2),
+        _SpyHasher(correct="the-root-password"),
+        users=_RootRepository(root),
+        sessions=_ImpersonationSessions(root.id),
+    )
+    address = "198.51.100.1"
+
+    async def login() -> None:
+        await service.login(username="root", password="wrong", remote_address=address)
+
+    async def confirm() -> None:
+        await service.verify_root_password(
+            root.id, "wrong", remote_address=address, purpose="storage-cleanup"
+        )
+
+    async def stop() -> None:
+        await service.stop_impersonation("token", "wrong", remote_address=address)
 
     for _ in range(2):
         with pytest.raises(InvalidCredentialsError):
-            asyncio.run(attempt())
+            asyncio.run(login())
     with pytest.raises(LoginThrottledError):
-        asyncio.run(attempt())
+        asyncio.run(login())
+
+    # A full login window leaves both root-password confirmations their own.
+    for _ in range(2):
+        with pytest.raises(AdminPasswordInvalidError):
+            asyncio.run(confirm())
+    with pytest.raises(LoginThrottledError):
+        asyncio.run(confirm())
+
+    for _ in range(2):
+        with pytest.raises(ImpersonationPasswordInvalidError):
+            asyncio.run(stop())
+    with pytest.raises(LoginThrottledError):
+        asyncio.run(stop())
 
 
 def test_dummy_hash_is_built_once_with_the_real_parameters() -> None:
@@ -152,6 +359,9 @@ def test_dummy_hash_is_built_once_with_the_real_parameters() -> None:
     assert Argon2PasswordHasher().dummy_hash() is dummy
     assert extract_parameters(dummy) == extract_parameters(_HASHER.hash("anything"))
     assert not hasher.verify(dummy, "")
+
+
+# --- the client address through uvicorn ----------------------------------------
 
 
 def _compose_forwarded_allow_ips() -> str:
@@ -178,6 +388,18 @@ def _client(app: Any, peer: str) -> TestClient:
     return TestClient(app, client=(peer, 40000))
 
 
+def _setup_root(client: TestClient) -> None:
+    setup = client.post(
+        "/api/v1/auth/setup",
+        json={
+            "username": OWNER_USERNAME,
+            "password": OWNER_PASSWORD,
+            "confirm_password": OWNER_PASSWORD,
+        },
+    )
+    assert setup.status_code == 201, setup.text
+
+
 def _bad_login(client: TestClient, spoofed: str | None = None) -> int:
     headers = {"X-Forwarded-For": spoofed} if spoofed else {}
     response = client.post(
@@ -191,15 +413,7 @@ def _bad_login(client: TestClient, spoofed: str | None = None) -> int:
 def test_spoofed_forwarded_for_from_an_untrusted_peer_is_ignored(proxied_app: Any) -> None:
     """A browser reaching the api directly cannot rotate its address per attempt."""
     with _client(proxied_app, "203.0.113.50") as direct:
-        setup = direct.post(
-            "/api/v1/auth/setup",
-            json={
-                "username": OWNER_USERNAME,
-                "password": OWNER_PASSWORD,
-                "confirm_password": OWNER_PASSWORD,
-            },
-        )
-        assert setup.status_code == 201, setup.text
+        _setup_root(direct)
         codes = [_bad_login(direct, spoofed=f"198.51.100.{n}") for n in range(4)]
     assert codes == [401, 401, 401, 429]
 
@@ -207,15 +421,7 @@ def test_spoofed_forwarded_for_from_an_untrusted_peer_is_ignored(proxied_app: An
 def test_caddy_forwarded_address_separates_visitors(proxied_app: Any) -> None:
     """Behind Caddy, one visitor's failures do not lock out another visitor."""
     with _client(proxied_app, "172.18.0.5") as caddy:
-        setup = caddy.post(
-            "/api/v1/auth/setup",
-            json={
-                "username": OWNER_USERNAME,
-                "password": OWNER_PASSWORD,
-                "confirm_password": OWNER_PASSWORD,
-            },
-        )
-        assert setup.status_code == 201, setup.text
+        _setup_root(caddy)
         attacker = [_bad_login(caddy, spoofed="198.51.100.66") for _ in range(4)]
         assert attacker == [401, 401, 401, 429]
         owner = caddy.post(
