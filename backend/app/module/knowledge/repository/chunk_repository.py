@@ -30,9 +30,6 @@ from sqlalchemy.orm import defer
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Select
 
-from app.module.knowledge.domain.candidate_bm25_domain import (
-    MIN_VECTOR_SIMILARITY,
-)
 from app.module.knowledge.domain.grep_domain import LIKE_ESCAPE, escape_like
 from app.module.knowledge.domain.vector_recall_domain import (
     VectorQuery,
@@ -720,13 +717,11 @@ class ChunkRepository:
         scan_limit: int,
         include_history: bool = False,
         source_kinds: Sequence[str] | None = None,
-        min_similarity: float = MIN_VECTOR_SIMILARITY,
     ) -> list[VectorCandidate]:
         """Return the exact top cosine candidates of one owner's vectors.
 
-        A candidate must score strictly above ``min_similarity``. Vector-first
-        search passes ``NO_SIMILARITY_FLOOR`` so its in-memory BM25 can still
-        rescue a weak cosine match that contains the query words.
+        There is no similarity threshold: the top ``limit`` by score are
+        returned, and callers rerank them.
 
         One statement, on this session (so the owner's RLS context applies)
         and without an approximate index: the owner's matching rows in ``id``
@@ -746,7 +741,7 @@ class ChunkRepository:
             .limit(scan_limit)
         )
         return await self._vector_results(
-            self._ranked_vector_scores(scan, query, limit, min_similarity)
+            self._ranked_vector_scores(scan, query, limit)
         )
 
     async def _vector_results(self, statement: Select[int, str, float]) -> list[VectorCandidate]:
@@ -775,14 +770,13 @@ class ChunkRepository:
         rows: Select[int],
         query: VectorQuery,
         limit: int,
-        min_similarity: float = MIN_VECTOR_SIMILARITY,
     ) -> Select[int, str, float]:
         """Score ``rows`` on ``embedding`` and rank them.
 
         The scoring rule of record: ``1 - (embedding <=> query)`` on fp16 unit
         vectors,
-        rows of another dimension and NaN scores (zero vectors) never score, a
-        score must exceed the floor, and ties keep ``id`` order.
+        rows of another dimension and NaN scores (zero vectors) never score,
+        and ties keep ``id`` order.
         """
         vector = select(cast(bindparam("query", query.vector, type_=String), HALFVEC()))
         score = case(
@@ -793,9 +787,8 @@ class ChunkRepository:
             else_=null(),
         )
         candidates = rows.subquery("vector_rows")
-        # MATERIALIZED fences the score: the floor filter below cannot be
-        # pushed into a scan of the whole table, so ``<=>`` runs on the given
-        # rows only.
+        # MATERIALIZED fences the score: the NaN filter below cannot be pushed
+        # into a scan of the whole table, so ``<=>`` runs on the given rows only.
         scored = (
             select(ChunkModel.id, ChunkModel.source_kind, score.label("score"))
             .select_from(candidates.join(ChunkModel, ChunkModel.id == candidates.c.id))
@@ -806,7 +799,7 @@ class ChunkRepository:
         return (
             select(scored.c.id, scored.c.source_kind, scored.c.score)
             .where(
-                scored.c.score > min_similarity,
+                scored.c.score.is_not(None),
                 scored.c.score != literal(math.nan, Float),
             )
             .order_by(scored.c.score.desc(), scored.c.id)

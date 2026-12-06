@@ -646,7 +646,7 @@ provider_error_notice：运维中断记录
 
 ### `file_index_config`
 
-- **用途：** 决定文件文本如何切分，以及搜索返回多少文件片段的单例（`id = 1`）：`preset`（`precise`、`balanced`、`legacy` 或 `custom`）、`chunk_unit`（`tokens` 或 `chars`）、`chunk_size`（64 到 2048 个 token，或 1000 到 20000 个字符）、`chunk_overlap`（至多为大小的一半）与 `file_search_top_k`（1 到 30）。`chunk_profile` 与此配置不同的文件会被标为过期，直到重建。
+- **用途：** 决定文件文本如何切分，以及搜索返回多少文件片段的单例（`id = 1`）：`preset`（`precise`、`balanced`、`legacy` 或 `custom`）、`chunk_unit`（`tokens` 或 `chars`）、`chunk_size`（64 到 2048 个 token，或 1000 到 20000 个字符）、`chunk_overlap`（至多为大小的一半）`file_search_top_k`（1 到 30），以及对应的记忆与摘要数量 `memory_search_top_k` 与 `summary_search_top_k`（1 到 30，默认 30，每个预设都保留）。`chunk_profile` 与此配置不同的文件会被标为过期，直到重建。
 
 ### `system_prompt_section`
 

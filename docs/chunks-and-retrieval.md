@@ -79,7 +79,7 @@ file / memory / summary / chat message
         |
         |  at question time
         v
-   query embedding --> exact cosine recall of 128 candidates
+   query embedding --> exact cosine recall of 128 candidates per kind
                            |
                            +--> in-memory BM25 over those candidates --> RRF
 
@@ -154,6 +154,11 @@ whitespace is free.
 
 `precise` and `balanced` share one chunk shape and differ only in how many file
 passages a search returns, so switching between them never needs a rebuild.
+
+Two more root settings in the same row, `memory_search_top_k` and
+`summary_search_top_k` (1 to 30, default 30 each), set how many memories and
+summaries a search returns. They belong to no preset: switching presets keeps
+them, and "reset" restores 30.
 
 **Profile key and versions.** Every file version records the shape its chunks
 were built with in `file.chunk_profile`, for example `chars:4000:500:c1` or
@@ -453,7 +458,7 @@ orders.
 flowchart LR
   Q[query] --> E[query embedding]
   Q --> T[terms: CJK bigrams, Latin words]
-  E --> V[exact cosine recall: top 128 candidates]
+  E --> V[exact cosine recall: top 128 candidates per kind]
   V --> B[in-memory BM25 over the candidates]
   T --> B
   V --> R[reciprocal-rank fusion]
@@ -469,10 +474,11 @@ flowchart LR
 (`backend/app/module/knowledge/service/search_service.py`) runs these steps:
 
 1. **Cache check.** The key is owner-scoped and includes the account's index
-   version, the query, `result_number`, `include_history`, and the file limit.
+   version, the query, `result_number`, `include_history`, and the per-kind
+   limits.
    Any file, memory, summary, or folder change bumps the version, and so does an
    embedding backfill that makes pending chunks searchable, so an old result can
-   never be served after a change. Namespace `search_v3`; the TTL is
+   never be served after a change. Namespace `search_v4`; the TTL is
    `cache_ttl_seconds` (default 120). A cached payload that no longer validates
    counts as a miss.
 2. **Terms.** The query is normalized like indexed text and cut into unique CJK
@@ -480,31 +486,35 @@ flowchart LR
 3. **Query vector.** The query is embedded once, for both lanes. If there is no
    vector (no embedder, a spent embedding allowance, or a provider failure),
    search returns nothing; there is no keyword-only fallback.
-4. **Vector recall.** An exact cosine scan takes the top
-   `search_candidate_limit` (default 128) current chunks of kind file, memory, or
-   summary for the owner, with no similarity floor, so a weak cosine match that
-   contains the query words can still be rescued by BM25. After the rerank a
-   candidate stays only if it shares a query term or its cosine is above 0.12.
-   Pending chunks (`embedding IS NULL`) are not in the scan. Details below.
+4. **Vector recall.** An exact cosine scan takes, for each source kind (file,
+   memory, summary) separately, the top `search_candidate_limit` (default 128)
+   current chunks of the owner. Every kind is its own pool, so one kind cannot
+   crowd another out. There is no similarity floor and no score threshold
+   anywhere in retrieval: each pool ranks, then takes the top. A weak cosine match that contains the query words
+   can still be rescued by BM25. Pending chunks (`embedding IS NULL`) are not in
+   the scan. Details below.
 5. **In-memory BM25.** Only the candidates are scored lexically, on the text of
    `context + content` for file chunks and `content` for the others. The
    statistics come from the candidate set itself: the number of documents `N`,
    the average length, and each term's document frequency are counted over the
-   128 candidates, with `k1 = 1.2` and `b = 0.75`. A query such as `ford march`
+   128 candidates of that pool, with `k1 = 1.2` and `b = 0.75`. A query such as `ford march`
    naturally favours candidates with both terms. If no candidate matches and the
    query has CJK terms, a second pass retries with single characters (the
    unigram fallback).
-6. **Reciprocal-rank fusion (RRF).** The vector order and the order of the
+6. **Reciprocal-rank fusion (RRF).** Within each pool, the vector order and the order of the
    candidates with a positive BM25 score (ties keep the vector order) are merged:
    each chunk gets `1 / (60 + rank)` from each order it appears in and the parts
    are added. A candidate with no text match keeps only its vector part, and one
    found by both beats one found by only one. Fusion uses ranks, not raw scores,
    because BM25 and cosine scores are on different scales.
-7. **Per-kind selection.** From the fused order, the best `result_number` chunks
-   are kept for each source kind (file, memory, summary), so a short summary
-   cannot be crowded out by many file chunks. File chunks use the profile's
-   `file_search_top_k` instead (up to 30 per search; the agent may pass its own
-   `result_number` from 1 to 30).
+7. **Per-kind selection.** From each pool's fused order, the best N chunks are
+   kept, so a short summary cannot be crowded out by many file chunks. N is the root-configured
+   `file_search_top_k`, `memory_search_top_k`, or `summary_search_top_k` (1 to
+   30 each, default 30); an explicit `result_number` from 1 to 30 (the agent
+   may pass one) replaces all three. Each kind can return up to its full N; it
+   returns fewer only when that kind has fewer chunks. Every search returns up to N results even when nothing is truly relevant;
+   there is no "nothing found" cutoff, and the outcome no longer depends on an
+   embedding model's cosine baseline.
 8. **Deduplicate and hydrate.** Chunks are de-duplicated by id and joined with
    their file, memory, or summary row. Each result's `matched_by` is
    `["vector"]` when only the meaning recall found it and `["text", "vector"]`
@@ -526,18 +536,20 @@ Everything happens in one SQL statement
 1. Scan the owner's matching rows in `id` order, at most
    `APSOR_SEARCH_VECTOR_SCAN_LIMIT` (default 20,000).
 2. Score each as `1 - (embedding <=> query)` on the fp16 unit vectors, skipping
-   rows of another dimension and NaN (zero-vector) scores, and keep scores
-   strictly above the floor.
+   rows of another dimension and NaN (zero-vector) scores. No minimum similarity
+   is applied.
 3. Rank by score, then by `id`.
 
 This is an exact scan of the stored fp16 vectors; there is no shortlist and no
 second pass. At a much larger corpus an approximate index or hosted vector store
 would trade exactness for speed; the embedder boundary would stay the same.
 
-The archive recall and the history recall run concurrently, each on its own
-short-lived session that carries the same owner and role, so row-level security
-applies to every lane; when no lanes are available they run one after the other
-on the request session.
+The four recalls (file, memory, summary, and history; `SEARCH_LANES = 4`) run
+concurrently, each on its own short-lived session that carries the same owner
+and role, so row-level security applies to every lane. The process-wide lane
+budget `SEARCH_LANE_CONNECTIONS` is 8, enough for two concurrent searches. When
+no lanes are available the four recalls run one after the other on the request
+session.
 
 ### The separate history lane
 
@@ -548,10 +560,8 @@ Conversation history does not compete with archive passages. For the same query:
 2. BM25 scores those windows in memory, with statistics taken from the 128
    recalled windows.
 3. RRF fuses the two orders (constant 60) and keeps the top
-   `HISTORY_RESULT_LIMIT = 15`. A window must either have a positive BM25 score
-   or a cosine similarity of at least 0.4, and a vector-only window must hold at
-   least 8 characters of text, so an unrelated query does not fill 15 slots with
-   short fragments such as "OK".
+   `HISTORY_RESULT_LIMIT = 15`. There is no similarity or text-length gate, so
+   an unrelated query still returns up to 15 windows.
 4. With no query vector, the lane returns nothing, like the archive lane.
 
 History results are returned alongside the archive results (`history_results`)

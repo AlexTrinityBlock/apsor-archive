@@ -112,7 +112,7 @@ resolve all:
 ### Choose an embedding model
 
 Search needs an embedding model. A search turns your question into a vector,
-recalls the 128 closest passages (`APSOR_SEARCH_CANDIDATE_LIMIT`), scores those
+recalls the 128 closest passages of each kind (`APSOR_SEARCH_CANDIDATE_LIMIT`), scores those
 passages by words in memory, and merges the two rankings. Without an embedding
 model, search returns nothing. A passage whose embedding is still pending (an
 outage or a spent allowance) cannot be found until the worker's embedding
@@ -998,8 +998,8 @@ contract is described in `backend/README.md`.
 
 #### Search index (file chunking)
 
-How file text is cut into passages, and how many file passages one agent
-search returns, is one global profile in `file_index_config`. Every account
+How file text is cut into passages, and how many files, memories, and summaries
+one search returns, is one global profile in `file_index_config`. Every account
 reads it; only root changes it, under **Settings → Search index**.
 
 | Method | Path | Operation | Who |
@@ -1037,6 +1037,15 @@ job still runs in that account and uses that account's allowance, and root
 sees counts only. `precise` and `balanced` share one chunk shape, so switching
 between them needs no rebuild. The number of file passages per search applies
 to every conversation immediately.
+
+Two further numbers in the same row, `memory_search_top_k` and
+`summary_search_top_k` (1 to 30, default 30 each, optional in `PUT` requests),
+set how many memories and summaries a search returns. They belong to no preset:
+switching presets keeps them, and reset restores 30. All three numbers are
+upper bounds on a top-N cut: retrieval has no similarity or score threshold, each
+kind is its own pool of 128 cosine candidates (a kind returns fewer than N only
+when it has fewer chunks), and a search returns up to N results even when nothing is truly
+relevant. An explicit `result_number` from the agent applies to every kind.
 
 #### Vision prompts
 

@@ -3,8 +3,11 @@
 The profile is one global, root-managed setting (``file_index_config``). Each
 file records the profile key its chunks were built with
 (``file.chunk_profile``); a file whose key differs from the current profile is
-"out of date" until its owner rebuilds the index. ``file_search_top_k`` is not
-part of the key: it changes retrieval only, never stored chunks.
+"out of date" until its owner rebuilds the index. ``file_search_top_k``,
+``memory_search_top_k``, and ``summary_search_top_k`` are not part of the key:
+they change retrieval only (how many of the top RRF-ranked results of each kind
+a search keeps), never stored chunks. The memory and summary limits are not
+part of any preset either; switching presets keeps them.
 
 Presets keep the choice simple for a family archive. ``precise`` and
 ``balanced`` share the chunk shape the owner benchmarked best (256 estimated
@@ -42,6 +45,10 @@ CHAR_SIZE_RANGE: Final = (1_000, 20_000)
 TOP_K_RANGE: Final = (1, 30)
 # Frozen conversations from before the configurable top-k keep this default.
 LEGACY_TOP_K: Final = 8
+# Memories and summaries a search keeps by default.
+DEFAULT_MEMORY_TOP_K: Final = 30
+DEFAULT_SUMMARY_TOP_K: Final = 30
+TOP_K_FIELDS: Final = ("file_search_top_k", "memory_search_top_k", "summary_search_top_k")
 
 
 class InvalidFileIndexProfileError(ValueError):
@@ -57,13 +64,15 @@ class FileIndexProfile:
     chunk_size: int
     chunk_overlap: int
     file_search_top_k: int
+    memory_search_top_k: int = DEFAULT_MEMORY_TOP_K
+    summary_search_top_k: int = DEFAULT_SUMMARY_TOP_K
 
     def __post_init__(self) -> None:
         if self.preset not in PRESET_IDS:
             raise InvalidFileIndexProfileError("preset is not supported.")
         if self.chunk_unit not in ("chars", "tokens"):
             raise InvalidFileIndexProfileError("chunk_unit must be chars or tokens.")
-        for name in ("chunk_size", "chunk_overlap", "file_search_top_k"):
+        for name in ("chunk_size", "chunk_overlap", *TOP_K_FIELDS):
             value = getattr(self, name)
             if not isinstance(value, int) or isinstance(value, bool):
                 raise InvalidFileIndexProfileError(f"{name} must be an integer.")
@@ -77,10 +86,11 @@ class FileIndexProfile:
                 "chunk_overlap must be between 0 and half of chunk_size."
             )
         k_low, k_high = TOP_K_RANGE
-        if not k_low <= self.file_search_top_k <= k_high:
-            raise InvalidFileIndexProfileError(
-                f"file_search_top_k must be between {k_low} and {k_high}."
-            )
+        for name in TOP_K_FIELDS:
+            if not k_low <= getattr(self, name) <= k_high:
+                raise InvalidFileIndexProfileError(
+                    f"{name} must be between {k_low} and {k_high}."
+                )
         preset = PRESETS.get(self.preset) if self.preset != PRESET_CUSTOM else None
         if preset is not None and preset.values() != self.values():
             raise InvalidFileIndexProfileError(

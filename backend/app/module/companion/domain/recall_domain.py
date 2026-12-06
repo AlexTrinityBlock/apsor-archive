@@ -99,8 +99,6 @@ def is_self_query(
 # Reciprocal-rank-fusion constant for the lexical and vector lanes of her own
 # look-ups (the same small-k fusion the archive's history lane uses).
 OWN_RRF_K = 10
-# A vector-only match needs at least this cosine similarity to count.
-OWN_MIN_VECTOR_SIMILARITY = 0.2
 
 
 def story_moment_due(bond: Bond, config: CompanionStoryConfig) -> bool:

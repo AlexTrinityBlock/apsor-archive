@@ -86,7 +86,7 @@ Other errors are named after the domain failure in snake case (for example `file
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
 | `query` | string | yes | 1 to 200 characters |
-| `result_number` | integer | no | 1 to 30. Omitted: files use the archive's configured number of passages (Settings, Search index), memories and summaries use 8. Conversation windows are capped separately (top 15). |
+| `result_number` | integer | no | 1 to 30. Omitted: files, memories, and summaries each use their configured number (Settings, Search index: `file_search_top_k`, `memory_search_top_k`, `summary_search_top_k`; 30 by default for memories and summaries). An explicit value applies to every kind. Each kind is its own candidate pool and nothing is cut by similarity, so a kind returns fewer only when it has fewer chunks. Conversation windows are capped separately (top 15). |
 | `include_superseded` | boolean | no | `false`. Also search older file versions and superseded or deprecated memories. Does not affect conversation history. |
 | `scope` | `"archive"` or `"self"` | no | `"archive"` |
 

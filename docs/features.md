@@ -57,7 +57,8 @@ result carries its source, chunk number, and time.
 - **Memories are linear and traceable.** A new belief can supersede an old one.
   The old memory leaves the search surface but stays readable through its chain.
 - **Search is vector-first and hybrid.** The query is embedded and the closest
-  128 chunks by exact cosine similarity become the candidates; BM25 over CJK
+  128 chunks of each kind (file, memory, summary) by exact cosine similarity
+  become that kind's candidates; BM25 over CJK
   bigrams and Latin words is then computed in memory over only those
   candidates, and the two orders are fused with reciprocal rank fusion. Nothing
   keyword-related is stored, so search needs an embedding provider (the
@@ -176,8 +177,8 @@ examples use explicit parameters; the HTTP server defaults are
 files keep their chunk boundaries until their owner rebuilds the index. Past conversation messages use a separate fixed window: 256
 characters with a 32-character overlap (stride 224). The agent's tool schemas
 choose their own defaults, such as `day_range=7`; an omitted `result_number`
-returns the configured number of file passages (30 by default) and 8 memories
-and summaries, in every conversation.
+returns the configured number of file passages, memories, and summaries (30
+each by default; Settings, Search index), in every conversation.
 `history_message` takes the `id` shown on a `<history_message>` search hit and
 returns the full message plus bounded neighbours, or, with `grep`, finds words
 in past conversations (see below). For external LLM callers, the

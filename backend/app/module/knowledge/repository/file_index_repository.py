@@ -46,6 +46,8 @@ def profile_from_row(row: FileIndexConfigModel | None) -> FileIndexProfile:
             chunk_size=row.chunk_size,
             chunk_overlap=row.chunk_overlap,
             file_search_top_k=row.file_search_top_k,
+            memory_search_top_k=row.memory_search_top_k,
+            summary_search_top_k=row.summary_search_top_k,
         )
     except ValueError:
         return DEFAULT_PROFILE

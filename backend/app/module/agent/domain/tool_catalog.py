@@ -202,6 +202,9 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # Settings → Search index) and memories and summaries keep 8. The schema never
 # states the number, so changing the setting leaves the frozen catalog
 # byte-identical. Conversations frozen earlier keep 8 for every kind.
+# Later, memories and summaries also use root's configured top-k
+# (memory_search_top_k, summary_search_top_k; default 30) with no schema
+# change, so the catalog stays byte-identical.
 # v29 (isomorphic memory): the agent keeps its own memory in the same memory
 # table as the person's. save_memory takes subject ("user", the default and
 # unchanged, approval rules included; "agent", the agent's own private memory,

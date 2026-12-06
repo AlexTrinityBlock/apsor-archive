@@ -11,8 +11,11 @@ import type { FileIndexSettingsValuesSchemaPreset } from './fileIndexSettingsVal
  * One complete file index profile.
  *
  * Ranges: tokens 64-2048 or characters 1000-20000 for ``chunk_size``;
- * ``chunk_overlap`` at most half of ``chunk_size``; ``file_search_top_k``
- * 1-30. A named preset must carry exactly its own values.
+ * ``chunk_overlap`` at most half of ``chunk_size``; ``file_search_top_k``,
+ * ``memory_search_top_k``, and ``summary_search_top_k`` 1-30 (results of
+ * each kind a search keeps from the top of the RRF order). A named preset
+ * must carry exactly its own chunk values and file top-k; the memory and
+ * summary limits are independent of presets.
  */
 export interface FileIndexSettingsValuesSchema {
   /**
@@ -31,5 +34,15 @@ export interface FileIndexSettingsValuesSchema {
      * @maximum 30
      */
   file_search_top_k: number;
+  /**
+     * @minimum 1
+     * @maximum 30
+     */
+  memory_search_top_k?: number;
   preset: FileIndexSettingsValuesSchemaPreset;
+  /**
+     * @minimum 1
+     * @maximum 30
+     */
+  summary_search_top_k?: number;
 }

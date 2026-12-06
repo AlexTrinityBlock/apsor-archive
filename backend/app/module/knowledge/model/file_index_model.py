@@ -78,6 +78,14 @@ class FileIndexConfigModel(Base):
             "file_search_top_k BETWEEN 1 AND 30",
             name="file_search_top_k_range",
         ),
+        CheckConstraint(
+            "memory_search_top_k BETWEEN 1 AND 30",
+            name="memory_search_top_k_range",
+        ),
+        CheckConstraint(
+            "summary_search_top_k BETWEEN 1 AND 30",
+            name="summary_search_top_k_range",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1, autoincrement=False)
@@ -86,6 +94,12 @@ class FileIndexConfigModel(Base):
     chunk_size: Mapped[int] = mapped_column(Integer, nullable=False)
     chunk_overlap: Mapped[int] = mapped_column(Integer, nullable=False)
     file_search_top_k: Mapped[int] = mapped_column(Integer, nullable=False)
+    memory_search_top_k: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=30, server_default=text("30")
+    )
+    summary_search_top_k: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=30, server_default=text("30")
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

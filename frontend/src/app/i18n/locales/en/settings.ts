@@ -693,6 +693,12 @@ export const settings = {
     overlapHint: "Text repeated from the previous passage: 0 to {max} (half the size).",
     topKLabel: "File passages per search",
     topKHint: "Between {min} and {max}. More passages cost more tokens per answer.",
+    memoryTopKLabel: "Memories per search",
+    memoryTopKHint:
+      "Between {min} and {max}. The top memories after reranking; switching presets keeps this value.",
+    summaryTopKLabel: "Summaries per search",
+    summaryTopKHint:
+      "Between {min} and {max}. The top summaries after reranking; switching presets keeps this value.",
     advancedNote:
       "A new size or overlap applies to new files at once; existing files need a rebuild. Results per search apply at once.",
     errorRange: "Enter a whole number between {min} and {max}.",
