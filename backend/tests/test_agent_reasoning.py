@@ -13,7 +13,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.infrastructure.ai import anthropic_client, deepseek_client
+from app.infrastructure.ai import deepseek_client
 from app.infrastructure.ai.anthropic_client import AnthropicClient
 from app.infrastructure.ai.deepseek_client import DeepSeekClient
 from app.module.agent.domain.agent_domain import MAX_ASSISTANT_REASONING_CHARS
@@ -23,6 +23,7 @@ from app.module.agent.test.fake_chat_generator import (
     text_result,
     tool_call_result,
 )
+from tests.anthropic_transport import install_anthropic_transport
 
 
 def _install_transport(
@@ -226,7 +227,7 @@ def test_anthropic_non_streaming_captures_thinking_blocks(
             ),
         )
 
-    _install_transport(monkeypatch, anthropic_client, handler)
+    install_anthropic_transport(monkeypatch, handler)
 
     result = asyncio.run(
         _anthropic_client().complete_chat([{"role": "user", "content": "Hi"}], [])
@@ -258,6 +259,10 @@ def test_anthropic_streaming_captures_thinking_deltas(
                         {
                             "type": "message_start",
                             "message": {
+                                "id": "msg_1",
+                                "type": "message",
+                                "role": "assistant",
+                                "content": [],
                                 "model": "claude-sonnet-5",
                                 "usage": {"input_tokens": 10},
                             },
@@ -322,7 +327,7 @@ def test_anthropic_streaming_captures_thinking_deltas(
             ),
         )
 
-    _install_transport(monkeypatch, anthropic_client, handler)
+    install_anthropic_transport(monkeypatch, handler)
     reasoning_chunks: list[str] = []
     text_chunks: list[str] = []
 

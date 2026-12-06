@@ -1,14 +1,19 @@
-"""Native Anthropic Messages API client.
+"""Anthropic Messages API client built on the official ``anthropic`` SDK.
 
 This adapter implements both surfaces the application consumes: the knowledge
 slice's small text/JSON protocol and the agent slice's message-list chat
-protocol. It speaks ``POST /v1/messages`` directly, including the named-event
-SSE stream, so no OpenAI compatibility layer is involved.
+protocol. Every request goes through ``AsyncAnthropic.messages.create`` or
+``AsyncAnthropic.messages.stream`` (https://github.com/anthropics/anthropic-sdk-python);
+the SDK owns request building, SSE parsing, typed events, and error types.
+This module only translates the application's OpenAI-shaped messages into
+Messages API parameters, maps the SDK's typed results and exceptions onto the
+domain errors that drive the account's backup endpoint, and logs bounded
+metadata.
 
-The client is intentionally stateless between calls and creates its
-``httpx.AsyncClient`` inside each request. It never sends sampling controls
-(they were removed in the Anthropic version this adapter targets) and never
-logs a key, a prompt, or a response body.
+A fresh SDK client is opened and closed for every call, so the adapter stays
+stateless between calls. It never sends sampling controls (they were removed
+in the API version it targets) and never logs a key, a prompt, or a response
+body.
 """
 
 import asyncio
@@ -20,15 +25,10 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-import httpx
+import anthropic
+from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient
 
-from app.infrastructure.ai.http_deadline import (
-    StreamIdleWatch,
-    deadline_timeout,
-    is_success_status,
-    non_stream_deadline,
-    retry_after_seconds,
-)
+from app.infrastructure.ai.http_deadline import non_stream_deadline, retry_after_seconds
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatResult,
     ChatToolCall,
@@ -63,9 +63,28 @@ _LEARNED_CAP_TTL_SECONDS = 3600.0
 # gateway's limit never applies to another's. Only a parsed number is stored.
 _LEARNED_CAPS: dict[tuple[str, str], tuple[int, float]] = {}
 
+# The SDK's own retries are off. An account's chat slot has an explicit backup
+# endpoint, and ``FallbackTextGenerator`` must switch to it immediately on a
+# timeout, transport error, or non-2xx status; SDK retries would first spend
+# up to ``timeout * (max_retries + 1)`` on the failing endpoint. Documented
+# option: https://github.com/anthropics/anthropic-sdk-python#retries
+_SDK_MAX_RETRIES = 0
+
 _ERROR_MESSAGE_LIMIT = 300
 _RETRYABLE_STATUS_CODES = frozenset({408, 425, 429, 500, 502, 503, 504, 529})
+_NON_RETRYABLE_STREAM_ERROR_TYPES = frozenset(
+    {
+        "invalid_request_error",
+        "authentication_error",
+        "permission_error",
+        "not_found_error",
+    }
+)
 
+# The Messages API reports a prompt that does not fit as a 400
+# ``invalid_request_error`` whose message says so; the SDK has no dedicated
+# exception class or error code for it, so the message text is the only
+# signal. 413 (``ContentTooLargeError``) / ``request_too_large`` are typed.
 _CONTEXT_ERROR_MARKERS = (
     "context_length_exceeded",
     "maximum context length",
@@ -106,7 +125,8 @@ def _thinking_rejection(payload: dict[str, Any], exc: AiProviderError) -> bool:
     return "thinking" in message or "display" in message
 
 
-# The model stopped because the conversation filled its context window.
+# The model stopped because the conversation filled its context window
+# (a documented ``StopReason`` value in the SDK's typed message).
 _CONTEXT_STOP_REASON = "model_context_window_exceeded"
 
 
@@ -120,17 +140,16 @@ def _context_stop_error(request_id: str | None) -> AiContextWindowError:
     )
 
 
-def _cap_from_rejection(
-    payload: dict[str, Any], exc: AiProviderError
-) -> tuple[int, bool] | None:
+def _cap_from_rejection(payload: dict[str, Any], exc: AiProviderError) -> tuple[int, bool] | None:
     """Return the lower ``max_tokens`` a 400 asked for, or ``None``.
 
     The Messages API rejects a cap above the model's limit with a message such
     as ``max_tokens: 200000 > 64000, which is the maximum allowed ...``. The
-    largest number below the sent cap is the limit; without one the retry uses
-    ``_CAP_REJECTION_FALLBACK_TOKENS``. A context-window error is not a cap
-    rejection. The flag says whether the cap was read from the message (only
-    such a cap is remembered).
+    SDK raises a plain ``BadRequestError`` for it with no error code, so the
+    largest number below the sent cap is read from the message; without one
+    the retry uses ``_CAP_REJECTION_FALLBACK_TOKENS``. A context-window error
+    is not a cap rejection. The flag says whether the cap was read from the
+    message (only such a cap is remembered).
     """
     if isinstance(exc, AiContextWindowError) or exc.status_code != 400:
         return None
@@ -157,6 +176,7 @@ def _wants_summarized_thinking(model: str) -> bool:
         return False
     return name[start:].startswith(_SUMMARIZED_THINKING_FAMILIES)
 
+
 _STOP_REASON_MAP = {
     "end_turn": "stop",
     "stop_sequence": "stop",
@@ -166,8 +186,33 @@ _STOP_REASON_MAP = {
 }
 
 
+def _http_client() -> DefaultAsyncHttpxClient:
+    """Return the SDK's own httpx2 client, with redirects off.
+
+    ``DefaultAsyncHttpxClient`` keeps the SDK's connection limits (the README's
+    "Configuring the HTTP client" section). Redirects are not followed: a 3xx is
+    a provider failure that fails over, and following it would forward the
+    ``x-api-key`` header to another host. Tests replace this function to route
+    the SDK through ``httpx2.MockTransport``.
+    """
+    return DefaultAsyncHttpxClient(follow_redirects=False)
+
+
+def _sdk_base_url(base_url: str) -> str:
+    """Return the root URL the SDK appends ``/v1/messages`` to.
+
+    Endpoint rows may store the root, the ``/v1`` prefix, or the full
+    Messages URL; all three resolve to the same request URL.
+    """
+    base = base_url.strip().rstrip("/")
+    for suffix in ("/v1/messages", "/v1"):
+        if base.endswith(suffix):
+            return base[: -len(suffix)]
+    return base
+
+
 class AnthropicClient:
-    """The only place that knows the Anthropic HTTP and SSE contract."""
+    """The only place that knows the Anthropic Messages API contract."""
 
     configured = True
     provider = "anthropic"
@@ -194,7 +239,6 @@ class AnthropicClient:
         # absent chat cap falls back to the shared cap.
         self.max_tokens = _clamp_tokens(max_tokens)
         self.chat_max_tokens = _clamp_tokens(chat_max_tokens or max_tokens)
-        # Model -> (cap, expiry) learned from a cap rejection by this client.
         self.anthropic_version = anthropic_version
         self.reasoning_effort = reasoning_effort
 
@@ -203,13 +247,24 @@ class AnthropicClient:
         """The completion-token cap for one agent chat call."""
         return self._chat_cap(self.model_name)
 
-    @property
-    def _headers(self) -> dict[str, str]:
-        return {
-            "x-api-key": self.api_key,
-            "anthropic-version": self.anthropic_version,
-            "content-type": "application/json",
-        }
+    def _sdk_client(self) -> AsyncAnthropic:
+        """Open one SDK client for one call; the caller closes it.
+
+        Every argument is a documented ``AsyncAnthropic`` option. The explicit
+        ``api_key`` stops the SDK from reading credentials from the
+        environment or a profile on disk. ``timeout`` (seconds) applies to
+        connect, read, write, and pool like the previous per-read timeout.
+        ``default_headers`` pins ``anthropic-version`` to the deployment
+        setting, which defaults to the version this SDK release sends.
+        """
+        return AsyncAnthropic(
+            api_key=self.api_key,
+            base_url=_sdk_base_url(self.base_url),
+            timeout=self.timeout_seconds,
+            max_retries=_SDK_MAX_RETRIES,
+            default_headers={"anthropic-version": self.anthropic_version},
+            http_client=_http_client(),
+        )
 
     async def complete_text(self, system_prompt: str, user_prompt: str) -> AiCompletion:
         return await self._complete_textual(
@@ -276,18 +331,13 @@ class AnthropicClient:
         on_reasoning_delta: TextDeltaCallback | None = None,
     ) -> ChatResult:
         """Run one chat completion, optionally streaming text deltas."""
-        system_blocks, translated_messages, translated_tools = _translate_request(
-            messages, tools
-        )
-        should_stream = (
-            stream or on_text_delta is not None or on_reasoning_delta is not None
-        )
+        system_blocks, translated_messages, translated_tools = _translate_request(messages, tools)
+        should_stream = stream or on_text_delta is not None or on_reasoning_delta is not None
         request_model = model or self.model_name
         payload: dict[str, Any] = {
             "model": request_model,
             "max_tokens": self._chat_cap(request_model),
             "messages": translated_messages,
-            "stream": should_stream,
         }
         if system_blocks:
             payload["system"] = system_blocks
@@ -380,6 +430,90 @@ class AnthropicClient:
             return value
         return None
 
+    async def _create(
+        self,
+        payload: dict[str, Any],
+        *,
+        operation: str,
+        call_id: str,
+        model: str,
+        started: float,
+    ) -> anthropic.types.Message:
+        """Send one non-streaming ``messages.create`` within the total deadline.
+
+        The SDK's per-phase ``timeout`` bounds a silent connection; the
+        ``asyncio.timeout`` bounds an endpoint that keeps a queued request
+        alive without answering (see ``http_deadline.py``).
+        """
+        try:
+            async with (
+                asyncio.timeout(non_stream_deadline(self.timeout_seconds)),
+                self._sdk_client() as client,
+            ):
+                # https://docs.anthropic.com/en/api/messages (non-streaming).
+                message = await client.messages.create(**payload, stream=False)
+        except TimeoutError as exc:
+            raise _connection_error(
+                None,
+                operation=operation,
+                call_id=call_id,
+                model=model,
+                stream=False,
+                started=started,
+                detail="total request deadline exceeded",
+            ) from exc
+        except anthropic.APIStatusError as exc:
+            raise _status_error(
+                exc,
+                operation=operation,
+                call_id=call_id,
+                model=model,
+                stream=False,
+                started=started,
+            ) from exc
+        except anthropic.APIConnectionError as exc:
+            raise _connection_error(
+                exc,
+                operation=operation,
+                call_id=call_id,
+                model=model,
+                stream=False,
+                started=started,
+            ) from exc
+        except (anthropic.APIResponseValidationError, ValueError) as exc:
+            _log_invalid_response(
+                operation=operation,
+                call_id=call_id,
+                model=model,
+                stream=False,
+                status_code=None,
+                request_id=None,
+                started=started,
+                reason="malformed_response",
+            )
+            raise AiProviderError(
+                "malformed completion response",
+                retryable=True,
+            ) from exc
+        if not isinstance(message, anthropic.types.Message):
+            # A 2xx body that is not JSON (a proxy's page) comes back as text.
+            _log_invalid_response(
+                operation=operation,
+                call_id=call_id,
+                model=model,
+                stream=False,
+                status_code=200,
+                request_id=None,
+                started=started,
+                reason="malformed_response",
+            )
+            raise AiProviderError(
+                "malformed completion response",
+                status_code=200,
+                retryable=True,
+            )
+        return message
+
     async def _complete_textual(
         self,
         *,
@@ -391,17 +525,14 @@ class AnthropicClient:
         reasoning_effort: str | None = None,
     ) -> AiCompletion:
         operation = "complete_json" if json_mode else "complete_text"
-        call_id = uuid4().hex[:12]
+        call_id = _call_id()
         request_model = model or self.model_name
         started = time.monotonic()
-        system_text = (
-            _with_json_instruction(system_prompt) if json_mode else system_prompt
-        )
+        system_text = _with_json_instruction(system_prompt) if json_mode else system_prompt
         payload: dict[str, Any] = {
             "model": request_model,
             "max_tokens": max_tokens or self.max_tokens,
             "messages": [{"role": "user", "content": user_prompt}],
-            "stream": False,
         }
         if system_text.strip():
             payload["system"] = system_text
@@ -419,71 +550,29 @@ class AnthropicClient:
             effort=effort,
             timeout_seconds=self.timeout_seconds,
         )
-
-        try:
-            async with (
-                asyncio.timeout(non_stream_deadline(self.timeout_seconds)),
-                httpx.AsyncClient(timeout=self.timeout_seconds) as client,
-            ):
-                response = await client.post(
-                    _messages_url(self.base_url),
-                    headers=self._headers,
-                    json=payload,
-                )
-        except (httpx.HTTPError, TimeoutError) as exc:
-            raise _network_error(
-                exc if isinstance(exc, httpx.HTTPError) else deadline_timeout(),
-                operation=operation,
-                call_id=call_id,
-                model=request_model,
-                stream=False,
-                started=started,
-            ) from exc
-
-        request_id = _response_request_id(response)
-        if not is_success_status(response.status_code):
-            raise _http_error(
-                operation=operation,
-                call_id=call_id,
-                model=request_model,
-                stream=False,
-                status_code=response.status_code,
-                request_id=request_id,
-                body=response.content,
-                retry_after=response.headers.get("retry-after"),
-                started=started,
-            )
-        try:
-            body = response.json()
-            content = body["content"]
-        except (KeyError, TypeError, ValueError) as exc:
-            _log_invalid_response(
-                operation=operation,
-                call_id=call_id,
-                model=request_model,
-                stream=False,
-                response=response,
-                started=started,
-                reason="malformed_response",
-            )
-            raise AiProviderError(
-                "malformed completion response",
-                status_code=response.status_code,
-                provider_request_id=request_id,
-            ) from exc
+        message = await self._create(
+            payload,
+            operation=operation,
+            call_id=call_id,
+            model=request_model,
+            started=started,
+        )
+        request_id = message._request_id
+        content = getattr(message, "content", None)
         if not isinstance(content, list):
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
                 model=request_model,
                 stream=False,
-                response=response,
+                status_code=200,
+                request_id=request_id,
                 started=started,
                 reason="malformed_content",
             )
             raise AiProviderError(
                 "malformed completion response",
-                status_code=response.status_code,
+                status_code=200,
                 provider_request_id=request_id,
             )
         text, _tool_calls, _reasoning = _parse_content_blocks(content)
@@ -493,13 +582,14 @@ class AnthropicClient:
                 call_id=call_id,
                 model=request_model,
                 stream=False,
-                response=response,
+                status_code=200,
+                request_id=request_id,
                 started=started,
                 reason="empty_completion",
             )
             raise AiProviderError(
                 "empty completion",
-                status_code=response.status_code,
+                status_code=200,
                 retryable=True,
                 provider_request_id=request_id,
             )
@@ -509,13 +599,13 @@ class AnthropicClient:
             except json.JSONDecodeError as exc:
                 raise AiProviderError(
                     "invalid JSON completion",
-                    status_code=response.status_code,
+                    status_code=200,
                     provider_request_id=request_id,
                     provider_error_message=_clip_error_text(exc.msg),
                 ) from exc
 
-        usage = _normalize_anthropic_usage(body.get("usage"))
-        response_model = body.get("model") or payload["model"]
+        usage = _normalize_anthropic_usage(getattr(message, "usage", None))
+        response_model = getattr(message, "model", None) or payload["model"]
         result = AiCompletion(
             text=text.strip(),
             model=str(response_model),
@@ -526,7 +616,7 @@ class AnthropicClient:
             call_id=call_id,
             model=request_model,
             stream=False,
-            status_code=response.status_code,
+            status_code=200,
             request_id=request_id,
             started=started,
             finish_reason="complete",
@@ -541,7 +631,7 @@ class AnthropicClient:
 
     async def _chat_once(self, payload: dict[str, Any]) -> ChatResult:
         operation = "chat"
-        call_id = uuid4().hex[:12]
+        call_id = _call_id()
         request_model = str(payload.get("model") or self.model_name)
         started = time.monotonic()
         _log_request_started(
@@ -555,85 +645,253 @@ class AnthropicClient:
             effort=_payload_effort(payload),
             timeout_seconds=self.timeout_seconds,
         )
-        try:
-            async with (
-                asyncio.timeout(non_stream_deadline(self.timeout_seconds)),
-                httpx.AsyncClient(timeout=self.timeout_seconds) as client,
-            ):
-                response = await client.post(
-                    _messages_url(self.base_url),
-                    headers=self._headers,
-                    json=payload,
-                )
-        except (httpx.HTTPError, TimeoutError) as exc:
-            raise _network_error(
-                exc if isinstance(exc, httpx.HTTPError) else deadline_timeout(),
-                operation=operation,
-                call_id=call_id,
-                model=request_model,
-                stream=False,
-                started=started,
-            ) from exc
-
-        request_id = _response_request_id(response)
-        if not is_success_status(response.status_code):
-            raise _http_error(
-                operation=operation,
-                call_id=call_id,
-                model=request_model,
-                stream=False,
-                status_code=response.status_code,
-                request_id=request_id,
-                body=response.content,
-                retry_after=response.headers.get("retry-after"),
-                started=started,
-            )
-        try:
-            body = response.json()
-            content = body["content"]
-        except (KeyError, TypeError, ValueError) as exc:
-            _log_invalid_response(
-                operation=operation,
-                call_id=call_id,
-                model=request_model,
-                stream=False,
-                response=response,
-                started=started,
-                reason="malformed_response",
-            )
-            raise AiProviderError(
-                "malformed chat response",
-                status_code=response.status_code,
-                provider_request_id=request_id,
-            ) from exc
+        message = await self._create(
+            payload,
+            operation=operation,
+            call_id=call_id,
+            model=request_model,
+            started=started,
+        )
+        request_id = message._request_id
+        content = getattr(message, "content", None)
         if not isinstance(content, list):
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
                 model=request_model,
                 stream=False,
-                response=response,
+                status_code=200,
+                request_id=request_id,
                 started=started,
                 reason="malformed_content",
             )
             raise AiProviderError(
                 "malformed chat response",
-                status_code=response.status_code,
+                status_code=200,
                 provider_request_id=request_id,
             )
-        text, tool_calls, reasoning = _parse_content_blocks(content)
-        if body.get("stop_reason") == _CONTEXT_STOP_REASON:
+        stop_reason = getattr(message, "stop_reason", None)
+        return self._chat_result(
+            content=content,
+            raw_arguments={},
+            stop_reason=stop_reason,
+            usage=getattr(message, "usage", None),
+            response_model=getattr(message, "model", None),
+            payload=payload,
+            operation=operation,
+            call_id=call_id,
+            request_model=request_model,
+            stream=False,
+            status_code=200,
+            request_id=request_id,
+            started=started,
+            chunks=None,
+            first_chunk_ms=None,
+        )
+
+    async def _stream_chat(
+        self,
+        payload: dict[str, Any],
+        on_text_delta: TextDeltaCallback | None,
+        on_reasoning_delta: TextDeltaCallback | None,
+    ) -> ChatResult:
+        """Stream one chat turn through ``messages.stream``.
+
+        Text and thinking deltas reach the callbacks from the SDK's typed
+        ``text`` / ``thinking`` events; the final message comes from
+        ``get_final_message()`` (the README's streaming helpers). The SDK drops
+        ``ping`` events, so the idle deadline below moves only on a content
+        event: a stream that only keeps the socket alive still fails over.
+        """
+        operation = "chat"
+        call_id = _call_id()
+        request_model = str(payload.get("model") or self.model_name)
+        started = time.monotonic()
+        status_code: int | None = None
+        request_id: str | None = None
+        first_chunk_ms: int | None = None
+        event_count = 0
+        saw_stop = False
+        # Exact tool-input JSON per content index, kept as the model wrote it
+        # so the stored assistant turn replays byte-identically.
+        raw_arguments: dict[int, str] = {}
+        message: anthropic.types.Message | None = None
+        idle_limit = max(1.0, float(self.timeout_seconds))
+        loop = asyncio.get_running_loop()
+        _log_request_started(
+            operation=operation,
+            call_id=call_id,
+            model=request_model,
+            stream=True,
+            messages=len(payload.get("messages") or []),
+            tools=len(payload.get("tools") or []),
+            max_tokens=payload.get("max_tokens"),
+            effort=_payload_effort(payload),
+            timeout_seconds=self.timeout_seconds,
+        )
+        try:
+            async with (
+                asyncio.timeout(idle_limit) as idle,
+                self._sdk_client() as client,
+                # https://docs.anthropic.com/en/api/messages-streaming
+                client.messages.stream(**payload) as stream,
+            ):
+                status_code = stream.response.status_code
+                request_id = stream.request_id
+                async for event in stream:
+                    event_count += 1
+                    if first_chunk_ms is None:
+                        first_chunk_ms = _elapsed_ms(started)
+                    idle.reschedule(loop.time() + idle_limit)
+                    if event.type == "content_block_start":
+                        # A block may open with initial text; the SDK's
+                        # ``text`` / ``thinking`` events cover only deltas.
+                        block = event.content_block
+                        if block.type == "text" and block.text and on_text_delta is not None:
+                            await on_text_delta(block.text)
+                        elif (
+                            block.type == "thinking"
+                            and block.thinking
+                            and on_reasoning_delta is not None
+                        ):
+                            await on_reasoning_delta(block.thinking)
+                    elif event.type == "text":
+                        if event.text and on_text_delta is not None:
+                            await on_text_delta(event.text)
+                    elif event.type == "thinking":
+                        if event.thinking and on_reasoning_delta is not None:
+                            await on_reasoning_delta(event.thinking)
+                    elif (
+                        event.type == "content_block_delta"
+                        and event.delta.type == "input_json_delta"
+                    ):
+                        raw_arguments[event.index] = (
+                            raw_arguments.get(event.index, "") + event.delta.partial_json
+                        )
+                    elif event.type == "message_stop":
+                        saw_stop = True
+                if saw_stop:
+                    message = await stream.get_final_message()
+        except TimeoutError as exc:
+            raise _connection_error(
+                None,
+                operation=operation,
+                call_id=call_id,
+                model=request_model,
+                stream=True,
+                started=started,
+                detail="stream made no progress within the timeout",
+            ) from exc
+        except anthropic.APIStatusError as exc:
+            raise _status_error(
+                exc,
+                operation=operation,
+                call_id=call_id,
+                model=request_model,
+                stream=True,
+                started=started,
+            ) from exc
+        except anthropic.APIConnectionError as exc:
+            raise _connection_error(
+                exc,
+                operation=operation,
+                call_id=call_id,
+                model=request_model,
+                stream=True,
+                started=started,
+            ) from exc
+        except (anthropic.APIResponseValidationError, ValueError, RuntimeError) as exc:
+            # The SDK's accumulator raises ValueError for tool input JSON it
+            # cannot parse and RuntimeError for events out of order.
+            _log_invalid_response(
+                operation=operation,
+                call_id=call_id,
+                model=request_model,
+                stream=True,
+                status_code=status_code,
+                request_id=request_id,
+                started=started,
+                reason="malformed_stream",
+                events=event_count,
+            )
+            raise AiProviderError(
+                "malformed stream",
+                status_code=status_code,
+                retryable=True,
+                provider_request_id=request_id,
+            ) from exc
+
+        if message is None or not isinstance(getattr(message, "content", None), list):
+            _log_invalid_response(
+                operation=operation,
+                call_id=call_id,
+                model=request_model,
+                stream=True,
+                status_code=status_code,
+                request_id=request_id,
+                started=started,
+                reason="truncated_stream",
+                events=event_count,
+            )
+            raise AiProviderError(
+                "truncated stream",
+                status_code=status_code,
+                retryable=True,
+                provider_request_id=request_id,
+            )
+        return self._chat_result(
+            content=message.content,
+            raw_arguments=raw_arguments,
+            stop_reason=getattr(message, "stop_reason", None),
+            usage=getattr(message, "usage", None),
+            response_model=getattr(message, "model", None),
+            payload=payload,
+            operation=operation,
+            call_id=call_id,
+            request_model=request_model,
+            stream=True,
+            status_code=status_code or 200,
+            request_id=request_id,
+            started=started,
+            chunks=event_count,
+            first_chunk_ms=first_chunk_ms,
+        )
+
+    def _chat_result(
+        self,
+        *,
+        content: list[Any],
+        raw_arguments: dict[int, str],
+        stop_reason: object,
+        usage: object,
+        response_model: object,
+        payload: dict[str, Any],
+        operation: str,
+        call_id: str,
+        request_model: str,
+        stream: bool,
+        status_code: int,
+        request_id: str | None,
+        started: float,
+        chunks: int | None,
+        first_chunk_ms: int | None,
+    ) -> ChatResult:
+        """Turn a final SDK message into a ``ChatResult`` or a domain error."""
+        text, tool_calls, reasoning = _parse_content_blocks(content, raw_arguments)
+        if stop_reason == _CONTEXT_STOP_REASON:
             raise _context_stop_error(request_id)
-        if not text.strip() and not tool_calls and body.get("stop_reason") == "max_tokens":
+        if not text.strip() and not tool_calls and stop_reason == "max_tokens":
             # Thinking used the whole output budget: not an outage.
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
                 model=request_model,
-                stream=False,
-                response=response,
+                stream=stream,
+                status_code=status_code,
+                request_id=request_id,
                 started=started,
                 reason="output_limit",
+                events=chunks,
             )
             raise AiOutputLimitError(
                 reasoning_chars=len(reasoning),
@@ -644,26 +902,26 @@ class AnthropicClient:
                 operation=operation,
                 call_id=call_id,
                 model=request_model,
-                stream=False,
-                response=response,
+                stream=stream,
+                status_code=status_code,
+                request_id=request_id,
                 started=started,
                 reason="empty_completion",
+                events=chunks,
             )
             raise AiProviderError(
                 "empty completion",
-                status_code=response.status_code,
+                status_code=status_code,
                 retryable=True,
                 provider_request_id=request_id,
             )
-        finish_reason = _finish_reason(body.get("stop_reason"), tool_calls)
-        usage = _normalize_anthropic_usage(body.get("usage"))
-        response_model = body.get("model") or payload["model"]
+        finish_reason = _finish_reason(stop_reason, tool_calls)
         result = ChatResult(
             text=text,
             tool_calls=tool_calls,
             finish_reason=finish_reason,
-            model=str(response_model),
-            usage=usage,
+            model=str(response_model or request_model),
+            usage=_normalize_anthropic_usage(usage),
             raw_assistant_message=_raw_assistant_message(text, tool_calls),
             reasoning=reasoning,
         )
@@ -671,381 +929,19 @@ class AnthropicClient:
             operation=operation,
             call_id=call_id,
             model=request_model,
-            stream=False,
-            status_code=response.status_code,
+            stream=stream,
+            status_code=status_code,
             request_id=request_id,
-            started=started,
-            finish_reason=finish_reason,
-            response_model=result.model,
-            text_chars=len(result.text),
-            tool_names=[call.name for call in result.tool_calls],
-            chunks=None,
-            first_chunk_ms=None,
-            usage=result.usage,
-        )
-        return result
-
-    async def _stream_chat(
-        self,
-        payload: dict[str, Any],
-        on_text_delta: TextDeltaCallback | None,
-        on_reasoning_delta: TextDeltaCallback | None,
-    ) -> ChatResult:
-        operation = "chat"
-        call_id = uuid4().hex[:12]
-        request_model = str(payload.get("model") or self.model_name)
-        started = time.monotonic()
-        response_status: int | None = None
-        response_request_id: str | None = None
-        first_chunk_ms: int | None = None
-        state = _AnthropicStreamState()
-        idle = StreamIdleWatch(self.timeout_seconds)
-        _log_request_started(
-            operation=operation,
-            call_id=call_id,
-            model=request_model,
-            stream=True,
-            messages=len(payload.get("messages") or []),
-            tools=len(payload.get("tools") or []),
-            max_tokens=payload.get("max_tokens"),
-            effort=_payload_effort(payload),
-            timeout_seconds=self.timeout_seconds,
-        )
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                async with client.stream(
-                    "POST",
-                    _messages_url(self.base_url),
-                    headers=self._headers,
-                    json=payload,
-                ) as response:
-                    response_status = response.status_code
-                    response_request_id = _response_request_id(response)
-                    if not is_success_status(response.status_code):
-                        body = await response.aread()
-                        raise _http_error(
-                            operation=operation,
-                            call_id=call_id,
-                            model=request_model,
-                            stream=True,
-                            status_code=response.status_code,
-                            request_id=response_request_id,
-                            retry_after=response.headers.get("retry-after"),
-                            body=body,
-                            started=started,
-                        )
-                    event_name = ""
-                    data_lines: list[str] = []
-                    async for raw_line in response.aiter_lines():
-                        line = raw_line.rstrip("\r")
-                        if line == "":
-                            if data_lines:
-                                if first_chunk_ms is None:
-                                    first_chunk_ms = _elapsed_ms(started)
-                                if event_name != "ping":
-                                    idle.progress()
-                                await _dispatch_event(
-                                    event_name,
-                                    data_lines,
-                                    state,
-                                    on_text_delta,
-                                    on_reasoning_delta,
-                                    response_request_id,
-                                )
-                                data_lines = []
-                            event_name = ""
-                            # A ping or comment keeps the socket alive but is
-                            # not progress; a stalled stream still fails over.
-                            idle.check()
-                            continue
-                        if line.startswith(":"):
-                            idle.check()
-                            continue
-                        if line.startswith("event:"):
-                            event_name = line[6:].strip()
-                        elif line.startswith("data:"):
-                            data = line[5:]
-                            if data.startswith(" "):
-                                data = data[1:]
-                            data_lines.append(data)
-                    if data_lines:
-                        if first_chunk_ms is None:
-                            first_chunk_ms = _elapsed_ms(started)
-                        await _dispatch_event(
-                            event_name,
-                            data_lines,
-                            state,
-                            on_text_delta,
-                            on_reasoning_delta,
-                            response_request_id,
-                        )
-        except httpx.HTTPError as exc:
-            raise _network_error(
-                exc,
-                operation=operation,
-                call_id=call_id,
-                model=request_model,
-                stream=True,
-                started=started,
-            ) from exc
-
-        state.finalize_open_blocks()
-        if not state.saw_stop:
-            logger.warning(
-                "provider response invalid provider=anthropic operation=%s "
-                "call_id=%s model=%s stream=true status=%s duration_ms=%d "
-                "request_id=%s events=%d reason=truncated_stream retryable=true",
-                operation,
-                call_id,
-                request_model,
-                response_status,
-                _elapsed_ms(started),
-                response_request_id or "-",
-                state.event_count,
-            )
-            raise AiProviderError(
-                "truncated stream",
-                status_code=response_status,
-                retryable=True,
-                provider_request_id=response_request_id,
-            )
-        text = "".join(state.text_parts)
-        tool_calls = state.tool_calls
-        if state.stop_reason == _CONTEXT_STOP_REASON:
-            raise _context_stop_error(response_request_id)
-        if not text.strip() and not tool_calls and state.stop_reason == "max_tokens":
-            # Thinking used the whole output budget: not an outage.
-            logger.warning(
-                "provider response invalid provider=anthropic operation=%s "
-                "call_id=%s model=%s stream=true status=%s duration_ms=%d "
-                "request_id=%s events=%d reason=output_limit retryable=false",
-                operation,
-                call_id,
-                request_model,
-                response_status,
-                _elapsed_ms(started),
-                response_request_id or "-",
-                state.event_count,
-            )
-            raise AiOutputLimitError(
-                reasoning_chars=sum(len(part) for part in state.reasoning_parts),
-                max_tokens=payload.get("max_tokens"),
-            )
-        if not text.strip() and not tool_calls:
-            logger.warning(
-                "provider response invalid provider=anthropic operation=%s "
-                "call_id=%s model=%s stream=true status=%s duration_ms=%d "
-                "request_id=%s events=%d reason=empty_completion retryable=true",
-                operation,
-                call_id,
-                request_model,
-                response_status,
-                _elapsed_ms(started),
-                response_request_id or "-",
-                state.event_count,
-            )
-            raise AiProviderError(
-                "empty completion",
-                status_code=response_status,
-                retryable=True,
-                provider_request_id=response_request_id,
-            )
-        finish_reason = _finish_reason(state.stop_reason, tool_calls)
-        response_model = state.model or request_model
-        result = ChatResult(
-            text=text,
-            tool_calls=tool_calls,
-            finish_reason=finish_reason,
-            model=response_model,
-            usage=_normalize_anthropic_usage(state.usage_raw),
-            raw_assistant_message=_raw_assistant_message(text, tool_calls),
-            reasoning="".join(state.reasoning_parts),
-        )
-        _log_request_completed(
-            operation=operation,
-            call_id=call_id,
-            model=request_model,
-            stream=True,
-            status_code=response_status or 200,
-            request_id=response_request_id,
             started=started,
             finish_reason=finish_reason,
             response_model=result.model,
             text_chars=len(text),
             tool_names=[call.name for call in tool_calls],
-            chunks=state.event_count,
+            chunks=chunks,
             first_chunk_ms=first_chunk_ms,
             usage=result.usage,
         )
         return result
-
-
-class _AnthropicStreamState:
-    """Accumulated named events for one streamed Messages response."""
-
-    def __init__(self) -> None:
-        self.text_parts: list[str] = []
-        self.reasoning_parts: list[str] = []
-        self.tool_slots: dict[int, dict[str, Any]] = {}
-        self.tool_calls: list[ChatToolCall] = []
-        self.usage_raw: dict[str, Any] = {}
-        self.stop_reason = ""
-        self.saw_stop = False
-        self.model = ""
-        self.event_count = 0
-
-    async def consume(
-        self,
-        event_name: str,
-        payload: dict[str, Any],
-        on_text_delta: TextDeltaCallback | None,
-        on_reasoning_delta: TextDeltaCallback | None,
-        request_id: str | None,
-    ) -> None:
-        raw_kind = payload.get("type")
-        kind = raw_kind if isinstance(raw_kind, str) and raw_kind else event_name
-        self.event_count += 1
-        if kind == "ping":
-            return
-        if kind == "error":
-            raise _stream_error(payload, request_id)
-        if kind == "message_start":
-            message = payload.get("message")
-            if isinstance(message, dict):
-                model = message.get("model")
-                if isinstance(model, str) and model:
-                    self.model = model
-                usage = message.get("usage")
-                if isinstance(usage, dict):
-                    self.usage_raw.update(usage)
-            return
-        if kind == "content_block_start":
-            index = _int_or(payload.get("index"), 0)
-            block = payload.get("content_block")
-            if not isinstance(block, dict):
-                return
-            block_type = block.get("type")
-            if block_type == "text":
-                initial = block.get("text")
-                if isinstance(initial, str) and initial:
-                    self.text_parts.append(initial)
-                    if on_text_delta is not None:
-                        await on_text_delta(initial)
-            elif block_type == "thinking":
-                initial_thinking = block.get("thinking")
-                if isinstance(initial_thinking, str) and initial_thinking:
-                    self.reasoning_parts.append(initial_thinking)
-                    if on_reasoning_delta is not None:
-                        await on_reasoning_delta(initial_thinking)
-            elif block_type == "tool_use":
-                initial_input = block.get("input")
-                self.tool_slots[index] = {
-                    "id": block.get("id") if isinstance(block.get("id"), str) else "",
-                    "name": (
-                        block.get("name") if isinstance(block.get("name"), str) else ""
-                    ),
-                    "json": "",
-                    "initial": (
-                        initial_input if isinstance(initial_input, dict) else None
-                    ),
-                }
-            return
-        if kind == "content_block_delta":
-            index = _int_or(payload.get("index"), 0)
-            delta = payload.get("delta")
-            if not isinstance(delta, dict):
-                return
-            delta_type = delta.get("type")
-            if delta_type == "text_delta":
-                piece = delta.get("text")
-                if isinstance(piece, str) and piece:
-                    self.text_parts.append(piece)
-                    if on_text_delta is not None:
-                        await on_text_delta(piece)
-            elif delta_type == "input_json_delta":
-                slot = self.tool_slots.setdefault(
-                    index,
-                    {"id": "", "name": "", "json": "", "initial": None},
-                )
-                piece = delta.get("partial_json")
-                if isinstance(piece, str):
-                    slot["json"] += piece
-            elif delta_type == "thinking_delta":
-                thinking_piece = delta.get("thinking")
-                if isinstance(thinking_piece, str) and thinking_piece:
-                    self.reasoning_parts.append(thinking_piece)
-                    if on_reasoning_delta is not None:
-                        await on_reasoning_delta(thinking_piece)
-            # signature_delta carries an opaque signature, not display text.
-            return
-        if kind == "content_block_stop":
-            index = _int_or(payload.get("index"), 0)
-            stopped_slot = self.tool_slots.get(index)
-            if stopped_slot is not None:
-                del self.tool_slots[index]
-                self.tool_calls.append(_slot_tool_call(stopped_slot, index))
-            return
-        if kind == "message_delta":
-            delta = payload.get("delta")
-            if isinstance(delta, dict):
-                stop_reason = delta.get("stop_reason")
-                if isinstance(stop_reason, str) and stop_reason:
-                    self.stop_reason = stop_reason
-            usage = payload.get("usage")
-            if isinstance(usage, dict):
-                self.usage_raw.update(usage)
-            return
-        if kind == "message_stop":
-            self.saw_stop = True
-
-    def finalize_open_blocks(self) -> None:
-        """Close tool blocks a gateway left open before ``message_stop``."""
-        for index in sorted(self.tool_slots):
-            self.tool_calls.append(_slot_tool_call(self.tool_slots[index], index))
-        self.tool_slots.clear()
-
-
-async def _dispatch_event(
-    event_name: str,
-    data_lines: list[str],
-    state: _AnthropicStreamState,
-    on_text_delta: TextDeltaCallback | None,
-    on_reasoning_delta: TextDeltaCallback | None,
-    request_id: str | None,
-) -> None:
-    """Decode one buffered SSE event; malformed data is skipped, not fatal."""
-    raw = "\n".join(data_lines)
-    if not raw.strip() or raw.strip() == "[DONE]":
-        return
-    try:
-        payload = json.loads(raw)
-    except json.JSONDecodeError:
-        logger.warning(
-            "provider stream event ignored provider=anthropic reason=invalid_json "
-            "event=%s data_bytes=%d",
-            event_name or "-",
-            len(raw),
-        )
-        return
-    if not isinstance(payload, dict):
-        return
-    await state.consume(
-        event_name,
-        payload,
-        on_text_delta,
-        on_reasoning_delta,
-        request_id,
-    )
-
-
-def _messages_url(base_url: str) -> str:
-    """Resolve the Messages endpoint for the supported base-URL shapes."""
-    base = base_url.strip().rstrip("/")
-    if base.endswith("/v1/messages"):
-        return base
-    if base.endswith("/v1"):
-        return f"{base}/messages"
-    return f"{base}/v1/messages"
 
 
 def _translate_request(
@@ -1078,9 +974,7 @@ def _translate_request(
         )
     if not translated:
         raise AiProviderError("empty conversation", retryable=False)
-    system_blocks = (
-        [{"type": "text", "text": "\n\n".join(system_parts)}] if system_parts else []
-    )
+    system_blocks = [{"type": "text", "text": "\n\n".join(system_parts)}] if system_parts else []
     return system_blocks, translated, _translate_tools(tools)
 
 
@@ -1266,33 +1160,41 @@ def _apply_cache_breakpoints(payload: dict[str, Any]) -> None:
 
 
 def _parse_content_blocks(
-    content: list[object],
+    content: list[Any],
+    raw_arguments: dict[int, str] | None = None,
 ) -> tuple[str, list[ChatToolCall], str]:
+    """Read text, thinking, and tool calls from the SDK's typed content blocks.
+
+    ``raw_arguments`` holds the streamed tool-input JSON per content index, so
+    a streamed tool call keeps the exact bytes the model wrote.
+    """
     text_parts: list[str] = []
     reasoning_parts: list[str] = []
     tool_calls: list[ChatToolCall] = []
     for index, block in enumerate(content):
-        if not isinstance(block, dict):
-            continue
-        block_type = block.get("type")
+        block_type = getattr(block, "type", None)
         if block_type == "text":
-            text = block.get("text")
+            text = getattr(block, "text", None)
             if isinstance(text, str):
                 text_parts.append(text)
         elif block_type == "thinking":
-            thinking = block.get("thinking")
+            thinking = getattr(block, "thinking", None)
             if isinstance(thinking, str) and thinking:
                 reasoning_parts.append(thinking)
         elif block_type == "tool_use":
-            tool_calls.append(_tool_call_from_block(block, index))
+            raw = (raw_arguments or {}).get(index)
+            tool_calls.append(_tool_call_from_block(block, index, raw))
     return "".join(text_parts), tool_calls, "".join(reasoning_parts)
 
 
-def _tool_call_from_block(block: dict[str, Any], index: int) -> ChatToolCall:
-    call_id = block.get("id")
-    name = block.get("name")
-    raw_input = block.get("input")
-    if isinstance(raw_input, dict):
+def _tool_call_from_block(block: Any, index: int, raw: str | None) -> ChatToolCall:
+    call_id = getattr(block, "id", None)
+    name = getattr(block, "name", None)
+    raw_input = getattr(block, "input", None)
+    if raw is not None and raw.strip():
+        arguments, parse_error = _parse_arguments(raw)
+        raw_arguments = raw
+    elif isinstance(raw_input, dict):
         arguments = raw_input
         parse_error = None
         raw_arguments = _json_arguments(raw_input)
@@ -1300,30 +1202,6 @@ def _tool_call_from_block(block: dict[str, Any], index: int) -> ChatToolCall:
         arguments = {}
         parse_error = "Tool arguments must be a JSON object."
         raw_arguments = _json_arguments(raw_input) if raw_input is not None else "{}"
-    return ChatToolCall(
-        call_id=call_id if isinstance(call_id, str) and call_id else f"call_{index}",
-        name=name if isinstance(name, str) and name else "unknown",
-        arguments=arguments,
-        raw_arguments=raw_arguments,
-        parse_error=parse_error,
-    )
-
-
-def _slot_tool_call(slot: dict[str, Any], index: int) -> ChatToolCall:
-    buffered = slot.get("json")
-    raw = buffered if isinstance(buffered, str) else ""
-    initial = slot.get("initial")
-    if raw.strip():
-        arguments, parse_error = _parse_arguments(raw)
-        raw_arguments = raw
-    elif isinstance(initial, dict) and initial:
-        arguments, parse_error = initial, None
-        raw_arguments = _json_arguments(initial)
-    else:
-        arguments, parse_error = {}, None
-        raw_arguments = "{}"
-    call_id = slot.get("id")
-    name = slot.get("name")
     return ChatToolCall(
         call_id=call_id if isinstance(call_id, str) and call_id else f"call_{index}",
         name=name if isinstance(name, str) and name else "unknown",
@@ -1396,14 +1274,14 @@ def _raw_assistant_message(
     return message
 
 
-def _normalize_anthropic_usage(raw: object) -> dict[str, int]:
-    """Map Anthropic's cache buckets onto the repository's OpenAI-shaped keys."""
-    if not isinstance(raw, dict):
+def _normalize_anthropic_usage(usage: object) -> dict[str, int]:
+    """Map the SDK's ``Usage`` cache buckets onto the OpenAI-shaped keys."""
+    if usage is None:
         return {}
-    uncached = _usage_int(raw.get("input_tokens"))
-    write = _usage_int(raw.get("cache_creation_input_tokens"))
-    read = _usage_int(raw.get("cache_read_input_tokens"))
-    output = _usage_int(raw.get("output_tokens"))
+    uncached = _usage_int(getattr(usage, "input_tokens", None))
+    write = _usage_int(getattr(usage, "cache_creation_input_tokens", None))
+    read = _usage_int(getattr(usage, "cache_read_input_tokens", None))
+    output = _usage_int(getattr(usage, "output_tokens", None))
     total_input = uncached + write + read
     return {
         "input_tokens": uncached,
@@ -1441,38 +1319,8 @@ def _payload_effort(payload: dict[str, Any]) -> str | None:
     return effort if isinstance(effort, str) else None
 
 
-def _int_or(value: object, default: int) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else default
-
-
-def _response_request_id(response: httpx.Response) -> str | None:
-    for header in ("request-id", "x-request-id"):
-        value = response.headers.get(header)
-        if value:
-            return value
-    return None
-
-
-def _error_metadata(body: bytes) -> tuple[str | None, str | None, str | None]:
-    """Extract bounded provider error fields without retaining the body."""
-    try:
-        payload = json.loads(body[:8192].decode("utf-8", "ignore"))
-    except ValueError:
-        return None, None, None
-    if not isinstance(payload, dict):
-        return None, None, None
-    error = payload.get("error")
-    if isinstance(error, dict):
-        return (
-            _clip_error_text(error.get("type")),
-            _clip_error_text(error.get("message")),
-            _clip_error_text(payload.get("request_id")),
-        )
-    return (
-        _clip_error_text(payload.get("type")),
-        _clip_error_text(payload.get("message")),
-        _clip_error_text(payload.get("request_id")),
-    )
+def _call_id() -> str:
+    return uuid4().hex[:12]
 
 
 def _clip_error_text(value: object, limit: int = _ERROR_MESSAGE_LIMIT) -> str | None:
@@ -1491,33 +1339,47 @@ def _is_context_window_error(text: str | None) -> bool:
     return any(marker in lowered for marker in _CONTEXT_ERROR_MARKERS)
 
 
-def _http_error(
+def _status_error(
+    exc: anthropic.APIStatusError,
     *,
     operation: str,
     call_id: str,
     model: str,
     stream: bool,
-    status_code: int,
-    request_id: str | None,
-    body: bytes,
     started: float,
-    retry_after: str | None = None,
 ) -> AiProviderError:
-    """Classify an HTTP failure and log bounded metadata, never the body."""
-    error_type, error_message, body_request_id = _error_metadata(body)
-    request_id = request_id or body_request_id
-    raw_text = body[:8192].decode("utf-8", "ignore")
+    """Classify an SDK ``APIStatusError`` and log bounded metadata.
+
+    The SDK raises ``APIStatusError`` (or a subclass such as
+    ``ContentTooLargeError``) for every non-2xx answer, including a 3xx it was
+    told not to follow, and also for an ``error`` event inside a 200 stream.
+    Its typed ``type``, ``api_message``, and ``request_id`` fields replace the
+    old body parsing; the body itself is never logged.
+    """
+    status_code = exc.status_code
+    error_type = _clip_error_text(exc.type)
+    error_message = _clip_error_text(exc.api_message)
+    if error_message is None and isinstance(exc.body, str):
+        # A non-JSON body (a proxy's HTML page): its text, bounded.
+        error_message = _clip_error_text(exc.body)
+    request_id = _clip_error_text(exc.request_id)
+    if request_id is None and isinstance(exc.body, dict):
+        # A stream ``error`` event carries its id in the event body.
+        request_id = _clip_error_text(exc.body.get("request_id"))
+    in_stream_event = status_code < 300
     context_window = (
-        status_code == 413
+        isinstance(exc, anthropic.ContentTooLargeError)
         or error_type == "request_too_large"
         or _is_context_window_error(error_message)
-        or _is_context_window_error(raw_text)
     )
-    retryable = status_code in _RETRYABLE_STATUS_CODES
+    if in_stream_event:
+        retryable = error_type not in _NON_RETRYABLE_STREAM_ERROR_TYPES
+    else:
+        retryable = status_code in _RETRYABLE_STATUS_CODES
     logger.warning(
         "provider request failed provider=anthropic operation=%s call_id=%s "
         "model=%s stream=%s status=%d duration_ms=%d request_id=%s "
-        "error_code=%s error_type=%s error_message=%r body_bytes=%d "
+        "error_code=%s error_type=%s error_message=%r "
         "classification=%s retryable=%s",
         operation,
         call_id,
@@ -1526,13 +1388,29 @@ def _http_error(
         status_code,
         _elapsed_ms(started),
         request_id or "-",
-        error_type or "-",
+        _clip_error_text(exc.error_code) or error_type or "-",
         error_type or "-",
         error_message or "-",
-        len(body),
         "context_window" if context_window else "http_error",
         retryable,
     )
+    if in_stream_event:
+        if context_window:
+            return AiContextWindowError(
+                "stream error: context window exceeded",
+                provider_request_id=request_id,
+                provider_error_code=error_type,
+                provider_error_type=error_type,
+                provider_error_message=error_message,
+            )
+        return AiProviderError(
+            error_message or error_type or "stream error",
+            retryable=retryable,
+            provider_request_id=request_id,
+            provider_error_code=error_type,
+            provider_error_type=error_type,
+            provider_error_message=error_message,
+        )
     if context_window:
         return AiContextWindowError(
             f"HTTP {status_code}: context window exceeded",
@@ -1555,61 +1433,40 @@ def _http_error(
         provider_error_code=error_type,
         provider_error_type=error_type,
         provider_error_message=error_message,
-        retry_after_seconds=retry_after_seconds(retry_after),
+        retry_after_seconds=retry_after_seconds(exc.response.headers.get("retry-after")),
     )
 
 
-def _stream_error(payload: dict[str, Any], request_id: str | None) -> AiProviderError:
-    error = payload.get("error")
-    if isinstance(error, dict):
-        error_type = _clip_error_text(error.get("type"))
-        error_message = _clip_error_text(error.get("message"))
-    else:
-        error_type = _clip_error_text(payload.get("type"))
-        error_message = _clip_error_text(payload.get("message"))
-    request_id = _clip_error_text(payload.get("request_id")) or request_id
-    if error_type == "request_too_large" or _is_context_window_error(error_message):
-        return AiContextWindowError(
-            "stream error: context window exceeded",
-            provider_request_id=request_id,
-            provider_error_code=error_type,
-            provider_error_type=error_type,
-            provider_error_message=error_message,
-        )
-    retryable = error_type not in {
-        "invalid_request_error",
-        "authentication_error",
-        "permission_error",
-        "not_found_error",
-    }
-    detail = error_message or error_type or "stream error"
-    return AiProviderError(
-        detail,
-        retryable=retryable,
-        provider_request_id=request_id,
-        provider_error_code=error_type,
-        provider_error_type=error_type,
-        provider_error_message=error_message,
-    )
-
-
-def _network_error(
-    exc: httpx.HTTPError,
+def _connection_error(
+    exc: anthropic.APIConnectionError | None,
     *,
     operation: str,
     call_id: str,
     model: str,
     stream: bool,
     started: float,
+    detail: str | None = None,
 ) -> AiProviderError:
-    retryable = isinstance(
-        exc,
-        (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError),
-    )
-    classification = (
-        "timeout" if isinstance(exc, httpx.TimeoutException) else "network_error"
-    )
-    message = _clip_error_text(str(exc))
+    """Map an SDK transport failure, or an expired deadline, to a domain error.
+
+    ``APITimeoutError`` (a subclass of ``APIConnectionError``) and the
+    deadlines this module adds are timeouts; every other
+    ``APIConnectionError`` is a network error. Both are retryable, as the SDK
+    itself treats them. The underlying httpx2 exception name (``ReadTimeout``,
+    ``ConnectError``) is kept as the error type when the SDK chained one.
+    """
+    cause = exc.__cause__ if exc is not None else None
+    if cause is not None:
+        error_name = type(cause).__name__
+        message = _clip_error_text(str(cause)) or _clip_error_text(exc.message if exc else None)
+    elif exc is not None:
+        error_name = type(exc).__name__
+        message = _clip_error_text(exc.message)
+    else:
+        error_name = "TimeoutError"
+        message = _clip_error_text(detail)
+    timeout = exc is None or isinstance(exc, anthropic.APITimeoutError)
+    classification = "timeout" if timeout else "network_error"
     logger.warning(
         "provider request failed provider=anthropic operation=%s call_id=%s "
         "model=%s stream=%s status=network_error duration_ms=%d "
@@ -1619,15 +1476,15 @@ def _network_error(
         model or "-",
         stream,
         _elapsed_ms(started),
-        type(exc).__name__,
+        error_name,
         message or "-",
         classification,
-        retryable,
+        True,
     )
     return AiProviderError(
-        f"network error ({type(exc).__name__}): {message or 'no detail'}",
-        retryable=retryable,
-        provider_error_type=type(exc).__name__,
+        f"network error ({error_name}): {message or 'no detail'}",
+        retryable=True,
+        provider_error_type=error_name,
         provider_error_message=message,
     )
 
@@ -1712,23 +1569,24 @@ def _log_invalid_response(
     call_id: str,
     model: str,
     stream: bool,
-    response: httpx.Response,
+    status_code: int | None,
+    request_id: str | None,
     started: float,
     reason: str,
+    events: int | None = None,
 ) -> None:
     logger.warning(
         "provider response invalid provider=anthropic operation=%s call_id=%s "
-        "model=%s stream=%s status=%d duration_ms=%d request_id=%s "
-        "content_type=%s body_bytes=%d reason=%s",
+        "model=%s stream=%s status=%s duration_ms=%d request_id=%s "
+        "events=%s reason=%s",
         operation,
         call_id,
         model or "-",
         stream,
-        response.status_code,
+        status_code if status_code is not None else "-",
         _elapsed_ms(started),
-        _response_request_id(response) or "-",
-        response.headers.get("content-type", "-"),
-        len(response.content),
+        request_id or "-",
+        events if events is not None else "-",
         reason,
     )
 
