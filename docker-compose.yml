@@ -200,7 +200,7 @@ services:
   embedding:
     build:
       context: ./docker/embedding
-    mem_limit: 512m
+    mem_limit: 1g
     expose:
       - "8000"
     restart: unless-stopped

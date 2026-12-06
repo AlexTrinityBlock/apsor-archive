@@ -120,12 +120,16 @@ backfill fills it. There are three setups, and the first needs nothing from you.
 
 **Default: the built-in small model.** `docker-compose.yml` already runs an
 `embedding` service with
-[blink-multilingual-64M](https://huggingface.co/blink-ai/blink-multilingual-64M)
+[blink-multilingual-64M](https://huggingface.co/minishlab/blink-multilingual-64M)
 (MIT license, 256 dimensions, many languages including Chinese and English).
 It is a static token-embedding model: a text's vector is the mean of its token
-vectors (unknown tokens are skipped), then L2-normalized, the same as model2vec.
-It is served with numpy from float16 weights, uses about 235 MiB of memory
-(capped at 512 MiB), and re-embeds thousands of chunks per second. It answers
+vectors, L2-normalized. The image runs it exactly as the model card shows, with
+the official [model2vec](https://github.com/MinishLab/model2vec) library
+(`StaticModel.from_pretrained`, then `model.encode`) and no PyTorch; its
+dependencies are a hash-pinned uv lock (`docker/embedding/blink/uv.lock`) that
+`make audit` checks. It uses about 550 MiB of memory (about 800 MiB for a
+moment while it loads; capped at 1 GiB) and re-embeds thousands of chunks per
+second. It answers
 only inside the Compose network, publishes no port, needs no key, and needs no
 internet after the image is built. Compose gives the API and the worker
 `APSOR_EMBEDDING_PROVIDER=openai`, `APSOR_EMBEDDING_BASE_URL=http://embedding:8000/v1`,
@@ -203,7 +207,7 @@ What to expect on a 6-core home server:
 
 | | Default (blink) | a8m local model | External API |
 |---|---|---|---|
-| Memory | about 235 MiB, capped at 512 MiB | about 550-750 MB, capped at 1 GB | none extra |
+| Memory | about 550 MiB, capped at 1 GiB | about 550-750 MB, capped at 1 GB | none extra |
 | Dimensions | 256 | 384 | set by the model |
 | Indexing | thousands of chunks per second | about 25 chunks per second | limited by the provider |
 | Cost and privacy | free, nothing leaves your machine | free, nothing leaves your machine | paid, passages go to the provider |

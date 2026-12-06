@@ -247,8 +247,8 @@ Yes. Search is vector first, so every chunk needs an embedding and a search
 without a query vector returns nothing. Compose already runs one for you.
 
 **Default: the built-in small model.** `docker-compose.yml` runs an `embedding`
-service with `blink-multilingual-64M` (MIT license, 256 dimensions, about 235
-MiB of memory). It needs no key, no host port, and no internet after the image
+service with `blink-multilingual-64M` (MIT license, 256 dimensions, run with
+the official model2vec library, about 550 MiB of memory). It needs no key, no host port, and no internet after the image
 build, so `docker compose up -d --build` is enough.
 
 **Stronger local model.** Add the a8m override to `COMPOSE_FILE` in `.env` to

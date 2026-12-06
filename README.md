@@ -126,7 +126,7 @@ AI provider in **Settings**.
 one runs by default; pick one of three options:
 
 - **Default: nothing to do.** A small local model (blink-multilingual-64M, about
-  235 MiB of memory) starts with the stack. No key, no internet after the build,
+  550 MiB of memory) starts with the stack. No key, no internet after the build,
   nothing leaves your machine.
 - **Stronger local model.** In `.env`, set
   `COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml` (at home,
@@ -195,7 +195,7 @@ assigned its own chat model.
 <summary><b>Can search by meaning work without a paid API?</b></summary>
 
 Yes. The default stack already runs a small local embedding model
-(blink-multilingual-64M). It runs on your CPU, uses about 235 MiB of memory,
+(blink-multilingual-64M). It runs on your CPU, uses about 550 MiB of memory,
 needs no key, and sends nothing out. For better recall, add
 `docker-compose.embedding-a8m.yml` to `COMPOSE_FILE` in `.env`. See
 [Choose an embedding model](docs/configuration.md#choose-an-embedding-model).

@@ -108,7 +108,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 
 **选择搜索如何理解“意思”。**搜索需要嵌入模型，而且默认就会运行一个，三选一：
 
-- **默认：什么都不用做。**一个小型本地模型（blink-multilingual-64M，约 235 MiB 内存）
+- **默认：什么都不用做。**一个小型本地模型（blink-multilingual-64M，约 550 MiB 内存）
   会随整套服务启动。不需要密钥，构建完成后不需要网络，数据不会离开你的机器。
 - **更强的本地模型。**在 `.env` 中设置
   `COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml`
@@ -170,7 +170,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 <summary><b>不付费给 API，也能按“意思”搜索吗？</b></summary>
 
 可以。默认的服务已经内置一个小型本地嵌入模型（blink-multilingual-64M）。
-它在你的 CPU 上运行，占用约 235 MiB 内存，不需要密钥，也不会把数据发送出去。
+它在你的 CPU 上运行，占用约 550 MiB 内存，不需要密钥，也不会把数据发送出去。
 想要更好的召回，可在 `.env` 的 `COMPOSE_FILE` 中加入 `docker-compose.embedding-a8m.yml`。详见
 [选择嵌入模型](docs/zh-CN/configuration.md#选择嵌入模型)。
 </details>

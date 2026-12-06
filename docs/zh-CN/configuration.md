@@ -98,10 +98,13 @@
 在 worker 的嵌入补全任务填好之前，无法被搜索到。共有三种设置，第一种不需要你做任何事。
 
 **默认：内置的小型模型。**`docker-compose.yml` 已经运行一个 `embedding` 服务，使用
-[blink-multilingual-64M](https://huggingface.co/blink-ai/blink-multilingual-64M)
+[blink-multilingual-64M](https://huggingface.co/minishlab/blink-multilingual-64M)
 （MIT 许可、256 维，支持中文、英文等多种语言）。它是静态的词元嵌入模型：文本的向量是
-其词元向量的平均值（未知词元会跳过），再做 L2 归一化，与 model2vec 相同。它用 numpy
-以 float16 权重提供服务，占用约 235 MiB 内存（上限 512 MiB），每秒可重新嵌入数千个分块。
+其词元向量的平均值，再做 L2 归一化。镜像完全按照模型卡的写法，用官方
+[model2vec](https://github.com/MinishLab/model2vec) 库运行它（先
+`StaticModel.from_pretrained`，再 `model.encode`），不需要 PyTorch；依赖记录在带哈希值的
+uv lock（`docker/embedding/blink/uv.lock`）中，由 `make audit` 检查。它占用约 550 MiB 内存
+（加载时短暂约 800 MiB；上限 1 GiB），每秒可重新嵌入数千个分块。
 它只在 Compose 网络内响应，不开放任何端口、不需要密钥，镜像构建完成后也不需要联网。
 Compose 会为 API 和 worker 设置 `APSOR_EMBEDDING_PROVIDER=openai`、
 `APSOR_EMBEDDING_BASE_URL=http://embedding:8000/v1`、
@@ -167,7 +170,7 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-external.yml
 
 | | 默认（blink） | a8m 本地模型 | 外部 API |
 |---|---|---|---|
-| 内存 | 约 235 MiB，上限 512 MiB | 约 550–750 MB，上限 1 GB | 无额外占用 |
+| 内存 | 约 550 MiB，上限 1 GiB | 约 550–750 MB，上限 1 GB | 无额外占用 |
 | 维度 | 256 | 384 | 由模型决定 |
 | 建立索引 | 每秒数千个分块 | 每秒约 25 个分块 | 受供应商限制 |
 | 费用与隐私 | 免费，数据不会离开你的机器 | 免费，数据不会离开你的机器 | 付费，段落会发送给供应商 |

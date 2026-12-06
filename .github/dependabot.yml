@@ -1,0 +1,27 @@
+# Dependency and security update pull requests against develop (Gitflow).
+# Python projects are uv projects with hash-pinned locks; `make audit` runs the
+# same pip-audit and bun audit checks locally.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directories:
+      - /backend
+      - /docker/embedding/*
+    target-branch: develop
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: bun
+    directory: /frontend
+    target-branch: develop
+    schedule:
+      interval: weekly
+
+  # Base images pinned by digest: the root Dockerfile and the embedding images.
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /docker/embedding
+    target-branch: develop
+    schedule:
+      interval: weekly

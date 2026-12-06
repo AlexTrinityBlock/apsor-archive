@@ -56,6 +56,12 @@ lint:
 audit:
 	cd backend && uv run pip-audit
 	cd frontend && bun audit
+	# Each local embedding image is a uv project with a hash-pinned lock.
+	for project in docker/embedding/*/; do \
+	  reqs=$$(uv export --project "$$project" --frozen --no-emit-project --quiet) || exit 1; \
+	  printf '%s\n' "$$reqs" \
+	    | uv run --project backend pip-audit --disable-pip --require-hashes -r /dev/stdin || exit 1; \
+	done
 
 up:
 	docker compose up -d --build

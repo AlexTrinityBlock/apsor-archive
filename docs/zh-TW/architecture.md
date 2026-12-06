@@ -144,7 +144,7 @@ Apsor Archive 是為家庭或小型團隊打造的私人記憶之家。你放入
 需要。搜尋以向量優先，因此每個分塊都需要嵌入，沒有查詢向量的搜尋不會回傳任何結果。Compose 已經替你執行了一個。
 
 **預設：內建的小型模型。** `docker-compose.yml` 會執行一個 `embedding` 服務，使用 `blink-multilingual-64M`
-（MIT 授權、256 維、約 235 MiB 記憶體）。它不需要金鑰、不開放主機連接埠，映像檔建置後也不需要網路，
+（MIT 授權、256 維，以官方 model2vec 函式庫執行，約 550 MiB 記憶體）。它不需要金鑰、不開放主機連接埠，映像檔建置後也不需要網路，
 所以執行 `docker compose up -d --build` 就夠了。
 
 **較強的本機模型。** 把 a8m 覆寫檔加入 `.env` 的 `COMPOSE_FILE`，即可換成 `bekko-embedding-v1-a8m`

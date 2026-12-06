@@ -108,7 +108,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 
 **選擇搜尋如何理解「意思」。**搜尋需要嵌入模型，而且預設就會執行一個，三選一：
 
-- **預設：什麼都不用做。**一個小型本機模型（blink-multilingual-64M，約 235 MiB 記憶體）
+- **預設：什麼都不用做。**一個小型本機模型（blink-multilingual-64M，約 550 MiB 記憶體）
   會隨整套服務啟動。不需要金鑰，建置完成後不需要網路，資料不會離開你的機器。
 - **更強的本機模型。**在 `.env` 設定
   `COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml`
@@ -170,7 +170,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 <summary><b>不付費給 API，也能依「意思」搜尋嗎？</b></summary>
 
 可以。預設的服務已經內建一個小型本機嵌入模型（blink-multilingual-64M）。
-它在你的 CPU 上執行，使用約 235 MiB 記憶體，不需要金鑰，也不會把資料送出去。
+它在你的 CPU 上執行，使用約 550 MiB 記憶體，不需要金鑰，也不會把資料送出去。
 想要更好的召回，可在 `.env` 的 `COMPOSE_FILE` 加入 `docker-compose.embedding-a8m.yml`。詳見
 [選擇嵌入模型](docs/zh-TW/configuration.md#選擇嵌入模型)。
 </details>
