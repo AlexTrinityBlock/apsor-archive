@@ -10,26 +10,26 @@
 2. [访问类别](#访问类别)
 3. [结构变更如何进行](#结构变更如何进行)
 4. [1. 身份与设置](#1-身份与设置)
-5. [2. 档案库的文件与文件夹](#2-档案库的文件与文件夹)
+5. [2. 档案馆的文件与文件夹](#2-档案馆的文件与文件夹)
 6. [3. 检索索引](#3-检索索引)
 7. [4. 记忆与摘要](#4-记忆与摘要)
-8. [5. 导入与维护任务](#5-导入与维护任务)
-9. [6. 纸篓、分享与清理](#6-纸篓分享与清理)
-10. [7. 智能体对话](#7-智能体对话)
-11. [8. 智能体工具与集成](#8-智能体工具与集成)
-12. [9. 伙伴与图书管理员](#9-伙伴与图书管理员)
-13. [10. 提供商与全局设置](#10-提供商与全局设置)
+8. [5. 摄取与维护任务](#5-摄取与维护任务)
+9. [6. 纸篓、共享与清理](#6-纸篓共享与清理)
+10. [7. 代理对话](#7-代理对话)
+11. [8. 代理工具与集成](#8-代理工具与集成)
+12. [9. 伙伴与图书馆员](#9-伙伴与图书馆员)
+13. [10. 供应商与全局设置](#10-供应商与全局设置)
 14. [术语表](#术语表)
 
 ## 概览
 
-**数据库里有什么。** PostgreSQL 17 是系统所知一切事物的唯一真实来源：账号、文件与文件夹清单、从文件切出的可搜索文本片段、记忆、智能体（agent）的对话、后台任务状态，以及各项设置。它**不**存放你的原始文件。你上传的 PDF、照片或电子表格，其字节会存放在本机磁盘、私有的 Cloudflare R2 存储桶，或兼容 S3 的存储桶（每个文件由 `file.storage_backend` 决定）。数据库只保存指向这些字节的指针（`file.storage_key`），以及由它们衍生出的所有内容。PostgreSQL 中仅有的二进制数据都很小：文件缩略图（每张最多 32 KiB，存于 `file_thumbnail.data`）与加密后的提供商密钥。Valkey（缓存与进度总线）和 RabbitMQ（可选的 worker 唤醒提示）都是可丢弃的，不保存任何真实数据；请见[系统架构](./architecture.md)。
+**数据库里有什么。** PostgreSQL 17 是系统所知一切事物的唯一真实来源：账号、文件与文件夹清单、从文件切出的可搜索文本片段、记忆、代理（agent）的对话、后台任务状态，以及各项设置。它**不**存放你的原始文件。你上传的 PDF、照片或电子表格，其字节会存放在本机磁盘、私有的 Cloudflare R2 存储桶，或兼容 S3 的存储桶（每个文件由 `file.storage_backend` 决定）。数据库只保存指向这些字节的指针（`file.storage_key`），以及由它们衍生出的所有内容。PostgreSQL 中仅有的二进制数据都很小：文件缩略图（每张最多 32 KiB，存于 `file_thumbnail.data`）与加密后的供应商密钥。Valkey（缓存与进度总线）和 RabbitMQ（可选的 worker 唤醒提示）都是可丢弃的，不保存任何真实数据；请见[系统架构](./architecture.md)。
 
-**每条私有数据行只有一位所有者。** Apsor Archive 是为家庭或小型团队设计，每个人都有私有的档案库。因此几乎每张数据表都有 `user_id` 列，标明该数据行属于哪一个账号。这道界线由 PostgreSQL 本身以行级安全（RLS，下文说明）强制执行，而不只靠应用程序代码。
+**每条私有数据行只有一位所有者。** Apsor Archive 是为家庭或小型团队设计，每个人都有私有的档案馆。因此几乎每张数据表都有 `user_id` 列，标明该数据行属于哪一个账号。这道界线由 PostgreSQL 本身以行级安全（RLS，下文说明）强制执行，而不只靠应用程序代码。
 
-**示例。** 你上传 `/Trips/Italy/itinerary.pdf`（30 页）。原始字节会存放到对象存储的不透明密钥下，例如 `users/<user_id>/files/ab/<32 个十六进制字符>.pdf`。数据库则会得到：
+**示例。** 你上传 `/Trips/Italy/itinerary.pdf`（30 页）。原始字节会存放到对象存储的不透明 key 下，例如 `users/<user_id>/files/ab/<32 个十六进制字符>.pdf`。数据库则会得到：
 
-- 一条 `file` 数据行（版本、路径、大小、哈希与存储密钥），
+- 一条 `file` 数据行（版本、路径、大小、哈希与存储 key），
 - 在 worker 读取并建立索引期间，一条 `file_ingest_job` 数据行，
 - 约 40 条 `chunk` 数据行（可搜索的片段，各自带有向量嵌入），
 - 许多条 `chunk_ngram` 数据行（关键字搜索用的词索引），
@@ -42,15 +42,15 @@
 | # | 分组 | 数据表 |
 |---|------|--------|
 | 1 | 身份与设置 | `app_user`、`user_session`、`user_profile_card`、`frequently_used_prompt`、`librarian_access` |
-| 2 | 档案库的文件与文件夹 | `file`、`folder`、`file_thumbnail` |
+| 2 | 档案馆的文件与文件夹 | `file`、`folder`、`file_thumbnail` |
 | 3 | 检索索引 | `chunk`、`chunk_ngram` |
 | 4 | 记忆与摘要 | `memory`、`memory_summary` |
-| 5 | 导入与维护任务 | `file_ingest_job`、`file_index_rebuild_job` |
-| 6 | 纸篓、分享与清理 | `trash_entry`、`file_share`、`storage_cleanup_run`、`storage_cleanup_notice`、`storage_cleanup_tombstone` |
-| 7 | 智能体对话 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`agent_chat_attachment`、`agent_web_source`、`saved_question` |
-| 8 | 智能体工具与集成 | `mcp_server`、`mcp_server_tool`、`mcp_lan_host` |
-| 9 | 伙伴与图书管理员 | 19 张 `companion*` 数据表 |
-| 10 | 提供商与全局设置 | `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config`、`web_fetch_provider_config`、`provider_error_notice`、`agent_config`、`ingest_config`、`file_index_config`、`system_prompt_section` |
+| 5 | 摄取与维护任务 | `file_ingest_job`、`file_index_rebuild_job` |
+| 6 | 纸篓、共享与清理 | `trash_entry`、`file_share`、`storage_cleanup_run`、`storage_cleanup_notice`、`storage_cleanup_tombstone` |
+| 7 | 代理对话 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`agent_chat_attachment`、`agent_web_source`、`saved_question` |
+| 8 | 代理工具与集成 | `mcp_server`、`mcp_server_tool`、`mcp_lan_host` |
+| 9 | 伙伴与图书馆员 | 19 张 `companion*` 数据表 |
+| 10 | 供应商与全局设置 | `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config`、`web_fetch_provider_config`、`provider_error_notice`、`agent_config`、`ingest_config`、`file_index_config`、`system_prompt_section` |
 
 整体概况，以一张图表示：
 
@@ -65,7 +65,7 @@
             |                                     按 source_kind 多态）
         chunk_ngram
 
- 全局设置（所有人可读，仅 root 可写）：提供商、限制值、
+ 全局设置（所有人可读，仅 root 可写）：供应商、限制值、
  提示词分区、伙伴世界内容、MCP 局域网允许列表。
 ```
 
@@ -77,9 +77,9 @@
 
 | 类别 | 数据表 | 谁能读 | 谁能写 |
 |------|--------|--------|--------|
-| **私有，仅所有者** | 大多数档案库、记忆、任务、智能体、MCP 与伙伴数据表 | 所属账号 | 所属账号 |
+| **私有，仅所有者** | 大多数档案馆、记忆、任务、代理、MCP 与伙伴数据表 | 所属账号 | 所属账号 |
 | **身份认证** | `app_user`、`user_session` | 不受 RLS 管辖（见下文） | 认证服务与 root 的账号管理 |
-| **全局设置** | 提供商数据表、`agent_config`、`ingest_config`、`file_index_config`、`system_prompt_section`、`provider_error_notice`、`mcp_lan_host`，以及伙伴世界数据表 | 每个已登录的请求 | 仅 root |
+| **全局设置** | 供应商数据表、`agent_config`、`ingest_config`、`file_index_config`、`system_prompt_section`、`provider_error_notice`、`mcp_lan_host`，以及伙伴世界数据表 | 每个已登录的请求 | 仅 root |
 | **仅限 root** | `storage_cleanup_run` | 仅 root | 仅 root |
 | **管理员代管的私有数据** | `companion_account_policy`、`companion_user_config`、`companion_admin_story_override` | 所属账号（只读） | root，须在伙伴管理范围内 |
 | **审计** | `companion_admin_access_log` | root，须在伙伴管理范围内 | 仅限由 root 在伙伴管理范围内追加写入 |
@@ -94,31 +94,31 @@
 
 ### 不受 RLS 管辖的身份认证数据表
 
-`app_user` 与 `user_session` 刻意不使用 RLS。登录时必须先查询用户名，再查询 session cookie，此时还没有任何用户上下文，数据库无从知道“是谁在问”。这些数据表保存的是身份而非档案库内容。session 只存储 cookie 令牌的 SHA-256 哈希。接触这些数据表的代码路径很小，位于 auth 模块中。
+`app_user` 与 `user_session` 刻意不使用 RLS。登录时必须先查询用户名，再查询 session cookie，此时还没有任何用户上下文，数据库无从知道“是谁在问”。这些数据表保存的是身份而非档案馆内容。session 只存储 cookie 令牌的 SHA-256 哈希。接触这些数据表的代码路径很小，位于 auth 模块中。
 
 ### 全局设置数据表
 
-整个部署共用的设置（提供商端点、运行时限制、提示词分区、伙伴世界文本）不属于任何账号。每张这类数据表有两条策略：`<table>_read` 让任何请求都能读取，`<table>_root_write` 只让 `app.user_role` 为 `root` 的事务写入。因此普通账号可以读取塑造自己体验的设置，却无法更改。这些数据表中的 API 密钥一律加密存储，绝不以明文返回。
+整个部署共用的设置（供应商端点、运行时限制、提示词分区、伙伴世界文本）不属于任何账号。每张这类数据表有两条策略：`<table>_read` 让任何请求都能读取，`<table>_root_write` 只让 `app.user_role` 为 `root` 的事务写入。因此普通账号可以读取塑造自己体验的设置，却无法更改。这些数据表中的 API 密钥一律加密存储，绝不以明文返回。
 
 ### 仅限 root 的数据表
 
-`storage_cleanup_run` 只有一条 `storage_cleanup_run_root` 策略，所有命令都要求 `app.user_role = 'root'`。它是管理员存储空间清理的审计账本，只存各账号的计数，绝不存文件名、路径或内容。请见[第 6 节](#6-纸篓分享与清理)。
+`storage_cleanup_run` 只有一条 `storage_cleanup_run_root` 策略，所有命令都要求 `app.user_role = 'root'`。它是管理员存储空间清理的审计账本，只存各账号的计数，绝不存文件名、路径或内容。请见[第 6 节](#6-纸篓共享与清理)。
 
 ### 共享的故事记忆数据行（`user_id IS NULL`）
 
-图书管理员有一份所有账号都能读的共享故事。这些数据行放在同样的 `memory`、`chunk` 与 `chunk_ngram` 数据表中，但**没有所有者**：`user_id IS NULL`。检查约束把这两项事实绑在一起（`memory.story_global`：`(subject = 'story') = (user_id IS NULL)`，`chunk` 对 `source_kind = 'story_memory'` 也有相同规则）。额外的策略（`memory_story_read`、`chunk_story_read`、`chunk_ngram_story_read`）让任何已登录账号只能 `SELECT` 无所有者的数据行，而 `*_story_root_write` 只让 root 写入。所有者策略仍覆盖其他一切，所以账号自己的数据行不会变成无所有者，普通账号也永远无法写入故事数据行。
+图书馆员有一份所有账号都能读的共享故事。这些数据行放在同样的 `memory`、`chunk` 与 `chunk_ngram` 数据表中，但**没有所有者**：`user_id IS NULL`。检查约束把这两项事实绑在一起（`memory.story_global`：`(subject = 'story') = (user_id IS NULL)`，`chunk` 对 `source_kind = 'story_memory'` 也有相同规则）。额外的策略（`memory_story_read`、`chunk_story_read`、`chunk_ngram_story_read`）让任何已登录账号只能 `SELECT` 无所有者的数据行，而 `*_story_root_write` 只让 root 写入。所有者策略仍覆盖其他一切，所以账号自己的数据行不会变成无所有者，普通账号也永远无法写入故事数据行。
 
-### 只读文件分享（`file_share` 与接收者范围）
+### 只读文件共享（`file_share` 与接收者范围）
 
-所有者可以把单个文件或单个文件夹子树以只读方式分享给指定账号。这项授权就是一条 `file_share` 数据行。接收者只能通过“与我分享”服务读取被分享的数据行，该服务会在自己的语句期间设置事务设置 `app.share_scope = 'recipient'`（`session.py` 中的 `share_recipient_scope`）。只有此时，两条仅限 `SELECT` 的策略才会生效：`file` 上的 `file_share_read` 与 `folder` 上的 `folder_share_read`。其他数据表都没有分享策略，所以搜索、时间线、智能体、片段、嵌入、记忆与对话都不会暴露其他账号的数据行。`file_share` 本身有所有者策略，并加上 `file_share_recipient_read`，让接收者看得到发给自己的授权。
+所有者可以把单个文件或单个文件夹子树以只读方式共享给指定账号。这项授权就是一条 `file_share` 数据行。接收者只能通过“与我共享”服务读取被共享的数据行，该服务会在自己的语句期间设置事务设置 `app.share_scope = 'recipient'`（`session.py` 中的 `share_recipient_scope`）。只有此时，两条仅限 `SELECT` 的策略才会生效：`file` 上的 `file_share_read` 与 `folder` 上的 `folder_share_read`。其他数据表都没有共享策略，所以搜索、时间线、代理、片段、嵌入、记忆与对话都不会暴露其他账号的数据行。`file_share` 本身有所有者策略，并加上 `file_share_recipient_read`，让接收者看得到发给自己的授权。
 
 ### 伙伴管理范围
 
-root 可以为每个账号配置伙伴功能，这需要接触属于这些账号的数据行。在 `/api/v1/admin/companions` 之下，root 的事务还会带有 `app.admin_scope = 'companion'`（`apply_admin_scope`；除非角色已经是 `root`，否则它会拒绝，因此被代理登录的会话永远无法开启它）。该范围只会开启伙伴数据表上名为 `<table>_companion_admin` 的额外策略：`companion_bond`、`companion_story`、`companion_story_job`、`companion_generated_story`（所有命令）、`companion` 与 `companion_preference`（只读，让 root 能看到自定义伙伴名称），以及管理员代管的数据表。它从不开启任何档案库数据表。root 每一次读取人生故事全文、每一次对单个账号伙伴设置的变更，都会追加记录到 `companion_admin_access_log`，账号的伙伴页面也会明说这件事。
+root 可以为每个账号配置伙伴功能，这需要接触属于这些账号的数据行。在 `/api/v1/admin/companions` 之下，root 的事务还会带有 `app.admin_scope = 'companion'`（`apply_admin_scope`；除非角色已经是 `root`，否则它会拒绝，因此被代理登录的会话永远无法开启它）。该范围只会开启伙伴数据表上名为 `<table>_companion_admin` 的额外策略：`companion_bond`、`companion_story`、`companion_story_job`、`companion_generated_story`（所有命令）、`companion` 与 `companion_preference`（只读，让 root 能看到自定义伙伴名称），以及管理员代管的数据表。它从不开启任何档案馆数据表。root 每一次读取人生故事全文、每一次对单个账号伙伴设置的变更，都会追加记录到 `companion_admin_access_log`，账号的伙伴页面也会明说这件事。
 
 ### 代理登录（impersonation）
 
-root 可以刻意以另一个账号的身份登录以协助排除问题。这是受信任的恢复功能，而不是 RLS 的例外：root 启动一个*有标记*的会话（`user_session.impersonator_user_id` 设为 root 的 id），此后每项授权决定都由**目标账号的角色与 `user_id`** 驱动，因此该会话看到的恰是该账号所见，也无法开启管理范围。回到 root 需要再次输入 root 密码。代理登录对用户是看得见的。root 是整个部署中信任度最高的凭据；RLS 描述的是正常运行时账号之间如何分隔，不应被理解为防范恶意 root 的保护。
+root 可以刻意以另一个账号的身份登录以协助排除问题。这是受信任的恢复功能，而不是 RLS 的例外：root 启动一个*有标记*的会话（`user_session.impersonator_user_id` 设为 root 的 id），此后每项授权决定都由**目标账号的角色与 `user_id`** 驱动，因此该会话看到的恰是该账号所见，也无法开启管理范围。回到 root 需要再次输入 root 密码。代理登录对被登录的账号用户是可见的。root 是整个部署中信任度最高的凭据；RLS 描述的是正常运行时账号之间如何分隔，不应被理解为防范恶意 root 的保护。
 
 ### Worker 会话
 
@@ -149,7 +149,7 @@ app_user 1 ---- * user_session          （cookie 会话，可含代理登录者
 - **重要列：**
   - `username`（唯一，最多 64 字符，不可变）、`display_name`（1 到 80 字符）、`password_hash`、`role`（`root` 或 `user`）。
   - 生命周期：`is_active`、`disabled_at`（有检查约束把两者绑在一起：启用就不能有 `disabled_at`）、`must_change_password`、`password_changed_at`、`created_by_user_id`、`last_login_at`。
-  - `story_locale`（`en`、`zh-TW` 或 `zh-CN`）：此账号所读的图书管理员故事所用语言。
+  - `story_locale`（`en`、`zh-TW` 或 `zh-CN`）：此账号所读的图书馆员故事所用语言。
   - 用量计数：`prompt_tokens`、`completion_tokens`、`total_tokens`、`cached_tokens`、`api_calls`、`agent_turns`、`embedding_characters`、`web_search_calls`、`web_fetch_calls`、`last_agent_activity_at`（皆为非负数）。
   - 各类别配额（`chat`、`embedding`、`web_search`、`web_fetch`）：`*_enabled`、`*_granted`（NULL 表示无限制），以及 `*_used_before_reset`，即上次管理员重置时记下的终身计数，因此当前周期用量为终身计数减去此值。
   - AI 端点槽位：`chat_provider_config_id`（主要）、`aux_provider_config_id`（辅助）、`chat_backup_provider_config_id` 与 `aux_backup_provider_config_id`，另有 `chat_compaction_threshold_tokens`（1,000 到 1,000,000）。账号只存储端点 id，绝不存储模型、推理强度或密钥。辅助槽位为 NULL 时继承主要端点；删除端点会把指名它的槽位设为 NULL（`ON DELETE SET NULL`）。
@@ -166,7 +166,7 @@ app_user 1 ---- * user_session          （cookie 会话，可含代理登录者
 
 ### `user_profile_card`
 
-- **用途：** 简短、有顺序的卡片（“关于我”、“我喜欢的回答方式”），向智能体描述这个账号。整组卡片会在新对话创建时，以 `user_profile` 分区冻结进去。
+- **用途：** 简短、有顺序的卡片（“关于我”、“我喜欢的回答方式”），向代理描述这个账号。整组卡片会在新对话创建时，以 `user_profile` 分区冻结进去。
 - **访问：** 仅所有者。
 - **列：** `title`（1 到 120 字符）、`content`（1 到 2000）、`sort_order`（非负数）。
 - **关联：** `user_id` 引用 `app_user`（`CASCADE`）。
@@ -179,15 +179,15 @@ app_user 1 ---- * user_session          （cookie 会话，可含代理登录者
 
 ### `librarian_access`
 
-- **用途：** 账号针对图书管理员改动档案库时“先问我”的开关。
+- **用途：** 账号针对图书馆员改动档案馆时“先问我”的开关。
 - **访问：** 仅所有者；root 没有跨账号视图。
-- **列：** `user_id`（主键，所以每个账号至多一行）、`ask_before_write`、`ask_before_move`、`ask_before_trash`（默认皆为 false）。没有这一行表示所有开关都关闭。开关只决定图书管理员是先问人还是自动执行；无论哪一种，图书管理员都能做这三种变更。
+- **列：** `user_id`（主键，所以每个账号至多一行）、`ask_before_write`、`ask_before_move`、`ask_before_trash`（默认皆为 false）。没有这一行表示所有开关都关闭。开关只决定图书馆员是先问人还是自动执行；无论哪一种，图书馆员都能做这三种变更。
 
 ---
 
-## 2. 档案库的文件与文件夹
+## 2. 档案馆的文件与文件夹
 
-*档案库：有哪些文件、放在哪里、字节在哪里。*
+*档案馆：有哪些文件、放在哪里、字节在哪里。*
 
 ```text
 folder（树状，parent_id）         file（每个版本一行）
@@ -199,11 +199,11 @@ folder（树状，parent_id）         file（每个版本一行）
 
 ### `file`
 
-- **用途：** 档案库中每个已存储**版本**一行。
-- **访问：** 仅所有者，另有给分享接收者的只读 `file_share_read` 策略（在接收者范围下，仅限当前且未删除的被分享数据行）。
+- **用途：** 档案馆中每个已存储**版本**一行。
+- **访问：** 仅所有者，另有给共享接收者的只读 `file_share_read` 策略（在接收者范围下，仅限当前且未删除的被共享数据行）。
 - **重要列：**
   - 身份与位置：`raw_file_path`（可见路径）、`file_name`、`extension`、`mime_type`、`size_bytes`、`content_hash`（SHA-256 十六进制）。
-  - 字节：`storage_key` 与 `storage_backend`（`local`、`r2` 或 `s3`）。密钥是不透明的（`users/<user_id>/files/<2 个十六进制>/<32 个十六进制><扩展名>`，由 `FileService.new_storage_key` 生成），所以移动或重命名文件只会改变 `raw_file_path`，不会动到字节。检查约束要求 `storage_key` 与 `storage_backend` 必须同时设置或同时为 NULL。
+  - 字节：`storage_key` 与 `storage_backend`（`local`、`r2` 或 `s3`）。该 key 是不透明的（`users/<user_id>/files/<2 个十六进制>/<32 个十六进制><扩展名>`，由 `FileService.new_storage_key` 生成），所以移动或重命名文件只会改变 `raw_file_path`，不会动到字节。检查约束要求 `storage_key` 与 `storage_backend` 必须同时设置或同时为 NULL。
   - 版本管理：`version`（至少 1）、`supersedes_file_id`（前一版本）、`is_current`、`deleted_at`（软删除）、`trash_entry_id`。
   - 衍生内容：`ai_summary`、`ai_tags`、`document_type`、`extraction_method`、`total_chunks`。
   - 索引状态：`chunk_profile`（当前片段所用的切分形状，例如 `tokens:256:32:c1+e1`；与全局 `file_index_config` 不同的值表示索引已过期，直到所有者重建）、`page_index_version`（NULL 表示片段早于页码功能）、`staging_token`（worker 尚未发布的版本等待期间设置；用来隔离重试与过期的 worker）。
@@ -214,7 +214,7 @@ folder（树状，parent_id）         file（每个版本一行）
 ### `folder`
 
 - **用途：** 明确的文件夹记录，让空文件夹、文件夹身份与文件夹移动不必依赖文件存在。文件叶节点不存在这里；它们的位置是 `file.raw_file_path`。
-- **访问：** 仅所有者，另有给文件夹分享接收者的 `folder_share_read`。
+- **访问：** 仅所有者，另有给文件夹共享接收者的 `folder_share_read`。
 - **列：** `parent_id`、`path`、`name`、`depth`（至少 1）。
 - **不变式：** `(user_id, path)` 唯一。父链接是复合的 `(parent_id, user_id)`，删除时级联删除。
 
@@ -245,11 +245,11 @@ agent_entry（对话历史）---+     无所有者数据行（user_id NULL）= �
 - **用途：** 所有可搜索内容的单一多态数据表。来源细节留在来源自己的数据表，并以 `(source_kind, source_id)` 连接。
 - **访问：** 仅所有者；无所有者的 `story_memory` 数据行可由每个已登录账号读取，仅 root 可写。
 - **重要列：**
-  - `source_kind`：`file`、`memory`、`summary`、`history`（过去的对话消息；`source_id` 是不可变的 `agent_entry` id，内容是一个 256 字符窗口）、`agent_memory` 或 `story_memory`。档案库搜索会列出自己的类型并过滤所有者，所以智能体自己的数据池不会泄漏到档案库结果中。
+  - `source_kind`：`file`、`memory`、`summary`、`history`（过去的对话消息；`source_id` 是不可变的 `agent_entry` id，内容是一个 256 字符窗口）、`agent_memory` 或 `story_memory`。档案馆搜索会列出自己的类型并过滤所有者，所以代理自己的数据池不会泄漏到档案馆结果中。
   - `chunk_index`（至少 1）、`content`（绝不改写）、`context`（仅限文件片段：模型撰写的简短说明，把这个片段放进其文档语境；嵌入与 n-gram 由 context 加 content 构建）、`char_count`、`token_count`（BM25 文档长度）。
   - `char_start` 与 `char_end`：片段覆盖的文件规范化文本的半开区间，用于逐字读取。在记录范围功能之前写入的片段两者皆为 NULL；回填作业（`chunk_range_backfill`）会补上。
   - `page_start` 与 `page_end`：从 1 起算的页码范围（PDF 页、幻灯片或 DOCX 页），或两者皆为 NULL。
-  - `embedding`（pgvector `vector`，float32，未指定维度，因为更换提供商可能留下多种大小的数据行）、`embedding_half`（由 `trg_chunk_embedding_halfvec` 触发器维护的 `halfvec` 副本，只用于筛出候选；每个入围的数据行都会在 `embedding` 上精确打分；应用程序从不写入）、`embedding_model`、`embedding_failures`（仅计单个片段的失败；低于重试上限而 embedding 为 NULL 的仍视为待处理）。
+  - `embedding`（pgvector `vector`，float32，未指定维度，因为更换供应商可能留下多种大小的数据行）、`embedding_half`（由 `trg_chunk_embedding_halfvec` 触发器维护的 `halfvec` 副本，只用于筛出候选；每个入围的数据行都会在 `embedding` 上精确打分；应用程序从不写入）、`embedding_model`、`embedding_failures`（仅计单个片段的失败；低于重试上限而 embedding 为 NULL 的仍视为待处理）。
   - `is_current`（旧版本的片段为非当前）、`rebuild_job_id`（仅在文件索引重建暂存此数据行期间设置）。
 - **不变式：** 在当前的数据行中，`(user_id, source_kind, source_id, chunk_index)` 唯一；`context` 只能出现在文件片段；`(source_kind = 'story_memory') = (user_id IS NULL)`；重建暂存的数据行必须是非当前的文件片段。刻意不使用近似（ANN）向量索引；召回是精确的。
 - **关联：** `rebuild_job_id`（连同 `user_id`）指向 `file_index_rebuild_job`（`CASCADE`）；是 `chunk_ngram` 的父表。
@@ -265,7 +265,7 @@ agent_entry（对话历史）---+     无所有者数据行（user_id NULL）= �
 
 ## 4. 记忆与摘要
 
-*人（以及图书管理员）所记得的事，按时间线排列。*
+*人（以及图书馆员）所记得的事，按时间线排列。*
 
 **记忆（memory）** 是关于发生过或重要之事的简短笔记，带有时间。记忆不会被悄悄覆盖：修改会创建一条新记忆来*取代*旧的，旧的被标为弃用但仍保留。
 
@@ -278,8 +278,8 @@ memory_summary --source_memory_ids[]--> memory ... --> chunk (source_kind = summ
 
 ### `memory`
 
-- **用途：** 唯一的记忆数据表。`subject` 指出数据行是谁的记忆：`user`（本人的档案库记忆）、`agent`（账号自己的智能体记忆，私有，由该账号的所有图书管理员与普通助手共用），以及 `story`（图书管理员的中央故事：带有 `locale` 的全局数据行，由该故事语言的每个账号读取，仅 root 可写）。
-- **访问：** `user` 与 `agent` 数据行仅所有者。`story` 数据行无所有者（`user_id IS NULL`）：每个已登录账号可读（`memory_story_read`），仅 root 可写（`memory_story_root_write`）。用户与智能体永远无法更改故事记忆。
+- **用途：** 唯一的记忆数据表。`subject` 指出数据行是谁的记忆：`user`（本人的档案馆记忆）、`agent`（账号自己的代理记忆，私有，由该账号的所有图书馆员与普通助手共用），以及 `story`（图书馆员的中央故事：带有 `locale` 的全局数据行，由该故事语言的每个账号读取，仅 root 可写）。
+- **访问：** `user` 与 `agent` 数据行仅所有者。`story` 数据行无所有者（`user_id IS NULL`）：每个已登录账号可读（`memory_story_read`），仅 root 可写（`memory_story_root_write`）。用户与代理永远无法更改故事记忆。
 - **列：** `title`（1 到 120）、`content`、`memory_time`（事情发生的时间）、`source`（`manual`、`ai` 或 `import`）、`status`（`active` 或 `deprecated`）、`supersedes_ids`（数组）、`superseded_by_id`、`deprecated_at`、`deprecated_reason`（最多 500 字符）、`subject`、`locale`（仅故事数据行）、`deleted_at`（软删除）。
 - **不变式：** 弃用的数据行需要后继者或 `deprecated_at`（`deprecated_has_provenance`）；`locale` 恰好在故事数据行设置；故事数据行没有所有者；每个 `(locale, title)` 只能有一条有效的故事记忆。被弃用记忆只有它的搜索片段会变成非当前，数据行与文本都保留，因此整条链仍可读取。
 - **关联：** `(superseded_by_id, user_id)` 指向 `memory`（`SET NULL (superseded_by_id)`）；其文本以 `memory`、`agent_memory` 或 `story_memory` 的 `source_kind` 索引在 `chunk` 中。
@@ -293,29 +293,29 @@ memory_summary --source_memory_ids[]--> memory ... --> chunk (source_kind = summ
 
 ---
 
-## 5. 导入与维护任务
+## 5. 摄取与维护任务
 
 *持久、可重新启动的后台任务，让崩溃永远不会丢失上传。*
 
-一条任务数据行同时是队列条目、进度账本与崩溃恢复记录。RabbitMQ 可能提醒 worker 醒来，但这些数据表才是唯一的账本。大型内容绝不存放在其中：上传的字节留在对象存储，重新导入任务则指向既有文件。
+一条任务数据行同时是队列条目、进度账本与崩溃恢复记录。RabbitMQ 可能提醒 worker 醒来，但这些数据表才是唯一的账本。大型内容绝不存放在其中：上传的字节留在对象存储，重新摄取任务则指向既有文件。
 
 ```text
 file_ingest_job --file_id--> file（暂存／已发布版本）
-              \--source_file_id--> file（重新导入的来源）
+              \--source_file_id--> file（重新摄取的来源）
 file_index_rebuild_job <--rebuild_job_id-- chunk（暂存片段，非当前）
 ```
 
 ### `file_ingest_job`
 
-- **用途：** 针对一个路径的一次持久导入尝试：解析、切分、嵌入、摘要、发布。
+- **用途：** 针对一个路径的一次持久摄取尝试：解析、切分、嵌入、摘要、发布。
 - **访问：** 仅所有者。
 - **重要列：**
-  - `source_kind`：`upload`、`text`（由智能体或 API 直接写入的文本）或 `reingest`（重新提取既有文件）；`reingest_mode`（`vision` 或 `pages`，仅限重新导入任务；NULL 视为 `vision`）。
-  - `path`、`file_name`、`mime_type`、`size_bytes`、`storage_key` 与 `storage_backend`（重新导入时皆为 NULL）、`occurred_at`。
+  - `source_kind`：`upload`、`text`（由代理或 API 直接写入的文本）或 `reingest`（重新提取既有文件）；`reingest_mode`（`vision` 或 `pages`，仅限重新摄取任务；NULL 视为 `vision`）。
+  - `path`、`file_name`、`mime_type`、`size_bytes`、`storage_key` 与 `storage_backend`（重新摄取时皆为 NULL）、`occurred_at`。
   - `status`：`queued`、`parsing`、`chunking`、`embedding`、`summarizing`、`ready` 或 `failed`；`stage`（显示在进度条旁的句子）、`progress_pct`（0 到 100）、`stage_done`/`stage_total`/`stage_unit`、`chunks_total`、`chunks_embedded`、有长度限制的 `error_code`/`error_detail`。
   - `attempts`（每次被认领就加一，所以重试次数有上限）、`started_at`、`finished_at`。
-  - 隔离机制：`attempt_token`（每次认领生成的新值；运行中尝试的每一次写入都必须仍带有它，因此失去租约的 worker 无法更改任务或其文件）、`base_file_id` 与 `base_known`（任务排入队列时该路径的当前文件；只有它仍然成立时，任务才会发布）、`chunk_profile`（排入队列时记下的切分形状）、`target_file_id`（文本任务预留的文件 id，让智能体在 worker 创建数据行之前就能读取新文件）。
-- **不变式：** 每个 `(user_id, path)` 只能有**一个进行中的任务**（针对五种进行中状态的部分唯一索引）；每个来源文件至多一个进行中的重新导入；重新导入任务必须有来源文件且没有存储密钥。
+  - 隔离机制：`attempt_token`（每次认领生成的新值；运行中尝试的每一次写入都必须仍带有它，因此失去租约的 worker 无法更改任务或其文件）、`base_file_id` 与 `base_known`（任务排入队列时该路径的当前文件；只有它仍然成立时，任务才会发布）、`chunk_profile`（排入队列时记下的切分形状）、`target_file_id`（文本任务预留的文件 id，让代理在 worker 创建数据行之前就能读取新文件）。
+- **不变式：** 每个 `(user_id, path)` 只能有**一个进行中的任务**（针对五种进行中状态的部分唯一索引）；每个来源文件至多一个进行中的重新摄取；重新摄取任务必须有来源文件且没有存储 key。
 - **关联：** `(file_id, user_id)` 指向 `file`（`CASCADE`）；`(source_file_id, user_id)` 指向 `file`（`RESTRICT`）。只有当任务发布时，文件与其片段才成为当前版本。
 
 ### `file_index_rebuild_job`
@@ -328,11 +328,11 @@ file_index_rebuild_job <--rebuild_job_id-- chunk（暂存片段，非当前）
 
 ---
 
-## 6. 纸篓、分享与清理
+## 6. 纸篓、共享与清理
 
-*安全的删除、只读分享，以及管理员的存储空间整理。*
+*安全的删除、只读共享，以及管理员的存储空间整理。*
 
-从档案库删除是**软删除**：文件保留字节、片段与历史，并进入纸篓（`trash_entry`），因此可以恢复。管理员之后可以清空纸篓或修剪旧版本，但只能通过严格受限、并会留下通知的流程。
+从档案馆删除是**软删除**：文件保留字节、片段与历史，并进入纸篓（`trash_entry`），因此可以还原。管理员之后可以清空纸篓或修剪旧版本，但只能通过严格受限、并会留下通知的流程。
 
 ```text
 file.trash_entry_id --> trash_entry
@@ -344,15 +344,15 @@ storage_cleanup_run（仅 root）--run_id--> storage_cleanup_notice, storage_cle
 
 - **用途：** 纸篓中的一个条目：被删除的文件，或被删除的文件夹连同其中所有内容。同一路径删除两次会产生两个条目。
 - **访问：** 仅所有者。
-- **列：** `kind`（`file` 或 `folder`）、`name`、`original_path`、`parent_path`、`folder_paths`（仅文件夹条目：根目录之下的每个子文件夹，包括空的，让恢复时能重建）、`file_count`、`folder_count`、`size_bytes`（条目当前仍包含的量；从文件夹条目恢复单个文件会使这些值减少）、`deleted_by`（`user` 或 `agent`）、`conversation_id`（由其智能体移动的对话，仅限智能体删除）、`deleted_at`。
-- **关联：** 条目内的文件通过 `file.trash_entry_id` 指回；`(conversation_id, user_id)` 指向 `agent_conversation`（`SET NULL`，由迁移添加，让知识模型不必依赖智能体切片）。
+- **列：** `kind`（`file` 或 `folder`）、`name`、`original_path`、`parent_path`、`folder_paths`（仅文件夹条目：根目录之下的每个子文件夹，包括空的，让还原时能重建）、`file_count`、`folder_count`、`size_bytes`（条目当前仍包含的量；从文件夹条目还原单个文件会使这些值减少）、`deleted_by`（`user` 或 `agent`）、`conversation_id`（由其代理移动的对话，仅限代理删除）、`deleted_at`。
+- **关联：** 条目内的文件通过 `file.trash_entry_id` 指回；`(conversation_id, user_id)` 指向 `agent_conversation`（`SET NULL`，由迁移添加，让知识模型不必依赖代理切片）。
 
 ### `file_share`
 
 - **用途：** 所有者把单个文件或单个文件夹子树，以只读方式授权给另一个账号。
-- **访问：** 所有者管理（`file_share_owner`）；接收者可读取发给自己的数据行（`file_share_recipient_read`）。接收者读取被分享的文件与文件夹本身，仅能通过上述接收者范围。
-- **列：** `user_id`（所有者）、`recipient_user_id`、`item_kind`（`file` 或 `folder`）、`file_id` 或 `folder_id`（恰好是与类型相符的那一个）、`folder_path`（镜像被分享文件夹的路径，由 `trg_folder_share_path` 触发器保持最新，让文件夹策略不必读取 `folder` 本身）、`permission`（唯一值为 `read`）。文件分享会通过 `trg_file_share_version` 触发器跟随该文件到最新版本。
-- **不变式：** 账号不能分享给自己；每个所有者、条目与接收者的组合唯一。
+- **访问：** 所有者管理（`file_share_owner`）；接收者可读取发给自己的数据行（`file_share_recipient_read`）。接收者读取被共享的文件与文件夹本身，仅能通过上述接收者范围。
+- **列：** `user_id`（所有者）、`recipient_user_id`、`item_kind`（`file` 或 `folder`）、`file_id` 或 `folder_id`（恰好是与类型相符的那一个）、`folder_path`（镜像被共享文件夹的路径，由 `trg_folder_share_path` 触发器保持最新，让文件夹策略不必读取 `folder` 本身）、`permission`（唯一值为 `read`）。文件共享会通过 `trg_file_share_version` 触发器跟随该文件到最新版本。
+- **不变式：** 账号不能共享给自己；每个所有者、条目与接收者的组合唯一。
 - **关联：** `(file_id, user_id)` 指向 `file`，`(folder_id, user_id)` 指向 `folder`（`CASCADE`）；`recipient_user_id` 指向 `app_user`。
 
 ### `storage_cleanup_run`
@@ -365,7 +365,7 @@ storage_cleanup_run（仅 root）--run_id--> storage_cleanup_notice, storage_cle
 
 ### `storage_cleanup_notice`
 
-- **用途：** 告诉账号管理员的清理从它的档案库移除了什么（“管理员于某日清除了 N 个条目”）。
+- **用途：** 告诉账号管理员的清理从它的档案馆移除了什么（“管理员于某日清除了 N 个条目”）。
 - **访问：** 仅所有者。
 - **列：** `run_id`、`action`、`items`、`files`、`bytes`、`dismissed_at`。
 - **不变式：** 每次运行与每个账号一条通知，与每个清除批次在同一个事务中累计；`(run_id, user_id)` 唯一。
@@ -380,9 +380,9 @@ storage_cleanup_run（仅 root）--run_id--> storage_cleanup_notice, storage_cle
 
 ---
 
-## 7. 智能体对话
+## 7. 代理对话
 
-*常驻智能体的逐字记录、运行，以及它等待的审批。*
+*常驻代理的逐字记录、运行，以及它等待的批准。*
 
 对话是**仅追加的日志**：条目从不被编辑。更正是一条指回被更正条目的新条目。这让历史可审计，也让模型的上下文保持稳定（关于 KV cache，请见[系统架构](./architecture.md)）。*运行（run）* 是一次用户消息的提交，以及回答它的模型工作。它与请求分开存储，所以关闭浏览器标签页或进程重启后运行仍然存在。
 
@@ -406,7 +406,7 @@ agent_conversation 1 --- * agent_entry（不可变日志）
 
 - **用途：** 一条不可变的逐字记录事件。
 - **访问：** 仅所有者。
-- **列：** `conversation_id`、`kind`（`pi.user`、`pi.assistant`、`pi.tool-result`、`pi.page-context`、`pi.system`、`pi.reset`、`pi.compaction`、`pi.full-summary`、`pi.compaction-request`、`ui.notice` 之一）、`model`（JSON：提供商所见的原样内容；消息类型必填）、`data`（给界面与诊断用的 JSON，绝不发给提供商）、`head_entry_id` 与 `edits`（更正如何指向被更正之处）、`by_run_id`，以及 `commit_seq`（来自 `agent_commit_seq` 序列；同一事务写入的条目共用一个值）。页面快照是同一份日志中的 `pi.page-context` 条目，不是独立数据表。
+- **列：** `conversation_id`、`kind`（`pi.user`、`pi.assistant`、`pi.tool-result`、`pi.page-context`、`pi.system`、`pi.reset`、`pi.compaction`、`pi.full-summary`、`pi.compaction-request`、`ui.notice` 之一）、`model`（JSON：供应商所见的原样内容；消息类型必填）、`data`（给界面与诊断用的 JSON，绝不发给供应商）、`head_entry_id` 与 `edits`（更正如何指向被更正之处）、`by_run_id`，以及 `commit_seq`（来自 `agent_commit_seq` 序列；同一事务写入的条目共用一个值）。页面快照是同一份日志中的 `pi.page-context` 条目，不是独立数据表。
 - **不变式：** `pi.tool-result` 必须带有 `tool_call_id`。
 - **关联：** 复合 `(conversation_id, user_id)` 指向 `agent_conversation`（`CASCADE`）；`by_run_id` 指向 `agent_run`（`SET NULL`）。`source_kind = 'history'` 的 `chunk` 数据行为其文本建立索引。
 
@@ -423,7 +423,7 @@ agent_conversation 1 --- * agent_entry（不可变日志）
 - **用途：** 需要确认的工具调用所对应的持久人工决定（例如账号要求“先问我”时的写入）。运行会等待；批准或拒绝后才继续。
 - **访问：** 仅所有者。
 - **列：** `conversation_id`、`run_id`、`tool_call_id`、`tool_name`、`status`（`pending`、`approved`、`rejected` 或 `expired`）、`arguments`（已验证的 JSON）、`preview`（可安全显示）、`resume_state`（继续同一个运行所需的循环快照）、`resolved_by_entry_id`、`requested_at`、`resolved_at`。
-- **不变式：** 每个 `(run_id, tool_call_id)` 至多一条待决审批。逐字记录保持仅追加：助手的工具调用已存储，真正的工具结果只在审批被处理时才追加。
+- **不变式：** 每个 `(run_id, tool_call_id)` 至多一条待决批准。逐字记录保持仅追加：助手的工具调用已存储，真正的工具结果只在批准被处理时才追加。
 
 ### `agent_chat_attachment`
 
@@ -434,7 +434,7 @@ agent_conversation 1 --- * agent_entry（不可变日志）
 
 ### `agent_web_source`
 
-- **用途：** 为智能体看过的每个公开网页分配简短而稳定的编号，让 `[web:w3]` 这样的引用在整场对话中都指向同一个网页。
+- **用途：** 为代理看过的每个公开网页分配简短而稳定的编号，让 `[web:w3]` 这样的引用在整场对话中都指向同一个网页。
 - **访问：** 仅所有者。
 - **列：** `conversation_id`、`ref_no`（`wN` 中的 N，按首次出现顺序分配，相同 URL 重复使用）、`url`（1 到 2048 字符）、`title`。
 - **不变式：** `(user_id, conversation_id, url)` 唯一，且 `(user_id, conversation_id, ref_no)` 唯一。
@@ -448,9 +448,9 @@ agent_conversation 1 --- * agent_entry（不可变日志）
 
 ---
 
-## 8. 智能体工具与集成
+## 8. 代理工具与集成
 
-*账号为其智能体连接的远程工具服务器（MCP）。*
+*账号为其代理连接的远程工具服务器（MCP）。*
 
 **MCP**（Model Context Protocol，模型上下文协议）是让助手调用外部服务器上工具的标准方式。每个账号可以连接自己选择的远程 Streamable HTTP MCP 服务器。系统绝不安装或运行 MCP 软件包，也绝不启动本地命令。
 
@@ -462,13 +462,13 @@ mcp_server 1 --- * mcp_server_tool        mcp_lan_host（全局允许列表）
 ### `mcp_server`
 
 - **用途：** 账号连接的一个远程 MCP 服务器，连同其凭据。
-- **访问：** 仅所有者。凭据加密存储，绝不共用，也绝不用于档案库自己的模型调用。
-- **列：** `slug`（`^[a-z0-9_-]{1,32}$`，每个账号唯一）、`display_name`、`url`、`transport`（仅 `streamable_http`）、`auth_kind`（`none`、`bearer`、`api_key_header`、`custom`）、`headers_encrypted`（整份标头映射，以提供商密钥加密器加密）、`header_names` 与 `key_hint`（唯一会被返回的部分）、`enabled`、`ask_before_changes`、`protocol_era`（`modern` 或 `legacy`）与 `protocol_version`、`server_info`、`instructions`（服务器对自己的说明；显示给所有者，绝不发给模型）、最近一次测试结果（`last_tested_at`、`last_test_status`、`last_error_code`）、`tools_refreshed_at`、`ttl_seconds`。
+- **访问：** 仅所有者。凭据加密存储，绝不共用，也绝不用于档案馆自己的模型调用。
+- **列：** `slug`（`^[a-z0-9_-]{1,32}$`，每个账号唯一）、`display_name`、`url`、`transport`（仅 `streamable_http`）、`auth_kind`（`none`、`bearer`、`api_key_header`、`custom`）、`headers_encrypted`（整份请求头映射，以供应商密钥加密器加密）、`header_names` 与 `key_hint`（唯一会被返回的部分）、`enabled`、`ask_before_changes`、`protocol_era`（`modern` 或 `legacy`）与 `protocol_version`、`server_info`、`instructions`（服务器对自己的说明；显示给所有者，绝不发给模型）、最近一次测试结果（`last_tested_at`、`last_test_status`、`last_error_code`）、`tools_refreshed_at`、`ttl_seconds`。
 - **关联：** 是 `mcp_server_tool` 的父表。
 
 ### `mcp_server_tool`
 
-- **用途：** 服务器列出的一个工具，连同账号的审批与权限。
+- **用途：** 服务器列出的一个工具，连同账号的批准与权限。
 - **访问：** 仅所有者。
 - **列：** `server_id`、`name`、`title`、`description`、`input_schema`、`output_schema`、`annotations`、`position`、`definition_hash`（最近看到的规范化定义的 SHA-256）、`approved_hash`（账号所批准的那个）、`permission`（`allow`、`ask` 或 `off`）、`state`（`active` 或 `pending`）。
 - **不变式：** `(server_id, name)` 唯一。新出现或哈希改变的工具为 `pending`：模型看不到它，`mcp_call` 也会拒绝它，直到账号再次批准，所以服务器无法悄悄改变工具的行为。
@@ -482,11 +482,11 @@ mcp_server 1 --- * mcp_server_tool        mcp_lan_host（全局允许列表）
 
 ---
 
-## 9. 伙伴与图书管理员
+## 9. 伙伴与图书馆员
 
-*会动的图书管理员、他们的个性，以及他们讲的故事。*
+*会动的图书馆员、他们的个性，以及他们讲的故事。*
 
-**伙伴（companion）** 是显示在聊天旁的角色。预设伙伴（图书管理员）随产品提供；账号也可以创建自定义伙伴。每个伙伴都有人设，并能回想共享世界故事的片段。root 可以全局配置这项功能，也可以针对单个账号配置。这是最大的一组（19 张数据表），因此分成四个部分。
+**伙伴（companion）** 是显示在聊天旁的角色。预设伙伴（图书馆员）随产品提供；账号也可以创建自定义伙伴。每个伙伴都有人设，并能回想共享世界故事的片段。root 可以全局配置这项功能，也可以针对单个账号配置。这是最大的一组（19 张数据表），因此分成四个部分。
 
 ```text
 全局内容（root 可写）：
@@ -581,11 +581,11 @@ root 为每个账号代管（账号仅能读取）：
 
 ### 9d. 全局伙伴世界内容
 
-这些数据表保存图书管理员世界的现行版本。随产品附带、位于 `backend/app/module/companion/lore/` 的文件是种子数据；root 可以编辑现行数据行，适用“所有人可读、root 可写”的策略。种子数据行会记录 `seed_hash`（随产品附带的文本）、`upstream_seed_hash`（在 root 已编辑该数据行时，等待审阅的较新随附文本）、`admin_modified` 与 `updated_by_user_id`。
+这些数据表保存图书馆员世界的现行版本。随产品附带、位于 `backend/app/module/companion/lore/` 的文件是种子数据；root 可以编辑现行数据行，适用“所有人可读、root 可写”的策略。种子数据行会记录 `seed_hash`（随产品附带的文本）、`upstream_seed_hash`（在 root 已编辑该数据行时，等待审阅的较新随附文本）、`admin_modified` 与 `updated_by_user_id`。
 
 #### `companion_preset`
 
-- **用途：** 预设图书管理员：`id`（字符串键）、`position`、`enabled` 与 `is_global_default`。
+- **用途：** 预设图书馆员：`id`（字符串键）、`position`、`enabled` 与 `is_global_default`。
 
 #### `companion_preset_text`
 
@@ -614,7 +614,7 @@ root 为每个账号代管（账号仅能读取）：
 
 ---
 
-## 10. 提供商与全局设置
+## 10. 供应商与全局设置
 
 *部署可以调用哪些 AI 服务，以及共用的运行时限制。*
 
@@ -628,25 +628,25 @@ agent_config, ingest_config, file_index_config, system_prompt_section：设置
 provider_error_notice：运维中断记录
 ```
 
-### 四张提供商数据表
+### 四张供应商数据表
 
-`chat_provider_config`、`embedding_provider_config`、`web_search_provider_config` 与 `web_fetch_provider_config` 每行存储一个已保存的提供商。
+`chat_provider_config`、`embedding_provider_config`、`web_search_provider_config` 与 `web_fetch_provider_config` 每行存储一个已保存的供应商。
 
 - **共用列：** `provider`、`label`（最多 80 字符）、`model`、`base_url`、`api_key_ciphertext`（密钥，加密存储，绝不以明文返回）、`api_key_hint`（简短而安全的提示）、`dimension`、`is_active`、`priority`（0 以上）。
 - **允许的 `provider` 值：** 聊天：`anthropic`、`deepseek`、`openai-compatible`、`none`；嵌入：`hashing`、`openai`、`openai-compatible`、`none`；网络搜索与网页抓取：`tavily`、`exa`、`deepseek`、`none`。`web_search` 与 `web_fetch` 各自保有独立的凭据。
 - **有序的链，每个位置一行：** 对 `priority`、条件为 `is_active` 的部分唯一索引，保证同一能力中两个启用的数据行永不占用同一位置。`is_active` 的意思是“在这条链中”；priority 0 是主要，其余为备份；未启用的数据行保留已保存的配置但永不被调用。没有独立的“enabled”标志或指向启用项的指针数据表。
 - **各能力的规则：** 嵌入的 `model` 必填，`dimension` 为 16 到 4096；网络数据行没有 `model` 与 `dimension`；聊天数据行必须有 `model`，没有 `dimension`。
-- **聊天数据行就是“AI 端点”。** 聊天数据行另外存储 `max_output_tokens`（256 到 131,072，NULL 表示部署默认值）、`supports_vision`（NULL 表示自动）、`reasoning_effort`（NULL 表示省略该字段；在 `deepseek` 端点上会关闭思考）、`model_version`（自由文本备注，绝不发给提供商）与 `verified_at`（最近一次通过的连接测试；每次保存都会用该数据行自己的模型、强度与密钥运行 16 token 的测试）。聊天数据行必须有非空白的 `label`。账号通过 `app_user` 的四个槽位指向聊天数据行；模型与强度一律来自端点，因此编辑端点会改变所有指派到它的账号。唯一的备份是槽位明确指定的备份数据行。
+- **聊天数据行就是“AI 端点”。** 聊天数据行另外存储 `max_output_tokens`（256 到 131,072，NULL 表示部署默认值）、`supports_vision`（NULL 表示自动）、`reasoning_effort`（NULL 表示省略该字段；在 `deepseek` 端点上会关闭思考）、`model_version`（自由文本备注，绝不发给供应商）与 `verified_at`（最近一次通过的连接测试；每次保存都会用该数据行自己的模型、强度与密钥运行 16 token 的测试）。聊天数据行必须有非空白的 `label`。账号通过 `app_user` 的四个槽位指向聊天数据行；模型与强度一律来自端点，因此编辑端点会改变所有指派到它的账号。唯一的备份是槽位明确指定的备份数据行。
 
 ### `provider_error_notice`
 
-- **用途：** 整条提供商链失败的去重记录，显示给 root 于账号页面。
+- **用途：** 整条供应商链失败的去重记录，显示给 root 于账号页面。
 - **列：** `capability`（`chat`、`embedding`、`web_search`、`web_fetch`）、`operation`、`error_code`、`status_code`、`detail`（已脱敏）、`attempts`（依次尝试的 JSON 列表）、`count`、`first_seen_at`、`last_seen_at`、`resolved_at`、`resolved_by_user_id`。
 
 ### `agent_config`
 
-- **用途：** 智能体运行时限制的单例（`id = 1`）。它不含模型、上下文窗口或输出上限；这些来自模型目录或端点数据行。
-- **列：** `compaction_threshold_tokens`（1,000 到 1,000,000）、`compaction_trigger_percent`（50 到 95；达到阈值的这个比例时，会要求智能体撰写自己的交接笔记）、`compaction_budget_chars`、`compaction_last_user_percent`、`compaction_display_summary_chars`、`max_parallel_tools`（1 到 24）、`max_page_context_chars`、`chat_attachment_staged_ttl_hours`、`chat_attachment_cleanup_interval_seconds`、绘图限制（`max_plot_points`、`max_plot_bytes`、`max_plot_nodes`），以及开关 `model_escalation_enabled`、`auto_compaction_enabled`、`parallel_tools_enabled` 与 `save_memory_requires_approval`。
+- **用途：** 代理运行时限制的单例（`id = 1`）。它不含模型、上下文窗口或输出上限；这些来自模型目录或端点数据行。
+- **列：** `compaction_threshold_tokens`（1,000 到 1,000,000）、`compaction_trigger_percent`（50 到 95；达到阈值的这个比例时，会要求代理撰写自己的交接笔记）、`compaction_budget_chars`、`compaction_last_user_percent`、`compaction_display_summary_chars`、`max_parallel_tools`（1 到 24）、`max_page_context_chars`、`chat_attachment_staged_ttl_hours`、`chat_attachment_cleanup_interval_seconds`、绘图限制（`max_plot_points`、`max_plot_bytes`、`max_plot_nodes`），以及开关 `model_escalation_enabled`、`auto_compaction_enabled`、`parallel_tools_enabled` 与 `save_memory_requires_approval`。
 
 ### `ingest_config`
 
@@ -673,4 +673,4 @@ provider_error_notice：运维中断记录
 - **MCP：** Model Context Protocol，让助手调用外部服务器上工具的标准。
 - **RLS（行级安全）：** 过滤查询可看到或修改哪些数据行的 PostgreSQL 功能。
 - **软删除：** 把数据行标记为已删除（`deleted_at`）而不是移除它。
-- **故事记忆：** 图书管理员共享故事中，全局、无所有者的 `memory` 数据行。
+- **故事记忆：** 图书馆员共享故事中，全局、无所有者的 `memory` 数据行。
