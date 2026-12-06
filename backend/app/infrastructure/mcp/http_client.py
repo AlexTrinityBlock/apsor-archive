@@ -109,7 +109,7 @@ _NOT_MCP_MESSAGES = ("Unexpected content type", "server answered a request with 
 _SESSION_TERMINATED = "Session terminated"
 # The SDK's CONNECTION_CLOSED messages for an event stream that dropped before
 # the reply (as opposed to one it could not parse).
-_STREAM_DROPPED = ("SSE stream ended", "SSE stream ended and reconnection")
+_STREAM_DROPPED = ("SSE stream ended",)
 # A session-close reply is never used; it only has to be drained.
 _CLOSE_BODY_BYTES = 65_536
 _STREAM_CLOSED = (anyio.ClosedResourceError, anyio.BrokenResourceError, anyio.EndOfStream)
@@ -505,8 +505,11 @@ class McpHttpClient:
                         outcome.append(await action(client, guard))
                     except Exception as exc:
                         failure.append((_domain_error(exc, guard), exc))
-                    # Closing the session (the SDK's DELETE) gets a fresh short
-                    # bound in both cases, never what is left of the call's.
+                    # When the action returned or raised, closing the session
+                    # (the SDK's DELETE) gets a fresh short bound, never what is
+                    # left of the call's. When the call's deadline cancelled
+                    # the action, this line is not reached; close is then
+                    # bounded by the guarded transport's own timeout.
                     loop = asyncio.get_running_loop()
                     deadline.reschedule(loop.time() + CONNECT_TIMEOUT_SECONDS)
         except Exception as exc:
