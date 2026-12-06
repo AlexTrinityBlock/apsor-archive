@@ -21,6 +21,7 @@ from referencing.exceptions import Unresolvable
 from app.module.mcp.domain.tool_domain import (
     SCHEMA_MAX_BYTES,
     _argument_validator,
+    _schema_problem,
     argument_errors,
     canonical_json,
 )
@@ -252,6 +253,8 @@ def test_arguments_with_an_array_over_a_hundred_items_are_left_to_the_server() -
 def _assert_fast(schema: dict[str, Any], arguments: dict[str, Any]) -> list[str]:
     assert len(canonical_json(schema).encode()) <= SCHEMA_MAX_BYTES
     assert len(canonical_json(arguments)) <= 32_000
+    # Time a schema's first check: the meta-schema verdict is cached after it.
+    _schema_problem.cache_clear()
     # Freeze what earlier tests left on the heap, so that a full garbage
     # collection over the whole test process is not timed as the check's work.
     gc.collect()
@@ -262,7 +265,9 @@ def _assert_fast(schema: dict[str, Any], arguments: dict[str, Any]) -> list[str]
         elapsed = time.perf_counter() - started
     finally:
         gc.unfreeze()
-    assert elapsed < 0.5
+    # The slowest shapes measured take about 0.15 s on a quiet machine; the
+    # limit leaves room for a loaded test host.
+    assert elapsed < 0.3
     return errors
 
 
@@ -302,11 +307,11 @@ def test_ref_fan_out_is_bounded() -> None:
     assert _assert_fast(schema, {"x": 1}) == []
 
 
-def _fan_out(leaf: dict[str, Any], levels: int) -> dict[str, Any]:
-    """A schema whose ``x`` reaches ``leaf`` along 2^levels ``anyOf`` paths."""
+def _fan_out(leaf: dict[str, Any], levels: int, combinator: str = "anyOf") -> dict[str, Any]:
+    """A schema whose ``x`` reaches ``leaf`` along 2^levels combinator paths."""
     definitions: dict[str, Any] = {f"d{levels}": leaf}
     for index in range(levels):
-        definitions[f"d{index}"] = {"anyOf": [{"$ref": f"#/$defs/d{index + 1}"}] * 2}
+        definitions[f"d{index}"] = {combinator: [{"$ref": f"#/$defs/d{index + 1}"}] * 2}
     return {"$defs": definitions, "type": "object", "properties": {"x": {"$ref": "#/$defs/d0"}}}
 
 
@@ -355,17 +360,62 @@ def test_unique_items_over_large_items_is_charged_by_size() -> None:
     assert _assert_fast(_fan_out({"uniqueItems": True}, 10), {"x": items}) == []
 
 
+_NAMES = 440
+
+
+@pytest.mark.parametrize(
+    ("leaf", "value"),
+    [
+        ({"properties": {f"k{i}": {} for i in range(_NAMES)}}, {f"k{i}": 0 for i in range(_NAMES)}),
+        (
+            {"properties": {f"k{i}": True for i in range(_NAMES)}},
+            {f"k{i}": 0 for i in range(_NAMES)},
+        ),
+        ({"allOf": [{}] * _NAMES}, 1),
+        ({"prefixItems": [{}] * _NAMES}, [0] * 100),
+        (
+            {"dependentSchemas": {f"k{i}": {} for i in range(_NAMES)}},
+            {f"k{i}": 0 for i in range(_NAMES)},
+        ),
+    ],
+    ids=["properties", "properties-true", "allOf", "prefixItems", "dependentSchemas"],
+)
+def test_subschemas_without_keywords_are_charged(leaf: dict[str, Any], value: object) -> None:
+    # Took 3.4-3.8 s: an empty ``{}`` has no keyword of its own to charge.
+    assert _assert_fast(_fan_out(leaf, 12, "allOf"), {"x": value}) == []
+
+
+def test_a_schema_with_too_many_subschemas_is_not_checked() -> None:
+    # The meta-schema check alone took a second and is not metered.
+    schema = {"type": "object", "allOf": [{}] * 5_000, "required": ["x"]}
+
+    assert _assert_fast(schema, {}) == []
+
+
+def test_the_meta_schema_check_runs_once_per_schema() -> None:
+    _schema_problem.cache_clear()
+    schema = {"type": "object", "properties": {"x": {"type": "integer"}}}
+
+    argument_errors(schema, {"x": "one"})
+    assert argument_errors(dict(schema), {"x": "two"}) == ["arguments.x: expected integer"]
+
+    info = _schema_problem.cache_info()
+    assert (info.misses, info.hits) == (1, 1)
+
+
 def test_skipping_the_check_logs_only_counts(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO, logger="app.module.mcp.domain.tool_domain")
     secret = "do-not-log-this"
 
     argument_errors(_fan_out({"type": "string"}, 22), {"x": 1, secret: secret})
     argument_errors({"type": "object"}, {secret: [secret] * 101})
+    argument_errors({"type": "object", "allOf": [{}] * 600}, {secret: secret})
 
     lines = [record.getMessage() for record in caplog.records]
     assert lines == [
         "mcp argument check skipped: reason=work_budget budget=5000 arguments=2",
         "mcp argument check skipped: reason=long_array item_limit=100 arguments=1",
+        "mcp argument check skipped: reason=schema_size subschemas=601 subschema_limit=500",
     ]
 
 

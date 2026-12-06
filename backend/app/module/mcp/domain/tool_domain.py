@@ -14,15 +14,11 @@ import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, lru_cache
 from itertools import islice
 from typing import Any, Literal, cast
 
 from jsonschema import Draft202012Validator
-
-# jsonschema's own JSON equality (``1`` is not ``true``), the one its ``enum``
-# and ``const`` use; it has no public name.
-from jsonschema._utils import equal as json_equal
 from jsonschema.exceptions import SchemaError, ValidationError
 from jsonschema.protocols import Validator
 from jsonschema.validators import extend, validator_for
@@ -244,6 +240,11 @@ _MAX_SCANNED_ERRORS = 200
 # arguments go to the server unchecked.
 _WORK_BUDGET = 5_000
 _CHEAP_COMPARISONS_PER_UNIT = 16
+# ``check_schema`` costs about 0.2 ms per subschema (an object or a boolean)
+# and is not metered, so a schema with more than this many is not checked at
+# all (about 0.1 s at the limit). Verdicts are cached for this many schemas.
+_MAX_SUBSCHEMAS = 500
+_CHECKED_SCHEMAS = 256
 _KEY_CHARS = 64
 _UNRESOLVABLE_REF = (
     "arguments: the tool's input schema refers to a definition outside the schema, "
@@ -273,16 +274,20 @@ _TOO_DEEP = "arguments: nested too deeply to check"
 #   format), which matches nothing and so cannot backtrack.
 # * Work is metered (``_WorkBudget``). Every keyword evaluated and every error
 #   it yields charge a shared budget, sized by the JSON values involved:
-#   ``enum`` and ``const`` by the schema value they compare, ``uniqueItems`` by
-#   its item count (at most ``_MAX_ITEMS``) times the array, and a new error by
-#   the value it is about, since jsonschema renders that value into its message.
-#   At most ``_MAX_ERRORS`` messages are phrased.
-#   ``$ref`` fan-out (two references to a definition that again holds two
-#   references, and so on) would otherwise grow exponentially in time and in
-#   collected errors. Arguments with a longer array are not checked.
-# * ``required``, ``enum``, and ``const`` are rewritten so that their errors
-#   quote neither the arguments nor the schema value; ``required`` names only
-#   the one property its error is about.
+#   ``enum`` and ``const`` by the schema value they compare, any other keyword
+#   by the subschemas or names its value lists, ``uniqueItems`` by its item
+#   count (at most ``_MAX_ITEMS``) times the array, and a new error by the
+#   value it is about, since jsonschema renders that value into its message.
+#   At most ``_MAX_ERRORS`` messages are phrased. ``$ref`` fan-out (two
+#   references to a definition that again holds two references, and so on)
+#   would otherwise grow exponentially in time and in collected errors.
+#   Arguments with a longer array are not checked.
+# * The schema itself is checked against its meta-schema (``check_schema``)
+#   only when it holds at most ``_MAX_SUBSCHEMAS`` objects and booleans, and
+#   the verdict is cached per canonical schema, so an approved schema is
+#   checked once.
+# * ``required`` is rewritten so that each error carries only the one missing
+#   name, which the detail names without parsing jsonschema's ``repr`` text.
 
 
 class _WorkBudgetExceeded(Exception):
@@ -330,6 +335,10 @@ class _WorkBudget:
         if keyword in ("enum", "const"):
             # Equality never visits more of the arguments than the value holds.
             units += self.size_units(value)
+        elif isinstance(value, (list, dict)):
+            # One per subschema or name the keyword may visit, even an empty
+            # ``{}`` that has no keyword of its own to charge.
+            units += len(value)
         if keyword == "uniqueItems" and isinstance(instance, list):
             # Each item may be compared with every other one: half the item
             # count times one pass over the whole array.
@@ -360,24 +369,6 @@ def _required(
     for name in value:
         if name not in cast("dict[str, Any]", instance):
             yield ValidationError(str(name))
-
-
-def _enum(
-    validator: Validator, value: object, instance: object, schema: Mapping[str, Any]
-) -> Iterator[ValidationError]:
-    """jsonschema's ``enum`` with JSON equality, without quoting either side."""
-    del validator, schema
-    if isinstance(value, list) and not any(json_equal(each, instance) for each in value):
-        yield ValidationError("not one of the allowed values")
-
-
-def _const(
-    validator: Validator, value: object, instance: object, schema: Mapping[str, Any]
-) -> Iterator[ValidationError]:
-    """jsonschema's ``const`` with JSON equality, without quoting either side."""
-    del validator, schema
-    if not json_equal(instance, value):
-        yield ValidationError("not the expected value")
 
 
 def _not_enforced(
@@ -449,8 +440,6 @@ def _bounded(validator_class: type[Validator]) -> type[Validator]:
             "unevaluatedProperties": _not_enforced,
             "additionalProperties": _additional_properties,
             "propertyNames": _property_names,
-            "enum": _enum,
-            "const": _const,
         }
     )
     if "required" in keywords:  # Draft 3 spells it inside ``properties``.
@@ -475,11 +464,46 @@ def _argument_validator(schema: Mapping[str, Any]) -> Validator:
     resolves only inside the schema document (and the bundled meta-schemas); a
     remote reference raises ``Unresolvable`` instead of being downloaded.
     Without an explicit registry, jsonschema would fall back to fetching the
-    URL. No ``format_checker`` is given, so ``format`` is not asserted.
+    URL. No ``format_checker`` is given, so ``format`` is not asserted. The
+    schema is checked against its meta-schema separately, by
+    ``_schema_problem``.
     """
     dialect = validator_for(schema, default=Draft202012Validator)
-    dialect.check_schema(schema)
     return _bounded(dialect)(schema, registry=Registry())
+
+
+def _subschema_count(value: object) -> int:
+    """How many JSON objects and booleans (possible subschemas) ``value`` holds."""
+    count = 0
+    pending = [value]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, dict):
+            count += 1
+            pending.extend(current.values())
+        elif isinstance(current, list):
+            pending.extend(current)
+        elif isinstance(current, bool):
+            count += 1
+    return count
+
+
+@lru_cache(maxsize=_CHECKED_SCHEMAS)
+def _schema_problem(canonical_schema: str) -> str | None:
+    """Check a schema against its dialect's meta-schema, once per process.
+
+    Keyed by the canonical JSON, so an approved schema pays ``check_schema``
+    on its first call only. Returns the detail for an unusable schema, or
+    ``None``.
+    """
+    schema = json.loads(canonical_schema)
+    try:
+        validator_for(schema, default=Draft202012Validator).check_schema(schema)
+    except SchemaError:
+        return _INVALID_SCHEMA
+    except RecursionError:
+        return _TOO_DEEP
+    return None
 
 
 def _has_long_array(value: object) -> bool:
@@ -583,10 +607,10 @@ def argument_errors(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> 
     judged beside ``patternProperties``. A type mismatch hides the other
     problems of the same value, as before, and the report is bounded by
     ``_MAX_ERRORS`` and ``_MAX_DEPTH``. Arguments with an array over
-    ``_MAX_ITEMS`` entries, or whose check would exceed ``_WORK_BUDGET``, are
-    returned unchecked (no errors) for the server to judge. A schema that is
-    not valid JSON Schema, or that refers outside itself, fails the call
-    closed.
+    ``_MAX_ITEMS`` entries, a schema with more than ``_MAX_SUBSCHEMAS``
+    subschemas, or a check that would exceed ``_WORK_BUDGET`` are returned
+    unchecked (no errors) for the server to judge. A schema that is not valid
+    JSON Schema, or that refers outside itself, fails the call closed.
     """
     instance = dict(arguments)
     if _has_long_array(instance):
@@ -596,6 +620,17 @@ def argument_errors(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> 
             len(instance),
         )
         return []
+    subschemas = _subschema_count(schema)
+    if subschemas > _MAX_SUBSCHEMAS:
+        logger.info(
+            "mcp argument check skipped: reason=schema_size subschemas=%d subschema_limit=%d",
+            subschemas,
+            _MAX_SUBSCHEMAS,
+        )
+        return []
+    problem = _schema_problem(canonical_json(schema))
+    if problem is not None:
+        return [problem]
     token = _work_budget.set(_WorkBudget(remaining=_WORK_BUDGET, sizes={}))
     try:
         validator = _argument_validator(dict(schema))
@@ -609,8 +644,6 @@ def argument_errors(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> 
         return []
     except Unresolvable:
         return [_UNRESOLVABLE_REF]
-    except SchemaError:
-        return [_INVALID_SCHEMA]
     except RecursionError:
         return [_TOO_DEEP]
     finally:

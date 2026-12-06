@@ -138,16 +138,20 @@
   when the schema has no `patternProperties`; beside them it is not judged,
   because the patterns that decide which keys they admit never run. The check
   itself is bounded too: arguments holding an array of more than 100 items are
-  not checked, and a check that would spend more than a fixed work budget is
-  abandoned. The budget charges every keyword evaluated and every error found,
-  plus the size of the values `enum` and `const` compare, of the arrays
-  `uniqueItems` compares, and of the values an error is about; at most eight
-  problems are phrased, each naming one property. The slowest schema and
-  arguments we found within the size limits take at most about a tenth of a
-  second and a few megabytes. Skipped arguments go to the server unchecked,
-  the server still judges its own arguments, and the skip is logged with
-  counts only. The check runs after the database transaction that loaded the
-  tool has closed.
+  not checked, a schema with more than 500 subschemas (objects or booleans)
+  is not checked, and a check that would spend more than a fixed work budget
+  is abandoned. The budget charges every keyword evaluated, every subschema
+  or name a keyword lists, and every error found, plus the size of the
+  values `enum` and `const` compare, of the arrays `uniqueItems` compares,
+  and of the values an error is about; at most eight problems are phrased,
+  each naming one property. The schema's own validity check against its
+  meta-schema runs once per schema and process, and its verdict is cached.
+  The slowest schemas and arguments we found within the size limits take
+  about 0.15 s and a few megabytes on a schema's first check, most of it the
+  meta-schema check, and about 0.05 s once that verdict is cached. Skipped
+  arguments go to the server unchecked, the server still judges its own
+  arguments, and the skip is logged with counts only. The check runs after
+  the database transaction that loaded the tool has closed.
   Results are wrapped as untrusted third-party data, binary content is
   dropped, links are never fetched, and server instructions never reach the
   model. A call to any tool the owner did not set to Allow waits for approval
