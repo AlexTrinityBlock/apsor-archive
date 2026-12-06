@@ -79,7 +79,7 @@ file / memory / summary / chat message
         |
         |  at question time
         v
-   query embedding --> exact cosine recall of 128 candidates per kind
+   query embedding --> exact dot-product recall of 256 candidates per kind
                            |
                            +--> in-memory BM25 over those candidates --> RRF
 
@@ -147,7 +147,7 @@ whitespace is free.
 
 | Preset | Unit | Size / overlap | File passages per search (`file_search_top_k`) |
 |---|---|---|---|
-| `precise` (default) | estimated tokens | 256 / 32 | 30 |
+| `precise` (default) | estimated tokens | 256 / 32 | 16 |
 | `balanced` | estimated tokens | 256 / 32 | 8 |
 | `legacy` | characters | 4,000 / 500 | 8 |
 | `custom` | tokens 64 to 2,048, or characters 1,000 to 20,000 | overlap 0 to half the size | 1 to 30 |
@@ -156,9 +156,9 @@ whitespace is free.
 passages a search returns, so switching between them never needs a rebuild.
 
 Two more root settings in the same row, `memory_search_top_k` and
-`summary_search_top_k` (1 to 30, default 30 each), set how many memories and
+`summary_search_top_k` (1 to 30, default 16 each), set how many memories and
 summaries a search returns. They belong to no preset: switching presets keeps
-them, and "reset" restores 30.
+them, and "reset" restores 16.
 
 **Profile key and versions.** Every file version records the shape its chunks
 were built with in `file.chunk_profile`, for example `chars:4000:500:c1` or
@@ -353,8 +353,8 @@ five times its own length in input tokens. This trade-off is intentional.
 ## Embeddings
 
 **What this is.** An embedding is the meaning of a passage as a vector. Two
-passages with similar meaning have a high cosine similarity (the angle between
-their vectors is small).
+passages with similar meaning score high against each other (the angle between
+their vectors is small; for unit vectors the dot product is the cosine).
 
 **An embedding model is required.** Search recalls by meaning first, so a
 deployment needs a working embedder. Choose one of these ways:
@@ -392,11 +392,12 @@ component to fp16 once (`to_unit_half` in
 `backend/app/module/knowledge/domain/vector_recall_domain.py`). The
 `UnitHalfVector` column type applies this on every write, so a high-precision
 embedding API needs no configuration, and queries are prepared the same way.
-Cosine ignores length, so normalizing changes no score; components lie in
+Cosine ignores length, so normalizing changes no score, and the dot product of
+two unit vectors equals their cosine; components lie in
 [-1, 1], far below the fp16 limit, so overflow is impossible. A zero vector stays
 zero and never scores, and non-finite input is rejected. Each vector costs about
 2 bytes per dimension (256 dimensions is about 0.5 KB, 1536 about 3 KB). In
-tests the fp16 cosine differs from the float64 cosine by under 1e-3; on a copy of
+tests the fp16 score differs from the float64 cosine by under 1e-3; on a copy of
 a real archive (20,474 chunks, 384 dimensions) the largest score change was
 0.000046 and the chunk table shrank from 68 MB to 36 MB, so only near-ties can
 swap order. This replaced an earlier float32 column with a trigger-maintained
@@ -458,16 +459,16 @@ orders.
 flowchart LR
   Q[query] --> E[query embedding]
   Q --> T[terms: CJK bigrams, Latin words]
-  E --> V[exact cosine recall: top 128 candidates per kind]
+  E --> V[exact dot-product recall: top 256 candidates per kind]
   V --> B[in-memory BM25 over the candidates]
   T --> B
   V --> R[reciprocal-rank fusion]
   B --> R
   R --> S[per-kind selection]
   S --> H[hydrate file / memory / summary]
-  E --> HV[history lane: top 128 windows]
+  E --> HV[history lane: top 256 windows]
   T --> HV
-  HV --> HR[BM25 + RRF, top 15]
+  HV --> HR[BM25 + RRF, top 16]
 ```
 
 `SearchService`
@@ -478,7 +479,7 @@ flowchart LR
    limits.
    Any file, memory, summary, or folder change bumps the version, and so does an
    embedding backfill that makes pending chunks searchable, so an old result can
-   never be served after a change. Namespace `search_v4`; the TTL is
+   never be served after a change. Namespace `search_v5`; the TTL is
    `cache_ttl_seconds` (default 120). A cached payload that no longer validates
    counts as a miss.
 2. **Terms.** The query is normalized like indexed text and cut into unique CJK
@@ -486,18 +487,18 @@ flowchart LR
 3. **Query vector.** The query is embedded once, for both lanes. If there is no
    vector (no embedder, a spent embedding allowance, or a provider failure),
    search returns nothing; there is no keyword-only fallback.
-4. **Vector recall.** An exact cosine scan takes, for each source kind (file,
-   memory, summary) separately, the top `search_candidate_limit` (default 128)
+4. **Vector recall.** An exact scan by dot product (equal to cosine on unit vectors) takes, for each source kind (file,
+   memory, summary) separately, the top `search_candidate_limit` (default 256)
    current chunks of the owner. Every kind is its own pool, so one kind cannot
    crowd another out. There is no similarity floor and no score threshold
-   anywhere in retrieval: each pool ranks, then takes the top. A weak cosine match that contains the query words
+   anywhere in retrieval: each pool ranks, then takes the top. A weak vector match that contains the query words
    can still be rescued by BM25. Pending chunks (`embedding IS NULL`) are not in
    the scan. Details below.
 5. **In-memory BM25.** Only the candidates are scored lexically, on the text of
    `context + content` for file chunks and `content` for the others. The
    statistics come from the candidate set itself: the number of documents `N`,
    the average length, and each term's document frequency are counted over the
-   128 candidates of that pool, with `k1 = 1.2` and `b = 0.75`. A query such as `ford march`
+   256 candidates of that pool, with `k1 = 1.2` and `b = 0.75`. A query such as `ford march`
    naturally favours candidates with both terms. If no candidate matches and the
    query has CJK terms, a second pass retries with single characters (the
    unigram fallback).
@@ -506,15 +507,15 @@ flowchart LR
    each chunk gets `1 / (60 + rank)` from each order it appears in and the parts
    are added. A candidate with no text match keeps only its vector part, and one
    found by both beats one found by only one. Fusion uses ranks, not raw scores,
-   because BM25 and cosine scores are on different scales.
+   because BM25 and vector scores are on different scales.
 7. **Per-kind selection.** From each pool's fused order, the best N chunks are
    kept, so a short summary cannot be crowded out by many file chunks. N is the root-configured
    `file_search_top_k`, `memory_search_top_k`, or `summary_search_top_k` (1 to
-   30 each, default 30); an explicit `result_number` from 1 to 30 (the agent
+   30 each, default 16); an explicit `result_number` from 1 to 30 (the agent
    may pass one) replaces all three. Each kind can return up to its full N; it
    returns fewer only when that kind has fewer chunks. Every search returns up to N results even when nothing is truly relevant;
    there is no "nothing found" cutoff, and the outcome no longer depends on an
-   embedding model's cosine baseline.
+   embedding model's similarity baseline.
 8. **Deduplicate and hydrate.** Chunks are de-duplicated by id and joined with
    their file, memory, or summary row. Each result's `matched_by` is
    `["vector"]` when only the meaning recall found it and `["text", "vector"]`
@@ -535,9 +536,12 @@ Everything happens in one SQL statement
 
 1. Scan the owner's matching rows in `id` order, at most
    `APSOR_SEARCH_VECTOR_SCAN_LIMIT` (default 20,000).
-2. Score each as `1 - (embedding <=> query)` on the fp16 unit vectors, skipping
-   rows of another dimension and NaN (zero-vector) scores. No minimum similarity
-   is applied.
+2. Score each as `-(embedding <#> query)`, the pgvector dot product, on the fp16
+   unit vectors, skipping rows of another dimension. Because every stored and
+   query vector is an L2-unit vector, the dot product equals the cosine up to fp16
+   rounding (about 1e-3) and skips computing norms (about 45% faster on a full
+   exact scan, with an identical top-256 set). A zero vector scores 0 rather than
+   NaN; there are none in practice. No minimum similarity is applied.
 3. Rank by score, then by `id`.
 
 This is an exact scan of the stored fp16 vectors; there is no shortlist and no
@@ -555,13 +559,13 @@ session.
 
 Conversation history does not compete with archive passages. For the same query:
 
-1. Cosine recall takes the top `HISTORY_VECTOR_RECALL_LIMIT = 128` history
+1. Vector recall takes the top `HISTORY_VECTOR_RECALL_LIMIT = 256` history
    windows (same exact scan, restricted to `source_kind = 'history'`).
-2. BM25 scores those windows in memory, with statistics taken from the 128
+2. BM25 scores those windows in memory, with statistics taken from the 256
    recalled windows.
 3. RRF fuses the two orders (constant 60) and keeps the top
-   `HISTORY_RESULT_LIMIT = 15`. There is no similarity or text-length gate, so
-   an unrelated query still returns up to 15 windows.
+   `HISTORY_RESULT_LIMIT = 16`. There is no similarity or text-length gate, so
+   an unrelated query still returns up to 16 windows.
 4. With no query vector, the lane returns nothing, like the archive lane.
 
 History results are returned alongside the archive results (`history_results`)
@@ -601,6 +605,12 @@ made no difference for blink (-0.1), because its vector order adds little. In
 practice the first result is about as good, but blink misses somewhat more
 related items when an answer needs several documents. Choose a8m or an external
 API when that matters.
+
+A later judged run (200 real queries, graded by gpt-5.4-mini) raised every recall
+pool from 128 to 256 candidates: file nDCG improved by +1.1, +1.3, and +2.9 at top
+8, 16, and 32, history by +0.5, +0.8, and +1.7, and memories were unchanged. That
+run also set the default of 16 results per kind. The tables above were measured
+at 128 candidates.
 
 Pure vector order without the BM25 rerank was clearly worse (5.7 to 15 points
 lower), which is why the in-memory BM25 stays. The trade-off is that a passage
@@ -660,7 +670,7 @@ citation stays `[file:id#chunk]`.
 - **Chunk**: one overlapping passage of text with its own embedding.
 - **Overlap**: the tail of one chunk repeated at the start of the next.
 - **Embedding / vector**: a list of numbers representing meaning; compared by
-  cosine similarity.
+  dot product (equal to cosine similarity for unit vectors).
 - **BM25**: a keyword scoring formula that favours rare matching terms and
   normalizes for passage length; here it is computed in memory over the recalled
   candidates only.

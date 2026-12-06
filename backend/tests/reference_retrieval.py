@@ -1,8 +1,9 @@
 """Reference retrieval queries, kept as a test oracle.
 
 ``ReferenceChunkRepository`` overrides the vector lane of the production
-repository with a reference implementation written in plain SQL: pgvector
-``<=>`` on the fp16 ``chunk.embedding`` over every scanned row. Search
+repository with a reference implementation written in plain SQL: the pgvector
+dot product ``-(embedding <#> query)`` on the fp16 ``chunk.embedding`` over
+every scanned row. Search
 equivalence tests compare the production path against it on the same
 database.
 """
@@ -44,11 +45,11 @@ class ReferenceChunkRepository(ChunkRepository):
             text(
                 "SELECT id, source_kind, score FROM ("
                 " SELECT id, source_kind, CASE WHEN vector_dims(embedding) = :dimension"
-                " THEN 1 - (embedding <=> CAST(:query AS halfvec)) END AS score"
+                " THEN -(embedding <#> CAST(:query AS halfvec)) END AS score"
                 " FROM (SELECT id, source_kind, embedding FROM chunk"
                 f" WHERE user_id = :user_id AND embedding IS NOT NULL {kind_filter}"
                 f" {current_filter} ORDER BY id LIMIT :scan_limit) AS scan"
-                ") AS scored WHERE score IS NOT NULL AND score <> 'NaN'::float8"
+                ") AS scored WHERE score IS NOT NULL"
                 " ORDER BY score DESC, id LIMIT :limit"
             ),
             {

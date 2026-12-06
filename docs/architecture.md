@@ -102,7 +102,7 @@ See [Storage](./storage.md), [Background work](./background-work.md), and
 | Storage | PostgreSQL 17 with pgvector (fp16 `halfvec` embeddings, no approximate index) and `pg_trgm` for path fuzzy search; original bytes in RustFS (default), Cloudflare R2, any S3-compatible bucket, or local disk |
 | Cache | Valkey / Redis-compatible, with a memory fallback |
 | Queue hint | RabbitMQ (`apsor.ingest`), optional |
-| Retrieval | Exact pgvector cosine recall (a local embedding model or an OpenAI-compatible embedding API), in-memory BM25 over CJK bigrams and Latin words, RRF |
+| Retrieval | Exact pgvector dot-product recall (a local embedding model or an OpenAI-compatible embedding API), in-memory BM25 over CJK bigrams and Latin words, RRF |
 | AI | DeepSeek `deepseek-flash`, Anthropic Claude, or any OpenAI-compatible chat endpoint |
 | Frontend | React 19, TypeScript, Vite, React Router, React Query, Orval |
 | Deploy | Docker Compose with Caddy and Cloudflare Tunnel, or home-network mode on port 8080 |
@@ -206,8 +206,8 @@ and model output are never translated.
 ## Retrieval in brief
 
 Search is vector first and finds passages in three steps. The query is embedded
-once, and an exact cosine scan inside PostgreSQL (pgvector, no approximate
-index) recalls, for each source kind, the 128 closest current passages. **BM25** keyword scoring (BM25
+once, and an exact dot-product scan inside PostgreSQL (pgvector, no approximate
+index) recalls, for each source kind, the 256 closest current passages. **BM25** keyword scoring (BM25
 ranks passages by how well their words match the query) is then computed in
 memory over only those passages of each kind, on CJK bigrams and Latin words; no keyword
 index is stored in the database. Finally, **reciprocal rank fusion** (RRF)

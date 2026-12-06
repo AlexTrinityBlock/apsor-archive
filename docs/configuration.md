@@ -112,7 +112,7 @@ resolve all:
 ### Choose an embedding model
 
 Search needs an embedding model. A search turns your question into a vector,
-recalls the 128 closest passages of each kind (`APSOR_SEARCH_CANDIDATE_LIMIT`), scores those
+recalls the 256 closest passages of each kind (`APSOR_SEARCH_CANDIDATE_LIMIT`), scores those
 passages by words in memory, and merges the two rankings. Without an embedding
 model, search returns nothing. A passage whose embedding is still pending (an
 outage or a spent allowance) cannot be found until the worker's embedding
@@ -1017,7 +1017,7 @@ reads it; only root changes it, under **Settings → Search index**.
 
 | Preset | Unit | Size / overlap | File passages per search |
 |---|---|---|---|
-| `precise` (default, "Recommended") | estimated tokens | 256 / 32 | 30 |
+| `precise` (default, "Recommended") | estimated tokens | 256 / 32 | 16 |
 | `balanced` | estimated tokens | 256 / 32 | 8 |
 | `legacy` | characters | 4,000 / 500 | 8 |
 | `custom` | tokens 64–2,048 or characters 1,000–20,000 | overlap 0 to half the size | 1–30 |
@@ -1039,11 +1039,11 @@ between them needs no rebuild. The number of file passages per search applies
 to every conversation immediately.
 
 Two further numbers in the same row, `memory_search_top_k` and
-`summary_search_top_k` (1 to 30, default 30 each, optional in `PUT` requests),
+`summary_search_top_k` (1 to 30, default 16 each, optional in `PUT` requests),
 set how many memories and summaries a search returns. They belong to no preset:
-switching presets keeps them, and reset restores 30. All three numbers are
+switching presets keeps them, and reset restores 16. All three numbers are
 upper bounds on a top-N cut: retrieval has no similarity or score threshold, each
-kind is its own pool of 128 cosine candidates (a kind returns fewer than N only
+kind is its own pool of 256 exact-scan candidates (a kind returns fewer than N only
 when it has fewer chunks), and a search returns up to N results even when nothing is truly
 relevant. An explicit `result_number` from the agent applies to every kind.
 

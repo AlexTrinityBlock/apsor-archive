@@ -6072,7 +6072,7 @@
             "type": "integer"
           },
           "memory_search_top_k": {
-            "default": 30,
+            "default": 16,
             "maximum": 30.0,
             "minimum": 1.0,
             "title": "Memory Search Top K",
@@ -6089,7 +6089,7 @@
             "type": "string"
           },
           "summary_search_top_k": {
-            "default": 30,
+            "default": 16,
             "maximum": 30.0,
             "minimum": 1.0,
             "title": "Summary Search Top K",
@@ -6137,7 +6137,7 @@
             "type": "integer"
           },
           "memory_search_top_k": {
-            "default": 30,
+            "default": 16,
             "maximum": 30.0,
             "minimum": 1.0,
             "title": "Memory Search Top K",
@@ -6154,7 +6154,7 @@
             "type": "string"
           },
           "summary_search_top_k": {
-            "default": 30,
+            "default": 16,
             "maximum": 30.0,
             "minimum": 1.0,
             "title": "Summary Search Top K",

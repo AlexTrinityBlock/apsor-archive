@@ -112,7 +112,7 @@ def test_reassembly_without_a_known_profile_joins_safely() -> None:
 
 def test_profile_validation_and_keys() -> None:
     assert DEFAULT_PROFILE.preset == "precise"
-    assert DEFAULT_PROFILE.values() == ("tokens", 256, 32, 30)
+    assert DEFAULT_PROFILE.values() == ("tokens", 256, 32, 16)
     assert preset_profile("balanced").values() == ("tokens", 256, 32, 8)
     assert DEFAULT_PROFILE.profile_key == preset_profile("balanced").profile_key == TOKENS_KEY
     assert LEGACY_PROFILE.profile_key == LEGACY_KEY
@@ -207,7 +207,7 @@ def _put_profile(client: TestClient, preset: str, **values: Any) -> dict[str, An
             "chunk_unit": "tokens",
             "chunk_size": 256,
             "chunk_overlap": 32,
-            "file_search_top_k": 30,
+            "file_search_top_k": 16,
         },
         "balanced": {
             "chunk_unit": "tokens",

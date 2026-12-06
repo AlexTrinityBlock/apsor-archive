@@ -646,7 +646,7 @@ provider_error_notice：營運中斷紀錄
 
 ### `file_index_config`
 
-- **用途：** 決定檔案文字如何切片，以及搜尋回傳多少檔案片段的單例（`id = 1`）：`preset`（`precise`、`balanced`、`legacy` 或 `custom`）、`chunk_unit`（`tokens` 或 `chars`）、`chunk_size`（64 到 2048 個 token，或 1000 到 20000 個字元）、`chunk_overlap`（至多為大小的一半）`file_search_top_k`（1 到 30），以及對應的記憶與摘要數量 `memory_search_top_k` 與 `summary_search_top_k`（1 到 30，預設 30，每個預設組合都保留）。`chunk_profile` 與此設定檔不同的檔案會被標為過期，直到重建。
+- **用途：** 決定檔案文字如何切片，以及搜尋回傳多少檔案片段的單例（`id = 1`）：`preset`（`precise`、`balanced`、`legacy` 或 `custom`）、`chunk_unit`（`tokens` 或 `chars`）、`chunk_size`（64 到 2048 個 token，或 1000 到 20000 個字元）、`chunk_overlap`（至多為大小的一半）`file_search_top_k`（1 到 30），以及對應的記憶與摘要數量 `memory_search_top_k` 與 `summary_search_top_k`（1 到 30，預設 16，每個預設組合都保留）。`chunk_profile` 與此設定檔不同的檔案會被標為過期，直到重建。
 
 ### `system_prompt_section`
 
