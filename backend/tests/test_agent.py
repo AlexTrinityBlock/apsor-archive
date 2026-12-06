@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, text
 
@@ -22,7 +23,10 @@ from app.module.agent.domain.agent_status_domain import (
     AgentStatus,
     render_agent_status,
 )
-from app.module.agent.domain.compaction_domain import estimate_provider_context_tokens
+from app.module.agent.domain.compaction_domain import (
+    estimate_messages_tokens,
+    estimate_provider_context_tokens,
+)
 from app.module.agent.domain.context_domain import _prefix_hash
 from app.module.agent.domain.image_tokens_domain import UNKNOWN_IMAGE_TOKENS
 from app.module.agent.service import agent_service as agent_service_module
@@ -1339,6 +1343,9 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
         "Answer after clear.",
         "Answer with compaction disabled.",
     )
+    # The compaction trigger starts from the provider's reported input count,
+    # so this fake reports each request at its real size.
+    compact_fake.report_request_tokens = True
     client.app.state.agent_chat_generator = compact_fake
     compact_conversation = client.post(
         "/api/v1/agent/conversations",
@@ -3114,8 +3121,11 @@ def test_agent_compacts_and_retries_after_provider_context_overflow(
 
 def test_agent_status_system_message_exposes_runtime_limits(
     client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The trailing system block carries only the model-actionable limits."""
+    # The second step starts from the first call's reported input count.
+    monkeypatch.setattr(FakeChatGenerator, "report_request_tokens", True)
     conversation_title = "RUNTIME-AGENT-STATUS-PRIVATE-TITLE"
     private_token = "RUNTIME-AGENT-STATUS-PRIVATE-TOKEN"
     fake = FakeChatGenerator(
@@ -3452,24 +3462,35 @@ def test_agent_status_is_last_in_the_exact_request_order(
     assert len(status_blocks) == 1
 
     # The rendered estimate is the estimate of exactly the request the provider
-    # saw, including the trailing block that carries the estimate.
+    # saw, including the trailing block that carries the estimate, while no
+    # provider call has reported its size yet.
     assignment = client.get("/api/v1/model-assignments/me").json()
     model = assignment["effective_chat_model"] or settings.deepseek_model
     chars_per_token = chars_per_token_for(model)
-    for request in fake.requests:
-        attributes = _agent_status_attributes(request)
-        used = int(attributes["context_window_used_estimated_tokens"])
-        assert used == estimate_provider_context_tokens(
+    attributes = _agent_status_attributes(first)
+    assert int(attributes["context_window_used_estimated_tokens"]) == (
+        estimate_provider_context_tokens(
             ProviderContext(
-                system_message=request.messages[0],
-                tools=request.tools,
-                messages=request.messages[1:],
+                system_message=first.messages[0],
+                tools=first.tools,
+                messages=first.messages[1:],
                 source_entry_ids=[],
                 cache_prefix_hash="",
             ),
             strip_image_data=True,
             chars_per_token=chars_per_token,
         )
+    )
+    # After that call the measure starts from its reported input tokens and
+    # adds only what joined since (this fake has no official counter, so the
+    # reply and the tool result are estimated) plus the trailing block.
+    reported = tool_call_result("calculate", {}).usage["prompt_tokens"]
+    attributes = _agent_status_attributes(second)
+    assert int(attributes["context_window_used_estimated_tokens"]) == (
+        reported
+        + estimate_messages_tokens(second.messages[2:4], chars_per_token=chars_per_token)
+        + estimate_messages_tokens([second.messages[-1]], chars_per_token=chars_per_token)
+    )
 
 
 def test_agent_status_estimate_uses_the_exact_provider_order(

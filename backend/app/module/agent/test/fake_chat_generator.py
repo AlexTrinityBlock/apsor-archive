@@ -6,9 +6,10 @@ instance through ``app.state.agent_chat_generator`` or by overriding
 """
 
 import json
+import math
 from collections import deque
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from app.module.agent.protocol.chat_generator_protocol import (
@@ -34,6 +35,12 @@ class FakeChatGenerator:
     configured = True
     model_name = "fake-chat"
     max_output_tokens = 10_000
+    # When set, every result reports the request's size as its input tokens
+    # (serialized characters / ``REQUEST_CHARS_PER_TOKEN``), as a real provider
+    # would. The context measure trusts the newest reported input count, so a
+    # test that grows a long history needs a provider whose usage grows too.
+    report_request_tokens = False
+    REQUEST_CHARS_PER_TOKEN = 3.0
 
     def __init__(
         self,
@@ -77,6 +84,24 @@ class FakeChatGenerator:
         if not self._results:
             raise RuntimeError("FakeChatGenerator has no scripted completion left.")
         result = self._results.popleft()
+        if self.report_request_tokens:
+            serialized = json.dumps(
+                {"messages": messages, "tools": tools},
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            )
+            prompt = math.ceil(len(serialized) / self.REQUEST_CHARS_PER_TOKEN)
+            completion = int(result.usage.get("completion_tokens", 0))
+            result = replace(
+                result,
+                usage={
+                    **result.usage,
+                    "prompt_tokens": prompt,
+                    "total_tokens": prompt + completion,
+                },
+            )
         if on_reasoning_delta is not None and result.reasoning:
             for start in range(0, len(result.reasoning), self.chunk_size):
                 chunk = result.reasoning[start : start + self.chunk_size]

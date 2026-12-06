@@ -57,3 +57,33 @@ class ChatGeneratorProtocol(Protocol):
         on_text_delta: TextDeltaCallback | None = None,
         on_reasoning_delta: TextDeltaCallback | None = None,
     ) -> ChatResult: ...
+
+
+class ContextTokenCounterProtocol(Protocol):
+    """Optional official input-token counting on a chat client.
+
+    A client implements this only when its provider publishes an official
+    counter. Both methods return ``None`` when this endpoint and model have no
+    official counter, so the caller keeps the character estimate; any other
+    failure raises and the caller falls back to the estimate for that call.
+    Counting never changes what a later ``complete_chat`` sends.
+    """
+
+    async def count_input_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+    ) -> int | None:
+        """Count a whole request: the messages ``complete_chat`` would receive."""
+        ...
+
+    async def count_appended_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+    ) -> int | None:
+        """Count messages appended to an already-counted request."""
+        ...

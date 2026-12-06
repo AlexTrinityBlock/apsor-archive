@@ -122,13 +122,20 @@
 
 ### 4.1 上限
 
-只有**一個**上下文上限，即**壓縮門檻**（`agent_config.compaction_threshold_tokens`，預設 75,000 個估算 token，範圍 1,000 到 1,000,000）。帳號可以用 `app_user.chat_compaction_threshold_tokens` 覆寫。root 也可以編輯**觸發百分比**（`compaction_trigger_percent`，50 到 95，預設 80）：當估算的上下文超過門檻的這個比例（預設為 60,000 token）時，會請代理人寫交接筆記，讓筆記有足夠的空間寫出來。模型本身的視窗來自模型目錄，只在狀態區塊中回報；門檻不會被默默調低。
+只有**一個**上下文上限，即**壓縮門檻**（`agent_config.compaction_threshold_tokens`，預設 75,000 個 token，範圍 1,000 到 1,000,000）。帳號可以用 `app_user.chat_compaction_threshold_tokens` 覆寫。root 也可以編輯**觸發百分比**（`compaction_trigger_percent`，50 到 95，預設 80）：當量得的上下文超過門檻的這個比例（預設為 60,000 token）時，會請代理人寫交接筆記，讓筆記有足夠的空間寫出來。模型本身的視窗來自模型目錄，只在狀態區塊中回報；門檻不會被默默調低。
 
-估算是確定性的且離線進行。非 CJK 文字使用模型的每 token 字元數比例，CJK 文字每 token 以 1.6 個字元計，圖片依像素大小計算，絕不使用其 base64 長度。估算值為 `max(字元估算, 供應商最近回報的 prompt token 數)`，因此回報的超出量會在下一步觸發壓縮。單一工具結果的上限為門檻的四分之一（至少 4,000 字元）。
+上下文以供應商自己回報的數字來量（`backend/app/module/agent/service/context_token_meter.py`）：
+
+- **基準。** 目前上下文區段中最新一次完成的模型呼叫，由供應商回報的輸入 token 數：該回覆 `data.usage` 中的 `prompt_tokens`；對 Anthropic 而言，它已經把快取讀取與快取建立的 token 加到未快取的輸入上。
+- **增量。** 只有該次呼叫之後附加的內容（它自己的回覆、工具結果、新訊息）會另外計算，並使用供應商的官方計數器。Anthropic 端點透過官方 SDK 使用 Messages API 的 token 計數端點（`messages.count_tokens`，免費的呼叫，上限 5 秒，使用同一把金鑰、不跟隨重新導向、不送出 SDK 遙測標頭）。提供 `deepseek-*` 模型的 `deepseek` 端點則使用 DeepSeek 隨開放權重發布的 `tokenizer.json`，由 Hugging Face 官方的 `tokenizers` 函式庫在事件迴圈之外讀取（每 1,000 字元約 0.5 毫秒）。映像檔建置時會從固定的版本下載這個檔案並檢查其 SHA-256；它絕不提交進版本庫，也絕不在執行時下載。
+- **沒有官方計數器。** OpenAI 相容閘道或未知模型只對增量沿用確定性的離線估算：非 CJK 文字使用模型的每 token 字元數比例，CJK 文字每 token 以 1.6 個字元計，圖片依像素大小計算，絕不使用其 base64 長度。
+- **尚無基準**（第一次呼叫，或壓縮改寫上下文後的第一次呼叫）：整個請求以官方計數器計算，沒有計數器時則以估算計算。
+
+若計數器失敗（網路、逾時，或在映像檔之外缺少 tokenizer 檔案），該次計數會改用估算，只記錄一則僅寫出錯誤類型的警告，回合照常繼續。計數絕不改變送出的內容，因此只追加的上下文與其快取都不受影響。再次壓縮前所需的增長（見 4.5）也以同樣方式計算，作為邊界之後加入內容的一個片段。單一工具結果的上限為門檻的四分之一（至少 4,000 字元）。
 
 ### 4.2 代理人自己寫交接筆記（自我壓縮）
 
-壓縮由主代理人在自己的模型上親自完成，絕不使用另一個摘要模型（`backend/app/module/agent/domain/self_compaction_domain.py`，`AgentService._self_compaction`）。在供應商步驟之前，當估算超過觸發點時，執行會：
+壓縮由主代理人在自己的模型上親自完成，絕不使用另一個摘要模型（`backend/app/module/agent/domain/self_compaction_domain.py`，`AgentService._self_compaction`）。在供應商步驟之前，當量得的上下文超過觸發點時，執行會：
 
 1. 附加一筆 `pi.compaction-request` 條目，這是系統撰寫、使用者角色的訊息，讀起來就像對話中一個普通的回合。它與代理人看到的其他系統撰寫訊息形狀相同（一個 `<compaction_request>` 元素包著一段平實的第二人稱內文），開頭先說明為什麼現在要寫筆記：「Before we go on: this conversation has nearly filled your context, so please pause here and write yourself a handoff note.」手動壓縮會說是使用者要求的，復原則會說上一步放不下。它會說明這則訊息來自系統、不是來自使用者；如果使用者的訊息正在等待，會請代理人先不要回答。
 2. 讓代理人最多使用四個步驟的工具（`SELF_COMPACTION_MAX_TOOL_STEPS`），例如以 `save_memory` 與 `subject="agent"` 保存持久的事實、以 `history_message` 找出確切的條目編號，或用 `text_edit` 處理已存在於使用者檔案中的工作。超過上限後不再提供工具。

@@ -904,11 +904,16 @@ no step cap, tool-call cap, or cumulative per-turn token ceiling; a turn ends
 only on a final answer, a user cancellation, or a provider failure that its
 recovery could not fix. The compaction threshold (the deployment default unless
 the account assigns its own) is the one context limit; nothing is trimmed below
-it. The context estimate weights CJK characters at roughly 1.6 characters per
-token while ASCII text keeps the model catalog ratio, and the largest
-successful provider-reported `prompt_tokens` in the current context segment is
-used as a floor. `context_window_used_estimated_tokens` in the provider-only
-status block is therefore conservative, not a provider-exact token count; its
+it. The context is measured as the input tokens the provider reported for the
+newest completed call in the current context segment plus only what was
+appended since, counted with the provider's official counter (Anthropic's
+token counting endpoint, or DeepSeek's published tokenizer for `deepseek-*`
+models) or, for any other endpoint, estimated with CJK characters at roughly
+1.6 characters per token and ASCII text at the model catalog ratio; see
+[Memories and Conversation Context](memory-and-context.md#41-limits).
+`context_window_used_estimated_tokens` in the provider-only status block adds
+the block itself and is still reported as an estimate, not the provider's
+authoritative usage; its
 `context_window_limit_tokens` is the model's context window from the model
 catalog and is absent for an unknown model. One tool result may use at most a
 quarter of the threshold, converted with the model's characters per token (at

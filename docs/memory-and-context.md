@@ -259,27 +259,55 @@ wording that appears again in appended blocks.
 ### 4.1 Limits
 
 There is **one** context limit, the **compaction threshold**
-(`agent_config.compaction_threshold_tokens`, default 75,000 estimated tokens,
+(`agent_config.compaction_threshold_tokens`, default 75,000 tokens,
 range 1,000 to 1,000,000). An account can override it with
 `app_user.chat_compaction_threshold_tokens`. Root can also edit the
 **trigger percent** (`compaction_trigger_percent`, 50 to 95, default 80): the
-agent is asked to write its handoff note when the estimated context passes that
+agent is asked to write its handoff note when the measured context passes that
 share of the threshold (60,000 tokens by default), so the note has room to be
 written. The model's own window comes from the model catalog and is only
 reported in the status block; the threshold is never silently lowered.
 
-Estimates are deterministic and offline. Non-CJK text uses the model's
-characters-per-token ratio, CJK text is charged at 1.6 characters per token,
-and an image is charged by its pixel size, never its base64 length. The
-estimate is `max(character estimate, prompt tokens the provider last reported)`
-so a reported overshoot triggers compaction at the next step. A single tool
-result is capped at a quarter of the threshold (at least 4,000 characters).
+The context is measured from what the provider itself reports
+(`backend/app/module/agent/service/context_token_meter.py`):
+
+- **Baseline.** The input tokens the provider reported for the newest
+  completed model call in the current context segment: `prompt_tokens` in that
+  reply's `data.usage`, which for Anthropic already adds the cache-read and
+  cache-creation tokens to the uncached input.
+- **Delta.** Only what was appended since that call (its own reply, tool
+  results, new messages) is counted on top, with the provider's official
+  counter. An Anthropic endpoint uses the Messages API's token counting
+  endpoint through the official SDK (`messages.count_tokens`, a free call with
+  a 5-second limit, sent with the same key, no redirects, and no SDK telemetry
+  headers). A `deepseek` endpoint serving a `deepseek-*` model uses the
+  `tokenizer.json` DeepSeek publishes with its open weights, read by Hugging
+  Face's official `tokenizers` library off the event loop (about 0.5 ms per
+  1,000 characters). The image build downloads that file from a pinned
+  revision and checks its SHA-256; it is never committed and never fetched at
+  runtime.
+- **No official counter.** An OpenAI-compatible gateway or an unknown model
+  keeps the deterministic offline estimate for the delta only: non-CJK text
+  uses the model's characters-per-token ratio, CJK text is charged at 1.6
+  characters per token, and an image is charged by its pixel size, never its
+  base64 length.
+- **No baseline yet** (the first call, or the first call after a compaction
+  rewrote the context): the whole request is counted with the official
+  counter, or estimated without one.
+
+If a counter fails (network, timeout, or a tokenizer file missing outside the
+image), that one count falls back to the estimate, one warning names only the
+error type, and the turn continues. Counting never changes what is sent, so
+the append-only context and its cache are untouched. The growth required
+before another compaction (see 4.5) is counted the same way, as one slice of
+what joined after the boundary. A single tool result is capped at a quarter of
+the threshold (at least 4,000 characters).
 
 ### 4.2 The agent writes its own handoff note (self-compaction)
 
 Compaction is performed by the main agent itself on its own model, never by a
 separate summarizing model (`backend/app/module/agent/domain/self_compaction_domain.py`,
-`AgentService._self_compaction`). Before a provider step, when the estimate
+`AgentService._self_compaction`). Before a provider step, when the measured context
 passes the trigger, the run:
 
 1. Appends a `pi.compaction-request` entry, a system-authored message in the

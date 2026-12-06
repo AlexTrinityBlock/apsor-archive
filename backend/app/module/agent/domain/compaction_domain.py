@@ -213,6 +213,36 @@ def estimate_provider_context_tokens(
     return _cjk_aware_token_estimate(serialized, chars_per_token) + image_tokens
 
 
+def estimate_messages_tokens(
+    messages: Sequence[Mapping[str, Any]],
+    *,
+    chars_per_token: float = CHARS_PER_ESTIMATED_TOKEN,
+) -> int:
+    """Estimate tokens for a slice of messages with the same script weighting.
+
+    This is the estimate for the delta appended after a provider-reported
+    baseline when the endpoint has no official counter: only the slice is
+    serialized, never the system message or tools the baseline already counts.
+    Inline image data URLs are charged by their pixel area, as above.
+    """
+    _validate_chars_per_token(chars_per_token)
+    if not messages:
+        return 0
+    serialized = json.dumps(
+        _strip_image_data_urls(list(messages)),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return _cjk_aware_token_estimate(serialized, chars_per_token) + data_url_tokens(messages)
+
+
+def data_url_tokens(messages: Sequence[Mapping[str, Any]]) -> int:
+    """Return the pixel-area token charge of every inline image in ``messages``."""
+    return sum(data_url_image_tokens(url) for url in _image_data_urls(list(messages)))
+
+
 def _is_cjk_character(character: str) -> bool:
     """Return whether one code point belongs to a CJK or fullwidth block."""
     code = ord(character)
@@ -866,7 +896,9 @@ __all__ = [
     "active_context_entries",
     "build_compaction_draft",
     "compactable_context_entries",
+    "data_url_tokens",
     "estimate_context_tokens",
+    "estimate_messages_tokens",
     "estimate_provider_context_tokens",
     "recent_turn_lines",
 ]

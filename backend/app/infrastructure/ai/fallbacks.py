@@ -279,6 +279,36 @@ class FallbackTextGenerator:
             return value if isinstance(value, int) else 0
         return 0
 
+    async def count_input_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+    ) -> int | None:
+        """Count with the first usable endpoint's official counter, or ``None``.
+
+        The first usable endpoint is the one ``complete_chat`` tries first and
+        the one ``model_name`` names. A count never fails over: a failure
+        raises and the caller uses its estimate for that count.
+        """
+        for _name, client in self._usable():
+            counter = getattr(client, "count_input_tokens", None)
+            return await counter(messages, tools, model=model) if counter else None
+        return None
+
+    async def count_appended_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+    ) -> int | None:
+        """Count an appended slice like ``count_input_tokens``."""
+        for _name, client in self._usable():
+            counter = getattr(client, "count_appended_tokens", None)
+            return await counter(messages, model=model) if counter else None
+        return None
+
     async def complete_text(self, system_prompt: str, user_prompt: str) -> AiCompletion:
         return await self._complete_textual(
             "text",
