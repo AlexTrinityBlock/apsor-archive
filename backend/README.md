@@ -1231,8 +1231,8 @@ supersession chain, timeline, chunks and embeddings, hybrid search, and
   locale=<account's story_locale>)`, active rows and current chunks only,
   before the limit; `AgentMemoryPoolService` then computes BM25 in memory over
   those candidates and fuses the vector and positive-BM25 orders by reciprocal
-  rank, keeping a row only if its BM25 is positive or its cosine is at least
-  0.12 (there is no separate lexical SQL lane).
+  rank, keeping the top `limit` rows with no similarity gate (there is no
+  separate lexical SQL lane).
   Neighbours, timeline pages, and reads use the same predicate
   (`MemoryRepository(subject="agent")`).
 - **RLS.** Owner policies are unchanged. `memory_story_read`,
@@ -2034,6 +2034,10 @@ and seeds row `id=1` with the defaults. Later migrations in order:
   `trg_chunk_embedding_halfvec` trigger, and its functions. The downgrade
   restores a float32 `vector` column from the fp16 values plus the copy and
   trigger.
+- `b8e1d4a6c2f9` ("memory and summary search top-k", after `a4c9e2f7b1d8`)
+  adds `memory_search_top_k` and `summary_search_top_k` to `file_index_config`,
+  each with server default 30 and a 1 to 30 check constraint. The downgrade
+  drops both columns.
 
 The page-context migration names both existing constraints through `op.f(...)`.
 That matters on a real database: the constraint names must be the exact

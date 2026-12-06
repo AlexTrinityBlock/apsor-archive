@@ -207,9 +207,9 @@ and model output are never translated.
 
 Search is vector first and finds passages in three steps. The query is embedded
 once, and an exact cosine scan inside PostgreSQL (pgvector, no approximate
-index) recalls the 128 closest current passages. **BM25** keyword scoring (BM25
+index) recalls, for each source kind, the 128 closest current passages. **BM25** keyword scoring (BM25
 ranks passages by how well their words match the query) is then computed in
-memory over only those 128 passages, on CJK bigrams and Latin words; no keyword
+memory over only those passages of each kind, on CJK bigrams and Latin words; no keyword
 index is stored in the database. Finally, **reciprocal rank fusion** (RRF)
 merges the vector order with the BM25 order, keeping a separate top list for
 each source kind so a summary cannot be crowded out by file chunks. A separate

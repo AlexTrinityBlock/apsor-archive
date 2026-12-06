@@ -21,8 +21,6 @@ from datetime import datetime
 from typing import cast
 
 from app.module.knowledge.domain.candidate_bm25_domain import (
-    MIN_VECTOR_SIMILARITY,
-    NO_SIMILARITY_FLOOR,
     candidate_bm25,
 )
 from app.module.knowledge.domain.contextual_retrieval_domain import compose_contextual_text
@@ -194,9 +192,7 @@ class RelatedMemoryService:
             scan_limit=self.vector_scan_limit,
             include_history=include_history,
             source_kinds=(SOURCE_MEMORY,),
-            min_similarity=NO_SIMILARITY_FLOOR,
         )
-        similar = {hit.chunk_id for hit in hits if hit.score > MIN_VECTOR_SIMILARITY}
         hydrated = {
             chunk.id: chunk
             for chunk in await self.chunk_repository.get_by_ids([hit.chunk_id for hit in hits])
@@ -216,7 +212,8 @@ class RelatedMemoryService:
             (chunk_id for chunk_id in ordered if text_scores.get(chunk_id, 0.0) > 0),
             key=lambda chunk_id: (-text_scores[chunk_id], ordered.index(chunk_id)),
         )[:LANE_DEPTH]
-        similar_ids = [chunk_id for chunk_id in ordered if chunk_id in similar][:LANE_DEPTH]
+        # No cosine threshold: the vector lane is the top of the cosine order.
+        similar_ids = ordered[:LANE_DEPTH]
         for ids, ranking in ((similar_ids, vector_rank), (keyword_ids, keyword_rank)):
             for chunk_id in ids:
                 memory_id = hydrated[chunk_id].source_id

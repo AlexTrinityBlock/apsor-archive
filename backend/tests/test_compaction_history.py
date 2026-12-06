@@ -103,9 +103,9 @@ def test_missing_sections_are_reported_not_enforced() -> None:
 
 def test_history_text_of_a_compaction_is_its_summary_only() -> None:
     content = (
-        "<compaction><user_requests><request entry_id=\"4\">old ask</request>"
+        '<compaction><user_requests><request entry_id="4">old ask</request>'
         "</user_requests><summary>a &lt;b&gt; &amp; c</summary>"
-        "<last_user_input entry_id=\"9\">latest ask</last_user_input></compaction>"
+        '<last_user_input entry_id="9">latest ask</last_user_input></compaction>'
     )
     messages = [{"role": "user", "content": content}]
     assert compaction_summary_text(content) == "a <b> & c"
@@ -260,11 +260,13 @@ def test_search_returns_a_labelled_compaction_summary(client: TestClient) -> Non
     assert 'view="display_summary"' in content and 'complete="true"' in content
     assert f'covers="{first}-{last}"' in content
     assert "<compaction_hint>" in content
-    (hit,) = [
+    hits = [
         item
         for item in result["data"]["history_results"]
         if int(item["entry_id"]) == int(entry["id"])
     ]
+    assert hits
+    hit = hits[0]
     assert hit["role"] == "compaction"
     assert hit["covers_first_entry_id"] == first
     assert hit["covers_last_entry_id"] == last
@@ -337,8 +339,7 @@ def test_compaction_summaries_stay_owner_scoped(
     assert bob.client.get(f"/api/v1/agent/history/{entry['id']}").status_code == 404
     search = _tool_result(bob.client, "search_knowledge", {"query": "quillfeather"})
     assert all(
-        int(item["entry_id"]) != int(entry["id"])
-        for item in search["data"]["history_results"]
+        int(item["entry_id"]) != int(entry["id"]) for item in search["data"]["history_results"]
     )
     grep = _tool_result(bob.client, "history_message", {"grep": "quillfeather"})
     assert grep["data"]["matches"] == []

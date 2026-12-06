@@ -38,9 +38,6 @@ POOL_RRF_K = 60
 POOL_LANE_LIMIT = 50
 # Cosine candidates reranked by in-memory BM25.
 POOL_RECALL_LIMIT = 128
-# Without a semantic floor every vector is "related"; the archive uses the same
-# floor for its own vector lane.
-POOL_MIN_SIMILARITY = 0.12
 QUERY_MAX_CHARS = 2_000
 
 
@@ -116,8 +113,8 @@ class AgentMemoryPoolService:
     ) -> list[ScoredMemory]:
         """Return the best matches of the pool for ``query`` (vector-first, BM25 rerank).
 
-        A candidate must have a positive BM25 score or clear
-        ``POOL_MIN_SIMILARITY``. Without a query vector nothing is found.
+        No similarity threshold: the RRF order decides and the top ``limit``
+        are kept. Without a query vector nothing is found.
         """
         cleaned = " ".join(query.split())[:QUERY_MAX_CHARS]
         if not cleaned or limit <= 0:
@@ -140,15 +137,7 @@ class AgentMemoryPoolService:
             unique_query_terms(cleaned),
         )
         fused = fuse_vector_and_text(order, text_scores, k=POOL_RRF_K)
-        ranked = sorted(
-            (
-                (memory_id, score)
-                for memory_id, score in fused.items()
-                if text_scores.get(memory_id, 0.0) > 0
-                or best[memory_id].score >= POOL_MIN_SIMILARITY
-            ),
-            key=lambda item: (-item[1], item[0]),
-        )
+        ranked = sorted(fused.items(), key=lambda item: (-item[1], item[0]))
         return await self._hydrate(ranked, limit, exclude)
 
     async def similar(

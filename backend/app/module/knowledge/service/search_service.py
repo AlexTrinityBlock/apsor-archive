@@ -1,10 +1,13 @@
 """Vector-first retrieval: cosine recall, in-memory BM25 rerank, RRF.
 
-Cosine similarity recalls each lane's candidates (``candidate_limit`` archive
-chunks, ``HISTORY_VECTOR_RECALL_LIMIT`` history windows). BM25 is then computed
-in memory over only those candidates, with statistics taken from the candidate
-set (``domain/candidate_bm25_domain.py``), and reciprocal rank fusion combines
-the vector order with the lexical order. No inverted index is stored. Without a
+Every kind of source is its own pool, for diversity: files, memories, and
+summaries each recall their own ``candidate_limit`` chunks by cosine, and the
+conversation history recalls ``HISTORY_VECTOR_RECALL_LIMIT`` windows, so one
+kind can never crowd another out. Within each pool BM25 is computed in memory
+over only that pool's candidates, with statistics taken from them
+(``domain/candidate_bm25_domain.py``), reciprocal rank fusion combines the
+vector order with the lexical order, and the top N of the pool are kept. There
+is no similarity threshold anywhere. No inverted index is stored. Without a
 query vector (no embedder, a spent allowance, or a provider failure) there are
 no candidates and the search returns nothing.
 """
@@ -20,8 +23,6 @@ from typing import Any, cast
 from pydantic import ValidationError
 
 from app.module.knowledge.domain.candidate_bm25_domain import (
-    MIN_VECTOR_SIMILARITY,
-    NO_SIMILARITY_FLOOR,
     candidate_bm25_with_fallback,
     fuse_vector_and_text,
 )
@@ -58,8 +59,6 @@ from app.module.knowledge.schema.search_schema import (
 )
 from app.module.knowledge.service.cache_keys import user_cache_key, user_version_scope
 from app.shared.retrieval import (
-    HISTORY_MIN_VECTOR_CONTENT_CHARS,
-    HISTORY_MIN_VECTOR_SIMILARITY,
     HISTORY_RESULT_LIMIT,
     HISTORY_RRF_K,
     HISTORY_VECTOR_RECALL_LIMIT,
@@ -71,12 +70,14 @@ logger = logging.getLogger(__name__)
 RRF_K = 60.0
 SOURCE_ORDER = (SOURCE_FILE, SOURCE_MEMORY, SOURCE_SUMMARY)
 KNOWLEDGE_SOURCE_KINDS = (SOURCE_FILE, SOURCE_MEMORY, SOURCE_SUMMARY)
+# One recall pool per archive kind (diversity: no kind crowds out another).
+POOL_KINDS = KNOWLEDGE_SOURCE_KINDS
 HISTORY_SOURCE_KINDS = (SOURCE_HISTORY,)
 # Vector-first retrieval changes every ranking; the namespace bump retires the
 # cached responses of the stored-index ranking immediately.
-SEARCH_CACHE_NAMESPACE = "search_v3"
-# The archive and the history recall each get their own session.
-SEARCH_LANES = 2
+SEARCH_CACHE_NAMESPACE = "search_v4"
+# Each archive pool and the history recall get their own session.
+SEARCH_LANES = len(POOL_KINDS) + 1
 
 
 async def _gather_or_fail(*awaitables: Awaitable[Any]) -> list[Any]:
@@ -119,6 +120,20 @@ class _Ranked:
 
 def _empty_ranked(terms: list[str]) -> _Ranked:
     return _Ranked({}, {}, {}, {}, terms)
+
+
+def _merge_pools(pools: Sequence[_Ranked], terms: list[str]) -> _Ranked:
+    """Union disjoint per-kind pools; each kind keeps its own RRF order."""
+    merged = _empty_ranked(terms)
+    used_terms: list[str] = []
+    for pool in pools:
+        merged.chunks.update(pool.chunks)
+        merged.fused.update(pool.fused)
+        merged.vector_scores.update(pool.vector_scores)
+        merged.text_scores.update(pool.text_scores)
+        used_terms.extend(term for term in pool.terms if term not in used_terms)
+    merged.terms = used_terms or terms
+    return merged
 
 
 class SearchService:
@@ -190,12 +205,11 @@ class SearchService:
         include_history: bool,
         source_kinds: Sequence[str],
         rrf_k: float,
-        min_vector_similarity: float = MIN_VECTOR_SIMILARITY,
     ) -> _Ranked:
         """Cosine recall of ``limit`` chunks, then BM25 over those chunks only.
 
-        Recall has no similarity floor. After the rerank a candidate stays only
-        if it shares a query term or its cosine clears ``min_vector_similarity``.
+        There is no similarity threshold anywhere: every recalled candidate is
+        ranked by RRF, and the caller keeps the top of that order.
         """
         if embedding is None:
             return _empty_ranked(terms)
@@ -205,7 +219,6 @@ class SearchService:
             scan_limit=self.vector_scan_limit,
             include_history=include_history,
             source_kinds=source_kinds,
-            min_similarity=NO_SIMILARITY_FLOOR,
         )
         if not candidates:
             return _empty_ranked(terms)
@@ -226,14 +239,7 @@ class SearchService:
             for candidate in candidates
             if candidate.chunk_id in chunks
         }
-        fused = {
-            chunk_id: score
-            for chunk_id, score in fuse_vector_and_text(
-                vector_order, text_scores, k=rrf_k
-            ).items()
-            if text_scores.get(chunk_id, 0.0) > 0
-            or vector_scores[chunk_id] > min_vector_similarity
-        }
+        fused = fuse_vector_and_text(vector_order, text_scores, k=rrf_k)
         return _Ranked(chunks, fused, vector_scores, text_scores, used_terms)
 
     async def _history_hits(
@@ -242,12 +248,10 @@ class SearchService:
         embedding: list[float] | None,
         terms: list[str],
     ) -> tuple[list[HistorySearchResultSchema], int]:
-        """Recall 128 history windows, BM25-score them in memory, RRF to 15.
+        """Recall 128 history windows, BM25-score them in memory, keep the top 15.
 
-        A result must have a positive BM25 score or clear
-        ``HISTORY_MIN_VECTOR_SIMILARITY``; otherwise an unrelated query would
-        fill all 15 slots with transcript fragments. Deleted conversations are
-        excluded because their chunks are marked non-current.
+        No similarity threshold: the RRF order decides. Deleted conversations
+        are excluded because their chunks are marked non-current.
         """
         ranked = await self._recall_and_rerank(
             repository,
@@ -257,7 +261,6 @@ class SearchService:
             include_history=False,
             source_kinds=HISTORY_SOURCE_KINDS,
             rrf_k=HISTORY_RRF_K,
-            min_vector_similarity=NO_SIMILARITY_FLOOR,
         )
         results: list[HistorySearchResultSchema] = []
         for chunk_id in ranked.ordered_ids():
@@ -269,13 +272,6 @@ class SearchService:
             text_score = ranked.text_scores.get(chunk_id, 0.0)
             vector_score = ranked.vector_scores[chunk_id]
             has_text_match = text_score > 0
-            if not has_text_match and (
-                vector_score < HISTORY_MIN_VECTOR_SIMILARITY
-                or len(chunk.content.strip()) < HISTORY_MIN_VECTOR_CONTENT_CHARS
-            ):
-                # Too far from the query, or a short acknowledgement whose
-                # embedding baseline clears the cosine floor.
-                continue
             matched: list[MatchSource] = ["text", "vector"] if has_text_match else ["vector"]
             results.append(
                 HistorySearchResultSchema(
@@ -305,44 +301,42 @@ class SearchService:
         *,
         include_history: bool,
     ) -> tuple[_Ranked, list[HistorySearchResultSchema], int, int]:
-        """Embed once, then run the archive lane and the history lane.
+        """Embed once, then run one pool per archive kind and the history pool.
 
-        With lanes the two recalls run concurrently, each on its own session;
+        With lanes the four recalls run concurrently, each on its own session;
         without lanes they run in order on the request session, so no session
         ever runs two statements at once.
         """
         embedding = await self._query_embedding(query)
-        if lanes is None:
-            archive = await self._recall_and_rerank(
-                self.chunk_repository,
+
+        def pool(repository: ChunkRepositoryProtocol, kind: str) -> Awaitable[_Ranked]:
+            return self._recall_and_rerank(
+                repository,
                 embedding,
                 terms,
                 limit=self.candidate_limit,
                 include_history=include_history,
-                source_kinds=KNOWLEDGE_SOURCE_KINDS,
+                source_kinds=(kind,),
                 rrf_k=RRF_K,
             )
+
+        if lanes is None:
+            pools = [await pool(self.chunk_repository, kind) for kind in POOL_KINDS]
             history, history_candidates = await self._history_hits(
                 self.chunk_repository, embedding, terms
             )
             scanned = await self.chunk_repository.count_current()
-            return archive, history, history_candidates, scanned
-        archive_lane, history_lane = lanes
-        archive, history_pair, scanned = await _gather_or_fail(
-            self._recall_and_rerank(
-                archive_lane,
-                embedding,
-                terms,
-                limit=self.candidate_limit,
-                include_history=include_history,
-                source_kinds=KNOWLEDGE_SOURCE_KINDS,
-                rrf_k=RRF_K,
-            ),
+            return _merge_pools(pools, terms), history, history_candidates, scanned
+        *pool_lanes, history_lane = lanes
+        results = await _gather_or_fail(
+            *(pool(lane, kind) for lane, kind in zip(pool_lanes, POOL_KINDS, strict=True)),
             self._history_hits(history_lane, embedding, terms),
             self.chunk_repository.count_current(),
         )
-        history, history_candidates = history_pair
-        return archive, history, history_candidates, scanned
+        pools = cast(list[_Ranked], results[: len(POOL_KINDS)])
+        history, history_candidates = results[len(POOL_KINDS)]
+        scanned = results[-1]
+        return _merge_pools(pools, terms), history, history_candidates, scanned
 
     async def search(
         self,
@@ -351,13 +345,18 @@ class SearchService:
         result_number: int,
         include_history: bool,
         file_result_number: int | None = None,
+        summary_result_number: int | None = None,
     ) -> SearchResponseSchema:
-        """Search the archive; ``file_result_number`` caps file results only.
+        """Search the archive and keep the top of the RRF order per kind.
 
-        Without it every kind (files, memories, summaries) returns at most
-        ``result_number`` results.
+        ``result_number`` caps every kind; ``file_result_number`` and
+        ``summary_result_number``, when given, replace it for files and
+        summaries. No similarity threshold applies.
         """
         file_limit = file_result_number if file_result_number is not None else result_number
+        summary_limit = (
+            summary_result_number if summary_result_number is not None else result_number
+        )
         cleaned = " ".join(query.split())
         if not cleaned or len(cleaned) > 200:
             raise InvalidQueryError("query must contain between 1 and 200 characters.")
@@ -374,6 +373,7 @@ class SearchService:
             str(result_number),
             str(include_history),
             f"files={file_limit}",
+            f"summaries={summary_limit}",
         )
         cached = await self.cache.get_json(key)
         if isinstance(cached, dict):
@@ -401,7 +401,7 @@ class SearchService:
 
         file_chunks = grouped[SOURCE_FILE][:file_limit]
         memory_chunks = grouped[SOURCE_MEMORY][:result_number]
-        summary_chunks = grouped[SOURCE_SUMMARY][:result_number]
+        summary_chunks = grouped[SOURCE_SUMMARY][:summary_limit]
         text_matches = sum(1 for score in archive.text_scores.values() if score > 0)
 
         files = {

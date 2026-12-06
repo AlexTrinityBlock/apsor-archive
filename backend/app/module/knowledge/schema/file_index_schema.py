@@ -6,6 +6,8 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.module.knowledge.domain.file_index_domain import (
+    DEFAULT_MEMORY_TOP_K,
+    DEFAULT_SUMMARY_TOP_K,
     FileIndexProfile,
     InvalidFileIndexProfileError,
 )
@@ -22,8 +24,11 @@ class FileIndexSettingsValuesSchema(BaseModel):
     """One complete file index profile.
 
     Ranges: tokens 64-2048 or characters 1000-20000 for ``chunk_size``;
-    ``chunk_overlap`` at most half of ``chunk_size``; ``file_search_top_k``
-    1-30. A named preset must carry exactly its own values.
+    ``chunk_overlap`` at most half of ``chunk_size``; ``file_search_top_k``,
+    ``memory_search_top_k``, and ``summary_search_top_k`` 1-30 (results of
+    each kind a search keeps from the top of the RRF order). A named preset
+    must carry exactly its own chunk values and file top-k; the memory and
+    summary limits are independent of presets.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -33,6 +38,8 @@ class FileIndexSettingsValuesSchema(BaseModel):
     chunk_size: int = Field(ge=64, le=20_000)
     chunk_overlap: int = Field(ge=0, le=10_000)
     file_search_top_k: int = Field(ge=1, le=30)
+    memory_search_top_k: int = Field(default=DEFAULT_MEMORY_TOP_K, ge=1, le=30)
+    summary_search_top_k: int = Field(default=DEFAULT_SUMMARY_TOP_K, ge=1, le=30)
 
     @model_validator(mode="after")
     def _valid_profile(self) -> Self:
@@ -49,6 +56,8 @@ class FileIndexSettingsValuesSchema(BaseModel):
             chunk_size=self.chunk_size,
             chunk_overlap=self.chunk_overlap,
             file_search_top_k=self.file_search_top_k,
+            memory_search_top_k=self.memory_search_top_k,
+            summary_search_top_k=self.summary_search_top_k,
         )
 
     @classmethod
@@ -59,6 +68,8 @@ class FileIndexSettingsValuesSchema(BaseModel):
             chunk_size=profile.chunk_size,
             chunk_overlap=profile.chunk_overlap,
             file_search_top_k=profile.file_search_top_k,
+            memory_search_top_k=profile.memory_search_top_k,
+            summary_search_top_k=profile.summary_search_top_k,
         )
 
 

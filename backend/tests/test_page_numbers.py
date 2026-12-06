@@ -599,7 +599,12 @@ def _search_outcome() -> Any:
 
     @asynccontextmanager
     async def scope() -> Any:
-        yield SimpleNamespace(search_service=_Search(), file_search_top_k=None)
+        yield SimpleNamespace(
+            search_service=_Search(),
+            file_search_top_k=None,
+            memory_search_top_k=None,
+            summary_search_top_k=None,
+        )
 
     return asyncio.run(
         AgentToolRegistry(scope).execute(

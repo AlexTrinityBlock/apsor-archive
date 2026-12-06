@@ -18,6 +18,7 @@ from app.module.agent.test.fake_chat_generator import (
     tool_call_result,
 )
 from app.module.knowledge.dependencies import build_history_chunk_store
+from app.shared.retrieval import HISTORY_RESULT_LIMIT
 from tests.conftest import UserClient
 
 
@@ -82,11 +83,13 @@ def test_windows_are_256_chars_with_32_char_overlap() -> None:
         source[448:600],
     ]
     assert all(window.char_count <= HISTORY_WINDOW_CHARS for window in windows)
-    assert windows[0].content[-HISTORY_WINDOW_OVERLAP_CHARS:] == (
-        windows[1].content[:HISTORY_WINDOW_OVERLAP_CHARS]
+    assert (
+        windows[0].content[-HISTORY_WINDOW_OVERLAP_CHARS:]
+        == (windows[1].content[:HISTORY_WINDOW_OVERLAP_CHARS])
     )
-    assert windows[1].content[-HISTORY_WINDOW_OVERLAP_CHARS:] == (
-        windows[2].content[:HISTORY_WINDOW_OVERLAP_CHARS]
+    assert (
+        windows[1].content[-HISTORY_WINDOW_OVERLAP_CHARS:]
+        == (windows[2].content[:HISTORY_WINDOW_OVERLAP_CHARS])
     )
 
 
@@ -166,8 +169,7 @@ def test_search_tool_returns_bounded_history_windows(
     tool_result = next(
         entry
         for entry in turn["entries"]
-        if entry["kind"] == "pi.tool-result"
-        and entry["data"]["tool"] == "search_knowledge"
+        if entry["kind"] == "pi.tool-result" and entry["data"]["tool"] == "search_knowledge"
     )
     assert tool_result["data"]["status"] == "ok"
     assert tool_result["data"]["history_results"]
@@ -203,16 +205,13 @@ def test_history_message_tool_expands_by_entry_id(
     tool_result = next(
         entry
         for entry in turn["entries"]
-        if entry["kind"] == "pi.tool-result"
-        and entry["data"]["tool"] == "history_message"
+        if entry["kind"] == "pi.tool-result" and entry["data"]["tool"] == "history_message"
     )
     data = tool_result["data"]
     assert data["status"] == "ok"
     assert int(data["message_id"]) == int(user_entry["id"])
     assert unique in data["content"]
-    assert int(assistant_entry["id"]) in {
-        int(entry_id) for entry_id in data["after_ids"]
-    }
+    assert int(assistant_entry["id"]) in {int(entry_id) for entry_id in data["after_ids"]}
     content = tool_result["model"][0]["content"]
     assert f'<history_message id="{user_entry["id"]}"' in content
     assert 'relation="after"' in content
@@ -241,8 +240,7 @@ def test_empty_assistant_tool_call_entry_is_not_indexed(
     with owner_engine.connect() as connection:
         count = connection.execute(
             text(
-                "SELECT count(*) FROM chunk "
-                "WHERE source_kind = 'history' AND source_id = :entry_id"
+                "SELECT count(*) FROM chunk WHERE source_kind = 'history' AND source_id = :entry_id"
             ),
             {"entry_id": int(call_entry["id"])},
         ).scalar_one()
@@ -272,9 +270,7 @@ def test_history_search_is_owner_scoped(
         params={"query": "alicecobalt", "result_number": 2},
     )
     assert alice_search.status_code == 200, alice_search.text
-    alice_ids = {
-        int(item["entry_id"]) for item in alice_search.json()["history_results"]
-    }
+    alice_ids = {int(item["entry_id"]) for item in alice_search.json()["history_results"]}
     assert int(alice_entry["id"]) in alice_ids
     assert int(bob_entry["id"]) not in alice_ids
 
@@ -283,7 +279,12 @@ def test_history_search_is_owner_scoped(
         params={"query": "alicecobalt", "result_number": 2},
     )
     assert bob_search.status_code == 200, bob_search.text
-    assert bob_search.json()["history_results"] == []
+    # Without a threshold Bob sees the top of his own history, never Alice's.
+    bob_ids = {int(item["entry_id"]) for item in bob_search.json()["history_results"]}
+    assert int(alice_entry["id"]) not in bob_ids
+    assert all(
+        "alicecobalt" not in item["content"] for item in bob_search.json()["history_results"]
+    )
 
     bob_own = bob.client.get(
         "/api/v1/search",
@@ -323,7 +324,8 @@ def test_deleted_conversation_is_retired_from_history_search(
     assert after.json()["history_results"] == []
 
 
-def test_unrelated_query_does_not_fill_history_slots(client: TestClient) -> None:
+def test_history_lane_has_no_threshold_and_caps_at_fifteen(client: TestClient) -> None:
+    """No similarity threshold: the top of the RRF order fills the slots."""
     conversation_id = create_conversation(client)
     client.app.state.agent_chat_generator = FakeChatGenerator.from_texts("Noted.")
     send_turn(
@@ -338,7 +340,10 @@ def test_unrelated_query_does_not_fill_history_slots(client: TestClient) -> None
         params={"query": "qwertyuiop", "result_number": 2},
     )
     assert response.status_code == 200, response.text
-    assert response.json()["history_results"] == []
+    results = response.json()["history_results"]
+    assert 0 < len(results) <= HISTORY_RESULT_LIMIT
+    scores = [item["score"] for item in results]
+    assert scores == sorted(scores, reverse=True)
 
 
 def test_history_message_rejects_unknown_entry(client: TestClient) -> None:
@@ -353,14 +358,10 @@ def test_history_message_rejects_unknown_entry(client: TestClient) -> None:
     tool_result = next(
         entry
         for entry in turn["entries"]
-        if entry["kind"] == "pi.tool-result"
-        and entry["data"]["tool"] == "history_message"
+        if entry["kind"] == "pi.tool-result" and entry["data"]["tool"] == "history_message"
     )
     assert tool_result["data"]["status"] == "error"
-    assert (
-        tool_result["data"]["error_code"]
-        == "agent_history_message_not_found_error"
-    )
+    assert tool_result["data"]["error_code"] == "agent_history_message_not_found_error"
 
 
 def test_history_indexer_is_idempotent(client: TestClient, owner_engine: Engine) -> None:
@@ -389,9 +390,7 @@ def test_history_message_endpoint_returns_one_owner_message(
     client: TestClient,
 ) -> None:
     conversation_id = create_conversation(client, "Cited history")
-    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts(
-        "You prefer orange cats."
-    )
+    client.app.state.agent_chat_generator = FakeChatGenerator.from_texts("You prefer orange cats.")
     send_turn(client, conversation_id, "I like orange cats, no memory.")
 
     user_entry = entry_of_kind(client, conversation_id, "pi.user")

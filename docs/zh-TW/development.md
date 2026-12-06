@@ -176,7 +176,7 @@ PUT／重設、驗證、後續執行使用的執行階段快照、自動與手�
 圖說、已儲存的原始檔、路徑清單與搜尋結果；其 R2 案例會以假用戶端演練
 轉接器，並在沒有網路存取的情況下檢查缺少物件的轉譯。
 
-最新的移轉是 `a4c9e2f7b1d8`。此分支上 `agent_config` 之後的移轉為：
+最新的移轉是 `b8e1d4a6c2f9`。此分支上 `agent_config` 之後的移轉為：
 
 - `f3c8d5a1b7e2` 移除整回合的工具結果預算；
 - `a6e2f9c4d1b8` 將單一結果的工具字元上限提高至 100,000；
@@ -344,7 +344,8 @@ PUT／重設、驗證、後續執行使用的執行階段快照、自動與手�
   `base_known`（預設 `false`，因此較舊的工作不受檢查）。降級會移除該資料表與這兩個
   欄位，恢復自動執行的行為；
 - `f3a8c1e6b2d9`（「移除 chunk_ngram」；它接在 `e7c2a9d4f1b6` 之後）移除儲存的 BM25 倒排資料表 `chunk_ngram`，連同其索引、RLS 原則與外鍵，因為檢索現在以向量優先，BM25 改在記憶體中對餘弦候選計算。`chunk` 上的 `ix_chunk_user_current_kind_cover` 索引保留。降級會重建一張空的 `chunk_ngram`，不會重建 gram，因此降級後的版本需要重新索引；
-- `a4c9e2f7b1d8`（目前 head，「fp16 單位嵌入」；它接在 `f3a8c1e6b2d9` 之後）把 `chunk.embedding` 改為 pgvector `halfvec`，存放經 L2 正規化並捨入為 fp16 的嵌入，以 `l2_normalize(embedding)::halfvec` 轉換既有的列，並移除 `embedding_half` 副本、`trg_chunk_embedding_halfvec` 觸發器及其函式。降級會依 fp16 的值加上該副本與觸發器，還原 float32 的 `vector` 欄位。
+- `a4c9e2f7b1d8`（「fp16 單位嵌入」；它接在 `f3a8c1e6b2d9` 之後）把 `chunk.embedding` 改為 pgvector `halfvec`，存放經 L2 正規化並捨入為 fp16 的嵌入，以 `l2_normalize(embedding)::halfvec` 轉換既有的列，並移除 `embedding_half` 副本、`trg_chunk_embedding_halfvec` 觸發器及其函式。降級會依 fp16 的值加上該副本與觸發器，還原 float32 的 `vector` 欄位；
+- `b8e1d4a6c2f9`（目前 head，「記憶與摘要搜尋 top-k」；它接在 `a4c9e2f7b1d8` 之後）為 `file_index_config` 新增 `memory_search_top_k` 與 `summary_search_top_k`，各有伺服器預設值 30 與 1 到 30 的檢查約束。降級會移除這兩個欄位。
 
 更早之前，`e7a1c4b9d2f6` 建立了單例 `agent_config` 資料表並植入資料列
 `1`。整合測試套件會在可拋棄的 PostgreSQL 資料庫上執行移轉鏈，因此會

@@ -679,6 +679,10 @@ export const settings = {
     overlapHint: "與上一段重複的文字：0 到 {max}（段落大小的一半）。",
     topKLabel: "每次搜尋取回的檔案段落數",
     topKHint: "介於 {min} 到 {max}。段落越多，每個回答用的詞元越多。",
+    memoryTopKLabel: "每次搜尋取回的記憶數",
+    memoryTopKHint: "介於 {min} 到 {max}。取重排後最前面的記憶；切換預設組合不會改變這個值。",
+    summaryTopKLabel: "每次搜尋取回的摘要數",
+    summaryTopKHint: "介於 {min} 到 {max}。取重排後最前面的摘要；切換預設組合不會改變這個值。",
     advancedNote:
       "新的段落大小或重疊會立刻套用到新檔案；既有檔案需要重建。每次搜尋的結果數會立刻生效。",
     errorRange: "請輸入 {min} 到 {max} 之間的整數。",

@@ -63,7 +63,7 @@ export const getSearchKnowledgeUrl = (params: SearchKnowledgeParams,) => {
 }
 
 /**
- * Run BM25 and vector recall, then de-duplicate the merged candidates.
+ * Recall by vector, rerank the candidates with in-memory BM25, and fuse.
  * @summary Search Knowledge
  */
 export const searchKnowledge = async (params: SearchKnowledgeParams, options?: Parameters<typeof apiFetch>[1]): Promise<SearchResponseSchema> => {

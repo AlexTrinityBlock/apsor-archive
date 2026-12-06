@@ -19,11 +19,6 @@ from app.shared.text.ngram import fallback_unigrams, iter_index_terms
 BM25_K1 = 1.2
 BM25_B = 0.75
 RRF_K = 60.0
-# A cosine match without any query word must clear this baseline to count.
-MIN_VECTOR_SIMILARITY = 0.12
-# Below every cosine score: candidate recall takes the top rows with no floor,
-# so the in-memory BM25 can still rescue a weak cosine match with the words.
-NO_SIMILARITY_FLOOR = -2.0
 
 
 def candidate_bm25(
@@ -108,8 +103,6 @@ def fuse_vector_and_text(
 __all__ = [
     "BM25_B",
     "BM25_K1",
-    "MIN_VECTOR_SIMILARITY",
-    "NO_SIMILARITY_FLOOR",
     "RRF_K",
     "candidate_bm25",
     "candidate_bm25_with_fallback",

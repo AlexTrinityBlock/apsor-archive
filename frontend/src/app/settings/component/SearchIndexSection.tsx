@@ -557,7 +557,9 @@ function PresetForm({
 
   const choosePreset = (id: FileIndexPresetId) => {
     const preset = settings.presets.find((item) => item.id === id);
-    setDraft((current) => (preset ? draftFromPreset(preset) : { ...current, preset: "custom" }));
+    setDraft((current) =>
+      preset ? draftFromPreset(preset, current) : { ...current, preset: "custom" },
+    );
     if (id === "custom") {
       setAdvancedOpen(true);
     }
@@ -591,6 +593,16 @@ function PresetForm({
       key: "file_search_top_k",
       label: "settings.fileIndex.topKLabel",
       hint: "settings.fileIndex.topKHint",
+    },
+    {
+      key: "memory_search_top_k",
+      label: "settings.fileIndex.memoryTopKLabel",
+      hint: "settings.fileIndex.memoryTopKHint",
+    },
+    {
+      key: "summary_search_top_k",
+      label: "settings.fileIndex.summaryTopKLabel",
+      hint: "settings.fileIndex.summaryTopKHint",
     },
   ];
 

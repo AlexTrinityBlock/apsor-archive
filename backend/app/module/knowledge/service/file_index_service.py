@@ -81,6 +81,8 @@ class FileIndexSettingsService:
                 chunk_size=row.chunk_size,
                 chunk_overlap=row.chunk_overlap,
                 file_search_top_k=row.file_search_top_k,
+                memory_search_top_k=row.memory_search_top_k,
+                summary_search_top_k=row.summary_search_top_k,
             )
         except ValueError:
             return DEFAULT_PROFILE
@@ -102,6 +104,8 @@ class FileIndexSettingsService:
         row.chunk_size = profile.chunk_size
         row.chunk_overlap = profile.chunk_overlap
         row.file_search_top_k = profile.file_search_top_k
+        row.memory_search_top_k = profile.memory_search_top_k
+        row.summary_search_top_k = profile.summary_search_top_k
         row.updated_at = now
         await self.repository.save(row)
         return _settings_schema(profile, now)
