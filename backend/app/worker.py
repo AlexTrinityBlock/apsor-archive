@@ -76,7 +76,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
             stop_event = asyncio.Event()
             _install_signal_handlers(stop_event)
             if once:
-                removed = await services.cleanup.run_once()
+                moved = sum((await services.chat_upload_backfill.run_once()).values())
                 history_batch = await services.history_indexer.run_once()
                 processed = await services.worker.run_once()
                 thumbnails = (
@@ -109,12 +109,12 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                 if services.vector_maintenance is not None:
                     await services.vector_maintenance.drain()
                 logger.info(
-                    "Worker --once finished; rebuild_jobs=%s processed=%s attachments_removed=%s "
-                    "history_examined=%s history_indexed=%s thumbnails=%s "
-                    "life_stories=%s embeddings_backfilled=%s storage_cleanups=%s",
+                    "Worker --once finished; rebuild_jobs=%s processed=%s "
+                    "chat_uploads_backfilled=%s history_examined=%s history_indexed=%s "
+                    "thumbnails=%s life_stories=%s embeddings_backfilled=%s storage_cleanups=%s",
                     rebuilds,
                     processed,
-                    removed,
+                    moved,
                     history_batch.examined,
                     history_batch.indexed,
                     thumbnails,

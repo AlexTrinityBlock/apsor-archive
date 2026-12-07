@@ -442,107 +442,6 @@
         "title": "AgentApprovalSchema",
         "type": "object"
       },
-      "AgentChatAttachmentCancelSchema": {
-        "additionalProperties": false,
-        "description": "Idempotently discard one staged upload by its browser token.",
-        "properties": {
-          "client_token": {
-            "maxLength": 64,
-            "minLength": 16,
-            "pattern": "^[A-Za-z0-9_-]{16,64}$",
-            "title": "Client Token",
-            "type": "string"
-          }
-        },
-        "required": [
-          "client_token"
-        ],
-        "title": "AgentChatAttachmentCancelSchema",
-        "type": "object"
-      },
-      "AgentChatAttachmentSchema": {
-        "description": "One temporary image owned by the authenticated account.",
-        "properties": {
-          "content_url": {
-            "title": "Content Url",
-            "type": "string"
-          },
-          "conversation_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Conversation Id"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "entry_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Entry Id"
-          },
-          "file_name": {
-            "title": "File Name",
-            "type": "string"
-          },
-          "height": {
-            "title": "Height",
-            "type": "integer"
-          },
-          "id": {
-            "title": "Id",
-            "type": "integer"
-          },
-          "mime_type": {
-            "title": "Mime Type",
-            "type": "string"
-          },
-          "size_bytes": {
-            "title": "Size Bytes",
-            "type": "integer"
-          },
-          "status": {
-            "enum": [
-              "staged",
-              "attached"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "width": {
-            "title": "Width",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id",
-          "file_name",
-          "mime_type",
-          "size_bytes",
-          "width",
-          "height",
-          "status",
-          "conversation_id",
-          "entry_id",
-          "created_at",
-          "content_url"
-        ],
-        "title": "AgentChatAttachmentSchema",
-        "type": "object"
-      },
       "AgentConversationCreateSchema": {
         "additionalProperties": false,
         "description": "Create a transcript scope with one frozen system entry.",
@@ -1343,14 +1242,6 @@
         "additionalProperties": false,
         "description": "Append one user entry and start a run.",
         "properties": {
-          "attachment_ids": {
-            "description": "Staged temporary chat image ids; at most four per message.",
-            "items": {
-              "type": "integer"
-            },
-            "title": "Attachment Ids",
-            "type": "array"
-          },
           "client_timezone": {
             "anyOf": [
               {
@@ -1383,6 +1274,15 @@
             "maxLength": 32000,
             "title": "Content",
             "type": "string"
+          },
+          "file_ids": {
+            "description": "Archive file ids sent with the message (chat uploads); at most 8.",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 8,
+            "title": "File Ids",
+            "type": "array"
           },
           "page_context": {
             "anyOf": [
@@ -1670,18 +1570,6 @@
             "title": "Auto Compaction Enabled",
             "type": "boolean"
           },
-          "chat_attachment_cleanup_interval_seconds": {
-            "maximum": 86400.0,
-            "minimum": 60.0,
-            "title": "Chat Attachment Cleanup Interval Seconds",
-            "type": "integer"
-          },
-          "chat_attachment_staged_ttl_hours": {
-            "maximum": 168.0,
-            "minimum": 1.0,
-            "title": "Chat Attachment Staged Ttl Hours",
-            "type": "integer"
-          },
           "compaction_budget_chars": {
             "maximum": 40000.0,
             "minimum": 8000.0,
@@ -1767,8 +1655,6 @@
           "auto_compaction_enabled",
           "parallel_tools_enabled",
           "save_memory_requires_approval",
-          "chat_attachment_staged_ttl_hours",
-          "chat_attachment_cleanup_interval_seconds",
           "max_plot_points",
           "max_plot_bytes",
           "max_plot_nodes"
@@ -1784,18 +1670,6 @@
             "title": "Auto Compaction Enabled",
             "type": "boolean"
           },
-          "chat_attachment_cleanup_interval_seconds": {
-            "maximum": 86400.0,
-            "minimum": 60.0,
-            "title": "Chat Attachment Cleanup Interval Seconds",
-            "type": "integer"
-          },
-          "chat_attachment_staged_ttl_hours": {
-            "maximum": 168.0,
-            "minimum": 1.0,
-            "title": "Chat Attachment Staged Ttl Hours",
-            "type": "integer"
-          },
           "compaction_budget_chars": {
             "maximum": 40000.0,
             "minimum": 8000.0,
@@ -1881,8 +1755,6 @@
           "auto_compaction_enabled",
           "parallel_tools_enabled",
           "save_memory_requires_approval",
-          "chat_attachment_staged_ttl_hours",
-          "chat_attachment_cleanup_interval_seconds",
           "max_plot_points",
           "max_plot_bytes",
           "max_plot_nodes"
@@ -2274,32 +2146,30 @@
         "title": "AuthStatusSchema",
         "type": "object"
       },
-      "Body_uploadAgentChatAttachment": {
+      "Body_uploadChatFile": {
         "properties": {
-          "client_token": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "folder_name": {
             "anyOf": [
               {
-                "maxLength": 64,
-                "minLength": 16,
-                "pattern": "^[A-Za-z0-9_-]{16,64}$",
+                "maxLength": 200,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Client Token"
-          },
-          "file": {
-            "contentMediaType": "application/octet-stream",
-            "title": "File",
-            "type": "string"
+            "title": "Folder Name"
           }
         },
         "required": [
           "file"
         ],
-        "title": "Body_uploadAgentChatAttachment",
+        "title": "Body_uploadChatFile",
         "type": "object"
       },
       "Body_uploadCompanionFrames": {
@@ -2586,6 +2456,69 @@
           "max_output_tokens"
         ],
         "title": "ChatEndpointSchema",
+        "type": "object"
+      },
+      "ChatUploadFolderSchema": {
+        "description": "The account's chat-upload folder, or ``null`` before the first upload.",
+        "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DirectorySchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "folder"
+        ],
+        "title": "ChatUploadFolderSchema",
+        "type": "object"
+      },
+      "ChatUploadSchema": {
+        "description": "One file uploaded from the chat composer into the chat-upload folder.\n\n``file_id`` is reserved at once, so the message can name the file while\n``job_id`` is still being ingested.",
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "folder": {
+            "$ref": "#/components/schemas/DirectorySchema"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "integer"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file_id",
+          "job_id",
+          "folder",
+          "path",
+          "file_name",
+          "mime_type",
+          "size_bytes"
+        ],
+        "title": "ChatUploadSchema",
         "type": "object"
       },
       "ChunkSchema": {
@@ -7416,37 +7349,6 @@
           "resources"
         ],
         "title": "ListResponseSchema[AgentApprovalSchema]",
-        "type": "object"
-      },
-      "ListResponseSchema_AgentChatAttachmentSchema_": {
-        "properties": {
-          "items_per_page": {
-            "title": "Items Per Page",
-            "type": "integer"
-          },
-          "resources": {
-            "items": {
-              "$ref": "#/components/schemas/AgentChatAttachmentSchema"
-            },
-            "title": "Resources",
-            "type": "array"
-          },
-          "start_index": {
-            "title": "Start Index",
-            "type": "integer"
-          },
-          "total_results": {
-            "title": "Total Results",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "total_results",
-          "start_index",
-          "items_per_page",
-          "resources"
-        ],
-        "title": "ListResponseSchema[AgentChatAttachmentSchema]",
         "type": "object"
       },
       "ListResponseSchema_AgentConversationSchema_": {
@@ -17608,250 +17510,6 @@
         ]
       }
     },
-    "/api/v1/agent/attachments": {
-      "get": {
-        "description": "Page through temporary images, newest first.",
-        "operationId": "listAgentChatAttachments",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "staged",
-                    "attached"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "offset",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ListResponseSchema_AgentChatAttachmentSchema_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Chat Attachments",
-        "tags": [
-          "agent"
-        ]
-      },
-      "post": {
-        "description": "Store one pasted image in the account's temporary chat area.",
-        "operationId": "uploadAgentChatAttachment",
-        "requestBody": {
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/Body_uploadAgentChatAttachment"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentChatAttachmentSchema"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Upload Chat Attachment",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
-    "/api/v1/agent/attachments/cancel": {
-      "post": {
-        "description": "Idempotently discard a staged upload that may still be in flight.",
-        "operationId": "cancelAgentChatAttachment",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AgentChatAttachmentCancelSchema"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Cancel Chat Attachment",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
-    "/api/v1/agent/attachments/{attachment_id}": {
-      "delete": {
-        "description": "Delete the stored object and soft-delete its temporary row.",
-        "operationId": "deleteAgentChatAttachment",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "attachment_id",
-            "required": true,
-            "schema": {
-              "title": "Attachment Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete Chat Attachment",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
-    "/api/v1/agent/attachments/{attachment_id}/content": {
-      "get": {
-        "description": "Return one live image to its owner.",
-        "operationId": "getAgentChatAttachmentContent",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "attachment_id",
-            "required": true,
-            "schema": {
-              "title": "Attachment Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "image/jpeg": {
-                "schema": {
-                  "format": "binary",
-                  "type": "string"
-                }
-              },
-              "image/png": {
-                "schema": {
-                  "format": "binary",
-                  "type": "string"
-                }
-              },
-              "image/webp": {
-                "schema": {
-                  "format": "binary",
-                  "type": "string"
-                }
-              }
-            },
-            "description": "The stored chat image bytes."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Chat Attachment Content",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
     "/api/v1/agent/conversations": {
       "get": {
         "description": "List active and archived conversations, newest activity first.",
@@ -20663,6 +20321,70 @@
           }
         },
         "summary": "Delete Library Selection",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/files/chat-uploads": {
+      "post": {
+        "description": "Save one chat-composer upload in the chat-upload folder and queue its ingest.\n\nThe same types and size limit as a Library upload apply. The returned\n``file_id`` is reserved at once, so a message can name the file before the\nworker has indexed it. ``folder_name`` (the composer's localized name) is\nused only when the folder does not exist yet.",
+        "operationId": "uploadChatFile",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_uploadChatFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatUploadSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Chat File",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/files/chat-uploads/folder": {
+      "get": {
+        "description": "Return the account's chat-upload folder, or ``null`` before the first upload.",
+        "operationId": "getChatUploadFolder",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatUploadFolderSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Chat Upload Folder",
         "tags": [
           "files"
         ]

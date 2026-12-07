@@ -348,8 +348,6 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
         "auto_compaction_enabled": True,
         "parallel_tools_enabled": True,
         "save_memory_requires_approval": True,
-        "chat_attachment_staged_ttl_hours": 1,
-        "chat_attachment_cleanup_interval_seconds": 900,
         "max_plot_points": 10_000,
         "max_plot_bytes": 600_000,
         "max_plot_nodes": 100_000,
@@ -374,15 +372,6 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     )
     assert invalid_parallel.status_code == 400
     assert invalid_parallel.json()["error"] == "invalid_request"
-    invalid_attachment_ttl = client.put(
-        "/api/v1/agent/settings",
-        json={
-            **defaults,
-            "chat_attachment_staged_ttl_hours": 0,
-        },
-    )
-    assert invalid_attachment_ttl.status_code == 400
-    assert invalid_attachment_ttl.json()["error"] == "invalid_request"
 
     for plot_field, invalid_value in (
         ("max_plot_points", 99),
@@ -416,7 +405,11 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     )
 
     # The removed limits are rejected as unknown fields.
-    for removed in ("context_window_tokens", "max_tool_result_chars"):
+    for removed in (
+        "context_window_tokens",
+        "max_tool_result_chars",
+        "chat_attachment_staged_ttl_hours",
+    ):
         unknown = client.put(
             "/api/v1/agent/settings",
             json={**defaults, removed: 100_000},
@@ -432,8 +425,6 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
         "compaction_budget_chars": 30_000,
         "compaction_last_user_percent": 55,
         "save_memory_requires_approval": False,
-        "chat_attachment_staged_ttl_hours": 2,
-        "chat_attachment_cleanup_interval_seconds": 600,
         "max_plot_points": 2_000,
         "max_plot_bytes": 400_000,
         "max_plot_nodes": 20_000,

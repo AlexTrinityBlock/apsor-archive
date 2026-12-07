@@ -361,6 +361,47 @@ class ToolImageService:
             images[entry_id] = await self._replay_svg(entry_id, ref)
         return apply_tool_images(entries, images, vision_enabled=True)
 
+    async def render_upload(self, file_id: int) -> ToolImageRef:
+        """Render the image a chat message shows the model, in a short owner session.
+
+        A reserved upload the worker has not ingested yet is read from its
+        stored payload, the same bytes the published version keeps.
+        """
+        if self.reader_scope is None:
+            raise ToolImageRenderError("reader_unavailable")
+        async with self.reader_scope() as reader:
+            return await self.render_new(
+                reader,
+                file_id=file_id,
+                variant="upload",
+                source="original",
+            )
+
+    async def replay_refs(
+        self,
+        refs: Sequence[ToolImageRef],
+    ) -> dict[ToolImageRef, bytes | None]:
+        """The bytes of each raster ref (``None`` when it cannot be loaded).
+
+        Cache hits need no session; the misses share one owner session.
+        """
+        images: dict[ToolImageRef, bytes | None] = {}
+        misses: list[ToolImageRef] = []
+        for ref in dict.fromkeys(refs):
+            cached = self.cache.get(self._ref_key(ref))
+            if cached is not None:
+                images[ref] = cached.data
+            else:
+                misses.append(ref)
+        if misses:
+            if self.reader_scope is None:
+                images.update({ref: None for ref in misses})
+            else:
+                async with self.reader_scope() as reader:
+                    for ref in misses:
+                        images[ref] = await self._replay(reader, ref)
+        return images
+
     def _ref_key(self, ref: ToolImageRef) -> _CacheKey:
         return self._key(
             file_id=ref.file_id,

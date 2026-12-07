@@ -27,6 +27,11 @@ READ_IMAGE_MAX_BYTES = 1_200_000
 # read_image=false on an image file: a small thumbnail beside the text.
 IMAGE_THUMBNAIL_MAX_EDGE = 256
 IMAGE_THUMBNAIL_MAX_BYTES = 64_000
+# An image uploaded with a chat message, shown to a model that can see images:
+# the long edge the retired temporary chat images were downscaled to, and the
+# encoded-size cap of the JPEG.
+CHAT_UPLOAD_IMAGE_MAX_EDGE = 2048
+CHAT_UPLOAD_IMAGE_MAX_BYTES = 2_000_000
 # Originals larger than this are not decoded for the agent.
 IMAGE_MAX_SOURCE_BYTES = 40 * 1024 * 1024
 # Bump when the renderer's output bytes change, so cached renditions miss.
@@ -52,7 +57,7 @@ SVG_REPLAY_PLACEHOLDER_TTL_SECONDS = 7 * 24 * 3600
 # every attached drawing fits the cache cap and the raster read budget.
 SVG_RENDER_MAX_PNG_BYTES = READ_IMAGE_MAX_BYTES
 
-ImageVariant = Literal["full", "thumbnail", "svg"]
+ImageVariant = Literal["full", "thumbnail", "svg", "upload"]
 ImageSource = Literal["original", "stored_thumbnail"]
 
 # Notes that replace the image part when it cannot be shown at replay. They are
@@ -112,7 +117,7 @@ class ToolImageRef:
         numbers = [raw.get(key) for key in ("width", "height", "size_bytes")]
         if not (isinstance(file_id, int) and file_id > 0):
             return None
-        if variant not in ("full", "thumbnail", "svg") or source not in (
+        if variant not in ("full", "thumbnail", "svg", "upload") or source not in (
             "original",
             "stored_thumbnail",
         ):
@@ -150,6 +155,7 @@ class RenditionSpec:
 RENDITIONS: dict[ImageVariant, RenditionSpec] = {
     "full": RenditionSpec(READ_IMAGE_MAX_EDGE, READ_IMAGE_MAX_BYTES),
     "thumbnail": RenditionSpec(IMAGE_THUMBNAIL_MAX_EDGE, IMAGE_THUMBNAIL_MAX_BYTES),
+    "upload": RenditionSpec(CHAT_UPLOAD_IMAGE_MAX_EDGE, CHAT_UPLOAD_IMAGE_MAX_BYTES),
 }
 
 
@@ -233,6 +239,8 @@ def apply_tool_images(
 
 
 __all__ = [
+    "CHAT_UPLOAD_IMAGE_MAX_BYTES",
+    "CHAT_UPLOAD_IMAGE_MAX_EDGE",
     "IMAGE_FILE_EXTENSIONS",
     "IMAGE_MAX_SOURCE_BYTES",
     "IMAGE_THUMBNAIL_MAX_BYTES",

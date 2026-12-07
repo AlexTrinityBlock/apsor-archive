@@ -9,6 +9,7 @@ from app.module.knowledge.exception.domain_error import (
     EmptyContentError,
     EndpointTestFailedError,
     FileContentUnavailableError,
+    FileIndexingError,
     FileIndexRebuildActiveError,
     FileIndexRebuildNotActiveError,
     FileIndexRebuildNotFoundError,
@@ -94,6 +95,7 @@ from app.shared.exception.registry import ExceptionRegistry
 def register_exceptions() -> None:
     """Map each domain error to an HTTP status and a stable error code."""
     ExceptionRegistry.register(FileRecordNotFoundError, 404, "file_not_found")
+    ExceptionRegistry.register(FileIndexingError, 409, "file_indexing")
     ExceptionRegistry.register(MemoryNotFoundError, 404, "memory_not_found")
     ExceptionRegistry.register(SummaryNotFoundError, 404, "summary_not_found")
     ExceptionRegistry.register(InvalidPathError, 422, "invalid_path")

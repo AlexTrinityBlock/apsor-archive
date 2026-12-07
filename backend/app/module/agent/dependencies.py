@@ -11,7 +11,7 @@ settings routers; they never carry a ``user_id``.
 """
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -44,17 +44,17 @@ from app.infrastructure.ai.user_models import (
 from app.infrastructure.config.settings import Settings
 from app.infrastructure.database.session import Database, get_db_session
 from app.module.agent.domain.agent_config_domain import AgentRuntimeConfig
+from app.module.agent.domain.chat_file_domain import MAX_CHAT_FILES_PER_MESSAGE
 from app.module.agent.domain.companion_persona_domain import CompanionPersona
 from app.module.agent.domain.librarian_access_domain import LibrarianAccess
 from app.module.agent.domain.self_compaction_domain import SELF_COMPACTION_TIMEOUT_SECONDS
 from app.module.agent.domain.user_profile_domain import UserProfile, UserProfileCard
-from app.module.agent.protocol.chat_attachment_service_protocol import (
-    ChatAttachmentServiceProtocol,
-)
-from app.module.agent.protocol.chat_attachment_storage_protocol import (
-    ChatAttachmentStorageProtocol,
-)
+from app.module.agent.protocol.chat_file_protocol import ChatFileInfo
 from app.module.agent.protocol.chat_generator_protocol import ChatGeneratorProtocol
+from app.module.agent.protocol.chat_upload_backfill_protocol import (
+    BackfillStorageProtocol,
+    ChatUploadImporterProtocol,
+)
 from app.module.agent.protocol.companion_protocol import (
     CompanionContextContributorProtocol,
     CompanionIdentity,
@@ -79,8 +79,9 @@ from app.module.agent.protocol.tool_service_protocol import (
 )
 from app.module.agent.repository.agent_config_repository import AgentConfigRepository
 from app.module.agent.repository.agent_repository import AgentRepository
-from app.module.agent.repository.chat_attachment_repository import (
-    ChatAttachmentRepository,
+from app.module.agent.repository.chat_upload_backfill_repository import (
+    ChatUploadBackfillRepository,
+    open_backfill_refs,
 )
 from app.module.agent.repository.companion_context_repository import (
     CompanionContextRepository,
@@ -93,7 +94,8 @@ from app.module.agent.repository.system_prompt_repository import SystemPromptRep
 from app.module.agent.repository.web_source_repository import WebSourceRepository
 from app.module.agent.service.agent_service import AgentService
 from app.module.agent.service.agent_settings_service import AgentSettingsService
-from app.module.agent.service.chat_attachment_service import ChatAttachmentService
+from app.module.agent.service.chat_file_service import ChatFileService
+from app.module.agent.service.chat_upload_backfill import ChatUploadBackfill
 from app.module.agent.service.history_message_service import AgentHistoryMessageService
 from app.module.agent.service.librarian_access_service import LibrarianAccessService
 from app.module.agent.service.saved_question_service import SavedQuestionService
@@ -124,6 +126,7 @@ from app.module.companion.service.companion_context_contributor import (
 from app.module.companion.service.lore_recall import CompanionLoreRecall
 from app.module.knowledge.dependencies import (
     build_agent_memory_pool_service,
+    build_chat_upload_service,
     build_file_move_service,
     build_file_service,
     build_memory_service,
@@ -145,6 +148,7 @@ from app.module.knowledge.schema.trash_schema import (
     TrashRestoreResultSchema,
     TrashSearchSchema,
 )
+from app.module.knowledge.service.chat_upload_service import ChatUploadService
 from app.module.knowledge.service.file_service import FileService
 from app.module.knowledge.service.svg_rasterizer import (
     render_svg_for_reading,
@@ -153,7 +157,7 @@ from app.module.knowledge.service.svg_rasterizer import (
 from app.module.knowledge.service.trash_service import TrashMoveOutcome, TrashService
 from app.module.mcp.dependencies import build_mcp_agent_service
 from app.module.web_research.dependencies import get_web_research_service
-from app.shared.byte_stream import StreamLimitExceeded
+from app.shared.byte_stream import StreamLimitExceeded, iterate_bytes
 from app.shared.spooled_file import SpooledFile, spool_stream
 from app.shared.svg_render import SvgRendering
 
@@ -616,7 +620,7 @@ class _FileImageReader:
         *,
         max_bytes: int,
     ) -> AsyncIterator[SpooledFile]:
-        original = await self.file_service.get_original(file_id)
+        original = await self.file_service.get_original_or_pending(file_id)
         stream = await self.file_service.open_original(original)
         try:
             if stream.total_size > max_bytes:
@@ -640,6 +644,68 @@ class _FileImageReader:
     async def original_hash(self, file_id: int) -> str:
         original = await self.file_service.get_original(file_id)
         return original.content_hash
+
+
+class _ChatFileCatalog:
+    """Resolve chat file ids through the owner's file service in a short session."""
+
+    def __init__(self, request: Request, *, user_id: int, role: str) -> None:
+        self.state = request.app.state
+        self.database = cast(Database, request.app.state.db)
+        self.user_id = user_id
+        self.role = role
+
+    async def describe(self, file_ids: Sequence[int]) -> dict[int, ChatFileInfo]:
+        if not file_ids:
+            return {}
+        async with self.database.user_session(self.user_id, self.role) as session:
+            file_service = await build_file_service(self.state, session, user_id=self.user_id)
+            briefs = await file_service.file_briefs(file_ids)
+        return {
+            brief.id: ChatFileInfo(
+                file_id=brief.id,
+                file_name=brief.file_name,
+                mime_type=brief.mime_type,
+                size_bytes=brief.size_bytes,
+            )
+            for brief in briefs
+        }
+
+
+class _ChatUploadImporter:
+    """Save bytes through the knowledge slice's chat-upload path."""
+
+    def __init__(self, service: ChatUploadService) -> None:
+        self.service = service
+
+    async def upload_bytes(self, *, file_name: str, data: bytes, mime_type: str) -> int:
+        uploaded = await self.service.upload(
+            file_name=file_name,
+            chunks=iterate_bytes(data),
+            content_type=mime_type,
+            folder_name=None,
+        )
+        return uploaded.file_id
+
+
+def build_chat_upload_backfill(state: State) -> ChatUploadBackfill:
+    """Compose the one-time move of retired chat images (worker entrypoint)."""
+
+    async def importer(session: AsyncSession, user_id: int) -> ChatUploadImporterProtocol:
+        service = await build_chat_upload_service(state, session, user_id=user_id)
+        return _ChatUploadImporter(service)
+
+    return ChatUploadBackfill(
+        database=cast(Database, state.db),
+        storage=cast(BackfillStorageProtocol, state.storage),
+        importer_factory=importer,
+        ledger_factory=ChatUploadBackfillRepository,
+        discover=lambda after_id, limit: open_backfill_refs(
+            cast(Database, state.db),
+            after_id=after_id,
+            limit=limit,
+        ),
+    )
 
 
 class _SvgRenderer:
@@ -1011,30 +1077,6 @@ def get_app_settings(request: Request) -> Settings:
     return cast(Settings, request.app.state.settings)
 
 
-def get_chat_attachment_service(
-    request: Request,
-    user: UserSchema = Depends(require_stateless_authenticated),
-) -> ChatAttachmentService:
-    """Build the owner-bound temporary-image service.
-
-    The repository owns short sessions, so both management routes and the SSE
-    turn loop can use the same service without holding a request transaction.
-    """
-    settings = cast(Settings, request.app.state.settings)
-    database = cast(Database, request.app.state.db)
-    storage = cast(ChatAttachmentStorageProtocol, request.app.state.storage)
-    return ChatAttachmentService(
-        repository=ChatAttachmentRepository(
-            database,
-            user_id=user.user_id,
-            role=user.role,
-        ),
-        storage=storage,
-        max_upload_bytes=settings.chat_attachment_max_bytes,
-        user_id=user.user_id,
-    )
-
-
 def get_history_message_service(
     request: Request,
     user: UserSchema = Depends(require_authenticated),
@@ -1056,7 +1098,6 @@ def get_agent_service(
     user: UserSchema = Depends(require_stateless_authenticated),
     chat_generator: ChatGeneratorProtocol = Depends(get_agent_chat_generator),
     config: AgentRuntimeConfig = Depends(get_agent_runtime_config),
-    chat_attachments: ChatAttachmentServiceProtocol = Depends(get_chat_attachment_service),
     assignment: ChatAssignment | None = Depends(get_chat_assignment),
     user_generator: UserGenerator = Depends(get_user_generator),
     model_plan: AgentModelPlan | None = Depends(get_agent_model_plan),
@@ -1145,7 +1186,11 @@ def get_agent_service(
         default_model=model,
         config=effective_config,
         system_prompt_service=get_system_prompt_service(request),
-        chat_attachments=chat_attachments,
+        chat_files=ChatFileService(
+            catalog=_ChatFileCatalog(request, user_id=user.user_id, role=user.role),
+            tool_images=tool_images,
+            max_per_message=MAX_CHAT_FILES_PER_MESSAGE,
+        ),
         server_timezone=cast(Settings, request.app.state.settings).timezone,
         active_provider=active_provider,
         model_plan=model_plan,
@@ -1250,6 +1295,7 @@ def get_saved_question_ask_service(
 __all__ = [
     "AgentModelPlan",
     "ToolServiceScopeProtocol",
+    "build_chat_upload_backfill",
     "get_agent_chat_generator",
     "get_agent_model_plan",
     "get_agent_runtime_config",
@@ -1257,7 +1303,6 @@ __all__ = [
     "get_agent_settings_service",
     "get_app_settings",
     "get_chat_assignment",
-    "get_chat_attachment_service",
     "get_current_user_profile",
     "get_history_message_service",
     "get_saved_question_ask_service",

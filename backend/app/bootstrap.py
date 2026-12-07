@@ -4,7 +4,7 @@ Both entrypoints need the same process-wide resources (database, cache,
 progress bus, storage, secret cipher, provider-error notices, and the AI
 runtime). Only the worker — or the API in the opt-in single-process dev mode
 (``APSOR_INGEST_WORKER_ENABLED=true``) — also runs the background loops: the
-ingestion poller, the RabbitMQ consumer, the chat-image cleanup sweep, and the
+ingestion poller, the RabbitMQ consumer, the one-time chat-upload backfill, and the
 conversation-history indexer.
 
 This module is entrypoint tier, a sibling of ``main.py`` and ``worker.py``. It
@@ -34,8 +34,8 @@ from app.infrastructure.queue.rabbitmq import RabbitMQJobConsumer
 from app.infrastructure.security.login_throttle import build_login_throttle
 from app.infrastructure.security.password_hasher import Argon2PasswordHasher
 from app.infrastructure.security.secret_cipher import SecretCipher
-from app.module.agent.dependencies import load_agent_runtime_config
-from app.module.agent.service.chat_attachment_cleanup import ChatAttachmentCleanup
+from app.module.agent.dependencies import build_chat_upload_backfill
+from app.module.agent.service.chat_upload_backfill import ChatUploadBackfill
 from app.module.agent.service.history_indexer import AgentHistoryIndexer
 from app.module.auth.dependencies import auto_initialize_root
 from app.module.auth.service.password_work import run_password_work
@@ -226,10 +226,11 @@ async def build_state_ingest_worker(
 
 @dataclass
 class BackgroundServices:
-    """The worker-owned loops: ingestion, dispatch consumer, cleanup, history."""
+    """The worker-owned loops: ingestion, dispatch consumer, backfills, history."""
 
     worker: IngestWorker
-    cleanup: ChatAttachmentCleanup
+    # Moves the retired temporary chat images into the archive, then stops.
+    chat_upload_backfill: ChatUploadBackfill
     history_indexer: AgentHistoryIndexer
     consumer: RabbitMQJobConsumer | None = None
     # Only the dedicated worker process starts the backfills (see worker.py).
@@ -251,11 +252,14 @@ class BackgroundServices:
         self._tasks.append(asyncio.create_task(coroutine, name=name))
 
     def start_side_loops(self, settings: Settings, stop_event: asyncio.Event | None) -> None:
-        """Start the consumer, cleanup, and history loops as background tasks."""
+        """Start the consumer, chat-upload backfill, and history loops as tasks."""
         self.consumer = build_job_consumer(settings, self.worker)
         if self.consumer is not None:
             self._spawn(self.consumer.run(), "ingest-rabbitmq-consumer")
-        self._spawn(self.cleanup.run_forever(stop_event), "chat-attachment-cleanup")
+        self._spawn(
+            self.chat_upload_backfill.run_forever(stop_event),
+            "chat-upload-backfill",
+        )
         self._spawn(
             self.history_indexer.run_forever(stop_event),
             "conversation-history-indexer",
@@ -337,11 +341,6 @@ async def build_background_services(state: State, settings: Settings) -> Backgro
     """Assemble the worker-owned loops over an opened process ``state``."""
     database: Database = state.db
     worker = await build_state_ingest_worker(state, settings)
-    cleanup = ChatAttachmentCleanup(
-        database=database,
-        storage=state.storage,
-        config_provider=lambda: load_agent_runtime_config(database),
-    )
     history_indexer = AgentHistoryIndexer(
         database=database,
         store_factory=lambda session, user_id: build_history_chunk_store(
@@ -354,7 +353,7 @@ async def build_background_services(state: State, settings: Settings) -> Backgro
     await worker.startup()
     return BackgroundServices(
         worker=worker,
-        cleanup=cleanup,
+        chat_upload_backfill=build_chat_upload_backfill(state),
         history_indexer=history_indexer,
         life_stories=build_life_story_worker(state),
         thumbnail_backfill=(

@@ -33,11 +33,10 @@ from typing import Any
 from app.module.agent.domain.agent_domain import (
     ERROR_FINISH_REASONS,
     KIND_ASSISTANT,
-    KIND_COMPACTION,
-    KIND_USER,
     ProviderContext,
     TranscriptEntry,
 )
+from app.module.agent.domain.chat_file_domain import stored_chat_files
 from app.module.agent.domain.context_domain import active_start_entry_id, build_context
 from app.module.agent.domain.image_tokens_domain import estimate_image_tokens
 from app.module.agent.domain.tool_image_domain import tool_image_ref
@@ -261,16 +260,11 @@ def referenced_image_tokens(entries: Sequence[TranscriptEntry]) -> int:
 
 
 def _attachment_sizes(entry: TranscriptEntry) -> list[tuple[int, int]]:
-    """Return the stored sizes of the chat images one entry carries."""
-    if entry.kind not in {KIND_USER, KIND_COMPACTION} or not isinstance(entry.data, dict):
-        return []
-    raw = entry.data.get("attachments")
-    if not isinstance(raw, list):
-        return []
+    """Return the rendition sizes of the images a message's files showed."""
     return [
-        (_int_value(item.get("width")), _int_value(item.get("height")))
-        for item in raw
-        if isinstance(item, dict)
+        (item.image_ref.width, item.image_ref.height)
+        for item in stored_chat_files(entry)
+        if item.file_id is not None and item.image_ref is not None
     ]
 
 

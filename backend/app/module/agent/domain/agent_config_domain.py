@@ -13,8 +13,6 @@ from dataclasses import dataclass
 
 from app.module.agent.domain.agent_domain import (
     AUTO_COMPACTION_ENABLED,
-    CHAT_ATTACHMENT_CLEANUP_INTERVAL_SECONDS,
-    CHAT_ATTACHMENT_STAGED_TTL_HOURS,
     COMPACTION_BUDGET_CHARS,
     COMPACTION_DISPLAY_SUMMARY_CHARS,
     COMPACTION_LAST_USER_PERCENT,
@@ -56,10 +54,6 @@ class AgentRuntimeConfig:
     auto_compaction_enabled: bool = AUTO_COMPACTION_ENABLED
     parallel_tools_enabled: bool = PARALLEL_TOOLS_ENABLED
     save_memory_requires_approval: bool = SAVE_MEMORY_REQUIRES_APPROVAL
-    chat_attachment_staged_ttl_hours: int = CHAT_ATTACHMENT_STAGED_TTL_HOURS
-    chat_attachment_cleanup_interval_seconds: int = (
-        CHAT_ATTACHMENT_CLEANUP_INTERVAL_SECONDS
-    )
     max_plot_points: int = MAX_PLOT_POINTS
     max_plot_bytes: int = MAX_PLOT_BYTES
     max_plot_nodes: int = MAX_PLOT_NODES
@@ -98,18 +92,6 @@ class AgentRuntimeConfig:
                 self.compaction_trigger_percent,
                 MIN_COMPACTION_TRIGGER_PERCENT,
                 MAX_COMPACTION_TRIGGER_PERCENT,
-            ),
-            (
-                "chat_attachment_staged_ttl_hours",
-                self.chat_attachment_staged_ttl_hours,
-                1,
-                168,
-            ),
-            (
-                "chat_attachment_cleanup_interval_seconds",
-                self.chat_attachment_cleanup_interval_seconds,
-                60,
-                86_400,
             ),
             ("max_plot_points", self.max_plot_points, 100, 50_000),
             ("max_plot_bytes", self.max_plot_bytes, 10_000, 2_000_000),

@@ -463,10 +463,14 @@ def test_images_referenced_after_the_baseline_are_charged_by_size() -> None:
     ).to_data()
     entries = [
         _system(),
-        _user(2, "look", {"attachments": [{"id": 1, "width": 400, "height": 300}]}),
+        _user(2, "look", {"attachments": [{"file_id": 7, "image_ref": _upload_ref(7, 400, 300)}]}),
         _assistant(3, "Reading.", tool_call=True, usage={"prompt_tokens": 4_321}),
         _tool_result(4, "image", {TOOL_IMAGE_DATA_KEY: image_ref}),
-        _user(5, "and this", {"attachments": [{"id": 2, "width": 640, "height": 480}]}),
+        _user(
+            5,
+            "and this",
+            {"attachments": [{"file_id": 8, "image_ref": _upload_ref(8, 640, 480)}]},
+        ),
     ]
     tool_image = estimate_image_tokens(1200, 800)
     chat_image = estimate_image_tokens(640, 480)
@@ -478,6 +482,21 @@ def test_images_referenced_after_the_baseline_are_charged_by_size() -> None:
     assert plan.appended_image_tokens == tool_image + chat_image
     assert plan.context_image_tokens == estimate_image_tokens(400, 300) + tool_image + chat_image
     assert measure.tokens == 4_321 + 17 + tool_image + chat_image
+
+
+def _upload_ref(file_id: int, width: int, height: int) -> dict[str, Any]:
+    """The stored rendition of an image sent with a message."""
+    return ToolImageRef(
+        file_id=file_id,
+        variant="upload",
+        source="original",
+        source_sha256="c" * 64,
+        mime_type="image/jpeg",
+        width=width,
+        height=height,
+        size_bytes=1000,
+        sha256="d" * 64,
+    ).to_data()
 
 
 def test_whole_count_and_floor_use_the_offered_tools() -> None:

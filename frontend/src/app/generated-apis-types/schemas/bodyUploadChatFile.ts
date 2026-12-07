@@ -5,7 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export interface BodyUploadAgentChatAttachment {
-  client_token?: string | null;
+export interface BodyUploadChatFile {
   file: Blob | File;
+  folder_name?: string | null;
 }
