@@ -481,11 +481,9 @@ def test_files_indexed_before_ranges_read_unchanged(
     assert client.portal.call(backfill.drain) == 0  # idempotent
     first, filled = _all_chunks(client, file_id)
     assert _shape(filled) == _shape(before) and first["verbatim"] is True
-    plain = client.get(
-        "/api/v1/tools/read_file", params={"file_id": file_id, "chunk": 2, "chunk_range": 0}
-    )
+    plain = client.get("/api/v1/tools/read_file", params={"file_id": file_id, "chunk": 2})
     assert plain.status_code == 200, plain.text
-    assert f'char_start="{before[1]["char_start"]}"' in plain.text
+    assert f'offset_start="{before[1]["char_start"]}"' in plain.text
 
 
 def test_a_queued_text_job_is_read_now_with_the_indexers_numbering(

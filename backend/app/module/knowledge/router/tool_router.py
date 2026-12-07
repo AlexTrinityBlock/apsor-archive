@@ -5,9 +5,11 @@ tool call benefits from a small, explicit payload with stable tags and no
 pagination metadata it does not need.
 """
 
+from collections.abc import Sequence
 from html import escape as html_escape
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import PlainTextResponse
 
 from app.module.knowledge.dependencies import (
@@ -16,11 +18,21 @@ from app.module.knowledge.dependencies import (
     get_search_service,
     get_timeline_service,
 )
-from app.module.knowledge.schema.memory_schema import MemoryCreateSchema
+from app.module.knowledge.exception.domain_error import InvalidChunkWindowError
+from app.module.knowledge.schema.memory_schema import MemoryCreateSchema, MemorySchema
 from app.module.knowledge.service.file_service import FileService
 from app.module.knowledge.service.memory_service import MemoryService
 from app.module.knowledge.service.search_service import SearchService
 from app.module.knowledge.service.timeline_service import TimelineService
+from app.shared.text.read_slice import (
+    CHUNK_RANGE_REMOVED,
+    MEMORY_RANGE_RENAMED,
+    MEMORY_WALK_MAX,
+    READ_MAX_CHARS,
+    ReadCoordinates,
+    coordinate_fields,
+    read_text,
+)
 
 router = APIRouter(prefix="/tools", tags=["tools"])
 
@@ -109,38 +121,52 @@ async def search_knowledge_tool(
 @router.get("/read_file", operation_id="toolReadFile")
 async def read_file_tool(
     file_id: int,
-    chunk: int = Query(ge=1),
-    chunk_range: int = Query(default=1, ge=0, le=25),
+    offset: int | None = Query(
+        default=None,
+        description=(
+            "0-based character index into the file's text to start at; continue a "
+            "truncated read with offset=next_offset. At most one of offset and chunk."
+        ),
+    ),
+    chunk: int | None = Query(
+        default=None, ge=1, description="Start at this chunk's first character (default 1)."
+    ),
+    show_char_length: int = Query(
+        default=READ_MAX_CHARS,
+        ge=1,
+        description=f"Characters to return, at most {READ_MAX_CHARS} (a larger value is clamped).",
+    ),
+    chunk_range: str | None = Query(default=None, include_in_schema=False),
     file_service: FileService = Depends(get_file_service),
 ) -> PlainTextResponse:
-    """Return one chunk window as XML."""
-    result = await file_service.read_chunks(
+    """Return one contiguous slice of a file's text as XML, as the read_file tool does."""
+    _refuse_retired("chunk_range", chunk_range, CHUNK_RANGE_REMOVED)
+    if offset is not None and chunk is not None:
+        raise InvalidChunkWindowError("Pass at most one of offset and chunk.")
+    result = await file_service.read_text(
         file_id,
-        chunk=chunk,
-        chunk_range=chunk_range,
+        offset=offset,
+        chunk=None if offset is not None else (chunk or 1),
+        length=show_char_length,
     )
-    lines = [
-        (
-            f'<result file_id="{result.file_id}" '
-            f"raw_file_path={_quoteattr(result.raw_file_path)} "
-            f'update_time="{result.update_time.isoformat()}" '
-            f'total_chunks="{result.total_chunks}" '
-            + (f'total_chars="{result.total_chars}" ' if result.total_chars is not None else "")
-            + f'chunk_start="{result.chunk_start}" chunk_end="{result.chunk_end}">'
-        )
-    ]
-    for item in result.chunks:
-        # The chunk's half-open 0-based character range of the file's text.
-        span = (
-            f' char_start="{item.char_start}" char_end="{item.char_end}"'
-            if item.char_start is not None and item.char_end is not None
-            else ""
-        )
+    attributes = {
+        "file_id": result.file_id,
+        "raw_file_path": result.raw_file_path,
+        "mode": "offset" if offset is not None else "chunk",
+        **_coordinates(result, result.notes),
+        "total_chunks": result.total_chunks,
+        "chunk_start": result.chunk_start,
+        "chunk_end": result.chunk_end,
+        "verbatim": "true" if result.verbatim else None,
+    }
+    lines = [f"<file{_attributes(attributes)}>"]
+    for span in result.spans:
         lines.append(
-            f'<chunk index="{item.chunk}" char_count="{item.char_count}"{span}>'
-            f"{_escape(item.content)}</chunk>"
+            f'<chunk index="{span.chunk}" offset_start="{span.offset_start}" '
+            f'offset_end="{span.offset_end}" />'
         )
-    lines.append("</result>")
+    lines.append(f"<text>{_escape(result.text)}</text>")
+    lines.append("</file>")
     return _response(lines)
 
 
@@ -268,43 +294,101 @@ async def save_memory_tool(
 @router.get("/read_memory", operation_id="toolReadMemory")
 async def read_memory_tool(
     memory_id: int,
-    memory_range: int = Query(default=0, ge=0, le=10),
+    offset: int = Query(
+        default=0,
+        description=(
+            "0-based character index into this memory's text (not its neighbours'); "
+            "continue a truncated read with offset=next_offset."
+        ),
+    ),
+    show_char_length: int = Query(
+        default=READ_MAX_CHARS,
+        ge=1,
+        description=f"Characters of each memory, at most {READ_MAX_CHARS} (clamped).",
+    ),
+    memory_walk: int = Query(
+        default=0,
+        ge=-MEMORY_WALK_MAX,
+        le=MEMORY_WALK_MAX,
+        description="Neighbours in time order: negative earlier, positive newer, 0 none.",
+    ),
     trace_history: bool = True,
+    memory_range: str | None = Query(default=None, include_in_schema=False),
     memory_service: MemoryService = Depends(get_memory_service),
 ) -> PlainTextResponse:
-    """Render a memory, its neighbours, and its chain as XML."""
+    """Render a memory, its neighbours, and its chain as XML, as the read_memory tool does."""
+    _refuse_retired("memory_range", memory_range, MEMORY_RANGE_RENAMED)
     result = await memory_service.read_memory(
         memory_id,
-        before=memory_range,
-        after=memory_range,
+        before=max(0, -memory_walk),
+        after=max(0, memory_walk),
         trace_history=trace_history,
     )
-    lines: list[str] = []
-    for memory in result.neighbors_before:
-        lines.append(
-            f'<memory id="{memory.memory_id}" time="{memory.update_time.isoformat()}" '
-            f'status="{memory.status}">{_escape(memory.content)}</memory>'
-        )
-    lines.append(
-        f'<memory id="{result.target.memory_id}" target="true" '
-        f'time="{result.target.update_time.isoformat()}" status="{result.target.status}" '
-        f'superseded_by="{result.target.superseded_by_id or ""}">'
-        f"{_escape(result.target.content)}</memory>"
-    )
-    for memory in result.neighbors_after:
-        lines.append(
-            f'<memory id="{memory.memory_id}" time="{memory.update_time.isoformat()}" '
-            f'status="{memory.status}">{_escape(memory.content)}</memory>'
-        )
+    target = read_text(result.target.content, offset=offset, length=show_char_length)
+    lines: list[str] = [
+        _neighbour(memory, "before", show_char_length) for memory in result.neighbors_before
+    ]
+    attributes = {
+        "id": result.target.memory_id,
+        "target": "true",
+        "mode": "offset",
+        "time": result.target.update_time.isoformat(),
+        "status": result.target.status,
+        "superseded_by": result.target.superseded_by_id,
+        **_coordinates(target, target.notes),
+    }
+    lines.append(f"<memory{_attributes(attributes)}>{_escape(target.text)}</memory>")
+    lines.extend(_neighbour(memory, "after", show_char_length) for memory in result.neighbors_after)
     for memory in result.chain:
         if memory.memory_id == result.target.memory_id:
             continue
         relation = (
             "superseded_by" if memory.memory_id == result.target.superseded_by_id else "supersedes"
         )
+        read = read_text(memory.content, offset=0, length=show_char_length)
         lines.append(
             f'<memory id="{memory.memory_id}" status="{memory.status}" '
-            f'relation="{relation}" time="{memory.update_time.isoformat()}">'
-            f"{_escape(memory.content)}</memory>"
+            f'relation="{relation}" time="{memory.update_time.isoformat()}" '
+            f'total_chars="{read.total_chars}" truncated="{_bool(read.truncated)}">'
+            f"{_escape(read.text)}</memory>"
         )
     return _response(lines)
+
+
+def _neighbour(memory: MemorySchema, direction: str, length: int) -> str:
+    read = read_text(memory.content, offset=0, length=length)
+    return (
+        f'<memory id="{memory.memory_id}" direction="{direction}" '
+        f'time="{memory.update_time.isoformat()}" status="{memory.status}" '
+        f'total_chars="{read.total_chars}" truncated="{_bool(read.truncated)}">'
+        f"{_escape(read.text)}</memory>"
+    )
+
+
+def _refuse_retired(name: str, value: str | None, repair: str) -> None:
+    """Answer a retired argument the way the agent tools do: 400 with what replaces it."""
+    if value is None:
+        return
+    raise RequestValidationError(
+        [{"type": "extra_forbidden", "loc": ("query", name), "msg": repair, "input": value}]
+    )
+
+
+def _coordinates(read: ReadCoordinates, notes: Sequence[str]) -> dict[str, object]:
+    """The shared coordinate attributes of a read (``coordinate_fields``)."""
+    return {
+        **coordinate_fields(read),
+        "truncated": _bool(read.truncated),
+        "note": " ".join(notes) or None,
+    }
+
+
+def _attributes(values: dict[str, object]) -> str:
+    """`` name="value"`` pairs, escaped, skipping ``None``."""
+    return "".join(
+        f" {name}={_quoteattr(str(value))}" for name, value in values.items() if value is not None
+    )
+
+
+def _bool(value: bool) -> str:
+    return "true" if value else "false"

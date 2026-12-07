@@ -18,7 +18,7 @@ from app.shared.file_grep import (
     parse_grep_terms,
 )
 from app.shared.memory_limits import MEMORY_CONTENT_MAX_CHARS
-from app.shared.text.read_slice import READ_MAX_CHARS
+from app.shared.text.read_slice import MEMORY_WALK_MAX, READ_MAX_CHARS
 from app.shared.text_edit_limits import TEXT_EDIT_ARG_MAX_CHARS
 
 
@@ -256,7 +256,6 @@ class ReadPathArgs(_ToolArgs):
     )
 
 
-MEMORY_WALK_MAX = 10
 # The retired life story id (g-12). Life stories are memories now, read by
 # their memory id; an old ref is answered, never translated at runtime.
 LIFE_STORY_REF = re.compile(r"g-[0-9]+")
@@ -704,6 +703,27 @@ class HistoryMessageScopedArgs(HistoryMessageArgs):
     )
     scope: MemoryScope = _scope_field()
 
+    @model_validator(mode="before")
+    @classmethod
+    def _self_message_id_is_an_integer(cls, data: object) -> object:
+        # Refused before coercion, as read_memory's memory_id is: with scope
+        # self, "12" or true would otherwise read reply 12 or reply 1.
+        if not isinstance(data, dict) or data.get("scope") != "self":
+            return data
+        value = data.get("message_id")
+        if value is None:
+            return data
+        legacy = legacy_ref_error(value)
+        if legacy is not None:
+            raise legacy
+        if type(value) is not int:
+            shown = json.dumps(value, ensure_ascii=False, default=str)[:80]
+            raise ValueError(
+                f"With scope self, message_id must be a JSON integer (the number of one "
+                f"of your own past replies), not {shown}."
+            )
+        return data
+
     @model_validator(mode="after")
     def _message_id_matches_scope(self) -> "HistoryMessageScopedArgs":
         value = self.message_id
@@ -721,16 +741,10 @@ class HistoryMessageScopedArgs(HistoryMessageArgs):
                 raise ValueError("message_id must be greater than 0.")
             self.message_id = value
             return self
-        legacy = legacy_ref_error(value)
-        if legacy is not None:
-            raise legacy
-        text = str(value).strip()
-        if not text.isdigit() or int(text) <= 0:
-            raise ValueError(
-                "With scope self, message_id is the number of one of your own past replies."
-            )
-        self.message_id = int(text)
-        return self
+        # Scope self with a non-integer was refused before coercion.
+        raise ValueError(
+            "With scope self, message_id is the number of one of your own past replies."
+        )
 
 
 class CompanionActionArgs(_ToolArgs):

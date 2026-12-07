@@ -89,11 +89,24 @@ def test_file_ingest_path_read_and_soft_delete(client: TestClient) -> None:
 
     tool = client.get(
         "/api/v1/tools/read_file",
-        params={"file_id": file_id, "chunk": 1, "chunk_range": 1},
+        params={"file_id": file_id, "chunk": 1, "show_char_length": 40},
     )
     assert tool.status_code == 200
-    assert "<result" in tool.text
+    assert "<file " in tool.text and 'mode="chunk"' in tool.text
+    assert 'offset_start="0"' in tool.text and 'unit="chars"' in tool.text
     assert '<chunk index="1"' in tool.text
+    # The retired window argument answers with what replaces it, as the tool does.
+    retired = client.get(
+        "/api/v1/tools/read_file",
+        params={"file_id": file_id, "chunk": 1, "chunk_range": 1},
+    )
+    assert retired.status_code == 400
+    assert retired.json()["error"] == "invalid_request"
+    assert "chunk_range: was removed" in retired.json()["detail"]
+    both = client.get(
+        "/api/v1/tools/read_file", params={"file_id": file_id, "chunk": 1, "offset": 0}
+    )
+    assert both.status_code == 422
 
     deleted = client.delete(f"/api/v1/files/{file_id}")
     assert deleted.status_code == 204

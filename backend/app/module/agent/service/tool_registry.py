@@ -193,14 +193,19 @@ from app.shared.svg_render import (
     SVG_SOURCE_MAX_BYTES,
     SvgRenderReport,
 )
-from app.shared.text.read_slice import READ_UNIT
+from app.shared.text.read_slice import (
+    CHUNK_RANGE_REMOVED,
+    MEMORY_RANGE_RENAMED,
+    READ_UNIT,
+    coordinate_fields,
+)
+from app.shared.text.windows import WINDOW_OVERLAP_CHARS
 from app.shared.text_grep import GREP_MAX_MATCHES
 
 logger = logging.getLogger(__name__)
 
 ERROR_DETAIL_LIMIT = 500
 SOURCE_EXCERPT_LIMIT = 1_200
-FILE_CHUNK_LIMIT = 4_000
 # A memory beside the one asked for (a neighbour, a chain link, a retired
 # row) is clipped; the memory itself renders whole (MEMORY_CONTENT_MAX_CHARS).
 MEMORY_EXCERPT_LIMIT = 4_000
@@ -1351,8 +1356,8 @@ FILE_READ_MODE_GREP = "grep"
 READ_NOTE = (
     "<text> is one contiguous slice of the file's text, characters "
     "[offset_start, offset_end) of total_chars; continue with "
-    "offset=next_offset. Chunks overlap by 32 characters, but the text is never "
-    "repeated: <seams> lists the chunks this slice touches as "
+    f"offset=next_offset. Chunks overlap by {WINDOW_OVERLAP_CHARS} characters, "
+    "but the text is never repeated: <seams> lists the chunks this slice touches as "
     "chunk:start-end (with their page), the chunk starts inside it, and how many "
     "of its characters the chunk before (overlap_prev_chars) and after "
     "(overlap_next_chars) also hold."
@@ -1374,14 +1379,8 @@ def _read_note(*, verbatim: bool) -> str:
 def _read_attributes(read: _TextReadResult) -> dict[str, object]:
     """The shared coordinate attributes of a read (file or memory), spec §3."""
     values: dict[str, object] = {
-        "unit": READ_UNIT,
-        "total_chars": read.total_chars,
-        "offset_start": read.offset_start,
-        "offset_end": read.offset_end,
-        "show_char_length": read.show_char_length,
-        "requested_char_length": read.requested_char_length,
+        **coordinate_fields(read),
         "truncated": _xml_bool(read.truncated),
-        "next_offset": read.next_offset,
     }
     if read.notes:
         values["note"] = " ".join(read.notes)
@@ -1390,17 +1389,7 @@ def _read_attributes(read: _TextReadResult) -> dict[str, object]:
 
 def _read_data(read: _TextReadResult) -> dict[str, Any]:
     """The shared coordinate fields of a read, for the tool data."""
-    return {
-        "unit": READ_UNIT,
-        "total_chars": read.total_chars,
-        "offset_start": read.offset_start,
-        "offset_end": read.offset_end,
-        "show_char_length": read.show_char_length,
-        "requested_char_length": read.requested_char_length,
-        "truncated": read.truncated,
-        "next_offset": read.next_offset,
-        "notes": list(read.notes),
-    }
+    return {**coordinate_fields(read), "notes": list(read.notes)}
 
 
 def _seam_attributes(result: FileTextReadSchema) -> dict[str, object]:
@@ -3504,18 +3493,8 @@ TOOL_ARGUMENT_ERROR_CODES = frozenset(
 )
 # Arguments a tool no longer takes, with what replaces them.
 REMOVED_ARGUMENTS = {
-    ("read_file", "chunk_range"): (
-        "was removed. A read is one contiguous slice of the text: chunk (or page) "
-        "starts at that chunk, show_char_length (at most 4000) says how much to "
-        "read, and offset reads before or after any result "
-        "(offset=next_offset continues)"
-    ),
-    ("read_memory", "memory_range"): (
-        "was renamed memory_walk, a signed number of neighbouring memories: "
-        "negative reads that many earlier memories, positive that many newer "
-        "ones, 0 none (-10 to 10). Both sides take two calls, for example "
-        "memory_walk=-3 and then memory_walk=3"
-    ),
+    ("read_file", "chunk_range"): CHUNK_RANGE_REMOVED,
+    ("read_memory", "memory_range"): MEMORY_RANGE_RENAMED,
 }
 
 

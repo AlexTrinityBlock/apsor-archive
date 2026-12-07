@@ -233,7 +233,7 @@
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
-| `message_id` | integer（也接受数字字符串） | `message_id` 与 `grep` 恰选一 | 大于 0，来自历史命中或 grep 命中的 entry id。`scope: "self"` 时：代理自己某条过去回复的编号。人生故事现在是记忆，以 `read_memory` 读取；如 `g-12` 的已退役 id 会得到 `legacy_ref_unmapped`。 |
+| `message_id` | integer（`scope: "archive"` 时也接受数字字符串；`"self"` 时只接受 JSON 整数，和 `memory_id` 一样在任何转换之前拒绝） | `message_id` 与 `grep` 恰选一 | 大于 0，来自历史命中或 grep 命中的 entry id。`scope: "self"` 时：代理自己某条过去回复的编号。人生故事现在是记忆，以 `read_memory` 读取；如 `g-12` 的已退役 id 会得到 `legacy_ref_unmapped`。 |
 | `message_range` | integer | 否 | 1；同一对话中每侧 0 至 5 条相邻消息 |
 | `grep` | string | `message_id` 与 `grep` 恰选一 | 2 至 200 个字符；词的规则与 `read_file` 的 grep 相同。最多返回 20 条最新的命中。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"`。使用 `"self"` 时，grep 只搜索当前馆员自己过去的回复。 |

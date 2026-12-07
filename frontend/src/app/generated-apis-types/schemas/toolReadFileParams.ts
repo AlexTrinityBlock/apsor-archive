@@ -8,12 +8,16 @@
 export type ToolReadFileParams = {
 file_id: number;
 /**
+ * 0-based character index into the file's text to start at; continue a truncated read with offset=next_offset. At most one of offset and chunk.
+ */
+offset?: number | null;
+/**
+ * Start at this chunk's first character (default 1).
+ */
+chunk?: number | null;
+/**
+ * Characters to return, at most 4000 (a larger value is clamped).
  * @minimum 1
  */
-chunk: number;
-/**
- * @minimum 0
- * @maximum 25
- */
-chunk_range?: number;
+show_char_length?: number;
 };

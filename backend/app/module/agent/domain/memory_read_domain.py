@@ -13,7 +13,7 @@ from typing import Any, Final, Literal
 
 from app.module.agent.domain.memory_kind_domain import MemoryKind, memory_kind
 from app.module.knowledge.schema.memory_schema import MemorySchema
-from app.shared.text.read_slice import READ_UNIT, TextRead, read_text
+from app.shared.text.read_slice import TextRead, read_text
 
 # A neighbour's place relative to the asked-for memory, in time order.
 Direction = Literal["before", "after"]
@@ -67,14 +67,8 @@ def item_attributes(item: MemoryItemRead, *, target: bool = False) -> dict[str, 
         values.update(
             {
                 "mode": MEMORY_READ_MODE,
-                "unit": READ_UNIT,
-                "total_chars": item.read.total_chars,
-                "offset_start": item.read.offset_start,
-                "offset_end": item.read.offset_end,
-                "show_char_length": item.read.show_char_length,
-                "requested_char_length": item.read.requested_char_length,
+                **item.read.fields(),
                 "truncated": _bool(item.read.truncated),
-                "next_offset": item.read.next_offset,
                 "note": " ".join(item.read.notes) or None,
             }
         )

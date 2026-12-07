@@ -24426,7 +24426,7 @@
     },
     "/api/v1/tools/read_file": {
       "get": {
-        "description": "Return one chunk window as XML.",
+        "description": "Return one contiguous slice of a file's text as XML, as the read_file tool does.",
         "operationId": "toolReadFile",
         "parameters": [
           {
@@ -24439,24 +24439,52 @@
             }
           },
           {
+            "description": "0-based character index into the file's text to start at; continue a truncated read with offset=next_offset. At most one of offset and chunk.",
             "in": "query",
-            "name": "chunk",
-            "required": true,
+            "name": "offset",
+            "required": false,
             "schema": {
-              "minimum": 1,
-              "title": "Chunk",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "0-based character index into the file's text to start at; continue a truncated read with offset=next_offset. At most one of offset and chunk.",
+              "title": "Offset"
             }
           },
           {
+            "description": "Start at this chunk's first character (default 1).",
             "in": "query",
-            "name": "chunk_range",
+            "name": "chunk",
             "required": false,
             "schema": {
-              "default": 1,
-              "maximum": 25,
-              "minimum": 0,
-              "title": "Chunk Range",
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start at this chunk's first character (default 1).",
+              "title": "Chunk"
+            }
+          },
+          {
+            "description": "Characters to return, at most 4000 (a larger value is clamped).",
+            "in": "query",
+            "name": "show_char_length",
+            "required": false,
+            "schema": {
+              "default": 4000,
+              "description": "Characters to return, at most 4000 (a larger value is clamped).",
+              "minimum": 1,
+              "title": "Show Char Length",
               "type": "integer"
             }
           }
@@ -24489,7 +24517,7 @@
     },
     "/api/v1/tools/read_memory": {
       "get": {
-        "description": "Render a memory, its neighbours, and its chain as XML.",
+        "description": "Render a memory, its neighbours, and its chain as XML, as the read_memory tool does.",
         "operationId": "toolReadMemory",
         "parameters": [
           {
@@ -24502,14 +24530,41 @@
             }
           },
           {
+            "description": "0-based character index into this memory's text (not its neighbours'); continue a truncated read with offset=next_offset.",
             "in": "query",
-            "name": "memory_range",
+            "name": "offset",
             "required": false,
             "schema": {
               "default": 0,
+              "description": "0-based character index into this memory's text (not its neighbours'); continue a truncated read with offset=next_offset.",
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Characters of each memory, at most 4000 (clamped).",
+            "in": "query",
+            "name": "show_char_length",
+            "required": false,
+            "schema": {
+              "default": 4000,
+              "description": "Characters of each memory, at most 4000 (clamped).",
+              "minimum": 1,
+              "title": "Show Char Length",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Neighbours in time order: negative earlier, positive newer, 0 none.",
+            "in": "query",
+            "name": "memory_walk",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Neighbours in time order: negative earlier, positive newer, 0 none.",
               "maximum": 10,
-              "minimum": 0,
-              "title": "Memory Range",
+              "minimum": -10,
+              "title": "Memory Walk",
               "type": "integer"
             }
           },
