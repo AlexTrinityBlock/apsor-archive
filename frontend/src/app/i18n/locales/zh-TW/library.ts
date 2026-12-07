@@ -839,7 +839,7 @@ export const library = {
     readOnly: "可檢視",
     remove: "移除",
     removeAria: "停止與 {account} 共用",
-    note: "共用的項目永遠不會進入其他人的搜尋或 AI 回答。移除某人後，對方會立即失去存取權。",
+    note: "與你共用的人可以在他們的搜尋中找到此項目，他們的助理也能以唯讀方式讀取其文字。移除某人後，這一切會立即停止。",
     done: "完成",
     addedToast: "已與 {account} 共用「{name}」。",
     removedToast: "{account} 已不再擁有存取權。",

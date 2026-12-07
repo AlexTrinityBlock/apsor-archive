@@ -4,6 +4,7 @@ import { Icon } from "../../../component/Icon";
 import { MemoryReferenceCopy } from "../../../component/memory/MemoryReferenceCopy";
 import { useI18n, type Translate } from "../../../i18n";
 import { basename } from "../../../../lib/format";
+import { sharedFileHref } from "../../../chat/types";
 import {
   excerptOf,
   numberField,
@@ -55,8 +56,8 @@ function fileResults(
       detail: path,
       excerpt: excerptOf(record, ["excerpt", "content"]),
       score: numberField(record, "score"),
-      // A file shared with this account is not in its own library, so it gets
-      // no viewer link here; Search opens it in Shared with me.
+      // A file shared with this account is not in its own library; its link
+      // opens it in Shared with me instead (`sharedFileHref`).
       target: record.shared ? null : targetOf("file", id, chunk, basename(path)),
     };
   });
@@ -168,7 +169,9 @@ function ResultGroup({
       ) : (
         <ul className="pi-constellation__list">
           {results.map((result, index) => {
-            const href = safeResourceUrl(result.record.viewer_url, result.target);
+            const href =
+              sharedFileHref(result.record.shared) ??
+              safeResourceUrl(result.record.viewer_url, result.target);
             return (
               <li className="pi-constellation__node" key={resultKey(kind, result, index)}>
                 <div className="pi-constellation__node-head">

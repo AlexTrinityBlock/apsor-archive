@@ -141,7 +141,7 @@ export function FileResultCard({ result, query, rank }: CardProps<FileSearchResu
             {shared ? (
               <span>
                 {t("insights.search.card.sharedBy", {
-                  owner: shared.owner.display_name ?? shared.owner.username,
+                  owner: shared.owner.display_name || shared.owner.username,
                 })}
               </span>
             ) : null}
