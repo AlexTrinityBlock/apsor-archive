@@ -2,11 +2,12 @@
 
 Chat uploads are ordinary archive files. A user entry stores only their ids
 and display metadata in ``data.attachments``; the provider projection is built
-at call time from those ids, so a later deletion never rewrites the stored
-entry, it only adds an explicit note. The projection is a pure function of the
-stored items, which files are still available, the image bytes, and whether
-the model can see images, so a replayed request is byte-identical
-(append-only context, KV cache).
+at call time from those items. The ``<chat_files>`` text depends only on the
+stored items, so it never changes once sent, whatever later happens to a file
+(append-only context, KV cache); ``read_file`` answers a deleted id itself.
+Only an image part depends on the present, exactly as for ``read_file``
+images: it is replayed byte-exact while its file is readable and the model
+can see images, and becomes a short note otherwise.
 
 The model sees, at the turn the message was sent:
 
@@ -41,12 +42,27 @@ FILES_HINT = (
     "read_file says so, try again later."
 )
 IMAGE_NO_VISION_TEXT = (
-    "[The image of file {file_id} is not shown because the current model cannot "
-    "see images.]"
+    "[The image of file {file_id} is not shown because the current model cannot see images.]"
 )
 IMAGE_UNAVAILABLE_TEXT = "[The image of file {file_id} can no longer be loaded.]"
-FILE_UNAVAILABLE_TEXT = "[file {file_id} is no longer available]"
 LEGACY_UNAVAILABLE_TEXT = "[chat image {name} is no longer available]"
+
+
+# The suffix a retired chat image gets when its name has no image extension.
+_LEGACY_IMAGE_SUFFIXES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
+_IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def legacy_image_file_name(name: str, mime_type: str) -> str:
+    """The archive name of a retired chat image: its own, with an image extension.
+
+    The archive accepts a file by its extension; a pasted ``photo.jfif`` or
+    ``IMG_1234`` gets the suffix of its verified type (``photo.jfif.jpg``).
+    """
+    base = name.strip() or "chat-image"
+    if base.lower().endswith(_IMAGE_EXTENSIONS):
+        return base
+    return f"{base}{_LEGACY_IMAGE_SUFFIXES.get(mime_type, '.png')}"
 
 
 @dataclass(frozen=True)
@@ -148,24 +164,16 @@ def _file_line(item: StoredChatFile) -> str:
     )
 
 
-def chat_files_block(
-    items: Sequence[StoredChatFile],
-    available: Set[int],
-) -> str:
-    """The text the model reads about one message's files."""
+def chat_files_block(items: Sequence[StoredChatFile]) -> str:
+    """The text the model reads about one message's files (stored items only)."""
     lines = ["<chat_files>"]
     for item in items:
         if item.file_id is None:
             lines.append(
-                LEGACY_UNAVAILABLE_TEXT.format(
-                    name=json.dumps(item.file_name, ensure_ascii=False)
-                )
+                LEGACY_UNAVAILABLE_TEXT.format(name=json.dumps(item.file_name, ensure_ascii=False))
             )
             continue
-        line = _file_line(item)
-        if item.file_id not in available:
-            line = f"{line} {FILE_UNAVAILABLE_TEXT.format(file_id=item.file_id)}"
-        lines.append(line)
+        lines.append(_file_line(item))
     lines.append(FILES_HINT)
     lines.append("</chat_files>")
     return "\n".join(lines)
@@ -177,6 +185,7 @@ def apply_chat_files(
     available: Set[int],
     images: Mapping[ToolImageRef, bytes | None],
     vision_enabled: bool,
+    include_images: bool = True,
 ) -> list[TranscriptEntry]:
     """Return entries whose first user message carries its files.
 
@@ -190,17 +199,17 @@ def apply_chat_files(
         if not items:
             enriched.append(entry)
             continue
-        block = chat_files_block(items, available)
+        block = chat_files_block(items)
         extra: list[dict[str, Any]] = []
-        for item in items:
+        for item in items if include_images else ():
             ref = item.image_ref
-            if item.file_id is None or ref is None or item.file_id not in available:
+            if item.file_id is None or ref is None:
                 continue
             if not vision_enabled:
                 text = IMAGE_NO_VISION_TEXT.format(file_id=item.file_id)
                 extra.append({"type": "text", "text": text})
                 continue
-            data = images.get(ref)
+            data = images.get(ref) if item.file_id in available else None
             if data is None:
                 text = IMAGE_UNAVAILABLE_TEXT.format(file_id=item.file_id)
                 extra.append({"type": "text", "text": text})
@@ -216,6 +225,21 @@ def apply_chat_files(
             break
         enriched.append(replace(entry, messages=tuple(messages)))
     return enriched
+
+
+def with_chat_file_text(entries: Sequence[TranscriptEntry]) -> list[TranscriptEntry]:
+    """Entries carrying only their ``<chat_files>`` text, for counting tokens.
+
+    The text depends only on the stored items, so it is counted exactly as
+    sent; image parts are charged separately by their stored pixel size.
+    """
+    return apply_chat_files(
+        entries,
+        available=frozenset(),
+        images={},
+        vision_enabled=False,
+        include_images=False,
+    )
 
 
 def _with_files(content: object, block: str, extra: Sequence[dict[str, Any]]) -> object:
@@ -238,7 +262,6 @@ def _with_files(content: object, block: str, extra: Sequence[dict[str, Any]]) ->
 __all__ = [
     "ATTACHMENTS_KEY",
     "FILES_HINT",
-    "FILE_UNAVAILABLE_TEXT",
     "IMAGE_NO_VISION_TEXT",
     "IMAGE_UNAVAILABLE_TEXT",
     "LEGACY_UNAVAILABLE_TEXT",
@@ -250,5 +273,7 @@ __all__ = [
     "chat_file_label",
     "chat_files_block",
     "chat_image_refs",
+    "legacy_image_file_name",
     "stored_chat_files",
+    "with_chat_file_text",
 ]

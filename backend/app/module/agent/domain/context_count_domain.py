@@ -36,7 +36,7 @@ from app.module.agent.domain.agent_domain import (
     ProviderContext,
     TranscriptEntry,
 )
-from app.module.agent.domain.chat_file_domain import stored_chat_files
+from app.module.agent.domain.chat_file_domain import stored_chat_files, with_chat_file_text
 from app.module.agent.domain.context_domain import active_start_entry_id, build_context
 from app.module.agent.domain.image_tokens_domain import estimate_image_tokens
 from app.module.agent.domain.tool_image_domain import tool_image_ref
@@ -161,6 +161,7 @@ def context_count_plan(
     answering: AnsweringEndpoint,
     keep_plot_run_id: int | None = None,
     use_baseline: bool = True,
+    vision_enabled: bool = True,
 ) -> ContextCountPlan:
     """Return the baseline and the appended messages for one active context.
 
@@ -168,10 +169,13 @@ def context_count_plan(
     does. ``use_baseline=False`` counts the whole request, for a context that
     is shortened before it is sent (the baseline would describe another text).
     """
-    ordered = sorted(entries, key=lambda entry: entry.id)
+    ordered = with_chat_file_text(sorted(entries, key=lambda entry: entry.id))
     context = build_context(ordered, keep_plot_run_id=keep_plot_run_id)
     active = _active_entries(ordered)
-    plan = ContextCountPlan(context=context, context_image_tokens=referenced_image_tokens(active))
+    plan = ContextCountPlan(
+        context=context,
+        context_image_tokens=referenced_image_tokens(active, vision_enabled=vision_enabled),
+    )
     reported = latest_reported_call(ordered, answering) if use_baseline else None
     if reported is None:
         return plan
@@ -193,7 +197,8 @@ def context_count_plan(
         baseline_tokens=tokens,
         appended=appended,
         appended_image_tokens=referenced_image_tokens(
-            [entry for entry in active if entry.id >= baseline_entry.id]
+            [entry for entry in active if entry.id >= baseline_entry.id],
+            vision_enabled=vision_enabled,
         ),
     )
 
@@ -203,15 +208,20 @@ def joined_slice(
     earlier: Sequence[TranscriptEntry],
     *,
     keep_plot_run_id: int | None = None,
+    vision_enabled: bool = True,
 ) -> JoinedSlice | None:
     """Return what ``entries`` adds to the context of its subset ``earlier``.
 
     For the compaction trigger ``earlier`` is the boundary and the copies it
     carried. ``None`` when the earlier context is not a clean prefix.
     """
-    ordered = sorted(entries, key=lambda entry: entry.id)
+    ordered = with_chat_file_text(sorted(entries, key=lambda entry: entry.id))
     whole = build_context(ordered, keep_plot_run_id=keep_plot_run_id)
-    prefix = build_context(earlier, keep_plot_run_id=keep_plot_run_id, speaker_log=ordered)
+    prefix = build_context(
+        with_chat_file_text(earlier),
+        keep_plot_run_id=keep_plot_run_id,
+        speaker_log=ordered,
+    )
     messages = messages_after_prefix(whole, prefix)
     if messages is None:
         return None
@@ -219,7 +229,8 @@ def joined_slice(
     return JoinedSlice(
         messages=messages,
         image_tokens=referenced_image_tokens(
-            [entry for entry in _active_entries(ordered) if entry.id not in earlier_ids]
+            [entry for entry in _active_entries(ordered) if entry.id not in earlier_ids],
+            vision_enabled=vision_enabled,
         ),
     )
 
@@ -243,12 +254,19 @@ def messages_after_prefix(
     return list(whole.messages[count:])
 
 
-def referenced_image_tokens(entries: Sequence[TranscriptEntry]) -> int:
-    """Charge every chat image and ``read_file`` image the entries reference.
+def referenced_image_tokens(
+    entries: Sequence[TranscriptEntry],
+    *,
+    vision_enabled: bool = True,
+) -> int:
+    """Charge every chat-file image and ``read_file`` image the entries reference.
 
     Each is charged by its stored pixel size, as the status block charges an
-    inline data URL; the bytes are never read for counting.
+    inline data URL; the bytes are never read for counting. A model without
+    vision is sent a short note instead of the image, so nothing is charged.
     """
+    if not vision_enabled:
+        return 0
     total = 0
     for entry in entries:
         for width, height in _attachment_sizes(entry):

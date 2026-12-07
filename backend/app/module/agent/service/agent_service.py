@@ -1245,6 +1245,7 @@ class AgentService:
             keep_plot_run_id=run_id,
             use_baseline=not fitted,
             offered_tools=lambda context: self._offered_tool_list(context, run_id),
+            vision_enabled=self._vision_enabled(),
         )
 
     async def _offered_tool_list(
@@ -1326,6 +1327,7 @@ class AgentService:
             model=self._current_model or None,
             chars_per_token=self._chars_per_token(),
             keep_plot_run_id=run_id,
+            vision_enabled=self._vision_enabled(),
         )
         if joined is None:
             joined = current - (await self._measure_transcript(boundary, run_id=run_id)).tokens

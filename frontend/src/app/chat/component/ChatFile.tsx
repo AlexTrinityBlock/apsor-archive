@@ -36,9 +36,10 @@ interface ChatFileProps {
 
 /**
  * One file sent with a message. It links to the file in the Library by id;
- * an image shows its picture. An image that cannot load yet (still being
- * indexed) or any other file shows a chip with its name and type. A retired
- * chat image that was never moved, or a deleted file, stays an honest note.
+ * an image shows its picture. An image that cannot load (still being indexed,
+ * or deleted since) or any other file shows a chip with its name and type; the
+ * transcript does not know whether a file still exists, so the Library answers
+ * that. A retired chat image that was never moved is a plain note.
  */
 export function ChatFile({ file }: ChatFileProps) {
   const { t } = useI18n();

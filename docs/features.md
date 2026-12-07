@@ -108,9 +108,10 @@ result carries its source, chunk number, and time.
   file (`[file:123 name="screenshot.png" type="image/png" size=...]`) and reads
   the contents itself with `read_file`, in segments. A vision-capable model
   also sees an image inline (downscaled to 2,048 px). The transcript links
-  each file to the Library; a file deleted later shows as no longer
-  available, to the reader and to the agent. Removing a chip from the
-  composer never deletes the file.
+  each file to the Library. The file lines the agent saw never change
+  afterwards; if a file is deleted later, `read_file` says so, and an image
+  the model saw becomes a short note. Removing a chip from the composer
+  never deletes the file.
 - **Images live in the File Library.** An image is a normal file record with its
   original bytes, path, and chunks. A vision-capable chat provider adds OCR,
   GitHub-Flavored Markdown tables, and a complete visual description; the OCR

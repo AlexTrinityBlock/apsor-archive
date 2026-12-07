@@ -130,9 +130,7 @@ def _assistant(
     return TranscriptEntry(id=entry_id, kind=KIND_ASSISTANT, messages=(message,), data=payload)
 
 
-def _tool_result(
-    entry_id: int, text: str, data: dict[str, Any] | None = None
-) -> TranscriptEntry:
+def _tool_result(entry_id: int, text: str, data: dict[str, Any] | None = None) -> TranscriptEntry:
     return TranscriptEntry(
         id=entry_id,
         kind=KIND_TOOL_RESULT,
@@ -580,9 +578,7 @@ def test_growth_since_an_earlier_context_is_one_slice_with_one_source() -> None:
             entries, earlier, counter=None, model=None, chars_per_token=RATIO
         )
     )
-    assert estimated == estimate_messages_tokens(
-        counter.appended_calls[0], chars_per_token=RATIO
-    )
+    assert estimated == estimate_messages_tokens(counter.appended_calls[0], chars_per_token=RATIO)
 
 
 # --- Anthropic: the SDK's messages.count_tokens -----------------------------------
@@ -733,9 +729,7 @@ def _tiny_tokenizer(path: Path) -> Path:
     vocab = {"[UNK]": 0, "hello": 1, "world": 2, "receipt": 3}
     tokenizer = Tokenizer(models.WordLevel(vocab, unk_token="[UNK]"))
     tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
-    tokenizer.add_special_tokens(
-        [DEEPSEEK_BOS, DEEPSEEK_EOS, DEEPSEEK_USER, DEEPSEEK_ASSISTANT]
-    )
+    tokenizer.add_special_tokens([DEEPSEEK_BOS, DEEPSEEK_EOS, DEEPSEEK_USER, DEEPSEEK_ASSISTANT])
     target = path / "tokenizer.json"
     tokenizer.save(str(target))
     return target
@@ -816,3 +810,25 @@ def test_fallback_generator_counts_with_its_first_usable_endpoint(tmp_path: Path
 
     assert asyncio.run(chain.count_input_tokens(messages, [])) == 1 + 3
     assert asyncio.run(chain.count_appended_tokens(messages)) == 3
+
+
+def test_chat_file_text_is_counted_and_images_need_vision() -> None:
+    """The <chat_files> text is part of the counted context; images only with vision."""
+    item = {
+        "file_id": 7,
+        "file_name": "plan.png",
+        "mime_type": "image/png",
+        "size_bytes": 10,
+        "image_ref": _upload_ref(7, 640, 480),
+    }
+    entries = [_system(), _user(2, "look", {"attachments": [item]})]
+
+    seeing = context_count_plan(entries, answering=PRIMARY)
+    user = next(m for m in seeing.context.messages if m["role"] == "user")
+    assert "<chat_files>" in str(user["content"])
+    assert '[file:7 name="plan.png" type="image/png" size=10]' in str(user["content"])
+    assert seeing.context_image_tokens == estimate_image_tokens(640, 480)
+
+    blind = context_count_plan(entries, answering=PRIMARY, vision_enabled=False)
+    assert blind.context_image_tokens == 0
+    assert blind.context.messages == seeing.context.messages

@@ -29,9 +29,9 @@ IMAGE_THUMBNAIL_MAX_EDGE = 256
 IMAGE_THUMBNAIL_MAX_BYTES = 64_000
 # An image uploaded with a chat message, shown to a model that can see images:
 # the long edge the retired temporary chat images were downscaled to, and the
-# encoded-size cap of the JPEG.
+# same encoded-size cap as a ``read_file`` image.
 CHAT_UPLOAD_IMAGE_MAX_EDGE = 2048
-CHAT_UPLOAD_IMAGE_MAX_BYTES = 2_000_000
+CHAT_UPLOAD_IMAGE_MAX_BYTES = READ_IMAGE_MAX_BYTES
 # Originals larger than this are not decoded for the agent.
 IMAGE_MAX_SOURCE_BYTES = 40 * 1024 * 1024
 # Bump when the renderer's output bytes change, so cached renditions miss.
