@@ -15,7 +15,6 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractAsyncContextManager
-from functools import partial
 from typing import Any, cast
 
 from fastapi import Depends, Query, Request
@@ -160,7 +159,7 @@ from app.module.knowledge.service.file_index_service import (
     queue_outdated_rebuilds,
 )
 from app.module.knowledge.service.file_move_service import FileMoveService
-from app.module.knowledge.service.file_service import CpuRunner, FileService
+from app.module.knowledge.service.file_service import FileService
 from app.module.knowledge.service.file_share_service import (
     FileShareService,
     SharedWithMeService,
@@ -210,7 +209,7 @@ from app.module.knowledge.service.window_reindex_worker import (
     WindowReindexTools,
     WindowReindexWorker,
 )
-from app.shared.cpu_runner import state_cpu_runner
+from app.shared.cpu_runner import CpuRunner, executor_cpu_runner, state_cpu_runner
 
 
 def get_cache(request: Request) -> CacheProtocol:
@@ -323,14 +322,15 @@ def _make_cpu_runner(
     already in flight finish with the gate they started with.
     """
 
+    run_on_pool = executor_cpu_runner(pool)
+
     async def run_cpu(
         func: Callable[..., Any],
         *args: Any,
         **kwargs: Any,
     ) -> Any:
-        loop = asyncio.get_running_loop()
         async with slots:
-            return await loop.run_in_executor(pool, partial(func, *args, **kwargs))
+            return await run_on_pool(func, *args, **kwargs)
 
     return run_cpu
 

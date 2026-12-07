@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator
+from pydantic_core import PydanticUseDefault
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parents[3]
@@ -195,9 +196,10 @@ class Settings(BaseSettings):
     # history). It is also the upper bound of every result count.
     search_candidate_limit: int = Field(default=256, ge=1)
     # Threads of the bounded pool each process (API and worker) runs pure-CPU
-    # work on, off the event loop: search reranks, the agent's context
-    # projection. Defaults to min(4, CPUs).
-    cpu_workers: int = Field(default_factory=lambda: min(4, os.cpu_count() or 1), ge=1, le=64)
+    # work on, off the event loop: search reranks and the agent's transcript
+    # decode. Defaults to min(2, CPUs): the work holds the GIL, so more threads
+    # only take more turns away from the event loop.
+    cpu_workers: int = Field(default_factory=lambda: min(2, os.cpu_count() or 1), ge=1, le=64)
     # The event-loop lag monitor (API only) logs a WARNING when a callback
     # scheduled on the loop runs at least this late; 0 turns it off.
     event_loop_lag_warn_ms: int = Field(default=100, ge=0)
@@ -287,6 +289,14 @@ class Settings(BaseSettings):
     # web setup form as the only way to create root.
     root_auto_init: bool = True
     root_username: str = "root"
+
+    @field_validator("cpu_workers", "event_loop_lag_warn_ms", mode="before")
+    @classmethod
+    def _empty_means_default(cls, value: object) -> object:
+        """An empty value (Compose passes ``${VAR:-}``) keeps the default."""
+        if isinstance(value, str) and not value.strip():
+            raise PydanticUseDefault()
+        return value
 
     @field_validator("storage_backend", mode="before")
     @classmethod

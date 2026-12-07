@@ -796,10 +796,10 @@ Pydantic 與對應的 PostgreSQL 檢查條件約束會強制執行範圍與一�
 
 | 變數 | 預設值 | 用途 |
 |---|---|---|
-| `APSOR_CPU_WORKERS` | `min(4, CPU 數)` | 每個程序有上限的執行緒池大小，用來把純 CPU 工作（搜尋重新排序）移出事件迴圈；1 到 64 |
+| `APSOR_CPU_WORKERS` | `min(2, CPU 數)` | 每個程序有上限的執行緒池大小，用來把純 CPU 工作（搜尋重新排序、對話紀錄解碼）移出事件迴圈；1 到 64 |
 | `APSOR_EVENT_LOOP_LAG_WARN_MS` | `100` | 排定的回呼晚了至少這麼多毫秒才執行時，API 以 WARNING 記錄 `event loop lag`；`0` 關閉監看器 |
 
-小型主機可以把 `APSOR_CPU_WORKERS` 降到 1 或 2：執行緒池只是讓迴圈保持順暢，並不增加吞吐量。計時記錄行與監看器的說明見[架構](./architecture.md#讓事件迴圈保持順暢)。
+這些工作會持有 GIL，所以更多執行緒不會增加吞吐量，只會從迴圈拿走更多輪次；執行緒池只是讓迴圈保持順暢。小型主機可以把 `APSOR_CPU_WORKERS` 降到 1。使用 Docker Compose 時，在 `.env` 設定任一變數即可：`docker-compose.yml` 會把 `APSOR_CPU_WORKERS` 傳給 api 與 worker，把 `APSOR_EVENT_LOOP_LAG_WARN_MS` 傳給 api，空值則維持預設值。計時記錄行與監看器的說明見[架構](./architecture.md#讓事件迴圈保持順暢)。
 
 ### 資料匯入執行階段
 

@@ -11,7 +11,7 @@ import logging
 import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,7 @@ from sqlalchemy.engine import Engine
 from app.infrastructure.ai import token_counting
 from app.infrastructure.logger.loop_monitor import EventLoopLagMonitor
 from app.module.agent.domain.agent_domain import (
+    KIND_COMPACTION,
     StoredEntryText,
     TranscriptEntry,
     parse_edits,
@@ -31,6 +32,7 @@ from app.module.agent.domain.agent_domain import (
 )
 from app.module.agent.domain.self_compaction_domain import without_stale_compaction_turns
 from app.module.agent.model.agent_model import AgentEntryModel
+from app.module.agent.protocol.chat_generator_protocol import ChatResult, ChatToolCall
 from app.module.agent.repository.agent_repository import AgentRepository
 from app.module.agent.service import agent_service as agent_service_module
 from app.module.agent.test.fake_chat_generator import (
@@ -46,7 +48,9 @@ from app.module.knowledge.domain.candidate_bm25_domain import (
 from app.module.knowledge.service.cache_keys import user_version_scope
 from app.shared.cpu_runner import executor_cpu_runner, run_inline
 from app.shared.phase_timer import PhaseTimer
+from app.shared.text import ngram
 from app.shared.text.ngram import normalize_text, unique_query_terms
+from tests import test_agent_self_compaction as compaction_tests
 from tests.helpers import create_memory, create_text
 from tests.test_context_token_count import _tiny_tokenizer
 
@@ -105,6 +109,8 @@ def test_normalize_text_matches_the_per_character_loop() -> None:
         chr(code) for code in range(0x110000) if not 0xD800 <= code <= 0xDFFF
     )
     assert normalize_text(every_character) == _per_character_normalize(every_character)
+    # Only the Basic Multilingual Plane is remembered: the table stays bounded.
+    assert max(ngram._TERM_CHARACTERS) < 0x10000
     for text_value in (*ARCHIVE_TEXTS, "Ｆｕｌｌ－ｗｉｄｔｈ ①②③ café\u0301 — ok!\t\n"):
         assert normalize_text(text_value) == _per_character_normalize(text_value)
 
@@ -219,26 +225,33 @@ async def _legacy_entries(
         ]
 
 
-def test_one_transcript_load_per_step_builds_identical_context(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Every step's context equals the one the previous loader gave.
+@dataclass
+class _StepChecks:
+    """What ``_check_every_step`` compared during a run."""
+
+    contexts: list[tuple[str, str]] = field(default_factory=list)
+    measures: list[tuple[Any, Any]] = field(default_factory=list)
+    entry_checks: int = 0
+    # Per context build: whether it loaded the transcript instead of reusing
+    # the step's load. Only a step that wrote entries since (a compaction) may.
+    context_loaded: list[bool] = field(default_factory=list)
+
+
+def _check_every_step(monkeypatch: pytest.MonkeyPatch) -> _StepChecks:
+    """Rebuild every step's context and measure with the previous loader.
 
     At each step the context and the status measure are built twice at the
     same moment: from the step's reused transcript (JSON text decoded on the
     CPU pool) and from a fresh load the way it was loaded before (ORM rows,
     JSONB decoded by the driver on the loop). The decoded entries are compared
-    too, and the provider request is checked against the reused build.
+    too, and each context build records whether it loaded the transcript.
     """
-    _seed(client)
     service_class = agent_service_module.AgentService
     original_context = service_class._context_for_step
     original_measure = service_class._measure_context
-    contexts: list[tuple[str, str]] = []
-    measures: list[tuple[Any, Any]] = []
-    loads = 0
-    entry_checks = 0
     original_load = AgentRepository.load_context_entries
+    checks = _StepChecks()
+    loads = 0
 
     async def counting_load(self: AgentRepository, *args: Any, **kwargs: Any) -> Any:
         nonlocal loads
@@ -261,7 +274,6 @@ def test_one_transcript_load_per_step_builds_identical_context(
             self._transcript_memo = memo
 
     async def check_entries(self: Any, conversation_id: int, cutoff_entry_id: int) -> None:
-        nonlocal entry_checks
         stored = await original_load(
             self.repository, conversation_id, cutoff_entry_id=cutoff_entry_id
         )
@@ -270,28 +282,58 @@ def test_one_transcript_load_per_step_builds_identical_context(
         legacy = await _legacy_entries(self.repository, conversation_id, cutoff_entry_id)
         assert decoded == legacy
         assert repr(decoded) == repr(legacy)  # dict key order included
-        entry_checks += 1
+        checks.entry_checks += 1
 
     async def checked_context(self: Any, *args: Any, **kwargs: Any) -> Any:
         before = loads
         reused = await original_context(self, *args, **kwargs)
-        # The compaction check already loaded this step's transcript.
-        assert loads == before
+        checks.context_loaded.append(loads != before)
         rebuilt = await fresh(self, original_context, *args, **kwargs)
         await check_entries(self, *args[:2])
-        contexts.append((_dumps(asdict(reused)), _dumps(asdict(rebuilt))))
+        checks.contexts.append((_dumps(asdict(reused)), _dumps(asdict(rebuilt))))
         return reused
 
     async def checked_measure(self: Any, *args: Any, **kwargs: Any) -> Any:
-        before = loads
         reused = await original_measure(self, *args, **kwargs)
-        assert loads == before
-        measures.append((reused, await fresh(self, original_measure, *args, **kwargs)))
+        checks.measures.append((reused, await fresh(self, original_measure, *args, **kwargs)))
         return reused
 
     monkeypatch.setattr(AgentRepository, "load_context_entries", counting_load)
     monkeypatch.setattr(service_class, "_context_for_step", checked_context)
     monkeypatch.setattr(service_class, "_measure_context", checked_measure)
+    return checks
+
+
+def _assert_identical(checks: _StepChecks) -> None:
+    assert checks.contexts
+    assert checks.entry_checks == len(checks.contexts)
+    for reused, rebuilt in checks.contexts:
+        assert reused == rebuilt
+    for reused_measure, rebuilt_measure in checks.measures:
+        assert reused_measure == rebuilt_measure
+
+
+def _send_one(client: TestClient, conversation_id: int, content: str) -> dict[str, Any]:
+    run = client.post(
+        f"/api/v1/agent/conversations/{conversation_id}/messages",
+        json={"content": content},
+        headers={"Accept": "application/json"},
+    )
+    assert run.status_code == 200, run.text
+    body: dict[str, Any] = run.json()
+    assert body["run"]["status"] == "completed"
+    return body
+
+
+def test_one_transcript_load_per_step_builds_identical_context(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every step's context equals the one the previous loader gave.
+
+    The provider request is checked against the reused build too.
+    """
+    _seed(client)
+    checks = _check_every_step(monkeypatch)
     generator = FakeChatGenerator(
         [
             tool_calls_result([("search_knowledge", {"query": "台北 旅行"})]),
@@ -302,30 +344,82 @@ def test_one_transcript_load_per_step_builds_identical_context(
     generator.report_request_tokens = True
     client.app.state.agent_chat_generator = generator
     conversation = client.post("/api/v1/agent/conversations", json={"title": "steps"})
-    conversation_id = int(conversation.json()["id"])
-    run = client.post(
-        f"/api/v1/agent/conversations/{conversation_id}/messages",
-        json={"content": "Look twice, then answer."},
-        headers={"Accept": "application/json"},
-    )
-    assert run.status_code == 200, run.text
-    assert run.json()["run"]["status"] == "completed"
+    _send_one(client, int(conversation.json()["id"]), "Look twice, then answer.")
 
-    assert len(contexts) == 3
-    assert len(measures) == 3
-    assert entry_checks == 3
-    for reused, rebuilt in contexts:
-        assert reused == rebuilt
-    for reused_measure, rebuilt_measure in measures:
-        assert reused_measure == rebuilt_measure
+    assert len(checks.contexts) == 3
+    assert len(checks.measures) == 3
+    # The compaction check already loaded each step's transcript.
+    assert checks.context_loaded == [False, False, False]
+    _assert_identical(checks)
     # What was sent (without the trailing status block) is the reused build.
     sent = [_dumps(request.messages[:-1]) for request in generator.requests]
     built = []
-    for reused, _rebuilt in contexts:
+    for reused, _rebuilt in checks.contexts:
         context = json.loads(reused)
         system = [context["system_message"]] if context["system_message"].get("content") else []
         built.append(_dumps(system + context["messages"]))
     assert sent == built
+
+
+def test_a_compaction_due_step_builds_identical_context(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The compaction turn and the continued turn read what a fresh load gives."""
+    monkeypatch.setattr(FakeChatGenerator, "report_request_tokens", True)
+    conversation_id = compaction_tests._long_history(client)
+    checks = _check_every_step(monkeypatch)
+    generator = FakeChatGenerator(
+        [text_result(compaction_tests.HANDOFF), text_result("It is dated 2021-06-03.")]
+    )
+    client.app.state.agent_chat_generator = generator
+    body = _send_one(client, conversation_id, "When was it bought?")
+
+    assert body["answer"] == "It is dated 2021-06-03."
+    kinds = [entry["kind"] for entry in compaction_tests._entries(client, conversation_id)]
+    assert KIND_COMPACTION in kinds
+    assert len(generator.requests) == 2
+    # The compaction turn builds its own context; the continued turn is the
+    # step's one build, and the compaction wrote entries, so it loads afresh.
+    assert checks.context_loaded == [True]
+    # One measure before the compaction request, one before the answer.
+    assert len(checks.measures) == 2
+    _assert_identical(checks)
+
+
+def test_a_cut_off_tool_call_retry_builds_identical_context(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The retried request after a cut-off tool call measures a fresh load's context."""
+    cut = ChatResult(
+        text="",
+        tool_calls=[
+            ChatToolCall(
+                call_id="call_edit",
+                name="text_edit",
+                arguments={},
+                raw_arguments='{"path":"/Notes/long.md","old_str":"","new_str":"# Long\\n'
+                + "x" * 900,
+                parse_error="Unterminated string",
+            )
+        ],
+        finish_reason="length",
+        model="fake-chat",
+        usage={"prompt_tokens": 40, "completion_tokens": 900, "total_tokens": 940},
+    )
+    checks = _check_every_step(monkeypatch)
+    generator = FakeChatGenerator([cut, text_result("I will write it in parts.")])
+    generator.report_request_tokens = True
+    client.app.state.agent_chat_generator = generator
+    conversation = client.post("/api/v1/agent/conversations", json={"title": "cut"})
+    _send_one(client, int(conversation.json()["id"]), "Write a long note.")
+
+    assert len(generator.requests) == 2
+    assert "Write a large file in parts" in str(generator.requests[1].messages[-1]["content"])
+    # Both requests come from one step: one context, a measure for each request.
+    assert len(checks.contexts) == 1
+    assert len(checks.measures) == 2
+    assert checks.context_loaded == [False]
+    _assert_identical(checks)
 
 
 def test_tokenizer_count_matches_plain_encode(tmp_path: Path) -> None:

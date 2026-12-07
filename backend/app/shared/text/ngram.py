@@ -64,6 +64,10 @@ ENGLISH_STOPWORDS = frozenset(
 )
 
 
+# Code points below this are remembered in the translate table.
+_REMEMBERED_CODE_POINTS = 0x10000
+
+
 class _TermCharacters(dict[int, str]):
     """``str.translate`` table: a character stays, or becomes a space.
 
@@ -72,14 +76,17 @@ class _TermCharacters(dict[int, str]):
     the same decision the per-character loop made, at C speed afterwards (the
     BM25 rerank of a search pool normalizes a few hundred chunks per query).
     Concurrent first sights write the same value, so sharing it across
-    threads is safe.
+    threads is safe. Only the Basic Multilingual Plane is remembered, which
+    bounds the table at 65,536 entries; a rarer code point above it is
+    classified again each time it appears.
     """
 
     def __missing__(self, code: int) -> str:
         character = chr(code)
         kept = character.isspace() or unicodedata.category(character)[0] in {"L", "N", "M"}
         value = character if kept else " "
-        self[code] = value
+        if code < _REMEMBERED_CODE_POINTS:
+            self[code] = value
         return value
 
 

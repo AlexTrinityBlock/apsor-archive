@@ -4,9 +4,9 @@ The API and the worker each build one ``ThreadPoolExecutor`` in
 ``bootstrap.open_process_state`` (``APSOR_CPU_WORKERS`` threads) and expose it
 as ``state.cpu_runner``; services receive it as a ``CpuRunner`` and call
 ``await cpu_runner(func, *args)`` for a pure function whose cost grows with
-the data (the in-memory BM25 rerank of a search pool, the agent context
-projection and its count plan). The event loop keeps serving requests while
-the function runs.
+the data (the in-memory BM25 rerank of a search pool, the decoding of a
+replayed agent transcript). The event loop keeps serving requests while the
+function runs.
 
 Only pure functions on plain values go to the pool: never a database
 session, an ORM instance that could lazy-load, or an object another coroutine

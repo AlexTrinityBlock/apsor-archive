@@ -117,11 +117,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 app.state.job_consumer = background.consumer
             yield
         finally:
-            if background is not None:
-                await background.stop()
-            await app.state.job_notifier.close()
-            await close_process_state(app.state)
-            await loop_monitor.stop()
+            try:
+                if background is not None:
+                    await background.stop()
+                await app.state.job_notifier.close()
+                await close_process_state(app.state)
+            finally:
+                # The lag monitor stops even when a close above raises.
+                await loop_monitor.stop()
 
     app = FastAPI(
         title=resolved_settings.app_name,

@@ -157,6 +157,9 @@ services:
       # data volume; an advisory lock lets only one of them create root.
       APSOR_ROOT_AUTO_INIT: ${APSOR_ROOT_AUTO_INIT:-true}
       APSOR_ROOT_USERNAME: ${APSOR_ROOT_USERNAME:-root}
+      # Event-loop tuning; empty keeps the defaults (docs/configuration.md).
+      APSOR_CPU_WORKERS: ${APSOR_CPU_WORKERS:-}
+      APSOR_EVENT_LOOP_LAG_WARN_MS: ${APSOR_EVENT_LOOP_LAG_WARN_MS:-}
       <<: [*storage-env, *embedding-env]
       # The dedicated worker service owns ingestion; keep the API lifespan
       # fallback off so only one process drains the queue.
@@ -228,6 +231,8 @@ services:
       APSOR_TIMEZONE: Asia/Taipei
       APSOR_ROOT_AUTO_INIT: ${APSOR_ROOT_AUTO_INIT:-true}
       APSOR_ROOT_USERNAME: ${APSOR_ROOT_USERNAME:-root}
+      # The CPU pool size; empty keeps the default (docs/configuration.md).
+      APSOR_CPU_WORKERS: ${APSOR_CPU_WORKERS:-}
       <<: [*storage-env, *embedding-env]
       # The dedicated worker owns the consumer. PostgreSQL remains the ledger,
       # so a broker outage only delays dispatch until polling catches up.

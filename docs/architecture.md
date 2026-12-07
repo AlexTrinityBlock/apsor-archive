@@ -375,7 +375,7 @@ provider, and the image rendition sent with a chat message.
 The API serves every request, SSE stream, and agent run from one asyncio
 event loop, so a synchronous function that runs for a while delays all of
 them. Each process (API and worker) therefore keeps one bounded thread pool
-for pure-CPU work (`APSOR_CPU_WORKERS` threads, `min(4, CPUs)` by default),
+for pure-CPU work (`APSOR_CPU_WORKERS` threads, `min(2, CPUs)` by default),
 built in `bootstrap.py` and handed to services as `state.cpu_runner`. The
 in-memory BM25 rerank of every search pool (files, memories, summaries,
 history, and the agent's own memory pool) runs there on plain strings; the

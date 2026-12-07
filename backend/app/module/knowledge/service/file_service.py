@@ -212,6 +212,7 @@ from app.shared.byte_stream import (
     StreamLimitExceeded,
     iterate_bytes,
 )
+from app.shared.cpu_runner import CpuRunner
 from app.shared.file_grep import parse_grep_terms
 from app.shared.spooled_file import (
     BinarySource,
@@ -230,7 +231,6 @@ from app.shared.time import utcnow
 logger = logging.getLogger(__name__)
 
 IngestCheckpoint = Callable[[], Awaitable[None]]
-CpuRunner = Callable[..., Awaitable[Any]]
 T = TypeVar("T")
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
