@@ -28,7 +28,7 @@ from sqlalchemy import Engine, text
 from app.infrastructure.database.session import maintenance_session, user_session
 from app.module.agent.domain.tool_catalog import tool_definitions
 from app.module.agent.domain.xml_domain import cdata_text
-from app.module.agent.service.tool_registry import AgentToolRegistry
+from app.module.agent.service.tool_registry import READ_NOTE, AgentToolRegistry
 from app.module.knowledge.dependencies import (
     build_chunk_range_backfill,
     build_file_service,
@@ -158,17 +158,21 @@ def test_grep_on_drafts_is_literal_and_case_insensitive() -> None:
     assert grep_drafts(drafts, ["pl.m"]) == []
 
 
-def test_read_file_description_mentions_offsets_and_latest_text() -> None:
-    description = next(
-        item["function"]["description"]
-        for item in tool_definitions()
-        if item["function"]["name"] == "read_file"
+def test_read_file_description_says_how_to_call_and_the_result_explains_itself() -> None:
+    function = next(
+        item["function"] for item in tool_definitions() if item["function"]["name"] == "read_file"
     )
-    assert "offset_start" in description and "next_offset" in description
-    assert 'verbatim="true"' in description and "CDATA" in description
-    assert "text_edit" in description and "its own version" in description
-    assert 'indexed="false"' in description
+    description = function["description"]
+    properties = function["parameters"]["properties"]
+    # How to call: one place at most, the length cap, and grep's exclusions.
+    assert "at most one of offset, chunk, or page" in description
+    assert "4000 characters" in description and "verbatim" in description
+    assert "Not with chunk, page, or grep" in properties["offset"]["description"]
+    assert "at most 4000" in properties["show_char_length"]["description"]
+    # What a result returns is explained by the result (READ_NOTE), not here.
+    assert "next_offset" not in description and "offset_start" not in description
     assert "chunk_range" not in description
+    assert "offset=next_offset" in READ_NOTE and "offset_start" in READ_NOTE
 
 
 # --- the rendered tool result (chunk, page, offset, grep) -------------------------------

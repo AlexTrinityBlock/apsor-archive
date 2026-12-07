@@ -1010,7 +1010,7 @@ def test_plot_and_calculation_tools_are_in_catalog(client: TestClient) -> None:
     assert response.status_code == 200, response.text
     catalog = response.json()
     assert catalog["prompt_version"] == "archive-agent-v35"
-    assert catalog["tools_version"] == "archive-tools-v40"
+    assert catalog["tools_version"] == "archive-tools-v41"
 
     tools = {tool["name"]: tool for tool in catalog["tools"]}
     names = [tool["name"] for tool in catalog["tools"]]
@@ -1031,7 +1031,7 @@ def test_plot_and_calculation_tools_are_in_catalog(client: TestClient) -> None:
     expression_schema = calculate["parameters"]["properties"]["expression"]
     assert expression_schema["minLength"] == 1
     assert expression_schema["maxLength"] == 2_000
-    assert "Use this tool for every arithmetic step" in calculate["description"]
+    assert "Use it for every arithmetic step" in calculate["description"]
 
     render_plot = tools["render_plot"]
     assert render_plot["requires_confirmation"] is False
@@ -1042,11 +1042,13 @@ def test_plot_and_calculation_tools_are_in_catalog(client: TestClient) -> None:
     description = render_plot["description"]
     assert "Render a Plotly chart inline in the chat" in description
     assert "explain the chart" in description
-    assert "current point, byte, and node budgets are enforced by the tool" in description
+    # The point, byte, and node budgets come from agent_config and are enforced
+    # (and reported) by the tool; the description never states their numbers.
     assert "10,000 data points" not in description
     assert "600 KB" not in description
-    assert "30x30 to 60x60 grid (900-3,600 cells)" in description
-    assert "Always pass a complete figure" in description
+    assert "30x30 to 60x60 grid" in description
+    assert "always pass a complete figure" in description
+    assert "At most once per turn" in description
 
     serialized = json.dumps(render_plot["parameters"])
     assert "$ref" not in serialized

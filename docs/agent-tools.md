@@ -27,11 +27,15 @@ Tools that change the File Library (`text_edit`, `move_file_directory`, `trash` 
 
 ### Tools are always the latest
 
-Every conversation is sent the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v38`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, or `mcp` with no usable server) is withheld for that run and reported to the model in a `<tool_status>` element.
+Every conversation is sent the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v41`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, or `mcp` with no usable server) is withheld for that run and reported to the model in a `<tool_status>` element.
+
+### What a tool description says, and what a result says
+
+Every request carries the definitions of every offered tool, so they are kept short (about 25,000 JSON characters for all of them, with a test that keeps them under 30,000). A tool's description says only when to use it and its key behaviour; each argument's own description says what it means, its valid range, and which arguments it cannot be combined with. A rule several tools share is stated once: the citation labels in `search_knowledge`, the grep term rules on `read_file`'s `grep`, and the `scope: "self"` memory pool in `search_knowledge`. Descriptions never name error codes, repair hints, or the fields a result returns: those come back in the result itself when they happen. Every error carries a self-explanatory detail, and a result that needs explaining carries a short note (`<read_note>`, `<grep_note>`, `<search_note>`, `<timeline_note>`, `<self_scope_note>`, `<shared_note>`, `<fetch_hint>`, `<search_hint>`, and so on). This reference documents those codes and fields for you; the model learns them from the results.
 
 ## Summary
 
-Sixteen tools are offered.
+Seventeen tools are offered.
 
 | Tool | Group | Changes the library? | May ask the person? |
 |---|---|---|---|
@@ -98,6 +102,8 @@ Other errors are named after the domain failure in snake case (for example `file
 - `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`: one 256-character window of memory 7 (`chunk` is the window number, `memory_chars` the whole memory's length). Several windows of one memory may appear; open the whole memory with `read_memory`.
 - `<source kind="summary" id chunk summary_chars start end view="compressed" memory_count>`: one 256-character window of a summary, a compressed view, never the original (`summary_chars` is the whole summary's length). Open the whole summary with `read_summary`.
 - `<history_message id="123" chunk score role speaker>`: a raw 256-character window of a past conversation message; open the full message with `history_message`.
+
+A result with at least one hit ends with one fixed `<search_note>`: every hit is one 256-character window (neighbouring windows share 32 characters), which tool opens the whole source, the citation labels, and that a page may be mentioned beside a file label, never inside it.
 
 **Errors.** `invalid_tool_arguments` only. With `scope: "self"`, a missing memory pool is reported as `agent_self_scope_unavailable_error`.
 
@@ -276,6 +282,7 @@ The tool data also carries `chunk_span`, the range of the chunk (or page's first
 
 - **One day** (`day_range` 1, `mode="complete"`): every event of that day in time order, none sampled or skipped, 60 per page, each body clipped to 320 characters. The element also carries `page`, `pages`, `listed`, `first_position`, and `next_page` (absent on the last page). There is no score or threshold: a page is simply the next 60 events.
 - **A longer range** (`mode="sparse"`): up to five events per kind, spread over the range, at most 50 in all, each body clipped to 600 characters; `total` and `sampled` say how much was skipped. It takes no `page`; narrow the range to one day to see everything.
+- A `<timeline_note>` closes the element when there is more to read: on a day with a next page it says to read on with `page=next_page`; on a range that skipped events it says the range is sampled and to read one day with `day_range` 1.
 
 **Errors.** `invalid_tool_arguments` (a bad date; `page` with `scope: "archive"` and a `day_range` other than 1).
 

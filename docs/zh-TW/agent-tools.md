@@ -26,11 +26,15 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### 工具永遠是最新版
 
-每個對話收到的都是目前的工具定義，無論它是以哪個工具版本開始的（目前標籤為 `archive-tools-v38`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。沒有逐對話的工具限制：舊的對話紀錄依原樣重播，但新的呼叫使用今天的工具。模型此刻無法使用的工具（例如沒有設定提供者時的網路工具，或沒有可用伺服器時的 `mcp`）會在該次執行中被隱藏，並以 `<tool_status>` 元素告知模型。
+每個對話收到的都是目前的工具定義，無論它是以哪個工具版本開始的（目前標籤為 `archive-tools-v41`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。沒有逐對話的工具限制：舊的對話紀錄依原樣重播，但新的呼叫使用今天的工具。模型此刻無法使用的工具（例如沒有設定提供者時的網路工具，或沒有可用伺服器時的 `mcp`）會在該次執行中被隱藏，並以 `<tool_status>` 元素告知模型。
+
+### 工具說明寫什麼，結果寫什麼
+
+每個請求都帶著所有提供的工具定義，所以它們保持精簡（全部約 25,000 個 JSON 字元，並有測試讓它們維持在 30,000 以下）。工具的說明只寫何時使用與主要行為；每個參數自己的說明寫它的意義、有效範圍，以及不能與哪些參數併用。多個工具共用的規則只寫一次：引用標籤寫在 `search_knowledge`，grep 的詞語規則寫在 `read_file` 的 `grep`，`scope: "self"` 的記憶池寫在 `search_knowledge`。說明從不列出錯誤代碼、修正提示，或結果回傳的欄位：這些在發生時由結果本身帶回。每個錯誤都附有不言自明的說明，需要解釋的結果則附有簡短註記（`<read_note>`、`<grep_note>`、`<search_note>`、`<timeline_note>`、`<self_scope_note>`、`<shared_note>`、`<fetch_hint>`、`<search_hint>` 等）。本參考文件為你記錄這些代碼與欄位；模型則從結果中得知它們。
 
 ## 總覽
 
-共提供十六個工具。
+共提供十七個工具。
 
 | 工具 | 分組 | 更動檔案庫？ | 可能詢問使用者？ |
 |---|---|---|---|
@@ -97,6 +101,8 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 - `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`：記憶 7 的一個 256 字元視窗（`chunk` 是視窗編號，`memory_chars` 是整則記憶的長度）。同一則記憶的多個視窗可能同時出現；以 `read_memory` 開啟整則記憶。
 - `<source kind="summary" id chunk summary_chars start end view="compressed" memory_count>`：摘要的一個 256 字元視窗；摘要是壓縮檢視，絕不是原文（`summary_chars` 是整份摘要的長度）。以 `read_summary` 開啟整份摘要。
 - `<history_message id="123" chunk score role speaker>`：過去對話訊息的一個 256 字元原始視窗；用 `history_message` 開啟完整訊息。
+
+至少有一筆命中的結果，最後會有一個固定的 `<search_note>`：每筆命中都是一個 256 字元的視窗（相鄰視窗共用 32 個字元）、哪個工具能開啟完整來源、引用標籤，以及頁碼可以寫在檔案標籤旁邊，但絕不寫在標籤裡面。
 
 **錯誤。** 僅 `invalid_tool_arguments`。使用 `scope: "self"` 時，缺少記憶池會回報為 `agent_self_scope_unavailable_error`。
 
@@ -275,6 +281,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 - **一天**（`day_range` 1，`mode="complete"`）：那一天的每個事件，依時間順序，不取樣也不略過，每頁 60 個，每個內文裁切在 320 個字元。元素另帶有 `page`、`pages`、`listed`、`first_position` 與 `next_page`（最後一頁沒有）。沒有分數或門檻：一頁就是接下來的 60 個事件。
 - **較長的範圍**（`mode="sparse"`）：每種類型最多五個事件，分散在整個範圍，總共最多 50 個，每個內文裁切在 600 個字元；`total` 與 `sampled` 說明略過了多少。它不接受 `page`；把範圍縮小到一天即可看到所有事件。
+- 還有內容可讀時，元素最後會有一個 `<timeline_note>`：某一天還有下一頁時，它說明以 `page=next_page` 接著讀；範圍略過了事件時，它說明這是抽樣的概覽，並以 `day_range` 1 讀取單一天。
 
 **錯誤。** `invalid_tool_arguments`（日期錯誤；`scope: "archive"` 時帶 `page` 但 `day_range` 不是 1）。
 

@@ -191,8 +191,8 @@ def test_frozen_system_prompt_explains_every_status_attribute_once() -> None:
 
 def test_calculate_limit_has_one_source_and_is_stated_in_the_tool() -> None:
     spec = next(spec for spec in TOOL_SPECS if spec.name == "calculate")
-    assert f"at most {MAX_EXPRESSION_CHARS} characters" in spec.description
     schema = spec.parameters()["properties"]["expression"]
+    assert f"at most {MAX_EXPRESSION_CHARS} characters" in schema["description"]
     assert schema["maxLength"] == MAX_EXPRESSION_CHARS
 
 

@@ -22,7 +22,11 @@ from app.module.agent.domain.tool_catalog import (
     TOOLS_VERSION,
     tool_definitions,
 )
-from app.module.agent.service.tool_registry import AgentToolRegistry, page_attributes
+from app.module.agent.service.tool_registry import (
+    SEARCH_NOTE,
+    AgentToolRegistry,
+    page_attributes,
+)
 from app.module.knowledge.dependencies import (
     build_page_reindexer,
     ingest_runtime_defaults,
@@ -540,7 +544,7 @@ def _agent_outcome(arguments: dict[str, Any]) -> Any:
 
 def test_read_file_pages_in_every_conversation() -> None:
     # Tools are always the latest: no frozen version gates the page attributes.
-    assert TOOLS_VERSION == "archive-tools-v40"
+    assert TOOLS_VERSION == "archive-tools-v41"
     current = _agent_outcome({"chunk": 1})
     assert 'spans="1:0-17@p12 2:18-34@p12-13"' in current.content
     assert 'read_pages="12-13"' in current.content
@@ -557,9 +561,11 @@ def test_page_attribute_shape_and_descriptions() -> None:
     definitions = {
         item["function"]["name"]: item["function"]["description"] for item in tool_definitions()
     }
-    for name in ("search_knowledge", "read_file"):
-        assert 'page="N"' in definitions[name]
-        assert "[file:id#chunk]" in definitions[name]
+    # The page rule is stated once (archive-tools-v41): in search_knowledge's
+    # description, and in the <search_note> that explains the page attribute.
+    assert "[file:id#chunk]" in definitions["search_knowledge"]
+    assert "(p. 12)" in definitions["search_knowledge"]
+    assert 'page="N"' in SEARCH_NOTE and "never inside it" in SEARCH_NOTE
 
 
 def _search_outcome() -> Any:

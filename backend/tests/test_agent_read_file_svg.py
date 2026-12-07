@@ -262,7 +262,7 @@ def test_replayed_data_urls_name_the_bytes_actually_sent() -> None:
 
 
 def test_read_file_is_always_the_latest_definition() -> None:
-    assert TOOLS_VERSION == "archive-tools-v40"
+    assert TOOLS_VERSION == "archive-tools-v41"
     current = next(t for t in tool_definitions() if t["function"]["name"] == "read_file")
     frozen = [
         {"type": "function", "function": {"name": "read_file", "description": "old"}},

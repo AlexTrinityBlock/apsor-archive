@@ -97,7 +97,7 @@ def test_scoped_arguments_keep_self_ids_and_take_grep() -> None:
 
 
 def test_new_schemas_offer_grep_in_both_forms() -> None:
-    assert TOOLS_VERSION == "archive-tools-v40"
+    assert TOOLS_VERSION == "archive-tools-v41"
     for companion in (False, True):
         function = next(
             item["function"]
@@ -110,9 +110,12 @@ def test_new_schemas_offer_grep_in_both_forms() -> None:
         # From archive-tools-v29 every conversation offers scope "self".
         assert "scope" in properties
         description = function["description"]
-        assert "Pass grep instead of message_id" in description
-        assert "OR'd" in description and "message_range" in description
+        assert "pass grep instead" in description and "not this one" in description
+        assert "integer message_id" in description
         assert "only your own past replies" in description
+        # The term rules are stated once, on read_file's grep.
+        assert "read_file grep" in properties["grep"]["description"]
+        assert "Not with grep" in properties["message_id"]["description"]
 
 
 # --- registry dispatch with a fake history service ----------------------------------

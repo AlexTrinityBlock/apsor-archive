@@ -68,11 +68,7 @@ class SearchKnowledgeArgs(_SupersededArgs):
     result_number: int | None = Field(
         default=None,
         ge=1,
-        description=(
-            "Maximum results for each kind of source (files, memories, summaries, "
-            "past conversation windows), at most the search's candidate pool; omit "
-            "it to use the archive's defaults."
-        ),
+        description="Maximum results per kind of source; omit for the archive's defaults.",
     )
     include_superseded: bool = Field(
         default=False,
@@ -94,31 +90,28 @@ class ReadFileArgs(_ToolArgs):
     a silent preference.
     """
 
-    file_id: int = Field(gt=0, description="File id from search_knowledge or read_path.")
+    file_id: int = Field(gt=0, description="File id, as in file:<id>.")
     offset: int | None = Field(
         default=None,
         description=(
-            "0-based character index into the file's text to start reading at "
-            "(characters, not bytes); a negative value reads from 0. Every read "
-            "returns offset_start, offset_end, and next_offset, so continue with "
-            "offset=next_offset. Not with chunk, page, or grep."
+            "0-based character offset to start reading at (negative reads from 0). "
+            "Not with chunk, page, or grep."
         ),
     )
     chunk: int | None = Field(
         default=None,
         ge=1,
         description=(
-            "1-based chunk number, as in [file:id#chunk]: start reading at that "
-            "chunk's first character. Omit offset, chunk, and page to read from "
-            "chunk 1. Not with offset, page, or grep."
+            "1-based chunk, as in [file:id#chunk]: read from its first character. "
+            "Not with offset, page, or grep."
         ),
     )
     show_char_length: int | None = Field(
         default=None,
         ge=1,
         description=(
-            f"How many characters to return, {READ_MAX_CHARS} by default and at "
-            f"most {READ_MAX_CHARS} (a larger value is clamped). Not with grep."
+            f"Characters to read, {READ_MAX_CHARS} by default and at most "
+            f"{READ_MAX_CHARS} (larger is clamped). Not with grep."
         ),
     )
     grep: str | None = Field(
@@ -126,23 +119,18 @@ class ReadFileArgs(_ToolArgs):
         min_length=GREP_MIN_CHARS,
         max_length=GREP_MAX_CHARS,
         description=(
-            "Text to find inside this file instead of reading: literal, "
-            "case-insensitive terms (no wildcards or regex). Space-separated terms "
-            "are OR'd (at most 8); quote a phrase to keep it whole, as in \"plum "
-            'tree". Returns the matching chunks with the terms that hit, a short '
-            "snippet, and where each chunk sits in the text (offset_start), at most "
-            f"{GREP_MAX_MATCHES}. Not with offset, chunk, page, or show_char_length."
+            "Find text in this file instead of reading: literal, case-insensitive "
+            "terms, space-separated and OR'd (at most 8); quote a phrase to keep it "
+            f'whole, as in "plum tree". Lists at most {GREP_MAX_MATCHES} matching '
+            "chunks. Not with offset, chunk, page, or show_char_length."
         ),
     )
     read_image: bool = Field(
         default=False,
         description=(
-            "For an image file (.jpg, .jpeg, .png, .webp): true attaches the picture "
-            "itself, resized, with its indexed text; false (default) returns the "
-            "text with a small thumbnail. For an SVG drawing (.svg): true also "
-            "renders it and attaches the picture after the usual verbatim text, "
-            "with a <render_note>; false returns the text only. Ignored for other "
-            "files."
+            "Image file (.jpg, .jpeg, .png, .webp): true attaches the picture "
+            "itself instead of a small thumbnail. SVG: true also attaches a "
+            "rendering. Each attached picture adds to the context."
         ),
     )
     page: int | None = Field(
@@ -150,17 +138,12 @@ class ReadFileArgs(_ToolArgs):
         ge=1,
         description=(
             "1-based page of the original document (PDF page, PPTX slide, DOCX "
-            "page): start reading at the first chunk of that page. With "
-            "show_user_file=true the user's viewer opens at that page. Not with "
-            "offset, chunk, or grep."
+            "page) to read from. Not with offset, chunk, or grep."
         ),
     )
     show_user_file: bool = Field(
         default=False,
-        description=(
-            "Also show the file to the user as a viewer card (opening where this "
-            "read starts), so they can open it."
-        ),
+        description="Also show the file to the user as a viewer card.",
     )
 
     @model_validator(mode="after")
@@ -223,9 +206,7 @@ class ReadTimelineArgs(_SupersededArgs):
         default=7,
         ge=1,
         le=366,
-        description=(
-            "Window length in days, ending on and including year-month-day; 1 reads that day only."
-        ),
+        description="Window length in days, ending on year-month-day; 1 reads that whole day.",
     )
     include_superseded: bool = Field(
         default=False,
@@ -246,15 +227,12 @@ class ReadPathArgs(_ToolArgs):
         default=2,
         ge=1,
         le=10,
-        description="How many folder levels below path to list; 1 lists direct children.",
+        description="Folder levels below path to list; 1 lists direct children.",
     )
     fuzzy_search: str | None = Field(
         default=None,
         max_length=128,
-        description=(
-            "Fallback when the exact path is unknown: part of a file path or name to "
-            "match under path. Folders are not listed in this mode."
-        ),
+        description="Part of a file path or name to match under path (files only).",
     )
 
 
@@ -286,19 +264,16 @@ class ReadMemoryArgs(_ToolArgs):
     offset: int = Field(
         default=0,
         description=(
-            "0-based character index into this memory's text to start reading at "
-            "(characters, not bytes); a negative value reads from 0. Only this "
-            "memory: neighbours always start at 0. Continue a truncated read with "
-            "offset=next_offset."
+            "0-based character offset into this memory only (neighbours start at "
+            "0); negative reads from 0."
         ),
     )
     show_char_length: int = Field(
         default=READ_MAX_CHARS,
         ge=1,
         description=(
-            f"How many characters of each memory to return, {READ_MAX_CHARS} by "
-            f"default and at most {READ_MAX_CHARS} (a larger value is clamped). "
-            "Each memory says its own total_chars and whether it was truncated."
+            f"Characters of each memory, {READ_MAX_CHARS} by default and at most "
+            f"{READ_MAX_CHARS} (larger is clamped)."
         ),
     )
     memory_walk: int = Field(
@@ -306,18 +281,14 @@ class ReadMemoryArgs(_ToolArgs):
         ge=-MEMORY_WALK_MAX,
         le=MEMORY_WALK_MAX,
         description=(
-            "Neighbouring memories in time order: a negative number reads that "
-            "many earlier memories, a positive number that many newer ones, 0 "
-            f"(the default) none; -{MEMORY_WALK_MAX} to {MEMORY_WALK_MAX}. Both "
-            "sides take two calls."
+            f"Neighbours in time order, -{MEMORY_WALK_MAX} to {MEMORY_WALK_MAX}: "
+            "negative reads that many earlier memories, positive that many newer, "
+            "0 none. Both sides take two calls."
         ),
     )
     trace_history: bool = Field(
         default=True,
-        description=(
-            "Include the memories this one replaced (supersedes) and the one that "
-            "replaced it (superseded_by)."
-        ),
+        description="Include the memories it replaced and the one that replaced it.",
     )
     show_user_memory: bool = Field(
         default=False,
@@ -384,21 +355,15 @@ class HistoryMessageArgs(_ToolArgs):
         default=1,
         ge=0,
         le=5,
-        description=(
-            "How many neighbouring messages of the same conversation to include on "
-            "each side; 0 reads only this message."
-        ),
+        description="Neighbouring messages on each side; 0 reads only this message.",
     )
     grep: str | None = Field(
         default=None,
         min_length=GREP_MIN_CHARS,
         max_length=GREP_MAX_CHARS,
         description=(
-            "Text to find in past conversations instead of reading one message: "
-            "literal, case-insensitive terms (no wildcards or regex). Space-"
-            "separated terms are OR'd (at most 8); quote a phrase to keep it "
-            'whole, as in "plum tree". Returns the matching messages, newest '
-            f"first, at most {GREP_MAX_MATCHES}."
+            "Find messages instead of reading one; terms as in read_file grep. "
+            f"Lists at most {GREP_MAX_MATCHES}. Not with message_id."
         ),
     )
 
@@ -448,47 +413,32 @@ class SaveMemoryArgs(_ToolArgs):
         default=None,
         min_length=1,
         max_length=MEMORY_CONTENT_MAX_CHARS,
-        description=(
-            "The memory text to save. Omit it when the call only retires the "
-            "memories listed in supersedes."
-        ),
+        description="The memory text. Omit it to only retire the supersedes ids.",
     )
     supersedes: list[int] = Field(
         default_factory=list,
         max_length=50,
-        description="Ids of existing memories this save replaces or retires.",
+        description="Ids of memories this save replaces or retires.",
     )
     reason: str | None = Field(
         default=None,
         max_length=500,
-        description=(
-            "Why the memories are being retired. Only valid when content is "
-            "omitted; it is stored on each deprecated row."
-        ),
+        description="Why the memories are retired; only without content.",
     )
     occurred_at: datetime | None = Field(
         default=None,
-        description=(
-            "When the remembered event happened (ISO 8601), if it is not now. Only "
-            "valid with content."
-        ),
+        description="When the event happened (ISO 8601), if not now; only with content.",
     )
     user_confirmed: bool = Field(
         default=False,
-        description=(
-            "Legacy model-supplied hint. It never authorizes a write; the backend "
-            "records an explicit human approval before executing save_memory."
-        ),
+        description="Legacy hint; it never authorizes a write.",
     )
     subject: Literal["user", "agent"] = Field(
         default="user",
         description=(
-            'Whose memory: "user" (the default) is the person\'s archive and needs '
-            'their explicit request and approval. "agent" is your own private '
-            "memory, which you may write to freely, without asking: save what you "
-            "learn or decide, and supersede or retire your own memories (their "
-            'numbers come from scope "self" results). Story memories are read-only '
-            "and cannot be changed."
+            '"user" (default): the person\'s archive, only on their explicit '
+            'request. "agent": your own private memory, written freely (numbers '
+            'from scope "self" results).'
         ),
     )
 
@@ -539,36 +489,27 @@ class TextEditArgs(_ToolArgs):
     file_id: int | None = Field(
         default=None,
         gt=0,
-        description=(
-            "Id of the existing file to edit, as file:<id> in read_path, "
-            "search_knowledge, read_file, or an earlier text_edit result. Give "
-            "file_id or path, not both."
-        ),
+        description="Id of the current version of the file to edit. Not with path.",
     )
     path: str | None = Field(
         default=None,
         min_length=2,
         max_length=1024,
         description=(
-            "Only to create a new file: its File Library path, folders and file "
-            "name starting with '/', for example /Notes/plan.md (missing folders "
-            "are created). A path that already holds a file is refused with its id."
+            "Only to create a new file: its full path, such as /Notes/plan.md "
+            "(missing folders are created). Not with file_id."
         ),
     )
     old_str: str = Field(
         default="",
         max_length=TEXT_EDIT_ARG_MAX_CHARS,
         description=(
-            "With file_id: the exact text to replace; it must occur exactly once in "
-            "the current file. Empty with path, to create the file."
+            "With file_id: the exact text to replace, occurring exactly once. Empty with path."
         ),
     )
     new_str: str = Field(
         max_length=TEXT_EDIT_ARG_MAX_CHARS,
-        description=(
-            "The replacement text, or the whole content of a new file. May be empty "
-            "to delete old_str."
-        ),
+        description="The replacement, or a new file's whole content; empty deletes old_str.",
     )
 
     @field_validator("file_id", mode="before")
@@ -582,8 +523,7 @@ class TextEditArgs(_ToolArgs):
     def _one_target(self) -> Self:
         if (self.file_id is None) == (self.path is None):
             raise ValueError(
-                "Pass exactly one of file_id (edit an existing file) or path (create a "
-                "new file)."
+                "Pass exactly one of file_id (edit an existing file) or path (create a new file)."
             )
         return self
 
@@ -627,14 +567,8 @@ class RecallMyMemoriesArgs(_ToolArgs):
 
 MemoryScope = Literal["archive", "self"]
 SCOPE_DESCRIPTION = (
-    'Whose memory to read. "archive" (the default) reads the person\'s own '
-    'archive exactly as without this argument. "self" reads your own memory '
-    "instead, all together in one place: the story memories (the librarians' "
-    "shared story, read-only), the memories you saved yourself, and, while a "
-    "librarian speaks, the life stories written for this person and her own "
-    "past replies to them. There is nothing to choose inside it. Self results "
-    "are your memories, never archive evidence: they carry no citation labels "
-    "and must not be cited."
+    '"archive" (default): the person\'s archive. "self": your own memory, as '
+    "search_knowledge describes it; never cited."
 )
 # The Archive's calendar, for the archive-tools-v24 self timeline (the first
 # lamp is Year 0; the present is Year 212; older years are negative).
@@ -653,10 +587,7 @@ class SearchKnowledgeScopedArgs(SearchKnowledgeArgs):
     scope: MemoryScope = _scope_field()
     include_superseded: bool = Field(
         default=False,
-        description=(
-            "Archive only: also search older versions of files and superseded or "
-            "deprecated memories. Ignored with scope self."
-        ),
+        description="Archive only: also search old file versions and retired memories.",
     )
 
 
@@ -673,10 +604,8 @@ class ReadTimelineScopedArgs(ReadTimelineArgs):
         ge=1,
         le=SELF_TIMELINE_MAX_PAGE,
         description=(
-            "Which page to read; 1 (the default) is the first. A result that "
-            "continues names its next_page. With scope archive only together "
-            "with day_range 1 (a whole day); with scope self, the page of your "
-            "memories in timeline order."
+            "Page to read, 1 by default. Scope archive: only with day_range=1. "
+            "Scope self: a page of your memories."
         ),
     )
     # The archive-tools-v24 self timeline paged by Archive year. It is no longer
@@ -705,9 +634,7 @@ class ReadMemoryScopedArgs(ReadMemoryArgs):
     memory_id: int = Field(
         gt=0,
         description=(
-            "With scope archive: the memory number, as in [memory:id]. With scope "
-            "self: the number of one of your own memories (or a story memory) as a "
-            "self result shows it."
+            "Integer memory id, as in [memory:id]; with scope self, the number a self result shows."
         ),
     )
     scope: MemoryScope = _scope_field()
@@ -720,9 +647,8 @@ class HistoryMessageScopedArgs(HistoryMessageArgs):
         default=None,
         gt=0,
         description=(
-            "With scope archive: the entry id from a history hit or a grep match, "
-            "as in [history:id]. With scope self: the number of one of your own "
-            "past replies. Omit it when passing grep."
+            "Integer entry id, as in [history:id]; with scope self, the number of "
+            "one of your past replies. Not with grep."
         ),
     )
     scope: MemoryScope = _scope_field()
@@ -793,9 +719,7 @@ class WebSearchArgs(_ToolArgs):
         default="",
         max_length=4096,
         description=(
-            "Goal for this search turn; say which documents should rank first, "
-            "which should be excluded, and what specific facts or figures to pull "
-            "from them."
+            "Goal of this search: what should rank first, what to exclude, and which facts to pull."
         ),
     )
     max_results: int = Field(
@@ -840,10 +764,7 @@ class WebFetchArgs(_ToolArgs):
     page: int = Field(
         default=1,
         ge=1,
-        description=(
-            "1-based page of the extracted text; use next_page from the previous "
-            "result to continue."
-        ),
+        description="1-based page of the extracted text; read on page by page.",
     )
     offset: SkipJsonSchema[int | None] = Field(default=None, ge=1)
     limit: SkipJsonSchema[int | None] = Field(default=None, ge=1, le=2_000)
@@ -949,34 +870,23 @@ class McpArgs(_ToolArgs):
     list_tools: bool = Field(
         default=False,
         description=(
-            "true lists the enabled MCP servers and their usable tools instead of "
-            "running a tool; give server to list one server, and tool too to read "
-            "that tool's full description and input_schema."
+            "true lists servers and tools instead of running one; with server, one "
+            "server; with tool too, that tool's full definition."
         ),
     )
     server: str | None = Field(
         default=None,
         pattern=MCP_SERVER_PATTERN,
-        description=(
-            "Short id of the MCP server, exactly as the listing shows it. Required "
-            "to run a tool; optional when listing."
-        ),
+        description="Server id as listed; required to run a tool.",
     )
     tool: str | None = Field(
         default=None,
         pattern=MCP_TOOL_PATTERN,
-        description=(
-            "Name of the tool on that server, exactly as the listing shows it: the "
-            "tool to run, or, with list_tools=true, the tool whose full definition "
-            "to read."
-        ),
+        description="Tool name as listed: the tool to run, or to read with list_tools.",
     )
     arguments: dict[str, Any] | None = Field(
         default=None,
-        description=(
-            "The tool's arguments as one JSON object that matches its input_schema. "
-            "Leave it out when listing."
-        ),
+        description="The tool's arguments, matching its input_schema; not when listing.",
     )
 
     @field_validator("arguments")
@@ -1017,44 +927,34 @@ class TrashArgs(_ToolArgs):
 
     action: Literal["delete", "list", "search", "restore"] = Field(
         description=(
-            "delete moves one file (file_id) or one folder with everything in it "
-            "(path) to the paper basket; list shows the basket at one original "
-            "location; search finds names; restore brings back one item by id."
+            "delete: file_id or path. list: path. search: query, optional path. restore: id."
         ),
     )
     file_id: int | None = Field(
         default=None,
         gt=0,
-        description=(
-            "delete only: the id of one current file to move to the paper basket, as "
-            "file:<id> in a listing or search result. Give file_id or path, not both."
-        ),
+        description="delete: one file's id. Not with path.",
     )
     path: str | None = Field(
         default=None,
         min_length=1,
         max_length=1024,
         description=(
-            "delete: the File Library path of a folder, which goes with everything in "
-            "it as one basket item (a file is deleted by file_id; give path or "
-            "file_id, not both). list: the "
-            "original folder to list, '/' when omitted (a deleted folder's own path "
-            "lists what is inside it). search: only match below this original folder."
+            "delete: a folder, with everything in it (a file goes by file_id). "
+            "list: the original folder, '/' by default; a deleted folder's path "
+            "lists inside it. search: only below this folder."
         ),
     )
     query: str | None = Field(
         default=None,
         min_length=1,
         max_length=120,
-        description="search only: text to find in file and folder names, case-insensitive.",
+        description="search: text in file and folder names, case-insensitive.",
     )
     id: str | None = Field(
         default=None,
         pattern=TRASH_ID_PATTERN,
-        description=(
-            "restore only: a deleted file's id such as 123, or a deleted folder's id "
-            "such as F7, exactly as list or search shows it."
-        ),
+        description="restore: a deleted file's id (123) or folder's id (F7), as listed.",
     )
 
     @field_validator("id", mode="before")
@@ -1103,26 +1003,19 @@ class MoveFileDirectoryArgs(_ToolArgs):
         default=None,
         min_length=1,
         max_length=1024,
-        description=(
-            "The File Library path of the file or folder to move, for example "
-            "/Inbox/scan.pdf or /Inbox/Trip. Give from_path or from_file_id, not both."
-        ),
+        description="Path of the file or folder to move. Not with from_file_id.",
     )
     from_file_id: int | None = Field(
         default=None,
         gt=0,
-        description=(
-            "Instead of from_path: the id of one current file to move, as file:<id> "
-            "in a listing or search result."
-        ),
+        description="Instead of from_path: the id of one file to move.",
     )
     to_path: str = Field(
         min_length=1,
         max_length=1024,
         description=(
-            "The item's complete new path, not the folder to put it in: to move "
-            "/Inbox/scan.pdf into /Taxes pass /Taxes/scan.pdf. A different last "
-            "name renames it; a file keeps its extension."
+            "The complete new path, not the target folder: /Inbox/scan.pdf into "
+            "/Taxes is /Taxes/scan.pdf. A new last name renames; keep the extension."
         ),
     )
 
