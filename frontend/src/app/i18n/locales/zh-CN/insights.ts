@@ -69,6 +69,8 @@ export const insights = {
       rank: "排名",
       chunk: "分段 #{chunk}",
       window: "窗格 #{chunk}",
+      readFull: "阅读完整摘要",
+      collapse: "收起摘要",
       history: "历史",
       historyMessage: "历史消息 #{id}",
       statusActive: "有效",
@@ -81,8 +83,6 @@ export const insights = {
       summary: "摘要 #{id}",
       period: "期间 {start} – {end}",
       themes: "摘要主题",
-      readFull: "阅读完整摘要",
-      collapse: "收起摘要",
     },
     welcome: {
       eyebrow: "档案馆已就绪",

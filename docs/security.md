@@ -102,6 +102,38 @@
   approved move is refused as `approval_stale` if the files or the shares
   changed before it runs. A move the person makes in the File library is
   their own choice and does not ask.
+- **One address policy decides what is public.** Web research and MCP share
+  `backend/app/shared/net/address_policy.py`, built on the standard library
+  (`ipaddress` and `socket`). A host is first put in the ASCII form a browser
+  would use: a host containing `%` is refused (a fetcher may decode
+  `127%2e0%2e0%2e1`), and a non-ASCII host is mapped with IDNA 2008 / UTS #46
+  via the `idna` package, the same mapping browsers use, so fullwidth or
+  circled characters and `。` cannot hide an address or a reserved name
+  (`１２７.０.０.１` is `127.0.0.1`, `ⓛocalhost` is `localhost`) and
+  `faß.example` becomes `xn--fa-hia.example`; the HTTP client then receives
+  that already-ASCII host. A host `idna` rejects, or one with an invalid
+  `xn--` label, is refused. The result must be an IP literal or labels of
+  letters, digits, `-`, and `_`, so a backslash (which a fetcher reads as `/`,
+  as in `127.0.0.1\x.example`) or a quote is refused. Every check runs on that
+  ASCII host, and it is what is sent or stored. MCP vets exactly the ASCII
+  host name its HTTP client (httpx2) connects with. An address is public only
+  when it is not private, loopback, link-local, multicast, unspecified, reserved, or IPv6
+  site-local (`fec0::/10`), and is globally routable, which also excludes
+  carrier-grade NAT (`100.64.0.0/10`), documentation, and benchmarking ranges.
+  IPv4 inside IPv6 is judged too: an IPv4-mapped (`::ffff:0:0/96`) or NAT64
+  (`64:ff9b::/96`, `64:ff9b:1::/48`) address is judged as the IPv4 address it
+  carries, and a 6to4 (`2002::/16`) or Teredo (`2001::/32`) address is judged
+  both as IPv6 and by its embedded IPv4 address, so it is never public, even
+  when the IPv4 address inside it is public (MCP refuses such a 6to4 address
+  unless root allowlisted it). Legacy IPv4 spellings that browsers and the C library still accept (`127.1`,
+  `0x7f000001`, `2130706433`, `0177.0.0.1`) are read with `inet_aton` as the
+  dotted address they denote and judged as that address; a host whose last
+  label is a number but that is not a valid address (`0x.1`, `1.2.3.4.5`) is
+  never treated as a name. `localhost`, `local`, `internal`, and every name
+  under them are reserved. `web_fetch` checks the URL text only, because
+  DeepSeek, Tavily, or Exa resolve and fetch the URL on their own side: it
+  refuses reserved names and non-public literals and sends a legacy spelling
+  in dotted form. That is defence in depth, not a DNS check.
 - **MCP servers are a per-account private resource.** Each account's remote
   MCP servers (`mcp_server`, `mcp_server_tool`) are owner-only under RLS, and
   their header values are encrypted with the same cipher as provider keys and
@@ -113,19 +145,61 @@
   itself (version negotiation, sessions, JSON-RPC, SSE) is the official MCP
   Python SDK (`mcp`), pinned and hash-locked so it appears in the SBOM and in
   dependency audits; the archive supplies only the HTTP client the SDK runs
-  on, and that client enforces the rules that follow. Outbound
-  connections are checked at DNS time and pinned: loopback, private,
-  link-local, carrier-grade NAT, metadata, and IPv4-mapped, NAT64, or 6to4
-  forms of them are refused, TLS still verifies the host name, requests go
-  only to the saved URL, redirects are never followed (not even the
-  same-origin ones the SDK would accept), replies are cut off past 4 MiB, the
-  server-initiated GET stream is never opened, and `HTTP(S)_PROXY` variables
-  are ignored. Root may allow
-  named home-network hosts or private networks in the global `mcp_lan_host`
-  table (read by every account, written only by root); loopback, link-local,
-  and metadata addresses stay blocked even then. Tool definitions are hashed,
+  on, and that client enforces the rules that follow. Outbound connections
+  are checked at DNS time and pinned: every resolved address must pass the
+  address policy above (loopback, private, link-local, site-local,
+  carrier-grade NAT, metadata, and IPv4-mapped, NAT64, 6to4, or Teredo forms
+  of them are refused), the names `localhost`, `*.localhost`, `local`,
+  `internal`, and `metadata.google.internal` and every numeric spelling that
+  is not a standard IP literal are refused before any lookup, TLS still
+  verifies the host name, requests go only to the saved URL, redirects are
+  never followed (not even the same-origin ones the SDK would accept), replies
+  are cut off past 4 MiB, the server-initiated GET stream is never opened, and
+  `HTTP(S)_PROXY` variables are ignored. Root may allow named home-network
+  hosts (including `.local` and `.internal` names, which are judged by their
+  DNS answers) or private networks in the global `mcp_lan_host` table (read
+  by every account, written only by root). An allowlisted IPv4 network also
+  matches the IPv4 address inside an IPv4-mapped, NAT64, 6to4, or Teredo
+  address. Loopback, link-local, metadata, multicast, unspecified, and
+  reserved addresses, also inside a mapped, NAT64, 6to4, or Teredo address,
+  stay blocked even then. Tool definitions are hashed,
   and a changed tool is hidden from the model until the owner approves it
-  again. Results are wrapped as untrusted third-party data, binary content is
+  again. Tool arguments are checked against the approved input schema with
+  the official `jsonschema` validator, in the dialect the schema declares
+  (Draft 2020-12 by default). Its reference registry has no retrieval
+  function, so a `$ref` resolves only inside the schema and a schema can never
+  make the archive fetch a URL; a schema that is invalid or refers outside
+  itself refuses the call. Regex keywords (`pattern`, `patternProperties`, and
+  `unevaluatedProperties`, which depends on them) and `format` are not
+  enforced: Python's regular expressions have no time limit, so a pattern from
+  an untrusted server could backtrack for minutes and stall the archive for
+  every account. `additionalProperties` is judged against `properties` only
+  when the schema has no `patternProperties`; beside them it is not judged,
+  because the patterns that decide which keys they admit never run. The check
+  itself is bounded too: arguments holding an array of more than 100 items are
+  not checked, and a check that would spend more than a fixed work budget is
+  abandoned. The budget charges every keyword evaluated, every subschema or
+  name a keyword lists, every item or key a keyword applies a subschema to,
+  every JSON pointer segment or whole-schema search a `$ref` needs, and every
+  error found, plus the size of the values `enum` and `const` compare, of the
+  arrays `uniqueItems` compares, and of the values an error is about; at most
+  eight problems are phrased, each naming one property. The schema's own
+  validity check against its meta-schema runs once per schema and process,
+  and its verdict is cached. A schema of more than 400 JSON values or with an
+  array of more than 300 items skips that meta-schema check, because the
+  check is not metered, but its arguments are still checked within the
+  budget; if such a schema has keyword values that cannot be evaluated, its
+  arguments go to the server unchecked rather than being refused, but a
+  malformed keyword that jsonschema can still evaluate may reject arguments.
+  Arguments with a number too large to compare are also left to the server.
+  The slowest schemas and arguments we found within the size limits take
+  about 0.1 s and a few megabytes on a schema's first check, most of it the
+  meta-schema check, and about 0.03 s once that verdict is cached or skipped
+  (medians; single runs on a heavily loaded host reached 0.25 s). Skipped
+  arguments go to the server unchecked, the server still judges its own
+  arguments, and the skip is logged with counts only. The check runs after
+  the database transaction that loaded the tool has closed.
+  Results are wrapped as untrusted third-party data, binary content is
   dropped, links are never fetched, and server instructions never reach the
   model. A call to any tool the owner did not set to Allow waits for approval
   with every argument shown. Residual risk: an MCP server the owner trusts

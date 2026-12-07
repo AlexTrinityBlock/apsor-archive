@@ -172,10 +172,12 @@ The persistent archive agent exposes ten model tools: the six above plus
 `present_resource`, `web_search`, `web_fetch`, and `history_message`. The HTTP
 examples use explicit parameters; the HTTP server defaults are
 `result_number=2`, `chunk_range=1`, `day_range=1`, `path_depth=1`, and
-`memory_range=0`. File text is chunked by the Search index profile (by default
-256 estimated tokens with a 32-token overlap; see `configuration.md`); existing
-files keep their chunk boundaries until their owner rebuilds the index. Past conversation messages use a separate fixed window: 256
-characters with a 32-character overlap (stride 224). The agent's tool schemas
+`memory_range=0`. Every indexed text (files, memories, agent and story
+memories, periodic summaries, and past conversation messages) is cut into the
+same fixed windows:
+256 characters with a 32-character overlap (stride 224); see
+`chunks-and-retrieval.md`. A memory search hit is one window; the agent reads the
+whole memory with `read_memory`. The agent's tool schemas
 choose their own defaults, such as `day_range=7`; an omitted `result_number`
 returns the configured number of file passages, memories, and summaries (16
 each by default; Settings, Search index), in every conversation.
@@ -287,12 +289,12 @@ located in its original); no range is ever rebuilt on a read.
 
 A file id always reads its own version, so a citation to it stays valid after
 the file changes. A text job reserves the `file.id` of the version it will
-publish when it is enqueued (`file_ingest_job.target_file_id`) and records the
-index profile at that moment; the worker chunks with that profile and
-publishes the version under exactly that id. `text_edit` therefore returns a
+publish when it is enqueued (`file_ingest_job.target_file_id`); the worker
+cuts it into the archive's windows and publishes the version under exactly
+that id. `text_edit` therefore returns a
 usable `file_id` even with `status="indexing"`, including for a brand-new
 file: until the worker publishes it, `read_file` on that id chunks the job's
-text on the spot with the same rules, profile, and per-file chunk limit, so
+text on the spot into the same windows, with the same per-file chunk limit, so
 the chunk numbers and ranges are the ones indexing will store, and says
 `indexed="false"`. A text file without stored chunks is read the same way.
 Chunking is by size, never by lines, so a single very long line of minified
@@ -904,11 +906,16 @@ no step cap, tool-call cap, or cumulative per-turn token ceiling; a turn ends
 only on a final answer, a user cancellation, or a provider failure that its
 recovery could not fix. The compaction threshold (the deployment default unless
 the account assigns its own) is the one context limit; nothing is trimmed below
-it. The context estimate weights CJK characters at roughly 1.6 characters per
-token while ASCII text keeps the model catalog ratio, and the largest
-successful provider-reported `prompt_tokens` in the current context segment is
-used as a floor. `context_window_used_estimated_tokens` in the provider-only
-status block is therefore conservative, not a provider-exact token count; its
+it. The context is measured as the input tokens the provider reported for the
+newest completed call in the current context segment (when the same endpoint
+and model answer next) plus only what was appended since, counted with the provider's official counter (Anthropic's
+token counting endpoint, or DeepSeek's published tokenizer for `deepseek-*`
+models) or, for any other endpoint, estimated with CJK characters at roughly
+1.6 characters per token and ASCII text at the model catalog ratio; see
+[Memories and Conversation Context](memory-and-context.md#41-limits).
+`context_window_used_estimated_tokens` in the provider-only status block adds
+the block itself and is still reported as an estimate, not the provider's
+authoritative usage; its
 `context_window_limit_tokens` is the model's context window from the model
 catalog and is absent for an unknown model. One tool result may use at most a
 quarter of the threshold, converted with the model's characters per token (at
@@ -1291,8 +1298,9 @@ and WebSocket servers.
   reach the model. Each account may make 30 calls a minute; calls time out
   after 60 seconds and replies are capped at 4 MiB.
 - **Network rules.** Servers must use https. Every connection resolves the host
-  once and refuses loopback, private, link-local, carrier-grade NAT, cloud
-  metadata, and IPv4-mapped, NAT64, or 6to4 forms of those addresses, then
+  once and refuses loopback, private, link-local, site-local, carrier-grade
+  NAT, cloud metadata, and IPv4-mapped, NAT64, 6to4, or Teredo forms of those
+  addresses, then
   connects only to the checked address while TLS still verifies the host name.
   Redirects are never followed. Root can allow home-network hosts or private
   networks (for example `homeassistant.lan` or `192.168.1.0/24`) in

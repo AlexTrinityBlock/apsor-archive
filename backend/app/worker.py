@@ -90,6 +90,8 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                     if services.embedding_backfill is not None
                     else 0
                 )
+                if services.window_reindex is not None:
+                    await services.window_reindex.run_once()
                 rebuilds = (
                     await services.file_index_rebuild.drain()
                     if services.file_index_rebuild is not None
@@ -122,6 +124,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                 services.start_life_stories(stop_event)
                 services.start_embedding_backfill(stop_event)
                 services.start_file_index_rebuild(stop_event)
+                services.start_window_reindex(stop_event)
                 services.start_storage_cleanup(stop_event)
                 services.start_chunk_range_backfill(stop_event)
                 await services.worker.run_forever(stop_event)

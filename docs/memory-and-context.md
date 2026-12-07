@@ -118,8 +118,9 @@ event happened; it defaults to now). Nothing is deleted when a fact changes.
   both directions (at most 20 memories) and also returns up to 10 neighbours on
   each side of the memory in time (`memory_range`). Deprecated memories are
   never returned by ordinary search but can always be opened by id.
-- **Editing in place** (the Memory page) replaces the content, marks the old
-  chunk non-current and indexes the new text. A deprecated memory stays
+- **Editing in place** (the Memory page) replaces the content, marks every
+  old window non-current and writes the new text's windows, in one
+  transaction. A deprecated memory stays
   deprecated and out of search.
 - Other `source` values record where a memory came from: `manual`, `ai`, or
   `import`.
@@ -132,15 +133,17 @@ after:   memory 3 (deprecated)  memory 5 (deprecated)   memory 9 (active)
 
 ### 2.5 How each subject is indexed and kept apart in search
 
-Every memory is chunked and embedded by the same `IndexerService` used for
-files (only `chunk` rows are written; there is no stored keyword index). The `chunk.source_kind` records which pool a
-chunk belongs to:
+Every memory is cut into the archive's 256-character windows (32 overlapping,
+the same `text_windows` rule files and conversation history use) and embedded
+by the same `IndexerService` used for files (only `chunk` rows are written;
+there is no stored keyword index). A memory of at most 256 characters is one
+window. The `chunk.source_kind` records which pool a window belongs to:
 
 | Memory subject | `chunk.source_kind` | Chunk owner |
 |---|---|---|
 | `user` | `memory` | the owner |
 | `agent` | `agent_memory` | the owner |
-| `story` | `story_memory` | none (ownerless chunks) |
+| `story` | `story_memory` | none (ownerless windows, one set per story memory) |
 
 Other kinds that share the table are `file`, `summary` and `history`
 (`backend/app/module/knowledge/model/chunk_model.py`). Separation is done in
@@ -153,16 +156,21 @@ SQL, before any limit:
   returns the account's `agent` rows plus the `story` rows of its story
   language. While a librarian speaks, it also includes her life stories and her
   own past replies. It ranks them like archive search: exact dot-product top-256
-  candidates, in-memory BM25 over those candidates, and reciprocal rank fusion,
-  keeping the top `limit` rows with no similarity gate (there is no separate
-  lexical SQL lane).
+  candidate windows, in-memory BM25 over those candidates, and reciprocal rank
+  fusion, keeping the top `limit` windows with no similarity gate (there is no
+  separate lexical SQL lane).
+- A search hit, in the archive and in `scope="self"`, is one window: several
+  windows of one memory may appear, each naming its memory and window number.
+  The agent reads the whole memory with `read_memory`. The librarian's
+  involuntary recall surfaces whole memories, each ranked by its best window.
 - The embedding backfill and provider reindex treat the ownerless story chunks
   as one more "owner", processed in a root system session.
 
 ### 2.6 Summaries, the timeline, and related memories
 
 - **Summaries** (`memory_summary`) are derived views over a run of the person's
-  memories, indexed as `summary` chunks. A summary is created automatically
+  memories, indexed as `summary` windows like every other text (a search hit is
+  one window; the agent reads the whole summary with `read_summary`). A summary is created automatically
   once enough memories are unsummarized (default threshold 10, the
   `auto_summary_threshold` setting) or on request. It records its period,
   `memory_count`, `source_memory_ids`, `themes`, and the `generator`:
@@ -259,27 +267,61 @@ wording that appears again in appended blocks.
 ### 4.1 Limits
 
 There is **one** context limit, the **compaction threshold**
-(`agent_config.compaction_threshold_tokens`, default 75,000 estimated tokens,
+(`agent_config.compaction_threshold_tokens`, default 75,000 tokens,
 range 1,000 to 1,000,000). An account can override it with
 `app_user.chat_compaction_threshold_tokens`. Root can also edit the
 **trigger percent** (`compaction_trigger_percent`, 50 to 95, default 80): the
-agent is asked to write its handoff note when the estimated context passes that
+agent is asked to write its handoff note when the measured context passes that
 share of the threshold (60,000 tokens by default), so the note has room to be
 written. The model's own window comes from the model catalog and is only
 reported in the status block; the threshold is never silently lowered.
 
-Estimates are deterministic and offline. Non-CJK text uses the model's
-characters-per-token ratio, CJK text is charged at 1.6 characters per token,
-and an image is charged by its pixel size, never its base64 length. The
-estimate is `max(character estimate, prompt tokens the provider last reported)`
-so a reported overshoot triggers compaction at the next step. A single tool
-result is capped at a quarter of the threshold (at least 4,000 characters).
+The context is measured from what the provider itself reports
+(`backend/app/module/agent/service/context_token_meter.py`):
+
+- **Baseline.** The input tokens the provider reported for the newest
+  completed model call in the current context segment: `prompt_tokens` in that
+  reply's `data.usage`, which for Anthropic already adds the cache-read and
+  cache-creation tokens to the uncached input. It is used only when the same
+  endpoint and the same model will answer next: each reply records which
+  endpoint and model served it, so after a switch to the backup endpoint, a
+  model escalation, or a reassignment the whole request is counted instead.
+- **Delta.** Only what was appended since that call (its own reply, tool
+  results, new messages) is counted on top, with the provider's official
+  counter. An Anthropic endpoint uses the Messages API's token counting
+  endpoint through the official SDK (`messages.count_tokens`, a free call with
+  a 5-second limit, sent with the same key, no redirects, and no SDK telemetry
+  headers). A `deepseek` endpoint serving a `deepseek-*` model uses the
+  `tokenizer.json` DeepSeek publishes with its open weights, read by Hugging
+  Face's official `tokenizers` library off the event loop (about 0.5 ms per
+  1,000 characters). The image build downloads that file from a pinned
+  revision and checks its SHA-256; it is never committed and never fetched at
+  runtime. Every image added since that call (a pasted chat image or an image
+  the agent opened) is charged by its pixel size.
+- **No official counter.** An OpenAI-compatible gateway or an unknown model
+  keeps the deterministic offline estimate for the delta only: non-CJK text
+  uses the model's characters-per-token ratio, CJK text is charged at 1.6
+  characters per token, and an image is charged by its pixel size, never its
+  base64 length. Such a gateway may report only its uncached input, so this
+  total is never below the estimate of the whole request. The official
+  providers' reported counts are trusted as they are.
+- **No baseline yet** (the first call, the first call after a compaction
+  rewrote the context, or another endpoint or model answered last): the whole
+  request is counted with the official counter, or estimated without one.
+
+If a counter fails (network, timeout, a primary endpoint that is down, or a
+tokenizer file missing outside the image), the estimate is used for the rest
+of that run, one warning names only the error type, and the turn continues. Counting never changes what is sent, so
+the append-only context and its cache are untouched. The growth required
+before another compaction (see 4.5) is counted the same way, as one slice of
+what joined after the boundary. A single tool result is capped at a quarter of
+the threshold (at least 4,000 characters).
 
 ### 4.2 The agent writes its own handoff note (self-compaction)
 
 Compaction is performed by the main agent itself on its own model, never by a
 separate summarizing model (`backend/app/module/agent/domain/self_compaction_domain.py`,
-`AgentService._self_compaction`). Before a provider step, when the estimate
+`AgentService._self_compaction`). Before a provider step, when the measured context
 passes the trigger, the run:
 
 1. Appends a `pi.compaction-request` entry, a system-authored message in the

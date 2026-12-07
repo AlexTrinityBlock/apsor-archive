@@ -37,7 +37,7 @@
 4. worker 接著以**暫存（staged，尚不可見）**的版本寫入：
    - 一筆 `file` 資料列：`raw_file_path = /Trips/2024/kyoto.pdf`、`file_name`、`extension`、`mime_type`、`size_bytes`、`content_hash`（位元組的 SHA-256）、`storage_key`、`storage_backend`、`version = 1`，發布前 `is_current = false`；
    - 缺少的 **folder 資料列**：`/Trips`（depth 1，無上層）與 `/Trips/2024`（depth 2，上層為 `/Trips`）；已存在的資料夾則不動；
-   - 一組 **chunk** 資料列（文字的短而重疊的視窗；大小由索引設定檔決定，見[系統架構](./architecture.md)）及其嵌入向量；它們的 `source_kind` 是 `file`，`source_id` 是該 file 資料列的 id；
+   - 一組 **chunk** 資料列（文字的 256 字元視窗，每個與前一個重疊 32 字元，見[分塊與檢索](./chunks-and-retrieval.md)）及其嵌入向量；它們的 `source_kind` 是 `file`，`source_id` 是該 file 資料列的 id；
    - 一筆 `file_thumbnail` 資料列，保存第 1 頁的微型 WebP 縮圖（它存放在 PostgreSQL，不在物件儲存）。
 5. 全部成功後，worker 才**發布**：該資料列變成 `is_current = true`，它的 chunk 也在同一步變成目前版本。在這之前當機，不會有任何東西變得可見。上傳的物件**就是**這個檔案的原件：沿用同一個 key，位元組不會被複製。
 

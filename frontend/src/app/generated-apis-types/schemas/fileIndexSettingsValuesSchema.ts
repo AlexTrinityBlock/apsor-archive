@@ -4,37 +4,19 @@
  * Apsor Archive
  * OpenAPI spec version: 0.1.0
  */
-import type { FileIndexSettingsValuesSchemaChunkUnit } from './fileIndexSettingsValuesSchemaChunkUnit';
-import type { FileIndexSettingsValuesSchemaPreset } from './fileIndexSettingsValuesSchemaPreset';
 
 /**
- * One complete file index profile.
+ * How many results of each kind a search keeps from the top of the RRF order.
  *
- * Ranges: tokens 64-2048 or characters 1000-20000 for ``chunk_size``;
- * ``chunk_overlap`` at most half of ``chunk_size``; ``file_search_top_k``,
- * ``memory_search_top_k``, and ``summary_search_top_k`` from 1 up to the
- * search candidate pool (``limits.top_k_max``; results of each kind a search
- * keeps from the top of the RRF order). A named preset
- * must carry exactly its own chunk values and file top-k; the memory and
- * summary limits are independent of presets.
+ * Each count runs from 1 up to the search candidate pool
+ * (``limits.top_k_max``). Chunking is not configurable: every text is cut
+ * into 256-character windows with a 32-character overlap.
  */
 export interface FileIndexSettingsValuesSchema {
-  /**
-     * @minimum 0
-     * @maximum 10000
-     */
-  chunk_overlap: number;
-  /**
-     * @minimum 64
-     * @maximum 20000
-     */
-  chunk_size: number;
-  chunk_unit: FileIndexSettingsValuesSchemaChunkUnit;
   /** @minimum 1 */
-  file_search_top_k: number;
+  file_search_top_k?: number;
   /** @minimum 1 */
   memory_search_top_k?: number;
-  preset: FileIndexSettingsValuesSchemaPreset;
   /** @minimum 1 */
   summary_search_top_k?: number;
 }

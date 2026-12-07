@@ -31,43 +31,19 @@ import type {
 import { useI18n, type TranslationKey } from "../../i18n";
 import {
   draftEquals,
-  draftFromPreset,
   draftFromValues,
-  fieldRanges,
+  fieldRange,
   invalidFields,
   isActiveJob,
-  matchingPreset,
   progressPercent,
   shouldPoll,
   valuesFromDraft,
   type FileIndexDraft,
   type FileIndexField,
-  type FileIndexPresetId,
 } from "./file-index-utils";
 import { apiErrorMessage } from "./settings-utils";
 
 const POLL_MS = 2_000;
-
-const PRESET_TEXT: Readonly<
-  Record<FileIndexPresetId, { label: TranslationKey; hint: TranslationKey }>
-> = {
-  precise: {
-    label: "settings.fileIndex.presetPreciseLabel",
-    hint: "settings.fileIndex.presetPreciseHint",
-  },
-  balanced: {
-    label: "settings.fileIndex.presetBalancedLabel",
-    hint: "settings.fileIndex.presetBalancedHint",
-  },
-  legacy: {
-    label: "settings.fileIndex.presetLegacyLabel",
-    hint: "settings.fileIndex.presetLegacyHint",
-  },
-  custom: {
-    label: "settings.fileIndex.presetCustomLabel",
-    hint: "settings.fileIndex.presetCustomHint",
-  },
-};
 
 const PAUSE_REASONS: Readonly<Record<string, TranslationKey>> = {
   chat_allowance: "settings.fileIndex.pausedChatAllowance",
@@ -85,13 +61,13 @@ function useInvalidateFileIndex(): () => Promise<void> {
   };
 }
 
-/** The Search index tab: this archive's status, the profile, and (root) all accounts. */
+/** The Search index tab: this archive's status, the result counts, and (root) all accounts. */
 export function SearchIndexSection() {
   const { isRoot } = useAuth();
   return (
     <div className="search-index">
       <FileIndexStatusPanel />
-      <FileIndexPresetPanel canEdit={isRoot} />
+      <SearchResultsPanel canEdit={isRoot} />
       {isRoot ? <FileIndexAccountsPanel /> : null}
     </div>
   );
@@ -471,7 +447,7 @@ function RebuildConfirmDialog({
   );
 }
 
-function FileIndexPresetPanel({ canEdit }: { readonly canEdit: boolean }) {
+function SearchResultsPanel({ canEdit }: { readonly canEdit: boolean }) {
   const { t } = useI18n();
   const settingsQuery = useGetFileIndexSettings({ query: { staleTime: 60_000 } });
   const settings = settingsQuery.data;
@@ -479,7 +455,7 @@ function FileIndexPresetPanel({ canEdit }: { readonly canEdit: boolean }) {
   if (!settings) {
     return (
       <Panel
-        title={<PanelTitle titleKey="settings.fileIndex.presetsTitle" />}
+        title={<PanelTitle titleKey="settings.fileIndex.resultsTitle" />}
         className="settings-panel"
       >
         {settingsQuery.isError ? (
@@ -499,10 +475,28 @@ function FileIndexPresetPanel({ canEdit }: { readonly canEdit: boolean }) {
       </Panel>
     );
   }
-  return <PresetForm key={settings.updated_at ?? "default"} settings={settings} canEdit={canEdit} />;
+  return <SearchResultsForm key={settings.updated_at ?? "default"} settings={settings} canEdit={canEdit} />;
 }
 
-function PresetForm({
+const RESULT_FIELDS: readonly {
+  readonly key: FileIndexField;
+  readonly label: TranslationKey;
+  readonly hint: TranslationKey;
+}[] = [
+  { key: "file_search_top_k", label: "settings.fileIndex.topKLabel", hint: "settings.fileIndex.topKHint" },
+  {
+    key: "memory_search_top_k",
+    label: "settings.fileIndex.memoryTopKLabel",
+    hint: "settings.fileIndex.memoryTopKHint",
+  },
+  {
+    key: "summary_search_top_k",
+    label: "settings.fileIndex.summaryTopKLabel",
+    hint: "settings.fileIndex.summaryTopKHint",
+  },
+];
+
+function SearchResultsForm({
   settings,
   canEdit,
 }: {
@@ -516,9 +510,6 @@ function PresetForm({
   const formId = useId();
   const [draft, setDraft] = useState<FileIndexDraft>(() => draftFromValues(settings.config));
   const [error, setError] = useState<string | null>(null);
-  // Uncontrolled after mount: typing values that happen to match a preset
-  // must not collapse the section under the user's cursor.
-  const [advancedOpen, setAdvancedOpen] = useState(settings.config.preset === "custom");
   const [confirmingReset, setConfirmingReset] = useState(false);
 
   const onSaved = (message: TranslationKey) => async (next: FileIndexSettingsReadSchema) => {
@@ -546,29 +537,12 @@ function PresetForm({
   const saving = update.isPending || reset.isPending;
   const disabled = !canEdit || saving;
   const errors = invalidFields(draft, settings.limits);
-  const ranges = fieldRanges(draft, settings.limits);
+  const range = fieldRange(settings.limits);
   const dirty = !draftEquals(draft, settings.config);
   const canSave = canEdit && dirty && Object.keys(errors).length === 0 && !saving;
-  const shapeChanged =
-    canEdit &&
-    (draft.chunk_unit !== settings.config.chunk_unit ||
-      draft.chunk_size.trim() !== String(settings.config.chunk_size) ||
-      draft.chunk_overlap.trim() !== String(settings.config.chunk_overlap));
 
-  const choosePreset = (id: FileIndexPresetId) => {
-    const preset = settings.presets.find((item) => item.id === id);
-    setDraft((current) =>
-      preset ? draftFromPreset(preset, current) : { ...current, preset: "custom" },
-    );
-    if (id === "custom") {
-      setAdvancedOpen(true);
-    }
-  };
-  const editField = (field: FileIndexField | "chunk_unit", value: string) => {
-    setDraft((current) => {
-      const next = { ...current, [field]: value } as FileIndexDraft;
-      return { ...next, preset: matchingPreset(next, settings.presets) };
-    });
+  const editField = (field: FileIndexField, value: string) => {
+    setDraft((current) => ({ ...current, [field]: value }));
   };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -577,128 +551,51 @@ function PresetForm({
     }
   };
 
-  const options: readonly FileIndexPresetId[] = ["precise", "balanced", "legacy", "custom"];
-  const fields: readonly {
-    readonly key: FileIndexField;
-    readonly label: TranslationKey;
-    readonly hint: TranslationKey;
-  }[] = [
-    { key: "chunk_size", label: "settings.fileIndex.sizeLabel", hint: "settings.fileIndex.sizeHint" },
-    {
-      key: "chunk_overlap",
-      label: "settings.fileIndex.overlapLabel",
-      hint: "settings.fileIndex.overlapHint",
-    },
-    {
-      key: "file_search_top_k",
-      label: "settings.fileIndex.topKLabel",
-      hint: "settings.fileIndex.topKHint",
-    },
-    {
-      key: "memory_search_top_k",
-      label: "settings.fileIndex.memoryTopKLabel",
-      hint: "settings.fileIndex.memoryTopKHint",
-    },
-    {
-      key: "summary_search_top_k",
-      label: "settings.fileIndex.summaryTopKLabel",
-      hint: "settings.fileIndex.summaryTopKHint",
-    },
-  ];
-
   return (
     <Panel
-      title={<PanelTitle titleKey="settings.fileIndex.presetsTitle" />}
-      action={canEdit ? null : <Badge>{t("settings.fileIndex.presetsReadOnly")}</Badge>}
+      title={<PanelTitle titleKey="settings.fileIndex.resultsTitle" />}
+      action={canEdit ? null : <Badge>{t("settings.fileIndex.resultsReadOnly")}</Badge>}
       className="settings-panel"
     >
       <form id={formId} className="search-index__form" onSubmit={submit} noValidate>
-        <fieldset className="search-index__presets" disabled={disabled}>
-          <legend className="visually-hidden">{t("settings.fileIndex.presetsAria")}</legend>
-          {options.map((id) => (
-            <label
-              key={id}
-              className={`search-index__preset${draft.preset === id ? " is-selected" : ""}`}
-            >
-              <input
-                type="radio"
-                name={`${formId}-preset`}
-                value={id}
-                checked={draft.preset === id}
-                onChange={() => choosePreset(id)}
-              />
-              <span className="search-index__preset-text">
-                <strong>{t(PRESET_TEXT[id].label)}</strong>
-                <span>{t(PRESET_TEXT[id].hint)}</span>
-              </span>
-            </label>
-          ))}
+        <fieldset className="search-index__fields runtime-grid" disabled={disabled}>
+          {RESULT_FIELDS.map((field) => {
+            const invalid = errors[field.key];
+            const hintId = `${formId}-${field.key}-hint`;
+            return (
+              <label key={field.key} className="runtime-field">
+                <span className="runtime-field__label">{t(field.label)}</span>
+                <input
+                  className="runtime-input"
+                  type="number"
+                  inputMode="numeric"
+                  min={range.min}
+                  max={range.max}
+                  step={1}
+                  value={draft[field.key]}
+                  aria-invalid={invalid ? true : undefined}
+                  aria-describedby={hintId}
+                  onChange={(event) => editField(field.key, event.target.value)}
+                />
+                <span id={hintId} className={invalid ? "runtime-field__error" : "runtime-field__hint"}>
+                  {invalid
+                    ? t("settings.fileIndex.errorRange", {
+                        min: formatNumber(range.min),
+                        max: formatNumber(range.max),
+                      })
+                    : t(field.hint, {
+                        min: formatNumber(range.min),
+                        max: formatNumber(range.max),
+                      })}
+                </span>
+              </label>
+            );
+          })}
         </fieldset>
-
-        <details
-          className="search-index__advanced"
-          open={advancedOpen}
-          onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
-        >
-          <summary>{t("settings.fileIndex.advanced")}</summary>
-          <fieldset className="search-index__fields runtime-grid" disabled={disabled}>
-            <label className="runtime-field">
-              <span className="runtime-field__label">{t("settings.fileIndex.unitLabel")}</span>
-              <select
-                className="runtime-input"
-                value={draft.chunk_unit}
-                onChange={(event) => editField("chunk_unit", event.target.value)}
-              >
-                <option value="tokens">{t("settings.fileIndex.unitTokens")}</option>
-                <option value="chars">{t("settings.fileIndex.unitChars")}</option>
-              </select>
-            </label>
-            {fields.map((field) => {
-              const range = ranges[field.key];
-              const invalid = errors[field.key];
-              const hintId = `${formId}-${field.key}-hint`;
-              return (
-                <label key={field.key} className="runtime-field">
-                  <span className="runtime-field__label">{t(field.label)}</span>
-                  <input
-                    className="runtime-input"
-                    type="number"
-                    inputMode="numeric"
-                    min={range.min}
-                    max={range.max}
-                    step={1}
-                    value={draft[field.key]}
-                    aria-invalid={invalid ? true : undefined}
-                    aria-describedby={hintId}
-                    onChange={(event) => editField(field.key, event.target.value)}
-                  />
-                  <span id={hintId} className={invalid ? "runtime-field__error" : "runtime-field__hint"}>
-                    {invalid
-                      ? t("settings.fileIndex.errorRange", {
-                          min: formatNumber(range.min),
-                          max: formatNumber(range.max),
-                        })
-                      : t(field.hint, {
-                          min: formatNumber(range.min),
-                          max: formatNumber(range.max),
-                        })}
-                  </span>
-                </label>
-              );
-            })}
-          </fieldset>
-          <p className="search-index__note search-index__note--muted">
-            <Icon name="info" size={14} />
-            <span>{t("settings.fileIndex.advancedNote")}</span>
-          </p>
-        </details>
-
-        {shapeChanged && Object.keys(errors).length === 0 ? (
-          <p className="search-index__note search-index__note--warn" role="status">
-            <Icon name="info" size={14} />
-            <span>{t("settings.fileIndex.shapeChangeNote")}</span>
-          </p>
-        ) : null}
+        <p className="search-index__note search-index__note--muted">
+          <Icon name="info" size={14} />
+          <span>{t("settings.fileIndex.resultsNote")}</span>
+        </p>
 
         {error ? (
           <p className="settings-inline-error" role="alert">

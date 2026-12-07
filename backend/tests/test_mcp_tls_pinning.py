@@ -24,8 +24,13 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from app.infrastructure.mcp.http_client import _map_transport_error
-from app.infrastructure.mcp.net_guard import PinnedNetworkBackend, PinnedTransport
-from app.module.mcp.exception.domain_error import McpTlsError
+from app.infrastructure.mcp.net_guard import (
+    PinnedNetworkBackend,
+    PinnedTransport,
+    vet_destination,
+)
+from app.module.mcp.exception.domain_error import McpTlsError, McpUrlInvalidError
+from app.shared.net.address_policy import IpAddress
 
 HOST = "mcp.example.com"
 LOOPBACK = ipaddress.ip_address("127.0.0.1")
@@ -153,3 +158,39 @@ def test_transport_sends_through_the_pinned_pool() -> None:
     with pytest.raises(httpx2.ConnectError):
         asyncio.run(send())
     assert recorder.calls == [("93.184.216.34", 443)]
+
+
+def test_punycode_deviation_host_is_vetted_and_pinned_by_its_ascii_name() -> None:
+    # xn--fa-hia is "faß"; re-encoding its Unicode form with IDNA 2003 would
+    # give "fass", so vetting must use the bytes httpx2 actually connects with.
+    url = httpx2.URL("https://xn--fa-hia.example/mcp")
+    public = ipaddress.ip_address("93.184.216.34")
+    resolved: list[str] = []
+
+    async def resolver(host: str, port: int) -> tuple[IpAddress, ...]:
+        resolved.append(host)
+        return (public,)
+
+    recorder = _RecordingBackend()
+
+    async def run() -> tuple[str, IpAddress]:
+        host, address = await vet_destination(url, (), resolver)
+        transport = PinnedTransport(host, address, inner_backend=recorder)
+        async with httpx2.AsyncClient(transport=transport, trust_env=False) as client:
+            with pytest.raises(httpx2.ConnectError, match="recorded"):
+                await client.get(url)
+        return host, address
+
+    host, address = asyncio.run(run())
+    assert host == "xn--fa-hia.example"
+    assert resolved == ["xn--fa-hia.example"]
+    assert address == public
+    assert recorder.calls == [("93.184.216.34", 443)]
+
+
+def test_vetting_refuses_a_raw_host_that_is_not_a_name() -> None:
+    async def resolver(host: str, port: int) -> tuple[IpAddress, ...]:
+        raise AssertionError("must not resolve")
+
+    with pytest.raises(McpUrlInvalidError):
+        asyncio.run(vet_destination(httpx2.URL("https://a_b!.example/mcp"), (), resolver))

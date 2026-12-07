@@ -160,7 +160,6 @@ def _service(
         cache=_NoCache(),
         cache_ttl_seconds=settings.cache_ttl_seconds,
         candidate_limit=settings.search_candidate_limit,
-        vector_scan_limit=settings.search_vector_scan_limit,
         lanes=lanes,
     )
 
@@ -307,14 +306,12 @@ def test_repository_lanes_match_the_reference(
                         expected = await reference.vector_candidates(
                             vector,
                             limit=limit,
-                            scan_limit=20_000,
                             include_history=history,
                             source_kinds=kinds,
                         )
                         actual = await optimised.vector_candidates(
                             vector,
                             limit=limit,
-                            scan_limit=20_000,
                             include_history=history,
                             source_kinds=kinds,
                         )

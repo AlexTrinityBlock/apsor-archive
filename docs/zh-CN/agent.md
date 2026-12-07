@@ -86,7 +86,7 @@ stateDiagram-v2
 
 ## 工具目录
 
-代理被提供十六个工具（`backend/app/module/agent/domain/tool_catalog.py`）。每个一行；参数、结果与错误码请见 [agent-tools.md](./agent-tools.md)。
+代理被提供十七个工具（`backend/app/module/agent/domain/tool_catalog.py`）。每个一行；参数、结果与错误码请见 [agent-tools.md](./agent-tools.md)。
 
 **读取档案馆**
 
@@ -95,6 +95,7 @@ stateDiagram-v2
 - `read_file` - 以 `file_id` 读取一个文件：chunk 窗口、`grep`、页码、`show_user_file`（查看器卡片），以及 `read_image`（附上图片；见 [SVG 渲染](#read_image-的-svg-渲染)）。
 - `read_timeline` - 按时间段读取记忆与文件事件。
 - `read_memory` - 按编号打开一条记忆，或以卡片显示（`show_user_memory`）。
+- `read_summary` - 按 id 打开一整份定期摘要（压缩视图）。
 - `history_message` - 读取或 grep 之前的对话消息。
 
 **写入与整理**（三个由开关控制的工具见[批准](#批准与馆员权限)）

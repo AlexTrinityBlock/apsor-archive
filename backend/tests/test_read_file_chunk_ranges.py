@@ -5,8 +5,8 @@ out of the file's total and its character range. For a plain-text file the
 range indexes the decoded stored original and the text shown is exactly that
 slice (``verbatim``), so it can be copied into ``text_edit`` as ``old_str``.
 An id always reads its own version; the id a text job reserves (``text_edit``
-returns it at once) reads the job's text chunked on the fly with the profile
-the job recorded, so its numbering is the one indexing later stores. The job
+returns it at once) reads the job's text cut into the same windows on the
+fly, so its numbering is the one indexing later stores. The job
 lease is fenced so a retry or a stale worker never deletes or republishes a
 version another run owns. Files indexed before ranges were recorded read their
 stored chunks until the background backfill records the ranges.
@@ -14,7 +14,6 @@ stored chunks until the background backfill records the ranges.
 
 import asyncio
 import html
-import random
 import re
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -41,10 +40,6 @@ from app.module.knowledge.domain.chunk_range_domain import (
     verbatim_snippet,
 )
 from app.module.knowledge.domain.chunking_domain import (
-    CHARS,
-    TOKENS,
-    ChunkMeasure,
-    _split_long_unit,
     chunk_char_spans,
     chunk_text,
     locate_chunks,
@@ -63,6 +58,7 @@ from app.module.knowledge.schema.file_schema import (
     FileSchema,
 )
 from app.module.knowledge.service.chunk_range_backfill import ChunkRangeBackfill
+from app.shared.text.windows import WINDOW_CHARS, WINDOW_SHAPE, WINDOW_STRIDE_CHARS
 from tests.conftest import UserClient
 from tests.helpers import create_text
 
@@ -83,66 +79,64 @@ def _sentences(count: int, word: str = "ledger") -> str:
 
 def test_every_chunk_knows_its_range_in_the_original_text() -> None:
     source = "  \x00" + _sentences(120) + "\r\n\r\nA second paragraph.\r\nWith a CRLF line.\rEnd.  "
-    for unit, size, overlap in (("chars", 600, 80), ("chars", 400, 0), ("tokens", 120, 20)):
-        drafts = chunk_text(source, size=size, overlap=overlap, unit=unit)  # type: ignore[arg-type]
-        assert len(drafts) > 3
-        for draft in drafts:
-            assert draft.char_start is not None and draft.char_end is not None
-            covered = source[draft.char_start : draft.char_end].replace("\x00", "")
-            assert _compact(covered) == _compact(draft.content)
-        starts = [draft.char_start for draft in drafts]
-        # Offsets index the text as given: the leading spaces and NUL count.
-        assert starts == sorted(set(starts)) and starts[0] == 3
-        assert drafts[-1].char_end == len(source.rstrip())
-        assert source[drafts[-1].char_end - 4 : drafts[-1].char_end] == "End."
+    drafts = chunk_text(source)
+    assert len(drafts) > 3
+    for draft in drafts:
+        assert draft.char_start is not None and draft.char_end is not None
+        covered = source[draft.char_start : draft.char_end].replace("\x00", "")
+        assert _compact(covered) == _compact(draft.content)
+    starts = [draft.char_start for draft in drafts]
+    # Offsets index the text as given: the leading spaces and NUL count.
+    assert starts == sorted(set(starts)) and starts[0] == 3
+    assert drafts[-1].char_end == len(source.rstrip())
+    assert source[drafts[-1].char_end - 4 : drafts[-1].char_end] == "End."
 
 
 def test_repetitive_text_is_placed_exactly() -> None:
     source = ("abab " * 400 + "\n") * 3
-    drafts = chunk_text(source, size=300, overlap=60, unit="chars")
+    drafts = chunk_text(source)
     stride = [(draft.char_start, draft.char_end) for draft in drafts]
     for draft in drafts:
-        assert _compact(source[draft.char_start : draft.char_end]) == _compact(draft.content)
+        assert source[draft.char_start : draft.char_end] == draft.content
     # Every chunk starts later than the one before: no two land on one place.
     assert [start for start, _end in stride] == sorted({start for start, _end in stride})
 
 
-def test_a_single_300kb_line_is_chunked_by_size() -> None:
+def test_a_single_300kb_line_is_cut_into_windows() -> None:
     line = "".join(f'<path d="M{i} {i * 3}L{i + 7} {i * 2}"/>' for i in range(12_000))[:300_000]
     assert "\n" not in line and len(line) == 300_000
-    drafts = chunk_text(line, size=2_000, overlap=200, unit="chars")
-    assert len(drafts) > 140
-    assert all(len(draft.content) <= 2_000 for draft in drafts)
-    assert (drafts[0].char_start, drafts[0].char_end) == (0, 2_000)
-    assert drafts[1].char_start == 1_800  # the 200-character overlap
+    drafts = chunk_text(line)
+    assert len(drafts) == -(-(300_000 - WINDOW_CHARS) // WINDOW_STRIDE_CHARS) + 1
+    assert all(len(draft.content) <= WINDOW_CHARS for draft in drafts)
+    assert (drafts[0].char_start, drafts[0].char_end) == (0, WINDOW_CHARS)
+    assert drafts[1].char_start == WINDOW_STRIDE_CHARS  # the 32-character overlap
     assert drafts[-1].char_end == 300_000
     for draft in drafts:
-        assert _compact(line[draft.char_start : draft.char_end]) == _compact(draft.content)
+        assert line[draft.char_start : draft.char_end] == draft.content
 
 
 def test_ranges_derived_from_stored_chunks_are_deterministic() -> None:
-    drafts = chunk_text(_sentences(80), size=500, overlap=60, unit="chars")
+    drafts = chunk_text(_sentences(80))
     contents = [(draft.index, draft.content) for draft in drafts]
     expected = {draft.index: (draft.char_start, draft.char_end) for draft in drafts}
-    ranges = derive_char_ranges(contents, "chars:500:60:v1")
-    # Sentences are joined by single spaces, which the chunks keep as single
-    # line breaks, so the rebuilt text has the original coordinates.
+    # Windows rebuild the text exactly, so it has the original coordinates.
+    ranges = derive_char_ranges(contents, WINDOW_SHAPE)
     assert ranges == expected
-    assert derive_char_ranges(contents, "chars:500:60:v1") == ranges
-    # Without a recognised profile the overlap is found by matching.
-    assert derive_char_ranges(contents, None) == ranges
+    assert derive_char_ranges(contents, WINDOW_SHAPE) == ranges
+    # Chunks of an older shape are placed by matching their overlap.
+    assert set(derive_char_ranges(contents, "chars:500:60:v1")) == set(expected)
     assert derive_char_ranges([], None) == {}
-    assert chunk_char_spans("", ["missing"]) == [None]
+    assert chunk_char_spans("", ["missing"], windowed=True) == [None]
     # Placed in a raw original, the ranges index that original.
     raw = "\r\n  " + _sentences(80).replace(". ", ".\r\n")
-    raw_drafts = chunk_text(raw, size=500, overlap=60, unit="chars")
+    raw_drafts = chunk_text(raw)
     located = derive_char_ranges(
         [(draft.index, draft.content) for draft in raw_drafts],
-        "chars:500:60:v1",
+        WINDOW_SHAPE,
         original=raw,
     )
     assert located == {draft.index: (draft.char_start, draft.char_end) for draft in raw_drafts}
-    assert locate_chunks(raw, ["not in it at all"]) == [None]
+    assert locate_chunks(raw, ["not in it at all"], windowed=True) == [None]
 
 
 def test_verbatim_snippet_is_an_exact_window() -> None:
@@ -157,7 +151,7 @@ def test_verbatim_snippet_is_an_exact_window() -> None:
 
 
 def test_grep_on_drafts_is_literal_and_case_insensitive() -> None:
-    drafts = chunk_text(_sentences(40) + " The PLUM tree.", size=400, overlap=40, unit="chars")
+    drafts = chunk_text(_sentences(40) + " The PLUM tree.")
     found = grep_drafts(drafts, ["plum tree"])
     assert [draft.index for draft in found] == [drafts[-1].index]
     assert grep_drafts(drafts, ["pl.m"]) == []
@@ -534,7 +528,7 @@ def test_read_file_right_after_text_edit_sees_the_new_text(
     assert "indexed=" not in after.content
 
 
-# --- overlapping neighbours and the active profile ---------------------------------------
+# --- overlapping neighbours and live windows ---------------------------------------
 
 
 def test_overlapping_neighbours_are_stated() -> None:
@@ -561,12 +555,12 @@ def test_overlapping_neighbours_are_stated() -> None:
     assert "<range_note>" in grep.content
 
 
-def test_live_chunks_use_the_active_profile(client: TestClient) -> None:
+def test_live_chunks_match_the_stored_windows(client: TestClient) -> None:
     content = _sentences(120, "orchard")
     created = create_text(client, "/Notes/profile.md", content)
     file_id = int(created["id"])  # type: ignore[call-overload]
     _first, stored = _all_chunks(client, file_id)
-    # A queued job with the same text is chunked now with the indexer's profile.
+    # A queued job with the same text is cut now into the indexer's windows.
     queued = client.post(
         "/api/v1/files/text/async",
         json={"path": "/Notes/profile.md", "content": content + " "},
@@ -578,29 +572,6 @@ def test_live_chunks_use_the_active_profile(client: TestClient) -> None:
     # Neighbouring ranges overlap (or touch); they never leave a gap.
     for previous, current in pairwise(live):
         assert current["char_start"] <= previous["char_end"]
-
-
-def test_long_unit_split_matches_the_repeated_cut() -> None:
-    """The one-pass split of a long unit equals cutting the remainder again and again."""
-
-    def repeated(value: str, size: int, measure: ChunkMeasure) -> list[str]:
-        pieces: list[str] = []
-        remaining = value
-        while measure.of(remaining) > size:
-            head = measure.head(remaining, size)
-            pieces.append(head)
-            remaining = remaining[len(head) :]
-        if remaining:
-            pieces.append(remaining)
-        return pieces
-
-    generator = random.Random(7)
-    alphabet = 'abcdefghij0123 ,.;<>/="中文かな한글 \t'
-    for _trial in range(200):
-        value = "".join(generator.choice(alphabet) for _ in range(generator.randint(1, 2_000)))
-        cases = ((CHARS, generator.randint(1, 300)), (TOKENS, generator.randint(1, 90)))
-        for measure, size in cases:
-            assert _split_long_unit(value, size, measure) == repeated(value, size, measure)
 
 
 # --- a brand-new file written with text_edit --------------------------------------------
@@ -847,7 +818,6 @@ def test_a_lost_lease_cannot_touch_the_run_that_replaced_it(
                 occurred_at=None,
                 publish=False,
                 file_id=reserved,
-                chunk_profile=job.chunk_profile,
                 staging_token=token_a,
             )
 
@@ -965,26 +935,13 @@ def test_a_failed_writes_reserved_id_says_the_write_failed(
     assert agent.status != "ok" and "failed" in agent.content
 
 
-def test_the_reserved_id_uses_the_profile_recorded_at_enqueue(
+def test_the_reserved_id_reads_the_windows_indexing_stores(
     client: TestClient,
     root_account: UserClient,
     owner_engine: Engine,
 ) -> None:
     content = _sentences(120, "willow")
     _job_id, reserved = _enqueue(client, "/Notes/snapshot.md", content)
-    with owner_engine.begin() as connection:
-        recorded = connection.execute(
-            text("SELECT chunk_profile FROM file_ingest_job WHERE target_file_id = :id"),
-            {"id": reserved},
-        ).scalar_one()
-        # The global profile changes after the job was enqueued.
-        connection.execute(
-            text(
-                "UPDATE file_index_config SET chunk_unit = 'chars', chunk_size = 300, "
-                "chunk_overlap = 30"
-            )
-        )
-    assert recorded is not None and not recorded.startswith("chars:300:")
     live_first, live = _all_chunks(client, reserved)
     assert live_first["indexed"] is False
     _run_worker(client)
@@ -996,7 +953,7 @@ def test_the_reserved_id_uses_the_profile_recorded_at_enqueue(
         profile = connection.execute(
             text("SELECT chunk_profile FROM file WHERE id = :id"), {"id": reserved}
         ).scalar_one()
-    assert profile == recorded
+    assert profile == WINDOW_SHAPE
 
     # The per-file chunk ceiling applies to live chunking too.
     _other_job, limited = _enqueue(client, "/Notes/limited.md", content)

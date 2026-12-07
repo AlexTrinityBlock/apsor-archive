@@ -32,6 +32,7 @@ import httpx2
 from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient, Omit, omit
 
 from app.infrastructure.ai.http_deadline import non_stream_deadline, retry_after_seconds
+from app.infrastructure.ai.token_counting import plain_messages_text
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatResult,
     ChatToolCall,
@@ -72,6 +73,14 @@ _LEARNED_CAPS: dict[tuple[str, str], tuple[int, float]] = {}
 # up to ``timeout * (max_retries + 1)`` on the failing endpoint. Documented
 # option: https://github.com/anthropics/anthropic-sdk-python#retries
 _SDK_MAX_RETRIES = 0
+
+# The token counting call runs before a step and must never hold it up: a
+# slow or failing count falls back to the character estimate.
+COUNT_TOKENS_TIMEOUT_SECONDS = 5.0
+# (endpoint host, model) pairs whose endpoint answered the counting route with
+# 404 or 405 (an Anthropic-compatible gateway without it). Module level like
+# the learned caps, because clients are rebuilt for every run.
+_COUNT_TOKENS_UNSUPPORTED: set[tuple[str, str]] = set()
 
 _ERROR_MESSAGE_LIMIT = 300
 # Transport failures worth retrying, as httpx2 classifies them; the SDK
@@ -418,14 +427,7 @@ class AnthropicClient:
             # Prompt caching is only worth its breakpoints when a stable tool
             # prefix exists. ``complete_text``/``complete_json`` send none.
             _apply_cache_breakpoints(payload)
-        effort = self._effective_effort(None)
-        if effort is not None:
-            payload["output_config"] = {"effort": effort}
-        if (
-            _wants_summarized_thinking(request_model)
-            and (self.base_url.rstrip("/"), request_model) not in _THINKING_UNSUPPORTED
-        ):
-            payload["thinking"] = dict(_SUMMARIZED_THINKING)
+        payload.update(self._chat_reasoning_params(request_model))
         # A 400 arrives before any stream event, so retrying cannot duplicate
         # visible output. Each recovery runs at most once and is remembered
         # for this endpoint and model.
@@ -464,6 +466,108 @@ class AnthropicClient:
             )
             payload = dict(payload)
             payload.pop("thinking", None)
+
+    async def count_input_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+    ) -> int | None:
+        """Count a whole chat request with the official token counting endpoint.
+
+        The messages are translated exactly as ``complete_chat`` translates
+        them (system hoisted, same-role turns merged, the same tools, the same
+        ``thinking`` and ``output_config``), so the count describes the
+        request that would be sent. A request that would
+        end on an assistant turn gets a one-character user turn, because the
+        endpoint rejects a trailing assistant turn on current models.
+        """
+        system_blocks, translated, translated_tools = _translate_request_for_count(
+            messages, tools
+        )
+        request_model = model or self.model_name
+        params: dict[str, Any] = {"messages": translated}
+        if system_blocks:
+            params["system"] = system_blocks
+        if translated_tools:
+            params["tools"] = translated_tools
+        params.update(self._chat_reasoning_params(request_model))
+        return await self._count_tokens(params, model=request_model)
+
+    def _chat_reasoning_params(self, request_model: str) -> dict[str, Any]:
+        """The ``output_config`` and ``thinking`` fields ``complete_chat`` sends.
+
+        Shared with the whole-request count, so the count includes exactly the
+        fields the chat request carries.
+        """
+        params: dict[str, Any] = {}
+        effort = self._effective_effort(None)
+        if effort is not None:
+            params["output_config"] = {"effort": effort}
+        if (
+            _wants_summarized_thinking(request_model)
+            and (self.base_url.rstrip("/"), request_model) not in _THINKING_UNSUPPORTED
+        ):
+            params["thinking"] = dict(_SUMMARIZED_THINKING)
+        return params
+
+    async def count_appended_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+    ) -> int | None:
+        """Count messages appended to an already-counted request.
+
+        An appended slice is not a valid request on its own (its tool results
+        answer tool calls in the counted prefix), so its readable content is
+        counted as one user turn: text, tool-call names and arguments, and
+        tool results. The few framing tokens per block are not reproduced.
+        """
+        text = plain_messages_text(messages)
+        if not text:
+            return 0
+        return await self._count_tokens(
+            {"messages": [{"role": "user", "content": [{"type": "text", "text": text}]}]},
+            model=model or self.model_name,
+        )
+
+    async def _count_tokens(self, params: dict[str, Any], *, model: str) -> int | None:
+        """Call ``messages.count_tokens`` once with a short deadline.
+
+        The same SDK client as every chat call (``X-Api-Key`` auth hook, no
+        redirects, SDK retries off) and the same omitted telemetry headers.
+        An endpoint that does not serve the counting route (404 or 405, as an
+        Anthropic-compatible gateway may) is remembered for this process and
+        answers ``None`` afterwards, so it is not asked again. Any other
+        failure raises; the caller falls back to the estimate.
+        """
+        key = self._cap_key(model)
+        if key in _COUNT_TOKENS_UNSUPPORTED:
+            return None
+        try:
+            async with (
+                asyncio.timeout(COUNT_TOKENS_TIMEOUT_SECONDS),
+                self._sdk_client() as client,
+            ):
+                # SDK ``messages.count_tokens`` (POST /v1/messages/count_tokens),
+                # https://platform.claude.com/docs/en/build-with-claude/token-counting
+                result = await client.messages.count_tokens(
+                    **params,
+                    model=model,
+                    extra_headers=_NO_TELEMETRY_HEADERS,
+                    timeout=COUNT_TOKENS_TIMEOUT_SECONDS,
+                )
+        except anthropic.APIStatusError as exc:
+            if exc.status_code in {404, 405}:
+                _COUNT_TOKENS_UNSUPPORTED.add(key)
+                return None
+            raise
+        tokens = getattr(result, "input_tokens", None)
+        if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0:
+            raise AiProviderError("malformed token count response", retryable=True)
+        return tokens
 
     def _chat_cap(self, model: str) -> int:
         """Return the chat cap, lowered to a limit a 400 already named."""
@@ -1182,6 +1286,26 @@ def _translate_request(
         raise AiProviderError("empty conversation", retryable=False)
     system_blocks = [{"type": "text", "text": "\n\n".join(system_parts)}] if system_parts else []
     return system_blocks, translated, _translate_tools(tools)
+
+
+def _translate_request_for_count(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """``_translate_request`` for counting: never ends on an assistant turn.
+
+    A count may describe a context that ends with a reply (the next user
+    turn is not written yet). One ``"."`` user turn makes it countable; it
+    costs a token or two and is never sent anywhere but the counting route.
+    """
+    counted = [message for message in messages if isinstance(message, dict)]
+    last = next(
+        (message.get("role") for message in reversed(counted) if message.get("role") != "system"),
+        None,
+    )
+    if last in {None, "assistant"}:
+        counted.append({"role": "user", "content": "."})
+    return _translate_request(counted, tools)
 
 
 def _translate_message(

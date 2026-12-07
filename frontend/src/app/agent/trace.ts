@@ -99,6 +99,7 @@ const TOOL_PHASES: Readonly<Record<string, WorkPhase>> = {
   read_timeline: "reading",
   read_path: "reading",
   read_memory: "comparing",
+  read_summary: "reading",
   history_message: "reading",
   save_memory: "saving",
   text_edit: "saving",

@@ -19,7 +19,11 @@ carry their own license metadata in the installed distribution, so they are not
 reproduced here. Debian packages installed into the server image (including
 `fonts-wqy-microhei`, Apache-2.0 or GPLv3 with the font embedding exception,
 used only to draw file thumbnails) keep
-their copyright files under `/usr/share/doc/` in the image. `devDependencies` are build tooling and are not bundled.
+their copyright files under `/usr/share/doc/` in the image. The server image
+also carries the `tokenizer.json` DeepSeek publishes with DeepSeek-V4.1-Flash-1017
+(MIT License, `Copyright (c) 2023 DeepSeek`) at
+`/opt/apsor/tokenizers/deepseek-v4/tokenizer.json`, used only to count tokens
+before compaction; the MIT License text is reproduced in section 4. `devDependencies` are build tooling and are not bundled.
 
 Copyright lines below are copied verbatim from each upstream `LICENSE` file;
 nothing has been added or inferred.

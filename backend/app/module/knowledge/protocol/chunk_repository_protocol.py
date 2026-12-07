@@ -46,7 +46,9 @@ class ChunkRepositoryProtocol(Protocol):
 
     async def mark_source_current(self, source_kind: str, source_id: int) -> None: ...
 
-    async def mark_latest_source_current(self, source_kind: str, source_id: int) -> None: ...
+    async def mark_latest_source_current(
+        self, source_kind: str, source_id: int, *, chunk_count: int
+    ) -> None: ...
 
     async def delete_source(self, source_kind: str, source_id: int) -> None: ...
 
@@ -144,7 +146,6 @@ class ChunkRepositoryProtocol(Protocol):
         embedding: Sequence[float],
         *,
         limit: int,
-        scan_limit: int,
         include_history: bool = False,
         source_kinds: Sequence[str] | None = None,
     ) -> list[VectorCandidate]: ...

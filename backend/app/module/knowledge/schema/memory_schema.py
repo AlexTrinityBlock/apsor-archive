@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.shared.memory_limits import MEMORY_CONTENT_MAX_CHARS
+
 MemoryStatus = Literal["active", "deprecated"]
 MemorySource = Literal["manual", "ai", "import"]
 # ``user``: the person's archive. ``agent``: the account's own agent memories.
@@ -45,7 +47,7 @@ class MemoryCreateSchema(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    content: str = Field(min_length=1, max_length=8000)
+    content: str = Field(min_length=1, max_length=MEMORY_CONTENT_MAX_CHARS)
     supersedes: list[int] = Field(default_factory=list, max_length=50)
     occurred_at: datetime | None = None
     source: MemorySource = "manual"
@@ -56,7 +58,7 @@ class MemoryUpdateSchema(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    content: str = Field(min_length=1, max_length=8000)
+    content: str = Field(min_length=1, max_length=MEMORY_CONTENT_MAX_CHARS)
 
 
 class MemoryDeprecateSchema(BaseModel):

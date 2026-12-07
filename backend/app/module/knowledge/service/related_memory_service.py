@@ -104,7 +104,6 @@ class RelatedMemoryService:
         summary_repository: SummaryRepositoryProtocol,
         cache: CacheProtocol,
         cache_ttl_seconds: int,
-        vector_scan_limit: int,
     ) -> None:
         self.user_id = user_id
         self.memory_repository = memory_repository
@@ -113,7 +112,6 @@ class RelatedMemoryService:
         self.summary_repository = summary_repository
         self.cache = cache
         self.cache_ttl_seconds = cache_ttl_seconds
-        self.vector_scan_limit = vector_scan_limit
 
     @staticmethod
     def _to_schema(memory: MemoryModel) -> MemorySchema:
@@ -189,7 +187,6 @@ class RelatedMemoryService:
         hits = await self.chunk_repository.vector_candidates(
             vector,
             limit=KEYWORD_CANDIDATES,
-            scan_limit=self.vector_scan_limit,
             include_history=include_history,
             source_kinds=(SOURCE_MEMORY,),
         )

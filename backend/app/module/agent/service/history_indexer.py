@@ -32,10 +32,9 @@ from app.module.agent.domain.history_domain import (
     HISTORY_INDEX_BATCH_SIZE,
     HISTORY_INDEX_INTERVAL_SECONDS,
     entry_index_text,
-    history_windows,
 )
 from app.module.agent.repository.history_repository import AgentHistoryRepository
-from app.module.knowledge.domain.chunking_domain import ChunkDraft
+from app.module.knowledge.domain.chunking_domain import ChunkDraft, chunk_text
 from app.module.knowledge.protocol.cache_protocol import CacheProtocol
 from app.module.knowledge.protocol.history_chunk_store_protocol import (
     HistoryChunkStoreProtocol,
@@ -174,16 +173,7 @@ class AgentHistoryIndexer:
             for entry in entries:
                 if entry.id in present:
                     continue
-                text_value = entry_index_text(entry.kind, entry.model, entry.data)
-                drafts = [
-                    ChunkDraft(
-                        index=window.index,
-                        content=window.content,
-                        char_count=window.char_count,
-                        token_count=window.token_count,
-                    )
-                    for window in history_windows(text_value)
-                ]
+                drafts = chunk_text(entry_index_text(entry.kind, entry.model, entry.data))
                 if not drafts:
                     # Empty assistant messages are valid transcript entries
                     # (tool-call-only turns), and a deterministic compaction

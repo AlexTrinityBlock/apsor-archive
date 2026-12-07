@@ -90,6 +90,7 @@ const TOOL_ACTIONS: Readonly<Record<string, CompanionAction>> = {
   read_file: "reading",
   read_path: "reading",
   read_memory: "reading",
+  read_summary: "reading",
   read_timeline: "reading",
   history_message: "reading",
   save_memory: "writing",

@@ -65,7 +65,7 @@ from app.module.agent.domain.agent_status_domain import (
 from app.module.agent.domain.compaction_domain import (
     build_compaction_draft,
     compactable_context_entries,
-    estimate_context_tokens,
+    estimate_messages_tokens,
     estimate_provider_context_tokens,
 )
 from app.module.agent.domain.compaction_summary_domain import (
@@ -101,6 +101,7 @@ from app.module.agent.domain.companion_persona_domain import (
     strip_speaker_attribution,
     switch_record,
 )
+from app.module.agent.domain.context_count_domain import SERVED_BY_KEY, AnsweringEndpoint
 from app.module.agent.domain.context_domain import (
     build_context,
     prefix_hash,
@@ -199,6 +200,7 @@ from app.module.agent.protocol.chat_generator_protocol import (
     ChatGeneratorProtocol,
     ChatResult,
     ChatToolCall,
+    ContextTokenCounterProtocol,
 )
 from app.module.agent.protocol.companion_protocol import (
     CompanionContextContributorProtocol,
@@ -230,6 +232,7 @@ from app.module.agent.schema.agent_schema import (
     AgentTurnResultSchema,
     AgentWebSourceSchema,
 )
+from app.module.agent.service.context_token_meter import ContextMeasure, ContextTokenMeter
 from app.module.agent.service.file_approval import DECLINED_CODE as FILE_DECLINED_CODE
 from app.module.agent.service.file_approval import DECLINED_DETAIL as FILE_DECLINED_DETAIL
 from app.module.agent.service.system_prompt_service import SystemPromptService
@@ -391,10 +394,14 @@ class AgentService:
         vision_override: bool | None = None,
         compaction_timeout_seconds: float = SELF_COMPACTION_TIMEOUT_SECONDS,
         endpoint_label: str = "",
+        endpoint_name: str = "",
     ) -> None:
         self.repository = repository
         # The assigned endpoint's display label, named in failure details.
         self.endpoint_label = endpoint_label
+        # The primary endpoint row's chain entry name (slot, role, row id,
+        # provider), recorded with each reply as ``served_by``.
+        self.endpoint_name = endpoint_name
         # The whole compaction turn (both attempts) must finish by then; the
         # deadline is checked between its steps.
         self.compaction_timeout_seconds = compaction_timeout_seconds
@@ -405,6 +412,9 @@ class AgentService:
         self.tool_images = tool_images
         self.vision_override = vision_override
         self.chat_generator = chat_generator
+        # Measures the active context (provider baseline plus an officially
+        # counted delta) for the compaction trigger and the status block.
+        self._token_meter = ContextTokenMeter()
         self.tool_registry = tool_registry
         self.default_provider = default_provider
         self.default_model = default_model
@@ -1197,11 +1207,67 @@ class AgentService:
             self._compaction_run_key,
         )
 
-    async def _transcript_token_estimate(self, conversation_id: int, last_entry_id: int) -> int:
-        """Estimate the active transcript the way the compaction trigger does."""
-        return estimate_context_tokens(
-            await self._load_transcript(conversation_id, last_entry_id),
+    def _answering(self) -> AnsweringEndpoint:
+        """The endpoint and model the next provider call goes to first.
+
+        A backup chain always tries its primary first, so this is the primary
+        endpoint with the current (possibly escalated) model.
+        """
+        return AnsweringEndpoint(endpoint=self.endpoint_name, model=self._current_model)
+
+    def _counter(self) -> ContextTokenCounterProtocol | None:
+        generator = self.chat_generator
+        return generator if isinstance(generator, ContextTokenCounterProtocol) else None
+
+    async def _measure_transcript(
+        self,
+        transcript: Sequence[TranscriptEntry],
+        *,
+        run_id: int,
+        fitted: bool = False,
+    ) -> ContextMeasure:
+        """Measure an active transcript: provider baseline plus the counted delta.
+
+        See ``context_token_meter``: the newest completed call's reported input
+        tokens, when this endpoint and model served it, plus the messages
+        appended since, counted by the endpoint's official counter (Anthropic
+        token counting, DeepSeek's tokenizer) or estimated; without a baseline
+        the whole request is counted the same way. ``run_id`` renders the
+        context as ``_context_for_step`` does, with the tools this run
+        offers (``_offered_tools_only``), so withheld tools are not counted.
+        A ``fitted`` request (the compaction turn's shortened retry) is
+        counted whole, unshortened, because the baseline describes another
+        text; that never undercounts.
+        A counter failure uses the estimate and never fails the turn.
+        """
+        return await self._token_meter.measure(
+            transcript,
+            counter=self._counter(),
+            answering=self._answering(),
             chars_per_token=self._chars_per_token(),
+            keep_plot_run_id=run_id,
+            use_baseline=not fitted,
+            offered_tools=lambda context: self._offered_tool_list(context, run_id),
+        )
+
+    async def _offered_tool_list(
+        self, context: ProviderContext, run_id: int
+    ) -> list[dict[str, Any]]:
+        return (await self._offered_tools_only(context, run_id)).tools
+
+    async def _measure_context(
+        self,
+        conversation_id: int,
+        last_entry_id: int,
+        *,
+        run_id: int,
+        fitted: bool = False,
+    ) -> ContextMeasure:
+        """Measure the active transcript ending at ``last_entry_id``."""
+        return await self._measure_transcript(
+            await self._load_transcript(conversation_id, last_entry_id),
+            run_id=run_id,
+            fitted=fitted,
         )
 
     async def _self_compaction_due(
@@ -1209,10 +1275,12 @@ class AgentService:
         conversation_id: int,
         last_entry_id: int,
         last_compaction_entry_id: int | None,
+        *,
+        run_id: int,
     ) -> bool:
         """Return whether the agent should write its handoff note before this step.
 
-        The estimate of the active context is compared with the trigger
+        The measure of the active context is compared with the trigger
         (``compaction_trigger_percent`` of the threshold), so the compaction
         turn has room for its tool results and the note. Nothing is compacted
         while the newest boundary is still followed only by the person's input
@@ -1241,22 +1309,30 @@ class AgentService:
             for entry in active
         ):
             return False
-        chars_per_token = self._chars_per_token()
         trigger = self.config.compaction_trigger_tokens
-        current = estimate_context_tokens(transcript, chars_per_token=chars_per_token)
+        current = (await self._measure_transcript(transcript, run_id=run_id)).tokens
         if current <= trigger:
             return False
         if latest_compaction is None:
             return True
-        base = estimate_context_tokens(
-            [
-                entry
-                for entry in transcript
-                if entry.id <= latest_compaction or is_carried_copy(entry)
-            ],
-            chars_per_token=chars_per_token,
+        boundary = [
+            entry
+            for entry in transcript
+            if entry.id <= latest_compaction or is_carried_copy(entry)
+        ]
+        # What joined since the boundary, counted as one slice with one source;
+        # the difference of two measures only when that slice is not clean.
+        joined = await self._token_meter.measure_joined(
+            transcript,
+            boundary,
+            counter=self._counter(),
+            model=self._current_model or None,
+            chars_per_token=self._chars_per_token(),
+            keep_plot_run_id=run_id,
         )
-        return current - base >= min_new_context_tokens(trigger)
+        if joined is None:
+            joined = current - (await self._measure_transcript(boundary, run_id=run_id)).tokens
+        return joined >= min_new_context_tokens(trigger)
 
     async def _context_for_step(
         self,
@@ -1820,7 +1896,11 @@ class AgentService:
             latest_part(unfinished_reasoning, thinking_chars) if unfinished_reasoning else None
         )
         transcript = await self._load_transcript(conversation_id, state.last_entry_id)
-        estimated = estimate_context_tokens(transcript, chars_per_token=chars_per_token)
+        estimated = (
+            await self._measure_transcript(
+                transcript, run_id=run_id, fitted=state.fit_chars is not None
+            )
+        ).tokens
         logger.info(
             "agent compaction started run_id=%s conversation_id=%s reason=%s "
             "estimated_tokens=%d trigger_tokens=%d",
@@ -2078,13 +2158,21 @@ class AgentService:
                     conversation_id, state.last_entry_id, run_id, state.fit_chars
                 )
             context = await self._offered_tools_only(context, run_id)
-            # The same transcript estimate the trigger uses: past the hard
-            # threshold no more tool results may join, only the note.
-            text_only = step > SELF_COMPACTION_MAX_TOOL_STEPS or (
-                await self._transcript_token_estimate(conversation_id, state.last_entry_id)
-                >= self.config.compaction_threshold_tokens
+            # The same measure the trigger uses: past the hard threshold no
+            # more tool results may join, only the note.
+            measure = await self._measure_context(
+                conversation_id,
+                state.last_entry_id,
+                run_id=run_id,
+                fitted=state.fit_chars is not None,
             )
-            agent_status = self._agent_status_message(context, retry_notice=None)
+            text_only = (
+                step > SELF_COMPACTION_MAX_TOOL_STEPS
+                or measure.tokens >= self.config.compaction_threshold_tokens
+            )
+            agent_status = self._agent_status_message(
+                context, retry_notice=None, measure=measure
+            )
             yield _compaction_progress_event(
                 run_key,
                 phase=COMPACTION_PHASE_NOTE if text_only else COMPACTION_PHASE_WORKING,
@@ -2157,7 +2245,7 @@ class AgentService:
                 step,
                 finish_reason,
                 context.cache_prefix_hash,
-                model=self._current_model,
+                answering=self._answering(),
                 reasoning_ms=completion.reasoning_ms,
             )
             data[COMPACTION_RUN_KEY] = run_key
@@ -2368,6 +2456,7 @@ class AgentService:
                         conversation_id,
                         last_entry_id,
                         last_compaction_entry_id,
+                        run_id=run_id,
                     ):
                         # The agent writes its own handoff note first; the
                         # person's turn then continues on the compacted
@@ -2430,6 +2519,9 @@ class AgentService:
                     agent_status = self._agent_status_message(
                         context,
                         retry_notice=pending_retry_notice,
+                        measure=await self._measure_context(
+                            conversation_id, last_entry_id, run_id=run_id
+                        ),
                     )
                     pending_retry_notice = None
                     completion = _CompletionOutcome()
@@ -2687,7 +2779,7 @@ class AgentService:
                     step,
                     finish_reason,
                     context.cache_prefix_hash,
-                    model=self._current_model,
+                    answering=self._answering(),
                     reasoning_ms=completion.reasoning_ms,
                 )
                 tool_status_record = self._tool_status_record(context, agent_status)
@@ -3687,22 +3779,29 @@ class AgentService:
         context: ProviderContext,
         *,
         retry_notice: str | None,
+        measure: ContextMeasure | None = None,
     ) -> str:
         """Render the provider-only status message for this exact request.
 
         ``context_used`` covers the complete ordered request assembled by
         ``_provider_messages``: the frozen system message, every replayed context
-        message in entry order, and this trailing block. The estimate uses the
-        same chars-per-token ratio as the compaction trigger and runs after
-        chat-image enrichment, so raw base64 image payloads are stripped. It is
-        an estimate, not a provider-exact token count. The limit is the model's
-        own context window from the catalog (omitted for an unknown model); the
-        archive sets no per-request limit of its own.
+        message in entry order, and this trailing block. With a ``measure`` of
+        the same transcript that rests on a provider baseline or an official
+        count (the compaction trigger's number, referenced images included at
+        their pixel-area charge), the total is that measure plus this block's
+        own estimate; the baseline already holds the previous call's block, so
+        this errs high by about one block.
+        Otherwise the whole request is estimated with the catalog
+        chars-per-token ratio and raw base64 image payloads stripped, as the
+        trigger's own fallback does. Either way it is reported as an
+        estimate. The limit is the model's own context window from the catalog
+        (omitted for an unknown model); the archive sets no per-request limit
+        of its own.
 
         Because the block renders its own estimate, its digit count can change
         the total. A bounded fixed-point loop re-estimates after each render
-        until the number stops moving. Only the deterministic estimator runs;
-        this never calls a provider or a tokenizer.
+        until the number stops moving. Rendering never calls a provider or a
+        tokenizer; the measure is taken before.
         """
         chars_per_token = self._chars_per_token()
         spec = spec_for(self._current_model) if self._current_model else None
@@ -3710,11 +3809,16 @@ class AgentService:
         # The agent is asked for its handoff note at the trigger, not at the
         # threshold, so that is the point the block counts down to.
         compaction_at = self.config.compaction_trigger_tokens
-        total = estimate_provider_context_tokens(
-            context,
-            strip_image_data=True,
-            chars_per_token=chars_per_token,
-        )
+        measured_base: int | None = None
+        if measure is not None and measure.measured:
+            measured_base = measure.tokens
+            total = measured_base
+        else:
+            total = estimate_provider_context_tokens(
+                context,
+                strip_image_data=True,
+                chars_per_token=chars_per_token,
+            )
 
         def render(used: int) -> str:
             return render_agent_status(
@@ -3746,11 +3850,17 @@ class AgentService:
 
         block = render(total)
         for _ in range(_AGENT_STATUS_ESTIMATE_ATTEMPTS):
-            with_block = _estimated_provider_request_tokens(
-                context,
-                block,
-                chars_per_token=chars_per_token,
-            )
+            if measured_base is not None:
+                with_block = measured_base + estimate_messages_tokens(
+                    [{"role": "system", "content": block}],
+                    chars_per_token=chars_per_token,
+                )
+            else:
+                with_block = _estimated_provider_request_tokens(
+                    context,
+                    block,
+                    chars_per_token=chars_per_token,
+                )
             if with_block == total:
                 return block
             total = with_block
@@ -3807,7 +3917,7 @@ class AgentService:
                         step,
                         "stop",
                         cache_prefix_hash,
-                        model=self._current_model,
+                        answering=self._answering(),
                     ),
                 ),
                 now=utcnow(),
@@ -3872,6 +3982,7 @@ class AgentService:
         agent_status = self._agent_status_message(
             context,
             retry_notice=render_invalid_arguments_notice(),
+            measure=await self._measure_context(conversation_id, last_entry_id, run_id=run_id),
         )
         async for event in self._completion_events(
             context,
@@ -3939,7 +4050,7 @@ class AgentService:
                             step,
                             finish_reason,
                             context.cache_prefix_hash,
-                            model=self._current_model,
+                            answering=self._answering(),
                             reasoning_ms=completion.reasoning_ms,
                         ),
                         self._tool_status_record(context, agent_status),
@@ -4919,13 +5030,20 @@ def _assistant_data(
     finish_reason: str,
     cache_prefix_hash: str,
     *,
-    model: str,
+    answering: AnsweringEndpoint,
     reasoning_ms: int = 0,
 ) -> dict[str, Any]:
+    # A backup chain names the endpoint that answered and the model it was
+    # asked for; a single client is always the endpoint the call went to.
+    served_by = AnsweringEndpoint(
+        endpoint=result.endpoint or answering.endpoint,
+        model=result.endpoint_model or answering.model,
+    )
     data: dict[str, Any] = {
         "finish_reason": finish_reason,
         "usage": dict(result.usage),
-        "model": result.model or model,
+        "model": result.model or answering.model,
+        SERVED_BY_KEY: served_by.to_data(),
         "provider": turn.conversation.provider,
         "step": step,
         "cache_prefix_hash": cache_prefix_hash,

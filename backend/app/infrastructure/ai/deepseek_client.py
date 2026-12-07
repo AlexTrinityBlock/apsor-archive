@@ -25,6 +25,7 @@ import json
 import logging
 import re
 import time
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -43,6 +44,12 @@ from app.infrastructure.ai.http_deadline import (
     retry_after_seconds,
 )
 from app.infrastructure.ai.openai_sdk import OMIT_SDK_HEADERS, async_openai
+from app.infrastructure.ai.token_counting import (
+    DEEPSEEK_TOKENIZER_PATH,
+    count_tokenizer_tokens,
+    deepseek_request_text,
+    is_deepseek_tokenizer_model,
+)
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatResult,
     ChatToolCall,
@@ -144,8 +151,15 @@ class DeepSeekClient:
         temperature: float,
         supports_thinking: bool = True,
         reasoning_effort: str | None = None,
+        official_tokenizer: bool = False,
+        tokenizer_path: Path = DEEPSEEK_TOKENIZER_PATH,
     ) -> None:
         self.api_key = api_key
+        # DeepSeek's published tokenizer (see ``token_counting``). The factory
+        # turns it on only for a ``deepseek`` endpoint; it then counts only a
+        # ``deepseek-*`` model.
+        self.official_tokenizer = official_tokenizer
+        self.tokenizer_path = tokenizer_path
         self.base_url = base_url.rstrip("/")
         self.model_name = model
         self.timeout_seconds = timeout_seconds
@@ -173,6 +187,37 @@ class DeepSeekClient:
             base_url=self.base_url,
             timeout_seconds=self.timeout_seconds,
         )
+
+    def _counts_with_tokenizer(self, model: str | None) -> bool:
+        """Only DeepSeek's own endpoint serving a ``deepseek-*`` model has an
+        official tokenizer here; an OpenAI-compatible gateway or another model
+        keeps the character estimate."""
+        return self.official_tokenizer and is_deepseek_tokenizer_model(model or self.model_name)
+
+    async def count_input_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+    ) -> int | None:
+        """Count a whole request with DeepSeek's published tokenizer, or ``None``."""
+        if not self._counts_with_tokenizer(model):
+            return None
+        text = deepseek_request_text(messages, tools, whole_request=True)
+        return await count_tokenizer_tokens(self.tokenizer_path, text)
+
+    async def count_appended_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+    ) -> int | None:
+        """Count an appended slice with DeepSeek's published tokenizer, or ``None``."""
+        if not self._counts_with_tokenizer(model):
+            return None
+        text = deepseek_request_text(messages, whole_request=False)
+        return await count_tokenizer_tokens(self.tokenizer_path, text)
 
     @property
     def max_output_tokens(self) -> int:

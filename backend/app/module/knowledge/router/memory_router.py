@@ -59,7 +59,7 @@ async def update_memory(
     payload: MemoryUpdateSchema,
     memory_service: MemoryService = Depends(get_subject_memory_service),
 ) -> MemorySchema:
-    """Edit one memory's text and republish its search chunk (not a story memory)."""
+    """Edit one memory's text and replace its search windows (not a story memory)."""
     return await memory_service.update_memory(memory_id, content=payload.content)
 
 
