@@ -192,6 +192,7 @@ from app.module.web_research.exception.domain_error import (
 )
 from app.module.web_research.schema.web_research_schema import WebFetchResponse
 from app.shared.memory_limits import MEMORY_CONTENT_MAX_CHARS
+from app.shared.phase_timer import PhaseTimer
 from app.shared.svg_render import (
     SVG_EXTENSIONS,
     SVG_READ_MAX_EDGE,
@@ -604,28 +605,32 @@ class AgentToolRegistry:
 
         images = _ImageContext(self.tool_images, vision_enabled)
         legacy = approved and legacy_path
+        timer = PhaseTimer()
         try:
             async with self.service_scope() as services:
                 if expected_fingerprint is not None and name in FILE_CHANGE_TOOLS:
                     current = await current_fingerprint(parsed, services, legacy_path=legacy)
                     if current is not None and current != expected_fingerprint:
                         raise AgentApprovalStaleError()
-                content, data, resource = await _dispatch(
-                    name,
-                    parsed,
-                    services,
-                    plot_limits,
-                    images=images,
-                    legacy_path=legacy,
-                )
-                contributions = await _companion_contributions(
-                    name,
-                    parsed,
-                    content,
-                    resource,
-                    services,
-                    companion,
-                )
+                with timer.phase("dispatch"):
+                    content, data, resource = await _dispatch(
+                        name,
+                        parsed,
+                        services,
+                        plot_limits,
+                        images=images,
+                        legacy_path=legacy,
+                    )
+                # The companion's own memories recalled beside this result.
+                with timer.phase("lore"):
+                    contributions = await _companion_contributions(
+                        name,
+                        parsed,
+                        content,
+                        resource,
+                        services,
+                        companion,
+                    )
         except WebResearchError as exc:
             # A failure from the external web provider is a "tool failure", not a
             # stream failure: return a tool result with a stable code so the SSE
@@ -695,6 +700,13 @@ class AgentToolRegistry:
             payload.setdefault("truncated", tool_truncated)
         else:
             payload["truncated"] = tool_truncated
+        logger.info(
+            "agent tool phases tool=%s lore_blocks=%d total_ms=%d %s",
+            name,
+            len(contributions),
+            timer.total_ms(),
+            timer.render(),
+        )
         return ToolOutcome(content=bounded, data=payload, resource=resource)
 
     async def _execute_mcp(
@@ -962,16 +974,19 @@ async def _search_knowledge(
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], None]:
     result_number, file_result_number, summary_result_number = _search_limits(args, services)
-    result = await services.search_service.search(
-        args.query,
-        result_number=result_number,
-        include_history=args.include_superseded,
-        file_result_number=file_result_number,
-        summary_result_number=summary_result_number,
-        # An explicit result_number caps the past-conversation windows too;
-        # omitted, history keeps its own default (HISTORY_RESULT_LIMIT).
-        history_result_number=args.result_number,
-    )
+    timer = PhaseTimer()
+    with timer.phase("search"):
+        result = await services.search_service.search(
+            args.query,
+            result_number=result_number,
+            include_history=args.include_superseded,
+            file_result_number=file_result_number,
+            summary_result_number=summary_result_number,
+            # An explicit result_number caps the past-conversation windows too;
+            # omitted, history keeps its own default (HISTORY_RESULT_LIMIT).
+            history_result_number=args.result_number,
+        )
+    render_started = time.perf_counter()
     content: list[str] = [
         _empty(
             "result_counts",
@@ -1013,10 +1028,13 @@ async def _search_knowledge(
             + clipped_text(memory_result.content, SOURCE_EXCERPT_LIMIT)
             + _close("source")
         )
-    labels = await _history_labels(
-        services,
-        [item.entry_id for item in result.history_results],
-    )
+    timer.add("render", time.perf_counter() - render_started)
+    with timer.phase("history_labels"):
+        labels = await _history_labels(
+            services,
+            [item.entry_id for item in result.history_results],
+        )
+    render_started = time.perf_counter()
     for history_result in result.history_results:
         label = labels.get(history_result.entry_id)
         window_attrs: dict[str, object] = {
@@ -1120,7 +1138,20 @@ async def _search_knowledge(
             for item in result.history_results
         ],
     }
-    return "".join(content), data, None
+    rendered = "".join(content)
+    timer.add("render", time.perf_counter() - render_started)
+    logger.info(
+        "search_knowledge phases files=%d memories=%d summaries=%d history=%d "
+        "result_chars=%d total_ms=%d %s",
+        len(result.file_results),
+        len(result.memory_results),
+        len(result.summary_results),
+        len(result.history_results),
+        len(rendered),
+        timer.total_ms(),
+        timer.render(),
+    )
+    return rendered, data, None
 
 
 class _TextReadResult(Protocol):

@@ -1,6 +1,7 @@
 """Application settings loaded from environment variables and local env files."""
 
 import logging
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -193,6 +194,13 @@ class Settings(BaseSettings):
     # The candidate pool of every search kind (files, memories, summaries,
     # history). It is also the upper bound of every result count.
     search_candidate_limit: int = Field(default=256, ge=1)
+    # Threads of the bounded pool each process (API and worker) runs pure-CPU
+    # work on, off the event loop: search reranks, the agent's context
+    # projection. Defaults to min(4, CPUs).
+    cpu_workers: int = Field(default_factory=lambda: min(4, os.cpu_count() or 1), ge=1, le=64)
+    # The event-loop lag monitor (API only) logs a WARNING when a callback
+    # scheduled on the loop runs at least this late; 0 turns it off.
+    event_loop_lag_warn_ms: int = Field(default=100, ge=0)
     timeline_max_day_range: int = 366
 
     embedding_provider: Literal["hashing", "openai", "none"] = "hashing"

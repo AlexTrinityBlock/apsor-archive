@@ -64,17 +64,32 @@ ENGLISH_STOPWORDS = frozenset(
 )
 
 
+class _TermCharacters(dict[int, str]):
+    """``str.translate`` table: a character stays, or becomes a space.
+
+    Whitespace, letters, numbers, and marks stay; everything else becomes a
+    space. Each code point is classified once, on first sight, and remembered:
+    the same decision the per-character loop made, at C speed afterwards (the
+    BM25 rerank of a search pool normalizes a few hundred chunks per query).
+    Concurrent first sights write the same value, so sharing it across
+    threads is safe.
+    """
+
+    def __missing__(self, code: int) -> str:
+        character = chr(code)
+        kept = character.isspace() or unicodedata.category(character)[0] in {"L", "N", "M"}
+        value = character if kept else " "
+        self[code] = value
+        return value
+
+
+_TERM_CHARACTERS = _TermCharacters()
+
+
 def normalize_text(value: str) -> str:
     """Normalize compatibility forms and collapse punctuation to spaces."""
     normalized = unicodedata.normalize("NFKC", value).lower()
-    characters: list[str] = []
-    for character in normalized:
-        category = unicodedata.category(character)
-        if character.isspace() or category[0] in {"L", "N", "M"}:
-            characters.append(character)
-        else:
-            characters.append(" ")
-    return " ".join("".join(characters).split())
+    return " ".join(normalized.translate(_TERM_CHARACTERS).split())
 
 
 def _cjk_bigrams(run: str) -> Iterable[str]:

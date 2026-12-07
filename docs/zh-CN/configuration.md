@@ -789,6 +789,15 @@ Pydantic 和匹配的 PostgreSQL 检查约束会强制执行范围以及一条�
 的 SSE 运行会保留它启动时的快照；后续运行使用更改后的设置。后端契约描述于
 `backend/README.md`。
 
+### 事件循环与 CPU 线程池
+
+| 变量 | 默认值 | 用途 |
+|---|---|---|
+| `APSOR_CPU_WORKERS` | `min(4, CPU 数)` | 每个进程有上限的线程池大小，用来把纯 CPU 工作（搜索重新排序）移出事件循环；1 到 64 |
+| `APSOR_EVENT_LOOP_LAG_WARN_MS` | `100` | 计划的回调晚了至少这么多毫秒才运行时，API 以 WARNING 记录 `event loop lag`；`0` 关闭监视器 |
+
+小型主机可以把 `APSOR_CPU_WORKERS` 降到 1 或 2：线程池只是让循环保持顺畅，并不增加吞吐量。计时日志行与监视器的说明见[架构](./architecture.md#让事件循环保持顺畅)。
+
 ### 摄取运行时
 
 同步的 `POST /api/v1/files` 和 `POST /api/v1/files/text` 端点仍然

@@ -792,6 +792,15 @@ Pydantic 與對應的 PostgreSQL 檢查條件約束會強制執行範圍與一�
 的 SSE 執行會保留它啟動時的快照；之後的執行則使用已變更的設定。後端契約
 描述於 `backend/README.md`。
 
+### 事件迴圈與 CPU 執行緒池
+
+| 變數 | 預設值 | 用途 |
+|---|---|---|
+| `APSOR_CPU_WORKERS` | `min(4, CPU 數)` | 每個程序有上限的執行緒池大小，用來把純 CPU 工作（搜尋重新排序）移出事件迴圈；1 到 64 |
+| `APSOR_EVENT_LOOP_LAG_WARN_MS` | `100` | 排定的回呼晚了至少這麼多毫秒才執行時，API 以 WARNING 記錄 `event loop lag`；`0` 關閉監看器 |
+
+小型主機可以把 `APSOR_CPU_WORKERS` 降到 1 或 2：執行緒池只是讓迴圈保持順暢，並不增加吞吐量。計時記錄行與監看器的說明見[架構](./architecture.md#讓事件迴圈保持順暢)。
+
 ### 資料匯入執行階段
 
 同步的 `POST /api/v1/files` 與 `POST /api/v1/files/text` 端點仍然存在，但

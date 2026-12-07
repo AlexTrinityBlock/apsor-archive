@@ -210,6 +210,7 @@ from app.module.knowledge.service.window_reindex_worker import (
     WindowReindexTools,
     WindowReindexWorker,
 )
+from app.shared.cpu_runner import state_cpu_runner
 
 
 def get_cache(request: Request) -> CacheProtocol:
@@ -768,6 +769,7 @@ async def build_agent_memory_pool_service(
         ),
         embedder=runtime.embedder,
         quota=AccountQuotaService(cast(Database, state.db), user_id),
+        cpu_runner=state_cpu_runner(state),
     )
 
 
@@ -882,6 +884,7 @@ def build_search_service(
             if include_shared
             else None
         ),
+        cpu_runner=state_cpu_runner(state),
     )
 
 

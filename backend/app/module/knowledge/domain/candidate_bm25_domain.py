@@ -100,6 +100,23 @@ def fuse_vector_and_text(
     return fused
 
 
+def rerank_candidates(
+    vector_order: Sequence[int],
+    texts: Mapping[int, str],
+    terms: Sequence[str],
+    *,
+    k: float = RRF_K,
+) -> tuple[dict[int, float], list[str], dict[int, float]]:
+    """BM25 over ``texts`` with the CJK fallback, then RRF with ``vector_order``.
+
+    Returns the lexical scores, the terms that produced them, and the fused
+    scores. A pure function of plain values: the search runs it on its CPU
+    pool, off the event loop.
+    """
+    text_scores, used_terms = candidate_bm25_with_fallback(texts, terms)
+    return text_scores, used_terms, fuse_vector_and_text(vector_order, text_scores, k=k)
+
+
 __all__ = [
     "BM25_B",
     "BM25_K1",
@@ -107,4 +124,5 @@ __all__ = [
     "candidate_bm25",
     "candidate_bm25_with_fallback",
     "fuse_vector_and_text",
+    "rerank_candidates",
 ]

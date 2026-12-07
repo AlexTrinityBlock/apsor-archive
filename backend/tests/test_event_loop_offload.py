@@ -1,0 +1,322 @@
+"""CPU work moved off the event loop changes nothing the model or a caller sees.
+
+The search reranks run on the process's bounded CPU pool, an agent step loads
+its transcript once, and the DeepSeek tokenizer encodes through the
+GIL-releasing call. Each test runs both ways and compares bytes.
+"""
+
+import asyncio
+import json
+import logging
+import time
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.engine import Engine
+
+from app.infrastructure.ai import token_counting
+from app.infrastructure.logger.loop_monitor import EventLoopLagMonitor
+from app.module.agent.repository.agent_repository import AgentRepository
+from app.module.agent.service import agent_service as agent_service_module
+from app.module.agent.test.fake_chat_generator import (
+    FakeChatGenerator,
+    text_result,
+    tool_calls_result,
+)
+from app.module.knowledge.domain.candidate_bm25_domain import (
+    candidate_bm25_with_fallback,
+    fuse_vector_and_text,
+    rerank_candidates,
+)
+from app.module.knowledge.service.cache_keys import user_version_scope
+from app.shared.cpu_runner import executor_cpu_runner, run_inline
+from app.shared.phase_timer import PhaseTimer
+from app.shared.text.ngram import normalize_text, unique_query_terms
+from tests.helpers import create_memory, create_text
+from tests.test_context_token_count import _tiny_tokenizer
+
+ARCHIVE_TEXTS = (
+    "家庭旅行的照片放在台北的資料夾裡。 The family trip photos from Taipei are archived here.",
+    "會議記錄：預算 budget review for the workshop, 2023 年第三季。",
+    "A long note about the archive: memory, budget, photos, and the 台北 trip again.",
+    "學校的作業和工作的筆記。 School homework and work notes, unrelated to travel.",
+)
+
+
+def test_rerank_candidates_is_the_two_step_rerank() -> None:
+    texts = {index: text for index, text in enumerate(ARCHIVE_TEXTS * 8)}
+    order = list(reversed(texts))
+    for query in ("台北 旅行 照片", "budget 2023", "完全無關"):
+        terms = unique_query_terms(query)
+        scores, used = candidate_bm25_with_fallback(texts, terms)
+        assert rerank_candidates(order, texts, terms, k=60.0) == (
+            scores,
+            used,
+            fuse_vector_and_text(order, scores, k=60.0),
+        )
+
+
+def test_executor_runner_returns_what_inline_returns() -> None:
+    texts = {index: text for index, text in enumerate(ARCHIVE_TEXTS * 64)}
+    terms = unique_query_terms("台北 budget")
+    order = list(texts)
+
+    async def both() -> tuple[Any, Any]:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pooled = await executor_cpu_runner(pool)(
+                rerank_candidates, order, texts, terms, k=60.0
+            )
+        return pooled, await run_inline(rerank_candidates, order, texts, terms, k=60.0)
+
+    pooled, inline = asyncio.run(both())
+    assert pooled == inline
+
+
+def _per_character_normalize(value: str) -> str:
+    """The per-character loop ``normalize_text`` replaced with a translate table."""
+    normalized = unicodedata.normalize("NFKC", value).lower()
+    characters: list[str] = []
+    for character in normalized:
+        category = unicodedata.category(character)
+        if character.isspace() or category[0] in {"L", "N", "M"}:
+            characters.append(character)
+        else:
+            characters.append(" ")
+    return " ".join("".join(characters).split())
+
+
+def test_normalize_text_matches_the_per_character_loop() -> None:
+    every_character = "".join(
+        chr(code) for code in range(0x110000) if not 0xD800 <= code <= 0xDFFF
+    )
+    assert normalize_text(every_character) == _per_character_normalize(every_character)
+    for text_value in (*ARCHIVE_TEXTS, "Ｆｕｌｌ－ｗｉｄｔｈ ①②③ café\u0301 — ok!\t\n"):
+        assert normalize_text(text_value) == _per_character_normalize(text_value)
+
+
+def _seed(client: TestClient) -> None:
+    for index, content in enumerate(ARCHIVE_TEXTS):
+        create_text(client, f"/offload/note-{index}.md", content * 6, "2026-09-01T09:00:00Z")
+        create_memory(client, content, "2026-09-02T10:00:00Z")
+
+
+def _fresh_cache(client: TestClient) -> None:
+    """Start a new search cache version so the next search really runs."""
+    user_id = int(client.get("/api/v1/auth/me").json()["user_id"])
+    state = client.app.state
+    client.portal.call(state.cache.bump_version, user_version_scope(user_id))
+
+
+def _tool_results(owner_engine: Engine, conversation_id: int) -> list[str]:
+    with owner_engine.connect() as connection:
+        rows = connection.execute(
+            text(
+                "SELECT model FROM agent_entry WHERE conversation_id = :c "
+                "AND kind = 'pi.tool-result' ORDER BY id"
+            ),
+            {"c": conversation_id},
+        ).scalars()
+        return [json.dumps(row, ensure_ascii=False, sort_keys=True) for row in rows]
+
+
+def _search_run(client: TestClient, owner_engine: Engine) -> tuple[dict[str, Any], list[str]]:
+    _fresh_cache(client)
+    response = client.get(
+        "/api/v1/search",
+        params={"query": "台北 旅行 budget", "result_number": 4, "include_history": True},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    body.pop("elapsed_ms")
+    _fresh_cache(client)
+    client.app.state.agent_chat_generator = FakeChatGenerator(
+        [
+            tool_calls_result(
+                [
+                    ("search_knowledge", {"query": "台北 旅行 照片", "result_number": 4}),
+                    ("search_knowledge", {"query": "budget 2023 會議"}),
+                ]
+            ),
+            text_result("done"),
+        ]
+    )
+    conversation = client.post("/api/v1/agent/conversations", json={"title": "offload"})
+    conversation_id = int(conversation.json()["id"])
+    run = client.post(
+        f"/api/v1/agent/conversations/{conversation_id}/messages",
+        json={"content": "Find the Taipei trip."},
+        headers={"Accept": "application/json"},
+    )
+    assert run.status_code == 200, run.text
+    assert run.json()["run"]["status"] == "completed"
+    return body, _tool_results(owner_engine, conversation_id)
+
+
+def test_search_and_tool_results_are_identical_on_the_cpu_pool(
+    client: TestClient, owner_engine: Engine
+) -> None:
+    _seed(client)
+    state = client.app.state
+    pooled_runner = state.cpu_runner
+    assert pooled_runner is not run_inline
+
+    pooled_search, pooled_tools = _search_run(client, owner_engine)
+    state.cpu_runner = run_inline
+    try:
+        inline_search, inline_tools = _search_run(client, owner_engine)
+    finally:
+        state.cpu_runner = pooled_runner
+
+    assert pooled_search["file_results"] and pooled_search["memory_results"]
+    assert pooled_search == inline_search
+    assert len(pooled_tools) == 2
+    assert pooled_tools == inline_tools
+
+
+def _dumps(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def test_one_transcript_load_per_step_builds_identical_context(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every step's reused transcript gives what a fresh load gives.
+
+    At each step the context and the status measure are built twice at the
+    same moment, from the step's reused transcript and from a fresh load, and
+    the provider request is checked against the reused build.
+    """
+    _seed(client)
+    service_class = agent_service_module.AgentService
+    original_context = service_class._context_for_step
+    original_measure = service_class._measure_context
+    contexts: list[tuple[str, str]] = []
+    measures: list[tuple[Any, Any]] = []
+    loads = 0
+    original_load = AgentRepository.load_context_entries
+
+    async def counting_load(self: AgentRepository, *args: Any, **kwargs: Any) -> Any:
+        nonlocal loads
+        loads += 1
+        return await original_load(self, *args, **kwargs)
+
+    async def fresh(self: Any, method: Any, *args: Any, **kwargs: Any) -> Any:
+        memo, self._transcript_memo = self._transcript_memo, None
+        try:
+            return await method(self, *args, **kwargs)
+        finally:
+            self._transcript_memo = memo
+
+    async def checked_context(self: Any, *args: Any, **kwargs: Any) -> Any:
+        before = loads
+        reused = await original_context(self, *args, **kwargs)
+        # The compaction check already loaded this step's transcript.
+        assert loads == before
+        rebuilt = await fresh(self, original_context, *args, **kwargs)
+        contexts.append((_dumps(asdict(reused)), _dumps(asdict(rebuilt))))
+        return reused
+
+    async def checked_measure(self: Any, *args: Any, **kwargs: Any) -> Any:
+        before = loads
+        reused = await original_measure(self, *args, **kwargs)
+        assert loads == before
+        measures.append((reused, await fresh(self, original_measure, *args, **kwargs)))
+        return reused
+
+    monkeypatch.setattr(AgentRepository, "load_context_entries", counting_load)
+    monkeypatch.setattr(service_class, "_context_for_step", checked_context)
+    monkeypatch.setattr(service_class, "_measure_context", checked_measure)
+    generator = FakeChatGenerator(
+        [
+            tool_calls_result([("search_knowledge", {"query": "台北 旅行"})]),
+            tool_calls_result([("search_knowledge", {"query": "budget 會議"})]),
+            text_result("done"),
+        ]
+    )
+    generator.report_request_tokens = True
+    client.app.state.agent_chat_generator = generator
+    conversation = client.post("/api/v1/agent/conversations", json={"title": "steps"})
+    conversation_id = int(conversation.json()["id"])
+    run = client.post(
+        f"/api/v1/agent/conversations/{conversation_id}/messages",
+        json={"content": "Look twice, then answer."},
+        headers={"Accept": "application/json"},
+    )
+    assert run.status_code == 200, run.text
+    assert run.json()["run"]["status"] == "completed"
+
+    assert len(contexts) == 3
+    assert len(measures) == 3
+    for reused, rebuilt in contexts:
+        assert reused == rebuilt
+    for reused_measure, rebuilt_measure in measures:
+        assert reused_measure == rebuilt_measure
+    # What was sent (without the trailing status block) is the reused build.
+    sent = [_dumps(request.messages[:-1]) for request in generator.requests]
+    built = []
+    for reused, _rebuilt in contexts:
+        context = json.loads(reused)
+        system = [context["system_message"]] if context["system_message"].get("content") else []
+        built.append(_dumps(system + context["messages"]))
+    assert sent == built
+
+
+def test_tokenizer_count_matches_plain_encode(tmp_path: Path) -> None:
+    path = _tiny_tokenizer(tmp_path)
+    line = "hello world receipt unknown hello\n"
+    # Several pieces: the encoder splits long text at line breaks.
+    long_text = line * (token_counting._ENCODE_PIECE_CHARS // len(line) * 3)
+    tokenizer = token_counting._tokenizer(path)
+    for sample in ("hello world", long_text):
+        expected = sum(
+            len(tokenizer.encode(piece, add_special_tokens=False).ids)
+            for piece in token_counting._pieces(sample)
+        )
+        assert token_counting._encode_length(path, sample) == expected
+    assert len(token_counting._pieces(long_text)) > 1
+
+
+def _block_the_loop(seconds: float) -> None:
+    """Synchronous work on the loop thread: the stall the monitor must see."""
+    time.sleep(seconds)
+
+
+def test_loop_monitor_warns_about_a_stall(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING)
+
+    async def stall() -> int:
+        monitor = EventLoopLagMonitor(warn_ms=50, interval_seconds=0.01)
+        monitor.start()
+        await asyncio.sleep(0.03)
+        _block_the_loop(0.2)
+        await asyncio.sleep(0.03)
+        await monitor.stop()
+        return monitor.max_lag_ms
+
+    assert asyncio.run(stall()) >= 150
+    assert "event loop lag lag_ms=" in caplog.text
+
+
+def test_loop_monitor_off_at_zero() -> None:
+    async def run() -> bool:
+        monitor = EventLoopLagMonitor(warn_ms=0)
+        monitor.start()
+        started = monitor._task is not None
+        await monitor.stop()
+        return started
+
+    assert asyncio.run(run()) is False
+
+
+def test_phase_timer_renders_accumulated_phases() -> None:
+    timer = PhaseTimer()
+    timer.add("load", 0.25)
+    timer.add("build", 0.004)
+    timer.add("load", 0.5)
+    assert timer.render() == "load_ms=750 build_ms=4"

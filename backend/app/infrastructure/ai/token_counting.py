@@ -102,8 +102,19 @@ def _encode_length(path: Path, text: str) -> int:
     tokenizer = _tokenizer(path)
     # ``add_special_tokens=False``: the rendering already carries the BOS and
     # turn markers, which the tokenizer matches as its added special tokens.
+    # ``encode_batch`` with one piece returns exactly what ``encode`` returns,
+    # but the binding releases the GIL while the Rust encoder runs
+    # (``py.allow_threads``); ``encode`` holds it, so a 64,000-character piece
+    # stalled the event loop for about 40 ms even from a worker thread
+    # (measured: 30-44 ms loop lag with ``encode``, 3-4 ms with this). One
+    # piece per call keeps the bounded peak memory described above. The
+    # shared ``Tokenizer`` is safe to call from several threads at once: its
+    # Rust methods take ``&self`` and never mutate it (``encode_batch`` itself
+    # runs pieces in parallel on the same instance), and no padding or
+    # truncation is ever set on it here.
     return sum(
-        len(tokenizer.encode(piece, add_special_tokens=False).ids) for piece in _pieces(text)
+        len(tokenizer.encode_batch([piece], add_special_tokens=False)[0].ids)
+        for piece in _pieces(text)
     )
 
 

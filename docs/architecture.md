@@ -370,6 +370,49 @@ because their consumer needs one buffer: a plain-text original (decoded as a
 single string, bounded by the upload limit), an image sent inline to a vision
 provider, and the image rendition sent with a chat message.
 
+### Keeping the event loop responsive
+
+The API serves every request, SSE stream, and agent run from one asyncio
+event loop, so a synchronous function that runs for a while delays all of
+them. Each process (API and worker) therefore keeps one bounded thread pool
+for pure-CPU work (`APSOR_CPU_WORKERS` threads, `min(4, CPUs)` by default),
+built in `bootstrap.py` and handed to services as `state.cpu_runner`. The
+in-memory BM25 rerank of every search pool (files, memories, summaries,
+history, and the agent's own memory pool) runs there on plain strings; the
+rows are read on the loop first, and no database session or ORM object ever
+reaches a thread. A pure-Python function still holds the GIL while it runs,
+so the pool does not make it faster; it lets the loop take its turn every few
+milliseconds instead of waiting for the whole function. The rerank's text
+normalization also classifies each character once and then translates whole
+strings at C speed, which makes the rerank about a fifth cheaper with the
+same terms.
+
+Two more changes keep an agent step from stalling the loop. A step loads its
+transcript once and reuses it for the compaction check, the context, and the
+status measure (it used to load the whole conversation three times; entries
+are append-only and nothing is written in between). DeepSeek's official
+token count encodes through the tokenizer's GIL-releasing batch call, one
+64,000-character piece at a time, on a worker thread; the plain call held the
+GIL for about 40 ms per piece. Results, tool results, and the context sent to
+the model are byte-identical either way (`tests/test_event_loop_offload.py`).
+
+Three INFO lines show where the time goes, in the usual `key=value` style and
+never with user text: `search phases` (cache key and lookup, query embedding,
+each pool's recall, the chunk count, the reranks, hydration, the cache write),
+`search_knowledge phases` (the search, rendering the tool result, and the
+history labels) with `agent tool phases` (the tool itself and the companion's
+recall beside it), and `agent step phases` (transcript load, enrichment,
+context build, count plan and official count, the compaction check, which
+includes its own load and count, offered tools, the status block, and the
+request) before every provider call. Concurrent phases are timed separately,
+so one line can add up to more than its `total_ms`.
+
+The API also runs an event-loop lag monitor: a timer that sleeps 250 ms at a
+time and logs `event loop lag lag_ms=... threshold_ms=...` as a WARNING when
+it wakes up at least `APSOR_EVENT_LOOP_LAG_WARN_MS` (100 by default, `0` turns
+it off) late. Such a line means something held the loop, and every request
+in flight waited with it.
+
 ## Read more
 
 | Document | What it covers |

@@ -21,10 +21,7 @@ bound to the ``agent`` subject; story memories are read-only there.
 import logging
 from dataclasses import dataclass
 
-from app.module.knowledge.domain.candidate_bm25_domain import (
-    candidate_bm25_with_fallback,
-    fuse_vector_and_text,
-)
+from app.module.knowledge.domain.candidate_bm25_domain import rerank_candidates
 from app.module.knowledge.exception.domain_error import EmbeddingProviderError
 from app.module.knowledge.protocol.agent_memory_protocol import (
     AgentMemorySearchRepositoryProtocol,
@@ -34,6 +31,7 @@ from app.module.knowledge.protocol.embedder_protocol import EmbedderProtocol
 from app.module.knowledge.protocol.embedding_quota_protocol import EmbeddingQuotaProtocol
 from app.module.knowledge.schema.memory_schema import MemoryReadSchema, MemorySchema
 from app.module.knowledge.service.memory_service import MemoryService
+from app.shared.cpu_runner import CpuRunner, run_inline
 from app.shared.text.ngram import unique_query_terms
 
 logger = logging.getLogger(__name__)
@@ -74,12 +72,16 @@ class AgentMemoryPoolService:
         search: AgentMemorySearchRepositoryProtocol,
         embedder: EmbedderProtocol,
         quota: EmbeddingQuotaProtocol | None = None,
+        cpu_runner: CpuRunner = run_inline,
     ) -> None:
         self.user_id = user_id
         self.memories = memories
         self.search_repository = search
         self.embedder = embedder
         self.quota = quota
+        # The process's bounded CPU pool: the BM25 rerank of the recalled
+        # windows runs there, off the event loop.
+        self.cpu_runner = cpu_runner
 
     async def _embed(self, text: str) -> list[float] | None:
         if self.embedder.dimension <= 0:
@@ -136,11 +138,13 @@ class AgentMemoryPoolService:
         )
         # Each window is keyed by its place in the vector order.
         order = list(range(len(hits)))
-        text_scores, _terms = candidate_bm25_with_fallback(
+        _scores, _terms, fused = await self.cpu_runner(
+            rerank_candidates,
+            order,
             {position: hits[position].text for position in order},
             unique_query_terms(cleaned),
+            k=POOL_RRF_K,
         )
-        fused = fuse_vector_and_text(order, text_scores, k=POOL_RRF_K)
         ranked = sorted(fused.items(), key=lambda item: (-item[1], item[0]))
         return [(hits[position], score) for position, score in ranked]
 

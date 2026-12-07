@@ -252,6 +252,7 @@ from app.module.knowledge.exception.domain_error import (
     AiOutputLimitError,
     AiProviderError,
 )
+from app.shared.phase_timer import PhaseTimer
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -413,6 +414,14 @@ class AgentService:
         # Measures the active context (provider baseline plus an officially
         # counted delta) for the compaction trigger and the status block.
         self._token_meter = ContextTokenMeter()
+        # Where the current step's context assembly spends its time; logged
+        # once per provider call ("agent step phases") and started afresh.
+        self._step_timer = PhaseTimer()
+        # The transcript this step already loaded: the compaction check, the
+        # context, and the status measure all read the same entries.
+        self._transcript_memo: tuple[tuple[int, int, str | None], list[TranscriptEntry]] | None = (
+            None
+        )
         self.tool_registry = tool_registry
         self.default_provider = default_provider
         self.default_model = default_model
@@ -1195,14 +1204,29 @@ class AgentService:
         either before its boundary or was left by a stopped turn, and is never
         replayed (``without_stale_compaction_turns``).
         """
-        rows = await self.repository.load_context_entries(
-            conversation_id,
-            cutoff_entry_id=cutoff_entry_id,
+        # Entries are append-only and nothing is written between the loads
+        # of one step's assembly, so a load with the same cutoff is reused
+        # within the step (``_start_step`` forgets it).
+        key = (
+            (conversation_id, cutoff_entry_id, self._compaction_run_key)
+            if cutoff_entry_id is not None
+            else None
         )
-        return without_stale_compaction_turns(
-            _transcript_from_rows(rows),
-            self._compaction_run_key,
-        )
+        memo = self._transcript_memo
+        if key is not None and memo is not None and memo[0] == key:
+            return list(memo[1])
+        with self._step_timer.phase("load"):
+            rows = await self.repository.load_context_entries(
+                conversation_id,
+                cutoff_entry_id=cutoff_entry_id,
+            )
+            transcript = without_stale_compaction_turns(
+                _transcript_from_rows(rows),
+                self._compaction_run_key,
+            )
+        if key is not None:
+            self._transcript_memo = (key, list(transcript))
+        return transcript
 
     def _answering(self) -> AnsweringEndpoint:
         """The endpoint and model the next provider call goes to first.
@@ -1211,6 +1235,34 @@ class AgentService:
         endpoint with the current (possibly escalated) model.
         """
         return AnsweringEndpoint(endpoint=self.endpoint_name, model=self._current_model)
+
+    def _start_step(self) -> None:
+        """Start a new step's context assembly: a fresh timer and transcript."""
+        self._step_timer = PhaseTimer()
+        self._token_meter.timer = self._step_timer
+        self._transcript_memo = None
+
+    def _log_step_phases(
+        self, run_id: int, step: int, provider_messages: Sequence[dict[str, Any]]
+    ) -> None:
+        """Log where the context assembly before this provider call spent its time.
+
+        ``compaction_check`` includes the load and count it ran; the other
+        phases do not overlap. The timer starts afresh for the next call, and
+        the reused transcript is released: the context is built, and every
+        later load of the step follows newly written entries.
+        """
+        self._transcript_memo = None
+        logger.info(
+            "agent step phases run_id=%s step=%d messages=%d total_ms=%d %s",
+            run_id,
+            step,
+            len(provider_messages),
+            self._step_timer.total_ms(),
+            self._step_timer.render(),
+        )
+        self._step_timer = PhaseTimer()
+        self._token_meter.timer = self._step_timer
 
     def _counter(self) -> ContextTokenCounterProtocol | None:
         generator = self.chat_generator
@@ -1251,7 +1303,8 @@ class AgentService:
     async def _offered_tool_list(
         self, context: ProviderContext, run_id: int
     ) -> list[dict[str, Any]]:
-        return (await self._offered_tools_only(context, run_id)).tools
+        with self._step_timer.phase("tools"):
+            return (await self._offered_tools_only(context, run_id)).tools
 
     async def _measure_context(
         self,
@@ -1351,7 +1404,8 @@ class AgentService:
             last_entry_id,
             keep_plot_run_id=run_id,
         )
-        return await self._offered_tools_only(context, run_id)
+        with self._step_timer.phase("tools"):
+            return await self._offered_tools_only(context, run_id)
 
     async def _unavailable_tool_reasons(self, run_id: int) -> dict[str, str]:
         """Return the web tools this account cannot use and why, once per run.
@@ -2448,15 +2502,18 @@ class AgentService:
                     )
                     return
 
+                self._start_step()
                 try:
                     due = recovery
                     recovery = None
-                    if due is not None or await self._self_compaction_due(
-                        conversation_id,
-                        last_entry_id,
-                        last_compaction_entry_id,
-                        run_id=run_id,
-                    ):
+                    with self._step_timer.phase("compaction_check"):
+                        compaction_due = due is not None or await self._self_compaction_due(
+                            conversation_id,
+                            last_entry_id,
+                            last_compaction_entry_id,
+                            run_id=run_id,
+                        )
+                    if compaction_due:
                         # The agent writes its own handoff note first; the
                         # person's turn then continues on the compacted
                         # context in this same run.
@@ -2515,13 +2572,15 @@ class AgentService:
                 # A tool call cut off inside its arguments is retried once.
                 cut_call_retried = False
                 while True:
-                    agent_status = self._agent_status_message(
-                        context,
-                        retry_notice=pending_retry_notice,
-                        measure=await self._measure_context(
-                            conversation_id, last_entry_id, run_id=run_id
-                        ),
+                    measure = await self._measure_context(
+                        conversation_id, last_entry_id, run_id=run_id
                     )
+                    with self._step_timer.phase("status"):
+                        agent_status = self._agent_status_message(
+                            context,
+                            retry_notice=pending_retry_notice,
+                            measure=measure,
+                        )
                     pending_retry_notice = None
                     completion = _CompletionOutcome()
                     async for event in self._completion_events(
@@ -3509,8 +3568,10 @@ class AgentService:
         them. A non-retryable failure, or the last attempt's, is returned.
         """
         queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
-        provider_messages = _provider_messages(context, agent_status)
+        with self._step_timer.phase("request"):
+            provider_messages = _provider_messages(context, agent_status)
         provider_tools = context.tools if tools is None else tools
+        self._log_step_phases(run_id, step, provider_messages)
         max_attempts = _PROVIDER_MAX_RETRIES + 1
 
         async def run() -> None:
@@ -4100,8 +4161,10 @@ class AgentService:
         keep_plot_run_id: int | None = None,
     ) -> ProviderContext:
         transcript = await self._load_transcript(conversation_id, cutoff_entry_id)
-        enriched = await self._enrich_transcript(transcript)
-        return build_context(enriched, keep_plot_run_id=keep_plot_run_id)
+        with self._step_timer.phase("enrich"):
+            enriched = await self._enrich_transcript(transcript)
+        with self._step_timer.phase("build"):
+            return build_context(enriched, keep_plot_run_id=keep_plot_run_id)
 
     async def _fitted_context(
         self,

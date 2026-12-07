@@ -31,10 +31,7 @@ from typing import Any, cast
 
 from pydantic import ValidationError
 
-from app.module.knowledge.domain.candidate_bm25_domain import (
-    candidate_bm25_with_fallback,
-    fuse_vector_and_text,
-)
+from app.module.knowledge.domain.candidate_bm25_domain import rerank_candidates
 from app.module.knowledge.domain.contextual_retrieval_domain import compose_contextual_text
 from app.module.knowledge.domain.vector_search_domain import EXACT_SEARCH, VectorSearchSettings
 from app.module.knowledge.exception.domain_error import EmbeddingProviderError, InvalidQueryError
@@ -75,6 +72,8 @@ from app.module.knowledge.schema.search_schema import (
     SummarySearchResultSchema,
 )
 from app.module.knowledge.service.cache_keys import user_cache_key, user_version_scope
+from app.shared.cpu_runner import CpuRunner, run_inline
+from app.shared.phase_timer import PhaseTimer
 from app.shared.retrieval import (
     HISTORY_RESULT_LIMIT,
     HISTORY_RRF_K,
@@ -175,6 +174,7 @@ class SearchService:
         quota: EmbeddingQuotaProtocol | None = None,
         lanes: ChunkLanesProtocol | None = None,
         shared: SharedFileSearchProtocol | None = None,
+        cpu_runner: CpuRunner = run_inline,
     ) -> None:
         self.user_id = user_id
         self.chunk_repository = chunk_repository
@@ -191,6 +191,9 @@ class SearchService:
         # Files other accounts shared with this one; ``None`` searches only
         # the caller's own archive (every caller but Search and the agent).
         self.shared = shared
+        # The process's bounded CPU pool (``state.cpu_runner``): the in-memory
+        # BM25 rerank of each pool runs there, off the event loop.
+        self.cpu_runner = cpu_runner
 
     async def _vector_search_settings(self) -> VectorSearchSettings:
         """The global exact/HNSW choice, read once per search."""
@@ -236,21 +239,24 @@ class SearchService:
         source_kinds: Sequence[str],
         rrf_k: float,
         search: VectorSearchSettings,
+        timer: PhaseTimer,
     ) -> _Ranked:
         """Cosine recall of ``limit`` chunks, then BM25 over those chunks only.
 
         There is no similarity threshold anywhere: every recalled candidate is
         ranked by RRF, and the caller keeps the top of that order.
         """
-        candidates, chunks = await self._recall(
-            repository,
-            embedding,
-            limit=limit,
-            include_history=include_history,
-            source_kinds=source_kinds,
-            search=search,
-        )
-        return self._rerank(candidates, chunks, terms, rrf_k=rrf_k)
+        with timer.phase("recall_history"):
+            candidates, chunks = await self._recall(
+                repository,
+                embedding,
+                limit=limit,
+                include_history=include_history,
+                source_kinds=source_kinds,
+                search=search,
+            )
+        with timer.phase("rerank_history"):
+            return await self._rerank(candidates, chunks, terms, rrf_k=rrf_k)
 
     async def _recall(
         self,
@@ -278,15 +284,19 @@ class SearchService:
         loaded = await repository.get_by_ids([candidate.chunk_id for candidate in candidates])
         return candidates, {chunk.id: chunk for chunk in loaded}
 
-    @staticmethod
-    def _rerank(
+    async def _rerank(
+        self,
         candidates: Sequence[VectorCandidate],
         chunks: dict[int, RecalledChunk],
         terms: list[str],
         *,
         rrf_k: float,
     ) -> _Ranked:
-        """BM25 over the recalled chunks only, fused with the vector order by RRF."""
+        """BM25 over the recalled chunks only, fused with the vector order by RRF.
+
+        The texts are read from the rows here, on the event loop; the scoring
+        gets only plain strings and runs on the CPU pool.
+        """
         if not candidates:
             return _empty_ranked(terms)
         vector_order = [
@@ -298,13 +308,14 @@ class SearchService:
             chunk_id: compose_contextual_text(chunks[chunk_id].context, chunks[chunk_id].content)
             for chunk_id in vector_order
         }
-        text_scores, used_terms = candidate_bm25_with_fallback(texts, terms)
+        text_scores, used_terms, fused = await self.cpu_runner(
+            rerank_candidates, vector_order, texts, terms, k=rrf_k
+        )
         vector_scores = {
             candidate.chunk_id: candidate.score
             for candidate in candidates
             if candidate.chunk_id in chunks
         }
-        fused = fuse_vector_and_text(vector_order, text_scores, k=rrf_k)
         return _Ranked(chunks, fused, vector_scores, text_scores, used_terms)
 
     async def _history_hits(
@@ -313,6 +324,7 @@ class SearchService:
         embedding: list[float] | None,
         terms: list[str],
         search: VectorSearchSettings,
+        timer: PhaseTimer,
     ) -> tuple[list[HistorySearchResultSchema], int]:
         """Recall the pool of history windows, BM25-score them in memory, rank them.
 
@@ -328,6 +340,7 @@ class SearchService:
             source_kinds=HISTORY_SOURCE_KINDS,
             rrf_k=HISTORY_RRF_K,
             search=search,
+            timer=timer,
         )
         results: list[HistorySearchResultSchema] = []
         for chunk_id in ranked.ordered_ids():
@@ -367,6 +380,7 @@ class SearchService:
         include_history: bool,
         include_shared: bool,
         search: VectorSearchSettings,
+        timer: PhaseTimer,
     ) -> tuple[_Ranked, list[HistorySearchResultSchema], int, int]:
         """Embed once, then run one pool per archive kind and the history pool.
 
@@ -376,41 +390,45 @@ class SearchService:
         on the request session (with lanes, right after its chunk count), and
         its candidates join the file pool before that pool is reranked.
         """
-        embedding = await self._query_embedding(query)
+        with timer.phase("embed"):
+            embedding = await self._query_embedding(query)
 
         async def recall(
             repository: ChunkRepositoryProtocol, kind: str
         ) -> tuple[list[VectorCandidate], dict[int, RecalledChunk]]:
-            return await self._recall(
-                repository,
-                embedding,
-                limit=self.candidate_limit,
-                include_history=include_history,
-                source_kinds=(kind,),
-                search=search,
-            )
+            with timer.phase(f"recall_{kind}"):
+                return await self._recall(
+                    repository,
+                    embedding,
+                    limit=self.candidate_limit,
+                    include_history=include_history,
+                    source_kinds=(kind,),
+                    search=search,
+                )
 
         async def count_then_shared() -> tuple[int, SharedRecall]:
             # One session, one statement at a time: the count, then the recall.
-            scanned = await self.chunk_repository.count_current()
+            with timer.phase("count"):
+                scanned = await self.chunk_repository.count_current()
             if self.shared is None or embedding is None or not include_shared:
                 return scanned, SharedRecall([], {})
-            return scanned, await self.shared.recall(
-                embedding, model=self.embedder.model_name, limit=self.candidate_limit
-            )
+            with timer.phase("recall_shared"):
+                return scanned, await self.shared.recall(
+                    embedding, model=self.embedder.model_name, limit=self.candidate_limit
+                )
 
         recalled: list[tuple[list[VectorCandidate], dict[int, RecalledChunk]]]
         if lanes is None:
             recalled = [await recall(self.chunk_repository, kind) for kind in POOL_KINDS]
             history, history_candidates = await self._history_hits(
-                self.chunk_repository, embedding, terms, search
+                self.chunk_repository, embedding, terms, search, timer
             )
             scanned, shared = await count_then_shared()
         else:
             *pool_lanes, history_lane = lanes
             results = await _gather_or_fail(
                 *(recall(lane, kind) for lane, kind in zip(pool_lanes, POOL_KINDS, strict=True)),
-                self._history_hits(history_lane, embedding, terms, search),
+                self._history_hits(history_lane, embedding, terms, search, timer),
                 count_then_shared(),
             )
             recalled = cast(
@@ -420,10 +438,11 @@ class SearchService:
             history, history_candidates = results[len(POOL_KINDS)]
             scanned, shared = results[-1]
         pools: list[_Ranked] = []
-        for kind, (candidates, chunks) in zip(POOL_KINDS, recalled, strict=True):
-            if kind == SOURCE_FILE and shared.candidates:
-                candidates, chunks = self._with_shared(candidates, chunks, shared)
-            pools.append(self._rerank(candidates, chunks, terms, rrf_k=RRF_K))
+        with timer.phase("rerank"):
+            for kind, (candidates, chunks) in zip(POOL_KINDS, recalled, strict=True):
+                if kind == SOURCE_FILE and shared.candidates:
+                    candidates, chunks = self._with_shared(candidates, chunks, shared)
+                pools.append(await self._rerank(candidates, chunks, terms, rrf_k=RRF_K))
         return _merge_pools(pools, terms), history, history_candidates, scanned
 
     def _with_shared(
@@ -489,6 +508,91 @@ class SearchService:
         if not terms:
             raise InvalidQueryError("query contains no searchable terms.")
 
+        timer = PhaseTimer()
+        with timer.phase("cache_key"):
+            key, search, include_shared = await self._cache_key(
+                cleaned,
+                memory_limit=memory_limit,
+                include_history=include_history,
+                file_limit=file_limit,
+                summary_limit=summary_limit,
+                history_limit=history_limit,
+            )
+        with timer.phase("cache_get"):
+            cached = await self.cache.get_json(key)
+        if isinstance(cached, dict):
+            try:
+                response = SearchResponseSchema.model_validate(cached)
+            except ValidationError:
+                # After a deployment an old cache entry may lack new fields (for
+                # example a summary's memory_count). Such a payload counts as a
+                # cache miss so the user never sees a 500 before the TTL expires.
+                logger.info("Discarding an incompatible cached search response.")
+            else:
+                self._log_phases(timer, cleaned, cached=True, chunks=0)
+                return response
+
+        started = time.perf_counter()
+        async with self._lanes() as lanes:
+            (
+                archive,
+                history_results,
+                history_vector_candidates,
+                chunks_scanned,
+            ) = await self._retrieve(
+                lanes,
+                cleaned,
+                terms,
+                include_history=include_history,
+                include_shared=include_shared,
+                search=search,
+                timer=timer,
+            )
+
+        with timer.phase("hydrate"):
+            response = await self._hydrate(
+                cleaned,
+                archive,
+                history_results,
+                result_number=result_number,
+                include_history=include_history,
+                limits=(file_limit, memory_limit, summary_limit, history_limit),
+                history_vector_candidates=history_vector_candidates,
+                chunks_scanned=chunks_scanned,
+                started=started,
+            )
+        with timer.phase("cache_set"):
+            await self.cache.set_json(
+                key,
+                cast(dict[str, object], response.model_dump(mode="json")),
+                self.cache_ttl_seconds,
+            )
+        self._log_phases(timer, cleaned, cached=False, chunks=len(archive.chunks))
+        return response
+
+    def _log_phases(self, timer: PhaseTimer, query: str, *, cached: bool, chunks: int) -> None:
+        """One INFO line per search: where its time went, never the query text."""
+        logger.info(
+            "search phases user_id=%s query_chars=%d cached=%s chunks=%d total_ms=%d %s",
+            self.user_id,
+            len(query),
+            cached,
+            chunks,
+            timer.total_ms(),
+            timer.render(),
+        )
+
+    async def _cache_key(
+        self,
+        cleaned: str,
+        *,
+        memory_limit: int,
+        include_history: bool,
+        file_limit: int,
+        summary_limit: int,
+        history_limit: int,
+    ) -> tuple[str, VectorSearchSettings, bool]:
+        """The response cache key, the vector settings, and whether shared files join."""
         search = await self._vector_search_settings()
         version = await self.cache.get_version(user_version_scope(self.user_id))
         # The shared part of the key: visible share ids, each sharing owner's
@@ -516,32 +620,23 @@ class SearchService:
             f"shared={shared_fingerprint}",
             f"vector={search.cache_token()}",
         )
-        cached = await self.cache.get_json(key)
-        if isinstance(cached, dict):
-            try:
-                return SearchResponseSchema.model_validate(cached)
-            except ValidationError:
-                # After a deployment an old cache entry may lack new fields (for
-                # example a summary's memory_count). Such a payload counts as a
-                # cache miss so the user never sees a 500 before the TTL expires.
-                logger.info("Discarding an incompatible cached search response.")
+        return key, search, include_shared
 
-        started = time.perf_counter()
-        async with self._lanes() as lanes:
-            (
-                archive,
-                history_results,
-                history_vector_candidates,
-                chunks_scanned,
-            ) = await self._retrieve(
-                lanes,
-                cleaned,
-                terms,
-                include_history=include_history,
-                include_shared=include_shared,
-                search=search,
-            )
-
+    async def _hydrate(
+        self,
+        cleaned: str,
+        archive: _Ranked,
+        history_results: list[HistorySearchResultSchema],
+        *,
+        result_number: int,
+        include_history: bool,
+        limits: tuple[int, int, int, int],
+        history_vector_candidates: int,
+        chunks_scanned: int,
+        started: float,
+    ) -> SearchResponseSchema:
+        """Keep the top of each kind, load their sources, and build the response."""
+        file_limit, memory_limit, summary_limit, history_limit = limits
         grouped: dict[str, list[tuple[RecalledChunk, float, set[str]]]] = defaultdict(list)
         for chunk_id in archive.ordered_ids():
             chunk = archive.chunks[chunk_id]
@@ -690,11 +785,6 @@ class SearchService:
             memory_results=memory_results,
             summary_results=summary_results,
             history_results=history_results,
-        )
-        await self.cache.set_json(
-            key,
-            cast(dict[str, object], response.model_dump(mode="json")),
-            self.cache_ttl_seconds,
         )
         return response
 
