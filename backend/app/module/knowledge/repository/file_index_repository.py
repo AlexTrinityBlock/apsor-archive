@@ -317,19 +317,21 @@ class FileIndexJobQueue:
             await self.session.execute(
                 text(
                     """
-                    UPDATE file_index_rebuild_job
-                    SET status = 'running', lease_until = :lease_until,
-                        attempts = attempts + 1,
-                        started_at = coalesce(started_at, :now),
-                        updated_at = :now
-                    WHERE id IN (
+                    WITH next_job AS MATERIALIZED (
                         SELECT id FROM file_index_rebuild_job
                         WHERE status = 'queued'
                         ORDER BY created_at, id
                         FOR UPDATE SKIP LOCKED
                         LIMIT 1
                     )
-                    RETURNING id, user_id
+                    UPDATE file_index_rebuild_job AS job
+                    SET status = 'running', lease_until = :lease_until,
+                        attempts = job.attempts + 1,
+                        started_at = coalesce(job.started_at, :now),
+                        updated_at = :now
+                    FROM next_job
+                    WHERE job.id = next_job.id
+                    RETURNING job.id, job.user_id
                     """
                 ),
                 {"now": now, "lease_until": now + lease},

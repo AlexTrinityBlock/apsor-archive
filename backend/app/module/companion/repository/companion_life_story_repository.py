@@ -313,17 +313,19 @@ class LifeStoryJobQueue:
             await self.session.execute(
                 text(
                     """
-                    UPDATE companion_story_job
-                    SET status = 'running', lease_until = :lease_until,
-                        attempts = attempts + 1
-                    WHERE id IN (
+                    WITH next_job AS MATERIALIZED (
                         SELECT id FROM companion_story_job
                         WHERE status = 'queued' AND not_before <= :now
                         ORDER BY not_before, id
                         FOR UPDATE SKIP LOCKED
                         LIMIT 1
                     )
-                    RETURNING id, user_id
+                    UPDATE companion_story_job AS job
+                    SET status = 'running', lease_until = :lease_until,
+                        attempts = job.attempts + 1
+                    FROM next_job
+                    WHERE job.id = next_job.id
+                    RETURNING job.id, job.user_id
                     """
                 ),
                 {"now": now, "lease_until": now + lease},
