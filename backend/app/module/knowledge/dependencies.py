@@ -1308,7 +1308,6 @@ def get_provider_config_service(
         runtime=runtime,
         cipher=get_secret_cipher(request),
         defaults=runtime.defaults,
-        chunk_repository_factory=ChunkRepository,
         reindexer=build_embedding_reindexer(
             cast(Database, request.app.state.db), get_cache(request)
         ),
@@ -1379,7 +1378,6 @@ def build_vector_maintenance_worker(state: State, database: Database) -> VectorM
         embedder_refresh=build_provider_refresh(runtime, database.session_factory),
         settings_loader=lambda: load_vector_search_settings(database),
         reindexer=build_embedding_reindexer(database, cache),
-        maintenance_factory=ChunkMaintenanceRepository,
         index_repository=VectorIndexRepository(database.engine),
         cache=cache,
     )
@@ -1398,6 +1396,7 @@ def get_vector_search_settings_service(
         maintenance_factory=ChunkMaintenanceRepository,
         index_repository=VectorIndexRepository(database.engine),
         cache=get_cache(request),
+        candidate_limit=get_app_settings(request).search_candidate_limit,
     )
 
 

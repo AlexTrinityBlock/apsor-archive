@@ -14,15 +14,11 @@ its preset documents (``app.module.knowledge.domain.effort_preset_domain``).
 
 import logging
 import time
-from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlsplit
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.infrastructure.database.session import ROLE_USER, Database
+from app.infrastructure.database.session import Database
 from app.infrastructure.security.secret_cipher import SecretCipherError
 from app.module.knowledge.domain.effort_preset_domain import effort_preset_for
 from app.module.knowledge.domain.provider_config_domain import (
@@ -36,6 +32,7 @@ from app.module.knowledge.domain.provider_config_domain import (
     default_base_url_for,
 )
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig, ProviderDefaults
+from app.module.knowledge.domain.vector_search_domain import EmbeddingSpace
 from app.module.knowledge.exception.domain_error import (
     EndpointTestFailedError,
     InvalidProviderConfigError,
@@ -44,7 +41,6 @@ from app.module.knowledge.exception.domain_error import (
 )
 from app.module.knowledge.model.provider_config_model import ProviderConfigMixin
 from app.module.knowledge.protocol.cache_protocol import CacheProtocol
-from app.module.knowledge.protocol.chunk_repository_protocol import ChunkRepositoryProtocol
 from app.module.knowledge.protocol.provider_config_repository_protocol import (
     ProviderConfigRepositoryProtocol,
 )
@@ -70,8 +66,6 @@ logger = logging.getLogger(__name__)
 
 REGISTRY_CACHE_TTL_SECONDS = 30
 PROVIDERS_CACHE_SCOPE = "providers"
-
-type ChunkRepositoryFactory = Callable[[AsyncSession, int | None], ChunkRepositoryProtocol]
 
 
 @dataclass(frozen=True)
@@ -107,7 +101,6 @@ class ProviderConfigService:
         runtime: ProviderRuntimeProtocol,
         cipher: SecretCipherProtocol,
         defaults: ProviderDefaults,
-        chunk_repository_factory: ChunkRepositoryFactory,
         reindexer: EmbeddingReindexer,
         cache: CacheProtocol,
         tester: ProviderTesterProtocol,
@@ -120,7 +113,6 @@ class ProviderConfigService:
         self.runtime = runtime
         self.cipher = cipher
         self.defaults = defaults
-        self.chunk_repository_factory = chunk_repository_factory
         self.reindexer = reindexer
         self.cache = cache
         self.tester = tester
@@ -312,51 +304,26 @@ class ProviderConfigService:
         return bool(row.api_key_ciphertext)
 
     async def _reindex_required(self) -> bool:
-        """Report whether any owner's chunks use a model other than the active one.
+        """Whether any stored vector, current or historical, is outside the active space.
 
-        Current and historical chunks are both considered because a model change
-        rebuilds every stored embedding, including rows reached by
-        ``include_history`` searches.
+        The same count as the worker's automatic re-embed (another model or
+        another dimension); pending rows without a vector belong to the
+        embedding backfill.
         """
-        if self.runtime.embedder.dimension <= 0:
+        embedder = self.runtime.embedder
+        if embedder.dimension <= 0:
             return False
-        current_model = self.runtime.embedder.model_name
         try:
-            owner_ids = await self._list_chunk_owner_ids()
+            counts = await self.reindexer.stale_counts(
+                EmbeddingSpace(model=embedder.model_name, dimension=embedder.dimension)
+            )
         except Exception as exc:
             logger.warning(
-                "Could not enumerate owners while checking embedding state (%s).",
+                "Could not count stale embeddings (%s).",
                 type(exc).__name__,
             )
             return True
-        for owner_id in owner_ids:
-            try:
-                async with self._owner_session(owner_id) as session:
-                    repository = self.chunk_repository_factory(session, owner_id)
-                    counts = await repository.embedding_model_counts(include_history=True)
-                    total_chunks = await repository.count_chunks()
-            except Exception as exc:
-                logger.warning(
-                    "Could not inspect embedding state for user %d (%s).",
-                    owner_id,
-                    type(exc).__name__,
-                )
-                return True
-            if sum(counts.values()) < total_chunks:
-                return True
-            if any(model != current_model for model in counts):
-                return True
-        return False
-
-    def _owner_session(self, owner_id: int | None) -> AbstractAsyncContextManager[AsyncSession]:
-        """Open the owner's session, or a root system session for story chunks."""
-        if owner_id is None:
-            return self.database.system_session()
-        return self.database.user_session(owner_id, ROLE_USER)
-
-    async def _list_chunk_owner_ids(self) -> list[int | None]:
-        """Enumerate every owner with chunks without reading chunk content."""
-        return await self.reindexer.owner_ids()
+        return counts.stale_chunks > 0
 
     async def _bump_owner_index_version(self, owner_id: int | None) -> None:
         """Invalidate one owner's private search/timeline/stats cache namespace."""
@@ -377,7 +344,7 @@ class ProviderConfigService:
         all chunk owners are invalidated, not only owners with current chunks.
         """
         try:
-            owner_ids = await self._list_chunk_owner_ids()
+            owner_ids = await self.reindexer.owner_ids()
         except Exception as exc:
             logger.warning(
                 "Could not enumerate owners for embedding cache invalidation (%s).",

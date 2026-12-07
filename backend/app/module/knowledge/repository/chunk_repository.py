@@ -34,6 +34,7 @@ from app.module.knowledge.domain.vector_recall_domain import (
 )
 from app.module.knowledge.domain.vector_search_domain import (
     EXACT_SEARCH,
+    EmbeddingSpace,
     VectorSearchSettings,
 )
 from app.module.knowledge.model.chunk_model import (
@@ -582,44 +583,28 @@ class ChunkRepository:
         """Count every chunk owned by this account, including history."""
         return await self._count_chunks(include_history=True)
 
-    async def embedding_model_counts(
-        self,
-        *,
-        include_history: bool = False,
-    ) -> dict[str, int]:
-        statement = select(ChunkModel.embedding_model, func.count(ChunkModel.id)).where(
-            ChunkModel.user_id == self.user_id,
-            ChunkModel.embedding.is_not(None),
-        )
-        statement = statement.where(*_visibility(include_history))
-        statement = statement.group_by(ChunkModel.embedding_model)
-        return {
-            str(model or "unknown"): int(count)
-            for model, count in (await self.session.execute(statement)).all()
-        }
-
     async def list_chunks_after(
         self,
         *,
         after_id: int,
         limit: int,
-        stale_for_model: str | None = None,
+        stale_for: EmbeddingSpace | None = None,
     ) -> list[ChunkModel]:
         """List one owner's chunks after an id, current and historical.
 
         Keyset pagination is used by embedding reindex so concurrent
         soft-deletes or version changes cannot shift an offset and skip rows.
         The owner predicate is part of the statement; another account's chunks
-        can never enter the batch. With ``stale_for_model`` only rows whose
-        vector was written by another model are listed (the automatic
-        re-embed); pending rows (no vector) belong to the embedding backfill.
+        can never enter the batch. With ``stale_for`` only rows whose vector
+        is not of that embedding space are listed (the automatic re-embed);
+        pending rows (no vector) belong to the embedding backfill.
         """
         conditions: list[ColumnElement[bool]] = [
             ChunkModel.user_id == self.user_id,
             ChunkModel.id > after_id,
         ]
-        if stale_for_model is not None:
-            conditions.extend(stale_embedding_filters(stale_for_model))
+        if stale_for is not None:
+            conditions.extend(stale_embedding_filters(stale_for))
         statement = select(ChunkModel).where(*conditions).order_by(ChunkModel.id).limit(limit)
         return list((await self.session.execute(statement)).scalars().all())
 
@@ -688,20 +673,27 @@ class ChunkRepository:
         )
         return int((await self.session.execute(statement)).scalar_one())
 
-    async def mark_embedding_pending(self, chunk_ids: Sequence[int]) -> None:
-        """Drop a vector the active model could not replace; count the failure.
+    async def mark_embedding_pending(
+        self,
+        chunk_id: int,
+        *,
+        space: EmbeddingSpace,
+        expected_updated_at: datetime,
+    ) -> bool:
+        """Drop a stale vector the active model could not replace; count it.
 
         The row becomes pending (``embedding IS NULL``), so the embedding
-        backfill retries it up to its failure limit. Its old vector belonged
-        to another model and could not be searched any more.
+        backfill retries it up to its failure limit. Only a row that is still
+        stale and unchanged since it was read is touched, so a vector written
+        meanwhile (by ingestion or the backfill) is never thrown away.
         """
-        if not chunk_ids:
-            return
-        await self.session.execute(
+        result = await self.session.execute(
             update(ChunkModel)
             .where(
                 ChunkModel.user_id == self.user_id,
-                ChunkModel.id.in_(tuple(chunk_ids)),
+                ChunkModel.id == chunk_id,
+                ChunkModel.updated_at == expected_updated_at,
+                *stale_embedding_filters(space),
             )
             .values(
                 embedding=None,
@@ -710,6 +702,7 @@ class ChunkRepository:
                 updated_at=func.now(),
             )
         )
+        return bool(getattr(result, "rowcount", 0))
 
     async def record_embedding_failure(self, chunk_ids: Sequence[int]) -> None:
         """Count one text-specific embedding failure on each given chunk."""
@@ -889,11 +882,23 @@ class ChunkRepository:
         ).order_by(candidates.c.distance, candidates.c.id)
 
 
-def stale_embedding_filters(model: str) -> list[ColumnElement[bool]]:
-    """Rows holding a vector of another embedding model than ``model``."""
+def stale_embedding_filters(space: EmbeddingSpace) -> list[ColumnElement[bool]]:
+    """Rows holding a vector outside ``space``: another model or another dimension."""
     return [
         ChunkModel.embedding.is_not(None),
-        ChunkModel.embedding_model.is_distinct_from(model),
+        or_(
+            ChunkModel.embedding_model.is_distinct_from(space.model),
+            func.vector_dims(ChunkModel.embedding) != space.dimension,
+        ),
+    ]
+
+
+def current_embedding_filters(space: EmbeddingSpace) -> list[ColumnElement[bool]]:
+    """Rows holding a vector of ``space`` (the complement of the stale rows)."""
+    return [
+        ChunkModel.embedding.is_not(None),
+        ChunkModel.embedding_model == space.model,
+        func.vector_dims(ChunkModel.embedding) == space.dimension,
     ]
 
 

@@ -619,7 +619,10 @@ rows, up to `max_scan_tuples` visited rows or the memory of
 `scan_mem_multiplier`; `relaxed_order` may return rows slightly out of order,
 which the outer sort corrects. If the HNSW statement still returns fewer rows
 than asked for, the exact statement runs instead, so the pool is never cut
-short. The remaining risk is approximation, not truncation: a true neighbour the
+short. The fallback has a cost: a pool with fewer than 256 rows in total (a
+small account, or a rarely used kind) always comes back short, so in `hnsw`
+mode it runs both statements. Such a pool is small, so the exact repeat is
+cheap, and the planner usually scans it exactly in the first place. The remaining risk is approximation, not truncation: a true neighbour the
 graph walk never reaches is replaced by the next closest row. That is the
 trade-off the measurement below quantifies.
 
@@ -641,7 +644,9 @@ candidate set, and the two top-16 lists were compared. Latency is the warm
 median and 95th percentile of one search (the four pool statements, summed).
 Builds used `CREATE INDEX CONCURRENTLY` with `maintenance_work_mem = 512MB` and
 no parallel workers; `max_scan_tuples` and `scan_mem_multiplier` stayed at
-pgvector's defaults.
+pgvector's defaults. The queries were stored chunk vectors, which sit close to
+other passages of the archive; a typed question lands in emptier regions of the
+space, so recall for real queries may be somewhat lower than measured here.
 
 **Build.** m 16 / ef_construction 64: 10.1 s, 16 MB. m 24 / ef_construction
 128: 21.0 s, 18 MB.

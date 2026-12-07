@@ -6,7 +6,10 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
 
-from app.module.knowledge.domain.vector_search_domain import VectorSearchSettings
+from app.module.knowledge.domain.vector_search_domain import (
+    EmbeddingSpace,
+    VectorSearchSettings,
+)
 from app.module.knowledge.model.chunk_model import ChunkModel
 
 
@@ -158,18 +161,12 @@ class ChunkRepositoryProtocol(Protocol):
 
     async def count_chunks(self) -> int: ...
 
-    async def embedding_model_counts(
-        self,
-        *,
-        include_history: bool = False,
-    ) -> dict[str, int]: ...
-
     async def list_chunks_after(
         self,
         *,
         after_id: int,
         limit: int,
-        stale_for_model: str | None = None,
+        stale_for: EmbeddingSpace | None = None,
     ) -> list[ChunkModel]: ...
 
     async def list_pending_embeddings(
@@ -184,7 +181,13 @@ class ChunkRepositoryProtocol(Protocol):
 
     async def record_embedding_failure(self, chunk_ids: Sequence[int]) -> None: ...
 
-    async def mark_embedding_pending(self, chunk_ids: Sequence[int]) -> None: ...
+    async def mark_embedding_pending(
+        self,
+        chunk_id: int,
+        *,
+        space: EmbeddingSpace,
+        expected_updated_at: datetime,
+    ) -> bool: ...
 
     async def update_embedding(
         self,

@@ -14,7 +14,7 @@ import re
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 
-from sqlalchemy import String, func, literal, select, text
+from sqlalchemy import String, and_, func, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from app.module.knowledge.domain.vector_search_domain import (
@@ -22,6 +22,7 @@ from app.module.knowledge.domain.vector_search_domain import (
     HNSW_BUILD_MAINTENANCE_WORK_MEM,
     HNSW_BUILD_PARALLEL_WORKERS,
     HNSW_INDEX_PREFIX,
+    EmbeddingSpace,
     HnswIndexSpec,
     VectorSearchSettings,
 )
@@ -31,7 +32,10 @@ from app.module.knowledge.protocol.vector_index_protocol import (
     HnswIndexState,
     StaleEmbeddingCounts,
 )
-from app.module.knowledge.repository.chunk_repository import stale_embedding_filters
+from app.module.knowledge.repository.chunk_repository import (
+    current_embedding_filters,
+    stale_embedding_filters,
+)
 
 SINGLETON_ID = 1
 # One advisory lock key for HNSW maintenance, so two workers never build at once.
@@ -81,21 +85,19 @@ class ChunkMaintenanceRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def owner_ids(self, *, stale_for_model: str | None = None) -> list[int | None]:
+    async def owner_ids(self, *, stale_for: EmbeddingSpace | None = None) -> list[int | None]:
         statement = select(ChunkModel.user_id).distinct()
-        if stale_for_model is not None:
-            statement = statement.where(*stale_embedding_filters(stale_for_model))
+        if stale_for is not None:
+            statement = statement.where(*stale_embedding_filters(stale_for))
         rows = (await self.session.execute(statement.order_by(ChunkModel.user_id))).all()
         return [int(row[0]) if row[0] is not None else None for row in rows]
 
-    async def stale_counts(self, model: str) -> StaleEmbeddingCounts:
-        stale = stale_embedding_filters(model)
+    async def stale_counts(self, space: EmbeddingSpace) -> StaleEmbeddingCounts:
+        stale = and_(*stale_embedding_filters(space))
         statement = select(
-            func.count(ChunkModel.id).filter(*stale),
-            func.count(func.distinct(func.coalesce(ChunkModel.user_id, 0))).filter(*stale),
-            func.count(ChunkModel.id).filter(
-                ChunkModel.embedding.is_not(None), ChunkModel.embedding_model == model
-            ),
+            func.count(ChunkModel.id).filter(stale),
+            func.count(func.distinct(func.coalesce(ChunkModel.user_id, 0))).filter(stale),
+            func.count(ChunkModel.id).filter(*current_embedding_filters(space)),
         )
         stale_chunks, stale_accounts, current = (await self.session.execute(statement)).one()
         return StaleEmbeddingCounts(
@@ -103,16 +105,6 @@ class ChunkMaintenanceRepository:
             stale_accounts=int(stale_accounts or 0),
             current_model_chunks=int(current or 0),
         )
-
-    async def space_dimension(self, model: str) -> int | None:
-        """The dimension ``model``'s stored vectors have (one row is enough)."""
-        statement = (
-            select(func.vector_dims(ChunkModel.embedding))
-            .where(ChunkModel.embedding.is_not(None), ChunkModel.embedding_model == model)
-            .limit(1)
-        )
-        value = (await self.session.execute(statement)).scalar_one_or_none()
-        return int(value) if value is not None else None
 
 
 class VectorIndexRepository:

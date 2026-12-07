@@ -4,8 +4,8 @@ Each cycle:
 
 1. refreshes the provider snapshot, so a Settings change or a new
    environment/Compose model is seen without a restart;
-2. **re-embeds** every chunk whose vector came from another model than the
-   active one (``EmbeddingReindexer`` with ``stale_only=True``, the same batch
+2. **re-embeds** every chunk whose vector is outside the active space
+   (another model or another dimension) (``EmbeddingReindexer`` with ``stale_only=True``, the same batch
    path as root's "Re-embed library"), a bounded number of batches per owner
    per cycle so every account advances;
 3. once nothing is stale, **reconciles the HNSW index**: with
@@ -35,21 +35,21 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.infrastructure.database.session import Database
 from app.module.knowledge.domain.embedding_backfill_domain import (
     CircuitBreaker,
     failure_code,
     utc_now,
 )
-from app.module.knowledge.domain.vector_search_domain import HnswIndexSpec, VectorSearchSettings
+from app.module.knowledge.domain.vector_search_domain import (
+    EmbeddingSpace,
+    HnswIndexSpec,
+    VectorSearchSettings,
+    wanted_hnsw_index,
+)
 from app.module.knowledge.protocol.cache_protocol import CacheProtocol
 from app.module.knowledge.protocol.embedder_protocol import EmbedderProtocol
-from app.module.knowledge.protocol.vector_index_protocol import (
-    ChunkMaintenanceProtocol,
-    VectorIndexProtocol,
-)
+from app.module.knowledge.protocol.vector_index_protocol import VectorIndexProtocol
 from app.module.knowledge.service.embedding_reindexer import EmbeddingReindexer
 
 logger = logging.getLogger(__name__)
@@ -68,7 +68,6 @@ STATE_PAUSED = "paused"
 
 type EmbedderRefresh = Callable[[], Awaitable[EmbedderProtocol]]
 type SettingsLoader = Callable[[], Awaitable[VectorSearchSettings]]
-type MaintenanceFactory = Callable[[AsyncSession], ChunkMaintenanceProtocol]
 
 
 @dataclass
@@ -92,7 +91,6 @@ class VectorMaintenanceWorker:
         embedder_refresh: EmbedderRefresh,
         settings_loader: SettingsLoader,
         reindexer: EmbeddingReindexer,
-        maintenance_factory: MaintenanceFactory,
         index_repository: VectorIndexProtocol,
         cache: CacheProtocol | None = None,
         interval_seconds: float = VECTOR_MAINTENANCE_INTERVAL_SECONDS,
@@ -103,7 +101,6 @@ class VectorMaintenanceWorker:
         self.embedder_refresh = embedder_refresh
         self.settings_loader = settings_loader
         self.reindexer = reindexer
-        self.maintenance_factory = maintenance_factory
         self.index_repository = index_repository
         self.cache = cache
         self.interval_seconds = max(0.0, interval_seconds)
@@ -178,10 +175,11 @@ class VectorMaintenanceWorker:
             await self._publish(cycle, model)
             return cycle
 
-        counts = await self.reindexer.stale_counts(model)
+        space = EmbeddingSpace(model=model, dimension=embedder.dimension)
+        counts = await self.reindexer.stale_counts(space)
         if counts.stale_chunks:
             await self._reembed(embedder, cycle)
-            cycle.stale_remaining = (await self.reindexer.stale_counts(model)).stale_chunks
+            cycle.stale_remaining = (await self.reindexer.stale_counts(space)).stale_chunks
             cycle.state = (
                 STATE_PAUSED if self.provider_breaker.is_open(self.now()) else (STATE_REEMBEDDING)
             )
@@ -190,13 +188,14 @@ class VectorMaintenanceWorker:
             await self._publish(cycle, model)
             return cycle
 
-        wanted = await self._wanted_index(model, settings)
+        wanted = wanted_hnsw_index(settings, space, counts.current_model_chunks)
         await self._reconcile_index(wanted, cycle)
         await self._publish(cycle, model)
         return cycle
 
     async def _reembed(self, embedder: EmbedderProtocol, cycle: VectorMaintenanceCycle) -> None:
-        for owner_id in await self.reindexer.owner_ids(stale_for_model=embedder.model_name):
+        space = EmbeddingSpace(model=embedder.model_name, dimension=embedder.dimension)
+        for owner_id in await self.reindexer.owner_ids(stale_for=space):
             result = await self.reindexer.reindex_owner(
                 owner_id,
                 embedder,
@@ -215,24 +214,6 @@ class VectorMaintenanceWorker:
                 return
         if cycle.reembedded:
             self.provider_breaker.reset()
-
-    async def _wanted_index(
-        self,
-        model: str,
-        settings: VectorSearchSettings,
-    ) -> HnswIndexSpec | None:
-        if not settings.uses_hnsw:
-            return None
-        async with self.database.maintenance_session() as session:
-            dimension = await self.maintenance_factory(session).space_dimension(model)
-        if dimension is None:
-            return None
-        return HnswIndexSpec(
-            model=model,
-            dimension=dimension,
-            m=settings.m,
-            ef_construction=settings.ef_construction,
-        )
 
     async def _reconcile_index(
         self,

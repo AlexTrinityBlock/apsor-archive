@@ -5,7 +5,11 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Protocol
 
-from app.module.knowledge.domain.vector_search_domain import HnswIndexSpec, VectorSearchSettings
+from app.module.knowledge.domain.vector_search_domain import (
+    EmbeddingSpace,
+    HnswIndexSpec,
+    VectorSearchSettings,
+)
 
 
 @dataclass(frozen=True)
@@ -29,11 +33,9 @@ class HnswIndexState:
 class ChunkMaintenanceProtocol(Protocol):
     """Cross-account ids and aggregates in a maintenance session; never content."""
 
-    async def owner_ids(self, *, stale_for_model: str | None = None) -> list[int | None]: ...
+    async def owner_ids(self, *, stale_for: EmbeddingSpace | None = None) -> list[int | None]: ...
 
-    async def stale_counts(self, model: str) -> StaleEmbeddingCounts: ...
-
-    async def space_dimension(self, model: str) -> int | None: ...
+    async def stale_counts(self, space: EmbeddingSpace) -> StaleEmbeddingCounts: ...
 
 
 class VectorIndexProtocol(Protocol):

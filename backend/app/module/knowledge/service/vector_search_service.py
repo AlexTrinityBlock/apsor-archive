@@ -17,9 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.knowledge.domain.vector_search_domain import (
     DEFAULT_VECTOR_SEARCH,
-    HnswIndexSpec,
+    EmbeddingSpace,
     InvalidVectorSearchSettingsError,
     VectorSearchSettings,
+    wanted_hnsw_index,
 )
 from app.module.knowledge.exception.domain_error import InvalidVectorSearchConfigError
 from app.module.knowledge.model.vector_search_model import VectorSearchConfigModel
@@ -80,6 +81,7 @@ class VectorSearchSettingsService:
         maintenance_factory: MaintenanceFactory,
         index_repository: VectorIndexProtocol,
         cache: CacheProtocol,
+        candidate_limit: int,
     ) -> None:
         self.repository = repository
         self.embedder = embedder
@@ -87,6 +89,7 @@ class VectorSearchSettingsService:
         self.maintenance_factory = maintenance_factory
         self.index_repository = index_repository
         self.cache = cache
+        self.candidate_limit = candidate_limit
 
     async def get_settings(self) -> VectorSearchSettingsReadSchema:
         row = await self.repository.get_singleton()
@@ -99,6 +102,7 @@ class VectorSearchSettingsService:
     ) -> VectorSearchSettingsReadSchema:
         try:
             settings = payload.to_settings()
+            settings.check_pool(self.candidate_limit)
         except InvalidVectorSearchSettingsError as exc:
             raise InvalidVectorSearchConfigError(str(exc)) from exc
         return await self._save(settings)
@@ -134,25 +138,21 @@ class VectorSearchSettingsService:
 
     async def status(self, settings: VectorSearchSettings) -> VectorSearchStatusSchema:
         """Counts, index catalog state, and the worker's published record."""
-        model = self.embedder.model_name if self.embedder.dimension > 0 else None
+        space: EmbeddingSpace | None = None
+        if self.embedder.dimension > 0:
+            space = EmbeddingSpace(
+                model=self.embedder.model_name, dimension=self.embedder.dimension
+            )
         stale_chunks = stale_accounts = current = 0
-        dimension: int | None = None
-        if model is not None:
+        wanted: str | None = None
+        if space is not None:
             async with self.maintenance_scope() as session:
-                maintenance = self.maintenance_factory(session)
-                counts = await maintenance.stale_counts(model)
-                dimension = await maintenance.space_dimension(model)
+                counts = await self.maintenance_factory(session).stale_counts(space)
             stale_chunks = counts.stale_chunks
             stale_accounts = counts.stale_accounts
             current = counts.current_model_chunks
-        wanted: str | None = None
-        if model is not None and dimension is not None and settings.uses_hnsw:
-            wanted = HnswIndexSpec(
-                model=model,
-                dimension=dimension,
-                m=settings.m,
-                ef_construction=settings.ef_construction,
-            ).name
+            spec = wanted_hnsw_index(settings, space, current)
+            wanted = spec.name if spec is not None else None
         indexes = [
             VectorIndexStatusSchema(name=index.name, valid=index.valid, size_bytes=index.size_bytes)
             for index in await self.index_repository.list_indexes()
@@ -165,8 +165,8 @@ class VectorSearchSettingsService:
         error_code = published.get("last_error_code")
         build_seconds = published.get("last_build_seconds")
         return VectorSearchStatusSchema(
-            model=model,
-            dimension=dimension,
+            model=space.model if space is not None else None,
+            dimension=space.dimension if space is not None else None,
             stale_chunks=stale_chunks,
             stale_accounts=stale_accounts,
             current_model_chunks=current,

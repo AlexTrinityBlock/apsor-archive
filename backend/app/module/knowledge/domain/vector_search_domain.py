@@ -150,9 +150,30 @@ class VectorSearchSettings:
             f"{self.max_scan_tuples}:{float(self.scan_mem_multiplier):g}"
         )
 
+    def check_pool(self, candidate_limit: int) -> None:
+        """Refuse HNSW settings that could never fill one candidate pool.
+
+        With iterative scans off pgvector returns at most ``ef_search`` rows
+        before the per-account filter, so a smaller ``ef_search`` than the pool
+        would make every large pool fall back to the exact scan.
+        """
+        if self.uses_hnsw and self.iterative_scan == "off" and self.ef_search < candidate_limit:
+            raise InvalidVectorSearchSettingsError(
+                f"With iterative_scan off, ef_search must be at least the candidate pool "
+                f"({candidate_limit})."
+            )
+
 
 EXACT_SEARCH: Final = VectorSearchSettings(mode="exact")
 DEFAULT_VECTOR_SEARCH: Final = VectorSearchSettings()
+
+
+@dataclass(frozen=True)
+class EmbeddingSpace:
+    """The active embedding model and the dimension its vectors have."""
+
+    model: str
+    dimension: int
 
 
 @dataclass(frozen=True)
@@ -171,6 +192,22 @@ class HnswIndexSpec:
             f"{self.model}\x00{self.dimension}\x00{self.m}\x00{self.ef_construction}".encode()
         ).hexdigest()[:12]
         return f"{HNSW_INDEX_PREFIX}{self.dimension}_{digest}"
+
+
+def wanted_hnsw_index(
+    settings: VectorSearchSettings,
+    space: EmbeddingSpace,
+    current_chunks: int,
+) -> HnswIndexSpec | None:
+    """The index ``settings`` call for in ``space``; none in exact mode or with no rows."""
+    if not settings.uses_hnsw or current_chunks <= 0:
+        return None
+    return HnswIndexSpec(
+        model=space.model,
+        dimension=space.dimension,
+        m=settings.m,
+        ef_construction=settings.ef_construction,
+    )
 
 
 __all__ = [
@@ -200,9 +237,11 @@ __all__ = [
     "SCAN_MEM_MULTIPLIER_MAX",
     "SCAN_MEM_MULTIPLIER_MIN",
     "VECTOR_SEARCH_MODES",
+    "EmbeddingSpace",
     "HnswIndexSpec",
     "InvalidVectorSearchSettingsError",
     "IterativeScan",
     "VectorSearchMode",
     "VectorSearchSettings",
+    "wanted_hnsw_index",
 ]

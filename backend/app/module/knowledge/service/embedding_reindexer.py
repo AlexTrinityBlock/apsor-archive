@@ -7,16 +7,19 @@ A write applies only while the row is unchanged since it was read, so a
 concurrent context rewrite is never overwritten with an older vector.
 
 - ``stale_only=False`` re-embeds every chunk (root's explicit reindex).
-- ``stale_only=True`` re-embeds only rows whose vector came from another model
-  than the active one (the worker's automatic re-embed after a model change).
-  The data is the to-do list: a crash or restart simply finds the remaining
-  stale rows again.
+- ``stale_only=True`` re-embeds only rows whose vector is outside the active
+  embedding space: another model or another dimension (the worker's automatic
+  re-embed after a model change). The data is the to-do list: a crash or
+  restart simply finds the remaining stale rows again.
 
-A text the provider rejects as input (HTTP 400/413/422) is retried alone; a
+One bad text never stalls the run. A text the provider rejects as input
+(HTTP 400/413/422), or answers with a malformed vector, is retried alone; a
 row that still fails loses its now useless vector and becomes *pending*
-(``embedding IS NULL``, one more ``embedding_failures``), so the embedding
-backfill's retry limit applies to it. Any other provider failure stops the
-owner and is returned to the caller, which decides when to try again.
+(``embedding IS NULL``, one more ``embedding_failures``), so it leaves the
+stale set and the embedding backfill's retry limit applies to it. Any other
+provider failure, and vectors of another dimension than the embedder reports
+(a misconfigured model), stop the owner and are returned to the caller, which
+pauses and tries again later.
 
 The maintenance session is used only to enumerate owner ids and aggregate
 counts, never to read chunk content. Re-embedding is an operator migration, so
@@ -34,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.infrastructure.database.session import ROLE_USER, Database
 from app.module.knowledge.domain.contextual_retrieval_domain import compose_contextual_text
 from app.module.knowledge.domain.embedding_backfill_domain import is_per_chunk_failure
+from app.module.knowledge.domain.vector_search_domain import EmbeddingSpace
 from app.module.knowledge.exception.domain_error import EmbeddingProviderError
 from app.module.knowledge.protocol.cache_protocol import CacheProtocol
 from app.module.knowledge.protocol.chunk_repository_protocol import ChunkRepositoryProtocol
@@ -47,6 +51,11 @@ from app.module.knowledge.service.cache_keys import user_version_scope
 logger = logging.getLogger(__name__)
 
 REINDEX_BATCH_SIZE = 64
+
+
+class _MalformedVectorsError(EmbeddingProviderError):
+    """The provider answered, but not with one usable vector per text."""
+
 
 type ChunkRepositoryFactory = Callable[[AsyncSession, int | None], ChunkRepositoryProtocol]
 type ChunkMaintenanceFactory = Callable[[AsyncSession], ChunkMaintenanceProtocol]
@@ -87,20 +96,18 @@ class EmbeddingReindexer:
         self.cache = cache
         self.batch_size = max(1, batch_size)
 
-    async def owner_ids(self, *, stale_for_model: str | None = None) -> list[int | None]:
+    async def owner_ids(self, *, stale_for: EmbeddingSpace | None = None) -> list[int | None]:
         """Owners with chunks (or with stale vectors); ids only, never content.
 
         ``None`` stands for the ownerless story-memory chunks.
         """
         async with self.database.maintenance_session() as session:
-            return await self.maintenance_factory(session).owner_ids(
-                stale_for_model=stale_for_model
-            )
+            return await self.maintenance_factory(session).owner_ids(stale_for=stale_for)
 
-    async def stale_counts(self, model: str) -> StaleEmbeddingCounts:
-        """How many vectors still come from another model, and how many are done."""
+    async def stale_counts(self, space: EmbeddingSpace) -> StaleEmbeddingCounts:
+        """How many vectors are still outside ``space``, and how many are in it."""
         async with self.database.maintenance_session() as session:
-            return await self.maintenance_factory(session).stale_counts(model)
+            return await self.maintenance_factory(session).stale_counts(space)
 
     async def reindex_owner(
         self,
@@ -112,11 +119,12 @@ class EmbeddingReindexer:
     ) -> OwnerReindexResult:
         """Re-embed one owner's chunks; stop after ``max_batches`` if given."""
         result = OwnerReindexResult()
-        stale_for_model = embedder.model_name if stale_only else None
+        space = EmbeddingSpace(model=embedder.model_name, dimension=embedder.dimension)
+        stale_for = space if stale_only else None
         after_id = 0
         batches = 0
         while max_batches is None or batches < max_batches:
-            chunks = await self._read_batch(owner_id, after_id, stale_for_model)
+            chunks = await self._read_batch(owner_id, after_id, stale_for)
             if not chunks:
                 result.finished = True
                 break
@@ -126,7 +134,7 @@ class EmbeddingReindexer:
             try:
                 vectors = list(await self._embed(embedder, [chunk.text for chunk in chunks]))
             except EmbeddingProviderError as exc:
-                if not is_per_chunk_failure(exc.status_code):
+                if not _blames_the_text(exc):
                     result.error = exc
                     break
                 single = await self._embed_one_by_one(embedder, chunks)
@@ -134,7 +142,7 @@ class EmbeddingReindexer:
                     result.error = single
                     break
                 vectors = single
-            updated, pending = await self._write_batch(owner_id, embedder, chunks, vectors)
+            updated, pending = await self._write_batch(owner_id, space, chunks, vectors)
             result.updated += updated
             result.pending += pending
         if result.updated or result.pending:
@@ -157,14 +165,14 @@ class EmbeddingReindexer:
         self,
         owner_id: int | None,
         after_id: int,
-        stale_for_model: str | None,
+        stale_for: EmbeddingSpace | None,
     ) -> list[_ReadChunk]:
         async with self._owner_session(owner_id) as session:
             repository = self.chunk_repository_factory(session, owner_id)
             rows = await repository.list_chunks_after(
                 after_id=after_id,
                 limit=self.batch_size,
-                stale_for_model=stale_for_model,
+                stale_for=stale_for,
             )
             return [
                 _ReadChunk(
@@ -179,8 +187,13 @@ class EmbeddingReindexer:
     async def _embed(embedder: EmbedderProtocol, texts: list[str]) -> list[list[float]]:
         vectors = await embedder.embed(texts)
         if len(vectors) != len(texts) or any(not vector for vector in vectors):
-            raise EmbeddingProviderError(
+            raise _MalformedVectorsError(
                 f"The provider returned {len(vectors)} vectors for {len(texts)} texts."
+            )
+        if any(len(vector) != embedder.dimension for vector in vectors):
+            # A configuration problem, not a text problem: every text would fail.
+            raise EmbeddingProviderError(
+                f"The provider returned vectors of another dimension than {embedder.dimension}."
             )
         return vectors
 
@@ -195,7 +208,7 @@ class EmbeddingReindexer:
             try:
                 vectors.append((await self._embed(embedder, [chunk.text]))[0])
             except EmbeddingProviderError as exc:
-                if not is_per_chunk_failure(exc.status_code):
+                if not _blames_the_text(exc):
                     return exc
                 vectors.append(None)
         return vectors
@@ -203,28 +216,27 @@ class EmbeddingReindexer:
     async def _write_batch(
         self,
         owner_id: int | None,
-        embedder: EmbedderProtocol,
+        space: EmbeddingSpace,
         chunks: list[_ReadChunk],
         vectors: list[list[float] | None],
     ) -> tuple[int, int]:
-        updated = 0
-        rejected: list[int] = []
+        """Write each vector, or park a rejected row as pending; both only if unchanged."""
+        updated = pending = 0
         async with self._owner_session(owner_id) as session:
             repository = self.chunk_repository_factory(session, owner_id)
             for chunk, vector in zip(chunks, vectors, strict=True):
                 if vector is None:
-                    rejected.append(chunk.id)
-                    continue
-                if await repository.update_embedding(
+                    pending += await repository.mark_embedding_pending(
+                        chunk.id, space=space, expected_updated_at=chunk.updated_at
+                    )
+                elif await repository.update_embedding(
                     chunk.id,
                     vector,
-                    embedder.model_name,
+                    space.model,
                     expected_updated_at=chunk.updated_at,
                 ):
                     updated += 1
-            if rejected:
-                await repository.mark_embedding_pending(rejected)
-        return updated, len(rejected)
+        return updated, pending
 
     async def _bump_owner_index(self, owner_id: int | None) -> None:
         if self.cache is None or owner_id is None:
@@ -233,6 +245,11 @@ class EmbeddingReindexer:
             await self.cache.bump_version(user_version_scope(owner_id))
         except Exception:  # pragma: no cover - the cache is disposable.
             logger.debug("could not bump the search cache version after a re-embed")
+
+
+def _blames_the_text(error: EmbeddingProviderError) -> bool:
+    """Whether retrying the texts one by one can isolate the failure."""
+    return isinstance(error, _MalformedVectorsError) or is_per_chunk_failure(error.status_code)
 
 
 __all__ = [

@@ -1172,7 +1172,7 @@ sees counts only.
 
 All three numbers are
 upper bounds on a top-N cut: retrieval has no similarity or score threshold, each
-kind is its own pool of `APSOR_SEARCH_CANDIDATE_LIMIT` (256 by default) exact-scan candidates (a kind returns fewer than N only
+kind is its own pool of `APSOR_SEARCH_CANDIDATE_LIMIT` (256 by default) candidates (a kind returns fewer than N only
 when it has fewer chunks), and a search returns up to N results even when nothing is truly
 relevant. An explicit `result_number` from the agent applies to every kind. The pool size is the upper bound of all of them: the settings API reports it as `limits.top_k_max`, and saving a larger value returns `400 invalid_request`. If the pool is made smaller, every bound shrinks with it, and a stored count above the pool simply returns at most the pool.
 
@@ -1209,8 +1209,11 @@ passages. Query settings apply to the next search; `m` and
 `ef_construction` take effect when the worker has rebuilt the index. Whatever
 the settings, an HNSW search that returns fewer candidates than asked for is
 repeated exactly, there is no score threshold, and search uses the exact scan
-until the index is built and valid. A bad value, or `ef_construction` below
-2 × `m`, returns `400 invalid_request`.
+until the index is built and valid. A bad value, `ef_construction` below
+2 × `m`, or, in `hnsw` mode with `iterative_scan = off`, an `ef_search` below
+the candidate pool (`APSOR_SEARCH_CANDIDATE_LIMIT`, 256 by default) returns
+`400 invalid_request`: without iterative scans pgvector returns at most
+`ef_search` rows, so every large pool would come back short and run twice.
 
 The response also carries the worker's status: the active model and
 dimension, how many chunks (and in how many accounts) still hold another

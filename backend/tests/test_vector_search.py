@@ -31,10 +31,7 @@ from app.module.knowledge.domain.vector_search_domain import (
 )
 from app.module.knowledge.exception.domain_error import EmbeddingProviderError
 from app.module.knowledge.repository.chunk_repository import ChunkRepository
-from app.module.knowledge.repository.vector_index_repository import (
-    ChunkMaintenanceRepository,
-    VectorIndexRepository,
-)
+from app.module.knowledge.repository.vector_index_repository import VectorIndexRepository
 from app.module.knowledge.service.vector_maintenance_worker import (
     STATE_PAUSED,
     VectorMaintenanceWorker,
@@ -59,6 +56,9 @@ class _FakeEmbedder:
         self.dimension = dimension
         self.error: int | None = None
         self.poison: str | None = None
+        self.malformed: str | None = None  # Texts answered with an empty vector.
+        self.returned_dimension: int | None = None  # Misconfigured provider.
+        self.before_return: Callable[[], None] | None = None  # A concurrent write.
         self.calls = 0
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
@@ -67,8 +67,13 @@ class _FakeEmbedder:
             raise EmbeddingProviderError("simulated", status_code=self.error)
         if self.poison is not None and any(self.poison in value for value in texts):
             raise EmbeddingProviderError("bad input", status_code=400)
+        if self.before_return is not None:
+            self.before_return()
+        size = self.returned_dimension or self.dimension
         return [
-            [float((len(value) + index) % 5 + 1) for index in range(self.dimension)]
+            []
+            if self.malformed is not None and self.malformed in value
+            else [float((len(value) + index) % 5 + 1) for index in range(size)]
             for value in texts
         ]
 
@@ -172,7 +177,6 @@ def _worker(
         embedder_refresh=refresh,
         settings_loader=load,
         reindexer=build_embedding_reindexer(database, None),
-        maintenance_factory=ChunkMaintenanceRepository,
         index_repository=index_repository or VectorIndexRepository(database.engine),
         interval_seconds=0,
         **({"now": clock} if clock is not None else {}),
@@ -398,6 +402,119 @@ def test_worker_pauses_on_provider_failure_and_parks_rejected_text(
     ]
 
 
+def _chunk_rows(engine: Engine) -> list[tuple[str, bool, str | None, int]]:
+    with engine.connect() as connection:
+        rows = connection.execute(
+            text(
+                "SELECT content, embedding IS NULL, embedding_model, embedding_failures "
+                "FROM chunk ORDER BY id"
+            )
+        ).all()
+    return [(row[0], row[1], row[2], row[3]) for row in rows]
+
+
+def test_vectors_of_another_dimension_are_stale_too(
+    user_client_factory: Callable[..., UserClient],
+    owner_engine: Engine,
+) -> None:
+    alice = user_client_factory("alice")
+    # Same model name, but written at 4 dimensions: the active space is 8.
+    _insert(owner_engine, alice.user_id, [[1.0, 2.0, 3.0, 4.0]] * 2, model=NEW_MODEL)
+    worker = _worker(alice.client, _FakeEmbedder(), [EXACT_SEARCH])
+
+    assert alice.client.portal.call(worker.run_once).reembedded == 2
+    with owner_engine.connect() as connection:
+        dims = connection.execute(text("SELECT DISTINCT vector_dims(embedding) FROM chunk")).all()
+    assert [row[0] for row in dims] == [DIMENSION]
+
+
+def test_one_malformed_text_never_stalls_the_reembed(
+    user_client_factory: Callable[..., UserClient],
+    owner_engine: Engine,
+) -> None:
+    alice = user_client_factory("alice")
+    _insert(owner_engine, alice.user_id, [[1.0, 2.0]] * 3, model=OLD_MODEL)
+    with owner_engine.begin() as connection:
+        connection.execute(
+            text("UPDATE chunk SET content = 'broken' WHERE id = (SELECT min(id) FROM chunk)")
+        )
+    embedder = _FakeEmbedder()
+    embedder.malformed = "broken"
+    worker = _worker(alice.client, embedder, [EXACT_SEARCH])
+
+    cycle = alice.client.portal.call(worker.run_once)
+    assert cycle.reembedded == 2
+    assert cycle.stale_remaining == 0
+    assert not worker.provider_breaker.is_open(datetime.now(UTC))
+    assert [row[1:] for row in _chunk_rows(owner_engine)] == [
+        (True, None, 1),
+        (False, NEW_MODEL, 0),
+        (False, NEW_MODEL, 0),
+    ]
+
+
+def test_vectors_of_the_wrong_dimension_pause_instead_of_looping(
+    user_client_factory: Callable[..., UserClient],
+    owner_engine: Engine,
+) -> None:
+    alice = user_client_factory("alice")
+    _insert(owner_engine, alice.user_id, [[1.0, 2.0]] * 2, model=OLD_MODEL)
+    embedder = _FakeEmbedder()
+    embedder.returned_dimension = DIMENSION - 3
+    clock = _Clock()
+    worker = _worker(alice.client, embedder, [EXACT_SEARCH], clock=clock)
+
+    cycle = alice.client.portal.call(worker.run_once)
+    assert cycle.reembedded == 0
+    assert worker.provider_breaker.is_open(clock())
+    assert _models(owner_engine) == {OLD_MODEL: 2}
+
+
+def test_a_concurrent_write_wins_over_the_reembed(
+    user_client_factory: Callable[..., UserClient],
+    owner_engine: Engine,
+) -> None:
+    alice = user_client_factory("alice")
+    edited, rejected, plain = _insert(
+        owner_engine, alice.user_id, [[1.0, 2.0]] * 3, model=OLD_MODEL
+    )
+    with owner_engine.begin() as connection:
+        connection.execute(
+            text("UPDATE chunk SET content = 'poison' WHERE id = :id"), {"id": rejected}
+        )
+    embedder = _FakeEmbedder()
+    embedder.malformed = "poison"
+
+    def concurrent_edit() -> None:
+        # Another writer changes two rows after the batch was read.
+        embedder.before_return = None
+        with owner_engine.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE chunk SET content = content || ' (edited)', "
+                    "updated_at = updated_at + interval '1 second' WHERE id IN (:a, :b)"
+                ),
+                {"a": edited, "b": rejected},
+            )
+
+    embedder.before_return = concurrent_edit
+    worker = _worker(alice.client, embedder, [EXACT_SEARCH])
+    first = alice.client.portal.call(worker.run_once)
+    assert first.reembedded == 1
+    rows = {row[0]: row[1:] for row in _chunk_rows(owner_engine)}
+    # Neither the stale vector write nor the pending mark touched an edited row.
+    assert rows["passage 0 (edited)"] == (False, OLD_MODEL, 0)
+    assert rows["poison (edited)"] == (False, OLD_MODEL, 0)
+    assert rows["passage 2"] == (False, NEW_MODEL, 0)
+    assert plain
+    # The edited rows are still stale, so the next cycle picks them up.
+    second = alice.client.portal.call(worker.run_once)
+    assert second.reembedded == 1
+    rows = {row[0]: row[1:] for row in _chunk_rows(owner_engine)}
+    assert rows["passage 0 (edited)"] == (False, NEW_MODEL, 0)
+    assert rows["poison (edited)"] == (True, None, 1)
+
+
 def test_failed_index_build_is_dropped_and_retried_later(
     user_client_factory: Callable[..., UserClient],
     owner_engine: Engine,
@@ -433,9 +550,7 @@ def test_failed_index_build_is_dropped_and_retried_later(
 
     index = _FailingIndex()
     clock = _Clock()
-    worker = _worker(
-        alice.client, embedder, [HNSW_SEARCH], clock=clock, index_repository=index
-    )
+    worker = _worker(alice.client, embedder, [HNSW_SEARCH], clock=clock, index_repository=index)
     alice.client.portal.call(worker.run_once)
     assert index.builds == 1
     assert len(index.dropped) == 1
@@ -474,6 +589,18 @@ def test_root_reads_and_writes_vector_search_settings(
     assert bad.json()["error"] == "invalid_request"
     out_of_range = client.put("/api/v1/settings/vector-search", json={**update, "ef_search": 0})
     assert out_of_range.status_code == 400
+    # Without iterative scans, ef_search below the 256-candidate pool is refused.
+    short = client.put(
+        "/api/v1/settings/vector-search",
+        json={**update, "iterative_scan": "off", "ef_search": 255},
+    )
+    assert short.status_code == 400
+    assert short.json()["error"] == "invalid_request"
+    enough = client.put(
+        "/api/v1/settings/vector-search",
+        json={**update, "iterative_scan": "off", "ef_search": 256},
+    )
+    assert enough.status_code == 200, enough.text
 
     reset = client.post("/api/v1/settings/vector-search/reset")
     assert reset.json()["config"] == body["defaults"]

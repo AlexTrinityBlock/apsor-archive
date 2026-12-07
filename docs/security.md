@@ -223,7 +223,10 @@
   rows of one model, but a search can only use it inside its own
   `user_session`: the query filters `user_id` and the active model, and forced
   RLS removes other accounts' rows before any is returned. The root vector
-  search status shows counts and index names, never content.
+  search status shows counts and index names, never content. One residual
+  side channel remains: an HNSW walk also visits other accounts' rows, so the
+  latency of a search depends slightly on how much other accounts stored.
+  It reveals no content; use `exact` mode if even that matters.
 - The production Compose file publishes no host port; Cloudflare Tunnel reaches
   Caddy, and Caddy reaches the API.
 - **Sign-in throttle.** Password attempts are counted with the `limits`
