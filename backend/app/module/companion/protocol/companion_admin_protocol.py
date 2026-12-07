@@ -127,6 +127,21 @@ class CompanionAdminStoreProtocol(Protocol):
 
     async def list_jobs(self, user_id: int, limit: int = 50) -> list[CompanionStoryJobModel]: ...
 
+    async def life_story_lengths(self, user_id: int, memory_ids: list[int]) -> dict[int, int]: ...
+
+    async def life_story_text(self, user_id: int, memory_id: int) -> str | None: ...
+
+    async def update_life_story(
+        self,
+        user_id: int,
+        memory_id: int,
+        *,
+        now: datetime,
+        title: str | None = None,
+        content: str | None = None,
+        deleted: bool = False,
+    ) -> None: ...
+
     async def get_job(self, user_id: int, job_id: int) -> CompanionStoryJobModel | None: ...
 
     async def active_job(

@@ -62,7 +62,6 @@ from app.module.agent.protocol.companion_protocol import (
     CompanionPersonaLoaderProtocol,
     ContextContribution,
     ContextSignal,
-    OwnMemory,
     RelationshipFacts,
     SpeakerOverride,
 )
@@ -122,7 +121,7 @@ from app.module.companion.domain.story_domain import (
 from app.module.companion.service.companion_context_contributor import (
     CompanionContextContributor,
 )
-from app.module.companion.service.lore_recall import CompanionLoreRecall, RecalledLore
+from app.module.companion.service.lore_recall import CompanionLoreRecall
 from app.module.knowledge.dependencies import (
     build_agent_memory_pool_service,
     build_file_move_service,
@@ -460,10 +459,14 @@ class _ToolServiceScope:
                     session,
                     user_id=self.user_id,
                 ),
+                # Her life stories join the pool only while she speaks.
                 agent_memory_pool=await build_agent_memory_pool_service(
                     state,
                     session,
                     user_id=self.user_id,
+                    life_story_companion=(
+                        companion_memories.identity.ref if companion_memories is not None else None
+                    ),
                 ),
                 timeline_service=build_timeline_service(
                     state,
@@ -722,38 +725,26 @@ async def _conversation_contributor(
             user_id=user_id,
             companion_ref=ref,
             locale=normalize_locale(locale),
-            pool=await build_agent_memory_pool_service(state, session, user_id=user_id),
+            pool=await build_agent_memory_pool_service(
+                state, session, user_id=user_id, life_story_companion=ref
+            ),
         ),
         owner=name or ref,
-    )
-
-
-def _own_memory(item: RecalledLore) -> OwnMemory:
-    return OwnMemory(
-        id=item.id,
-        weight=item.weight,
-        text=item.text,
-        era=item.era,
-        years=item.years,
-        written_at=item.written_at,
     )
 
 
 class _OwnMemoriesAdapter:
     """Map the companion slice's recall onto the agent's own-memories port.
 
-    Only what is the librarian's alone comes through here (her identity, the
-    life stories written for this person, her guidance, and root's cutoff for
-    past replies). Her memories themselves are the account's agent memory pool,
-    which the tools read directly.
+    Only what is the librarian's alone comes through here (her identity, her
+    guidance, and root's cutoff for past replies). Her memories themselves,
+    the life stories she wrote for this person included, are the account's
+    agent memory pool, which the tools read directly.
     """
 
     def __init__(self, recall: CompanionLoreRecall, identity: CompanionIdentity) -> None:
         self.recall = recall
         self.identity = identity
-
-    async def life_stories(self) -> list[OwnMemory]:
-        return [_own_memory(item) for item in await self.recall.life_stories_own()]
 
     async def guidance(self) -> str:
         return await self.recall.guidance()
@@ -784,7 +775,9 @@ async def _conversation_own_memories(
         user_id=user_id,
         companion_ref=ref,
         locale=normalize_locale(locale),
-        pool=await build_agent_memory_pool_service(state, session, user_id=user_id),
+        pool=await build_agent_memory_pool_service(
+            state, session, user_id=user_id, life_story_companion=ref
+        ),
     )
     return _OwnMemoriesAdapter(recall, CompanionIdentity(ref=ref, name=name or ref))
 
@@ -813,6 +806,7 @@ class _ContextContributorAdapter:
                 owner=self.owner,
                 title=item.title,
                 story=item.origin == "story",
+                life_story=item.origin == "life_story",
             )
             for item in recalled
         ]

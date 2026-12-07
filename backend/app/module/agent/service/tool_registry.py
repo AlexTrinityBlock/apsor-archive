@@ -153,6 +153,7 @@ from app.module.knowledge.exception.domain_error import (
     FileRecordNotFoundError,
     InvalidChunkWindowError,
     KnowledgeError,
+    LifeStoryReadOnlyError,
     MemoryNotFoundError,
     StoryMemoryReadOnlyError,
     TextEditAmbiguousMatchError,
@@ -2282,8 +2283,8 @@ async def _recall_my_memories(
 ) -> tuple[str, dict[str, Any], None]:
     """Let the librarian look up her own memories and what was said before.
 
-    ``story``: her lore (any weight) and the life stories she wrote for this
-    person. ``said``: past assistant replies in this person's conversations by
+    ``story``: the account's agent memory pool, the life stories she wrote
+    for this person included. ``said``: past assistant replies in this person's conversations by
     any librarian, each labeled with who said it; her own words come first.
     The block is her memory, never archive evidence.
     """
@@ -2296,14 +2297,13 @@ async def _recall_my_memories(
     said: list[HistoryMessage] = []
     if args.scope in {"story", "all"}:
         # Retired tool: her "story" is now the account's agent memory pool
-        # (its own memories and the story memories) plus her life stories.
+        # (its own memories, the story memories, and her life stories).
         pool = services.agent_memory_pool
         if pool is not None and query:
             stories = [
                 OwnMemory(id=str(item.memory.memory_id), weight=None, text=item.memory.content)
                 for item in await pool.search(query, limit=limit)
             ]
-        stories.extend((await own.life_stories())[: max(0, limit - len(stories))])
     if args.scope in {"said", "all"}:
         said = await _past_replies(services, query, limit)
         cutoff = await own.said_since()
@@ -2558,7 +2558,8 @@ async def _save_memory(
 
     Both subjects use the same memory service and supersession chain; the agent
     subject writes only the account's own agent memories, and a story memory
-    refuses every change (``story_memory_read_only``).
+    or a life story refuses every change (``story_memory_read_only``,
+    ``life_story_read_only``).
     """
     memory_service: MemoryToolServiceProtocol = services.memory_service
     if args.subject == MEMORY_SUBJECT_AGENT:
@@ -3498,6 +3499,7 @@ TOOL_ARGUMENT_ERROR_CODES = frozenset(
         "grep_place_conflict",
         "grep_show_char_length_conflict",
         "memory_id_type_error",
+        "legacy_ref_unmapped",
     }
 )
 # Arguments a tool no longer takes, with what replaces them.
@@ -3561,6 +3563,8 @@ def _format_validation(exc: ValidationError, tool_name: str) -> str:
 def _exception_code(exc: Exception) -> str:
     if isinstance(exc, StoryMemoryReadOnlyError):
         return "story_memory_read_only"
+    if isinstance(exc, LifeStoryReadOnlyError):
+        return "life_story_read_only"
     if isinstance(exc, MemoryNotFoundInScopeError):
         return "memory_not_found"
     if isinstance(exc, AgentApprovalStaleError):

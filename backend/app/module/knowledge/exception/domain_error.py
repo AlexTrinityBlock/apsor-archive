@@ -149,6 +149,17 @@ class MemoryAlreadyDeprecatedError(KnowledgeError):
         super().__init__(f"Memory {memory_id} is already deprecated.")
 
 
+class LifeStoryReadOnlyError(KnowledgeError):
+    """A life story is written by the companion pipeline: users and the agent only read it."""
+
+    def __init__(self, memory_id: int) -> None:
+        self.memory_id = memory_id
+        super().__init__(
+            f"Memory {memory_id} is a life story. Life stories are read-only; "
+            "only the companion pipeline and root's companion administration change them."
+        )
+
+
 class StoryMemoryReadOnlyError(KnowledgeError):
     """A story memory is the librarians' central story: only root changes it."""
 

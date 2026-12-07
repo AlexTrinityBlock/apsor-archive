@@ -253,8 +253,21 @@ def cadence_trigger_key(companion_ref: str, conversations: int) -> str:
     return f"cadence:{companion_ref}:{conversations}"[:128]
 
 
+# A sync job re-cuts one companion's life story windows in the owner's
+# session after root edits, deletes, or the migration moved the text.
+TRIGGER_SYNC = "sync"
+
+
+def sync_trigger_key(companion_ref: str, token: str) -> str:
+    """Return the key of one sync job (``token`` makes it unique)."""
+    return f"sync:{companion_ref}:{token}"[:128]
+
+
 def generated_fragment_key(story_id: int) -> str:
-    """Return the lore key of a generated story (``g-<id>``)."""
+    """Return the internal key of a generated story (``g-<id>``).
+
+    Internal only: the agent reads a life story by its memory id.
+    """
     return f"g-{story_id}"
 
 
@@ -302,6 +315,7 @@ __all__ = [
     "STORY_MIN_CHARS",
     "STORY_TEXT_HARD_MAX",
     "SYSTEM_REQUIRED_PLACEHOLDERS",
+    "TRIGGER_SYNC",
     "USER_REQUIRED_PLACEHOLDERS",
     "LifeStoryGenerationError",
     "LifeStoryRejectedError",
@@ -320,5 +334,6 @@ __all__ = [
     "render_prompt",
     "retry_delay",
     "strip_citations",
+    "sync_trigger_key",
     "window_start",
 ]

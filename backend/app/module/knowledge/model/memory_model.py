@@ -34,11 +34,20 @@ MEMORY_SOURCES = (MEMORY_SOURCE_MANUAL, MEMORY_SOURCE_AI, MEMORY_SOURCE_IMPORT)
 # account's own agent memories (every librarian and the plain assistant of the
 # account share them). ``story``: the librarians' central story, a global row
 # (``user_id IS NULL``) in one ``locale`` that every account of that story
-# language reads and only root writes.
+# language reads and only root writes. ``life_story``: a life story a librarian
+# wrote for this account, an owner row with the story's ``locale``; its
+# metadata (companion, weight, status) lives in ``companion_generated_story``.
+# Only the companion pipeline and root's companion administration change it.
 MEMORY_SUBJECT_USER = "user"
 MEMORY_SUBJECT_AGENT = "agent"
 MEMORY_SUBJECT_STORY = "story"
-MEMORY_SUBJECTS = (MEMORY_SUBJECT_USER, MEMORY_SUBJECT_AGENT, MEMORY_SUBJECT_STORY)
+MEMORY_SUBJECT_LIFE_STORY = "life_story"
+MEMORY_SUBJECTS = (
+    MEMORY_SUBJECT_USER,
+    MEMORY_SUBJECT_AGENT,
+    MEMORY_SUBJECT_STORY,
+    MEMORY_SUBJECT_LIFE_STORY,
+)
 STORY_LOCALES = ("en", "zh-TW", "zh-CN")
 
 
@@ -51,9 +60,10 @@ class MemoryModel(Base):
     chunk is marked non-current; ``read_memory`` can still walk the whole chain.
 
     ``subject`` separates the person's memories, the agent's own memories, and
-    the global story memories (see ``MEMORY_SUBJECTS``). A story row has no
-    owner (``user_id IS NULL``) and a ``locale``; every other row has an owner
-    and no locale.
+    the global story memories, and the life stories (see ``MEMORY_SUBJECTS``).
+    A story row has no owner (``user_id IS NULL``) and a ``locale``; a life
+    story has an owner and a ``locale``; every other row has an owner and no
+    locale.
     """
 
     __tablename__ = "memory"
@@ -99,6 +109,12 @@ class MemoryModel(Base):
             unique=True,
             postgresql_where=text("subject = 'story' AND deleted_at IS NULL"),
         ),
+        Index(
+            "ix_memory_life_story_user",
+            "user_id",
+            "memory_time",
+            postgresql_where=text("subject = 'life_story' AND deleted_at IS NULL"),
+        ),
         Index("ix_memory_superseded_by", "superseded_by_id"),
         Index("ix_memory_supersedes_ids", "supersedes_ids", postgresql_using="gin"),
         CheckConstraint("status IN ('active', 'deprecated')", name="status_valid"),
@@ -112,9 +128,11 @@ class MemoryModel(Base):
             name="deprecated_reason_length",
         ),
         CheckConstraint("char_length(title) BETWEEN 1 AND 120", name="title_length"),
-        CheckConstraint("subject IN ('user', 'agent', 'story')", name="subject_valid"),
         CheckConstraint(
-            "(subject = 'story') = (locale IS NOT NULL) "
+            "subject IN ('user', 'agent', 'story', 'life_story')", name="subject_valid"
+        ),
+        CheckConstraint(
+            "(subject IN ('story', 'life_story')) = (locale IS NOT NULL) "
             "AND (locale IS NULL OR locale IN ('en', 'zh-TW', 'zh-CN'))",
             name="story_locale",
         ),

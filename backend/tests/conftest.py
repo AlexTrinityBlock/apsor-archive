@@ -117,6 +117,8 @@ PRIVATE_TABLES: tuple[str, ...] = (
     "folder",
     "frequently_used_prompt",
     "librarian_access",
+    "life_story_ref_map",
+    "life_story_ref_rewrite",
     "mcp_server",
     "mcp_server_tool",
     "memory",
@@ -158,6 +160,11 @@ SHARE_READ_TABLES: tuple[str, ...] = ("file", "folder")
 # are readable by every signed-in account (``{table}_story_read``, SELECT only)
 # and writable only by root (``{table}_story_root_write``).
 STORY_TABLES: tuple[str, ...] = ("chunk", "memory")
+# The owner-approved companion admin exception on an archive table: root under
+# ``app.admin_scope = 'companion'`` may SELECT and UPDATE life stories
+# (``memory.subject = 'life_story'``) and nothing else of that table
+# (``{table}_life_story_admin_read`` / ``_update``). Never on ``chunk``.
+LIFE_STORY_ADMIN_TABLES: tuple[str, ...] = ("memory",)
 # ``file_share`` is owner-managed plus a recipient read of rows addressed to them.
 SHARE_RECIPIENT_TABLES: tuple[str, ...] = ("file_share",)
 GLOBAL_TABLES: tuple[str, ...] = (
@@ -565,6 +572,27 @@ def _verify_policies(connection: Connection) -> None:
                     "user_id IS NULL" in clause and "'root'" in clause,
                     f"{table}_story_root_write must be root-only and ownerless rows only",
                 )
+        if table in LIFE_STORY_ADMIN_TABLES:
+            for suffix, cmd in (("read", "SELECT"), ("update", "UPDATE")):
+                name = f"{table}_life_story_admin_{suffix}"
+                extra = {*extra, name}
+                entry = policies.get(name)
+                _require(entry is not None, f"{name} is missing")
+                assert entry is not None
+                _require(entry["cmd"] == cmd, f"{name} must be {cmd}")
+                _require(set(entry["roles"]) == {APP_ROLE}, f"{name} has the wrong role")
+                clauses = [entry["qual"] or ""]
+                if cmd == "UPDATE":
+                    clauses.append(entry["with_check"] or "")
+                for clause in clauses:
+                    _require(
+                        "app.user_role" in clause
+                        and "'root'" in clause
+                        and "app.admin_scope" in clause
+                        and "'companion'" in clause
+                        and "'life_story'" in clause,
+                        f"{name} must require root, the companion scope, and life stories",
+                    )
         _require(
             set(policies) == {f"{table}_owner", *extra},
             f"{table} must have exactly the {table}_owner policy"

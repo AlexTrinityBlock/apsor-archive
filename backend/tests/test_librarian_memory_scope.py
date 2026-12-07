@@ -295,9 +295,12 @@ def test_self_read_memory_rejects_unknown_ids_and_archive_scope_needs_numbers(
     for scope in ("self", "archive"):
         wrong = _tool(client, "read_memory", {"memory_id": "vellum-001", "scope": scope})
         assert wrong["data"]["error_code"] == "memory_id_type_error"
-    story = _tool(client, "read_memory", {"memory_id": "g-12", "scope": "self"})
-    assert story["data"]["error_code"] == "memory_id_type_error"
-    assert "history_message" in story["data"]["detail"]
+    # The retired life story id is answered with a hint, never translated.
+    for tool, key in (("read_memory", "memory_id"), ("history_message", "message_id")):
+        story = _tool(client, tool, {key: "g-12", "scope": "self"})
+        assert story["data"]["error_code"] == "legacy_ref_unmapped"
+        assert "read_memory" in story["data"]["detail"]
+        assert "life_story" in story["data"]["detail"]
     archive = _tool(client, "history_message", {"message_id": "vellum-001"})
     assert archive["data"]["error_code"] == "invalid_tool_arguments"
 

@@ -12,6 +12,7 @@ from app.module.knowledge.exception.domain_error import (
     AiProviderError,
     ChatUsageLimitExceededError,
     InvalidQueryError,
+    LifeStoryReadOnlyError,
     MemoryAlreadyDeprecatedError,
     MemoryNotFoundError,
     StoryMemoryReadOnlyError,
@@ -22,6 +23,7 @@ from app.module.knowledge.model.memory_model import (
     MEMORY_DEPRECATED,
     MEMORY_SOURCE_MANUAL,
     MEMORY_SUBJECT_AGENT,
+    MEMORY_SUBJECT_LIFE_STORY,
     MEMORY_SUBJECT_STORY,
     MEMORY_SUBJECT_USER,
     MemoryModel,
@@ -73,7 +75,9 @@ class MemoryService:
     memories of its story language). Writes create rows of the pool's own
     subject. Story memories are read-only here: every write that targets one
     raises :class:`StoryMemoryReadOnlyError`; only root's central story editor
-    changes them.
+    changes them. Life stories (in the pool while their librarian speaks) are
+    read-only too (:class:`LifeStoryReadOnlyError`); only the companion
+    pipeline and root's companion administration change them.
     """
 
     def __init__(
@@ -115,13 +119,16 @@ class MemoryService:
             deleted_at=memory.deleted_at,
             subject=cast(MemorySubject, memory.subject),
             is_story=memory.subject == MEMORY_SUBJECT_STORY,
-            story_locale=memory.locale,
+            is_life_story=memory.subject == MEMORY_SUBJECT_LIFE_STORY,
+            story_locale=memory.locale if memory.subject == MEMORY_SUBJECT_STORY else None,
         )
 
     @staticmethod
     def _writable(memory: MemoryModel) -> None:
         if memory.subject == MEMORY_SUBJECT_STORY:
             raise StoryMemoryReadOnlyError(memory.id)
+        if memory.subject == MEMORY_SUBJECT_LIFE_STORY:
+            raise LifeStoryReadOnlyError(memory.id)
 
     async def _generate_title(self, content: str) -> str:
         """Name a memory before its single atomic insert.

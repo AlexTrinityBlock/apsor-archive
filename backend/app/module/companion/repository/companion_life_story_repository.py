@@ -7,6 +7,11 @@ Two kinds of session use this module:
 - :class:`LifeStoryJobQueue` runs in the worker's maintenance session. It only
   claims, recovers, and finishes jobs by id; it never reads story text or the
   archive, and every job is then processed in its owner's session.
+
+A story's text is a ``memory`` row (``subject = 'life_story'``) written through
+the knowledge slice; this module keeps the story's metadata and ``memory_id``.
+Sync jobs (``trigger = 'sync'``) re-cut a story's windows; they are not story
+writes, so the in-flight and quota counts leave them out.
 """
 
 from datetime import datetime, timedelta
@@ -16,6 +21,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.module.companion.domain.life_story_domain import TRIGGER_SYNC
 from app.module.companion.model.companion_life_story_model import (
     CompanionGeneratedStoryModel,
     CompanionStoryJobModel,
@@ -96,6 +102,7 @@ class LifeStoryRepository:
         """Return whether any life-story job of this account is in flight."""
         statement = select(func.count()).where(
             CompanionStoryJobModel.user_id == self.user_id,
+            CompanionStoryJobModel.trigger != TRIGGER_SYNC,
             CompanionStoryJobModel.status.in_(("queued", "running", "cancel_requested")),
         )
         return int((await self.session.execute(statement)).scalar_one()) > 0
@@ -105,6 +112,7 @@ class LifeStoryRepository:
         statement = select(func.count()).where(
             CompanionStoryJobModel.user_id == self.user_id,
             CompanionStoryJobModel.created_at >= since,
+            CompanionStoryJobModel.trigger != TRIGGER_SYNC,
             CompanionStoryJobModel.status.in_(
                 ("queued", "running", "cancel_requested", "succeeded")
             ),
@@ -227,24 +235,6 @@ class LifeStoryRepository:
         story.fragment_key = key
         await self.session.flush()
 
-    async def list_published(
-        self,
-        companion_ref: str,
-        locale: str,
-    ) -> list[CompanionGeneratedStoryModel]:
-        """Return published stories for one companion and locale, oldest first."""
-        statement = (
-            select(CompanionGeneratedStoryModel)
-            .where(
-                CompanionGeneratedStoryModel.user_id == self.user_id,
-                CompanionGeneratedStoryModel.companion_ref == companion_ref,
-                CompanionGeneratedStoryModel.locale == locale,
-                CompanionGeneratedStoryModel.status == "published",
-            )
-            .order_by(CompanionGeneratedStoryModel.id)
-        )
-        return list((await self.session.execute(statement)).scalars().all())
-
     async def used_source_ids(self) -> tuple[frozenset[int], frozenset[int]]:
         """Return memory and file ids earlier stories already drew on."""
         statement = select(CompanionGeneratedStoryModel.source_refs).where(
@@ -259,6 +249,16 @@ class LifeStoryRepository:
             memory_ids.update(int(item) for item in refs.get("memory_ids", []) or [])
             file_ids.update(int(item) for item in refs.get("file_ids", []) or [])
         return frozenset(memory_ids), frozenset(file_ids)
+
+    async def story_memory_states(self) -> list[tuple[int, str]]:
+        """Return ``(memory_id, status)`` for every story of this account."""
+        statement = select(
+            CompanionGeneratedStoryModel.memory_id, CompanionGeneratedStoryModel.status
+        ).where(CompanionGeneratedStoryModel.user_id == self.user_id)
+        return [
+            (int(memory_id), str(status))
+            for memory_id, status in (await self.session.execute(statement)).all()
+        ]
 
 
 class LifeStoryJobQueue:

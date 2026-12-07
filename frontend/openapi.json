@@ -9018,6 +9018,11 @@
             ],
             "title": "Deprecated Reason"
           },
+          "is_life_story": {
+            "default": false,
+            "title": "Is Life Story",
+            "type": "boolean"
+          },
           "is_story": {
             "default": false,
             "title": "Is Story",
@@ -9060,7 +9065,8 @@
             "enum": [
               "user",
               "agent",
-              "story"
+              "story",
+              "life_story"
             ],
             "title": "Subject",
             "type": "string"

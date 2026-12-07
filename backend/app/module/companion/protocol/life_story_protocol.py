@@ -70,26 +70,20 @@ class LifeStoryTextGeneratorProtocol(Protocol):
     ) -> LifeStoryGeneration: ...
 
 
-class GeneratedStoryRowProtocol(Protocol):
-    """The fields recall needs from one stored life story."""
+class LifeStoryMemoryProtocol(Protocol):
+    """Write one owner's life story memories (the knowledge slice, owner session).
 
-    fragment_key: str
-    text: str
-    weight: str
-    themes: list[Any]
+    A story's text is a ``memory`` row with ``subject = 'life_story'``;
+    ``sync`` matches every row's windows to its story (see the knowledge
+    slice's ``LifeStoryMemoryService``).
+    """
 
+    async def add(self, *, title: str, content: str, locale: str, written_at: datetime) -> int: ...
 
-class GeneratedStorySourceProtocol(Protocol):
-    """Read the account's published life stories for one companion and locale."""
-
-    async def list_published(
-        self,
-        companion_ref: str,
-        locale: str,
-    ) -> Sequence[GeneratedStoryRowProtocol]: ...
+    async def sync(self, *, published: frozenset[int], kept: frozenset[int]) -> int: ...
 
 
-class LifeStoryRepositoryProtocol(GeneratedStorySourceProtocol, Protocol):
+class LifeStoryRepositoryProtocol(Protocol):
     """Owner-scoped persistence of life-story jobs, stories, and bond counters."""
 
     async def record_conversation(
@@ -140,6 +134,8 @@ class LifeStoryRepositoryProtocol(GeneratedStorySourceProtocol, Protocol):
 
     async def used_source_ids(self) -> tuple[frozenset[int], frozenset[int]]: ...
 
+    async def story_memory_states(self) -> list[tuple[int, str]]: ...
+
 
 class LifeStoryJobQueueProtocol(Protocol):
     """Cross-account claim and recovery for the worker's maintenance session."""
@@ -152,13 +148,12 @@ class LifeStoryJobQueueProtocol(Protocol):
 
 
 __all__ = [
-    "GeneratedStoryRowProtocol",
-    "GeneratedStorySourceProtocol",
     "LifeStoryGeneration",
     "LifeStoryJobQueueProtocol",
     "LifeStoryMaterial",
     "LifeStoryMaterialRequest",
     "LifeStoryMaterialSelectorProtocol",
+    "LifeStoryMemoryProtocol",
     "LifeStoryRepositoryProtocol",
     "LifeStoryTextGeneratorProtocol",
     "MaterialKind",

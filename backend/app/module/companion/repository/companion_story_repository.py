@@ -13,9 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.module.companion.model.companion_admin_model import (
     CompanionAdminStoryOverrideModel,
 )
-from app.module.companion.model.companion_life_story_model import (
-    CompanionGeneratedStoryModel,
-)
 from app.module.companion.model.companion_story_model import (
     CompanionBondModel,
     CompanionStoryModel,
@@ -141,7 +138,7 @@ class CompanionStoryRepository:
             )
         )
 
-    # --- root's layer and generated stories (owner-readable) ---------------
+    # --- root's layer (owner-readable) ------------------------------------
 
     async def get_admin_persona(self, companion_ref: str, locale: str) -> str | None:
         """Return root's persona override for this account, companion, and locale."""
@@ -151,22 +148,6 @@ class CompanionStoryRepository:
             CompanionAdminStoryOverrideModel.locale == locale,
         )
         return (await self.session.execute(statement)).scalar_one_or_none()
-
-    async def list_published_generated(
-        self,
-        companion_ref: str,
-    ) -> list[CompanionGeneratedStoryModel]:
-        """Return this account's published life stories for one companion."""
-        statement = (
-            select(CompanionGeneratedStoryModel)
-            .where(
-                CompanionGeneratedStoryModel.user_id == self.user_id,
-                CompanionGeneratedStoryModel.companion_ref == companion_ref,
-                CompanionGeneratedStoryModel.status == "published",
-            )
-            .order_by(CompanionGeneratedStoryModel.created_at, CompanionGeneratedStoryModel.id)
-        )
-        return list((await self.session.execute(statement)).scalars().all())
 
 
 __all__ = ["CompanionStoryRepository"]

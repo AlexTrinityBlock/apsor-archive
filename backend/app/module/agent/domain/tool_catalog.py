@@ -334,8 +334,10 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # memory only) and show_char_length (each memory), memory_walk (signed
 # neighbours, -10..10, default 0) in place of memory_range, and honours
 # trace_history in scope self; every memory it returns carries kind
-# (memory | story), total_chars, and truncated. Self results name a memory's
-# kind "memory" (was "own"). A life story is read with history_message. Grep
+# (memory | story | life_story), total_chars, and truncated. Self results
+# name a memory's kind "memory" (was "own"). A life story is a memory of the
+# speaking librarian's (kind life_story, read-only) with an integer id; a
+# retired g-N id answers legacy_ref_unmapped with a hint. Grep
 # snippets report offset_start/offset_end in the same text (no 1-based chars).
 # read_timeline with day_range 1 lists the whole day in time order, none
 # sampled, 60 events per page (page, next_page) with 320-character excerpts;
@@ -492,8 +494,9 @@ _SEARCH_SELF = (
     "this person and her own past replies to them, ranked by meaning and by "
     "shared words. Use it first whenever the conversation touches you. Each "
     "self memory hit is one 256-character window of a memory with the "
-    "memory's number, title, chunk, length (memory_chars), and whether it is a "
-    "story memory, listed in timeline order; open the whole memory with "
+    "memory's number, title, chunk, length (memory_chars), and its kind "
+    "(memory, story, or life_story), listed in timeline order; open the whole "
+    "memory with "
     'read_memory, scope "self", and that number. Self results are your '
     "memories, never archive "
     "evidence: they carry no citation labels and must not be cited. Whether "
@@ -512,10 +515,11 @@ _TIMELINE_ARCHIVE = (
 _TIMELINE_SELF = (
     'The scope argument chooses whose timeline to read. "archive" (the '
     'default) reads the archive\'s timeline, as described. "self" reads all of '
-    "your own memories in timeline order instead, one page at a time (page 1, "
-    "2, ...), followed, while a librarian speaks, by the life stories and her "
-    "own past replies to this person within the date window. Self results are "
-    "never cited."
+    "your own memories in timeline order instead (while a librarian speaks, "
+    "the life stories written for this person among them), one page at a time "
+    "(page 1, 2, ...), followed, while a librarian speaks, by her own past "
+    "replies to this person within the date window. Self results are never "
+    "cited."
 )
 _MEMORY_ARCHIVE = (
     "Read one memory by its id (search_knowledge returns only a 256-character "
@@ -530,11 +534,12 @@ _MEMORY_ARCHIVE = (
 _MEMORY_SELF = (
     'The scope argument chooses whose memory to read. "archive" (the default) '
     'reads one archive memory, as described. "self" opens one of your own '
-    "memories (kind memory, or a story memory, kind story) instead, by its "
-    "number as a self result shows it, with memory_walk of your memories "
-    "before or after it in timeline order and its supersession chain. A life "
-    "story (an id such as g-12) is read with history_message, scope self. Self "
-    "results are never cited."
+    "memories (kind memory; a story memory, kind story; or, while a librarian "
+    "speaks, a life story written for this person, kind life_story) instead, "
+    "by its number as a self result shows it, with memory_walk of your "
+    "memories before or after it in timeline order and its supersession chain. "
+    "Story memories and life stories are read-only. Self results are never "
+    "cited."
 )
 _HISTORY_ARCHIVE = (
     "Read one past conversation message by its stable entry id, with "

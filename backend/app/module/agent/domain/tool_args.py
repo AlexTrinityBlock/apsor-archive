@@ -257,8 +257,25 @@ class ReadPathArgs(_ToolArgs):
 
 
 MEMORY_WALK_MAX = 10
-# A life story id as self results show it (g-12).
+# The retired life story id (g-12). Life stories are memories now, read by
+# their memory id; an old ref is answered, never translated at runtime.
 LIFE_STORY_REF = re.compile(r"g-[0-9]+")
+LEGACY_REF_HINT = (
+    "{ref} is a retired life story id. Life stories are memories now, with "
+    "integer ids (kind life_story): find it with search_knowledge or "
+    "read_timeline (scope self) and read it with read_memory."
+)
+
+
+def legacy_ref_error(value: object) -> PydanticCustomError | None:
+    """Return the ``legacy_ref_unmapped`` error for a retired ``g-N`` id, else ``None``."""
+    if isinstance(value, str) and LIFE_STORY_REF.fullmatch(value.strip()):
+        return PydanticCustomError(
+            "legacy_ref_unmapped",
+            "{detail}",
+            {"detail": LEGACY_REF_HINT.format(ref=json.dumps(value.strip()))},
+        )
+    return None
 
 
 class ReadMemoryArgs(_ToolArgs):
@@ -311,6 +328,9 @@ class ReadMemoryArgs(_ToolArgs):
     def _memory_id_is_an_integer(cls, value: object) -> object:
         # Refused before coercion: "12" or true would otherwise read memory 12
         # or memory 1.
+        legacy = legacy_ref_error(value)
+        if legacy is not None:
+            raise legacy
         if type(value) is not int:
             raise PydanticCustomError(
                 "memory_id_type_error",
@@ -337,11 +357,6 @@ def memory_id_type_detail(value: object) -> str:
         text = value.strip()
         if text.isdigit():
             return f"must be a JSON integer, not the string {shown}: pass memory_id={int(text)}."
-        if LIFE_STORY_REF.fullmatch(text):
-            return (
-                f"{shown} is a life story id, not a memory id. Read it with "
-                f'history_message, scope "self", message_id {shown}.'
-            )
     if isinstance(value, bool):
         return f"must be an integer memory id, not the boolean {shown}."
     return f"must be an integer memory id, not {shown}."
@@ -603,20 +618,11 @@ SCOPE_DESCRIPTION = (
 # lamp is Year 0; the present is Year 212; older years are negative).
 ARCHIVE_YEAR_MIN = -5000
 ARCHIVE_YEAR_MAX = 5000
-SELF_MEMORY_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
 SELF_TIMELINE_MAX_PAGE = 100
 
 
 def _scope_field() -> Any:
     return Field(default="archive", description=SCOPE_DESCRIPTION)
-
-
-def _self_memory_id(value: int | str) -> str:
-    """Return a self-scope id (a memory id or a past reply's number) as text."""
-    text = str(value).strip()
-    if not re.fullmatch(SELF_MEMORY_ID_PATTERN, text):
-        raise ValueError("With scope self, the id is one shown in a self result.")
-    return text
 
 
 class SearchKnowledgeScopedArgs(SearchKnowledgeArgs):
@@ -693,8 +699,7 @@ class HistoryMessageScopedArgs(HistoryMessageArgs):
         description=(
             "With scope archive: the entry id from a history hit or a grep match, "
             "as in [history:id]. With scope self: the number of one of your own "
-            "past replies (or the id of a life story, such as g-12). Omit it when "
-            "passing grep."
+            "past replies. Omit it when passing grep."
         ),
     )
     scope: MemoryScope = _scope_field()
@@ -716,9 +721,15 @@ class HistoryMessageScopedArgs(HistoryMessageArgs):
                 raise ValueError("message_id must be greater than 0.")
             self.message_id = value
             return self
-        text = _self_memory_id(value)
-        # A number is one of her past replies; anything else is a memory id.
-        self.message_id = int(text) if text.isdigit() and int(text) > 0 else text
+        legacy = legacy_ref_error(value)
+        if legacy is not None:
+            raise legacy
+        text = str(value).strip()
+        if not text.isdigit() or int(text) <= 0:
+            raise ValueError(
+                "With scope self, message_id is the number of one of your own past replies."
+            )
+        self.message_id = int(text)
         return self
 
 

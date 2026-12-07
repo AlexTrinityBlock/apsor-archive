@@ -48,7 +48,7 @@ def read_memory_item(
     return MemoryItemRead(
         memory=memory,
         read=read_text(memory.content, offset=offset, length=length),
-        kind=memory_kind(is_story=memory.is_story),
+        kind=memory_kind(is_story=memory.is_story, is_life_story=memory.is_life_story),
         direction=direction,
     )
 
