@@ -111,10 +111,28 @@
   `app.share_scope = 'recipient'` around its own reads, the SELECT-only
   `file_share_read` / `folder_share_read` policies expose the shared file (or
   the shared folder and everything below it) while it is current and not
-  deleted. Nothing else of the owner's archive (other files, chunks,
-  embeddings, memories, summaries, thumbnails, conversations) has a share
-  policy, so search, the timeline, related memories, and the agent never see
-  shared rows; the service also repeats the owner and subtree boundary in SQL.
+  deleted. The service also repeats the owner and subtree boundary in SQL.
+- **Shared files are searchable by their recipient (owner decision,
+  2026-12-07).** One more SELECT-only policy, `chunk_share_read`, lets the
+  recipient read, under the same scope, only the current, non-staged
+  `source_kind = 'file'` chunks of a current, non-deleted file that an
+  active share covers. Embeddings live on `chunk`, so no other table is
+  opened. `file_share_read` and `chunk_share_read` use one predicate, the
+  invoker function `file_share_covers(owner, file_id, path)`, so a file and
+  its chunks are visible under exactly the same shares. The scope is set
+  only by the shared-with-me repository, around the shared-search
+  statements, which run apart from the account's own search; it is never
+  active for an ordinary query, and without it the policy cannot match.
+  Search results mark shared hits with the owner's display name and the
+  share, and show only paths relative to the shared root; a chunk's
+  contextual-retrieval context is never read for the recipient. The agent's
+  `read_file` opens a shared hit through the shared-with-me service (indexed
+  chunk text only). Nothing else of the owner's archive (other files,
+  memories, summaries, conversation history, other chunk kinds, thumbnails,
+  conversations) has a share policy, so the timeline, related memories, and
+  every other read stay private. The search cache key includes the visible
+  share ids and each sharing owner's index version, so revocation is
+  immediate even for a cached query.
   A recipient can never update, lock, move, or delete the owner's rows,
   revoking (or deleting the item, or disabling the owner) ends access on the
   next request, and recipients see paths relative to the shared folder only.

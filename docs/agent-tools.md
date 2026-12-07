@@ -80,7 +80,7 @@ Other errors are named after the domain failure in snake case (for example `file
 
 ### `search_knowledge`
 
-**Purpose.** Vector-first hybrid search (closest passages by meaning, re-ranked with in-memory keyword scoring) over the owner's archive: files, memories, periodic summaries, and past conversation windows.
+**Purpose.** Vector-first hybrid search (closest passages by meaning, re-ranked with in-memory keyword scoring) over the owner's archive: files, memories, periodic summaries, and past conversation windows. Files another account shared with the owner (read-only) are searched with the owner's own files.
 
 **When to use.** Almost every question about the owner's own material, and always before making claims about their files or memories. The model is told to run it alongside `web_search` in the same step.
 
@@ -94,6 +94,7 @@ Other errors are named after the domain failure in snake case (for example `file
 **Result.** A `<result_counts files memories summaries history_messages />` element, then one `<source>` per hit:
 
 - `<source kind="file" ref="file:10 /path" chunk="2" updated=".." page="12">` with up to 1,200 characters of the passage. `page="N"` (or `pages="N-M"`) appears for PDF, DOCX, and PPTX when the page is known.
+- A file shared with the owner adds `shared="read-only" owner="<owner's display name>" share="<shared file or folder name>"`, and its `ref` path is `/<shared name>/<path inside the share>`. It ranks in the same file results as the owner's own files (no separate slot); its data carries the share and a `viewer_url` into Shared with me. Cite it like any file and say whose it is. Only current versions of files a share still covers appear; memories, summaries, and conversations of other accounts never do.
 - `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`: one 256-character window of memory 7 (`chunk` is the window number, `memory_chars` the whole memory's length). Several windows of one memory may appear; open the whole memory with `read_memory`.
 - `<source kind="summary" id chunk summary_chars start end view="compressed" memory_count>`: one 256-character window of a summary, a compressed view, never the original (`summary_chars` is the whole summary's length). Open the whole summary with `read_summary`.
 - `<history_message id="123" chunk score role speaker>`: a raw 256-character window of a past conversation message; open the full message with `history_message`.
@@ -207,7 +208,7 @@ The tool data also carries `chunk_span`, the range of the chunk (or page's first
 
 **Result: SVG.** `read_image: true` on a `.svg` returns the same verbatim text and attaches the drawing rendered by `resvg` in a sandboxed child process (long side at most 1,568 px, on white), with a `<render_note>`. The note says whether it rendered (`ok`), or `parse_error` (with the XML line and column), `render_error`, `timeout`, `too_large_input` (source over 2 MiB), or `busy` (the one renderer slot was occupied for more than 15 seconds); what was skipped (external resources), text elements (rendered with bundled fonts), unsupported elements, and whether the drawing is blank. resvg may differ slightly from a browser (no CSS animation, some filters); the text is the source for edits. Successful renders are cached for one hour (a saving of render time only; every attached picture still adds to the context). Reading the picture again after an edit is the agent's choice, never automatic.
 
-**Errors.** The conflict codes above; `file_record_not_found_error` (unknown, deleted, another account's, or a shared-with-me file id); `file_version_replaced_error` is not raised for reads (an id always reads its own version); a reserved id whose write failed gives `reserved_file_write_failed_error` with the reason.
+**Errors.** The conflict codes above; `file_record_not_found_error` (unknown, deleted, another account's file, or a file no longer shared with the owner); `file_version_replaced_error` is not raised for reads (an id always reads its own version); a reserved id whose write failed gives `reserved_file_write_failed_error` with the reason.
 
 **Approval.** No.
 

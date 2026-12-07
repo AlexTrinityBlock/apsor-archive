@@ -79,7 +79,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### `search_knowledge`
 
-**用途。** 對擁有者的檔案庫做向量優先的混合式搜尋（先依語意取出最接近的段落，再以記憶體內的關鍵字評分重新排序）：檔案、記憶、定期摘要，以及過去的對話視窗。
+**用途。** 對擁有者的檔案庫做向量優先的混合式搜尋（先依語意取出最接近的段落，再以記憶體內的關鍵字評分重新排序）：檔案、記憶、定期摘要，以及過去的對話視窗。其他帳號與擁有者共用（唯讀）的檔案，會與擁有者自己的檔案一起被搜尋。
 
 **何時使用。** 幾乎所有關於擁有者自己資料的問題，且在對擁有者的檔案或記憶下任何斷言之前一定要用。模型被告知要在同一步中與 `web_search` 並行執行。
 
@@ -93,6 +93,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 **結果。** 一個 `<result_counts files memories summaries history_messages />` 元素，接著每個命中一個 `<source>`：
 
 - `<source kind="file" ref="file:10 /path" chunk="2" updated=".." page="12">`，含最多 1,200 個字元的段落。對 PDF、DOCX、PPTX，在頁碼已知時會出現 `page="N"`（或 `pages="N-M"`）。
+- 與擁有者共用的檔案會加上 `shared="read-only" owner="<owner's display name>" share="<shared file or folder name>"`，其 `ref` 路徑為 `/<shared name>/<path inside the share>`。它與擁有者自己的檔案在同一份檔案結果中排名（沒有另外的名額）；其資料帶有該共用，以及一個通往「與我共用」的 `viewer_url`。引用方式與任何檔案相同，並說明它屬於誰。只會出現共用仍涵蓋之檔案的目前版本；其他帳號的記憶、摘要與對話永遠不會出現。
 - `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`：記憶 7 的一個 256 字元視窗（`chunk` 是視窗編號，`memory_chars` 是整則記憶的長度）。同一則記憶的多個視窗可能同時出現；以 `read_memory` 開啟整則記憶。
 - `<source kind="summary" id chunk summary_chars start end view="compressed" memory_count>`：摘要的一個 256 字元視窗；摘要是壓縮檢視，絕不是原文（`summary_chars` 是整份摘要的長度）。以 `read_summary` 開啟整份摘要。
 - `<history_message id="123" chunk score role speaker>`：過去對話訊息的一個 256 字元原始視窗；用 `history_message` 開啟完整訊息。
@@ -206,7 +207,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 **結果：SVG。** 對 `.svg` 使用 `read_image: true` 會回傳相同的逐字文字，並附上由沙箱子行程中的 `resvg` 渲染的圖（長邊最多 1,568 px，白底），及一個 `<render_note>`。該說明會指出是否渲染成功（`ok`），或 `parse_error`（含 XML 行與列）、`render_error`、`timeout`、`too_large_input`（來源超過 2 MiB）、`busy`（唯一的渲染器名額被佔用超過 15 秒）；被略過的內容（外部資源）、文字元素（以內建字型渲染）、不支援的元素，以及圖是否為空白。resvg 可能與瀏覽器略有差異（沒有 CSS 動畫、部分濾鏡）；文字才是編輯的來源。成功的渲染會快取一小時（只節省渲染時間；每張附上的圖仍會增加上下文）。編輯後是否再次查看圖片由 agent 決定，絕不自動進行。
 
-**錯誤。** 上列的衝突代碼；`file_record_not_found_error`（未知、已刪除、其他帳號的，或與我共享的檔案 id）；讀取不會拋出 `file_version_replaced_error`（id 永遠讀取它自己的版本）；寫入失敗的保留 id 會回傳 `reserved_file_write_failed_error` 並附原因。
+**錯誤。** 上列的衝突代碼；`file_record_not_found_error`（未知、已刪除、其他帳號的檔案，或不再與擁有者共用的檔案）；讀取不會拋出 `file_version_replaced_error`（id 永遠讀取它自己的版本）；寫入失敗的保留 id 會回傳 `reserved_file_write_failed_error` 並附原因。
 
 **核准。** 否。
 

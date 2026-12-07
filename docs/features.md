@@ -327,8 +327,10 @@ every later provider request re-renders the same rendition from the same
 immutable file version, so the replayed context is byte-identical and the
 prompt cache survives. If the file can no longer be read, or the account
 switches to a model that cannot see images, only the image part becomes a fixed
-text note. Shared-with-me files are never visible to the agent: `read_file`
-reads through the owner's row-level-security session. Images count toward the
+text note. Files shared with the person appear in `search_knowledge`
+results, marked as shared with the owner's name, and `read_file` reads their
+indexed text through the shared-with-me service; their pictures are never
+attached. Images count toward the
 context estimate by pixel area (about one token per 750 pixels).
 The seeded Instructions (`archive-agent-v29`, new conversations
 only) also tell the model not to answer from the first hit: it reads the
@@ -613,10 +615,15 @@ in the same place on both tabs. Because shared items are read-only, those
 controls are disabled on Shared with me rather than removed, so switching tabs
 never moves the page.
 
-Shared items are for browsing and downloading only. They never appear in the
-recipient's search, timeline, dashboard counts, related memories, or the
-agent's retrieval and AI answers; only a copy pasted into the recipient's own
-archive is indexed there.
+Shared files are also **searchable** by the recipient. Search and the
+agent's `search_knowledge` rank the current text of every file a share covers
+together with the recipient's own files; such a hit carries a **Shared** badge
+and "Shared by <owner> · read-only", shows the path inside the share, and
+opens Shared with me at the file's folder. Revoking a share removes its files
+from search at once. Shared items never appear in the recipient's timeline,
+dashboard counts, or related memories, and nothing else of the owner's
+(memories, summaries, conversations, other files) is ever searchable; a copy
+pasted into the recipient's own archive is indexed there as their own.
 
 | Method | Path | Purpose |
 |---|---|---|

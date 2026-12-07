@@ -79,7 +79,7 @@
 
 ### `search_knowledge`
 
-**用途。** 对所有者的档案馆做向量优先的混合式搜索（先按语义取出最接近的段落，再以内存中的关键词评分重新排序）：文件、记忆、定期摘要，以及过去的对话窗口。
+**用途。** 对所有者的档案馆做向量优先的混合式搜索（先按语义取出最接近的段落，再以内存中的关键词评分重新排序）：文件、记忆、定期摘要，以及过去的对话窗口。其他账号与所有者共享（只读）的文件，会与所有者自己的文件一起被搜索。
 
 **何时使用。** 几乎所有关于所有者自己资料的问题，且在对所有者的文件或记忆下任何断言之前一定要用。模型被告知要在同一步中与 `web_search` 并行执行。
 
@@ -93,6 +93,7 @@
 **结果。** 一个 `<result_counts files memories summaries history_messages />` 元素，接着每个命中一个 `<source>`：
 
 - `<source kind="file" ref="file:10 /path" chunk="2" updated=".." page="12">`，含最多 1,200 个字符的段落。对 PDF、DOCX、PPTX，在页码已知时会出现 `page="N"`（或 `pages="N-M"`）。
+- 与所有者共享的文件会加上 `shared="read-only" owner="<owner's display name>" share="<shared file or folder name>"`，其 `ref` 路径为 `/<shared name>/<path inside the share>`。它与所有者自己的文件在同一份文件结果中排名（没有单独的名额）；其数据带有该共享，以及一个通往“与我共享”的 `viewer_url`。引用方式与任何文件相同，并说明它属于谁。只会出现共享仍覆盖之文件的当前版本；其他账号的记忆、摘要与对话永远不会出现。
 - `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`：记忆 7 的一个 256 字符窗口（`chunk` 是窗口编号，`memory_chars` 是整条记忆的长度）。同一条记忆的多个窗口可能同时出现；用 `read_memory` 打开整条记忆。
 - `<source kind="summary" id chunk summary_chars start end view="compressed" memory_count>`：摘要的一个 256 字符窗口；摘要是压缩视图，绝不是原文（`summary_chars` 是整份摘要的长度）。用 `read_summary` 打开整份摘要。
 - `<history_message id="123" chunk score role speaker>`：过去对话消息的一个 256 字符原始窗口；用 `history_message` 打开完整消息。
@@ -206,7 +207,7 @@
 
 **结果：SVG。** 对 `.svg` 使用 `read_image: true` 会返回相同的逐字文本，并附上由沙箱子进程中的 `resvg` 渲染的图（长边最多 1,568 px，白底），及一个 `<render_note>`。该说明会指出是否渲染成功（`ok`），或 `parse_error`（含 XML 行与列）、`render_error`、`timeout`、`too_large_input`（来源超过 2 MiB）、`busy`（唯一的渲染器名额被占用超过 15 秒）；被跳过的内容（外部资源）、文本元素（以内置字体渲染）、不支持的元素，以及图是否为空白。resvg 可能与浏览器略有差异（没有 CSS 动画、部分滤镜）；文本才是编辑的来源。成功的渲染会缓存一小时（只节省渲染时间；每张附上的图仍会增加上下文）。编辑后是否再次查看图片由代理决定，绝不自动进行。
 
-**错误。** 上列的冲突代码；`file_record_not_found_error`（未知、已删除、其他账号的，或与我共享的文件 id）；读取不会抛出 `file_version_replaced_error`（id 永远读取它自己的版本）；写入失败的保留 id 会返回 `reserved_file_write_failed_error` 并附原因。
+**错误。** 上列的冲突代码；`file_record_not_found_error`（未知、已删除、其他账号的文件，或不再与所有者共享的文件）；读取不会抛出 `file_version_replaced_error`（id 永远读取它自己的版本）；写入失败的保留 id 会返回 `reserved_file_write_failed_error` 并附原因。
 
 **批准。** 否。
 

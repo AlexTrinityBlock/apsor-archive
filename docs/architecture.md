@@ -183,7 +183,8 @@ account's rows to another.
   is not protection against a malicious root.
 - **The narrow, documented exceptions.** Read-only sharing of one file or folder
   subtree with named accounts (`file_share`, read only inside the
-  shared-with-me service); the librarians' global story memories (read by every
+  shared-with-me service, which also lets the recipient search the current
+  chunks of shared files); the librarians' global story memories (read by every
   signed-in account, written only by root); per-account MCP servers with
   encrypted static headers; companion administration (root sees companion
   tables, with an access log, never archive tables); and storage cleanup (root

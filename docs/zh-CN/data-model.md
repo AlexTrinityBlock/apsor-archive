@@ -112,7 +112,7 @@
 
 ### 只读文件共享（`file_share` 与接收者范围）
 
-所有者可以把单个文件或单个文件夹子树以只读方式共享给指定账号。这项授权就是一条 `file_share` 数据行。接收者只能通过“与我共享”服务读取被共享的数据行，该服务会在自己的语句期间设置事务设置 `app.share_scope = 'recipient'`（`session.py` 中的 `share_recipient_scope`）。只有此时，两条仅限 `SELECT` 的策略才会生效：`file` 上的 `file_share_read` 与 `folder` 上的 `folder_share_read`。其他数据表都没有共享策略，所以搜索、时间线、代理、片段、嵌入、记忆与对话都不会暴露其他账号的数据行。`file_share` 本身有所有者策略，并加上 `file_share_recipient_read`，让接收者看得到发给自己的授权。
+所有者可以把单个文件或单个文件夹子树以只读方式共享给指定账号。这项授权就是一条 `file_share` 数据行。接收者只能通过“与我共享”服务读取被共享的数据行，该服务会在自己的语句期间设置事务设置 `app.share_scope = 'recipient'`（`session.py` 中的 `share_recipient_scope`）。只有此时，三条仅限 `SELECT` 的策略才会生效：`file` 上的 `file_share_read`、`folder` 上的 `folder_share_read`，以及 `chunk` 上的 `chunk_share_read`。最后一条（所有者的决定，2026-12-07）让接收者可以搜索被共享的文件：它只放行一个当前、未删除、且有有效共享覆盖的文件的当前、非暂存 `source_kind = 'file'` 片段，并与 `file_share_read` 共用同一个谓词函数 `file_share_covers(owner, file_id, path)`。嵌入存放在 `chunk` 上，所以不涉及其他数据表。其他数据表都没有共享策略，所以时间线、记忆、摘要、对话历史与对话都不会暴露其他账号的数据行。`file_share` 本身有所有者策略，并加上 `file_share_recipient_read`，让接收者看得到发给自己的授权。
 
 ### 伙伴管理范围
 
@@ -245,7 +245,7 @@ agent_entry（对话历史）---+     无所有者数据行（user_id NULL）= �
 ### `chunk`
 
 - **用途：** 所有可搜索内容的单一多态数据表。来源细节留在来源自己的数据表，并以 `(source_kind, source_id)` 连接。
-- **访问：** 仅所有者；无所有者的 `story_memory` 数据行可由每个已登录账号读取，仅 root 可写。任何管理范围都不会开启片段。
+- **访问：** 仅所有者；无所有者的 `story_memory` 数据行可由每个已登录账号读取，仅 root 可写。任何管理范围都不会开启片段；在接收者共享范围下，`chunk_share_read` 让共享接收者读取（绝不写入）共享给他们的文件的当前文件片段。
 - **重要列：**
   - `source_kind`：`file`、`memory`、`summary`、`history`（过去的对话消息；`source_id` 是不可变的 `agent_entry` id，内容是一个 256 字符窗口）、`agent_memory`、`story_memory` 或 `life_story`（已发布人生故事的窗口，由 worker 在所有者的会话中写入）。档案馆搜索会列出自己的类型并过滤所有者，所以代理自己的数据池不会泄漏到档案馆结果中。
   - `chunk_index`（至少 1）、`content`（绝不改写）、`context`（仅限文件片段：模型撰写的简短说明，把这个片段放进其文档语境；嵌入与索引词项由 context 加 content 构建）、`char_count`、`token_count`（索引词项数；不再是 BM25 统计值，因为 BM25 是在内存中对向量候选片段计算）。

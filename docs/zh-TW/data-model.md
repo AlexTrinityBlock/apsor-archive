@@ -112,7 +112,7 @@
 
 ### 唯讀檔案分享（`file_share` 與收件者範圍）
 
-擁有者可以把單一檔案或單一資料夾子樹以唯讀方式分享給指定帳號。這項授權就是一筆 `file_share` 資料列。收件者只能透過「與我分享」服務讀取被分享的資料列，該服務會在自己的陳述式期間設定交易設定 `app.share_scope = 'recipient'`（`session.py` 中的 `share_recipient_scope`）。只有此時，兩條僅限 `SELECT` 的政策才會生效：`file` 上的 `file_share_read` 與 `folder` 上的 `folder_share_read`。其他資料表都沒有分享政策，所以搜尋、時間軸、代理人、片段、嵌入、記憶與對話都不會暴露其他帳號的資料列。`file_share` 本身有擁有者政策，並加上 `file_share_recipient_read`，讓收件者看得到寄給自己的授權。
+擁有者可以把單一檔案或單一資料夾子樹以唯讀方式分享給指定帳號。這項授權就是一筆 `file_share` 資料列。收件者只能透過「與我分享」服務讀取被分享的資料列，該服務會在自己的陳述式期間設定交易設定 `app.share_scope = 'recipient'`（`session.py` 中的 `share_recipient_scope`）。只有此時，三條僅限 `SELECT` 的政策才會生效：`file` 上的 `file_share_read`、`folder` 上的 `folder_share_read`，以及 `chunk` 上的 `chunk_share_read`。最後一條（擁有者的決定，2026-12-07）讓收件者可以搜尋被分享的檔案：它只放行一個目前、未刪除、且有有效分享涵蓋的檔案的目前、非暫存 `source_kind = 'file'` 片段，並與 `file_share_read` 共用同一個述詞函式 `file_share_covers(owner, file_id, path)`。嵌入存放在 `chunk` 上，所以不牽涉其他資料表。其他資料表都沒有分享政策，所以時間軸、記憶、摘要、對話歷史與對話都不會暴露其他帳號的資料列。`file_share` 本身有擁有者政策，並加上 `file_share_recipient_read`，讓收件者看得到寄給自己的授權。
 
 ### 夥伴管理範圍
 
@@ -245,7 +245,7 @@ agent_entry（對話歷史）---+     無擁有者資料列（user_id NULL）= �
 ### `chunk`
 
 - **用途：** 所有可搜尋內容的單一多型資料表。來源細節留在來源自己的資料表，並以 `(source_kind, source_id)` 連接。
-- **存取：** 僅擁有者；無擁有者的 `story_memory` 資料列可由每個已登入帳號讀取，僅 root 可寫。任何管理範圍都不會開啟片段。
+- **存取：** 僅擁有者；無擁有者的 `story_memory` 資料列可由每個已登入帳號讀取，僅 root 可寫。任何管理範圍都不會開啟片段；在收件者分享範圍下，`chunk_share_read` 讓分享收件者讀取（絕不寫入）分享給他們的檔案的目前檔案片段。
 - **重要欄位：**
   - `source_kind`：`file`、`memory`、`summary`、`history`（過去的對話訊息；`source_id` 是不可變的 `agent_entry` id，內容是一個 256 字元視窗）、`agent_memory`、`story_memory` 或 `life_story`（已發布人生故事的視窗，由 worker 在擁有者的工作階段中寫入）。檔案庫搜尋會列出自己的類型並過濾擁有者，所以代理人自己的資料池不會洩漏到檔案庫結果中。
   - `chunk_index`（至少 1）、`content`（絕不改寫）、`context`（僅限檔案片段：模型撰寫的簡短說明，把這個片段放進其文件脈絡；嵌入與索引詞項由 context 加 content 建立）、`char_count`、`token_count`（索引詞項數；不再是 BM25 統計值，因為 BM25 是在記憶體中對向量候選片段計算）。

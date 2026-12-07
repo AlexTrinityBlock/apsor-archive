@@ -511,9 +511,14 @@ flowchart LR
    limits.
    Any file, memory, summary, or folder change bumps the version, and so does an
    embedding backfill that makes pending chunks searchable, so an old result can
-   never be served after a change. Namespace `search_v6`; the TTL is
+   never be served after a change. Namespace `search_v7`; the TTL is
    `cache_ttl_seconds` (default 120). A cached payload that no longer validates
-   counts as a miss.
+   counts as a miss. For the Search page and the agent the key also carries a
+   shared-file fingerprint: the ids of the shares addressed to the account
+   (of active owners), each sharing owner's index version, and the owner's
+   name. Revoking a share, re-sharing (a new id), or any change to the owner's
+   files or folders is a new key, so a cached shared hit never outlives its
+   share, and the key stays in the caller's own namespace.
 2. **Terms.** The query is normalized like indexed text and cut into unique CJK
    bigrams and Latin words.
 3. **Query vector.** The query is embedded once, for both lanes. If there is no
@@ -526,6 +531,21 @@ flowchart LR
    anywhere in retrieval: each pool ranks, then takes the top. A weak vector match that contains the query words
    can still be rescued by BM25. Pending chunks (`embedding IS NULL`) are not in
    the scan. Details below.
+
+   **Shared files.** On the Search page and in the agent's `search_knowledge`,
+   files other accounts shared with this one, read-only, join the file pool.
+   A second exact scan, run in its own statement under the recipient share
+   scope (see [Security](security.md)), takes the top `search_candidate_limit`
+   current chunks of the files an active share covers: the shared file itself
+   or the files in a shared folder subtree, current versions only and never
+   one in the owner's paper basket. The file pool then keeps the top
+   `search_candidate_limit` of the own and shared candidates together by the
+   same dot product, which is exactly the top of one scan over every file
+   chunk the account may see. There is no separate pool, slot, or quota for
+   shared files: BM25, RRF, and the file count rank them like the account's
+   own. A shared chunk is read as text only: its contextual-retrieval
+   `context` never leaves the database for the recipient, so BM25 scores its
+   `content` alone. Memories, summaries, and history are never shared.
 5. **In-memory BM25.** Only the candidates are scored lexically, on the text of
    `context + content` for file chunks and `content` for the others. The
    statistics come from the candidate set itself: the number of documents `N`,
@@ -558,7 +578,11 @@ flowchart LR
    does in the file pool. A summary hit is a window the same way, with its
    `memory_summary_id`, `chunk`, `chunk_id`, and `summary_chars`; the agent
    opens the whole summary with `read_summary`, and the search page's summary
-   card loads it when expanded. Each result's `matched_by` is
+   card loads it when expanded. A shared file hit carries `shared`: the
+   share id and kind, the shared item's name, the path inside the share, and
+   the owner (id, username, display name); its `raw_file_path` is
+   `/<shared name>/<path inside the share>`, never the owner's own path.
+   Each result's `matched_by` is
    `["vector"]` when only the meaning recall found it and `["text", "vector"]`
    when the keywords matched too. The search statistics report
    `vector_candidates` (the candidates recalled) and `text_candidates` (the
@@ -670,8 +694,10 @@ row-level security) and by visibility:
   asks for superseded versions (`include_history` / the agent's
   `include_superseded`); even then, staged rows stay hidden.
 - **Other accounts**: one account's chunks and vectors are never in
-  another account's query. The documented read-only file sharing does not extend
-  to retrieval tables, so shared files are not searchable by recipients.
+  another account's own query. The one exception is read-only file sharing: the
+  separate shared-file recall reads, under the recipient share scope, only the
+  current chunks of files a share covers (see step 4); no other kind of another
+  account's chunks is ever searchable.
 - **Agent and story memories**: archive search lists only `file`, `memory`, and
   `summary` kinds, so `agent_memory` and `story_memory` chunks never appear
   there; the agent reads them through its own `scope = "self"` lookups, filtered

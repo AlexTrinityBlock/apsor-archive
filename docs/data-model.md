@@ -215,10 +215,16 @@ An owner may share one file or one folder subtree, read-only, with a named
 account. The grant is a `file_share` row. A recipient reads the shared rows only
 through the shared-with-me service, which sets the transaction setting
 `app.share_scope = 'recipient'` for its own statements
-(`share_recipient_scope` in `session.py`). Only then do two `SELECT`-only
-policies apply: `file_share_read` on `file` and `folder_share_read` on `folder`.
-No other table has a share policy, so search, the timeline, the agent, chunks,
-embeddings, memories, and conversations never expose another account's rows.
+(`share_recipient_scope` in `session.py`). Only then do three `SELECT`-only
+policies apply: `file_share_read` on `file`, `folder_share_read` on `folder`,
+and `chunk_share_read` on `chunk`. The last one (owner decision, 2026-12-07)
+makes shared files searchable by their recipient: it admits only current,
+non-staged `source_kind = 'file'` chunks of a current, non-deleted file that an
+active share covers, and it and `file_share_read` share the one predicate
+function `file_share_covers(owner, file_id, path)`. Embeddings live on `chunk`,
+so no other table is involved. No other table has a share policy, so the
+timeline, memories, summaries, conversation history, and conversations never
+expose another account's rows.
 `file_share` itself has an owner policy plus `file_share_recipient_read` so a
 recipient can see the grants addressed to them.
 
@@ -463,7 +469,9 @@ agent_entry (history) ----+     ownerless rows (user_id NULL) = story memories
   details stay in the source's own table and are joined by
   `(source_kind, source_id)`.
 - **Access:** owner only; ownerless `story_memory` rows are readable by every
-  signed-in account and writable only by root. No admin scope opens a chunk.
+  signed-in account and writable only by root. No admin scope opens a chunk;
+  under the recipient share scope, `chunk_share_read` lets a share recipient
+  read (never write) the current file chunks of files shared with them.
 - **Important columns:**
   - `source_kind`: `file`, `memory`, `summary`, `history` (a past conversation
     message; `source_id` is the immutable `agent_entry` id and the content is one
