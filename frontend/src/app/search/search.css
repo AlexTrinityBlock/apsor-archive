@@ -528,6 +528,30 @@ a.search-result__path:hover {
   white-space: pre-wrap;
 }
 
+/* The whole-summary status stays mounted as a live region; idle, it takes no room. */
+.search-result__load:empty {
+  margin-top: -9px;
+}
+
+.search-result__load-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--mono-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.search-result__load-row--error {
+  color: var(--mono-l2);
+}
+
+.search-result__load-icon {
+  flex-shrink: 0;
+  color: var(--accent-seal);
+}
+
 .search-result__themes {
   display: flex;
   flex-wrap: wrap;

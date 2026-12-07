@@ -1,9 +1,10 @@
 // @ts-expect-error -- `bun:test` is provided by the Bun runtime; the frontend tsconfig does not load @types/bun.
 import { describe, expect, test } from "bun:test";
-import { createElement } from "react";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
+import { ApiError } from "../../../apis/fetch-client";
 import { getGetSummaryQueryKey } from "../../generated-apis-types/memories/memories";
 import type {
   SummarySchema,
@@ -11,7 +12,14 @@ import type {
 } from "../../generated-apis-types/schemas";
 import { I18nProvider } from "../../i18n";
 import { SummaryResultCard } from "./SearchResultCard";
-import { summaryCardText, summaryQueryOptions } from "./summary-card";
+import { SummaryLoadStatus } from "./SummaryLoadStatus";
+import {
+  isSummaryGone,
+  summaryCardText,
+  summaryLoadState,
+  summaryQueryOptions,
+  type SummaryLoadState,
+} from "./summary-card";
 
 const WINDOW = "the heron ledger window";
 const WHOLE = `${WINDOW} and the rest of the compressed summary, read whole`;
@@ -32,6 +40,56 @@ const hit: SummarySearchResultSchema = {
   matched_by: ["vector"],
 };
 
+const wholeSummary = {
+  memory_summary_id: 7,
+  content: WHOLE,
+  period_start: hit.period_start,
+  period_end: hit.period_end,
+  memory_count: 4,
+  source_memory_ids: [1, 2, 3, 4],
+  themes: ["heron"],
+  generator: "extractive",
+} as SummarySchema;
+
+const gone = new ApiError(404, "summary_not_found", "Summary not found.", null);
+const offline = new ApiError(503, "http_error", "Service unavailable.", null);
+
+/**
+ * Renders inside the i18n provider with a fixed English browser locale. Bun's
+ * navigator reports no language, so pin one for locale detection while
+ * rendering and put the runtime's own back afterwards.
+ */
+function renderEnglish(node: ReactNode): string {
+  const original = (globalThis as { navigator?: unknown }).navigator;
+  const pin = (value: unknown) =>
+    Object.defineProperty(globalThis, "navigator", {
+      value,
+      configurable: true,
+      writable: true,
+    });
+  pin({ language: "en", languages: ["en"] });
+  try {
+    return renderToStaticMarkup(createElement(I18nProvider, null, node));
+  } finally {
+    pin(original);
+  }
+}
+
+function renderStatus(state: SummaryLoadState): string {
+  return renderEnglish(createElement(SummaryLoadStatus, { state, onRetry: () => undefined }));
+}
+
+/** Every element in a rendered tree, depth first. */
+function elements(node: ReactNode): ReactElement<{ children?: ReactNode }>[] {
+  if (Array.isArray(node)) {
+    return node.flatMap((child: ReactNode) => elements(child));
+  }
+  if (!isValidElement<{ children?: ReactNode }>(node)) {
+    return [];
+  }
+  return [node, ...elements(node.props.children)];
+}
+
 describe("summary card lazy expand", () => {
   test("the whole summary is fetched only while the card is expanded", () => {
     expect(summaryQueryOptions(false)).toEqual({ query: { enabled: false } });
@@ -49,46 +107,125 @@ describe("summary card lazy expand", () => {
   test("a collapsed card renders the window and the read-full control", () => {
     const queryClient = new QueryClient();
     // Even with the whole summary cached, a collapsed card shows only its window.
-    const whole: SummarySchema = {
-      memory_summary_id: 7,
-      content: WHOLE,
-      period_start: hit.period_start,
-      period_end: hit.period_end,
-      memory_count: 4,
-      source_memory_ids: [1, 2, 3, 4],
-      themes: ["heron"],
-      generator: "extractive",
-    } as SummarySchema;
-    queryClient.setQueryData(getGetSummaryQueryKey(7), whole);
-    // Bun's navigator reports no language, so pin one for locale detection
-    // while rendering and put the runtime's own back afterwards.
-    const original = (globalThis as { navigator?: unknown }).navigator;
-    const pin = (value: unknown) =>
-      Object.defineProperty(globalThis, "navigator", {
-        value,
-        configurable: true,
-        writable: true,
-      });
-    pin({ language: "en", languages: ["en"] });
-    let markup: string;
-    try {
-      markup = renderToStaticMarkup(
-        createElement(
-          I18nProvider,
-          null,
-          createElement(
-            QueryClientProvider,
-            { client: queryClient },
-            createElement(SummaryResultCard, { result: hit, query: "heron", rank: 1 }),
-          ),
-        ),
-      );
-    } finally {
-      pin(original);
-    }
+    queryClient.setQueryData(getGetSummaryQueryKey(7), wholeSummary);
+    const markup = renderEnglish(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(SummaryResultCard, { result: hit, query: "heron", rank: 1 }),
+      ),
+    );
     expect(markup).toContain("Window #2");
     expect(markup).toContain('aria-expanded="false"');
     expect(markup).toContain("Read full summary");
     expect(markup).not.toContain("read whole");
+    // The status region is mounted but silent while the card is collapsed.
+    expect(markup).toContain('<div class="search-result__load" aria-live="polite"></div>');
+  });
+});
+
+describe("summary card load state", () => {
+  const idle = { hasData: false, isFetching: false, error: null };
+
+  test("a collapsed card or a loaded summary says nothing", () => {
+    expect(summaryLoadState(false, idle)).toBe("idle");
+    expect(summaryLoadState(false, { ...idle, error: offline })).toBe("idle");
+    expect(summaryLoadState(true, { ...idle, hasData: true })).toBe("idle");
+    // A background refetch of a loaded summary does not flash the loader.
+    expect(summaryLoadState(true, { ...idle, hasData: true, isFetching: true })).toBe("idle");
+  });
+
+  test("an expanded card loads, and a retry after a failure loads again", () => {
+    expect(summaryLoadState(true, { ...idle, isFetching: true })).toBe("loading");
+    // Enabled but not yet started: still loading, never an empty success.
+    expect(summaryLoadState(true, idle)).toBe("loading");
+    expect(summaryLoadState(true, { ...idle, isFetching: true, error: offline })).toBe("loading");
+  });
+
+  test("only summary_not_found means the summary is gone", () => {
+    expect(isSummaryGone(gone)).toBe(true);
+    expect(isSummaryGone(new ApiError(404, "file_not_found", "", null))).toBe(false);
+    expect(isSummaryGone(new ApiError(403, "forbidden", "", null))).toBe(false);
+    expect(isSummaryGone(new Error("network"))).toBe(false);
+    expect(summaryLoadState(true, { ...idle, error: gone })).toBe("gone");
+    expect(summaryLoadState(true, { ...idle, error: offline })).toBe("error");
+    expect(summaryLoadState(true, { ...idle, error: new TypeError("Failed to fetch") })).toBe(
+      "error",
+    );
+  });
+
+  test("React Query's own states map to error, then success after a refetch", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const key = getGetSummaryQueryKey(7);
+    let fail = true;
+    const queryFn = () => (fail ? Promise.reject(offline) : Promise.resolve(wholeSummary));
+    const read = () => {
+      const state = queryClient.getQueryState(key);
+      return summaryLoadState(true, {
+        hasData: state?.data !== undefined,
+        isFetching: state?.fetchStatus === "fetching",
+        error: state?.error ?? null,
+      });
+    };
+
+    await queryClient.prefetchQuery({ queryKey: key, queryFn });
+    expect(read()).toBe("error");
+
+    fail = false;
+    await queryClient.refetchQueries({ queryKey: key });
+    expect(read()).toBe("idle");
+    const data = queryClient.getQueryData<SummarySchema>(key);
+    expect(summaryCardText(WINDOW, data?.content, true)).toEqual({ text: WHOLE, isWhole: true });
+  });
+});
+
+describe("summary card load status", () => {
+  test("loading shows a small loader in a polite live region and keeps quiet otherwise", () => {
+    const markup = renderStatus("loading");
+    expect(markup).toContain('aria-live="polite"');
+    expect(markup).toContain('class="loader"');
+    expect(markup).toContain("Loading the whole summary");
+    expect(markup).not.toContain("Retry");
+    expect(renderStatus("idle")).toBe(
+      '<div class="search-result__load" aria-live="polite"></div>',
+    );
+  });
+
+  test("an error says only the snippet is shown and offers Retry", () => {
+    const markup = renderStatus("error");
+    expect(markup).toContain('aria-live="polite"');
+    expect(markup).toContain("Could not load the whole summary");
+    expect(markup).toContain("Showing only the matched snippet.");
+    expect(markup).toContain(">Retry</button>");
+  });
+
+  test("a missing summary has its own message and no Retry", () => {
+    const markup = renderStatus("gone");
+    expect(markup).toContain("This summary no longer exists");
+    expect(markup).toContain("Showing only the matched snippet.");
+    expect(markup).not.toContain("Retry");
+  });
+
+  test("Retry calls the refetch it was given", () => {
+    let retries = 0;
+    let tree: ReactNode = null;
+    // Render the status as part of a probe so its hooks run inside React,
+    // then press the Retry button found in the returned tree.
+    function Probe() {
+      tree = SummaryLoadStatus({
+        state: "error",
+        onRetry: () => {
+          retries += 1;
+        },
+      });
+      return tree;
+    }
+    renderEnglish(createElement(Probe));
+    const buttons = elements(tree).filter(
+      (element) => typeof (element.props as { onClick?: unknown }).onClick === "function",
+    );
+    expect(buttons).toHaveLength(1);
+    (buttons[0].props as { onClick: () => void }).onClick();
+    expect(retries).toBe(1);
   });
 });

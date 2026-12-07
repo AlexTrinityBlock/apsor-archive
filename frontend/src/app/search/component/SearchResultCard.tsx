@@ -19,7 +19,8 @@ import { useI18n, type Translate } from "../../i18n";
 import {
   libraryMemoryUrl,
 } from "../../../lib/library-url";
-import { summaryCardText, summaryQueryOptions } from "./summary-card";
+import { summaryCardText, summaryLoadState, summaryQueryOptions } from "./summary-card";
+import { SummaryLoadStatus } from "./SummaryLoadStatus";
 
 const SNIPPET_LIMIT = 380;
 
@@ -289,6 +290,11 @@ export function SummaryResultCard({
   const contentId = useId();
   const whole = useGetSummary(result.memory_summary_id, summaryQueryOptions(expanded));
   const shown = summaryCardText(result.content, whole.data?.content, expanded);
+  const loadState = summaryLoadState(expanded, {
+    hasData: whole.data !== undefined,
+    isFetching: whole.isFetching,
+    error: whole.error,
+  });
   const body = shown.isWhole ? shown.text : snippetAround(shown.text, query, SNIPPET_LIMIT);
 
   return (
@@ -333,6 +339,8 @@ export function SummaryResultCard({
       >
         {highlightTerms(body, query)}
       </p>
+
+      <SummaryLoadStatus state={loadState} onRetry={() => void whole.refetch()} />
 
       {result.themes.length > 0 ? (
         <p
