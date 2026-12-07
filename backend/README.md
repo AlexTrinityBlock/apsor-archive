@@ -563,7 +563,7 @@ a mutable chat log:
   tool call: validated arguments, safe preview, and the loop snapshot used to
   resume the waiting run.
 - `agent_config` is the singleton runtime-limit row (`id=1`). It stores the
-  sixteen validated limits used by the loop, including the compaction threshold
+  fourteen validated limits used by the loop, including the compaction threshold
   (the one context limit) and the escalation switch. Endpoint and model identity are
   the per-account assignment columns on `app_user`; provider rows stay under
   `/api/v1/settings/providers`.
@@ -606,7 +606,7 @@ system-prompt routes additionally require the root role):
 | `POST` | `/api/v1/agent/approvals/{approval_id}/reject` | Append `memory_rejected`, resume without writing |
 | `GET` | `/api/v1/agent/tools` | Current tool catalog + versions |
 | `GET` | `/api/v1/agent/settings` | Effective runtime config + defaults + source |
-| `PUT` | `/api/v1/agent/settings` | Replace all sixteen runtime fields |
+| `PUT` | `/api/v1/agent/settings` | Replace all fourteen runtime fields |
 | `POST` | `/api/v1/agent/settings/reset` | Persist the built-in defaults |
 | `GET` | `/api/v1/agent/questions?limit=&offset=` | List saved questions newest first |
 | `POST` | `/api/v1/agent/questions` | Save a question (`201`); question only |
@@ -755,7 +755,7 @@ only that value. The read body is:
 
 `source` is `default` only when the service had to create or repair the row from
 the built-in defaults; a normal read of the stored row returns `database`.
-`PUT` requires all sixteen fields and uses `extra=forbid`, so it is a full
+`PUT` requires all fourteen fields and uses `extra=forbid`, so it is a full
 replacement rather than a patch; a removed field such as `context_window_tokens`
 is `400 invalid_request`.
 
@@ -771,8 +771,6 @@ is `400 invalid_request`.
 | `auto_compaction_enabled` | `true` | boolean |
 | `parallel_tools_enabled` | `true` | boolean |
 | `save_memory_requires_approval` | `true` | boolean; waits for user approval before `save_memory` writes |
-| `chat_attachment_staged_ttl_hours` | 1 | 1–168 |
-| `chat_attachment_cleanup_interval_seconds` | 900 | 60–86,400 |
 | `max_plot_points` | 10,000 | 100–50,000; `render_plot` data points |
 | `max_plot_bytes` | 600,000 | 10,000–2,000,000; `render_plot` serialized size |
 | `max_plot_nodes` | 100,000 | 1,000–500,000; `>= max_plot_points` |
@@ -889,7 +887,7 @@ each; the per-request cap shrinks from 300 to 60 characters until the list fits
 its share of the budget, and only then are middle requests folded into one
 counted `<omitted_requests count first_entry_id last_entry_id>` (the first and
 newest stay). `<last_user_input>` is the latest request copied verbatim (line
-breaks kept) with the names of attached chat images, clipped with
+breaks kept) with the names and file ids of the files sent with it, clipped with
 `[truncated]` only past its share. One budget sizes the whole entry:
 `compaction_last_user_percent` of `compaction_budget_chars` goes to the latest
 request (10,000 of 25,000 characters by default); of the remainder one third

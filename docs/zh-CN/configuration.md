@@ -742,14 +742,13 @@ Agent 记事的方式和你一样。它的记忆存放在同一张记忆表中�
 `/settings` 上的 **Agent 运行时** 面板（仅 root）编辑单例
 `agent_config` 行（`id=1`）。聊天端点和模型选择是每账户的分配（见
 **每个账户的模型分配**）；该行包含并行工具预算、部署默认的压缩阈值，以及
-压缩和升级控制。全部十六个运行时值都存储在 PostgreSQL 中，无需重启即可应用
-于新的运行，并由每个账户共享。账户自己的压缩阈值在设置后会覆盖部署默认值。两个聊天图像存活时间值也由后台清理循环
-从这一行读取；它们不是环境变量。
+压缩和升级控制。全部十四个运行时值都存储在 PostgreSQL 中，无需重启即可应用
+于新的运行，并由每个账户共享。账户自己的压缩阈值在设置后会覆盖部署默认值。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | `GET` | `/api/v1/agent/settings` | 有效配置、默认值、来源、`updated_at` |
-| `PUT` | `/api/v1/agent/settings` | 完整替换；全部十六个字段都是必填 |
+| `PUT` | `/api/v1/agent/settings` | 完整替换；全部十四个字段都是必填 |
 | `POST` | `/api/v1/agent/settings/reset` | 持久化并返回内置默认值 |
 
 生成的操作是 `getAgentSettings`、`updateAgentSettings` 和
@@ -773,8 +772,6 @@ Agent 记事的方式和你一样。它的记忆存放在同一张记忆表中�
 | `auto_compaction_enabled` | `true` | 布尔值 |
 | `parallel_tools_enabled` | `true` | 布尔值 |
 | `save_memory_requires_approval` | `true` | 布尔值；`save_memory` 需要人工审批 |
-| `chat_attachment_staged_ttl_hours` | 1 | 1–168；未发送上传的保留期限 |
-| `chat_attachment_cleanup_interval_seconds` | 900 | 60–86,400；清理扫描间隔 |
 | `max_plot_points` | 10,000 | 100–50,000；每张渲染图表的数据点数 |
 | `max_plot_bytes` | 600,000 | 10,000–2,000,000；序列化后的图表大小 |
 | `max_plot_nodes` | 100,000 | 1,000–500,000；每张图表的 JSON 节点数 |

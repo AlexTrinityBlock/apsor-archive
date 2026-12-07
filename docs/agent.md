@@ -38,7 +38,7 @@ The **plain assistant** is the default persona: precise and quiet. A **librarian
 | `agent_entry` | Immutable transcript rows. `model` is exactly what the provider sees; `data` is UI and telemetry that is never sent to the provider. Kinds: `pi.system`, `pi.user`, `pi.assistant`, `pi.tool-result`, `pi.page-context`, `pi.compaction`, `pi.full-summary`, `pi.reset`, `ui.notice`. |
 | `agent_run` | One execution of a turn. |
 | `agent_approval` | A pending human decision (see below). |
-| `agent_chat_attachment` | Temporary pasted images. |
+| `chat_upload_backfill` | Ledger of the one-time move of retired chat images into the archive. |
 | `agent_config` | The singleton row of root-editable runtime limits. |
 
 Corrections are always new rows (a boundary entry, an `edits` list, or a new `head_entry_id`); one transaction reserves one `agent_commit_seq` shared by everything written together. Details: `backend/app/module/agent/AGENTS.md`.

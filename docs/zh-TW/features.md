@@ -75,15 +75,17 @@ Apsor Archive 不是筆記清單。它是一個檢索介面，專為少量而刻
 - **問題的生命超越對話。** 可以在還沒有答案時先儲存問題，之後再提問，並把
   答案、引用、執行狀態與對話連結留在同一資料列上。編輯問題會清除過期
   答案，而不是在畫面上留下彼此不符的配對。
-- **對話圖片是暫時的。** 貼到對話輸入區的螢幕截圖會立即上傳（逐張顯示
-  位元組進度）到目前登入帳號的 `users/{user_id}/chat-temp/` 物件儲存區，
-  經縮小與重新編碼後，列在可移除的暫存圖片管理器中。在所有選取的圖片都
-  儲存完成前，無法送出。移除尚未送出的圖片或離開對話，會中止其上傳並立即
-  丟棄暫存資料列；分頁關閉後遺留的暫存圖片，會在資料庫設定的存活時間（預設
-  一小時）後過期。送出訊息時，會先把物件提升到 `users/{user_id}/chat-images/`
-  再認領資料列，因此已送出的圖片會一直保留，直到擁有者刪除。供應商收到的是
-  OpenAI 相容的 `image_url` 部分。刪除對話圖片會移除物件，並在對話記錄中
-  留下如實的佔位說明。對話圖片不是典藏檔案，也無法被搜尋。
+- **聊天上傳是典藏檔案。** 在對話輸入區加入的檔案（選取、拖放或貼上的
+  螢幕截圖；檔案庫接受的任何類型，每則訊息最多 8 個）會立即上傳（顯示位元組
+  進度並可取消）到帳號的**聊天上傳資料夾**（「聊天上傳」，首次建立時以讀者的
+  語言命名），並像其他上傳一樣匯入：儲存原始檔、可持久化的匯入工作、版本、
+  搜尋。這個資料夾以旗標標記，而不是以名稱，所以可以重新命名；若它被刪除，
+  下一次聊天上傳會建立一個新的。已被使用的檔名會加上編號後綴。訊息以典藏 id
+  指名每個檔案；代理人對每個檔案看到一行
+  （`[file:123 name="screenshot.png" type="image/png" size=...]`），並自行以
+  `read_file` 分段讀取內容。支援視覺的模型也會直接看到內嵌的圖片（縮小到
+  2,048 px）。對話記錄把每個檔案連結到檔案庫；之後被刪除的檔案，對讀者與
+  代理人都會顯示為已不再可用。從輸入區移除一個檔案標籤絕不會刪除該檔案。
 - **圖片存在於檔案庫中。** 圖片是普通的檔案紀錄，帶有原始位元組、路徑與
   分塊。支援視覺的對話供應商會加上 OCR、GitHub-Flavored Markdown 表格與
   完整的視覺描述；OCR 文字保留原文語言，描述語言與影像／文件提示詞範本
@@ -585,12 +587,10 @@ coding-agent harness 的持久化逐字稿模型：對話是一份由不可變�
 - `agent_approval` —— 針對需要確認的工具呼叫，保存一筆可持久化的
   待處理／已核准／已拒絕／已過期的人工決定，包含經驗證的引數、安全預覽，
   以及用來恢復等待中執行的迴圈快照。
-- `agent_chat_attachment` —— 屬於單一帳號的對話圖片，包含物件儲存金鑰、
-  經清理的中介資料，以及指向送出它們的使用者項目的選用連結。尚未送出的圖片
-  位於 `users/{user_id}/chat-temp/`；送出時會提升到
-  `users/{user_id}/chat-images/`。資料列採用軟刪除。
+- `chat_upload_backfill` —— 僅限擁有者的帳本，記錄把已退役的暫存聊天圖片
+  一次性移入各擁有者聊天上傳資料夾的過程（舊附件 id 對應到新檔案 id）。
 - `agent_config` —— 單例執行階段設定（`id=1`），保存經驗證的權杖、步驟、
-  工具、頁面脈絡、壓縮與對話圖片存活時間限制。
+  工具、頁面脈絡與壓縮限制。
 
 使用者與助理項目也會以 `source_kind='history'` 複製到共用的扁平分塊索引中，
 每個 256 字元視窗一列。背景的歷史索引器會回填既有對話、略過只有工具呼叫而
@@ -662,11 +662,8 @@ HTTP 500。
 | `POST` | `/api/v1/agent/conversations/{conversation_id}/compact` | 附加手動壓縮邊界 |
 | `POST` | `/api/v1/agent/conversations/{conversation_id}/clear` | 附加重設邊界；對話記錄會保留 |
 | `POST` | `/api/v1/agent/conversations/{conversation_id}/fork` | 將包含截止點在內的項目複製到新討論串 |
-| `POST` | `/api/v1/agent/attachments` | 上傳一張暫存對話圖片（`multipart/form-data`，可選 `client_token`） |
-| `POST` | `/api/v1/agent/attachments/cancel` | 依 `client_token` 冪等地丟棄暫存上傳（`204`） |
-| `GET` | `/api/v1/agent/attachments?status=&limit=&offset=` | 列出帳號的暫存對話圖片 |
-| `GET` | `/api/v1/agent/attachments/{attachment_id}/content` | 串流一張仍有效的暫存圖片 |
-| `DELETE` | `/api/v1/agent/attachments/{attachment_id}` | 刪除物件並軟刪除其資料列（`204`） |
+| `POST` | `/api/v1/files/chat-uploads` | 上傳一個聊天檔案到聊天上傳資料夾（`multipart/form-data`：`file`，可選 `folder_name`）；`202`，附上預留的 `file_id` 與匯入的 `job_id` |
+| `GET` | `/api/v1/files/chat-uploads/folder` | 帳號的聊天上傳資料夾；第一次聊天上傳之前為 `null` |
 | `POST` | `/api/v1/agent/conversations/{conversation_id}/messages` | 附加使用者項目並執行迴圈 |
 | `POST` | `/api/v1/agent/conversations/{conversation_id}/retry` | 重試最近一次失敗／取消的執行 |
 | `GET` | `/api/v1/agent/conversations/{conversation_id}/approvals?status=` | 可持久化的核准，最舊優先（預設 `pending`） |
@@ -681,9 +678,11 @@ HTTP 500。
 | `POST` | `/api/v1/agent/settings/system-prompt/reset` | 以四個初始預設區段取代每個區段 |
 
 `POST /api/v1/agent/conversations/{conversation_id}/messages` 接受
-`{content, attachment_ids?, request_id?, page_context?, client_timezone?,
+`{content, file_ids?, request_id?, page_context?, client_timezone?,
 client_utc_offset_minutes?}`，而 `.../retry` 接受 `{request_id?}`。最多可以
-附上四張已暫存的對話圖片；有圖片時文字可以留空。兩者預設都會串流
+送出帳號自己的八個檔案（通常是聊天上傳；仍在建立索引的檔案也算）；有檔案時
+文字可以留空。屬於其他帳號或未知的 id 會得到 `422 agent_chat_file_invalid`。
+兩者預設都會串流
 `text/event-stream`。用戶端時區會與伺服器呈現的 `<current_time>` 區塊一起
 儲存在每個使用者項目上；該區塊會恰好附加在訊息文字之後一次。排序後的系統
 提示詞區段會在建立對話時寫入，並凍結到該討論串中。四個預設值會以一般資料列
@@ -1067,7 +1066,7 @@ advisory lock 加上「每個路徑只有一個進行中工作」的規則，讓
   `truncated="true"`，並提示助理在截短後語意不清時，先從對話記錄讀取完整
   原文。既有的壓縮項目絕不改寫；新的預算只套用於之後的壓縮。
 - 仍在等待回答的訊息絕不會被摺入：邊界不包含它，而是在邊界之後接上它的
-  完整副本（每個字、對話圖片、時間與夥伴脈絡，並以 `carried_from_entry_id`
+  完整副本（每個字、它的檔案、時間與夥伴脈絡，並以 `carried_from_entry_id`
   指向原始訊息），再接上最新的頁面脈絡。助理回答的是這份副本；對話中只顯示
   一次該訊息。
 - 邊界之後，至少要新增觸發點四分之一的新脈絡，才會再次壓縮，因此接近觸發點的

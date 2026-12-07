@@ -42,9 +42,9 @@ Every adapter also implements chunked transfers, with types from
   A range outside the object raises `StorageRangeNotSatisfiableError` (S3
   `InvalidRange` / HTTP 416, or an out-of-bounds seek on disk) carrying the
   object size when the backend reported it.
-- `save`/`read` remain only for callers that need a whole buffer: the agent
-  turn, which sends attached chat images inline to the provider, and the
-  one-off storage migration scripts. `save` uses the streaming path internally,
+- `save`/`read` remain only for callers that need a whole buffer: the
+  one-time chat-upload backfill, which reads each retired chat image once, and
+  the one-off storage migration scripts. `save` uses the streaming path internally,
   so a large buffer is also uploaded in parts.
 
 Whole-file parsers never call `read`. `app/shared/spooled_file.py` provides

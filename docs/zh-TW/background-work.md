@@ -11,7 +11,7 @@
 - **RabbitMQ** 是選用的門鈴。工作一排入佇列就按鈴通知 worker，讓它不必等到下一次輪詢。門鈴壞了或根本沒有，worker 也只是每秒查一次資料庫。
 - **Valkey**（與 Redis 相容的記憶體儲存）是用完即丟的筆記本，存放快取與即時進度訊息。它被清空或連不上時什麼都不會遺失，只是在重新填滿之前稍微慢一點。
 
-除了匯入（ingestion），worker 還會執行幾個小型的內務迴圈（清理暫存的聊天圖片、為對話歷史建立索引、替舊檔案補縮圖、補上缺少的嵌入向量等等）。下面逐一說明，並解釋每個迴圈如何留在單一帳號的隱私邊界內，以及 worker 在中途被終止時會發生什麼事。
+除了匯入（ingestion），worker 還會執行幾個小型的內務迴圈（為對話歷史建立索引、替舊檔案補縮圖、補上缺少的嵌入向量等等）。下面逐一說明，並解釋每個迴圈如何留在單一帳號的隱私邊界內，以及 worker 在中途被終止時會發生什麼事。
 
 相關文件：[architecture](./architecture.md)、[configuration](./configuration.md)、[features](./features.md)、[security](./security.md)、[chunks and retrieval](./chunks-and-retrieval.md)、[storage](./storage.md)。
 
@@ -46,7 +46,7 @@
 
 `backend/app/bootstrap.py` 為兩個程序建立相同的資源（資料庫、快取、進度匯流排、儲存、密鑰加密器、AI 執行階段）。worker 再加上 `BackgroundServices`，也就是那組迴圈。
 
-**單一程序開發模式。** 設定 `APSOR_INGEST_WORKER_ENABLED=true`（預設 `false`）時，API 會在自己的程序內一併執行匯入迴圈、RabbitMQ 消費者、聊天圖片清理、歷史索引器與儲存空間清理 worker（`backend/app/main.py`）。縮圖、嵌入、人生故事、檔案索引重建、視窗重新索引、chunk 範圍與向量維護的迴圈只由專用 worker 啟動。兩種模式使用同一個 PostgreSQL 佇列與同一套租約，所以任何一方都能接手另一方留下的佇列。
+**單一程序開發模式。** 設定 `APSOR_INGEST_WORKER_ENABLED=true`（預設 `false`）時，API 會在自己的程序內一併執行匯入迴圈、RabbitMQ 消費者、聊天上傳回填、歷史索引器與儲存空間清理 worker（`backend/app/main.py`）。縮圖、嵌入、人生故事、檔案索引重建、視窗重新索引、chunk 範圍與向量維護的迴圈只由專用 worker 啟動。兩種模式使用同一個 PostgreSQL 佇列與同一套租約，所以任何一方都能接手另一方留下的佇列。
 
 `apsor-archive worker --once` 讓每個迴圈各跑一次（有 drain 的迴圈就排空）然後結束，用於測試與除錯。
 
@@ -133,7 +133,7 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 領取最舊的排隊工作：已
 | --- | --- | --- | --- |
 | 匯入 | `ingest-worker` | 持續執行；閒置時每 `poll_seconds`（1 秒）一次 | worker；API 開發模式 |
 | RabbitMQ 消費者 | `ingest-rabbitmq-consumer` | 事件驅動 | worker；API 開發模式 |
-| 聊天附件清理 | `chat-attachment-cleanup` | 900 秒，可設定 | worker；API 開發模式 |
+| 聊天上傳回填 | `chat-upload-backfill` | 啟動時執行；只在仍有列等待時每 300 秒重試，之後停止 | worker；API 開發模式 |
 | 對話歷史索引器 | `conversation-history-indexer` | 每批 100 筆連續處理；閒置時 30 秒 | worker；API 開發模式 |
 | 縮圖補齊 | `file-thumbnail-backfill` | 每批 50 個連續處理；閒置時 60 秒 | 僅 worker |
 | 嵌入補齊 | `embedding-backfill` | 每批 32 個連續處理；閒置或斷路器開啟時 30 秒 | 僅 worker |
@@ -154,9 +154,9 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 領取最舊的排隊工作：已
 
 見[第 7 節](#7-rabbitmq)。當機後，未確認的訊息會被重新投遞；無論如何，工作都會從資料庫重新讀取。
 
-### 4.3 聊天附件清理
+### 4.3 聊天上傳回填
 
-*做什麼。* 有人把圖片貼進聊天、卻沒有送出訊息時，圖片會留在暫存儲存區（`users/{user_id}/chat-temp/...`）。這個迴圈刪除超過 `chat_attachment_staged_ttl_hours`（預設 1 小時，存在 `agent_config`；已附在送出訊息上的圖片是持久的，不會被選中）的暫存圖片。*節奏。* 先立即執行，之後每 `chat_attachment_cleanup_interval_seconds`（預設 900）一次；兩個值每個週期都會重新讀取。*RLS。* 維護連線只回傳附件參照；每一列在其擁有者的連線內被領取並軟刪除，領取成功後才移除儲存的物件。*當機。* 不會遺失任何東西：過期的列下個週期自然會再被找到。
+*做什麼。* 較早的版本把貼上的聊天圖片放在暫存區（`agent_chat_attachment`）。遷移 `e3c9a7d1f5b8` 把每張仍有儲存的圖片複製到 `chat_upload_backfill` 帳本，並移除那張資料表；這個迴圈把每張圖片以一般檔案的形式移入其擁有者的聊天上傳資料夾。對每一列，它讀取舊物件（物件不存在時該列標為 `missing`，對話紀錄保留一則「已不再可用」的說明），透過一般的聊天上傳路徑上傳位元組（暫存原始檔、可持久化的匯入工作、預留的檔案 id），把對話紀錄中每個指名該圖片的項目改寫為指名該檔案，並把該列標為 `moved`，全部在同一個交易中完成。提交之後才刪除舊物件，並把該列標為 `done`。*節奏。* 啟動時執行一次；只在仍有列為 `pending` 或 `moved` 時每 300 秒重複，帳本處理完畢後即停止（全新安裝沒有任何事要做）。*RLS。* 維護連線只回傳列 id 與擁有者 id；每次讀取、上傳與改寫都在擁有者的連線內進行。*當機。* 冪等：提交前當機會讓該列維持 `pending`（最壞情況是儲存中多一份未被參照的副本）；提交後當機，該列為 `moved`，只會重做刪除。失敗五次的列會標為 `failed`，並留在帳本中作為紀錄。
 
 ### 4.4 對話歷史索引器
 
@@ -203,7 +203,7 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 領取最舊的排隊工作：已
 | `apsor-archive reindex-pages [--user ID] [--limit N] [--dry-run]` | 為每個 `file.page_index_version` 為 NULL 的現行 PDF、DOCX、PPTX 檔案排入一個 `reingest_mode = 'pages'` 的 `reingest` 工作，讓其 chunk 取得頁碼。擁有者 id 來自維護連線；候選與工作寫入發生在各擁有者的連線內。曾經有過頁碼重新索引工作（任何狀態）的檔案絕不會被排兩次。實際工作由 worker 在帳號一般的額度下完成。 |
 | `apsor-archive reset-root-password`、`init-root`、`show-initial-root-password` | 主機端的 root 帳號復原（`backend/app/root_cli.py`）。 |
 | `python -m script.backfill_thumbnails --dry-run` 或 `--apply [--user-id N] [--regenerate]` | 縮圖迴圈的一次性版本，用來立即完成工作，或在繪製器改版後重畫。輸出只有數量。 |
-| `script/migrate_storage_to_r2.py`、`migrate_storage_user_prefix.py`、`migrate_chat_attachments_durable.py` | 一次性的儲存遷移（`--dry-run` / `--apply`）：把原始檔搬到 R2、把金鑰搬到 `users/{user_id}/...` 之下，以及讓聊天附件成為持久內容。 |
+| `script/migrate_storage_to_r2.py`、`migrate_storage_user_prefix.py` | 一次性的儲存遷移（`--dry-run` / `--apply`）：把原始檔搬到 R2，以及把金鑰搬到 `users/{user_id}/...` 之下。 |
 | `script/export_openapi.py`、`script/ingest_wikipedia.py` | 開發工具：匯出 OpenAPI 文件；透過 API 載入維基百科範例文章。 |
 
 ## 6. Valkey

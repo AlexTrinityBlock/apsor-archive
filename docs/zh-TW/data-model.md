@@ -46,7 +46,7 @@
 | 4 | 記憶與摘要 | `memory`、`memory_summary` |
 | 5 | 匯入與維護工作 | `file_ingest_job`、`file_index_rebuild_job` |
 | 6 | 紙簍、分享與清理 | `trash_entry`、`file_share`、`storage_cleanup_run`、`storage_cleanup_notice`、`storage_cleanup_tombstone` |
-| 7 | 代理人對話 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`agent_chat_attachment`、`agent_web_source`、`saved_question` |
+| 7 | 代理人對話 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`chat_upload_backfill`、`agent_web_source`、`saved_question` |
 | 8 | 代理人工具與整合 | `mcp_server`、`mcp_server_tool`、`mcp_lan_host` |
 | 9 | 夥伴與圖書館員 | 19 張 `companion*` 資料表 |
 | 10 | 供應商與全域設定 | `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config`、`web_fetch_provider_config`、`provider_error_notice`、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section` |
@@ -217,8 +217,8 @@ folder（樹狀，parent_id）         file（每個版本一列）
 
 - **用途：** 明確的資料夾紀錄，讓空資料夾、資料夾身分與資料夾移動不必依賴檔案存在。檔案葉節點不存在這裡；它們的位置是 `file.raw_file_path`。
 - **存取：** 僅擁有者，另有給資料夾分享收件者的 `folder_share_read`。
-- **欄位：** `parent_id`、`path`、`name`、`depth`（至少 1）。
-- **不變式：** `(user_id, path)` 唯一。父連結是複合的 `(parent_id, user_id)`，刪除時連鎖刪除。
+- **欄位：** `parent_id`、`path`、`name`、`depth`（至少 1）、`system_role`（NULL，或代表帳號聊天上傳資料夾的 `chat_upload`）。
+- **不變式：** `(user_id, path)` 唯一。父連結是複合的 `(parent_id, user_id)`，刪除時連鎖刪除。每個帳號具有特定 `system_role` 的資料夾至多一個（部分唯一索引）；聊天上傳資料夾依此旗標尋找，絕不依其名稱。
 
 ### `file_thumbnail`
 
@@ -386,7 +386,6 @@ storage_cleanup_run（僅 root）--run_id--> storage_cleanup_notice, storage_cle
 agent_conversation 1 --- * agent_entry（不可變日誌）
         |  1 --- * agent_run  --user_entry_id--> agent_entry
         |  1 --- * agent_approval（待決定項，用來讓等待中的執行繼續）
-        |  1 --- * agent_chat_attachment（暫存圖片）
         |  1 --- * agent_web_source（被引用的網頁）
         *<-- saved_question.conversation_id
 ```
@@ -421,12 +420,14 @@ agent_conversation 1 --- * agent_entry（不可變日誌）
 - **欄位：** `conversation_id`、`run_id`、`tool_call_id`、`tool_name`、`status`（`pending`、`approved`、`rejected` 或 `expired`）、`arguments`（已驗證的 JSON）、`preview`（可安全顯示）、`resume_state`（繼續同一個執行所需的迴圈快照）、`resolved_by_entry_id`、`requested_at`、`resolved_at`。
 - **不變式：** 每個 `(run_id, tool_call_id)` 至多一筆待決核准。逐字紀錄維持僅附加：助理的工具呼叫已儲存，真正的工具結果只在核准被處理時才附加。
 
-### `agent_chat_attachment`
+### `chat_upload_backfill`
 
-- **用途：** 貼到聊天輸入框的暫存圖片。位元組存放在物件儲存的 `users/<user_id>/chat-temp/<32 個十六進位><副檔名>` 之下；資料列只保存中繼資料。
+- **用途：** 遷移 `e3c9a7d1f5b8` 的帳本，該遷移讓暫存聊天圖片（`agent_chat_attachment`）退役。每一列是一張當時仍有儲存的圖片；worker 的回填會把它以一般檔案的形式移入擁有者的聊天上傳資料夾，並保留該列作為附件 id 到檔案 id 的對應。
 - **存取：** 僅擁有者。
-- **欄位：** `conversation_id`、`entry_id`（圖片隨使用者條目送出時以原子方式設定）、`client_token`（瀏覽器產生的冪等鍵，每個帳號唯一）、`storage_key`（唯一）、`storage_backend`、`file_name`、`mime_type`（`image/png`、`image/jpeg`、`image/webp`）、`size_bytes`、`width`、`height`、`content_hash`、`deleted_at`（軟刪除，讓逐字紀錄保有穩定的參照，並能說明暫存圖片已不存在）。
-- **連結：** 複合鍵指向 `agent_conversation`（`CASCADE`）與 `agent_entry`（`SET NULL (entry_id)`）。worker 的清掃會移除過期的暫存圖片（`agent_config.chat_attachment_staged_ttl_hours`）。
+- **欄位：** `id`（舊的附件 id）、`conversation_id`、`entry_id`、舊的 `storage_key` 與 `storage_backend`、`file_name`、`mime_type`、`size_bytes`、`width`、`height`、`content_hash`、`created_at`、`status`（`pending`、`moved`、`done`、`missing`、`failed`）、`file_id`（新檔案）、`attempts`、`error_code`、`updated_at`。
+- **連結：** 複合鍵指向 `agent_conversation` 與 `agent_entry`（`SET NULL` 只作用於 id 欄位）。
+
+使用者條目在 `data.attachments` 中指名隨它送出的檔案：每個檔案一個 `{file_id, file_name, mime_type, size_bytes, image_ref?}`，其中 `image_ref` 描述模型看到的圖片縮放版本。無法移動的已退役圖片，其項目保留舊的 `{id, ...}` 形式。
 
 ### `agent_web_source`
 
@@ -650,7 +651,7 @@ provider_error_notice：營運中斷紀錄
 ### `agent_config`
 
 - **用途：** 代理人執行期限制的單例（`id = 1`）。它不含模型、上下文視窗或輸出上限；這些來自模型目錄或端點資料列。
-- **欄位：** `compaction_threshold_tokens`（1,000 到 1,000,000）、`compaction_trigger_percent`（50 到 95；達到門檻的這個比例時，會要求代理人撰寫自己的交接筆記）、`compaction_budget_chars`、`compaction_last_user_percent`、`compaction_display_summary_chars`、`max_parallel_tools`（1 到 24）、`max_page_context_chars`、`chat_attachment_staged_ttl_hours`、`chat_attachment_cleanup_interval_seconds`、繪圖限制（`max_plot_points`、`max_plot_bytes`、`max_plot_nodes`），以及開關 `model_escalation_enabled`、`auto_compaction_enabled`、`parallel_tools_enabled` 與 `save_memory_requires_approval`。
+- **欄位：** `compaction_threshold_tokens`（1,000 到 1,000,000）、`compaction_trigger_percent`（50 到 95；達到門檻的這個比例時，會要求代理人撰寫自己的交接筆記）、`compaction_budget_chars`、`compaction_last_user_percent`、`compaction_display_summary_chars`、`max_parallel_tools`（1 到 24）、`max_page_context_chars`、繪圖限制（`max_plot_points`、`max_plot_bytes`、`max_plot_nodes`），以及開關 `model_escalation_enabled`、`auto_compaction_enabled`、`parallel_tools_enabled` 與 `save_memory_requires_approval`。
 
 ### `ingest_config`
 

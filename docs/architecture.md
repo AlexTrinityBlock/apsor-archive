@@ -113,11 +113,11 @@ See [Storage](./storage.md), [Background work](./background-work.md), and
 |---|---|
 | `frontend/` SPA | The interface in English, Traditional and Simplified Chinese; server state through React Query and a committed Orval client generated from `frontend/openapi.json`. Compiled inside the Docker image. |
 | `api` (`backend/app/main.py`) | Authentication, accounts, the `/api/v1` routes, the SPA fallback (API routes win first), file and memory writes, search, the persistent agent, settings. |
-| `worker` (`apsor-archive worker`, `backend/app/worker.py`) | The default drain for durable ingestion jobs, plus the embedding, thumbnail, chunk-range, index-rebuild, window re-index, storage-cleanup, chat-attachment-cleanup, history-indexer, and companion life-story loops. `APSOR_INGEST_WORKER_ENABLED=true` runs the same loops inside the API for single-process development. |
+| `worker` (`apsor-archive worker`, `backend/app/worker.py`) | The default drain for durable ingestion jobs, plus the embedding, thumbnail, chunk-range, index-rebuild, window re-index, storage-cleanup, chat-upload backfill, history-indexer, and companion life-story loops. `APSOR_INGEST_WORKER_ENABLED=true` runs the same loops inside the API for single-process development. |
 | PostgreSQL | Every durable fact, row-level security, vectors, the job queue. |
 | Valkey | Caches, progress events, the SVG render cache. Disposable. |
 | RabbitMQ | Low-latency job wake-ups. Never a second ledger. |
-| Object storage | Original bytes and chat attachments. |
+| Object storage | Original bytes. |
 | Caddy + Cloudflare Tunnel | TLS-terminated entry without open ports; Caddy proxies to `api`. |
 
 Both processes build their shared resources (database, cache, progress bus,
@@ -342,7 +342,7 @@ the paper basket, purge, and cleanup, are in [Storage](./storage.md).
 
 Uploads and downloads stream original bytes in 1 MiB chunks instead of loading
 whole files into memory. `POST /files/async`, the deprecated synchronous `POST /files`,
-chat images, and companion frames read the request body chunk by chunk and
+chat uploads, and companion frames read the request body chunk by chunk and
 enforce their upload limit while streaming: an oversized upload is stopped at
 the first byte past the limit and returns the same `413` error as before. On local disk each write goes to a temporary
 file in the destination folder and is renamed into place only after the last
@@ -355,7 +355,7 @@ storage, and HTTP `Range` requests are served with the backend's own range
 reads (a seek on disk, a ranged `GET` on object storage); a range the store
 itself rejects (S3 `InvalidRange`) is answered with `416` and
 `Content-Range: bytes */size`, never as a storage outage. Folder copies,
-single-file copies, copying a shared item, and chat-image promotion stream from
+single-file copies, and copying a shared item stream from
 one stored object into another, hashing the bytes as they pass.
 
 Parsers that need random access to the whole file (PDF, DOCX, PPTX,
@@ -363,12 +363,12 @@ spreadsheets, thumbnails, and image decoding) never receive an in-memory
 original. The ingestion worker and the synchronous `POST /files` stream the
 original into a private temporary file and hand the parser its path, so memory
 holds one chunk plus what the parser decodes; the temporary file is deleted
-when extraction ends, whether it succeeds or fails. Chat images and companion
-frames are decoded from such a file too, so only the decoded image and its
+when extraction ends, whether it succeeds or fails. Images sent with a chat
+message and companion frames are decoded from such a file too, so only the decoded image and its
 small re-encoded output are in memory. Three inputs are still read whole
 because their consumer needs one buffer: a plain-text original (decoded as a
 single string, bounded by the upload limit), an image sent inline to a vision
-provider, and the chat images attached to an agent turn.
+provider, and the image rendition sent with a chat message.
 
 ## Read more
 
@@ -377,7 +377,7 @@ provider, and the chat images attached to an agent turn.
 | [Data model](./data-model.md) | Every table, grouped, with its access class (RLS, auth, global config, shared story rows, sharing). |
 | [Chunks and retrieval](./chunks-and-retrieval.md) | How text becomes chunks with character ranges and pages, contextual retrieval, embeddings, and vector-first search with in-memory BM25 and RRF. |
 | [Memory and context](./memory-and-context.md) | The unified memory table, summaries, the timeline, the agent transcript, append-only context, and compaction. |
-| [Storage](./storage.md) | Library paths versus storage keys, backends, versions, folders, the paper basket, purge, cleanup, sharing, and chat attachments. |
+| [Storage](./storage.md) | Library paths versus storage keys, backends, versions, folders, the paper basket, purge, cleanup, sharing, and chat uploads. |
 | [Agent](./agent.md) | The run loop, tool catalog, `file_id` addressing, approvals and librarian access, web and MCP. |
 | [Agent tools](./agent-tools.md) | The complete reference of every agent tool: parameters, results, error codes, approvals, and examples. |
 | [Background work](./background-work.md) | Ingestion jobs, the worker and every background loop, RabbitMQ, Valkey caches, and the SVG sandbox. |

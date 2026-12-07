@@ -76,15 +76,16 @@ Apsor Archive 不是一份笔记列表。它是一个为少量、有针对性的
 - **问题比对话更长久。** 可以在还没有答案时保存问题，稍后再提问，
   并把答案、引用、运行状态以及指向对话的链接保留在同一行。编辑问题
   会清除过期的答案，而不是在屏幕上留下一对不匹配的内容。
-- **聊天图像是临时的。** 粘贴到聊天输入框的截图会立即上传（逐张显示字节
-  进度）到当前登录账户的 `users/{user_id}/chat-temp/` 对象存储区，经缩小和
-  重新编码后，列在可移除的临时图像管理器中。在所有选中的图像都保存完成前，
-  无法发送。移除尚未发送的图像或离开聊天，会中止其上传并立即丢弃暂存行；
-  关闭标签页后遗留的暂存图像，会在数据库配置的存活时间（默认一小时）后过期。
-  发送消息时，会先把对象提升到 `users/{user_id}/chat-images/` 再认领该行，
-  因此已发送的图像会一直保留，直到所有者删除。提供商收到的是 OpenAI 兼容的
-  `image_url` 部分。删除聊天图像会移除对象，并在对话记录中留下如实的占位
-  说明。聊天图像不是档案文件，也无法被搜索。
+- **聊天上传是档案文件。** 在聊天输入框加入的文件（选取、拖放或粘贴的截图；
+  文件库接受的任何类型，每条消息最多 8 个）会立即上传（显示字节进度，可取消）
+  到账户的**聊天上传文件夹**（「聊天上传」，首次创建时以读者的语言命名），并像
+  其他上传一样被摄取：保存原件、持久摄取任务、版本、搜索。该文件夹以标记而非
+  名称识别，因此可以重命名；若被删除，下一次聊天上传会创建一个新的。名称已被
+  使用时会加上编号后缀。消息以档案 id 指名每个文件；代理会看到每个文件一行
+  （`[file:123 name="screenshot.png" type="image/png" size=...]`），并自行以
+  `read_file` 分段读取内容。支持视觉的模型还会以内联方式看到图像（缩小到
+  2,048 px）。对话记录把每个文件链接到文件库；之后被删除的文件，对读者与代理
+  都会显示为已不可用。从输入框移除文件标签绝不会删除文件。
 - **图像保存在文件库中。** 图像是一条普通的文件记录，带有原始字节、
   路径和分块。支持视觉的聊天提供商会补充 OCR、GitHub-Flavored Markdown
   表格和完整的视觉描述；OCR 文本保留原文语言，描述语言与图像／文档提示词
@@ -587,12 +588,10 @@ Pi coding-agent harness 的持久化对话记录模型：对话是一份由不�
 - `agent_approval` — 针对需要确认的工具调用的一个持久化待处理/
   已批准/已拒绝/已过期人工决定，包括经过校验的参数、安全预览，以及
   用于恢复等待运行的循环快照。
-- `agent_chat_attachment` — 属于单个账户的聊天图像，包含对象存储键、经过清理
-  的元数据，以及指向发送它们的用户条目的可选链接。尚未发送的图像位于
-  `users/{user_id}/chat-temp/`；发送时会提升到 `users/{user_id}/chat-images/`。
-  行采用软删除。
+- `chat_upload_backfill` — 仅限所有者的账本，记录把已退役的临时聊天图片
+  一次性移入各所有者聊天上传文件夹的过程（旧附件 id 对应新文件 id）。
 - `agent_config` — 单例运行时配置（`id=1`），保存经过校验的令牌、步骤、
-  工具、页面上下文、压缩和聊天图像存活时间限制。
+  工具、页面上下文和压缩限制。
 
 用户和 assistant 条目也会以 `source_kind='history'` 复制到共享的扁平分块索引
 中，每个 256 字符窗口一行。后台的历史索引器会回填现有对话、跳过只有工具调用
@@ -664,11 +663,8 @@ grep，也能按 id 读取，并标记为 `view="display_summary"`（若它就�
 | `POST` | `/api/v1/agent/conversations/{conversation_id}/compact` | 追加一个手动压缩边界 |
 | `POST` | `/api/v1/agent/conversations/{conversation_id}/clear` | 追加一个重置边界；对话记录会保留 |
 | `POST` | `/api/v1/agent/conversations/{conversation_id}/fork` | 把截至（含）截止点的条目复制到新线程 |
-| `POST` | `/api/v1/agent/attachments` | 上传一张临时聊天图像（`multipart/form-data`，可选 `client_token`） |
-| `POST` | `/api/v1/agent/attachments/cancel` | 按 `client_token` 幂等地丢弃暂存上传（`204`） |
-| `GET` | `/api/v1/agent/attachments?status=&limit=&offset=` | 列出账户的临时聊天图像 |
-| `GET` | `/api/v1/agent/attachments/{attachment_id}/content` | 流式传输一张仍有效的临时图像 |
-| `DELETE` | `/api/v1/agent/attachments/{attachment_id}` | 删除对象并软删除其行（`204`） |
+| `POST` | `/api/v1/files/chat-uploads` | 把一个聊天文件上传到聊天上传文件夹（`multipart/form-data`：`file`，可选 `folder_name`）；返回 `202`，附带预留的 `file_id` 与摄取 `job_id` |
+| `GET` | `/api/v1/files/chat-uploads/folder` | 账户的聊天上传文件夹；首次聊天上传之前为 `null` |
 | `POST` | `/api/v1/agent/conversations/{conversation_id}/messages` | 追加一个用户条目并运行循环 |
 | `POST` | `/api/v1/agent/conversations/{conversation_id}/retry` | 重试最近一次失败/取消的运行 |
 | `GET` | `/api/v1/agent/conversations/{conversation_id}/approvals?status=` | 持久化的审批，最早的优先（默认 `pending`） |
@@ -683,9 +679,10 @@ grep，也能按 id 读取，并标记为 `view="display_summary"`（若它就�
 | `POST` | `/api/v1/agent/settings/system-prompt/reset` | 用四个初始默认分区替换每个分区 |
 
 `POST /api/v1/agent/conversations/{conversation_id}/messages` 接受
-`{content, attachment_ids?, request_id?, page_context?, client_timezone?,
-client_utc_offset_minutes?}`，`.../retry` 接受 `{request_id?}`。最多可以附上
-四张已暂存的聊天图像；有图像时文本可以为空。两者默认都流式返回
+`{content, file_ids?, request_id?, page_context?, client_timezone?,
+client_utc_offset_minutes?}`，`.../retry` 接受 `{request_id?}`。最多可以发送
+八个账户自己的文件（通常是聊天上传；仍在建立索引的文件也算）；有文件时文本
+可以为空。其他账户的或未知的 id 会得到 `422 agent_chat_file_invalid`。两者默认都流式返回
 `text/event-stream`。客户端时区会与服务器渲染的 `<current_time>` 块一起存储在
 每个用户条目上；该块会恰好在消息文本之后追加一次。排序后的系统提示词分区会在
 创建对话时写入，并冻结到该线程中。四个默认值以普通行的形式初始写入；设置页面
@@ -1070,7 +1067,7 @@ advisory lock 加上“每个路径只有一个进行中任务”的规则，让
   `truncated="true"`，并提示助手在截短后语义不清时，先从对话记录读取完整
   原文。已有的压缩条目绝不改写；新的预算只适用于之后的压缩。
 - 仍在等待回答的消息绝不会被折入：边界不包含它，而是在边界之后接上它的
-  完整副本（每个字、对话图片、时间与伙伴上下文，并以 `carried_from_entry_id`
+  完整副本（每个字、它的文件、时间与伙伴上下文，并以 `carried_from_entry_id`
   指向原始消息），再接上最新的页面上下文。助手回答的是这份副本；对话中只显示
   一次该消息。
 - 边界之后，至少要新增触发点四分之一的新上下文，才会再次压缩，因此接近触发点的
