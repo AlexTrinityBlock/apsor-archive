@@ -13,9 +13,9 @@ such a hit by offset, chunk, page, or grep. Memories, summaries, history, and ch
 have no share policy.
 """
 
-import asyncio
+from typing import cast
 
-from app.module.knowledge.domain.file_text_domain import ChunkRow, build_file_text
+from app.module.knowledge.domain.file_text_domain import ChunkRow, FileText, build_file_text
 from app.module.knowledge.domain.path_domain import (
     InvalidPathValueError,
     extension,
@@ -391,11 +391,18 @@ class SharedWithMeService:
         if not rows:
             raise InvalidChunkWindowError("This shared file has no text.")
         display_path, origin = shared_origin(share, owners[share.user_id], file)
-        # Rebuilding a long file's text is CPU work: keep it off the event loop.
-        file_text = await asyncio.to_thread(
-            build_file_text,
-            [ChunkRow(row.chunk_index, row.content, row.page_start, row.page_end) for row in rows],
-            file.chunk_profile,
+        # Rebuilding a long file's text is CPU work: run it on the same bounded
+        # executor an owner's read uses.
+        file_text = cast(
+            FileText,
+            await self.file_service.cpu_runner(
+                build_file_text,
+                [
+                    ChunkRow(row.chunk_index, row.content, row.page_start, row.page_end)
+                    for row in rows
+                ],
+                file.chunk_profile,
+            ),
         )
         return SharedFileText(
             file_id=file.id,

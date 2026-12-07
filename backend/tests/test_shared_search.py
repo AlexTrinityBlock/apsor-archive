@@ -562,3 +562,41 @@ def test_tool_facade_reads_a_shared_file_like_the_agent(
     assert alice.client.delete(f"{SHARES}/{share_id}").status_code == 204
     gone = bob.client.get("/api/v1/tools/read_file", params={"file_id": shared["id"]})
     assert gone.status_code == 404
+
+
+@pytest.mark.parametrize("gone", ["old_version", "basket"])
+def test_shared_read_of_an_old_or_basketed_id_is_not_found(
+    user_client_factory: Callable[..., UserClient], gone: str
+) -> None:
+    """An id the share no longer covers reads exactly like an id that never existed."""
+    alice = user_client_factory("alice")
+    bob = user_client_factory("bob")
+    created = create_text(alice.client, "/Box/a.md", f"{MARKER} first heron note")
+    _share(alice, bob, folder_path="/Box")
+    file_id = int(created["id"])
+    assert _tool(bob, "read_file", {"file_id": file_id}).status == "ok"
+
+    if gone == "old_version":
+        updated = alice.client.put(
+            f"/api/v1/files/{file_id}/content",
+            json={"content": f"{MARKER} second osprey note", "expected_version": 1},
+        )
+        assert updated.status_code == 200, updated.text
+    else:
+        deleted = alice.client.post("/api/v1/files/batch-delete", json={"file_ids": [file_id]})
+        assert deleted.status_code == 200, deleted.text
+        assert deleted.json()["deleted_file_ids"] == [file_id]
+
+    nonexistent = 10**9
+    for arguments in ({}, {"offset": 0}, {"grep": "heron"}):
+        missing = _tool(bob, "read_file", {"file_id": nonexistent, **arguments})
+        read = _tool(bob, "read_file", {"file_id": file_id, **arguments})
+        assert missing.status == read.status == "error"
+        assert read.error_code == missing.error_code == "file_record_not_found_error"
+        assert "heron" not in read.content
+
+    for file in (nonexistent, file_id):
+        response = bob.client.get("/api/v1/tools/read_file", params={"file_id": file})
+        assert response.status_code == 404, response.text
+        assert response.json()["error"] == "file_not_found"
+        assert "heron" not in response.text
