@@ -290,11 +290,12 @@ export function SummaryResultCard({
   const contentId = useId();
   const whole = useGetSummary(result.memory_summary_id, summaryQueryOptions(expanded));
   const shown = summaryCardText(result.content, whole.data?.content, expanded);
-  const loadState = summaryLoadState(expanded, {
-    hasData: whole.data !== undefined,
-    isFetching: whole.isFetching,
-    error: whole.error,
-  });
+  const [retrying, setRetrying] = useState(false);
+  const loadState = summaryLoadState(expanded, whole, retrying);
+  const retry = () => {
+    setRetrying(true);
+    void whole.refetch().finally(() => setRetrying(false));
+  };
   const body = shown.isWhole ? shown.text : snippetAround(shown.text, query, SNIPPET_LIMIT);
 
   return (
@@ -340,7 +341,7 @@ export function SummaryResultCard({
         {highlightTerms(body, query)}
       </p>
 
-      <SummaryLoadStatus state={loadState} onRetry={() => void whole.refetch()} />
+      <SummaryLoadStatus state={loadState} onRetry={retry} />
 
       {result.themes.length > 0 ? (
         <p

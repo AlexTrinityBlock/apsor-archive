@@ -74,7 +74,6 @@ export const insights = {
       loadingFull: "正在載入完整摘要…",
       loadFailed: "無法載入完整摘要，目前僅顯示相符的片段。",
       summaryGone: "這份摘要已不存在，目前僅顯示相符的片段。",
-      retry: "重試",
       history: "歷史",
       historyMessage: "歷史訊息 #{id}",
       statusActive: "有效",

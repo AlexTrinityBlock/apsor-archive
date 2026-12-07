@@ -399,10 +399,12 @@
 }
 
 .search-result__body {
+  --result-gap: 9px;
+
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 9px;
+  gap: var(--result-gap);
   padding: 14px 18px 12px;
 }
 
@@ -530,7 +532,11 @@ a.search-result__path:hover {
 
 /* The whole-summary status stays mounted as a live region; idle, it takes no room. */
 .search-result__load:empty {
-  margin-top: -9px;
+  margin-top: calc(-1 * var(--result-gap));
+}
+
+.search-result__load-spinner {
+  display: inline-flex;
 }
 
 .search-result__load-row {

@@ -74,7 +74,6 @@ export const insights = {
       loadingFull: "Loading the whole summary…",
       loadFailed: "Could not load the whole summary. Showing only the matched snippet.",
       summaryGone: "This summary no longer exists. Showing only the matched snippet.",
-      retry: "Retry",
       history: "history",
       historyMessage: "History message #{id}",
       statusActive: "Active",

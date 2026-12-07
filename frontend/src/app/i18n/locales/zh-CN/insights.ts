@@ -74,7 +74,6 @@ export const insights = {
       loadingFull: "正在加载完整摘要…",
       loadFailed: "无法加载完整摘要，目前仅显示匹配的片段。",
       summaryGone: "这份摘要已不存在，目前仅显示匹配的片段。",
-      retry: "重试",
       history: "历史",
       historyMessage: "历史消息 #{id}",
       statusActive: "有效",
