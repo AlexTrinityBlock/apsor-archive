@@ -16,6 +16,9 @@ CHAT_UPLOAD_FOLDER_NAME_MAX_CHARS = 120
 # How many " (n)" variants are tried before a name is refused as taken.
 MAX_NAME_ATTEMPTS = 200
 _DEFAULT_FILE_STEM = "upload"
+# Room is left for a " (n)" suffix within the 255-character segment limit.
+_MAX_FILE_NAME_CHARS = 240
+_MAX_SUFFIX_CHARS = 16
 
 
 def _clean(raw: str | None) -> str:
@@ -43,7 +46,13 @@ def chat_upload_file_name(raw: str | None) -> str:
     value = _clean((raw or "").replace("\\", "/")).rsplit("/", 1)[-1].strip()
     if value in {"", ".", ".."}:
         return _DEFAULT_FILE_STEM
-    return value[:255]
+    if len(value) <= _MAX_FILE_NAME_CHARS:
+        return value
+    # A long name is cut in its stem, so the extension (and the type) survives.
+    stem, dot, suffix = value.rpartition(".")
+    if dot and stem and len(suffix) <= _MAX_SUFFIX_CHARS:
+        return f"{stem[: _MAX_FILE_NAME_CHARS - len(suffix) - 1]}.{suffix}"
+    return value[:_MAX_FILE_NAME_CHARS]
 
 
 def numbered_folder_name(name: str, number: int) -> str:

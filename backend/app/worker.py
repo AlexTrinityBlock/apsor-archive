@@ -8,9 +8,9 @@ PostgreSQL job queue and lease, so either can drain a queue left by the other.
 
 The loop polls immediately, processes every claimable job without sleeping,
 and waits ``APSOR_INGEST_POLL_SECONDS`` (one second by default) only when the
-queue is empty. The same process also sweeps expired unsent chat images using
-the database-backed ``agent_config`` lifetime and interval, refreshed each
-cycle. SIGINT/SIGTERM stop both loops gracefully.
+queue is empty. The same process also runs the one-time chat-upload backfill,
+which moves the retired temporary chat images into their owners' archives and
+then stops. SIGINT/SIGTERM stop every loop gracefully.
 
 At most ``APSOR_INGEST_MAX_IN_FLIGHT_JOBS`` jobs run concurrently, and their
 parsing/chunking work is capped by a shared ``ThreadPoolExecutor`` sized by

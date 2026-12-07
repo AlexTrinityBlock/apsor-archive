@@ -16,8 +16,10 @@ its owner's own session:
 Only after that commit is the old object deleted and the row marked ``done``.
 Every step is idempotent: a crash before the commit leaves the row
 ``pending`` (at worst an unreferenced copy of the bytes in storage), and a
-crash after it leaves ``moved``, which only repeats the deletion. A row that
-keeps failing is ``failed`` after ``BACKFILL_MAX_ATTEMPTS``.
+crash after it leaves ``moved``, which only repeats the deletion. A move that
+keeps failing ends ``failed`` after ``BACKFILL_MAX_ATTEMPTS``, and so does an
+old object that cannot be deleted (a ``failed`` row with a ``file_id`` was
+moved; only its old object stays in storage).
 """
 
 import asyncio
@@ -27,7 +29,7 @@ from collections import Counter
 
 from app.infrastructure.database.session import Database
 from app.infrastructure.files.storage_errors import StorageObjectMissingError
-from app.module.agent.domain.chat_file_domain import ChatFile
+from app.module.agent.domain.chat_file_domain import ChatFile, legacy_image_file_name
 from app.module.agent.domain.tool_image_domain import RENDITIONS, ToolImageRef
 from app.module.agent.model.chat_upload_backfill_model import (
     BACKFILL_DONE,
@@ -117,7 +119,9 @@ class ChatUploadBackfill:
                 row_id,
                 type(exc).__name__,
             )
-            return await self._record_failure(row_id, user_id, type(exc).__name__)
+            return await self._record_failure(
+                row_id, user_id, type(exc).__name__, expected=BACKFILL_PENDING
+            )
         if old_object is None:
             return status
         key, backend = old_object
@@ -131,7 +135,9 @@ class ChatUploadBackfill:
                 row_id,
                 type(exc).__name__,
             )
-            return BACKFILL_MOVED
+            return await self._record_failure(
+                row_id, user_id, type(exc).__name__, expected=BACKFILL_MOVED
+            )
         async with self.database.user_session(user_id, _ROLE_USER) as session:
             row = await self.ledger_factory(session, user_id).lock(row_id)
             if row is not None and row.status == BACKFILL_MOVED:
@@ -156,16 +162,17 @@ class ChatUploadBackfill:
                 row.status = BACKFILL_MISSING
                 row.updated_at = utcnow()
                 return BACKFILL_MISSING, None
+            file_name = legacy_image_file_name(row.file_name, row.mime_type)
             importer = await self.importer_factory(session, user_id)
             file_id = await importer.upload_bytes(
-                file_name=row.file_name,
+                file_name=file_name,
                 data=data,
                 mime_type=row.mime_type,
             )
             ref = await _image_ref(file_id, data)
             item = ChatFile(
                 file_id=file_id,
-                file_name=row.file_name,
+                file_name=file_name,
                 mime_type=row.mime_type,
                 size_bytes=len(data),
                 image_ref=ref,
@@ -173,14 +180,28 @@ class ChatUploadBackfill:
             await repository.rewrite_entries(row.id, item)
             row.file_id = file_id
             row.status = BACKFILL_MOVED
+            # Deleting the old object gets its own budget of attempts.
+            row.attempts = 0
             row.error_code = None
             row.updated_at = utcnow()
             return BACKFILL_MOVED, (row.storage_key, row.storage_backend)
 
-    async def _record_failure(self, row_id: int, user_id: int, code: str) -> str:
+    async def _record_failure(
+        self,
+        row_id: int,
+        user_id: int,
+        code: str,
+        *,
+        expected: str,
+    ) -> str:
+        """Count one failed move (``pending``) or old-object delete (``moved``).
+
+        After ``BACKFILL_MAX_ATTEMPTS`` the row is ``failed``. A ``failed`` row
+        with a ``file_id`` was moved, but its old object could not be deleted.
+        """
         async with self.database.user_session(user_id, _ROLE_USER) as session:
             row = await self.ledger_factory(session, user_id).lock(row_id)
-            if row is None or row.status != BACKFILL_PENDING:
+            if row is None or row.status != expected:
                 return BACKFILL_PENDING
             row.attempts += 1
             row.error_code = code[:64]

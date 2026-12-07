@@ -29,8 +29,9 @@ that were not moved yet (``pending``, ``missing``, ``failed``) go back as live
 attachment rows, because their objects are still at the old keys. Rows that
 were moved stay archive files in the chat-upload folder: their old objects
 were deleted, so they come back as soft-deleted rows and their transcript
-items are rewritten to the old ``id`` shape (the old code shows its "could not
-be loaded" note). Chat uploads sent after the upgrade are not converted back.
+items regain the old ``id``, ``width``, and ``height`` (the old code shows its
+"could not be loaded" note) while keeping ``file_id`` and ``image_ref``, so an
+upgrade after the downgrade resolves them to the archive files again. Chat uploads sent after the upgrade are not converted back.
 The ledger and ``folder.system_role`` are dropped; the chat-upload folder
 becomes an ordinary folder.
 """
@@ -287,8 +288,10 @@ def downgrade() -> None:
         "SELECT setval(pg_get_serial_sequence('agent_chat_attachment', 'id'), "
         "GREATEST((SELECT coalesce(max(id), 0) FROM agent_chat_attachment), 1))"
     )
-    # Moved items go back to the old ``{id, ...}`` shape so the old code can
-    # name them; their image is gone from the old store.
+    # Moved items regain the old ``id``, ``width``, and ``height`` so the old
+    # code can name them (their image is gone from the old store); they keep
+    # ``file_id`` and ``image_ref``, so after a later upgrade they resolve to
+    # their archive files again.
     op.execute(
         """
         UPDATE agent_entry AS e
@@ -298,11 +301,8 @@ def downgrade() -> None:
             (
                 SELECT jsonb_agg(
                     CASE
-                        WHEN b.id IS NOT NULL THEN jsonb_build_object(
+                        WHEN b.id IS NOT NULL THEN item || jsonb_build_object(
                             'id', b.id,
-                            'file_name', b.file_name,
-                            'mime_type', b.mime_type,
-                            'size_bytes', b.size_bytes,
                             'width', b.width,
                             'height', b.height
                         )
