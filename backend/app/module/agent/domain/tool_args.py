@@ -587,7 +587,10 @@ class SearchKnowledgeScopedArgs(SearchKnowledgeArgs):
     scope: MemoryScope = _scope_field()
     include_superseded: bool = Field(
         default=False,
-        description="Archive only: also search old file versions and retired memories.",
+        description=(
+            "Archive only (ignored with scope self): also search old file versions "
+            "and retired memories."
+        ),
     )
 
 
@@ -597,7 +600,7 @@ class ReadTimelineScopedArgs(ReadTimelineArgs):
     scope: MemoryScope = _scope_field()
     include_superseded: bool = Field(
         default=False,
-        description="Archive only: also list superseded or deprecated memories.",
+        description="Archive only (ignored with scope self): also list retired memories.",
     )
     page: int | None = Field(
         default=None,
@@ -886,7 +889,7 @@ class McpArgs(_ToolArgs):
     )
     arguments: dict[str, Any] | None = Field(
         default=None,
-        description="The tool's arguments, matching its input_schema; not when listing.",
+        description="The tool's arguments, matching the tool's schema; not when listing.",
     )
 
     @field_validator("arguments")
@@ -954,7 +957,10 @@ class TrashArgs(_ToolArgs):
     id: str | None = Field(
         default=None,
         pattern=TRASH_ID_PATTERN,
-        description="restore: a deleted file's id (123) or folder's id (F7), as listed.",
+        description=(
+            "restore: a deleted folder's id (F7) or a deleted file's id (123), also "
+            "one file inside a deleted folder, as listed."
+        ),
     )
 
     @field_validator("id", mode="before")

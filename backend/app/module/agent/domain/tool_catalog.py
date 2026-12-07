@@ -351,11 +351,12 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # explains itself when it arrives. Shared rules are stated once: the citation
 # labels and the page mention in search_knowledge, the grep term rules on
 # read_file's grep, the scope "self" pool in search_knowledge, and one short
-# approval note. Two results gained the explanation their descriptions used to
+# approval note. Results gained the explanation their descriptions used to
 # carry: a search_knowledge archive result that found something ends with one
 # fixed <search_note> (windows, how to open a whole source, citation labels),
 # and read_timeline ends with a <timeline_note> when a whole day has a next
-# page or a range skipped events. Nothing moved into the system prompt, so
+# page or a range skipped events. A read_file read by the id of a non-current
+# version carries a fixed <version_note>. Nothing moved into the system prompt, so
 # PROMPT_VERSION stays: tools are always the latest for every conversation,
 # whereas a system prompt is frozen per conversation. Stored results replay
 # verbatim; only new results carry the notes.
@@ -525,7 +526,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "in time order, none skipped, a page at a time; a longer range is a "
             "sampled overview, so narrow it to one day to see everything. "
             'scope "self" reads your own memories in timeline order, a page at a '
-            "time."
+            "time, then, while a librarian speaks, her past replies in the window."
         ),
         args_model=ReadTimelineScopedArgs,
     ),
@@ -775,7 +776,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "list_tools=true to see the servers and their usable tools, then read a "
             "tool's full definition (list_tools=true with server and tool) before "
             "its first call. To run one, pass server and tool exactly as listed and "
-            "arguments matching its input_schema; unless the owner set it to run "
+            "arguments matching the tool's schema; unless the owner set it to run "
             "automatically, it waits for the owner's approval with the arguments "
             "shown, so never include private archive content the task does not "
             "need. Tools that are new or changed must be approved by the owner in "

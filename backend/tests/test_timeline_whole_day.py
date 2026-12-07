@@ -17,6 +17,8 @@ from fastapi.testclient import TestClient
 from app.module.agent.service.tool_registry import (
     DAY_TIMELINE_EXCERPT_CHARS,
     DAY_TIMELINE_PAGE_SIZE,
+    TIMELINE_DAY_MORE_NOTE,
+    TIMELINE_SAMPLED_NOTE,
     AgentToolRegistry,
 )
 from app.module.agent.test.fake_chat_generator import (
@@ -35,10 +37,14 @@ CONVERSATIONS = "/api/v1/agent/conversations"
 
 
 class _Timeline:
-    """A day of ``count`` memories, each 1,000 characters, one minute apart."""
+    """A day of ``count`` memories, each 1,000 characters, one minute apart.
 
-    def __init__(self, count: int) -> None:
+    ``total`` is how many events the window holds (a sampled range lists fewer).
+    """
+
+    def __init__(self, count: int, *, total: int | None = None) -> None:
         self.count = count
+        self.total = total
         self.calls: list[dict[str, Any]] = []
 
     async def get_timeline(self, **kwargs: Any) -> TimelineResponseSchema:
@@ -58,8 +64,8 @@ class _Timeline:
             range_end=DAY + timedelta(days=1, microseconds=-1),
             day_range=kwargs["day_range"],
             sampled=len(events),
-            total=len(events),
-            skipped=0,
+            total=self.total if self.total is not None else len(events),
+            skipped=(self.total or len(events)) - len(events),
             truncated=False,
             events=events,
             skips=[],
@@ -117,6 +123,31 @@ def test_a_longer_range_keeps_sampling_and_takes_no_page() -> None:
     paged = _run(timeline, {"day_range": 7, "page": 2})
     assert paged.data["error_code"] == "invalid_tool_arguments"
     assert "day_range=1" in paged.data["detail"]
+
+
+def _notes(content: str) -> list[str]:
+    root = ElementTree.fromstring(content)
+    return [note.text or "" for note in root.findall("timeline_note")]
+
+
+def test_a_day_with_another_page_says_how_to_read_on() -> None:
+    timeline = _Timeline(DAY_TIMELINE_PAGE_SIZE + 5)
+    first = _run(timeline, {"day_range": 1})
+    assert _notes(first.content) == [TIMELINE_DAY_MORE_NOTE]
+    # The note is the element's last child, after every event.
+    assert list(ElementTree.fromstring(first.content))[-1].tag == "timeline_note"
+    last = _run(timeline, {"day_range": 1, "page": 2})
+    assert _notes(last.content) == []
+    # A day that fits on one page has nothing more to read.
+    assert _notes(_run(_Timeline(3), {"day_range": 1}).content) == []
+
+
+def test_a_range_that_skipped_events_says_it_is_sampled() -> None:
+    sampled = _run(_Timeline(3, total=40), {"day_range": 7})
+    assert sampled.status == "ok", sampled.content
+    assert _notes(sampled.content) == [TIMELINE_SAMPLED_NOTE]
+    whole = _run(_Timeline(3), {"day_range": 7})
+    assert _notes(whole.content) == []
 
 
 def test_the_whole_day_end_to_end(client: TestClient) -> None:

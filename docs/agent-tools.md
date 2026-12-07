@@ -31,7 +31,7 @@ Every conversation is sent the current tool definitions, whatever tools version 
 
 ### What a tool description says, and what a result says
 
-Every request carries the definitions of every offered tool, so they are kept short (about 25,000 JSON characters for all of them, with a test that keeps them under 30,000). A tool's description says only when to use it and its key behaviour; each argument's own description says what it means, its valid range, and which arguments it cannot be combined with. A rule several tools share is stated once: the citation labels in `search_knowledge`, the grep term rules on `read_file`'s `grep`, and the `scope: "self"` memory pool in `search_knowledge`. Descriptions never name error codes, repair hints, or the fields a result returns: those come back in the result itself when they happen. Every error carries a self-explanatory detail, and a result that needs explaining carries a short note (`<read_note>`, `<grep_note>`, `<search_note>`, `<timeline_note>`, `<self_scope_note>`, `<shared_note>`, `<fetch_hint>`, `<search_hint>`, and so on). This reference documents those codes and fields for you; the model learns them from the results.
+Every request carries the definitions of every offered tool, so they are kept short (about 25,000 JSON characters for all of them, with a test that keeps them under 30,000). A tool's description says only when to use it and its key behaviour; each argument's own description says what it means, its valid range, and which arguments it cannot be combined with. A rule several tools share is stated once: the citation labels in `search_knowledge`, the grep term rules on `read_file`'s `grep`, and the `scope: "self"` memory pool in `search_knowledge`. Descriptions never name error codes, repair hints, or the fields a result returns: those come back in the result itself when they happen. Every error carries a self-explanatory detail, and a result that needs explaining carries a short note (`<read_note>`, `<version_note>`, `<grep_note>`, `<search_note>`, `<timeline_note>`, `<self_scope_note>`, `<shared_note>`, `<fetch_hint>`, `<search_hint>`, and so on). This reference documents those codes and fields for you; the model learns them from the results.
 
 ## Summary
 
@@ -207,6 +207,8 @@ The tool data also carries `chunk_span`, the range of the chunk (or page's first
 | `chunk` outside the file's chunks | `invalid_chunk_window_error`, naming the file's chunk count and length. |
 
 **Result: grep.** `<file_grep ref name mode="grep" unit total_chunks total_chars query terms matches has_more>` with a `<grep_note>` and `<match chunk offset_start offset_end count page>` children (each with its `<term>`s and a `<snippet offset_start offset_end>`), and a `<grep_hint>`. `offset_start`/`offset_end` place the match's chunk, and the snippet, in the same text a read slices, in the same unit (0-based characters, end exclusive); read around it with `offset`. A snippet is an exact slice of that text, for every kind of file.
+
+**Result: an older version.** A file id always reads its own version. When the id is not the file's current version, the read carries one fixed `<version_note>` saying so (listings and search name the current version's id).
 
 **Result: a page.** A page no chunk covers returns `<empty reason="page_not_found" first_page=".." last_page=".." />`; a file without page numbers returns `<empty reason="no_pages" />`. With `show_user_file`, the card opens at that page.
 

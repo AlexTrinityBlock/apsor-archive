@@ -1,6 +1,7 @@
 """Chunk page numbers: extraction spans, chunk mapping, re-index, RLS, agent output."""
 
 import asyncio
+import html
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -568,7 +569,7 @@ def test_page_attribute_shape_and_descriptions() -> None:
     assert 'page="N"' in SEARCH_NOTE and "never inside it" in SEARCH_NOTE
 
 
-def _search_outcome() -> Any:
+def _search_outcome(*, hits: bool = True) -> Any:
     from app.module.knowledge.schema.search_schema import FileSearchResultSchema
 
     hit = FileSearchResultSchema(
@@ -591,7 +592,7 @@ def _search_outcome() -> Any:
             return SimpleNamespace(
                 query=query,
                 result_number=8,
-                file_results=[hit],
+                file_results=[hit] if hits else [],
                 memory_results=[],
                 summary_results=[],
                 history_results=[],
@@ -614,6 +615,18 @@ def _search_outcome() -> Any:
             max_chars=8000,
         )
     )
+
+
+def test_a_search_with_hits_ends_with_one_search_note() -> None:
+    found = _search_outcome()
+    assert found.status == "ok", found.content
+    assert found.content.count("<search_note>") == 1
+    assert SEARCH_NOTE in html.unescape(found.content)
+    # The note follows every source.
+    assert found.content.index("<search_note>") > found.content.rindex("</source>")
+    empty = _search_outcome(hits=False)
+    assert empty.status == "ok", empty.content
+    assert "<search_note>" not in empty.content
 
 
 def test_search_knowledge_source_pages_in_every_conversation() -> None:

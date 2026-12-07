@@ -30,7 +30,7 @@
 
 ### 工具说明写什么，结果写什么
 
-每个请求都带着所有提供的工具定义，所以它们保持精简（全部约 25,000 个 JSON 字符，并有测试让它们保持在 30,000 以下）。工具的说明只写何时使用与主要行为；每个参数自己的说明写它的含义、有效范围，以及不能与哪些参数同时使用。多个工具共用的规则只写一次：引用标签写在 `search_knowledge`，grep 的词语规则写在 `read_file` 的 `grep`，`scope: "self"` 的记忆池写在 `search_knowledge`。说明从不列出错误代码、修正提示，或结果返回的字段：这些在发生时由结果本身带回。每个错误都附有不言自明的说明，需要解释的结果则附有简短注记（`<read_note>`、`<grep_note>`、`<search_note>`、`<timeline_note>`、`<self_scope_note>`、`<shared_note>`、`<fetch_hint>`、`<search_hint>` 等）。本参考文档为你记录这些代码与字段；模型则从结果中得知它们。
+每个请求都带着所有提供的工具定义，所以它们保持精简（全部约 25,000 个 JSON 字符，并有测试让它们保持在 30,000 以下）。工具的说明只写何时使用与主要行为；每个参数自己的说明写它的含义、有效范围，以及不能与哪些参数同时使用。多个工具共用的规则只写一次：引用标签写在 `search_knowledge`，grep 的词语规则写在 `read_file` 的 `grep`，`scope: "self"` 的记忆池写在 `search_knowledge`。说明从不列出错误代码、修正提示，或结果返回的字段：这些在发生时由结果本身带回。每个错误都附有不言自明的说明，需要解释的结果则附有简短注记（`<read_note>`、`<version_note>`、`<grep_note>`、`<search_note>`、`<timeline_note>`、`<self_scope_note>`、`<shared_note>`、`<fetch_hint>`、`<search_hint>` 等）。本参考文档为你记录这些代码与字段；模型则从结果中得知它们。
 
 ## 总览
 
@@ -206,6 +206,8 @@
 | `chunk` 超出文件的 chunk | `invalid_chunk_window_error`，并说明文件的 chunk 数与长度。 |
 
 **结果：grep。** `<file_grep ref name mode="grep" unit total_chunks total_chars query terms matches has_more>`，内有一个 `<grep_note>` 与 `<match chunk offset_start offset_end count page>` 子元素（各含其 `<term>` 与一个 `<snippet offset_start offset_end>`），以及一个 `<grep_hint>`。`offset_start`／`offset_end` 以相同单位（从 0 起算的字符，结尾不含）把匹配处的 chunk 与片段定位在读取所切的同一份文本中；用 `offset` 读取其前后。对每一种文件，片段都是该文本的精确切片。
+
+**结果：较旧的版本。** 文件 id 总是读取它自己的版本。当这个 id 不是文件的当前版本时，读取结果会带有一个固定的 `<version_note>` 说明这一点（列表与搜索会列出当前版本的 id）。
 
 **结果：页。** 没有任何 chunk 覆盖的页会返回 `<empty reason="page_not_found" first_page=".." last_page=".." />`；没有页码的文件返回 `<empty reason="no_pages" />`。搭配 `show_user_file` 时，卡片会在该页打开。
 

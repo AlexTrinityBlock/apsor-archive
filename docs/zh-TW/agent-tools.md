@@ -30,7 +30,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### 工具說明寫什麼，結果寫什麼
 
-每個請求都帶著所有提供的工具定義，所以它們保持精簡（全部約 25,000 個 JSON 字元，並有測試讓它們維持在 30,000 以下）。工具的說明只寫何時使用與主要行為；每個參數自己的說明寫它的意義、有效範圍，以及不能與哪些參數併用。多個工具共用的規則只寫一次：引用標籤寫在 `search_knowledge`，grep 的詞語規則寫在 `read_file` 的 `grep`，`scope: "self"` 的記憶池寫在 `search_knowledge`。說明從不列出錯誤代碼、修正提示，或結果回傳的欄位：這些在發生時由結果本身帶回。每個錯誤都附有不言自明的說明，需要解釋的結果則附有簡短註記（`<read_note>`、`<grep_note>`、`<search_note>`、`<timeline_note>`、`<self_scope_note>`、`<shared_note>`、`<fetch_hint>`、`<search_hint>` 等）。本參考文件為你記錄這些代碼與欄位；模型則從結果中得知它們。
+每個請求都帶著所有提供的工具定義，所以它們保持精簡（全部約 25,000 個 JSON 字元，並有測試讓它們維持在 30,000 以下）。工具的說明只寫何時使用與主要行為；每個參數自己的說明寫它的意義、有效範圍，以及不能與哪些參數併用。多個工具共用的規則只寫一次：引用標籤寫在 `search_knowledge`，grep 的詞語規則寫在 `read_file` 的 `grep`，`scope: "self"` 的記憶池寫在 `search_knowledge`。說明從不列出錯誤代碼、修正提示，或結果回傳的欄位：這些在發生時由結果本身帶回。每個錯誤都附有不言自明的說明，需要解釋的結果則附有簡短註記（`<read_note>`、`<version_note>`、`<grep_note>`、`<search_note>`、`<timeline_note>`、`<self_scope_note>`、`<shared_note>`、`<fetch_hint>`、`<search_hint>` 等）。本參考文件為你記錄這些代碼與欄位；模型則從結果中得知它們。
 
 ## 總覽
 
@@ -206,6 +206,8 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | `chunk` 超出檔案的 chunk | `invalid_chunk_window_error`，並說明檔案的 chunk 數與長度。 |
 
 **結果：grep。** `<file_grep ref name mode="grep" unit total_chunks total_chars query terms matches has_more>`，內有一個 `<grep_note>` 與 `<match chunk offset_start offset_end count page>` 子元素（各含其 `<term>` 與一個 `<snippet offset_start offset_end>`），以及一個 `<grep_hint>`。`offset_start`／`offset_end` 以相同單位（從 0 起算的字元，結尾不含）把符合處的 chunk 與片段定位在讀取所切的同一份文字中；用 `offset` 讀取其前後。對每一種檔案，片段都是該文字的精確切片。
+
+**結果：較舊的版本。** 檔案 id 一律讀取它自己的版本。當這個 id 不是檔案的目前版本時，讀取結果會帶有一個固定的 `<version_note>` 說明這點（清單與搜尋會列出目前版本的 id）。
 
 **結果：頁。** 沒有任何 chunk 涵蓋的頁會回傳 `<empty reason="page_not_found" first_page=".." last_page=".." />`；沒有頁碼的檔案回傳 `<empty reason="no_pages" />`。搭配 `show_user_file` 時，卡片會在該頁開啟。
 

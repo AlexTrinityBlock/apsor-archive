@@ -1314,6 +1314,7 @@ async def _read_file_body(
             },
         )
         + _read_note(verbatim=result.verbatim)
+        + _version_note(is_current=result.is_current)
         + _empty("seams", _seam_attributes(result))
         + _open("text")
         + (cdata_text(result.text) if result.verbatim else xml_text(result.text))
@@ -1334,6 +1335,7 @@ async def _read_file_body(
         "page_end": result.page_end,
         "indexed": result.indexed,
         "verbatim": result.verbatim,
+        "is_current": result.is_current,
         "spans": [span.model_dump() for span in result.spans],
         "seam_offsets": result.seam_offsets,
         "overlap_prev_chars": result.overlap_prev_chars,
@@ -1401,6 +1403,20 @@ VERBATIM_NOTE = (
     "(a literal ]]> is split across two sections), so copy what is between the "
     "markers and it matches the file exactly, for example as text_edit old_str."
 )
+
+
+# A read by the id of an older version (archive-tools-v41): the result says so,
+# since an id always reads its own version.
+OLDER_VERSION_NOTE = (
+    "This id is an older version of the file, not the current one. Listings and "
+    "search name the current version's id."
+)
+
+
+def _version_note(*, is_current: bool) -> str:
+    if is_current:
+        return ""
+    return _open("version_note") + xml_text(OLDER_VERSION_NOTE) + _close("version_note")
 
 
 def _read_note(*, verbatim: bool) -> str:

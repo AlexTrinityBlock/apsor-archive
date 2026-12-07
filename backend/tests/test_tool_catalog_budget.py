@@ -8,6 +8,7 @@ returns are explained by the result itself when it arrives.
 """
 
 import json
+import re
 from typing import Any
 
 import pytest
@@ -47,6 +48,15 @@ RESULT_ONLY_TERMS = (
     "mcp_result",
     "search_hint",
     'status="indexing"',
+    "has_more",
+    "memory_chars",
+    "read_pages",
+    'indexed="',
+    'verbatim="true"',
+    "move_extension_change",
+    "declined_by_user",
+    "invalid_tool_arguments",
+    "input_schema",
 )
 
 
@@ -79,6 +89,71 @@ def test_descriptions_name_no_error_code_or_result_field(companion: bool) -> Non
         for text in _descriptions(definition):
             for term in RESULT_ONLY_TERMS:
                 assert term not in text, f"{name}: {term!r} in {text!r}"
+
+
+# snake_case words a description may use that are neither a tool, an argument,
+# nor an enum value of the catalog. Keep it empty unless a word is truly needed.
+SNAKE_CASE_ALLOWLIST: frozenset[str] = frozenset()
+SNAKE_CASE = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b")
+# An XML tag (<search_note, </file>) or an attribute (page="N") in a
+# description describes a result; ``file:<id>`` is how ids are written.
+MARKUP = re.compile(r"</?[A-Za-z_][\w-]*|\b[A-Za-z_][\w-]*=\"")
+
+
+def _catalog_vocabulary(definitions: list[dict[str, Any]]) -> set[str]:
+    """Tool names, every argument name at any depth, and every enum value."""
+    words: set[str] = set()
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            properties = value.get("properties")
+            if isinstance(properties, dict):
+                words.update(properties)
+            for item in value.get("enum", []):
+                if isinstance(item, str):
+                    words.add(item)
+            for key, item in value.items():
+                if key != "description":
+                    walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    for definition in definitions:
+        words.add(definition["function"]["name"])
+        walk(definition["function"]["parameters"])
+    return words
+
+
+@pytest.mark.parametrize("companion", [False, True])
+def test_descriptions_use_only_catalog_words_and_no_markup(companion: bool) -> None:
+    """A structural form of the owner rule: no result vocabulary at all.
+
+    Every snake_case word in a description (tool or argument) must be a tool
+    name, an argument name, or an enum value of the offered catalog, so a
+    result field (has_more, memory_chars, read_pages), an error code
+    (invalid_tool_arguments, declined_by_user), or a refusal code
+    (move_extension_change) cannot slip in under a new name.
+    """
+    definitions = tool_definitions(companion=companion)
+    vocabulary = _catalog_vocabulary(definitions) | SNAKE_CASE_ALLOWLIST
+    for definition in definitions:
+        name = definition["function"]["name"]
+        for text in _descriptions(definition):
+            unknown = set(SNAKE_CASE.findall(text)) - vocabulary
+            assert not unknown, f"{name}: {sorted(unknown)} in {text!r}"
+            markup = MARKUP.findall(text.replace("file:<id>", ""))
+            assert not markup, f"{name}: {markup} in {text!r}"
+
+
+def test_the_structural_check_catches_result_vocabulary() -> None:
+    vocabulary = _catalog_vocabulary(tool_definitions(companion=True))
+    for word in ("has_more", "memory_chars", "read_pages", "move_extension_change"):
+        assert word not in vocabulary
+        assert SNAKE_CASE.findall(f"see {word} here") == [word]
+    for text in ('indexed="false"', 'verbatim="true"', "a <search_note> ends it"):
+        assert MARKUP.findall(text), text
+    assert not MARKUP.findall("as in file:<id>".replace("file:<id>", ""))
 
 
 def test_the_definitions_are_static_and_deterministic() -> None:
