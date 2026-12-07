@@ -342,6 +342,7 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # read_timeline with day_range 1 lists the whole day in time order, none
 # sampled, 60 events per page (page, next_page) with 320-character excerpts;
 # a longer range keeps the five-anchor sample and takes no archive page.
+# read_summary arrived in v39 and is unchanged in v40.
 TOOLS_VERSION = "archive-tools-v40"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
