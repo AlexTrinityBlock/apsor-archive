@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import Text, cast, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.database.session import Database
@@ -39,6 +39,7 @@ from app.module.agent.domain.agent_domain import (
     TERMINAL_RUN_STATUSES,
     ApprovalDraft,
     EntryDraft,
+    StoredEntryText,
 )
 from app.module.agent.domain.companion_persona_domain import (
     COMPANION_SWITCH_KEY,
@@ -1373,16 +1374,40 @@ class AgentRepository:
         conversation_id: int,
         *,
         cutoff_entry_id: int | None,
-    ) -> list[AgentEntryModel]:
+    ) -> list[StoredEntryText]:
+        """Read the entries a context replay needs, their JSONB columns as text.
+
+        The JSON stays undecoded here so the caller can decode it off the
+        event loop (``transcript_from_stored_text``); the rows are plain values.
+        """
         async with self._read() as session:
-            statement = select(AgentEntryModel).where(
+            statement = select(
+                AgentEntryModel.id,
+                AgentEntryModel.kind,
+                cast(AgentEntryModel.model, Text),
+                cast(AgentEntryModel.data, Text),
+                AgentEntryModel.head_entry_id,
+                cast(AgentEntryModel.edits, Text),
+                AgentEntryModel.by_run_id,
+            ).where(
                 AgentEntryModel.conversation_id == conversation_id,
                 AgentEntryModel.user_id == self.user_id,
             )
             if cutoff_entry_id is not None:
                 statement = statement.where(AgentEntryModel.id <= cutoff_entry_id)
             statement = statement.order_by(AgentEntryModel.id.asc())
-            return list((await session.execute(statement)).scalars().all())
+            return [
+                StoredEntryText(
+                    id=row[0],
+                    kind=row[1],
+                    model=row[2],
+                    data=row[3],
+                    head_entry_id=row[4],
+                    edits=row[5],
+                    by_run_id=row[6],
+                )
+                for row in (await session.execute(statement)).all()
+            ]
 
     async def list_entries(
         self,

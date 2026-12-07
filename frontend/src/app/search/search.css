@@ -399,10 +399,12 @@
 }
 
 .search-result__body {
+  --result-gap: 9px;
+
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 9px;
+  gap: var(--result-gap);
   padding: 14px 18px 12px;
 }
 
@@ -526,6 +528,34 @@ a.search-result__path:hover {
 
 .search-result__snippet--full {
   white-space: pre-wrap;
+}
+
+/* The whole-summary status stays mounted as a live region; idle, it takes no room. */
+.search-result__load:empty {
+  margin-top: calc(-1 * var(--result-gap));
+}
+
+.search-result__load-spinner {
+  display: inline-flex;
+}
+
+.search-result__load-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--mono-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.search-result__load-row--error {
+  color: var(--mono-l2);
+}
+
+.search-result__load-icon {
+  flex-shrink: 0;
+  color: var(--accent-seal);
 }
 
 .search-result__themes {

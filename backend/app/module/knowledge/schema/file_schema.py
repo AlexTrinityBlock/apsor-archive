@@ -533,6 +533,9 @@ class FileTextReadSchema(BaseModel):
     total_chunks: int
     indexed: bool = True
     verbatim: bool = False
+    # False when this id is an older version of the file (an id reads its own
+    # version), so the agent's result can say so.
+    is_current: bool = True
     text: str
     total_chars: int
     offset_start: int

@@ -71,7 +71,7 @@ def test_versions() -> None:
     assert PROMPT_VERSION == "archive-agent-v35"
     # TOOLS_VERSION moved on to archive-tools-v37 (MCP tools, trash, one MCP tool, SVG read_image);
     # no prompt change.
-    assert TOOLS_VERSION == "archive-tools-v40"
+    assert TOOLS_VERSION == "archive-tools-v41"
 
 
 def test_seed_names_no_retired_tool_and_no_argument() -> None:
@@ -107,12 +107,14 @@ def test_tool_descriptions_carry_the_removed_mechanics() -> None:
     read_memory = json.dumps(tools["read_memory"])
     assert "show_user_memory" in read_memory
     history = json.dumps(tools["history_message"])
-    for needle in ("grep", "message_id", "message_range", "OR'd"):
+    for needle in ("grep", "message_id", "message_range", "read_file grep"):
         assert needle in history, needle
+    # The grep term rules are stated once, on read_file's grep.
+    assert "OR'd" in read_file
     save = json.dumps(tools["save_memory"])
     assert "supersedes" in save and "omit content" in save
     search = json.dumps(tools["web_search"])
-    assert "objective" in search and "which documents should rank first" in search
+    assert "objective" in search and "what should rank first" in search
 
 
 def test_migration_maps_the_v30_seed_onto_the_v31_seed_and_back() -> None:

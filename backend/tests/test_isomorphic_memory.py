@@ -354,9 +354,10 @@ def test_plain_conversations_get_scope_self_and_save_memory_subject(client: Test
     assert "scope" in tools["search_knowledge"]["parameters"]["properties"]
     assert "subject" in tools["save_memory"]["parameters"]["properties"]
     assert (
-        "without asking"
+        "written freely"
         in tools["save_memory"]["parameters"]["properties"]["subject"]["description"]
     )
+    assert "no permission or approval" in tools["save_memory"]["description"]
 
 
 # --- locale and isolation -----------------------------------------------------------

@@ -49,6 +49,7 @@ from app.module.agent.domain.context_count_domain import (
     joined_slice,
 )
 from app.module.agent.protocol.chat_generator_protocol import ContextTokenCounterProtocol
+from app.shared.phase_timer import PhaseTimer
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +102,9 @@ class ContextTokenMeter:
         self._memo: OrderedDict[str, int] = OrderedDict()
         self._warned: set[str] = set()
         self._failed: list[ContextTokenCounterProtocol] = []
+        # The agent step's timer: plan building is ``count_plan``, official
+        # counter calls are ``count``. A fresh timer is set for every step.
+        self.timer = PhaseTimer()
 
     async def measure(
         self,
@@ -117,13 +121,14 @@ class ContextTokenMeter:
         """Measure the active context of ``entries`` (see the module docstring)."""
         if not entries:
             return ContextMeasure(tokens=0, source=SOURCE_EMPTY)
-        plan = context_count_plan(
-            entries,
-            answering=answering,
-            keep_plot_run_id=keep_plot_run_id,
-            use_baseline=use_baseline,
-            vision_enabled=vision_enabled,
-        )
+        with self.timer.phase("count_plan"):
+            plan = context_count_plan(
+                entries,
+                answering=answering,
+                keep_plot_run_id=keep_plot_run_id,
+                use_baseline=use_baseline,
+                vision_enabled=vision_enabled,
+            )
         if offered_tools is not None:
             # The baseline was split on the stored snapshot (the prefix check);
             # only the whole count and the floor use the offered tools.
@@ -172,12 +177,13 @@ class ContextTokenMeter:
         one side from being compared with an estimate on the other. ``None``
         when the earlier context is not a clean prefix.
         """
-        joined = joined_slice(
-            entries,
-            earlier,
-            keep_plot_run_id=keep_plot_run_id,
-            vision_enabled=vision_enabled,
-        )
+        with self.timer.phase("count_plan"):
+            joined = joined_slice(
+                entries,
+                earlier,
+                keep_plot_run_id=keep_plot_run_id,
+                vision_enabled=vision_enabled,
+            )
         if joined is None:
             return None
         if not joined.messages:
@@ -195,7 +201,8 @@ class ContextTokenMeter:
     ) -> int | None:
         if counter is None:
             return None
-        key = _memo_key(counter, "appended", model, messages, None)
+        with self.timer.phase("count_key"):
+            key = _memo_key(counter, "appended", model, messages, None)
         return await self._official(
             counter, key, lambda: counter.count_appended_tokens(messages, model=model)
         )
@@ -209,7 +216,8 @@ class ContextTokenMeter:
         if counter is None:
             return None
         messages = request_messages(context)
-        key = _memo_key(counter, "request", model, messages, context.tools)
+        with self.timer.phase("count_key"):
+            key = _memo_key(counter, "request", model, messages, context.tools)
         return await self._official(
             counter,
             key,
@@ -230,7 +238,8 @@ class ContextTokenMeter:
             self._memo.move_to_end(key)
             return cached
         try:
-            value = await count()
+            with self.timer.phase("count"):
+                value = await count()
         except Exception as exc:
             # Never fail the turn over a count; the estimate stands in, and
             # this counter is not asked again during this run.

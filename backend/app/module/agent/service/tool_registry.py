@@ -192,6 +192,7 @@ from app.module.web_research.exception.domain_error import (
 )
 from app.module.web_research.schema.web_research_schema import WebFetchResponse
 from app.shared.memory_limits import MEMORY_CONTENT_MAX_CHARS
+from app.shared.phase_timer import PhaseTimer
 from app.shared.svg_render import (
     SVG_EXTENSIONS,
     SVG_READ_MAX_EDGE,
@@ -205,7 +206,7 @@ from app.shared.text.read_slice import (
     READ_UNIT,
     coordinate_fields,
 )
-from app.shared.text.windows import WINDOW_OVERLAP_CHARS
+from app.shared.text.windows import WINDOW_CHARS, WINDOW_OVERLAP_CHARS
 from app.shared.text_grep import GREP_MAX_MATCHES
 
 logger = logging.getLogger(__name__)
@@ -275,6 +276,24 @@ TEXT_EDIT_INDEXING_NOTE = (
     "once indexing finishes."
 )
 COMPRESSED_VIEW = "compressed"
+# Fixed note after every archive search that found something (archive-tools-v41):
+# the result explains its own windows, how to open a whole source, and the
+# citation labels, so the tool description does not have to.
+SEARCH_NOTE = (
+    f"Each hit is one {WINDOW_CHARS}-character window of its source (neighbouring "
+    f"windows share {WINDOW_OVERLAP_CHARS} characters), never the whole source; "
+    "memory_chars and summary_chars give the whole length. Open the whole source "
+    "with read_file (file id), read_memory (memory id), read_summary (summary "
+    "id), or history_message (history id). Cite [file:id#chunk], [memory:id], "
+    '[summary:id], or [history:id]; a file\'s page="N" may be mentioned beside '
+    'its label, as "(p. N)", never inside it.'
+)
+# Notes on a timeline (archive-tools-v41): how to read the rest of it.
+TIMELINE_DAY_MORE_NOTE = "This day has more events: read on with page=next_page."
+TIMELINE_SAMPLED_NOTE = (
+    "A sampled overview: a few events of each kind spread over the range, with "
+    "counts of the rest. Read one day with day_range=1 to list all of its events."
+)
 
 _SPECS: dict[str, ToolSpec] = {spec.name: spec for spec in TOOL_SPECS}
 
@@ -604,28 +623,32 @@ class AgentToolRegistry:
 
         images = _ImageContext(self.tool_images, vision_enabled)
         legacy = approved and legacy_path
+        timer = PhaseTimer()
         try:
             async with self.service_scope() as services:
                 if expected_fingerprint is not None and name in FILE_CHANGE_TOOLS:
                     current = await current_fingerprint(parsed, services, legacy_path=legacy)
                     if current is not None and current != expected_fingerprint:
                         raise AgentApprovalStaleError()
-                content, data, resource = await _dispatch(
-                    name,
-                    parsed,
-                    services,
-                    plot_limits,
-                    images=images,
-                    legacy_path=legacy,
-                )
-                contributions = await _companion_contributions(
-                    name,
-                    parsed,
-                    content,
-                    resource,
-                    services,
-                    companion,
-                )
+                with timer.phase("dispatch"):
+                    content, data, resource = await _dispatch(
+                        name,
+                        parsed,
+                        services,
+                        plot_limits,
+                        images=images,
+                        legacy_path=legacy,
+                    )
+                # The companion's own memories recalled beside this result.
+                with timer.phase("lore"):
+                    contributions = await _companion_contributions(
+                        name,
+                        parsed,
+                        content,
+                        resource,
+                        services,
+                        companion,
+                    )
         except WebResearchError as exc:
             # A failure from the external web provider is a "tool failure", not a
             # stream failure: return a tool result with a stable code so the SSE
@@ -695,6 +718,13 @@ class AgentToolRegistry:
             payload.setdefault("truncated", tool_truncated)
         else:
             payload["truncated"] = tool_truncated
+        logger.info(
+            "agent tool phases tool=%s lore_blocks=%d total_ms=%d %s",
+            name,
+            len(contributions),
+            timer.total_ms(),
+            timer.render(),
+        )
         return ToolOutcome(content=bounded, data=payload, resource=resource)
 
     async def _execute_mcp(
@@ -962,16 +992,19 @@ async def _search_knowledge(
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], None]:
     result_number, file_result_number, summary_result_number = _search_limits(args, services)
-    result = await services.search_service.search(
-        args.query,
-        result_number=result_number,
-        include_history=args.include_superseded,
-        file_result_number=file_result_number,
-        summary_result_number=summary_result_number,
-        # An explicit result_number caps the past-conversation windows too;
-        # omitted, history keeps its own default (HISTORY_RESULT_LIMIT).
-        history_result_number=args.result_number,
-    )
+    timer = PhaseTimer()
+    with timer.phase("search"):
+        result = await services.search_service.search(
+            args.query,
+            result_number=result_number,
+            include_history=args.include_superseded,
+            file_result_number=file_result_number,
+            summary_result_number=summary_result_number,
+            # An explicit result_number caps the past-conversation windows too;
+            # omitted, history keeps its own default (HISTORY_RESULT_LIMIT).
+            history_result_number=args.result_number,
+        )
+    render_started = time.perf_counter()
     content: list[str] = [
         _empty(
             "result_counts",
@@ -1013,10 +1046,13 @@ async def _search_knowledge(
             + clipped_text(memory_result.content, SOURCE_EXCERPT_LIMIT)
             + _close("source")
         )
-    labels = await _history_labels(
-        services,
-        [item.entry_id for item in result.history_results],
-    )
+    timer.add("render", time.perf_counter() - render_started)
+    with timer.phase("history_labels"):
+        labels = await _history_labels(
+            services,
+            [item.entry_id for item in result.history_results],
+        )
+    render_started = time.perf_counter()
     for history_result in result.history_results:
         label = labels.get(history_result.entry_id)
         window_attrs: dict[str, object] = {
@@ -1063,6 +1099,8 @@ async def _search_knowledge(
             + clipped_text(summary_result.content, SOURCE_EXCERPT_LIMIT)
             + _close("source")
         )
+    if len(content) > 1:
+        content.append(_open("search_note") + xml_text(SEARCH_NOTE) + _close("search_note"))
     data = {
         "query": result.query,
         "result_number": result.result_number,
@@ -1120,7 +1158,20 @@ async def _search_knowledge(
             for item in result.history_results
         ],
     }
-    return "".join(content), data, None
+    rendered = "".join(content)
+    timer.add("render", time.perf_counter() - render_started)
+    logger.info(
+        "search_knowledge phases files=%d memories=%d summaries=%d history=%d "
+        "result_chars=%d total_ms=%d %s",
+        len(result.file_results),
+        len(result.memory_results),
+        len(result.summary_results),
+        len(result.history_results),
+        len(rendered),
+        timer.total_ms(),
+        timer.render(),
+    )
+    return rendered, data, None
 
 
 class _TextReadResult(Protocol):
@@ -1294,6 +1345,7 @@ async def _read_file_body(
             },
         )
         + _read_note(verbatim=result.verbatim)
+        + _version_note(is_current=result.is_current)
         + _empty("seams", _seam_attributes(result))
         + _open("text")
         + (cdata_text(result.text) if result.verbatim else xml_text(result.text))
@@ -1314,6 +1366,7 @@ async def _read_file_body(
         "page_end": result.page_end,
         "indexed": result.indexed,
         "verbatim": result.verbatim,
+        "is_current": result.is_current,
         "spans": [span.model_dump() for span in result.spans],
         "seam_offsets": result.seam_offsets,
         "overlap_prev_chars": result.overlap_prev_chars,
@@ -1381,6 +1434,20 @@ VERBATIM_NOTE = (
     "(a literal ]]> is split across two sections), so copy what is between the "
     "markers and it matches the file exactly, for example as text_edit old_str."
 )
+
+
+# A read by the id of an older version (archive-tools-v41): the result says so,
+# since an id always reads its own version.
+OLDER_VERSION_NOTE = (
+    "This id is an older version of the file, not the current one. Listings and "
+    "search name the current version's id."
+)
+
+
+def _version_note(*, is_current: bool) -> str:
+    if is_current:
+        return ""
+    return _open("version_note") + xml_text(OLDER_VERSION_NOTE) + _close("version_note")
 
 
 def _read_note(*, verbatim: bool) -> str:
@@ -1954,6 +2021,11 @@ async def _read_timeline(
             + ("page of the day." if whole_day and result.events else "date range.")
             + "</no_events>"
         )
+        + _timeline_note(
+            whole_day=whole_day,
+            next_page=page_attributes_.get("next_page"),
+            skipped=result.total > len(events),
+        )
         + _close("timeline")
     )
     data = {
@@ -1987,6 +2059,19 @@ async def _read_timeline(
         ],
     }
     return content, data, None
+
+
+def _timeline_note(*, whole_day: bool, next_page: object, skipped: bool) -> str:
+    """How to read the rest of a timeline, when there is more to read."""
+    if whole_day:
+        if next_page is None:
+            return ""
+        note = TIMELINE_DAY_MORE_NOTE
+    elif skipped:
+        note = TIMELINE_SAMPLED_NOTE
+    else:
+        return ""
+    return _open("timeline_note") + xml_text(note) + _close("timeline_note")
 
 
 async def _read_path(

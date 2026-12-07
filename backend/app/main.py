@@ -28,6 +28,7 @@ from app.dependency.auth import (
 from app.infrastructure.config.settings import Settings, get_settings
 from app.infrastructure.database.migrations import upgrade_to_head
 from app.infrastructure.logger.logging import configure_logging
+from app.infrastructure.logger.loop_monitor import EventLoopLagMonitor
 from app.module.agent.exception.handler import register_exceptions as register_agent_exceptions
 from app.module.agent.repository.agent_repository import AgentRepository
 from app.module.agent.router import router as agent_router
@@ -97,6 +98,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # instead of silently advertising a queue it cannot use.
         app.state.job_notifier = build_job_notifier(resolved_settings)
         background: BackgroundServices | None = None
+        # Logs a WARNING whenever a callback on this loop runs late (a stall).
+        loop_monitor = EventLoopLagMonitor(warn_ms=resolved_settings.event_loop_lag_warn_ms)
+        loop_monitor.start()
+        app.state.loop_monitor = loop_monitor
         try:
             await open_process_state(app.state, resolved_settings)
             await AgentRepository.recover_stale_runs(app.state.db, now=utcnow())
@@ -112,10 +117,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 app.state.job_consumer = background.consumer
             yield
         finally:
-            if background is not None:
-                await background.stop()
-            await app.state.job_notifier.close()
-            await close_process_state(app.state)
+            try:
+                if background is not None:
+                    await background.stop()
+                await app.state.job_notifier.close()
+                await close_process_state(app.state)
+            finally:
+                # The lag monitor stops even when a close above raises.
+                await loop_monitor.stop()
 
     app = FastAPI(
         title=resolved_settings.app_name,

@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { parentPath } from "../../../lib/format";
@@ -19,7 +19,13 @@ import { useI18n, type Translate } from "../../i18n";
 import {
   libraryMemoryUrl,
 } from "../../../lib/library-url";
-import { summaryCardText, summaryQueryOptions } from "./summary-card";
+import {
+  shouldReturnFocus,
+  summaryCardText,
+  summaryLoadState,
+  summaryQueryOptions,
+} from "./summary-card";
+import { SummaryLoadStatus } from "./SummaryLoadStatus";
 
 const SNIPPET_LIMIT = 380;
 
@@ -289,6 +295,22 @@ export function SummaryResultCard({
   const contentId = useId();
   const whole = useGetSummary(result.memory_summary_id, summaryQueryOptions(expanded));
   const shown = summaryCardText(result.content, whole.data?.content, expanded);
+  const [retrying, setRetrying] = useState(false);
+  const loadState = summaryLoadState(expanded, whole, retrying);
+  const retry = () => {
+    setRetrying(true);
+    void whole.refetch().finally(() => setRetrying(false));
+  };
+  const footRef = useRef<HTMLDivElement>(null);
+  const previousLoadState = useRef(loadState);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    const focusLost = active === null || active === document.body;
+    if (shouldReturnFocus(previousLoadState.current, loadState, focusLost)) {
+      footRef.current?.querySelector("button")?.focus();
+    }
+    previousLoadState.current = loadState;
+  }, [loadState]);
   const body = shown.isWhole ? shown.text : snippetAround(shown.text, query, SNIPPET_LIMIT);
 
   return (
@@ -334,6 +356,8 @@ export function SummaryResultCard({
         {highlightTerms(body, query)}
       </p>
 
+      <SummaryLoadStatus state={loadState} onRetry={retry} />
+
       {result.themes.length > 0 ? (
         <p
           className="search-result__themes"
@@ -345,7 +369,7 @@ export function SummaryResultCard({
         </p>
       ) : null}
 
-      <div className="search-result__foot">
+      <div ref={footRef} className="search-result__foot">
         <Button
           type="button"
           variant="ghost"

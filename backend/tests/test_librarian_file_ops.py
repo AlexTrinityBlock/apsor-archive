@@ -116,11 +116,13 @@ def _model_text(body: dict[str, Any], tool: str) -> str:
 
 
 def test_move_tool_is_in_the_catalog_and_always_the_latest() -> None:
-    assert TOOLS_VERSION == "archive-tools-v40"
+    assert TOOLS_VERSION == "archive-tools-v41"
     spec = next(spec for spec in TOOL_SPECS if spec.name == "move_file_directory")
     assert spec.requires_confirmation is False and not spec.retired
-    for needle in ("complete new path", "file:<id> <new path>", "merges", "approval"):
+    for needle in ("Only paths change", "merges", "approval"):
         assert needle in spec.description, needle
+    to_path = spec.parameters()["properties"]["to_path"]["description"]
+    assert "complete new path" in to_path and "/Taxes/scan.pdf" in to_path
     names = [item["function"]["name"] for item in tool_definitions()]
     assert names.index("move_file_directory") == names.index("text_edit") + 1
     # A conversation frozen without the file tools is sent the current ones.

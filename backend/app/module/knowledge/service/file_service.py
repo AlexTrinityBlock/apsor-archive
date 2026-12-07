@@ -212,6 +212,7 @@ from app.shared.byte_stream import (
     StreamLimitExceeded,
     iterate_bytes,
 )
+from app.shared.cpu_runner import CpuRunner
 from app.shared.file_grep import parse_grep_terms
 from app.shared.spooled_file import (
     BinarySource,
@@ -230,7 +231,6 @@ from app.shared.time import utcnow
 logger = logging.getLogger(__name__)
 
 IngestCheckpoint = Callable[[], Awaitable[None]]
-CpuRunner = Callable[..., Awaitable[Any]]
 T = TypeVar("T")
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
@@ -467,6 +467,7 @@ def file_text_read(
     offset: int | None,
     chunk: int | None,
     length: int,
+    is_current: bool = True,
 ) -> FileTextReadSchema:
     """Slice a file's text from ``offset`` or from chunk ``chunk``'s first character."""
     chunk_span = None
@@ -495,6 +496,7 @@ def file_text_read(
         total_chunks=total_chunks,
         indexed=indexed,
         verbatim=file_text.verbatim,
+        is_current=is_current,
         text=read.text,
         total_chars=read.total_chars,
         offset_start=read.offset_start,
@@ -2969,6 +2971,8 @@ class FileService:
             offset=offset,
             chunk=chunk,
             length=length,
+            # A reserved id is the version a job is about to publish: current.
+            is_current=not isinstance(target, FileModel) or bool(target.is_current),
         )
 
     async def grep_text(
