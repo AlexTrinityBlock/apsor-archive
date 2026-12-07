@@ -11,6 +11,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import NamedTuple
 
 # Placeholders every life-story prompt may use. Rendering replaces only these
 # names, so braces inside memories or canon never act as format fields.
@@ -256,6 +257,15 @@ def cadence_trigger_key(companion_ref: str, conversations: int) -> str:
 # A sync job re-cuts one companion's life story windows in the owner's
 # session after root edits, deletes, or the migration moved the text.
 TRIGGER_SYNC = "sync"
+
+
+class ClaimedStoryJob(NamedTuple):
+    """A leased story job: whose it is, and what queued it (so a sync needs no look-up)."""
+
+    job_id: int
+    user_id: int
+    role: str
+    trigger: str
 
 
 def sync_trigger_key(companion_ref: str, token: str) -> str:

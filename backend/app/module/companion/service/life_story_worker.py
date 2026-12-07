@@ -45,6 +45,7 @@ from app.module.companion.domain.life_story_domain import (
     SYSTEM_REQUIRED_PLACEHOLDERS,
     TRIGGER_SYNC,
     USER_REQUIRED_PLACEHOLDERS,
+    ClaimedStoryJob,
     LifeStoryGenerationError,
     LifeStoryRejectedError,
     LifeStoryTemplateError,
@@ -148,7 +149,7 @@ class LifeStoryWorker:
 
     # --- loop ----------------------------------------------------------------
 
-    async def _claim(self) -> tuple[int, int, str] | None:
+    async def _claim(self) -> ClaimedStoryJob | None:
         global_config = await self.config.load(None)
         now = utcnow()
         async with self.database.maintenance_session() as session:
@@ -162,9 +163,9 @@ class LifeStoryWorker:
         claimed = await self._claim()
         if claimed is None:
             return 0
-        job_id, user_id, role = claimed
+        job_id, user_id, role, trigger = claimed
         try:
-            return 1 if await self.process(job_id, user_id, role) else 0
+            return 1 if await self.process(job_id, user_id, role, trigger=trigger) else 0
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -179,9 +180,9 @@ class LifeStoryWorker:
             claimed = await self._claim()
             if claimed is None:
                 break
-            job_id, user_id, role = claimed
+            job_id, user_id, role, trigger = claimed
             try:
-                if await self.process(job_id, user_id, role):
+                if await self.process(job_id, user_id, role, trigger=trigger):
                     written += 1
             except asyncio.CancelledError:
                 raise
@@ -216,9 +217,15 @@ class LifeStoryWorker:
 
     # --- one job -------------------------------------------------------------
 
-    async def process(self, job_id: int, user_id: int, role: str) -> bool:
-        """Run one claimed job through prepare, write, and save (or a sync)."""
-        if await self._sync(job_id, user_id, role):
+    async def process(
+        self, job_id: int, user_id: int, role: str, *, trigger: str | None = None
+    ) -> bool:
+        """Run one claimed job through prepare, write, and save (or a sync).
+
+        ``trigger`` comes with the claim, so a story job opens no extra
+        session to learn it is not a sync; without it the job is looked up.
+        """
+        if trigger in (None, TRIGGER_SYNC) and await self._sync(job_id, user_id, role):
             return False
         prepared = await self._prepare(job_id, user_id, role)
         if prepared is None:

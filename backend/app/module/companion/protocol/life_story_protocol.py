@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal, Protocol
 
+from app.module.companion.domain.life_story_domain import ClaimedStoryJob
 from app.module.companion.model.companion_life_story_model import (
     CompanionGeneratedStoryModel,
     CompanionStoryJobModel,
@@ -144,7 +145,7 @@ class LifeStoryJobQueueProtocol(Protocol):
 
     async def recover_stale(self, now: datetime, max_attempts: int) -> int: ...
 
-    async def claim(self, now: datetime, lease: timedelta) -> tuple[int, int, str] | None: ...
+    async def claim(self, now: datetime, lease: timedelta) -> ClaimedStoryJob | None: ...
 
 
 __all__ = [

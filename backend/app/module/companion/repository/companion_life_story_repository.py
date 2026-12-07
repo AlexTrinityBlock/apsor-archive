@@ -21,7 +21,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.module.companion.domain.life_story_domain import TRIGGER_SYNC
+from app.module.companion.domain.life_story_domain import TRIGGER_SYNC, ClaimedStoryJob
 from app.module.companion.model.companion_life_story_model import (
     CompanionGeneratedStoryModel,
     CompanionStoryJobModel,
@@ -307,8 +307,8 @@ class LifeStoryJobQueue:
         )
         return int(getattr(requeued, "rowcount", 0) or 0)
 
-    async def claim(self, now: datetime, lease: timedelta) -> tuple[int, int, str] | None:
-        """Lease the oldest due job; return ``(job_id, user_id, role)``."""
+    async def claim(self, now: datetime, lease: timedelta) -> ClaimedStoryJob | None:
+        """Lease the oldest due job; return its id, owner, role, and trigger."""
         row = (
             await self.session.execute(
                 text(
@@ -325,7 +325,7 @@ class LifeStoryJobQueue:
                         attempts = job.attempts + 1
                     FROM next_job
                     WHERE job.id = next_job.id
-                    RETURNING job.id, job.user_id
+                    RETURNING job.id, job.user_id, job.trigger
                     """
                 ),
                 {"now": now, "lease_until": now + lease},
@@ -333,14 +333,14 @@ class LifeStoryJobQueue:
         ).one_or_none()
         if row is None:
             return None
-        job_id, user_id = int(row[0]), int(row[1])
+        job_id, user_id, trigger = int(row[0]), int(row[1]), str(row[2])
         role = (
             await self.session.execute(
                 text("SELECT role FROM app_user WHERE id = :user_id"),
                 {"user_id": user_id},
             )
         ).scalar_one_or_none()
-        return job_id, user_id, str(role or "user")
+        return ClaimedStoryJob(job_id, user_id, str(role or "user"), trigger)
 
 
 __all__ = ["LifeStoryJobQueue", "LifeStoryRepository"]
