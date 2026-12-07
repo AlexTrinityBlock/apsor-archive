@@ -11,8 +11,14 @@ open across the model call:
    the chat allowance. Missing pieces end the job as ``skipped`` with a stable
    code.
 2. **Write** (no session): one model call with bounded output.
-3. **Save** (owner session): cancel check, judge the output, store the story
-   as a per-account life story ``g-<id>``, and stamp the bond.
+3. **Save** (owner session): cancel check, judge the output, store the text
+   as a life story memory (``memory.subject = 'life_story'``) and the story's
+   metadata beside it, cut the windows of a published story, and stamp the
+   bond.
+
+A ``sync`` job runs in one owner session and calls no model: it matches every
+life story's windows to its story after root edited or deleted one (root's
+companion scope may change the text but never a window).
 
 Logs carry ids and codes only; prompt, memories, and story text never reach
 them.
@@ -37,7 +43,9 @@ from app.module.companion.domain.life_story_domain import (
     SKIP_NO_MATERIAL,
     SKIP_QUOTA,
     SYSTEM_REQUIRED_PLACEHOLDERS,
+    TRIGGER_SYNC,
     USER_REQUIRED_PLACEHOLDERS,
+    ClaimedStoryJob,
     LifeStoryGenerationError,
     LifeStoryRejectedError,
     LifeStoryTemplateError,
@@ -66,6 +74,7 @@ from app.module.companion.protocol.life_story_protocol import (
     LifeStoryMaterial,
     LifeStoryMaterialRequest,
     LifeStoryMaterialSelectorProtocol,
+    LifeStoryMemoryProtocol,
     LifeStoryRepositoryProtocol,
     LifeStoryTextGeneratorProtocol,
 )
@@ -84,6 +93,7 @@ StoryServiceFactory = Callable[[AsyncSession, int], CompanionStoryService]
 AllowanceCheck = Callable[[int], Awaitable[bool]]
 RepositoryFactory = Callable[[AsyncSession, int], LifeStoryRepositoryProtocol]
 QueueFactory = Callable[[AsyncSession], LifeStoryJobQueueProtocol]
+MemoryFactory = Callable[[AsyncSession, int], LifeStoryMemoryProtocol]
 
 
 @dataclass(frozen=True)
@@ -122,6 +132,7 @@ class LifeStoryWorker:
         chat_allowed: AllowanceCheck,
         repository: RepositoryFactory,
         queue: QueueFactory,
+        memories: MemoryFactory,
         lease: timedelta = timedelta(seconds=LEASE_SECONDS),
     ) -> None:
         self.database = database
@@ -133,11 +144,12 @@ class LifeStoryWorker:
         self.chat_allowed = chat_allowed
         self.repository = repository
         self.queue = queue
+        self.memories = memories
         self.lease = lease
 
     # --- loop ----------------------------------------------------------------
 
-    async def _claim(self) -> tuple[int, int, str] | None:
+    async def _claim(self) -> ClaimedStoryJob | None:
         global_config = await self.config.load(None)
         now = utcnow()
         async with self.database.maintenance_session() as session:
@@ -151,9 +163,9 @@ class LifeStoryWorker:
         claimed = await self._claim()
         if claimed is None:
             return 0
-        job_id, user_id, role = claimed
+        job_id, user_id, role, trigger = claimed
         try:
-            return 1 if await self.process(job_id, user_id, role) else 0
+            return 1 if await self.process(job_id, user_id, role, trigger=trigger) else 0
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -168,9 +180,9 @@ class LifeStoryWorker:
             claimed = await self._claim()
             if claimed is None:
                 break
-            job_id, user_id, role = claimed
+            job_id, user_id, role, trigger = claimed
             try:
-                if await self.process(job_id, user_id, role):
+                if await self.process(job_id, user_id, role, trigger=trigger):
                     written += 1
             except asyncio.CancelledError:
                 raise
@@ -205,8 +217,16 @@ class LifeStoryWorker:
 
     # --- one job -------------------------------------------------------------
 
-    async def process(self, job_id: int, user_id: int, role: str) -> bool:
-        """Run one claimed job through prepare, write, and save."""
+    async def process(
+        self, job_id: int, user_id: int, role: str, *, trigger: str | None = None
+    ) -> bool:
+        """Run one claimed job through prepare, write, and save (or a sync).
+
+        ``trigger`` comes with the claim, so a story job opens no extra
+        session to learn it is not a sync; without it the job is looked up.
+        """
+        if trigger in (None, TRIGGER_SYNC) and await self._sync(job_id, user_id, role):
+            return False
         prepared = await self._prepare(job_id, user_id, role)
         if prepared is None:
             return False
@@ -227,6 +247,30 @@ class LifeStoryWorker:
             )
             return False
         return await self._save(prepared, user_id, role, generation)
+
+    async def _sync_windows(self, session: AsyncSession, user_id: int) -> int:
+        repository = self.repository(session, user_id)
+        states = await repository.story_memory_states()
+        return await self.memories(session, user_id).sync(
+            published=frozenset(memory_id for memory_id, status in states if status == "published"),
+            kept=frozenset(memory_id for memory_id, _status in states),
+        )
+
+    async def _sync(self, job_id: int, user_id: int, role: str) -> bool:
+        """Run a sync job; return whether ``job_id`` was one."""
+        async with self.database.user_session(user_id, role) as session:
+            repository = self.repository(session, user_id)
+            job = await repository.get_job(job_id)
+            if job is None or job.trigger != TRIGGER_SYNC:
+                return False
+            now = utcnow()
+            if job.status == "cancel_requested":
+                await repository.finish_job(job_id, status="cancelled", now=now)
+            elif job.status == "running":
+                changed = await self._sync_windows(session, user_id)
+                await repository.finish_job(job_id, status="succeeded", now=now)
+                logger.info("life story sync job_id=%s changed=%s", job_id, changed)
+            return True
 
     async def _prepare(self, job_id: int, user_id: int, role: str) -> _Prepared | None:
         async with self.database.user_session(user_id, role) as session:
@@ -350,13 +394,19 @@ class LifeStoryWorker:
             except LifeStoryRejectedError as exc:
                 await self._retry_or_fail(repository, prepared, code=exc.code)
                 return False
+            memory_id = await self.memories(session, user_id).add(
+                title=story.title,
+                content=story.text,
+                locale=prepared.locale,
+                written_at=now,
+            )
             row = await repository.add_story(
                 {
                     "companion_ref": prepared.companion_ref,
                     "locale": prepared.locale,
                     "fragment_key": pending_fragment_key(prepared.job_id),
                     "title": story.title,
-                    "text": story.text,
+                    "memory_id": memory_id,
                     "weight": prepared.weight,
                     "themes": [],
                     "status": "draft" if prepared.require_review else "published",
@@ -374,6 +424,9 @@ class LifeStoryWorker:
             if row is not None:
                 await repository.set_fragment_key(row, generated_fragment_key(row.id))
                 await repository.mark_life_story(prepared.companion_ref, now)
+            # Cuts a published story's windows (a draft gets none) and drops
+            # the text again if this job's story already existed.
+            await self._sync_windows(session, user_id)
             await repository.finish_job(prepared.job_id, status="succeeded", now=now)
             logger.info(
                 "life story written job_id=%s user_id=%s story_id=%s",

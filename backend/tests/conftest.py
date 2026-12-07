@@ -117,6 +117,8 @@ PRIVATE_TABLES: tuple[str, ...] = (
     "folder",
     "frequently_used_prompt",
     "librarian_access",
+    "life_story_ref_map",
+    "life_story_ref_rewrite",
     "mcp_server",
     "mcp_server_tool",
     "memory",
@@ -151,13 +153,19 @@ ROOT_ONLY_TABLES: tuple[str, ...] = ("storage_cleanup_run",)
 # ``companion`` is owner-only plus a root read policy for custom companion names.
 COMPANION_ADMIN_READ_TABLES: tuple[str, ...] = ("companion", "companion_preference")
 # Archive tables a share recipient may read, SELECT-only, under the
-# ``app.share_scope = 'recipient'`` marker (``{table}_share_read``).
-SHARE_READ_TABLES: tuple[str, ...] = ("file", "folder")
+# ``app.share_scope = 'recipient'`` marker (``{table}_share_read``). ``chunk``
+# is readable only for the current chunks of shared files (shared search).
+SHARE_READ_TABLES: tuple[str, ...] = ("chunk", "file", "folder")
 # The one shared-read exception besides file shares: the global story memories
 # (``memory.subject = 'story'``, ``user_id IS NULL``) and their chunks
 # are readable by every signed-in account (``{table}_story_read``, SELECT only)
 # and writable only by root (``{table}_story_root_write``).
 STORY_TABLES: tuple[str, ...] = ("chunk", "memory")
+# The owner-approved companion admin exception on an archive table: root under
+# ``app.admin_scope = 'companion'`` may SELECT and UPDATE life stories
+# (``memory.subject = 'life_story'``) and nothing else of that table
+# (``{table}_life_story_admin_read`` / ``_update``). Never on ``chunk``.
+LIFE_STORY_ADMIN_TABLES: tuple[str, ...] = ("memory",)
 # ``file_share`` is owner-managed plus a recipient read of rows addressed to them.
 SHARE_RECIPIENT_TABLES: tuple[str, ...] = ("file_share",)
 GLOBAL_TABLES: tuple[str, ...] = (
@@ -497,13 +505,62 @@ def _verify_share_policy(entry: Any, table: str) -> None:
     _require(entry["cmd"] == "SELECT", f"{entry['policyname']} must be SELECT")
     _require(set(entry["roles"]) == {APP_ROLE}, f"{entry['policyname']} has the wrong role")
     qual = entry["qual"] or ""
+    # The share predicate is inline (folder) or the one ``file_share_covers``
+    # function (file, chunk), whose body ``_verify_share_function`` checks.
     _require(
         "app.share_scope" in qual
         and "'recipient'" in qual
-        and "recipient_user_id" in qual
-        and "app.user_id" in qual,
+        and (
+            ("recipient_user_id" in qual and "app.user_id" in qual) or "file_share_covers(" in qual
+        ),
         f"{entry['policyname']} must require the recipient share scope",
     )
+
+
+def _verify_share_function(connection: Connection) -> None:
+    """``file_share_covers`` must be an invoker function over the caller's shares."""
+    row = (
+        connection.execute(
+            text(
+                "SELECT prosrc, prosecdef, provolatile FROM pg_proc "
+                "WHERE proname = 'file_share_covers'"
+            )
+        )
+        .mappings()
+        .one_or_none()
+    )
+    _require(row is not None, "file_share_covers is missing")
+    assert row is not None
+    source = row["prosrc"] or ""
+    _require(not row["prosecdef"], "file_share_covers must not be SECURITY DEFINER")
+    _require(row["provolatile"] == "s", "file_share_covers must be STABLE")
+    _require(
+        "recipient_user_id" in source and "app.user_id" in source,
+        "file_share_covers must match only shares addressed to app.user_id",
+    )
+    _require("public.file_share" in source, "file_share_covers must name public.file_share")
+    grants = (
+        connection.execute(
+            text(
+                "SELECT has_function_privilege('apsor_app', p.oid, 'EXECUTE') AS app, "
+                # A NULL acl is the default, which lets PUBLIC execute.
+                "p.proacl IS NULL OR EXISTS (SELECT 1 FROM aclexplode(p.proacl) a "
+                "WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public "
+                "FROM pg_proc p WHERE p.proname = 'file_share_covers'"
+            )
+        )
+        .mappings()
+        .one()
+    )
+    _require(grants["app"], "apsor_app must execute file_share_covers")
+    _require(not grants["public"], "PUBLIC must not execute file_share_covers")
+
+
+def _verify_chunk_share_policy(entry: Any) -> None:
+    """Shared search reads only current, non-staged file chunks of shared files."""
+    qual = entry["qual"] or ""
+    for clause in ("'file'", "is_current", "rebuild_job_id IS NULL", "file_share_covers"):
+        _require(clause in qual, f"chunk_share_read must require {clause}")
 
 
 def _verify_policies(connection: Connection) -> None:
@@ -521,6 +578,7 @@ def _verify_policies(connection: Connection) -> None:
     by_table: dict[str, list[Any]] = {}
     for row in rows:
         by_table.setdefault(row["tablename"], []).append(row)
+    _verify_share_function(connection)
 
     for table in PRIVATE_TABLES:
         entries = by_table.get(table, [])
@@ -535,6 +593,8 @@ def _verify_policies(connection: Connection) -> None:
         elif table in SHARE_READ_TABLES:
             extra = {f"{table}_share_read"}
             _verify_share_policy(policies.get(f"{table}_share_read"), table)
+            if table == "chunk":
+                _verify_chunk_share_policy(policies[f"{table}_share_read"])
         elif table in SHARE_RECIPIENT_TABLES:
             extra = {f"{table}_recipient_read"}
             read = policies.get(f"{table}_recipient_read")
@@ -547,7 +607,7 @@ def _verify_policies(connection: Connection) -> None:
                 f"{table}_recipient_read must be scoped to the recipient",
             )
         if table in STORY_TABLES:
-            extra = {f"{table}_story_read", f"{table}_story_root_write"}
+            extra |= {f"{table}_story_read", f"{table}_story_root_write"}
             story_read = policies.get(f"{table}_story_read")
             _require(story_read is not None, f"{table}_story_read is missing")
             assert story_read is not None
@@ -565,6 +625,27 @@ def _verify_policies(connection: Connection) -> None:
                     "user_id IS NULL" in clause and "'root'" in clause,
                     f"{table}_story_root_write must be root-only and ownerless rows only",
                 )
+        if table in LIFE_STORY_ADMIN_TABLES:
+            for suffix, cmd in (("read", "SELECT"), ("update", "UPDATE")):
+                name = f"{table}_life_story_admin_{suffix}"
+                extra = {*extra, name}
+                entry = policies.get(name)
+                _require(entry is not None, f"{name} is missing")
+                assert entry is not None
+                _require(entry["cmd"] == cmd, f"{name} must be {cmd}")
+                _require(set(entry["roles"]) == {APP_ROLE}, f"{name} has the wrong role")
+                clauses = [entry["qual"] or ""]
+                if cmd == "UPDATE":
+                    clauses.append(entry["with_check"] or "")
+                for clause in clauses:
+                    _require(
+                        "app.user_role" in clause
+                        and "'root'" in clause
+                        and "app.admin_scope" in clause
+                        and "'companion'" in clause
+                        and "'life_story'" in clause,
+                        f"{name} must require root, the companion scope, and life stories",
+                    )
         _require(
             set(policies) == {f"{table}_owner", *extra},
             f"{table} must have exactly the {table}_owner policy"

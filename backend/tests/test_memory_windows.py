@@ -241,7 +241,7 @@ def test_the_agent_sees_windows_and_reads_whole_memories(client: TestClient) -> 
                 "search_knowledge",
                 {"query": "plumquartz", "scope": "self", "result_number": 16},
             ),
-            tool_call_result("read_memory", {"memory_id": memory_id, "memory_range": 0}),
+            tool_call_result("read_memory", {"memory_id": memory_id}),
             text_result("Done."),
         ],
     )
@@ -274,10 +274,8 @@ def test_read_memory_never_reads_another_accounts_memory(
     turn = _turn(
         other.client,
         [
-            tool_call_result("read_memory", {"memory_id": mine, "memory_range": 0}),
-            tool_call_result(
-                "read_memory", {"memory_id": agent_id, "memory_range": 0, "scope": "self"}
-            ),
+            tool_call_result("read_memory", {"memory_id": mine}),
+            tool_call_result("read_memory", {"memory_id": agent_id, "scope": "self"}),
             text_result("Done."),
         ],
     )
@@ -628,7 +626,7 @@ def test_the_worker_resumes_only_a_system_rebuild_the_allowance_paused(
 # --- whole reads and summary windows ------------------------------------------------------
 
 
-def test_read_memory_renders_a_long_memory_whole(client: TestClient) -> None:
+def test_read_memory_reads_a_long_memory_in_two_offsets(client: TestClient) -> None:
     content = _long("lapwing", sentences=110)
     assert 4_000 < len(content) <= 8_000
     memory_id = _memory(client, content, "2026-04-07T09:00:00Z")
@@ -637,19 +635,25 @@ def test_read_memory_renders_a_long_memory_whole(client: TestClient) -> None:
     turn = _turn(
         client,
         [
-            tool_call_result("read_memory", {"memory_id": memory_id, "memory_range": 0}),
+            tool_call_result("read_memory", {"memory_id": memory_id}),
+            tool_call_result("read_memory", {"memory_id": memory_id, "offset": 4_000}),
+            tool_call_result("read_memory", {"memory_id": agent_id, "scope": "self"}),
             tool_call_result(
-                "read_memory", {"memory_id": agent_id, "memory_range": 0, "scope": "self"}
+                "read_memory", {"memory_id": agent_id, "scope": "self", "offset": 4_000}
             ),
             text_result("Done."),
         ],
     )
     results = [entry for entry in turn["entries"] if entry["kind"] == "pi.tool-result"]
-    assert len(results) == 2
-    for result in results:
-        model_text = " ".join(str(part.get("content", "")) for part in result["model"])
-        # The model sees the whole memory, not a 4,000-character clip.
-        assert content in model_text
+    assert len(results) == 4
+    for first, second in (results[:2], results[2:]):
+        head, tail = first["data"]["target"], second["data"]["target"]
+        # Each read is at most 4,000 characters; the second continues exactly
+        # where the first ended, and together they are the whole memory.
+        assert head["truncated"] is True and head["next_offset"] == 4_000
+        assert tail["truncated"] is False and tail["next_offset"] is None
+        assert head["content"] + tail["content"] == content
+        assert head["total_chars"] == tail["total_chars"] == len(content)
 
 
 def test_a_summary_is_cut_into_windows_and_its_hits_are_windows(

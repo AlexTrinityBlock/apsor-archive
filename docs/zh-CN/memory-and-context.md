@@ -22,17 +22,18 @@
 
 ### 2.1 主体（subject）
 
-`memory.subject` 是三个值之一（`backend/app/module/knowledge/model/memory_model.py`）。
+`memory.subject` 是四个值之一（`backend/app/module/knowledge/model/memory_model.py`）。
 
 | `subject` | 属于谁 | `user_id` | `locale` | 写入者 |
 |---|---|---|---|---|
 | `user` | 用户本人的档案馆 | 所有者 | `NULL` | 用户本人（记忆页面），或代理在用户明确要求并经批准后 |
 | `agent` | 该账号自己的代理记忆 | 所有者 | `NULL` | 代理，通过 `save_memory` 并指定 `subject="agent"`，无需批准 |
 | `story` | 馆员们共享的故事 | `NULL`（全局） | `en`、`zh-TW` 或 `zh-CN` | 仅 root，通过中央故事编辑器 |
+| `life_story` | 馆员为此账号写下的人生故事 | 所有者 | `en`、`zh-TW` 或 `zh-CN` | 人生故事 worker；root 可在伙伴管理范围内编辑 |
 
-数据库约束保证这些规则：`subject_valid`、`story_global`（故事行没有所有者，其他行都有）与 `story_locale`（故事行有语言区域，其他行没有）。一个部分唯一索引限制每个标题与语言区域只能有一条有效的故事记忆。
+数据库约束保证这些规则：`subject_valid`、`story_global`（故事行没有所有者，其他行都有）与 `story_locale`（故事行与人生故事行有语言区域，其他行没有）。一个部分唯一索引限制每个标题与语言区域只能有一条有效的故事记忆。
 
-行级安全（RLS，数据库针对每一行的权限过滤机制）照常适用。普通行仅限所有者访问。故事行是本项目记录的第二种共享读取：`memory_story_read` 让每个已登录账号只能 `SELECT` 无所有者的故事行，而 `memory_story_root_write` 只允许 root 写入。账号读取的是自己 `app_user.story_locale` 的故事行。完整的账号边界请见[安全](./security.md)。
+行级安全（RLS，数据库针对每一行的权限过滤机制）照常适用。普通行仅限所有者访问。故事行是本项目记录的第二种共享读取：`memory_story_read` 让每个已登录账号只能 `SELECT` 无所有者的故事行，而 `memory_story_root_write` 只允许 root 写入。账号读取的是自己 `app_user.story_locale` 的故事行。人生故事是所有者的行；第三个记录的例外——**伙伴管理范围，仅限 `subject='life_story'`，只能读取与更新，并留下记录**——让 root 能读取与编辑它们的文本（`memory_life_story_admin_read`、`memory_life_story_admin_update`），永远碰不到它们的窗口，也永远碰不到其他主体。完整的账号边界请见[安全](./security.md)。
 
 ### 2.2 谁能写什么
 
@@ -41,6 +42,7 @@
 - **`subject="user"`** 需要用户的明确要求与确认过的措辞。该工具需要确认：当 `save_memory_requires_approval` 开启时，运行会暂停（`waiting`）并创建一条 `agent_approval`；在用户批准或拒绝之前不会写入任何内容。模型自行提供的 `user_confirmed` 标志永远不能授权写入。
 - **`subject="agent"`** 无需批准。`AgentToolRegistry.requires_confirmation` 将它排除在外（`_writes_agent_memory`）。默认的 Instructions 告诉代理，只要学到或决定了什么就立刻存成自己的记忆，并通过取代或退役来保持记忆最新。
 - **故事记忆**除了 root 之外，对所有人只读。用户或代理任何写入或退役故事记忆的尝试都会失败，错误为 `story_memory_read_only`（`StoryMemoryReadOnlyError`）。root 通过 `StoryMemoryService` 编辑。
+- **人生故事**对本人与代理只读：写入或退役都会失败，错误为 `life_story_read_only`（`LifeStoryReadOnlyError`），记忆页面也从不列出它们。worker 在所有者的会话中写入它们；root 在伙伴管理页面编辑或删除人生故事后，worker 会重新切分它的窗口（`sync` 任务）。
 
 ### 2.3 标题
 
@@ -53,7 +55,7 @@
 - **取代（Supersede）。** 以 `supersedes=[3, 5]` 保存记忆，会创建新行，其 `supersedes_ids = [3, 5]`。记忆 3 与 5 变成 `deprecated`，其 `superseded_by_id` 指向新行，它们的搜索 chunk被标记为非当前（`is_current = false`）。旧行的文本仍可阅读。
 - **不取代的退役。** 调用 `save_memory` 时不给 `content`，只给 `supersedes`（可选择附上 `reason`），会直接让这些行失效：写入 `deprecated_at` 与 `deprecated_reason`，不新增任何行。整批会先全部验证，因此只要有一个 id 过期，所有行都保持有效。
 - **来源规则。** 已失效的行必须有后继者或 `deprecated_at`（`deprecated_has_provenance`）。
-- **读取历史。** 带 `trace_history` 的 `read_memory` 会双向遍历取代链（最多 20 条记忆），并返回该记忆在时间上前后各最多 10 条的相邻记忆（`memory_range`）。已失效的记忆不会出现在普通搜索结果中，但永远可以按 id 打开。
+- **读取历史。** 带 `trace_history` 的 `read_memory` 会双向遍历取代链（最多 20 条记忆），`memory_walk` 另外加上时间上单侧最多 10 条的相邻记忆（负数较早、正数较新）。每条记忆每次最多读 4,000 字符，请求的那条从 `offset` 开始。已失效的记忆不会出现在普通搜索结果中，但永远可以按 id 打开。
 - **原地编辑**（记忆页面）会替换内容、将每个旧窗口标记为非当前并写入新文本的窗口，全在一个事务中完成。已失效的记忆仍保持失效，也不在搜索中。
 - `source` 的其他值记录记忆的来源：`manual`、`ai` 或 `import`。
 
@@ -72,18 +74,19 @@
 | `user` | `memory` | 所有者 |
 | `agent` | `agent_memory` | 所有者 |
 | `story` | `story_memory` | 无（无所有者的窗口，每条故事记忆一组） |
+| `life_story` | `life_story` | 所有者（仅已发布的故事） |
 
 共用此表的其他种类为 `file`、`summary` 与 `history`（`backend/app/module/knowledge/model/chunk_model.py`）。分离在 SQL 中完成，且在任何 limit 之前：
 
 - 每一个档案馆读取（搜索、时间线、摘要、统计、相关记忆）都过滤 `subject = 'user'`，且只列出档案馆的来源种类，因此代理与故事记忆绝不会出现在用户的档案馆搜索中。
-- 代理的 `scope="self"` 读取经由 `AgentMemoryPoolService`，它返回该账号的 `agent` 行，加上其故事语言的 `story` 行。当馆员发言时，还包含她的人生故事与她自己过去的回复。排序方式与归档搜索相同：精确内积前 256 个候选窗口、对其在内存中计算 BM25、倒数排名融合，保留前 `limit` 个窗口，没有相似度阈值（没有独立的词法 SQL 通道）。
+- 代理的 `scope="self"` 读取经由 `AgentMemoryPoolService`，它返回该账号的 `agent` 行，加上其故事语言的 `story` 行。当馆员发言时，还包含她为此账号写下的已发布人生故事（`life_story` 记忆，`kind="life_story"`）与她自己过去的回复。排序方式与归档搜索相同：精确内积前 256 个候选窗口、对其在内存中计算 BM25、倒数排名融合，保留前 `limit` 个窗口，没有相似度阈值（没有独立的词法 SQL 通道）。
 - 搜索命中（无论在档案馆中还是在 `scope="self"` 中）是一个窗口：同一条记忆的多个窗口可能同时出现，每个都标明其记忆与窗口编号。代理用 `read_memory` 读取整条记忆。馆员的不自主回想会呈现整条记忆，每条按其最佳窗口排名。
 - 嵌入回填与供应商重建索引，把无所有者的故事 chunk视为多一位“所有者”，在 root 系统会话中处理。
 
 ### 2.6 摘要、时间线与相关记忆
 
 - **摘要**（`memory_summary`）是针对一段用户记忆生成的派生视图，并像其他文本一样以 `summary` 窗口建立索引（搜索命中是一个窗口；代理用 `read_summary` 读取整份摘要）。当未摘要的记忆累积到足够数量（默认阈值 10，即 `auto_summary_threshold` 设置）或按要求时，会创建摘要。它记录时间段、`memory_count`、`source_memory_ids`、`themes` 与 `generator`：`extractive`（确定性的，均匀取样的摘录）或 AI 模型，以 extractive 作为备用。文本上限为 4,000 字符。只有 `subject="user"` 的保存会触发自动摘要。代理看到摘要时，会以 `view="compressed"` 与 `<compressed_view>` 元素呈现，说明覆盖范围与压缩了多少条记忆；默认的 Instructions 告诉模型不要把它当成原文引用，需要确切措辞时改用 `read_memory` 或 `read_timeline`。
-- **时间线**（`TimelineService`）合并记忆、摘要与当前的文件更新。**稀疏**读取（代理的 `read_timeline` 工具与默认 API）每种类型最多取样五个锚点，并报告略过了多少项目。**完整**读取（`complete=true`，供人类使用的时间线页面使用）返回整个窗口，不做取样。
+- **时间线**（`TimelineService`）合并记忆、摘要与当前的文件更新。**稀疏**读取（代理的 `read_timeline` 工具在超过一天时，以及默认 API）每种类型最多取样五个锚点，并报告略过了多少项目。代理的 `read_timeline` 在 `day_range=1` 时则完整读取那一天，每页 60 个事件。**完整**读取（`complete=true`，供人类使用的时间线页面使用）返回整个窗口，不做取样。
 - **相关记忆**（`RelatedMemoryService`）复用摄取时已保存的数据，为某条记忆或文件推荐相关记忆：对已保存的嵌入做向量相似度（“相似”通道：256 个向量候选中的前 40 名，不设相似度过滤），以及用来源最常见的 12 个词项，对 256 个向量记忆候选在内存中计算 BM25（“关键词”通道），以倒数排名融合（reciprocal rank fusion）合并，若两者出现在同一份摘要中还会加分。不会调用任何 AI 供应商，也不消耗嵌入额度。来源本身与其取代链会被排除。
 
 ## 3. 代理对话记录

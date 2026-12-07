@@ -76,16 +76,28 @@ def test_exactly_one_of_message_id_or_grep_is_required() -> None:
 def test_scoped_arguments_keep_self_ids_and_take_grep() -> None:
     scoped = HistoryMessageScopedArgs.model_validate({"grep": "lamp", "scope": "self"})
     assert scoped.grep == "lamp" and scoped.message_id is None
-    assert HistoryMessageScopedArgs.model_validate(
-        {"message_id": "vellum-012", "scope": "self"}
-    ).message_id == "vellum-012"
-    assert HistoryMessageScopedArgs.model_validate({"message_id": "12"}).message_id == 12
+    # A self id is the number of one of her past replies; life stories are
+    # memories now. Like read_memory's memory_id, a message id is a JSON
+    # integer in both scopes, refused before coercion: "12" and true are
+    # not entry 12 or entry 1.
+    assert (
+        HistoryMessageScopedArgs.model_validate({"message_id": 12, "scope": "self"}).message_id
+        == 12
+    )
+    assert HistoryMessageScopedArgs.model_validate({"message_id": 12}).message_id == 12
+    for scope in ("self", "archive"):
+        for refused in ("12", "vellum-012", True, 1.5, 0, -3):
+            with pytest.raises(ValidationError):
+                HistoryMessageScopedArgs.model_validate({"message_id": refused, "scope": scope})
+    for refused in ("12", True):
+        with pytest.raises(ValidationError, match="JSON integer"):
+            HistoryMessageArgs.model_validate({"message_id": refused})
     with pytest.raises(ValidationError):
         HistoryMessageScopedArgs.model_validate({"scope": "self"})
 
 
 def test_new_schemas_offer_grep_in_both_forms() -> None:
-    assert TOOLS_VERSION == "archive-tools-v39"
+    assert TOOLS_VERSION == "archive-tools-v40"
     for companion in (False, True):
         function = next(
             item["function"]
@@ -333,9 +345,13 @@ def test_grep_lists_at_most_twenty_and_says_when_more_match(
     conversation_id, first = _say(client, "cobaltfern note 0")
     with owner_engine.begin() as connection:
         # Test fixture only: 24 more matching user messages in one conversation.
-        template = connection.execute(
-            text("SELECT * FROM agent_entry WHERE id = :id"), {"id": int(first["id"])}
-        ).mappings().one()
+        template = (
+            connection.execute(
+                text("SELECT * FROM agent_entry WHERE id = :id"), {"id": int(first["id"])}
+            )
+            .mappings()
+            .one()
+        )
         for number in range(1, 25):
             connection.execute(
                 text(
@@ -347,9 +363,7 @@ def test_grep_lists_at_most_twenty_and_says_when_more_match(
                     "user_id": template["user_id"],
                     "conversation_id": conversation_id,
                     "commit_seq": int(template["commit_seq"]) + 100 + number,
-                    "model": json.dumps(
-                        [{"role": "user", "content": f"cobaltfern note {number}"}]
-                    ),
+                    "model": json.dumps([{"role": "user", "content": f"cobaltfern note {number}"}]),
                 },
             )
     result, _ = _grep(client, "cobaltfern")
@@ -451,14 +465,12 @@ def test_curiosity_rule_is_seeded_after_the_check_rule() -> None:
         assert title == "Instructions"
         assert new in instructions and new.startswith(old)
     assert "- Be curious." in instructions
-    assert instructions.index("do not stop at the first hit") < instructions.index(
-        "- Be curious."
-    )
+    assert instructions.index("do not stop at the first hit") < instructions.index("- Be curious.")
 
 
 def test_curiosity_migration_round_trips_and_spares_edited_rows(owner_engine: Engine) -> None:
     module = _migration()
-    (title, old, new), = module._REPLACEMENTS
+    ((title, old, new),) = module._REPLACEMENTS
     seeded = seed_at_v30()[title]
     previous = seeded.replace(new, old)
     assert previous != seeded
@@ -486,19 +498,27 @@ def test_curiosity_migration_round_trips_and_spares_edited_rows(owner_engine: En
             connection.execute(
                 module._SECTION_REPLACE, {**params, "from_text": new, "to_text": old}
             )
-            bodies = connection.execute(
-                text("SELECT body FROM system_prompt_section WHERE title = :title ORDER BY id"),
-                params,
-            ).scalars().all()
+            bodies = (
+                connection.execute(
+                    text("SELECT body FROM system_prompt_section WHERE title = :title ORDER BY id"),
+                    params,
+                )
+                .scalars()
+                .all()
+            )
             assert bodies == [previous, "root's own words"]
             for _ in range(2):  # upgrade adds the rule once, even if run again
                 connection.execute(
                     module._SECTION_REPLACE_ONCE, {**params, "from_text": old, "to_text": new}
                 )
-            bodies = connection.execute(
-                text("SELECT body FROM system_prompt_section WHERE title = :title ORDER BY id"),
-                params,
-            ).scalars().all()
+            bodies = (
+                connection.execute(
+                    text("SELECT body FROM system_prompt_section WHERE title = :title ORDER BY id"),
+                    params,
+                )
+                .scalars()
+                .all()
+            )
             assert bodies == [seeded, "root's own words"]
         finally:
             transaction.rollback()

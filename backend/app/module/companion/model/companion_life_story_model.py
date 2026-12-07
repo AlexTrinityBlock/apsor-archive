@@ -1,9 +1,12 @@
 """ORM models for generated life stories and their durable jobs.
 
 Both tables are private (``{table}_owner``) and visible to root under the
-companion admin scope (``{table}_companion_admin``). A generated story is a
-per-account lore item (``fragment_key`` ``g-<id>``) that may surface like any
-other memory; ``source_refs`` keeps memory/file ids and counts, never content.
+companion admin scope (``{table}_companion_admin``). A generated story's text
+is a ``memory`` row with ``subject = 'life_story'`` (``memory_id``, an
+owner-safe composite foreign key); this table keeps its metadata. Root reads
+and edits that text under the same scope through the ``memory_life_story_admin_*``
+policies. ``fragment_key`` is internal; ``source_refs`` keeps memory/file ids
+and counts, never content.
 """
 
 from datetime import datetime
@@ -17,7 +20,6 @@ from sqlalchemy import (
     Identity,
     Integer,
     String,
-    Text,
     UniqueConstraint,
 )
 from sqlalchemy import (
@@ -85,6 +87,12 @@ class CompanionGeneratedStoryModel(Base):
             name="fk_companion_generated_story_job_user",
             ondelete="SET NULL (job_id)",
         ),
+        ForeignKeyConstraint(
+            ["memory_id", "user_id"],
+            ["memory.id", "memory.user_id"],
+            name="fk_companion_generated_story_memory_user",
+        ),
+        UniqueConstraint("memory_id", name="uq_companion_generated_story_memory_id"),
         UniqueConstraint("user_id", "job_id", name="uq_companion_generated_story_user_id_job_id"),
         UniqueConstraint(
             "user_id",
@@ -104,7 +112,8 @@ class CompanionGeneratedStoryModel(Base):
     locale: Mapped[str] = mapped_column(String(8), nullable=False)
     fragment_key: Mapped[str] = mapped_column(String(64), nullable=False)
     title: Mapped[str] = mapped_column(String(120), nullable=False)
-    text: Mapped[str] = mapped_column(Text, nullable=False)
+    # The text: a ``memory`` row of the same owner (``subject = 'life_story'``).
+    memory_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     weight: Mapped[str] = mapped_column(String(16), nullable=False)
     themes: Mapped[list[Any]] = mapped_column(
         JSONB,

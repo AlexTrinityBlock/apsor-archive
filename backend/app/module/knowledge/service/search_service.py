@@ -11,6 +11,14 @@ vector order with the lexical order, and the top N of the pool are kept. There
 is no similarity threshold anywhere. No inverted index is stored. Without a
 query vector (no embedder, a spent allowance, or a provider failure) there are
 no candidates and the search returns nothing.
+
+Files shared with the caller (read-only, by another account) join the file
+pool when the service is built with a ``shared`` source: their exact top
+``candidate_limit`` chunks are recalled in a separate statement under the
+recipient share scope, merged with the caller's own top ``candidate_limit``
+file chunks, and the pool keeps the top ``candidate_limit`` of the union by
+dot product, which is exactly the top of one scan over every visible file
+chunk. BM25, RRF, and the per-kind result count then treat both alike.
 """
 
 import asyncio
@@ -47,7 +55,13 @@ from app.module.knowledge.protocol.embedding_quota_protocol import (
     EmbeddingQuotaProtocol,
 )
 from app.module.knowledge.protocol.file_repository_protocol import FileRepositoryProtocol
+from app.module.knowledge.protocol.file_share_repository_protocol import SharedFileChunk
 from app.module.knowledge.protocol.memory_repository_protocol import MemoryRepositoryProtocol
+from app.module.knowledge.protocol.shared_search_protocol import (
+    SharedFileSearchProtocol,
+    SharedHit,
+    SharedRecall,
+)
 from app.module.knowledge.protocol.summary_repository_protocol import SummaryRepositoryProtocol
 from app.module.knowledge.schema.search_schema import (
     FileSearchResultSchema,
@@ -73,9 +87,9 @@ KNOWLEDGE_SOURCE_KINDS = (SOURCE_FILE, SOURCE_MEMORY, SOURCE_SUMMARY)
 # One recall pool per archive kind (diversity: no kind crowds out another).
 POOL_KINDS = KNOWLEDGE_SOURCE_KINDS
 HISTORY_SOURCE_KINDS = (SOURCE_HISTORY,)
-# Vector-first retrieval changes every ranking; the namespace bump retires the
-# cached responses of the stored-index ranking immediately.
-SEARCH_CACHE_NAMESPACE = "search_v6"
+# Bumped when shared files joined the file pool (search_v7): the key also
+# carries the shared-file fingerprint, and no earlier response is reused.
+SEARCH_CACHE_NAMESPACE = "search_v7"
 # Each archive pool and the history recall get their own session.
 SEARCH_LANES = len(POOL_KINDS) + 1
 
@@ -97,12 +111,16 @@ async def _gather_or_fail(*awaitables: Awaitable[Any]) -> list[Any]:
         raise
 
 
+# A recalled chunk: the caller's own row, or a shared file's text-only record.
+RecalledChunk = ChunkModel | SharedFileChunk
+
+
 class _Ranked:
     """One lane after the in-memory rerank: chunks, fused and lane scores."""
 
     def __init__(
         self,
-        chunks: dict[int, ChunkModel],
+        chunks: dict[int, RecalledChunk],
         fused: dict[int, float],
         vector_scores: dict[int, float],
         text_scores: dict[int, float],
@@ -153,6 +171,7 @@ class SearchService:
         candidate_limit: int,
         quota: EmbeddingQuotaProtocol | None = None,
         lanes: ChunkLanesProtocol | None = None,
+        shared: SharedFileSearchProtocol | None = None,
     ) -> None:
         self.user_id = user_id
         self.chunk_repository = chunk_repository
@@ -165,6 +184,9 @@ class SearchService:
         self.candidate_limit = candidate_limit
         self.quota = quota
         self.lanes = lanes
+        # Files other accounts shared with this one; ``None`` searches only
+        # the caller's own archive (every caller but Search and the agent).
+        self.shared = shared
 
     async def _query_embedding(self, query: str) -> list[float] | None:
         """Embed one query once for both the archive and history lanes.
@@ -209,8 +231,27 @@ class SearchService:
         There is no similarity threshold anywhere: every recalled candidate is
         ranked by RRF, and the caller keeps the top of that order.
         """
+        candidates, chunks = await self._recall(
+            repository,
+            embedding,
+            limit=limit,
+            include_history=include_history,
+            source_kinds=source_kinds,
+        )
+        return self._rerank(candidates, chunks, terms, rrf_k=rrf_k)
+
+    @staticmethod
+    async def _recall(
+        repository: ChunkRepositoryProtocol,
+        embedding: list[float] | None,
+        *,
+        limit: int,
+        include_history: bool,
+        source_kinds: Sequence[str],
+    ) -> tuple[list[VectorCandidate], dict[int, RecalledChunk]]:
+        """The exact top ``limit`` own chunks by dot product, hydrated."""
         if embedding is None:
-            return _empty_ranked(terms)
+            return [], {}
         candidates: list[VectorCandidate] = await repository.vector_candidates(
             embedding,
             limit=limit,
@@ -218,9 +259,21 @@ class SearchService:
             source_kinds=source_kinds,
         )
         if not candidates:
-            return _empty_ranked(terms)
+            return [], {}
         loaded = await repository.get_by_ids([candidate.chunk_id for candidate in candidates])
-        chunks = {chunk.id: chunk for chunk in loaded}
+        return candidates, {chunk.id: chunk for chunk in loaded}
+
+    @staticmethod
+    def _rerank(
+        candidates: Sequence[VectorCandidate],
+        chunks: dict[int, RecalledChunk],
+        terms: list[str],
+        *,
+        rrf_k: float,
+    ) -> _Ranked:
+        """BM25 over the recalled chunks only, fused with the vector order by RRF."""
+        if not candidates:
+            return _empty_ranked(terms)
         vector_order = [
             candidate.chunk_id
             for candidate in sorted(candidates, key=lambda item: (-item.score, item.chunk_id))
@@ -295,43 +348,85 @@ class SearchService:
         terms: list[str],
         *,
         include_history: bool,
+        include_shared: bool,
     ) -> tuple[_Ranked, list[HistorySearchResultSchema], int, int]:
         """Embed once, then run one pool per archive kind and the history pool.
 
         With lanes the four recalls run concurrently, each on its own session;
         without lanes they run in order on the request session, so no session
-        ever runs two statements at once.
+        ever runs two statements at once. The shared-file recall always runs
+        on the request session (with lanes, right after its chunk count), and
+        its candidates join the file pool before that pool is reranked.
         """
         embedding = await self._query_embedding(query)
 
-        def pool(repository: ChunkRepositoryProtocol, kind: str) -> Awaitable[_Ranked]:
-            return self._recall_and_rerank(
+        async def recall(
+            repository: ChunkRepositoryProtocol, kind: str
+        ) -> tuple[list[VectorCandidate], dict[int, RecalledChunk]]:
+            return await self._recall(
                 repository,
                 embedding,
-                terms,
                 limit=self.candidate_limit,
                 include_history=include_history,
                 source_kinds=(kind,),
-                rrf_k=RRF_K,
             )
 
+        async def count_then_shared() -> tuple[int, SharedRecall]:
+            # One session, one statement at a time: the count, then the recall.
+            scanned = await self.chunk_repository.count_current()
+            if self.shared is None or embedding is None or not include_shared:
+                return scanned, SharedRecall([], {})
+            return scanned, await self.shared.recall(embedding, limit=self.candidate_limit)
+
+        recalled: list[tuple[list[VectorCandidate], dict[int, RecalledChunk]]]
         if lanes is None:
-            pools = [await pool(self.chunk_repository, kind) for kind in POOL_KINDS]
+            recalled = [await recall(self.chunk_repository, kind) for kind in POOL_KINDS]
             history, history_candidates = await self._history_hits(
                 self.chunk_repository, embedding, terms
             )
-            scanned = await self.chunk_repository.count_current()
-            return _merge_pools(pools, terms), history, history_candidates, scanned
-        *pool_lanes, history_lane = lanes
-        results = await _gather_or_fail(
-            *(pool(lane, kind) for lane, kind in zip(pool_lanes, POOL_KINDS, strict=True)),
-            self._history_hits(history_lane, embedding, terms),
-            self.chunk_repository.count_current(),
-        )
-        pools = cast(list[_Ranked], results[: len(POOL_KINDS)])
-        history, history_candidates = results[len(POOL_KINDS)]
-        scanned = results[-1]
+            scanned, shared = await count_then_shared()
+        else:
+            *pool_lanes, history_lane = lanes
+            results = await _gather_or_fail(
+                *(recall(lane, kind) for lane, kind in zip(pool_lanes, POOL_KINDS, strict=True)),
+                self._history_hits(history_lane, embedding, terms),
+                count_then_shared(),
+            )
+            recalled = cast(
+                list[tuple[list[VectorCandidate], dict[int, RecalledChunk]]],
+                results[: len(POOL_KINDS)],
+            )
+            history, history_candidates = results[len(POOL_KINDS)]
+            scanned, shared = results[-1]
+        pools: list[_Ranked] = []
+        for kind, (candidates, chunks) in zip(POOL_KINDS, recalled, strict=True):
+            if kind == SOURCE_FILE and shared.candidates:
+                candidates, chunks = self._with_shared(candidates, chunks, shared)
+            pools.append(self._rerank(candidates, chunks, terms, rrf_k=RRF_K))
         return _merge_pools(pools, terms), history, history_candidates, scanned
+
+    def _with_shared(
+        self,
+        candidates: list[VectorCandidate],
+        chunks: dict[int, RecalledChunk],
+        shared: SharedRecall,
+    ) -> tuple[list[VectorCandidate], dict[int, RecalledChunk]]:
+        """One file pool: the top ``candidate_limit`` of own and shared candidates.
+
+        Both lists are exact top-``candidate_limit`` recalls by the same dot
+        product, so the top of their union equals one scan over every file
+        chunk the caller may see. Chunk ids are global, so nothing collides.
+        """
+        merged = sorted(
+            [*candidates, *shared.candidates],
+            key=lambda item: (-item.score, item.chunk_id),
+        )[: self.candidate_limit]
+        pool_chunks: dict[int, RecalledChunk] = {}
+        for candidate in merged:
+            chunk = chunks.get(candidate.chunk_id) or shared.chunks.get(candidate.chunk_id)
+            if chunk is not None:
+                pool_chunks[candidate.chunk_id] = chunk
+        return merged, pool_chunks
 
     async def search(
         self,
@@ -372,6 +467,18 @@ class SearchService:
             raise InvalidQueryError("query contains no searchable terms.")
 
         version = await self.cache.get_version(user_version_scope(self.user_id))
+        # The shared part of the key: visible share ids, each sharing owner's
+        # index version and name. A revoked share or any owner change is a new
+        # key, so no cached shared hit outlives its share. The key stays in
+        # the caller's own namespace, so it is never served to another account.
+        # A search that keeps no file results (history-only callers) never
+        # reads shared files at all.
+        include_shared = self.shared is not None and file_limit > 0
+        shared_fingerprint = (
+            await self.shared.cache_fingerprint()
+            if self.shared is not None and include_shared
+            else "-"
+        )
         key = user_cache_key(
             self.user_id,
             version,
@@ -382,6 +489,7 @@ class SearchService:
             f"files={file_limit}",
             f"summaries={summary_limit}",
             f"history={history_limit}",
+            f"shared={shared_fingerprint}",
         )
         cached = await self.cache.get_json(key)
         if isinstance(cached, dict):
@@ -395,11 +503,20 @@ class SearchService:
 
         started = time.perf_counter()
         async with self._lanes() as lanes:
-            archive, history_results, history_vector_candidates, chunks_scanned = (
-                await self._retrieve(lanes, cleaned, terms, include_history=include_history)
+            (
+                archive,
+                history_results,
+                history_vector_candidates,
+                chunks_scanned,
+            ) = await self._retrieve(
+                lanes,
+                cleaned,
+                terms,
+                include_history=include_history,
+                include_shared=include_shared,
             )
 
-        grouped: dict[str, list[tuple[ChunkModel, float, set[str]]]] = defaultdict(list)
+        grouped: dict[str, list[tuple[RecalledChunk, float, set[str]]]] = defaultdict(list)
         for chunk_id in archive.ordered_ids():
             chunk = archive.chunks[chunk_id]
             matched = {"vector"}
@@ -413,12 +530,20 @@ class SearchService:
         summary_chunks = grouped[SOURCE_SUMMARY][:summary_limit]
         text_matches = sum(1 for score in archive.text_scores.values() if score > 0)
 
-        files = {
-            file.id: file
-            for file in await self.file_repository.list_by_ids(
-                [chunk.source_id for chunk, _score, _matched in file_chunks]
-            )
-        }
+        own_file_ids = [
+            chunk.source_id
+            for chunk, _score, _matched in file_chunks
+            if isinstance(chunk, ChunkModel)
+        ]
+        shared_file_chunks = [
+            chunk for chunk, _score, _matched in file_chunks if isinstance(chunk, SharedFileChunk)
+        ]
+        files = {file.id: file for file in await self.file_repository.list_by_ids(own_file_ids)}
+        shared_hits: dict[int, SharedHit] = (
+            await self.shared.hits(shared_file_chunks)
+            if self.shared is not None and shared_file_chunks
+            else {}
+        )
         memories = {
             memory.id: memory
             for memory in await self.memory_repository.list_by_ids(
@@ -434,6 +559,28 @@ class SearchService:
 
         file_results: list[FileSearchResultSchema] = []
         for chunk, score, matched in file_chunks:
+            if isinstance(chunk, SharedFileChunk):
+                hit = shared_hits.get(chunk.id)
+                if hit is None:
+                    continue
+                file_results.append(
+                    FileSearchResultSchema(
+                        file_id=hit.file.id,
+                        raw_file_path=hit.display_path,
+                        file_name=hit.file.file_name,
+                        update_time=hit.file.updated_at,
+                        chunk=chunk.chunk_index,
+                        chunk_id=chunk.id,
+                        content=chunk.content,
+                        is_current=True,
+                        score=round(score, 6),
+                        matched_by=self._matched(matched),
+                        page_start=chunk.page_start,
+                        page_end=chunk.page_end,
+                        shared=hit.origin,
+                    )
+                )
+                continue
             file = files.get(chunk.source_id)
             if file is None:
                 continue

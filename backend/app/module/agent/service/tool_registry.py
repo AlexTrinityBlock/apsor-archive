@@ -11,9 +11,8 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
-from itertools import pairwise
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel, ValidationError
 
@@ -36,6 +35,7 @@ from app.module.agent.domain.librarian_access_domain import (
     LibrarianAccess,
     file_change_capability,
 )
+from app.module.agent.domain.memory_read_domain import MemoryItemRead
 from app.module.agent.domain.plot_spec_domain import (
     DEFAULT_PLOT_LIMITS,
     PlotLimits,
@@ -95,7 +95,6 @@ from app.module.agent.domain.xml_domain import (
     cdata_text,
     clip,
     clip_markup,
-    clipped_cdata,
     clipped_text,
     xml_text,
 )
@@ -105,6 +104,7 @@ from app.module.agent.exception.domain_error import (
     AgentError,
     AgentSelfScopeUnavailableError,
     AgentTextEditUnavailableError,
+    MemoryNotFoundInScopeError,
 )
 from app.module.agent.protocol.companion_protocol import (
     ContextContribution,
@@ -115,6 +115,7 @@ from app.module.agent.protocol.librarian_access_protocol import LibrarianAccessR
 from app.module.agent.protocol.mcp_protocol import McpAgentToolsProtocol
 from app.module.agent.protocol.tool_service_protocol import (
     AgentToolServices,
+    FileTextReaderProtocol,
     MemoryToolServiceProtocol,
     ToolServiceScopeProtocol,
 )
@@ -127,6 +128,12 @@ from app.module.agent.service.file_approval import (
     trash_preview,
 )
 from app.module.agent.service.mcp_tools import mcp_run
+from app.module.agent.service.memory_read_tools import (
+    memory_items_data,
+    memory_items_xml,
+    memory_not_found,
+    memory_read_items,
+)
 from app.module.agent.service.move_tool import move_source, run_move
 from app.module.agent.service.self_memory_tools import (
     is_self_scope,
@@ -135,6 +142,11 @@ from app.module.agent.service.self_memory_tools import (
     self_read_memory,
     self_search,
     self_timeline,
+)
+from app.module.agent.service.shared_file_tools import (
+    read_shared_file,
+    shared_result_data,
+    shared_source_attributes,
 )
 from app.module.agent.service.tool_image_service import (
     SvgReadOutcome,
@@ -147,6 +159,8 @@ from app.module.knowledge.exception.domain_error import (
     FileRecordNotFoundError,
     InvalidChunkWindowError,
     KnowledgeError,
+    LifeStoryReadOnlyError,
+    MemoryNotFoundError,
     StoryMemoryReadOnlyError,
     TextEditAmbiguousMatchError,
     TextEditNoMatchError,
@@ -154,10 +168,11 @@ from app.module.knowledge.exception.domain_error import (
 )
 from app.module.knowledge.schema.file_schema import (
     ChunkGrepHitSchema,
-    ChunkSchema,
+    ChunkSpanSchema,
     FileCardPreviewSchema,
     FilePageLocationSchema,
     FileSchema,
+    FileTextReadSchema,
     TextEditResultSchema,
 )
 from app.module.knowledge.schema.memory_schema import MemorySchema, SummarySchema
@@ -184,19 +199,29 @@ from app.shared.svg_render import (
     SVG_SOURCE_MAX_BYTES,
     SvgRenderReport,
 )
+from app.shared.text.read_slice import (
+    CHUNK_RANGE_REMOVED,
+    MEMORY_RANGE_RENAMED,
+    READ_UNIT,
+    coordinate_fields,
+)
+from app.shared.text.windows import WINDOW_OVERLAP_CHARS
 from app.shared.text_grep import GREP_MAX_MATCHES
 
 logger = logging.getLogger(__name__)
 
 ERROR_DETAIL_LIMIT = 500
 SOURCE_EXCERPT_LIMIT = 1_200
-FILE_CHUNK_LIMIT = 4_000
 # A memory beside the one asked for (a neighbour, a chain link, a retired
 # row) is clipped; the memory itself renders whole (MEMORY_CONTENT_MAX_CHARS).
 MEMORY_EXCERPT_LIMIT = 4_000
 WEB_FETCH_PREVIEW_LIMIT = 6_000
 MAX_LISTED_ENTRIES = 100
 MAX_TIMELINE_EVENTS = 50
+# day_range=1 lists the whole day: every event in time order, paged.
+DAY_TIMELINE_PAGE_SIZE = 60
+DAY_TIMELINE_EXCERPT_CHARS = 320
+TIMELINE_EXCERPT_CHARS = 600
 PREVIEW_EXCERPT_LIMIT = 600
 # Text a shown file card can paint when the file has no thumbnail yet.
 FILE_CARD_EXCERPT_LIMIT = 320
@@ -317,7 +342,7 @@ class AgentToolRegistry:
         except ValidationError as exc:
             return None, _error(
                 name,
-                "invalid_tool_arguments",
+                _validation_code(exc),
                 _format_validation(exc, name),
                 _elapsed_ms(started),
             )
@@ -468,7 +493,7 @@ class AgentToolRegistry:
         except ValidationError as exc:
             return None, _error(
                 name,
-                "invalid_tool_arguments",
+                _validation_code(exc),
                 _format_validation(exc, name),
                 _elapsed_ms(started),
             )
@@ -533,7 +558,7 @@ class AgentToolRegistry:
         except ValidationError as exc:
             return _error(
                 name,
-                "invalid_tool_arguments",
+                _validation_code(exc),
                 _format_validation(exc, name),
                 _elapsed_ms(started),
             )
@@ -661,10 +686,11 @@ class AgentToolRegistry:
             "status": "ok",
             "duration_ms": duration,
         }
-        if name in WEB_TOOL_NAMES:
+        if name in WEB_TOOL_NAMES or name in READ_TOOL_NAMES:
             # data["truncated"] for web_search / web_fetch is a service (provider)
-            # fact; extra clipping in the tool layer is recorded separately as
-            # tool_truncated, and the two must not overwrite each other.
+            # fact, and for read_file / read_memory it says more text follows the
+            # slice read; extra clipping in the tool layer is recorded separately
+            # as tool_truncated, and the two must not overwrite each other.
             payload["tool_truncated"] = tool_truncated
             payload.setdefault("truncated", tool_truncated)
         else:
@@ -964,6 +990,7 @@ async def _search_knowledge(
             "chunk": file_result.chunk,
             "updated": file_result.update_time.isoformat(),
             **page_attributes(file_result.page_start, file_result.page_end),
+            **shared_source_attributes(file_result),
         }
         content.append(
             _open("source", source_attrs)
@@ -1049,6 +1076,7 @@ async def _search_knowledge(
                 "viewer_url": _file_viewer_url(item.file_id, item.chunk),
                 "page_start": item.page_start,
                 "page_end": item.page_end,
+                **shared_result_data(item),
             }
             for item in result.file_results
         ],
@@ -1095,6 +1123,34 @@ async def _search_knowledge(
     return "".join(content), data, None
 
 
+class _TextReadResult(Protocol):
+    """A read of one text: a file read (``FileTextReadSchema``) or a ``TextRead``."""
+
+    @property
+    def total_chars(self) -> int: ...
+
+    @property
+    def offset_start(self) -> int: ...
+
+    @property
+    def offset_end(self) -> int: ...
+
+    @property
+    def show_char_length(self) -> int: ...
+
+    @property
+    def requested_char_length(self) -> int: ...
+
+    @property
+    def truncated(self) -> bool: ...
+
+    @property
+    def next_offset(self) -> int | None: ...
+
+    @property
+    def notes(self) -> Sequence[str]: ...
+
+
 # read_file on an image file (archive-tools-v26 onward): what the model got.
 IMAGE_SUMMARY_LIMIT = 1_200
 _IMAGE_NOTES = {
@@ -1122,8 +1178,8 @@ _IMAGE_NOTES = {
     ),
 }
 GREP_HINT = (
-    "Cite a match as [file:id#chunk]. Before answering, call read_file with "
-    "that chunk and chunk_range 2 to check the text around it."
+    "Cite a match as [file:id#chunk]. Before answering, read the text around it "
+    "with read_file offset (a little before the match's offset_start)."
 )
 GREP_MORE_HINT = (
     "More chunks match than are listed. Narrow grep with a longer phrase, or read "
@@ -1137,7 +1193,14 @@ async def _read_file(
     images: _ImageContext | None = None,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
     """Read or grep one file and, with ``show_user_file``, show its card."""
-    content, data, file = await _read_file_body(args, services, images)
+    try:
+        content, data, file = await _read_file_body(args, services, images)
+    except FileRecordNotFoundError:
+        # Not the caller's own file: a file shared with them may still be read.
+        shared = await read_shared_file(args, services, _read_file_body)
+        if shared is None:
+            raise
+        return shared
     if not args.show_user_file:
         return content, data, None
     if "page_status" in data:
@@ -1154,14 +1217,13 @@ async def _read_file(
             return content + _empty("not_shown_to_user", {"reason": "indexing"}), data, None
     if file.deleted_at is not None:
         return content + _empty("not_shown_to_user", {"reason": "deleted"}), data, None
-    if args.page is not None:
-        # The page's first chunk, which the window opened on.
-        chunk: int | None = int(data["chunk_start"])
-    else:
-        # The total the returned text used (a text file without stored
-        # chunks is chunked on the fly), so the card opens on that chunk.
-        total = int(data.get("total_chunks", file.total_chunks))
-        chunk = args.chunk if args.grep is None and args.chunk <= total else None
+    # The chunk the read started at (a chunk or page read), else the first
+    # chunk it touches.
+    chunk: int | None = None
+    if args.grep is None:
+        span = data.get("chunk_span")
+        start = span.get("chunk") if isinstance(span, dict) else data.get("chunk_start")
+        chunk = int(start) if isinstance(start, int) else None
     resource = _file_resource(
         file,
         chunk,
@@ -1189,104 +1251,80 @@ async def _read_file_body(
     args: ReadFileArgs,
     services: AgentToolServices,
     images: _ImageContext | None = None,
+    reader: FileTextReaderProtocol | None = None,
 ) -> tuple[str, dict[str, Any], FileSchema | None]:
-    """Read a chunk window, grep one file, or show an image file.
+    """Read one slice of a file's text, grep one file, or show an image file.
 
     Without ``images`` (a direct call with no image service) an image file
-    returns its text window only.
+    returns its text only. ``reader`` replaces the caller's own files (a
+    file shared with them, see ``shared_file_tools``).
     """
+    files: FileTextReaderProtocol = reader or services.file_service
     if args.grep is not None:
-        grep_content, grep_data = await _grep_file(args, services)
+        grep_content, grep_data = await _grep_file(args, services, files)
         return grep_content, grep_data, None
+    mode = FILE_READ_MODE_CHUNK
     if args.page is not None:
-        location = await services.file_service.locate_page(args.file_id, args.page)
+        mode = FILE_READ_MODE_PAGE
+        location = await files.locate_page(args.file_id, args.page)
         if location.chunk is None:
             return await _page_missing(args.page, location, services)
-        result = await services.file_service.read_chunks(
-            args.file_id,
-            chunk=location.chunk,
-            chunk_range=args.chunk_range,
-            from_chunk=True,
-        )
+        result = await files.read_text(args.file_id, chunk=location.chunk, length=args.read_length)
+    elif args.offset is not None:
+        mode = FILE_READ_MODE_OFFSET
+        result = await files.read_text(args.file_id, offset=args.offset, length=args.read_length)
     else:
-        result = await services.file_service.read_chunks(
-            args.file_id,
-            chunk=args.chunk,
-            chunk_range=args.chunk_range,
-        )
-    overlaps = _window_overlaps(result.chunks)
-    chunks = [
-        _open(
-            "chunk",
-            {
-                "index": item.chunk,
-                "range": chunk_position(
-                    item.chunk,
-                    result.total_chunks,
-                    item.char_start,
-                    item.char_end,
-                    result.total_chars,
-                    overlap=overlaps.get(item.chunk),
-                ),
-                "chars": item.char_count,
-                "tokens": item.token_count,
-                **page_attributes(item.page_start, item.page_end),
-            },
-        )
-        + (
-            clipped_cdata(item.content, FILE_CHUNK_LIMIT)
-            if result.verbatim
-            else clipped_text(item.content, FILE_CHUNK_LIMIT)
-        )
-        + _close("chunk")
-        for item in result.chunks
-    ]
+        result = await files.read_text(args.file_id, chunk=args.chunk or 1, length=args.read_length)
     content = (
         _open(
             "file",
             {
                 "ref": file_ref(result.file_id, result.raw_file_path),
                 "name": result.file_name,
+                "mode": mode,
+                **_read_attributes(result),
                 "total_chunks": result.total_chunks,
-                "total_chars": result.total_chars,
                 "chunk_start": result.chunk_start,
                 "chunk_end": result.chunk_end,
-                # Only a page read (archive-tools-v31) renders it.
+                # The page asked for, on a page read.
                 "page": args.page,
+                **_covered_pages(result.page_start, result.page_end),
                 **_unindexed_attribute(result.indexed),
                 **_verbatim_attribute(result.verbatim),
             },
         )
-        + _range_note(result.total_chunks, result.total_chars, verbatim=result.verbatim)
-        + "".join(chunks)
+        + _read_note(verbatim=result.verbatim)
+        + _empty("seams", _seam_attributes(result))
+        + _open("text")
+        + (cdata_text(result.text) if result.verbatim else xml_text(result.text))
+        + _close("text")
         + _close("file")
     )
     data: dict[str, Any] = {
         "file_id": result.file_id,
         "raw_file_path": result.raw_file_path,
         "file_name": result.file_name,
+        "mode": mode,
+        **_read_data(result),
         "total_chunks": result.total_chunks,
-        "total_chars": result.total_chars,
-        "indexed": result.indexed,
-        "verbatim": result.verbatim,
         "chunk_start": result.chunk_start,
         "chunk_end": result.chunk_end,
         "page": args.page,
-        "viewer_url": _file_viewer_url(result.file_id, result.chunk_start, args.page),
-        "chunks": [
-            {
-                "chunk": item.chunk,
-                "char_start": item.char_start,
-                "char_end": item.char_end,
-                "char_count": item.char_count,
-                "token_count": item.token_count,
-                "excerpt": _excerpt(item.content),
-                "content": clip(item.content, FILE_CHUNK_LIMIT),
-                "page_start": item.page_start,
-                "page_end": item.page_end,
-            }
-            for item in result.chunks
-        ],
+        "page_start": result.page_start,
+        "page_end": result.page_end,
+        "indexed": result.indexed,
+        "verbatim": result.verbatim,
+        "spans": [span.model_dump() for span in result.spans],
+        "seam_offsets": result.seam_offsets,
+        "overlap_prev_chars": result.overlap_prev_chars,
+        "overlap_next_chars": result.overlap_next_chars,
+        "chunk_span": result.chunk_span.model_dump() if result.chunk_span else None,
+        "viewer_url": _file_viewer_url(
+            result.file_id,
+            result.chunk_span.chunk if result.chunk_span else result.chunk_start,
+            args.page,
+        ),
+        "content": result.text,
     }
     if images is None:
         return content, data, None
@@ -1321,30 +1359,77 @@ async def _read_file_body(
     return content, data, file
 
 
-# One line before the chunks of a multi-chunk file whose ranges are known.
-CHUNK_RANGE_NOTE = (
-    "Neighbouring chunks overlap: each chunk starts by repeating the end of the "
-    "one before it, so their character ranges overlap. No text is duplicated or "
-    "missing; the next unread text starts where the last range you read ends."
+# How a read_file read was placed (spec mode field); grep is its own mode.
+FILE_READ_MODE_OFFSET = "offset"
+FILE_READ_MODE_CHUNK = "chunk"
+FILE_READ_MODE_PAGE = "page"
+FILE_READ_MODE_GREP = "grep"
+# One line before every file read: what the coordinates mean.
+READ_NOTE = (
+    "<text> is one contiguous slice of the file's text, characters "
+    "[offset_start, offset_end) of total_chars; continue with "
+    f"offset=next_offset. Chunks overlap by {WINDOW_OVERLAP_CHARS} characters, "
+    "but the text is never repeated: <seams> lists the chunks this slice touches as "
+    "chunk:start-end (with their page), the chunk starts inside it, and how many "
+    "of its characters the chunk before (overlap_prev_chars) and after "
+    "(overlap_next_chars) also hold."
 )
 VERBATIM_NOTE = (
-    "verbatim=\"true\": each chunk and snippet is the exact text of the stored "
-    "file at its character range, with every space, line break, and character "
+    'verbatim="true": the text and every snippet are the exact text of the '
+    "stored file at their offsets, with every space, line break, and character "
     "as written; text containing <, &, or ]]> is wrapped in <![CDATA[ ... ]]> "
     "(a literal ]]> is split across two sections), so copy what is between the "
     "markers and it matches the file exactly, for example as text_edit old_str."
 )
 
 
-def _range_note(total_chunks: int, total_chars: int | None, *, verbatim: bool = False) -> str:
-    notes: list[str] = []
-    if total_chunks >= 2 and total_chars is not None:
-        notes.append(CHUNK_RANGE_NOTE)
-    if verbatim:
-        notes.append(VERBATIM_NOTE)
-    if not notes:
-        return ""
-    return _open("range_note") + xml_text(" ".join(notes)) + _close("range_note")
+def _read_note(*, verbatim: bool) -> str:
+    notes = [READ_NOTE, VERBATIM_NOTE] if verbatim else [READ_NOTE]
+    return _open("read_note") + xml_text(" ".join(notes)) + _close("read_note")
+
+
+def _read_attributes(read: _TextReadResult) -> dict[str, object]:
+    """The shared coordinate attributes of a read (file or memory), spec §3."""
+    values: dict[str, object] = {
+        **coordinate_fields(read),
+        "truncated": _xml_bool(read.truncated),
+    }
+    if read.notes:
+        values["note"] = " ".join(read.notes)
+    return values
+
+
+def _read_data(read: _TextReadResult) -> dict[str, Any]:
+    """The shared coordinate fields of a read, for the tool data."""
+    return {**coordinate_fields(read), "notes": list(read.notes)}
+
+
+def _seam_attributes(result: FileTextReadSchema) -> dict[str, object]:
+    """``<seams>``: the chunks a read touches, as coordinates only (spec §3.1)."""
+    return {
+        "spans": " ".join(_span_token(span) for span in result.spans) or None,
+        "seam_offsets": " ".join(str(offset) for offset in result.seam_offsets) or None,
+        "overlap_prev_chars": result.overlap_prev_chars,
+        "overlap_next_chars": result.overlap_next_chars,
+    }
+
+
+def _span_token(span: ChunkSpanSchema) -> str:
+    """``5:1539-1795`` (chunk:start-end), with ``@p3`` or ``@p3-4`` when paged."""
+    token = f"{span.chunk}:{span.offset_start}-{span.offset_end}"
+    if span.page_start is None or span.page_end is None:
+        return token
+    if span.page_start == span.page_end:
+        return f"{token}@p{span.page_start}"
+    return f"{token}@p{span.page_start}-{span.page_end}"
+
+
+def _covered_pages(page_start: int | None, page_end: int | None) -> dict[str, object]:
+    """The pages a read covers: ``read_pages="3"`` or ``read_pages="3-4"``."""
+    if page_start is None or page_end is None:
+        return {}
+    pages = str(page_start) if page_start == page_end else f"{page_start}-{page_end}"
+    return {"read_pages": pages}
 
 
 def _verbatim_attribute(verbatim: bool) -> dict[str, str]:
@@ -1352,25 +1437,9 @@ def _verbatim_attribute(verbatim: bool) -> dict[str, str]:
     return {"verbatim": _xml_bool(True)} if verbatim else {}
 
 
-def _window_overlaps(chunks: Sequence[ChunkSchema]) -> dict[int, int]:
-    """How many characters each chunk shares with the window's previous chunk."""
-    overlaps: dict[int, int] = {}
-    for previous, current in pairwise(chunks):
-        if (
-            current.chunk == previous.chunk + 1
-            and previous.char_end is not None
-            and current.char_start is not None
-            and previous.char_end > current.char_start
-        ):
-            overlaps[current.chunk] = previous.char_end - current.char_start
-    return overlaps
-
-
-def _snippet_attributes(hit: ChunkGrepHitSchema) -> dict[str, str] | None:
-    """``chars="1,201–1,440"``: where a verbatim snippet was cut from the file."""
-    if hit.snippet_char_start is None or hit.snippet_char_end is None:
-        return None
-    return {"chars": f"{hit.snippet_char_start + 1:,}–{hit.snippet_char_end:,}"}
+def _snippet_attributes(hit: ChunkGrepHitSchema) -> dict[str, object] | None:
+    """Where a snippet was cut from the file's text, in the unit of every read."""
+    return _offset_attributes(hit.snippet_char_start, hit.snippet_char_end) or None
 
 
 def _unindexed_attribute(indexed: bool) -> dict[str, str]:
@@ -1677,10 +1746,11 @@ def _render_note_data(outcome: SvgReadOutcome) -> dict[str, Any]:
 async def _grep_file(
     args: ReadFileArgs,
     services: AgentToolServices,
+    files: FileTextReaderProtocol | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """List the chunks of one owned file that contain ``args.grep`` literally."""
+    """List the chunks of one file that contain ``args.grep`` literally."""
     assert args.grep is not None
-    result = await services.file_service.grep_chunks(
+    result = await (files or services.file_service).grep_text(
         args.file_id,
         query=args.grep,
         limit=GREP_MAX_MATCHES,
@@ -1690,13 +1760,7 @@ async def _grep_file(
             "match",
             {
                 "chunk": hit.chunk,
-                "range": chunk_position(
-                    hit.chunk,
-                    result.total_chunks,
-                    hit.char_start,
-                    hit.char_end,
-                    result.total_chars,
-                ),
+                **_offset_attributes(hit.char_start, hit.char_end),
                 "count": hit.match_count,
                 **page_attributes(hit.page_start, hit.page_end),
             },
@@ -1721,6 +1785,8 @@ async def _grep_file(
                 "ref": file_ref(result.file_id, result.raw_file_path),
                 "name": result.file_name,
                 "total_chunks": result.total_chunks,
+                "mode": FILE_READ_MODE_GREP,
+                "unit": READ_UNIT,
                 "total_chars": result.total_chars,
                 "query": result.query,
                 "terms": len(result.terms),
@@ -1730,7 +1796,7 @@ async def _grep_file(
                 **_verbatim_attribute(result.verbatim),
             },
         )
-        + _range_note(result.total_chunks, result.total_chars, verbatim=result.verbatim)
+        + _grep_note(verbatim=result.verbatim)
         + body
         + _open("grep_hint")
         + xml_text(hint)
@@ -1741,6 +1807,8 @@ async def _grep_file(
         "file_id": result.file_id,
         "raw_file_path": result.raw_file_path,
         "file_name": result.file_name,
+        "mode": FILE_READ_MODE_GREP,
+        "unit": READ_UNIT,
         "total_chunks": result.total_chunks,
         "total_chars": result.total_chars,
         "indexed": result.indexed,
@@ -1752,10 +1820,10 @@ async def _grep_file(
         "matches": [
             {
                 "chunk": hit.chunk,
-                "char_start": hit.char_start,
-                "char_end": hit.char_end,
-                "snippet_char_start": hit.snippet_char_start,
-                "snippet_char_end": hit.snippet_char_end,
+                "offset_start": hit.char_start,
+                "offset_end": hit.char_end,
+                "snippet_offset_start": hit.snippet_char_start,
+                "snippet_offset_end": hit.snippet_char_end,
                 "match_count": hit.match_count,
                 "terms": hit.terms,
                 "excerpt": _excerpt(hit.snippet),
@@ -1769,18 +1837,58 @@ async def _grep_file(
     return content, data
 
 
+GREP_NOTE = (
+    "Each match names its chunk and where the chunk sits in the file's text "
+    "(offset_start, offset_end: characters, end exclusive), and each snippet "
+    "where it was cut from that same text; read around it with offset."
+)
+
+
+def _grep_note(*, verbatim: bool) -> str:
+    notes = [GREP_NOTE, VERBATIM_NOTE] if verbatim else [GREP_NOTE]
+    return _open("grep_note") + xml_text(" ".join(notes)) + _close("grep_note")
+
+
+def _offset_attributes(start: int | None, end: int | None) -> dict[str, object]:
+    """``offset_start``/``offset_end`` (0-based characters, end exclusive), when known."""
+    if start is None or end is None:
+        return {}
+    return {"offset_start": start, "offset_end": end}
+
+
 async def _read_timeline(
     args: ReadTimelineArgs,
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], None]:
+    whole_day = args.day_range == 1
     result = await services.timeline_service.get_timeline(
         year=args.year,
         month=args.month,
         day=args.day,
         day_range=args.day_range,
         include_history=args.include_superseded,
+        complete=whole_day,
     )
-    events = result.events[:MAX_TIMELINE_EVENTS]
+    page_attributes_: dict[str, object] = {}
+    if whole_day:
+        # The whole day in time order, none sampled: a fixed page, no gate.
+        page_number = getattr(args, "page", None) or 1
+        pages = max(1, -(-len(result.events) // DAY_TIMELINE_PAGE_SIZE))
+        first = (page_number - 1) * DAY_TIMELINE_PAGE_SIZE
+        events = result.events[first : first + DAY_TIMELINE_PAGE_SIZE]
+        excerpt_chars = DAY_TIMELINE_EXCERPT_CHARS
+        page_attributes_ = {
+            "mode": "complete",
+            "page": page_number,
+            "pages": pages,
+            "listed": len(events),
+            "first_position": first + 1 if events else None,
+            "next_page": page_number + 1 if page_number < pages else None,
+        }
+    else:
+        events = result.events[:MAX_TIMELINE_EVENTS]
+        excerpt_chars = TIMELINE_EXCERPT_CHARS
+        page_attributes_ = {"mode": "sparse"}
     rendered = []
     for event in events:
         event_attributes: dict[str, object] = {
@@ -1799,7 +1907,7 @@ async def _read_timeline(
             event_attributes["file_id"] = event.file_id
         elif event.raw_file_path is not None:
             event_attributes["path"] = event.raw_file_path
-        body = clipped_text(event.content, 600)
+        body = clipped_text(event.content, excerpt_chars)
         if event.kind == "summary":
             # A summary event is always marked as a compressed view; memory_count
             # comes from the timeline service via the summary row, and
@@ -1836,13 +1944,15 @@ async def _read_timeline(
                 "total": result.total,
                 "sampled": result.sampled,
                 "truncated": result.truncated,
+                **page_attributes_,
             },
         )
         + (
             "".join(rendered)
             if rendered
             else "<no_events>No memories, summaries, or file updates fall in this "
-            "date range.</no_events>"
+            + ("page of the day." if whole_day and result.events else "date range.")
+            + "</no_events>"
         )
         + _close("timeline")
     )
@@ -1852,6 +1962,7 @@ async def _read_timeline(
         "day_range": result.day_range,
         "total": result.total,
         "sampled": result.sampled,
+        **page_attributes_,
         "events": [
             {
                 "kind": event.kind,
@@ -1941,33 +2052,25 @@ async def _read_memory(
     args: ReadMemoryArgs,
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
-    result = await services.memory_service.read_memory(
-        int(args.memory_id),
-        memory_range=args.memory_range,
-        trace_history=args.trace_history,
-    )
-    content = _memory_element("memory", result.target, limit=MEMORY_CONTENT_MAX_CHARS)
-    content += "".join(
-        _memory_element("neighbor", item)
-        for item in [*result.neighbors_before, *result.neighbors_after]
-    )
-    if result.superseded_by is not None:
-        content += _memory_element("superseded_by", result.superseded_by)
-    content += "".join(_memory_element("supersedes", item) for item in result.supersedes)
+    try:
+        result = await services.memory_service.read_memory(
+            args.memory_id,
+            before=args.walk_before,
+            after=args.walk_after,
+            trace_history=args.trace_history,
+        )
+    except MemoryNotFoundError as exc:
+        raise await memory_not_found("archive", args.memory_id, services) from exc
+    read = memory_read_items(result, args)
+    content = memory_items_xml(
+        read, target_name="memory", neighbour_name="neighbor"
+    ) + _memory_continue_note(read.target)
     data = {
         "memory_id": result.target.memory_id,
         "status": result.target.status,
-        "target": _memory_preview(result.target),
-        "neighbors": [
-            _memory_preview(item) for item in [*result.neighbors_before, *result.neighbors_after]
-        ],
-        "neighbors_before": [item.memory_id for item in result.neighbors_before],
-        "neighbors_after": [item.memory_id for item in result.neighbors_after],
-        "supersedes": [item.memory_id for item in result.supersedes],
-        "superseded_by": (
-            result.superseded_by.memory_id if result.superseded_by is not None else None
-        ),
-        "chain": [item.memory_id for item in result.chain],
+        "kind": read.target.kind,
+        "memory_walk": args.memory_walk,
+        **memory_items_data(read),
     }
     if not args.show_user_memory:
         return content, data, None
@@ -2017,6 +2120,20 @@ def _summary_element(summary: SummarySchema) -> str:
         )
         + xml_text(summary.content)
         + _close("summary")
+    )
+
+
+def _memory_continue_note(target: MemoryItemRead) -> str:
+    """Say how to read on when the asked-for memory was cut."""
+    if not target.read.truncated:
+        return ""
+    return (
+        _open("read_note")
+        + xml_text(
+            f"Memory {target.memory.memory_id} continues: read it again with "
+            f"offset={target.read.next_offset} for the next part."
+        )
+        + _close("read_note")
     )
 
 
@@ -2168,8 +2285,8 @@ async def _recall_my_memories(
 ) -> tuple[str, dict[str, Any], None]:
     """Let the librarian look up her own memories and what was said before.
 
-    ``story``: her lore (any weight) and the life stories she wrote for this
-    person. ``said``: past assistant replies in this person's conversations by
+    ``story``: the account's agent memory pool, the life stories she wrote
+    for this person included. ``said``: past assistant replies in this person's conversations by
     any librarian, each labeled with who said it; her own words come first.
     The block is her memory, never archive evidence.
     """
@@ -2182,14 +2299,13 @@ async def _recall_my_memories(
     said: list[HistoryMessage] = []
     if args.scope in {"story", "all"}:
         # Retired tool: her "story" is now the account's agent memory pool
-        # (its own memories and the story memories) plus her life stories.
+        # (its own memories, the story memories, and her life stories).
         pool = services.agent_memory_pool
         if pool is not None and query:
             stories = [
                 OwnMemory(id=str(item.memory.memory_id), weight=None, text=item.memory.content)
                 for item in await pool.search(query, limit=limit)
             ]
-        stories.extend((await own.life_stories())[: max(0, limit - len(stories))])
     if args.scope in {"said", "all"}:
         said = await _past_replies(services, query, limit)
         cutoff = await own.said_since()
@@ -2275,6 +2391,8 @@ async def _past_replies(
             query,
             result_number=max(limit * 2, 4),
             include_history=True,
+            # Only history windows are used: no file results, no shared recall.
+            file_result_number=0,
         )
     except KnowledgeError:
         return []
@@ -2444,7 +2562,8 @@ async def _save_memory(
 
     Both subjects use the same memory service and supersession chain; the agent
     subject writes only the account's own agent memories, and a story memory
-    refuses every change (``story_memory_read_only``).
+    or a life story refuses every change (``story_memory_read_only``,
+    ``life_story_read_only``).
     """
     memory_service: MemoryToolServiceProtocol = services.memory_service
     if args.subject == MEMORY_SUBJECT_AGENT:
@@ -2771,12 +2890,10 @@ _APPROVAL_REQUIRED: dict[Capability, str] = {
 def _shown_file_excerpt(data: Mapping[str, Any]) -> str | None:
     """The text read_file just returned, clipped for the file card.
 
-    A chunk window gives its first chunk; a grep gives its first match snippet.
+    A read gives its text; a grep gives its first match snippet.
     """
-    chunks = data.get("chunks")
-    if isinstance(chunks, list) and chunks and isinstance(chunks[0], dict):
-        text = chunks[0].get("content") or chunks[0].get("excerpt")
-    else:
+    text = data.get("content")
+    if text is None:
         matches = data.get("matches")
         first = matches[0] if isinstance(matches, list) and matches else None
         text = first.get("excerpt") if isinstance(first, dict) else None
@@ -2898,7 +3015,8 @@ async def _present_resource(
     elif args.resource_type == "memory":
         result = await services.memory_service.read_memory(
             args.resource_id,
-            memory_range=0,
+            before=0,
+            after=0,
             trace_history=False,
         )
         resource = _memory_resource(result.target)
@@ -3313,34 +3431,6 @@ def page_attributes(page_start: int | None, page_end: int | None) -> dict[str, o
     return {"pages": f"{page_start}-{page_end}"}
 
 
-def chunk_position(
-    chunk: int,
-    total_chunks: int,
-    char_start: int | None,
-    char_end: int | None,
-    total_chars: int | None,
-    *,
-    overlap: int | None = None,
-) -> str:
-    """Where a read_file chunk sits: ``chunk 3/12 · chars 4,001–6,000 of 23,456``.
-
-    ``char_start``/``char_end`` are the chunk's half-open 0-based range of the
-    file's text; it is shown 1-based and inclusive. ``overlap`` is how many
-    characters it shares with the previous chunk, when that chunk is in the
-    same window. Without a known range only the chunk number out of the total
-    is shown.
-    """
-    position = f"chunk {chunk}/{total_chunks}"
-    if char_start is None or char_end is None:
-        return position
-    position += f" · chars {char_start + 1:,}–{char_end:,}"
-    if total_chars is not None:
-        position += f" of {total_chars:,}"
-    if overlap:
-        position += f" (overlaps the previous chunk by {overlap:,} chars)"
-    return position
-
-
 def _memory_viewer_url(memory_id: int) -> str:
     return f"/viewer/memory/{memory_id}"
 
@@ -3400,6 +3490,37 @@ def _error(name: str, code: str, detail: str, duration_ms: int) -> ToolOutcome:
     )
 
 
+# Tools whose data["truncated"] says more text follows the slice they read.
+READ_TOOL_NAMES = frozenset({"read_file", "read_memory"})
+# Argument errors that carry their own error code instead of
+# invalid_tool_arguments (the PydanticCustomError types the argument models
+# raise), so the caller can tell a conflict from a malformed value.
+TOOL_ARGUMENT_ERROR_CODES = frozenset(
+    {
+        "offset_chunk_conflict",
+        "page_offset_conflict",
+        "page_chunk_conflict",
+        "grep_place_conflict",
+        "grep_show_char_length_conflict",
+        "memory_id_type_error",
+        "legacy_ref_unmapped",
+    }
+)
+# Arguments a tool no longer takes, with what replaces them.
+REMOVED_ARGUMENTS = {
+    ("read_file", "chunk_range"): CHUNK_RANGE_REMOVED,
+    ("read_memory", "memory_range"): MEMORY_RANGE_RENAMED,
+}
+
+
+def _validation_code(exc: ValidationError) -> str:
+    """A rejected call's error code: a single own-coded error, else the generic one."""
+    types = {str(error.get("type")) for error in exc.errors()}
+    if len(types) == 1 and (code := next(iter(types))) in TOOL_ARGUMENT_ERROR_CODES:
+        return code
+    return "invalid_tool_arguments"
+
+
 def _format_validation(exc: ValidationError, tool_name: str) -> str:
     """Explain each rejected argument in words the model can act on.
 
@@ -3420,6 +3541,8 @@ def _format_validation(exc: ValidationError, tool_name: str) -> str:
                 f"{context.get('max_length')} characters"
             )
             split_hint = split_hint or (tool_name == "calculate" and location == "expression")
+        elif error_type == "extra_forbidden" and (tool_name, location) in REMOVED_ARGUMENTS:
+            message = REMOVED_ARGUMENTS[(tool_name, location)]
         elif error_type == "extra_forbidden":
             message = f"is not an argument of {tool_name}; use only the arguments in its schema"
         else:
@@ -3434,6 +3557,10 @@ def _format_validation(exc: ValidationError, tool_name: str) -> str:
 def _exception_code(exc: Exception) -> str:
     if isinstance(exc, StoryMemoryReadOnlyError):
         return "story_memory_read_only"
+    if isinstance(exc, LifeStoryReadOnlyError):
+        return "life_story_read_only"
+    if isinstance(exc, MemoryNotFoundInScopeError):
+        return "memory_not_found"
     if isinstance(exc, AgentApprovalStaleError):
         return STALE_CODE
     return re.sub(r"(?<!^)(?=[A-Z])", "_", type(exc).__name__).lower()

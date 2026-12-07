@@ -49,25 +49,30 @@ hours.
 
 ### 2.1 Subjects
 
-`memory.subject` is one of three values (`backend/app/module/knowledge/model/memory_model.py`).
+`memory.subject` is one of four values (`backend/app/module/knowledge/model/memory_model.py`).
 
 | `subject` | Whose | `user_id` | `locale` | Written by |
 |---|---|---|---|---|
 | `user` | The person's archive | the owner | `NULL` | The person (Memory page), or the agent on explicit request with approval |
 | `agent` | The account's own agent memories | the owner | `NULL` | The agent, via `save_memory` with `subject="agent"`, no approval |
 | `story` | The librarians' shared story | `NULL` (global) | `en`, `zh-TW`, or `zh-CN` | Root only, through the central story editor |
+| `life_story` | A life story a librarian wrote for this account | the owner | `en`, `zh-TW`, or `zh-CN` | The life story worker; root may edit it under the companion admin scope |
 
 Database constraints keep these rules honest: `subject_valid`, `story_global`
 (a story row has no owner and every other row has one) and `story_locale` (a
-story row has a locale and no other row does). A partial unique index allows one
+story or life-story row has a locale and no other row does). A partial unique index allows one
 live story memory per title and locale.
 
 Row-level security (RLS, the database's per-row permission filter) applies as
 usual. Normal rows are owner-only. Story rows are the second documented shared
 read in the project: `memory_story_read` lets every signed-in account `SELECT`
 only ownerless story rows, and `memory_story_root_write` lets only root write
-them. An account reads the story rows of its own `app_user.story_locale`. See
-[security](./security.md) for the full account boundary.
+them. An account reads the story rows of its own `app_user.story_locale`. Life
+stories are owner rows; the third documented exception, **the companion admin
+scope, `subject='life_story'` only, read and update, logged**, lets root read
+and edit their text (`memory_life_story_admin_read`,
+`memory_life_story_admin_update`), never their windows, never another subject.
+See [security](./security.md) for the full account boundary.
 
 ### 2.2 Who may write what
 
@@ -88,6 +93,11 @@ The `save_memory` tool (`backend/app/module/agent/domain/tool_catalog.py`,
 - **Story memories** are read-only for everyone except root. Any attempt by a
   user or the agent to write or retire one fails with `story_memory_read_only`
   (`StoryMemoryReadOnlyError`). Root edits them through `StoryMemoryService`.
+- **Life stories** are read-only for the person and the agent: a write or a
+  retirement fails with `life_story_read_only` (`LifeStoryReadOnlyError`), and
+  the Memory page never lists one. The worker writes them in the owner's
+  session; root edits or deletes one on the companion admin pages, and the
+  worker then re-cuts its windows (a `sync` job).
 
 ### 2.3 Titles
 
@@ -115,8 +125,10 @@ event happened; it defaults to now). Nothing is deleted when a fact changes.
 - **Provenance rule.** A deprecated row must have either a successor or a
   `deprecated_at` (`deprecated_has_provenance`).
 - **Reading history.** `read_memory` with `trace_history` walks the chain in
-  both directions (at most 20 memories) and also returns up to 10 neighbours on
-  each side of the memory in time (`memory_range`). Deprecated memories are
+  both directions (at most 20 memories); `memory_walk` adds up to 10 neighbours
+  in time on one side (negative earlier, positive newer). Each memory is read
+  at most 4,000 characters at a time, the asked-for one from `offset`.
+  Deprecated memories are
   never returned by ordinary search but can always be opened by id.
 - **Editing in place** (the Memory page) replaces the content, marks every
   old window non-current and writes the new text's windows, in one
@@ -144,6 +156,7 @@ window. The `chunk.source_kind` records which pool a window belongs to:
 | `user` | `memory` | the owner |
 | `agent` | `agent_memory` | the owner |
 | `story` | `story_memory` | none (ownerless windows, one set per story memory) |
+| `life_story` | `life_story` | the owner (published stories only) |
 
 Other kinds that share the table are `file`, `summary` and `history`
 (`backend/app/module/knowledge/model/chunk_model.py`). Separation is done in
@@ -154,8 +167,9 @@ SQL, before any limit:
   and story memories never appear in the person's archive search.
 - The agent's `scope="self"` reads go through `AgentMemoryPoolService`, which
   returns the account's `agent` rows plus the `story` rows of its story
-  language. While a librarian speaks, it also includes her life stories and her
-  own past replies. It ranks them like archive search: exact dot-product top-256
+  language. While a librarian speaks, it also includes the published life
+  stories she wrote for the account (`life_story` memories, `kind="life_story"`)
+  and her own past replies. It ranks them like archive search: exact dot-product top-256
   candidate windows, in-memory BM25 over those candidates, and reciprocal rank
   fusion, keeping the top `limit` windows with no similarity gate (there is no
   separate lexical SQL lane).
@@ -182,9 +196,10 @@ SQL, before any limit:
   Instructions tell the model never to quote it as the original, and to use
   `read_memory` or `read_timeline` when exact wording matters.
 - **The timeline** (`TimelineService`) merges memories, summaries and current
-  file updates. A **sparse** read (the agent's `read_timeline` tool and the
-  default API) samples up to five anchors per kind and reports how many items
-  were skipped. A **complete** read (`complete=true`, used by the human Timeline
+  file updates. A **sparse** read (the agent's `read_timeline` tool over more
+  than one day, and the default API) samples up to five anchors per kind and
+  reports how many items were skipped. The agent's `read_timeline` with
+  `day_range=1` reads the day complete instead, 60 events per page. A **complete** read (`complete=true`, used by the human Timeline
   page) returns the whole window with no sampling.
 - **Related memories** (`RelatedMemoryService`) suggest memories related to a
   memory or file by reusing what ingestion already stored: vector similarity

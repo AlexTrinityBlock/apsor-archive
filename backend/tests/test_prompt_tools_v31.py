@@ -71,7 +71,7 @@ def test_versions() -> None:
     assert PROMPT_VERSION == "archive-agent-v35"
     # TOOLS_VERSION moved on to archive-tools-v37 (MCP tools, trash, one MCP tool, SVG read_image);
     # no prompt change.
-    assert TOOLS_VERSION == "archive-tools-v39"
+    assert TOOLS_VERSION == "archive-tools-v40"
 
 
 def test_seed_names_no_retired_tool_and_no_argument() -> None:
@@ -102,7 +102,7 @@ def test_tool_descriptions_carry_the_removed_mechanics() -> None:
     tools = {item["function"]["name"]: item["function"] for item in tool_definitions()}
     assert not set(RETIRED_TOOLS) & set(tools)
     read_file = json.dumps(tools["read_file"])
-    for needle in ("show_user_file", "read_image", "grep", "chunk_range", "chunk_range 2"):
+    for needle in ("show_user_file", "read_image", "grep", "offset", "show_char_length"):
         assert needle in read_file, needle
     read_memory = json.dumps(tools["read_memory"])
     assert "show_user_memory" in read_memory

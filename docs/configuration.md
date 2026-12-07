@@ -869,7 +869,11 @@ apart by one column, `memory.subject`:
 
 You can read, add, edit, and retire the agent's own memories on the memory API
 with `?subject=agent` (the default `subject=user` is your archive); story
-memories appear there marked `is_story` and cannot be edited. Archive search,
+memories appear there marked `is_story` and cannot be edited. Life stories
+never appear there: each is a memory of the librarian who wrote it, read-only
+for you and the agent (`life_story_read_only`), and root reads or edits one
+only on the companion administration pages, which log every read and edit.
+Archive search,
 the Timeline, summaries, and the default memory list never include agent or
 story memories, and the agent's own look-ups never include your memories.
 

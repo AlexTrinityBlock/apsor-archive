@@ -7,6 +7,11 @@ from fastapi.testclient import TestClient
 from pptx import Presentation
 from pptx.util import Inches
 
+from app.module.knowledge.domain.chunking_domain import chunk_text
+from app.module.knowledge.domain.file_text_domain import ChunkSpan, FileText
+from app.module.knowledge.schema.file_schema import FileTextReadSchema
+from app.module.knowledge.service.file_service import file_text_read
+
 # A 1x1 blue PNG used to give a synthetic deck an embedded media part.
 BLUE_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
@@ -185,3 +190,36 @@ def build_text_pdf(pages: list[list[str]]) -> bytes:
         f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
     )
     return output.getvalue()
+
+
+def fake_text_read(
+    file_id: int,
+    raw_file_path: str,
+    text: str,
+    *,
+    offset: int | None = None,
+    chunk: int | None = None,
+    length: int,
+    page: int | None = None,
+    verbatim: bool = False,
+) -> FileTextReadSchema:
+    """What ``FileService.read_text`` returns for ``text`` cut into its windows.
+
+    For fake file services: the read goes through the real slicing
+    (``file_text_read``); every window carries ``page`` when given.
+    """
+    spans = tuple(
+        ChunkSpan(draft.index, draft.char_start or 0, draft.char_end or 0, page, page)
+        for draft in chunk_text(text)
+    )
+    return file_text_read(
+        file_id=file_id,
+        raw_file_path=raw_file_path,
+        file_name=raw_file_path.rsplit("/", 1)[-1],
+        file_text=FileText(text, spans, verbatim=verbatim),
+        total_chunks=len(spans),
+        indexed=True,
+        offset=offset,
+        chunk=chunk,
+        length=length,
+    )

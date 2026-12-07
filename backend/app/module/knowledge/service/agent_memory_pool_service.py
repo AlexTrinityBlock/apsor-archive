@@ -233,12 +233,20 @@ class AgentMemoryPoolService:
         )
         return memories, await self.memories.count_active()
 
-    async def read(self, memory_id: int, *, memory_range: int) -> MemoryReadSchema:
-        """Read one pool memory with its neighbours and its supersession chain."""
+    async def read(
+        self,
+        memory_id: int,
+        *,
+        before: int,
+        after: int,
+        trace_history: bool,
+    ) -> MemoryReadSchema:
+        """Read one pool memory with its neighbours and, optionally, its chain."""
         return await self.memories.read_memory(
             memory_id,
-            memory_range=memory_range,
-            trace_history=True,
+            before=before,
+            after=after,
+            trace_history=trace_history,
         )
 
 

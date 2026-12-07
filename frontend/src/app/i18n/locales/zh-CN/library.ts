@@ -838,7 +838,7 @@ export const library = {
     readOnly: "可查看",
     remove: "移除",
     removeAria: "停止与 {account} 共享",
-    note: "共享的项目永远不会进入其他人的搜索或 AI 回答。移除某人后，对方会立即失去访问权限。",
+    note: "与你共享的人可以在他们的搜索中找到此项目，他们的助手也能以只读方式读取其文本。移除某人后，这一切会立即停止。",
     done: "完成",
     addedToast: "已与 {account} 共享“{name}”。",
     removedToast: "{account} 已不再拥有访问权限。",

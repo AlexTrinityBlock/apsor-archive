@@ -147,3 +147,20 @@ class SharedCopyResultSchema(BaseModel):
     folders_created: int
     job_ids: list[int]
     skipped_files: int
+
+
+class SharedSearchOriginSchema(BaseModel):
+    """Where a shared hit comes from: someone else's file, shared read-only.
+
+    ``path`` is relative to the shared root (``/name.md`` for a shared file),
+    the same path the Shared with me browser uses; the owner's own folders
+    above the shared root are never named.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    share_id: int
+    item_kind: ShareItemKind
+    share_name: str
+    path: str
+    owner: ShareAccountSchema

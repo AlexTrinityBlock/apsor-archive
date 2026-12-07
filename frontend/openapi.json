@@ -6312,6 +6312,7 @@
         "type": "object"
       },
       "FileSearchResultSchema": {
+        "description": "One file chunk hit.\n\n``shared`` is set only for a chunk of a file another account shared with\nthe caller (read-only); ``raw_file_path`` is then the recipient-visible\npath ``/<shared name>/<path inside the share>``, never the owner's path.",
         "properties": {
           "chunk": {
             "title": "Chunk",
@@ -6377,6 +6378,16 @@
           "score": {
             "title": "Score",
             "type": "number"
+          },
+          "shared": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SharedSearchOriginSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "update_time": {
             "format": "date-time",
@@ -9018,6 +9029,11 @@
             ],
             "title": "Deprecated Reason"
           },
+          "is_life_story": {
+            "default": false,
+            "title": "Is Life Story",
+            "type": "boolean"
+          },
           "is_story": {
             "default": false,
             "title": "Is Story",
@@ -9060,7 +9076,8 @@
             "enum": [
               "user",
               "agent",
-              "story"
+              "story",
+              "life_story"
             ],
             "title": "Subject",
             "type": "string"
@@ -11585,6 +11602,43 @@
           "files"
         ],
         "title": "SharedListingSchema",
+        "type": "object"
+      },
+      "SharedSearchOriginSchema": {
+        "description": "Where a shared hit comes from: someone else's file, shared read-only.\n\n``path`` is relative to the shared root (``/name.md`` for a shared file),\nthe same path the Shared with me browser uses; the owner's own folders\nabove the shared root are never named.",
+        "properties": {
+          "item_kind": {
+            "enum": [
+              "file",
+              "folder"
+            ],
+            "title": "Item Kind",
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/ShareAccountSchema"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "share_id": {
+            "title": "Share Id",
+            "type": "integer"
+          },
+          "share_name": {
+            "title": "Share Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "share_id",
+          "item_kind",
+          "share_name",
+          "path",
+          "owner"
+        ],
+        "title": "SharedSearchOriginSchema",
         "type": "object"
       },
       "StatsSchema": {
@@ -24420,7 +24474,7 @@
     },
     "/api/v1/tools/read_file": {
       "get": {
-        "description": "Return one chunk window as XML.",
+        "description": "Return one contiguous slice of a file's text as XML, as the read_file tool does.\n\nLike the agent's tool, a file another account shared with the caller\nfalls back to the shared-with-me reader: the same slice of its text,\nmarked ``shared=\"read-only\"`` with the owner and the share.",
         "operationId": "toolReadFile",
         "parameters": [
           {
@@ -24433,24 +24487,52 @@
             }
           },
           {
+            "description": "0-based character index into the file's text to start at; continue a truncated read with offset=next_offset. At most one of offset and chunk.",
             "in": "query",
-            "name": "chunk",
-            "required": true,
+            "name": "offset",
+            "required": false,
             "schema": {
-              "minimum": 1,
-              "title": "Chunk",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "0-based character index into the file's text to start at; continue a truncated read with offset=next_offset. At most one of offset and chunk.",
+              "title": "Offset"
             }
           },
           {
+            "description": "Start at this chunk's first character (default 1).",
             "in": "query",
-            "name": "chunk_range",
+            "name": "chunk",
             "required": false,
             "schema": {
-              "default": 1,
-              "maximum": 25,
-              "minimum": 0,
-              "title": "Chunk Range",
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start at this chunk's first character (default 1).",
+              "title": "Chunk"
+            }
+          },
+          {
+            "description": "Characters to return, at most 4000 (a larger value is clamped).",
+            "in": "query",
+            "name": "show_char_length",
+            "required": false,
+            "schema": {
+              "default": 4000,
+              "description": "Characters to return, at most 4000 (a larger value is clamped).",
+              "minimum": 1,
+              "title": "Show Char Length",
               "type": "integer"
             }
           }
@@ -24483,7 +24565,7 @@
     },
     "/api/v1/tools/read_memory": {
       "get": {
-        "description": "Render a memory, its neighbours, and its chain as XML.",
+        "description": "Render a memory, its neighbours, and its chain as XML, as the read_memory tool does.",
         "operationId": "toolReadMemory",
         "parameters": [
           {
@@ -24496,14 +24578,41 @@
             }
           },
           {
+            "description": "0-based character index into this memory's text (not its neighbours'); continue a truncated read with offset=next_offset.",
             "in": "query",
-            "name": "memory_range",
+            "name": "offset",
             "required": false,
             "schema": {
               "default": 0,
+              "description": "0-based character index into this memory's text (not its neighbours'); continue a truncated read with offset=next_offset.",
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Characters of each memory, at most 4000 (clamped).",
+            "in": "query",
+            "name": "show_char_length",
+            "required": false,
+            "schema": {
+              "default": 4000,
+              "description": "Characters of each memory, at most 4000 (clamped).",
+              "minimum": 1,
+              "title": "Show Char Length",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Neighbours in time order: negative earlier, positive newer, 0 none.",
+            "in": "query",
+            "name": "memory_walk",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Neighbours in time order: negative earlier, positive newer, 0 none.",
               "maximum": 10,
-              "minimum": 0,
-              "title": "Memory Range",
+              "minimum": -10,
+              "title": "Memory Walk",
               "type": "integer"
             }
           },

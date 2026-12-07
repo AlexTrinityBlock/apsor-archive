@@ -297,12 +297,16 @@ function imagePreview(data: JsonRecord): ToolPreview {
     raw !== null && IMAGE_STATUSES.has(raw)
       ? (raw as ToolImageStatus)
       : "unavailable";
-  const text = recordList(data.chunks)
-    .flatMap((chunk) => {
-      const excerpt = stringValue(chunk.excerpt);
-      return excerpt ? [excerpt] : [];
-    })
-    .join("\n\n");
+  // A read returns its text as `content`; results stored before offset reads
+  // (archive-tools-v40) listed `chunks` with excerpts.
+  const text =
+    stringValue(data.content) ??
+    recordList(data.chunks)
+      .flatMap((chunk) => {
+        const excerpt = stringValue(chunk.excerpt);
+        return excerpt ? [excerpt] : [];
+      })
+      .join("\n\n");
   return {
     kind: "image",
     fileId: positiveId(data.file_id),
