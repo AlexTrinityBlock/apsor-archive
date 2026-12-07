@@ -128,7 +128,9 @@ Apsor Archive 不是一份笔记列表。它是一个为少量、有针对性的
 | `save_memory` | `POST /api/v1/memories` | 一条带有自动生成标题的新记忆、它取代的已弃用记忆，以及任何新摘要；省略 `content` 可在没有替代内容的情况下弃用 `supersedes` id |
 | `read_memory` | `GET /api/v1/memories/{memory_id}?memory_range=1&trace_history=true` | 目标、邻居、取代关系、后继者和链条 |
 
-Agent 工具与 `/api/v1/tools/read_timeline` 始终使用稀疏默认值；时间线页面会
+`/api/v1/tools/read_timeline` 始终使用稀疏默认值。Agent 工具对超过一天的范围也使用它；
+`day_range=1` 时则按时间顺序列出整天，每页 60 个事件、各附 320 字符摘录（`page`、
+`next_page`）。时间线页面会
 为所选窗口加上 `complete=true`，并在向下滚动时自动加载上一个窗口。完整响应
 报告 `mode="complete"`、`sampled == total == len(events)`、`skipped=0`、空的
 `skips`，并且每个事件的 `anchor=null`。页面会把事件主轴排除在页面上下文之外，

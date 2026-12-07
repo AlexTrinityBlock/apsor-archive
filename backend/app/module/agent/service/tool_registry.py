@@ -206,6 +206,10 @@ MEMORY_EXCERPT_LIMIT = 4_000
 WEB_FETCH_PREVIEW_LIMIT = 6_000
 MAX_LISTED_ENTRIES = 100
 MAX_TIMELINE_EVENTS = 50
+# day_range=1 lists the whole day: every event in time order, paged.
+DAY_TIMELINE_PAGE_SIZE = 60
+DAY_TIMELINE_EXCERPT_CHARS = 320
+TIMELINE_EXCERPT_CHARS = 600
 PREVIEW_EXCERPT_LIMIT = 600
 # Text a shown file card can paint when the file has no thumbnail yet.
 FILE_CARD_EXCERPT_LIMIT = 320
@@ -1853,14 +1857,35 @@ async def _read_timeline(
     args: ReadTimelineArgs,
     services: AgentToolServices,
 ) -> tuple[str, dict[str, Any], None]:
+    whole_day = args.day_range == 1
     result = await services.timeline_service.get_timeline(
         year=args.year,
         month=args.month,
         day=args.day,
         day_range=args.day_range,
         include_history=args.include_superseded,
+        complete=whole_day,
     )
-    events = result.events[:MAX_TIMELINE_EVENTS]
+    page_attributes_: dict[str, object] = {}
+    if whole_day:
+        # The whole day in time order, none sampled: a fixed page, no gate.
+        page_number = getattr(args, "page", None) or 1
+        pages = max(1, -(-len(result.events) // DAY_TIMELINE_PAGE_SIZE))
+        first = (page_number - 1) * DAY_TIMELINE_PAGE_SIZE
+        events = result.events[first : first + DAY_TIMELINE_PAGE_SIZE]
+        excerpt_chars = DAY_TIMELINE_EXCERPT_CHARS
+        page_attributes_ = {
+            "mode": "complete",
+            "page": page_number,
+            "pages": pages,
+            "listed": len(events),
+            "first_position": first + 1 if events else None,
+            "next_page": page_number + 1 if page_number < pages else None,
+        }
+    else:
+        events = result.events[:MAX_TIMELINE_EVENTS]
+        excerpt_chars = TIMELINE_EXCERPT_CHARS
+        page_attributes_ = {"mode": "sparse"}
     rendered = []
     for event in events:
         event_attributes: dict[str, object] = {
@@ -1879,7 +1904,7 @@ async def _read_timeline(
             event_attributes["file_id"] = event.file_id
         elif event.raw_file_path is not None:
             event_attributes["path"] = event.raw_file_path
-        body = clipped_text(event.content, 600)
+        body = clipped_text(event.content, excerpt_chars)
         if event.kind == "summary":
             # A summary event is always marked as a compressed view; memory_count
             # comes from the timeline service via the summary row, and
@@ -1916,13 +1941,15 @@ async def _read_timeline(
                 "total": result.total,
                 "sampled": result.sampled,
                 "truncated": result.truncated,
+                **page_attributes_,
             },
         )
         + (
             "".join(rendered)
             if rendered
             else "<no_events>No memories, summaries, or file updates fall in this "
-            "date range.</no_events>"
+            + ("page of the day." if whole_day and result.events else "date range.")
+            + "</no_events>"
         )
         + _close("timeline")
     )
@@ -1932,6 +1959,7 @@ async def _read_timeline(
         "day_range": result.day_range,
         "total": result.total,
         "sampled": result.sampled,
+        **page_attributes_,
         "events": [
             {
                 "kind": event.kind,

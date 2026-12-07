@@ -127,7 +127,9 @@ Apsor Archive 不是筆記清單。它是一個檢索介面，專為少量而刻
 | `save_memory` | `POST /api/v1/memories` | 一則帶有自動產生標題的新記憶、它所取代的已汰除記憶，以及任何新摘要；省略 `content` 即可汰除 `supersedes` ID 而不提供替代內容 |
 | `read_memory` | `GET /api/v1/memories/{memory_id}?memory_range=1&trace_history=true` | 目標、相鄰項目、取代者、後繼者與鏈結 |
 
-代理工具與 `/api/v1/tools/read_timeline` 一律使用稀疏預設；時間軸頁面會為
+`/api/v1/tools/read_timeline` 一律使用稀疏預設。代理工具對超過一天的範圍也使用它；
+`day_range=1` 時則依時間順序列出整天，每頁 60 個事件、各附 320 字元摘錄（`page`、
+`next_page`）。時間軸頁面會為
 所選視窗加上 `complete=true`，並在向下捲動時自動載入上一個視窗。完整回應
 回報 `mode="complete"`、`sampled == total == len(events)`、`skipped=0`、空的
 `skips`，且每個事件的 `anchor=null`。頁面會將事件主軸排除在頁面脈絡之外，

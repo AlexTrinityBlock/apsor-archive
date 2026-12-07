@@ -327,6 +327,7 @@ class TimelineToolServiceProtocol(Protocol):
         day: int,
         day_range: int,
         include_history: bool,
+        complete: bool = False,
     ) -> TimelineResponseSchema: ...
 
 

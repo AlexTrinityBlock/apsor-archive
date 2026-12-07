@@ -161,7 +161,10 @@ for an LLM to use in sequence.
 | `save_memory` | `POST /api/v1/memories` | A new memory with an auto-generated title, the deprecated memories it replaced, and any new summary; omit `content` to deprecate `supersedes` ids without a replacement |
 | `read_memory` | `GET /api/v1/memories/{memory_id}?memory_range=1&trace_history=true` | Target, neighbours, supersedes, successor, and chain |
 
-The agent tool and `/api/v1/tools/read_timeline` keep the sparse default; the
+`/api/v1/tools/read_timeline` keeps the sparse default. The agent tool keeps it
+for a range longer than one day; with `day_range=1` it lists the whole day in
+time order, 60 events per page with 320-character excerpts (`page`,
+`next_page`). The
 Timeline page adds `complete=true` for the selected window and auto-loads the
 previous window when you scroll. Complete responses report `mode="complete"`,
 `sampled == total == len(events)`, `skipped=0`, empty `skips`, and an

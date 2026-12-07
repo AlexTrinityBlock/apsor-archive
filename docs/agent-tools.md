@@ -255,9 +255,9 @@ The tool data also carries `chunk_span`, the range of the chunk (or page's first
 
 ### `read_timeline`
 
-**Purpose.** A sparse timeline of memories, summaries, and file updates for one date range.
+**Purpose.** A timeline of memories, summaries, and file updates for one date range: one whole day, or a sampled overview of a longer range.
 
-**When to use.** Questions about what happened when.
+**When to use.** Questions about what happened when. `day_range` 1 to see everything on a day; a longer range to find the days worth opening.
 
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
@@ -267,11 +267,14 @@ The tool data also carries `chunk_span`, the range of the chunk (or page's first
 | `day_range` | integer | no | 7; 1 to 366; window length in days, ending on and including the given day |
 | `include_superseded` | boolean | no | `false`. Also list superseded or deprecated memories. |
 | `scope` | `"archive"` or `"self"` | no | `"archive"` |
-| `page` | integer | no | 1 to 100; only with `scope: "self"`. Pages through all the agent's memories in timeline order; a result that continues names its next page. |
+| `page` | integer | no | 1 to 100; 1 by default. With `scope: "archive"` only together with `day_range` 1: the page of that day's events. With `scope: "self"`: pages through all the agent's memories in timeline order. A result that continues names its `next_page`. |
 
-**Result.** `<timeline start end total sampled truncated>` with at most 50 `<event kind time memory_id title ref ...>` children (body clipped to 600 characters), or `<no_events>`. A summary event has `view="compressed"` and `memory_count`; a file event carries `ref="file:<id> <path>"`.
+**Result.** `<timeline start end total sampled truncated mode ...>` with `<event kind time memory_id title ref ...>` children, or `<no_events>`. A summary event has `view="compressed"` and `memory_count`; a file event carries `ref="file:<id> <path>"`.
 
-**Errors.** `invalid_tool_arguments` (a bad date; `page` with `scope: "archive"`).
+- **One day** (`day_range` 1, `mode="complete"`): every event of that day in time order, none sampled or skipped, 60 per page, each body clipped to 320 characters. The element also carries `page`, `pages`, `listed`, `first_position`, and `next_page` (absent on the last page). There is no score or threshold: a page is simply the next 60 events.
+- **A longer range** (`mode="sparse"`): up to five events per kind, spread over the range, at most 50 in all, each body clipped to 600 characters; `total` and `sampled` say how much was skipped. It takes no `page`; narrow the range to one day to see everything.
+
+**Errors.** `invalid_tool_arguments` (a bad date; `page` with `scope: "archive"` and a `day_range` other than 1).
 
 **Approval.** No.
 

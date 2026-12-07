@@ -184,9 +184,10 @@ SQL, before any limit:
   Instructions tell the model never to quote it as the original, and to use
   `read_memory` or `read_timeline` when exact wording matters.
 - **The timeline** (`TimelineService`) merges memories, summaries and current
-  file updates. A **sparse** read (the agent's `read_timeline` tool and the
-  default API) samples up to five anchors per kind and reports how many items
-  were skipped. A **complete** read (`complete=true`, used by the human Timeline
+  file updates. A **sparse** read (the agent's `read_timeline` tool over more
+  than one day, and the default API) samples up to five anchors per kind and
+  reports how many items were skipped. The agent's `read_timeline` with
+  `day_range=1` reads the day complete instead, 60 events per page. A **complete** read (`complete=true`, used by the human Timeline
   page) returns the whole window with no sampling.
 - **Related memories** (`RelatedMemoryService`) suggest memories related to a
   memory or file by reusing what ingestion already stored: vector similarity

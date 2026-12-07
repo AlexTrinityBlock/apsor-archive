@@ -212,7 +212,7 @@ class ReadFileArgs(_ToolArgs):
 
 
 class ReadTimelineArgs(_SupersededArgs):
-    """Arguments for the sparse timeline."""
+    """Arguments for the timeline: one whole day, or a sampled range."""
 
     year: int = Field(ge=1970, le=2100, description="Year of the last day of the window.")
     month: int = Field(ge=1, le=12, description="Month (1-12) of the last day of the window.")
@@ -633,7 +633,7 @@ class SearchKnowledgeScopedArgs(SearchKnowledgeArgs):
 
 
 class ReadTimelineScopedArgs(ReadTimelineArgs):
-    """Arguments for the sparse timeline of the archive, or of your own memories."""
+    """Arguments for the timeline of the archive, or of your own memories."""
 
     scope: MemoryScope = _scope_field()
     include_superseded: bool = Field(
@@ -645,9 +645,10 @@ class ReadTimelineScopedArgs(ReadTimelineArgs):
         ge=1,
         le=SELF_TIMELINE_MAX_PAGE,
         description=(
-            "Only with scope self: which page of your memories to read in timeline "
-            "order; 1 (the default) is the first. A result that continues names "
-            "its next page."
+            "Which page to read; 1 (the default) is the first. A result that "
+            "continues names its next_page. With scope archive only together "
+            "with day_range 1 (a whole day); with scope self, the page of your "
+            "memories in timeline order."
         ),
     )
     # The archive-tools-v24 self timeline paged by Archive year. It is no longer
@@ -660,8 +661,13 @@ class ReadTimelineScopedArgs(ReadTimelineArgs):
 
     @model_validator(mode="after")
     def _self_only_fields(self) -> "ReadTimelineScopedArgs":
-        if self.scope != "self" and (self.archive_year_start is not None or self.page is not None):
-            raise ValueError("page and archive_year_start are only valid with scope self.")
+        if self.scope != "self" and self.archive_year_start is not None:
+            raise ValueError("archive_year_start is only valid with scope self.")
+        if self.scope != "self" and self.page is not None and self.day_range != 1:
+            raise ValueError(
+                "page with scope archive reads a whole day: pass day_range=1. A longer "
+                "range is a sampled overview with no pages."
+            )
         return self
 
 

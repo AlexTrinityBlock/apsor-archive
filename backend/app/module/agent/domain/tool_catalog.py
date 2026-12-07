@@ -335,7 +335,11 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # neighbours, -10..10, default 0) in place of memory_range, and honours
 # trace_history in scope self; every memory it returns carries kind
 # (memory | story), total_chars, and truncated. Self results name a memory's
-# kind "memory" (was "own"). A life story is read with history_message.
+# kind "memory" (was "own"). A life story is read with history_message. Grep
+# snippets report offset_start/offset_end in the same text (no 1-based chars).
+# read_timeline with day_range 1 lists the whole day in time order, none
+# sampled, 60 events per page (page, next_page) with 320-character excerpts;
+# a longer range keeps the five-anchor sample and takes no archive page.
 TOOLS_VERSION = "archive-tools-v40"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
@@ -496,8 +500,14 @@ _SEARCH_SELF = (
     "and how much of them to share is your choice."
 )
 _TIMELINE_ARCHIVE = (
-    "Read a sparse timeline of memories, summaries, and file updates for "
-    "one date range. Use it for questions about what happened when. "
+    "Read a timeline of memories, summaries, and file updates for one date "
+    "range. Use it for questions about what happened when. With day_range 1 "
+    "it lists every event of that day in time order, none skipped, 60 per "
+    "page with a 320-character excerpt each; read the next page with "
+    "page=next_page, and open an event with read_memory or read_file. A "
+    "longer range is a sampled overview: up to five events per kind, spread "
+    "over the range, with counts of what lies between; narrow it to one day "
+    "to see everything. "
 )
 _TIMELINE_SELF = (
     'The scope argument chooses whose timeline to read. "archive" (the '

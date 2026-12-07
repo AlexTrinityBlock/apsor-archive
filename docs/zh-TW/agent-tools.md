@@ -254,9 +254,9 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### `read_timeline`
 
-**用途。** 某個日期範圍內記憶、摘要與檔案更新的稀疏時間軸。
+**用途。** 某個日期範圍內記憶、摘要與檔案更新的時間軸：完整的一天，或較長範圍的取樣概覽。
 
-**何時使用。** 關於「什麼時候發生了什麼」的問題。
+**何時使用。** 關於「什麼時候發生了什麼」的問題。`day_range` 為 1 可看到某一天的所有事件；較長的範圍用來找出值得打開的日子。
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
@@ -266,11 +266,14 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | `day_range` | integer | 否 | 7；1 至 366；視窗長度（天），結束於且包含指定日 |
 | `include_superseded` | boolean | 否 | `false`。也列出已被取代或已棄用的記憶。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
-| `page` | integer | 否 | 1 至 100；僅限 `scope: "self"`。依時間軸順序逐頁翻閱 agent 的所有記憶；仍有後續的結果會指出下一頁。 |
+| `page` | integer | 否 | 1 至 100；預設 1。`scope: "archive"` 時只能與 `day_range` 1 併用：那一天事件的頁碼。`scope: "self"` 時：依時間軸順序逐頁翻閱 agent 的所有記憶。仍有後續的結果會指出其 `next_page`。 |
 
-**結果。** `<timeline start end total sampled truncated>`，內含最多 50 個 `<event kind time memory_id title ref ...>` 子元素（內文裁切在 600 個字元），或 `<no_events>`。摘要事件帶有 `view="compressed"` 與 `memory_count`；檔案事件帶有 `ref="file:<id> <path>"`。
+**結果。** `<timeline start end total sampled truncated mode ...>`，內含 `<event kind time memory_id title ref ...>` 子元素，或 `<no_events>`。摘要事件帶有 `view="compressed"` 與 `memory_count`；檔案事件帶有 `ref="file:<id> <path>"`。
 
-**錯誤。** `invalid_tool_arguments`（日期錯誤；`scope: "archive"` 卻帶 `page`）。
+- **一天**（`day_range` 1，`mode="complete"`）：那一天的每個事件，依時間順序，不取樣也不略過，每頁 60 個，每個內文裁切在 320 個字元。元素另帶有 `page`、`pages`、`listed`、`first_position` 與 `next_page`（最後一頁沒有）。沒有分數或門檻：一頁就是接下來的 60 個事件。
+- **較長的範圍**（`mode="sparse"`）：每種類型最多五個事件，分散在整個範圍，總共最多 50 個，每個內文裁切在 600 個字元；`total` 與 `sampled` 說明略過了多少。它不接受 `page`；把範圍縮小到一天即可看到所有事件。
+
+**錯誤。** `invalid_tool_arguments`（日期錯誤；`scope: "archive"` 時帶 `page` 但 `day_range` 不是 1）。
 
 **核准。** 否。
 

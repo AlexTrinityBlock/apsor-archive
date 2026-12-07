@@ -254,9 +254,9 @@
 
 ### `read_timeline`
 
-**用途。** 某个日期范围内记忆、摘要与文件更新的稀疏时间线。
+**用途。** 某个日期范围内记忆、摘要与文件更新的时间线：完整的一天，或较长范围的采样概览。
 
-**何时使用。** 关于“什么时候发生了什么”的问题。
+**何时使用。** 关于“什么时候发生了什么”的问题。`day_range` 为 1 可看到某一天的所有事件；较长的范围用来找出值得打开的日子。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
@@ -266,11 +266,14 @@
 | `day_range` | integer | 否 | 7；1 至 366；窗口长度（天），结束于且包含指定日 |
 | `include_superseded` | boolean | 否 | `false`。也列出已被取代或已弃用的记忆。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
-| `page` | integer | 否 | 1 至 100；仅限 `scope: "self"`。按时间线顺序逐页翻阅代理的所有记忆；仍有后续的结果会指出下一页。 |
+| `page` | integer | 否 | 1 至 100；默认 1。`scope: "archive"` 时只能与 `day_range` 1 并用：那一天事件的页码。`scope: "self"` 时：按时间线顺序逐页翻阅代理的所有记忆。仍有后续的结果会指出其 `next_page`。 |
 
-**结果。** `<timeline start end total sampled truncated>`，内含最多 50 个 `<event kind time memory_id title ref ...>` 子元素（正文裁剪在 600 个字符），或 `<no_events>`。摘要事件带有 `view="compressed"` 与 `memory_count`；文件事件带有 `ref="file:<id> <path>"`。
+**结果。** `<timeline start end total sampled truncated mode ...>`，内含 `<event kind time memory_id title ref ...>` 子元素，或 `<no_events>`。摘要事件带有 `view="compressed"` 与 `memory_count`；文件事件带有 `ref="file:<id> <path>"`。
 
-**错误。** `invalid_tool_arguments`（日期错误；`scope: "archive"` 却带 `page`）。
+- **一天**（`day_range` 1，`mode="complete"`）：那一天的每个事件，按时间顺序，不采样也不略过，每页 60 个，每个正文裁剪在 320 个字符。元素另带有 `page`、`pages`、`listed`、`first_position` 与 `next_page`（最后一页没有）。没有分数或阈值：一页就是接下来的 60 个事件。
+- **较长的范围**（`mode="sparse"`）：每种类型最多五个事件，分散在整个范围，总共最多 50 个，每个正文裁剪在 600 个字符；`total` 与 `sampled` 说明略过了多少。它不接受 `page`；把范围缩小到一天即可看到所有事件。
+
+**错误。** `invalid_tool_arguments`（日期错误；`scope: "archive"` 时带 `page` 但 `day_range` 不是 1）。
 
 **批准。** 否。
 
