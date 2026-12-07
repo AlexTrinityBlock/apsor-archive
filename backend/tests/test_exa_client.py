@@ -488,7 +488,5 @@ def test_web_search_tool_requires_objective_in_the_new_schema() -> None:
 
     assert parameters["required"] == ["query", "objective"]
     assert parameters["properties"]["objective"]["description"] == (
-        "Goal for this search turn; say which documents should rank first, "
-        "which should be excluded, and what specific facts or figures to pull "
-        "from them."
+        "Goal of this search: what should rank first, what to exclude, and which facts to pull."
     )

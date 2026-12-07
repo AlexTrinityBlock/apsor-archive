@@ -59,7 +59,7 @@ SCOPED_TOOLS = ("search_knowledge", "read_timeline", "read_memory", "history_mes
 
 def test_versions_were_bumped() -> None:
     assert PROMPT_VERSION == "archive-agent-v35"
-    assert TOOLS_VERSION == "archive-tools-v40"
+    assert TOOLS_VERSION == "archive-tools-v41"
 
 
 @pytest.mark.parametrize("name", sorted(PINNED))
@@ -183,7 +183,8 @@ def test_scope_is_frozen_into_every_new_conversation() -> None:
         assert scope["enum"] == ["archive", "self"]
         assert scope["default"] == "archive"
         assert '"self"' in scope["description"] and '"archive"' in scope["description"]
-        assert "scope" in scoped["description"] and "never" in scoped["description"]
+        assert "never cited" in scope["description"]
+        assert 'scope "self"' in scoped["description"]
 
 
 def test_new_system_entries_freeze_the_matching_tool_form() -> None:

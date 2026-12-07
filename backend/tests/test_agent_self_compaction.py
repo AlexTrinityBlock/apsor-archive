@@ -117,11 +117,37 @@ def _entries(client: TestClient, conversation_id: int) -> list[dict[str, Any]]:
     return entries
 
 
+# How far past the trigger a long history is measured to be, and the share of
+# the threshold it may fill when the compaction turn needs room for its tools.
+TRIGGER_MARGIN = 1.5
+ROOM_TRIGGER_PERCENT = 50
+
+
+def _measured_context_tokens(client: TestClient, conversation_id: int) -> int:
+    """The context measure the trigger starts from: the newest reported input.
+
+    The trigger compares the provider-reported input of the newest reply
+    (``reported_input_tokens``) plus the little appended since; the fake
+    reports each request's real serialized size. Measuring it here keeps the
+    tests independent of how much the system prompt and tool definitions weigh.
+    """
+    reported = [
+        int(entry["data"]["usage"]["prompt_tokens"])
+        for entry in _entries(client, conversation_id)
+        if entry["kind"] == KIND_ASSISTANT and entry["data"].get("usage")
+    ]
+    assert reported, "the history has no reported input count"
+    return reported[-1]
+
+
 def _long_history(client: TestClient, *, room: bool = False) -> int:
     """A conversation whose active context is past the compaction trigger.
 
-    With ``room`` the trigger is half of a threshold the history stays well
-    below, so the compaction turn may still use its tools.
+    The thresholds are derived from the measured context, never from fixed
+    numbers, so the size of the tool definitions cannot flip a test: the
+    context is at least ``TRIGGER_MARGIN`` times the trigger. With ``room`` the
+    trigger is half of a threshold the history stays clearly below (it fills
+    three quarters of it), so the compaction turn may still use its tools.
     """
     words = 400
     extra = ["More context. " + "notes " * 3_000 for _ in range(2)] if room else []
@@ -131,10 +157,18 @@ def _long_history(client: TestClient, *, room: bool = False) -> int:
         *extra,
         "And the warranty card. " + "details " * words,
     )
+    measured = _measured_context_tokens(client, conversation_id)
     if room:
-        _small_threshold(client, 40_000, 50)
+        trigger = int(measured / TRIGGER_MARGIN)
+        threshold = trigger * 100 // ROOM_TRIGGER_PERCENT
+        _small_threshold(client, threshold, ROOM_TRIGGER_PERCENT)
+        assert measured < threshold * 0.8
     else:
         _small_threshold(client)
+        trigger = AgentRuntimeConfig(
+            compaction_threshold_tokens=1_000, compaction_trigger_percent=80
+        ).compaction_trigger_tokens
+    assert measured >= trigger * TRIGGER_MARGIN
     return conversation_id
 
 

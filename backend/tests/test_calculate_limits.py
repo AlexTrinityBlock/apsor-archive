@@ -53,8 +53,9 @@ def test_a_long_sum_of_many_numbers_evaluates_exactly() -> None:
 def test_the_cap_is_two_thousand_characters_with_a_clear_error() -> None:
     assert MAX_EXPRESSION_CHARS == 2_000
     spec = next(spec for spec in TOOL_SPECS if spec.name == "calculate")
-    assert "at most 2000 characters; split longer work into several calls" in spec.description
-    assert spec.parameters()["properties"]["expression"]["maxLength"] == 2_000
+    expression_schema = spec.parameters()["properties"]["expression"]
+    assert "at most 2000 characters" in expression_schema["description"]
+    assert expression_schema["maxLength"] == 2_000
 
     expression = "1+" * 1_000 + "1"
     assert len(expression) == 2_001

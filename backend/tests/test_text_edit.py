@@ -358,7 +358,7 @@ def test_argument_contract() -> None:
 
 
 def test_v32_offers_text_edit_without_confirmation() -> None:
-    assert TOOLS_VERSION == "archive-tools-v40"
+    assert TOOLS_VERSION == "archive-tools-v41"
     for companion in (False, True):
         names = [item["function"]["name"] for item in tool_definitions(companion=companion)]
         assert "text_edit" in names
@@ -370,25 +370,28 @@ def test_v32_offers_text_edit_without_confirmation() -> None:
     assert catalog["parameters"]["required"] == ["new_str"]
     assert {"file_id", "path"} <= set(catalog["parameters"]["properties"])
     description = spec.description
-    # The description is the single source of truth for how to call it.
+    # The description says how to call it; errors and results explain themselves
+    # (archive-tools-v41), so it names no refusal and no result field.
     for needle in (
         "file_id",
-        "use file_id to edit it",
-        "read_file first",
-        "not stable",
+        "copy it from read_file",
         "old_str",
         "new_str",
         "exactly once",
         "empty old_str",
-        "whole current content",
+        "whole current text",
+        "new file id",
         "524,288 bytes",
         ".html",
         ".svg",
-        "missing folders are created",
-        "viewer card",
         "data: URLs",
+        "approval",
     ):
         assert needle in description, needle
+    properties = spec.parameters()["properties"]
+    assert "missing folders are created" in properties["path"]["description"]
+    assert "Not with path" in properties["file_id"]["description"]
+    assert "status=" not in description and "file_version_replaced" not in description
 
 
 def test_text_edit_is_always_the_latest_for_every_conversation() -> None:

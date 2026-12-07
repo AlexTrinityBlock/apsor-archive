@@ -1,6 +1,7 @@
 """Chunk page numbers: extraction spans, chunk mapping, re-index, RLS, agent output."""
 
 import asyncio
+import html
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -22,7 +23,11 @@ from app.module.agent.domain.tool_catalog import (
     TOOLS_VERSION,
     tool_definitions,
 )
-from app.module.agent.service.tool_registry import AgentToolRegistry, page_attributes
+from app.module.agent.service.tool_registry import (
+    SEARCH_NOTE,
+    AgentToolRegistry,
+    page_attributes,
+)
 from app.module.knowledge.dependencies import (
     build_page_reindexer,
     ingest_runtime_defaults,
@@ -540,7 +545,7 @@ def _agent_outcome(arguments: dict[str, Any]) -> Any:
 
 def test_read_file_pages_in_every_conversation() -> None:
     # Tools are always the latest: no frozen version gates the page attributes.
-    assert TOOLS_VERSION == "archive-tools-v40"
+    assert TOOLS_VERSION == "archive-tools-v41"
     current = _agent_outcome({"chunk": 1})
     assert 'spans="1:0-17@p12 2:18-34@p12-13"' in current.content
     assert 'read_pages="12-13"' in current.content
@@ -557,12 +562,14 @@ def test_page_attribute_shape_and_descriptions() -> None:
     definitions = {
         item["function"]["name"]: item["function"]["description"] for item in tool_definitions()
     }
-    for name in ("search_knowledge", "read_file"):
-        assert 'page="N"' in definitions[name]
-        assert "[file:id#chunk]" in definitions[name]
+    # The page rule is stated once (archive-tools-v41): in search_knowledge's
+    # description, and in the <search_note> that explains the page attribute.
+    assert "[file:id#chunk]" in definitions["search_knowledge"]
+    assert "(p. 12)" in definitions["search_knowledge"]
+    assert 'page="N"' in SEARCH_NOTE and "never inside it" in SEARCH_NOTE
 
 
-def _search_outcome() -> Any:
+def _search_outcome(*, hits: bool = True) -> Any:
     from app.module.knowledge.schema.search_schema import FileSearchResultSchema
 
     hit = FileSearchResultSchema(
@@ -585,7 +592,7 @@ def _search_outcome() -> Any:
             return SimpleNamespace(
                 query=query,
                 result_number=8,
-                file_results=[hit],
+                file_results=[hit] if hits else [],
                 memory_results=[],
                 summary_results=[],
                 history_results=[],
@@ -608,6 +615,18 @@ def _search_outcome() -> Any:
             max_chars=8000,
         )
     )
+
+
+def test_a_search_with_hits_ends_with_one_search_note() -> None:
+    found = _search_outcome()
+    assert found.status == "ok", found.content
+    assert found.content.count("<search_note>") == 1
+    assert SEARCH_NOTE in html.unescape(found.content)
+    # The note follows every source.
+    assert found.content.index("<search_note>") > found.content.rindex("</source>")
+    empty = _search_outcome(hits=False)
+    assert empty.status == "ok", empty.content
+    assert "<search_note>" not in empty.content
 
 
 def test_search_knowledge_source_pages_in_every_conversation() -> None:
