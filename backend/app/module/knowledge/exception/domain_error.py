@@ -129,12 +129,24 @@ class SearchTopKAbovePoolError(KnowledgeError):
         super().__init__(f"{field} must be between 1 and {pool} (the candidate pool).")
 
 
+class InvalidVectorSearchConfigError(KnowledgeError):
+    """A vector search setting outside pgvector's supported range."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+
+
 class InvalidQueryError(KnowledgeError):
     def __init__(self, detail: str) -> None:
         super().__init__(detail)
 
 
 class InvalidChunkWindowError(KnowledgeError):
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+
+
+class OffsetChunkConflictError(KnowledgeError):
     def __init__(self, detail: str) -> None:
         super().__init__(detail)
 
@@ -147,6 +159,17 @@ class InvalidTimelineRangeError(KnowledgeError):
 class MemoryAlreadyDeprecatedError(KnowledgeError):
     def __init__(self, memory_id: int) -> None:
         super().__init__(f"Memory {memory_id} is already deprecated.")
+
+
+class LifeStoryReadOnlyError(KnowledgeError):
+    """A life story is written by the companion pipeline: users and the agent only read it."""
+
+    def __init__(self, memory_id: int) -> None:
+        self.memory_id = memory_id
+        super().__init__(
+            f"Memory {memory_id} is a life story. Life stories are read-only; "
+            "only the companion pipeline and root's companion administration change them."
+        )
 
 
 class StoryMemoryReadOnlyError(KnowledgeError):

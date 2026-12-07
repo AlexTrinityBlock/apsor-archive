@@ -49,7 +49,7 @@
 | 7 | 代理人對話 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`agent_chat_attachment`、`agent_web_source`、`saved_question` |
 | 8 | 代理人工具與整合 | `mcp_server`、`mcp_server_tool`、`mcp_lan_host` |
 | 9 | 夥伴與圖書館員 | 19 張 `companion*` 資料表 |
-| 10 | 供應商與全域設定 | `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config`、`web_fetch_provider_config`、`provider_error_notice`、`agent_config`、`ingest_config`、`file_index_config`、`system_prompt_section` |
+| 10 | 供應商與全域設定 | `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config`、`web_fetch_provider_config`、`provider_error_notice`、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section` |
 
 整體概況，以一張圖表示：
 
@@ -77,7 +77,7 @@
 |------|--------|--------|--------|
 | **私有，僅擁有者** | 大多數檔案庫、記憶、工作、代理人、MCP 與夥伴資料表 | 擁有的帳號 | 擁有的帳號 |
 | **身分驗證** | `app_user`、`user_session` | 不受 RLS 管轄（見下文） | 驗證服務與 root 的帳號管理 |
-| **全域設定** | 供應商資料表、`agent_config`、`ingest_config`、`file_index_config`、`system_prompt_section`、`provider_error_notice`、`mcp_lan_host`，以及夥伴世界資料表 | 每個已登入的請求 | 僅 root |
+| **全域設定** | 供應商資料表、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section`、`provider_error_notice`、`mcp_lan_host`，以及夥伴世界資料表 | 每個已登入的請求 | 僅 root |
 | **僅限 root** | `storage_cleanup_run` | 僅 root | 僅 root |
 | **管理員代管的私有資料** | `companion_account_policy`、`companion_user_config`、`companion_admin_story_override` | 擁有的帳號（唯讀） | root，須在夥伴管理範圍內 |
 | **稽核** | `companion_admin_access_log` | root，須在夥伴管理範圍內 | 僅限由 root 在夥伴管理範圍內附加寫入 |
@@ -106,13 +106,17 @@
 
 圖書館員有一份所有帳號都能讀的共用故事。這些資料列放在同樣的 `memory` 與 `chunk` 資料表中，但**沒有擁有者**：`user_id IS NULL`。檢查約束把這兩項事實綁在一起（`memory.story_global`：`(subject = 'story') = (user_id IS NULL)`，`chunk` 對 `source_kind = 'story_memory'` 也有相同規則）。額外的政策（`memory_story_read`、`chunk_story_read`）讓任何已登入帳號只能 `SELECT` 無擁有者的資料列，而 `*_story_root_write` 只讓 root 寫入。擁有者政策仍涵蓋其他一切，所以帳號自己的資料列不會變成無擁有者，一般帳號也永遠無法寫入故事資料列。
 
+### 人生故事與夥伴管理範圍（`subject = 'life_story'`）
+
+圖書館員為某個帳號寫下的人生故事，是該帳號自己的 `memory` 資料列，`subject = 'life_story'`：它永遠有擁有者，因此和任何私有資料列一樣受擁有者政策涵蓋。這是繼 `file_share` 與故事記憶之後，第三個經擁有者核准的共用例外：**夥伴管理範圍，僅限 `subject='life_story'`，只能讀取與更新，並留下紀錄**。`memory` 上的兩條額外政策 `memory_life_story_admin_read`（`SELECT`）與 `memory_life_story_admin_update`（`UPDATE`，`USING` 與 `WITH CHECK` 使用同一條件）只在 `app.user_role = 'root'`、`app.admin_scope = 'companion'` 且 `subject = 'life_story'` 時生效。它們永遠不會比對到 `user`、`agent` 或 `story` 資料列，沒有新增或刪除政策（root 的刪除是設定 `deleted_at` 的軟刪除），`chunk` 上也沒有：root 能讀取與編輯人生故事的文字，但永遠碰不到它的視窗或嵌入。兩個資料列觸發器在每個工作階段都成立，遷移角色也不例外。`memory_identity_fixed`（BEFORE UPDATE）拒絕任何對 `user_id` 或 `subject` 的變更，因此沒有記憶能移到其他擁有者或主體。`memory_life_story_guard`（BEFORE INSERT、UPDATE、DELETE）拒絕對人生故事的每一次寫入，只有夥伴流程的寫入者例外（它設定交易範圍內的 `app.life_story_writer = 'worker'`，僅有 `LifeStoryMemoryRepository` 在擁有者的工作階段中這麼做），以及在夥伴管理範圍內只變更 `title`、`content`、`updated_at` 與 `deleted_at` 的更新。擁有者、代理人，以及該範圍外的 root 都會被拒絕（`life_story_read_only`）。移除軟刪除故事的記憶，以及編輯後重新切分視窗，都以 `companion_story_job` 中的 `sync` 工作進行，由 worker 在擁有者自己的工作階段中執行。每一次全文讀取與每一次編輯都會附加記錄到 `companion_admin_access_log`。
+
 ### 唯讀檔案分享（`file_share` 與收件者範圍）
 
-擁有者可以把單一檔案或單一資料夾子樹以唯讀方式分享給指定帳號。這項授權就是一筆 `file_share` 資料列。收件者只能透過「與我分享」服務讀取被分享的資料列，該服務會在自己的陳述式期間設定交易設定 `app.share_scope = 'recipient'`（`session.py` 中的 `share_recipient_scope`）。只有此時，兩條僅限 `SELECT` 的政策才會生效：`file` 上的 `file_share_read` 與 `folder` 上的 `folder_share_read`。其他資料表都沒有分享政策，所以搜尋、時間軸、代理人、片段、嵌入、記憶與對話都不會暴露其他帳號的資料列。`file_share` 本身有擁有者政策，並加上 `file_share_recipient_read`，讓收件者看得到寄給自己的授權。
+擁有者可以把單一檔案或單一資料夾子樹以唯讀方式分享給指定帳號。這項授權就是一筆 `file_share` 資料列。收件者只能透過「與我分享」服務讀取被分享的資料列，該服務會在自己的陳述式期間設定交易設定 `app.share_scope = 'recipient'`（`session.py` 中的 `share_recipient_scope`）。只有此時，三條僅限 `SELECT` 的政策才會生效：`file` 上的 `file_share_read`、`folder` 上的 `folder_share_read`，以及 `chunk` 上的 `chunk_share_read`。最後一條（擁有者的決定，2026-12-07）讓收件者可以搜尋被分享的檔案：它只放行一個目前、未刪除、且有有效分享涵蓋的檔案的目前、非暫存 `source_kind = 'file'` 片段，並與 `file_share_read` 共用同一個述詞函式 `file_share_covers(owner, file_id, path)`。嵌入存放在 `chunk` 上，所以不牽涉其他資料表。其他資料表都沒有分享政策，所以時間軸、記憶、摘要、對話歷史與對話都不會暴露其他帳號的資料列。`file_share` 本身有擁有者政策，並加上 `file_share_recipient_read`，讓收件者看得到寄給自己的授權。
 
 ### 夥伴管理範圍
 
-root 可以為每個帳號設定夥伴功能，這需要接觸屬於這些帳號的資料列。在 `/api/v1/admin/companions` 之下，root 的交易還會帶有 `app.admin_scope = 'companion'`（`apply_admin_scope`；除非角色已經是 `root`，否則它會拒絕，因此被代理登入的工作階段永遠無法開啟它）。該範圍只會開啟夥伴資料表上名為 `<table>_companion_admin` 的額外政策：`companion_bond`、`companion_story`、`companion_story_job`、`companion_generated_story`（所有指令）、`companion` 與 `companion_preference`（唯讀，讓 root 能看到自訂夥伴名稱），以及管理員代管的資料表。它從不開啟任何檔案庫資料表。root 每一次讀取人生故事全文、每一次對個別帳號夥伴設定的變更，都會附加記錄到 `companion_admin_access_log`，帳號的夥伴頁面也會明說這件事。
+root 可以為每個帳號設定夥伴功能，這需要接觸屬於這些帳號的資料列。在 `/api/v1/admin/companions` 之下，root 的交易還會帶有 `app.admin_scope = 'companion'`（`apply_admin_scope`；除非角色已經是 `root`，否則它會拒絕，因此被代理登入的工作階段永遠無法開啟它）。該範圍只會開啟夥伴資料表上名為 `<table>_companion_admin` 的額外政策：`companion_bond`、`companion_story`、`companion_story_job`、`companion_generated_story`（所有指令）、`companion` 與 `companion_preference`（唯讀，讓 root 能看到自訂夥伴名稱），以及管理員代管的資料表。在 `memory` 上它只開啟人生故事資料列（讀取與更新，見上文）；它不開啟任何其他檔案庫資料表，也不開啟任何片段。root 每一次讀取人生故事全文、每一次對個別帳號夥伴設定的變更，都會附加記錄到 `companion_admin_access_log`，帳號的夥伴頁面也會明說這件事。
 
 ### 代理登入（impersonation）
 
@@ -241,17 +245,17 @@ agent_entry（對話歷史）---+     無擁有者資料列（user_id NULL）= �
 ### `chunk`
 
 - **用途：** 所有可搜尋內容的單一多型資料表。來源細節留在來源自己的資料表，並以 `(source_kind, source_id)` 連接。
-- **存取：** 僅擁有者；無擁有者的 `story_memory` 資料列可由每個已登入帳號讀取，僅 root 可寫。
+- **存取：** 僅擁有者；無擁有者的 `story_memory` 資料列可由每個已登入帳號讀取，僅 root 可寫。任何管理範圍都不會開啟片段；在收件者分享範圍下，`chunk_share_read` 讓分享收件者讀取（絕不寫入）分享給他們的檔案的目前檔案片段。
 - **重要欄位：**
-  - `source_kind`：`file`、`memory`、`summary`、`history`（過去的對話訊息；`source_id` 是不可變的 `agent_entry` id，內容是一個 256 字元視窗）、`agent_memory` 或 `story_memory`。檔案庫搜尋會列出自己的類型並過濾擁有者，所以代理人自己的資料池不會洩漏到檔案庫結果中。
+  - `source_kind`：`file`、`memory`、`summary`、`history`（過去的對話訊息；`source_id` 是不可變的 `agent_entry` id，內容是一個 256 字元視窗）、`agent_memory`、`story_memory` 或 `life_story`（已發布人生故事的視窗，由 worker 在擁有者的工作階段中寫入）。檔案庫搜尋會列出自己的類型並過濾擁有者，所以代理人自己的資料池不會洩漏到檔案庫結果中。
   - `chunk_index`（至少 1）、`content`（絕不改寫）、`context`（僅限檔案片段：模型撰寫的簡短說明，把這個片段放進其文件脈絡；嵌入與索引詞項由 context 加 content 建立）、`char_count`、`token_count`（索引詞項數；不再是 BM25 統計值，因為 BM25 是在記憶體中對向量候選片段計算）。
   - `char_start` 與 `char_end`：片段涵蓋的檔案正規化文字的半開區間，用於逐字讀取。在記錄範圍功能之前寫入的片段兩者皆為 NULL；回填作業（`chunk_range_backfill`）會補上。
   - `page_start` 與 `page_end`：從 1 起算的頁碼範圍（PDF 頁、投影片或 DOCX 頁），或兩者皆為 NULL。
   - `embedding`（pgvector `halfvec`，未指定維度，因為更換供應商可能留下多種大小的資料列；它是唯一的向量欄位，存放經 L2 正規化的嵌入，並由 `UnitHalfVector` 欄位型別在每次寫入時捨入為 fp16，每維度約 2 位元組）、`embedding_model`、`embedding_failures`（僅計單一片段的失敗；低於重試上限而 embedding 為 NULL 的仍視為待處理）。
   - `is_current`（舊版本的片段為非目前）、`rebuild_job_id`（僅在檔案索引重建暫存此資料列期間設定）。
-- **不變式：** 在目前的資料列中，`(user_id, source_kind, source_id, chunk_index)` 唯一；`context` 只能出現在檔案片段；`(source_kind = 'story_memory') = (user_id IS NULL)`；重建暫存的資料列必須是非目前的檔案片段。刻意不使用近似（ANN）向量索引；召回是精確的。
+- **不變式：** 在目前的資料列中，`(user_id, source_kind, source_id, chunk_index)` 唯一；`context` 只能出現在檔案片段；`(source_kind = 'story_memory') = (user_id IS NULL)`；重建暫存的資料列必須是非目前的檔案片段。向量讀取只比較目前 `embedding_model` 及其維度的資料列。
 - **連結：** `rebuild_job_id`（連同 `user_id`）指向 `file_index_rebuild_job`（`CASCADE`）。
-- **索引：** `ix_chunk_user_current_kind_cover` 用於計算擁有者目前的 chunk 數量。先前的 `chunk_ngram` 倒排資料表（BM25 詞頻）已由遷移 `f3a8c1e6b2d9` 移除；其降級會重建一張空表。
+- **索引：** `ix_chunk_user_current_kind_cover` 用於計算擁有者目前的 chunk 數量。先前的 `chunk_ngram` 倒排資料表（BM25 詞頻）已由遷移 `f3a8c1e6b2d9` 移除；其降級會重建一張空表。在 `hnsw` 模式下，worker 維護一個部分運算式 HNSW 索引 `ix_chunk_embedding_hnsw_<維度>_<雜湊>`，建在 `(embedding::halfvec(N)) halfvec_ip_ops` 上，條件為 `WHERE embedding_model = '<model>' AND vector_dims(embedding) = N`；名稱雜湊了模型、維度、`m` 與 `ef_construction`。它只由 worker 建立與刪除，從不由遷移建立（`bff9e9e9f736` 的降級會刪除現存的這類索引）。
 
 ---
 
@@ -262,19 +266,19 @@ agent_entry（對話歷史）---+     無擁有者資料列（user_id NULL）= �
 **記憶（memory）** 是關於發生過或重要之事的簡短筆記，帶有時間。記憶不會被悄悄覆寫：修改會建立一筆新記憶來*取代*舊的，舊的被標為棄用但仍保留。
 
 ```text
-memory (subject = user | agent | story)
+memory (subject = user | agent | story | life_story)
    |  supersedes_ids[] / superseded_by_id  （線性歷史）
-   +--> chunk (source_kind = memory | agent_memory | story_memory)
+   +--> chunk (source_kind = memory | agent_memory | story_memory | life_story)
 memory_summary --source_memory_ids[]--> memory ... --> chunk (source_kind = summary)
 ```
 
 ### `memory`
 
-- **用途：** 唯一的記憶資料表。`subject` 指出資料列是誰的記憶：`user`（本人的檔案庫記憶）、`agent`（帳號自己的代理人記憶，私有，由該帳號的所有圖書館員與一般助理共用），以及 `story`（圖書館員的中央故事：帶有 `locale` 的全域資料列，由該故事語言的每個帳號讀取，僅 root 可寫）。
-- **存取：** `user` 與 `agent` 資料列僅擁有者。`story` 資料列無擁有者（`user_id IS NULL`）：每個已登入帳號可讀（`memory_story_read`），僅 root 可寫（`memory_story_root_write`）。使用者與代理人永遠無法更改故事記憶。
-- **欄位：** `title`（1 到 120）、`content`、`memory_time`（事情發生的時間）、`source`（`manual`、`ai` 或 `import`）、`status`（`active` 或 `deprecated`）、`supersedes_ids`（陣列）、`superseded_by_id`、`deprecated_at`、`deprecated_reason`（最多 500 字元）、`subject`、`locale`（僅故事資料列）、`deleted_at`（軟刪除）。
-- **不變式：** 棄用的資料列需要後繼者或 `deprecated_at`（`deprecated_has_provenance`）；`locale` 恰好在故事資料列設定；故事資料列沒有擁有者；每個 `(locale, title)` 只能有一筆有效的故事記憶。被棄用記憶只有它的搜尋片段會變成非目前，資料列與文字都保留，因此整條鏈仍可讀取。
-- **連結：** `(superseded_by_id, user_id)` 指向 `memory`（`SET NULL (superseded_by_id)`）；其文字以 `memory`、`agent_memory` 或 `story_memory` 的 `source_kind` 索引在 `chunk` 中。
+- **用途：** 唯一的記憶資料表。`subject` 指出資料列是誰的記憶：`user`（本人的檔案庫記憶）、`agent`（帳號自己的代理人記憶，私有，由該帳號的所有圖書館員與一般助理共用），以及 `story`（圖書館員的中央故事：帶有 `locale` 的全域資料列，由該故事語言的每個帳號讀取，僅 root 可寫），以及 `life_story`（圖書館員為此帳號寫下的人生故事：帶有 `locale` 的擁有者資料列，中繼資料在 `companion_generated_story`）。
+- **存取：** `user`、`agent` 與 `life_story` 資料列僅擁有者。`story` 資料列無擁有者（`user_id IS NULL`）：每個已登入帳號可讀（`memory_story_read`），僅 root 可寫（`memory_story_root_write`）。root 在夥伴管理範圍內也可以讀取與更新 `life_story` 資料列（`memory_life_story_admin_read`、`memory_life_story_admin_update`）。使用者與代理人永遠無法更改故事記憶或人生故事（`story_memory_read_only`、`life_story_read_only`）；代理人只有在寫下人生故事的圖書館員說話時，且僅在它已發布時，才讀得到它。
+- **欄位：** `title`（1 到 120）、`content`、`memory_time`（事情發生的時間）、`source`（`manual`、`ai` 或 `import`）、`status`（`active` 或 `deprecated`）、`supersedes_ids`（陣列）、`superseded_by_id`、`deprecated_at`、`deprecated_reason`（最多 500 字元）、`subject`、`locale`（僅故事與人生故事資料列）、`deleted_at`（軟刪除）。
+- **不變式：** 棄用的資料列需要後繼者或 `deprecated_at`（`deprecated_has_provenance`）；`locale` 恰好在故事與人生故事資料列設定；故事資料列沒有擁有者；每個 `(locale, title)` 只能有一筆有效的故事記憶。被棄用記憶只有它的搜尋片段會變成非目前，資料列與文字都保留，因此整條鏈仍可讀取。
+- **連結：** `(superseded_by_id, user_id)` 指向 `memory`（`SET NULL (superseded_by_id)`）；其文字以 `memory`、`agent_memory`、`story_memory` 或 `life_story` 的 `source_kind` 索引在 `chunk` 中。部分索引 `ix_memory_life_story_user` 服務帳號仍有效的人生故事。
 
 ### `memory_summary`
 
@@ -489,7 +493,8 @@ mcp_server 1 --- * mcp_server_tool        mcp_lan_host（全域允許清單）
 每個帳號私有：
   companion 1-* companion_frame     companion_preference（一列）
   companion_story   companion_bond
-  companion_story_job 1-* companion_generated_story
+  companion_story_job 1-* companion_generated_story 1-1 memory (subject = life_story)
+  life_story_ref_map   life_story_ref_rewrite   (migration ledgers)
 
 root 為每個帳號代管（帳號僅能讀取）：
   companion_account_policy   companion_user_config
@@ -537,14 +542,20 @@ root 為每個帳號代管（帳號僅能讀取）：
 
 - **用途：** 撰寫*人生故事*（依帳號記憶建立的簡短、符合角色的回憶）的一個持久工作。
 - **存取：** 僅擁有者，另加 root 在夥伴管理範圍內。
-- **欄位：** `companion_ref`、`locale`、`trigger` 與 `trigger_key`（觸發原因，以及每個帳號唯一的鍵，所以同一個觸發不會排入兩次）、`replaces_story_id`、`status`（從 `queued` 開始，接著 `running`，然後是終止狀態）、`skip_reason`、`attempts`、`not_before`、`lease_until`、`error_code`、`finished_at`。
+- **欄位：** `companion_ref`、`locale`、`trigger` 與 `trigger_key`（觸發原因，以及每個帳號唯一的鍵，所以同一個觸發不會排入兩次；`sync` 會在 root 變更人生故事後重新切分該帳號的人生故事視窗，或移除已刪除故事的記憶，且永遠不計為故事工作）、`replaces_story_id`、`status`（從 `queued` 開始，接著 `running`，然後是終止狀態）、`skip_reason`、`attempts`、`not_before`、`lease_until`、`error_code`、`finished_at`。
 
 #### `companion_generated_story`
 
-- **用途：** 一個工作為某個帳號與夥伴寫出的人生故事文字。它會成為帳號專屬的故事項目（`fragment_key` 形如 `g-<id>`），能像其他記憶一樣浮現。
+- **用途：** 一個工作為某個帳號與夥伴寫出的人生故事的中繼資料。它的文字是 `memory` 資料列 `memory_id`（`subject = 'life_story'`），因此在她說話時，能像她的任何記憶一樣被讀取、搜尋與開啟。草稿也是記憶；只有已發布的故事對代理人可見。
 - **存取：** 僅擁有者，另加 root 在夥伴管理範圍內；root 的每次全文讀取都會被記錄。
-- **欄位：** `companion_ref`、`locale`、`fragment_key`、`title`（最多 120）、`text`、`weight`（`everyday`、`past` 或 `heart`）、`themes`、`status`（預設 `published`）、`source_refs`（含記憶與檔案 id 及計數的 JSON，絕不含內容）、`job_id`、`model`、`provider_config_id`、token 計數、`template_version`、`admin_edited_at`。
-- **連結：** 複合 `(job_id, user_id)` 指向 `companion_story_job`。
+- **欄位：** `companion_ref`、`locale`、`fragment_key`（內部使用）、`title`（最多 120）、`memory_id`、`weight`（`everyday`、`past` 或 `heart`）、`themes`、`status`（預設 `published`）、`source_refs`（含記憶與檔案 id 及計數的 JSON，絕不含內容）、`job_id`、`model`、`provider_config_id`、token 計數、`template_version`、`admin_edited_at`。
+- **連結：** 複合 `(job_id, user_id)` 指向 `companion_story_job`；複合 `(memory_id, user_id)` 指向 `memory`（`fk_companion_generated_story_memory_user`），`memory_id` 唯一。
+
+#### `life_story_ref_map` 與 `life_story_ref_rewrite`
+
+- **用途：** 把人生故事移入 `memory` 的遷移 `a7d3e9c1f5b2` 的帳本。`life_story_ref_map` 把每個已退役的 `g-<id>` 參照對應到它的記憶 id；`life_story_ref_rewrite` 保存遷移改寫過的每個對話紀錄值的改寫前內容，讓降級能逐位元組還原。代理人若仍傳入已退役的參照，會得到 `legacy_ref_unmapped`。
+- **存取：** 僅擁有者。
+- **欄位：** 對應表：`user_id`、`story_id`、`old_ref`、`memory_id`、`created_at`（主鍵 `(user_id, old_ref)`）；改寫表：`user_id`、`table_name`、`row_id`、`column_name`、`before_value`、`created_at`（主鍵 `(table_name, row_id, column_name)`）。
 
 ### 9c. root 代管的個別帳號設定
 
@@ -616,7 +627,8 @@ root 為每個帳號代管（帳號僅能讀取）：
 chat_provider_config <--4 個欄位-- app_user        （帳號只指名端點）
 embedding_provider_config, web_search_provider_config, web_fetch_provider_config
           各自是有序的鏈；priority 0 為主要，1.. 為備援
-agent_config, ingest_config, file_index_config, system_prompt_section：設定
+agent_config, ingest_config, file_index_config, vector_search_config,
+system_prompt_section：設定
 provider_error_notice：營運中斷紀錄
 ```
 
@@ -647,6 +659,10 @@ provider_error_notice：營運中斷紀錄
 ### `file_index_config`
 
 - **用途：** 決定搜尋回傳各種類多少筆結果的單例（`id = 1`）：`file_search_top_k`、`memory_search_top_k` 與 `summary_search_top_k`（各為 1 至候選池大小，預設 16）；檢查約束只要求值至少為 1，上限（候選池，`search_candidate_limit`，預設 256）由 API 強制執行。分塊形狀不儲存在這裡：每段文字都切成相同的 256 字元視窗。
+
+### `vector_search_config`
+
+- **用途：** 決定向量通道如何召回的單例（`id = 1`）：`mode`（`exact` 或 `hnsw`）、HNSW 建置參數 `m` 與 `ef_construction`，以及查詢設定 `ef_search`、`iterative_scan`、`max_scan_tuples` 與 `scan_mem_multiplier`。檢查約束保持 pgvector 的範圍與 `ef_construction >= 2 * m`。每個已登入的請求與 worker 都會讀取；只有 root 能寫入。
 
 ### `system_prompt_section`
 

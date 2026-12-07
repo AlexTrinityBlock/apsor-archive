@@ -130,6 +130,7 @@ class AgentMemoryPoolService:
             return []
         hits = await self.search_repository.vector_hits(
             embedding,
+            model=self.embedder.model_name,
             limit=max(POOL_RECALL_LIMIT, limit),
             min_similarity=-1.0,
         )
@@ -214,6 +215,7 @@ class AgentMemoryPoolService:
             return []
         hits = await self.search_repository.vector_hits(
             embedding,
+            model=self.embedder.model_name,
             limit=limit + len(exclude),
             min_similarity=min_similarity,
         )
@@ -233,12 +235,20 @@ class AgentMemoryPoolService:
         )
         return memories, await self.memories.count_active()
 
-    async def read(self, memory_id: int, *, memory_range: int) -> MemoryReadSchema:
-        """Read one pool memory with its neighbours and its supersession chain."""
+    async def read(
+        self,
+        memory_id: int,
+        *,
+        before: int,
+        after: int,
+        trace_history: bool,
+    ) -> MemoryReadSchema:
+        """Read one pool memory with its neighbours and, optionally, its chain."""
         return await self.memories.read_memory(
             memory_id,
-            memory_range=memory_range,
-            trace_history=True,
+            before=before,
+            after=after,
+            trace_history=trace_history,
         )
 
 

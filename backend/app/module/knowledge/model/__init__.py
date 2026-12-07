@@ -61,6 +61,7 @@ from app.module.knowledge.model.storage_cleanup_model import (
 )
 from app.module.knowledge.model.summary_model import MemorySummaryModel
 from app.module.knowledge.model.trash_entry_model import TrashEntryModel
+from app.module.knowledge.model.vector_search_model import VectorSearchConfigModel
 
 __all__ = [
     "INGEST_ACTIVE_STATUSES",
@@ -108,6 +109,7 @@ __all__ = [
     "StorageCleanupRunModel",
     "StorageCleanupTombstoneModel",
     "TrashEntryModel",
+    "VectorSearchConfigModel",
     "WebFetchProviderConfigModel",
     "WebSearchProviderConfigModel",
 ]

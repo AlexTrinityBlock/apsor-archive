@@ -12,6 +12,7 @@ from app.module.knowledge.exception.domain_error import (
     AiProviderError,
     ChatUsageLimitExceededError,
     InvalidQueryError,
+    LifeStoryReadOnlyError,
     MemoryAlreadyDeprecatedError,
     MemoryNotFoundError,
     StoryMemoryReadOnlyError,
@@ -22,6 +23,7 @@ from app.module.knowledge.model.memory_model import (
     MEMORY_DEPRECATED,
     MEMORY_SOURCE_MANUAL,
     MEMORY_SUBJECT_AGENT,
+    MEMORY_SUBJECT_LIFE_STORY,
     MEMORY_SUBJECT_STORY,
     MEMORY_SUBJECT_USER,
     MemoryModel,
@@ -53,6 +55,8 @@ MEMORY_TITLE_SYSTEM_PROMPT = (
     "marks, a trailing period, or invented facts."
 )
 MEMORY_TITLE_LIMIT = 120
+# The most neighbouring memories one read returns on each side.
+MAX_NEIGHBOURS = 10
 
 
 def _fallback_title(content: str) -> str:
@@ -71,7 +75,9 @@ class MemoryService:
     memories of its story language). Writes create rows of the pool's own
     subject. Story memories are read-only here: every write that targets one
     raises :class:`StoryMemoryReadOnlyError`; only root's central story editor
-    changes them.
+    changes them. Life stories (in the pool while their librarian speaks) are
+    read-only too (:class:`LifeStoryReadOnlyError`); only the companion
+    pipeline and root's companion administration change them.
     """
 
     def __init__(
@@ -113,13 +119,16 @@ class MemoryService:
             deleted_at=memory.deleted_at,
             subject=cast(MemorySubject, memory.subject),
             is_story=memory.subject == MEMORY_SUBJECT_STORY,
-            story_locale=memory.locale,
+            is_life_story=memory.subject == MEMORY_SUBJECT_LIFE_STORY,
+            story_locale=memory.locale if memory.subject == MEMORY_SUBJECT_STORY else None,
         )
 
     @staticmethod
     def _writable(memory: MemoryModel) -> None:
         if memory.subject == MEMORY_SUBJECT_STORY:
             raise StoryMemoryReadOnlyError(memory.id)
+        if memory.subject == MEMORY_SUBJECT_LIFE_STORY:
+            raise LifeStoryReadOnlyError(memory.id)
 
     async def _generate_title(self, content: str) -> str:
         """Name a memory before its single atomic insert.
@@ -310,19 +319,23 @@ class MemoryService:
         self,
         memory_id: int,
         *,
-        memory_range: int,
+        before: int,
+        after: int,
         trace_history: bool,
     ) -> MemoryReadSchema:
-        if memory_range < 0 or memory_range > 10:
-            raise InvalidQueryError("memory_range must be between 0 and 10.")
+        """Read one memory with ``before`` earlier and ``after`` newer neighbours."""
+        if not (0 <= before <= MAX_NEIGHBOURS and 0 <= after <= MAX_NEIGHBOURS):
+            raise InvalidQueryError(
+                f"Neighbours must be between 0 and {MAX_NEIGHBOURS} on each side."
+            )
         target = await self.memory_repository.get_by_id(memory_id)
         if target is None or target.deleted_at is not None:
             raise MemoryNotFoundError(memory_id)
 
         previous, following = await self.memory_repository.list_neighbors(
             target,
-            before=memory_range,
-            after=memory_range,
+            before=before,
+            after=after,
         )
         supersedes: list[MemoryModel] = []
         superseded_by: MemoryModel | None = None

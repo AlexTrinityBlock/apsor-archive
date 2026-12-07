@@ -75,7 +75,7 @@ the migration tool.
 | 7 | Agent conversations | `agent_conversation`, `agent_entry`, `agent_run`, `agent_approval`, `agent_chat_attachment`, `agent_web_source`, `saved_question` |
 | 8 | Agent tools and integrations | `mcp_server`, `mcp_server_tool`, `mcp_lan_host` |
 | 9 | Companions and librarians | 19 `companion*` tables |
-| 10 | Providers and global configuration | `chat_provider_config`, `embedding_provider_config`, `web_search_provider_config`, `web_fetch_provider_config`, `provider_error_notice`, `agent_config`, `ingest_config`, `file_index_config`, `system_prompt_section` |
+| 10 | Providers and global configuration | `chat_provider_config`, `embedding_provider_config`, `web_search_provider_config`, `web_fetch_provider_config`, `provider_error_notice`, `agent_config`, `ingest_config`, `file_index_config`, `vector_search_config`, `system_prompt_section` |
 
 The big picture, in one diagram:
 
@@ -116,7 +116,7 @@ one user's identity into the next request. The session helpers live in
 |-------|--------|--------------|---------------|
 | **Private, owner-only** | most archive, memory, job, agent, MCP, and companion tables | the owning account | the owning account |
 | **Authentication** | `app_user`, `user_session` | outside RLS (see below) | the auth service and root account management |
-| **Global configuration** | provider tables, `agent_config`, `ingest_config`, `file_index_config`, `system_prompt_section`, `provider_error_notice`, `mcp_lan_host`, and the companion world tables | every signed-in request | root only |
+| **Global configuration** | provider tables, `agent_config`, `ingest_config`, `file_index_config`, `vector_search_config`, `system_prompt_section`, `provider_error_notice`, `mcp_lan_host`, and the companion world tables | every signed-in request | root only |
 | **Root-only** | `storage_cleanup_run` | root only | root only |
 | **Admin-managed private** | `companion_account_policy`, `companion_user_config`, `companion_admin_story_override` | the owning account (read-only) | root, under the companion admin scope |
 | **Audit** | `companion_admin_access_log` | root, under the companion admin scope | append-only insert by root, under the companion admin scope |
@@ -180,16 +180,51 @@ only root write them. The owner policies still cover everything else, so an
 account's own rows never become ownerless and a story row is never writable by
 a normal account.
 
+### Life stories and the companion admin scope (`subject = 'life_story'`)
+
+A life story a librarian wrote for an account is that account's own `memory`
+row with `subject = 'life_story'`: it always has an owner, so the owner policy
+covers it like any private row. This is the third owner-approved shared
+exception, after `file_share` and the story memories: **the companion admin
+scope, `subject='life_story'` only, read and update, logged**. Two extra
+policies on `memory`, `memory_life_story_admin_read` (`SELECT`) and
+`memory_life_story_admin_update` (`UPDATE`, the same clause in `USING` and
+`WITH CHECK`), apply only when `app.user_role = 'root'`,
+`app.admin_scope = 'companion'`, and `subject = 'life_story'`. They never match
+a `user`, `agent`, or `story` row, there is no insert or delete policy (root's
+delete is a soft delete that sets `deleted_at`), and there is none on `chunk`:
+root can read and edit a life story's text but never its windows or
+embeddings. Two row triggers hold in every session, the migration role's
+included. `memory_identity_fixed` (BEFORE UPDATE) refuses any change of
+`user_id` or `subject`, so no memory moves to another owner or subject.
+`memory_life_story_guard` (BEFORE INSERT, UPDATE, DELETE) refuses every write
+to a life story except by the companion pipeline's writer, which sets the
+transaction-local `app.life_story_writer = 'worker'` (only
+`LifeStoryMemoryRepository`, in the owner's session), and except an update
+under the companion admin scope that changes only `title`, `content`,
+`updated_at`, and `deleted_at`. The owner, the agent, and root outside that
+scope are refused (`life_story_read_only`). Removing a soft-deleted story's
+memory and re-cutting its windows after an edit run as `sync`
+jobs in `companion_story_job`, which the worker carries out in the owner's own
+session. Every full-text read and every edit is appended to
+`companion_admin_access_log`.
+
 ### Read-only file sharing (`file_share` and the recipient scope)
 
 An owner may share one file or one folder subtree, read-only, with a named
 account. The grant is a `file_share` row. A recipient reads the shared rows only
 through the shared-with-me service, which sets the transaction setting
 `app.share_scope = 'recipient'` for its own statements
-(`share_recipient_scope` in `session.py`). Only then do two `SELECT`-only
-policies apply: `file_share_read` on `file` and `folder_share_read` on `folder`.
-No other table has a share policy, so search, the timeline, the agent, chunks,
-embeddings, memories, and conversations never expose another account's rows.
+(`share_recipient_scope` in `session.py`). Only then do three `SELECT`-only
+policies apply: `file_share_read` on `file`, `folder_share_read` on `folder`,
+and `chunk_share_read` on `chunk`. The last one (owner decision, 2026-12-07)
+makes shared files searchable by their recipient: it admits only current,
+non-staged `source_kind = 'file'` chunks of a current, non-deleted file that an
+active share covers, and it and `file_share_read` share the one predicate
+function `file_share_covers(owner, file_id, path)`. Embeddings live on `chunk`,
+so no other table is involved. No other table has a share policy, so the
+timeline, memories, summaries, conversation history, and conversations never
+expose another account's rows.
 `file_share` itself has an owner policy plus `file_share_recipient_read` so a
 recipient can see the grants addressed to them.
 
@@ -203,8 +238,9 @@ impersonated session can never open it). That scope opens extra policies named
 `<table>_companion_admin` on the companion tables only: `companion_bond`,
 `companion_story`, `companion_story_job`, `companion_generated_story` (all
 commands), `companion` and `companion_preference` (read, so root can see custom
-companion names), and the admin-managed tables. It never opens an archive table.
-Every full-text read of a generated life story and every per-account companion
+companion names), and the admin-managed tables. On `memory` it opens only the
+life-story rows (read and update, see above); it opens no other archive table
+and no chunk. Every full-text read of a life story and every per-account companion
 change is appended to `companion_admin_access_log`, and the account's Companion
 page says so.
 
@@ -433,11 +469,15 @@ agent_entry (history) ----+     ownerless rows (user_id NULL) = story memories
   details stay in the source's own table and are joined by
   `(source_kind, source_id)`.
 - **Access:** owner only; ownerless `story_memory` rows are readable by every
-  signed-in account and writable only by root.
+  signed-in account and writable only by root. No admin scope opens a chunk;
+  under the recipient share scope, `chunk_share_read` lets a share recipient
+  read (never write) the current file chunks of files shared with them.
 - **Important columns:**
   - `source_kind`: `file`, `memory`, `summary`, `history` (a past conversation
     message; `source_id` is the immutable `agent_entry` id and the content is one
-    256-character window), `agent_memory`, or `story_memory`. Archive searches
+    256-character window), `agent_memory`, `story_memory`, or `life_story`
+    (the windows of a published life story, written by the worker in the
+    owner's session). Archive searches
     list their kinds and filter their owner, so the agent's own pool never leaks
     into archive results.
   - `chunk_index` (at least 1), `content` (never rewritten), `context` (file
@@ -462,13 +502,19 @@ agent_entry (history) ----+     ownerless rows (user_id NULL) = story memories
 - **Invariants:** unique `(user_id, source_kind, source_id, chunk_index)` among
   current rows; `context` only on file chunks; `(source_kind = 'story_memory') =
   (user_id IS NULL)`; a staged rebuild row must be a non-current file chunk.
-  There is deliberately no approximate (ANN) vector index; recall is exact.
+  Vector reads compare only rows of the active `embedding_model` and its
+  dimension.
 - **Links:** `rebuild_job_id` (with `user_id`) to `file_index_rebuild_job`
   (`CASCADE`).
 - **Indexes:** `ix_chunk_user_current_kind_cover` serves the owner's
   current-chunk count. The former `chunk_ngram` inverted table (BM25 term
   frequencies) was dropped by migration `f3a8c1e6b2d9`; its downgrade
-  recreates it empty.
+  recreates it empty. In `hnsw` mode the worker keeps one partial HNSW
+  expression index `ix_chunk_embedding_hnsw_<dimension>_<hash>` on
+  `(embedding::halfvec(N)) halfvec_ip_ops` `WHERE embedding_model = '<model>'
+  AND vector_dims(embedding) = N`; the name hashes the model, dimension, `m`,
+  and `ef_construction`. It is created and dropped only by the worker, never by
+  a migration (the downgrade of `bff9e9e9f736` drops any that exist).
 
 ---
 
@@ -481,9 +527,9 @@ time. Memories are never silently overwritten: a change creates a new memory
 that *supersedes* the old one, and the old one is deprecated but kept.
 
 ```text
-memory (subject = user | agent | story)
+memory (subject = user | agent | story | life_story)
    |  supersedes_ids[] / superseded_by_id  (linear history)
-   +--> chunk (source_kind = memory | agent_memory | story_memory)
+   +--> chunk (source_kind = memory | agent_memory | story_memory | life_story)
 memory_summary --source_memory_ids[]--> memory ... --> chunk (source_kind = summary)
 ```
 
@@ -494,24 +540,32 @@ memory_summary --source_memory_ids[]--> memory ... --> chunk (source_kind = summ
   memories, private, shared by every librarian and the plain assistant of that
   account), and `story` (the librarians' central story: global rows with a
   `locale`, readable by every account of that story language, written only by
-  root).
-- **Access:** owner only for `user` and `agent` rows. `story` rows are ownerless
-  (`user_id IS NULL`): readable by every signed-in account
+  root), and `life_story` (a life story a librarian wrote for this account:
+  an owner row with a `locale`, its metadata in `companion_generated_story`).
+- **Access:** owner only for `user`, `agent`, and `life_story` rows. `story`
+  rows are ownerless (`user_id IS NULL`): readable by every signed-in account
   (`memory_story_read`), writable only by root (`memory_story_root_write`).
-  Users and the agent can never change a story memory.
+  Root under the companion admin scope may also read and update `life_story`
+  rows (`memory_life_story_admin_read`, `memory_life_story_admin_update`).
+  Users and the agent can never change a story memory or a life story
+  (`story_memory_read_only`, `life_story_read_only`); the agent reads a life
+  story only while the librarian who wrote it speaks, and only while it is
+  published.
 - **Columns:** `title` (1 to 120), `content`, `memory_time` (when it happened),
   `source` (`manual`, `ai`, or `import`), `status` (`active` or `deprecated`),
   `supersedes_ids` (array), `superseded_by_id`, `deprecated_at`,
-  `deprecated_reason` (up to 500 characters), `subject`, `locale` (story rows
-  only), `deleted_at` (soft delete).
+  `deprecated_reason` (up to 500 characters), `subject`, `locale` (story and
+  life-story rows only), `deleted_at` (soft delete).
 - **Invariants:** a deprecated row needs a successor or a `deprecated_at`
-  (`deprecated_has_provenance`); `locale` is set exactly for story rows; a story
+  (`deprecated_has_provenance`); `locale` is set exactly for story and
+  life-story rows; a story
   row has no owner; one live story memory per `(locale, title)`. Only the
   deprecated memory's search chunk goes non-current, the row and its text stay,
   so the whole chain can still be read.
 - **Links:** `(superseded_by_id, user_id)` to `memory` (`SET NULL
   (superseded_by_id)`); its text is indexed in `chunk` with `source_kind`
-  `memory`, `agent_memory`, or `story_memory`.
+  `memory`, `agent_memory`, `story_memory`, or `life_story`. A partial index,
+  `ix_memory_life_story_user`, serves an account's live life stories.
 
 ### `memory_summary`
 
@@ -879,7 +933,8 @@ Global content (root-write):
 Private per account:
   companion 1-* companion_frame     companion_preference (one row)
   companion_story   companion_bond
-  companion_story_job 1-* companion_generated_story
+  companion_story_job 1-* companion_generated_story 1-1 memory (subject = life_story)
+  life_story_ref_map   life_story_ref_rewrite   (migration ledgers)
 
 Root-managed per account (account reads only):
   companion_account_policy   companion_user_config
@@ -950,23 +1005,40 @@ Root-managed per account (account reads only):
   recollection built from the account's memories).
 - **Access:** owner only, plus root under the companion admin scope.
 - **Columns:** `companion_ref`, `locale`, `trigger` and `trigger_key` (what
-  caused the job, and a key unique per account, so the same trigger cannot queue twice), `replaces_story_id`, `status`
+  caused the job, and a key unique per account, so the same trigger cannot queue twice; `sync` re-cuts the account's life-story windows, or removes a deleted story's memory, after root changed one, and is never counted as a story job), `replaces_story_id`, `status`
   (starts `queued`, then `running`, then a terminal state), `skip_reason`,
   `attempts`, `not_before`, `lease_until`, `error_code`, `finished_at`.
 
 #### `companion_generated_story`
 
-- **Purpose:** the life story text one job wrote for an account and companion. It
-  becomes a per-account lore item (`fragment_key` of the form `g-<id>`) that can
-  surface like any other memory.
+- **Purpose:** the metadata of one life story a job wrote for an account and
+  companion. Its text is the `memory` row `memory_id` (`subject =
+  'life_story'`), so it is read, searched, and opened like any of the
+  librarian's memories while she speaks. Drafts are memories too; only a
+  published story is visible to the agent.
 - **Access:** owner only, plus root under the companion admin scope; every
   full-text read by root is logged.
-- **Columns:** `companion_ref`, `locale`, `fragment_key`, `title` (up to 120),
-  `text`, `weight` (`everyday`, `past`, or `heart`), `themes`, `status` (default
-  `published`), `source_refs` (JSON with memory and file ids and counts, never
-  content), `job_id`, `model`, `provider_config_id`, token counts,
-  `template_version`, `admin_edited_at`.
-- **Links:** composite `(job_id, user_id)` to `companion_story_job`.
+- **Columns:** `companion_ref`, `locale`, `fragment_key` (internal), `title`
+  (up to 120), `memory_id`, `weight` (`everyday`, `past`, or `heart`),
+  `themes`, `status` (default `published`), `source_refs` (JSON with memory and
+  file ids and counts, never content), `job_id`, `model`,
+  `provider_config_id`, token counts, `template_version`, `admin_edited_at`.
+- **Links:** composite `(job_id, user_id)` to `companion_story_job`;
+  composite `(memory_id, user_id)` to `memory`
+  (`fk_companion_generated_story_memory_user`), unique `memory_id`.
+
+#### `life_story_ref_map` and `life_story_ref_rewrite`
+
+- **Purpose:** the ledgers of migration `a7d3e9c1f5b2`, which moved life
+  stories into `memory`. `life_story_ref_map` maps each retired `g-<id>` ref to
+  its memory id; `life_story_ref_rewrite` keeps the before-image of every
+  transcript value the migration rewrote, so the downgrade restores it byte for
+  byte. A retired ref the agent still passes answers `legacy_ref_unmapped`.
+- **Access:** owner only.
+- **Columns:** map: `user_id`, `story_id`, `old_ref`, `memory_id`,
+  `created_at` (primary key `(user_id, old_ref)`); rewrite: `user_id`,
+  `table_name`, `row_id`, `column_name`, `before_value`, `created_at` (primary
+  key `(table_name, row_id, column_name)`).
 
 ### 9c. Root-managed per-account settings
 
@@ -1077,7 +1149,8 @@ search, and web fetch. There is deliberately no fifth shared table.
 chat_provider_config <--4 slots-- app_user        (an account names endpoints only)
 embedding_provider_config, web_search_provider_config, web_fetch_provider_config
           each: an ordered chain; priority 0 is primary, 1.. are backups
-agent_config, ingest_config, file_index_config, system_prompt_section: settings
+agent_config, ingest_config, file_index_config, vector_search_config,
+system_prompt_section: settings
 provider_error_notice: operational outage log
 ```
 
@@ -1154,6 +1227,15 @@ and `web_fetch_provider_config` store one saved provider per row.
   upper bound, the candidate pool (`search_candidate_limit`, 256 by default).
   The chunk shape is not stored here: every text is cut into the same
   256-character windows.
+
+### `vector_search_config`
+
+- **Purpose:** the singleton (`id = 1`) that chooses how the vector lane
+  recalls: `mode` (`exact` or `hnsw`), the HNSW build parameters `m` and
+  `ef_construction`, and the query settings `ef_search`, `iterative_scan`,
+  `max_scan_tuples`, and `scan_mem_multiplier`. Check constraints hold
+  pgvector's ranges and `ef_construction >= 2 * m`. Read by every signed-in
+  request and the worker; written only by root.
 
 ### `system_prompt_section`
 

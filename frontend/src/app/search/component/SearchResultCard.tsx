@@ -1,8 +1,9 @@
 import { useId, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import { parentPath } from "../../../lib/format";
 import { highlightTerms, snippetAround } from "../../../lib/highlight";
-import { libraryFileUrl } from "../../../lib/library-url";
+import { libraryFileUrl, librarySharedUrl } from "../../../lib/library-url";
 import { Badge } from "../../component/Badge";
 import { Button, ButtonLink } from "../../component/Button";
 import { Icon } from "../../component/Icon";
@@ -105,10 +106,17 @@ function CardFrame({
   );
 }
 
-/** A file chunk with a pointer into the Library preview modal. */
+/**
+ * A file chunk with a pointer into the Library preview modal. A chunk of a
+ * file another account shared with this one is marked shared, names its
+ * owner, and opens the Shared with me browser at the file's folder instead.
+ */
 export function FileResultCard({ result, query, rank }: CardProps<FileSearchResultSchema>) {
   const { t, formatDateTime } = useI18n();
-  const href = libraryHref(result.file_id, result.chunk);
+  const shared = result.shared ?? null;
+  const href = shared
+    ? librarySharedUrl(shared.share_id, parentPath(shared.path))
+    : libraryHref(result.file_id, result.chunk);
 
   return (
     <CardFrame tone="file" rank={rank}>
@@ -127,8 +135,16 @@ export function FileResultCard({ result, query, rank }: CardProps<FileSearchResu
             {!result.is_current ? (
               <Badge tone="ochre">{t("insights.search.card.history")}</Badge>
             ) : null}
+            {shared ? <Badge tone="moss">{t("insights.search.card.sharedBadge")}</Badge> : null}
           </span>
           <span className="search-result__meta">
+            {shared ? (
+              <span>
+                {t("insights.search.card.sharedBy", {
+                  owner: shared.owner.display_name || shared.owner.username,
+                })}
+              </span>
+            ) : null}
             <span>
               {t("insights.search.card.updated")}{" "}
               <time dateTime={result.update_time}>
@@ -149,7 +165,7 @@ export function FileResultCard({ result, query, rank }: CardProps<FileSearchResu
 
       <div className="search-result__foot">
         <ButtonLink to={href} variant="secondary" size="sm">
-          {t("insights.search.card.openLibrary")}
+          {shared ? t("insights.search.card.openShared") : t("insights.search.card.openLibrary")}
           <Icon name="arrow-up-right" size={14} />
         </ButtonLink>
       </div>

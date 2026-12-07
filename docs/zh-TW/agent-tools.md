@@ -7,7 +7,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 ## 什麼是工具呼叫
 
 1. 模型判斷自己需要某樣東西，便以名稱**請求**一個工具，並附上一個小型 JSON 引數物件（例如 `read_file` 搭配 `file_id: 10`）。
-2. **伺服器執行**它。引數會先經過驗證；schema 不認得的引數會被拒絕，而不是被忽略。每次呼叫都在各自的短暫資料庫工作階段中、以你的身分（僅限你的帳號）執行，因此工具永遠看不到其他帳號的檔案庫。
+2. **伺服器執行**它。引數會先經過驗證；schema 不認得的引數會被拒絕，而不是被忽略。每次呼叫都在各自的短暫資料庫工作階段中、以你的身分（僅限你的帳號）執行，因此工具永遠看不到其他帳號的檔案庫。唯一的例外是唯讀檔案分享：`search_knowledge` 與 `read_file` 也能讀到其他帳號與你共用之檔案的目前文字，並標示 `shared="read-only"`，對方的其他任何內容都看不到。
 3. **結果以文字回傳**，由模型閱讀。結果是小型的類 XML 文件（嚴格 XML：只有一個根元素、每個元素都有關閉、文字都已跳脫，XML 1.0 禁止的字元（例如控制字元）會換成 U+FFFD）。同一個結果也可能帶有只給聊天畫面用的額外資料（卡片、預覽、耗時）；這些額外資料絕不會顯示給模型。
 
 每個結果會依由上下文上限推算出的字元預算裁切。被裁切的結果會以 `<truncated limit_chars=".." original_chars=".." />` 元素結尾，讓模型知道有文字被省略。
@@ -56,7 +56,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### `scope` 引數
 
-`search_knowledge`、`read_timeline`、`read_memory` 與 `history_message` 接受 `scope`：`"archive"`（預設）讀取你的檔案庫；`"self"` 改為讀取 agent 自己的記憶池（見 [`save_memory`](#save_memory) 與 [data-model](./data-model.md) 中的記憶設計）。self 結果沒有引用標籤。這裡統一說明一次，不在各章節重複。
+`search_knowledge`、`read_timeline`、`read_memory` 與 `history_message` 接受 `scope`：`"archive"`（預設）讀取你的檔案庫；`"self"` 改為讀取 agent 自己的記憶池（見 [`save_memory`](#save_memory) 與 [data-model](./data-model.md) 中的記憶設計）。self 結果沒有引用標籤。館員發言時，記憶池還包含她為這個人寫下的已發布人生故事：`kind="life_story"` 的記憶，唯讀，和任何記憶一樣使用整數 id。已退役的 `g-12` 形式人生故事 id 會得到 `legacy_ref_unmapped`，其說明會告訴你現在如何找到該故事。這裡統一說明一次，不在各章節重複。
 
 ### 常見錯誤
 
@@ -64,7 +64,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 | 代碼 | 意義 |
 |---|---|
-| `invalid_tool_arguments` | 引數未通過驗證（型別錯誤、缺少欄位、超出範圍、同時給了互斥的兩個欄位）。細節會說明是哪一項。 |
+| `invalid_tool_arguments` | 引數未通過驗證（型別錯誤、缺少欄位、超出範圍、工具已不再接受的引數）。細節會說明是哪一項；若是已移除的引數，也會說明以什麼取代。少數衝突改用自己的代碼，列在各自的工具下（例如 `read_file` 的 `offset_chunk_conflict`、`read_memory` 的 `memory_id_type_error`）。 |
 | `tool_unavailable` | 該名稱不是已知工具。 |
 | `tool_execution_failed` | 非預期的失敗；除了這則通用訊息外不會洩漏任何資訊。 |
 | `approval_required` | 受開關管制的檔案庫更動在未經核准下到達（例如在壓縮回合中）。沒有任何更動。 |
@@ -79,7 +79,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### `search_knowledge`
 
-**用途。** 對擁有者的檔案庫做向量優先的混合式搜尋（先依語意取出最接近的段落，再以記憶體內的關鍵字評分重新排序）：檔案、記憶、定期摘要，以及過去的對話視窗。
+**用途。** 對擁有者的檔案庫做向量優先的混合式搜尋（先依語意取出最接近的段落，再以記憶體內的關鍵字評分重新排序）：檔案、記憶、定期摘要，以及過去的對話視窗。其他帳號與擁有者共用（唯讀）的檔案，會與擁有者自己的檔案一起被搜尋。
 
 **何時使用。** 幾乎所有關於擁有者自己資料的問題，且在對擁有者的檔案或記憶下任何斷言之前一定要用。模型被告知要在同一步中與 `web_search` 並行執行。
 
@@ -93,6 +93,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 **結果。** 一個 `<result_counts files memories summaries history_messages />` 元素，接著每個命中一個 `<source>`：
 
 - `<source kind="file" ref="file:10 /path" chunk="2" updated=".." page="12">`，含最多 1,200 個字元的段落。對 PDF、DOCX、PPTX，在頁碼已知時會出現 `page="N"`（或 `pages="N-M"`）。
+- 與擁有者共用的檔案會加上 `shared="read-only" owner="<owner's display name>" share="<shared file or folder name>"`，其 `ref` 路徑為 `/<shared name>/<path inside the share>`。它與擁有者自己的檔案在同一份檔案結果中排名（沒有另外的名額）；其資料帶有該共用，以及一個通往「與我共用」的 `viewer_url`。引用方式與任何檔案相同，並說明它屬於誰。只會出現共用仍涵蓋之檔案的目前版本；其他帳號的記憶、摘要與對話永遠不會出現。
 - `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`：記憶 7 的一個 256 字元視窗（`chunk` 是視窗編號，`memory_chars` 是整則記憶的長度）。同一則記憶的多個視窗可能同時出現；以 `read_memory` 開啟整則記憶。
 - `<source kind="summary" id chunk summary_chars start end view="compressed" memory_count>`：摘要的一個 256 字元視窗；摘要是壓縮檢視，絕不是原文（`summary_chars` 是整份摘要的長度）。以 `read_summary` 開啟整份摘要。
 - `<history_message id="123" chunk score role speaker>`：過去對話訊息的一個 256 字元原始視窗；用 `history_message` 開啟完整訊息。
@@ -138,25 +139,67 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### `read_file`
 
-**用途。** 依 id 讀取單一檔案的一段有範圍的 chunk 視窗、在單一檔案內尋找文字、開啟指定頁，或查看圖片。
+**用途。** 依 id 讀取單一檔案文字中連續的一段、在單一檔案內尋找文字、開啟指定頁，或查看圖片。
 
-**何時使用。** 在 `search_knowledge` 或 `read_path` 給出 id 之後。模型被告知在依據某個命中回答之前，先讀取其前後的文字（以 `chunk_range` 2 的視窗）。
+**何時使用。** 在 `search_knowledge` 或 `read_path` 給出 id 之後。模型被告知在依據某個命中回答之前，先讀取其前後的文字：以較小的 `offset` 讀取，或從 `next_offset` 接著讀。
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
 | `file_id` | integer | 是 | 大於 0，來自 `file:<id>` |
-| `chunk` | integer | 否 | 1；視窗中心（從 1 起算） |
-| `chunk_range` | integer | 否 | 1；`chunk` 前後各讀 0 至 25 個 chunk（0 只讀該 chunk） |
-| `grep` | string | 否 | 2 至 200 個字元。字面、不分大小寫的詞（無萬用字元或正規表示式）；以空白分隔的詞為 OR（最多 8 個）；用引號括住可保持片語完整。最多回傳 20 個符合的 chunk。取代視窗讀取。 |
-| `page` | integer | 否 | 至少 1。原始文件的頁碼（PDF 頁、PPTX 投影片、DOCX 頁），從 1 起算。視窗從涵蓋該頁的第一個 chunk 開始。不可與 `grep` 併用；`chunk` 會被忽略。 |
+| `offset` | integer | 否 | 從 0 起算、在檔案文字中開始讀取的字元索引（以字元計，不是位元組）。負值會從 0 讀起，並帶 `offset_clamped` 說明。不可與 `chunk`、`page` 或 `grep` 併用。 |
+| `chunk` | integer | 否 | 從 1 起算的 chunk 編號，如 `[file:id#chunk]` 中所示：從該 chunk 的第一個字元開始。若 `offset`、`chunk`、`page` 都未給，從 chunk 1 開始。不可與 `offset`、`page` 或 `grep` 併用。 |
+| `page` | integer | 否 | 至少 1。原始文件的頁碼（PDF 頁、PPTX 投影片、DOCX 頁），從 1 起算：從涵蓋該頁的第一個 chunk 開始。不可與 `offset`、`chunk` 或 `grep` 併用。 |
+| `show_char_length` | integer | 否 | 4,000；至少 1，最多 4,000（較大的值會被夾限並回報）。在每種讀取方式下要回傳的字元數。不可與 `grep` 併用。 |
+| `grep` | string | 否 | 2 至 200 個字元。字面、不分大小寫的詞（無萬用字元或正規表示式）；以空白分隔的詞為 OR（最多 8 個）；用引號括住可保持片語完整。回傳最多 20 個符合的 chunk，而不是一段讀取。 |
 | `read_image` | boolean | 否 | `false`。對圖片或 SVG，同時附上圖片。對其他檔案忽略。 |
-| `show_user_file` | boolean | 否 | `false`。同時以檢視卡片向使用者顯示該檔案（在該 chunk 或頁開啟）。 |
+| `show_user_file` | boolean | 否 | `false`。同時以檢視卡片向使用者顯示該檔案（在讀取開始處或該頁開啟）。 |
 
-**結果：視窗。** `<file ref name total_chunks total_chars chunk_start chunk_end>`，內含 `<range_note>` 與 `<chunk index range chars tokens page>` 子元素（每個裁切在 4,000 個字元）。`range="chunk 3/12 · chars 4,001–6,000 of 23,456"` 說明該 chunk 在檔案中的位置，讓模型知道還剩多少。相鄰的 chunk 會稍微重疊（每個重複前一個的結尾）。
+`chunk_range` 已在 archive-tools-v40 移除；仍送出它的呼叫會被拒絕，訊息會說明以什麼取代。
 
-對**純文字檔**（txt、md、html、svg、json、csv、程式碼），結果帶有 `verbatim="true"`：每個 chunk 與片段都是其字元範圍上儲存的確切文字，保留每個空白與換行，而 `<`、`&` 與 `]]>` 在 `<![CDATA[ ... ]]>` 內不做跳脫。該文字可直接複製進 `text_edit` 作為 `old_str`。檔案 id 永遠讀取它自己的版本；`text_edit` 回傳的 id 會立即讀到新文字（仍在建立索引時會當場切 chunk，且結果帶有 `indexed="false"`）。
+**檔案的文字。** 每種讀取方式讀的都是同一份文字，所以把某個 chunk 的 `offset_start` 再以 `offset` 讀一次，會得到相同的字元：
 
-**結果：grep。** `<file_grep ref name total_chunks total_chars query terms matches has_more>`，內有 `<match chunk range count page>` 子元素（各含其 `<term>` 與一個 `<snippet>`）以及一個 `<grep_hint>`。
+- **純文字檔**（txt、md、html、svg、json、csv、程式碼）：其儲存的原始檔，經解碼。結果帶有 `verbatim="true"`：文字與每個 grep 片段都與儲存的文字完全相同，保留每個空白與換行，而 `<`、`&` 與 `]]>` 在 `<![CDATA[ ... ]]>` 內不做跳脫。該文字可直接複製進 `text_edit` 作為 `old_str`。
+- **其他檔案**（PDF、DOCX、PPTX、XLSX、圖片）：擷取出的文字。它不單獨儲存；每次讀取時都從檔案的 256 字元視窗重建，得回切出這些視窗的那份文字。
+
+檔案 id 永遠讀取它自己的版本，所以它的 offset 永遠不會移動；`text_edit` 回傳的 id 會立即讀到新文字（仍在建立索引時會當場切 chunk，且結果帶有 `indexed="false"`）。
+
+**結果：一段讀取。** 一個 `<file>` 元素：
+
+- `ref`、`name` 與 `mode`（`offset`、`chunk` 或 `page`）；
+- 共用的座標屬性：
+  - `unit="chars"` 與 `total_chars`；
+  - `offset_start` 與 `offset_end`，結尾不含；
+  - `show_char_length`（回傳的字元數）與 `requested_char_length`（要求的字元數）；
+  - `truncated`（後面還有文字）與 `next_offset`，在 `truncated` 時等於 `offset_end`，讀到結尾時不出現；
+  - `note`，有適用的說明時；
+- `total_chunks`、`chunk_start`／`chunk_end`（讀取觸及的 chunk）、`page`（要求的頁）與 `read_pages`（讀取涵蓋的頁）；
+- 子元素 `<read_note>`、`<seams>` 與 `<text>`。
+
+文字是檔案文字中的一段，在 chunk 邊界上絕不重複。相鄰視窗恰好重疊 32 個字元，`<seams>` 只以座標回報這一點：
+
+- `spans="2:224-480@p1 3:448-704@p1-2 …"`：讀取觸及的每個 chunk，寫成 `chunk:start-end`，附上其頁碼；
+- `seam_offsets`：落在讀取範圍內的 chunk 起點；
+- `overlap_prev_chars`：讀取中有多少字元也包含在起點早於它的那個 chunk 裡；
+- `overlap_next_chars`：對延伸超過其結尾的那個 chunk 的相同數字。
+
+工具資料也帶有 `chunk_span`，即 chunk 或頁讀取開始處那個 chunk（或該頁第一個 chunk）的範圍。
+
+**邊界情況。**
+
+| 情況 | 行為 |
+|---|---|
+| `offset` 位於結尾或超過結尾 | 空文字、`truncated="false"`、沒有 `next_offset`、`note="offset_past_end"`。不是錯誤。 |
+| `offset` 小於 0 | 從 0 讀起，`note="offset_clamped"`。 |
+| `show_char_length` 超過 4,000 | 夾限為 4,000；`requested_char_length` 保留要求的值。 |
+| `show_char_length` 為 0 或更小 | `invalid_tool_arguments`。 |
+| `offset` 與 `chunk` 併用 | `offset_chunk_conflict`。 |
+| `page` 與 `offset` 併用 | `page_offset_conflict`。 |
+| `page` 與 `chunk` 併用 | `page_chunk_conflict`。 |
+| `grep` 與 `offset`、`chunk` 或 `page` 併用 | `grep_place_conflict`。 |
+| `grep` 與 `show_char_length` 併用 | `grep_show_char_length_conflict`。 |
+| `chunk` 超出檔案的 chunk | `invalid_chunk_window_error`，並說明檔案的 chunk 數與長度。 |
+
+**結果：grep。** `<file_grep ref name mode="grep" unit total_chunks total_chars query terms matches has_more>`，內有一個 `<grep_note>` 與 `<match chunk offset_start offset_end count page>` 子元素（各含其 `<term>` 與一個 `<snippet offset_start offset_end>`），以及一個 `<grep_hint>`。`offset_start`／`offset_end` 以相同單位（從 0 起算的字元，結尾不含）把符合處的 chunk 與片段定位在讀取所切的同一份文字中；用 `offset` 讀取其前後。對每一種檔案，片段都是該文字的精確切片。
 
 **結果：頁。** 沒有任何 chunk 涵蓋的頁會回傳 `<empty reason="page_not_found" first_page=".." last_page=".." />`；沒有頁碼的檔案回傳 `<empty reason="no_pages" />`。搭配 `show_user_file` 時，卡片會在該頁開啟。
 
@@ -164,18 +207,20 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 **結果：SVG。** 對 `.svg` 使用 `read_image: true` 會回傳相同的逐字文字，並附上由沙箱子行程中的 `resvg` 渲染的圖（長邊最多 1,568 px，白底），及一個 `<render_note>`。該說明會指出是否渲染成功（`ok`），或 `parse_error`（含 XML 行與列）、`render_error`、`timeout`、`too_large_input`（來源超過 2 MiB）、`busy`（唯一的渲染器名額被佔用超過 15 秒）；被略過的內容（外部資源）、文字元素（以內建字型渲染）、不支援的元素，以及圖是否為空白。resvg 可能與瀏覽器略有差異（沒有 CSS 動畫、部分濾鏡）；文字才是編輯的來源。成功的渲染會快取一小時（只節省渲染時間；每張附上的圖仍會增加上下文）。編輯後是否再次查看圖片由 agent 決定，絕不自動進行。
 
-**錯誤。** `file_record_not_found_error`（未知、已刪除、其他帳號的，或與我共享的檔案 id）；讀取不會拋出 `file_version_replaced_error`（id 永遠讀取它自己的版本）；寫入失敗的保留 id 會回傳 `reserved_file_write_failed_error` 並附原因。
+**結果：共用檔案。** 來自共用搜尋命中的 `file_id`（其他帳號以唯讀方式與擁有者共用的檔案）會透過「與我共用」服務讀取，方式與自己的檔案完全相同：`offset`、`chunk`、`page`、`grep` 與 `show_char_length` 的用法一樣，座標（`offset_start`、`offset_end`、`total_chars`、`next_offset`、`<seams>`）與衝突代碼也相同。根元素另外帶有 `shared="read-only"`、`owner` 與 `share`，其後接一個 `<shared_note>`，路徑則相對於共用根目錄。它的文字由目前版本的已索引分塊重建，因此永遠不是 `verbatim`（沒有 CDATA，不可用於 `text_edit`）。`read_image` 會被拒絕（`invalid_chunk_window_error`），因此絕不會附上它的圖片或繪製出的圖畫；`show_user_file` 不會顯示卡片，而是附上 `<not_shown_to_user reason="shared"/>`。它永遠無法被編輯、移動或刪除。`/api/v1/tools/read_file` 介面提供相同的共用讀取。
+
+**錯誤。** 上列的衝突代碼；`file_record_not_found_error`（未知、已刪除、其他帳號的檔案，或不再與擁有者共用的檔案）；讀取不會拋出 `file_version_replaced_error`（id 永遠讀取它自己的版本）；寫入失敗的保留 id 會回傳 `reserved_file_write_failed_error` 並附原因。
 
 **核准。** 否。
 
 ```json
-{ "file_id": 10, "chunk": 3, "chunk_range": 2 }
+{ "file_id": 10, "chunk": 3, "show_char_length": 600 }
 ```
 ```xml
-<file ref="file:10 /Garden/notes.md" name="notes.md" total_chunks="12" total_chars="23456" chunk_start="1" chunk_end="5" verbatim="true">
-<range_note>...</range_note>
-<chunk index="1" range="chunk 1/12 · chars 1–2,000 of 23,456" chars="2000" tokens="480"><![CDATA[...]]></chunk>
-...
+<file ref="file:10 /Garden/notes.md" name="notes.md" mode="chunk" unit="chars" total_chars="23456" offset_start="448" offset_end="1048" show_char_length="600" requested_char_length="600" truncated="true" next_offset="1048" total_chunks="105" chunk_start="2" chunk_end="5" verbatim="true">
+<read_note>...</read_note>
+<seams spans="2:224-480 3:448-704 4:672-928 5:896-1152" seam_offsets="672 896" overlap_prev_chars="32" overlap_next_chars="152"/>
+<text><![CDATA[...]]></text>
 </file>
 ```
 
@@ -191,7 +236,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
-| `message_id` | integer（archive）或 string（self） | `message_id` 與 `grep` 恰擇一 | 大於 0，來自歷史命中或 grep 命中的 entry id。`scope: "self"` 時：agent 自己某則過去回覆的編號，或如 `g-12` 的人生故事 id。 |
+| `message_id` | integer（兩種範圍都只接受 JSON 整數；數字字串或布林值和 `memory_id` 一樣在任何轉換之前拒絕） | `message_id` 與 `grep` 恰擇一 | 大於 0，來自歷史命中或 grep 命中的 entry id。`scope: "self"` 時：agent 自己某則過去回覆的編號。人生故事現在是記憶，以 `read_memory` 讀取；如 `g-12` 的已退役 id 會得到 `legacy_ref_unmapped`。 |
 | `message_range` | integer | 否 | 1；同一對話中每側 0 至 5 則相鄰訊息 |
 | `grep` | string | `message_id` 與 `grep` 恰擇一 | 2 至 200 個字元；詞的規則與 `read_file` 的 grep 相同。最多回傳 20 筆最新的命中。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"`。使用 `"self"` 時，grep 只搜尋目前館員自己過去的回覆。 |
@@ -212,9 +257,9 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### `read_timeline`
 
-**用途。** 某個日期範圍內記憶、摘要與檔案更新的稀疏時間軸。
+**用途。** 某個日期範圍內記憶、摘要與檔案更新的時間軸：完整的一天，或較長範圍的取樣概覽。
 
-**何時使用。** 關於「什麼時候發生了什麼」的問題。
+**何時使用。** 關於「什麼時候發生了什麼」的問題。`day_range` 為 1 可看到某一天的所有事件；較長的範圍用來找出值得打開的日子。
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
@@ -224,11 +269,14 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | `day_range` | integer | 否 | 7；1 至 366；視窗長度（天），結束於且包含指定日 |
 | `include_superseded` | boolean | 否 | `false`。也列出已被取代或已棄用的記憶。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
-| `page` | integer | 否 | 1 至 100；僅限 `scope: "self"`。依時間軸順序逐頁翻閱 agent 的所有記憶；仍有後續的結果會指出下一頁。 |
+| `page` | integer | 否 | 1 至 100；預設 1。`scope: "archive"` 時只能與 `day_range` 1 併用：那一天事件的頁碼。`scope: "self"` 時：依時間軸順序逐頁翻閱 agent 的所有記憶。仍有後續的結果會指出其 `next_page`。 |
 
-**結果。** `<timeline start end total sampled truncated>`，內含最多 50 個 `<event kind time memory_id title ref ...>` 子元素（內文裁切在 600 個字元），或 `<no_events>`。摘要事件帶有 `view="compressed"` 與 `memory_count`；檔案事件帶有 `ref="file:<id> <path>"`。
+**結果。** `<timeline start end total sampled truncated mode ...>`，內含 `<event kind time memory_id title ref ...>` 子元素，或 `<no_events>`。摘要事件帶有 `view="compressed"` 與 `memory_count`；檔案事件帶有 `ref="file:<id> <path>"`。
 
-**錯誤。** `invalid_tool_arguments`（日期錯誤；`scope: "archive"` 卻帶 `page`）。
+- **一天**（`day_range` 1，`mode="complete"`）：那一天的每個事件，依時間順序，不取樣也不略過，每頁 60 個，每個內文裁切在 320 個字元。元素另帶有 `page`、`pages`、`listed`、`first_position` 與 `next_page`（最後一頁沒有）。沒有分數或門檻：一頁就是接下來的 60 個事件。
+- **較長的範圍**（`mode="sparse"`）：每種類型最多五個事件，分散在整個範圍，總共最多 50 個，每個內文裁切在 600 個字元；`total` 與 `sampled` 說明略過了多少。它不接受 `page`；把範圍縮小到一天即可看到所有事件。
+
+**錯誤。** `invalid_tool_arguments`（日期錯誤；`scope: "archive"` 時帶 `page` 但 `day_range` 不是 1）。
 
 **核准。** 否。
 
@@ -238,21 +286,36 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### `read_memory`
 
-**用途。** 讀取一則記憶，連同其時間上的相鄰記憶、取代鏈與棄用歷史。
+**用途。** 讀取一則記憶，連同其取代鏈，以及（要求時）其時間上的相鄰記憶。
 
-**何時使用。** 確認某則記憶的完整文字、它被什麼取代，或它取代了什麼。
+**何時使用。** 確認某則記憶的完整文字、它被什麼取代，或它取代了什麼。搜尋命中是某則記憶的一個 256 字元視窗；這個工具讀的是記憶本身。
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
-| `memory_id` | integer 或 string | 是 | `scope: "archive"`：`[memory:id]` 中的編號。`scope: "self"`：如 self 結果所示的 agent 自己某則記憶的編號，或如 `g-12` 的人生故事 id。 |
-| `memory_range` | integer | 否 | 2；依時間順序每側 0 至 10 則記憶 |
-| `trace_history` | boolean | 否 | `true`。包含這則記憶所取代的記憶（`supersedes`）與取代它的記憶（`superseded_by`）。 |
+| `memory_id` | integer | 是 | `scope: "archive"`：`[memory:id]` 中的編號。`scope: "self"`：如 self 結果所示，agent 自己某則記憶、某則故事記憶或某則人生故事的編號。只接受 JSON 整數：字串（`"12"`）、布林值或小數會在任何轉換之前以 `memory_id_type_error` 拒絕，訊息會說明該傳什麼；已退役的人生故事 id（`"g-12"`）會得到 `legacy_ref_unmapped`。 |
+| `offset` | integer | 否 | 0。在這則記憶文字中開始讀取的字元索引；負值從 0 讀起。只作用於要求的那則記憶：相鄰記憶與取代鏈一律從 0 開始。 |
+| `show_char_length` | integer | 否 | 4,000；至少 1，最多 4,000（會夾限）。每則記憶最多回傳的字元數。 |
+| `memory_walk` | integer | 否 | 0；−10 至 10。依時間順序的相鄰記憶：負數讀取那麼多則較早的記憶，正數讀取那麼多則較新的記憶，0 則不讀。兩側都要時需呼叫兩次。 |
+| `trace_history` | boolean | 否 | `true`，兩種 scope 皆然。包含這則記憶所取代的記憶（`supersedes`）與取代它的記憶（`superseded_by`）。 |
 | `show_user_memory` | boolean | 否 | `false`。同時以檢視卡片向使用者顯示該記憶。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
 
-**結果。** `<memory id title status updated>` 附上整則記憶（最多 8,000 個字元，即記憶的長度上限）、`<neighbor>` 元素、`<superseded_by>` 與 `<supersedes>` 元素（各自截至 4,000 個字元）。
+`memory_walk` 在 archive-tools-v40 取代了 `memory_range`，刻意換了新名稱：`memory_range=3` 會在每側各讀三則記憶，若沿用舊名稱改成有正負號的值，會默默只回傳一半。仍送出 `memory_range` 的呼叫會被拒絕，訊息會說明 `memory_walk` 並解釋正負號。人生故事是記憶，在這裡以它的記憶 id 讀取；如 `g-12` 的已退役 id 會得到 `legacy_ref_unmapped`。
 
-**錯誤。** `memory_not_found_error`；`invalid_tool_arguments`（`scope: "archive"` 卻給非數字的 id）。
+**結果。** 每則回傳的記憶都帶有 `id`、`kind`、`title`、`status`、`time`、`total_chars` 與 `truncated`。
+
+- `kind` 為 `memory`（典藏中的記憶，或 agent 自己存的記憶）、`story`（故事記憶）或 `life_story`（正在說話的館員為這個人寫下的人生故事；唯讀）。
+- 要求的那則記憶（`<memory>`；在 scope self 中為 `<agent_memory focus="true">`）另外帶有共用的座標屬性：`mode="offset"`、`unit`、`offset_start`、`offset_end`、`show_char_length`、`requested_char_length` 與 `next_offset`。
+- 相鄰記憶（`<neighbor>`；在 scope self 中為 `<agent_memory>`）帶有 `direction="before"` 或 `"after"`。
+- 典藏讀取也會列出 `<superseded_by>` 與 `<supersedes>` 元素。
+- 每則記憶各自在 `show_char_length` 處裁切。被截斷的記憶以 `offset=next_offset` 接著讀，被截斷的相鄰記憶則以它自己的 id 讀取。
+- 最多一則目標與 10 則相鄰記憶，所以每次呼叫最多 11 × 4,000 = 44,000 個字元。
+
+**錯誤。**
+- `memory_id_type_error`。
+- `legacy_ref_unmapped`：已退役的人生故事 id（`g-12`）；說明會告訴你以 `search_knowledge` 或 `read_timeline`（scope self）找到該故事，並以它的記憶 id 讀取。
+- `memory_not_found`：細節會說明 scope 與 id。若同一帳號在另一個 scope 有這個 id（在典藏中要求 agent 記憶，或反之），會說明是那個 scope。
+- `invalid_tool_arguments`：例如 `memory_walk` 超出範圍，或已移除的 `memory_range`。
 
 **核准。** 否。
 
@@ -279,7 +342,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 **何時使用。** 依 `subject` 而定：
 
 - `subject: "user"`（預設）：**使用者的檔案庫**。只有在使用者明確要求記住某事，並確認了措辭時才儲存。絕不儲存推論、臆測或未經確認的內容。只要 root 的執行期設定 `save_memory_requires_approval` 開啟，這個呼叫就需要使用者核准；執行會暫停為 `waiting`，直到你核准或拒絕。模型自行提供的 `user_confirmed` 絕不構成授權。
-- `subject: "agent"`：此帳號中 **agent 自己的私人記憶**（同一種記憶，為 agent 保存；由每位館員與一般助理共用）。不需要許可或核准：儲存你所學到、注意到或決定的事，並透過取代或退役自己的記憶來保持更新（其編號來自 `scope: "self"` 的結果）。故事記憶（館員們共享的故事）為唯讀。
+- `subject: "agent"`：此帳號中 **agent 自己的私人記憶**（同一種記憶，為 agent 保存；由每位館員與一般助理共用）。不需要許可或核准：儲存你所學到、注意到或決定的事，並透過取代或退役自己的記憶來保持更新（其編號來自 `scope: "self"` 的結果）。故事記憶（館員們共享的故事）與人生故事為唯讀。
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
@@ -292,7 +355,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 **結果。** 儲存回傳 `<saved id title status updated>`，若有取代則加上 `<deprecated_memories ids=".." />`。僅退役的呼叫會為每則被退役的記憶回傳一個 `<deprecated id title status reason>`。
 
-**錯誤。** `story_memory_read_only`（故事記憶不能更改）；`memory_not_found_error`；`invalid_tool_arguments`（內容空白、既無內容也無 `supersedes`、有內容卻帶 `reason`、無內容卻帶 `occurred_at`）；`memory_rejected`（使用者拒絕了核准）。
+**錯誤。** `story_memory_read_only`（故事記憶不能更改）；`life_story_read_only`（人生故事不能更改）；`memory_not_found_error`；`invalid_tool_arguments`（內容空白、既無內容也無 `supersedes`、有內容卻帶 `reason`、無內容卻帶 `occurred_at`）；`memory_rejected`（使用者拒絕了核准）。
 
 **核准。** `subject: "user"` 在 `save_memory_requires_approval` 開啟時需要。`subject: "agent"` 永不需要。
 
@@ -588,5 +651,5 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 - **Verbatim（逐字）：** 結果中的文字就是其字元範圍上儲存的確切文字，可安全複製進 `text_edit`。
 - **指紋（Fingerprint）：** 核准卡片所示內容的短雜湊；指紋改變會使已核准的呼叫以 `approval_stale` 拒絕。
 - **紙簍（Paper basket）：** 軟刪除區；在使用者永久刪除之前，項目都能還原。
-- **Scope `self`：** agent 自己的記憶池（它儲存的記憶，加上其故事語言的唯讀故事記憶）。
+- **Scope `self`：** agent 自己的記憶池（它儲存的記憶，加上其故事語言的唯讀故事記憶，以及館員發言時，她為這個人寫下的唯讀人生故事）。
 - **CDATA：** 一種 XML 區段（`<![CDATA[ ... ]]>`），可攜帶含未跳脫 `<` 或 `&` 的文字。

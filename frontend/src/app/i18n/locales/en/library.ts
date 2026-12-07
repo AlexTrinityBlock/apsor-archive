@@ -865,7 +865,7 @@ export const library = {
     readOnly: "Can view",
     remove: "Remove",
     removeAria: "Stop sharing with {account}",
-    note: "Shared items never reach other people's search or AI answers. Removing a person ends their access at once.",
+    note: "People you share with can find this item in their search, and their assistant can read its text, read-only. Removing a person ends this at once.",
     done: "Done",
     addedToast: "“{name}” shared with {account}.",
     removedToast: "{account} no longer has access.",

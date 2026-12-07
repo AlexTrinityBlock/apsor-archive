@@ -54,6 +54,7 @@ from app.module.knowledge.dependencies import (
     build_provider_refresh,
     build_storage_cleanup_worker,
     build_thumbnail_backfill,
+    build_vector_maintenance_worker,
     build_window_reindex_worker,
     ingest_runtime_defaults,
     load_ingest_runtime_config,
@@ -68,6 +69,7 @@ from app.module.knowledge.service.provider_error_notice_service import (
 )
 from app.module.knowledge.service.storage_cleanup_service import StorageCleanupWorker
 from app.module.knowledge.service.thumbnail_backfill import FileThumbnailBackfill
+from app.module.knowledge.service.vector_maintenance_worker import VectorMaintenanceWorker
 from app.module.knowledge.service.window_reindex_worker import WindowReindexWorker
 from app.secret_rotation import (
     SecretKeyMismatchError,
@@ -241,6 +243,8 @@ class BackgroundServices:
     storage_cleanup: StorageCleanupWorker | None = None
     # Fills chunk.char_start/char_end of files indexed before ranges existed.
     chunk_range_backfill: ChunkRangeBackfill | None = None
+    # Re-embeds after an embedding model change and keeps the HNSW index in step.
+    vector_maintenance: VectorMaintenanceWorker | None = None
     _tasks: list[asyncio.Task[None]] = field(default_factory=list)
 
     def _spawn(self, coroutine: Coroutine[Any, Any, None], name: str) -> None:
@@ -299,6 +303,14 @@ class BackgroundServices:
                 "chunk-range-backfill",
             )
 
+    def start_vector_maintenance(self, stop_event: asyncio.Event | None) -> None:
+        """Start the re-embed and HNSW index loop (dedicated worker only)."""
+        if self.vector_maintenance is not None:
+            self._spawn(
+                self.vector_maintenance.run_forever(stop_event),
+                "vector-maintenance",
+            )
+
     def start_storage_cleanup(self, stop_event: asyncio.Event | None) -> None:
         """Start the root storage cleanup loop (worker, or the API dev mode)."""
         if self.storage_cleanup is not None:
@@ -354,6 +366,7 @@ async def build_background_services(state: State, settings: Settings) -> Backgro
         window_reindex=build_window_reindex_worker(state, database),
         storage_cleanup=build_storage_cleanup_worker(state, database),
         chunk_range_backfill=build_chunk_range_backfill(state, database),
+        vector_maintenance=build_vector_maintenance_worker(state, database),
         embedding_backfill=(
             build_embedding_backfill(state, database)
             if settings.embedding_backfill_enabled

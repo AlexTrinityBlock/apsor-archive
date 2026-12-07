@@ -69,4 +69,51 @@ def archive_member_name(root: str, owner_path: str, root_name: str) -> str:
     prefix = "/" if root == "/" else f"{root.rstrip('/')}/"
     if not owner_path.startswith(prefix):
         raise InvalidPathValueError("The path is outside the downloaded folder.")
-    return f"{root_name}/{owner_path[len(prefix):]}"
+    return f"{root_name}/{owner_path[len(prefix) :]}"
+
+
+@dataclass(frozen=True)
+class SharedLocation:
+    """Where a shared file sits, as its recipient may see it.
+
+    ``share_name`` is the shared file's or shared folder's own name; ``path``
+    is relative to the shared root (``/name.md`` for a file share);
+    ``display_path`` is ``/<share_name><path>`` for a folder share and ``path``
+    for a file share. None of them names the owner's parent folders.
+    """
+
+    share_name: str
+    path: str
+    display_path: str
+
+
+def shared_location(
+    *,
+    item_kind: str,
+    folder_path: str | None,
+    raw_file_path: str,
+    file_name: str,
+) -> SharedLocation:
+    """Map an owner file path into its recipient-visible location."""
+    if item_kind == "file" or folder_path is None:
+        path = f"/{file_name}"
+        return SharedLocation(share_name=file_name, path=path, display_path=path)
+    segments = path_segments(folder_path)
+    root_name = segments[-1] if segments else ""
+    relative = to_relative_path(folder_path, raw_file_path)
+    return SharedLocation(
+        share_name=root_name,
+        path=relative,
+        display_path=f"/{root_name}{relative}",
+    )
+
+
+def share_specificity(item_kind: str, folder_path: str | None, share_id: int) -> tuple[int, int]:
+    """Sort key choosing the one share a hit is shown under (lowest first).
+
+    A direct file share wins; otherwise the deepest folder share, so the
+    shown path is the shortest one; ties go to the oldest share.
+    """
+    if item_kind == "file" or folder_path is None:
+        return (-1_000_000, share_id)
+    return (-len(path_segments(folder_path)), share_id)

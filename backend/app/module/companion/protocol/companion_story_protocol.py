@@ -11,9 +11,6 @@ from app.module.companion.domain.story_domain import (
     PresetStory,
     WorldDoc,
 )
-from app.module.companion.model.companion_life_story_model import (
-    CompanionGeneratedStoryModel,
-)
 from app.module.companion.model.companion_model import (
     CompanionModel,
     CompanionPreferenceModel,
@@ -59,11 +56,6 @@ class CompanionStoryRepositoryProtocol(Protocol):
     async def clear_companion_ref(self, companion_ref: str) -> None: ...
 
     async def get_admin_persona(self, companion_ref: str, locale: str) -> str | None: ...
-
-    async def list_published_generated(
-        self,
-        companion_ref: str,
-    ) -> list[CompanionGeneratedStoryModel]: ...
 
 
 class CompanionLookupProtocol(Protocol):
@@ -116,13 +108,14 @@ class CompanionPolicyProviderProtocol(Protocol):
 
 @dataclass(frozen=True)
 class PoolMemory:
-    """One memory of the agent's own pool (its own memory or a story memory)."""
+    """One memory of the agent's own pool (its own memory, a story memory, or a life story)."""
 
     memory_id: int
     title: str
     text: str
     is_story: bool
     score: float = 0.0
+    is_life_story: bool = False
 
 
 class AgentMemoryRecallProtocol(Protocol):

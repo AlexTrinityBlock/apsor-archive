@@ -42,6 +42,7 @@ import {
   type FileIndexField,
 } from "./file-index-utils";
 import { apiErrorMessage } from "./settings-utils";
+import { VectorSearchPanel } from "./VectorSearchPanel";
 
 const POLL_MS = 2_000;
 
@@ -69,6 +70,7 @@ export function SearchIndexSection() {
       <FileIndexStatusPanel />
       <SearchResultsPanel canEdit={isRoot} />
       {isRoot ? <FileIndexAccountsPanel /> : null}
+      {isRoot ? <VectorSearchPanel /> : null}
     </div>
   );
 }

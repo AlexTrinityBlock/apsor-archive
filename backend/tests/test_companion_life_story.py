@@ -48,6 +48,10 @@ from app.module.companion.service.story_config import (
     StaticCompanionContentProvider,
     StaticStoryConfigProvider,
 )
+from app.module.knowledge.dependencies import (
+    build_agent_memory_pool_service,
+    build_life_story_memory_service,
+)
 from app.module.knowledge.exception.domain_error import (
     AiNotConfiguredError,
     AiProviderError,
@@ -119,9 +123,12 @@ def _stories(owner_engine: Engine) -> list[dict[str, Any]]:
     with owner_engine.connect() as connection:
         rows = connection.execute(
             text(
-                "SELECT id, user_id, companion_ref, locale, fragment_key, title, text, weight, "
-                "status, source_refs, job_id, model, prompt_tokens, completion_tokens "
-                "FROM companion_generated_story ORDER BY id"
+                "SELECT s.id, s.user_id, s.companion_ref, s.locale, s.fragment_key, s.title, "
+                "m.content AS text, s.weight, s.status, s.source_refs, s.job_id, s.model, "
+                "s.prompt_tokens, s.completion_tokens, s.memory_id, m.subject, "
+                "m.user_id AS memory_user_id, m.locale AS memory_locale "
+                "FROM companion_generated_story s JOIN memory m ON m.id = s.memory_id "
+                "ORDER BY s.id"
             )
         ).mappings()
         return [dict(row) for row in rows]
@@ -235,6 +242,9 @@ def _worker(
         chat_allowed=chat_allowed,
         repository=LifeStoryRepository,
         queue=LifeStoryJobQueue,
+        memories=lambda session, user_id: build_life_story_memory_service(
+            state, session, user_id=user_id
+        ),
         lease=lease,
     )
 
@@ -408,16 +418,36 @@ def test_worker_writes_a_story_that_later_surfaces(
     assert "SECRET-EGGS" in prompt and "English" in prompt
     assert "Vellum" in call["system"]
 
-    async def generated_keys() -> list[str]:
+    # The text is an owner memory (never ownerless) with its windows.
+    assert story["subject"] == "life_story"
+    assert story["memory_user_id"] == root_account.user_id
+    assert story["memory_locale"] == "en"
+    with owner_engine.connect() as connection:
+        windows = connection.execute(
+            text(
+                "SELECT user_id, is_current FROM chunk "
+                "WHERE source_kind = 'life_story' AND source_id = :memory_id"
+            ),
+            {"memory_id": story["memory_id"]},
+        ).all()
+    assert windows and all(row == (root_account.user_id, True) for row in windows)
+
+    async def pool_ids(companion: str | None) -> list[tuple[int, bool]]:
         database: Database = client.app.state.db
         async with database.user_session(root_account.user_id, "root") as session:
-            stories = build_companion_story_service(session, user_id=root_account.user_id)
-            target = await stories.resolve(VELLUM)
-            items = await stories.life_stories(target, "en")
-            assert all(item.origin == "generated" for item in items)
-            return [item.key for item in items]
+            pool = await build_agent_memory_pool_service(
+                client.app.state,
+                session,
+                user_id=root_account.user_id,
+                life_story_companion=companion,
+            )
+            memories, _total = await pool.page(page=1, size=50)
+            return [(memory.memory_id, memory.is_life_story) for memory in memories]
 
-    assert client.portal.call(generated_keys) == [story["fragment_key"]]
+    # Only while Vellum speaks is her life story one of the pool's memories.
+    assert (story["memory_id"], True) in client.portal.call(pool_ids, VELLUM)
+    assert story["memory_id"] not in [i for i, _ in client.portal.call(pool_ids, None)]
+    assert story["memory_id"] not in [i for i, _ in client.portal.call(pool_ids, "preset:quill")]
 
 
 def test_used_memories_are_excluded_next_time(
@@ -685,7 +715,7 @@ def test_jobs_and_stories_are_private_per_account(
             repository = LifeStoryRepository(session, other.user_id)
             return (
                 await repository.has_active_job(),
-                len(await repository.list_published(VELLUM, "en")),
+                len(await repository.story_memory_states()),
             )
 
     assert client.portal.call(other_view) == (False, 0)

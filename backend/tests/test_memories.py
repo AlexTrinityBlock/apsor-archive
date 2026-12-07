@@ -42,11 +42,19 @@ def test_save_memory_supersede_and_trace(client: TestClient) -> None:
 
     tool = client.get(
         "/api/v1/tools/read_memory",
-        params={"memory_id": replacement_id, "memory_range": 1},
+        params={"memory_id": replacement_id, "memory_walk": -1, "show_char_length": 5},
     )
     assert tool.status_code == 200
-    assert 'target="true"' in tool.text
+    assert 'target="true"' in tool.text and 'mode="offset"' in tool.text
+    assert 'show_char_length="5"' in tool.text and 'truncated="true"' in tool.text
+    assert 'next_offset="5"' in tool.text
     assert 'relation="supersedes"' in tool.text
+    retired = client.get(
+        "/api/v1/tools/read_memory",
+        params={"memory_id": replacement_id, "memory_range": 1},
+    )
+    assert retired.status_code == 400
+    assert "memory_range: was renamed memory_walk" in retired.json()["detail"]
 
     search = client.get(
         "/api/v1/search",

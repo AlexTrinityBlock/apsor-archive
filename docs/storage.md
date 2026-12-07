@@ -213,7 +213,7 @@ Root can free space without being able to look inside accounts. Under `/api/v1/a
 
 ### Read-only sharing
 
-An owner can share **one file or one folder subtree** with named accounts (`file_share`: `item_kind` file or folder, `file_id` or `folder_id` with `folder_path`, `recipient_user_id`, `permission = 'read'`; at most 100 shares per item, never to yourself). Nothing is copied: the recipient's "Shared with me" service reads the owner's rows through narrow SELECT-only policies and streams the owner's object. Chunks, embeddings, memories, and conversations have no share policy, so search and the librarian never see shared material.
+An owner can share **one file or one folder subtree** with named accounts (`file_share`: `item_kind` file or folder, `file_id` or `folder_id` with `folder_path`, `recipient_user_id`, `permission = 'read'`; at most 100 shares per item, never to yourself). Nothing is copied: the recipient's "Shared with me" service reads the owner's rows through narrow SELECT-only policies and streams the owner's object. Shared files are searchable by the recipient: one more SELECT-only policy exposes, under the same recipient scope, only the current file chunks (and so their embeddings) of files a share covers, and search marks those hits as shared. Memories, summaries, conversation history, and conversations have no share policy, so nothing else of the owner's is ever seen.
 
 A recipient can **copy** a shared item into their own library. That streams the bytes into a **new object under the recipient's own prefix** and queues ordinary ingestion jobs (up to 200 files and 256 MiB per copy), so the copy is fully independent. Permanently deleting a file removes the shares that point at it.
 

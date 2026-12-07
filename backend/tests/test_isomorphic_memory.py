@@ -38,6 +38,7 @@ MIGRATION = "alembic/versions/c6e2a9f4b8d1_isomorphic_agent_memory.py"
 # A later revision dropped ``chunk_ngram``; its downgrade recreates the table
 # the isomorphic-memory downgrade expects.
 DROP_NGRAM_MIGRATION = "alembic/versions/f3a8c1e6b2d9_drop_chunk_ngram.py"
+LIFE_STORY_MIGRATION = "alembic/versions/a7d3e9c1f5b2_life_stories_in_memory.py"
 MEMORIES = "/api/v1/memories"
 CONVERSATIONS = "/api/v1/agent/conversations"
 STORY_ADMIN = "/api/v1/admin/companions/story-memories"
@@ -327,7 +328,8 @@ def test_self_scope_reads_the_pool_and_never_the_archive(client: TestClient) -> 
     assert "rain diary" not in content
     assert "[memory:" not in content
     read = _tool_result(turn, "read_memory")
-    assert read["data"]["target"]["id"] == story_id and read["data"]["target"]["story"] is True
+    assert read["data"]["target"]["memory_id"] == story_id
+    assert read["data"]["target"]["kind"] == "story"
     timeline = _tool_result(turn, "read_timeline")
     assert {item["id"] for item in timeline["data"]["memories"]} == {story_id, own}
 
@@ -561,6 +563,7 @@ def test_migration_imports_story_memories_and_keeps_account_edits(owner_engine: 
         try:
             context = MigrationContext.configure(connection)
             with Operations.context(context):
+                _load(LIFE_STORY_MIGRATION, "life_story_migration").downgrade()
                 _load(DROP_NGRAM_MIGRATION, "drop_chunk_ngram_migration").downgrade()
                 module.downgrade()
                 user_id = connection.execute(

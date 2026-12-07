@@ -147,7 +147,8 @@ async def read_memory(
     """Read a memory, its neighbors, and its supersession chain."""
     return await memory_service.read_memory(
         memory_id,
-        memory_range=memory_range,
+        before=memory_range,
+        after=memory_range,
         trace_history=trace_history,
     )
 

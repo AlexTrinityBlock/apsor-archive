@@ -10,8 +10,8 @@ locale the owner wrote.
 The librarians' lore is not here: the central story is the global story
 memories (``memory.subject = 'story'``) and each account's own memories are
 its agent memories (``memory.subject = 'agent'``), both in the memory table.
-Life stories written for an account stay in the companion slice and are read
-through :meth:`CompanionStoryService.life_stories`.
+Life stories written for an account are memories too (``memory.subject =
+'life_story'``); the agent memory pool reads them while their librarian speaks.
 """
 
 from dataclasses import dataclass
@@ -26,16 +26,12 @@ from app.module.companion.domain.story_domain import (
     Bond,
     CompanionRuntimeConfig,
     LoreWeight,
-    StoryItem,
     StoryLocale,
     custom_persona,
-    normalize_themes,
-    normalize_weight,
 )
 from app.module.companion.exception.domain_error import (
     CompanionRefNotFoundError,
 )
-from app.module.companion.model.companion_life_story_model import CompanionGeneratedStoryModel
 from app.module.companion.model.companion_story_model import (
     CompanionBondModel,
     CompanionStoryModel,
@@ -76,17 +72,6 @@ class ActiveCompanion:
 
 def _strings(value: Any) -> list[str]:
     return [str(item) for item in value] if isinstance(value, list) else []
-
-
-def _generated_item(row: CompanionGeneratedStoryModel) -> StoryItem:
-    return StoryItem(
-        key=row.fragment_key,
-        text=row.text,
-        themes=normalize_themes(_strings(row.themes)),
-        weight=normalize_weight(row.weight),
-        origin="generated",
-        written_at=row.created_at,
-    )
 
 
 def _bond(model: CompanionBondModel | None) -> Bond:
@@ -202,25 +187,6 @@ class CompanionStoryService:
             if row.persona:
                 return row.persona
         return custom_persona(await self.config(), target.name)
-
-    async def life_stories(
-        self,
-        target: StoryTarget,
-        locale: str | None = None,
-    ) -> tuple[StoryItem, ...]:
-        """Return the published life stories written for this account, oldest first.
-
-        ``locale`` keeps only the stories written in that language; ``None``
-        returns every language (her own look-ups: a story written while the
-        person used another language is still hers).
-        """
-        rows = await self.repository.list_published_generated(target.ref)
-        return tuple(
-            _generated_item(row)
-            for row in rows
-            if (locale is None or row.locale == locale)
-            and not row.fragment_key.startswith("g-pending-")
-        )
 
     async def persona(self, target: StoryTarget, locale: str) -> tuple[str, bool]:
         """Return the persona in effect and whether it is the default."""

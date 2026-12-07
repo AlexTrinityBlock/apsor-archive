@@ -109,6 +109,7 @@ import {
 import { readStoredRailOpen, storeRailOpen } from "./rail-preference";
 import { hasUnsettledCompaction, type CompactionRunStatuses } from "./timeline";
 import {
+  buildSharedFileLinks,
   carriedFromEntryId,
   compactionRunId,
   isRecord,
@@ -962,6 +963,14 @@ export function ChatPage() {
       ),
     [entries, stream?.toolCalls],
   );
+  const sharedFileLinks = useMemo(
+    () =>
+      buildSharedFileLinks(
+        entries,
+        (stream?.toolCalls ?? []).map((tool) => tool.data),
+      ),
+    [entries, stream?.toolCalls],
+  );
   const transcript = useMemo(
     () => transcriptText(entries, locale),
     [entries, locale],
@@ -1392,6 +1401,13 @@ export function ChatPage() {
   const handleOpenCitation = useCallback(
     (token: CitationToken) => {
       if (token.kind === "file") {
+        // A file shared with this account is not in its own library: it
+        // opens in Shared with me, read-only.
+        const shared = sharedFileLinks.get(token.id);
+        if (shared) {
+          navigate(shared);
+          return;
+        }
         openFilePreview(token.id, token.chunk);
         return;
       }
@@ -1399,7 +1415,7 @@ export function ChatPage() {
         openMemoryPreview(token.id, memoryTitles.get(token.id) ?? null);
       }
     },
-    [memoryTitles, openFilePreview, openMemoryPreview],
+    [memoryTitles, navigate, openFilePreview, openMemoryPreview, sharedFileLinks],
   );
 
   const handleOpenResource = useCallback((resource: ResourceMeta) => {

@@ -27,6 +27,7 @@ from app.module.knowledge.router.timeline_router import router as timeline_route
 from app.module.knowledge.router.tool_router import router as tool_router
 from app.module.knowledge.router.trash_router import router as trash_router
 from app.module.knowledge.router.tree_router import router as tree_router
+from app.module.knowledge.router.vector_search_router import router as vector_search_router
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(search_router)
@@ -46,3 +47,4 @@ router.include_router(tool_router)
 router.include_router(share_router)
 router.include_router(trash_router)
 router.include_router(storage_cleanup_router)
+router.include_router(vector_search_router)

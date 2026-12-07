@@ -458,6 +458,58 @@ class FileChunksSchema(BaseModel):
     verbatim: bool = False
 
 
+class ChunkSpanSchema(BaseModel):
+    """One chunk's half-open ``[offset_start, offset_end)`` in the file's text."""
+
+    model_config = ConfigDict(frozen=True)
+
+    chunk: int
+    offset_start: int
+    offset_end: int
+    page_start: int | None = None
+    page_end: int | None = None
+
+
+class FileTextReadSchema(BaseModel):
+    """One contiguous slice of a file version's text (the agent's read_file).
+
+    ``text`` is ``file_text[offset_start:offset_end]``, never chunk text and
+    never repeated at a seam. The file's text is a plain-text file's decoded
+    original (``verbatim``) or, for every other format, the extracted text
+    rebuilt from its windows. The shared coordinate fields follow
+    ``app.shared.text.read_slice``; the seam fields follow
+    ``file_text_domain.seams``. ``chunk_span`` is the chunk a chunk or page
+    read started at, with its own range.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    file_id: int
+    raw_file_path: str
+    file_name: str
+    total_chunks: int
+    indexed: bool = True
+    verbatim: bool = False
+    text: str
+    total_chars: int
+    offset_start: int
+    offset_end: int
+    show_char_length: int
+    requested_char_length: int
+    truncated: bool
+    next_offset: int | None
+    notes: list[str]
+    spans: list[ChunkSpanSchema]
+    seam_offsets: list[int]
+    overlap_prev_chars: int
+    overlap_next_chars: int
+    chunk_start: int | None
+    chunk_end: int | None
+    page_start: int | None
+    page_end: int | None
+    chunk_span: ChunkSpanSchema | None = None
+
+
 class FilePageLocationSchema(BaseModel):
     """Where one page of the original document starts among a file's chunks.
 

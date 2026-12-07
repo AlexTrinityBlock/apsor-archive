@@ -31,7 +31,7 @@
   account; stopping impersonation requires the root password, deletes that
   session, and issues a fresh root session. Treat root as the highest-trust
   credential and do not model RLS as protection against a malicious root.
-- **Story memories are the one shared read besides file shares.** The
+- **Story memories are the second shared read, after file shares.** The
   librarians' central story lives in the `memory` table as global rows
   (`subject = 'story'`, `user_id IS NULL`). `memory_story_read`
   and `chunk_story_read` let every signed-in account
@@ -40,14 +40,43 @@
   them. No owner row (`user` or `agent` memories, their chunks) becomes visible
   to another account, and archive queries still filter their owner and kinds.
   Users and the agent cannot change a story memory (`story_memory_read_only`).
+- **Life stories are the third exception: the companion admin scope,
+  `subject='life_story'` only, read and update, logged.** A life story a
+  librarian wrote for an account is that account's own `memory` row
+  (`subject = 'life_story'`, never ownerless), cut into `life_story` windows
+  like any memory; `companion_generated_story` keeps its metadata and its
+  `memory_id`. Two policies, `memory_life_story_admin_read` (SELECT) and
+  `memory_life_story_admin_update` (UPDATE), apply only when the transaction is
+  root, carries `app.admin_scope = 'companion'`, and the row has
+  `subject = 'life_story'`. They never match a `user`, `agent`, or `story`
+  memory and never insert; root's delete is a soft delete that sets
+  `deleted_at`. No such policy exists on `chunk` or the embeddings, so root
+  reads no window. Two triggers on `memory` hold in every session:
+  `memory_identity_fixed` refuses any change of a memory's `user_id` or
+  `subject`, and `memory_life_story_guard` refuses every insert, update, or
+  delete of a life story except by the companion pipeline's writer (the
+  transaction-local `app.life_story_writer = 'worker'`, set only by
+  `LifeStoryMemoryRepository` in the owner's session) and, under the
+  companion admin scope, an update of `title`, `content`, `updated_at`, and
+  `deleted_at` only. The owner and subject pin needs no setting and binds every
+  session. The writer flag is defence-in-depth against application bugs, not a
+  privilege boundary: any `apsor_app` transaction could set it, so it only
+  keeps code paths other than the pipeline from writing a life story by
+  mistake. Removing a soft-deleted story's memory and re-cutting its
+  windows after an edit run as `sync` worker jobs in the owner's own session.
+  Users and the agent cannot write a life story (`life_story_read_only`); the
+  agent reads one only while the librarian who wrote it speaks, and archive
+  search never sees one.
 - **Companion administration is a documented exception.** Under
   `/api/v1/admin/companions`, a root request also sets the transaction-local
   `app.admin_scope = 'companion'`. Database policies then let root read and
   manage companion rows across accounts: the companion choice and policy,
   story progress (bonds), root's persona overrides,
-  life-story jobs, and the **full text of generated life stories**, which are
-  written from an account's own memories. The scope never reaches the archive
-  itself (`file`, `memory`, `chunk`, conversations), is refused for any role but
+  life-story jobs and metadata, and the **full text of life stories** (through
+  the life-story policies above), which are written from an account's own
+  memories. The scope never reaches the rest of the archive (`file`, `chunk`,
+  embeddings, conversations, and every `memory` row but a life story), is
+  refused for any role but
   root, and does not apply in an impersonated session. Every full-text read of
   a life story and every per-account companion change is appended to
   `companion_admin_access_log` (root can insert and read it; nothing can update
@@ -82,10 +111,32 @@
   `app.share_scope = 'recipient'` around its own reads, the SELECT-only
   `file_share_read` / `folder_share_read` policies expose the shared file (or
   the shared folder and everything below it) while it is current and not
-  deleted. Nothing else of the owner's archive (other files, chunks,
-  embeddings, memories, summaries, thumbnails, conversations) has a share
-  policy, so search, the timeline, related memories, and the agent never see
-  shared rows; the service also repeats the owner and subtree boundary in SQL.
+  deleted. The service also repeats the owner and subtree boundary in SQL.
+- **Shared files are searchable by their recipient (owner decision,
+  2026-12-07).** One more SELECT-only policy, `chunk_share_read`, lets the
+  recipient read, under the same scope, only the current, non-staged
+  `source_kind = 'file'` chunks of a current, non-deleted file that an
+  active share covers. Embeddings live on `chunk`, so no other table is
+  opened. `file_share_read` and `chunk_share_read` use one predicate, the
+  invoker function `file_share_covers(owner, file_id, path)`, so a file and
+  its chunks are visible under exactly the same shares. The scope is set
+  only by the shared-with-me repository, around the shared-search
+  statements, which run apart from the account's own search; it is never
+  active for an ordinary query, and without it the policy cannot match.
+  Search results mark shared hits with the owner's display name and the
+  share, and show only paths relative to the shared root; a chunk's
+  contextual-retrieval context is never read for the recipient. The agent's
+  `read_file` opens a shared hit through the shared-with-me service (indexed
+  chunk text only). Nothing else of the owner's archive (other files,
+  memories, summaries, conversation history, other chunk kinds, thumbnails,
+  conversations) has a share policy, so the timeline, related memories, and
+  every other read stay private. The search cache key includes the visible
+  share ids and each sharing owner's index version, so revocation is
+  immediate even for a cached query. The policy opens whole `chunk` rows;
+  keeping a chunk's `context` and `embedding` from the recipient is an
+  application-level rule, enforced in one place: the shared-with-me
+  repository selects only `_SHARED_CHUNK_COLUMNS` (text and position), and
+  the vector match happens inside the query without returning the vector.
   A recipient can never update, lock, move, or delete the owner's rows,
   revoking (or deleting the item, or disabling the owner) ends access on the
   next request, and recipients see paths relative to the shared folder only.
@@ -215,6 +266,18 @@
   host accounts, set a strong database/cache password for any shared host, and
   rotate credentials after exposure. A future hardening step is a dedicated
   non-superuser runtime login plus a separate maintenance credential.
+- **The HNSW index is not an access path.** The worker builds and drops the
+  vector index as the deployment login on its own autocommit connection,
+  because `CREATE INDEX CONCURRENTLY` cannot run in a transaction. The DDL
+  reads no row into the application, and the maintenance session it uses for
+  planning returns only owner ids and counts. The index covers every account's
+  rows of one model, but a search can only use it inside its own
+  `user_session`: the query filters `user_id` and the active model, and forced
+  RLS removes other accounts' rows before any is returned. The root vector
+  search status shows counts and index names, never content. One residual
+  side channel remains: an HNSW walk also visits other accounts' rows, so the
+  latency of a search depends slightly on how much other accounts stored.
+  It reveals no content; use `exact` mode if even that matters.
 - The production Compose file publishes no host port; Cloudflare Tunnel reaches
   Caddy, and Caddy reaches the API.
 - **Sign-in throttle.** Password attempts are counted with the `limits`

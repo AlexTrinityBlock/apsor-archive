@@ -8,9 +8,19 @@
 export type ToolReadMemoryParams = {
 memory_id: number;
 /**
- * @minimum 0
+ * 0-based character index into this memory's text (not its neighbours'); continue a truncated read with offset=next_offset.
+ */
+offset?: number;
+/**
+ * Characters of each memory, at most 4000 (clamped).
+ * @minimum 1
+ */
+show_char_length?: number;
+/**
+ * Neighbours in time order: negative earlier, positive newer, 0 none.
+ * @minimum -10
  * @maximum 10
  */
-memory_range?: number;
+memory_walk?: number;
 trace_history?: boolean;
 };

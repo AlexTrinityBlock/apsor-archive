@@ -641,6 +641,56 @@ export const settings = {
     deactivatedToast: "Provider deactivated. The runtime falls back.",
     deletedToast: "Provider deleted.",
   },
+  vectorSearch: {
+    title: "Vector search",
+    lede:
+      "How the archive finds passages by meaning. HNSW is pgvector's approximate index: much faster on large archives, with a small, measured recall loss. Exact search compares every passage. Applies to every account.",
+    loadingAria: "Reading the vector search settings",
+    modeLabel: "Search mode",
+    modeHnsw: "HNSW index (fast, approximate)",
+    modeExact: "Exact (compares every passage)",
+    modeHint: "Exact search is always used until the index is built and valid.",
+    iterativeLabel: "Iterative scan",
+    iterativeRelaxed: "Relaxed order (recommended)",
+    iterativeStrict: "Strict order",
+    iterativeOff: "Off",
+    iterativeHint:
+      "Keeps scanning the index until each account's filtered results are complete. Off can return fewer passages; the archive then repeats the search exactly.",
+    mLabel: "m (links per node)",
+    mHint:
+      "Between {min} and {max}. Higher improves recall but makes the index larger. Changing it rebuilds the index.",
+    efConstructionLabel: "ef_construction",
+    efConstructionHint:
+      "Between {min} and {max}, and at least twice m. Higher builds a better graph more slowly. Changing it rebuilds the index.",
+    efSearchLabel: "ef_search",
+    efSearchHint:
+      "Between {min} and {max}. Candidates kept per search; higher is slower but more accurate. No rebuild.",
+    maxScanTuplesLabel: "Max scanned rows",
+    maxScanTuplesHint:
+      "Between {min} and {max}. How far an iterative scan may go before it stops. No rebuild.",
+    scanMemLabel: "Scan memory multiplier",
+    scanMemHint:
+      "Between {min} and {max}. Memory for an iterative scan, as a multiple of work_mem. No rebuild.",
+    note: "A rebuild runs in the background worker; search keeps working and uses exact search until the new index is ready.",
+    save: "Save",
+    reset: "Restore defaults",
+    savedToast: "Vector search settings saved.",
+    resetToast: "Vector search settings restored to the defaults.",
+    model: "{model}, {dimension} dimensions",
+    stateDisabled: "The background worker is not running vector maintenance.",
+    stateIdle: "Up to date.",
+    stateReembedding: "Re-embedding passages for the new embedding model…",
+    stateBuilding: "Building the search index…",
+    statePaused: "Paused: the embedding provider is unavailable. It retries on its own.",
+    stateUnknown: "Waiting for the background worker to report.",
+    reembedAria: "Re-embedding progress",
+    reembedProgress:
+      "{done} passages ready · {stale} still use the previous model in {accounts} accounts. Search uses the ready passages meanwhile.",
+    indexNone: "No index: exact search is in use.",
+    indexReady: "Index ready ({size}).",
+    indexPending: "Index not ready yet: exact search is in use until it is built.",
+    lastError: "Last problem: {code}",
+  },
   fileIndex: {
     title: "Search index",
     lede:

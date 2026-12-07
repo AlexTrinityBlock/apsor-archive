@@ -83,6 +83,7 @@ from app.module.companion.service.story_config import (
     StaticStoryConfigProvider,
 )
 from app.module.knowledge.dependencies import (
+    build_life_story_memory_service,
     build_search_service,
     build_story_memory_service,
 )
@@ -315,6 +316,7 @@ def _pool_memory(item: ScoredMemory) -> PoolMemory:
         title=item.memory.title,
         text=item.memory.content,
         is_story=item.memory.is_story,
+        is_life_story=item.memory.is_life_story,
         score=item.score,
     )
 
@@ -585,6 +587,9 @@ def build_life_story_worker(state: State) -> LifeStoryWorker:
         chat_allowed=chat_allowed,
         repository=LifeStoryRepository,
         queue=LifeStoryJobQueue,
+        memories=lambda session, user_id: build_life_story_memory_service(
+            state, session, user_id=user_id
+        ),
     )
 
 

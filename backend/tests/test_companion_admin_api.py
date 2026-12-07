@@ -20,16 +20,30 @@ ADMIN = "/api/v1/admin/companions"
 
 
 def _story(engine: Engine, user_id: int, *, ref: str = "preset:vellum", text_body: str) -> int:
+    """Insert a life story as the pipeline stores it: an owner memory plus its metadata."""
     with engine.begin() as connection:
+        # As the pipeline's writer: the guard refuses any other insert.
+        connection.execute(text("SELECT set_config('app.life_story_writer', 'worker', true)"))
+        memory_id = int(
+            connection.execute(
+                text(
+                    "INSERT INTO memory (user_id, subject, locale, title, content, status, "
+                    "supersedes_ids, memory_time, source, created_at, updated_at) VALUES "
+                    "(:user_id, 'life_story', 'en', 'Through the door', :body, 'active', "
+                    "'{}', now(), 'ai', now(), now()) RETURNING id"
+                ),
+                {"user_id": user_id, "body": text_body},
+            ).scalar_one()
+        )
         story_id = int(
             connection.execute(
                 text(
                     "INSERT INTO companion_generated_story (user_id, companion_ref, locale, "
-                    "fragment_key, title, text, weight, themes, status, source_refs) VALUES "
-                    "(:user_id, :ref, 'en', 'g-pending', 'Through the door', :body, 'past', "
+                    "fragment_key, title, memory_id, weight, themes, status, source_refs) VALUES "
+                    "(:user_id, :ref, 'en', 'g-pending', 'Through the door', :memory_id, 'past', "
                     "'[]'::jsonb, 'published', '{\"memory\": [1, 2]}'::jsonb) RETURNING id"
                 ),
-                {"user_id": user_id, "ref": ref, "body": text_body},
+                {"user_id": user_id, "ref": ref, "memory_id": memory_id},
             ).scalar_one()
         )
         connection.execute(
@@ -355,7 +369,9 @@ def test_admin_scope_never_reaches_the_archive(
     _story(owner_engine, member.user_id, text_body="A story.")
     with rls_connection(owner_engine, user_id=root_account.user_id, role="root") as connection:
         connection.execute(text("SELECT set_config('app.admin_scope', 'companion', true)"))
-        assert connection.execute(text("SELECT count(*) FROM memory")).scalar_one() == 0
+        # The one archive exception: the life story's text, nothing else.
+        subjects = connection.execute(text("SELECT subject FROM memory")).scalars().all()
+        assert subjects == ["life_story"]
         assert connection.execute(text("SELECT count(*) FROM file")).scalar_one() == 0
         assert connection.execute(text("SELECT count(*) FROM chunk")).scalar_one() == 0
         assert (

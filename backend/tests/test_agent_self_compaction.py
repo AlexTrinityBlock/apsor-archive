@@ -298,10 +298,9 @@ def test_the_agent_saves_a_memory_then_its_note_is_stored_and_searchable(
         [tool_call_result("history_message", {"grep": "copperkettle"}), text_result("ok")]
     )
     # Searched from another conversation: history search leaves out the
-    # asking conversation's own active context. The default threshold keeps
-    # the fresh conversation (system prompt and tools only) from compacting.
-    defaults = client.get("/api/v1/agent/settings").json()["defaults"]
-    assert client.put("/api/v1/agent/settings", json=defaults).status_code == 200
+    # asking conversation's own active context. A fresh conversation stays
+    # below the trigger whatever the tool descriptions weigh.
+    _small_threshold(client, 400_000, 50)
     asking = client.post(CONVERSATIONS, json={"title": "Asking"}).json()
     found = _send(client, int(asking["id"]), "Search our history.")
     grep = next(

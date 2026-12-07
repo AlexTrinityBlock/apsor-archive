@@ -1,4 +1,6 @@
+import type { ReactNode } from "react";
 import { libraryFileUrl } from "../../../../lib/library-url";
+import { sharedFileHref } from "../../../chat/types";
 import { CopyButton } from "../../../component/CopyButton";
 import { useI18n } from "../../../i18n";
 import {
@@ -134,7 +136,28 @@ export function ReadFilePanel({ item }: PanelProps) {
     null;
   const end = numberField(data, "chunk_end") ?? chunks.at(-1)?.index ?? start;
   const path = textField(data, "raw_file_path") ?? textField(data, "file_name");
-  const viewerPath = viewerPathFor(fileId, start);
+  // A file shared with this account opens in Shared with me; its own
+  // library has no such file, so no inline renderer is mounted either.
+  const sharedPath = sharedFileHref(data?.shared);
+  const viewerPath = sharedPath ?? viewerPathFor(fileId, start);
+  let stage: ReactNode = null;
+  if (sharedPath === null && fileId !== null) {
+    stage = (
+      <InspectorFileStage
+        fileId={fileId}
+        chunk={start}
+        page={item.resource?.resourceType === "file" ? item.resource.page : null}
+      />
+    );
+  } else if (sharedPath === null) {
+    stage = (
+      <PanelEmpty
+        icon="layers"
+        title={t("chat.panels.file.noFileIdTitle")}
+        detail={t("chat.panels.file.noFileIdDetail")}
+      />
+    );
+  }
 
   return (
     <div className="pi-readfile">
@@ -163,19 +186,7 @@ export function ReadFilePanel({ item }: PanelProps) {
 
       <ChunkWindow chunks={chunks} />
 
-      {fileId !== null ? (
-        <InspectorFileStage
-          fileId={fileId}
-          chunk={start}
-          page={item.resource?.resourceType === "file" ? item.resource.page : null}
-        />
-      ) : (
-        <PanelEmpty
-          icon="layers"
-          title={t("chat.panels.file.noFileIdTitle")}
-          detail={t("chat.panels.file.noFileIdDetail")}
-        />
-      )}
+      {stage}
 
       {viewerPath ? (
         <PanelLink to={viewerPath}>{t("chat.panels.file.openFull")}</PanelLink>

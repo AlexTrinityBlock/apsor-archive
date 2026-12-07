@@ -18,11 +18,11 @@ from app.module.agent.protocol.companion_protocol import (
 from app.module.agent.protocol.tool_image_protocol import ToolImageReaderProtocol
 from app.module.knowledge.schema.file_schema import (
     FileCardPreviewSchema,
-    FileChunksSchema,
     FileGrepSchema,
     FileMoveResultSchema,
     FilePageLocationSchema,
     FileSchema,
+    FileTextReadSchema,
     PathListingSchema,
     TextEditPreviewSchema,
     TextEditResultSchema,
@@ -34,6 +34,7 @@ from app.module.knowledge.schema.memory_schema import (
     SummarySchema,
 )
 from app.module.knowledge.schema.search_schema import SearchResponseSchema
+from app.module.knowledge.schema.share_schema import SharedSearchOriginSchema
 from app.module.knowledge.schema.timeline_schema import TimelineResponseSchema
 from app.module.knowledge.schema.trash_schema import (
     TrashBrowseSchema,
@@ -60,6 +61,29 @@ class SearchToolServiceProtocol(Protocol):
     ) -> SearchResponseSchema: ...
 
 
+class FileTextReaderProtocol(Protocol):
+    """What ``read_file`` reads a file's text through: own files or a shared one."""
+
+    async def read_text(
+        self,
+        file_id: int,
+        *,
+        offset: int | None = None,
+        chunk: int | None = None,
+        length: int,
+    ) -> FileTextReadSchema: ...
+
+    async def locate_page(self, file_id: int, page: int) -> FilePageLocationSchema: ...
+
+    async def grep_text(
+        self,
+        file_id: int,
+        *,
+        query: str,
+        limit: int,
+    ) -> FileGrepSchema: ...
+
+
 class FileToolServiceProtocol(Protocol):
     async def get_file(self, file_id: int) -> FileSchema: ...
 
@@ -71,18 +95,18 @@ class FileToolServiceProtocol(Protocol):
         """UI-only live text or table for a shown file's chat card."""
         ...
 
-    async def read_chunks(
+    async def read_text(
         self,
         file_id: int,
         *,
-        chunk: int,
-        chunk_range: int,
-        from_chunk: bool = False,
-    ) -> FileChunksSchema: ...
+        offset: int | None = None,
+        chunk: int | None = None,
+        length: int,
+    ) -> FileTextReadSchema: ...
 
     async def locate_page(self, file_id: int, page: int) -> FilePageLocationSchema: ...
 
-    async def grep_chunks(
+    async def grep_text(
         self,
         file_id: int,
         *,
@@ -201,7 +225,8 @@ class MemoryToolServiceProtocol(Protocol):
         self,
         memory_id: int,
         *,
-        memory_range: int,
+        before: int,
+        after: int,
         trace_history: bool,
     ) -> MemoryReadSchema: ...
 
@@ -275,7 +300,14 @@ class AgentMemoryPoolToolProtocol(Protocol):
 
     async def page(self, *, page: int, size: int) -> tuple[list[MemorySchema], int]: ...
 
-    async def read(self, memory_id: int, *, memory_range: int) -> MemoryReadSchema: ...
+    async def read(
+        self,
+        memory_id: int,
+        *,
+        before: int,
+        after: int,
+        trace_history: bool,
+    ) -> MemoryReadSchema: ...
 
 
 class HistoryToolServiceProtocol(Protocol):
@@ -319,6 +351,7 @@ class TimelineToolServiceProtocol(Protocol):
         day: int,
         day_range: int,
         include_history: bool,
+        complete: bool = False,
     ) -> TimelineResponseSchema: ...
 
 
@@ -357,6 +390,35 @@ class WebSourceRegistryProtocol(Protocol):
     """Number the web pages one conversation has seen for ``[web:wN]`` citations."""
 
     async def assign(self, pages: Sequence[tuple[str, str | None]]) -> dict[str, int]: ...
+
+
+class SharedFileTextProtocol(FileTextReaderProtocol, Protocol):
+    """The text of one file shared with this account, read like an own file."""
+
+    @property
+    def file_id(self) -> int: ...
+
+    @property
+    def raw_file_path(self) -> str: ...
+
+    @property
+    def file_name(self) -> str: ...
+
+    @property
+    def total_chunks(self) -> int: ...
+
+    @property
+    def shared(self) -> SharedSearchOriginSchema: ...
+
+
+class SharedFileReaderProtocol(Protocol):
+    """Open the text of a file another account shared with this one.
+
+    ``None`` when no visible share covers the id. Read-only, current version,
+    rebuilt from its indexed chunk text (never verbatim).
+    """
+
+    async def read_shared_text(self, file_id: int) -> SharedFileTextProtocol | None: ...
 
 
 @dataclass(frozen=True)
@@ -401,6 +463,9 @@ class AgentToolServices:
     file_search_top_k: int | None = None
     memory_search_top_k: int | None = None
     summary_search_top_k: int | None = None
+    # Files other accounts shared with this one, read-only: read_file opens a
+    # shared search hit through it (the shared-with-me service).
+    shared_files: SharedFileReaderProtocol | None = None
 
 
 class ToolServiceScopeProtocol(Protocol):
