@@ -177,6 +177,7 @@ GLOBAL_TABLES: tuple[str, ...] = (
     "mcp_lan_host",
     "provider_error_notice",
     "system_prompt_section",
+    "vector_search_config",
     "web_fetch_provider_config",
     "web_search_provider_config",
 )

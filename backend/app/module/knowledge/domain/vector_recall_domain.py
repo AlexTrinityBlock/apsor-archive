@@ -22,7 +22,7 @@ the same on every path (ORM write, query literal, test oracle).
 The score of record is the dot product ``-(embedding <#> query)`` over the
 scanned rows. Both sides are unit vectors, so it equals their cosine up to the
 fp16 rounding of the norms (about ``1e-3``) and skips computing the norms. Rows
-of another dimension never score; a zero vector scores 0. There is no
+of another model or dimension never score; a zero vector scores 0. There is no
 similarity threshold; ties keep ``id`` order.
 """
 
@@ -38,8 +38,14 @@ _HALF = struct.Struct("<e")
 
 @dataclass(frozen=True, slots=True)
 class VectorQuery:
-    """A recall query: its dimension and its fp16 unit vector literal."""
+    """A recall query: its embedding space and its fp16 unit vector literal.
 
+    ``model`` and ``dimension`` name the embedding space the vector belongs
+    to; recall scores only rows written by that model with that dimension, so
+    two models (even of the same dimension) never meet in one computation.
+    """
+
+    model: str
     dimension: int
     vector: str
 
@@ -69,8 +75,8 @@ def half_literal(values: Sequence[float]) -> str:
     return "[" + ",".join(repr(float(value)) for value in values) + "]"
 
 
-def prepare_query(embedding: Sequence[float]) -> VectorQuery | None:
-    """Prepare a query exactly like a stored vector.
+def prepare_query(embedding: Sequence[float], model: str) -> VectorQuery | None:
+    """Prepare a query exactly like a stored vector, for ``model``'s rows.
 
     ``None`` means the query cannot score anything: it is empty, longer than
     pgvector allows, not finite, or zero.
@@ -81,7 +87,7 @@ def prepare_query(embedding: Sequence[float]) -> VectorQuery | None:
         return None
     if not any(unit):
         return None
-    return VectorQuery(dimension=len(unit), vector=half_literal(unit))
+    return VectorQuery(model=model, dimension=len(unit), vector=half_literal(unit))
 
 
 __all__ = [

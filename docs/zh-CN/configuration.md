@@ -63,10 +63,12 @@ SHA-256 推导口令密钥。这些密文仍可解密，而每次 API 与 worker
 
 嵌入、网页搜索和网页抓取的优先顺序为：**活动的数据库链 → 环境 → 内置
 默认值**。就聊天而言，账户分配按 ID 选择端点行；提供商范围的环境密钥只能
-补全该行。设置页面会标注每个提供商的来源并显示链的顺序。更改嵌入模型不会
-重写现有向量；`reindex_required` 会发出警告。请运行 **重新嵌入文件库**（或
-`POST /api/v1/settings/providers/embedding/reindex`）来刷新当前分块。向量
-搜索会跳过维度与当前嵌入器不匹配的分块。
+补全该行。设置页面会标注每个提供商的来源并显示链的顺序。更改嵌入模型（在
+设置页，或换用另一个 Compose 嵌入服务）会被 worker 察觉，它会自行重新嵌入
+由其他模型写入的每个分块；见[向量搜索](#向量搜索精确或-hnsw)。分块重新嵌入
+之前，向量搜索会跳过它，因为其他模型的向量永远不会与新模型的查询比较。
+**重新嵌入文件库**（`POST /api/v1/settings/providers/embedding/reindex`）
+仍可一次重新嵌入所有当前的分块。
 
 提供商注册表 API：
 
@@ -975,6 +977,43 @@ worker 会自行重新切分这类文件，作为 `system` 重建任务，沿用
 仍在该账号内运行并使用该账号的额度，root 只会看到数量。
 
 三个数字都是取前 N 名的上限：检索没有任何相似度或分数阈值，每个种类各自是一个 `APSOR_SEARCH_CANDIDATE_LIMIT`（默认 256）个精确扫描候选的池（只有在该种类的分块较少时才会少于 N），而且即使没有真正相关的内容，搜索仍会返回最多 N 条。代理显式传入的 `result_number` 适用于每个种类。候选池大小是它们全部的上限：设置 API 把它报告为 `limits.top_k_max`，保存更大的值会返回 `400 invalid_request`。若候选池调小，所有上限会随之缩小；已保存且高于候选池的数量，则最多只返回候选池大小的条数。
+
+#### 向量搜索（精确或 HNSW）
+
+root 在 **设置 → 搜索索引 → 向量搜索** 中选择向量通道如何找出候选。设置是
+`vector_search_config` 中的一行全局数据（每个账户都能读取，只有 root 能写入）：
+
+| 方法 | 路径 | 操作 | 谁 |
+|---|---|---|---|
+| `GET` | `/api/v1/settings/vector-search` | `getVectorSearchSettings` | root |
+| `PUT` | `/api/v1/settings/vector-search` | `updateVectorSearchSettings` | root |
+| `POST` | `/api/v1/settings/vector-search/reset` | `resetVectorSearchSettings` | root |
+
+| 设置 | 默认值 | 范围 | 作用 |
+|---|---|---|---|
+| `mode` | `exact` | `exact`、`hnsw` | `exact` 把查询与账户的每个存储向量比较；`hnsw` 使用 pgvector 的 HNSW 索引 |
+| `m` | 16 | 2–100 | 每个图节点的连接数；修改后重建索引 |
+| `ef_construction` | 64 | 4–1000，且至少为 2 × `m` | 构建时的候选列表；修改后重建索引 |
+| `ef_search` | 40 | 1–1000 | `hnsw.ef_search`，每次搜索保留的候选数 |
+| `iterative_scan` | `relaxed_order` | `off`、`relaxed_order`、`strict_order` | `hnsw.iterative_scan`；持续扫描，直到每账户的筛选产生完整的前 N 名 |
+| `max_scan_tuples` | 20000 | 1–2147483647 | `hnsw.max_scan_tuples`，迭代扫描最多能走多远 |
+| `scan_mem_multiplier` | 1 | 1–1000 | `hnsw.scan_mem_multiplier`，迭代扫描的内存，以 `work_mem` 的倍数表示 |
+
+HNSW 参数的默认值都是 pgvector 0.8 自己的默认值，只有 `iterative_scan`
+例外：pgvector 默认为 `off`。模式默认为 `exact`。
+[分块与检索](chunks-and-retrieval.md#在真实存档库上测量的-hnsw-准确度)
+中的测量说明了这两个选择：在个人规模下 HNSW 并不比精确扫描快，而没有迭代
+扫描时，经过筛选的 HNSW 搜索有一半返回的结果不足。当单个账户拥有多得多的
+段落时，再切换到 `hnsw`。查询设置应用于下一次搜索；`m` 和
+`ef_construction` 要等 worker 重建索引后才生效。无论设置如何，返回候选少于
+要求数量的 HNSW 搜索都会用精确搜索重做，没有分数阈值，而且在索引建立完成并
+有效之前，搜索都使用精确扫描。不合法的值，或 `ef_construction` 小于 2 × `m`，
+会返回 `400 invalid_request`。
+
+响应还附带 worker 的状态：当前的模型和维度、仍持有其他模型向量的分块数量
+（以及分布在几个账户）、受管理的索引及其大小和有效性，以及 worker 状态
+（`idle`、`reembedding`、`building`、`paused`、`disabled`）。只有数量：没有
+文件名或文本。
 
 #### 视觉提示词
 

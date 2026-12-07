@@ -28,6 +28,7 @@ from app.module.knowledge.domain.candidate_bm25_domain import (
     fuse_vector_and_text,
 )
 from app.module.knowledge.domain.contextual_retrieval_domain import compose_contextual_text
+from app.module.knowledge.domain.vector_search_domain import EXACT_SEARCH, VectorSearchSettings
 from app.module.knowledge.exception.domain_error import EmbeddingProviderError, InvalidQueryError
 from app.module.knowledge.model.chunk_model import (
     SOURCE_FILE,
@@ -49,6 +50,7 @@ from app.module.knowledge.protocol.embedding_quota_protocol import (
 from app.module.knowledge.protocol.file_repository_protocol import FileRepositoryProtocol
 from app.module.knowledge.protocol.memory_repository_protocol import MemoryRepositoryProtocol
 from app.module.knowledge.protocol.summary_repository_protocol import SummaryRepositoryProtocol
+from app.module.knowledge.protocol.vector_index_protocol import VectorSearchConfigProtocol
 from app.module.knowledge.schema.search_schema import (
     FileSearchResultSchema,
     HistorySearchResultSchema,
@@ -151,6 +153,7 @@ class SearchService:
         cache: CacheProtocol,
         cache_ttl_seconds: int,
         candidate_limit: int,
+        vector_search: VectorSearchConfigProtocol | None = None,
         quota: EmbeddingQuotaProtocol | None = None,
         lanes: ChunkLanesProtocol | None = None,
     ) -> None:
@@ -163,8 +166,15 @@ class SearchService:
         self.cache = cache
         self.cache_ttl_seconds = cache_ttl_seconds
         self.candidate_limit = candidate_limit
+        self.vector_search = vector_search
         self.quota = quota
         self.lanes = lanes
+
+    async def _vector_search_settings(self) -> VectorSearchSettings:
+        """The global exact/HNSW choice, read once per search."""
+        if self.vector_search is None:
+            return EXACT_SEARCH
+        return await self.vector_search.get_settings()
 
     async def _query_embedding(self, query: str) -> list[float] | None:
         """Embed one query once for both the archive and history lanes.
@@ -203,6 +213,7 @@ class SearchService:
         include_history: bool,
         source_kinds: Sequence[str],
         rrf_k: float,
+        search: VectorSearchSettings,
     ) -> _Ranked:
         """Cosine recall of ``limit`` chunks, then BM25 over those chunks only.
 
@@ -213,9 +224,11 @@ class SearchService:
             return _empty_ranked(terms)
         candidates: list[VectorCandidate] = await repository.vector_candidates(
             embedding,
+            model=self.embedder.model_name,
             limit=limit,
             include_history=include_history,
             source_kinds=source_kinds,
+            search=search,
         )
         if not candidates:
             return _empty_ranked(terms)
@@ -244,6 +257,7 @@ class SearchService:
         repository: ChunkRepositoryProtocol,
         embedding: list[float] | None,
         terms: list[str],
+        search: VectorSearchSettings,
     ) -> tuple[list[HistorySearchResultSchema], int]:
         """Recall the pool of history windows, BM25-score them in memory, rank them.
 
@@ -258,6 +272,7 @@ class SearchService:
             include_history=False,
             source_kinds=HISTORY_SOURCE_KINDS,
             rrf_k=HISTORY_RRF_K,
+            search=search,
         )
         results: list[HistorySearchResultSchema] = []
         for chunk_id in ranked.ordered_ids():
@@ -295,6 +310,7 @@ class SearchService:
         terms: list[str],
         *,
         include_history: bool,
+        search: VectorSearchSettings,
     ) -> tuple[_Ranked, list[HistorySearchResultSchema], int, int]:
         """Embed once, then run one pool per archive kind and the history pool.
 
@@ -313,19 +329,20 @@ class SearchService:
                 include_history=include_history,
                 source_kinds=(kind,),
                 rrf_k=RRF_K,
+                search=search,
             )
 
         if lanes is None:
             pools = [await pool(self.chunk_repository, kind) for kind in POOL_KINDS]
             history, history_candidates = await self._history_hits(
-                self.chunk_repository, embedding, terms
+                self.chunk_repository, embedding, terms, search
             )
             scanned = await self.chunk_repository.count_current()
             return _merge_pools(pools, terms), history, history_candidates, scanned
         *pool_lanes, history_lane = lanes
         results = await _gather_or_fail(
             *(pool(lane, kind) for lane, kind in zip(pool_lanes, POOL_KINDS, strict=True)),
-            self._history_hits(history_lane, embedding, terms),
+            self._history_hits(history_lane, embedding, terms, search),
             self.chunk_repository.count_current(),
         )
         pools = cast(list[_Ranked], results[: len(POOL_KINDS)])
@@ -371,11 +388,13 @@ class SearchService:
         if not terms:
             raise InvalidQueryError("query contains no searchable terms.")
 
+        search = await self._vector_search_settings()
         version = await self.cache.get_version(user_version_scope(self.user_id))
         key = user_cache_key(
             self.user_id,
             version,
             SEARCH_CACHE_NAMESPACE,
+            search.cache_token(),
             cleaned,
             str(memory_limit),
             str(include_history),
@@ -395,8 +414,13 @@ class SearchService:
 
         started = time.perf_counter()
         async with self._lanes() as lanes:
-            archive, history_results, history_vector_candidates, chunks_scanned = (
-                await self._retrieve(lanes, cleaned, terms, include_history=include_history)
+            (
+                archive,
+                history_results,
+                history_vector_candidates,
+                chunks_scanned,
+            ) = await self._retrieve(
+                lanes, cleaned, terms, include_history=include_history, search=search
             )
 
         grouped: dict[str, list[tuple[ChunkModel, float, set[str]]]] = defaultdict(list)

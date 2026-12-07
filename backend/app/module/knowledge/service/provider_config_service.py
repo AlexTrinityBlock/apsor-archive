@@ -20,14 +20,10 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlsplit
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.database.session import ROLE_USER, Database
 from app.infrastructure.security.secret_cipher import SecretCipherError
-from app.module.knowledge.domain.contextual_retrieval_domain import (
-    compose_contextual_text,
-)
 from app.module.knowledge.domain.effort_preset_domain import effort_preset_for
 from app.module.knowledge.domain.provider_config_domain import (
     CAPABILITY_CHAT,
@@ -41,17 +37,14 @@ from app.module.knowledge.domain.provider_config_domain import (
 )
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig, ProviderDefaults
 from app.module.knowledge.exception.domain_error import (
-    EmbeddingProviderError,
     EndpointTestFailedError,
     InvalidProviderConfigError,
     KnowledgeError,
     ProviderNotFoundError,
 )
-from app.module.knowledge.model.chunk_model import ChunkModel
 from app.module.knowledge.model.provider_config_model import ProviderConfigMixin
 from app.module.knowledge.protocol.cache_protocol import CacheProtocol
 from app.module.knowledge.protocol.chunk_repository_protocol import ChunkRepositoryProtocol
-from app.module.knowledge.protocol.embedder_protocol import EmbedderProtocol
 from app.module.knowledge.protocol.provider_config_repository_protocol import (
     ProviderConfigRepositoryProtocol,
 )
@@ -70,13 +63,13 @@ from app.module.knowledge.schema.provider_config_schema import (
 )
 from app.module.knowledge.schema.settings_schema import EmbeddingReindexSchema
 from app.module.knowledge.service.cache_keys import cache_key, user_version_scope
+from app.module.knowledge.service.embedding_reindexer import EmbeddingReindexer
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
 
 REGISTRY_CACHE_TTL_SECONDS = 30
 PROVIDERS_CACHE_SCOPE = "providers"
-REINDEX_BATCH_SIZE = 64
 
 type ChunkRepositoryFactory = Callable[[AsyncSession, int | None], ChunkRepositoryProtocol]
 
@@ -115,6 +108,7 @@ class ProviderConfigService:
         cipher: SecretCipherProtocol,
         defaults: ProviderDefaults,
         chunk_repository_factory: ChunkRepositoryFactory,
+        reindexer: EmbeddingReindexer,
         cache: CacheProtocol,
         tester: ProviderTesterProtocol,
         probe: ProviderProbeProtocol | None = None,
@@ -127,6 +121,7 @@ class ProviderConfigService:
         self.cipher = cipher
         self.defaults = defaults
         self.chunk_repository_factory = chunk_repository_factory
+        self.reindexer = reindexer
         self.cache = cache
         self.tester = tester
         self.probe = probe
@@ -360,18 +355,8 @@ class ProviderConfigService:
         return self.database.user_session(owner_id, ROLE_USER)
 
     async def _list_chunk_owner_ids(self) -> list[int | None]:
-        """Enumerate every owner with chunks without reading chunk content.
-
-        Current and historical rows both count. The maintenance session is used
-        only for this distinct owner-id query; every chunk read and write that
-        follows runs inside that owner's ``user_session``.
-        """
-        async with self.database.maintenance_session() as session:
-            statement = select(ChunkModel.user_id).distinct().order_by(ChunkModel.user_id)
-            return [
-                int(row[0]) if row[0] is not None else None
-                for row in (await session.execute(statement)).all()
-            ]
+        """Enumerate every owner with chunks without reading chunk content."""
+        return await self.reindexer.owner_ids()
 
     async def _bump_owner_index_version(self, owner_id: int | None) -> None:
         """Invalidate one owner's private search/timeline/stats cache namespace."""
@@ -955,7 +940,7 @@ class ProviderConfigService:
         if embedder.dimension <= 0:
             raise InvalidProviderConfigError("Embeddings are disabled.")
         try:
-            owner_ids = await self._list_chunk_owner_ids()
+            owner_ids = await self.reindexer.owner_ids()
         except Exception as exc:
             logger.error(
                 "Could not enumerate owners for embedding reindex (%s).",
@@ -967,11 +952,19 @@ class ProviderConfigService:
         reindexed = 0
         failed_owners = 0
         for owner_id in owner_ids:
-            updated, failed = await self._reindex_owner_embeddings(
-                owner_id,
-                embedder,
-                batch_size=REINDEX_BATCH_SIZE,
-            )
+            try:
+                result = await self.reindexer.reindex_owner(owner_id, embedder, stale_only=False)
+            except Exception as exc:
+                logger.error(
+                    "Embedding reindex failed for user %s (%s).",
+                    owner_id,
+                    type(exc).__name__,
+                )
+                failed = True
+                updated = 0
+            else:
+                failed = result.error is not None
+                updated = result.updated
             reindexed += updated
             # Even a failed attempt must drop cached results computed with the
             # previous model; the next search then runs against the new state.
@@ -979,11 +972,7 @@ class ProviderConfigService:
             if failed:
                 failed_owners += 1
             else:
-                logger.info(
-                    "Reindexed %d embedding(s) for user %d.",
-                    updated,
-                    owner_id,
-                )
+                logger.info("Reindexed %d embedding(s) for user %s.", updated, owner_id)
         if failed_owners:
             logger.warning(
                 "Embedding reindex finished with %d failed owner(s); %d chunk(s) updated.",
@@ -996,54 +985,6 @@ class ProviderConfigService:
             dimension=embedder.dimension,
             elapsed_ms=int((time.perf_counter() - started) * 1000),
         )
-
-    async def _reindex_owner_embeddings(
-        self,
-        owner_id: int | None,
-        embedder: EmbedderProtocol,
-        *,
-        batch_size: int,
-    ) -> tuple[int, bool]:
-        """Re-embed one owner in short, independently committed batches.
-
-        Every chunk owned by the account is included, current and historical.
-        """
-        after_id = 0
-        updated = 0
-        while True:
-            try:
-                async with self._owner_session(owner_id) as session:
-                    repository = self.chunk_repository_factory(session, owner_id)
-                    chunks = await repository.list_chunks_after(
-                        after_id=after_id,
-                        limit=batch_size,
-                    )
-                    if not chunks:
-                        return updated, False
-                    vectors = await embedder.embed(
-                        [compose_contextual_text(chunk.context, chunk.content) for chunk in chunks]
-                    )
-                    if len(vectors) != len(chunks):
-                        raise EmbeddingProviderError(
-                            f"The provider returned {len(vectors)} vectors for "
-                            f"{len(chunks)} chunks."
-                        )
-                    for chunk, vector in zip(chunks, vectors, strict=True):
-                        await repository.update_embedding(
-                            chunk.id,
-                            vector,
-                            embedder.model_name,
-                        )
-                    after_id = chunks[-1].id
-            except Exception as exc:
-                logger.error(
-                    "Embedding reindex failed for user %d after %d chunk(s) (%s).",
-                    owner_id,
-                    updated,
-                    type(exc).__name__,
-                )
-                return updated, True
-            updated += len(chunks)
 
     # ------------------------------------------------------------------
     # Internal configuration helpers

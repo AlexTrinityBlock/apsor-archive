@@ -22,7 +22,9 @@ lease, and progress contracts do not depend on the executor type.
 Only this process backfills WebP thumbnails for files that predate them
 (``APSOR_THUMBNAIL_BACKFILL_ENABLED``) and fills in chunk embeddings left
 pending by provider outages, billing or quota failures, or a spent account
-allowance (``APSOR_EMBEDDING_BACKFILL_ENABLED``); the API never starts those
+allowance (``APSOR_EMBEDDING_BACKFILL_ENABLED``); it also re-embeds every chunk
+written by another embedding model after a model change and keeps the pgvector
+HNSW index in step with the vector search settings. The API never starts those
 loops.
 """
 
@@ -104,6 +106,8 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                 )
                 if services.chunk_range_backfill is not None:
                     await services.chunk_range_backfill.run_once()
+                if services.vector_maintenance is not None:
+                    await services.vector_maintenance.drain()
                 logger.info(
                     "Worker --once finished; rebuild_jobs=%s processed=%s attachments_removed=%s "
                     "history_examined=%s history_indexed=%s thumbnails=%s "
@@ -127,6 +131,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                 services.start_window_reindex(stop_event)
                 services.start_storage_cleanup(stop_event)
                 services.start_chunk_range_backfill(stop_event)
+                services.start_vector_maintenance(stop_event)
                 await services.worker.run_forever(stop_event)
         finally:
             await services.stop()

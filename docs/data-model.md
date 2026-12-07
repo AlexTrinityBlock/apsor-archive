@@ -75,7 +75,7 @@ the migration tool.
 | 7 | Agent conversations | `agent_conversation`, `agent_entry`, `agent_run`, `agent_approval`, `agent_chat_attachment`, `agent_web_source`, `saved_question` |
 | 8 | Agent tools and integrations | `mcp_server`, `mcp_server_tool`, `mcp_lan_host` |
 | 9 | Companions and librarians | 19 `companion*` tables |
-| 10 | Providers and global configuration | `chat_provider_config`, `embedding_provider_config`, `web_search_provider_config`, `web_fetch_provider_config`, `provider_error_notice`, `agent_config`, `ingest_config`, `file_index_config`, `system_prompt_section` |
+| 10 | Providers and global configuration | `chat_provider_config`, `embedding_provider_config`, `web_search_provider_config`, `web_fetch_provider_config`, `provider_error_notice`, `agent_config`, `ingest_config`, `file_index_config`, `vector_search_config`, `system_prompt_section` |
 
 The big picture, in one diagram:
 
@@ -116,7 +116,7 @@ one user's identity into the next request. The session helpers live in
 |-------|--------|--------------|---------------|
 | **Private, owner-only** | most archive, memory, job, agent, MCP, and companion tables | the owning account | the owning account |
 | **Authentication** | `app_user`, `user_session` | outside RLS (see below) | the auth service and root account management |
-| **Global configuration** | provider tables, `agent_config`, `ingest_config`, `file_index_config`, `system_prompt_section`, `provider_error_notice`, `mcp_lan_host`, and the companion world tables | every signed-in request | root only |
+| **Global configuration** | provider tables, `agent_config`, `ingest_config`, `file_index_config`, `vector_search_config`, `system_prompt_section`, `provider_error_notice`, `mcp_lan_host`, and the companion world tables | every signed-in request | root only |
 | **Root-only** | `storage_cleanup_run` | root only | root only |
 | **Admin-managed private** | `companion_account_policy`, `companion_user_config`, `companion_admin_story_override` | the owning account (read-only) | root, under the companion admin scope |
 | **Audit** | `companion_admin_access_log` | root, under the companion admin scope | append-only insert by root, under the companion admin scope |
@@ -462,13 +462,19 @@ agent_entry (history) ----+     ownerless rows (user_id NULL) = story memories
 - **Invariants:** unique `(user_id, source_kind, source_id, chunk_index)` among
   current rows; `context` only on file chunks; `(source_kind = 'story_memory') =
   (user_id IS NULL)`; a staged rebuild row must be a non-current file chunk.
-  There is deliberately no approximate (ANN) vector index; recall is exact.
+  Vector reads compare only rows of the active `embedding_model` and its
+  dimension.
 - **Links:** `rebuild_job_id` (with `user_id`) to `file_index_rebuild_job`
   (`CASCADE`).
 - **Indexes:** `ix_chunk_user_current_kind_cover` serves the owner's
   current-chunk count. The former `chunk_ngram` inverted table (BM25 term
   frequencies) was dropped by migration `f3a8c1e6b2d9`; its downgrade
-  recreates it empty.
+  recreates it empty. In `hnsw` mode the worker keeps one partial HNSW
+  expression index `ix_chunk_embedding_hnsw_<dimension>_<hash>` on
+  `(embedding::halfvec(N)) halfvec_ip_ops` `WHERE embedding_model = '<model>'
+  AND vector_dims(embedding) = N`; the name hashes the model, dimension, `m`,
+  and `ef_construction`. It is created and dropped only by the worker, never by
+  a migration (the downgrade of `bff9e9e9f736` drops any that exist).
 
 ---
 
@@ -1077,7 +1083,8 @@ search, and web fetch. There is deliberately no fifth shared table.
 chat_provider_config <--4 slots-- app_user        (an account names endpoints only)
 embedding_provider_config, web_search_provider_config, web_fetch_provider_config
           each: an ordered chain; priority 0 is primary, 1.. are backups
-agent_config, ingest_config, file_index_config, system_prompt_section: settings
+agent_config, ingest_config, file_index_config, vector_search_config,
+system_prompt_section: settings
 provider_error_notice: operational outage log
 ```
 
@@ -1154,6 +1161,15 @@ and `web_fetch_provider_config` store one saved provider per row.
   upper bound, the candidate pool (`search_candidate_limit`, 256 by default).
   The chunk shape is not stored here: every text is cut into the same
   256-character windows.
+
+### `vector_search_config`
+
+- **Purpose:** the singleton (`id = 1`) that chooses how the vector lane
+  recalls: `mode` (`exact` or `hnsw`), the HNSW build parameters `m` and
+  `ef_construction`, and the query settings `ef_search`, `iterative_scan`,
+  `max_scan_tuples`, and `scan_mem_multiplier`. Check constraints hold
+  pgvector's ranges and `ef_construction >= 2 * m`. Read by every signed-in
+  request and the worker; written only by root.
 
 ### `system_prompt_section`
 

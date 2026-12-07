@@ -64,6 +64,7 @@ from app.module.knowledge.domain.ingest_config_domain import (
 from app.module.knowledge.domain.ingest_progress_domain import ProgressTracker
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
 from app.module.knowledge.domain.share_domain import AccountRef
+from app.module.knowledge.domain.vector_search_domain import VectorSearchSettings
 from app.module.knowledge.domain.vision_prompt_domain import (
     DEFAULT_VISION_DOCUMENT_PROMPT,
     DEFAULT_VISION_IMAGE_PROMPT,
@@ -131,6 +132,11 @@ from app.module.knowledge.repository.storage_cleanup_repository import (
 )
 from app.module.knowledge.repository.summary_repository import SummaryRepository
 from app.module.knowledge.repository.trash_repository import TrashRepository
+from app.module.knowledge.repository.vector_index_repository import (
+    ChunkMaintenanceRepository,
+    VectorIndexRepository,
+    VectorSearchConfigRepository,
+)
 from app.module.knowledge.schema.memory_schema import MemoryPool, SummarySchema
 from app.module.knowledge.service.agent_memory_pool_service import AgentMemoryPoolService
 from app.module.knowledge.service.ai_service import AiService
@@ -140,6 +146,7 @@ from app.module.knowledge.service.embedding_backfill import EmbeddingBackfill
 from app.module.knowledge.service.embedding_backfill_status import (
     EmbeddingBackfillStatusService,
 )
+from app.module.knowledge.service.embedding_reindexer import EmbeddingReindexer
 from app.module.knowledge.service.file_index_rebuild_worker import (
     FileIndexRebuildWorker,
     RebuildTools,
@@ -193,6 +200,8 @@ from app.module.knowledge.service.text_edit_service import TextEditService, Text
 from app.module.knowledge.service.thumbnail_backfill import FileThumbnailBackfill
 from app.module.knowledge.service.timeline_service import TimelineService
 from app.module.knowledge.service.trash_service import TrashPurgeService, TrashService
+from app.module.knowledge.service.vector_maintenance_worker import VectorMaintenanceWorker
+from app.module.knowledge.service.vector_search_service import VectorSearchSettingsService
 from app.module.knowledge.service.window_reindex_worker import (
     WindowReindexTools,
     WindowReindexWorker,
@@ -818,6 +827,7 @@ def build_search_service(
         cache=cast(CacheProtocol, state.cache),
         cache_ttl_seconds=settings.cache_ttl_seconds,
         candidate_limit=settings.search_candidate_limit,
+        vector_search=VectorSearchConfigRepository(session),
         quota=AccountQuotaService(cast(Database, state.db), user_id),
         lanes=lanes,
     )
@@ -1299,6 +1309,9 @@ def get_provider_config_service(
         cipher=get_secret_cipher(request),
         defaults=runtime.defaults,
         chunk_repository_factory=ChunkRepository,
+        reindexer=build_embedding_reindexer(
+            cast(Database, request.app.state.db), get_cache(request)
+        ),
         cache=get_cache(request),
         tester=cast(ProviderTesterProtocol, tester),
         probe=get_provider_probe(request),
@@ -1335,6 +1348,56 @@ def build_embedding_backfill(state: State, database: Database) -> EmbeddingBackf
         quota_factory=lambda user_id: AccountQuotaService(database, user_id),
         cache=cast(CacheProtocol, state.cache),
         fingerprint=fingerprint,
+    )
+
+
+def build_embedding_reindexer(
+    database: Database,
+    cache: CacheProtocol | None,
+) -> EmbeddingReindexer:
+    """The one re-embed batch path (root's reindex and the automatic re-embed)."""
+    return EmbeddingReindexer(
+        database=database,
+        chunk_repository_factory=lambda session, user_id: ChunkRepository(session, user_id),
+        maintenance_factory=ChunkMaintenanceRepository,
+        cache=cache,
+    )
+
+
+async def load_vector_search_settings(database: Database) -> VectorSearchSettings:
+    """Read the global vector search settings in a short system session."""
+    async with database.system_session() as session:
+        return await VectorSearchConfigRepository(session).get_settings()
+
+
+def build_vector_maintenance_worker(state: State, database: Database) -> VectorMaintenanceWorker:
+    """Compose the worker-only re-embed and HNSW index loop."""
+    runtime = cast(AiRuntime, state.ai_runtime)
+    cache = cast(CacheProtocol, state.cache)
+    return VectorMaintenanceWorker(
+        database=database,
+        embedder_refresh=build_provider_refresh(runtime, database.session_factory),
+        settings_loader=lambda: load_vector_search_settings(database),
+        reindexer=build_embedding_reindexer(database, cache),
+        maintenance_factory=ChunkMaintenanceRepository,
+        index_repository=VectorIndexRepository(database.engine),
+        cache=cache,
+    )
+
+
+def get_vector_search_settings_service(
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> VectorSearchSettingsService:
+    """Root's vector search settings (RLS: read-all, root-write) and status."""
+    database = cast(Database, request.app.state.db)
+    return VectorSearchSettingsService(
+        repository=VectorSearchConfigRepository(session),
+        embedder=get_ai_runtime(request).embedder,
+        maintenance_scope=database.maintenance_session,
+        maintenance_factory=ChunkMaintenanceRepository,
+        index_repository=VectorIndexRepository(database.engine),
+        cache=get_cache(request),
     )
 
 

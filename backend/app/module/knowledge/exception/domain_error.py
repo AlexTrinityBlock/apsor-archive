@@ -129,6 +129,13 @@ class SearchTopKAbovePoolError(KnowledgeError):
         super().__init__(f"{field} must be between 1 and {pool} (the candidate pool).")
 
 
+class InvalidVectorSearchConfigError(KnowledgeError):
+    """A vector search setting outside pgvector's supported range."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+
+
 class InvalidQueryError(KnowledgeError):
     def __init__(self, detail: str) -> None:
         super().__init__(detail)

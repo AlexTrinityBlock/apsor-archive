@@ -1,10 +1,12 @@
 """Persistence contract for chunks and vector retrieval candidates."""
 
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
 
+from app.module.knowledge.domain.vector_search_domain import VectorSearchSettings
 from app.module.knowledge.model.chunk_model import ChunkModel
 
 
@@ -145,9 +147,11 @@ class ChunkRepositoryProtocol(Protocol):
         self,
         embedding: Sequence[float],
         *,
+        model: str,
         limit: int,
         include_history: bool = False,
         source_kinds: Sequence[str] | None = None,
+        search: VectorSearchSettings = ...,
     ) -> list[VectorCandidate]: ...
 
     async def count_current(self) -> int: ...
@@ -165,6 +169,7 @@ class ChunkRepositoryProtocol(Protocol):
         *,
         after_id: int,
         limit: int,
+        stale_for_model: str | None = None,
     ) -> list[ChunkModel]: ...
 
     async def list_pending_embeddings(
@@ -179,9 +184,13 @@ class ChunkRepositoryProtocol(Protocol):
 
     async def record_embedding_failure(self, chunk_ids: Sequence[int]) -> None: ...
 
+    async def mark_embedding_pending(self, chunk_ids: Sequence[int]) -> None: ...
+
     async def update_embedding(
         self,
         chunk_id: int,
         embedding: list[float],
         model: str,
-    ) -> None: ...
+        *,
+        expected_updated_at: datetime | None = None,
+    ) -> bool: ...

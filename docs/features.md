@@ -154,7 +154,7 @@ for an LLM to use in sequence.
 
 | Tool | Endpoint | What it returns |
 |---|---|---|
-| `search_knowledge` | `GET /api/v1/search?query=&result_number=2` | Top results per archive source kind: exact dot-product top-256 candidates, in-memory BM25 over them, fused with RRF; plus the top 16 past-conversation windows |
+| `search_knowledge` | `GET /api/v1/search?query=&result_number=2` | Top results per archive source kind: dot-product top-256 candidates (exact by default, or pgvector HNSW), in-memory BM25 over them, fused with RRF; plus the top 16 past-conversation windows |
 | `read_file` | `GET /api/v1/files/{file_id}/chunks/{chunk}?chunk_range=1` | A 1-based chunk window |
 | `read_timeline` | `GET /api/v1/timeline?year=&month=&day=&day_range=1` | Sparse by default: up to five sampled events per kind, density, and skip counts; `complete=true` returns the whole window |
 | `read_path` | `GET /api/v1/paths?path=/history&path_depth=1&fuzzy_search=` | Directories and files, or fuzzy path matches |

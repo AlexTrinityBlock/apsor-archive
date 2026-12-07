@@ -102,7 +102,7 @@ def _seed_history(owner_engine: Engine, user_id: int, prefix: str, dimension: in
                     "INSERT INTO chunk (user_id, source_kind, source_id, chunk_index, content, "
                     "char_count, token_count, embedding, embedding_model, is_current, "
                     "created_at, updated_at) VALUES (:user_id, 'history', :source_id, 1, "
-                    ":content, :chars, :tokens, CAST(:embedding AS halfvec), 'hash', true, "
+                    ":content, :chars, :tokens, CAST(:embedding AS halfvec), :model, true, "
                     "now(), now())"
                 ),
                 {
@@ -112,6 +112,7 @@ def _seed_history(owner_engine: Engine, user_id: int, prefix: str, dimension: in
                     "chars": len(content),
                     "tokens": count_terms(content),
                     "embedding": half_literal(to_unit_half(embedder._embed_one(content))),
+                    "model": embedder.model_name,
                 },
             )
 
@@ -305,12 +306,14 @@ def test_repository_lanes_match_the_reference(
                     for history in (include_history, True):
                         expected = await reference.vector_candidates(
                             vector,
+                            model=embedder.model_name,
                             limit=limit,
                             include_history=history,
                             source_kinds=kinds,
                         )
                         actual = await optimised.vector_candidates(
                             vector,
+                            model=embedder.model_name,
                             limit=limit,
                             include_history=history,
                             source_kinds=kinds,

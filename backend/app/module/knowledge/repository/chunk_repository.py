@@ -7,18 +7,18 @@ Lexical scoring happens in memory over the recalled candidates
 """
 
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 
 from pgvector.sqlalchemy import HALFVEC
 from sqlalchemy import (
     Float,
+    Integer,
     String,
     and_,
     bindparam,
-    case,
     cast,
     delete,
     func,
-    null,
     or_,
     select,
     update,
@@ -31,6 +31,10 @@ from sqlalchemy.sql.selectable import Select
 from app.module.knowledge.domain.vector_recall_domain import (
     VectorQuery,
     prepare_query,
+)
+from app.module.knowledge.domain.vector_search_domain import (
+    EXACT_SEARCH,
+    VectorSearchSettings,
 )
 from app.module.knowledge.model.chunk_model import (
     AGENT_POOL_SOURCE_KINDS,
@@ -599,23 +603,24 @@ class ChunkRepository:
         *,
         after_id: int,
         limit: int,
+        stale_for_model: str | None = None,
     ) -> list[ChunkModel]:
         """List one owner's chunks after an id, current and historical.
 
         Keyset pagination is used by embedding reindex so concurrent
         soft-deletes or version changes cannot shift an offset and skip rows.
         The owner predicate is part of the statement; another account's chunks
-        can never enter the batch.
+        can never enter the batch. With ``stale_for_model`` only rows whose
+        vector was written by another model are listed (the automatic
+        re-embed); pending rows (no vector) belong to the embedding backfill.
         """
-        statement = (
-            select(ChunkModel)
-            .where(
-                ChunkModel.user_id == self.user_id,
-                ChunkModel.id > after_id,
-            )
-            .order_by(ChunkModel.id)
-            .limit(limit)
-        )
+        conditions: list[ColumnElement[bool]] = [
+            ChunkModel.user_id == self.user_id,
+            ChunkModel.id > after_id,
+        ]
+        if stale_for_model is not None:
+            conditions.extend(stale_embedding_filters(stale_for_model))
+        statement = select(ChunkModel).where(*conditions).order_by(ChunkModel.id).limit(limit)
         return list((await self.session.execute(statement)).scalars().all())
 
     async def update_embedding(
@@ -623,15 +628,27 @@ class ChunkRepository:
         chunk_id: int,
         embedding: list[float],
         model: str,
-    ) -> None:
-        await self.session.execute(
+        *,
+        expected_updated_at: datetime | None = None,
+    ) -> bool:
+        """Store one chunk's vector; ``False`` if the row changed meanwhile.
+
+        With ``expected_updated_at`` the write applies only while the row is
+        still the one that was read (a re-embed computes the vector outside
+        any transaction, and a concurrent context rewrite must win).
+        """
+        conditions: list[ColumnElement[bool]] = [
+            ChunkModel.user_id == self.user_id,
+            ChunkModel.id == chunk_id,
+        ]
+        if expected_updated_at is not None:
+            conditions.append(ChunkModel.updated_at == expected_updated_at)
+        result = await self.session.execute(
             update(ChunkModel)
-            .where(
-                ChunkModel.user_id == self.user_id,
-                ChunkModel.id == chunk_id,
-            )
+            .where(*conditions)
             .values(embedding=embedding, embedding_model=model, updated_at=func.now())
         )
+        return bool(getattr(result, "rowcount", 0))
 
     async def list_pending_embeddings(
         self,
@@ -670,6 +687,29 @@ class ChunkRepository:
             ChunkModel.rebuild_job_id.is_(None),
         )
         return int((await self.session.execute(statement)).scalar_one())
+
+    async def mark_embedding_pending(self, chunk_ids: Sequence[int]) -> None:
+        """Drop a vector the active model could not replace; count the failure.
+
+        The row becomes pending (``embedding IS NULL``), so the embedding
+        backfill retries it up to its failure limit. Its old vector belonged
+        to another model and could not be searched any more.
+        """
+        if not chunk_ids:
+            return
+        await self.session.execute(
+            update(ChunkModel)
+            .where(
+                ChunkModel.user_id == self.user_id,
+                ChunkModel.id.in_(tuple(chunk_ids)),
+            )
+            .values(
+                embedding=None,
+                embedding_model=None,
+                embedding_failures=ChunkModel.embedding_failures + 1,
+                updated_at=func.now(),
+            )
+        )
 
     async def record_embedding_failure(self, chunk_ids: Sequence[int]) -> None:
         """Count one text-specific embedding failure on each given chunk."""
@@ -713,31 +753,43 @@ class ChunkRepository:
         self,
         embedding: Sequence[float],
         *,
+        model: str,
         limit: int,
         include_history: bool = False,
         source_kinds: Sequence[str] | None = None,
+        search: VectorSearchSettings = EXACT_SEARCH,
     ) -> list[VectorCandidate]:
-        """Return the exact top cosine candidates of one owner's vectors.
+        """Return the top dot-product candidates of one owner's ``model`` vectors.
 
         There is no similarity threshold: the top ``limit`` by score are
-        returned, and callers rerank them.
+        returned, and callers rerank them. Only rows written by ``model`` with
+        the query's dimension are scored, so two embedding spaces never meet.
 
-        One statement, on this session (so the owner's RLS context applies)
-        and without an approximate index: every matching row of the owner is
-        scored on its fp16 unit vector against the query prepared the same way
-        (``vector_recall_domain``) and ranked by score, then ``id``. There is
-        no scan cap, so the newest windows are never left out.
+        One statement on this session, so the owner's RLS context applies.
+        ``search`` chooses how:
+
+        - **exact**: every matching row of the owner is scored on its fp16 unit
+          vector and ranked by score, then ``id``. No scan cap.
+        - **hnsw**: the same filters, ordered by the expression the HNSW index
+          is built on, with ``search``'s ``hnsw.*`` settings for this
+          transaction. The planner uses the index only if a valid one matches
+          (otherwise this is an exact scan too). If the scan returns fewer
+          than ``limit`` rows (a narrow filter can exhaust
+          ``hnsw.max_scan_tuples``), the exact statement runs instead, so the
+          pool is never smaller than the exact pool.
         """
         if limit <= 0:
             return []
-        query = prepare_query(embedding)
+        query = prepare_query(embedding, model)
         if query is None:
             return []
-        return await self._vector_results(
-            self._ranked_vector_scores(
-                self._vector_scan_filters(include_history, source_kinds), query, limit
-            )
-        )
+        filters = self._vector_scan_filters(include_history, source_kinds, query)
+        if search.uses_hnsw:
+            await self._apply_hnsw_settings(search)
+            candidates = await self._vector_results(self._hnsw_vector_scores(filters, query, limit))
+            if len(candidates) >= limit:
+                return candidates
+        return await self._vector_results(self._ranked_vector_scores(filters, query, limit))
 
     async def _vector_results(self, statement: Select[int, str, float]) -> list[VectorCandidate]:
         rows = await self.session.execute(statement)
@@ -746,19 +798,44 @@ class ChunkRepository:
             for chunk_id, kind, score in rows.all()
         ]
 
+    async def _apply_hnsw_settings(self, search: VectorSearchSettings) -> None:
+        """``SET LOCAL`` the query-time HNSW settings in one round trip."""
+        settings = search.query_settings()
+        calls = [
+            func.set_config(
+                bindparam(f"name_{index}", name), bindparam(f"value_{index}", value), True
+            )
+            for index, (name, value) in enumerate(settings.items())
+        ]
+        await self.session.execute(select(*calls))
+
     def _vector_scan_filters(
         self,
         include_history: bool,
         source_kinds: Sequence[str] | None,
+        query: VectorQuery,
     ) -> list[ColumnElement[bool]]:
-        """The predicates of one recall scan; the owner filter comes first."""
+        """The predicates of one recall scan; the owner filter comes first.
+
+        The embedding-space predicate is rendered with literal values, exactly
+        as the partial HNSW index states it, so the planner can prove the
+        index covers the query (a bound parameter could not be matched in a
+        generic plan).
+        """
         filters: list[ColumnElement[bool]] = [
             ChunkModel.user_id == self.user_id,
-            ChunkModel.embedding.is_not(None),
             *self._source_filters(source_kinds),
         ]
         filters.extend(_visibility(include_history))
+        filters.extend(embedding_space_filters(query.model, query.dimension))
         return filters
+
+    @staticmethod
+    def _query_vector(query: VectorQuery) -> ColumnElement[str]:
+        """The query vector, parsed once per statement (an InitPlan)."""
+        return select(
+            cast(bindparam("query", query.vector, type_=String), HALFVEC(query.dimension))
+        ).scalar_subquery()
 
     def _ranked_vector_scores(
         self,
@@ -766,33 +843,64 @@ class ChunkRepository:
         query: VectorQuery,
         limit: int,
     ) -> Select[int, str, float]:
-        """Score the chunks matching ``filters`` on ``embedding`` and rank them.
+        """Exact recall: score every row matching ``filters`` and rank them.
 
         The scoring rule of record: the dot product ``-(embedding <#> query)``
         of fp16 unit vectors (equal to their cosine up to fp16 rounding, and
-        cheaper: no norms). Rows of another dimension never score; a zero
-        vector scores 0. Ties keep ``id`` order.
+        cheaper: no norms). A zero vector scores 0. Ties keep ``id`` order.
+        The score is not the HNSW index expression, so this never uses it.
         """
-        vector = select(cast(bindparam("query", query.vector, type_=String), HALFVEC()))
-        score = case(
-            (
-                func.vector_dims(ChunkModel.embedding) == query.dimension,
-                -ChunkModel.embedding.op("<#>", return_type=Float)(vector.scalar_subquery()),
-            ),
-            else_=null(),
-        )
-        # One pass over ``chunk``. MATERIALIZED fences the score: the score
-        # filter below cannot be pushed into the scan, so ``<#>`` runs once per
-        # matching row.
-        scored = (
+        score = -ChunkModel.embedding.op("<#>", return_type=Float)(self._query_vector(query))
+        return (
             select(ChunkModel.id, ChunkModel.source_kind, score.label("score"))
             .where(*filters)
-            .cte("vector_scored")
-            .prefix_with("MATERIALIZED")
-        )
-        return (
-            select(scored.c.id, scored.c.source_kind, scored.c.score)
-            .where(scored.c.score.is_not(None))
-            .order_by(scored.c.score.desc(), scored.c.id)
+            .order_by(score.desc(), ChunkModel.id)
             .limit(limit)
         )
+
+    def _hnsw_vector_scores(
+        self,
+        filters: Sequence[ColumnElement[bool]],
+        query: VectorQuery,
+        limit: int,
+    ) -> Select[int, str, float]:
+        """HNSW recall: order by the index expression, then re-sort strictly.
+
+        ``ORDER BY (embedding::halfvec(N)) <#> query LIMIT n`` is the shape
+        pgvector's index scan serves. A relaxed iterative scan may return rows
+        slightly out of order, so the outer query re-sorts the materialized
+        candidates by distance, then ``id``, as pgvector's README recommends.
+        """
+        distance = cast(ChunkModel.embedding, HALFVEC(query.dimension)).op(
+            "<#>", return_type=Float
+        )(self._query_vector(query))
+        candidates = (
+            select(ChunkModel.id, ChunkModel.source_kind, distance.label("distance"))
+            .where(*filters)
+            .order_by(distance)
+            .limit(limit)
+            .cte("hnsw_candidates")
+            .prefix_with("MATERIALIZED")
+        )
+        return select(
+            candidates.c.id,
+            candidates.c.source_kind,
+            (-candidates.c.distance).label("score"),
+        ).order_by(candidates.c.distance, candidates.c.id)
+
+
+def stale_embedding_filters(model: str) -> list[ColumnElement[bool]]:
+    """Rows holding a vector of another embedding model than ``model``."""
+    return [
+        ChunkModel.embedding.is_not(None),
+        ChunkModel.embedding_model.is_distinct_from(model),
+    ]
+
+
+def embedding_space_filters(model: str, dimension: int) -> list[ColumnElement[bool]]:
+    """Rows of one embedding space, written exactly as the HNSW index predicate."""
+    return [
+        ChunkModel.embedding_model == bindparam(None, model, type_=String, literal_execute=True),
+        func.vector_dims(ChunkModel.embedding)
+        == bindparam(None, int(dimension), type_=Integer, literal_execute=True),
+    ]

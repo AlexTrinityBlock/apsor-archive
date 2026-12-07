@@ -82,10 +82,13 @@ Precedence for embedding, web search, and web fetch is: **active database chain
 → environment → built-in default**. For chat, the account assignment selects an
 endpoint row by id; the provider-scoped environment key can only complete that
 row. The Settings page labels each provider with its source and shows the chain
-order. Changing the embedding model does not rewrite existing vectors;
-`reindex_required` warns you. Run **Re-embed library** (or
-`POST /api/v1/settings/providers/embedding/reindex`) to refresh current chunks.
-Vector search skips chunks whose dimension does not match the current embedder.
+order. Changing the embedding model (in Settings, or by switching the Compose
+embedding service) is noticed by the worker, which re-embeds every chunk written
+by another model on its own; see [Vector search](#vector-search-exact-or-hnsw).
+Until a chunk is re-embedded, vector search skips it, because a vector of
+another model is never compared with the new model's query. **Re-embed library**
+(`POST /api/v1/settings/providers/embedding/reindex`) still re-embeds every
+current chunk at once.
 
 Provider registry API:
 
@@ -1172,6 +1175,48 @@ upper bounds on a top-N cut: retrieval has no similarity or score threshold, eac
 kind is its own pool of `APSOR_SEARCH_CANDIDATE_LIMIT` (256 by default) exact-scan candidates (a kind returns fewer than N only
 when it has fewer chunks), and a search returns up to N results even when nothing is truly
 relevant. An explicit `result_number` from the agent applies to every kind. The pool size is the upper bound of all of them: the settings API reports it as `limits.top_k_max`, and saving a larger value returns `400 invalid_request`. If the pool is made smaller, every bound shrinks with it, and a stored count above the pool simply returns at most the pool.
+
+#### Vector search (exact or HNSW)
+
+Root chooses how the vector lane finds candidates, under **Settings → Search
+index → Vector search**. The settings are one global row in
+`vector_search_config` (every account reads it; only root writes it):
+
+| Method | Path | Operation | Who |
+|---|---|---|---|
+| `GET` | `/api/v1/settings/vector-search` | `getVectorSearchSettings` | root |
+| `PUT` | `/api/v1/settings/vector-search` | `updateVectorSearchSettings` | root |
+| `POST` | `/api/v1/settings/vector-search/reset` | `resetVectorSearchSettings` | root |
+
+| Setting | Default | Range | Effect |
+|---|---|---|---|
+| `mode` | `exact` | `exact`, `hnsw` | `exact` compares the query with every stored vector of the account; `hnsw` uses pgvector's HNSW index |
+| `m` | 16 | 2–100 | links per graph node; changing it rebuilds the index |
+| `ef_construction` | 64 | 4–1000, at least 2 × `m` | candidate list while building; changing it rebuilds the index |
+| `ef_search` | 40 | 1–1000 | `hnsw.ef_search`, candidates kept per search |
+| `iterative_scan` | `relaxed_order` | `off`, `relaxed_order`, `strict_order` | `hnsw.iterative_scan`; keeps scanning until the per-account filter yields the full top-N |
+| `max_scan_tuples` | 20000 | 1–2147483647 | `hnsw.max_scan_tuples`, how far an iterative scan may go |
+| `scan_mem_multiplier` | 1 | 1–1000 | `hnsw.scan_mem_multiplier`, memory for an iterative scan as a multiple of `work_mem` |
+
+The HNSW parameters default to pgvector 0.8's own values, except
+`iterative_scan`, which pgvector leaves `off`. The mode defaults to `exact`.
+The measurement in
+[Chunks and retrieval](chunks-and-retrieval.md#hnsw-accuracy-measured-on-a-real-archive)
+explains both choices: at personal scale HNSW was no faster than the exact
+scan, and without iterative scans a filtered HNSW search came back short for
+half of the searches. Switch to `hnsw` when one account holds far more
+passages. Query settings apply to the next search; `m` and
+`ef_construction` take effect when the worker has rebuilt the index. Whatever
+the settings, an HNSW search that returns fewer candidates than asked for is
+repeated exactly, there is no score threshold, and search uses the exact scan
+until the index is built and valid. A bad value, or `ef_construction` below
+2 × `m`, returns `400 invalid_request`.
+
+The response also carries the worker's status: the active model and
+dimension, how many chunks (and in how many accounts) still hold another
+model's vectors, the managed indexes with their size and validity, and the
+worker state (`idle`, `reembedding`, `building`, `paused`, `disabled`).
+Counts only: no file names or text.
 
 #### Vision prompts
 

@@ -63,9 +63,9 @@ def test_conversion_edge_cases() -> None:
     for bad in ([], [1.0] * (VECTOR_MAX_DIMENSION + 1), [1.0, math.nan], [math.inf, 1.0]):
         with pytest.raises(ValueError):
             to_unit_half(bad)
-        assert prepare_query(bad) is None
-    assert prepare_query([0.0, 0.0]) is None
-    prepared = prepare_query([3.0, 4.0])
+        assert prepare_query(bad, "test") is None
+    assert prepare_query([0.0, 0.0], "test") is None
+    prepared = prepare_query([3.0, 4.0], "test")
     assert prepared is not None
     assert prepared.dimension == 2
     assert prepared.vector == half_literal(to_unit_half([3.0, 4.0]))
@@ -187,7 +187,11 @@ def test_edge_vectors_and_ties_match_the_oracle(
             reference = ReferenceChunkRepository(session, alice.user_id)
             for query in queries:
                 for limit in (1, 50, 200, 231):
-                    options: dict[str, Any] = {"limit": limit, "source_kinds": None}
+                    options: dict[str, Any] = {
+                        "model": "test",
+                        "limit": limit,
+                        "source_kinds": None,
+                    }
                     expected = await reference.vector_candidates(query, **options)
                     actual = await production.vector_candidates(query, **options)
                     assert actual == expected, (limit, query[:2])
@@ -208,7 +212,7 @@ def test_vector_scan_only_sees_the_session_owner(
     alice_ids = set(_insert_vectors(owner_engine, alice.user_id, [shared] * 3, source_base=1))
     bob_ids = set(_insert_vectors(owner_engine, bob.user_id, [shared] * 3, source_base=1))
     database = cast(Database, alice.client.app.state.db)
-    options: dict[str, Any] = {"limit": 10, "source_kinds": None}
+    options: dict[str, Any] = {"model": "test", "limit": 10, "source_kinds": None}
 
     async def scan() -> tuple[set[int], set[int], set[int]]:
         async with database.user_session(alice.user_id, "user") as session:
