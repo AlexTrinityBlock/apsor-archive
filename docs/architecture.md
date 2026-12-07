@@ -390,7 +390,12 @@ same terms.
 Two more changes keep an agent step from stalling the loop. A step loads its
 transcript once and reuses it for the compaction check, the context, and the
 status measure (it used to load the whole conversation three times; entries
-are append-only and nothing is written in between). DeepSeek's official
+are append-only and nothing is written in between). That load reads the
+entries' JSON columns as text: the query runs on the loop, and decoding the
+JSON into transcript entries runs on the CPU pool on plain strings, which
+keeps a long conversation's tens of milliseconds of decoding off the loop
+(the history indexer and the backfill read entries in the worker and are
+unchanged). DeepSeek's official
 token count encodes through the tokenizer's GIL-releasing batch call, one
 64,000-character piece at a time, on a worker thread; the plain call held the
 GIL for about 40 ms per piece. Results, tool results, and the context sent to

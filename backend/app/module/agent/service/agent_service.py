@@ -43,7 +43,7 @@ from app.module.agent.domain.agent_domain import (
     TranscriptEntry,
     full_summary_max_chars,
     full_summary_part_chars,
-    parse_edits,
+    transcript_from_stored_text,
 )
 from app.module.agent.domain.agent_status_domain import (
     REASON_NO_LIBRARIAN,
@@ -252,6 +252,7 @@ from app.module.knowledge.exception.domain_error import (
     AiOutputLimitError,
     AiProviderError,
 )
+from app.shared.cpu_runner import CpuRunner, run_inline
 from app.shared.phase_timer import PhaseTimer
 from app.shared.time import utcnow
 
@@ -394,8 +395,12 @@ class AgentService:
         compaction_timeout_seconds: float = SELF_COMPACTION_TIMEOUT_SECONDS,
         endpoint_label: str = "",
         endpoint_name: str = "",
+        cpu_runner: CpuRunner = run_inline,
     ) -> None:
         self.repository = repository
+        # The process's bounded CPU pool (``state.cpu_runner``): the stored
+        # transcript's JSON is decoded there, off the event loop.
+        self.cpu_runner = cpu_runner
         # The assigned endpoint's display label, named in failure details.
         self.endpoint_label = endpoint_label
         # The primary endpoint row's chain entry name (slot, role, row id,
@@ -1216,14 +1221,17 @@ class AgentService:
         if key is not None and memo is not None and memo[0] == key:
             return list(memo[1])
         with self._step_timer.phase("load"):
+            # Only the query runs on the loop; the JSON text is decoded into
+            # plain entries on the CPU pool.
             rows = await self.repository.load_context_entries(
                 conversation_id,
                 cutoff_entry_id=cutoff_entry_id,
             )
-            transcript = without_stale_compaction_turns(
-                _transcript_from_rows(rows),
-                self._compaction_run_key,
-            )
+            try:
+                decoded = await self.cpu_runner(transcript_from_stored_text, rows)
+            except ValueError as exc:
+                raise AgentInvalidEntryError(str(exc)) from exc
+            transcript = without_stale_compaction_turns(decoded, self._compaction_run_key)
         if key is not None:
             self._transcript_memo = (key, list(transcript))
         return transcript
@@ -4891,27 +4899,6 @@ def _previous_compaction(entries: Sequence[TranscriptEntry]) -> TranscriptEntry 
     """Return the newest compaction among the entries being compacted."""
     compactions = [entry for entry in entries if entry.kind == KIND_COMPACTION]
     return max(compactions, key=lambda entry: entry.id) if compactions else None
-
-
-def _transcript_from_rows(rows: list[AgentEntryModel]) -> list[TranscriptEntry]:
-    transcript: list[TranscriptEntry] = []
-    for row in rows:
-        try:
-            edits = parse_edits(row.edits)
-        except ValueError as exc:
-            raise AgentInvalidEntryError(str(exc)) from exc
-        transcript.append(
-            TranscriptEntry(
-                id=row.id,
-                kind=row.kind,
-                messages=tuple(row.model or []),
-                data=row.data,
-                head_entry_id=row.head_entry_id,
-                edits=edits,
-                by_run_id=row.by_run_id,
-            )
-        )
-    return transcript
 
 
 COMPANION_MEMORY_TOOL = "recall_my_memories"

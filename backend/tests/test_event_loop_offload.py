@@ -12,16 +12,25 @@ import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.engine import Engine
 
 from app.infrastructure.ai import token_counting
 from app.infrastructure.logger.loop_monitor import EventLoopLagMonitor
+from app.module.agent.domain.agent_domain import (
+    StoredEntryText,
+    TranscriptEntry,
+    parse_edits,
+    transcript_from_stored_text,
+)
+from app.module.agent.domain.self_compaction_domain import without_stale_compaction_turns
+from app.module.agent.model.agent_model import AgentEntryModel
 from app.module.agent.repository.agent_repository import AgentRepository
 from app.module.agent.service import agent_service as agent_service_module
 from app.module.agent.test.fake_chat_generator import (
@@ -180,17 +189,46 @@ def test_search_and_tool_results_are_identical_on_the_cpu_pool(
 
 
 def _dumps(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    # Key order is kept: byte-identical means the same order too.
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+async def _legacy_entries(
+    repository: AgentRepository, conversation_id: int, cutoff_entry_id: int | None
+) -> list[TranscriptEntry]:
+    """The transcript as it was loaded before: ORM rows, JSONB decoded by the driver."""
+    async with repository._read() as session:
+        statement = select(AgentEntryModel).where(
+            AgentEntryModel.conversation_id == conversation_id,
+            AgentEntryModel.user_id == repository.user_id,
+        )
+        if cutoff_entry_id is not None:
+            statement = statement.where(AgentEntryModel.id <= cutoff_entry_id)
+        rows = (await session.execute(statement.order_by(AgentEntryModel.id.asc()))).scalars()
+        return [
+            TranscriptEntry(
+                id=row.id,
+                kind=row.kind,
+                messages=tuple(row.model or []),
+                data=row.data,
+                head_entry_id=row.head_entry_id,
+                edits=parse_edits(row.edits),
+                by_run_id=row.by_run_id,
+            )
+            for row in rows
+        ]
 
 
 def test_one_transcript_load_per_step_builds_identical_context(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every step's reused transcript gives what a fresh load gives.
+    """Every step's context equals the one the previous loader gave.
 
     At each step the context and the status measure are built twice at the
-    same moment, from the step's reused transcript and from a fresh load, and
-    the provider request is checked against the reused build.
+    same moment: from the step's reused transcript (JSON text decoded on the
+    CPU pool) and from a fresh load the way it was loaded before (ORM rows,
+    JSONB decoded by the driver on the loop). The decoded entries are compared
+    too, and the provider request is checked against the reused build.
     """
     _seed(client)
     service_class = agent_service_module.AgentService
@@ -199,6 +237,7 @@ def test_one_transcript_load_per_step_builds_identical_context(
     contexts: list[tuple[str, str]] = []
     measures: list[tuple[Any, Any]] = []
     loads = 0
+    entry_checks = 0
     original_load = AgentRepository.load_context_entries
 
     async def counting_load(self: AgentRepository, *args: Any, **kwargs: Any) -> Any:
@@ -206,12 +245,32 @@ def test_one_transcript_load_per_step_builds_identical_context(
         loads += 1
         return await original_load(self, *args, **kwargs)
 
+    async def legacy_load(self: Any, conversation_id: int, cutoff_entry_id: int | None) -> Any:
+        return without_stale_compaction_turns(
+            await _legacy_entries(self.repository, conversation_id, cutoff_entry_id),
+            self._compaction_run_key,
+        )
+
     async def fresh(self: Any, method: Any, *args: Any, **kwargs: Any) -> Any:
         memo, self._transcript_memo = self._transcript_memo, None
+        self._load_transcript = partial(legacy_load, self)
         try:
             return await method(self, *args, **kwargs)
         finally:
+            del self._load_transcript
             self._transcript_memo = memo
+
+    async def check_entries(self: Any, conversation_id: int, cutoff_entry_id: int) -> None:
+        nonlocal entry_checks
+        stored = await original_load(
+            self.repository, conversation_id, cutoff_entry_id=cutoff_entry_id
+        )
+        assert all(isinstance(row, StoredEntryText) for row in stored)
+        decoded = await self.cpu_runner(transcript_from_stored_text, stored)
+        legacy = await _legacy_entries(self.repository, conversation_id, cutoff_entry_id)
+        assert decoded == legacy
+        assert repr(decoded) == repr(legacy)  # dict key order included
+        entry_checks += 1
 
     async def checked_context(self: Any, *args: Any, **kwargs: Any) -> Any:
         before = loads
@@ -219,6 +278,7 @@ def test_one_transcript_load_per_step_builds_identical_context(
         # The compaction check already loaded this step's transcript.
         assert loads == before
         rebuilt = await fresh(self, original_context, *args, **kwargs)
+        await check_entries(self, *args[:2])
         contexts.append((_dumps(asdict(reused)), _dumps(asdict(rebuilt))))
         return reused
 
@@ -253,6 +313,7 @@ def test_one_transcript_load_per_step_builds_identical_context(
 
     assert len(contexts) == 3
     assert len(measures) == 3
+    assert entry_checks == 3
     for reused, rebuilt in contexts:
         assert reused == rebuilt
     for reused_measure, rebuilt_measure in measures:
