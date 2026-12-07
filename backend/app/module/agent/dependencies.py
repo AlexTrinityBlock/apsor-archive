@@ -128,6 +128,7 @@ from app.module.knowledge.dependencies import (
     build_file_service,
     build_memory_service,
     build_search_service,
+    build_shared_file_reader,
     build_summary_service,
     build_text_edit_service,
     build_timeline_service,
@@ -447,6 +448,7 @@ class _ToolServiceScope:
                     session,
                     user_id=self.user_id,
                     role=self.role,
+                    include_shared=True,
                 ),
                 file_service=file_service,
                 memory_service=await build_memory_service(
@@ -507,6 +509,9 @@ class _ToolServiceScope:
                     conversation_id=conversation_id,
                 ),
                 mover=build_file_move_service(file_service, session, user_id=self.user_id),
+                shared_files=build_shared_file_reader(
+                    session, user_id=self.user_id, file_service=file_service
+                ),
             )
             yield services
 

@@ -34,6 +34,7 @@ from app.module.knowledge.schema.memory_schema import (
     SummarySchema,
 )
 from app.module.knowledge.schema.search_schema import SearchResponseSchema
+from app.module.knowledge.schema.share_schema import SharedFileChunksSchema
 from app.module.knowledge.schema.timeline_schema import TimelineResponseSchema
 from app.module.knowledge.schema.trash_schema import (
     TrashBrowseSchema,
@@ -368,6 +369,22 @@ class WebSourceRegistryProtocol(Protocol):
     async def assign(self, pages: Sequence[tuple[str, str | None]]) -> dict[str, int]: ...
 
 
+class SharedFileReaderProtocol(Protocol):
+    """Read a chunk window of a file another account shared with this one.
+
+    ``None`` when no visible share covers the id. Read-only, current version,
+    indexed chunk text only.
+    """
+
+    async def read_shared_chunks(
+        self,
+        file_id: int,
+        *,
+        chunk: int,
+        chunk_range: int,
+    ) -> SharedFileChunksSchema | None: ...
+
+
 @dataclass(frozen=True)
 class AgentToolServices:
     """The live services one tool execution may use."""
@@ -410,6 +427,9 @@ class AgentToolServices:
     file_search_top_k: int | None = None
     memory_search_top_k: int | None = None
     summary_search_top_k: int | None = None
+    # Files other accounts shared with this one, read-only: read_file opens a
+    # shared search hit through it (the shared-with-me service).
+    shared_files: SharedFileReaderProtocol | None = None
 
 
 class ToolServiceScopeProtocol(Protocol):

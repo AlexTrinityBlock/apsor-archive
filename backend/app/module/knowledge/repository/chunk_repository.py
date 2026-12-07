@@ -762,7 +762,7 @@ class ChunkRepository:
         if query is None:
             return []
         return await self._vector_results(
-            self._ranked_vector_scores(
+            ranked_vector_scores(
                 self._vector_scan_filters(include_history, source_kinds), query, limit
             )
         )
@@ -788,39 +788,39 @@ class ChunkRepository:
         filters.extend(_visibility(include_history))
         return filters
 
-    def _ranked_vector_scores(
-        self,
-        filters: Sequence[ColumnElement[bool]],
-        query: VectorQuery,
-        limit: int,
-    ) -> Select[int, str, float]:
-        """Score the chunks matching ``filters`` on ``embedding`` and rank them.
 
-        The scoring rule of record: the dot product ``-(embedding <#> query)``
-        of fp16 unit vectors (equal to their cosine up to fp16 rounding, and
-        cheaper: no norms). Rows of another dimension never score; a zero
-        vector scores 0. Ties keep ``id`` order.
-        """
-        vector = select(cast(bindparam("query", query.vector, type_=String), HALFVEC()))
-        score = case(
-            (
-                func.vector_dims(ChunkModel.embedding) == query.dimension,
-                -ChunkModel.embedding.op("<#>", return_type=Float)(vector.scalar_subquery()),
-            ),
-            else_=null(),
-        )
-        # One pass over ``chunk``. MATERIALIZED fences the score: the score
-        # filter below cannot be pushed into the scan, so ``<#>`` runs once per
-        # matching row.
-        scored = (
-            select(ChunkModel.id, ChunkModel.source_kind, score.label("score"))
-            .where(*filters)
-            .cte("vector_scored")
-            .prefix_with("MATERIALIZED")
-        )
-        return (
-            select(scored.c.id, scored.c.source_kind, scored.c.score)
-            .where(scored.c.score.is_not(None))
-            .order_by(scored.c.score.desc(), scored.c.id)
-            .limit(limit)
-        )
+def ranked_vector_scores(
+    filters: Sequence[ColumnElement[bool]],
+    query: VectorQuery,
+    limit: int,
+) -> Select[int, str, float]:
+    """Score the chunks matching ``filters`` on ``embedding`` and rank them.
+
+    The scoring rule of record: the dot product ``-(embedding <#> query)``
+    of fp16 unit vectors (equal to their cosine up to fp16 rounding, and
+    cheaper: no norms). Rows of another dimension never score; a zero
+    vector scores 0. Ties keep ``id`` order.
+    """
+    vector = select(cast(bindparam("query", query.vector, type_=String), HALFVEC()))
+    score = case(
+        (
+            func.vector_dims(ChunkModel.embedding) == query.dimension,
+            -ChunkModel.embedding.op("<#>", return_type=Float)(vector.scalar_subquery()),
+        ),
+        else_=null(),
+    )
+    # One pass over ``chunk``. MATERIALIZED fences the score: the score
+    # filter below cannot be pushed into the scan, so ``<#>`` runs once per
+    # matching row.
+    scored = (
+        select(ChunkModel.id, ChunkModel.source_kind, score.label("score"))
+        .where(*filters)
+        .cte("vector_scored")
+        .prefix_with("MATERIALIZED")
+    )
+    return (
+        select(scored.c.id, scored.c.source_kind, scored.c.score)
+        .where(scored.c.score.is_not(None))
+        .order_by(scored.c.score.desc(), scored.c.id)
+        .limit(limit)
+    )

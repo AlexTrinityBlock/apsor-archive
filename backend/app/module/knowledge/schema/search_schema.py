@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.module.knowledge.schema.share_schema import SharedSearchOriginSchema
+
 MatchSource = Literal["text", "vector"]
 
 
@@ -26,6 +28,13 @@ class SearchStatsSchema(BaseModel):
 
 
 class FileSearchResultSchema(BaseModel):
+    """One file chunk hit.
+
+    ``shared`` is set only for a chunk of a file another account shared with
+    the caller (read-only); ``raw_file_path`` is then the recipient-visible
+    path ``/<shared name>/<path inside the share>``, never the owner's path.
+    """
+
     model_config = ConfigDict(frozen=True)
 
     file_id: int
@@ -42,6 +51,7 @@ class FileSearchResultSchema(BaseModel):
     # Word) the chunk's text came from; NULL when unknown.
     page_start: int | None = None
     page_end: int | None = None
+    shared: SharedSearchOriginSchema | None = None
 
 
 class MemorySearchResultSchema(BaseModel):

@@ -630,7 +630,7 @@ def test_read_file_image_never_reads_another_account_or_a_shared_file(
     )
     entry = _tool_entry(body)
     assert entry["data"]["status"] == "error"
-    assert entry["data"]["error_code"] == "file_record_not_found_error"
+    assert entry["data"]["error_code"] == "invalid_chunk_window_error"  # shared: text chunks only
     assert "image_ref" not in entry["data"]
     assert "image_url" not in json.dumps(fake.requests[1].messages)
 
@@ -985,7 +985,7 @@ def test_grep_never_reads_another_account_or_a_shared_file(
     assert share.status_code == 201, share.text
     fake, entry = _grep_turn(bob.client, int(created["id"]), "swordfish")
     assert entry["data"]["status"] == "error"
-    assert entry["data"]["error_code"] == "file_record_not_found_error"
+    assert entry["data"]["error_code"] == "invalid_chunk_window_error"  # shared: text chunks only
     tool = _tool_message(fake.requests[1].messages, "call_img")["content"]
     assert "vault code" not in tool
 

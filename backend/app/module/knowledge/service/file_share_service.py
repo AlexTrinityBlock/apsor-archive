@@ -6,8 +6,11 @@ side: list what is shared with the caller, browse inside a shared folder,
 download bytes (one file or a streamed ZIP), and copy a shared item into the
 caller's own archive through ordinary durable ingestion jobs.
 
-Shares never reach retrieval: chunks, embeddings, memories, and chats have no
-share policy, so search and the agent only ever see the caller's own archive.
+Shared files are searchable by their recipient: ``SharedFileSearch``
+(``shared_search_service.py``) recalls their current chunks for Search and the
+agent, and ``SharedWithMeService.read_shared_chunks`` lets the agent's
+``read_file`` open such a hit. Memories, summaries, history, and chats still
+have no share policy.
 """
 
 from app.module.knowledge.domain.path_domain import (
@@ -22,12 +25,14 @@ from app.module.knowledge.domain.share_domain import (
     SHARED_COPY_MAX_FILES,
     AccountRef,
     relative_depth,
+    share_specificity,
     to_owner_path,
     to_relative_path,
 )
 from app.module.knowledge.exception.domain_error import (
     FileContentUnavailableError,
     FileRecordNotFoundError,
+    InvalidChunkWindowError,
     InvalidPathError,
     PathNotFoundError,
     SharedCopyTooLargeError,
@@ -51,10 +56,12 @@ from app.module.knowledge.protocol.file_share_repository_protocol import (
     SharedItemRepositoryProtocol,
 )
 from app.module.knowledge.protocol.folder_repository_protocol import FolderRepositoryProtocol
+from app.module.knowledge.schema.file_schema import ChunkSchema, FileChunksSchema
 from app.module.knowledge.schema.share_schema import (
     ShareAccountSchema,
     SharedCopyResultSchema,
     SharedDirectorySchema,
+    SharedFileChunksSchema,
     SharedFileSchema,
     SharedItemListSchema,
     SharedItemSchema,
@@ -64,6 +71,7 @@ from app.module.knowledge.schema.share_schema import (
 )
 from app.module.knowledge.service.file_service import ALLOWED_EXTENSIONS, FileService
 from app.module.knowledge.service.ingest_job_service import IngestJobService, StagedUpload
+from app.module.knowledge.service.shared_search_service import shared_origin
 from app.module.knowledge.service.zip_stream import ZipEntry
 from app.shared.byte_stream import ByteStream
 
@@ -354,6 +362,72 @@ class SharedWithMeService:
             ],
         )
 
+    async def read_shared_chunks(
+        self,
+        file_id: int,
+        *,
+        chunk: int,
+        chunk_range: int,
+    ) -> SharedFileChunksSchema | None:
+        """Read a chunk window of a file shared with the caller, or ``None``.
+
+        The agent's ``read_file`` falls back to this when ``file_id`` is not
+        the caller's own file, so a shared search hit can be opened. It reads
+        only the indexed chunk text of the current version through the share
+        policies (never the original bytes, other versions, or chunk context),
+        and returns ``None`` when no visible share covers the id.
+        """
+        if chunk < 1:
+            raise InvalidChunkWindowError("chunk must be at least 1.")
+        if chunk_range < 0 or chunk_range > 25:
+            raise InvalidChunkWindowError("chunk_range must be between 0 and 25.")
+        shares = await self.shared_repository.list_received()
+        owners = await self.directory.get_many(sorted({share.user_id for share in shares}))
+        visible = sorted(
+            (share for share in shares if share.user_id in owners),
+            key=lambda share: share_specificity(share.item_kind, share.folder_path, share.id),
+        )
+        for share in visible:
+            file = await self.shared_repository.get_file(share, file_id)
+            if file is not None:
+                break
+        else:
+            return None
+        total, rows = await self.shared_repository.shared_file_window(
+            share, file.id, first=max(1, chunk - chunk_range), last=chunk + chunk_range
+        )
+        if total == 0:
+            raise InvalidChunkWindowError("This file has no chunks.")
+        if chunk > total or not rows:
+            raise InvalidChunkWindowError(f"chunk {chunk} exceeds the file's {total} chunks.")
+        display_path, origin = shared_origin(share, owners[share.user_id], file)
+        return SharedFileChunksSchema(
+            window=FileChunksSchema(
+                file_id=file.id,
+                raw_file_path=display_path,
+                file_name=file.file_name,
+                update_time=file.updated_at,
+                total_chunks=total,
+                chunk_start=rows[0].chunk_index,
+                chunk_end=rows[-1].chunk_index,
+                chunks=[
+                    ChunkSchema(
+                        chunk=row.chunk_index,
+                        content=row.content,
+                        char_count=row.char_count,
+                        token_count=row.token_count,
+                        is_current=True,
+                        page_start=row.page_start,
+                        page_end=row.page_end,
+                        char_start=row.char_start,
+                        char_end=row.char_end,
+                    )
+                    for row in rows
+                ],
+            ),
+            shared=origin,
+        )
+
     async def download_file(self, share_id: int, file_id: int) -> tuple[ByteStream, str, str]:
         share, _owner = await self._share(share_id)
         file = await self._shared_file(share, file_id)
@@ -491,7 +565,7 @@ class SharedWithMeService:
         def remap(owner_path: str) -> str:
             if owner_path == folder.path:
                 return target_root
-            return f"{target_root}{owner_path[len(folder.path):]}"
+            return f"{target_root}{owner_path[len(folder.path) :]}"
 
         created = 0
         for source_folder in sorted(folders, key=lambda item: item.depth):
@@ -506,7 +580,6 @@ class SharedWithMeService:
             job_ids=job_ids,
             skipped_files=len(files) - len(copyable),
         )
-
 
 
 def zip_file_name(name: str) -> str:

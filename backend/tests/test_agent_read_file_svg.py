@@ -740,7 +740,7 @@ def test_another_account_cannot_read_a_drawing_even_when_cached(
     )
     data = _tool_entry(body)["data"]
     assert data["status"] == "error"
-    assert data["error_code"] == "file_record_not_found_error"
+    assert data["error_code"] == "invalid_chunk_window_error"  # shared: text chunks only
     assert "image_url" not in json.dumps(fake.requests[1].messages)
 
 

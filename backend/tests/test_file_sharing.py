@@ -123,7 +123,10 @@ def test_file_share_is_read_only_scoped_and_revocable(
     search = bob.client.get(
         "/api/v1/search", params={"query": "sharing-marker", "result_number": 10}
     )
-    assert search.json()["file_results"] == []
+    # Search finds the shared file (marked shared), never the owner's other file.
+    hits = search.json()["file_results"]
+    assert [hit["file_id"] for hit in hits] == [shared["id"]]
+    assert hits[0]["shared"]["owner"]["username"] == "alice"
 
     # A non-recipient sees nothing and cannot use the share id.
     assert carol.client.get(SHARED).json()["items"] == []
@@ -252,11 +255,12 @@ def test_share_policies_need_the_scope_and_never_allow_writes(
             text("SELECT id FROM file WHERE user_id = :owner"), {"owner": alice.user_id}
         ).scalars().all()
         assert visible == [shared["id"]]
-        # Chunks and memories have no share policy.
-        chunks = connection.execute(
-            text("SELECT count(*) FROM chunk WHERE user_id = :owner"), {"owner": alice.user_id}
-        ).scalar_one()
-        assert chunks == 0
+        # Only the shared file's chunks are readable (shared search).
+        chunk_sources = connection.execute(
+            text("SELECT DISTINCT source_id FROM chunk WHERE user_id = :owner"),
+            {"owner": alice.user_id},
+        ).scalars().all()
+        assert chunk_sources == [shared["id"]]
         changed = connection.execute(
             text("UPDATE file SET file_name = 'x.md' WHERE id = :id"), {"id": shared["id"]}
         ).rowcount

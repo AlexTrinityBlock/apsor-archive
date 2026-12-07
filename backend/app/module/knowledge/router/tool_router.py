@@ -77,8 +77,15 @@ async def search_knowledge_tool(
         )
     ]
     for file_result in result.file_results:
+        shared = file_result.shared
+        shared_attrs = (
+            f'shared="read-only" share_id="{shared.share_id}" '
+            f"owner={_quoteattr(shared.owner.display_name or shared.owner.username)} "
+            if shared is not None
+            else ""
+        )
         lines.append(
-            f'<file_result file_id="{file_result.file_id}" '
+            f'<file_result file_id="{file_result.file_id}" {shared_attrs}'
             f"raw_file_path={_quoteattr(file_result.raw_file_path)} "
             f'update_time="{file_result.update_time.isoformat()}" '
             f'chunk="{file_result.chunk}" score="{file_result.score}" '

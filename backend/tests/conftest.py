@@ -153,8 +153,9 @@ ROOT_ONLY_TABLES: tuple[str, ...] = ("storage_cleanup_run",)
 # ``companion`` is owner-only plus a root read policy for custom companion names.
 COMPANION_ADMIN_READ_TABLES: tuple[str, ...] = ("companion", "companion_preference")
 # Archive tables a share recipient may read, SELECT-only, under the
-# ``app.share_scope = 'recipient'`` marker (``{table}_share_read``).
-SHARE_READ_TABLES: tuple[str, ...] = ("file", "folder")
+# ``app.share_scope = 'recipient'`` marker (``{table}_share_read``). ``chunk``
+# is readable only for the current chunks of shared files (shared search).
+SHARE_READ_TABLES: tuple[str, ...] = ("chunk", "file", "folder")
 # The one shared-read exception besides file shares: the global story memories
 # (``memory.subject = 'story'``, ``user_id IS NULL``) and their chunks
 # are readable by every signed-in account (``{table}_story_read``, SELECT only)
@@ -504,13 +505,46 @@ def _verify_share_policy(entry: Any, table: str) -> None:
     _require(entry["cmd"] == "SELECT", f"{entry['policyname']} must be SELECT")
     _require(set(entry["roles"]) == {APP_ROLE}, f"{entry['policyname']} has the wrong role")
     qual = entry["qual"] or ""
+    # The share predicate is inline (folder) or the one ``file_share_covers``
+    # function (file, chunk), whose body ``_verify_share_function`` checks.
     _require(
         "app.share_scope" in qual
         and "'recipient'" in qual
-        and "recipient_user_id" in qual
-        and "app.user_id" in qual,
+        and (
+            ("recipient_user_id" in qual and "app.user_id" in qual) or "file_share_covers(" in qual
+        ),
         f"{entry['policyname']} must require the recipient share scope",
     )
+
+
+def _verify_share_function(connection: Connection) -> None:
+    """``file_share_covers`` must be an invoker function over the caller's shares."""
+    row = (
+        connection.execute(
+            text(
+                "SELECT prosrc, prosecdef, provolatile FROM pg_proc "
+                "WHERE proname = 'file_share_covers'"
+            )
+        )
+        .mappings()
+        .one_or_none()
+    )
+    _require(row is not None, "file_share_covers is missing")
+    assert row is not None
+    source = row["prosrc"] or ""
+    _require(not row["prosecdef"], "file_share_covers must not be SECURITY DEFINER")
+    _require(row["provolatile"] == "s", "file_share_covers must be STABLE")
+    _require(
+        "recipient_user_id" in source and "app.user_id" in source,
+        "file_share_covers must match only shares addressed to app.user_id",
+    )
+
+
+def _verify_chunk_share_policy(entry: Any) -> None:
+    """Shared search reads only current, non-staged file chunks of shared files."""
+    qual = entry["qual"] or ""
+    for clause in ("'file'", "is_current", "rebuild_job_id IS NULL", "file_share_covers"):
+        _require(clause in qual, f"chunk_share_read must require {clause}")
 
 
 def _verify_policies(connection: Connection) -> None:
@@ -528,6 +562,7 @@ def _verify_policies(connection: Connection) -> None:
     by_table: dict[str, list[Any]] = {}
     for row in rows:
         by_table.setdefault(row["tablename"], []).append(row)
+    _verify_share_function(connection)
 
     for table in PRIVATE_TABLES:
         entries = by_table.get(table, [])
@@ -542,6 +577,8 @@ def _verify_policies(connection: Connection) -> None:
         elif table in SHARE_READ_TABLES:
             extra = {f"{table}_share_read"}
             _verify_share_policy(policies.get(f"{table}_share_read"), table)
+            if table == "chunk":
+                _verify_chunk_share_policy(policies[f"{table}_share_read"])
         elif table in SHARE_RECIPIENT_TABLES:
             extra = {f"{table}_recipient_read"}
             read = policies.get(f"{table}_recipient_read")
@@ -554,7 +591,7 @@ def _verify_policies(connection: Connection) -> None:
                 f"{table}_recipient_read must be scoped to the recipient",
             )
         if table in STORY_TABLES:
-            extra = {f"{table}_story_read", f"{table}_story_root_write"}
+            extra |= {f"{table}_story_read", f"{table}_story_root_write"}
             story_read = policies.get(f"{table}_story_read")
             _require(story_read is not None, f"{table}_story_read is missing")
             assert story_read is not None

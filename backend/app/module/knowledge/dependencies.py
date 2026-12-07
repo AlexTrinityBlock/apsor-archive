@@ -182,6 +182,7 @@ from app.module.knowledge.service.recontextualize_service import (
 )
 from app.module.knowledge.service.related_memory_service import RelatedMemoryService
 from app.module.knowledge.service.search_service import SearchService
+from app.module.knowledge.service.shared_search_service import SharedFileSearch
 from app.module.knowledge.service.stats_service import StatsService
 from app.module.knowledge.service.storage_cleanup_service import (
     OwnerScope,
@@ -825,12 +826,16 @@ def build_search_service(
     *,
     user_id: int,
     role: str | None = None,
+    include_shared: bool = False,
 ) -> SearchService:
     """Compose an owner-scoped hybrid search service.
 
     With ``role``, independent retrieval stages run concurrently on extra
     short-lived ``user_session`` scopes for the same owner and role. Without
-    it, every stage runs serially on ``session``.
+    it, every stage runs serially on ``session``. ``include_shared`` adds the
+    files other accounts shared with this one to the file pool (the Search
+    page, its tool facade, and the agent's ``search_knowledge``); every other
+    caller searches only the caller's own archive.
     """
     settings = cast(Settings, state.settings)
     runtime = cast(AiRuntime, state.ai_runtime)
@@ -856,6 +861,16 @@ def build_search_service(
         candidate_limit=settings.search_candidate_limit,
         quota=AccountQuotaService(cast(Database, state.db), user_id),
         lanes=lanes,
+        shared=(
+            SharedFileSearch(
+                recipient_user_id=user_id,
+                shared_repository=SharedItemRepository(session, user_id),
+                directory=AuthAccountDirectory(session),
+                cache=cast(CacheProtocol, state.cache),
+            )
+            if include_shared
+            else None
+        ),
     )
 
 
@@ -1272,6 +1287,7 @@ def get_search_service(
         session,
         user_id=user.user_id,
         role=user.role,
+        include_shared=True,
     )
 
 
@@ -1626,6 +1642,21 @@ def get_file_share_service(
         file_repository=FileRepository(session, user.user_id),
         folder_repository=FolderRepository(session, user.user_id),
         directory=AuthAccountDirectory(session),
+    )
+
+
+def build_shared_file_reader(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    file_service: FileService,
+) -> SharedWithMeService:
+    """The recipient side without copies: the agent's read of shared search hits."""
+    return SharedWithMeService(
+        user_id=user_id,
+        shared_repository=SharedItemRepository(session, user_id),
+        directory=AuthAccountDirectory(session),
+        file_service=file_service,
     )
 
 

@@ -142,6 +142,11 @@ from app.module.agent.service.self_memory_tools import (
     self_search,
     self_timeline,
 )
+from app.module.agent.service.shared_file_tools import (
+    read_shared_file,
+    shared_result_data,
+    shared_source_attributes,
+)
 from app.module.agent.service.tool_image_service import (
     SvgReadOutcome,
     ToolImageRenderError,
@@ -984,6 +989,7 @@ async def _search_knowledge(
             "chunk": file_result.chunk,
             "updated": file_result.update_time.isoformat(),
             **page_attributes(file_result.page_start, file_result.page_end),
+            **shared_source_attributes(file_result),
         }
         content.append(
             _open("source", source_attrs)
@@ -1069,6 +1075,7 @@ async def _search_knowledge(
                 "viewer_url": _file_viewer_url(item.file_id, item.chunk),
                 "page_start": item.page_start,
                 "page_end": item.page_end,
+                **shared_result_data(item),
             }
             for item in result.file_results
         ],
@@ -1185,7 +1192,14 @@ async def _read_file(
     images: _ImageContext | None = None,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
     """Read or grep one file and, with ``show_user_file``, show its card."""
-    content, data, file = await _read_file_body(args, services, images)
+    try:
+        content, data, file = await _read_file_body(args, services, images)
+    except FileRecordNotFoundError:
+        # Not the caller's own file: a file shared with them may still be read.
+        shared = await read_shared_file(args, services)
+        if shared is None:
+            raise
+        return shared
     if not args.show_user_file:
         return content, data, None
     if "page_status" in data:
