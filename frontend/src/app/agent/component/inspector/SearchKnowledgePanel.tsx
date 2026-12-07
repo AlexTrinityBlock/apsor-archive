@@ -55,7 +55,9 @@ function fileResults(
       detail: path,
       excerpt: excerptOf(record, ["excerpt", "content"]),
       score: numberField(record, "score"),
-      target: targetOf("file", id, chunk, basename(path)),
+      // A file shared with this account is not in its own library, so it gets
+      // no viewer link here; Search opens it in Shared with me.
+      target: record.shared ? null : targetOf("file", id, chunk, basename(path)),
     };
   });
 }

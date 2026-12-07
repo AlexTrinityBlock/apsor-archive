@@ -6312,6 +6312,7 @@
         "type": "object"
       },
       "FileSearchResultSchema": {
+        "description": "One file chunk hit.\n\n``shared`` is set only for a chunk of a file another account shared with\nthe caller (read-only); ``raw_file_path`` is then the recipient-visible\npath ``/<shared name>/<path inside the share>``, never the owner's path.",
         "properties": {
           "chunk": {
             "title": "Chunk",
@@ -6377,6 +6378,16 @@
           "score": {
             "title": "Score",
             "type": "number"
+          },
+          "shared": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SharedSearchOriginSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "update_time": {
             "format": "date-time",
@@ -11591,6 +11602,43 @@
           "files"
         ],
         "title": "SharedListingSchema",
+        "type": "object"
+      },
+      "SharedSearchOriginSchema": {
+        "description": "Where a shared hit comes from: someone else's file, shared read-only.\n\n``path`` is relative to the shared root (``/name.md`` for a shared file),\nthe same path the Shared with me browser uses; the owner's own folders\nabove the shared root are never named.",
+        "properties": {
+          "item_kind": {
+            "enum": [
+              "file",
+              "folder"
+            ],
+            "title": "Item Kind",
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/ShareAccountSchema"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "share_id": {
+            "title": "Share Id",
+            "type": "integer"
+          },
+          "share_name": {
+            "title": "Share Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "share_id",
+          "item_kind",
+          "share_name",
+          "path",
+          "owner"
+        ],
+        "title": "SharedSearchOriginSchema",
         "type": "object"
       },
       "StatsSchema": {

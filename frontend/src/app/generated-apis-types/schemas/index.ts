@@ -411,6 +411,8 @@ export * from './sharedItemSchema';
 export * from './sharedItemSchemaItemKind';
 export * from './sharedListingSchema';
 export * from './sharedListingSchemaItemKind';
+export * from './sharedSearchOriginSchema';
+export * from './sharedSearchOriginSchemaItemKind';
 export * from './shareListSchema';
 export * from './shareSchema';
 export * from './shareSchemaItemKind';
