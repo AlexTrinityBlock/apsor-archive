@@ -1221,7 +1221,7 @@ the candidate pool (`APSOR_SEARCH_CANDIDATE_LIMIT`, 256 by default) returns
 
 The response also carries the worker's status: the active model and
 dimension, how many chunks (and in how many accounts) still hold another
-model's vectors, the managed indexes with their size and validity, and the
+model's or another dimension's vectors, the managed indexes with their size and validity, and the
 worker state (`idle`, `reembedding`, `building`, `paused`, `disabled`).
 Counts only: no file names or text.
 

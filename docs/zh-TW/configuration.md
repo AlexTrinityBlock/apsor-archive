@@ -1020,7 +1020,7 @@ HNSW 參數的預設值都是 pgvector 0.8 自己的預設值，只有 `iterativ
 （`APSOR_SEARCH_CANDIDATE_LIMIT`，預設 256），都會回傳 `400 invalid_request`：
 沒有迭代掃描時 pgvector 最多回傳 `ef_search` 列，每個大型的池都會不足並執行兩次。
 
-回應也附上 worker 的狀態：目前的模型與維度、仍保有其他模型向量的分塊數量
+回應也附上 worker 的狀態：目前的模型與維度、仍保有其他模型或其他維度向量的分塊數量
 （以及分布在幾個帳號）、受管理的索引及其大小與有效性，以及 worker 狀態
 （`idle`、`reembedding`、`building`、`paused`、`disabled`）。只有數量：沒有
 檔名或文字。
