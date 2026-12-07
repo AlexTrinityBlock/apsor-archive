@@ -46,7 +46,7 @@
 
 `backend/app/bootstrap.py` 為兩個程序建立相同的資源（資料庫、快取、進度匯流排、儲存、密鑰加密器、AI 執行階段）。worker 再加上 `BackgroundServices`，也就是那組迴圈。
 
-**單一程序開發模式。** 設定 `APSOR_INGEST_WORKER_ENABLED=true`（預設 `false`）時，API 會在自己的程序內一併執行匯入迴圈、RabbitMQ 消費者、聊天圖片清理、歷史索引器與儲存空間清理 worker（`backend/app/main.py`）。縮圖、嵌入、人生故事、檔案索引重建、視窗重新索引與 chunk 範圍的迴圈只由專用 worker 啟動。兩種模式使用同一個 PostgreSQL 佇列與同一套租約，所以任何一方都能接手另一方留下的佇列。
+**單一程序開發模式。** 設定 `APSOR_INGEST_WORKER_ENABLED=true`（預設 `false`）時，API 會在自己的程序內一併執行匯入迴圈、RabbitMQ 消費者、聊天圖片清理、歷史索引器與儲存空間清理 worker（`backend/app/main.py`）。縮圖、嵌入、人生故事、檔案索引重建、視窗重新索引、chunk 範圍與向量維護的迴圈只由專用 worker 啟動。兩種模式使用同一個 PostgreSQL 佇列與同一套租約，所以任何一方都能接手另一方留下的佇列。
 
 `apsor-archive worker --once` 讓每個迴圈各跑一次（有 drain 的迴圈就排空）然後結束，用於測試與除錯。
 
@@ -142,6 +142,7 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 領取最舊的排隊工作：已
 | 儲存空間清理 | `storage-cleanup` | 有下一個工作就立即接著做；閒置時每 5 秒輪詢 | worker；API 開發模式 |
 | 人生故事 | `companion-life-stories` | 依設定輪詢，至少 5 秒 | 僅 worker |
 | Chunk 範圍補齊 | `chunk-range-backfill` | 每批 20 個連續處理；閒置時 300 秒 | 僅 worker |
+| 向量維護 | `vector-maintenance` | 重新嵌入時連續處理；閒置或暫停時 30 秒 | 僅 worker |
 
 某個週期失敗時會記錄日誌（只含 id 與數量，絕不含內容），迴圈繼續；一個壞項目絕不會讓迴圈停下。
 
@@ -186,6 +187,10 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 領取最舊的排隊工作：已
 ### 4.10 Chunk 範圍補齊
 
 *做什麼。* 較新的 chunk 會記錄 `char_start` / `char_end`，也就是該 chunk 在原始檔中的字元範圍，讓 `read_file` 能顯示逐字摘錄。在範圍欄位出現之前寫入的 chunk（以及由重建或複製重新切出的 chunk）維持 NULL。這個迴圈一次處理一個檔案來補上，不會在請求路徑上重新讀取任何東西。純文字檔的 chunk 會在其儲存的原始檔中定位，所以範圍與新 chunk 一樣精確對應原始檔；其他檔案的 chunk 則放進由它們重組出的文字中。紙簍中的檔案也會補（其原始檔保留到永久刪除為止）。只寫入仍為 NULL 的列，所以是冪等的。*節奏。* 只要還有候選項目，就每批 20 個檔案連續處理，閒置時休眠 300 秒。*游標與略過集合。* 游標存在記憶體中。chunk 無法定位的檔案會加入記憶體中的略過集合，直到程序重啟前不再理會，所以一次掃描一定會結束，壞檔案也不會每個週期被重讀。*RLS。* id 來自維護連線；每個檔案在擁有者的連線內透過 `FileService.backfill_chunk_ranges` 處理。*當機。* 無害：NULL 的範圍就是待辦清單。
+
+### 4.11 向量維護
+
+*做什麼*（`backend/app/module/knowledge/service/vector_maintenance_worker.py`）。讓儲存的向量與 HNSW 索引跟上目前的嵌入模型與 root 的向量搜尋設定。每個週期都會重新整理供應商快照，所以設定頁的變更或改用另一個 Compose 嵌入服務（blink 256、a8m 384 或外部 API）不需重新啟動就會被察覺。**重新嵌入。** `embedding_model` 與目前模型不同、或向量維度不同的 chunk 都是過時的；迴圈透過 `EmbeddingReindexer` 重新嵌入它們，這與 root 的 **重新嵌入檔案庫** 是同一條批次路徑：每批 64 個 chunk，每個帳號每週期最多 8 批，讓每個帳號都有進度；批次在擁有者的工作階段中讀取，呼叫供應商時不持有任何工作階段，而每列只有在 `updated_at` 未變時才寫入（期間被編輯的 chunk 保留較新的狀態）。供應商拒絕的文字（HTTP 400、413、422）或回傳格式錯誤向量的文字會逐一重試；仍被拒絕的 chunk 變成待處理（NULL 嵌入，`embedding_failures` 加一），交給嵌入補齊，所以單一壞文字永遠不會卡住整個流程。向量維度與嵌入器回報的不同代表模型設定錯誤：迴圈會暫停，而不是無止境地重新嵌入。**索引。** 沒有過時列且模式為 `hnsw` 時，它在 autocommit 連線上以 `CREATE INDEX CONCURRENTLY` 為目前模型與維度建立 pgvector 的 HNSW 索引（`maintenance_work_mem = 512MB`，不使用平行建置程序，因為 Docker 預設 64 MB 的 `/dev/shm` 放不下平行建置的共享記憶體），並以 PostgreSQL advisory lock 保護，兩個 worker 永遠不會同時建置。接著刪除其他所有受管理的索引（舊模型的、舊 `m` / `ef_construction` 的，或在 `exact` 模式下全部）。模型變更會立刻刪除舊索引，並在重新嵌入完成後建立新索引。*期間的搜尋。* 召回只為目前模型的列評分，因為舊模型的查詢向量已無法產生；重新嵌入期間，搜尋涵蓋已重新嵌入的列，並隨迴圈推進而擴大。規劃器在索引有效之前會忽略它，所以建置完成前搜尋以精確掃描執行，永遠不必等待。*失敗處理。* 供應商失敗會開啟嵌入補齊的斷路器（30 秒起倍增至 30 分鐘）並暫停迴圈；模型變更會立刻關閉它。建置失敗會刪除無效索引，並在相同的退避後重試；建置途中被終止的 worker 會留下無效索引，下一個週期會刪除並重建。*狀態。* 迴圈將其狀態（`idle`、`reembedding`、`building`、`paused`、`disabled`）、最後的錯誤代碼與最後一次建置時間發佈到 Valkey（24 小時 TTL）；`GET /api/v1/settings/vector-search`（root）再從 PostgreSQL 加上過時與目前 chunk 的數量以及索引清單。*RLS。* 擁有者 ID 與數量來自維護工作階段；每次 chunk 讀寫都在擁有者的工作階段中（無擁有者的故事 chunk 在 root 系統工作階段中）。DDL 不碰觸任何列內容。*當機。* 無害：過時的列就是重新嵌入的待辦清單，系統目錄就是索引的待辦清單。`apsor-archive worker --once` 會把它處理完。
 
 ## 5. 明確的維護指令
 

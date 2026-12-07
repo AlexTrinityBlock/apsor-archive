@@ -85,13 +85,24 @@ class SharedFileSearch:
             parts.append(f"{owner_id}:{version}:{owner.username}:{owner.display_name or ''}")
         return "|".join(parts)
 
-    async def recall(self, embedding: Sequence[float], *, limit: int) -> SharedRecall:
-        """The exact top ``limit`` shared file chunks by dot product, hydrated."""
+    async def recall(
+        self,
+        embedding: Sequence[float],
+        *,
+        model: str,
+        limit: int,
+    ) -> SharedRecall:
+        """The exact top ``limit`` shared file chunks by dot product, hydrated.
+
+        Only chunks embedded by ``model`` at the query's dimension score, as
+        in the caller's own recall; an owner's chunk of another model is left
+        out rather than compared across spaces.
+        """
         shares = await self._visible_shares()
         if not shares:
             return SharedRecall([], {})
         candidates = await self.shared_repository.shared_file_vector_candidates(
-            shares, embedding, limit=limit
+            shares, embedding, model=model, limit=limit
         )
         if not candidates:
             return SharedRecall([], {})

@@ -130,6 +130,7 @@ class AgentMemoryPoolService:
             return []
         hits = await self.search_repository.vector_hits(
             embedding,
+            model=self.embedder.model_name,
             limit=max(POOL_RECALL_LIMIT, limit),
             min_similarity=-1.0,
         )
@@ -214,6 +215,7 @@ class AgentMemoryPoolService:
             return []
         hits = await self.search_repository.vector_hits(
             embedding,
+            model=self.embedder.model_name,
             limit=limit + len(exclude),
             min_similarity=min_similarity,
         )

@@ -32,6 +32,12 @@ class SharedFileSearchProtocol(Protocol):
 
     async def cache_fingerprint(self) -> str: ...
 
-    async def recall(self, embedding: Sequence[float], *, limit: int) -> SharedRecall: ...
+    async def recall(
+        self,
+        embedding: Sequence[float],
+        *,
+        model: str,
+        limit: int,
+    ) -> SharedRecall: ...
 
     async def hits(self, chunks: Sequence[SharedFileChunk]) -> dict[int, SharedHit]: ...

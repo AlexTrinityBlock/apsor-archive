@@ -21,3 +21,4 @@ export * from './tools/tools';
 export * from './trash/trash';
 export * from './tree/tree';
 export * from './users/users';
+export * from './vector-search/vector-search';

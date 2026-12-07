@@ -13994,6 +13994,341 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VectorIndexStatusSchema": {
+        "description": "One managed HNSW index (catalog facts only).",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "valid",
+          "size_bytes"
+        ],
+        "title": "VectorIndexStatusSchema",
+        "type": "object"
+      },
+      "VectorSearchSettingsReadSchema": {
+        "description": "The effective settings, their defaults, and the live status.",
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/VectorSearchSettingsValuesSchema"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/VectorSearchSettingsValuesSchema"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VectorSearchStatusSchema"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "config",
+          "defaults",
+          "updated_at",
+          "status"
+        ],
+        "title": "VectorSearchSettingsReadSchema",
+        "type": "object"
+      },
+      "VectorSearchSettingsUpdateSchema": {
+        "additionalProperties": false,
+        "description": "Replace every vector search setting.",
+        "properties": {
+          "ef_construction": {
+            "maximum": 1000.0,
+            "minimum": 4.0,
+            "title": "Ef Construction",
+            "type": "integer"
+          },
+          "ef_search": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Ef Search",
+            "type": "integer"
+          },
+          "iterative_scan": {
+            "enum": [
+              "off",
+              "relaxed_order",
+              "strict_order"
+            ],
+            "title": "Iterative Scan",
+            "type": "string"
+          },
+          "m": {
+            "maximum": 100.0,
+            "minimum": 2.0,
+            "title": "M",
+            "type": "integer"
+          },
+          "max_scan_tuples": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Max Scan Tuples",
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "exact",
+              "hnsw"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "scan_mem_multiplier": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Scan Mem Multiplier",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mode",
+          "m",
+          "ef_construction",
+          "ef_search",
+          "iterative_scan",
+          "max_scan_tuples",
+          "scan_mem_multiplier"
+        ],
+        "title": "VectorSearchSettingsUpdateSchema",
+        "type": "object"
+      },
+      "VectorSearchSettingsValuesSchema": {
+        "additionalProperties": false,
+        "description": "The vector search mode and pgvector's HNSW parameters.\n\n``m`` and ``ef_construction`` shape the index (a change rebuilds it in the\nworker); ``ef_search``, ``iterative_scan``, ``max_scan_tuples``, and\n``scan_mem_multiplier`` apply to the next search.",
+        "properties": {
+          "ef_construction": {
+            "maximum": 1000.0,
+            "minimum": 4.0,
+            "title": "Ef Construction",
+            "type": "integer"
+          },
+          "ef_search": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Ef Search",
+            "type": "integer"
+          },
+          "iterative_scan": {
+            "enum": [
+              "off",
+              "relaxed_order",
+              "strict_order"
+            ],
+            "title": "Iterative Scan",
+            "type": "string"
+          },
+          "m": {
+            "maximum": 100.0,
+            "minimum": 2.0,
+            "title": "M",
+            "type": "integer"
+          },
+          "max_scan_tuples": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Max Scan Tuples",
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "exact",
+              "hnsw"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "scan_mem_multiplier": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Scan Mem Multiplier",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mode",
+          "m",
+          "ef_construction",
+          "ef_search",
+          "iterative_scan",
+          "max_scan_tuples",
+          "scan_mem_multiplier"
+        ],
+        "title": "VectorSearchSettingsValuesSchema",
+        "type": "object"
+      },
+      "VectorSearchStatusSchema": {
+        "description": "Re-embed progress and HNSW index state; counts only, never content.",
+        "properties": {
+          "build_retry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Retry At"
+          },
+          "current_model_chunks": {
+            "title": "Current Model Chunks",
+            "type": "integer"
+          },
+          "dimension": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimension"
+          },
+          "index_ready": {
+            "title": "Index Ready",
+            "type": "boolean"
+          },
+          "indexes": {
+            "items": {
+              "$ref": "#/components/schemas/VectorIndexStatusSchema"
+            },
+            "title": "Indexes",
+            "type": "array"
+          },
+          "last_build_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Build Seconds"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "resume_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume At"
+          },
+          "stale_accounts": {
+            "title": "Stale Accounts",
+            "type": "integer"
+          },
+          "stale_chunks": {
+            "title": "Stale Chunks",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "wanted_index": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wanted Index"
+          },
+          "worker_state": {
+            "enum": [
+              "disabled",
+              "idle",
+              "reembedding",
+              "building",
+              "paused",
+              "unknown"
+            ],
+            "title": "Worker State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "dimension",
+          "stale_chunks",
+          "stale_accounts",
+          "current_model_chunks",
+          "wanted_index",
+          "index_ready",
+          "indexes",
+          "worker_state",
+          "last_error_code",
+          "resume_at",
+          "build_retry_at",
+          "last_build_seconds",
+          "updated_at"
+        ],
+        "title": "VectorSearchStatusSchema",
+        "type": "object"
+      },
       "VisionPromptSettingsReadSchema": {
         "description": "Current prompts, built-in defaults, fingerprints, and save warnings.",
         "properties": {
@@ -23659,6 +23994,90 @@
         "summary": "Test Provider",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/vector-search": {
+      "get": {
+        "description": "Return the settings, their defaults, and the re-embed and index status.",
+        "operationId": "getVectorSearchSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VectorSearchSettingsReadSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Vector Search Settings",
+        "tags": [
+          "vector-search"
+        ]
+      },
+      "put": {
+        "description": "Replace the settings; the next search uses them, the worker rebuilds the index.",
+        "operationId": "updateVectorSearchSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VectorSearchSettingsUpdateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VectorSearchSettingsReadSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Vector Search Settings",
+        "tags": [
+          "vector-search"
+        ]
+      }
+    },
+    "/api/v1/settings/vector-search/reset": {
+      "post": {
+        "description": "Restore the default settings.",
+        "operationId": "resetVectorSearchSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VectorSearchSettingsReadSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Reset Vector Search Settings",
+        "tags": [
+          "vector-search"
         ]
       }
     },

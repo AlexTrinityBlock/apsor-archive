@@ -600,3 +600,35 @@ def test_shared_read_of_an_old_or_basketed_id_is_not_found(
         assert response.status_code == 404, response.text
         assert response.json()["error"] == "file_not_found"
         assert "heron" not in response.text
+
+
+def test_shared_chunks_of_another_embedding_space_are_left_out(
+    user_client_factory: Callable[..., UserClient],
+    owner_engine: Engine,
+) -> None:
+    alice = user_client_factory("alice")
+    bob = user_client_factory("bob")
+    same = create_text(alice.client, "/Private/Notes/same.md", f"{MARKER} same space")
+    other_model = create_text(alice.client, "/Private/Notes/model.md", f"{MARKER} old model")
+    other_dim = create_text(alice.client, "/Private/Notes/dim.md", f"{MARKER} old dimension")
+    _share(alice, bob, folder_path="/Private/Notes")
+    with owner_engine.begin() as connection:
+        # A re-embed still in progress: one file keeps another model's vectors,
+        # another a vector of another dimension under the active model's name.
+        connection.execute(
+            text(
+                "UPDATE chunk SET embedding_model = 'retired-model' "
+                "WHERE source_kind = 'file' AND source_id = :id"
+            ),
+            {"id": other_model["id"]},
+        )
+        connection.execute(
+            text(
+                "UPDATE chunk SET embedding = '[0.6, 0.8]'::halfvec "
+                "WHERE source_kind = 'file' AND source_id = :id"
+            ),
+            {"id": other_dim["id"]},
+        )
+
+    body = _search(bob)
+    assert _file_ids(body) == {same["id"]}

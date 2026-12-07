@@ -49,7 +49,7 @@
 | 7 | 代理对话 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`agent_chat_attachment`、`agent_web_source`、`saved_question` |
 | 8 | 代理工具与集成 | `mcp_server`、`mcp_server_tool`、`mcp_lan_host` |
 | 9 | 伙伴与图书馆员 | 19 张 `companion*` 数据表 |
-| 10 | 供应商与全局设置 | `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config`、`web_fetch_provider_config`、`provider_error_notice`、`agent_config`、`ingest_config`、`file_index_config`、`system_prompt_section` |
+| 10 | 供应商与全局设置 | `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config`、`web_fetch_provider_config`、`provider_error_notice`、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section` |
 
 整体概况，以一张图表示：
 
@@ -77,7 +77,7 @@
 |------|--------|--------|--------|
 | **私有，仅所有者** | 大多数档案馆、记忆、任务、代理、MCP 与伙伴数据表 | 所属账号 | 所属账号 |
 | **身份认证** | `app_user`、`user_session` | 不受 RLS 管辖（见下文） | 认证服务与 root 的账号管理 |
-| **全局设置** | 供应商数据表、`agent_config`、`ingest_config`、`file_index_config`、`system_prompt_section`、`provider_error_notice`、`mcp_lan_host`，以及伙伴世界数据表 | 每个已登录的请求 | 仅 root |
+| **全局设置** | 供应商数据表、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section`、`provider_error_notice`、`mcp_lan_host`，以及伙伴世界数据表 | 每个已登录的请求 | 仅 root |
 | **仅限 root** | `storage_cleanup_run` | 仅 root | 仅 root |
 | **管理员代管的私有数据** | `companion_account_policy`、`companion_user_config`、`companion_admin_story_override` | 所属账号（只读） | root，须在伙伴管理范围内 |
 | **审计** | `companion_admin_access_log` | root，须在伙伴管理范围内 | 仅限由 root 在伙伴管理范围内追加写入 |
@@ -253,9 +253,9 @@ agent_entry（对话历史）---+     无所有者数据行（user_id NULL）= �
   - `page_start` 与 `page_end`：从 1 起算的页码范围（PDF 页、幻灯片或 DOCX 页），或两者皆为 NULL。
   - `embedding`（pgvector `halfvec`，未指定维度，因为更换供应商可能留下多种大小的数据行；它是唯一的向量列，存放经 L2 归一化的嵌入，并由 `UnitHalfVector` 列类型在每次写入时舍入为 fp16，每维度约 2 字节）、`embedding_model`、`embedding_failures`（仅计单个片段的失败；低于重试上限而 embedding 为 NULL 的仍视为待处理）。
   - `is_current`（旧版本的片段为非当前）、`rebuild_job_id`（仅在文件索引重建暂存此数据行期间设置）。
-- **不变式：** 在当前的数据行中，`(user_id, source_kind, source_id, chunk_index)` 唯一；`context` 只能出现在文件片段；`(source_kind = 'story_memory') = (user_id IS NULL)`；重建暂存的数据行必须是非当前的文件片段。刻意不使用近似（ANN）向量索引；召回是精确的。
+- **不变式：** 在当前的数据行中，`(user_id, source_kind, source_id, chunk_index)` 唯一；`context` 只能出现在文件片段；`(source_kind = 'story_memory') = (user_id IS NULL)`；重建暂存的数据行必须是非当前的文件片段。向量读取只比较当前 `embedding_model` 及其维度的数据行。
 - **关联：** `rebuild_job_id`（连同 `user_id`）指向 `file_index_rebuild_job`（`CASCADE`）。
-- **索引：** `ix_chunk_user_current_kind_cover` 用于统计所有者当前的 chunk 数量。此前的 `chunk_ngram` 倒排数据表（BM25 词频）已由迁移 `f3a8c1e6b2d9` 删除；其降级会重建一张空表。
+- **索引：** `ix_chunk_user_current_kind_cover` 用于统计所有者当前的 chunk 数量。此前的 `chunk_ngram` 倒排数据表（BM25 词频）已由迁移 `f3a8c1e6b2d9` 删除；其降级会重建一张空表。在 `hnsw` 模式下，worker 维护一个部分表达式 HNSW 索引 `ix_chunk_embedding_hnsw_<维度>_<哈希>`，建在 `(embedding::halfvec(N)) halfvec_ip_ops` 上，条件为 `WHERE embedding_model = '<model>' AND vector_dims(embedding) = N`；名称哈希了模型、维度、`m` 与 `ef_construction`。它只由 worker 建立和删除，从不由迁移建立（`bff9e9e9f736` 的降级会删除现存的这类索引）。
 
 ---
 
@@ -627,7 +627,8 @@ root 为每个账号代管（账号仅能读取）：
 chat_provider_config <--4 个槽位-- app_user        （账号只指名端点）
 embedding_provider_config, web_search_provider_config, web_fetch_provider_config
           各自是有序的链；priority 0 为主要，1.. 为备份
-agent_config, ingest_config, file_index_config, system_prompt_section：设置
+agent_config, ingest_config, file_index_config, vector_search_config,
+system_prompt_section：设置
 provider_error_notice：运维中断记录
 ```
 
@@ -658,6 +659,10 @@ provider_error_notice：运维中断记录
 ### `file_index_config`
 
 - **用途：** 决定搜索对每个种类返回多少结果的单例（`id = 1`）：`file_search_top_k`、`memory_search_top_k` 与 `summary_search_top_k`（1 至候选池大小，默认各 16）；检查约束只要求值至少为 1，上限（候选池，`search_candidate_limit`，默认 256）由 API 强制执行。分块形状不存储在这里：每一种文本都切成相同的 256 字符窗口。
+
+### `vector_search_config`
+
+- **用途：** 决定向量通道如何召回的单例（`id = 1`）：`mode`（`exact` 或 `hnsw`）、HNSW 构建参数 `m` 与 `ef_construction`，以及查询设置 `ef_search`、`iterative_scan`、`max_scan_tuples` 与 `scan_mem_multiplier`。检查约束保持 pgvector 的范围与 `ef_construction >= 2 * m`。每个已登录的请求和 worker 都会读取；只有 root 能写入。
 
 ### `system_prompt_section`
 

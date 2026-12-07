@@ -1,6 +1,7 @@
 """Retrieval over the agent's memory pool: its own memories and its story memories.
 
-One SQL statement: cosine recall over the pool's memory windows, which also
+One SQL statement: exact cosine recall over the pool's memory windows of the
+active embedding model, which also
 returns each window's text and number so the service can rerank the
 candidates with in-memory BM25. The pool predicate is
 applied in the statement, before the ordering and the limit:
@@ -38,6 +39,7 @@ _VECTOR_SQL = text(
         FROM chunk c
         JOIN memory m ON m.id = c.source_id
         WHERE c.embedding IS NOT NULL
+          AND c.embedding_model = :model
           AND vector_dims(c.embedding) = :dimension
           AND
     c.is_current
@@ -85,16 +87,18 @@ class AgentMemorySearchRepository:
         self,
         embedding: list[float],
         *,
+        model: str,
         limit: int,
         min_similarity: float,
     ) -> list[PoolHit]:
-        query = prepare_query(embedding)
+        query = prepare_query(embedding, model)
         if query is None or limit <= 0:
             return []
         rows = await self.session.execute(
             _VECTOR_SQL,
             {
                 "query": query.vector,
+                "model": query.model,
                 "dimension": query.dimension,
                 "user_id": self.user_id,
                 "companion": self.life_story_companion,

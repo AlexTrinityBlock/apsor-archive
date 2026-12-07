@@ -36,6 +36,7 @@ from app.module.knowledge.domain.candidate_bm25_domain import (
     fuse_vector_and_text,
 )
 from app.module.knowledge.domain.contextual_retrieval_domain import compose_contextual_text
+from app.module.knowledge.domain.vector_search_domain import EXACT_SEARCH, VectorSearchSettings
 from app.module.knowledge.exception.domain_error import EmbeddingProviderError, InvalidQueryError
 from app.module.knowledge.model.chunk_model import (
     SOURCE_FILE,
@@ -63,6 +64,7 @@ from app.module.knowledge.protocol.shared_search_protocol import (
     SharedRecall,
 )
 from app.module.knowledge.protocol.summary_repository_protocol import SummaryRepositoryProtocol
+from app.module.knowledge.protocol.vector_index_protocol import VectorSearchConfigProtocol
 from app.module.knowledge.schema.search_schema import (
     FileSearchResultSchema,
     HistorySearchResultSchema,
@@ -169,6 +171,7 @@ class SearchService:
         cache: CacheProtocol,
         cache_ttl_seconds: int,
         candidate_limit: int,
+        vector_search: VectorSearchConfigProtocol | None = None,
         quota: EmbeddingQuotaProtocol | None = None,
         lanes: ChunkLanesProtocol | None = None,
         shared: SharedFileSearchProtocol | None = None,
@@ -182,11 +185,18 @@ class SearchService:
         self.cache = cache
         self.cache_ttl_seconds = cache_ttl_seconds
         self.candidate_limit = candidate_limit
+        self.vector_search = vector_search
         self.quota = quota
         self.lanes = lanes
         # Files other accounts shared with this one; ``None`` searches only
         # the caller's own archive (every caller but Search and the agent).
         self.shared = shared
+
+    async def _vector_search_settings(self) -> VectorSearchSettings:
+        """The global exact/HNSW choice, read once per search."""
+        if self.vector_search is None:
+            return EXACT_SEARCH
+        return await self.vector_search.get_settings()
 
     async def _query_embedding(self, query: str) -> list[float] | None:
         """Embed one query once for both the archive and history lanes.
@@ -225,6 +235,7 @@ class SearchService:
         include_history: bool,
         source_kinds: Sequence[str],
         rrf_k: float,
+        search: VectorSearchSettings,
     ) -> _Ranked:
         """Cosine recall of ``limit`` chunks, then BM25 over those chunks only.
 
@@ -237,26 +248,30 @@ class SearchService:
             limit=limit,
             include_history=include_history,
             source_kinds=source_kinds,
+            search=search,
         )
         return self._rerank(candidates, chunks, terms, rrf_k=rrf_k)
 
-    @staticmethod
     async def _recall(
+        self,
         repository: ChunkRepositoryProtocol,
         embedding: list[float] | None,
         *,
         limit: int,
         include_history: bool,
         source_kinds: Sequence[str],
+        search: VectorSearchSettings,
     ) -> tuple[list[VectorCandidate], dict[int, RecalledChunk]]:
-        """The exact top ``limit`` own chunks by dot product, hydrated."""
+        """The top ``limit`` own chunks by dot product (exact or HNSW), hydrated."""
         if embedding is None:
             return [], {}
         candidates: list[VectorCandidate] = await repository.vector_candidates(
             embedding,
+            model=self.embedder.model_name,
             limit=limit,
             include_history=include_history,
             source_kinds=source_kinds,
+            search=search,
         )
         if not candidates:
             return [], {}
@@ -297,6 +312,7 @@ class SearchService:
         repository: ChunkRepositoryProtocol,
         embedding: list[float] | None,
         terms: list[str],
+        search: VectorSearchSettings,
     ) -> tuple[list[HistorySearchResultSchema], int]:
         """Recall the pool of history windows, BM25-score them in memory, rank them.
 
@@ -311,6 +327,7 @@ class SearchService:
             include_history=False,
             source_kinds=HISTORY_SOURCE_KINDS,
             rrf_k=HISTORY_RRF_K,
+            search=search,
         )
         results: list[HistorySearchResultSchema] = []
         for chunk_id in ranked.ordered_ids():
@@ -349,6 +366,7 @@ class SearchService:
         *,
         include_history: bool,
         include_shared: bool,
+        search: VectorSearchSettings,
     ) -> tuple[_Ranked, list[HistorySearchResultSchema], int, int]:
         """Embed once, then run one pool per archive kind and the history pool.
 
@@ -369,6 +387,7 @@ class SearchService:
                 limit=self.candidate_limit,
                 include_history=include_history,
                 source_kinds=(kind,),
+                search=search,
             )
 
         async def count_then_shared() -> tuple[int, SharedRecall]:
@@ -376,20 +395,22 @@ class SearchService:
             scanned = await self.chunk_repository.count_current()
             if self.shared is None or embedding is None or not include_shared:
                 return scanned, SharedRecall([], {})
-            return scanned, await self.shared.recall(embedding, limit=self.candidate_limit)
+            return scanned, await self.shared.recall(
+                embedding, model=self.embedder.model_name, limit=self.candidate_limit
+            )
 
         recalled: list[tuple[list[VectorCandidate], dict[int, RecalledChunk]]]
         if lanes is None:
             recalled = [await recall(self.chunk_repository, kind) for kind in POOL_KINDS]
             history, history_candidates = await self._history_hits(
-                self.chunk_repository, embedding, terms
+                self.chunk_repository, embedding, terms, search
             )
             scanned, shared = await count_then_shared()
         else:
             *pool_lanes, history_lane = lanes
             results = await _gather_or_fail(
                 *(recall(lane, kind) for lane, kind in zip(pool_lanes, POOL_KINDS, strict=True)),
-                self._history_hits(history_lane, embedding, terms),
+                self._history_hits(history_lane, embedding, terms, search),
                 count_then_shared(),
             )
             recalled = cast(
@@ -413,9 +434,11 @@ class SearchService:
     ) -> tuple[list[VectorCandidate], dict[int, RecalledChunk]]:
         """One file pool: the top ``candidate_limit`` of own and shared candidates.
 
-        Both lists are exact top-``candidate_limit`` recalls by the same dot
-        product, so the top of their union equals one scan over every file
-        chunk the caller may see. Chunk ids are global, so nothing collides.
+        Both lists are top-``candidate_limit`` recalls by the same dot product
+        in the same embedding space, so with exact search the top of their
+        union equals one scan over every file chunk the caller may see (in
+        HNSW mode the own part is approximate; the shared part is always
+        exact). Chunk ids are global, so nothing collides.
         """
         merged = sorted(
             [*candidates, *shared.candidates],
@@ -466,6 +489,7 @@ class SearchService:
         if not terms:
             raise InvalidQueryError("query contains no searchable terms.")
 
+        search = await self._vector_search_settings()
         version = await self.cache.get_version(user_version_scope(self.user_id))
         # The shared part of the key: visible share ids, each sharing owner's
         # index version and name. A revoked share or any owner change is a new
@@ -490,6 +514,7 @@ class SearchService:
             f"summaries={summary_limit}",
             f"history={history_limit}",
             f"shared={shared_fingerprint}",
+            f"vector={search.cache_token()}",
         )
         cached = await self.cache.get_json(key)
         if isinstance(cached, dict):
@@ -514,6 +539,7 @@ class SearchService:
                 terms,
                 include_history=include_history,
                 include_shared=include_shared,
+                search=search,
             )
 
         grouped: dict[str, list[tuple[RecalledChunk, float, set[str]]]] = defaultdict(list)

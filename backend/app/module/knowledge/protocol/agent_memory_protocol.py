@@ -24,6 +24,7 @@ class AgentMemorySearchRepositoryProtocol(Protocol):
         self,
         embedding: list[float],
         *,
+        model: str,
         limit: int,
         min_similarity: float,
     ) -> list[PoolHit]: ...

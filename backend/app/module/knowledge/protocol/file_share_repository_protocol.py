@@ -106,6 +106,7 @@ class SharedItemRepositoryProtocol(Protocol):
         shares: Sequence[FileShareModel],
         embedding: Sequence[float],
         *,
+        model: str,
         limit: int,
     ) -> list[VectorCandidate]: ...
 

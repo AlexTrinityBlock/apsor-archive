@@ -411,14 +411,24 @@ no key: each token (CJK bigram, Latin word, Latin trigram) is hashed with BLAKE2
 into one of 384 buckets, one digest bit gives the sign, and the vector is
 L2-normalized. It is lexical, not semantic (`car` and `automobile` are different
 tokens), so it is only a weak default and **not recommended**; with `none`, or
-whenever no query vector can be made, search returns nothing. After changing the
-model, run **Re-embed library** in Settings
-(`POST /api/v1/settings/providers/embedding/reindex`); until then rows of the old
-dimension are not scored, so they are not searchable.
+whenever no query vector can be made, search returns nothing.
+
+**Changing the model.** Every vector read compares only rows written by the
+active model, at its dimension, so two models never meet in one similarity,
+not even when they share a dimension (the hashing embedder and a8m are both
+384). When the model changes, in Settings or by switching the Compose
+embedding service, the worker's vector maintenance loop re-embeds every chunk
+whose `embedding_model` differs, account by account, and then rebuilds the
+HNSW index if it is in use (see
+[Background work](background-work.md#411-vector-maintenance)). Search keeps
+working during the run: a query vector of the old model can no longer be made,
+so recall covers the chunks already re-embedded and grows as the run advances.
+**Re-embed library** (`POST /api/v1/settings/providers/embedding/reindex`) still
+re-embeds every current chunk at once, through the same batch code.
 
 **Storage.** `chunk.embedding` is a pgvector `halfvec` without a fixed
-dimension, so rows of different dimensions can coexist during a model change;
-recall filters by `vector_dims`. It holds an **fp16 unit vector**: whatever the
+dimension, so rows of different models and dimensions can coexist during a
+model change; recall filters by `embedding_model` and `vector_dims`. It holds an **fp16 unit vector**: whatever the
 provider returns (float32 or float64 JSON, any scale, normalized or not), the
 backend divides by the largest magnitude, then by the L2 norm, and rounds each
 component to fp16 once (`to_unit_half` in
@@ -524,7 +534,7 @@ flowchart LR
 3. **Query vector.** The query is embedded once, for both lanes. If there is no
    vector (no embedder, a spent embedding allowance, or a provider failure),
    search returns nothing; there is no keyword-only fallback.
-4. **Vector recall.** An exact scan by dot product (equal to cosine on unit vectors) takes, for each source kind (file,
+4. **Vector recall.** A dot-product search (equal to cosine on unit vectors; an exact scan by default, or pgvector's HNSW index) takes, for each source kind (file,
    memory, summary) separately, the top `search_candidate_limit` (default 256)
    current chunks of the owner. Every kind is its own pool, so one kind cannot
    crowd another out. There is no similarity floor and no score threshold
@@ -538,10 +548,13 @@ flowchart LR
    scope (see [Security](security.md)), takes the top `search_candidate_limit`
    current chunks of the files an active share covers: the shared file itself
    or the files in a shared folder subtree, current versions only and never
-   one in the owner's paper basket. The file pool then keeps the top
-   `search_candidate_limit` of the own and shared candidates together by the
-   same dot product, which is exactly the top of one scan over every file
-   chunk the account may see. There is no separate pool, slot, or quota for
+   one in the owner's paper basket. Like the own recall it scores only
+   vectors of the active embedding model at its dimension, so a sharing
+   owner's chunk still waiting for a re-embed is left out, never compared
+   across models; this scan is always exact, in HNSW mode too. The file pool
+   then keeps the top `search_candidate_limit` of the own and shared
+   candidates together by the same dot product, which (with exact search) is
+   exactly the top of one scan over every file chunk the account may see. There is no separate pool, slot, or quota for
    shared files: BM25, RRF, and the file count rank them like the account's
    own. A shared chunk is read as text only: its contextual-retrieval
    `context` never leaves the database for the recipient, so BM25 scores its
@@ -588,30 +601,147 @@ flowchart LR
    `vector_candidates` (the candidates recalled) and `text_candidates` (the
    candidates with a positive BM25 score).
 
-### Vector recall without an approximate index
+### Vector recall: exact scan or HNSW
 
-At personal scale the archive does an **exact** scan instead of building an
-approximate index (HNSW or IVFFlat). Approximate indexes are fast on huge
-collections but can miss a true neighbour and change results between runs;
-for a family archive, exactness is worth more than the speed.
+Root chooses the mode in **Settings → Search index → Vector search**
+(`vector_search_config`, see
+[Configuration](configuration.md#vector-search-exact-or-hnsw)). Both modes are
+one SQL statement (`ChunkRepository.vector_candidates`,
+`backend/app/module/knowledge/repository/chunk_repository.py`) over the same
+rows: the owner's current chunks of the pool's kinds, written by the active
+model at its dimension. Both score `-(embedding <#> query)`, the pgvector dot
+product on the fp16 unit vectors, which equals the cosine up to fp16 rounding
+(about 1e-3). No minimum similarity is applied, and ties keep `id` order.
 
-Everything happens in one SQL statement
-(`ChunkRepository.vector_candidates`,
-`backend/app/module/knowledge/repository/chunk_repository.py`):
+**Exact** (the default) scores every matching row and keeps the top 256. There
+is no scan cap, so the newest windows are always considered.
 
-1. Scan every matching row of the owner. There is no scan cap, so the newest
-   windows are always considered.
-2. Score each as `-(embedding <#> query)`, the pgvector dot product, on the fp16
-   unit vectors, skipping rows of another dimension. Because every stored and
-   query vector is an L2-unit vector, the dot product equals the cosine up to fp16
-   rounding (about 1e-3) and skips computing norms (about 45% faster on a full
-   exact scan, with an identical top-256 set). A zero vector scores 0 rather than
-   NaN; there are none in practice. No minimum similarity is applied.
-3. Rank by score, then by `id`.
+**HNSW** uses pgvector's own HNSW index; nothing approximate is written by hand.
+The worker keeps one partial expression index for the active embedding space:
 
-This is an exact scan of the stored fp16 vectors; there is no shortlist and no
-second pass. At a much larger corpus an approximate index or hosted vector store
-would trade exactness for speed; the embedder boundary would stay the same.
+```sql
+CREATE INDEX CONCURRENTLY ix_chunk_embedding_hnsw_<dimension>_<hash> ON chunk
+  USING hnsw ((embedding::halfvec(<dimension>)) halfvec_ip_ops)
+  WITH (m = <m>, ef_construction = <ef_construction>)
+  WHERE embedding_model = '<model>' AND vector_dims(embedding) = <dimension>;
+```
+
+`chunk.embedding` has no fixed dimension, so the index is built on a cast to
+the active dimension, and the predicate keeps every other model out of it. The
+search repeats exactly that expression and predicate (the model and dimension
+are rendered as literals so the planner can match the partial index even in a
+prepared statement), orders by distance, and takes the top 256 in a
+materialized subquery before sorting by score and `id`. Each statement first
+sets `hnsw.ef_search`, `hnsw.iterative_scan`, `hnsw.max_scan_tuples`, and
+`hnsw.scan_mem_multiplier` for its own transaction. The planner still decides:
+for a small account or pool it scans exactly, and while the index is being
+built or is invalid it cannot use it, so search runs exactly and never waits.
+
+**Filtering and the full top-N.** An HNSW scan walks a graph of every account's
+rows of that model, and the per-account filter (`user_id`, the kind, current
+rows; RLS on top) is applied to what the walk returns. With iterative scans off,
+pgvector returns at most `ef_search` rows before filtering, so a filtered pool
+can come back short or empty. With `iterative_scan = relaxed_order` (the
+default here) pgvector keeps walking until the filter yields the asked-for
+rows, up to `max_scan_tuples` visited rows or the memory of
+`scan_mem_multiplier`; `relaxed_order` may return rows slightly out of order,
+which the outer sort corrects. If the HNSW statement still returns fewer rows
+than asked for, the exact statement runs instead, so the pool is never cut
+short. The fallback has a cost: a pool with fewer than 256 rows in total (a
+small account, or a rarely used kind) always comes back short, so in `hnsw`
+mode it runs both statements. Such a pool is small, so the exact repeat is
+cheap, and the planner usually scans it exactly in the first place. The remaining risk is approximation, not truncation: a true neighbour the
+graph walk never reaches is replaced by the next closest row. That is the
+trade-off the measurement below quantifies.
+
+### HNSW accuracy, measured on a real archive
+
+**Method.** A copy of a real archive (22,047 embedded chunks from blink, 256
+dimensions, plus 2,511 story chunks) was restored into a throwaway PostgreSQL
+17 with pgvector 0.8. One account holds most of it (14,842 history, 1,214 file,
+122 memory, and 124 agent-memory windows); three small accounts hold the rest.
+328 chunks were drawn at random, stratified by account and kind, and each one's
+own stored vector was the query, with that chunk excluded. Every query ran all
+four pools (file, memory, summary, history; 916 non-empty pool queries) as
+`apsor_app` under RLS with the production filters, once with an exact scan and
+once through the partial HNSW index, both keeping 256 candidates. Recall@k is
+the share of the exact top k that HNSW also returned in its top k. For the
+end-to-end effect, a random 20 to 40 character slice of the query chunk's text
+was the keyword query, the backend's own BM25 and RRF (k = 60) ran over each
+candidate set, and the two top-16 lists were compared. Latency is the warm
+median and 95th percentile of one search (the four pool statements, summed).
+Builds used `CREATE INDEX CONCURRENTLY` with `maintenance_work_mem = 512MB` and
+no parallel workers; `max_scan_tuples` and `scan_mem_multiplier` stayed at
+pgvector's defaults. The queries were stored chunk vectors, which sit close to
+other passages of the archive; a typed question lands in emptier regions of the
+space, so recall for real queries may be somewhat lower than measured here.
+
+**Build.** m 16 / ef_construction 64: 10.1 s, 16 MB. m 24 / ef_construction
+128: 21.0 s, 18 MB.
+
+**Exact scan latency.** One search: median 24.6 ms, p95 55.0 ms. Per pool
+(median): file 2.6 ms, memory 0.8 ms, summary 0.4 ms, history 20.3 ms.
+
+| m / ef_construction | ef_search | iterative scan | recall@10 | recall@40 | recall@256 | pools short | top-16 set differs | top-16 overlap | search ms (median / p95) |
+|---|---|---|---|---|---|---|---|---|---|
+| 16 / 64 | 40 | off | 0.787 | 0.664 | 0.506 | 52.4% | 51.1% | 67.9% | 5.7 / 23.9 |
+| 16 / 64 | 200 | off | 0.931 | 0.852 | 0.621 | 52.4% | 43.8% | 82.6% | 10.7 / 34.0 |
+| 16 / 64 | 400 | off | 0.968 | 0.911 | 0.738 | 40.3% | 33.3% | 88.5% | 13.1 / 42.6 |
+| 16 / 64 | 40 | relaxed_order | 0.995 | 0.994 | 0.993 | 0% | 9.8% | 99.3% | 32.5 / 110 |
+| 16 / 64 | 64 | relaxed_order | 0.996 | 0.995 | 0.993 | 0% | 8.7% | 99.4% | 39.0 / 116 |
+| 16 / 64 | 100 | relaxed_order | 0.997 | 0.995 | 0.994 | 0% | 8.8% | 99.4% | 33.9 / 93 |
+| 16 / 64 | 200 | relaxed_order | 0.998 | 0.996 | 0.995 | 0% | 6.7% | 99.5% | 34.3 / 105 |
+| 16 / 64 | 400 | relaxed_order | 0.998 | 0.998 | 0.996 | 0% | 5.2% | 99.6% | 33.9 / 110 |
+| 16 / 64 | 40 | strict_order | 0.970 | 0.970 | 0.974 | 0% | 24.3% | 97.2% | 36.6 / 132 |
+| 16 / 64 | 400 | strict_order | 0.992 | 0.992 | 0.989 | 0% | 12.2% | 99.0% | 36.2 / 93 |
+| 24 / 128 | 40 | off | 0.790 | 0.665 | 0.506 | 52.4% | 51.2% | 68.0% | 6.2 / 33.8 |
+| 24 / 128 | 40 | relaxed_order | 0.999 | 0.998 | 0.997 | 0% | 4.9% | 99.6% | 39.9 / 173 |
+| 24 / 128 | 100 | relaxed_order | 0.999 | 0.999 | 0.998 | 0% | 4.1% | 99.7% | 37.9 / 106 |
+| 24 / 128 | 200 | relaxed_order | 0.999 | 0.999 | 0.998 | 0% | 3.4% | 99.8% | 39.8 / 90 |
+| 24 / 128 | 400 | relaxed_order | 1.000 | 0.999 | 0.998 | 0% | 2.3% | 99.8% | 43.2 / 116 |
+| 24 / 128 | 40 | strict_order | 0.986 | 0.987 | 0.989 | 0% | 15.2% | 98.5% | 37.0 / 109 |
+| 24 / 128 | 400 | strict_order | 0.997 | 0.997 | 0.996 | 0% | 6.0% | 99.5% | 41.4 / 107 |
+
+"Pools short" counts pool queries where HNSW returned fewer candidates than
+the exact scan (production would then rerun them exactly). "Top-16 set
+differs" counts pool queries whose final top 16 after BM25 and RRF holds a
+different set of passages; "overlap" is the average share they still have in
+common. The order of the top 16 differs more often than its set (22.5% at
+16 / 64, `ef_search` 40, `relaxed_order`).
+
+Per pool at 16 / 64, `ef_search` 40, `relaxed_order`: file recall@10 0.995 and
+6.4% of top-16 sets differ, with a median of 21.4 ms against 2.6 ms exact;
+history recall@10 0.992 and 21.0% differ, with 7.0 ms against 20.3 ms exact;
+memory and the small accounts' pools were planned as exact scans, so they never
+differed. EXPLAIN confirmed that the large pools used the partial index, and
+that with iterative scans off the large account's file pool could return no row
+at all: every one of the 40 graph candidates belonged to another account or
+kind.
+
+**What it means.**
+
+- **How much accuracy HNSW costs.** With the recommended HNSW settings
+  (16 / 64, `ef_search` 40, `relaxed_order`), about 0.5 to 0.7% of the 256
+  candidates differ from the exact scan, and the final top 16 of a pool changes
+  membership in about 10% of searches, about one result in 130 on average. The
+  history pool, with its many near-identical conversation windows, accounts
+  for most of the change.
+- **Iterative scans are required.** With them off, half of the filtered pools
+  came back short, which would be a hidden cap; `strict_order` is less accurate
+  and no faster than `relaxed_order`. The default is therefore `relaxed_order`,
+  the one departure from pgvector's defaults among the HNSW settings.
+- **`ef_search` and the build.** Raising `ef_search` from 40 to 400 moves
+  recall@256 only from 0.993 to 0.996. m 24 / ef_construction 128 halves the
+  top-16 changes (4.9% against 9.8%) for twice the build time and 2 MB more,
+  with no faster search; it is a reasonable choice for an owner who prefers
+  accuracy, but the pgvector defaults stay the defaults.
+- **Exact is the default mode.** At this size HNSW is not faster: it wins on
+  the 14,842-row history pool (7.0 ms against 20.3 ms) but loses on a pool
+  that is a small, filtered slice of the index (21.4 ms against 2.6 ms),
+  because the walk visits many rows of other accounts and kinds. The four pools
+  run concurrently, so the slowest pool sets the wait, and that is about 20 ms
+  either way. Exact search is as fast and never differs. Switch to `hnsw` when
+  one account holds several times more passages, and re-measure then.
 
 The four recalls (file, memory, summary, and history; `SEARCH_LANES = 4`) run
 concurrently, each on its own short-lived session that carries the same owner
@@ -625,7 +755,7 @@ session.
 Conversation history does not compete with archive passages. For the same query:
 
 1. Vector recall takes the top `search_candidate_limit` history
-   windows (the same pool size as every other kind, 256 by default) (same exact scan, restricted to `source_kind = 'history'`).
+   windows (the same pool size as every other kind, 256 by default) (same vector search, restricted to `source_kind = 'history'`).
 2. BM25 scores those windows in memory, with statistics taken from the
    recalled windows.
 3. RRF fuses the two orders (constant 60) and keeps the top

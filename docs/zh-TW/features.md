@@ -120,7 +120,7 @@ Apsor Archive 不是筆記清單。它是一個檢索介面，專為少量而刻
 
 | 工具 | 端點 | 傳回內容 |
 |---|---|---|
-| `search_knowledge` | `GET /api/v1/search?query=&result_number=2` | 依典藏來源種類分別取結果：精確內積前 256 個候選、對其在記憶體中計算 BM25，再以 RRF 融合；另加最佳的 16 個過去對話視窗 |
+| `search_knowledge` | `GET /api/v1/search?query=&result_number=2` | 依典藏來源種類分別取結果：內積前 256 個候選（預設為精確掃描，或 pgvector HNSW）、對其在記憶體中計算 BM25，再以 RRF 融合；另加最佳的 16 個過去對話視窗 |
 | `read_file` | `GET /api/v1/files/{file_id}/chunks/{chunk}?chunk_range=1` | 從 1 開始算起的分塊視窗 |
 | `read_timeline` | `GET /api/v1/timeline?year=&month=&day=&day_range=1` | 預設稀疏：每種事件種類最多五個取樣事件、密度與略過數量；`complete=true` 傳回整個視窗 |
 | `read_path` | `GET /api/v1/paths?path=/history&path_depth=1&fuzzy_search=` | 目錄與檔案，或模糊路徑比對 |

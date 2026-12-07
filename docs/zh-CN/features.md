@@ -121,7 +121,7 @@ Apsor Archive 不是一份笔记列表。它是一个为少量、有针对性的
 
 | 工具 | 端点 | 返回内容 |
 |---|---|---|
-| `search_knowledge` | `GET /api/v1/search?query=&result_number=2` | 每种档案来源类型的结果：精确内积前 256 个候选、对其在内存中计算 BM25，再使用 RRF 融合；另加最佳的 16 个过去对话窗口 |
+| `search_knowledge` | `GET /api/v1/search?query=&result_number=2` | 每种档案来源类型的结果：内积前 256 个候选（默认为精确扫描，或 pgvector HNSW）、对其在内存中计算 BM25，再使用 RRF 融合；另加最佳的 16 个过去对话窗口 |
 | `read_file` | `GET /api/v1/files/{file_id}/chunks/{chunk}?chunk_range=1` | 一个从 1 开始的分块窗口 |
 | `read_timeline` | `GET /api/v1/timeline?year=&month=&day=&day_range=1` | 默认稀疏：每种类型最多五个采样事件、密度以及跳过计数；`complete=true` 返回整个窗口 |
 | `read_path` | `GET /api/v1/paths?path=/history&path_depth=1&fuzzy_search=` | 目录和文件，或模糊路径匹配 |

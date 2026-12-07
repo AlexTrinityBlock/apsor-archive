@@ -37,6 +37,7 @@ from app.module.knowledge.exception.domain_error import (
     InvalidStorageCleanupError,
     InvalidTimelineRangeError,
     InvalidTrashRequestError,
+    InvalidVectorSearchConfigError,
     InvalidVisionPromptError,
     KnowledgeError,
     LifeStoryReadOnlyError,
@@ -119,6 +120,7 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(TooManyChunksError, 422, "too_many_chunks")
     ExceptionRegistry.register(InvalidQueryError, 422, "invalid_query")
     ExceptionRegistry.register(SearchTopKAbovePoolError, 400, "invalid_request")
+    ExceptionRegistry.register(InvalidVectorSearchConfigError, 400, "invalid_request")
     ExceptionRegistry.register(InvalidChunkWindowError, 422, "invalid_chunk_window")
     ExceptionRegistry.register(OffsetChunkConflictError, 422, "offset_chunk_conflict")
     ExceptionRegistry.register(InvalidTimelineRangeError, 422, "invalid_timeline_range")

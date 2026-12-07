@@ -99,7 +99,7 @@ See [Storage](./storage.md), [Background work](./background-work.md), and
 | Layer | Choice |
 |---|---|
 | API | Python 3.13, FastAPI, SQLAlchemy 2 async, Alembic, psycopg 3 |
-| Storage | PostgreSQL 17 with pgvector (fp16 `halfvec` embeddings, no approximate index) and `pg_trgm` for path fuzzy search; original bytes in RustFS (default), Cloudflare R2, any S3-compatible bucket, or local disk |
+| Storage | PostgreSQL 17 with pgvector (fp16 `halfvec` embeddings, an HNSW index or exact scan chosen by root) and `pg_trgm` for path fuzzy search; original bytes in RustFS (default), Cloudflare R2, any S3-compatible bucket, or local disk |
 | Cache | Valkey / Redis-compatible, with a memory fallback |
 | Queue hint | RabbitMQ (`apsor.ingest`), optional |
 | Retrieval | Exact pgvector dot-product recall (a local embedding model or an OpenAI-compatible embedding API), in-memory BM25 over CJK bigrams and Latin words, RRF |
@@ -207,8 +207,8 @@ and model output are never translated.
 ## Retrieval in brief
 
 Search is vector first and finds passages in three steps. The query is embedded
-once, and an exact dot-product scan inside PostgreSQL (pgvector, no approximate
-index) recalls, for each source kind, the 256 closest current passages. **BM25** keyword scoring (BM25
+once, and a dot-product search inside PostgreSQL (an exact scan by default,
+or pgvector's HNSW index) recalls, for each source kind, the 256 closest current passages. **BM25** keyword scoring (BM25
 ranks passages by how well their words match the query) is then computed in
 memory over only those passages of each kind, on CJK bigrams and Latin words; no keyword
 index is stored in the database. Finally, **reciprocal rank fusion** (RRF)
@@ -288,9 +288,10 @@ Until the API is configured, search returns nothing and uploads wait to be
 embedded. A provider chosen in Settings always takes precedence over Compose
 defaults. See [Configuration](./configuration.md#choose-an-embedding-model).
 
-After changing the embedding model, open Settings and run **Re-embed library**
-(or call `POST /api/v1/settings/providers/embedding/reindex`) so existing chunks
-get vectors in the new dimension. Until then those chunks are not searchable.
+After the embedding model changes, the worker re-embeds existing chunks on its
+own and then rebuilds the vector index; search keeps working meanwhile, over the
+chunks already re-embedded. See
+[Background work](./background-work.md#411-vector-maintenance).
 
 ### What is a signed hashing embedder?
 

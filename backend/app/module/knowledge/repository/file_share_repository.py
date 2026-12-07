@@ -30,7 +30,10 @@ from app.module.knowledge.model.file_share_model import (
 from app.module.knowledge.model.folder_model import FolderModel
 from app.module.knowledge.protocol.chunk_repository_protocol import VectorCandidate
 from app.module.knowledge.protocol.file_share_repository_protocol import SharedFileChunk
-from app.module.knowledge.repository.chunk_repository import ranked_vector_scores
+from app.module.knowledge.repository.chunk_repository import (
+    embedding_space_filters,
+    ranked_vector_scores,
+)
 
 # The chunk columns a recipient may receive: text and position only. Never the
 # owner's contextual-retrieval ``context`` and never the vector itself.
@@ -340,21 +343,29 @@ class SharedItemRepository:
         shares: Sequence[FileShareModel],
         embedding: Sequence[float],
         *,
+        model: str,
         limit: int,
     ) -> list[VectorCandidate]:
         """The exact top ``limit`` shared file chunks by the same dot product.
 
-        The scoring statement is the owner's own (``ranked_vector_scores``),
-        only the predicate differs, so a shared chunk and an own chunk of
-        the same text score the same. No threshold: the top ``limit`` return.
+        The scoring statement is the owner's exact one (``ranked_vector_scores``)
+        over the same embedding space (``embedding_space_filters``: the active
+        model at the query's dimension); only the share predicate differs, so
+        a shared chunk and an own chunk of the same text score the same. A
+        sharing owner's chunk of another model or dimension is left out. No
+        threshold: the top ``limit`` return. Always exact, never HNSW.
         """
         if not shares or limit <= 0:
             return []
-        query = prepare_query(embedding)
+        query = prepare_query(embedding, model)
         if query is None:
             return []
         statement = ranked_vector_scores(
-            [ChunkModel.embedding.is_not(None), *self._shared_chunk_filters(shares)],
+            [
+                ChunkModel.embedding.is_not(None),
+                *embedding_space_filters(query.model, query.dimension),
+                *self._shared_chunk_filters(shares),
+            ],
             query,
             limit,
         )

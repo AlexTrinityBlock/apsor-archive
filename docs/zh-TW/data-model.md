@@ -49,7 +49,7 @@
 | 7 | 代理人對話 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`agent_chat_attachment`、`agent_web_source`、`saved_question` |
 | 8 | 代理人工具與整合 | `mcp_server`、`mcp_server_tool`、`mcp_lan_host` |
 | 9 | 夥伴與圖書館員 | 19 張 `companion*` 資料表 |
-| 10 | 供應商與全域設定 | `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config`、`web_fetch_provider_config`、`provider_error_notice`、`agent_config`、`ingest_config`、`file_index_config`、`system_prompt_section` |
+| 10 | 供應商與全域設定 | `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config`、`web_fetch_provider_config`、`provider_error_notice`、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section` |
 
 整體概況，以一張圖表示：
 
@@ -77,7 +77,7 @@
 |------|--------|--------|--------|
 | **私有，僅擁有者** | 大多數檔案庫、記憶、工作、代理人、MCP 與夥伴資料表 | 擁有的帳號 | 擁有的帳號 |
 | **身分驗證** | `app_user`、`user_session` | 不受 RLS 管轄（見下文） | 驗證服務與 root 的帳號管理 |
-| **全域設定** | 供應商資料表、`agent_config`、`ingest_config`、`file_index_config`、`system_prompt_section`、`provider_error_notice`、`mcp_lan_host`，以及夥伴世界資料表 | 每個已登入的請求 | 僅 root |
+| **全域設定** | 供應商資料表、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section`、`provider_error_notice`、`mcp_lan_host`，以及夥伴世界資料表 | 每個已登入的請求 | 僅 root |
 | **僅限 root** | `storage_cleanup_run` | 僅 root | 僅 root |
 | **管理員代管的私有資料** | `companion_account_policy`、`companion_user_config`、`companion_admin_story_override` | 擁有的帳號（唯讀） | root，須在夥伴管理範圍內 |
 | **稽核** | `companion_admin_access_log` | root，須在夥伴管理範圍內 | 僅限由 root 在夥伴管理範圍內附加寫入 |
@@ -253,9 +253,9 @@ agent_entry（對話歷史）---+     無擁有者資料列（user_id NULL）= �
   - `page_start` 與 `page_end`：從 1 起算的頁碼範圍（PDF 頁、投影片或 DOCX 頁），或兩者皆為 NULL。
   - `embedding`（pgvector `halfvec`，未指定維度，因為更換供應商可能留下多種大小的資料列；它是唯一的向量欄位，存放經 L2 正規化的嵌入，並由 `UnitHalfVector` 欄位型別在每次寫入時捨入為 fp16，每維度約 2 位元組）、`embedding_model`、`embedding_failures`（僅計單一片段的失敗；低於重試上限而 embedding 為 NULL 的仍視為待處理）。
   - `is_current`（舊版本的片段為非目前）、`rebuild_job_id`（僅在檔案索引重建暫存此資料列期間設定）。
-- **不變式：** 在目前的資料列中，`(user_id, source_kind, source_id, chunk_index)` 唯一；`context` 只能出現在檔案片段；`(source_kind = 'story_memory') = (user_id IS NULL)`；重建暫存的資料列必須是非目前的檔案片段。刻意不使用近似（ANN）向量索引；召回是精確的。
+- **不變式：** 在目前的資料列中，`(user_id, source_kind, source_id, chunk_index)` 唯一；`context` 只能出現在檔案片段；`(source_kind = 'story_memory') = (user_id IS NULL)`；重建暫存的資料列必須是非目前的檔案片段。向量讀取只比較目前 `embedding_model` 及其維度的資料列。
 - **連結：** `rebuild_job_id`（連同 `user_id`）指向 `file_index_rebuild_job`（`CASCADE`）。
-- **索引：** `ix_chunk_user_current_kind_cover` 用於計算擁有者目前的 chunk 數量。先前的 `chunk_ngram` 倒排資料表（BM25 詞頻）已由遷移 `f3a8c1e6b2d9` 移除；其降級會重建一張空表。
+- **索引：** `ix_chunk_user_current_kind_cover` 用於計算擁有者目前的 chunk 數量。先前的 `chunk_ngram` 倒排資料表（BM25 詞頻）已由遷移 `f3a8c1e6b2d9` 移除；其降級會重建一張空表。在 `hnsw` 模式下，worker 維護一個部分運算式 HNSW 索引 `ix_chunk_embedding_hnsw_<維度>_<雜湊>`，建在 `(embedding::halfvec(N)) halfvec_ip_ops` 上，條件為 `WHERE embedding_model = '<model>' AND vector_dims(embedding) = N`；名稱雜湊了模型、維度、`m` 與 `ef_construction`。它只由 worker 建立與刪除，從不由遷移建立（`bff9e9e9f736` 的降級會刪除現存的這類索引）。
 
 ---
 
@@ -627,7 +627,8 @@ root 為每個帳號代管（帳號僅能讀取）：
 chat_provider_config <--4 個欄位-- app_user        （帳號只指名端點）
 embedding_provider_config, web_search_provider_config, web_fetch_provider_config
           各自是有序的鏈；priority 0 為主要，1.. 為備援
-agent_config, ingest_config, file_index_config, system_prompt_section：設定
+agent_config, ingest_config, file_index_config, vector_search_config,
+system_prompt_section：設定
 provider_error_notice：營運中斷紀錄
 ```
 
@@ -658,6 +659,10 @@ provider_error_notice：營運中斷紀錄
 ### `file_index_config`
 
 - **用途：** 決定搜尋回傳各種類多少筆結果的單例（`id = 1`）：`file_search_top_k`、`memory_search_top_k` 與 `summary_search_top_k`（各為 1 至候選池大小，預設 16）；檢查約束只要求值至少為 1，上限（候選池，`search_candidate_limit`，預設 256）由 API 強制執行。分塊形狀不儲存在這裡：每段文字都切成相同的 256 字元視窗。
+
+### `vector_search_config`
+
+- **用途：** 決定向量通道如何召回的單例（`id = 1`）：`mode`（`exact` 或 `hnsw`）、HNSW 建置參數 `m` 與 `ef_construction`，以及查詢設定 `ef_search`、`iterative_scan`、`max_scan_tuples` 與 `scan_mem_multiplier`。檢查約束保持 pgvector 的範圍與 `ef_construction >= 2 * m`。每個已登入的請求與 worker 都會讀取；只有 root 能寫入。
 
 ### `system_prompt_section`
 
