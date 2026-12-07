@@ -207,6 +207,8 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 **結果：SVG。** 對 `.svg` 使用 `read_image: true` 會回傳相同的逐字文字，並附上由沙箱子行程中的 `resvg` 渲染的圖（長邊最多 1,568 px，白底），及一個 `<render_note>`。該說明會指出是否渲染成功（`ok`），或 `parse_error`（含 XML 行與列）、`render_error`、`timeout`、`too_large_input`（來源超過 2 MiB）、`busy`（唯一的渲染器名額被佔用超過 15 秒）；被略過的內容（外部資源）、文字元素（以內建字型渲染）、不支援的元素，以及圖是否為空白。resvg 可能與瀏覽器略有差異（沒有 CSS 動畫、部分濾鏡）；文字才是編輯的來源。成功的渲染會快取一小時（只節省渲染時間；每張附上的圖仍會增加上下文）。編輯後是否再次查看圖片由 agent 決定，絕不自動進行。
 
+**結果：共用檔案。** 來自共用搜尋命中的 `file_id`（其他帳號以唯讀方式與擁有者共用的檔案）會透過「與我共用」服務讀取，方式與自己的檔案完全相同：`offset`、`chunk`、`page`、`grep` 與 `show_char_length` 的用法一樣，座標（`offset_start`、`offset_end`、`total_chars`、`next_offset`、`<seams>`）與衝突代碼也相同。根元素另外帶有 `shared="read-only"`、`owner` 與 `share`，其後接一個 `<shared_note>`，路徑則相對於共用根目錄。它的文字由目前版本的已索引分塊重建，因此永遠不是 `verbatim`（沒有 CDATA，不可用於 `text_edit`）。`read_image` 會被拒絕（`invalid_chunk_window_error`），因此絕不會附上它的圖片或繪製出的圖畫；`show_user_file` 不會顯示卡片，而是附上 `<not_shown_to_user reason="shared"/>`。它永遠無法被編輯、移動或刪除。`/api/v1/tools/read_file` 介面提供相同的共用讀取。
+
 **錯誤。** 上列的衝突代碼；`file_record_not_found_error`（未知、已刪除、其他帳號的檔案，或不再與擁有者共用的檔案）；讀取不會拋出 `file_version_replaced_error`（id 永遠讀取它自己的版本）；寫入失敗的保留 id 會回傳 `reserved_file_write_failed_error` 並附原因。
 
 **核准。** 否。

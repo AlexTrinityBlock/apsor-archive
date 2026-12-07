@@ -207,6 +207,8 @@
 
 **结果：SVG。** 对 `.svg` 使用 `read_image: true` 会返回相同的逐字文本，并附上由沙箱子进程中的 `resvg` 渲染的图（长边最多 1,568 px，白底），及一个 `<render_note>`。该说明会指出是否渲染成功（`ok`），或 `parse_error`（含 XML 行与列）、`render_error`、`timeout`、`too_large_input`（来源超过 2 MiB）、`busy`（唯一的渲染器名额被占用超过 15 秒）；被跳过的内容（外部资源）、文本元素（以内置字体渲染）、不支持的元素，以及图是否为空白。resvg 可能与浏览器略有差异（没有 CSS 动画、部分滤镜）；文本才是编辑的来源。成功的渲染会缓存一小时（只节省渲染时间；每张附上的图仍会增加上下文）。编辑后是否再次查看图片由代理决定，绝不自动进行。
 
+**结果：共享文件。** 来自共享搜索命中的 `file_id`（其他账号以只读方式与所有者共享的文件）会通过“与我共享”服务读取，方式与自己的文件完全相同：`offset`、`chunk`、`page`、`grep` 与 `show_char_length` 的用法一样，坐标（`offset_start`、`offset_end`、`total_chars`、`next_offset`、`<seams>`）与冲突代码也相同。根元素另外带有 `shared="read-only"`、`owner` 与 `share`，其后接一个 `<shared_note>`，路径则相对于共享根目录。它的文本由当前版本的已索引分块重建，因此永远不是 `verbatim`（没有 CDATA，不可用于 `text_edit`）。`read_image` 会被拒绝（`invalid_chunk_window_error`），因此绝不会附上它的图片或绘制出的图画；`show_user_file` 不会显示卡片，而是附上 `<not_shown_to_user reason="shared"/>`。它永远无法被编辑、移动或删除。`/api/v1/tools/read_file` 接口提供相同的共享读取。
+
 **错误。** 上列的冲突代码；`file_record_not_found_error`（未知、已删除、其他账号的文件，或不再与所有者共享的文件）；读取不会抛出 `file_version_replaced_error`（id 永远读取它自己的版本）；写入失败的保留 id 会返回 `reserved_file_write_failed_error` 并附原因。
 
 **批准。** 否。
