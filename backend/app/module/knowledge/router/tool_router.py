@@ -18,7 +18,7 @@ from app.module.knowledge.dependencies import (
     get_search_service,
     get_timeline_service,
 )
-from app.module.knowledge.exception.domain_error import InvalidChunkWindowError
+from app.module.knowledge.exception.domain_error import OffsetChunkConflictError
 from app.module.knowledge.schema.memory_schema import MemoryCreateSchema, MemorySchema
 from app.module.knowledge.service.file_service import FileService
 from app.module.knowledge.service.memory_service import MemoryService
@@ -28,6 +28,7 @@ from app.shared.text.read_slice import (
     CHUNK_RANGE_REMOVED,
     MEMORY_RANGE_RENAMED,
     MEMORY_WALK_MAX,
+    OFFSET_CHUNK_CONFLICT,
     READ_MAX_CHARS,
     ReadCoordinates,
     coordinate_fields,
@@ -142,7 +143,7 @@ async def read_file_tool(
     """Return one contiguous slice of a file's text as XML, as the read_file tool does."""
     _refuse_retired("chunk_range", chunk_range, CHUNK_RANGE_REMOVED)
     if offset is not None and chunk is not None:
-        raise InvalidChunkWindowError("Pass at most one of offset and chunk.")
+        raise OffsetChunkConflictError(OFFSET_CHUNK_CONFLICT)
     result = await file_service.read_text(
         file_id,
         offset=offset,

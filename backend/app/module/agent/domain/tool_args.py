@@ -18,7 +18,11 @@ from app.shared.file_grep import (
     parse_grep_terms,
 )
 from app.shared.memory_limits import MEMORY_CONTENT_MAX_CHARS
-from app.shared.text.read_slice import MEMORY_WALK_MAX, READ_MAX_CHARS
+from app.shared.text.read_slice import (
+    MEMORY_WALK_MAX,
+    OFFSET_CHUNK_CONFLICT,
+    READ_MAX_CHARS,
+)
 from app.shared.text_edit_limits import TEXT_EDIT_ARG_MAX_CHARS
 
 
@@ -178,9 +182,7 @@ class ReadFileArgs(_ToolArgs):
         if self.offset is not None and self.chunk is not None:
             raise PydanticCustomError(
                 "offset_chunk_conflict",
-                "Pass offset or chunk, not both. chunk starts at that chunk's first "
-                "character; every result gives its offset_start, so read on with "
-                "offset alone.",
+                OFFSET_CHUNK_CONFLICT,
             )
         if self.page is not None and self.offset is not None:
             raise PydanticCustomError(
@@ -399,6 +401,27 @@ class HistoryMessageArgs(_ToolArgs):
             f"first, at most {GREP_MAX_MATCHES}."
         ),
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _message_id_is_an_integer(cls, data: object) -> object:
+        # Refused before coercion in every scope, as read_memory's memory_id
+        # is: "12" or true would otherwise read entry 12 or entry 1.
+        if not isinstance(data, dict):
+            return data
+        value = data.get("message_id")
+        if value is None:
+            return data
+        legacy = legacy_ref_error(value)
+        if legacy is not None:
+            raise legacy
+        if type(value) is not int:
+            shown = json.dumps(value, ensure_ascii=False, default=str)[:80]
+            raise ValueError(
+                "message_id must be a JSON integer (an entry id, or with scope self "
+                f"the number of one of your own past replies), not {shown}."
+            )
+        return data
 
     @field_validator("grep")
     @classmethod
@@ -693,8 +716,9 @@ class ReadMemoryScopedArgs(ReadMemoryArgs):
 class HistoryMessageScopedArgs(HistoryMessageArgs):
     """Arguments for reading one past message, or anything of your own."""
 
-    message_id: int | str | None = Field(  # type: ignore[assignment]
+    message_id: int | None = Field(
         default=None,
+        gt=0,
         description=(
             "With scope archive: the entry id from a history hit or a grep match, "
             "as in [history:id]. With scope self: the number of one of your own "
@@ -702,49 +726,6 @@ class HistoryMessageScopedArgs(HistoryMessageArgs):
         ),
     )
     scope: MemoryScope = _scope_field()
-
-    @model_validator(mode="before")
-    @classmethod
-    def _self_message_id_is_an_integer(cls, data: object) -> object:
-        # Refused before coercion, as read_memory's memory_id is: with scope
-        # self, "12" or true would otherwise read reply 12 or reply 1.
-        if not isinstance(data, dict) or data.get("scope") != "self":
-            return data
-        value = data.get("message_id")
-        if value is None:
-            return data
-        legacy = legacy_ref_error(value)
-        if legacy is not None:
-            raise legacy
-        if type(value) is not int:
-            shown = json.dumps(value, ensure_ascii=False, default=str)[:80]
-            raise ValueError(
-                f"With scope self, message_id must be a JSON integer (the number of one "
-                f"of your own past replies), not {shown}."
-            )
-        return data
-
-    @model_validator(mode="after")
-    def _message_id_matches_scope(self) -> "HistoryMessageScopedArgs":
-        value = self.message_id
-        if value is None:
-            return self
-        if self.scope == "archive" or isinstance(value, int):
-            if isinstance(value, str):
-                if not value.strip().isdigit():
-                    raise ValueError(
-                        "With scope archive, message_id is an entry number; use scope "
-                        "self for one of your own memories."
-                    )
-                value = int(value.strip())
-            if value <= 0:
-                raise ValueError("message_id must be greater than 0.")
-            self.message_id = value
-            return self
-        # Scope self with a non-integer was refused before coercion.
-        raise ValueError(
-            "With scope self, message_id is the number of one of your own past replies."
-        )
 
 
 class CompanionActionArgs(_ToolArgs):

@@ -77,16 +77,21 @@ def test_scoped_arguments_keep_self_ids_and_take_grep() -> None:
     scoped = HistoryMessageScopedArgs.model_validate({"grep": "lamp", "scope": "self"})
     assert scoped.grep == "lamp" and scoped.message_id is None
     # A self id is the number of one of her past replies; life stories are
-    # memories now. Like read_memory's memory_id, a self id is a JSON integer,
-    # refused before coercion: "12" and true are not reply 12 or reply 1.
+    # memories now. Like read_memory's memory_id, a message id is a JSON
+    # integer in both scopes, refused before coercion: "12" and true are
+    # not entry 12 or entry 1.
     assert (
         HistoryMessageScopedArgs.model_validate({"message_id": 12, "scope": "self"}).message_id
         == 12
     )
-    for refused in ("12", "vellum-012", True, 1.5):
-        with pytest.raises(ValidationError):
-            HistoryMessageScopedArgs.model_validate({"message_id": refused, "scope": "self"})
-    assert HistoryMessageScopedArgs.model_validate({"message_id": "12"}).message_id == 12
+    assert HistoryMessageScopedArgs.model_validate({"message_id": 12}).message_id == 12
+    for scope in ("self", "archive"):
+        for refused in ("12", "vellum-012", True, 1.5, 0, -3):
+            with pytest.raises(ValidationError):
+                HistoryMessageScopedArgs.model_validate({"message_id": refused, "scope": scope})
+    for refused in ("12", True):
+        with pytest.raises(ValidationError, match="JSON integer"):
+            HistoryMessageArgs.model_validate({"message_id": refused})
     with pytest.raises(ValidationError):
         HistoryMessageScopedArgs.model_validate({"scope": "self"})
 

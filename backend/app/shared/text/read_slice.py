@@ -29,6 +29,11 @@ CHUNK_RANGE_REMOVED: Final = (
     "read, and offset reads before or after any result "
     "(offset=next_offset continues)"
 )
+OFFSET_CHUNK_CONFLICT: Final = (
+    "Pass offset or chunk, not both. chunk starts at that chunk's first "
+    "character; every result gives its offset_start, so read on with "
+    "offset alone."
+)
 MEMORY_RANGE_RENAMED: Final = (
     "was renamed memory_walk, a signed number of neighbouring memories: "
     "negative reads that many earlier memories, positive that many newer "
@@ -146,6 +151,7 @@ __all__ = [
     "NOTE_EMPTY",
     "NOTE_OFFSET_CLAMPED",
     "NOTE_OFFSET_PAST_END",
+    "OFFSET_CHUNK_CONFLICT",
     "READ_MAX_CHARS",
     "READ_UNIT",
     "ReadCoordinates",

@@ -107,6 +107,7 @@ def test_file_ingest_path_read_and_soft_delete(client: TestClient) -> None:
         "/api/v1/tools/read_file", params={"file_id": file_id, "chunk": 1, "offset": 0}
     )
     assert both.status_code == 422
+    assert both.json()["error"] == "offset_chunk_conflict"
 
     deleted = client.delete(f"/api/v1/files/{file_id}")
     assert deleted.status_code == 204

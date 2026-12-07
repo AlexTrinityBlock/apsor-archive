@@ -234,7 +234,7 @@ The tool data also carries `chunk_span`, the range of the chunk (or page's first
 
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
-| `message_id` | integer (with `scope: "archive"` a numeric string is accepted; with `"self"` only a JSON integer, refused before conversion like `memory_id`) | exactly one of `message_id` or `grep` | greater than 0, the entry id from a history hit or grep match. With `scope: "self"`: the number of one of the agent's own past replies. A life story is a memory now, read with `read_memory`; a retired id such as `g-12` answers `legacy_ref_unmapped`. |
+| `message_id` | integer (a JSON integer in both scopes; a numeric string or a boolean is refused before conversion, like `memory_id`) | exactly one of `message_id` or `grep` | greater than 0, the entry id from a history hit or grep match. With `scope: "self"`: the number of one of the agent's own past replies. A life story is a memory now, read with `read_memory`; a retired id such as `g-12` answers `legacy_ref_unmapped`. |
 | `message_range` | integer | no | 1; 0 to 5 neighbouring messages of the same conversation on each side |
 | `grep` | string | exactly one of `message_id` or `grep` | 2 to 200 characters; same term rules as `read_file` grep. Returns at most 20 newest matches. |
 | `scope` | `"archive"` or `"self"` | no | `"archive"`. With `"self"`, grep searches only the current librarian's own past replies. |

@@ -233,7 +233,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
-| `message_id` | integer（`scope: "archive"` 時也接受數字字串；`"self"` 時只接受 JSON 整數，和 `memory_id` 一樣在任何轉換之前拒絕） | `message_id` 與 `grep` 恰擇一 | 大於 0，來自歷史命中或 grep 命中的 entry id。`scope: "self"` 時：agent 自己某則過去回覆的編號。人生故事現在是記憶，以 `read_memory` 讀取；如 `g-12` 的已退役 id 會得到 `legacy_ref_unmapped`。 |
+| `message_id` | integer（兩種範圍都只接受 JSON 整數；數字字串或布林值和 `memory_id` 一樣在任何轉換之前拒絕） | `message_id` 與 `grep` 恰擇一 | 大於 0，來自歷史命中或 grep 命中的 entry id。`scope: "self"` 時：agent 自己某則過去回覆的編號。人生故事現在是記憶，以 `read_memory` 讀取；如 `g-12` 的已退役 id 會得到 `legacy_ref_unmapped`。 |
 | `message_range` | integer | 否 | 1；同一對話中每側 0 至 5 則相鄰訊息 |
 | `grep` | string | `message_id` 與 `grep` 恰擇一 | 2 至 200 個字元；詞的規則與 `read_file` 的 grep 相同。最多回傳 20 筆最新的命中。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"`。使用 `"self"` 時，grep 只搜尋目前館員自己過去的回覆。 |

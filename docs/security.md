@@ -58,7 +58,11 @@
   transaction-local `app.life_story_writer = 'worker'`, set only by
   `LifeStoryMemoryRepository` in the owner's session) and, under the
   companion admin scope, an update of `title`, `content`, `updated_at`, and
-  `deleted_at` only. Removing a soft-deleted story's memory and re-cutting its
+  `deleted_at` only. The owner and subject pin needs no setting and binds every
+  session. The writer flag is defence-in-depth against application bugs, not a
+  privilege boundary: any `apsor_app` transaction could set it, so it only
+  keeps code paths other than the pipeline from writing a life story by
+  mistake. Removing a soft-deleted story's memory and re-cutting its
   windows after an edit run as `sync` worker jobs in the owner's own session.
   Users and the agent cannot write a life story (`life_story_read_only`); the
   agent reads one only while the librarian who wrote it speaks, and archive

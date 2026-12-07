@@ -104,7 +104,9 @@ LIFE_STORY_WRITER = "worker"
 LIFE_STORY_ADMIN_COLUMNS = ("title", "content", "updated_at", "deleted_at")
 _ADMIN_COLUMNS_SQL = "ARRAY[" + ", ".join(f"'{c}'" for c in LIFE_STORY_ADMIN_COLUMNS) + "]"
 IDENTITY_FUNCTION = """
-CREATE FUNCTION memory_identity_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION memory_identity_fixed() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
 BEGIN
     IF NEW.user_id IS DISTINCT FROM OLD.user_id OR NEW.subject IS DISTINCT FROM OLD.subject THEN
         RAISE EXCEPTION 'memory_identity_fixed: a memory keeps its owner and subject'
@@ -115,7 +117,9 @@ END
 $$
 """
 GUARD_FUNCTION = f"""
-CREATE FUNCTION memory_life_story_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION memory_life_story_guard() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
 DECLARE
     writer boolean := coalesce(current_setting('app.life_story_writer', true), '')
         = '{LIFE_STORY_WRITER}';
