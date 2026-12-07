@@ -198,7 +198,7 @@
 | `grep` 与 `show_char_length` 并用 | `grep_show_char_length_conflict`。 |
 | `chunk` 超出文件的 chunk | `invalid_chunk_window_error`，并说明文件的 chunk 数与长度。 |
 
-**结果：grep。** `<file_grep ref name mode="grep" unit total_chunks total_chars query terms matches has_more>`，内有一个 `<grep_note>` 与 `<match chunk offset_start offset_end count page>` 子元素（各含其 `<term>` 与一个 `<snippet>`），以及一个 `<grep_hint>`。`offset_start`／`offset_end` 把匹配处的 chunk 定位在读取所切的同一份文本中；用 `offset` 读取其前后。
+**结果：grep。** `<file_grep ref name mode="grep" unit total_chunks total_chars query terms matches has_more>`，内有一个 `<grep_note>` 与 `<match chunk offset_start offset_end count page>` 子元素（各含其 `<term>` 与一个 `<snippet offset_start offset_end>`），以及一个 `<grep_hint>`。`offset_start`／`offset_end` 以相同单位（从 0 起算的字符，结尾不含）把匹配处的 chunk 与片段定位在读取所切的同一份文本中；用 `offset` 读取其前后。对每一种文件，片段都是该文本的精确切片。
 
 **结果：页。** 没有任何 chunk 覆盖的页会返回 `<empty reason="page_not_found" first_page=".." last_page=".." />`；没有页码的文件返回 `<empty reason="no_pages" />`。搭配 `show_user_file` 时，卡片会在该页打开。
 

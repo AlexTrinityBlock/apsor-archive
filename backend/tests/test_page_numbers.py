@@ -503,10 +503,7 @@ def _agent_outcome(arguments: dict[str, Any]) -> Any:
                 length=length,
             )
 
-        async def chunk_offsets(self, file_id: int) -> Any:
-            return {}
-
-        async def grep_chunks(self, file_id: int, *, query: str, limit: int) -> Any:
+        async def grep_text(self, file_id: int, *, query: str, limit: int) -> Any:
             return FileGrepSchema(
                 file_id=file_id,
                 raw_file_path="/papers/report.pdf",

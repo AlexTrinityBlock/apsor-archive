@@ -198,7 +198,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | `grep` 與 `show_char_length` 併用 | `grep_show_char_length_conflict`。 |
 | `chunk` 超出檔案的 chunk | `invalid_chunk_window_error`，並說明檔案的 chunk 數與長度。 |
 
-**結果：grep。** `<file_grep ref name mode="grep" unit total_chunks total_chars query terms matches has_more>`，內有一個 `<grep_note>` 與 `<match chunk offset_start offset_end count page>` 子元素（各含其 `<term>` 與一個 `<snippet>`），以及一個 `<grep_hint>`。`offset_start`／`offset_end` 把符合處的 chunk 定位在讀取所切的同一份文字中；用 `offset` 讀取其前後。
+**結果：grep。** `<file_grep ref name mode="grep" unit total_chunks total_chars query terms matches has_more>`，內有一個 `<grep_note>` 與 `<match chunk offset_start offset_end count page>` 子元素（各含其 `<term>` 與一個 `<snippet offset_start offset_end>`），以及一個 `<grep_hint>`。`offset_start`／`offset_end` 以相同單位（從 0 起算的字元，結尾不含）把符合處的 chunk 與片段定位在讀取所切的同一份文字中；用 `offset` 讀取其前後。對每一種檔案，片段都是該文字的精確切片。
 
 **結果：頁。** 沒有任何 chunk 涵蓋的頁會回傳 `<empty reason="page_not_found" first_page=".." last_page=".." />`；沒有頁碼的檔案回傳 `<empty reason="no_pages" />`。搭配 `show_user_file` 時，卡片會在該頁開啟。
 

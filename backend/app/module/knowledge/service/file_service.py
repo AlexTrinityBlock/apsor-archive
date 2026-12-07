@@ -2969,14 +2969,64 @@ class FileService:
             length=length,
         )
 
-    async def chunk_offsets(self, file_id: int) -> dict[int, ChunkSpanSchema]:
-        """Every located chunk's span in the file's text, by chunk number.
+    async def grep_text(
+        self,
+        file_id: int,
+        *,
+        query: str,
+        limit: int,
+        snippet_chars: int = 240,
+    ) -> FileGrepSchema:
+        """``grep_chunks`` placed in the text ``read_text`` slices.
 
-        The coordinates ``read_text`` uses, so a grep match can say where its
-        chunk sits in the same text an offset read slices.
+        Every match's ``char_start``/``char_end`` is its chunk's span in the
+        file's text and every snippet is cut exactly from that text, with its
+        own 0-based ``snippet_char_start``/``snippet_char_end`` (end
+        exclusive): one unit and one text for reads and grep. A chunk that
+        could not be placed keeps its snippet without coordinates.
         """
+        result = await self.grep_chunks(
+            file_id, query=query, limit=limit, snippet_chars=snippet_chars
+        )
+        if not result.matches:
+            return result
         _target, file_text, _total, _indexed = await self._file_text(file_id)
-        return {span.chunk: _span_schema(span) for span in file_text.spans}
+        matches: list[ChunkGrepHitSchema] = []
+        for hit in result.matches:
+            span = file_text.chunk_span(hit.chunk)
+            if span is None:
+                matches.append(
+                    hit.model_copy(
+                        update={
+                            "char_start": None,
+                            "char_end": None,
+                            "snippet_char_start": None,
+                            "snippet_char_end": None,
+                        }
+                    )
+                )
+                continue
+            snippet, start, end = verbatim_snippet(
+                file_text.text, span.start, span.end, hit.terms or result.terms, snippet_chars
+            )
+            matches.append(
+                hit.model_copy(
+                    update={
+                        "char_start": span.start,
+                        "char_end": span.end,
+                        "snippet": snippet,
+                        "snippet_char_start": start,
+                        "snippet_char_end": end,
+                    }
+                )
+            )
+        return result.model_copy(
+            update={
+                "matches": matches,
+                "total_chars": len(file_text.text),
+                "verbatim": file_text.verbatim,
+            }
+        )
 
     async def _file_text(
         self,

@@ -199,7 +199,7 @@ The tool data also carries `chunk_span`, the range of the chunk (or page's first
 | `grep` with `show_char_length` | `grep_show_char_length_conflict`. |
 | `chunk` outside the file's chunks | `invalid_chunk_window_error`, naming the file's chunk count and length. |
 
-**Result: grep.** `<file_grep ref name mode="grep" unit total_chunks total_chars query terms matches has_more>` with a `<grep_note>` and `<match chunk offset_start offset_end count page>` children (each with its `<term>`s and a `<snippet>`), and a `<grep_hint>`. `offset_start`/`offset_end` place the match's chunk in the same text a read slices; read around it with `offset`.
+**Result: grep.** `<file_grep ref name mode="grep" unit total_chunks total_chars query terms matches has_more>` with a `<grep_note>` and `<match chunk offset_start offset_end count page>` children (each with its `<term>`s and a `<snippet offset_start offset_end>`), and a `<grep_hint>`. `offset_start`/`offset_end` place the match's chunk, and the snippet, in the same text a read slices, in the same unit (0-based characters, end exclusive); read around it with `offset`. A snippet is an exact slice of that text, for every kind of file.
 
 **Result: a page.** A page no chunk covers returns `<empty reason="page_not_found" first_page=".." last_page=".." />`; a file without page numbers returns `<empty reason="no_pages" />`. With `show_user_file`, the card opens at that page.
 

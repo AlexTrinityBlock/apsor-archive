@@ -52,7 +52,6 @@ from app.module.knowledge.exception.domain_error import (
 from app.module.knowledge.repository.ingest_job_repository import IngestJobRepository
 from app.module.knowledge.schema.file_schema import (
     ChunkGrepHitSchema,
-    ChunkSpanSchema,
     FileGrepSchema,
     FilePageLocationSchema,
     FileSchema,
@@ -216,20 +215,12 @@ class _Files:
             length=length,
         )
 
-    async def chunk_offsets(self, file_id: int) -> dict[int, ChunkSpanSchema]:
-        return {
-            span.chunk: ChunkSpanSchema(
-                chunk=span.chunk, offset_start=span.start, offset_end=span.end
-            )
-            for span in _SPANS
-        }
-
     async def locate_page(self, file_id: int, page: int) -> FilePageLocationSchema:
         return FilePageLocationSchema(
             file_id=file_id, page=page, chunk=page, first_page=1, last_page=12
         )
 
-    async def grep_chunks(self, file_id: int, *, query: str, limit: int) -> FileGrepSchema:
+    async def grep_text(self, file_id: int, *, query: str, limit: int) -> FileGrepSchema:
         return FileGrepSchema(
             file_id=file_id,
             raw_file_path="/papers/report.pdf",
@@ -243,8 +234,10 @@ class _Files:
                     snippet="the plum tree",
                     match_count=1,
                     terms=[query],
-                    char_start=4_000,
-                    char_end=6_000,
+                    char_start=3_900,
+                    char_end=5_900,
+                    snippet_char_start=4_010,
+                    snippet_char_end=4_023,
                 )
             ],
             has_more=False,
@@ -386,6 +379,11 @@ def test_grep_matches_carry_their_chunk_offsets() -> None:
     assert '<match chunk="3" offset_start="3900" offset_end="5900"' in grep.content
     assert 'mode="grep" unit="chars" total_chars="23456"' in grep.content
     assert grep.data["matches"][0]["offset_end"] == 5_900
+    # The snippet is placed in the same text and unit; no 1-based chars.
+    assert '<snippet offset_start="4010" offset_end="4023">' in grep.content
+    assert ' chars="' not in grep.content
+    hit = grep.data["matches"][0]
+    assert (hit["snippet_offset_start"], hit["snippet_offset_end"]) == (4_010, 4_023)
 
 
 def test_an_unindexed_read_says_so() -> None:
@@ -782,9 +780,7 @@ def test_text_copied_from_read_file_and_grep_works_as_old_str(
     assert client.portal is not None
     second = body[300:460]
     assert content.count(second) == 1
-    edited = client.portal.call(
-        partial(writer.edit, None, second, second + "!", file_id=file_id)
-    )
+    edited = client.portal.call(partial(writer.edit, None, second, second + "!", file_id=file_id))
     assert edited.status == "indexing"
     _run_worker(client)
 
@@ -794,7 +790,14 @@ def test_text_copied_from_read_file_and_grep_works_as_old_str(
     snippets = _element_text(grep.content, "snippet")
     assert snippets and "<b>bold</b> & more ]]>" in snippets[0]
     hit = grep.data["matches"][0]
-    assert hit["snippet_char_start"] is not None
+    # A snippet's offsets slice exactly the same text an offset read returns.
+    start, end = hit["snippet_offset_start"], hit["snippet_offset_end"]
+    sliced = _agent_read(
+        client,
+        root_account,
+        {"file_id": current, "offset": start, "show_char_length": end - start},
+    )
+    assert _element_text(sliced.content, "text") == [snippets[0]]
     edited = client.portal.call(
         partial(writer.edit, None, snippets[0], "replaced", file_id=current)
     )

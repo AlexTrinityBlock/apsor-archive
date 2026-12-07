@@ -285,8 +285,8 @@ original, with every space, line break, and long line as written. Text
 containing `<`, `&`, or `]]>` is wrapped in `<![CDATA[ ... ]]>` instead of being
 escaped (a literal `]]>` is split across two sections), so text copied from a
 read or a grep snippet works as `text_edit` `old_str`. A grep snippet is a
-fixed-width window cut from the original around the first hit and names its own
-`chars`. The index keeps its cleaned chunk text for embeddings and search. PDF,
+fixed-width window cut exactly from the file's text around the first hit and
+names its own `offset_start` and `offset_end`, in the same unit as a read. The index keeps its cleaned chunk text for embeddings and search. PDF,
 DOCX, PPTX, spreadsheets, and images read their extracted text, rebuilt from the
 file's windows on every read. A read places every chunk again (in the original,
 or in the rebuilt text) rather than trusting stored ranges, so chunks indexed

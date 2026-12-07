@@ -1431,11 +1431,9 @@ def _verbatim_attribute(verbatim: bool) -> dict[str, str]:
     return {"verbatim": _xml_bool(True)} if verbatim else {}
 
 
-def _snippet_attributes(hit: ChunkGrepHitSchema) -> dict[str, str] | None:
-    """``chars="1,201–1,440"``: where a verbatim snippet was cut from the file."""
-    if hit.snippet_char_start is None or hit.snippet_char_end is None:
-        return None
-    return {"chars": f"{hit.snippet_char_start + 1:,}–{hit.snippet_char_end:,}"}
+def _snippet_attributes(hit: ChunkGrepHitSchema) -> dict[str, object] | None:
+    """Where a snippet was cut from the file's text, in the unit of every read."""
+    return _offset_attributes(hit.snippet_char_start, hit.snippet_char_end) or None
 
 
 def _unindexed_attribute(indexed: bool) -> dict[str, str]:
@@ -1745,18 +1743,17 @@ async def _grep_file(
 ) -> tuple[str, dict[str, Any]]:
     """List the chunks of one owned file that contain ``args.grep`` literally."""
     assert args.grep is not None
-    result = await services.file_service.grep_chunks(
+    result = await services.file_service.grep_text(
         args.file_id,
         query=args.grep,
         limit=GREP_MAX_MATCHES,
     )
-    offsets = await services.file_service.chunk_offsets(args.file_id) if result.matches else {}
     rendered = [
         _open(
             "match",
             {
                 "chunk": hit.chunk,
-                **_chunk_offset_attributes(offsets.get(hit.chunk)),
+                **_offset_attributes(hit.char_start, hit.char_end),
                 "count": hit.match_count,
                 **page_attributes(hit.page_start, hit.page_end),
             },
@@ -1816,10 +1813,10 @@ async def _grep_file(
         "matches": [
             {
                 "chunk": hit.chunk,
-                "offset_start": _span_start(offsets.get(hit.chunk)),
-                "offset_end": _span_end(offsets.get(hit.chunk)),
-                "snippet_char_start": hit.snippet_char_start,
-                "snippet_char_end": hit.snippet_char_end,
+                "offset_start": hit.char_start,
+                "offset_end": hit.char_end,
+                "snippet_offset_start": hit.snippet_char_start,
+                "snippet_offset_end": hit.snippet_char_end,
                 "match_count": hit.match_count,
                 "terms": hit.terms,
                 "excerpt": _excerpt(hit.snippet),
@@ -1835,8 +1832,8 @@ async def _grep_file(
 
 GREP_NOTE = (
     "Each match names its chunk and where the chunk sits in the file's text "
-    "(offset_start, offset_end: characters, end exclusive); read around it "
-    "with offset."
+    "(offset_start, offset_end: characters, end exclusive), and each snippet "
+    "where it was cut from that same text; read around it with offset."
 )
 
 
@@ -1845,18 +1842,11 @@ def _grep_note(*, verbatim: bool) -> str:
     return _open("grep_note") + xml_text(" ".join(notes)) + _close("grep_note")
 
 
-def _chunk_offset_attributes(span: ChunkSpanSchema | None) -> dict[str, object]:
-    if span is None:
+def _offset_attributes(start: int | None, end: int | None) -> dict[str, object]:
+    """``offset_start``/``offset_end`` (0-based characters, end exclusive), when known."""
+    if start is None or end is None:
         return {}
-    return {"offset_start": span.offset_start, "offset_end": span.offset_end}
-
-
-def _span_start(span: ChunkSpanSchema | None) -> int | None:
-    return span.offset_start if span is not None else None
-
-
-def _span_end(span: ChunkSpanSchema | None) -> int | None:
-    return span.offset_end if span is not None else None
+    return {"offset_start": start, "offset_end": end}
 
 
 async def _read_timeline(

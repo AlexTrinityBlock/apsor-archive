@@ -17,7 +17,6 @@ from app.module.agent.protocol.companion_protocol import (
 )
 from app.module.agent.protocol.tool_image_protocol import ToolImageReaderProtocol
 from app.module.knowledge.schema.file_schema import (
-    ChunkSpanSchema,
     FileCardPreviewSchema,
     FileGrepSchema,
     FileMoveResultSchema,
@@ -81,11 +80,9 @@ class FileToolServiceProtocol(Protocol):
         length: int,
     ) -> FileTextReadSchema: ...
 
-    async def chunk_offsets(self, file_id: int) -> dict[int, ChunkSpanSchema]: ...
-
     async def locate_page(self, file_id: int, page: int) -> FilePageLocationSchema: ...
 
-    async def grep_chunks(
+    async def grep_text(
         self,
         file_id: int,
         *,
