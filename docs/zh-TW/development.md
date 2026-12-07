@@ -176,7 +176,7 @@ PUT／重設、驗證、後續執行使用的執行階段快照、自動與手�
 圖說、已儲存的原始檔、路徑清單與搜尋結果；其 R2 案例會以假用戶端演練
 轉接器，並在沒有網路存取的情況下檢查缺少物件的轉譯。
 
-最新的移轉是 `a7d3e9c1f5b2`。此分支上 `agent_config` 之後的移轉為：
+最新的移轉是 `e3c9a7d1f5b8`。此分支上 `agent_config` 之後的移轉為：
 
 - `f3c8d5a1b7e2` 移除整回合的工具結果預算；
 - `a6e2f9c4d1b8` 將單一結果的工具字元上限提高至 100,000；
@@ -349,7 +349,10 @@ PUT／重設、驗證、後續執行使用的執行階段快照、自動與手�
 - `c5f2a8d1e7b3`（「預設搜尋 top-k 16」；它接在 `b8e1d4a6c2f9` 之後）把仍保有舊預設值的已儲存資料列（檔案段落數為 30 的 `precise`，以及記憶與摘要的 top-k 30）改為 16，並把 `memory_search_top_k` 與 `summary_search_top_k` 的伺服器預設值設為 16。降級會反向還原；
 - `e3a7c9b5d2f1`（「top-k 以候選池為上限」；它接在 `c5f2a8d1e7b3` 之後）把 `file_index_config` 上三個 `*_search_top_k_range` 檢查約束放寬為只要求 `>= 1`，因為上限現在是搜尋候選池，由 API 強制執行。降級會把大於 30 的值夾到 30，並還原 `BETWEEN 1 AND 30`；
 - `b4e8d2a6c9f3`（「統一視窗分塊」；它接在 `e3a7c9b5d2f1` 之後）從 `file_index_config` 移除分塊形狀欄位 `preset`、`chunk_unit`、`chunk_size` 與 `chunk_overlap`（連同其檢查約束），從 `file_index_rebuild_job` 移除 `target_profile`，從 `file_ingest_job` 移除 `chunk_profile`，並允許 `requested_by = 'system'`。不會動到任何 chunk：之後由 worker 的視窗重新索引重新切分較舊的檔案與記憶。降級會以先前的 `precise` 形狀（256 個估計 token，32 重疊）還原這些欄位，把檔案 top-k 為 16 的對應到 `precise`、8 對應到 `balanced`、其他值對應到 `custom`，並把 `system` 工作改為 `root` 工作；
-- `a7d3e9c1f5b2`（目前 head，「人生故事移入記憶」）把每則人生故事（包含草稿）移入擁有者的 `memory` 資料列（`subject = 'life_story'`），以擁有者安全的複合外鍵連結 `companion_generated_story.memory_id`，移除其 `text` 欄位，並在 `memory` 上新增兩條夥伴管理政策（僅限人生故事，SELECT 與 UPDATE）。它在精確的 JSON 路徑上改寫對話紀錄中的結構性 `g-<id>` 參照，把改寫前內容保存在 `life_story_ref_rewrite`、參照對應保存在 `life_story_ref_map`（兩者都僅限擁有者），為每個帳號與館員排入一個 `sync` 工作讓 worker 切分視窗，並自我檢查（第二次改寫不改變任何值；沒有無擁有者或孤立的人生故事；沒有殘留的已對應參照），最後新增 `memory_identity_fixed` 與 `memory_life_story_guard` 觸發器。降級會先移除觸發器，再還原文字與每個被改寫的值；結果在資料上完全相同（欄位順序與序列值可能不同）。
+- `a7d3e9c1f5b2`（「人生故事移入記憶」）把每則人生故事（包含草稿）移入擁有者的 `memory` 資料列（`subject = 'life_story'`），以擁有者安全的複合外鍵連結 `companion_generated_story.memory_id`，移除其 `text` 欄位，並在 `memory` 上新增兩條夥伴管理政策（僅限人生故事，SELECT 與 UPDATE）。它在精確的 JSON 路徑上改寫對話紀錄中的結構性 `g-<id>` 參照，把改寫前內容保存在 `life_story_ref_rewrite`、參照對應保存在 `life_story_ref_map`（兩者都僅限擁有者），為每個帳號與館員排入一個 `sync` 工作讓 worker 切分視窗，並自我檢查（第二次改寫不改變任何值；沒有無擁有者或孤立的人生故事；沒有殘留的已對應參照），最後新增 `memory_identity_fixed` 與 `memory_life_story_guard` 觸發器。降級會先移除觸發器，再還原文字與每個被改寫的值；結果在資料上完全相同（欄位順序與序列值可能不同）；
+- `c8f2e4a6b9d1`（「分享檔案搜尋」）新增 invoker 函式 `file_share_covers(owner, file_id, path)`，以它重建 `file_share_read`，並新增僅 SELECT 的 `chunk_share_read` 政策，讓收件者的「與我分享」搜尋只在 `app.share_scope = 'recipient'` 下讀取分享給它之檔案的目前 chunk。降級會移除 chunk 政策與函式，並還原內嵌的條件；
+- `bff9e9e9f736`（「向量搜尋設定」）新增全域的 `vector_search_config` 資料表（所有人可讀、僅 root 可寫），保存召回模式（`exact` 或 `hnsw`）與 pgvector 的 HNSW 建立及查詢參數，並以預設值初始化。HNSW 索引由 worker 自行建立（`CREATE INDEX CONCURRENTLY` 無法在移轉中執行）；降級會移除每個受管理的 HNSW 索引；
+- `e3c9a7d1f5b8`（目前 head，「聊天上傳成為檔案」）新增 `folder.system_role`（`chat_upload`，每個擁有者唯一），把每個仍有儲存的 `agent_chat_attachment` 資料列複製到僅限擁有者的 `chat_upload_backfill` 帳本，並移除那張資料表與 `agent_config` 的兩個聊天圖片存活時間欄位。搬移位元組需要儲存與匯入工作，所以由 worker 的回填在升級後完成。降級會重建舊的 schema，把尚未搬移的資料列還原為有效附件、已搬移的還原為軟刪除資料列，並把其對話紀錄項目還原為舊的形式；已搬移的圖片仍是典藏檔案。
 
 更早之前，`e7a1c4b9d2f6` 建立了單例 `agent_config` 資料表並植入資料列
 `1`。整合測試套件會在可拋棄的 PostgreSQL 資料庫上執行移轉鏈，因此會

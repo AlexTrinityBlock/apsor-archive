@@ -112,6 +112,7 @@ class ContextTokenMeter:
         keep_plot_run_id: int | None = None,
         use_baseline: bool = True,
         offered_tools: OfferedTools | None = None,
+        vision_enabled: bool = True,
     ) -> ContextMeasure:
         """Measure the active context of ``entries`` (see the module docstring)."""
         if not entries:
@@ -121,6 +122,7 @@ class ContextTokenMeter:
             answering=answering,
             keep_plot_run_id=keep_plot_run_id,
             use_baseline=use_baseline,
+            vision_enabled=vision_enabled,
         )
         if offered_tools is not None:
             # The baseline was split on the stored snapshot (the prefix check);
@@ -160,6 +162,7 @@ class ContextTokenMeter:
         model: str | None,
         chars_per_token: float,
         keep_plot_run_id: int | None = None,
+        vision_enabled: bool = True,
     ) -> int | None:
         """Count only what ``entries`` adds to the context of ``earlier``.
 
@@ -169,7 +172,12 @@ class ContextTokenMeter:
         one side from being compared with an estimate on the other. ``None``
         when the earlier context is not a clean prefix.
         """
-        joined = joined_slice(entries, earlier, keep_plot_run_id=keep_plot_run_id)
+        joined = joined_slice(
+            entries,
+            earlier,
+            keep_plot_run_id=keep_plot_run_id,
+            vision_enabled=vision_enabled,
+        )
         if joined is None:
             return None
         if not joined.messages:

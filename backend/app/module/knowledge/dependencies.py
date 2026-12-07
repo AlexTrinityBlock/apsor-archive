@@ -141,6 +141,7 @@ from app.module.knowledge.repository.vector_index_repository import (
 from app.module.knowledge.schema.memory_schema import MemoryPool, SummarySchema
 from app.module.knowledge.service.agent_memory_pool_service import AgentMemoryPoolService
 from app.module.knowledge.service.ai_service import AiService
+from app.module.knowledge.service.chat_upload_service import ChatUploadService
 from app.module.knowledge.service.chunk_contextualizer import ChunkContextualizer
 from app.module.knowledge.service.chunk_range_backfill import ChunkRangeBackfill
 from app.module.knowledge.service.embedding_backfill import EmbeddingBackfill
@@ -1020,6 +1021,17 @@ async def build_ingest_job_service(
     )
 
 
+async def build_chat_upload_service(
+    state: State,
+    session: AsyncSession,
+    *,
+    user_id: int,
+) -> ChatUploadService:
+    """Compose the chat-upload writer for one owner inside ``session``."""
+    ingest_jobs = await build_ingest_job_service(state, session, user_id=user_id)
+    return ChatUploadService(file_service=ingest_jobs.file_service, ingest_jobs=ingest_jobs)
+
+
 def build_text_edit_service(
     state: State,
     database: Database,
@@ -1201,6 +1213,14 @@ async def get_ingest_job_service(
         session,
         user_id=user.user_id,
     )
+
+
+async def get_chat_upload_service(
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+    user: UserSchema = Depends(require_authenticated),
+) -> ChatUploadService:
+    return await build_chat_upload_service(request.app.state, session, user_id=user.user_id)
 
 
 def get_progress_bus(state: State) -> ProgressBusProtocol:

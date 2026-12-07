@@ -28,6 +28,7 @@ from app.module.agent.domain.agent_domain import (
     ProviderContext,
     TranscriptEntry,
 )
+from app.module.agent.domain.chat_file_domain import chat_file_label, stored_chat_files
 from app.module.agent.domain.companion_persona_domain import entry_speaker
 from app.module.agent.domain.context_domain import (
     active_start_entry_id,
@@ -439,19 +440,8 @@ def _carried_copy(entry: TranscriptEntry) -> bool:
 
 
 def _attachment_names(entry: TranscriptEntry) -> list[str]:
-    """Return the display names of the chat images attached to a user entry."""
-    data = entry.data if isinstance(entry.data, dict) else {}
-    attachments = data.get("attachments")
-    if not isinstance(attachments, list):
-        return []
-    names: list[str] = []
-    for item in attachments:
-        if not isinstance(item, dict):
-            continue
-        name = _one_line(str(item.get("file_name") or "")) or "image"
-        attachment_id = item.get("id")
-        names.append(f"{name} (chat image {attachment_id})" if attachment_id else name)
-    return names
+    """Return the names and file ids of the files sent with a user entry."""
+    return [_one_line(chat_file_label(item)) for item in stored_chat_files(entry)]
 
 
 def _request_text(entry: TranscriptEntry) -> str:

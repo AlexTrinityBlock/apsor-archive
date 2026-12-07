@@ -110,13 +110,16 @@ def test_latest_request_is_copied_verbatim_and_labelled() -> None:
 
 def test_attachments_are_named_in_the_carried_request() -> None:
     entries = [
+        # A retired temporary image that could not be moved keeps only its name.
         _user(1, "Look at this.", {"attachments": [{"id": 12, "file_name": "plan.png"}]}),
-        _user(2, "", {"attachments": [{"id": 13, "file_name": "map.jpg"}]}),
+        _user(2, "", {"attachments": [{"file_id": 13, "file_name": "map.jpg"}]}),
     ]
     content = _content(entries)
     text, _ = _latest(content)
-    assert text == "Attached: map.jpg (chat image 13)"
-    assert _requests(content) == ["Look at this. Attached: plan.png (chat image 12)"]
+    assert text == "Attached: map.jpg (file 13)"
+    assert _requests(content) == [
+        "Look at this. Attached: plan.png (chat image, no longer available)"
+    ]
 
 
 def test_an_absurdly_long_request_is_cut_with_a_marker() -> None:

@@ -24,8 +24,11 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  BodyUploadChatFile,
   BodyUploadFile,
   BodyUploadFileAsync,
+  ChatUploadFolderSchema,
+  ChatUploadSchema,
   FileChunksSchema,
   FileCopySchema,
   FileMoveSchema,
@@ -327,7 +330,192 @@ export const useDeleteLibrarySelection = <TError = HTTPValidationError,
       > => {
       return useMutation(getDeleteLibrarySelectionMutationOptions(options), queryClient);
     }
-    export const getListIngestJobsUrl = (params?: ListIngestJobsParams,) => {
+    export const getUploadChatFileUrl = () => {
+
+
+
+
+  return `/api/v1/files/chat-uploads`
+}
+
+/**
+ * Save one chat-composer upload in the chat-upload folder and queue its ingest.
+ *
+ * The same types and size limit as a Library upload apply. The returned
+ * ``file_id`` is reserved at once, so a message can name the file before the
+ * worker has indexed it. ``folder_name`` (the composer's localized name) is
+ * used only when the folder does not exist yet.
+ * @summary Upload Chat File
+ */
+export const uploadChatFile = async (bodyUploadChatFile: BodyUploadChatFile, options?: Parameters<typeof apiFetch>[1]): Promise<ChatUploadSchema> => {
+    const formData = new FormData();
+formData.append(`file`, bodyUploadChatFile.file);
+if(bodyUploadChatFile.folder_name !== undefined && bodyUploadChatFile.folder_name !== null) {
+ formData.append(`folder_name`, bodyUploadChatFile.folder_name);
+ }
+
+  return apiFetch<ChatUploadSchema>(getUploadChatFileUrl(),
+  {
+    ...options,
+    method: 'POST'
+    ,
+    body: formData
+  }
+);}
+
+
+
+
+
+export const getUploadChatFileMutationKey = () => ['uploadChatFile'] as const;
+
+export const getUploadChatFileMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadChatFile>>, TError,UploadChatFileMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof uploadChatFile>>, TError,UploadChatFileMutationVariables, TContext> => {
+
+const mutationKey = getUploadChatFileMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof uploadChatFile>>, UploadChatFileMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  uploadChatFile(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UploadChatFileMutationResult = NonNullable<Awaited<ReturnType<typeof uploadChatFile>>>
+    export type UploadChatFileMutationBody = BodyUploadChatFile
+    export type UploadChatFileMutationError = HTTPValidationError
+    export type UploadChatFileMutationVariables = {data: BodyUploadChatFile}
+
+    /**
+ * @summary Upload Chat File
+ */
+export const useUploadChatFile = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadChatFile>>, TError,UploadChatFileMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof uploadChatFile>>,
+        TError,
+        UploadChatFileMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUploadChatFileMutationOptions(options), queryClient);
+    }
+    export const getGetChatUploadFolderUrl = () => {
+
+
+
+
+  return `/api/v1/files/chat-uploads/folder`
+}
+
+/**
+ * Return the account's chat-upload folder, or ``null`` before the first upload.
+ * @summary Get Chat Upload Folder
+ */
+export const getChatUploadFolder = async ( options?: Parameters<typeof apiFetch>[1]): Promise<ChatUploadFolderSchema> => {
+
+  return apiFetch<ChatUploadFolderSchema>(getGetChatUploadFolderUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetChatUploadFolderQueryKey = () => {
+    return [
+    `/api/v1/files/chat-uploads/folder`
+    ] as const;
+    }
+
+
+export const getGetChatUploadFolderQueryOptions = <TData = Awaited<ReturnType<typeof getChatUploadFolder>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChatUploadFolder>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetChatUploadFolderQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getChatUploadFolder>>> = ({ signal }) => getChatUploadFolder({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getChatUploadFolder>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetChatUploadFolderQueryResult = NonNullable<Awaited<ReturnType<typeof getChatUploadFolder>>>
+export type GetChatUploadFolderQueryError = unknown
+
+
+export function useGetChatUploadFolder<TData = Awaited<ReturnType<typeof getChatUploadFolder>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChatUploadFolder>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getChatUploadFolder>>,
+          TError,
+          Awaited<ReturnType<typeof getChatUploadFolder>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetChatUploadFolder<TData = Awaited<ReturnType<typeof getChatUploadFolder>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChatUploadFolder>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getChatUploadFolder>>,
+          TError,
+          Awaited<ReturnType<typeof getChatUploadFolder>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetChatUploadFolder<TData = Awaited<ReturnType<typeof getChatUploadFolder>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChatUploadFolder>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Chat Upload Folder
+ */
+
+export function useGetChatUploadFolder<TData = Awaited<ReturnType<typeof getChatUploadFolder>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChatUploadFolder>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetChatUploadFolderQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getListIngestJobsUrl = (params?: ListIngestJobsParams,) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {

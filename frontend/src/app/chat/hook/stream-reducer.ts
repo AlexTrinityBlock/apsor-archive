@@ -15,7 +15,7 @@ import {
 } from "./reasoning-stream";
 import {
   readResource,
-  type ChatAttachmentView,
+  type ChatFileView,
   type JsonRecord,
   type ResourceMeta,
 } from "../types";
@@ -128,7 +128,7 @@ export type ChatStreamPurpose = "message" | "compaction";
 export interface ChatStreamView {
   readonly conversationId: number;
   readonly userContent: string;
-  readonly userAttachments: readonly ChatAttachmentView[];
+  readonly userAttachments: readonly ChatFileView[];
   /** The ordered segment history; earlier prose is never discarded. */
   readonly segments: readonly ChatStreamSegment[];
   /** Aggregate prose kept for the inspector. */
@@ -555,7 +555,7 @@ export function applyStreamEventAt(
 export function createStreamView(
   conversationId: number,
   userContent: string,
-  userAttachments: readonly ChatAttachmentView[],
+  userAttachments: readonly ChatFileView[],
   pageContextKey: string | null,
   purpose: ChatStreamPurpose = "message",
 ): ChatStreamView {

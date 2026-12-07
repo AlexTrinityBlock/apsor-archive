@@ -35,7 +35,7 @@ Prove HTTP contracts, persistence behavior, transaction boundaries, and error en
 - `test_system_prompt.py` — seeded sections, ordering, CRUD, frozen conversations, cache scope.
 - `test_errors.py` — shared validation envelope and fail-closed agent configuration.
 - `test_worker_entrypoint.py` — worker opt-in default, in-API dev mode lifecycle, and `worker --once`.
-- The list above is representative. Newer areas have their own modules: ingest dispatch/progress/re-ingest, usage quotas, provider chains/fallbacks/notices, model assignments and probes, reasoning/context budgets, vision, web research, and chat attachments.
+- The list above is representative. Newer areas have their own modules: ingest dispatch/progress/re-ingest, usage quotas, provider chains/fallbacks/notices, model assignments and probes, reasoning/context budgets, vision, web research, and chat uploads.
 
 ## Conventions
 

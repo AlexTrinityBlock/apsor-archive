@@ -18,11 +18,16 @@ from sqlalchemy import (
     Integer,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.database.base import Base
 from app.shared.time import utcnow
+
+# The one system folder each account may have: where chat uploads are saved.
+# It is found by this role, never by its (renamable, localized) name.
+FOLDER_ROLE_CHAT_UPLOAD = "chat_upload"
 
 
 class FolderModel(Base):
@@ -43,6 +48,17 @@ class FolderModel(Base):
         Index("ix_folder_user_id_parent_id", "user_id", "parent_id"),
         Index("ix_folder_user_id_depth", "user_id", "depth"),
         CheckConstraint("depth >= 1", name="depth_positive"),
+        CheckConstraint(
+            f"system_role IS NULL OR system_role IN ('{FOLDER_ROLE_CHAT_UPLOAD}')",
+            name="system_role_valid",
+        ),
+        Index(
+            "uq_folder_user_system_role",
+            "user_id",
+            "system_role",
+            unique=True,
+            postgresql_where=text("system_role IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -59,6 +75,10 @@ class FolderModel(Base):
     path: Mapped[str] = mapped_column(Text, nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
     depth: Mapped[int] = mapped_column(Integer, nullable=False)
+    # ``chat_upload`` marks the account's chat-upload folder. The flag lives on
+    # the row: renaming or moving keeps it, deleting the folder removes it, and
+    # a folder restored from the paper basket comes back as an ordinary folder.
+    system_role: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from app.module.agent.domain.agent_domain import TranscriptEntry
+from app.module.agent.domain.tool_image_domain import ToolImageRef
 from app.shared.spooled_file import SpooledFile
 from app.shared.svg_render import SvgRendering
 
@@ -79,7 +80,18 @@ class ToolImageReaderScopeProtocol(Protocol):
 
 
 class ToolImageServiceProtocol(Protocol):
-    """Materialize the images that earlier image ``read_file`` results showed."""
+    """Materialize the images that earlier image ``read_file`` results showed.
+
+    Chat uploads use the same renderer: ``render_upload`` at send time and
+    ``replay_refs`` on every later provider call.
+    """
+
+    async def render_upload(self, file_id: int) -> ToolImageRef: ...
+
+    async def replay_refs(
+        self,
+        refs: Sequence[ToolImageRef],
+    ) -> dict[ToolImageRef, bytes | None]: ...
 
     async def enrich_transcript(
         self,

@@ -1,36 +1,21 @@
 /**
- * Composer-side helpers for temporary chat images.
+ * Composer-side helpers for chat uploads.
  *
- * Uploads are account-scoped and survive navigation; the composer only holds
- * the ids and display metadata needed for an optimistic preview.
+ * A file sent with a message is an ordinary archive file: the composer
+ * uploads it into the account's chat-upload folder at once and keeps only its
+ * reserved file id and display metadata for the message.
  */
 import { ApiError } from "../../apis/fetch-client";
-import { getUploadAgentChatAttachmentUrl } from "../generated-apis-types/agent/agent";
-import type { AgentChatAttachmentSchema } from "../generated-apis-types/schemas";
+import { isAcceptedFileName } from "../../lib/archive-file-types";
+import { getUploadChatFileUrl } from "../generated-apis-types/files/files";
+import type { ChatUploadSchema } from "../generated-apis-types/schemas";
 import { getActiveLocale, translate } from "../i18n";
-import type { ChatAttachmentView } from "./types";
+import type { ChatFileView } from "./types";
 
-export const SUPPORTED_CHAT_IMAGE_TYPES = [
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-] as const;
+/** Matches the server's per-message limit (`MAX_CHAT_FILES_PER_MESSAGE`). */
+export const MAX_CHAT_FILES_PER_MESSAGE = 8;
 
-export const MAX_CHAT_IMAGES_PER_MESSAGE = 4;
-
-/** A URL-safe token that carries one composer upload across an abort. */
-export function createChatUploadToken(): string {
-  if (
-    typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
-  ) {
-    return crypto.randomUUID();
-  }
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
-    "",
-  );
-}
+const CHAT_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 
 export type ComposerAttachmentStatus = "uploading" | "ready" | "error";
 
@@ -38,15 +23,18 @@ export interface ComposerAttachment {
   readonly key: string;
   readonly status: ComposerAttachmentStatus;
   readonly fileName: string;
-  readonly clientToken: string;
+  readonly mimeType: string;
   readonly progress: number;
-  readonly attachment: ChatAttachmentView | null;
+  /** A local object URL for an image, revoked when the chip goes away. */
+  readonly previewUrl: string | null;
+  readonly file: ChatFileView | null;
   readonly error: string | null;
 }
 
-export interface ChatAttachmentUploadOptions {
+export interface ChatFileUploadOptions {
   readonly file: File;
-  readonly clientToken: string;
+  /** The chat-upload folder's name in the reader's language. */
+  readonly folderName: string;
   readonly signal?: AbortSignal;
   readonly onProgress?: (percent: number) => void;
 }
@@ -107,7 +95,7 @@ function xhrFailure(xhr: XMLHttpRequest): ApiError {
 }
 
 /**
- * Upload one chat image through XHR so the composer can show real byte
+ * Upload one chat file through XHR so the composer can show real byte
  * progress and abort the request before the server finishes storing it.
  *
  * This is the deliberate upload exception to the generated `apiFetch` client:
@@ -115,20 +103,20 @@ function xhrFailure(xhr: XMLHttpRequest): ApiError {
  * `ApiError` contract still come from the generated API surface.
  *
  * @param options - Upload inputs.
- * @param options.file - The image selected or pasted by the user.
- * @param options.clientToken - Browser-generated token used for cancellation.
+ * @param options.file - The file selected, dropped, or pasted by the user.
+ * @param options.folderName - The chat-upload folder name if it must be created.
  * @param options.signal - Optional signal whose abort calls `xhr.abort()`.
  * @param options.onProgress - Optional integer-percent progress callback.
- * @returns The stored attachment after the server returns `201`.
+ * @returns The queued upload, with its reserved file id, after `202`.
  * @throws {ApiError} When the server rejects the upload.
  * @throws {DOMException} With name `AbortError` when the signal aborts it.
  */
-export function uploadChatAttachment({
+export function uploadChatFile({
   file,
-  clientToken,
+  folderName,
   signal,
   onProgress,
-}: ChatAttachmentUploadOptions): Promise<AgentChatAttachmentSchema> {
+}: ChatFileUploadOptions): Promise<ChatUploadSchema> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new DOMException("The upload was aborted.", "AbortError"));
@@ -156,7 +144,7 @@ export function uploadChatAttachment({
       reject(error);
     };
 
-    xhr.open("POST", getUploadAgentChatAttachmentUrl());
+    xhr.open("POST", getUploadChatFileUrl());
     xhr.upload.onprogress = (event) => {
       if (!event.lengthComputable || event.total <= 0) {
         return;
@@ -174,10 +162,10 @@ export function uploadChatAttachment({
       }
       if (xhr.status >= 200 && xhr.status < 300) {
         const payload = xhrPayload(xhr);
-        if (isRecord(payload) && typeof payload.id === "number") {
+        if (isRecord(payload) && typeof payload.file_id === "number") {
           settled = true;
           finish();
-          resolve(payload as unknown as AgentChatAttachmentSchema);
+          resolve(payload as unknown as ChatUploadSchema);
           return;
         }
         fail(
@@ -219,7 +207,7 @@ export function uploadChatAttachment({
 
     const form = new FormData();
     form.append("file", file);
-    form.append("client_token", clientToken);
+    form.append("folder_name", folderName);
     xhr.send(form);
   });
 }
@@ -229,33 +217,52 @@ export function isUploadAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
 }
 
-export function attachmentView(
-  attachment: AgentChatAttachmentSchema,
-): ChatAttachmentView {
+/** The message-side view of a finished upload. */
+export function chatFileView(uploaded: ChatUploadSchema): ChatFileView {
   return {
-    id: attachment.id,
-    fileName: attachment.file_name,
-    mimeType: attachment.mime_type,
-    sizeBytes: attachment.size_bytes,
-    width: attachment.width,
-    height: attachment.height,
-    contentUrl: attachment.content_url,
+    fileId: uploaded.file_id,
+    fileName: uploaded.file_name,
+    mimeType: uploaded.mime_type,
+    sizeBytes: uploaded.size_bytes,
+    width: null,
+    height: null,
   };
 }
 
-export function isChatImageFile(file: File): boolean {
-  const mime = file.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  if ((SUPPORTED_CHAT_IMAGE_TYPES as readonly string[]).includes(mime)) {
-    return true;
-  }
-  const name = file.name.trim().toLowerCase();
-  return [".png", ".jpg", ".jpeg", ".webp"].some((suffix) =>
-    name.endsWith(suffix),
-  );
+function baseMime(file: File): string {
+  return file.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
 }
 
-/** Collect every image file in a clipboard payload, including unnamed ones. */
-export function clipboardImageFiles(data: DataTransfer | null): File[] {
+/** Whether the composer can show a local preview of a file. */
+export function isChatImageFile(file: File): boolean {
+  return (CHAT_IMAGE_TYPES as readonly string[]).includes(baseMime(file));
+}
+
+/** Whether the archive accepts the file by name (the server still decides). */
+export function isChatUploadFile(file: File): boolean {
+  return isAcceptedFileName(file.name);
+}
+
+/** A pasted screenshot has no name; give it one with the right suffix. */
+export function nameClipboardImage(file: File, index: number): File {
+  if ((file.name ?? "").trim().length > 0 || !isChatImageFile(file)) {
+    return file;
+  }
+  const mime = baseMime(file);
+  let suffix = ".png";
+  if (mime === "image/jpeg") {
+    suffix = ".jpg";
+  } else if (mime === "image/webp") {
+    suffix = ".webp";
+  }
+  return new File([file], `pasted-image-${Date.now()}-${index + 1}${suffix}`, {
+    type: file.type || "image/png",
+    lastModified: file.lastModified,
+  });
+}
+
+/** Collect every file in a clipboard payload; unnamed images get a name. */
+export function clipboardFiles(data: DataTransfer | null): File[] {
   if (!data) {
     return [];
   }
@@ -271,24 +278,7 @@ export function clipboardImageFiles(data: DataTransfer | null): File[] {
       }
     }
   }
-  return candidates.filter(isChatImageFile);
-}
-
-export function nameClipboardImage(file: File, index: number): File {
-  if (file.name.trim().length > 0) {
-    return file;
-  }
-  const mime = file.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  let suffix = ".png";
-  if (mime === "image/jpeg") {
-    suffix = ".jpg";
-  } else if (mime === "image/webp") {
-    suffix = ".webp";
-  }
-  return new File([file], `pasted-image-${Date.now()}-${index + 1}${suffix}`, {
-    type: file.type || "image/png",
-    lastModified: file.lastModified,
-  });
+  return candidates.map(nameClipboardImage);
 }
 
 export function formatAttachmentBytes(value: number): string {
@@ -299,4 +289,12 @@ export function formatAttachmentBytes(value: number): string {
     return `${Math.round(value / 1024)} KB`;
   }
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** The short type label of a chip: the file's extension in capitals. */
+export function fileTypeLabel(fileName: string): string {
+  const dot = fileName.lastIndexOf(".");
+  return dot > 0 && dot < fileName.length - 1
+    ? fileName.slice(dot + 1).toUpperCase()
+    : "FILE";
 }

@@ -24,6 +24,7 @@ from fastapi.responses import StreamingResponse
 from app.infrastructure.config.settings import Settings
 from app.module.knowledge.dependencies import (
     get_app_settings,
+    get_chat_upload_service,
     get_file_service,
     get_ingest_job_service,
     get_trash_service,
@@ -32,6 +33,8 @@ from app.module.knowledge.dependencies import (
 from app.module.knowledge.domain.thumbnail_domain import thumbnail_version
 from app.module.knowledge.exception.domain_error import FileRangeNotSatisfiableError
 from app.module.knowledge.schema.file_schema import (
+    ChatUploadFolderSchema,
+    ChatUploadSchema,
     FileChunksSchema,
     FileCopySchema,
     FileMoveSchema,
@@ -46,6 +49,7 @@ from app.module.knowledge.schema.file_schema import (
     LibraryDeleteResultSchema,
     LibraryDeleteSchema,
 )
+from app.module.knowledge.service.chat_upload_service import ChatUploadService
 from app.module.knowledge.service.file_service import FileOriginal, FileService
 from app.module.knowledge.service.ingest_job_service import IngestJobService
 from app.module.knowledge.service.trash_service import TrashService
@@ -254,6 +258,45 @@ async def create_text_file_async(
         content=payload.content,
         occurred_at=payload.occurred_at,
     )
+
+
+@router.post(
+    "/chat-uploads",
+    response_model=ChatUploadSchema,
+    status_code=status.HTTP_202_ACCEPTED,
+    operation_id="uploadChatFile",
+)
+async def upload_chat_file(
+    file: Annotated[UploadFile, File()],
+    folder_name: Annotated[str | None, Form(max_length=200)] = None,
+    service: ChatUploadService = Depends(get_chat_upload_service),
+    settings: Settings = Depends(get_app_settings),
+) -> ChatUploadSchema:
+    """Save one chat-composer upload in the chat-upload folder and queue its ingest.
+
+    The same types and size limit as a Library upload apply. The returned
+    ``file_id`` is reserved at once, so a message can name the file before the
+    worker has indexed it. ``folder_name`` (the composer's localized name) is
+    used only when the folder does not exist yet.
+    """
+    return await service.upload(
+        file_name=file.filename,
+        chunks=upload_chunks(file, settings.max_upload_bytes),
+        content_type=file.content_type,
+        folder_name=folder_name,
+    )
+
+
+@router.get(
+    "/chat-uploads/folder",
+    response_model=ChatUploadFolderSchema,
+    operation_id="getChatUploadFolder",
+)
+async def get_chat_upload_folder(
+    service: ChatUploadService = Depends(get_chat_upload_service),
+) -> ChatUploadFolderSchema:
+    """Return the account's chat-upload folder, or ``null`` before the first upload."""
+    return ChatUploadFolderSchema(folder=await service.folder())
 
 
 @router.get(

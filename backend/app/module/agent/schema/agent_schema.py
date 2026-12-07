@@ -14,6 +14,7 @@ from pydantic import (
     field_validator,
 )
 
+from app.module.agent.domain.chat_file_domain import MAX_CHAT_FILES_PER_MESSAGE
 from app.module.agent.domain.companion_persona_domain import (
     entry_speaker,
     strip_speaker_attribution,
@@ -93,9 +94,13 @@ class AgentMessageCreateSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     content: str = Field(default="", max_length=32_000)
-    attachment_ids: list[int] = Field(
+    file_ids: list[int] = Field(
         default_factory=list,
-        description="Staged temporary chat image ids; at most four per message.",
+        max_length=MAX_CHAT_FILES_PER_MESSAGE,
+        description=(
+            "Archive file ids sent with the message (chat uploads); at most "
+            f"{MAX_CHAT_FILES_PER_MESSAGE}."
+        ),
     )
     request_id: str | None = Field(default=None, min_length=1, max_length=128)
     page_context: AgentPageContextSchema | None = None

@@ -14,13 +14,14 @@ import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { Loader } from "../../component/Loader";
 import { useI18n } from "../../i18n";
+import { ACCEPTED_FILE_TYPES } from "../../../lib/archive-file-types";
 import {
-  clipboardImageFiles,
-  MAX_CHAT_IMAGES_PER_MESSAGE,
+  clipboardFiles,
+  fileTypeLabel,
+  MAX_CHAT_FILES_PER_MESSAGE,
   type ComposerAttachment,
 } from "../attachments";
 import { useMobileComposer } from "../hook/useMobileComposer";
-import { ChatImage } from "./ChatImage";
 
 /** Imperative focus control the page uses after send, new chat, or a suggestion. */
 export interface ChatComposerHandle {
@@ -45,9 +46,10 @@ interface ChatComposerProps {
   readonly onChange: (value: string) => void;
   readonly onSubmit: (value: string) => void;
   readonly attachments: readonly ComposerAttachment[];
-  readonly onAddImages: (files: File[]) => void;
+  readonly onAddFiles: (files: File[]) => void;
   readonly onRemoveAttachment: (key: string) => void;
-  readonly onManageAttachments: () => void;
+  /** Open the chat-upload folder in the Library. */
+  readonly onOpenUploads: () => void;
   readonly pending: boolean;
   readonly streaming: boolean;
   readonly disabled?: boolean;
@@ -77,9 +79,9 @@ export function ChatComposer({
   onChange,
   onSubmit,
   attachments,
-  onAddImages,
+  onAddFiles,
   onRemoveAttachment,
-  onManageAttachments,
+  onOpenUploads,
   pending,
   streaming,
   disabled = false,
@@ -177,19 +179,19 @@ export function ChatComposer({
   };
 
   const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    const files = clipboardImageFiles(event.clipboardData);
+    const files = clipboardFiles(event.clipboardData);
     if (files.length === 0) {
       return;
     }
     event.preventDefault();
-    onAddImages(files);
+    onAddFiles(files);
   };
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
     if (files.length > 0) {
-      onAddImages(files);
+      onAddFiles(files);
     }
   };
 
@@ -221,7 +223,7 @@ export function ChatComposer({
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/png,image/jpeg,image/webp"
+          accept={ACCEPTED_FILE_TYPES}
           multiple
           hidden
           onChange={handleFileChange}
@@ -238,14 +240,33 @@ export function ChatComposer({
               return (
                 <div
                   key={item.key}
-                  className={`chat-attachment-chip chat-attachment-chip--${item.status}`}
+                  className={`chat-attachment-chip chat-attachment-chip--${item.status}${
+                    item.previewUrl ? "" : " chat-attachment-chip--file"
+                  }`}
                   title={
-                    item.status === "error" ? (item.error ?? undefined) : undefined
+                    item.status === "error"
+                      ? (item.error ?? item.fileName)
+                      : item.fileName
                   }
                 >
-                  {item.status === "ready" && item.attachment ? (
-                    <ChatImage attachment={item.attachment} compact />
-                  ) : (
+                  {item.status === "ready" && item.previewUrl ? (
+                    <img
+                      className="chat-attachment-chip__thumb"
+                      src={item.previewUrl}
+                      alt={item.fileName}
+                    />
+                  ) : null}
+                  {item.previewUrl ? null : (
+                    <span className="chat-attachment-chip__file">
+                      <span className="chat-attachment-chip__name">
+                        {item.fileName}
+                      </span>
+                      <span className="chat-attachment-chip__type">
+                        {fileTypeLabel(item.fileName)}
+                      </span>
+                    </span>
+                  )}
+                  {item.status === "ready" ? null : (
                     <span className="chat-attachment-chip__state">
                       {item.status === "uploading" ? (
                         <span
@@ -350,19 +371,19 @@ export function ChatComposer({
               onClick={() => fileInputRef.current?.click()}
               disabled={
                 disabled ||
-                attachments.length >= MAX_CHAT_IMAGES_PER_MESSAGE
+                attachments.length >= MAX_CHAT_FILES_PER_MESSAGE
               }
               aria-label={t("chat.attachments.add")}
               title={t("chat.attachments.add")}
             >
-              <Icon name="image" size={14} />
+              <Icon name="file" size={14} />
             </button>
             <button
               type="button"
               className="chat-icon-btn"
-              onClick={onManageAttachments}
-              aria-label={t("chat.attachments.manage")}
-              title={t("chat.attachments.manage")}
+              onClick={onOpenUploads}
+              aria-label={t("chat.attachments.openFolder")}
+              title={t("chat.attachments.openFolder")}
             >
               <Icon name="folder" size={14} />
             </button>

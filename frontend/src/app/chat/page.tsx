@@ -17,15 +17,17 @@ import {
 } from "react-router-dom";
 
 import { ApiError } from "../../apis/fetch-client";
+import { libraryFolderUrl } from "../../lib/library-url";
+import {
+  getChatUploadFolder,
+  getGetChatUploadFolderQueryKey,
+} from "../generated-apis-types/files/files";
 import { Button, ButtonLink } from "../component/Button";
 import { Icon } from "../component/Icon";
 import { Loader } from "../component/Loader";
 import { useToast } from "../component/Toast";
 import { useScrollLock } from "../hook/useScrollLock";
 import {
-  cancelAgentChatAttachment,
-  deleteAgentChatAttachment,
-  getListAgentChatAttachmentsQueryKey,
   listAgentEntries,
   useCreateAgentConversation,
   useForkAgentConversation,
@@ -53,16 +55,16 @@ import {
 } from "../agent/trace";
 import { useMediaQuery } from "../agent/hook/useMediaQuery";
 import {
-  MAX_CHAT_IMAGES_PER_MESSAGE,
-  attachmentView,
-  createChatUploadToken,
+  MAX_CHAT_FILES_PER_MESSAGE,
+  chatFileView,
+  isChatImageFile,
+  isChatUploadFile,
   isUploadAbortError,
   nameClipboardImage,
-  uploadChatAttachment,
+  uploadChatFile,
   type ComposerAttachment,
 } from "./attachments";
 import { ApprovalStack } from "./component/ApprovalCard";
-import { ChatAttachmentManager } from "./component/ChatAttachmentManager";
 import {
   ChatComposer,
   type ChatComposerHandle,
@@ -119,7 +121,7 @@ import {
   stringValue,
   type RetryState,
   transcriptText,
-  type ChatAttachmentView,
+  type ChatFileView,
   type CitationToken,
   type ResourceMeta,
 } from "./types";
@@ -168,47 +170,33 @@ function describeError(error: unknown): string {
 
 interface RouteDraft {
   readonly content: string;
-  readonly attachments: readonly ChatAttachmentView[];
+  readonly attachments: readonly ChatFileView[];
 }
 
-function readRouteAttachments(value: unknown): ChatAttachmentView[] {
+function readRouteAttachments(value: unknown): ChatFileView[] {
   if (!Array.isArray(value)) {
     return [];
   }
-  const attachments: ChatAttachmentView[] = [];
+  const files: ChatFileView[] = [];
   for (const item of value) {
     if (!isRecord(item)) {
       continue;
     }
-    const id = numberValue(item.id);
+    const fileId = numberValue(item.fileId);
     const fileName = stringValue(item.fileName);
-    const mimeType = stringValue(item.mimeType);
-    const sizeBytes = numberValue(item.sizeBytes);
-    const width = numberValue(item.width);
-    const height = numberValue(item.height);
-    const contentUrl = stringValue(item.contentUrl);
-    if (
-      id === null ||
-      fileName === null ||
-      mimeType === null ||
-      sizeBytes === null ||
-      width === null ||
-      height === null ||
-      contentUrl === null
-    ) {
+    if (fileId === null || fileName === null) {
       continue;
     }
-    attachments.push({
-      id,
+    files.push({
+      fileId,
       fileName,
-      mimeType,
-      sizeBytes,
-      width,
-      height,
-      contentUrl,
+      mimeType: stringValue(item.mimeType) ?? "",
+      sizeBytes: numberValue(item.sizeBytes) ?? 0,
+      width: numberValue(item.width),
+      height: numberValue(item.height),
     });
   }
-  return attachments;
+  return files;
 }
 
 function readRouteDraft(state: unknown): RouteDraft | null {
@@ -424,7 +412,6 @@ export function ChatPage() {
   const composerAttachmentsRef = useRef<ComposerAttachment[]>([]);
   const cancelledUploads = useRef<Set<string>>(new Set());
   const uploadControllers = useRef<Map<string, AbortController>>(new Map());
-  const [attachmentManagerOpen, setAttachmentManagerOpen] = useState(false);
   const attachmentKey = useRef(0);
   const [lastError, setLastError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -454,52 +441,29 @@ export function ChatPage() {
     composerAttachmentsRef.current = composerAttachments;
   }, [composerAttachments]);
 
-  const deleteStagedAttachment = useCallback((attachmentId: number) => {
-    // keepalive lets a route change or tab close still reach the delete route.
-    void deleteAgentChatAttachment(attachmentId, { keepalive: true }).catch(
-      () => {
-        // The server-side lifetime sweep removes anything this request misses.
-      },
-    );
+  const releasePreview = useCallback((attachment: ComposerAttachment) => {
+    if (attachment.previewUrl) {
+      URL.revokeObjectURL(attachment.previewUrl);
+    }
   }, []);
 
-  const cancelStagedUpload = useCallback((clientToken: string) => {
-    // A token lets the backend discard an upload whose response never arrived.
-    void cancelAgentChatAttachment(
-      { client_token: clientToken },
-      { keepalive: true },
-    ).catch(() => {
-      // The staged TTL sweep is the final backstop for a lost abort.
-    });
-  }, []);
-
+  /**
+   * Drop the composer's chips. A chat upload is already an archive file in
+   * the chat-upload folder, so nothing is deleted; an upload still in flight
+   * is aborted.
+   */
   const clearComposerAttachments = useCallback(() => {
-    composerAttachmentsRef.current = [];
-    setComposerAttachments([]);
-  }, []);
-
-  const discardComposerAttachments = useCallback(() => {
-    const current = composerAttachmentsRef.current;
-    for (const attachment of current) {
-      if (attachment.attachment) {
-        deleteStagedAttachment(attachment.attachment.id);
-        continue;
-      }
+    for (const attachment of composerAttachmentsRef.current) {
       if (attachment.status === "uploading") {
         cancelledUploads.current.add(attachment.key);
       }
       uploadControllers.current.get(attachment.key)?.abort();
       uploadControllers.current.delete(attachment.key);
-      cancelStagedUpload(attachment.clientToken);
+      releasePreview(attachment);
     }
     composerAttachmentsRef.current = [];
     setComposerAttachments([]);
-    if (current.length > 0) {
-      void queryClient.invalidateQueries({
-        queryKey: getListAgentChatAttachmentsQueryKey(),
-      });
-    }
-  }, [cancelStagedUpload, deleteStagedAttachment, queryClient]);
+  }, [releasePreview]);
 
   useScrollLock(narrow && drawerOpen);
 
@@ -526,24 +490,24 @@ export function ChatPage() {
     setInspectorTab("telemetry");
     setLastError(null);
     setPane("thread");
-    discardComposerAttachments();
-  }, [conversationId, discardComposerAttachments]);
+    clearComposerAttachments();
+  }, [conversationId, clearComposerAttachments]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   useEffect(
     () => () => {
-      discardComposerAttachments();
+      clearComposerAttachments();
     },
-    [discardComposerAttachments],
+    [clearComposerAttachments],
   );
 
   useEffect(() => {
     const handlePageHide = () => {
-      discardComposerAttachments();
+      clearComposerAttachments();
     };
     window.addEventListener("pagehide", handlePageHide);
     return () => window.removeEventListener("pagehide", handlePageHide);
-  }, [discardComposerAttachments]);
+  }, [clearComposerAttachments]);
 
   const conversationsQuery = useListAgentConversations({
     status: "active",
@@ -582,28 +546,24 @@ export function ChatPage() {
     ReadonlySet<number>
   >(() => new Set());
 
-  const addImages = useCallback(
+  const addFiles = useCallback(
     (files: File[]) => {
-      const available = MAX_CHAT_IMAGES_PER_MESSAGE - composerAttachments.length;
-      if (available <= 0) {
-        toast.info(
-          t("chat.attachments.limit", {
-            count: formatNumber(MAX_CHAT_IMAGES_PER_MESSAGE),
-          }),
-        );
-        return;
+      const named = files.map(nameClipboardImage);
+      const supported = named.filter(isChatUploadFile);
+      if (supported.length < named.length) {
+        toast.info(t("chat.attachments.unsupported"));
       }
-      if (files.length > available) {
+      const available = MAX_CHAT_FILES_PER_MESSAGE - composerAttachments.length;
+      if (supported.length > available) {
         toast.info(
           t("chat.attachments.limit", {
-            count: formatNumber(MAX_CHAT_IMAGES_PER_MESSAGE),
+            count: formatNumber(MAX_CHAT_FILES_PER_MESSAGE),
           }),
         );
       }
-      const accepted = files.slice(0, available).map((file, index) => ({
-        file: nameClipboardImage(file, index),
+      const accepted = supported.slice(0, Math.max(0, available)).map((file) => ({
+        file,
         key: `chat-upload-${Date.now()}-${attachmentKey.current++}`,
-        clientToken: createChatUploadToken(),
       }));
       if (accepted.length === 0) {
         return;
@@ -612,18 +572,22 @@ export function ChatPage() {
         key: item.key,
         status: "uploading",
         fileName: item.file.name,
-        clientToken: item.clientToken,
+        mimeType: item.file.type,
         progress: 0,
-        attachment: null,
+        previewUrl: isChatImageFile(item.file)
+          ? URL.createObjectURL(item.file)
+          : null,
+        file: null,
         error: null,
       }));
       setComposerAttachments((current) => [...current, ...pending]);
+      const folderName = t("chat.attachments.folderName");
       for (const item of accepted) {
         const controller = new AbortController();
         uploadControllers.current.set(item.key, controller);
-        void uploadChatAttachment({
+        void uploadChatFile({
           file: item.file,
-          clientToken: item.clientToken,
+          folderName,
           signal: controller.signal,
           onProgress: (percent) => {
             setComposerAttachments((current) =>
@@ -636,11 +600,11 @@ export function ChatPage() {
           },
         })
           .then((uploaded) => {
+            void queryClient.invalidateQueries({
+              queryKey: getGetChatUploadFolderQueryKey(),
+            });
             if (cancelledUploads.current.delete(item.key)) {
-              deleteStagedAttachment(uploaded.id);
-              void queryClient.invalidateQueries({
-                queryKey: getListAgentChatAttachmentsQueryKey(),
-              });
+              // The file is in the chat-upload folder; it is just not sent.
               return;
             }
             setComposerAttachments((current) =>
@@ -650,14 +614,11 @@ export function ChatPage() {
                       ...attachment,
                       status: "ready",
                       progress: 100,
-                      attachment: attachmentView(uploaded),
+                      file: chatFileView(uploaded),
                     }
                   : attachment,
               ),
             );
-            void queryClient.invalidateQueries({
-              queryKey: getListAgentChatAttachmentsQueryKey(),
-            });
           })
           .catch((error: unknown) => {
             const cancelled = cancelledUploads.current.delete(item.key);
@@ -672,8 +633,6 @@ export function ChatPage() {
                   : attachment,
               ),
             );
-            // A dropped response may still have stored an object server-side.
-            cancelStagedUpload(item.clientToken);
             toast.error(detail);
           })
           .finally(() => {
@@ -681,62 +640,45 @@ export function ChatPage() {
           });
       }
     },
-    [
-      cancelStagedUpload,
-      composerAttachments.length,
-      deleteStagedAttachment,
-      formatNumber,
-      queryClient,
-      t,
-      toast,
-    ],
+    [composerAttachments.length, formatNumber, queryClient, t, toast],
   );
 
-  const removeImage = useCallback(
+  const removeAttachment = useCallback(
     (key: string) => {
       const current = composerAttachmentsRef.current;
       const target = current.find((attachment) => attachment.key === key);
-      if (target?.attachment) {
-        deleteStagedAttachment(target.attachment.id);
-      } else if (target) {
+      if (target) {
         if (target.status === "uploading") {
           cancelledUploads.current.add(key);
         }
         uploadControllers.current.get(key)?.abort();
         uploadControllers.current.delete(key);
-        cancelStagedUpload(target.clientToken);
+        releasePreview(target);
       }
       const next = current.filter((attachment) => attachment.key !== key);
       composerAttachmentsRef.current = next;
       setComposerAttachments(next);
-      if (target) {
-        void queryClient.invalidateQueries({
-          queryKey: getListAgentChatAttachmentsQueryKey(),
-        });
-      }
     },
-    [cancelStagedUpload, deleteStagedAttachment, queryClient],
+    [releasePreview],
   );
-  const openAttachmentManager = useCallback(() => {
-    setAttachmentManagerOpen(true);
-  }, []);
-  const closeAttachmentManager = useCallback(() => {
-    setAttachmentManagerOpen(false);
-  }, []);
-  const forgetDeletedAttachment = useCallback((attachmentId: number) => {
-    const next = composerAttachmentsRef.current.filter(
-      (attachment) => attachment.attachment?.id !== attachmentId,
-    );
-    composerAttachmentsRef.current = next;
-    setComposerAttachments(next);
-  }, []);
+  const openUploadsFolder = useCallback(() => {
+    void getChatUploadFolder()
+      .then(({ folder }) => {
+        if (folder) {
+          navigate(libraryFolderUrl(folder.path));
+        } else {
+          toast.info(t("chat.attachments.noFolder"));
+        }
+      })
+      .catch((error: unknown) => {
+        toast.error(describeError(error));
+      });
+  }, [navigate, t, toast]);
 
   const readyAttachments = useMemo(
     () =>
       composerAttachments.flatMap((attachment) =>
-        attachment.status === "ready" && attachment.attachment
-          ? [attachment.attachment]
-          : [],
+        attachment.status === "ready" && attachment.file ? [attachment.file] : [],
       ),
     [composerAttachments],
   );
@@ -846,7 +788,7 @@ export function ChatPage() {
       return;
     }
     const key = `${conversationId}:${routeDraft.content}:${routeDraft.attachments
-      .map((attachment) => attachment.id)
+      .map((attachment) => attachment.fileId)
       .join(",")}`;
     if (handledRouteDraft.current === key) {
       return;
@@ -1226,7 +1168,7 @@ export function ChatPage() {
           data: {
             title:
               titleFromMessage(trimmed) ||
-              t("chat.attachments.imageConversationTitle"),
+              t("chat.attachments.fileConversationTitle"),
             // The companion persona and lore are frozen in this language.
             locale,
           },
@@ -1331,7 +1273,7 @@ export function ChatPage() {
 
   const startNewConversation = useCallback(() => {
     clearLastChatConversation();
-    discardComposerAttachments();
+    clearComposerAttachments();
     setDraft("");
     setLastError(null);
     setPinnedId(null);
@@ -1345,7 +1287,7 @@ export function ChatPage() {
     navigate("/chat");
     focusComposer();
   }, [
-    discardComposerAttachments,
+    clearComposerAttachments,
     focusComposer,
     navigate,
     narrow,
@@ -1734,9 +1676,9 @@ export function ChatPage() {
           onChange={setDraft}
           onSubmit={(value) => void submit(value)}
           attachments={composerAttachments}
-          onAddImages={addImages}
-          onRemoveAttachment={removeImage}
-          onManageAttachments={openAttachmentManager}
+          onAddFiles={addFiles}
+          onRemoveAttachment={removeAttachment}
+          onOpenUploads={openUploadsFolder}
           pending={creating || isStreaming}
           streaming={isStreaming}
           disabled={
@@ -1923,11 +1865,6 @@ export function ChatPage() {
           ) : null}
         </div>
       </div>
-      <ChatAttachmentManager
-        open={attachmentManagerOpen}
-        onClose={closeAttachmentManager}
-        onDeleted={forgetDeletedAttachment}
-      />
       <ResourcePreviewDialog
         resource={previewResource}
         onClose={() => setPreviewResource(null)}

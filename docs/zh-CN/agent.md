@@ -38,7 +38,7 @@
 | `agent_entry` | 不可变的对话记录行。`model` 正好是供应商看到的内容；`data` 是界面与遥测数据，绝不会发送给供应商。种类：`pi.system`、`pi.user`、`pi.assistant`、`pi.tool-result`、`pi.page-context`、`pi.compaction`、`pi.full-summary`、`pi.reset`、`ui.notice`。 |
 | `agent_run` | 一轮对话的一次执行。 |
 | `agent_approval` | 待处理的人工决定（见下）。 |
-| `agent_chat_attachment` | 临时粘贴的图片。 |
+| `chat_upload_backfill` | 把已退役的聊天图片一次性移入档案馆的账本。 |
 | `agent_config` | 由 root 编辑的运行时上限，只有一行。 |
 
 修正永远是新增行（边界条目、`edits` 列表，或新的 `head_entry_id`）；一个事务会预留一个 `agent_commit_seq`，由同时写入的所有条目共用。细节：`backend/app/module/agent/AGENTS.md`。

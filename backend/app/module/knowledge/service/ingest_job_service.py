@@ -376,10 +376,23 @@ class IngestJobService:
     async def discard_staged(self, staged: StagedUpload) -> None:
         await self._discard_storage(staged.storage_key, staged.storage_backend)
 
-    async def enqueue_staged(self, staged: StagedUpload) -> IngestJobSchema:
-        """Queue the job of a stored payload; the payload is dropped if that fails."""
+    async def enqueue_staged(
+        self,
+        staged: StagedUpload,
+        *,
+        reserve_file_id: bool = False,
+    ) -> IngestJobSchema:
+        """Queue the job of a stored payload; the payload is dropped if that fails.
+
+        ``reserve_file_id`` takes the ``file.id`` the job will publish now
+        (``target_file_id``), as a text job does, so a chat upload can name the
+        file before the worker has ingested it.
+        """
         try:
             base_file_id = await self._enqueue_base(staged.path)
+            target_file_id = (
+                await self.repository.reserve_file_id() if reserve_file_id else None
+            )
         except Exception:
             await self.discard_staged(staged)
             raise
@@ -388,6 +401,7 @@ class IngestJobService:
             source_kind=INGEST_SOURCE_UPLOAD,
             base_file_id=base_file_id,
             base_known=True,
+            target_file_id=target_file_id,
             path=staged.path,
             storage_key=staged.storage_key,
             storage_backend=staged.storage_backend,

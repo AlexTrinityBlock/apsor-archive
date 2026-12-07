@@ -141,7 +141,7 @@ The app never creates presigned or public URLs: every byte goes through the API 
 
 - **Local disk**: each write goes to a temporary file (`.<name>.<random>.part`) in the destination folder, is flushed and `fsync`ed after the last chunk, and is then renamed into place (`os.replace`). A reader never sees a partial original, and a failed or cancelled upload leaves nothing behind.
 - **R2 / S3**: the adapter buffers one part. A stream shorter than one 8 MiB part becomes a single `PUT`; a longer one becomes an S3 **multipart upload** with 8 MiB parts. Any error, size-limit rejection, or cancelled request **aborts** the multipart upload so no orphaned parts remain.
-- Uploads (`POST /files/async`, chat images, companion frames) are read chunk by chunk and the limit is enforced while streaming.
+- Uploads (`POST /files/async`, chat uploads, companion frames) are read chunk by chunk and the limit is enforced while streaming.
 - Peak memory per transfer is about one chunk on disk and one part plus one chunk on object storage, regardless of file size.
 
 ### Reading: 1 MiB chunks and Range requests
@@ -154,7 +154,7 @@ Streaming is the rule. These are the exceptions, each bounded:
 
 - **Parsers that need random access** (PDF, DOCX, PPTX, spreadsheets, thumbnails, image decoding) never get an in-memory file. The original is streamed into a private temporary file whose path is handed to the parser; the file is deleted afterwards, even on failure.
 - A **plain-text original** is decoded as one string (bounded by the upload limit); the verbatim chunk reads and the chunk-range backfill read a stored object whole only if it is no larger than the upload limit.
-- An **image sent inline** to a vision provider, and the **chat images** attached to an agent turn, need one buffer each.
+- An **image sent inline** to a vision provider, and the downscaled rendition of an **image sent with a chat message**, need one buffer each.
 
 ### Errors
 
@@ -175,16 +175,16 @@ Always take a verified PostgreSQL and storage backup first. The bucket must not 
 | --- | --- | --- |
 | Library originals | Object storage, `users/{user_id}/files/{2 hex}/{32 hex}{ext}` | Described above. |
 | Thumbnails | PostgreSQL table `file_thumbnail` (a tiny WebP, 320 px long edge, usually under 12 KiB, in a `bytea` column) | One per file version, written in the same transaction as the file row, cascades with it. `status` is `ready`, `none` (nothing to draw), or `failed`. SVG is rasterized in a locked-down child process. **Not in object storage.** |
-| Chat images | Object storage, `users/{user_id}/chat-temp/{32 hex}{ext}` while staged, then `users/{user_id}/chat-images/{same name}` | Tracked by `agent_chat_attachment`; see below. |
 | Companion frames | Object storage, `users/{user_id}/companions/{companion_id}/{token}.avif` or `.webp` | Only for an account's own custom companions; `companion_frame` keeps `storage_key`, `storage_backend`, size, and SHA-256. The built-in companions' pictures ship with the frontend and are not stored per account. |
 
-### Chat images
+### Chat uploads
 
-A pasted chat image is verified and **re-encoded** server-side (PNG, JPEG, or WebP, longest edge at most 2,048 px; the browser's declared type is never trusted) and written to `chat-temp/`. At most 4 images per message.
+A file sent with a chat message is an ordinary Library file. It is uploaded through the normal path (streamed, staged, then a durable ingest job; same size limit and accepted types) into the account's **chat-upload folder**, so its original lives under `users/{user_id}/files/...` like any other.
 
-- **Staged** images (not yet sent) are removed if the composer discards them, via an idempotent cancel keyed by a client token, or by the **cleanup sweep**: the worker deletes staged images older than `chat_attachment_staged_ttl_hours` (default 1, edited in the root agent runtime settings) every `chat_attachment_cleanup_interval_seconds` (default 900). The sweep first claims each row with a conditional update, so it never deletes an image a message is claiming at the same moment.
-- **Sending** a message **promotes** each image: its object is copied stream to stream from `chat-temp/` to `chat-images/` (the size and SHA-256 must match the row, otherwise the copy is removed), the row points to the new key, and the temporary object is deleted. Sent images are never swept. Promotion goes to the durable chat-image area; it does not put the image in the library.
-- Deleting a chat image removes the object and soft-deletes the row, so the conversation history keeps a placeholder.
+- The folder is a normal `folder` row with `system_role = 'chat_upload'` (one per account, enforced by a partial unique index). It is found by that flag, never by its name: renaming or moving it keeps the flag; deleting it removes the row, and the next chat upload creates a fresh flagged folder ("Chat uploads", or " (2)" if that name is taken). A folder restored from the paper basket comes back as a plain folder.
+- Each upload is a new file; a taken name gets " (2)", " (3)", and so on. Nothing is deduplicated or versioned in place.
+- The ingest job reserves the file id when it is queued, so a message can name the file before indexing finishes. Removing a chip in the composer, or leaving the chat, aborts an upload in flight but never deletes a stored file.
+- The temporary chat images of earlier releases (`chat-temp/`, `chat-images/`) were moved into each owner's chat-upload folder by a one-time worker backfill; see [background work](./background-work.md).
 
 ### What is NOT in object storage
 

@@ -16,8 +16,9 @@ class StorageAdapterProtocol(Protocol):
 
     ``save_stream``/``open_stream`` move bytes in bounded chunks so an upload,
     download, copy, or parser spool never needs the whole original in memory.
-    ``save``/``read`` move whole buffers and remain only for the agent turn
-    (chat images sent inline to a provider) and one-off migration scripts.
+    ``save``/``read`` move whole buffers and remain only for the one-time
+    chat-upload backfill (each retired chat image is read once) and one-off
+    migration scripts.
     """
 
     async def save(self, key: str, data: bytes) -> str: ...

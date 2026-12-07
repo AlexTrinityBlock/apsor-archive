@@ -85,11 +85,7 @@ export const settings = {
     groupToolsTitle: "工具執行",
     groupToolsDescription:
       "可以同時執行多少工具。單一工具結果最多可使用壓縮門檻的四分之一；同時執行的呼叫平均分配。",
-    groupAttachmentsSlot: "群組 03",
-    groupAttachmentsTitle: "對話圖片生命週期",
-    groupAttachmentsDescription:
-      "尚未送出的圖片一旦離開輸入框就會立即丟棄；這個 TTL 是後端清理遺留上傳的保險。已送出的圖片會移到耐久儲存區，不受清理影響。",
-    groupCompactionSlot: "群組 04",
+    groupCompactionSlot: "群組 03",
     groupCompactionTitle: "壓縮細節",
     groupCompactionDescription:
       "較舊的輪次被摺疊收起時，你的館員替自己寫的交接筆記會保留多少內容。",
@@ -117,14 +113,6 @@ export const settings = {
     fieldPlotNodesUnit: "個節點",
     fieldPlotNodesHint:
       "單一圖表可走訪的最大 JSON 節點數；必須至少等於資料點上限。預設 100,000。",
-    fieldStagedTtlLabel: "暫存圖片 TTL",
-    fieldStagedTtlUnit: "小時",
-    fieldStagedTtlHint:
-      "超過這個時間仍未送出的輸入框圖片會被移除。預設 1 小時，最大 168。",
-    fieldCleanupIntervalLabel: "清理間隔",
-    fieldCleanupIntervalUnit: "秒",
-    fieldCleanupIntervalHint:
-      "Worker 檢查過期暫存圖片的頻率。預設 900 秒。",
     compactionBudgetLabel: "逐字保留請求的空間",
     compactionBudgetValue: "{chars} 個字元",
     compactionBudgetHint:

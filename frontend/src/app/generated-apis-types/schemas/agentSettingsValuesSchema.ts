@@ -14,16 +14,6 @@
 export interface AgentSettingsValuesSchema {
   auto_compaction_enabled: boolean;
   /**
-     * @minimum 60
-     * @maximum 86400
-     */
-  chat_attachment_cleanup_interval_seconds: number;
-  /**
-     * @minimum 1
-     * @maximum 168
-     */
-  chat_attachment_staged_ttl_hours: number;
-  /**
      * @minimum 8000
      * @maximum 40000
      */

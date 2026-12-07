@@ -745,15 +745,14 @@ Exa 針對請求傳回的警告會以 SDK 文件記載的篩選器靜音，因�
 `/settings` 上的 **代理執行階段** 面板（僅限 root）會編輯單例的
 `agent_config` 資料列（`id=1`）。對話端點與模型選擇是每位帳號的指派
 （見 **每位帳號的模型指派**）；此資料列帶有平行工具預算、部署預設的壓縮
-門檻，以及壓縮與升級控制。全部十六個執行階段值都存放在 PostgreSQL 中，
+門檻，以及壓縮與升級控制。全部十四個執行階段值都存放在 PostgreSQL 中，
 套用至新的執行且無需重新啟動，並由每個帳號共用。帳號自己的壓縮門檻會在
-設定時覆寫部署預設值。兩個對話圖片存活時間值
-也由背景清理迴圈從這個資料列讀取；它們不是環境變數。
+設定時覆寫部署預設值。
 
 | 方法 | 路徑 | 用途 |
 |---|---|---|
 | `GET` | `/api/v1/agent/settings` | 生效設定、預設值、來源、`updated_at` |
-| `PUT` | `/api/v1/agent/settings` | 完整取代；全部十六個欄位皆為必填 |
+| `PUT` | `/api/v1/agent/settings` | 完整取代；全部十四個欄位皆為必填 |
 | `POST` | `/api/v1/agent/settings/reset` | 保存並傳回內建預設值 |
 
 產生的操作為 `getAgentSettings`、`updateAgentSettings` 與
@@ -777,8 +776,6 @@ Exa 針對請求傳回的警告會以 SDK 文件記載的篩選器靜音，因�
 | `auto_compaction_enabled` | `true` | 布林值 |
 | `parallel_tools_enabled` | `true` | 布林值 |
 | `save_memory_requires_approval` | `true` | 布林值；`save_memory` 需要人工核准 |
-| `chat_attachment_staged_ttl_hours` | 1 | 1–168；未送出上傳的保留期限 |
-| `chat_attachment_cleanup_interval_seconds` | 900 | 60–86,400；清理掃描間隔 |
 | `max_plot_points` | 10,000 | 100–50,000；每張繪製圖表的資料點數 |
 | `max_plot_bytes` | 600,000 | 10,000–2,000,000；序列化後的圖表大小 |
 | `max_plot_nodes` | 100,000 | 1,000–500,000；每張圖表的 JSON 節點數 |

@@ -85,11 +85,7 @@ export const settings = {
     groupToolsTitle: "工具执行",
     groupToolsDescription:
       "可以同时运行多少工具。单个工具结果最多可使用压缩阈值的四分之一；同时运行的调用平均分配。",
-    groupAttachmentsSlot: "分组 03",
-    groupAttachmentsTitle: "对话图片生命周期",
-    groupAttachmentsDescription:
-      "尚未发送的图片一旦离开输入框就会立即丢弃；这个 TTL 是后端清理遗留上传的保险。已发送的图片会移到耐久存储区，不受清理影响。",
-    groupCompactionSlot: "分组 04",
+    groupCompactionSlot: "分组 03",
     groupCompactionTitle: "压缩细节",
     groupCompactionDescription:
       "较旧的轮次被折叠收起时，你的馆员给自己写的交接笔记会保留多少内容。",
@@ -117,14 +113,6 @@ export const settings = {
     fieldPlotNodesUnit: "个节点",
     fieldPlotNodesHint:
       "单个图表可遍历的最大 JSON 节点数；必须至少等于数据点上限。默认 100,000。",
-    fieldStagedTtlLabel: "暂存图片 TTL",
-    fieldStagedTtlUnit: "小时",
-    fieldStagedTtlHint:
-      "超过这个时间仍未发送的输入框图片会被移除。默认 1 小时，最大 168。",
-    fieldCleanupIntervalLabel: "清理间隔",
-    fieldCleanupIntervalUnit: "秒",
-    fieldCleanupIntervalHint:
-      "Worker 检查过期暂存图片的频率。默认 900 秒。",
     compactionBudgetLabel: "逐字保留请求的空间",
     compactionBudgetValue: "{chars} 个字符",
     compactionBudgetHint:

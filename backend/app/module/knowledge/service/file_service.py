@@ -112,6 +112,7 @@ from app.module.knowledge.exception.domain_error import (
     ChatUsageLimitExceededError,
     EmptyContentError,
     FileContentUnavailableError,
+    FileIndexingError,
     FileRangeNotSatisfiableError,
     FileRecordNotFoundError,
     FileStorageUnavailableError,
@@ -174,6 +175,7 @@ from app.module.knowledge.schema.file_schema import (
     ChunkSchema,
     ChunkSpanSchema,
     DirectorySchema,
+    FileBriefSchema,
     FileCardPreviewSchema,
     FileChunksSchema,
     FileGrepSchema,
@@ -3107,7 +3109,9 @@ class FileService:
         if job.status not in INGEST_ACTIVE_STATUSES:
             return None
         if not job.storage_key or extension(job.path) not in TEXT_EXTENSIONS:
-            return None
+            # A reserved upload (a chat upload) of a document or an image: its
+            # text exists only once the worker has extracted it.
+            raise FileIndexingError(file_id)
         data = await self._read_whole_object(
             job.storage_key,
             backend=job.storage_backend,
@@ -3137,7 +3141,11 @@ class FileService:
         file = await self.file_repository.get_by_id(file_id)
         if file is not None and file.staging_token is None:
             return None
-        if await self._reserved_file(file_id) is None:
+        try:
+            reserved = await self._reserved_file(file_id)
+        except FileIndexingError:
+            return "indexing"
+        if reserved is None:
             raise await self._missing_file(file_id)
         return "indexing"
 
@@ -3712,6 +3720,68 @@ class FileService:
             text=preview.text,
             truncated=preview.truncated,
         )
+
+    async def get_original_or_pending(self, file_id: int) -> FileOriginal:
+        """``get_original``, or the stored upload a queued job reserved ``file_id`` for.
+
+        A chat upload names its file before the worker publishes it; until
+        then the original is the job's payload, which becomes the published
+        version's original unchanged. Owner-scoped like every job read.
+        """
+        try:
+            return await self.get_original(file_id)
+        except FileRecordNotFoundError:
+            job = await self._reserved_job(file_id)
+            if job is None or job.status not in INGEST_ACTIVE_STATUSES or not job.storage_key:
+                raise
+            return FileOriginal(
+                file_id=file_id,
+                file_name=job.file_name,
+                mime_type=job.mime_type,
+                content_hash="",
+                updated_at=job.updated_at,
+                storage_key=job.storage_key,
+                storage_backend=job.storage_backend,
+            )
+
+    async def file_briefs(self, file_ids: Sequence[int]) -> list[FileBriefSchema]:
+        """Name, type, and size of the readable ids among ``file_ids``, in order.
+
+        A published, non-deleted version of the owner counts, and so does an
+        id a queued or running upload job reserved (``indexed=False``). A
+        deleted, failed, purged, or unknown id is left out.
+        """
+        ordered = list(dict.fromkeys(file_ids))
+        rows = {row.id: row for row in await self.file_repository.list_by_ids(ordered)}
+        briefs: list[FileBriefSchema] = []
+        for file_id in ordered:
+            row = rows.get(file_id)
+            if row is not None and row.staging_token is None:
+                if row.deleted_at is None:
+                    briefs.append(
+                        FileBriefSchema(
+                            id=row.id,
+                            file_name=row.file_name,
+                            raw_file_path=row.raw_file_path,
+                            mime_type=row.mime_type,
+                            size_bytes=row.size_bytes,
+                            indexed=True,
+                        )
+                    )
+                continue
+            job = await self._reserved_job(file_id)
+            if job is not None and job.status in INGEST_ACTIVE_STATUSES:
+                briefs.append(
+                    FileBriefSchema(
+                        id=file_id,
+                        file_name=job.file_name,
+                        raw_file_path=job.path,
+                        mime_type=job.mime_type,
+                        size_bytes=job.size_bytes,
+                        indexed=False,
+                    )
+                )
+        return briefs
 
     async def get_original_or_none(self, file_id: int) -> FileOriginal | None:
         """``get_original`` without the stored-original requirement."""

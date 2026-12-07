@@ -52,6 +52,14 @@ class FolderRepository:
         )
         return (await self.session.execute(statement)).scalar_one_or_none()
 
+    async def get_by_system_role(self, role: str) -> FolderModel | None:
+        """This owner's folder that carries ``role`` (at most one, by index)."""
+        statement = select(FolderModel).where(
+            FolderModel.user_id == self.user_id,
+            FolderModel.system_role == role,
+        )
+        return (await self.session.execute(statement)).scalar_one_or_none()
+
     async def get_children(self, parent_id: int | None) -> list[FolderModel]:
         condition = (
             FolderModel.parent_id.is_(None)
