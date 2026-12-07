@@ -5,8 +5,6 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.module.knowledge.schema.file_schema import FileChunksSchema
-
 ShareItemKind = Literal["file", "folder"]
 SharePermission = Literal["read"]
 
@@ -166,17 +164,3 @@ class SharedSearchOriginSchema(BaseModel):
     share_name: str
     path: str
     owner: ShareAccountSchema
-
-
-class SharedFileChunksSchema(BaseModel):
-    """A chunk window of a file shared with the caller (the agent's read_file).
-
-    ``window.raw_file_path`` is the recipient-visible path
-    ``/<shared name>/<path inside the share>``; ``window.verbatim`` is always
-    false because a shared read returns the indexed chunk text only.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    window: FileChunksSchema
-    shared: SharedSearchOriginSchema

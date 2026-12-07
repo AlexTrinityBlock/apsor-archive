@@ -34,7 +34,7 @@ from app.module.knowledge.schema.memory_schema import (
     SummarySchema,
 )
 from app.module.knowledge.schema.search_schema import SearchResponseSchema
-from app.module.knowledge.schema.share_schema import SharedFileChunksSchema
+from app.module.knowledge.schema.share_schema import SharedSearchOriginSchema
 from app.module.knowledge.schema.timeline_schema import TimelineResponseSchema
 from app.module.knowledge.schema.trash_schema import (
     TrashBrowseSchema,
@@ -59,6 +59,29 @@ class SearchToolServiceProtocol(Protocol):
         summary_result_number: int | None = None,
         history_result_number: int | None = None,
     ) -> SearchResponseSchema: ...
+
+
+class FileTextReaderProtocol(Protocol):
+    """What ``read_file`` reads a file's text through: own files or a shared one."""
+
+    async def read_text(
+        self,
+        file_id: int,
+        *,
+        offset: int | None = None,
+        chunk: int | None = None,
+        length: int,
+    ) -> FileTextReadSchema: ...
+
+    async def locate_page(self, file_id: int, page: int) -> FilePageLocationSchema: ...
+
+    async def grep_text(
+        self,
+        file_id: int,
+        *,
+        query: str,
+        limit: int,
+    ) -> FileGrepSchema: ...
 
 
 class FileToolServiceProtocol(Protocol):
@@ -369,20 +392,33 @@ class WebSourceRegistryProtocol(Protocol):
     async def assign(self, pages: Sequence[tuple[str, str | None]]) -> dict[str, int]: ...
 
 
+class SharedFileTextProtocol(FileTextReaderProtocol, Protocol):
+    """The text of one file shared with this account, read like an own file."""
+
+    @property
+    def file_id(self) -> int: ...
+
+    @property
+    def raw_file_path(self) -> str: ...
+
+    @property
+    def file_name(self) -> str: ...
+
+    @property
+    def total_chunks(self) -> int: ...
+
+    @property
+    def shared(self) -> SharedSearchOriginSchema: ...
+
+
 class SharedFileReaderProtocol(Protocol):
-    """Read a chunk window of a file another account shared with this one.
+    """Open the text of a file another account shared with this one.
 
     ``None`` when no visible share covers the id. Read-only, current version,
-    indexed chunk text only.
+    rebuilt from its indexed chunk text (never verbatim).
     """
 
-    async def read_shared_chunks(
-        self,
-        file_id: int,
-        *,
-        chunk: int,
-        chunk_range: int,
-    ) -> SharedFileChunksSchema | None: ...
+    async def read_shared_text(self, file_id: int) -> SharedFileTextProtocol | None: ...
 
 
 @dataclass(frozen=True)

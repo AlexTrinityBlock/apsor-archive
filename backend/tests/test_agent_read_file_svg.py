@@ -740,7 +740,8 @@ def test_another_account_cannot_read_a_drawing_even_when_cached(
     )
     data = _tool_entry(body)["data"]
     assert data["status"] == "error"
-    assert data["error_code"] == "invalid_chunk_window_error"  # shared: text chunks only
+    # Shared: no picture crosses accounts.
+    assert data["error_code"] == "invalid_chunk_window_error"
     assert "image_url" not in json.dumps(fake.requests[1].messages)
 
 

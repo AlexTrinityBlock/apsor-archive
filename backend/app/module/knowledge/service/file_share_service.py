@@ -8,11 +8,14 @@ caller's own archive through ordinary durable ingestion jobs.
 
 Shared files are searchable by their recipient: ``SharedFileSearch``
 (``shared_search_service.py``) recalls their current chunks for Search and the
-agent, and ``SharedWithMeService.read_shared_chunks`` lets the agent's
-``read_file`` open such a hit. Memories, summaries, history, and chats still
+agent, and ``SharedWithMeService.read_shared_text`` lets ``read_file`` open
+such a hit by offset, chunk, page, or grep. Memories, summaries, history, and chats still
 have no share policy.
 """
 
+import asyncio
+
+from app.module.knowledge.domain.file_text_domain import ChunkRow, build_file_text
 from app.module.knowledge.domain.path_domain import (
     InvalidPathValueError,
     extension,
@@ -56,12 +59,10 @@ from app.module.knowledge.protocol.file_share_repository_protocol import (
     SharedItemRepositoryProtocol,
 )
 from app.module.knowledge.protocol.folder_repository_protocol import FolderRepositoryProtocol
-from app.module.knowledge.schema.file_schema import ChunkSchema, FileChunksSchema
 from app.module.knowledge.schema.share_schema import (
     ShareAccountSchema,
     SharedCopyResultSchema,
     SharedDirectorySchema,
-    SharedFileChunksSchema,
     SharedFileSchema,
     SharedItemListSchema,
     SharedItemSchema,
@@ -71,6 +72,7 @@ from app.module.knowledge.schema.share_schema import (
 )
 from app.module.knowledge.service.file_service import ALLOWED_EXTENSIONS, FileService
 from app.module.knowledge.service.ingest_job_service import IngestJobService, StagedUpload
+from app.module.knowledge.service.shared_file_text import SharedFileText
 from app.module.knowledge.service.shared_search_service import shared_origin
 from app.module.knowledge.service.zip_stream import ZipEntry
 from app.shared.byte_stream import ByteStream
@@ -362,25 +364,17 @@ class SharedWithMeService:
             ],
         )
 
-    async def read_shared_chunks(
-        self,
-        file_id: int,
-        *,
-        chunk: int,
-        chunk_range: int,
-    ) -> SharedFileChunksSchema | None:
-        """Read a chunk window of a file shared with the caller, or ``None``.
+    async def read_shared_text(self, file_id: int) -> SharedFileText | None:
+        """The text of a file shared with the caller, or ``None``.
 
-        The agent's ``read_file`` falls back to this when ``file_id`` is not
-        the caller's own file, so a shared search hit can be opened. It reads
-        only the indexed chunk text of the current version through the share
-        policies (never the original bytes, other versions, or chunk context),
-        and returns ``None`` when no visible share covers the id.
+        The agent's ``read_file`` (and the ``/tools/read_file`` facade) fall
+        back to this when ``file_id`` is not the caller's own file, so a
+        shared search hit reads like an own file: by offset, chunk, page, or
+        grep (``SharedFileText``). Only the current version's chunk text is
+        read, through the share policies (never the original bytes, other
+        versions, or chunk context); ``None`` when no visible share covers
+        the id.
         """
-        if chunk < 1:
-            raise InvalidChunkWindowError("chunk must be at least 1.")
-        if chunk_range < 0 or chunk_range > 25:
-            raise InvalidChunkWindowError("chunk_range must be between 0 and 25.")
         shares = await self.shared_repository.list_received()
         owners = await self.directory.get_many(sorted({share.user_id for share in shares}))
         visible = sorted(
@@ -393,38 +387,23 @@ class SharedWithMeService:
                 break
         else:
             return None
-        total, rows = await self.shared_repository.shared_file_window(
-            share, file.id, first=max(1, chunk - chunk_range), last=chunk + chunk_range
-        )
-        if total == 0:
-            raise InvalidChunkWindowError("This file has no chunks.")
-        if chunk > total or not rows:
-            raise InvalidChunkWindowError(f"chunk {chunk} exceeds the file's {total} chunks.")
+        rows = await self.shared_repository.shared_file_rows(share, file.id)
+        if not rows:
+            raise InvalidChunkWindowError("This shared file has no text.")
         display_path, origin = shared_origin(share, owners[share.user_id], file)
-        return SharedFileChunksSchema(
-            window=FileChunksSchema(
-                file_id=file.id,
-                raw_file_path=display_path,
-                file_name=file.file_name,
-                update_time=file.updated_at,
-                total_chunks=total,
-                chunk_start=rows[0].chunk_index,
-                chunk_end=rows[-1].chunk_index,
-                chunks=[
-                    ChunkSchema(
-                        chunk=row.chunk_index,
-                        content=row.content,
-                        char_count=row.char_count,
-                        token_count=row.token_count,
-                        is_current=True,
-                        page_start=row.page_start,
-                        page_end=row.page_end,
-                        char_start=row.char_start,
-                        char_end=row.char_end,
-                    )
-                    for row in rows
-                ],
-            ),
+        # Rebuilding a long file's text is CPU work: keep it off the event loop.
+        file_text = await asyncio.to_thread(
+            build_file_text,
+            [ChunkRow(row.chunk_index, row.content, row.page_start, row.page_end) for row in rows],
+            file.chunk_profile,
+        )
+        return SharedFileText(
+            file_id=file.id,
+            raw_file_path=display_path,
+            file_name=file.file_name,
+            total_chunks=len({row.chunk_index for row in rows}),
+            file_text=file_text,
+            rows=tuple(rows),
             shared=origin,
         )
 

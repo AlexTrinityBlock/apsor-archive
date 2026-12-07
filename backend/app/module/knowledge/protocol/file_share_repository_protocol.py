@@ -121,11 +121,8 @@ class SharedItemRepositoryProtocol(Protocol):
         file_ids: Sequence[int],
     ) -> list[FileModel]: ...
 
-    async def shared_file_window(
+    async def shared_file_rows(
         self,
         share: FileShareModel,
         file_id: int,
-        *,
-        first: int,
-        last: int,
-    ) -> tuple[int, list[SharedFileChunk]]: ...
+    ) -> list[SharedFileChunk]: ...

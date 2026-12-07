@@ -630,7 +630,8 @@ def test_read_file_image_never_reads_another_account_or_a_shared_file(
     )
     entry = _tool_entry(body)
     assert entry["data"]["status"] == "error"
-    assert entry["data"]["error_code"] == "invalid_chunk_window_error"  # shared: text chunks only
+    # Shared: no picture crosses accounts.
+    assert entry["data"]["error_code"] == "invalid_chunk_window_error"
     assert "image_ref" not in entry["data"]
     assert "image_url" not in json.dumps(fake.requests[1].messages)
 
@@ -972,22 +973,31 @@ def test_grep_validation_errors_are_tool_errors(client: TestClient) -> None:
         assert entry["data"]["error_code"] == "invalid_tool_arguments"
 
 
-def test_grep_never_reads_another_account_or_a_shared_file(
+def test_grep_reads_a_shared_file_but_never_another_accounts(
     user_client_factory: Callable[..., UserClient],
 ) -> None:
     alice = user_client_factory("alice")
     bob = user_client_factory("bob")
     created = create_text(alice.client, "/notes/secret.md", "The vault code is swordfish.")
+    # Not shared: another account's file is not found and nothing leaks.
+    fake, entry = _grep_turn(bob.client, int(created["id"]), "swordfish")
+    assert entry["data"]["status"] == "error"
+    assert entry["data"]["error_code"] == "file_record_not_found_error"
+    tool = _tool_message(fake.requests[1].messages, "call_img")["content"]
+    assert "vault code" not in tool
+
+    # Shared read-only: grep reads its text like an own file, marked shared.
     share = alice.client.post(
         "/api/v1/shares",
         json={"file_id": created["id"], "recipient_user_id": bob.user_id},
     )
     assert share.status_code == 201, share.text
     fake, entry = _grep_turn(bob.client, int(created["id"]), "swordfish")
-    assert entry["data"]["status"] == "error"
-    assert entry["data"]["error_code"] == "invalid_chunk_window_error"  # shared: text chunks only
+    assert entry["data"]["status"] == "ok"
+    assert entry["data"]["shared"]["owner"]["username"] == "alice"
     tool = _tool_message(fake.requests[1].messages, "call_img")["content"]
-    assert "vault code" not in tool
+    assert 'shared="read-only"' in tool
+    assert "vault code" in tool
 
 
 # ---------------------------------------------------------------------------

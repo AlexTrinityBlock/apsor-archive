@@ -72,6 +72,10 @@ export const getToolReadFileUrl = (params: ToolReadFileParams,) => {
 
 /**
  * Return one contiguous slice of a file's text as XML, as the read_file tool does.
+ *
+ * Like the agent's tool, a file another account shared with the caller
+ * falls back to the shared-with-me reader: the same slice of its text,
+ * marked ``shared="read-only"`` with the owner and the share.
  * @summary Read File Tool
  */
 export const toolReadFile = async (params: ToolReadFileParams, options?: Parameters<typeof apiFetch>[1]): Promise<unknown> => {

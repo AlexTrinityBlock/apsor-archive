@@ -1660,6 +1660,15 @@ def build_shared_file_reader(
     )
 
 
+async def get_shared_file_reader(
+    session: AsyncSession = Depends(get_db_session),
+    user: UserSchema = Depends(require_authenticated),
+    file_service: FileService = Depends(get_file_service),
+) -> SharedWithMeService:
+    """The recipient's read of a shared file's text (the ``/tools/read_file`` fallback)."""
+    return build_shared_file_reader(session, user_id=user.user_id, file_service=file_service)
+
+
 async def get_shared_with_me_service(
     request: Request,
     session: AsyncSession = Depends(get_db_session),

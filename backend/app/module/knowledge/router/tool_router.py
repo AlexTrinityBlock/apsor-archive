@@ -16,11 +16,16 @@ from app.module.knowledge.dependencies import (
     get_file_service,
     get_memory_service,
     get_search_service,
+    get_shared_file_reader,
     get_timeline_service,
 )
-from app.module.knowledge.exception.domain_error import OffsetChunkConflictError
+from app.module.knowledge.exception.domain_error import (
+    FileRecordNotFoundError,
+    OffsetChunkConflictError,
+)
 from app.module.knowledge.schema.memory_schema import MemoryCreateSchema, MemorySchema
 from app.module.knowledge.service.file_service import FileService
+from app.module.knowledge.service.file_share_service import SharedWithMeService
 from app.module.knowledge.service.memory_service import MemoryService
 from app.module.knowledge.service.search_service import SearchService
 from app.module.knowledge.service.timeline_service import TimelineService
@@ -146,20 +151,37 @@ async def read_file_tool(
     ),
     chunk_range: str | None = Query(default=None, include_in_schema=False),
     file_service: FileService = Depends(get_file_service),
+    shared_reader: SharedWithMeService = Depends(get_shared_file_reader),
 ) -> PlainTextResponse:
-    """Return one contiguous slice of a file's text as XML, as the read_file tool does."""
+    """Return one contiguous slice of a file's text as XML, as the read_file tool does.
+
+    Like the agent's tool, a file another account shared with the caller
+    falls back to the shared-with-me reader: the same slice of its text,
+    marked ``shared="read-only"`` with the owner and the share.
+    """
     _refuse_retired("chunk_range", chunk_range, CHUNK_RANGE_REMOVED)
     if offset is not None and chunk is not None:
         raise OffsetChunkConflictError(OFFSET_CHUNK_CONFLICT)
-    result = await file_service.read_text(
-        file_id,
-        offset=offset,
-        chunk=None if offset is not None else (chunk or 1),
-        length=show_char_length,
-    )
+    start = None if offset is not None else (chunk or 1)
+    shared: dict[str, object] = {}
+    try:
+        result = await file_service.read_text(
+            file_id, offset=offset, chunk=start, length=show_char_length
+        )
+    except FileRecordNotFoundError:
+        text = await shared_reader.read_shared_text(file_id)
+        if text is None:
+            raise
+        result = await text.read_text(file_id, offset=offset, chunk=start, length=show_char_length)
+        shared = {
+            "shared": "read-only",
+            "owner": text.shared.owner.display_name or text.shared.owner.username,
+            "share": text.shared.share_name,
+        }
     attributes = {
         "file_id": result.file_id,
         "raw_file_path": result.raw_file_path,
+        **shared,
         "mode": "offset" if offset is not None else "chunk",
         **_coordinates(result, result.notes),
         "total_chunks": result.total_chunks,

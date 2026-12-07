@@ -218,14 +218,20 @@ def test_agent_search_and_read_of_a_shared_file(
     assert read.data["raw_file_path"] == "/Recipes/winter/stew.md"
     assert read.data["viewer_url"] == f"/library/shared/{share_id}?path=/winter"
 
-    # Files outside the share stay unreadable, and grep is refused for shares.
+    # Files outside the share stay unreadable; grep reads the shared text,
+    # and read_image is refused (no picture crosses accounts).
     for file_id in (files["sibling"]["id"], files["unshared"]["id"]):
         denied = _tool(bob, "read_file", {"file_id": file_id, "chunk": 1})
         assert denied.status != "ok"
         assert denied.error_code == "file_record_not_found_error", denied.error_code
     grep = _tool(bob, "read_file", {"file_id": files["deep"]["id"], "grep": "stew"})
-    assert grep.status != "ok"
-    assert grep.error_code == "invalid_chunk_window_error", grep.error_code
+    assert grep.status == "ok", grep.content
+    assert grep.content.startswith("<file_grep ")
+    assert 'shared="read-only"' in grep.content
+    assert [match["chunk"] for match in grep.data["matches"]] == [1]
+    assert grep.data["viewer_url"] == f"/library/shared/{share_id}?path=/winter"
+    picture = _tool(bob, "read_file", {"file_id": files["deep"]["id"], "read_image": True})
+    assert picture.error_code == "invalid_chunk_window_error", picture.error_code
 
     # After revocation the agent finds and reads nothing.
     assert alice.client.delete(f"{SHARES}/{share_id}").status_code == 204
@@ -470,3 +476,89 @@ def test_history_only_searches_never_read_shared_files(
 
     assert bob.client.portal.call(run) == []
     assert calls == []
+
+
+def test_shared_read_uses_the_same_coordinates_as_the_owner(
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    alice = user_client_factory("alice")
+    bob = user_client_factory("bob")
+    body = " ".join(f"line {index:04d} of the long shared ledger." for index in range(120))
+    created = create_text(alice.client, "/Box/ledger.md", f"{MARKER} {body}")
+    assert int(created["total_chunks"]) >= 3
+    _share(alice, bob, folder_path="/Box")
+
+    def read(user: UserClient, arguments: dict[str, Any]) -> Any:
+        return _tool(user, "read_file", {"file_id": created["id"], **arguments})
+
+    for arguments in (
+        {"offset": 0, "show_char_length": 900},
+        {"offset": 900, "show_char_length": 700},
+        {"chunk": 3, "show_char_length": 400},
+    ):
+        own, shared = read(alice, arguments), read(bob, arguments)
+        assert own.status == shared.status == "ok", shared.content
+        for key in (
+            "total_chars",
+            "offset_start",
+            "offset_end",
+            "next_offset",
+            "truncated",
+            "seam_offsets",
+            "overlap_prev_chars",
+            "overlap_next_chars",
+            "chunk_start",
+            "chunk_end",
+            "chunk_span",
+        ):
+            assert shared.data[key] == own.data[key], key
+        assert shared.data["content"] == own.data["content"]
+        # Rebuilt from the index: never verbatim, so never CDATA.
+        assert shared.data["verbatim"] is False
+        assert 'shared="read-only"' in shared.content
+        assert "<shared_note>" in shared.content
+    # Continuing with next_offset walks the same text.
+    first = read(bob, {"offset": 0, "show_char_length": 500})
+    second = read(bob, {"offset": first.data["next_offset"], "show_char_length": 500})
+    assert second.data["offset_start"] == first.data["offset_end"]
+
+    # The same conflict codes as an own read.
+    for arguments, code in (
+        ({"offset": 0, "chunk": 1}, "offset_chunk_conflict"),
+        ({"page": 1, "offset": 0}, "page_offset_conflict"),
+        ({"page": 1, "chunk": 1}, "page_chunk_conflict"),
+        ({"grep": "ledger", "show_char_length": 100}, "grep_show_char_length_conflict"),
+    ):
+        refused = read(bob, arguments)
+        assert refused.error_code == code, (arguments, refused.error_code)
+    # A text file has no pages: the same empty answer, marked shared.
+    paged = read(bob, {"page": 2, "show_user_file": True})
+    assert paged.status == "ok", paged.content
+    assert paged.data["page_status"] == "no_pages"
+    assert 'reason="no_pages"' in paged.content
+    assert 'shared="read-only"' in paged.content
+    assert '<not_shown_to_user reason="shared"/>' in paged.content
+
+
+def test_tool_facade_reads_a_shared_file_like_the_agent(
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    alice = user_client_factory("alice", display_name="Alice A")
+    bob = user_client_factory("bob")
+    shared = create_text(alice.client, "/Box/a.md", f"{MARKER} box note")
+    private = create_text(alice.client, "/Private/b.md", f"{MARKER} private note")
+    share_id = _share(alice, bob, folder_path="/Box")
+
+    response = bob.client.get("/api/v1/tools/read_file", params={"file_id": shared["id"]})
+    assert response.status_code == 200, response.text
+    assert 'shared="read-only"' in response.text
+    assert 'owner="Alice A"' in response.text
+    assert "box note" in response.text
+    assert 'raw_file_path="/Box/a.md"' in response.text
+    missing = bob.client.get("/api/v1/tools/read_file", params={"file_id": private["id"]})
+    assert missing.status_code == 404
+    assert missing.json()["error"] == "file_not_found"
+
+    assert alice.client.delete(f"{SHARES}/{share_id}").status_code == 204
+    gone = bob.client.get("/api/v1/tools/read_file", params={"file_id": shared["id"]})
+    assert gone.status_code == 404

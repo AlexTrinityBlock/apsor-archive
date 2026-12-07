@@ -394,27 +394,23 @@ class SharedItemRepository:
         async with share_recipient_scope(self.session):
             return list((await self.session.execute(statement)).scalars().all())
 
-    async def shared_file_window(
+    async def shared_file_rows(
         self,
         share: FileShareModel,
         file_id: int,
-        *,
-        first: int,
-        last: int,
-    ) -> tuple[int, list[SharedFileChunk]]:
-        """The chunk count of one shared file and its chunks ``first..last``."""
+    ) -> list[SharedFileChunk]:
+        """Every current chunk of one shared file, in order (text and position only).
+
+        What a reader needs to rebuild the file's text, as ``page_rows`` gives
+        an owner: never a staged rebuild row, never ``context`` or the vector.
+        """
         filters = [ChunkModel.source_id == file_id, *self._shared_chunk_filters([share])]
         async with share_recipient_scope(self.session):
-            total = int(
-                (
-                    await self.session.execute(select(func.count(ChunkModel.id)).where(*filters))
-                ).scalar_one()
-            )
             rows = (
                 await self.session.execute(
                     select(*_SHARED_CHUNK_COLUMNS)
-                    .where(*filters, ChunkModel.chunk_index.between(first, last))
-                    .order_by(ChunkModel.chunk_index)
+                    .where(*filters)
+                    .order_by(ChunkModel.chunk_index, ChunkModel.id)
                 )
             ).all()
-        return total, [self._shared_chunk(row) for row in rows]
+        return [self._shared_chunk(row) for row in rows]

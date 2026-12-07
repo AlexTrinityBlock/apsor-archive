@@ -24474,7 +24474,7 @@
     },
     "/api/v1/tools/read_file": {
       "get": {
-        "description": "Return one contiguous slice of a file's text as XML, as the read_file tool does.",
+        "description": "Return one contiguous slice of a file's text as XML, as the read_file tool does.\n\nLike the agent's tool, a file another account shared with the caller\nfalls back to the shared-with-me reader: the same slice of its text,\nmarked ``shared=\"read-only\"`` with the owner and the share.",
         "operationId": "toolReadFile",
         "parameters": [
           {

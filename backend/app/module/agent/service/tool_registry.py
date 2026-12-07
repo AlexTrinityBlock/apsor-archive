@@ -115,6 +115,7 @@ from app.module.agent.protocol.librarian_access_protocol import LibrarianAccessR
 from app.module.agent.protocol.mcp_protocol import McpAgentToolsProtocol
 from app.module.agent.protocol.tool_service_protocol import (
     AgentToolServices,
+    FileTextReaderProtocol,
     MemoryToolServiceProtocol,
     ToolServiceScopeProtocol,
 )
@@ -1196,7 +1197,7 @@ async def _read_file(
         content, data, file = await _read_file_body(args, services, images)
     except FileRecordNotFoundError:
         # Not the caller's own file: a file shared with them may still be read.
-        shared = await read_shared_file(args, services)
+        shared = await read_shared_file(args, services, _read_file_body)
         if shared is None:
             raise
         return shared
@@ -1250,33 +1251,30 @@ async def _read_file_body(
     args: ReadFileArgs,
     services: AgentToolServices,
     images: _ImageContext | None = None,
+    reader: FileTextReaderProtocol | None = None,
 ) -> tuple[str, dict[str, Any], FileSchema | None]:
     """Read one slice of a file's text, grep one file, or show an image file.
 
     Without ``images`` (a direct call with no image service) an image file
-    returns its text only.
+    returns its text only. ``reader`` replaces the caller's own files (a
+    file shared with them, see ``shared_file_tools``).
     """
+    files: FileTextReaderProtocol = reader or services.file_service
     if args.grep is not None:
-        grep_content, grep_data = await _grep_file(args, services)
+        grep_content, grep_data = await _grep_file(args, services, files)
         return grep_content, grep_data, None
     mode = FILE_READ_MODE_CHUNK
     if args.page is not None:
         mode = FILE_READ_MODE_PAGE
-        location = await services.file_service.locate_page(args.file_id, args.page)
+        location = await files.locate_page(args.file_id, args.page)
         if location.chunk is None:
             return await _page_missing(args.page, location, services)
-        result = await services.file_service.read_text(
-            args.file_id, chunk=location.chunk, length=args.read_length
-        )
+        result = await files.read_text(args.file_id, chunk=location.chunk, length=args.read_length)
     elif args.offset is not None:
         mode = FILE_READ_MODE_OFFSET
-        result = await services.file_service.read_text(
-            args.file_id, offset=args.offset, length=args.read_length
-        )
+        result = await files.read_text(args.file_id, offset=args.offset, length=args.read_length)
     else:
-        result = await services.file_service.read_text(
-            args.file_id, chunk=args.chunk or 1, length=args.read_length
-        )
+        result = await files.read_text(args.file_id, chunk=args.chunk or 1, length=args.read_length)
     content = (
         _open(
             "file",
@@ -1748,10 +1746,11 @@ def _render_note_data(outcome: SvgReadOutcome) -> dict[str, Any]:
 async def _grep_file(
     args: ReadFileArgs,
     services: AgentToolServices,
+    files: FileTextReaderProtocol | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """List the chunks of one owned file that contain ``args.grep`` literally."""
+    """List the chunks of one file that contain ``args.grep`` literally."""
     assert args.grep is not None
-    result = await services.file_service.grep_text(
+    result = await (files or services.file_service).grep_text(
         args.file_id,
         query=args.grep,
         limit=GREP_MAX_MATCHES,
