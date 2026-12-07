@@ -1419,7 +1419,7 @@ class CompanionAdminService:
         story = await self._require_story(user_id, story_id)
         companion_ref, locale, memory_id = story.companion_ref, story.locale, story.memory_id
         await self.store.delete(story)
-        # The admin scope never deletes a memory row: it marks the text
+        # The admin scope soft-deletes the memory row (deleted_at): it marks the text
         # deleted, and a sync job in the owner's session removes it and its
         # windows.
         await self.store.update_life_story(user_id, memory_id, now=self.clock(), deleted=True)

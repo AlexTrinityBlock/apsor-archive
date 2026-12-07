@@ -22,6 +22,8 @@ ADMIN = "/api/v1/admin/companions"
 def _story(engine: Engine, user_id: int, *, ref: str = "preset:vellum", text_body: str) -> int:
     """Insert a life story as the pipeline stores it: an owner memory plus its metadata."""
     with engine.begin() as connection:
+        # As the pipeline's writer: the guard refuses any other insert.
+        connection.execute(text("SELECT set_config('app.life_story_writer', 'worker', true)"))
         memory_id = int(
             connection.execute(
                 text(

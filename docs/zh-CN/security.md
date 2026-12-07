@@ -38,9 +38,15 @@
   `memory_id`。两条策略 `memory_life_story_admin_read`（SELECT）与
   `memory_life_story_admin_update`（UPDATE）只在事务身份为 root、带有
   `app.admin_scope = 'companion'`，且行为 `subject = 'life_story'` 时生效。
-  它们永远不会匹配到 `user`、`agent` 或 `story` 记忆，永远不能新增或删除，
-  `chunk` 与嵌入向量也没有这类策略，因此 root 读不到任何窗口。删除生活故事，
-  以及编辑后重新切分窗口，都以 `sync` 后台任务在所有者自己的会话中执行。
+  它们永远不会匹配到 `user`、`agent` 或 `story` 记忆，也永远不能新增；root 的删除
+  是设置 `deleted_at` 的软删除。`chunk` 与嵌入向量没有这类策略，因此 root 读不到
+  任何窗口。`memory` 上的两个触发器在每个会话中都成立：`memory_identity_fixed`
+  拒绝任何对记忆 `user_id` 或 `subject` 的更改；`memory_life_story_guard` 拒绝对
+  生活故事的每一次新增、更新或删除，只有伙伴流程的写入者（事务范围内的
+  `app.life_story_writer = 'worker'`，仅由 `LifeStoryMemoryRepository` 在所有者的
+  会话中设置）例外，以及在伙伴管理范围内只更改 `title`、`content`、
+  `updated_at` 与 `deleted_at` 的更新。移除软删除故事的记忆，以及编辑后重新切分
+  窗口，都以 `sync` 后台任务在所有者自己的会话中运行。
   用户与 Agent 都无法写入生活故事（`life_story_read_only`）；Agent 只有在写下它的
   图书馆员说话时才读得到它，档案搜索永远看不到它。
 - **伙伴管理是明文规定的例外。** 在 `/api/v1/admin/companions` 下，root

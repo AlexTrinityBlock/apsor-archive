@@ -22,9 +22,22 @@ well, so there is one place for text.
 * The owner-approved companion admin exception, the only new policies:
   ``memory_life_story_admin_read`` (SELECT) and
   ``memory_life_story_admin_update`` (UPDATE), both requiring root,
-  ``app.admin_scope = 'companion'`` and ``subject = 'life_story'``. No DELETE,
+  ``app.admin_scope = 'companion'`` and ``subject = 'life_story'``. No DELETE
+  (root's delete is a soft delete that sets ``deleted_at``),
   no INSERT, and no policy on ``chunk``: the admin scope still sees no chunk
   row and no ``user``, ``agent`` or ``story`` memory.
+* Two row triggers on ``memory`` (they hold in every session, the migration
+  role's included):
+
+  - ``memory_identity_fixed`` (BEFORE UPDATE) refuses any change of
+    ``user_id`` or ``subject``, so no row moves to another owner or subject.
+  - ``memory_life_story_guard`` (BEFORE INSERT, UPDATE, DELETE) makes a life
+    story read-only at the database level. Only the companion pipeline's
+    writer, which sets the transaction-local ``app.life_story_writer =
+    'worker'`` in the owner's session, may insert, change, or delete one. Root
+    under ``app.admin_scope = 'companion'`` may update only ``title``,
+    ``content``, ``updated_at`` and ``deleted_at`` (the admin edit and soft
+    delete). Every other session is refused (``life_story_read_only``).
 * ``life_story_ref_map`` (old ``g-N`` → memory id) and
   ``life_story_ref_rewrite`` (before-images of rewritten values) are
   owner-only ledgers for downgrade and audit; runtime never reads them.
@@ -52,8 +65,9 @@ aborts otherwise.
 
 Downgrade copies each life story's text back, restores every rewritten column
 from its before-image, deletes the life-story chunks, memories and sync jobs,
-and restores the constraints. The re-added ``text`` column comes last in the
-column order; the values are identical.
+and restores the constraints; it drops the two triggers first. The re-added
+``text`` column comes last in the column order, so the downgraded data is
+identical though column order and sequence values may differ.
 """
 
 import json
@@ -84,6 +98,54 @@ LIFE_STORY_ADMIN_CHECK = (
 )
 LOCALES = "'en', 'zh-TW', 'zh-CN'"
 LEDGERS = ("life_story_ref_map", "life_story_ref_rewrite")
+# The transaction-local setting the companion pipeline's writer sets.
+LIFE_STORY_WRITER = "worker"
+# What root may change on a life story under the companion admin scope.
+LIFE_STORY_ADMIN_COLUMNS = ("title", "content", "updated_at", "deleted_at")
+_ADMIN_COLUMNS_SQL = "ARRAY[" + ", ".join(f"'{c}'" for c in LIFE_STORY_ADMIN_COLUMNS) + "]"
+IDENTITY_FUNCTION = """
+CREATE FUNCTION memory_identity_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.user_id IS DISTINCT FROM OLD.user_id OR NEW.subject IS DISTINCT FROM OLD.subject THEN
+        RAISE EXCEPTION 'memory_identity_fixed: a memory keeps its owner and subject'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END
+$$
+"""
+GUARD_FUNCTION = f"""
+CREATE FUNCTION memory_life_story_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    writer boolean := coalesce(current_setting('app.life_story_writer', true), '')
+        = '{LIFE_STORY_WRITER}';
+    admin boolean := coalesce(current_setting('app.user_role', true), '') = 'root'
+        AND coalesce(current_setting('app.admin_scope', true), '') = 'companion';
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.subject = 'life_story' AND NOT writer THEN
+            RAISE EXCEPTION 'life_story_read_only: only the life story writer adds one'
+                USING ERRCODE = 'insufficient_privilege';
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF OLD.subject <> 'life_story' OR writer THEN
+        RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+    END IF;
+    IF TG_OP = 'DELETE' OR NOT admin THEN
+        RAISE EXCEPTION 'life_story_read_only: a life story is read-only here'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF (to_jsonb(NEW) - {_ADMIN_COLUMNS_SQL}) IS DISTINCT FROM
+       (to_jsonb(OLD) - {_ADMIN_COLUMNS_SQL}) THEN
+        RAISE EXCEPTION 'life_story_read_only: the admin scope changes only %',
+            array_to_string({_ADMIN_COLUMNS_SQL}, ', ')
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN NEW;
+END
+$$
+"""
 
 # --- the structural rewrite (pure; the tests import these) ---------------------
 
@@ -455,9 +517,25 @@ def upgrade() -> None:
         "a structural life story ref left behind",
     )
 
+    # Last, so the move above is not refused by its own guard.
+    op.execute(IDENTITY_FUNCTION)
+    op.execute(
+        "CREATE TRIGGER memory_identity_fixed BEFORE UPDATE ON memory "
+        "FOR EACH ROW EXECUTE FUNCTION memory_identity_fixed()"
+    )
+    op.execute(GUARD_FUNCTION)
+    op.execute(
+        "CREATE TRIGGER memory_life_story_guard BEFORE INSERT OR UPDATE OR DELETE ON memory "
+        "FOR EACH ROW EXECUTE FUNCTION memory_life_story_guard()"
+    )
+
 
 def downgrade() -> None:
     bind = op.get_bind()
+    op.execute("DROP TRIGGER memory_life_story_guard ON memory")
+    op.execute("DROP FUNCTION memory_life_story_guard()")
+    op.execute("DROP TRIGGER memory_identity_fixed ON memory")
+    op.execute("DROP FUNCTION memory_identity_fixed()")
     op.add_column("companion_generated_story", sa.Column("text", sa.Text(), nullable=True))
     op.execute(
         "UPDATE companion_generated_story s SET text = m.content "

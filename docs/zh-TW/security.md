@@ -39,9 +39,15 @@
   `memory_id`。兩條政策 `memory_life_story_admin_read`（SELECT）與
   `memory_life_story_admin_update`（UPDATE）只在交易身分為 root、帶有
   `app.admin_scope = 'companion'`，且資料列為 `subject = 'life_story'` 時生效。
-  它們永遠不會比對到 `user`、`agent` 或 `story` 記憶，永遠不能新增或刪除，
-  `chunk` 與嵌入向量也沒有這類政策，因此 root 讀不到任何視窗。刪除生活故事，
-  以及編輯後重新切分視窗，都以 `sync` 背景工作在擁有者自己的工作階段中執行。
+  它們永遠不會比對到 `user`、`agent` 或 `story` 記憶，也永遠不能新增；root 的刪除
+  是設定 `deleted_at` 的軟刪除。`chunk` 與嵌入向量沒有這類政策，因此 root 讀不到
+  任何視窗。`memory` 上的兩個觸發器在每個工作階段都成立：`memory_identity_fixed`
+  拒絕任何對記憶 `user_id` 或 `subject` 的變更；`memory_life_story_guard` 拒絕對
+  生活故事的每一次新增、更新或刪除，只有夥伴流程的寫入者（交易範圍內的
+  `app.life_story_writer = 'worker'`，僅由 `LifeStoryMemoryRepository` 在擁有者的
+  工作階段中設定）例外，以及在夥伴管理範圍內只變更 `title`、`content`、
+  `updated_at` 與 `deleted_at` 的更新。移除軟刪除故事的記憶，以及編輯後重新切分
+  視窗，都以 `sync` 背景工作在擁有者自己的工作階段中執行。
   使用者與代理都無法寫入生活故事（`life_story_read_only`）；代理只有在寫下它的
   圖書館員說話時才讀得到它，典藏搜尋永遠看不到它。
 - **夥伴管理是明文規定的例外。** 在 `/api/v1/admin/companions` 底下，root

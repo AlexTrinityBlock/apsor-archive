@@ -191,10 +191,20 @@ policies on `memory`, `memory_life_story_admin_read` (`SELECT`) and
 `memory_life_story_admin_update` (`UPDATE`, the same clause in `USING` and
 `WITH CHECK`), apply only when `app.user_role = 'root'`,
 `app.admin_scope = 'companion'`, and `subject = 'life_story'`. They never match
-a `user`, `agent`, or `story` row, there is no insert or delete policy, and
-there is none on `chunk`: root can read and edit a life story's text but never
-its windows or embeddings, and cannot move a row to another subject or owner.
-Deleting a life story and re-cutting its windows after an edit run as `sync`
+a `user`, `agent`, or `story` row, there is no insert or delete policy (root's
+delete is a soft delete that sets `deleted_at`), and there is none on `chunk`:
+root can read and edit a life story's text but never its windows or
+embeddings. Two row triggers hold in every session, the migration role's
+included. `memory_identity_fixed` (BEFORE UPDATE) refuses any change of
+`user_id` or `subject`, so no memory moves to another owner or subject.
+`memory_life_story_guard` (BEFORE INSERT, UPDATE, DELETE) refuses every write
+to a life story except by the companion pipeline's writer, which sets the
+transaction-local `app.life_story_writer = 'worker'` (only
+`LifeStoryMemoryRepository`, in the owner's session), and except an update
+under the companion admin scope that changes only `title`, `content`,
+`updated_at`, and `deleted_at`. The owner, the agent, and root outside that
+scope are refused (`life_story_read_only`). Removing a soft-deleted story's
+memory and re-cutting its windows after an edit run as `sync`
 jobs in `companion_story_job`, which the worker carries out in the owner's own
 session. Every full-text read and every edit is appended to
 `companion_admin_access_log`.

@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement, Select
 
 from app.module.knowledge.model.memory_model import (
+    LIFE_STORY_WRITER,
     MEMORY_ACTIVE,
     MEMORY_DEPRECATED,
     MEMORY_SUBJECT_AGENT,
@@ -394,14 +395,24 @@ class LifeStoryMemoryRepository:
 
     Runs in the owner's own session; RLS (``memory_owner``) repeats the
     boundary. The app writes life story rows here and nowhere else (root's
-    companion administration edits their text through its own scope).
+    companion administration edits their text through its own scope). The
+    database guard ``memory_life_story_guard`` refuses every other write: each
+    write here first sets the transaction-local ``app.life_story_writer``.
     """
 
     def __init__(self, session: AsyncSession, user_id: int) -> None:
         self.session = session
         self.user_id = user_id
 
+    async def _as_writer(self) -> None:
+        """Mark this transaction as the life story writer (transaction-local)."""
+        await self.session.execute(
+            text("SELECT set_config('app.life_story_writer', :writer, true)"),
+            {"writer": LIFE_STORY_WRITER},
+        )
+
     async def add(self, memory: MemoryModel, *, locale: str) -> MemoryModel:
+        await self._as_writer()
         memory.user_id = self.user_id
         memory.subject = MEMORY_SUBJECT_LIFE_STORY
         memory.locale = locale
@@ -422,5 +433,6 @@ class LifeStoryMemoryRepository:
         return list((await self.session.execute(statement)).scalars().all())
 
     async def delete(self, memory: MemoryModel) -> None:
+        await self._as_writer()
         await self.session.delete(memory)
         await self.session.flush()

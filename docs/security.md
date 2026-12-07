@@ -49,8 +49,16 @@
   `memory_life_story_admin_update` (UPDATE), apply only when the transaction is
   root, carries `app.admin_scope = 'companion'`, and the row has
   `subject = 'life_story'`. They never match a `user`, `agent`, or `story`
-  memory, never insert or delete, and no such policy exists on `chunk` or the
-  embeddings, so root reads no window. Deleting a life story and re-cutting its
+  memory and never insert; root's delete is a soft delete that sets
+  `deleted_at`. No such policy exists on `chunk` or the embeddings, so root
+  reads no window. Two triggers on `memory` hold in every session:
+  `memory_identity_fixed` refuses any change of a memory's `user_id` or
+  `subject`, and `memory_life_story_guard` refuses every insert, update, or
+  delete of a life story except by the companion pipeline's writer (the
+  transaction-local `app.life_story_writer = 'worker'`, set only by
+  `LifeStoryMemoryRepository` in the owner's session) and, under the
+  companion admin scope, an update of `title`, `content`, `updated_at`, and
+  `deleted_at` only. Removing a soft-deleted story's memory and re-cutting its
   windows after an edit run as `sync` worker jobs in the owner's own session.
   Users and the agent cannot write a life story (`life_story_read_only`); the
   agent reads one only while the librarian who wrote it speaks, and archive

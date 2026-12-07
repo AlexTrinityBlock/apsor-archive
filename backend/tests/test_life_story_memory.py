@@ -29,6 +29,7 @@ from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
 from fastapi.testclient import TestClient
 from sqlalchemy import Connection, Engine, text
+from sqlalchemy.exc import DBAPIError
 
 from app.module.companion.dependencies import build_life_story_worker
 from app.module.knowledge.exception.domain_error import LifeStoryReadOnlyError
@@ -60,6 +61,8 @@ def _life_story(
 ) -> tuple[int, int]:
     """Store a life story as the pipeline does; return ``(story_id, memory_id)``."""
     with engine.begin() as connection:
+        # As the pipeline's writer: the guard refuses any other insert.
+        connection.execute(text("SELECT set_config('app.life_story_writer', 'worker', true)"))
         memory_id = int(
             connection.execute(
                 text(
@@ -350,6 +353,132 @@ def test_life_story_is_read_only_and_only_her_own_while_she_speaks(
     assert client.patch(PREFERENCE, json={"selected": "preset:atlas"}).status_code == 200
     other = _tool(client, "read_memory", {"memory_id": memory_id, "scope": "self"})
     assert other["data"]["error_code"] == "memory_not_found"
+
+
+def _attempt(
+    engine: Engine,
+    statement: str,
+    params: dict[str, Any],
+    *,
+    user_id: int,
+    role: str,
+    scope: bool = False,
+    writer: bool = False,
+) -> str | None:
+    """Run one statement in a rolled-back app transaction; return the error, if any."""
+    with rls_connection(engine, user_id=user_id, role=role) as connection:
+        if scope:
+            _scope(connection)
+        if writer:
+            connection.execute(text("SELECT set_config('app.life_story_writer', 'worker', true)"))
+        try:
+            result = connection.execute(text(statement), params)
+        except DBAPIError as exc:
+            return str(exc.orig)
+        assert result.rowcount == 1, statement
+        return None
+
+
+def test_database_guard_pins_owner_subject_and_life_story_columns(
+    owner_engine: Engine,
+    root_account: UserClient,
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    bob = user_client_factory("guard.bob")
+    alice = user_client_factory("guard.alice")
+    root = root_account.user_id
+    _, referenced = _life_story(owner_engine, bob.user_id, body="Bob's kept story.")
+    story_id, orphan = _life_story(owner_engine, bob.user_id, body="Bob's removed story.")
+    with owner_engine.begin() as connection:
+        # The window between an admin delete and the worker's sync: no metadata row.
+        connection.execute(
+            text("DELETE FROM companion_generated_story WHERE id = :id"), {"id": story_id}
+        )
+        root_memory = int(
+            connection.execute(
+                text(
+                    "INSERT INTO memory (user_id, subject, title, content, status, "
+                    "supersedes_ids, memory_time, source, created_at, updated_at) VALUES "
+                    "(:id, 'user', 't', 'c', 'active', '{}', now(), 'manual', now(), now()) "
+                    "RETURNING id"
+                ),
+                {"id": root},
+            ).scalar_one()
+        )
+    admin: dict[str, Any] = {"user_id": root, "role": "root", "scope": True}
+    owner: dict[str, Any] = {"user_id": bob.user_id, "role": "user"}
+
+    # 1. No session moves a memory to another owner or subject.
+    for target in (orphan, referenced):
+        for new_owner in (root, alice.user_id):
+            error = _attempt(
+                owner_engine,
+                "UPDATE memory SET user_id = :owner WHERE id = :id",
+                {"owner": new_owner, "id": target},
+                **admin,
+            )
+            assert error is not None and "memory_identity_fixed" in error
+    for statement, params, who in (
+        ("UPDATE memory SET subject = 'user' WHERE id = :id", {"id": orphan}, owner),
+        (
+            "UPDATE memory SET subject = 'life_story', locale = 'en' WHERE id = :id",
+            {"id": root_memory},
+            admin,
+        ),
+    ):
+        error = _attempt(owner_engine, statement, params, **who, writer=True)
+        assert error is not None and "memory_identity_fixed" in error, statement
+    # The migration role is no exception.
+    with pytest.raises(DBAPIError, match="memory_identity_fixed"), owner_engine.begin() as raw:
+        raw.execute(
+            text("UPDATE memory SET user_id = :owner WHERE id = :id"),
+            {"owner": root, "id": orphan},
+        )
+
+    # 2. Under the admin scope only title, content, updated_at and deleted_at change.
+    for column, value in (
+        ("status", "'deprecated'"),
+        ("deprecated_at", "now()"),
+        ("locale", "'zh-TW'"),
+        ("memory_time", "'2000-01-01'"),
+        ("source", "'manual'"),
+    ):
+        error = _attempt(
+            owner_engine,
+            f"UPDATE memory SET {column} = {value} WHERE id = :id",
+            {"id": orphan},
+            **admin,
+        )
+        assert error is not None and "life_story_read_only" in error, column
+    edited = _attempt(
+        owner_engine,
+        "UPDATE memory SET title = 'Edited', content = 'Edited text.', "
+        "updated_at = now(), deleted_at = now() WHERE id = :id",
+        {"id": referenced},
+        **admin,
+    )
+    assert edited is None
+
+    # 3. Outside the admin scope and the writer, a life story is read-only, even to its owner.
+    for statement in (
+        "UPDATE memory SET content = 'mine' WHERE id = :id",
+        "DELETE FROM memory WHERE id = :id",
+    ):
+        error = _attempt(owner_engine, statement, {"id": orphan}, **owner)
+        assert error is not None and "life_story_read_only" in error, statement
+    insert = (
+        "INSERT INTO memory (user_id, subject, locale, title, content, status, supersedes_ids, "
+        "memory_time, source, created_at, updated_at) VALUES (:id, 'life_story', 'en', 't', "
+        "'c', 'active', '{}', now(), 'ai', now(), now())"
+    )
+    error = _attempt(owner_engine, insert, {"id": bob.user_id}, **owner)
+    assert error is not None and "life_story_read_only" in error
+    # The owner-session writer may add and remove one.
+    assert _attempt(owner_engine, insert, {"id": bob.user_id}, **owner, writer=True) is None
+    removed = _attempt(
+        owner_engine, "DELETE FROM memory WHERE id = :id", {"id": orphan}, **owner, writer=True
+    )
+    assert removed is None
 
 
 def test_memory_service_refuses_every_write_to_a_life_story() -> None:

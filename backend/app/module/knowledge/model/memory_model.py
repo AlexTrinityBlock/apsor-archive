@@ -42,6 +42,11 @@ MEMORY_SUBJECT_USER = "user"
 MEMORY_SUBJECT_AGENT = "agent"
 MEMORY_SUBJECT_STORY = "story"
 MEMORY_SUBJECT_LIFE_STORY = "life_story"
+# The transaction-local ``app.life_story_writer`` value of the companion
+# pipeline's writer; the ``memory_life_story_guard`` trigger refuses every other
+# insert, update, or delete of a life story (root's companion admin scope may
+# update only title, content, updated_at and deleted_at).
+LIFE_STORY_WRITER = "worker"
 MEMORY_SUBJECTS = (
     MEMORY_SUBJECT_USER,
     MEMORY_SUBJECT_AGENT,

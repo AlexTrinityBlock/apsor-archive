@@ -431,8 +431,10 @@ this branch are:
   `life_story_ref_map` (both owner-only), queues one `sync` job per account and
   librarian so the worker cuts the windows, and checks itself (a second
   rewrite pass changes nothing; no ownerless or orphaned life story; no mapped
-  ref left). The downgrade restores the text and every rewritten value byte
-  for byte.
+  ref left), and adds the `memory_identity_fixed` and
+  `memory_life_story_guard` triggers last. The downgrade drops the triggers
+  first and restores the text and every rewritten value; the result is
+  data-identical (column order and sequence values may differ).
 
 Earlier, `e7a1c4b9d2f6` created the singleton `agent_config` table and seeded
 row `1`. The integration suite runs the migration chain on a disposable
