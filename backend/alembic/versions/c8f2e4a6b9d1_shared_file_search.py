@@ -1,7 +1,7 @@
 """search the chunks of files shared with an account
 
 Revision ID: c8f2e4a6b9d1
-Revises: b4e8d2a6c9f3
+Revises: a7d3e9c1f5b2
 Create Date: 2026-12-07 12:00:00.000000
 
 The owner asked that shared files be searchable by their recipients. This
@@ -37,7 +37,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "c8f2e4a6b9d1"
-down_revision: str | None = "b4e8d2a6c9f3"
+down_revision: str | None = "a7d3e9c1f5b2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
