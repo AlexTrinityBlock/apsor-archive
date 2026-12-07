@@ -193,7 +193,7 @@ the filename caption, stored original, path listing, and search result; its R2
 case exercises the adapter with a fake client and checks missing-object
 translation without network access.
 
-The latest migration is `b4e8d2a6c9f3`. The migrations after `agent_config` on
+The latest migration is `a7d3e9c1f5b2`. The migrations after `agent_config` on
 this branch are:
 
 - `f3c8d5a1b7e2` drops the turn-wide tool-result budget;
@@ -412,7 +412,7 @@ this branch are:
   `file_index_config` to `>= 1` only, because the upper bound is now the search
   candidate pool, enforced by the API. The downgrade clamps values above 30 to 30
   and restores `BETWEEN 1 AND 30`;
-- `b4e8d2a6c9f3` (current head, "unified window chunks"; it follows
+- `b4e8d2a6c9f3` ("unified window chunks"; it follows
   `e3a7c9b5d2f1`) drops the chunk-shape columns `preset`, `chunk_unit`,
   `chunk_size`, and `chunk_overlap` (and their checks) from `file_index_config`,
   `target_profile` from `file_index_rebuild_job`, and `chunk_profile` from
@@ -420,7 +420,19 @@ this branch are:
   the worker's window re-index re-cuts older files and memories afterwards. The
   downgrade restores the columns with the former `precise` shape (256 estimated
   tokens, 32 overlap), maps a file top-k of 16 to `precise`, 8 to `balanced`,
-  and anything else to `custom`, and turns `system` jobs into `root` jobs.
+  and anything else to `custom`, and turns `system` jobs into `root` jobs;
+- `a7d3e9c1f5b2` (current head, "life stories in memory") moves every life
+  story, drafts included, into an owner `memory` row (`subject =
+  'life_story'`), links `companion_generated_story.memory_id` with an
+  owner-safe composite foreign key, drops its `text` column, and adds the two
+  companion admin policies on `memory` (life stories only, SELECT and UPDATE).
+  It rewrites the structural `g-<id>` refs in transcripts at exact JSON paths,
+  keeping a before-image in `life_story_ref_rewrite` and the ref map in
+  `life_story_ref_map` (both owner-only), queues one `sync` job per account and
+  librarian so the worker cuts the windows, and checks itself (a second
+  rewrite pass changes nothing; no ownerless or orphaned life story; no mapped
+  ref left). The downgrade restores the text and every rewritten value byte
+  for byte.
 
 Earlier, `e7a1c4b9d2f6` created the singleton `agent_config` table and seeded
 row `1`. The integration suite runs the migration chain on a disposable

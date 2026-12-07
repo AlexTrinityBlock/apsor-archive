@@ -236,6 +236,7 @@ all sources
 | `history` | `agent_entry.id` | A 256-character window of a past message. |
 | `agent_memory` | `memory.id` with `subject = 'agent'` | Windows of the account's own agent memories; never in archive search. |
 | `story_memory` | `memory.id` with `subject = 'story'` | Windows of the global story memories, one set per memory; `user_id IS NULL`; never in archive search. |
+| `life_story` | `memory.id` with `subject = 'life_story'` | Windows of a published life story a librarian wrote for the account, written by the worker in the owner's session; only in that librarian's self pool; never in archive search. |
 
 Main columns:
 

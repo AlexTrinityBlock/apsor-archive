@@ -716,7 +716,9 @@ Agent 记事的方式和你一样。它的记忆存放在同一张记忆表中�
 
 你可以在记忆 API 上以 `?subject=agent` 读取、新增、编辑与弃用 Agent 自己的记忆
 （默认的 `subject=user` 是你的档案）；故事记忆也会出现在那里，标有 `is_story`，
-且无法编辑。档案搜索、时间线、摘要与默认的记忆列表永远不含 Agent 记忆或故事记忆，
+且无法编辑。人生故事永远不会出现在那里：每条都是写下它的图书馆员的记忆，对你和 Agent
+都是只读的（`life_story_read_only`），root 只能在伙伴管理页面读取或编辑，且每次读取
+与编辑都会被记录。档案搜索、时间线、摘要与默认的记忆列表永远不含 Agent 记忆或故事记忆，
 而 Agent 自己的查询也永远不含你的记忆。
 
 档案工具 `search_knowledge`、`read_timeline`、`read_memory` 与 `history_message`

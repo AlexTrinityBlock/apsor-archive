@@ -26,18 +26,31 @@
   將登入存取權轉移給目標帳號；停止模擬需要 root 密碼、會刪除該
   工作階段，並發出全新的 root 工作階段。請將 root 視為最高信任憑證，且不要
   把 RLS 當成防禦惡意 root 的機制。
-- **故事記憶是檔案共用之外唯一的共用讀取。** 圖書館員的中央故事以全域資料列
+- **故事記憶是繼檔案共用之後的第二種共用讀取。** 圖書館員的中央故事以全域資料列
   存放在 `memory` 資料表中（`subject = 'story'`、`user_id IS NULL`）。
   `memory_story_read` 與 `chunk_story_read` 讓每個
   已登入的帳號都能 SELECT 恰好這些沒有擁有者的資料列（以及它們的分塊）；`*_story_root_write` 只允許 root 交易新增、更新或刪除它們。任何有擁有者
   的資料列（`user` 或 `agent` 記憶及其分塊）都不會對其他帳號可見，典藏查詢也仍會
   篩選擁有者與種類。使用者與代理都無法變更故事記憶（`story_memory_read_only`）。
+- **生活故事是第三個例外：夥伴管理範圍，僅限 `subject='life_story'`，只能讀取與
+  更新，並留下紀錄。** 圖書館員為某個帳號寫下的生活故事，是該帳號自己的
+  `memory` 資料列（`subject = 'life_story'`，永遠有擁有者），和任何記憶一樣切成
+  `life_story` 視窗；`companion_generated_story` 保留它的中繼資料與
+  `memory_id`。兩條政策 `memory_life_story_admin_read`（SELECT）與
+  `memory_life_story_admin_update`（UPDATE）只在交易身分為 root、帶有
+  `app.admin_scope = 'companion'`，且資料列為 `subject = 'life_story'` 時生效。
+  它們永遠不會比對到 `user`、`agent` 或 `story` 記憶，永遠不能新增或刪除，
+  `chunk` 與嵌入向量也沒有這類政策，因此 root 讀不到任何視窗。刪除生活故事，
+  以及編輯後重新切分視窗，都以 `sync` 背景工作在擁有者自己的工作階段中執行。
+  使用者與代理都無法寫入生活故事（`life_story_read_only`）；代理只有在寫下它的
+  圖書館員說話時才讀得到它，典藏搜尋永遠看不到它。
 - **夥伴管理是明文規定的例外。** 在 `/api/v1/admin/companions` 底下，root
   的請求會另外設定交易範圍內的 `app.admin_scope = 'companion'`。資料庫政策
   因此允許 root 跨帳號讀取與管理夥伴相關資料：夥伴選擇與政策、故事進度
-  （羈絆）、root 的人格覆寫、生活故事工作，以及
-  **生活故事的全文**——這些故事取材自該帳號自己的記憶。此範圍永遠不會觸及
-  典藏本身（`file`、`memory`、`chunk`、對話），除 root 之外的角色一律拒絕，
+  （羈絆）、root 的人格覆寫、生活故事工作與中繼資料，以及
+  **生活故事的全文**（透過上述生活故事政策）——這些故事取材自該帳號自己的記憶。
+  此範圍永遠不會觸及典藏的其他部分（`file`、`chunk`、嵌入向量、對話，以及生活
+  故事以外的所有 `memory` 資料列），除 root 之外的角色一律拒絕，
   在模擬工作階段中也不適用。每次閱讀生活故事全文、每次對帳號夥伴的變更，
   都會附加到 `companion_admin_access_log`（root 只能新增與讀取，任何人都
   無法修改或刪除），而故事清單永遠不含內文。帳號的夥伴頁面會明確告知

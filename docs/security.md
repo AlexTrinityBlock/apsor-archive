@@ -31,7 +31,7 @@
   account; stopping impersonation requires the root password, deletes that
   session, and issues a fresh root session. Treat root as the highest-trust
   credential and do not model RLS as protection against a malicious root.
-- **Story memories are the one shared read besides file shares.** The
+- **Story memories are the second shared read, after file shares.** The
   librarians' central story lives in the `memory` table as global rows
   (`subject = 'story'`, `user_id IS NULL`). `memory_story_read`
   and `chunk_story_read` let every signed-in account
@@ -40,14 +40,31 @@
   them. No owner row (`user` or `agent` memories, their chunks) becomes visible
   to another account, and archive queries still filter their owner and kinds.
   Users and the agent cannot change a story memory (`story_memory_read_only`).
+- **Life stories are the third exception: the companion admin scope,
+  `subject='life_story'` only, read and update, logged.** A life story a
+  librarian wrote for an account is that account's own `memory` row
+  (`subject = 'life_story'`, never ownerless), cut into `life_story` windows
+  like any memory; `companion_generated_story` keeps its metadata and its
+  `memory_id`. Two policies, `memory_life_story_admin_read` (SELECT) and
+  `memory_life_story_admin_update` (UPDATE), apply only when the transaction is
+  root, carries `app.admin_scope = 'companion'`, and the row has
+  `subject = 'life_story'`. They never match a `user`, `agent`, or `story`
+  memory, never insert or delete, and no such policy exists on `chunk` or the
+  embeddings, so root reads no window. Deleting a life story and re-cutting its
+  windows after an edit run as `sync` worker jobs in the owner's own session.
+  Users and the agent cannot write a life story (`life_story_read_only`); the
+  agent reads one only while the librarian who wrote it speaks, and archive
+  search never sees one.
 - **Companion administration is a documented exception.** Under
   `/api/v1/admin/companions`, a root request also sets the transaction-local
   `app.admin_scope = 'companion'`. Database policies then let root read and
   manage companion rows across accounts: the companion choice and policy,
   story progress (bonds), root's persona overrides,
-  life-story jobs, and the **full text of generated life stories**, which are
-  written from an account's own memories. The scope never reaches the archive
-  itself (`file`, `memory`, `chunk`, conversations), is refused for any role but
+  life-story jobs and metadata, and the **full text of life stories** (through
+  the life-story policies above), which are written from an account's own
+  memories. The scope never reaches the rest of the archive (`file`, `chunk`,
+  embeddings, conversations, and every `memory` row but a life story), is
+  refused for any role but
   root, and does not apply in an impersonated session. Every full-text read of
   a life story and every per-account companion change is appended to
   `companion_admin_access_log` (root can insert and read it; nothing can update

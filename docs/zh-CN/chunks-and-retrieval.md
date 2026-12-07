@@ -127,6 +127,7 @@
 | `history` | `agent_entry.id` | 过往消息的一个 256 字符窗口。 |
 | `agent_memory` | `subject = 'agent'` 的 `memory.id` | 该账号代理自己的记忆的窗口；绝不出现在档案馆搜索中。 |
 | `story_memory` | `subject = 'story'` 的 `memory.id` | 全局故事记忆的窗口，每条记忆一组；`user_id IS NULL`；绝不出现在档案馆搜索中。 |
+| `life_story` | `subject = 'life_story'` 的 `memory.id` | 馆员为此账号写下的已发布人生故事的窗口，由 worker 在所有者的会话中写入；只出现在该馆员的 self 记忆池；绝不出现在档案馆搜索中。 |
 
 主要列：
 

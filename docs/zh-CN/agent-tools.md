@@ -56,7 +56,7 @@
 
 ### `scope` 参数
 
-`search_knowledge`、`read_timeline`、`read_memory` 与 `history_message` 接受 `scope`：`"archive"`（默认）读取你的档案馆；`"self"` 改为读取代理自己的记忆池（见 [`save_memory`](#save_memory) 与 [data-model](./data-model.md) 中的记忆设计）。self 结果没有引用标签。这里统一说明一次，不在各章节重复。
+`search_knowledge`、`read_timeline`、`read_memory` 与 `history_message` 接受 `scope`：`"archive"`（默认）读取你的档案馆；`"self"` 改为读取代理自己的记忆池（见 [`save_memory`](#save_memory) 与 [data-model](./data-model.md) 中的记忆设计）。self 结果没有引用标签。馆员发言时，记忆池还包含她为这个人写下的已发布人生故事：`kind="life_story"` 的记忆，只读，和任何记忆一样使用整数 id。已退役的 `g-12` 形式人生故事 id 会得到 `legacy_ref_unmapped`，其说明会告诉你现在如何找到该故事。这里统一说明一次，不在各章节重复。
 
 ### 常见错误
 
@@ -233,7 +233,7 @@
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
-| `message_id` | integer（archive）或 string（self） | `message_id` 与 `grep` 恰选一 | 大于 0，来自历史命中或 grep 命中的 entry id。`scope: "self"` 时：代理自己某条过去回复的编号，或如 `g-12` 的人生故事 id。 |
+| `message_id` | integer（也接受数字字符串） | `message_id` 与 `grep` 恰选一 | 大于 0，来自历史命中或 grep 命中的 entry id。`scope: "self"` 时：代理自己某条过去回复的编号。人生故事现在是记忆，以 `read_memory` 读取；如 `g-12` 的已退役 id 会得到 `legacy_ref_unmapped`。 |
 | `message_range` | integer | 否 | 1；同一对话中每侧 0 至 5 条相邻消息 |
 | `grep` | string | `message_id` 与 `grep` 恰选一 | 2 至 200 个字符；词的规则与 `read_file` 的 grep 相同。最多返回 20 条最新的命中。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"`。使用 `"self"` 时，grep 只搜索当前馆员自己过去的回复。 |
@@ -289,7 +289,7 @@
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
-| `memory_id` | integer | 是 | `scope: "archive"`：`[memory:id]` 中的编号。`scope: "self"`：如 self 结果所示，代理自己某条记忆或某条故事记忆的编号。只接受 JSON 整数：字符串（`"12"`、`"g-12"`）、布尔值或小数会在任何转换之前以 `memory_id_type_error` 拒绝，消息会说明该传什么。 |
+| `memory_id` | integer | 是 | `scope: "archive"`：`[memory:id]` 中的编号。`scope: "self"`：如 self 结果所示，代理自己某条记忆、某条故事记忆或某条人生故事的编号。只接受 JSON 整数：字符串（`"12"`）、布尔值或小数会在任何转换之前以 `memory_id_type_error` 拒绝，消息会说明该传什么；已退役的人生故事 id（`"g-12"`）会得到 `legacy_ref_unmapped`。 |
 | `offset` | integer | 否 | 0。在这条记忆文本中开始读取的字符索引；负值从 0 读起。只作用于请求的那条记忆：相邻记忆与取代链一律从 0 开始。 |
 | `show_char_length` | integer | 否 | 4,000；至少 1，最多 4,000（会钳制）。每条记忆最多返回的字符数。 |
 | `memory_walk` | integer | 否 | 0；−10 至 10。按时间顺序的相邻记忆：负数读取那么多条较早的记忆，正数读取那么多条较新的记忆，0 则不读。两侧都要时需调用两次。 |
@@ -297,11 +297,11 @@
 | `show_user_memory` | boolean | 否 | `false`。同时以查看卡片向用户显示该记忆。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
 
-`memory_walk` 在 archive-tools-v40 取代了 `memory_range`，刻意换了新名称：`memory_range=3` 会在每侧各读三条记忆，若沿用旧名称改成有正负号的值，会默默只返回一半。仍发送 `memory_range` 的调用会被拒绝，消息会说明 `memory_walk` 并解释正负号。人生故事（如 `g-12` 的 id）以 `history_message`、`scope: "self"` 读取。
+`memory_walk` 在 archive-tools-v40 取代了 `memory_range`，刻意换了新名称：`memory_range=3` 会在每侧各读三条记忆，若沿用旧名称改成有正负号的值，会默默只返回一半。仍发送 `memory_range` 的调用会被拒绝，消息会说明 `memory_walk` 并解释正负号。人生故事是记忆，在这里以它的记忆 id 读取；如 `g-12` 的已退役 id 会得到 `legacy_ref_unmapped`。
 
 **结果。** 每条返回的记忆都带有 `id`、`kind`、`title`、`status`、`time`、`total_chars` 与 `truncated`。
 
-- `kind` 为 `memory`（档案中的记忆，或代理自己存的记忆）或 `story`（故事记忆）。
+- `kind` 为 `memory`（档案中的记忆，或代理自己存的记忆）、`story`（故事记忆）或 `life_story`（正在说话的馆员为这个人写下的人生故事；只读）。
 - 请求的那条记忆（`<memory>`；在 scope self 中为 `<agent_memory focus="true">`）另外带有共用的坐标属性：`mode="offset"`、`unit`、`offset_start`、`offset_end`、`show_char_length`、`requested_char_length` 与 `next_offset`。
 - 相邻记忆（`<neighbor>`；在 scope self 中为 `<agent_memory>`）带有 `direction="before"` 或 `"after"`。
 - 档案读取也会列出 `<superseded_by>` 与 `<supersedes>` 元素。
@@ -310,6 +310,7 @@
 
 **错误。**
 - `memory_id_type_error`。
+- `legacy_ref_unmapped`：已退役的人生故事 id（`g-12`）；说明会告诉你用 `search_knowledge` 或 `read_timeline`（scope self）找到该故事，并以它的记忆 id 读取。
 - `memory_not_found`：详情会说明 scope 与 id。若同一账号在另一个 scope 有这个 id（在档案中请求代理记忆，或反之），会说明是那个 scope。
 - `invalid_tool_arguments`：例如 `memory_walk` 超出范围，或已移除的 `memory_range`。
 
@@ -338,7 +339,7 @@
 **何时使用。** 按 `subject` 而定：
 
 - `subject: "user"`（默认）：**用户的档案馆**。只有在用户明确要求记住某事，并确认了措辞时才保存。绝不保存推断、臆测或未经确认的内容。只要 root 的运行时设置 `save_memory_requires_approval` 开启，这个调用就需要用户批准；运行会暂停为 `waiting`，直到你批准或拒绝。模型自行提供的 `user_confirmed` 绝不构成授权。
-- `subject: "agent"`：此账号中 **代理自己的私人记忆**（同一种记忆，为代理保存；由每位馆员与普通助手共用）。不需要许可或批准：保存你所学到、注意到或决定的事，并通过取代或退役自己的记忆来保持更新（其编号来自 `scope: "self"` 的结果）。故事记忆（馆员们共享的故事）为只读。
+- `subject: "agent"`：此账号中 **代理自己的私人记忆**（同一种记忆，为代理保存；由每位馆员与普通助手共用）。不需要许可或批准：保存你所学到、注意到或决定的事，并通过取代或退役自己的记忆来保持更新（其编号来自 `scope: "self"` 的结果）。故事记忆（馆员们共享的故事）与人生故事为只读。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
@@ -351,7 +352,7 @@
 
 **结果。** 保存返回 `<saved id title status updated>`，若有取代则加上 `<deprecated_memories ids=".." />`。仅退役的调用会为每条被退役的记忆返回一个 `<deprecated id title status reason>`。
 
-**错误。** `story_memory_read_only`（故事记忆不能更改）；`memory_not_found_error`；`invalid_tool_arguments`（内容空白、既无内容也无 `supersedes`、有内容却带 `reason`、无内容却带 `occurred_at`）；`memory_rejected`（用户拒绝了批准）。
+**错误。** `story_memory_read_only`（故事记忆不能更改）；`life_story_read_only`（人生故事不能更改）；`memory_not_found_error`；`invalid_tool_arguments`（内容空白、既无内容也无 `supersedes`、有内容却带 `reason`、无内容却带 `occurred_at`）；`memory_rejected`（用户拒绝了批准）。
 
 **批准。** `subject: "user"` 在 `save_memory_requires_approval` 开启时需要。`subject: "agent"` 永不需要。
 
@@ -647,5 +648,5 @@
 - **Verbatim（逐字）：** 结果中的文本就是其字符范围上存储的确切文本，可安全复制进 `text_edit`。
 - **指纹（Fingerprint）：** 批准卡片所示内容的短哈希；指纹改变会使已批准的调用以 `approval_stale` 拒绝。
 - **纸篓（Paper basket）：** 软删除区；在用户永久删除之前，项目都能还原。
-- **Scope `self`：** 代理自己的记忆池（它保存的记忆，加上其故事语言的只读故事记忆）。
+- **Scope `self`：** 代理自己的记忆池（它保存的记忆，加上其故事语言的只读故事记忆，以及馆员发言时，她为这个人写下的只读人生故事）。
 - **CDATA：** 一种 XML 区段（`<![CDATA[ ... ]]>`），可携带含未转义 `<` 或 `&` 的文本。

@@ -22,17 +22,18 @@
 
 ### 2.1 主體（subject）
 
-`memory.subject` 是三個值之一（`backend/app/module/knowledge/model/memory_model.py`）。
+`memory.subject` 是四個值之一（`backend/app/module/knowledge/model/memory_model.py`）。
 
 | `subject` | 屬於誰 | `user_id` | `locale` | 寫入者 |
 |---|---|---|---|---|
 | `user` | 使用者本人的封存庫 | 擁有者 | `NULL` | 使用者本人（記憶頁面），或代理人在使用者明確要求並經核准後 |
 | `agent` | 該帳號自己的代理人記憶 | 擁有者 | `NULL` | 代理人，透過 `save_memory` 並指定 `subject="agent"`，不需核准 |
 | `story` | 館員們共享的故事 | `NULL`（全域） | `en`、`zh-TW` 或 `zh-CN` | 僅 root，透過中央故事編輯器 |
+| `life_story` | 館員為此帳號寫下的人生故事 | 擁有者 | `en`、`zh-TW` 或 `zh-CN` | 人生故事 worker；root 可在夥伴管理範圍內編輯 |
 
-資料庫約束確保這些規則：`subject_valid`、`story_global`（故事列沒有擁有者，其他列都有）與 `story_locale`（故事列有語系，其他列沒有）。一個部分唯一索引限制每個標題與語系只能有一筆有效的故事記憶。
+資料庫約束確保這些規則：`subject_valid`、`story_global`（故事列沒有擁有者，其他列都有）與 `story_locale`（故事列與人生故事列有語系，其他列沒有）。一個部分唯一索引限制每個標題與語系只能有一筆有效的故事記憶。
 
-列級安全（RLS，資料庫針對每一列的權限過濾機制）照常適用。一般列僅限擁有者存取。故事列是本專案記載的第二種共享讀取：`memory_story_read` 讓每個已登入帳號只能 `SELECT` 無擁有者的故事列，而 `memory_story_root_write` 只允許 root 寫入。帳號讀取的是自己 `app_user.story_locale` 的故事列。完整的帳號邊界請見[安全](./security.md)。
+列級安全（RLS，資料庫針對每一列的權限過濾機制）照常適用。一般列僅限擁有者存取。故事列是本專案記載的第二種共享讀取：`memory_story_read` 讓每個已登入帳號只能 `SELECT` 無擁有者的故事列，而 `memory_story_root_write` 只允許 root 寫入。帳號讀取的是自己 `app_user.story_locale` 的故事列。人生故事是擁有者的列；第三個記載的例外——**夥伴管理範圍，僅限 `subject='life_story'`，只能讀取與更新，並留下紀錄**——讓 root 能讀取與編輯它們的文字（`memory_life_story_admin_read`、`memory_life_story_admin_update`），永遠碰不到它們的視窗，也永遠碰不到其他主體。完整的帳號邊界請見[安全](./security.md)。
 
 ### 2.2 誰能寫什麼
 
@@ -41,6 +42,7 @@
 - **`subject="user"`** 需要使用者的明確要求與確認過的措辭。此工具需要確認：當 `save_memory_requires_approval` 開啟時，執行會暫停（`waiting`）並建立一筆 `agent_approval`；在使用者核准或拒絕之前不會寫入任何內容。模型自行提供的 `user_confirmed` 旗標永遠不能授權寫入。
 - **`subject="agent"`** 不需核准。`AgentToolRegistry.requires_confirmation` 將它排除在外（`_writes_agent_memory`）。預設的 Instructions 告訴代理人，只要學到或決定了什麼就立刻存成自己的記憶，並透過取代或退役來保持記憶最新。
 - **故事記憶**除了 root 之外，對所有人唯讀。使用者或代理人任何寫入或退役故事記憶的嘗試都會失敗，錯誤為 `story_memory_read_only`（`StoryMemoryReadOnlyError`）。root 透過 `StoryMemoryService` 編輯。
+- **人生故事**對本人與代理人唯讀：寫入或退役都會失敗，錯誤為 `life_story_read_only`（`LifeStoryReadOnlyError`），記憶頁面也從不列出它們。worker 在擁有者的工作階段中寫入它們；root 在夥伴管理頁面編輯或刪除人生故事後，worker 會重新切分它的視窗（`sync` 工作）。
 
 ### 2.3 標題
 
@@ -72,11 +74,12 @@
 | `user` | `memory` | 擁有者 |
 | `agent` | `agent_memory` | 擁有者 |
 | `story` | `story_memory` | 無（無擁有者的視窗，每則故事記憶一組） |
+| `life_story` | `life_story` | 擁有者（僅已發布的故事） |
 
 共用此資料表的其他種類為 `file`、`summary` 與 `history`（`backend/app/module/knowledge/model/chunk_model.py`）。分離在 SQL 中完成，且在任何 limit 之前：
 
 - 每一個封存庫讀取（搜尋、時間軸、摘要、統計、相關記憶）都過濾 `subject = 'user'`，且只列出封存庫的來源種類，因此代理人與故事記憶絕不會出現在使用者的封存庫搜尋中。
-- 代理人的 `scope="self"` 讀取經由 `AgentMemoryPoolService`，它回傳該帳號的 `agent` 列，加上其故事語言的 `story` 列。當館員發言時，還包含她的人生故事與她自己過去的回覆。排序方式與封存庫搜尋相同：精確內積前 256 個候選視窗、對其在記憶體中計算 BM25、倒數排名融合，保留前 `limit` 個視窗，沒有相似度門檻（沒有獨立的詞彙 SQL 通道）。
+- 代理人的 `scope="self"` 讀取經由 `AgentMemoryPoolService`，它回傳該帳號的 `agent` 列，加上其故事語言的 `story` 列。當館員發言時，還包含她為此帳號寫下的已發布人生故事（`life_story` 記憶，`kind="life_story"`）與她自己過去的回覆。排序方式與封存庫搜尋相同：精確內積前 256 個候選視窗、對其在記憶體中計算 BM25、倒數排名融合，保留前 `limit` 個視窗，沒有相似度門檻（沒有獨立的詞彙 SQL 通道）。
 - 搜尋命中（不論在封存庫或 `scope="self"` 中）是一個視窗：同一則記憶的多個視窗可能同時出現，各自標明其記憶與視窗編號。代理人以 `read_memory` 讀取整則記憶。館員的不自主回想則呈現整則記憶，各以其最佳視窗排序。
 - 嵌入回填與供應商重建索引，把無擁有者的故事區塊視為多一位「擁有者」，在 root 系統工作階段中處理。
 

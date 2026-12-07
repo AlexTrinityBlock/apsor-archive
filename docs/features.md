@@ -426,7 +426,8 @@ request and no approval (the tool description tells the model so), and the
 agent may supersede or retire only the agent memories it added itself. The
 librarians' **story memories** (the central story every account reads in its
 story language) are read-only to everyone but root: a `save_memory` that
-targets one returns the tool error `story_memory_read_only`. A call without
+targets one returns the tool error `story_memory_read_only`. A life story a
+librarian wrote for you is read-only too (`life_story_read_only`). A call without
 `subject` always means `"user"`.
 
 A `"user"` save is a write action. The `save_memory_requires_approval` runtime

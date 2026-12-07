@@ -316,7 +316,8 @@ XML；常駐代理則透過自己的登錄直接呼叫這些服務。
 核准（工具說明會告訴模型這一點），且代理只能取代或汰除自己新增的代理記憶。
 圖書館員的 **故事記憶**（每個帳號以自己的故事語言讀取的中央故事）除了 root
 之外對所有人都是唯讀的：以 `save_memory` 指向其中一筆會傳回工具錯誤
-`story_memory_read_only`。未帶 `subject` 的呼叫一律代表 `"user"`。
+`story_memory_read_only`。圖書館員為你寫下的人生故事同樣唯讀
+（`life_story_read_only`）。未帶 `subject` 的呼叫一律代表 `"user"`。
 
 `"user"` 儲存是寫入動作。`save_memory_requires_approval` 執行階段設定
 （預設 `true`，可在 **設定 → 代理執行階段 → 工具執行** 中編輯）控制其

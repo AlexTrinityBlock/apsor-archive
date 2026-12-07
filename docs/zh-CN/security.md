@@ -25,18 +25,31 @@
   转移给目标账户；停止模拟需要 root 密码、删除该会话并签发新的 root
   会话。请把 root 视为最高信任凭据，不要把 RLS 当作针对恶意 root
   的保护。
-- **故事记忆是文件共享之外唯一的共享读取。** 图书馆员的中央故事以全局行
+- **故事记忆是继文件共享之后的第二种共享读取。** 图书馆员的中央故事以全局行
   存放在 `memory` 表中（`subject = 'story'`、`user_id IS NULL`）。
   `memory_story_read` 与 `chunk_story_read` 让每个
   已登录的账号都能 SELECT 恰好这些没有所有者的行（以及它们的分块）；`*_story_root_write` 只允许 root 事务新增、更新或删除它们。任何有所有者
   的行（`user` 或 `agent` 记忆及其分块）都不会对其他账号可见，档案查询也仍会
   过滤所有者与种类。用户与 Agent 都无法更改故事记忆（`story_memory_read_only`）。
+- **生活故事是第三个例外：伙伴管理范围，仅限 `subject='life_story'`，只能读取与
+  更新，并留下记录。** 图书馆员为某个账号写下的生活故事，是该账号自己的
+  `memory` 行（`subject = 'life_story'`，永远有所有者），和任何记忆一样切成
+  `life_story` 窗口；`companion_generated_story` 保留它的元数据与
+  `memory_id`。两条策略 `memory_life_story_admin_read`（SELECT）与
+  `memory_life_story_admin_update`（UPDATE）只在事务身份为 root、带有
+  `app.admin_scope = 'companion'`，且行为 `subject = 'life_story'` 时生效。
+  它们永远不会匹配到 `user`、`agent` 或 `story` 记忆，永远不能新增或删除，
+  `chunk` 与嵌入向量也没有这类策略，因此 root 读不到任何窗口。删除生活故事，
+  以及编辑后重新切分窗口，都以 `sync` 后台任务在所有者自己的会话中执行。
+  用户与 Agent 都无法写入生活故事（`life_story_read_only`）；Agent 只有在写下它的
+  图书馆员说话时才读得到它，档案搜索永远看不到它。
 - **伙伴管理是明文规定的例外。** 在 `/api/v1/admin/companions` 下，root
   的请求会另外设置事务范围内的 `app.admin_scope = 'companion'`。数据库策略
   因此允许 root 跨账号读取与管理伙伴相关数据：伙伴选择与策略、故事进度
-  （羁绊）、root 的人格覆盖设置、生活故事任务，以及
-  **生活故事的全文**——这些故事取材自该账号自己的记忆。此范围永远不会触及
-  档案馆本身（`file`、`memory`、`chunk`、对话），除 root 之外的角色一律拒绝，
+  （羁绊）、root 的人格覆盖设置、生活故事任务与元数据，以及
+  **生活故事的全文**（通过上述生活故事策略）——这些故事取材自该账号自己的记忆。
+  此范围永远不会触及档案馆的其他部分（`file`、`chunk`、嵌入向量、对话，以及生活
+  故事以外的所有 `memory` 行），除 root 之外的角色一律拒绝，
   在模拟会话中也不适用。每次阅读生活故事全文、每次对账号伙伴的更改，
   都会追加到 `companion_admin_access_log`（root 只能新增与读取，任何人都
   无法修改或删除），而故事列表永远不含正文。账号的伙伴页面会明确告知

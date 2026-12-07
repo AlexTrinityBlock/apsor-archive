@@ -106,13 +106,17 @@
 
 图书馆员有一份所有账号都能读的共享故事。这些数据行放在同样的 `memory` 与 `chunk` 数据表中，但**没有所有者**：`user_id IS NULL`。检查约束把这两项事实绑在一起（`memory.story_global`：`(subject = 'story') = (user_id IS NULL)`，`chunk` 对 `source_kind = 'story_memory'` 也有相同规则）。额外的策略（`memory_story_read`、`chunk_story_read`）让任何已登录账号只能 `SELECT` 无所有者的数据行，而 `*_story_root_write` 只让 root 写入。所有者策略仍覆盖其他一切，所以账号自己的数据行不会变成无所有者，普通账号也永远无法写入故事数据行。
 
+### 人生故事与伙伴管理范围（`subject = 'life_story'`）
+
+图书馆员为某个账号写下的人生故事，是该账号自己的 `memory` 数据行，`subject = 'life_story'`：它永远有所有者，因此和任何私有数据行一样受所有者策略覆盖。这是继 `file_share` 与故事记忆之后，第三个经所有者批准的共享例外：**伙伴管理范围，仅限 `subject='life_story'`，只能读取与更新，并留下记录**。`memory` 上的两条额外策略 `memory_life_story_admin_read`（`SELECT`）与 `memory_life_story_admin_update`（`UPDATE`，`USING` 与 `WITH CHECK` 使用同一条件）只在 `app.user_role = 'root'`、`app.admin_scope = 'companion'` 且 `subject = 'life_story'` 时生效。它们永远不会匹配到 `user`、`agent` 或 `story` 数据行，没有新增或删除策略，`chunk` 上也没有：root 能读取与编辑人生故事的文本，但永远碰不到它的窗口或嵌入，也无法把数据行移到其他主体或所有者。删除人生故事，以及编辑后重新切分窗口，都以 `companion_story_job` 中的 `sync` 任务进行，由 worker 在所有者自己的会话中执行。每一次全文读取与每一次编辑都会追加记录到 `companion_admin_access_log`。
+
 ### 只读文件共享（`file_share` 与接收者范围）
 
 所有者可以把单个文件或单个文件夹子树以只读方式共享给指定账号。这项授权就是一条 `file_share` 数据行。接收者只能通过“与我共享”服务读取被共享的数据行，该服务会在自己的语句期间设置事务设置 `app.share_scope = 'recipient'`（`session.py` 中的 `share_recipient_scope`）。只有此时，两条仅限 `SELECT` 的策略才会生效：`file` 上的 `file_share_read` 与 `folder` 上的 `folder_share_read`。其他数据表都没有共享策略，所以搜索、时间线、代理、片段、嵌入、记忆与对话都不会暴露其他账号的数据行。`file_share` 本身有所有者策略，并加上 `file_share_recipient_read`，让接收者看得到发给自己的授权。
 
 ### 伙伴管理范围
 
-root 可以为每个账号配置伙伴功能，这需要接触属于这些账号的数据行。在 `/api/v1/admin/companions` 之下，root 的事务还会带有 `app.admin_scope = 'companion'`（`apply_admin_scope`；除非角色已经是 `root`，否则它会拒绝，因此被代理登录的会话永远无法开启它）。该范围只会开启伙伴数据表上名为 `<table>_companion_admin` 的额外策略：`companion_bond`、`companion_story`、`companion_story_job`、`companion_generated_story`（所有命令）、`companion` 与 `companion_preference`（只读，让 root 能看到自定义伙伴名称），以及管理员代管的数据表。它从不开启任何档案馆数据表。root 每一次读取人生故事全文、每一次对单个账号伙伴设置的变更，都会追加记录到 `companion_admin_access_log`，账号的伙伴页面也会明说这件事。
+root 可以为每个账号配置伙伴功能，这需要接触属于这些账号的数据行。在 `/api/v1/admin/companions` 之下，root 的事务还会带有 `app.admin_scope = 'companion'`（`apply_admin_scope`；除非角色已经是 `root`，否则它会拒绝，因此被代理登录的会话永远无法开启它）。该范围只会开启伙伴数据表上名为 `<table>_companion_admin` 的额外策略：`companion_bond`、`companion_story`、`companion_story_job`、`companion_generated_story`（所有命令）、`companion` 与 `companion_preference`（只读，让 root 能看到自定义伙伴名称），以及管理员代管的数据表。在 `memory` 上它只开启人生故事数据行（读取与更新，见上文）；它不开启任何其他档案馆数据表，也不开启任何片段。root 每一次读取人生故事全文、每一次对单个账号伙伴设置的变更，都会追加记录到 `companion_admin_access_log`，账号的伙伴页面也会明说这件事。
 
 ### 代理登录（impersonation）
 
@@ -241,9 +245,9 @@ agent_entry（对话历史）---+     无所有者数据行（user_id NULL）= �
 ### `chunk`
 
 - **用途：** 所有可搜索内容的单一多态数据表。来源细节留在来源自己的数据表，并以 `(source_kind, source_id)` 连接。
-- **访问：** 仅所有者；无所有者的 `story_memory` 数据行可由每个已登录账号读取，仅 root 可写。
+- **访问：** 仅所有者；无所有者的 `story_memory` 数据行可由每个已登录账号读取，仅 root 可写。任何管理范围都不会开启片段。
 - **重要列：**
-  - `source_kind`：`file`、`memory`、`summary`、`history`（过去的对话消息；`source_id` 是不可变的 `agent_entry` id，内容是一个 256 字符窗口）、`agent_memory` 或 `story_memory`。档案馆搜索会列出自己的类型并过滤所有者，所以代理自己的数据池不会泄漏到档案馆结果中。
+  - `source_kind`：`file`、`memory`、`summary`、`history`（过去的对话消息；`source_id` 是不可变的 `agent_entry` id，内容是一个 256 字符窗口）、`agent_memory`、`story_memory` 或 `life_story`（已发布人生故事的窗口，由 worker 在所有者的会话中写入）。档案馆搜索会列出自己的类型并过滤所有者，所以代理自己的数据池不会泄漏到档案馆结果中。
   - `chunk_index`（至少 1）、`content`（绝不改写）、`context`（仅限文件片段：模型撰写的简短说明，把这个片段放进其文档语境；嵌入与索引词项由 context 加 content 构建）、`char_count`、`token_count`（索引词项数；不再是 BM25 统计值，因为 BM25 是在内存中对向量候选片段计算）。
   - `char_start` 与 `char_end`：片段覆盖的文件规范化文本的半开区间，用于逐字读取。在记录范围功能之前写入的片段两者皆为 NULL；回填作业（`chunk_range_backfill`）会补上。
   - `page_start` 与 `page_end`：从 1 起算的页码范围（PDF 页、幻灯片或 DOCX 页），或两者皆为 NULL。
@@ -262,19 +266,19 @@ agent_entry（对话历史）---+     无所有者数据行（user_id NULL）= �
 **记忆（memory）** 是关于发生过或重要之事的简短笔记，带有时间。记忆不会被悄悄覆盖：修改会创建一条新记忆来*取代*旧的，旧的被标为弃用但仍保留。
 
 ```text
-memory (subject = user | agent | story)
+memory (subject = user | agent | story | life_story)
    |  supersedes_ids[] / superseded_by_id  （线性历史）
-   +--> chunk (source_kind = memory | agent_memory | story_memory)
+   +--> chunk (source_kind = memory | agent_memory | story_memory | life_story)
 memory_summary --source_memory_ids[]--> memory ... --> chunk (source_kind = summary)
 ```
 
 ### `memory`
 
-- **用途：** 唯一的记忆数据表。`subject` 指出数据行是谁的记忆：`user`（本人的档案馆记忆）、`agent`（账号自己的代理记忆，私有，由该账号的所有图书馆员与普通助手共用），以及 `story`（图书馆员的中央故事：带有 `locale` 的全局数据行，由该故事语言的每个账号读取，仅 root 可写）。
-- **访问：** `user` 与 `agent` 数据行仅所有者。`story` 数据行无所有者（`user_id IS NULL`）：每个已登录账号可读（`memory_story_read`），仅 root 可写（`memory_story_root_write`）。用户与代理永远无法更改故事记忆。
-- **列：** `title`（1 到 120）、`content`、`memory_time`（事情发生的时间）、`source`（`manual`、`ai` 或 `import`）、`status`（`active` 或 `deprecated`）、`supersedes_ids`（数组）、`superseded_by_id`、`deprecated_at`、`deprecated_reason`（最多 500 字符）、`subject`、`locale`（仅故事数据行）、`deleted_at`（软删除）。
-- **不变式：** 弃用的数据行需要后继者或 `deprecated_at`（`deprecated_has_provenance`）；`locale` 恰好在故事数据行设置；故事数据行没有所有者；每个 `(locale, title)` 只能有一条有效的故事记忆。被弃用记忆只有它的搜索片段会变成非当前，数据行与文本都保留，因此整条链仍可读取。
-- **关联：** `(superseded_by_id, user_id)` 指向 `memory`（`SET NULL (superseded_by_id)`）；其文本以 `memory`、`agent_memory` 或 `story_memory` 的 `source_kind` 索引在 `chunk` 中。
+- **用途：** 唯一的记忆数据表。`subject` 指出数据行是谁的记忆：`user`（本人的档案馆记忆）、`agent`（账号自己的代理记忆，私有，由该账号的所有图书馆员与普通助手共用），以及 `story`（图书馆员的中央故事：带有 `locale` 的全局数据行，由该故事语言的每个账号读取，仅 root 可写），以及 `life_story`（图书馆员为此账号写下的人生故事：带有 `locale` 的所有者数据行，元数据在 `companion_generated_story`）。
+- **访问：** `user`、`agent` 与 `life_story` 数据行仅所有者。`story` 数据行无所有者（`user_id IS NULL`）：每个已登录账号可读（`memory_story_read`），仅 root 可写（`memory_story_root_write`）。root 在伙伴管理范围内也可以读取与更新 `life_story` 数据行（`memory_life_story_admin_read`、`memory_life_story_admin_update`）。用户与代理永远无法更改故事记忆或人生故事（`story_memory_read_only`、`life_story_read_only`）；代理只有在写下人生故事的图书馆员说话时，且仅在它已发布时，才读得到它。
+- **列：** `title`（1 到 120）、`content`、`memory_time`（事情发生的时间）、`source`（`manual`、`ai` 或 `import`）、`status`（`active` 或 `deprecated`）、`supersedes_ids`（数组）、`superseded_by_id`、`deprecated_at`、`deprecated_reason`（最多 500 字符）、`subject`、`locale`（仅故事与人生故事数据行）、`deleted_at`（软删除）。
+- **不变式：** 弃用的数据行需要后继者或 `deprecated_at`（`deprecated_has_provenance`）；`locale` 恰好在故事与人生故事数据行设置；故事数据行没有所有者；每个 `(locale, title)` 只能有一条有效的故事记忆。被弃用记忆只有它的搜索片段会变成非当前，数据行与文本都保留，因此整条链仍可读取。
+- **关联：** `(superseded_by_id, user_id)` 指向 `memory`（`SET NULL (superseded_by_id)`）；其文本以 `memory`、`agent_memory`、`story_memory` 或 `life_story` 的 `source_kind` 索引在 `chunk` 中。部分索引 `ix_memory_life_story_user` 服务账号仍有效的人生故事。
 
 ### `memory_summary`
 
@@ -489,7 +493,8 @@ mcp_server 1 --- * mcp_server_tool        mcp_lan_host（全局允许列表）
 每个账号私有：
   companion 1-* companion_frame     companion_preference（一行）
   companion_story   companion_bond
-  companion_story_job 1-* companion_generated_story
+  companion_story_job 1-* companion_generated_story 1-1 memory (subject = life_story)
+  life_story_ref_map   life_story_ref_rewrite   (migration ledgers)
 
 root 为每个账号代管（账号仅能读取）：
   companion_account_policy   companion_user_config
@@ -537,14 +542,20 @@ root 为每个账号代管（账号仅能读取）：
 
 - **用途：** 撰写*人生故事*（依据账号记忆生成的简短、符合角色的回忆）的一个持久任务。
 - **访问：** 仅所有者，另加 root 在伙伴管理范围内。
-- **列：** `companion_ref`、`locale`、`trigger` 与 `trigger_key`（触发原因，以及每个账号唯一的键，所以同一个触发不会排入两次）、`replaces_story_id`、`status`（从 `queued` 开始，接着 `running`，然后是终止状态）、`skip_reason`、`attempts`、`not_before`、`lease_until`、`error_code`、`finished_at`。
+- **列：** `companion_ref`、`locale`、`trigger` 与 `trigger_key`（触发原因，以及每个账号唯一的键，所以同一个触发不会排入两次；`sync` 会在 root 更改人生故事后重新切分该账号的人生故事窗口，或移除已删除故事的记忆，且永远不计为故事任务）、`replaces_story_id`、`status`（从 `queued` 开始，接着 `running`，然后是终止状态）、`skip_reason`、`attempts`、`not_before`、`lease_until`、`error_code`、`finished_at`。
 
 #### `companion_generated_story`
 
-- **用途：** 一个任务为某个账号与伙伴写出的人生故事文本。它会成为账号专属的故事条目（`fragment_key` 形如 `g-<id>`），能像其他记忆一样浮现。
+- **用途：** 一个任务为某个账号与伙伴写出的人生故事的元数据。它的文本是 `memory` 数据行 `memory_id`（`subject = 'life_story'`），因此在她说话时，能像她的任何记忆一样被读取、搜索与打开。草稿也是记忆；只有已发布的故事对代理可见。
 - **访问：** 仅所有者，另加 root 在伙伴管理范围内；root 的每次全文读取都会被记录。
-- **列：** `companion_ref`、`locale`、`fragment_key`、`title`（最多 120）、`text`、`weight`（`everyday`、`past` 或 `heart`）、`themes`、`status`（默认 `published`）、`source_refs`（含记忆与文件 id 及计数的 JSON，绝不含内容）、`job_id`、`model`、`provider_config_id`、token 计数、`template_version`、`admin_edited_at`。
-- **关联：** 复合 `(job_id, user_id)` 指向 `companion_story_job`。
+- **列：** `companion_ref`、`locale`、`fragment_key`（内部使用）、`title`（最多 120）、`memory_id`、`weight`（`everyday`、`past` 或 `heart`）、`themes`、`status`（默认 `published`）、`source_refs`（含记忆与文件 id 及计数的 JSON，绝不含内容）、`job_id`、`model`、`provider_config_id`、token 计数、`template_version`、`admin_edited_at`。
+- **关联：** 复合 `(job_id, user_id)` 指向 `companion_story_job`；复合 `(memory_id, user_id)` 指向 `memory`（`fk_companion_generated_story_memory_user`），`memory_id` 唯一。
+
+#### `life_story_ref_map` 与 `life_story_ref_rewrite`
+
+- **用途：** 把人生故事移入 `memory` 的迁移 `a7d3e9c1f5b2` 的账本。`life_story_ref_map` 把每个已退役的 `g-<id>` 引用对应到它的记忆 id；`life_story_ref_rewrite` 保存迁移改写过的每个对话记录值的改写前内容，让降级能逐字节还原。代理若仍传入已退役的引用，会得到 `legacy_ref_unmapped`。
+- **访问：** 仅所有者。
+- **列：** 映射表：`user_id`、`story_id`、`old_ref`、`memory_id`、`created_at`（主键 `(user_id, old_ref)`）；改写表：`user_id`、`table_name`、`row_id`、`column_name`、`before_value`、`created_at`（主键 `(table_name, row_id, column_name)`）。
 
 ### 9c. root 代管的单个账号设置
 

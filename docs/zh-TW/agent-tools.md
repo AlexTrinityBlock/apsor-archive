@@ -56,7 +56,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### `scope` 引數
 
-`search_knowledge`、`read_timeline`、`read_memory` 與 `history_message` 接受 `scope`：`"archive"`（預設）讀取你的檔案庫；`"self"` 改為讀取 agent 自己的記憶池（見 [`save_memory`](#save_memory) 與 [data-model](./data-model.md) 中的記憶設計）。self 結果沒有引用標籤。這裡統一說明一次，不在各章節重複。
+`search_knowledge`、`read_timeline`、`read_memory` 與 `history_message` 接受 `scope`：`"archive"`（預設）讀取你的檔案庫；`"self"` 改為讀取 agent 自己的記憶池（見 [`save_memory`](#save_memory) 與 [data-model](./data-model.md) 中的記憶設計）。self 結果沒有引用標籤。館員發言時，記憶池還包含她為這個人寫下的已發布人生故事：`kind="life_story"` 的記憶，唯讀，和任何記憶一樣使用整數 id。已退役的 `g-12` 形式人生故事 id 會得到 `legacy_ref_unmapped`，其說明會告訴你現在如何找到該故事。這裡統一說明一次，不在各章節重複。
 
 ### 常見錯誤
 
@@ -233,7 +233,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
-| `message_id` | integer（archive）或 string（self） | `message_id` 與 `grep` 恰擇一 | 大於 0，來自歷史命中或 grep 命中的 entry id。`scope: "self"` 時：agent 自己某則過去回覆的編號，或如 `g-12` 的人生故事 id。 |
+| `message_id` | integer（也接受數字字串） | `message_id` 與 `grep` 恰擇一 | 大於 0，來自歷史命中或 grep 命中的 entry id。`scope: "self"` 時：agent 自己某則過去回覆的編號。人生故事現在是記憶，以 `read_memory` 讀取；如 `g-12` 的已退役 id 會得到 `legacy_ref_unmapped`。 |
 | `message_range` | integer | 否 | 1；同一對話中每側 0 至 5 則相鄰訊息 |
 | `grep` | string | `message_id` 與 `grep` 恰擇一 | 2 至 200 個字元；詞的規則與 `read_file` 的 grep 相同。最多回傳 20 筆最新的命中。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"`。使用 `"self"` 時，grep 只搜尋目前館員自己過去的回覆。 |
@@ -289,7 +289,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
-| `memory_id` | integer | 是 | `scope: "archive"`：`[memory:id]` 中的編號。`scope: "self"`：如 self 結果所示，agent 自己某則記憶或某則故事記憶的編號。只接受 JSON 整數：字串（`"12"`、`"g-12"`）、布林值或小數會在任何轉換之前以 `memory_id_type_error` 拒絕，訊息會說明該傳什麼。 |
+| `memory_id` | integer | 是 | `scope: "archive"`：`[memory:id]` 中的編號。`scope: "self"`：如 self 結果所示，agent 自己某則記憶、某則故事記憶或某則人生故事的編號。只接受 JSON 整數：字串（`"12"`）、布林值或小數會在任何轉換之前以 `memory_id_type_error` 拒絕，訊息會說明該傳什麼；已退役的人生故事 id（`"g-12"`）會得到 `legacy_ref_unmapped`。 |
 | `offset` | integer | 否 | 0。在這則記憶文字中開始讀取的字元索引；負值從 0 讀起。只作用於要求的那則記憶：相鄰記憶與取代鏈一律從 0 開始。 |
 | `show_char_length` | integer | 否 | 4,000；至少 1，最多 4,000（會夾限）。每則記憶最多回傳的字元數。 |
 | `memory_walk` | integer | 否 | 0；−10 至 10。依時間順序的相鄰記憶：負數讀取那麼多則較早的記憶，正數讀取那麼多則較新的記憶，0 則不讀。兩側都要時需呼叫兩次。 |
@@ -297,11 +297,11 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | `show_user_memory` | boolean | 否 | `false`。同時以檢視卡片向使用者顯示該記憶。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
 
-`memory_walk` 在 archive-tools-v40 取代了 `memory_range`，刻意換了新名稱：`memory_range=3` 會在每側各讀三則記憶，若沿用舊名稱改成有正負號的值，會默默只回傳一半。仍送出 `memory_range` 的呼叫會被拒絕，訊息會說明 `memory_walk` 並解釋正負號。人生故事（如 `g-12` 的 id）以 `history_message`、`scope: "self"` 讀取。
+`memory_walk` 在 archive-tools-v40 取代了 `memory_range`，刻意換了新名稱：`memory_range=3` 會在每側各讀三則記憶，若沿用舊名稱改成有正負號的值，會默默只回傳一半。仍送出 `memory_range` 的呼叫會被拒絕，訊息會說明 `memory_walk` 並解釋正負號。人生故事是記憶，在這裡以它的記憶 id 讀取；如 `g-12` 的已退役 id 會得到 `legacy_ref_unmapped`。
 
 **結果。** 每則回傳的記憶都帶有 `id`、`kind`、`title`、`status`、`time`、`total_chars` 與 `truncated`。
 
-- `kind` 為 `memory`（典藏中的記憶，或 agent 自己存的記憶）或 `story`（故事記憶）。
+- `kind` 為 `memory`（典藏中的記憶，或 agent 自己存的記憶）、`story`（故事記憶）或 `life_story`（正在說話的館員為這個人寫下的人生故事；唯讀）。
 - 要求的那則記憶（`<memory>`；在 scope self 中為 `<agent_memory focus="true">`）另外帶有共用的座標屬性：`mode="offset"`、`unit`、`offset_start`、`offset_end`、`show_char_length`、`requested_char_length` 與 `next_offset`。
 - 相鄰記憶（`<neighbor>`；在 scope self 中為 `<agent_memory>`）帶有 `direction="before"` 或 `"after"`。
 - 典藏讀取也會列出 `<superseded_by>` 與 `<supersedes>` 元素。
@@ -310,6 +310,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 **錯誤。**
 - `memory_id_type_error`。
+- `legacy_ref_unmapped`：已退役的人生故事 id（`g-12`）；說明會告訴你以 `search_knowledge` 或 `read_timeline`（scope self）找到該故事，並以它的記憶 id 讀取。
 - `memory_not_found`：細節會說明 scope 與 id。若同一帳號在另一個 scope 有這個 id（在典藏中要求 agent 記憶，或反之），會說明是那個 scope。
 - `invalid_tool_arguments`：例如 `memory_walk` 超出範圍，或已移除的 `memory_range`。
 
@@ -338,7 +339,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 **何時使用。** 依 `subject` 而定：
 
 - `subject: "user"`（預設）：**使用者的檔案庫**。只有在使用者明確要求記住某事，並確認了措辭時才儲存。絕不儲存推論、臆測或未經確認的內容。只要 root 的執行期設定 `save_memory_requires_approval` 開啟，這個呼叫就需要使用者核准；執行會暫停為 `waiting`，直到你核准或拒絕。模型自行提供的 `user_confirmed` 絕不構成授權。
-- `subject: "agent"`：此帳號中 **agent 自己的私人記憶**（同一種記憶，為 agent 保存；由每位館員與一般助理共用）。不需要許可或核准：儲存你所學到、注意到或決定的事，並透過取代或退役自己的記憶來保持更新（其編號來自 `scope: "self"` 的結果）。故事記憶（館員們共享的故事）為唯讀。
+- `subject: "agent"`：此帳號中 **agent 自己的私人記憶**（同一種記憶，為 agent 保存；由每位館員與一般助理共用）。不需要許可或核准：儲存你所學到、注意到或決定的事，並透過取代或退役自己的記憶來保持更新（其編號來自 `scope: "self"` 的結果）。故事記憶（館員們共享的故事）與人生故事為唯讀。
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
@@ -351,7 +352,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 **結果。** 儲存回傳 `<saved id title status updated>`，若有取代則加上 `<deprecated_memories ids=".." />`。僅退役的呼叫會為每則被退役的記憶回傳一個 `<deprecated id title status reason>`。
 
-**錯誤。** `story_memory_read_only`（故事記憶不能更改）；`memory_not_found_error`；`invalid_tool_arguments`（內容空白、既無內容也無 `supersedes`、有內容卻帶 `reason`、無內容卻帶 `occurred_at`）；`memory_rejected`（使用者拒絕了核准）。
+**錯誤。** `story_memory_read_only`（故事記憶不能更改）；`life_story_read_only`（人生故事不能更改）；`memory_not_found_error`；`invalid_tool_arguments`（內容空白、既無內容也無 `supersedes`、有內容卻帶 `reason`、無內容卻帶 `occurred_at`）；`memory_rejected`（使用者拒絕了核准）。
 
 **核准。** `subject: "user"` 在 `save_memory_requires_approval` 開啟時需要。`subject: "agent"` 永不需要。
 
@@ -647,5 +648,5 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 - **Verbatim（逐字）：** 結果中的文字就是其字元範圍上儲存的確切文字，可安全複製進 `text_edit`。
 - **指紋（Fingerprint）：** 核准卡片所示內容的短雜湊；指紋改變會使已核准的呼叫以 `approval_stale` 拒絕。
 - **紙簍（Paper basket）：** 軟刪除區；在使用者永久刪除之前，項目都能還原。
-- **Scope `self`：** agent 自己的記憶池（它儲存的記憶，加上其故事語言的唯讀故事記憶）。
+- **Scope `self`：** agent 自己的記憶池（它儲存的記憶，加上其故事語言的唯讀故事記憶，以及館員發言時，她為這個人寫下的唯讀人生故事）。
 - **CDATA：** 一種 XML 區段（`<![CDATA[ ... ]]>`），可攜帶含未跳脫 `<` 或 `&` 的文字。

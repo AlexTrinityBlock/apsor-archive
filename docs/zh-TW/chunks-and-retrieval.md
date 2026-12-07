@@ -127,6 +127,7 @@
 | `history` | `agent_entry.id` | 過往訊息的一個 256 字元視窗。 |
 | `agent_memory` | `subject = 'agent'` 的 `memory.id` | 該帳號代理自己記憶的視窗；絕不出現在封存庫搜尋中。 |
 | `story_memory` | `subject = 'story'` 的 `memory.id` | 全域故事記憶的視窗，每則記憶一組；`user_id IS NULL`；絕不出現在封存庫搜尋中。 |
+| `life_story` | `subject = 'life_story'` 的 `memory.id` | 館員為此帳號寫下的已發布人生故事的視窗，由 worker 在擁有者的工作階段中寫入；只出現在該館員的 self 記憶池；絕不出現在封存庫搜尋中。 |
 
 主要欄位：
 

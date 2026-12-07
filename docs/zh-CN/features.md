@@ -315,7 +315,8 @@ Agent 用 `read_memory` 读取整条记忆。Agent 的工具架构会选择自�
 审批（工具说明会告诉模型这一点），且 Agent 只能取代或弃用自己新增的 Agent 记忆。
 图书馆员的 **故事记忆**（每个账户以自己的故事语言读取的中央故事）除了 root
 之外对所有人都是只读的：以 `save_memory` 指向其中一条会返回工具错误
-`story_memory_read_only`。未带 `subject` 的调用一律表示 `"user"`。
+`story_memory_read_only`。图书馆员为你写下的人生故事同样只读
+（`life_story_read_only`）。未带 `subject` 的调用一律表示 `"user"`。
 
 `"user"` 保存是一个写入操作。`save_memory_requires_approval` 运行时
 设置（默认 `true`，可在 **设置 → Agent 运行时 → 工具执行** 中编辑）

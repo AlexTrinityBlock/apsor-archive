@@ -57,7 +57,7 @@ Retired names that still run for old conversations: `present_resource`, `recall_
 
 ### The `scope` argument
 
-`search_knowledge`, `read_timeline`, `read_memory`, and `history_message` take `scope`: `"archive"` (default) reads your archive; `"self"` reads the agent's own memory pool instead (see [`save_memory`](#save_memory) and the memory design in [data-model](./data-model.md)). Self results carry no citation labels. They are described once here and not repeated in each section.
+`search_knowledge`, `read_timeline`, `read_memory`, and `history_message` take `scope`: `"archive"` (default) reads your archive; `"self"` reads the agent's own memory pool instead (see [`save_memory`](#save_memory) and the memory design in [data-model](./data-model.md)). Self results carry no citation labels. While a librarian speaks, the pool also holds the published life stories she wrote for this person: memories with `kind="life_story"`, read-only, with integer ids like any memory. The retired life-story ids of the form `g-12` answer `legacy_ref_unmapped`, whose detail says how to find the story now. They are described once here and not repeated in each section.
 
 ### Common errors
 
@@ -234,7 +234,7 @@ The tool data also carries `chunk_span`, the range of the chunk (or page's first
 
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
-| `message_id` | integer (archive) or string (self) | exactly one of `message_id` or `grep` | greater than 0, the entry id from a history hit or grep match. With `scope: "self"`: the number of one of the agent's own past replies, or a life-story id such as `g-12`. |
+| `message_id` | integer (a numeric string is accepted) | exactly one of `message_id` or `grep` | greater than 0, the entry id from a history hit or grep match. With `scope: "self"`: the number of one of the agent's own past replies. A life story is a memory now, read with `read_memory`; a retired id such as `g-12` answers `legacy_ref_unmapped`. |
 | `message_range` | integer | no | 1; 0 to 5 neighbouring messages of the same conversation on each side |
 | `grep` | string | exactly one of `message_id` or `grep` | 2 to 200 characters; same term rules as `read_file` grep. Returns at most 20 newest matches. |
 | `scope` | `"archive"` or `"self"` | no | `"archive"`. With `"self"`, grep searches only the current librarian's own past replies. |
@@ -290,7 +290,7 @@ The tool data also carries `chunk_span`, the range of the chunk (or page's first
 
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
-| `memory_id` | integer | yes | `scope: "archive"`: the number in `[memory:id]`. `scope: "self"`: the number of one of the agent's own memories, or of a story memory, as a self result shows it. Only a JSON integer: a string (`"12"`, `"g-12"`), a boolean, or a fraction is refused with `memory_id_type_error` before any conversion, and the message says what to pass. |
+| `memory_id` | integer | yes | `scope: "archive"`: the number in `[memory:id]`. `scope: "self"`: the number of one of the agent's own memories, of a story memory, or of a life story, as a self result shows it. Only a JSON integer: a string (`"12"`), a boolean, or a fraction is refused with `memory_id_type_error` before any conversion, and the message says what to pass; a retired life-story id (`"g-12"`) answers `legacy_ref_unmapped`. |
 | `offset` | integer | no | 0. Character index into this memory's text to start at; a negative value reads from 0. Only the asked-for memory: neighbours and chain links always start at 0. |
 | `show_char_length` | integer | no | 4,000; at least 1, at most 4,000 (clamped). The most characters of each memory returned. |
 | `memory_walk` | integer | no | 0; −10 to 10. Neighbours in time order: a negative number reads that many earlier memories, a positive number that many newer ones, 0 none. Both sides take two calls. |
@@ -298,11 +298,11 @@ The tool data also carries `chunk_span`, the range of the chunk (or page's first
 | `show_user_memory` | boolean | no | `false`. Also show the memory to the person as a viewer card. |
 | `scope` | `"archive"` or `"self"` | no | `"archive"` |
 
-`memory_walk` replaced `memory_range` in archive-tools-v40, on purpose under a new name: `memory_range=3` read three memories on each side, so a signed value under the old name would have silently returned half. A call that still sends `memory_range` is refused with a message that names `memory_walk` and explains the sign. A life story (an id such as `g-12`) is read with `history_message`, `scope: "self"`.
+`memory_walk` replaced `memory_range` in archive-tools-v40, on purpose under a new name: `memory_range=3` read three memories on each side, so a signed value under the old name would have silently returned half. A call that still sends `memory_range` is refused with a message that names `memory_walk` and explains the sign. A life story is a memory, read here by its memory id; a retired id such as `g-12` answers `legacy_ref_unmapped`.
 
 **Result.** Every memory returned carries `id`, `kind`, `title`, `status`, `time`, `total_chars`, and `truncated`.
 
-- `kind` is `memory` (a memory of the archive, or one the agent saved itself) or `story` (a story memory).
+- `kind` is `memory` (a memory of the archive, or one the agent saved itself), `story` (a story memory), or `life_story` (a life story the speaking librarian wrote for this person; read-only).
 - The asked-for memory (`<memory>`; `<agent_memory focus="true">` in scope self) also carries the shared coordinate attributes: `mode="offset"`, `unit`, `offset_start`, `offset_end`, `show_char_length`, `requested_char_length`, and `next_offset`.
 - Neighbours (`<neighbor>`; `<agent_memory>` in scope self) carry `direction="before"` or `"after"`.
 - The archive read also lists `<superseded_by>` and `<supersedes>` elements.
@@ -311,6 +311,7 @@ The tool data also carries `chunk_span`, the range of the chunk (or page's first
 
 **Errors.**
 - `memory_id_type_error`.
+- `legacy_ref_unmapped`: a retired life-story id (`g-12`); the detail says to find the story with `search_knowledge` or `read_timeline` (scope self) and read it by its memory id.
 - `memory_not_found`: the detail names the scope and the id. If the same account has that id in the other scope (an agent memory asked for in the archive, or the reverse), it names that scope.
 - `invalid_tool_arguments`: for example, `memory_walk` out of bounds or the removed `memory_range`.
 
@@ -339,7 +340,7 @@ The tool data also carries `chunk_span`, the range of the chunk (or page's first
 **When to use.** Depends on `subject`:
 
 - `subject: "user"` (default): the **person's archive**. Save only when the person explicitly asks to remember something and confirmed the wording. Never save inferred, speculative, or unconfirmed content. This call needs the person's approval whenever the root runtime setting `save_memory_requires_approval` is on; the run pauses as `waiting` until you approve or reject. A model-supplied `user_confirmed` never authorizes anything.
-- `subject: "agent"`: the **agent's own private memory** for this account (the same kind of memory, kept for the agent; shared by every librarian and the plain assistant). It needs no permission or approval: save what you learn, notice, or decide, and keep it current by superseding or retiring your own memories (their numbers come from `scope: "self"` results). Story memories (the librarians' shared story) are read-only.
+- `subject: "agent"`: the **agent's own private memory** for this account (the same kind of memory, kept for the agent; shared by every librarian and the plain assistant). It needs no permission or approval: save what you learn, notice, or decide, and keep it current by superseding or retiring your own memories (their numbers come from `scope: "self"` results). Story memories (the librarians' shared story) and life stories are read-only.
 
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
@@ -352,7 +353,7 @@ The tool data also carries `chunk_span`, the range of the chunk (or page's first
 
 **Result.** A save returns `<saved id title status updated>` plus `<deprecated_memories ids=".." />` when something was replaced. A retire-only call returns one `<deprecated id title status reason>` per retired memory.
 
-**Errors.** `story_memory_read_only` (a story memory cannot be changed); `memory_not_found_error`; `invalid_tool_arguments` (blank content, neither content nor `supersedes`, `reason` with content, `occurred_at` without content); `memory_rejected` (the person rejected the approval).
+**Errors.** `story_memory_read_only` (a story memory cannot be changed); `life_story_read_only` (a life story cannot be changed); `memory_not_found_error`; `invalid_tool_arguments` (blank content, neither content nor `supersedes`, `reason` with content, `occurred_at` without content); `memory_rejected` (the person rejected the approval).
 
 **Approval.** Yes for `subject: "user"` when `save_memory_requires_approval` is on. Never for `subject: "agent"`.
 
@@ -648,5 +649,5 @@ A listing with non-empty `arguments`, or a call without both `server` and `tool`
 - **Verbatim:** a result whose text is the exact stored text at a character range, safe to copy into `text_edit`.
 - **Fingerprint:** a short hash of what an approval card showed; a changed fingerprint makes an approved call refuse with `approval_stale`.
 - **Paper basket:** the soft-delete area; items can be restored until the person deletes them forever.
-- **Scope `self`:** the agent's own memory pool (its saved memories plus the read-only story memories of its story language).
+- **Scope `self`:** the agent's own memory pool (its saved memories plus the read-only story memories of its story language and, while a librarian speaks, her read-only life stories for this person).
 - **CDATA:** an XML section (`<![CDATA[ ... ]]>`) that carries text containing `<` or `&` unescaped.
