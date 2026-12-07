@@ -60,15 +60,33 @@ export type SummaryLoadState = "idle" | "loading" | "error" | "retrying" | "gone
 /** The parts of a React Query result the load state reads. */
 export interface SummaryQueryView {
   readonly data: unknown;
-  readonly isFetching: boolean;
   readonly error: unknown;
+}
+
+/** Whether a load state shows the failure row with its Retry button. */
+export function hasRetryButton(state: SummaryLoadState): boolean {
+  return state === "error" || state === "retrying";
+}
+
+/**
+ * Whether focus must return to the card's expand button: the Retry row was on
+ * screen, is gone now (the retry found the summary missing or loaded it), and
+ * focus fell to the page body with it. Focus the reader moved elsewhere stays.
+ */
+export function shouldReturnFocus(
+  previous: SummaryLoadState,
+  next: SummaryLoadState,
+  focusLost: boolean,
+): boolean {
+  return focusLost && hasRetryButton(previous) && !hasRetryButton(next);
 }
 
 /**
  * The load state of the whole summary behind a card, from its query result
  * and whether the reader's Retry is still running. The flag is needed because
  * React Query clears `error` (back to `pending`) when a query without data
- * refetches, so the query alone cannot tell a retry from a first load.
+ * refetches, so the query alone cannot tell a retry from a first load. A
+ * paused retry (offline) also counts as retrying, so the button stays put.
  */
 export function summaryLoadState(
   expanded: boolean,
@@ -78,7 +96,8 @@ export function summaryLoadState(
   if (!expanded || query.data !== undefined) {
     return "idle";
   }
-  if (retrying && query.isFetching) {
+  // A running retry shows no error; offline it pauses with `isFetching` false.
+  if (retrying && !query.error) {
     return "retrying";
   }
   if (!query.error) {

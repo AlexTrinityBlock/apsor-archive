@@ -2,7 +2,12 @@
 import { describe, expect, test } from "bun:test";
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+  QueryObserver,
+} from "@tanstack/react-query";
 
 import { ApiError } from "../../../apis/fetch-client";
 import { getGetSummaryQueryKey } from "../../generated-apis-types/memories/memories";
@@ -14,7 +19,9 @@ import { I18nProvider } from "../../i18n";
 import { SummaryResultCard } from "./SearchResultCard";
 import { SummaryLoadStatus } from "./SummaryLoadStatus";
 import {
+  hasRetryButton,
   isSummaryGone,
+  shouldReturnFocus,
   summaryCardText,
   summaryLoadState,
   summaryQueryOptions,
@@ -132,22 +139,38 @@ describe("summary card lazy expand", () => {
   });
 });
 
+/** An observer over the whole summary, retried the way the card retries it. */
+function summaryObserver(
+  queryClient: QueryClient,
+  id: number,
+  queryFn: () => Promise<SummarySchema>,
+) {
+  return new QueryObserver(queryClient, {
+    queryKey: getGetSummaryQueryKey(id),
+    queryFn,
+    retry: summaryQueryOptions(true).query.retry,
+    retryDelay: 0,
+  });
+}
+
+/** The observer's result as the card would read it right now. */
+function current(queryClient: QueryClient, observer: ReturnType<typeof summaryObserver>) {
+  return observer.getOptimisticResult(queryClient.defaultQueryOptions(observer.options));
+}
+
 describe("summary card load state", () => {
-  const idle = { data: undefined, isFetching: false, error: null };
+  const idle = { data: undefined, error: null };
 
   test("a collapsed card or a loaded summary says nothing", () => {
     expect(summaryLoadState(false, idle, false)).toBe("idle");
     expect(summaryLoadState(false, { ...idle, error: offline }, false)).toBe("idle");
     expect(summaryLoadState(true, { ...idle, data: wholeSummary }, false)).toBe("idle");
-    // A background refetch of a loaded summary does not flash the loader.
-    expect(summaryLoadState(true, { ...idle, data: wholeSummary, isFetching: true }, true)).toBe(
-      "idle",
-    );
+    // A refetch of a loaded summary does not flash the loader or the retry row.
+    expect(summaryLoadState(true, { ...idle, data: wholeSummary }, true)).toBe("idle");
   });
 
   test("an expanded card loads until the first answer", () => {
-    expect(summaryLoadState(true, { ...idle, isFetching: true }, false)).toBe("loading");
-    // Enabled but not yet started: still loading, never an empty success.
+    // Enabled, started or not: loading, never an empty success.
     expect(summaryLoadState(true, idle, false)).toBe("loading");
   });
 
@@ -158,17 +181,13 @@ describe("summary card load state", () => {
     expect(isSummaryGone(new Error("network"))).toBe(false);
     expect(summaryLoadState(true, { ...idle, error: gone }, false)).toBe("gone");
     expect(summaryLoadState(true, { ...idle, error: offline }, false)).toBe("error");
-    expect(
-      summaryLoadState(true, { ...idle, error: new TypeError("Failed to fetch") }, false),
-    ).toBe("error");
+    const network = { ...idle, error: new TypeError("Failed to fetch") };
+    expect(summaryLoadState(true, network, false)).toBe("error");
   });
 
-  test("a running Retry keeps the failure row, then settles to error or idle", () => {
+  test("a running Retry keeps the failure row, then settles to error or gone", () => {
     // React Query clears the error while a query without data refetches.
-    expect(summaryLoadState(true, { ...idle, isFetching: true }, true)).toBe("retrying");
-    expect(summaryLoadState(true, { ...idle, isFetching: true, error: offline }, true)).toBe(
-      "retrying",
-    );
+    expect(summaryLoadState(true, idle, true)).toBe("retrying");
     // The fetch settled before the flag was cleared: show its outcome.
     expect(summaryLoadState(true, { ...idle, error: offline }, true)).toBe("error");
     expect(summaryLoadState(true, { ...idle, error: gone }, true)).toBe("gone");
@@ -177,32 +196,56 @@ describe("summary card load state", () => {
   test("React Query results map to error, retrying, then the whole summary", async () => {
     const queryClient = new QueryClient();
     let fail = true;
-    const observer = new QueryObserver(queryClient, {
-      queryKey: getGetSummaryQueryKey(7),
-      queryFn: () => (fail ? Promise.reject(offline) : Promise.resolve(wholeSummary)),
-      retry: summaryQueryOptions(true).query.retry,
-      retryDelay: 0,
-    });
+    const observer = summaryObserver(queryClient, 7, () =>
+      fail ? Promise.reject(offline) : Promise.resolve(wholeSummary),
+    );
     const unsubscribe = observer.subscribe(() => undefined);
-    const current = () => observer.getOptimisticResult(queryClient.defaultQueryOptions(observer.options));
     try {
       await observer.refetch();
-      expect(summaryLoadState(true, current(), false)).toBe("error");
+      expect(summaryLoadState(true, current(queryClient, observer), false)).toBe("error");
 
       fail = false;
       const retried = observer.refetch();
       // The result clears `error` while it refetches; only the flag says "retrying".
-      expect(current().error).toBeNull();
-      expect(summaryLoadState(true, current(), false)).toBe("loading");
-      expect(summaryLoadState(true, current(), true)).toBe("retrying");
+      expect(current(queryClient, observer).error).toBeNull();
+      expect(summaryLoadState(true, current(queryClient, observer), false)).toBe("loading");
+      expect(summaryLoadState(true, current(queryClient, observer), true)).toBe("retrying");
       await retried;
-      expect(summaryLoadState(true, current(), true)).toBe("idle");
-      expect(summaryCardText(WINDOW, current().data?.content, true)).toEqual({
-        text: WHOLE,
-        isWhole: true,
-      });
+      expect(summaryLoadState(true, current(queryClient, observer), true)).toBe("idle");
+      const data = current(queryClient, observer).data;
+      expect(summaryCardText(WINDOW, data?.content, true)).toEqual({ text: WHOLE, isWhole: true });
     } finally {
       unsubscribe();
+      queryClient.clear();
+    }
+  });
+
+  test("an offline Retry pauses and still counts as retrying", async () => {
+    const queryClient = new QueryClient();
+    // A mounted client resumes paused fetches when the online manager says so.
+    queryClient.mount();
+    let fail = true;
+    const observer = summaryObserver(queryClient, 9, () =>
+      fail ? Promise.reject(offline) : Promise.resolve(wholeSummary),
+    );
+    const unsubscribe = observer.subscribe(() => undefined);
+    try {
+      await observer.refetch();
+      fail = false;
+      onlineManager.setOnline(false);
+      const retried = observer.refetch();
+      const paused = current(queryClient, observer);
+      expect(paused.fetchStatus).toBe("paused");
+      expect(paused.isFetching).toBe(false);
+      expect(paused.error).toBeNull();
+      expect(summaryLoadState(true, paused, true)).toBe("retrying");
+      onlineManager.setOnline(true);
+      await retried;
+      expect(summaryLoadState(true, current(queryClient, observer), true)).toBe("idle");
+    } finally {
+      onlineManager.setOnline(true);
+      unsubscribe();
+      queryClient.unmount();
       queryClient.clear();
     }
   });
@@ -210,26 +253,43 @@ describe("summary card load state", () => {
   test("a missing summary fails at once, without an automatic retry", async () => {
     const queryClient = new QueryClient();
     let calls = 0;
-    const observer = new QueryObserver(queryClient, {
-      queryKey: getGetSummaryQueryKey(8),
-      queryFn: () => {
-        calls += 1;
-        return Promise.reject(gone);
-      },
-      retry: summaryQueryOptions(true).query.retry,
-      retryDelay: 0,
+    const observer = summaryObserver(queryClient, 8, () => {
+      calls += 1;
+      return Promise.reject(gone);
     });
     const unsubscribe = observer.subscribe(() => undefined);
     try {
       await observer.refetch();
       expect(calls).toBe(1);
-      expect(summaryLoadState(true, observer.getOptimisticResult(queryClient.defaultQueryOptions(observer.options)), false)).toBe(
-        "gone",
-      );
+      expect(summaryLoadState(true, current(queryClient, observer), false)).toBe("gone");
     } finally {
       unsubscribe();
       queryClient.clear();
     }
+  });
+});
+
+describe("summary card focus return", () => {
+  test("focus returns to the expand button when the retry row leaves with it", () => {
+    expect(hasRetryButton("error")).toBe(true);
+    expect(hasRetryButton("retrying")).toBe(true);
+    expect(hasRetryButton("gone")).toBe(false);
+    expect(hasRetryButton("idle")).toBe(false);
+    // The retry found the summary missing, or loaded it, and focus fell to the body.
+    expect(shouldReturnFocus("retrying", "gone", true)).toBe(true);
+    expect(shouldReturnFocus("retrying", "idle", true)).toBe(true);
+    expect(shouldReturnFocus("error", "idle", true)).toBe(true);
+  });
+
+  test("focus stays where it is otherwise", () => {
+    // The row is still on screen: the button kept focus.
+    expect(shouldReturnFocus("retrying", "error", true)).toBe(false);
+    expect(shouldReturnFocus("error", "retrying", true)).toBe(false);
+    // The reader had moved focus elsewhere.
+    expect(shouldReturnFocus("retrying", "idle", false)).toBe(false);
+    // There was no retry row to lose focus from.
+    expect(shouldReturnFocus("loading", "idle", true)).toBe(false);
+    expect(shouldReturnFocus("loading", "gone", true)).toBe(false);
   });
 });
 
