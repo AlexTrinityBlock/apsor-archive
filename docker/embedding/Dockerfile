@@ -10,7 +10,7 @@
 # docker-compose.embedding-external.yml turns this service off.
 FROM ghcr.io/astral-sh/uv:0.13.1@sha256:4a1f3666816dafadd20ceb71eac9a7d56d7ef30279f7d64048519ab901ada336 AS uv
 
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS deps
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS deps
 
 COPY --from=uv /uv /bin/uv
 
@@ -25,7 +25,7 @@ WORKDIR /src
 COPY blink/pyproject.toml blink/uv.lock ./
 RUN uv sync --locked --no-dev
 
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 ARG MODEL_REPO=minishlab/blink-multilingual-64M
 ARG MODEL_REVISION=be0565fc0d7792f1c12ebcb8f6a3dcf399b95a86
