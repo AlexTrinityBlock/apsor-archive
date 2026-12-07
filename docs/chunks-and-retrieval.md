@@ -539,7 +539,14 @@ flowchart LR
    current chunks of the owner. Every kind is its own pool, so one kind cannot
    crowd another out. There is no similarity floor and no score threshold
    anywhere in retrieval: each pool ranks, then takes the top. A weak vector match that contains the query words
-   can still be rescued by BM25. Pending chunks (`embedding IS NULL`) are not in
+   can still be rescued by BM25. The single deliberate exception is the
+   companion librarian's **topical recall** (`topical_min_similarity`, default
+   0.30, in `companion_config`): that recall fires on its own, beside a
+   document, an attachment, or a tool result, without the person asking, so a
+   floor keeps unrelated memories out. Root can see and tune it in companion
+   admin. It is a cosine value, so it depends on the embedding model and should
+   be revisited when the model changes. Every other retrieval path, including
+   self queries and story moments, stays threshold-free. Pending chunks (`embedding IS NULL`) are not in
    the scan. Details below.
 
    **Shared files.** On the Search page and in the agent's `search_knowledge`,
