@@ -132,7 +132,11 @@
   conversations) has a share policy, so the timeline, related memories, and
   every other read stay private. The search cache key includes the visible
   share ids and each sharing owner's index version, so revocation is
-  immediate even for a cached query.
+  immediate even for a cached query. The policy opens whole `chunk` rows;
+  keeping a chunk's `context` and `embedding` from the recipient is an
+  application-level rule, enforced in one place: the shared-with-me
+  repository selects only `_SHARED_CHUNK_COLUMNS` (text and position), and
+  the vector match happens inside the query without returning the vector.
   A recipient can never update, lock, move, or delete the owner's rows,
   revoking (or deleting the item, or disabling the owner) ends access on the
   next request, and recipients see paths relative to the shared folder only.
