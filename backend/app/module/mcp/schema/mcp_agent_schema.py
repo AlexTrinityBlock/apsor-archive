@@ -32,9 +32,10 @@ class McpAgentServer:
     server_id: int = 0
     # The names (never the definitions) of the tools waiting for review.
     pending_tools: tuple[str, ...] = ()
-    # Whether this listing re-listed the tools from the server first: "stored"
-    # (still fresh, or not asked), "refreshed", or "failed" (listed from the
-    # stored catalog because the server did not answer in time).
+    # Whether the tools were re-listed from the server during this listing:
+    # "stored" (still fresh, or not asked), "refreshed" (by this listing or a
+    # concurrent one), or "failed" (listed from the stored catalog because the
+    # server did not answer in time).
     refresh: Literal["stored", "refreshed", "failed"] = "stored"
 
 
