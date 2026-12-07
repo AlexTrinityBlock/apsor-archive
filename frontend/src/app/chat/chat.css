@@ -3394,6 +3394,48 @@ ul.chat-memory-step__ids {
   border-radius: 4px;
 }
 
+.chat-attachment-chip--file {
+  width: auto;
+  min-width: 96px;
+  max-width: 180px;
+  justify-content: flex-start;
+  padding: 0 26px 0 10px;
+}
+
+.chat-attachment-chip__thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.chat-attachment-chip__file {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.chat-attachment-chip__name {
+  overflow: hidden;
+  color: var(--mono-ink);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-attachment-chip__type {
+  color: var(--mono-muted);
+  font-family: var(--mono-font-mono);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+.chat-attachment-chip--file .chat-attachment-chip__state {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+}
+
 .chat-attachment-chip--error {
   border-color: var(--accent-seal);
 }
@@ -3466,34 +3508,46 @@ ul.chat-memory-step__ids {
   object-fit: contain;
 }
 
-.chat-image--compact {
-  width: 64px;
-  height: 64px;
-  border: 0;
-  border-radius: 3px;
+/* A file chip: a sent non-image file, an image still indexing, or a note. */
+.chat-file {
+  display: inline-grid;
+  max-width: min(240px, 100%);
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 7px;
+  padding: 7px 10px;
+  color: var(--mono-ink);
+  text-decoration: none;
+  background: var(--mono-card-warm);
+  border: 0.7px solid var(--mono-grid);
+  border-radius: 5px;
 }
 
-.chat-image--compact img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+.chat-file > svg {
+  grid-row: span 2;
+  color: var(--mono-muted);
 }
 
-.chat-image--missing {
-  flex-direction: column;
-  gap: 4px;
-  min-width: 96px;
-  padding: 8px;
+a.chat-file:hover {
+  border-color: var(--mono-ink);
+}
+
+.chat-file__name {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-file__meta {
   color: var(--mono-muted);
   font-family: var(--mono-font-mono);
-  font-size: 8.5px;
-  text-align: center;
+  font-size: 11px;
+  letter-spacing: 0.02em;
 }
 
-.chat-image--compact.chat-image--missing {
-  min-width: 0;
-  padding: 4px;
-  font-size: 7px;
+.chat-file--missing {
+  color: var(--mono-muted);
 }
 
 .chat-turn__attachments {
@@ -3502,204 +3556,6 @@ ul.chat-memory-step__ids {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
-}
-
-/* Temporary-image manager ------------------------------------------------ */
-
-.chat-modal {
-  position: fixed;
-  inset: 0;
-  z-index: 200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-}
-
-.chat-modal__backdrop {
-  position: absolute;
-  inset: 0;
-  padding: 0;
-  background: rgba(18, 18, 16, 0.46);
-  border: 0;
-}
-
-.chat-modal__panel {
-  position: relative;
-  display: flex;
-  width: min(700px, 100%);
-  max-height: min(80vh, 760px);
-  flex-direction: column;
-  overflow: hidden;
-  background: var(--mono-card-bg);
-  border: 0.7px solid var(--mono-grid);
-  border-radius: 6px;
-  box-shadow: var(--shadow-lift);
-}
-
-.chat-modal__head {
-  display: flex;
-  flex: none;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 14px 16px;
-  background: var(--mono-card-warm);
-  border-bottom: 0.7px solid var(--mono-grid);
-}
-
-.chat-modal__head h2 {
-  margin: 2px 0 4px;
-  color: var(--mono-ink);
-  font-size: 16px;
-  line-height: 1.25;
-}
-
-.chat-modal__head p:last-child {
-  max-width: 56ch;
-  margin: 0;
-  color: var(--mono-muted);
-  font-size: 11px;
-  line-height: 1.5;
-}
-
-.chat-modal__close {
-  display: inline-flex;
-  width: 28px;
-  height: 28px;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  color: var(--mono-muted);
-  background: transparent;
-  border: 0.7px solid var(--mono-grid);
-  border-radius: 4px;
-}
-
-.chat-modal__close:hover {
-  color: var(--mono-ink);
-  border-color: var(--mono-ink);
-}
-
-.chat-attachment-manager__body {
-  min-height: 180px;
-  flex: 1;
-  overflow: auto;
-  padding: 12px;
-}
-
-.chat-attachment-manager__state {
-  display: flex;
-  min-height: 160px;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 24px;
-  color: var(--mono-muted);
-  font-size: 11.5px;
-  text-align: center;
-}
-
-.chat-attachment-manager__state p {
-  max-width: 44ch;
-  margin: 0;
-}
-
-.chat-attachment-manager__list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.chat-attachment-manager__item {
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  padding: 8px;
-  background: var(--mono-paper);
-  border: 0.7px solid var(--mono-grid);
-  border-radius: 5px;
-}
-
-.chat-attachment-manager__meta {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.chat-attachment-manager__meta strong {
-  overflow: hidden;
-  color: var(--mono-ink);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-attachment-manager__meta span {
-  color: var(--mono-muted);
-  font-family: var(--mono-font-mono);
-  font-size: 8.5px;
-}
-
-.chat-attachment-manager__status {
-  width: fit-content;
-  padding: 1px 5px;
-  border: 0.7px solid var(--mono-grid);
-  border-radius: 999px;
-}
-
-.chat-attachment-manager__status--staged {
-  color: var(--accent-ochre);
-}
-
-.chat-attachment-manager__status--attached {
-  color: var(--accent-moss);
-}
-
-.chat-attachment-manager__confirm {
-  display: flex;
-  max-width: 220px;
-  flex-direction: column;
-  gap: 6px;
-  align-items: flex-end;
-  text-align: right;
-}
-
-.chat-attachment-manager__confirm p {
-  margin: 0;
-  color: var(--mono-muted);
-  font-size: 9.5px;
-  line-height: 1.45;
-}
-
-.chat-attachment-manager__confirm > div {
-  display: flex;
-  gap: 5px;
-}
-
-@media (max-width: 620px) {
-  .chat-modal {
-    padding: 10px;
-  }
-
-  .chat-attachment-manager__item {
-    grid-template-columns: 56px minmax(0, 1fr);
-  }
-
-  .chat-attachment-manager__item > .btn,
-  .chat-attachment-manager__confirm {
-    grid-column: 2;
-    justify-self: start;
-    align-items: flex-start;
-    text-align: left;
-  }
 }
 
 /* Empty and state cards --------------------------------------------------- */

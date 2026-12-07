@@ -3,12 +3,12 @@ import type { ReactNode } from "react";
 import { useAuth } from "../../auth/AuthProvider";
 import { UserAvatar } from "../../component/UserAvatar";
 import { useI18n } from "../../i18n";
-import type { ChatAttachmentView } from "../types";
-import { ChatImage } from "./ChatImage";
+import type { ChatFileView } from "../types";
+import { ChatFile } from "./ChatFile";
 
 interface UserMarginaliaProps {
   readonly text: string;
-  readonly attachments?: readonly ChatAttachmentView[];
+  readonly attachments?: readonly ChatFileView[];
   readonly createdAt?: string;
   readonly pending?: boolean;
   readonly action?: ReactNode;
@@ -50,8 +50,12 @@ export function UserMarginalia({
       </header>
       {attachments.length > 0 ? (
         <div className="chat-turn__attachments">
-          {attachments.map((attachment) => (
-            <ChatImage key={attachment.id} attachment={attachment} />
+          {attachments.map((file, index) => (
+            <ChatFile
+              // A message never names one file twice; legacy items have no id.
+              key={file.fileId ?? `legacy-${index}`}
+              file={file}
+            />
           ))}
         </div>
       ) : null}
