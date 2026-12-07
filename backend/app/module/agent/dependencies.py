@@ -158,6 +158,7 @@ from app.module.knowledge.service.trash_service import TrashMoveOutcome, TrashSe
 from app.module.mcp.dependencies import build_mcp_agent_service
 from app.module.web_research.dependencies import get_web_research_service
 from app.shared.byte_stream import StreamLimitExceeded, iterate_bytes
+from app.shared.cpu_runner import state_cpu_runner
 from app.shared.spooled_file import SpooledFile, spool_stream
 from app.shared.svg_render import SvgRendering
 
@@ -1213,6 +1214,7 @@ def get_agent_service(
             user_id=user.user_id,
             role=user.role,
         ),
+        cpu_runner=state_cpu_runner(request.app.state),
         companion_handoff=_CompanionHandoff(
             database,
             request.app.state,
