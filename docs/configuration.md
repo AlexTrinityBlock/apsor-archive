@@ -956,6 +956,21 @@ A request loads one immutable runtime snapshot in a short-lived database session
 An active SSE run keeps the snapshot it started with; later runs use changed
 settings. The backend contract is described in `backend/README.md`.
 
+### Event loop and CPU pool
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `APSOR_CPU_WORKERS` | `min(2, CPUs)` | Threads of each process's bounded pool for pure-CPU work kept off the event loop (search reranks, transcript decode); 1 to 64 |
+| `APSOR_EVENT_LOOP_LAG_WARN_MS` | `100` | The API logs `event loop lag` as a WARNING when a scheduled callback runs at least this many milliseconds late; `0` turns the monitor off |
+
+The work holds the GIL, so more threads add no throughput and take more turns
+away from the loop; the pool only keeps the loop responsive. A small host can
+lower `APSOR_CPU_WORKERS` to 1. Under Docker Compose, set either variable in
+`.env`: `docker-compose.yml` passes `APSOR_CPU_WORKERS` to the api and worker
+and `APSOR_EVENT_LOOP_LAG_WARN_MS` to the api, and an empty value keeps the
+default. The timing lines and the monitor are described in
+[Architecture](./architecture.md#keeping-the-event-loop-responsive).
+
 ### Ingestion runtime
 
 The synchronous `POST /api/v1/files` and `POST /api/v1/files/text` endpoints

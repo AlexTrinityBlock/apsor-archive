@@ -56,7 +56,7 @@ def _user(turn: dict[str, Any]) -> dict[str, Any]:
 
 def test_versions_and_web_first_guidance() -> None:
     assert PROMPT_VERSION == "archive-agent-v35"
-    assert TOOLS_VERSION == "archive-tools-v40"
+    assert TOOLS_VERSION == "archive-tools-v41"
     sections = {section["title"]: section["body"] for section in default_sections()}
     assert "Most questions are about the world" in sections["Identity"]
     instructions = sections["Instructions"]
@@ -68,7 +68,7 @@ def test_versions_and_web_first_guidance() -> None:
         tool["function"]["name"]: tool["function"]["description"] for tool in tool_definitions()
     }
     assert "by default, without asking" in tools["web_search"]
-    assert "alongside web_search in the same step" in tools["search_knowledge"]
+    assert "alongside web_search" in tools["search_knowledge"]
 
 
 def test_persona_rules_carry_the_time_rule_and_the_door() -> None:

@@ -28,7 +28,11 @@ from sqlalchemy import Engine, text
 from app.infrastructure.database.session import maintenance_session, user_session
 from app.module.agent.domain.tool_catalog import tool_definitions
 from app.module.agent.domain.xml_domain import cdata_text
-from app.module.agent.service.tool_registry import AgentToolRegistry
+from app.module.agent.service.tool_registry import (
+    OLDER_VERSION_NOTE,
+    READ_NOTE,
+    AgentToolRegistry,
+)
 from app.module.knowledge.dependencies import (
     build_chunk_range_backfill,
     build_file_service,
@@ -158,17 +162,21 @@ def test_grep_on_drafts_is_literal_and_case_insensitive() -> None:
     assert grep_drafts(drafts, ["pl.m"]) == []
 
 
-def test_read_file_description_mentions_offsets_and_latest_text() -> None:
-    description = next(
-        item["function"]["description"]
-        for item in tool_definitions()
-        if item["function"]["name"] == "read_file"
+def test_read_file_description_says_how_to_call_and_the_result_explains_itself() -> None:
+    function = next(
+        item["function"] for item in tool_definitions() if item["function"]["name"] == "read_file"
     )
-    assert "offset_start" in description and "next_offset" in description
-    assert 'verbatim="true"' in description and "CDATA" in description
-    assert "text_edit" in description and "its own version" in description
-    assert 'indexed="false"' in description
+    description = function["description"]
+    properties = function["parameters"]["properties"]
+    # How to call: one place at most, the length cap, and grep's exclusions.
+    assert "at most one of offset, chunk, or page" in description
+    assert "4000 characters" in description and "verbatim" in description
+    assert "Not with chunk, page, or grep" in properties["offset"]["description"]
+    assert "at most 4000" in properties["show_char_length"]["description"]
+    # What a result returns is explained by the result (READ_NOTE), not here.
+    assert "next_offset" not in description and "offset_start" not in description
     assert "chunk_range" not in description
+    assert "offset=next_offset" in READ_NOTE and "offset_start" in READ_NOTE
 
 
 # --- the rendered tool result (chunk, page, offset, grep) -------------------------------
@@ -1182,3 +1190,32 @@ def test_a_text_version_without_a_stored_original_is_placed_in_its_chunks(
     # in the rebuilt text, like any non-text file.
     assert first["verbatim"] is False
     assert all(row["char_start"] is not None for row in rows)
+
+
+def test_a_read_by_an_older_version_id_says_it_is_not_the_current_one(
+    client: TestClient,
+    root_account: UserClient,
+) -> None:
+    created = create_text(client, "/Notes/plums.md", _sentences(12, "plum"))
+    old_id = int(created["id"])  # type: ignore[call-overload]
+    current = _agent_read(client, root_account, {"file_id": old_id})
+    assert current.status == "ok", current.content
+    assert "<version_note>" not in current.content and current.data["is_current"] is True
+
+    queued = client.post(
+        "/api/v1/files/text/async",
+        json={"path": "/Notes/plums.md", "content": _sentences(12, "quince")},
+    )
+    assert queued.status_code == 202, queued.text
+    _run_worker(client)
+    new_id = _current_id(client, "/Notes/plums.md")
+    assert new_id != old_id
+
+    # An id always reads its own version; the result says it is not current.
+    older = _agent_read(client, root_account, {"file_id": old_id})
+    assert older.status == "ok", older.content
+    assert older.content.count("<version_note>") == 1
+    assert OLDER_VERSION_NOTE in html.unescape(older.content)
+    assert older.data["is_current"] is False
+    newer = _agent_read(client, root_account, {"file_id": new_id})
+    assert "<version_note>" not in newer.content

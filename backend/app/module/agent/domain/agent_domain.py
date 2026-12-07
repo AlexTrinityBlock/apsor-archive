@@ -5,6 +5,7 @@ separate projections of the same append-only entry log. This module owns the
 shared vocabulary and the validation of context edits; it performs no I/O.
 """
 
+import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -206,6 +207,51 @@ class TranscriptEntry:
     head_entry_id: int | None = None
     edits: tuple[ContextEdit, ...] = ()
     by_run_id: int | None = None
+
+
+@dataclass(frozen=True)
+class StoredEntryText:
+    """One stored entry as read for a context replay, its JSONB columns as JSON text.
+
+    The query reads ``model``, ``data``, and ``edits`` as text so the decoding
+    (``transcript_from_stored_text``) can run off the event loop on plain strings.
+    """
+
+    id: int
+    kind: str
+    model: str | None
+    data: str | None
+    head_entry_id: int | None
+    edits: str | None
+    by_run_id: int | None
+
+
+def _json_or_none(value: str | None) -> Any:
+    return None if value is None else json.loads(value)
+
+
+def transcript_from_stored_text(rows: Sequence[StoredEntryText]) -> list[TranscriptEntry]:
+    """Decode stored entries into transcript entries; pure and thread-safe.
+
+    ``json.loads`` is the decoder the database driver applies to JSONB, so the
+    entries equal the ones decoded on the loop. Invalid stored edits raise
+    ``ValueError`` (``parse_edits``).
+    """
+    transcript: list[TranscriptEntry] = []
+    for row in rows:
+        model = _json_or_none(row.model)
+        transcript.append(
+            TranscriptEntry(
+                id=row.id,
+                kind=row.kind,
+                messages=tuple(model or []),
+                data=_json_or_none(row.data),
+                head_entry_id=row.head_entry_id,
+                edits=parse_edits(_json_or_none(row.edits)),
+                by_run_id=row.by_run_id,
+            )
+        )
+    return transcript
 
 
 @dataclass(frozen=True)

@@ -55,6 +55,7 @@ from app.module.agent.service.tool_image_service import (
     SHARED_TOOL_IMAGE_CACHE,
     render_tool_image,
 )
+from app.module.agent.service.tool_registry import _IMAGE_NOTES
 from app.module.agent.test.fake_chat_generator import (
     FakeChatGenerator,
     text_result,
@@ -210,7 +211,7 @@ def test_read_file_new_arguments_validate() -> None:
 
 
 def test_read_file_schema_is_extended_only_in_the_new_tools_version() -> None:
-    assert TOOLS_VERSION == "archive-tools-v40"
+    assert TOOLS_VERSION == "archive-tools-v41"
     names = [item["function"]["name"] for item in tool_definitions()]
     assert "view_image" not in names
     function = next(
@@ -222,8 +223,10 @@ def test_read_file_schema_is_extended_only_in_the_new_tools_version() -> None:
     assert function["parameters"]["required"] == ["file_id"]
     description = function["description"]
     assert "grep" in description
-    assert "read_image=true" in description
-    assert "cannot see images" in description
+    read_image = properties["read_image"]["description"]
+    assert "attaches the picture itself" in read_image and "SVG" in read_image
+    # A model that cannot see images learns it from the result's note.
+    assert "cannot see images" in _IMAGE_NOTES["no_vision"]
 
 
 # ---------------------------------------------------------------------------

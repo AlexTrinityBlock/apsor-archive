@@ -14,6 +14,7 @@ wires slices together and must not hold business logic.
 import asyncio
 import logging
 from collections.abc import Coroutine
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
@@ -76,6 +77,7 @@ from app.secret_rotation import (
     rotate_stored_secrets,
     secret_key_lock,
 )
+from app.shared.cpu_runner import executor_cpu_runner
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +89,13 @@ async def open_process_state(state: State, settings: Settings) -> None:
     process stops, even if this coroutine raises after partially succeeding.
     """
     state.settings = settings
+    # The bounded pool for pure-CPU work that would otherwise stall the event
+    # loop (search reranks, the agent's transcript decode); see
+    # ``app.shared.cpu_runner``.
+    state.cpu_pool = ThreadPoolExecutor(
+        max_workers=settings.cpu_workers, thread_name_prefix="apsor-cpu"
+    )
+    state.cpu_runner = executor_cpu_runner(state.cpu_pool)
     state.db = Database(settings.database_url, echo=settings.debug)
     state.cache = build_cache(settings.cache_url)
     state.progress_bus = build_progress_bus(settings.cache_url)
@@ -180,16 +189,25 @@ async def _seed_companion_world(state: State) -> None:
 
 
 async def close_process_state(state: State) -> None:
-    """Release whatever :func:`open_process_state` managed to create."""
-    progress_bus = getattr(state, "progress_bus", None)
-    if progress_bus is not None:
-        await progress_bus.close()
-    cache = getattr(state, "cache", None)
-    if cache is not None:
-        await cache.close()
-    database = getattr(state, "db", None)
-    if database is not None:
-        await database.dispose()
+    """Release whatever :func:`open_process_state` managed to create.
+
+    The CPU pool is shut down even when closing a connection raises.
+    """
+    try:
+        progress_bus = getattr(state, "progress_bus", None)
+        if progress_bus is not None:
+            await progress_bus.close()
+        cache = getattr(state, "cache", None)
+        if cache is not None:
+            await cache.close()
+        database = getattr(state, "db", None)
+        if database is not None:
+            await database.dispose()
+    finally:
+        cpu_pool = getattr(state, "cpu_pool", None)
+        if cpu_pool is not None:
+            # Work still queued belongs to requests that are gone with the process.
+            cpu_pool.shutdown(wait=False, cancel_futures=True)
 
 
 async def build_state_ingest_worker(

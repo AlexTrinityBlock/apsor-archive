@@ -26,11 +26,15 @@
 
 ### 工具永远是最新版
 
-每个对话收到的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v38`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置供应商时的网络工具，或没有可用服务器时的 `mcp`）会在该次运行中被隐藏，并以 `<tool_status>` 元素告知模型。
+每个对话收到的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v41`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置供应商时的网络工具，或没有可用服务器时的 `mcp`）会在该次运行中被隐藏，并以 `<tool_status>` 元素告知模型。
+
+### 工具说明写什么，结果写什么
+
+每个请求都带着所有提供的工具定义，所以它们保持精简（全部约 25,000 个 JSON 字符，并有测试让它们保持在 30,000 以下）。工具的说明只写何时使用与主要行为；每个参数自己的说明写它的含义、有效范围，以及不能与哪些参数同时使用。多个工具共用的规则只写一次：引用标签写在 `search_knowledge`，grep 的词语规则写在 `read_file` 的 `grep`，`scope: "self"` 的记忆池写在 `search_knowledge`。说明从不列出错误代码、修正提示，或结果返回的字段：这些在发生时由结果本身带回。每个错误都附有不言自明的说明，需要解释的结果则附有简短注记（`<read_note>`、`<version_note>`、`<grep_note>`、`<search_note>`、`<timeline_note>`、`<self_scope_note>`、`<shared_note>`、`<fetch_hint>`、`<search_hint>` 等）。本参考文档为你记录这些代码与字段；模型则从结果中得知它们。
 
 ## 总览
 
-共提供十六个工具。
+共提供十七个工具。
 
 | 工具 | 分组 | 更改文件库？ | 可能询问用户？ |
 |---|---|---|---|
@@ -97,6 +101,8 @@
 - `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`：记忆 7 的一个 256 字符窗口（`chunk` 是窗口编号，`memory_chars` 是整条记忆的长度）。同一条记忆的多个窗口可能同时出现；用 `read_memory` 打开整条记忆。
 - `<source kind="summary" id chunk summary_chars start end view="compressed" memory_count>`：摘要的一个 256 字符窗口；摘要是压缩视图，绝不是原文（`summary_chars` 是整份摘要的长度）。用 `read_summary` 打开整份摘要。
 - `<history_message id="123" chunk score role speaker>`：过去对话消息的一个 256 字符原始窗口；用 `history_message` 打开完整消息。
+
+至少有一条命中的结果，最后会有一个固定的 `<search_note>`：每条命中都是一个 256 字符的窗口（相邻窗口共用 32 个字符）、哪个工具能打开完整来源、引用标签，以及页码可以写在文件标签旁边，但绝不写在标签里面。
 
 **错误。** 仅 `invalid_tool_arguments`。使用 `scope: "self"` 时，缺少记忆池会报告为 `agent_self_scope_unavailable_error`。
 
@@ -201,6 +207,8 @@
 
 **结果：grep。** `<file_grep ref name mode="grep" unit total_chunks total_chars query terms matches has_more>`，内有一个 `<grep_note>` 与 `<match chunk offset_start offset_end count page>` 子元素（各含其 `<term>` 与一个 `<snippet offset_start offset_end>`），以及一个 `<grep_hint>`。`offset_start`／`offset_end` 以相同单位（从 0 起算的字符，结尾不含）把匹配处的 chunk 与片段定位在读取所切的同一份文本中；用 `offset` 读取其前后。对每一种文件，片段都是该文本的精确切片。
 
+**结果：较旧的版本。** 文件 id 总是读取它自己的版本。当这个 id 不是文件的当前版本时，读取结果会带有一个固定的 `<version_note>` 说明这一点（列表与搜索会列出当前版本的 id）。
+
 **结果：页。** 没有任何 chunk 覆盖的页会返回 `<empty reason="page_not_found" first_page=".." last_page=".." />`；没有页码的文件返回 `<empty reason="no_pages" />`。搭配 `show_user_file` 时，卡片会在该页打开。
 
 **结果：图片。** 对 `.jpg`、`.jpeg`、`.png`、`.webp`，文本是描述与 OCR。默认会加上一张小缩略图（长边最多 256 px）；`read_image: true` 会附上图片本身（重新编码，长边最多 1,568 px）。无法看图的模型只会得到文本与一条说明；若对其他文件类型传入 `read_image`，会出现 `not_an_image` 说明。
@@ -275,6 +283,7 @@
 
 - **一天**（`day_range` 1，`mode="complete"`）：那一天的每个事件，按时间顺序，不采样也不略过，每页 60 个，每个正文裁剪在 320 个字符。元素另带有 `page`、`pages`、`listed`、`first_position` 与 `next_page`（最后一页没有）。没有分数或阈值：一页就是接下来的 60 个事件。
 - **较长的范围**（`mode="sparse"`）：每种类型最多五个事件，分散在整个范围，总共最多 50 个，每个正文裁剪在 600 个字符；`total` 与 `sampled` 说明略过了多少。它不接受 `page`；把范围缩小到一天即可看到所有事件。
+- 还有内容可读时，元素最后会有一个 `<timeline_note>`：某一天还有下一页时，它说明用 `page=next_page` 接着读；范围略过了事件时，它说明这是抽样的概览，并用 `day_range` 1 读取单独一天。
 
 **错误。** `invalid_tool_arguments`（日期错误；`scope: "archive"` 时带 `page` 但 `day_range` 不是 1）。
 
